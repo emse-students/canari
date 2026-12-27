@@ -2,6 +2,7 @@ import { getToken } from '$lib/stores/auth';
 import { isAccountSuspended, onAccountSuspended } from '$lib/stores/accountSuspension';
 import { isTauriRuntime } from '$lib/utils/tauriRuntime';
 import { Log } from '$lib/utils/Log';
+import { currentUserId } from '$lib/stores/userState.svelte';
 import { mailRelayUrl, newSocketTag, relayTransport, type RelayPurpose } from './relayTransport';
 import { tauriSocketTransport } from './tauriSocketTransport';
 import { connectTls, loadMailTlsEngine } from './tlsConnection';
@@ -57,7 +58,8 @@ export function platformTransport(
       url,
       redacted,
       undefined,
-      cid
+      cid,
+      currentUserId
     )({
       onBytes: (bytes) => handlers.onBytes(bytes),
       onEnd: (end) => {

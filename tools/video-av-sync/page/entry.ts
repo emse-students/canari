@@ -29,6 +29,12 @@ interface Case {
    * drift would be a 21 ms silence, a click, every 4 s.
    */
   audioDrift?: boolean;
+  /**
+   * Takes the audio from the COMMITTED AAC file served at this path (`sources/`) instead of encoding
+   * it: packets copied as they are. Chrome on Linux has no AAC encoder, so only a committed source
+   * lets a CI runner exercise the copied-AAC rows.
+   */
+  committedAac?: string;
   /** Prepared as a CanaReel is: cut to the video's own span (`trimToVideo`). */
   trimToVideo?: boolean;
 }
@@ -36,6 +42,26 @@ interface Case {
 const SAMPLE_RATE = 48_000;
 const W = 360;
 const H = 640;
+
+/** The packets and decoder config of a committed AAC file, read whole. */
+async function loadCommittedAac(path: string) {
+  console.debug(`[av-sync] reading the committed AAC source ${path}`);
+  const response = await fetch(path);
+  if (!response.ok) throw new Error(`the committed AAC source ${path} answered ${response.status}`);
+  const input = new mb.Input({
+    source: new mb.BlobSource(await response.blob()),
+    formats: mb.ALL_FORMATS,
+  });
+  const track = await input.getPrimaryAudioTrack();
+  if (!track || (await track.getCodec()) !== 'aac') {
+    throw new Error(`the committed source ${path} has no AAC track`);
+  }
+  const config = await track.getDecoderConfig();
+  if (!config) throw new Error(`the committed source ${path} has no decoder config`);
+  const packets: import('mediabunny').EncodedPacket[] = [];
+  for await (const p of new mb.EncodedPacketSink(track).packets()) packets.push(p);
+  return { packets, config };
+}
 
 /** Builds the source file: frames on `frameSchedule`, a beep on every whole second. */
 async function makeSource(c: Case): Promise<File> {
@@ -52,9 +78,22 @@ async function makeSource(c: Case): Promise<File> {
     codec: c.container === 'mp4' ? 'aac' : 'opus',
     bitrate: c.audioBitrate,
   });
+  const committed = c.committedAac ? await loadCommittedAac(c.committedAac) : null;
+  const copied = committed ? new mb.EncodedAudioPacketSource('aac') : null;
   output.addVideoTrack(video);
-  output.addAudioTrack(audio);
+  output.addAudioTrack(copied ?? audio);
   await output.start();
+  let copiedAt = 0;
+  let firstCopied = true;
+  const copyAudioUntil = async (t: number) => {
+    while (committed && copiedAt < committed.packets.length) {
+      const packet = committed.packets[copiedAt];
+      if (packet.timestamp > t) break;
+      await copied!.add(packet, firstCopied ? { decoderConfig: committed.config } : undefined);
+      firstCopied = false;
+      copiedAt++;
+    }
+  };
 
   const canvas = new OffscreenCanvas(W, H);
   const ctx = canvas.getContext('2d')!;
@@ -64,6 +103,7 @@ async function makeSource(c: Case): Promise<File> {
   let fed = 0;
   // Interleaved by time, as a recorder writes: the audio up to each frame, then the frame.
   const feedAudioUntil = async (t: number) => {
+    if (committed) return copyAudioUntil(t);
     while (fed < Math.min(frames, Math.round(t * SAMPLE_RATE))) {
       const n = Math.min(1024, frames - fed);
       const data = new Float32Array(n * 2);
@@ -97,7 +137,8 @@ async function makeSource(c: Case): Promise<File> {
   }
   await feedAudioUntil(c.seconds);
   video.close();
-  audio.close();
+  if (copied) copied.close();
+  else audio.close();
   await output.finalize();
   const type = c.container === 'mp4' ? 'video/mp4' : 'video/webm';
   return new File([output.target.buffer!], `${c.name}.${c.container}`, { type });

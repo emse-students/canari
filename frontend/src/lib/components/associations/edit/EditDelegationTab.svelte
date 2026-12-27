@@ -50,9 +50,11 @@
 
   interface Props {
     asso: Association;
+    /** The children's purchases and their export are an own-members read (owner, 2026-12-24). */
+    canReadPurchases?: boolean;
   }
 
-  let { asso }: Props = $props();
+  let { asso, canReadPurchases = true }: Props = $props();
 
   let loading = $state(true);
   let error = $state('');
@@ -382,28 +384,30 @@
                         {m.asso_deleg_reject_button()}
                       </Button>
                     {:else}
-                      <Button
-                        variant="secondary"
-                        size="compact"
-                        onclick={() => void toggleAccounting(child.associationId)}
-                      >
-                        {#if expandedChildId === child.associationId}
-                          <ChevronUp size={14} />
-                          {m.asso_deleg_hide_accounting()}
-                        {:else}
-                          <ChevronDown size={14} />
-                          {m.asso_deleg_view_accounting()}
-                        {/if}
-                      </Button>
-                      <Button
-                        variant="secondary"
-                        size="compact"
-                        onclick={() => void handleExportChild(child.associationId)}
-                        disabled={busyChildIds.has(child.associationId)}
-                      >
-                        <Download size={14} />
-                        {m.asso_deleg_export_button()}
-                      </Button>
+                      {#if canReadPurchases}
+                        <Button
+                          variant="secondary"
+                          size="compact"
+                          onclick={() => void toggleAccounting(child.associationId)}
+                        >
+                          {#if expandedChildId === child.associationId}
+                            <ChevronUp size={14} />
+                            {m.asso_deleg_hide_accounting()}
+                          {:else}
+                            <ChevronDown size={14} />
+                            {m.asso_deleg_view_accounting()}
+                          {/if}
+                        </Button>
+                        <Button
+                          variant="secondary"
+                          size="compact"
+                          onclick={() => void handleExportChild(child.associationId)}
+                          disabled={busyChildIds.has(child.associationId)}
+                        >
+                          <Download size={14} />
+                          {m.asso_deleg_export_button()}
+                        </Button>
+                      {/if}
                       <Button
                         variant="danger-outline"
                         size="compact"

@@ -25,6 +25,11 @@ export interface DeviceKeyPackageWrite {
    * none - written as given on every call, so an older build reinstalled on the same id is 0 again.
    */
   selfConversationVersion?: number;
+  /**
+   * The "composed titles" capability the build states (`parseComposedTitlesVersion`), 0 when it
+   * states none - written as given on every call, like `selfConversationVersion`.
+   */
+  composedTitlesVersion?: number;
 }
 
 /**
@@ -88,8 +93,8 @@ export async function upsertDeviceKeyPackage(
     `INSERT INTO key_package
        (id, "userId", "deviceId", "keyPackage", "notAfter", "deviceName", "deviceOs",
         "deviceAppVersion", "createdAt", "pushOutcome", "notificationState", "notificationChannels",
-        "selfConversationVersion")
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+        "selfConversationVersion", "composedTitlesVersion")
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
      ON CONFLICT ("userId", "deviceId") DO UPDATE SET
        "keyPackage" = EXCLUDED."keyPackage",
        "notAfter" = EXCLUDED."notAfter",
@@ -100,7 +105,8 @@ export async function upsertDeviceKeyPackage(
        "pushOutcome" = EXCLUDED."pushOutcome",
        "notificationState" = EXCLUDED."notificationState",
        "notificationChannels" = EXCLUDED."notificationChannels",
-       "selfConversationVersion" = EXCLUDED."selfConversationVersion"
+       "selfConversationVersion" = EXCLUDED."selfConversationVersion",
+       "composedTitlesVersion" = EXCLUDED."composedTitlesVersion"
      RETURNING (xmax = 0) AS inserted`,
     [
       newId,
@@ -116,6 +122,7 @@ export async function upsertDeviceKeyPackage(
       write.notificationState ?? null,
       write.notificationChannels ?? null,
       write.selfConversationVersion ?? 0,
+      write.composedTitlesVersion ?? 0,
     ]
   )) as Array<{ inserted: boolean }>;
   return { inserted: rows[0]?.inserted === true };

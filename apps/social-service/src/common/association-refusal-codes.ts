@@ -34,6 +34,30 @@ export const ASSOCIATION_REFUSALS = {
   CALENDAR_RANGE_INVALID: [400, 'Invalid from or to'],
   CALENDAR_RANGE_REVERSED: [400, 'from must be before or equal to to'],
   CALENDAR_RANGE_TOO_LARGE: [400, 'Date range too large (max ~18 months)'],
+  RECURRENCE_UNTIL_REQUIRED: [400, 'A recurring event needs an end date'],
+  RECURRENCE_UNTIL_INVALID: [400, 'The end date of a recurring event is not a date'],
+  RECURRENCE_UNTIL_BEFORE_START: [400, 'The end date of a recurring event is before its start'],
+  RECURRENCE_UNTIL_TOO_FAR: [400, 'A recurring event lasts at most 400 days'],
+  RECURRENCE_WEEKDAYS_INVALID: [400, 'Pick between one and seven weekdays'],
+  RECURRENCE_INTERVAL_INVALID: [400, 'Repeat every 1 to 12 weeks'],
+  RECURRENCE_START_NOT_ON_WEEKDAY: [
+    400,
+    'The first session must fall on one of the chosen weekdays',
+  ],
+  RECURRENCE_TIME_IN_DST_GAP: [
+    400,
+    'A session would fall in the hour skipped at the spring clock change',
+  ],
+  RECURRENCE_TOO_MANY_SESSIONS: [400, 'A recurring event holds at most 200 sessions'],
+  RECURRENCE_NOT_FOR_BREAK: [400, 'A break cannot be recurring'],
+  OCCURRENCE_KEY_INVALID: [400, 'The session key is not a t<ms> key'],
+  OCCURRENCE_NOT_FOUND: [404, 'That session is not part of this series'],
+  OCCURRENCE_NOT_RECURRING: [400, 'This event is not a recurring series'],
+  OCCURRENCE_SHIFT_TOO_FAR: [400, 'A session moves by at most one week'],
+  OCCURRENCE_DURATION_INVALID: [400, 'A session lasts between 1 minute and 7 days'],
+  OCCURRENCE_MOVE_NOT_PENDING: [400, 'That move is not waiting for a validator'],
+  OCCURRENCE_SCOPE_INVALID: [400, 'The scope is one or following'],
+  OCCURRENCE_CANCEL_ALL: [400, 'Cancelling every session is deleting the event'],
   CASHIER_ACTOR_USER_PHONE_REQUIRED: [400, 'actorId, userId and an E.164 phone are required'],
   CASHIER_ADD_FIELDS_REQUIRED: [
     400,
@@ -147,6 +171,14 @@ export const ASSOCIATION_REFUSALS = {
   WEBHOOK_RETRY_NOT_FAILED: [400, 'Only a failed delivery can be retried'],
   ASSOCIATION_ADMIN_REQUIRED: [403, 'Association admin or global admin required'],
   ASSOCIATION_PERMISSION_MISSING: [403, 'Insufficient permissions in this association'],
+  PLATFORM_ADMIN_ELEVATION_REQUIRED: [
+    403,
+    'A platform admin acts inside an association as one of its members: add yourself with the right first',
+  ],
+  PLATFORM_ADMIN_FLAG_NOT_APPLICABLE: [
+    403,
+    'This right does not exist on this kind of association: seating yourself would not help',
+  ],
   BALANCE_TOPUP_CREATE_ADMIN_ONLY: [
     403,
     'Only platform global admins may create Cercle balance_topup products',
@@ -202,6 +234,30 @@ export const ASSOCIATION_REFUSALS = {
   ROLE_HISTORY_VANISHED_AFTER_CREATE: [404, 'Role history entry not found after create'],
   ROLE_HISTORY_VANISHED_AFTER_UPDATE: [404, 'Role history entry not found after update'],
   WEBHOOK_DELIVERY_NOT_FOUND: [404, 'Webhook delivery not found'],
+  // Association creation requests (owner, 2026-12-24): a student files, the BDE decides.
+  ASSOCIATION_REQUEST_KIND_INVALID: [
+    400,
+    'A request is for an association or a list, never an institution',
+  ],
+  ASSOCIATION_REQUEST_NAME_REQUIRED: [400, 'A request needs a name'],
+  ASSOCIATION_REQUEST_NO_BDE: [400, 'No BDE governs your space, so there is nobody to ask'],
+  ASSOCIATION_REQUEST_BDE_CHOICE_REQUIRED: [400, 'Choose which BDE the new entity depends on'],
+  ASSOCIATION_REQUEST_BDE_NOT_YOURS: [400, 'That BDE does not govern one of your spaces'],
+  ASSOCIATION_REQUEST_DECIDE_FORBIDDEN: [
+    403,
+    'Only the BDE managers or a platform admin decide a request',
+  ],
+  ASSOCIATION_REQUEST_NOT_FOUND: [404, 'Association request not found'],
+  ASSOCIATION_REQUEST_DUPLICATE_PENDING: [
+    409,
+    'You already have a pending request of this name for this BDE',
+  ],
+  ASSOCIATION_REQUEST_ALREADY_DECIDED: [409, 'This request was already decided'],
+  ASSOCIATION_REQUEST_BDE_GONE: [409, 'The BDE of this request no longer governs a space'],
+  ASSOCIATION_REQUEST_TOO_MANY_PENDING: [
+    409,
+    'Too many pending requests: wait for a decision or withdraw one',
+  ],
   DOCUMENT_NAME_TAKEN: [409, 'A document named "..." already exists in this vault'],
   ROLE_HISTORY_CHANGED: [409, 'Role history entry changed meanwhile - reload and retry'],
   VAULT_QUOTA_EXCEEDED: [

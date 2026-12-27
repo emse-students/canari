@@ -1526,7 +1526,7 @@ the new submit; a respondent's own edit of their answer (`editAnswer`) keeps it.
 - **Statut** is derived, not a claim: a cursus makes a student, a post EMSE or ME makes staff, both
   at once possible (D1). An `ALUMNI` post alone is neither since the owner's decision of 2026-11-24
   (`holdsStaffPost`, the ONE staff definition the audiences read too,
-  [staff is a post](../../profiles-and-access.md#staff-is-a-post-emse-or-me-owner-2026-11-24)); a
+  [staff is a post](../../institution-reach.md#who-is-a-student-who-is-staff)); a
   form snapshot taken before keeps the status it was answered with. **Canari reads no `school_status` claim, and needs none**: the
   "Personnel de l'école" choice became an EMSE post in the MiConnect profile (D27), which the sign-in
   stores in `users.posts` and replaces wholesale at every sign-in, so a post that disappears at the

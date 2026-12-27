@@ -477,9 +477,10 @@ export function buildCutReference({ tag, log }) {
 /**
  * Columns the entities no longer map whose drop is a later, held migration (unmap in one release, drop in
  * a later one: durable-rules-release-deploy). The HEAD reference keeps each, so an unmapping alone is no
- * difference against the baselines; DELETE the entry in the pull request that adds the drop migration.
+ * difference against the baselines; DELETE the entry in the pull request that adds the drop migration (empty
+ * between two unmap-then-drop pairs).
  */
-export const RETIRED_COLUMNS = [{ table: 'queued_message', column: 'content', type: 'character varying' }];
+export const RETIRED_COLUMNS = [];
 
 /**
  * THE WHOLE CHAIN AS IT STANDS TODAY, over HEAD's entities: the files the baselines replace (read from

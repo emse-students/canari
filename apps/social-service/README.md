@@ -1,6 +1,6 @@
 # Social Service
 
-NestJS microservice for Canari's community features. Runs on port **3014**.
+NestJS microservice for Canari's social side: the feed, associations, forms, bookings and the communities (autonomous groups that anyone creates, tied to no association). Runs on port **3014**.
 
 ## Domains
 

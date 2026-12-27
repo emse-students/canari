@@ -4,6 +4,7 @@
  * included, which is where the production report saw it.
  */
 import { describe, expect, it } from 'bun:test';
+import { readFileSync } from 'node:fs';
 import { audioHoleCount, audioOnsets, frameSchedule, judge, OUTPUT_FPS } from './lib.mjs';
 
 /** An output on the 30 fps grid, flashes on whole seconds shifted by `videoShift(k)`. */
@@ -100,5 +101,14 @@ describe('audioHoleCount', () => {
     // 20 ms packets; the first decodes 312 samples short, and the next packet still starts on time.
     expect(audioHoleCount([0, 0.02, 0.04, 0.06, 0.08])).toBe(0);
     expect(audioHoleCount([0])).toBe(0);
+  });
+});
+
+describe('the committed AAC source', () => {
+  it('is an MP4 audio file of a plausible size, the CI row reads it', () => {
+    const bytes = readFileSync(new URL('./sources/beeps-aac-96.m4a', import.meta.url));
+    expect(bytes.subarray(4, 8).toString('latin1')).toBe('ftyp');
+    expect(bytes.includes(Buffer.from('mp4a'))).toBe(true);
+    expect(bytes.length).toBeGreaterThan(100_000);
   });
 });

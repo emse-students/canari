@@ -9,6 +9,7 @@
  */
 import type { Mock } from 'vitest';
 import { appendLog } from '$lib/utils/sessionLog';
+import { resetBrowserStorageReports } from '$lib/utils/browserStorage';
 import { GroupDrainAbandonedError } from '$lib/mls-client/IMlsService';
 import {
   answerAfterMailboxDrained,
@@ -1729,5 +1730,26 @@ describe('a member that holds nothing we lack - the walk is driven by its ANSWER
     forgetGroupReconciliation(GROUP);
 
     expect(holdsUnrepairedProof(GROUP)).toBe(false);
+  });
+});
+
+describe('the connection record on a device that cannot write', () => {
+  it('says so once, with what it costs, and does not throw', () => {
+    resetBrowserStorageReports();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const set = vi.spyOn(localStorage, 'setItem').mockImplementation(() => {
+      throw new DOMException('full', 'QuotaExceededError');
+    });
+    try {
+      expect(() => noteConnection('u-q', 'd-q', 1)).not.toThrow();
+      noteConnection('u-q', 'd-q', 2);
+    } finally {
+      set.mockRestore();
+    }
+    const lines = warn.mock.calls.map((c) => String(c[0]));
+    expect(
+      lines.filter((l) => l.includes('recording this connection not done (quota)'))
+    ).toHaveLength(1);
+    warn.mockRestore();
   });
 });

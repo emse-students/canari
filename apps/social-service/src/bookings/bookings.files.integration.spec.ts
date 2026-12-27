@@ -141,7 +141,7 @@ maybe('bookings files, retention, poster and export against PostgreSQL (WP-B6)',
     await ds.initialize();
     // `archived`: a space's visibility gate reads the association's archive (`assertSpaceVisible`).
     await q(
-      `CREATE TABLE associations (id uuid PRIMARY KEY, archived boolean NOT NULL DEFAULT false)`
+      `CREATE TABLE associations (id uuid PRIMARY KEY, archived boolean NOT NULL DEFAULT false, type varchar NOT NULL DEFAULT 'association')`
     );
     // The profile columns the campus predicate reads (`reader-spaces.ts`): every account here is an
     // ICM Saint-Etienne student, and every association reaches every space - the campus border is
@@ -930,10 +930,13 @@ maybe('bookings files, retention, poster and export against PostgreSQL (WP-B6)',
     it('a claim whose save then fails is released, not kept', async () => {
       const mine = poster(ORGA);
       posterCalls.length = 0;
-      // A global admin naming an entity that does not exist: claimed, then the row's key refuses.
+      // A seated manager (the admin tier opens nothing unseated, owner 2026-12-24) naming an entity
+      // that does not exist: claimed, then the row's key refuses.
+      const ghost = randomUUID();
+      grants.add(`${ORGA}:${ghost}`);
       expect(
         await code(
-          organiser.create({ name: 'Ghost', associationId: randomUUID(), poster: mine } as never, {
+          organiser.create({ name: 'Ghost', associationId: ghost, poster: mine } as never, {
             userId: ORGA,
             isGlobalAdmin: true,
           })

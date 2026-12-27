@@ -17,9 +17,12 @@
     onBack: () => void;
     onEdit: (event: AssociationCalendarFeedEvent) => void;
     onDelete: (id: string) => void;
+    /** A session of a series was changed from the detail: reload the agenda. */
+    onOccurrenceChanged?: () => void | Promise<void>;
   }
 
-  let { event, canEdit, canDelete, onBack, onEdit, onDelete }: Props = $props();
+  let { event, canEdit, canDelete, onBack, onEdit, onDelete, onOccurrenceChanged }: Props =
+    $props();
 </script>
 
 <div class="flex flex-col gap-3" data-agenda-detail>
@@ -29,5 +32,13 @@
     {m.calendar_upcoming_title()}
   </Button>
   <h2 class="text-text-main text-lg font-bold">{event.title}</h2>
-  <CalendarEventDetailBody {event} {canEdit} {canDelete} onClose={onBack} {onEdit} {onDelete} />
+  <CalendarEventDetailBody
+    {event}
+    {canEdit}
+    {canDelete}
+    onClose={onBack}
+    {onEdit}
+    {onDelete}
+    {onOccurrenceChanged}
+  />
 </div>

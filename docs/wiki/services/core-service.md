@@ -28,7 +28,7 @@ Pages of this area: [users and the admin people list](core-service-users.md),
 
 ### Tokens and sessions
 
-- **Access token**: HS256 JWT, 1 hour (`ACCESS_TOKEN_TTL_SECONDS`), stateless, held in memory only. It
+- **Access token**: ES256 JWT signed with the private key only this service holds (`ACCESS_TOKEN_SIGNING_KEY`; HS256 until the rollout reaches it), verified by every service with the public key, [access tokens](../access-token-keys.md). 1 hour (`ACCESS_TOKEN_TTL_SECONDS`), stateless, held in memory only. It
   carries `sub`, `admin`, `type: 'access'`, `sid` (its session) and `rti` (the `jti` of the refresh token
   minted in the same response). The same number bounds the account erasure's final pass.
 - **Refresh token**: HttpOnly cookie `canari_refresh` (`X-Canari-Refresh` header where the engine keeps
@@ -101,7 +101,7 @@ One row, `platform_config` (`id = 1`, defaults written on first read), read and 
 | `lives_mode` | `off`, `on` | social-service on every live route ([lives](lives.md)); `lives.mode` |
 | `checkpoint_skip_mode` | `off`, `on` | the client's MLS state persister; `checkpointSkip.mode` |
 | `mail_mode` | `off`, `on` | display switch of the Mail tab; `mail.mode` (not the web relay) |
-| `push_mode` | `full`, `wake` (`full`) | what an MLS push tells Google and Apple; `push.mode` |
+| `push_mode` | `full`, `wake` (`wake`) | **INERT since 2026-12-25** (every push is a wake, no switch): nothing reads or writes it; `push.mode` is the constant `wake`; a held migration drops the column ([content-free-push](../protocols/content-free-push-2026-12.md#13-the-switch-is-gone-2026-12-25)) |
 | `lydia_contract_anniversary`, `lydia_contract` | date, jsonb | `LydiaContractService` only, never published |
 | `retention_*_days`, `media_max_mb` | ints (365, 3, 30, 90; 200, bounds 10-1000) | retention and media limits |
 
@@ -221,7 +221,8 @@ behaviour:
 | Variable | Meaning |
 | --- | --- |
 | `DB_HOST`, `DB_PORT`, `DB_USERNAME`, `DB_PASSWORD` (required), `DB_DATABASE` (`auth_db`) | PostgreSQL |
-| `JWT_SECRET` | HS256 secret shared with every service |
+| `JWT_SECRET` | HS256 secret of the refresh token (this service only reads it) and of the legacy access-token window; derived keys elsewhere |
+| `ACCESS_TOKEN_SIGNING_KEY` / `ACCESS_TOKEN_PUBLIC_KEY` / `ACCESS_TOKEN_LEGACY_HS256_UNTIL` | the access token's ES256 pair and the rolling window's deadline ([access tokens](../access-token-keys.md)) |
 | `INTERNAL_SHARED_SECRET` | Key of the per-minute `X-Internal-Token` HMAC; the guard refuses everything without it |
 | `INTERNAL_SECRET` | Value of `x-internal-secret` between services |
 | `AUTHENTIK_BASE_URL`, `AUTHENTIK_CLIENT_ID`, `AUTHENTIK_CLIENT_SECRET` | OIDC against the identity provider |

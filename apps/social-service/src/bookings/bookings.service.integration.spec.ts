@@ -177,7 +177,7 @@ maybe('BookingsService against PostgreSQL (WP-B3)', () => {
     await createNotificationPreferenceTable((sql) => q(sql));
     await q(
       `CREATE TABLE associations (id uuid PRIMARY KEY, name varchar, archived boolean NOT NULL DEFAULT false,
-         "logoUrl" varchar, "logoMediaId" uuid)`
+         "logoUrl" varchar, "logoMediaId" uuid, type varchar NOT NULL DEFAULT 'association')`
     );
     // The profile columns the campus predicate reads (`reader-spaces.ts`). Every account of this
     // file is an ICM Saint-Etienne student unless a test says otherwise, and every association
@@ -2366,10 +2366,14 @@ maybe('BookingsService against PostgreSQL (WP-B3)', () => {
       expect((await organiser.managedSpaceView(id, as(ALICE))).opensAt).toEqual(
         new Date('2026-11-02T09:00:00Z')
       );
+      const ghost = randomUUID();
+      grants.add(`${ALICE}:${ghost}`);
       expect(
         await refusal(
           organiser.create(
-            { name: 'ghost', associationId: randomUUID() },
+            // Seated as a manager (an unseated admin manages nothing, owner 2026-12-24): the entity
+            // lookup is what refuses a ghost.
+            { name: 'ghost', associationId: ghost },
             { userId: ALICE, isGlobalAdmin: true }
           )
         )

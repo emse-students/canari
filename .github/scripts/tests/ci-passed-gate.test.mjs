@@ -101,10 +101,10 @@ if (!script || !script.includes('RESULTS')) {
   bad('found no aggregation script reading RESULTS in ci-passed');
 } else {
   const cases = [
-    ['all success', { a: 'success', 'test-social-integration': 'success' }, 0],
-    ['success and skipped', { a: 'success', 'test-social-integration': 'skipped' }, 0],
-    ['the integration job FAILED', { a: 'success', 'test-social-integration': 'failure' }, 1],
-    ['the integration job was CANCELLED', { a: 'success', 'test-social-integration': 'cancelled' }, 1],
+    ['all success', { changes: 'success', a: 'success', 'test-social-integration': 'success' }, 0],
+    ['success and skipped', { changes: 'success', a: 'success', 'test-social-integration': 'skipped' }, 0],
+    ['the integration job FAILED', { changes: 'success', a: 'success', 'test-social-integration': 'failure' }, 1],
+    ['the integration job was CANCELLED', { changes: 'success', a: 'success', 'test-social-integration': 'cancelled' }, 1],
   ];
   for (const [what, results, want] of cases) {
     const needs = Object.fromEntries(
@@ -222,11 +222,49 @@ console.log('a newer push replaces a pull request\'s old run, and nothing else i
       else bad(`${e} could be cancelled or serialised behind another run`);
     }
   }
-  if (/^\s*types:/m.test(ci.slice(ci.indexOf('\non:'), ci.indexOf('\nconcurrency:'))))
-    bad('ci.yml lists pull_request `types`: ready_for_review would start a run, and the cancel would hit it');
-  else ok('ci.yml listens to the default pull_request types only: ready_for_review starts nothing');
-  if (/github\.event\.pull_request\.draft/.test(ci)) bad('ci.yml reads the draft flag: a draft and a ready run could differ');
-  else ok('ci.yml never reads the draft flag: a draft\'s results are the ready pull request\'s');
+  const onBlock = ci.slice(ci.indexOf('\non:'), ci.indexOf('\nconcurrency:'));
+  const types = /^\s*types: \[([^\]]*)\]/m.exec(onBlock)?.[1] ?? '';
+  if (/\bready_for_review\b/.test(types) && /\bsynchronize\b/.test(types) && /\bopened\b/.test(types))
+    ok('ready_for_review is a pull_request trigger (with opened, synchronize, reopened)');
+  else bad('ci.yml does not list ready_for_review in pull_request types: a draft taken out of draft would start nothing');
+  if (/This file does not run on\s+# `ready_for_review`/.test(ci)) bad('the concurrency comment still says ci.yml does not run on ready_for_review');
+}
+
+console.log('a draft runs nothing heavy, and its `CI passed` is never a success:');
+{
+  const changes = jobBlock('changes') ?? '';
+  const head = changes.slice(0, changes.indexOf('runs-on:'));
+  if (/\n    if: \$\{\{ github\.event\.pull_request\.draft != true \}\}\n/.test(head))
+    ok('the changes job skips on a draft (the one predicate)');
+  else bad('the changes job does not skip on a draft: every heavy job would run on it');
+  // Every job must be behind `changes`, or carry the draft predicate / be push-only itself.
+  for (const name of jobNames().filter((n) => !['changes', 'ci-passed'].includes(n))) {
+    const block = jobBlock(name);
+    const header = block.slice(0, Math.max(block.search(/\n    (runs-on|uses):/), 0) || 400);
+    const behind = /\n    needs: \[?changes[,\] \n]/.test(header);
+    const own = /pull_request\.draft != true/.test(header) || /if: github\.event_name == 'push'/.test(header);
+    if (behind || own) ok(`${name} cannot run on a draft`);
+    else bad(`${name} is neither behind \`changes\` nor draft-guarded: a draft would run it`);
+  }
+  const gateScript = runScript(jobBlock('ci-passed') ?? '') ?? '';
+  const aggregate = (results, draft) => {
+    const needs = Object.fromEntries(Object.entries(results).map(([k, result]) => [k, { result, outputs: {} }]));
+    return spawnSync('bash', ['-c', gateScript], {
+      env: { ...process.env, RESULTS: JSON.stringify(needs), DRAFT: draft },
+      encoding: 'utf8',
+    }).status;
+  };
+  const allSkipped = { changes: 'skipped', a: 'skipped', 'test-social-integration': 'skipped' };
+  if (aggregate(allSkipped, 'true') === 1) ok('a draft (everything skipped) fails CI passed');
+  else bad('a draft whose jobs all skipped does NOT fail CI passed: it could be armed on an empty suite');
+  if (aggregate({ changes: 'success', a: 'success' }, 'true') === 1) ok('a draft fails CI passed even if every job reads success');
+  else bad('the draft flag alone does not fail CI passed');
+  if (aggregate(allSkipped, 'false') === 1) ok('a non-draft whose changes job skipped fails CI passed');
+  else bad('a non-draft with changes skipped passes CI passed on nothing');
+  if (aggregate({ changes: 'success', a: 'skipped' }, '') === 0) ok('a push (no draft flag) with changes ok still passes');
+  else bad('a push with changes success no longer passes');
+  if (aggregate({ changes: 'success', a: 'success' }, 'false') === 0) ok('a ready pull request still passes when its jobs pass');
+  else bad('a ready pull request no longer passes');
 }
 
 console.log('');

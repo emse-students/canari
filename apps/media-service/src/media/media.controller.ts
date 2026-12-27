@@ -35,7 +35,7 @@
  * `GET /media/internal/:id` (the push media proxy's) answer 404 for it - neither has a per-object
  * ACL, and the file is plaintext.
  *
- * Authentication: Bearer JWT validated via the shared JWT_SECRET env var.
+ * Authentication: Bearer JWT, ES256 verified with core-service's public key (`access-keys.ts`).
  * The token carries `sub` (userId). Deletion additionally requires the shared
  * X-Internal-Secret so only social-service (which owns association-admin authz) can
  * remove blobs - a logged-in client cannot delete another association's public assets.
@@ -102,6 +102,7 @@ import {
 } from './live-segments.service';
 import { assertInternalSecret } from './internal-secret.util';
 import { datingAccessToken, readAccessToken, type AccessCredential } from './access-token';
+import { accessKeys, type AccessKeys } from './access-keys';
 import { assertMintableUserId } from './user-id';
 import { fetchLivesMode } from './lives-mode';
 import { fetchMediaMaxBytes } from './media-limit';
@@ -109,6 +110,7 @@ import {
   CalendarSheetClaimBodyDto,
   DeleteLiveSegmentsBodyDto,
   InitChunkedUploadBodyDto,
+  InitUploadSessionBodyDto,
   LiveIdBodyDto,
   MediaIdsBodyDto,
   OwnedMediaIdsBodyDto,
@@ -235,6 +237,22 @@ export class MediaController {
   // EVERY REFUSAL IS LOGGED HERE, with the check that refused. Nest logs no HttpException and this
   // service has no exception filter, so without this line a 401 leaves nothing on the server. The
   // token itself is never written.
+  /**
+   * The keys an access token is verified with. A misconfigured estate (no public key and no open
+   * window) is THIS service's fault, never the caller's: a 500, not a 401 a client would read as its
+   * session ending (the same as every guard on an unset secret, 2026-11-12).
+   */
+  private verificationKeys(): AccessKeys {
+    try {
+      return accessKeys();
+    } catch (err) {
+      this.logger.error(
+        `[AUTH] the access-token keys are not configured - refusing the request: ${err instanceof Error ? err.message : String(err)}`
+      );
+      throw new InternalServerErrorException('Access-token keys are not configured');
+    }
+  }
+
   private verifyToken(req: Request): string {
     return this.verifyCredential(req).sub;
   }
@@ -250,14 +268,11 @@ export class MediaController {
       if (!header.startsWith('Bearer ')) {
         throw new UnauthorizedException('Missing Bearer token');
       }
-      const secret = process.env.JWT_SECRET;
-      if (!secret) {
-        // THIS service's misconfiguration, never the caller's: a 500, not a 401 a client would read
-        // as its session ending (the same as every guard on an unset secret, 2026-11-12).
-        this.logger.error('[AUTH] JWT_SECRET is not configured - refusing the request');
-        throw new InternalServerErrorException('JWT_SECRET is not configured');
-      }
-      return readAccessToken(header.slice(7), secret, Math.floor(Date.now() / 1000));
+      return readAccessToken(
+        header.slice(7),
+        this.verificationKeys(),
+        Math.floor(Date.now() / 1000)
+      );
     } catch (err) {
       if (err instanceof UnauthorizedException) {
         this.logger.warn(`[auth] request refused, 401: ${err.message}`);
@@ -283,14 +298,10 @@ export class MediaController {
       this.logger.debug('[FORM_FILE] no member token forwarded: the upload is undated');
       return undefined;
     }
-    const secret = process.env.JWT_SECRET;
-    if (!secret) {
-      this.logger.error('[AUTH] JWT_SECRET is not configured - refusing the request');
-      throw new InternalServerErrorException('JWT_SECRET is not configured');
-    }
+    const keys = this.verificationKeys();
     let credential: AccessCredential;
     try {
-      credential = datingAccessToken(authorization.slice(7), secret);
+      credential = datingAccessToken(authorization.slice(7), keys, Math.floor(Date.now() / 1000));
     } catch (err) {
       this.logger.warn(
         `[FORM_FILE] the forwarded member token does not verify - the upload is undated: ${
@@ -551,19 +562,7 @@ export class MediaController {
   // a part is the raw request stream, piped to disk, never a buffer of the body.
   // ---------------------------------------------------------------------------
   @Post('upload/session')
-  async initUploadSession(
-    @Body()
-    body:
-      | {
-          retentionClass?: unknown;
-          totalBytes?: unknown;
-          partBytes?: unknown;
-          header?: unknown;
-          encoding?: unknown;
-        }
-      | undefined,
-    @Req() req: Request
-  ) {
+  async initUploadSession(@Body() body: InitUploadSessionBodyDto, @Req() req: Request) {
     const { sub: ownerId, issuedAt } = this.verifyCredential(req);
     const retentionClass = clientRetentionClass(body?.retentionClass);
     return this.uploadSessions.init(
@@ -1449,6 +1448,41 @@ export class MediaController {
   }
 
   // ---------------------------------------------------------------------------
+  // POST /media/restore/:id - a device holding the ciphertext puts back a media the RETENTION took
+  // ---------------------------------------------------------------------------
+  /**
+   * The client opened a media from its local copy and the download answered `410`: it re-uploads the
+   * SAME ciphertext under the SAME id (`MediaService.restoreExpired` holds the allowlist: a tombstone
+   * left by time, never a deletion). Single request, so a ciphertext over the single-request ceiling
+   * is `413` and stays "unavailable" (a session-based restore is not built). `200` carries
+   * `restored: false` when the object was already live, so the caller never counts a second write.
+   */
+  @Post('restore/:id')
+  @UseGuards(SingleRequestBodyGuard)
+  @UseInterceptors(
+    FileInterceptor('file', {
+      limits: { fileSize: SINGLE_REQUEST_MAX_BYTES },
+      storage: undefined,
+    })
+  )
+  async restore(
+    @Param('id') id: string,
+    @UploadedFile() file: unknown,
+    @Req() req: Request
+  ): Promise<{ restored: boolean }> {
+    const { sub: uploaderId, issuedAt } = this.verifyCredential(req);
+    let upload: ReturnType<typeof requireUploadedFile>;
+    try {
+      upload = requireUploadedFile(file);
+    } catch {
+      this.logger.warn(`[RESTORE] ${id}: refused for ${uploaderId.slice(0, 8)}..., no usable file`);
+      throw new PayloadTooLargeException('No file provided or file exceeds size limit');
+    }
+    const outcome = await this.mediaService.restoreExpired(id, upload.buffer, uploaderId, issuedAt);
+    return { restored: outcome === 'restored' };
+  }
+
+  // ---------------------------------------------------------------------------
   // POST /media/touch - refresh the retention clock for locally-cached media
   // ---------------------------------------------------------------------------
   /**
@@ -1467,7 +1501,11 @@ export class MediaController {
   async touch(
     @Body() body: MediaIdsBodyDto,
     @Req() req: Request
-  ): Promise<{ refreshed: number; windows: Record<string, number | null> }> {
+  ): Promise<{
+    refreshed: number;
+    windows: Record<string, number | null>;
+    restorable: string[];
+  }> {
     this.verifyToken(req);
 
     const ids = body?.mediaIds;
@@ -1485,7 +1523,13 @@ export class MediaController {
     const refreshed = await this.mediaService.touch(strings);
     // Per id, how long the server keeps the object from now (`null`: no sweep takes it), so the
     // client's cache cap compares a copy's confirmation to the window it was really given.
-    return { refreshed, windows: await this.mediaService.holdWindows(strings) };
+    // `restorable`: the ids the retention took that this device may put back (it re-uploads the copy
+    // it holds, `POST /media/restore/:id`).
+    return {
+      refreshed,
+      windows: await this.mediaService.holdWindows(strings),
+      restorable: await this.mediaService.restorableIds(strings),
+    };
   }
 
   // ---------------------------------------------------------------------------

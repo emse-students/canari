@@ -11,6 +11,7 @@
   import { intlLocale } from '$lib/utils/intlLocale';
   import { isToday } from '$lib/utils/dates';
   import Button from '$lib/components/ui/Button.svelte';
+  import { eventKey } from '$lib/calendar/eventKey';
 
   /**
    * THE AGENDA'S LIST OF DAYS - "A venir" in the column and the drawer (the phone has its own, `AgendaPhone`).
@@ -57,7 +58,7 @@
             <span class="ml-1 font-semibold normal-case">· {m.calendar_upcoming_today()}</span>{/if}
         </h3>
         <ul>
-          {#each group.events as ev (ev.id)}
+          {#each group.events as ev (eventKey(ev))}
             {@const owners = eventOwnersLabel(ev, null)}
             <li>
               <Button

@@ -191,6 +191,19 @@ describe('AccountErasureService', () => {
       ]);
     });
 
+    it("sends no query parameter social's ERASURE_KNOWN_PARAMS does not list", async () => {
+      // The contract with social-service, which REFUSES an unknown parameter (a newer core against
+      // an older social must fail loudly, never anonymise what a parameter promised to move). A new
+      // parameter here needs the same name in `ERASURE_KNOWN_PARAMS` (apps/social-service).
+      const { service } = make([[job({ successorId: 'sub-target' })]]);
+      axios.delete.mockImplementation(async () => ({
+        data: { ok: true, successor: 'sub-target' },
+      }));
+      await service.drain();
+      const sent = new URL(String(axios.delete.mock.calls[0][0]));
+      expect([...sent.searchParams.keys()]).toEqual(['successor']);
+    });
+
     it('FAILS the job, permanent and at error, when social does not echo the successor it was sent', async () => {
       const error = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
       const { service, queries } = make([[job({ successorId: 'sub-target' })]]);
@@ -392,6 +405,19 @@ describe('AccountErasureService', () => {
       expect(result).toEqual({ candidates: 3, replayed: 2, keptNewer: 1 });
     });
 
+    it('re-erases a merged duplicate WITH the successor the journal recorded (D52), a merge-less one', async () => {
+      const { service, request } = makeReplay(['dup', 'plain'], ['dup', 'plain']);
+      await service.replayAfterRestore({
+        completed: [{ digest: subjectDigest('dup'), requestedAt }],
+        pending: [{ subjectId: 'plain', requestedAt }],
+        successors: [{ digest: subjectDigest('dup'), successorId: 'target' }],
+      });
+      expect(request.mock.calls).toEqual([
+        ['dup', { userId: 'target', mergeId: null }],
+        ['plain', undefined],
+      ]);
+    });
+
     it('stops at the first failed request, so the restore cannot report itself complete', async () => {
       const { service, request } = makeReplay(['a', 'b'], ['a', 'b']);
       request.mockRejectedValueOnce(new Error('database down'));
@@ -408,17 +434,28 @@ describe('AccountErasureService', () => {
     });
 
     it('exports every completed digest and every pending subject, each with its LATEST request', async () => {
-      const query = jest.fn(async (sql: string): Promise<unknown> =>
-        sql.includes('"completedAt" IS NOT NULL')
+      const query = jest.fn(async (sql: string): Promise<unknown> => {
+        if (sql.includes('"successorId" IS NOT NULL')) {
+          return [
+            { subjectId: subjectDigest('x'), done: true, successorId: 'target-a' },
+            { subjectId: 'owed', done: false, successorId: 'target-b' },
+          ];
+        }
+        return sql.includes('"completedAt" IS NOT NULL')
           ? [{ digest: subjectDigest('x'), requestedAt: new Date(requestedAt) }]
-          : [{ subjectId: 'owed', requestedAt: new Date(requestedAt) }]
-      );
+          : [{ subjectId: 'owed', requestedAt: new Date(requestedAt) }];
+      });
       const service = new AccountErasureService({ query } as unknown as DataSource);
       await expect(service.exportJournal()).resolves.toEqual({
         completed: [{ digest: subjectDigest('x'), requestedAt }],
         pending: [{ subjectId: 'owed', requestedAt }],
+        // A completed job is known by its digest already; a pending one is hashed to match it.
+        successors: [
+          { digest: subjectDigest('x'), successorId: 'target-a' },
+          { digest: subjectDigest('owed'), successorId: 'target-b' },
+        ],
       });
-      for (const [sql] of query.mock.calls) {
+      for (const [sql] of query.mock.calls.filter(([q]) => !String(q).includes('successorId'))) {
         expect(sql).toContain('max("requestedAt")');
         expect(sql).toContain('GROUP BY "subjectId"');
       }

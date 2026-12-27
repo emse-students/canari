@@ -42,7 +42,7 @@ describe('a refusal of the server, in words', () => {
       ['rekey-first', m.vss_ref_rekey_first()],
       ['key-absent', m.vss_ref_key_lost()],
       ['device-mismatch', m.vss_ref_key_lost()],
-      ['locked', m.vss_ref_locked()],
+      ['locked', m.vss_ref_space_closed()],
     ];
     for (const [code, text] of cases) expect(spaceFailure(new VssError(code))).toBe(text);
     // A failure with no code stays the generic retry: only a transport failure is worth one.

@@ -320,6 +320,21 @@ export async function countSeatsTaken(
   formId: string,
   exceptUserId?: string | null
 ): Promise<number> {
-  const answers = await manager.count(Submission, { where: seatHoldingWhere(formId) });
+  // The SUM of seats (migration 255, `seats-and-early-bird.ts`), never a count of rows.
+  const answers = (await manager.sum(Submission, 'seats', seatHoldingWhere(formId))) ?? 0;
   return answers + (await countLiveSeatHolds(manager, formId, exceptUserId));
+}
+
+/**
+ * {@link seatHoldingWhere} as a SQL predicate over submissions aliased `alias`: the SAME five
+ * branches and the same hold cutoff ({@link PENDING_HOLD_CUTOFF_SQL}), for the statements that
+ * cannot use a TypeORM `where` (the event reminder's due scan reads the people a form registered).
+ * ONE definition of "holds a seat" in two spellings; `seat-hold-sql.integration.spec.ts` runs both
+ * over every status and fails when they disagree. `alias` is an identifier chosen by the caller,
+ * never user input.
+ */
+export function seatHoldingSql(alias: string): string {
+  return `(${alias}."paymentStatus" IN ('paid', 'free', 'pending_cash')
+    OR (${alias}."paymentStatus" IN ('pending', 'payment_due')
+        AND ${alias}."paymentRequestedAt" > ${PENDING_HOLD_CUTOFF_SQL}))`;
 }

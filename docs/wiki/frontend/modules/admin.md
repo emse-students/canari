@@ -104,13 +104,14 @@ database, legacy cotisations - configure or inspect, nothing waits there):
 | `profile-corrections` | `profile_correction_requests.status = 'pending'` (an `applying` claim is in an admin's hands) | a global admin only | - |
 | `moderation` | `content_reports.status = 'pending'` (not reviewed, not dismissed) | a global admin (all) or a content moderator (`isContentModerator`) | `reportInBdeScopeSql` - what the queue page lists for that moderator |
 | `agenda` | `association_calendar_events.status = 'pending'` | a global admin ONLY for an event no active manager holds (`eventHasManagerSql`, owner 2026-12-16, [decision](../../decisions/2026-12-16/global-admin-agenda-badge-only-without-a-manager.md); the page lists all), or an event validator (`isUserBdeAdmin`) | `holdsBdeAgendaRightOverSql` - each event's own `canValidate` |
+| `association-requests` | `association_creation_requests.status = 'pending'` (the decision queue of [association-creation-requests](../../association-creation-requests.md)) | a BDE's `MANAGE_ASSO` holder for the requests of their BDE, a global admin only for a BDE nobody manages (`REQUEST_MAY_DECIDE_SQL`, the queue page's own predicate); absent for a student who only filed one | `MAY_DECIDE` - the one decider predicate; told by `AdminQueueSignal` to the same two arms |
 | `alumni-duplicates` | core's `alumni_duplicate_flags` row not `resolvedAt`, with NO live `alumni_merges` row that is MARKED or completed (`alumniDuplicatePendingSql`: a merge only requested - the editor write interrupted - removes nothing; a cancelled mark brings it back) | a global admin only | - |
 
 The predicates are one fragment each (`apps/social-service/src/admin-queues/admin-queue-sql.ts`),
 read by the counts, the bell gates and the announcement alike.
 
 **The counts: `GET /api/moderation/admin-queues`** (`AdminQueuesController`) answers
-`{ counts: { agenda?, moderation?, 'profile-corrections'?, 'alumni-duplicates'? } }` from the queues' own rows in ONE
+`{ counts: { agenda?, moderation?, 'profile-corrections'?, 'alumni-duplicates'?, 'association-requests'? } }` from the queues' own rows in ONE
 statement, at every read - no counter is kept, so a count is right after a reload, on another device,
 and the moment another admin handles an item. Open to every signed-in caller; a queue the caller
 cannot act on is ABSENT (a member with no tier gets `{}`), never zero, so the route tells nobody the
@@ -283,7 +284,7 @@ and a change of who governs what (an audience edit, a permission bit granted or 
 
 **Content-free**: the push carries the key only (`social_admin_profile_correction`,
 `social_admin_report`, `social_admin_alumni_duplicate`), composed on the device from fixed sentences; the `full` mode's legacy title
-and body name nobody either, and the `wake` mode (`push_mode`) applies as to every push. No switch
+and body name nobody either, and every push is a wake since 2026-12-24 (no `push_mode` switch). No switch
 silences them (category `null`, never counted by the daily cap). Floor `1.7.1`
 (`ADMIN_QUEUE_NOTICE_MIN_CLIENT_VERSION`): no older build is served or pushed either type.
 
@@ -392,7 +393,7 @@ Two access lists (named readers, document reviewers), one tab each, with a per-c
 `GET /api/associations/admin/catalogue?type=&q=&after=&limit=` (`AdminAssociationsController`, guarded
 `NginxAuthGuard` + `GlobalAdminGuard` + a per-user throttle), never the reader's directory. A BDE is
 refused here: its `MANAGE_ASSO` creates through `POST /associations`, in its own campus
-([association-permissions](../../association-permissions.md#creating-an-entity-two-routes-two-tiers)).
+([association-permissions](../../association-permissions.md#creating-an-entity-three-routes-three-tiers)).
 
 - **The grid offers the `everyone` box to institutions only** (taken by the lead under the owner's
   absence rule, 2026-11-15, reversible): the server refuses that rule on an association or a list for
@@ -548,7 +549,7 @@ Every change to a setting above leaves a durable row (migration 045, `platform_c
 field, old value, new value, time), one per field whose value really changed, written in the SAME
 transaction as the `platform_config` UPDATE (`PlatformService.updateConfig`); the "from" is read
 under a row lock inside it, and a PATCH that changes nothing writes nothing. The WARN lines stay, but
-they are lost at a deploy and this is not: it is how a flip such as `push_mode` `wake` -> `full` is
+they are lost at a deploy and this is not: it is how a flip such as `calls_mode` `off` -> `audio` is
 dated and attributed afterwards. `GET /api/users/admin/platform/journal` (global admin) serves it
 newest first in keyset pages on `(at, id)` (`{ rows, next }`, the cursor of the admin-flag journal),
 and `/admin/platform` lists it at the bottom ("Historique des réglages": who, field, from, to, when;

@@ -231,14 +231,9 @@ export class PostsController {
   @Get('reach-options/:associationId')
   listInstitutionReachOptions(
     @Param('associationId') associationId: string,
-    @Headers('x-user-id') xUserId: string,
-    @Headers('x-global-admin') xGlobalAdmin?: string
+    @Headers('x-user-id') xUserId: string
   ) {
-    return this.service.listInstitutionReachOptions(
-      associationId,
-      xUserId,
-      xGlobalAdmin === 'true'
-    );
+    return this.service.listInstitutionReachOptions(associationId, xUserId);
   }
 
   /**
@@ -331,9 +326,7 @@ export class PostsController {
     assertCreateKindShape(body);
     const isGlobalAdmin = xGlobalAdmin === 'true';
     if (body.associationId) {
-      const canPost = await this.associationsService.canPostAs(xUserId, body.associationId, {
-        isGlobalAdmin,
-      });
+      const canPost = await this.associationsService.canPostAs(xUserId, body.associationId);
       if (!canPost) {
         throw new BadRequestException(postAreaRefusal('POST_AS_ASSOCIATION_ROLE_REQUIRED'));
       }
@@ -566,9 +559,7 @@ export class PostsController {
     // Speaking for an association is the right posts need, asked BEFORE anything is written: an
     // older server would have ignored the field and published under the person's own name.
     if (body.associationId) {
-      const canPost = await this.associationsService.canPostAs(xUserId, body.associationId, {
-        isGlobalAdmin,
-      });
+      const canPost = await this.associationsService.canPostAs(xUserId, body.associationId);
       if (!canPost) {
         throw new ForbiddenException(postAreaRefusal('COMMENT_AS_ASSOCIATION_FORBIDDEN'));
       }

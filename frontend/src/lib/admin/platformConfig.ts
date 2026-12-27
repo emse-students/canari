@@ -15,7 +15,6 @@ import type {
   LivesMode,
   MailMode,
 } from '$lib/utils/appVersion';
-import type { PushMode } from '$lib/admin/pushMode';
 import type { RetentionAdminKey } from '$lib/legal/retention';
 import { Log } from '$lib/utils/Log';
 
@@ -28,7 +27,6 @@ export type PlatformConfig = {
   paymentProvider: PaymentProviderChoice;
   callsMode: CallsMode;
   livesMode: LivesMode;
-  pushMode: PushMode;
   checkpointSkipMode: CheckpointSkipMode;
   callAnswerUnlockMode: CallAnswerUnlockMode;
   mailMode: MailMode;
@@ -53,7 +51,6 @@ export const PLATFORM_OWNED_FIELDS = {
     'callAnswerUnlockMode',
   ],
   data: [
-    'pushMode',
     'mediaMaxMb',
     'retentionReelDays',
     'retentionLiveReplayDays',

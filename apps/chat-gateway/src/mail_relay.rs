@@ -35,10 +35,170 @@ use axum::{
 use futures::{sink::SinkExt, stream::StreamExt};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
+use tokio::sync::mpsc;
 
 use crate::handlers::{SocketEnd, admit_origin, classify_socket_error, socket_token};
 use crate::models::{TokenRejection, decode_access_claims};
 use crate::state::AppState;
+
+/// When this process started, forced when the relay starts (`report_startup_lookup`).
+/// It dates every name-lookup failure, so a deploy yields the time to the first resolution.
+static PROCESS_START: std::sync::LazyLock<Instant> = std::sync::LazyLock::new(Instant::now);
+
+/// Whole seconds since the process started (the clock is forced at startup).
+pub fn seconds_since_start() -> u64 {
+    PROCESS_START.elapsed().as_secs()
+}
+
+/// Seconds since start of the last SUCCESSFUL upstream lookup, plus one; 0 means none yet. It
+/// separates "never resolved since boot" (resolver or publication not ready) from "resolved, then
+/// failed" (a flap), which the lookup error alone cannot tell apart.
+static LAST_LOOKUP_OK: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Records a successful lookup at `secs` since start in `marker`.
+pub fn note_lookup_ok_in(marker: &std::sync::atomic::AtomicU64, secs: u64) {
+    marker.store(secs + 1, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Records a successful lookup now, in the process-wide marker.
+pub fn note_lookup_ok(secs: u64) {
+    note_lookup_ok_in(&LAST_LOOKUP_OK, secs);
+}
+
+/// Words for the lookup history behind a failure: never resolved since boot, or the last success.
+pub fn lookup_history(last_ok_plus_one: u64, now: u64) -> String {
+    match last_ok_plus_one {
+        0 => "no lookup has succeeded since the process started".to_string(),
+        n => format!(
+            "the last lookup succeeded {} s ago",
+            now.saturating_sub(n - 1)
+        ),
+    }
+}
+
+/// The host of an `http(s)://host[:port]/...` URL, the control name of the startup report. A
+/// bracketed IPv6 literal is returned without its brackets.
+pub fn host_of_url(url: &str) -> Option<&str> {
+    let rest = url.split_once("://")?.1;
+    let authority = rest.split(['/', '?']).next()?;
+    let hostport = authority.rsplit('@').next()?;
+    let host = match hostport.strip_prefix('[') {
+        Some(v6) => v6.split(']').next()?,
+        None => hostport.split(':').next()?,
+    };
+    (!host.is_empty()).then_some(host)
+}
+
+/// What the control lookup of the startup report concluded.
+#[derive(Debug, PartialEq, Eq)]
+pub enum ControlVerdict {
+    /// No control name configured.
+    NoControl,
+    /// An IP literal or `localhost`: the embedded resolver is not involved, so no verdict.
+    NotAName,
+    /// The control name resolved: the resolver is up, the upstream name is the missing one.
+    Resolves,
+    /// The control name failed too: the resolver itself is not ready.
+    ResolverNotReady,
+}
+
+/// What the startup report found.
+#[derive(Debug, PartialEq, Eq)]
+pub enum StartupVerdict {
+    Resolved,
+    Unresolved(ControlVerdict),
+}
+
+/// True when `host` is an IP literal or `localhost`, which no resolver answers.
+pub fn control_is_not_a_name(host: &str) -> bool {
+    host.eq_ignore_ascii_case("localhost") || host.parse::<std::net::IpAddr>().is_ok()
+}
+
+/// Why dialling the upstream failed, classified at the call: the name lookup (getaddrinfo, e.g.
+/// "Name or service not known") or the TCP connect to a resolved address. Never read from text.
+#[derive(Debug)]
+pub enum DialError {
+    Lookup(std::io::Error),
+    Connect(std::io::Error),
+}
+
+/// Resolves the upstream, then connects to the first address that answers. Two steps so the
+/// failure kind is a type, not a message (production 1.12.2 deploy: lookups failed for ~5 min
+/// after the container started, backlog p2-mail-relay-dns-fails-at-boot).
+pub async fn dial_upstream(upstream: &Upstream) -> Result<TcpStream, DialError> {
+    dial_upstream_marking(upstream, &LAST_LOOKUP_OK).await
+}
+
+/// [`dial_upstream`] writing its lookup success into `marker`, so a test owns its marker.
+pub async fn dial_upstream_marking(
+    upstream: &Upstream,
+    marker: &std::sync::atomic::AtomicU64,
+) -> Result<TcpStream, DialError> {
+    let addrs: Vec<std::net::SocketAddr> =
+        tokio::net::lookup_host((upstream.host.as_str(), upstream.port))
+            .await
+            .map_err(DialError::Lookup)?
+            .collect();
+    note_lookup_ok_in(marker, seconds_since_start());
+    TcpStream::connect(&addrs[..])
+        .await
+        .map_err(DialError::Connect)
+}
+
+/// ONE lookup of the upstream at gateway start, no loop: INFO with the count of addresses on
+/// success, WARN with the error on failure, both dated. On failure it also resolves `control`, a
+/// DNS name of our own estate answered by the same embedded resolver: if that resolves, the
+/// resolver is up and the upstream NAME is what is missing (not published, or refused upstream of
+/// the resolver); if it fails too, the resolver itself is not ready. An IP or `localhost` control
+/// gives no verdict. Returns what it concluded; a report, never a gate - a mail relay detail must
+/// not be able to fail a release.
+pub async fn report_startup_lookup(upstream: &Upstream, control: Option<&str>) -> StartupVerdict {
+    let _ = seconds_since_start();
+    tracing::debug!("[mail-relay] startup lookup of {upstream}");
+    match tokio::net::lookup_host((upstream.host.as_str(), upstream.port)).await {
+        Ok(addrs) => {
+            note_lookup_ok(seconds_since_start());
+            tracing::info!(
+                "[mail-relay] startup lookup: {upstream} resolves to {} address(es), {} s after start",
+                addrs.count(),
+                seconds_since_start()
+            );
+            StartupVerdict::Resolved
+        }
+        Err(e) => {
+            let (verdict, says) = match control {
+                None => (
+                    ControlVerdict::NoControl,
+                    "no control name configured".to_string(),
+                ),
+                Some(name) if control_is_not_a_name(name) => (
+                    ControlVerdict::NotAName,
+                    format!("control {name} is an IP or local name, no verdict"),
+                ),
+                Some(name) => match tokio::net::lookup_host((name, 80)).await {
+                    Ok(_) => (
+                        ControlVerdict::Resolves,
+                        format!(
+                            "control name {name} RESOLVES (the resolver is up, the upstream name is the missing one)"
+                        ),
+                    ),
+                    Err(ce) => (
+                        ControlVerdict::ResolverNotReady,
+                        format!(
+                            "control name {name} did NOT resolve either ({ce}): the resolver is not ready"
+                        ),
+                    ),
+                },
+            };
+            tracing::warn!(
+                "[mail-relay] startup lookup: {upstream} did NOT resolve, {} s after start: {e} (kind {:?}); {says}",
+                seconds_since_start(),
+                e.kind()
+            );
+            StartupVerdict::Unresolved(verdict)
+        }
+    }
+}
 
 // ── The caps, in one place ───────────────────────────────────────────────────────────────────────
 
@@ -515,6 +675,34 @@ pub struct MailRelay {
     /// test learns that a connection's task ENDED (a proof), instead of polling for a free place
     /// against a clock. `notify_one` keeps a permit when nobody waits yet, so no signal is lost.
     freed: tokio::sync::Notify,
+    /// The open sockets, by `"account:mail"`, so the ONE suspension signal reaches them like the chat
+    /// sockets ([`crate::state::close_sockets_of_suspended`], [`crate::suspended`]): each holds the
+    /// receiving end of the sender registered here ([`SocketSlot`]).
+    pub sockets: crate::state::ConnectedUsers,
+    next_socket: std::sync::atomic::AtomicU64,
+}
+
+/// One open socket's entry in [`MailRelay::sockets`]: the receiving end of the order channel, and
+/// the removal of the entry when the socket's task ends, whatever the cause.
+struct SocketSlot {
+    relay: Arc<MailRelay>,
+    key: String,
+    id: u64,
+    /// Held so the channel never reads as closed while the socket runs.
+    _tx: mpsc::Sender<String>,
+    orders: mpsc::Receiver<String>,
+}
+
+impl Drop for SocketSlot {
+    fn drop(&mut self) {
+        let mut map = self.relay.sockets.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(held) = map.get_mut(&self.key) {
+            held.remove(&self.id);
+            if held.is_empty() {
+                map.remove(&self.key);
+            }
+        }
+    }
 }
 
 /// A held place: given back when dropped, whether the socket ran or was never upgraded.
@@ -560,6 +748,30 @@ impl MailRelay {
             accounts: Mutex::new(HashMap::new()),
             refusals: crate::log_repeat::RepeatCounter::new(4_096),
             freed: tokio::sync::Notify::new(),
+            sockets: Arc::new(Mutex::new(HashMap::new())),
+            next_socket: std::sync::atomic::AtomicU64::new(0),
+        }
+    }
+
+    /// Registers one open socket of `account` where the suspension signal can reach it.
+    fn register_socket(self: &Arc<Self>, account: &str) -> SocketSlot {
+        let (tx, orders) = mpsc::channel(1);
+        let id = self
+            .next_socket
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let key = format!("{account}:mail");
+        self.sockets
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .entry(key.clone())
+            .or_default()
+            .insert(id, tx.clone());
+        SocketSlot {
+            relay: self.clone(),
+            key,
+            id,
+            _tx: tx,
+            orders,
         }
     }
 
@@ -752,17 +964,24 @@ pub async fn mail_relay_handler(
     let Some(token) = socket_token(&headers, params.token.as_deref()) else {
         return (StatusCode::UNAUTHORIZED, "Missing auth token").into_response();
     };
-    let account = match decode_access_claims(&token, state.jwt_secret.as_bytes()) {
-        Ok(claims) => claims.sub,
-        Err(TokenRejection::NotAnAccessToken(kind)) => {
-            tracing::warn!("[mail-relay] refused: a '{kind}' token is not an access token");
-            return (StatusCode::UNAUTHORIZED, "Invalid parameters").into_response();
-        }
-        Err(TokenRejection::Invalid(e)) => {
-            tracing::debug!("[mail-relay] refused: {e}");
-            return (StatusCode::UNAUTHORIZED, "Invalid parameters").into_response();
-        }
-    };
+    let account =
+        match decode_access_claims(&token, &state.access_keys, crate::access_token::now_secs()) {
+            Ok(claims) => claims.sub,
+            Err(TokenRejection::NotAnAccessToken(kind)) => {
+                tracing::warn!("[mail-relay] refused: a '{kind}' token is not an access token");
+                return (StatusCode::UNAUTHORIZED, "Invalid parameters").into_response();
+            }
+            Err(TokenRejection::LegacyWindowClosed) => {
+                tracing::warn!(
+                    "[mail-relay] refused: an HS256 access token after the rolling window"
+                );
+                return (StatusCode::UNAUTHORIZED, "Invalid parameters").into_response();
+            }
+            Err(TokenRejection::Invalid(e)) => {
+                tracing::debug!("[mail-relay] refused: {e}");
+                return (StatusCode::UNAUTHORIZED, "Invalid parameters").into_response();
+            }
+        };
     let short = log_name(&account, params.cid.as_deref());
 
     // THE PLACE IS TAKEN BEFORE ANYTHING IS ASKED OF ANYONE: an account at a cap is refused
@@ -827,14 +1046,22 @@ pub async fn mail_relay_handler(
     // a status, never a socket that opens and dies. The stream travels in the upgrade callback, so
     // an upgrade that never completes closes it.
     let upstream = relay.upstream.clone();
-    let stream = match tokio::time::timeout(
-        UPSTREAM_CONNECT_DEADLINE,
-        TcpStream::connect((upstream.host.as_str(), upstream.port)),
-    )
-    .await
+    let stream = match tokio::time::timeout(UPSTREAM_CONNECT_DEADLINE, dial_upstream(&upstream))
+        .await
     {
         Ok(Ok(stream)) => stream,
-        Ok(Err(e)) => {
+        Ok(Err(DialError::Lookup(e))) => {
+            tracing::warn!(
+                "[mail-relay] {short}: the name of {upstream} did not resolve, {} s after the process started ({}): {e} - 502",
+                seconds_since_start(),
+                lookup_history(
+                    LAST_LOOKUP_OK.load(std::sync::atomic::Ordering::Relaxed),
+                    seconds_since_start()
+                )
+            );
+            return (StatusCode::BAD_GATEWAY, "Upstream unreachable").into_response();
+        }
+        Ok(Err(DialError::Connect(e))) => {
             tracing::warn!("[mail-relay] {short}: connect to {upstream} FAILED: {e} - 502");
             return (StatusCode::BAD_GATEWAY, "Upstream unreachable").into_response();
         }
@@ -851,7 +1078,8 @@ pub async fn mail_relay_handler(
     ws.max_frame_size(SOCKET_READ_CEILING_BYTES)
         .max_message_size(SOCKET_READ_CEILING_BYTES)
         .on_upgrade(move |socket| async move {
-            pipe(socket, stream, &relay, &account, purpose, short).await;
+            let slot = relay.register_socket(&account);
+            pipe(socket, stream, &relay, &account, purpose, short, slot).await;
             drop(place);
         })
 }
@@ -914,6 +1142,8 @@ pub enum RelayEnd {
     UpstreamClosed,
     /// Nothing crossed for the idle deadline: ordinary, the relay ended it before nginx would.
     Idle,
+    /// The account was suspended while the socket was open: ended with 4403 `ACCOUNT_SUSPENDED`.
+    Suspended,
     /// The connection carried its byte cap.
     ByteCap,
     /// The account moved its byte budget over the rolling window, on this and its other connections.
@@ -950,6 +1180,7 @@ async fn pipe(
     account: &str,
     purpose: RelayPurpose,
     short: String,
+    mut slot: SocketSlot,
 ) {
     let max_bytes = relay.max_bytes;
     let idle_after = relay.idle;
@@ -1068,12 +1299,24 @@ async fn pipe(
                 cause = "idle deadline".into();
                 break RelayEnd::Idle;
             }
+            order = slot.orders.recv() => {
+                // The slot holds a sender, so the channel cannot read closed: `None` is a defect.
+                if order.as_deref() == Some(crate::state::CLOSE_ACCOUNT_SUSPENDED) {
+                    tracing::info!(
+                        "[suspension] closing the mail relay socket of {short} - its account is suspended"
+                    );
+                    cause = "account suspended".into();
+                    break RelayEnd::Suspended;
+                }
+                tracing::warn!("[mail-relay] {short}: an unknown order {order:?} on the socket's channel - ignored");
+            }
         }
     };
 
     // The client is told WHY by a close code it classifies on (`close_code`); a client that left
     // is told nothing. The upstream's half is shut either way.
     let code = match end {
+        RelayEnd::Suspended => Some(crate::state::SUSPENDED_CLOSE_CODE),
         RelayEnd::ClientClosed | RelayEnd::ClientFault | RelayEnd::ClientVanished => None,
         RelayEnd::UpstreamClosed => Some(close_code::UPSTREAM_CLOSED),
         RelayEnd::Idle => Some(close_code::IDLE),
@@ -1084,10 +1327,16 @@ async fn pipe(
         RelayEnd::TooLarge => Some(close_code::TOO_LARGE),
     };
     if let Some(code) = code {
+        // The suspension close carries its reason text (the client keys on the code, as on /api/ws).
+        let reason = if end == RelayEnd::Suspended {
+            crate::state::SUSPENDED_CLOSE_REASON
+        } else {
+            ""
+        };
         let _ = ws_tx
             .send(Message::Close(Some(CloseFrame {
                 code,
-                reason: "".into(),
+                reason: reason.into(),
             })))
             .await;
     }
@@ -1108,7 +1357,10 @@ async fn pipe(
         relay.byte_budget_window.as_secs()
     );
     match end {
-        RelayEnd::ClientClosed | RelayEnd::UpstreamClosed | RelayEnd::Idle => {
+        RelayEnd::ClientClosed
+        | RelayEnd::UpstreamClosed
+        | RelayEnd::Idle
+        | RelayEnd::Suspended => {
             tracing::info!("{line}")
         }
         RelayEnd::ByteCap

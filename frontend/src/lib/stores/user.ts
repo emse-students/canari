@@ -5,6 +5,7 @@ import { forgetReaderCaches, registerPerReaderCache, SharedCache } from '$lib/ut
 import { setCurrentUserId, setGlobalAdmin, setFeedAudience } from '$lib/stores/userState.svelte';
 import { coreUrl } from '$lib/utils/apiUrl';
 import { refusalOrigin, type ResponseOrigin } from '$lib/utils/apiJson';
+import { refusalFromResponse } from '$lib/utils/apiRefusalError';
 import { decodeTokenClaims } from '$lib/utils/jwtClaims';
 import { clearLocalDrafts } from '$lib/utils/localDraftErase';
 import { clearWorkspaceSnapshots } from '$lib/utils/chat/workspaceSnapshot';
@@ -508,7 +509,8 @@ export async function updateMyProfile(data: {
     body: JSON.stringify(data),
   });
   if (!res.ok) {
-    throw new Error(`Failed to update profile (${res.status})`);
+    // Typed, so the owed-writes base can tell a verdict (400) from a server that is down (5xx).
+    throw await refusalFromResponse(res, `update profile refused (${res.status})`);
   }
   const profile = (await res.json()) as UserProfile;
   invalidateMyProfile(profile);

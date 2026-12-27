@@ -1,3 +1,4 @@
+mod access_token;
 mod addressing;
 mod audience;
 mod census;
@@ -150,18 +151,24 @@ async fn main() {
         }
     };
 
-    // JWT Secret
-    let jwt_secret = match std::env::var("JWT_SECRET") {
-        Ok(s) if !s.is_empty() => {
-            tracing::info!("JWT_SECRET configured ({} chars)", s.len());
-            s
-        }
-        Ok(_) => {
-            tracing::error!("JWT_SECRET is empty");
-            std::process::exit(1);
-        }
-        Err(_) => {
-            tracing::error!("JWT_SECRET missing. Generate with: openssl rand -hex 32");
+    // The HS256 window's secret, read ONLY to verify an HS256 access token while the rolling window
+    // is open (`access_token::AccessKeys`): empty is fine once the window is closed, and a window
+    // that is open with no secret is refused by `AccessKeys::from_env` below.
+    let jwt_secret = std::env::var("JWT_SECRET").unwrap_or_default();
+    if jwt_secret.is_empty() {
+        tracing::info!("JWT_SECRET is not set: no HS256 access token is verified (window closed)");
+    } else {
+        tracing::info!(
+            "JWT_SECRET configured ({} chars), read for the HS256 window only",
+            jwt_secret.len()
+        );
+    }
+    // The guest-token and usage secrets, each its own (docs/wiki/access-token-keys.md): refused at
+    // boot when missing, so a gateway never derives a key from nothing or from `JWT_SECRET`.
+    let derived_secrets = match state::DerivedSecrets::from_env() {
+        Ok(secrets) => secrets,
+        Err(e) => {
+            tracing::error!("{e}. Generate each with: openssl rand -hex 32");
             std::process::exit(1);
         }
     };
@@ -223,7 +230,17 @@ async fn main() {
             None
         }
     };
-    let mut app_state = AppState::new(redis_client.clone(), jwt_secret, audience);
+    // The keys an access token is verified with (docs/wiki/sessions.md, "Access tokens are signed
+    // with a private key"): refused at boot when this estate could verify nothing.
+    let access_keys =
+        match access_token::AccessKeys::from_env(&jwt_secret, access_token::now_secs()) {
+            Ok(keys) => keys,
+            Err(e) => {
+                tracing::error!("{e}");
+                std::process::exit(1);
+            }
+        };
+    let mut app_state = AppState::new(redis_client.clone(), derived_secrets, access_keys, audience);
     app_state.upgrade_origins = origin::UpgradeOrigins::parse(&allow_origin);
     app_state.catchup = core_suspensions.clone();
     if app_state.upgrade_origins == origin::UpgradeOrigins::Wildcard {
@@ -279,6 +296,15 @@ async fn main() {
                 mail_relay::ACCOUNT_BYTE_BUDGET,
                 mail_relay::BYTE_BUDGET_WINDOW.as_secs()
             );
+            // Spawned: a report, never a delay of the start nor a gate on it.
+            let upstream = config.upstream.clone();
+            let control = env("CORE_SERVICE_URL")
+                .as_deref()
+                .and_then(mail_relay::host_of_url)
+                .map(str::to_owned);
+            tokio::spawn(async move {
+                let _ = mail_relay::report_startup_lookup(&upstream, control.as_deref()).await;
+            });
             app_state.mail_relay = Some(Arc::new(mail_relay::MailRelay::new(config)));
         }
         Err(refusal) => {
@@ -294,6 +320,7 @@ async fn main() {
         app_state.connected_users.clone(),
         app_state.session_caps.clone(),
         core_suspensions,
+        app_state.suspendable_sockets(),
     );
 
     // ── Anonymous census: one sample a minute, idempotent across replicas ─

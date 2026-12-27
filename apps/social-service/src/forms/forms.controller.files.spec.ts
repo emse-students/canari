@@ -5,7 +5,7 @@ import { contentDisposition } from '../common/content-disposition';
 
 /**
  * A FORM ANSWER'S FILE HAS ONE READER: A MANAGER OF ITS FORM. The download route asks
- * `assertFormManager` before it asks for a single byte, and serves the file with its own type, an
+ * `assertFormAnswersReader` before it asks for a single byte, and serves the file with its own type, an
  * `attachment` disposition and `nosniff`.
  */
 describe('FormsController - the file download', () => {
@@ -13,7 +13,7 @@ describe('FormsController - the file download', () => {
 
   function makeController(isManager: boolean) {
     const service: any = {
-      assertFormManager: jest.fn(() =>
+      assertFormAnswersReader: jest.fn(() =>
         isManager ? Promise.resolve({}) : Promise.reject(new ForbiddenException())
       ),
     };

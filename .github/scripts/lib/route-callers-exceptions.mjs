@@ -209,25 +209,11 @@ export const EXCEPTIONS = [
     route,
     category: 'built-ahead',
     callerSlice: 'slice 4 of docs/wiki/protocols/vss-referent-pc-slices.md (the gesture and the web opening)',
-    evidence: { file: 'docs/wiki/backlog.d/p2-vss-referents-on-a-pc.md', includes: `\`${route}\`` },
+    evidence: { file: 'docs/wiki/backlog.d/p2-vss-referents-on-a-pc-opening.md', includes: `\`${route}\`` },
     reason:
       'the pairing mailbox of a referent PC, built ahead of slice 4, which draws the QR and scans it',
   })),
   // --- a caller exists, but assembles the path where a text scan cannot join it ---
-  {
-    route: 'PUT /api/media/upload/session/:id/parts/:index',
-    category: 'built-indirectly',
-    evidence: { file: 'frontend/src/lib/utils/resumableUpload.ts', includes: '/parts/${i}' },
-    reason:
-      'the resumable upload sends each part through a port whose base (media.ts) is joined to this path in another file',
-  },
-  {
-    route: 'POST /api/media/upload/session/:id/complete',
-    category: 'built-indirectly',
-    evidence: { file: 'frontend/src/lib/utils/resumableUpload.ts', includes: '/complete`' },
-    reason:
-      'the resumable upload completes its session through the same port, base and path joined in two files',
-  },
   {
     route: 'POST /api/forms/:id/close',
     category: 'built-indirectly',

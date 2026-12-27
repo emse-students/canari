@@ -21,6 +21,7 @@ import {
   bookingAddedContent,
   bookingCancelledContent,
   bookingReminderContent,
+  eventReminderContent,
   bookingChangedContent,
   bookingNewContent,
   quietActivityContent,
@@ -57,6 +58,7 @@ import {
   liveWithdrawnContent,
   liveReinstatedContent,
   adminAlumniDuplicateContent,
+  alumniMergeDoneContent,
   communityNicknameReportContent,
   adminProfileCorrectionContent,
   adminReportContent,
@@ -144,10 +146,10 @@ describe('push content', () => {
       contentArg: 'Gala',
     });
     expect([titled.legacyTitle, titled.legacyBody]).toEqual([
-      'Claire vous a mentionné dans un live',
+      "Claire t'a mentionné dans un live",
       'Gala',
     ]);
-    expect(liveMentionContent('Claire', '').legacyBody).toBe('Appuyez pour rejoindre le live');
+    expect(liveMentionContent('Claire', '').legacyBody).toBe('Appuie pour rejoindre le live');
   });
 
   it("a live's title is the body of its push; without one, the fixed sentence (owner, 2026-11-07)", () => {
@@ -165,7 +167,7 @@ describe('push content', () => {
     expect(pushContentData(plain).contentArg).toBe('');
     expect([plain.legacyTitle, plain.legacyBody]).toEqual([
       'BDE est en live',
-      'Appuyez pour regarder',
+      'Appuie pour regarder',
     ]);
   });
 
@@ -461,11 +463,13 @@ describe('the legacy sentence and the Android resource say the same thing', () =
     ['social_admin_profile_correction', adminProfileCorrectionContent()],
     ['social_admin_report', adminReportContent()],
     ['social_admin_alumni_duplicate', adminAlumniDuplicateContent()],
+    ['social_alumni_merge_done', alumniMergeDoneContent()],
     ['social_community_nickname_report', communityNicknameReportContent()],
     ['social_booking_cancelled', bookingCancelledContent(ACTOR, '')],
     ['social_booking_withdrawn', bookingWithdrawnContent(ACTOR, '')],
     ['social_booking_added', bookingAddedContent(ACTOR, '')],
     ['social_booking_reminder', bookingReminderContent('')],
+    ['social_event_reminder', eventReminderContent('')],
     ['social_booking_changed', bookingChangedContent(ACTOR, '')],
     ['social_booking_removed', bookingRemovedContent(ACTOR, '')],
     ['social_booking_new', bookingNewContent(ACTOR, '')],
@@ -490,6 +494,21 @@ describe('the legacy sentence and the Android resource say the same thing', () =
 
     expect(declared.length).toBeGreaterThan(3);
     expect(declared.filter((key) => !PAIRS.some(([k]) => k === key))).toEqual([]);
+  });
+
+  /**
+   * THE ONE PUSH STILL SENT IN FULL TO A WAKE-CAPABLE DEVICE: it is untraced, so chat-delivery stores no
+   * envelope (an envelope row has a time). What leaves is therefore pinned VERBATIM here; a change of
+   * these words, or a second untraced sender, must either stay this neutral or become a wake.
+   */
+  it('pins the untraced activity push to its exact neutral words, the only full push a wake device gets', () => {
+    expect(quietActivityContent()).toEqual({
+      key: 'social_quiet_activity',
+      actorName: '',
+      arg: '',
+      legacyTitle: 'Nouvelle activité',
+      legacyBody: "Ouvre l'app pour la voir.",
+    });
   });
 
   it('says nothing of the matter: no VSS, report or referent word in the payload (owner, 2026-12-19)', () => {
@@ -620,7 +639,7 @@ describe('form reminders name who and what (owner, 2026-11-17)', () => {
     expect(soon.legacyBody).toContain('Gala');
     expect(soon.actorName).toBe('BDE');
     expect(formOpeningSoonContent().legacyBody).toBe(
-      'Un formulaire que vous suivez ouvre dans 5 minutes !'
+      'Un formulaire que tu suis ouvre dans 5 minutes !'
     );
     expect(formOpenContent().actorName).toBe('');
   });

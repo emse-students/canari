@@ -329,6 +329,7 @@ test-ci-scripts: lint-ci-scripts
 	@bash .github/scripts/tests/ceiling.test.sh
 	@bash .github/scripts/tests/apt-install.test.sh
 	@bash .github/scripts/tests/workflow-expressions.test.sh
+	@bun .github/scripts/tests/messages-no-duplicate-keys.test.mjs
 	@bun .github/scripts/tests/action-pins.test.mjs
 	@bun .github/scripts/tests/app-token-permissions.test.mjs
 	@bun .github/scripts/tests/image-digest-pins.test.mjs
@@ -341,6 +342,7 @@ test-ci-scripts: lint-ci-scripts
 	@bun .github/scripts/tests/packed-body-copies.test.mjs
 	@bash .github/scripts/tests/compose-wiring.test.sh
 	@bash .github/scripts/tests/compose-logging.test.sh
+	@bash .github/scripts/tests/authentik-compose-params.test.sh
 	@bun .github/scripts/tests/image-user.test.mjs
 	@bun .github/scripts/tests/social-service-tz.test.mjs
 	@bun .github/scripts/tests/image-prod-deps.test.mjs
@@ -424,6 +426,9 @@ test-ci-scripts: lint-ci-scripts
 	@bun .github/scripts/tests/image-scan-allowlist.test.mjs
 	@bash .github/scripts/tests/host-update-report.test.sh
 	@bash .github/scripts/tests/backup-report.test.sh
+	@bash .github/scripts/tests/backup-restore-test.test.sh
+	@bash .github/scripts/tests/backup-encryption.test.sh
+	@bash .github/scripts/tests/backup-recipient-install.test.sh
 	@bash .github/scripts/tests/backup-retention.test.sh
 	@bash .github/scripts/tests/backup-sources.test.sh
 	@bun .github/scripts/tests/no-nul-in-source.test.mjs
@@ -474,6 +479,7 @@ test-ci-scripts: lint-ci-scripts
 	@bash .github/scripts/tests/bench-observables.test.sh
 	@bash .github/scripts/tests/ios-extensions.test.sh
 	@bun .github/scripts/tests/ios-compile-job.test.mjs
+	@bun .github/scripts/tests/macos-never-started-rerun.test.mjs
 	@bash .github/scripts/swift-syntax.sh
 	@bash .github/scripts/tests/swift-syntax.test.sh
 	@bun .github/scripts/tests/testflight-build-present.test.mjs
@@ -489,6 +495,7 @@ test-ci-scripts: lint-ci-scripts
 	@bun test tools/sfu-e2ee-probe
 	@bun test tools/cas-pin-probe
 	@bun test tools/transcription-assets
+	@bun test tools/web-build-hashes
 
 # THE 158 SCRIPTS THAT PRODUCE EVERY CAMPAIGN VERDICT ARE LINTED HERE, and were linted by nothing at
 # all until 2026-09-07. `bun run lint` is scoped to `frontend/`; this recipe ran the self-tests and
@@ -567,6 +574,8 @@ test-harness:
 	@bun tools/cross-client-harness/archive/selector-selftest.mjs
 	@bun tools/cross-client-harness/archive/purgedevices-selftest.mjs
 	@bun tools/cross-client-harness/archive/caption-selftest.mjs
+	@bun tools/cross-client-harness/archive/click-recorder-selftest.mjs
+	@bun tools/cross-client-harness/archive/open-aim-selftest.mjs
 	@bun tools/cross-client-harness/archive/picker-selftest.mjs
 	@bun tools/cross-client-harness/archive/names-selftest.mjs
 	@bun tools/cross-client-harness/archive/ownedpaths-selftest.mjs

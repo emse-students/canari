@@ -15,6 +15,8 @@ import { AssociationsService } from './associations.service';
 /** What `buildVaultMarkers` in `frontend/src/lib/associations/vaultCrypto.ts` emits today. */
 const SALT = 'a8f1c0de-1234-4bcd-89ef-0123456789ab';
 const VAULT_KEY = 'f'.repeat(64);
+/** A platform admin reads every association's public documents; the scoped readers are tested below. */
+const ADMIN = { userId: 'admin', isGlobalAdmin: true };
 
 interface DocRow {
   id: string;
@@ -49,8 +51,15 @@ function makeService(docs: DocRow[], vaultKey: string | null = VAULT_KEY) {
   const docRepo = {
     // The listing asks for `visibility: 'public'`; the seeded rows are filtered the same way so
     // a test row marked private cannot leak into the result by accident.
-    find: jest.fn(({ where }: { where: { visibility: string } }) =>
-      Promise.resolve(docs.filter((d) => d.visibility === where.visibility))
+    find: jest.fn(
+      ({ where }: { where: { visibility: string; associationId?: { value: string[] } } }) =>
+        Promise.resolve(
+          docs.filter(
+            (d) =>
+              d.visibility === where.visibility &&
+              (!where.associationId || where.associationId.value.includes(d.associationId))
+          )
+        )
     ),
   };
   const assoRepo = {
@@ -89,7 +98,10 @@ function makeService(docs: DocRow[], vaultKey: string | null = VAULT_KEY) {
   );
   // The logger is private and the accusing warning is half of the fix, so it is asserted rather
   // than left to the console.
-  (service as unknown as { logger: { warn: unknown } }).logger = { warn };
+  (service as unknown as { logger: { warn: unknown; debug: unknown } }).logger = {
+    warn,
+    debug: jest.fn(),
+  };
   return { service, warn };
 }
 
@@ -98,7 +110,7 @@ describe('AssociationsService.listReviewerDocuments', () => {
     // THE REGRESSION. A parenthesis marker is what every production row carries.
     const { service } = makeService([doc()]);
 
-    const groups = await service.listReviewerDocuments();
+    const groups = await service.listReviewerDocuments(ADMIN);
 
     expect(groups).toHaveLength(1);
     expect(groups[0].associationName).toBe('Les Rootz');
@@ -108,7 +120,7 @@ describe('AssociationsService.listReviewerDocuments', () => {
   it('lists a public document written before the format changed', async () => {
     const { service } = makeService([doc({ description: `[s:${SALT}]` })]);
 
-    const groups = await service.listReviewerDocuments();
+    const groups = await service.listReviewerDocuments(ADMIN);
 
     expect(groups[0].documents).toHaveLength(1);
   });
@@ -119,8 +131,8 @@ describe('AssociationsService.listReviewerDocuments', () => {
     const { service: current } = makeService([doc()]);
     const { service: legacy } = makeService([doc({ description: `[s:${SALT}]` })]);
 
-    const [a] = await current.listReviewerDocuments();
-    const [b] = await legacy.listReviewerDocuments();
+    const [a] = await current.listReviewerDocuments(ADMIN);
+    const [b] = await legacy.listReviewerDocuments(ADMIN);
 
     expect(a.documents[0].cek).toBe(b.documents[0].cek);
     expect(a.documents[0].cek).toHaveLength(64); // 32 bytes, hex
@@ -129,7 +141,7 @@ describe('AssociationsService.listReviewerDocuments', () => {
   it('withholds a document whose description carries no marker, and says so', async () => {
     const { service, warn } = makeService([doc({ description: 'Statuts' })]);
 
-    await expect(service.listReviewerDocuments()).resolves.toEqual([]);
+    await expect(service.listReviewerDocuments(ADMIN)).resolves.toEqual([]);
     expect(warn).toHaveBeenCalledWith(expect.stringContaining('no CEK salt marker'));
   });
 
@@ -139,20 +151,59 @@ describe('AssociationsService.listReviewerDocuments', () => {
       doc({ description: `(s:${SALT})(pw:${'0'.repeat(32)})` }),
     ]);
 
-    await expect(service.listReviewerDocuments()).resolves.toEqual([]);
+    await expect(service.listReviewerDocuments(ADMIN)).resolves.toEqual([]);
     expect(warn).toHaveBeenCalledWith(expect.stringContaining('password-protected'));
   });
 
   it('withholds every document of an association with no vault key, and says so', async () => {
     const { service, warn } = makeService([doc()], null);
 
-    await expect(service.listReviewerDocuments()).resolves.toEqual([]);
+    await expect(service.listReviewerDocuments(ADMIN)).resolves.toEqual([]);
     expect(warn).toHaveBeenCalledWith(expect.stringContaining('no vault key'));
   });
 
   it('never reads a private document', async () => {
     const { service } = makeService([doc({ id: 'doc-2', visibility: 'private' })]);
 
-    await expect(service.listReviewerDocuments()).resolves.toEqual([]);
+    await expect(service.listReviewerDocuments(ADMIN)).resolves.toEqual([]);
+  });
+});
+
+/**
+ * OWNER, 2026-12-24 (decision 6): the cross-association reviewer listing is scoped to the reader's own
+ * reach. A platform admin and a holder of an explicit grant (platform-admin-given) read everything; a
+ * BDE super-admin with no grant reads the associations its BDE governs and no other.
+ */
+describe("AssociationsService.listReviewerDocuments - a reader's own reach", () => {
+  const BDE_READER = { userId: 'bde-star', isGlobalAdmin: false };
+
+  it('gives a BDE super-admin with no grant the documents of the associations its BDE governs only', async () => {
+    const { service } = makeService([doc(), doc({ id: 'doc-2', associationId: 'asso-elsewhere' })]);
+    jest.spyOn(service, 'isDocumentReviewer').mockResolvedValue(false);
+    const governed = jest.spyOn(service, 'associationsUnderBdeFlag').mockResolvedValue(['asso-1']);
+
+    const groups = await service.listReviewerDocuments(BDE_READER);
+
+    expect(governed).toHaveBeenCalledWith('bde-star', 64);
+    expect(groups.map((g) => g.associationId)).toEqual(['asso-1']);
+  });
+
+  it('gives a BDE super-admin governing nothing an empty listing, reading no document at all', async () => {
+    const { service } = makeService([doc()]);
+    jest.spyOn(service, 'isDocumentReviewer').mockResolvedValue(false);
+    jest.spyOn(service, 'associationsUnderBdeFlag').mockResolvedValue([]);
+
+    await expect(service.listReviewerDocuments(BDE_READER)).resolves.toEqual([]);
+  });
+
+  it('gives an explicit grant holder every association, and asks no BDE reach', async () => {
+    const { service } = makeService([doc(), doc({ id: 'doc-2', associationId: 'asso-1' })]);
+    jest.spyOn(service, 'isDocumentReviewer').mockResolvedValue(true);
+    const governed = jest.spyOn(service, 'associationsUnderBdeFlag');
+
+    const groups = await service.listReviewerDocuments({ userId: 'staff', isGlobalAdmin: false });
+
+    expect(groups).toHaveLength(1);
+    expect(governed).not.toHaveBeenCalled();
   });
 });

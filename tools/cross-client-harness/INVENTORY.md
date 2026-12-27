@@ -18,7 +18,7 @@ make a gesture as unfindable as leaving it out entirely.
 
 One GESTURE each, or the vocabulary a gesture is built from. An atom ends on a fact rather than a clock, reads before it acts so a second call is a read, and addresses the product structurally rather than by pixel or wording. See [`atoms.mjs`](atoms.mjs) for the contract and the grouped inventory.
 
-119 scripts.
+120 scripts.
 
 | script | what it is |
 |---|---|
@@ -96,6 +96,7 @@ One GESTURE each, or the vocabulary a gesture is built from. An atom ends on a f
 | `newgroup.mjs` | Creates a group conversation, and reports the surface that adds a member to it. |
 | `notif-bodies.mjs` | The exact bodies the native push code renders when it could NOT decrypt - one list for BOTH phones. |
 | `offlinerows.mjs` | THE OFFLINE AND DEGRADED-LINK ROWS OF THE 1.4.1 CAMPAIGN - OFF-3, OFF-5, NET-1..3, RM-8 - their |
+| `open-aim.mjs` | The click-and-prove loop of `openConversation`, with the page behind it injected so a self-test |
 | `overlay-probe.mjs` | THE ONE EXPRESSION THAT ANSWERS "what is covering the screen right now" - page source, kept PURE. |
 | `ownedpaths.mjs` | THE SET OF PATHS THE APPLICATION OWNS, READ FROM THE TREE, AND THE 404 RULE THAT FOLLOWS FROM IT. |
 | `phone-any.mjs` | THE PHONE A ROW DRIVES, CHOSEN BY `CANARI_PHONE` - `phone.mjs` (Android, the default) or |
@@ -263,7 +264,7 @@ One QUESTION each, composed of gestures, ending in a verdict in `results.ndjson`
 
 These test the HARNESS, not the product, and record nothing: they are the gated suite `make test-harness` runs. A failure here means an instrument is lying, which is worse than a failing row.
 
-74 scripts.
+76 scripts.
 
 | script | what it is |
 |---|---|
@@ -276,6 +277,7 @@ These test the HARNESS, not the product, and record nothing: they are the gated 
 | `archive/cc-selftest.mjs` | THE CC ROWS' OWN JUDGEMENTS, PINNED (`ccrows.mjs`). |
 | `archive/checks-selftest.mjs` | Asserts that every phase DECLARES the devices its scripts actually drive. |
 | `archive/classify-selftest.mjs` | THE CLASSIFIER, RUN OVER LINES WHOSE RIGHT BUCKET IS KNOWN. |
+| `archive/click-recorder-selftest.mjs` | THE CLICK RECORDER MUST NOT CALL A CLICK ON THE RIGHT ROW A MISS BECAUSE THE ROW WAS RE-RENDERED. |
 | `archive/commitreport-selftest.mjs` | Pins `commitreport.mjs`: the run's one read of the hourly commit report - campaign-owned groups |
 | `archive/consoleorigin-selftest.mjs` | Pins `consoleorigin.mjs` and its use in `report()`: a console line another origin emitted (the |
 | `archive/debris-selftest.mjs` | Asserts that the allowlist deciding what may be DESTROYED matches every name a runner mints, and |
@@ -313,6 +315,7 @@ These test the HARNESS, not the product, and record nothing: they are the gated 
 | `archive/lucide-selftest.mjs` | EVERY `.lucide-*` CLASS THIS RIG AIMS AT MUST BE ONE THE APPLICATION ACTUALLY RENDERS. |
 | `archive/names-selftest.mjs` | Pins `namesderive.mjs`: the counterpart helper answers for the pair and THROWS for anyone else. |
 | `archive/offline-selftest.mjs` | THE OFFLINE AND DEGRADED-LINK ROWS' OWN JUDGEMENTS, PINNED (`offlinerows.mjs`), AND THE TWO RIG |
+| `archive/open-aim-selftest.mjs` | `openConversation`'S AIM LOOP MUST NEVER HIDE A PRODUCT DEFECT OR PASS ON THE WRONG CONVERSATION. |
 | `archive/origin-selftest.mjs` | NO CHECK MAY SPELL THE APPLICATION'S ORIGIN. `SITE` IS WHERE THE ESTATE IS NAMED. |
 | `archive/ownedpaths-selftest.mjs` | Pins `ownedpaths.mjs`: a 404 outside the application's route/static set is a scanner's guess, a 404 |
 | `archive/phone-ios-selftest.mjs` | THE iPHONE ADAPTER KEEPS THE ANDROID PHONE'S CONTRACT - pinned with no phone, no WDA and no names.mjs. |
@@ -399,4 +402,4 @@ They live under `archive/` but they are NOT questions - they take no verdict. Ru
 
 ---
 
-338 scripts in total.
+341 scripts in total.

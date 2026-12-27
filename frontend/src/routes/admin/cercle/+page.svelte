@@ -24,6 +24,7 @@
   import PayoutFeeHint from '$lib/components/payments/PayoutFeeHint.svelte';
   import { m } from '$lib/paraglide/messages';
   import { membersOnlySaveRefusalMessage } from '$lib/associations/paymentRefusal';
+  import { adminElevationMessage } from '$lib/associations/adminElevationRefusal';
   import Button from '$lib/components/ui/Button.svelte';
   import Input from '$lib/components/ui/Input.svelte';
   import Picker from '$lib/components/ui/Picker.svelte';
@@ -36,6 +37,8 @@
   let ready = $state(false);
   let loading = $state(true);
   let error = $state('');
+  /** Set when the product list is refused for want of a seat: the rescue lists still render. */
+  let productSeatHint = $state('');
 
   let associations = $state<Association[]>([]);
   let selectedAssoId = $state('');
@@ -113,23 +116,39 @@
     error = '';
     saved = false;
     console.log(`[ADMIN][CERCLE] loading top-up product for association=${asso.id}`);
-    try {
-      const [products, failures, parked] = await Promise.all([
-        listAssociationProductsForManage(asso.id),
-        listWebhookFailures(asso.id),
-        listParkedDeliveries(asso.id),
-      ]);
-      product = products.find((p) => p.type === 'balance_topup') ?? null;
-      webhookFailures = failures;
-      parkedDeliveries = parked;
-      syncFormFromProduct();
-      console.log(
-        `[ADMIN][CERCLE] loaded: product=${product?.id ?? 'none'} failures=${failures.length} parked=${parked.length}`
-      );
-    } catch (e) {
-      console.error('[ADMIN][CERCLE] failed to load the top-up product', e);
-      error = m.admin_cercle_load_error();
+    productSeatHint = '';
+    // THREE INDEPENDENT READS (owner, 2026-12-24): the rescue lists are platform acts an unseated
+    // admin keeps, while the product list is product management, which asks a seat. One refusal
+    // must not take the rescue screen down with it.
+    const [products, failures, parked] = await Promise.allSettled([
+      listAssociationProductsForManage(asso.id),
+      listWebhookFailures(asso.id),
+      listParkedDeliveries(asso.id),
+    ]);
+    if (products.status === 'fulfilled') {
+      product = products.value.find((p) => p.type === 'balance_topup') ?? null;
+    } else {
+      product = null;
+      const hint = adminElevationMessage(products.reason);
+      console.warn('[ADMIN][CERCLE] product list refused or failed', products.reason);
+      if (hint) productSeatHint = hint;
+      else error = m.admin_cercle_load_error();
     }
+    webhookFailures = failures.status === 'fulfilled' ? failures.value : [];
+    parkedDeliveries = parked.status === 'fulfilled' ? parked.value : [];
+    for (const [name, outcome] of [
+      ['webhook failures', failures],
+      ['parked deliveries', parked],
+    ] as const) {
+      if (outcome.status === 'rejected') {
+        console.error(`[ADMIN][CERCLE] failed to load the ${name}`, outcome.reason);
+        error = m.admin_cercle_load_error();
+      }
+    }
+    syncFormFromProduct();
+    console.log(
+      `[ADMIN][CERCLE] loaded: product=${product?.id ?? 'none'} failures=${webhookFailures.length} parked=${parkedDeliveries.length} seatHint=${productSeatHint !== ''}`
+    );
   }
 
   function syncFormFromProduct() {
@@ -178,7 +197,10 @@
       saved = true;
     } catch (e) {
       console.error('[ADMIN][CERCLE] failed to save the top-up product', e);
-      error = membersOnlySaveRefusalMessage(e) ?? m.admin_cercle_generic_error();
+      error =
+        adminElevationMessage(e) ??
+        membersOnlySaveRefusalMessage(e) ??
+        m.admin_cercle_generic_error();
     } finally {
       saving = false;
     }
@@ -317,6 +339,14 @@
     {#if !loading && !asso}
       <p class="text-text-muted text-sm">{m.admin_cercle_select_asso_hint()}</p>
     {:else if !loading && asso}
+      {#if productSeatHint}
+        <p
+          class="border-amber-warn/30 bg-amber-warn/10 text-amber-warn-text rounded-xl border px-4 py-3 text-sm"
+          data-testid="cercle-seat-hint"
+        >
+          {productSeatHint}
+        </p>
+      {/if}
       <div class="border-cn-border bg-cn-surface space-y-5 rounded-2xl border p-6 shadow-sm">
         <div class="flex flex-wrap items-center justify-between gap-3">
           <div>

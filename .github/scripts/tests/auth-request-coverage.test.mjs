@@ -326,6 +326,11 @@ const RUST_AUTH = [
   // refused) or, failing that, a quiz guest token signed with the derived guest key, and refuses
   // everything else; the handler cannot reach an upgrade without one of the two.
   "decode_socket_claims",
+  // call-service's `ws_handler` since the asymmetric access token (2026-12-24): it asks the keys the
+  // process holds (`access_keys.decode_access(..)`, `access_token.rs`), which verify an ES256 token
+  // under the issuer's PUBLIC key, an HS256 one only inside the rolling window, and refuse a refresh
+  // token. Matched as a WHOLE identifier, so `decode_access_claims` does not credit it nor it that.
+  "decode_access",
 ];
 
 /**
@@ -544,6 +549,16 @@ function isRustAuthorized(body, helperBody) {
     [
       "a file with no controller",
       controllerClassGuarded(["@UseGuards(G)", "export class C {}"]),
+      false,
+    ],
+    [
+      "a handler verifying through the keys' decode_access",
+      isRustAuthorized("{ keys.decode_access(&token, now) }", () => null),
+      true,
+    ],
+    [
+      "a near-miss of decode_access",
+      isRustAuthorized("{ decode_accessible(&t) }", () => null),
       false,
     ],
     ["the header read inline", isRustAuthorized('{ h.get("x-global-admin") }', () => null), true],

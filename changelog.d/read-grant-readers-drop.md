@@ -1,3 +1,3 @@
-### Changed - the account erasure tolerates the retired "voit les commentaires" table being absent
+### Changed - the retired "voit les commentaires" table is dropped
 
-The erasure still clears `read_grant_readers` while it exists, but checks the catalogue first and skips it once it is dropped, so the later drop (a held migration, planned apart, shipped only once every stable that can be a rollback target carries this guard, so no earlier than the stable after 1.12.4) can never abort an erasure ([profiles and access](docs/wiki/profiles-and-access.md)).
+`read_grant_readers` goes through a held migration (social-service 253); no server older than `1.12.3` may serve after it, and its journal lines stay ([legacy-compatibility](docs/wiki/legacy-compatibility.md)).

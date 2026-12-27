@@ -75,7 +75,7 @@ fn suspended_user_of(json: &serde_json::Value) -> Option<&str> {
 type ConnectedUser = mpsc::Sender<String>;
 
 /// Shared type alias for the connected users map.
-type ConnectedUsers = Arc<Mutex<HashMap<String, HashMap<u64, ConnectedUser>>>>;
+type ConnectedUsers = crate::state::ConnectedUsers;
 
 /// The `type` of the frame social-service publishes for a CanaQuiz game step.
 const CANAQUIZ_GAME_FRAME: &str = "canaquiz.game";
@@ -225,6 +225,7 @@ pub fn spawn_redis_subscriber(
     connected_users: ConnectedUsers,
     session_caps: Arc<Mutex<HashMap<u64, crate::addressing::SessionCaps>>>,
     catchup: Option<Arc<crate::suspended::CatchUp>>,
+    suspendable: Vec<ConnectedUsers>,
 ) {
     tokio::spawn(async move {
         loop {
@@ -283,9 +284,9 @@ pub fn spawn_redis_subscriber(
             // what arrives).
             if let Some(catchup) = &catchup {
                 let catchup = catchup.clone();
-                let connected_users = connected_users.clone();
+                let suspendable = suspendable.clone();
                 tokio::spawn(async move {
-                    catchup.run(&connected_users).await;
+                    catchup.run(&suspendable).await;
                 });
             }
 
@@ -294,7 +295,7 @@ pub fn spawn_redis_subscriber(
             while let Some(msg) = stream.next().await {
                 // A message is an event: it retries a catch-up whose question failed.
                 if let Some(catchup) = &catchup {
-                    catchup.spawn_retry(connected_users.clone());
+                    catchup.spawn_retry(suspendable.clone());
                 }
                 let channel_name = msg.get_channel_name();
                 if let Ok(payload_str) = msg.get_payload::<String>() {
@@ -526,10 +527,7 @@ pub fn spawn_redis_subscriber(
                         } else if channel_name == ACCOUNT_SUSPENDED_CHANNEL {
                             match suspended_user_of(&json) {
                                 Some(user_id) => {
-                                    crate::state::close_sockets_of_suspended(
-                                        &connected_users,
-                                        user_id,
-                                    );
+                                    crate::state::close_sockets_of_suspended(&suspendable, user_id);
                                 }
                                 None => tracing::warn!(
                                     "[PubSub] {} payload without a userId, dropping",

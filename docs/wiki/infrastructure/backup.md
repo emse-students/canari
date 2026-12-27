@@ -15,15 +15,15 @@ The deploy account's crontab on the production host runs `backup.sh` daily at 03
 | File | Source | Method |
 |---|---|---|
 | `postgres_auth_db.sql.gz` | PostgreSQL `auth_db` (including the encrypted MLS history in `queued_message`, `mls_*`) | `pg_dump --clean --if-exists` in the container |
-| `media_meta.tar.gz` | media-service `media_meta` volume | `tar czf` via a throwaway Alpine container |
+| `media_meta.tar.gz` | NO LONGER PRODUCED (2026-12-26): the legacy media index volume is gone, the index is in `auth_db`. Archives older than that date still hold it; `restore.sh` and `restore-test.sh` ignore it with a log line, `backup-report.sh` no longer judges it (the check was deleted, those archives having aged out) | - |
 | `authentik_db.sql.gz` | Authentik PostgreSQL | `pg_dump` in the Authentik container |
 | `MANIFEST.txt` | - | Timestamp, git commit, content, where the media are |
 
 There is no MongoDB member (the instance held no application database); `restore.sh` ignores `mongo_chat_db.archive.gz` in old archives deliberately. `queued_message` stays in the archive, because it is the encrypted history still owed to offline devices and has no other home.
 
-`backup-objects.sh` snapshots `canari-prod_garage_data`, `canari-prod_garage_meta` and `canari-prod_media_meta` into restic (its `backup` step reads as root, for Garage's `node_key`), keeps 14 daily / 8 weekly / 0 monthly (about two months, [decision](../decisions/2026-12-09/media-backups-keep-about-two-months.md)), runs `restic check`, and mirrors to the offsite server with rsync.
+`backup-objects.sh` (its `forget` groups by `host,tags`, so a change of backed-up paths never strands old snapshots) snapshots `canari-prod_garage_data`, and `canari-prod_garage_meta` into restic (its `backup` step reads as root, for Garage's `node_key`), keeps 14 daily / 8 weekly / 0 monthly (about two months, [decision](../decisions/2026-12-09/media-backups-keep-about-two-months.md)), runs `restic check`, and mirrors to the offsite server with rsync.
 
-- **Those three volumes are an allowlist**: `canari-prod_live_segments` (live segments and replays) is never backed up, because a replay promised gone after 3 days must not survive two months in a snapshot. `.github/scripts/tests/backup-sources.test.sh` runs the script against a stub `docker` and fails if it mounts anything else ([live-replays](../live-replays.md#wp-r3-as-built-the-segments-outside-the-backup)).
+- **Those two volumes are an allowlist**: `canari-prod_live_segments` (live segments and replays) is never backed up, because a replay promised gone after 3 days must not survive two months in a snapshot. `.github/scripts/tests/backup-sources.test.sh` runs the script against a stub `docker` and fails if it mounts anything else ([live-replays](../live-replays.md#wp-r3-as-built-the-segments-outside-the-backup)).
 - **Media are not in the archive** because they are client-side encrypted (incompressible, immutable): re-archiving nightly made every live byte cost 16 on the disk. restic stores deduplicated chunks (an unchanged night costs kilobytes). Model: [storage-forecast](storage-forecast.md).
 - Object storage is Garage ([docker](docker.md)); snapshots from before the MinIO migration are in the old `infrastructure_minio_data` format (see the top of `restore.sh`).
 - **A restored Garage needs `garage_meta/node_key`** (root-owned `0600`), or it comes back as a different node absent from its own layout. The `backup` step reads as root and hands the repository back to the account before its exit status is looked at. A snapshot from before that fix has no `node_key`: it has not changed since the migration, so take it from any later snapshot.
@@ -42,7 +42,43 @@ There is no MongoDB member (the instance held no application database); `restore
 
 ## Offsite transfer
 
-`rsync -az --partial canari-backup-*.tar.gz <backup-user>@<offsite-host>:<offsite-dir>/` over SSH with `BatchMode=yes`; the key must be pre-authorized. If the host is unreachable a warning is logged and the backup still completes.
+`rsync -az --partial canari-backup-<stamp>.tar.gz.gpg <backup-user>@<offsite-host>:<offsite-dir>/` over SSH with `BatchMode=yes`; the key must be pre-authorized. The file sent is the ENCRYPTED archive ([below](#encrypted-offsite-copy-2026-12-24)); the plain one never leaves the host. If the host is unreachable a warning is logged and the backup still completes.
+
+## Encrypted offsite copy (2026-12-24)
+
+Owner, 2026-12-24: *"Chiffrer avant la copie"* ([hardening decisions](../decisions/2026-12-24/hardening-decisions-of-2026-12-24.md), item e; charter principles 1 and 2). Stealing the offsite copy, or the host, gives no readable archive of the past nights.
+
+- **Asymmetric, so the host can encrypt and cannot decrypt.** `encrypt-offsite.sh` encrypts the whole nightly archive (both databases) to a gpg PUBLIC key, `BACKUP_GPG_RECIPIENT_FILE` (default `$HOME/.config/canari/backup-recipient.pub` of the account whose crontab runs `backup.sh`, the deploy account). **The deploy installs it**: the repository VARIABLE `BACKUP_GPG_RECIPIENT_PUB` (a public key is not a secret) is written there by the step `Install the backup encryption public key` of `serve-prod.yml` (`install-backup-recipient.sh`), before the deploy and before `prod-released` moves; the step fails the deploy on an empty value, anything that is not an armored public key block, or any text naming a PRIVATE key, rewrites the file only when its content differs, and logs which. **Rotation: replace the variable, then deploy** (the previous private key stays valid for the archives it encrypted). The private key is held off the host by the owner and is needed only to restore. The local archive stays plain: it is the fast restore.
+- **No package on the host.** gpg runs in our own image (`Dockerfile.gpg`: alpine plus gnupg, tag `canari-backup-gpg:<12 hex of the Dockerfile's hash>`, so a digest bump rebuilds it), built by `docker build` from stdin as the backup account on first use; a failed build refuses the offsite copy. The shared host belongs to the school IT department; nothing is installed on it.
+- **Never a plain fallback.** A missing, empty, unreadable or non-public key file, a PRIVATE key where the public one belongs (the host must not hold one), a failed image build, a gpg failure, or an output that is still a gzip stream: the offsite copy is REFUSED, nothing is sent, and `backup.sh` exits non-zero (`REFUSEE` in its log; the local archive is already written). `backup-encryption.test.sh` runs the real scripts against a generated test key: the offsite payload is neither gzip, tar nor readable SQL, it decrypts to the byte-identical archive with the test key and not without it, and each refusal copies nothing.
+- **The offsite name is `canari-backup-<stamp>.tar.gz.gpg`.** The offsite purge covers both names, so the plain copies sent before 2026-12-24 age out at 14 days. `backup-report.sh` reads the `.gpg` file and requires it to be at least as large as the local archive (gpg adds a few bytes).
+- **Out of scope here:** the restic mirror of the media blobs (client-encrypted, in an encrypted repository), the `pre-migration/` dumps (local only) and the hypervisor and NAS copies of other services.
+
+### Restoring from an encrypted offsite copy
+
+The private key is an off-host secret: bring it for the length of the restore only, and delete it after.
+
+```bash
+# on the restoring host: fetch the latest .gpg (or name it), point at the key, restore
+export RESTORE_GPG_KEY_FILE=/path/to/backup-private.asc   # armored secret key, from the owner's off-host store
+export RESTORE_GPG_PASSPHRASE_FILE=/path/to/passphrase    # only if the key has one
+./infrastructure/backup/restore.sh --latest-from-mitv --yes
+shred -u "$RESTORE_GPG_KEY_FILE"
+```
+
+`restore.sh` decrypts a `*.gpg` archive with `decrypt_offsite` (the same image, a throwaway keyring, deleted afterwards) and then restores as usual. By hand, on any machine holding the key: `gpg --decrypt canari-backup-<stamp>.tar.gz.gpg > canari-backup-<stamp>.tar.gz`. **Drill:** decrypt the newest offsite file with the private key and run `tar -tzf` on the result; run it once the key is installed, after each rotation, and before trusting a restore plan.
+
+### Key lifecycle (the owner's one-off)
+
+`gpg --quick-generate-key` and `--quick-add-key ... cv25519 encr` on a machine that is not the host, `--armor --export` for the public half (set as the repository variable `BACKUP_GPG_RECIPIENT_PUB`; the deploy installs it at `BACKUP_GPG_RECIPIENT_FILE`, mode 0644), `--armor --export-secret-keys` for the private half, kept in at least two off-host places (a password manager and a printed or offline copy). A lost private key makes every encrypted offsite archive unreadable for good: the local 7 days stay plain, so rotate the pair when a copy of the private key is exposed, install the new public key, and keep the old private key until the last archive it encrypted has aged out (14 days).
+
+## The nightly restore test (2026-12-25)
+
+A backup is believed because it restored (decision of 2026-12-03, [testing-methodology](../testing-methodology.md)). `restore-test.sh` unpacks the newest `canari-backup-*.tar.gz` and restores `postgres_auth_db.sql.gz` (and `authentik_db.sql.gz`, unless `MICONNECT_PG_CONTAINER` is empty) into a THROWAWAY container: `--network none`, no volume, no published port, data on tmpfs, removed on every exit. It never touches the production database or its containers (`restore.sh` is the destructive one). Checks, each a hard failure: the dump loads with `ON_ERROR_STOP`; at least as many tables as the dump creates; **per table, the rows the dump carries (its `COPY` blocks, counted from the archive) equal the rows restored**; the sentinel (`users`, `queued_message`, `account_erasure_jobs` exist and `users` is not empty); a legacy `media_meta.tar.gz` member (archives before 2026-12-26) is ignored with a log line, its absence is expected. The extracted copy sits in a temporary directory for the run only (the local archive is plain already). **Guards**: the scratch container has `--memory`/`--cpus` limits and a sized tmpfs (`RESTORE_TEST_MEMORY`, `RESTORE_TEST_CPUS`, `RESTORE_TEST_TMPFS_SIZE`), exceeding them is a classified failure; it runs with `--pull=never`, so **the image must already be on the host** (a pull is an install, which needs the IT department's agreement) and its absence is a named failure; stale `canari-restore-test-*` containers (that prefix only) are swept at start; free space for the unpack is checked first; each member must compare at least one `COPY` block; an unwritable result file exits non-zero. **The result never quotes data**: on a SQL failure `detail` holds only the SQLSTATE and first `ERROR:` line with quoted values removed (it reaches a public Actions annotation); psql's full stderr (which may quote rows in `CONTEXT`/`DETAIL`) goes only to the host-local cron log.
+
+- **The result is a file**, `BACKUP_DIR/restore-test.result` (`epoch`, `archive`, `status`, `detail`), written atomically on success AND failure. `backup-report.sh` reads it: `failed` is a finding, a last success over 36 h old is a finding, an unreadable file is a finding, and a file that does not exist yet is a NOTICE (the host has not scheduled it; this is the one step left to a host action: a crontab line after the 03:30 archive).
+- **Tested** by `backup-restore-test.test.sh` (a stub `docker` whose PostgreSQL answers from a script: a dump that does not load, missing rows, missing tables, a missing sentinel, an empty `users`, each member missing, no archive, no container) and the report's cases in `backup-report.test.sh`; each was seen to fail with the check removed.
+- **Not covered**: the media (a restic restore is its own drill), and the other services' archives (Le Cercle, Sky): each needs its own restore step.
 
 ## Configuration variables (`infrastructure/.env`)
 
@@ -53,21 +89,24 @@ There is no MongoDB member (the instance held no application database); `restore
 | `LOCAL_RETENTION_DAYS` | `7` | Days to keep local archives (never more than offsite) |
 | `BACKUP_SSH_HOST` | none (private address: unset stops the script, the crontab must carry it) | Offsite rsync destination (empty to disable) |
 | `BACKUP_SSH_PATH` | the offsite directory | Offsite directory |
+| `BACKUP_GPG_RECIPIENT_FILE` | `$HOME/.config/canari/backup-recipient.pub` | PUBLIC gpg key the offsite copy is encrypted to; absent, empty or private = the offsite copy is refused |
+| `RESTORE_GPG_KEY_FILE`, `RESTORE_GPG_PASSPHRASE_FILE` | none | restore only: the off-host private key (and its passphrase), exported for the length of the restore |
 | `MICONNECT_PG_CONTAINER` | the Authentik PostgreSQL container | Empty to skip the Authentik dump |
 | `MICONNECT_SSH_HOST` | empty | ssh alias of a box running Authentik; empty means the container runs on this machine (true) |
 | `HYPERVISOR_MIRROR_DIR` | unset (the `backups` job takes the GitHub repository variable of the same name) | Directory on the offsite host holding the hypervisor's mirrored dumps; only the report reads it; empty skips the check with a notice |
 | `POSTGRES_USER` | required | User for `pg_dump` |
+| `RESTORE_TEST_PG_IMAGE`, `RESTORE_TEST_REQUIRED_TABLES`, `RESTORE_TEST_ARCHIVE` | `postgres:18-alpine`; `users queued_message account_erasure_jobs`; the newest archive | `restore-test.sh` only: the scratch image, the sentinel tables, one named archive |
 
 Rules:
 
 - **An empty value is a decision, an unset one takes the default.** The three variables whose empty value means something (`BACKUP_SSH_HOST`, `MICONNECT_PG_CONTAINER`, `MICONNECT_SSH_HOST`) are read with `${VAR-default}`, never `${VAR:-default}` (`:-` puts the default back on an empty value).
 - **The Authentik backup fails when its container is absent**, it is not skipped: only an empty `MICONNECT_PG_CONTAINER` excludes it, because a set but unreachable value is a backup that would succeed without the identities. **A failed step aborts the whole archive**, so a wrong alias for the Authentik host also loses Canari's own dump.
 - **The restic password is not in `infrastructure/.env` and not a GitHub secret**, because the CD rewrites that file on every deploy and a repository whose password changes is unreadable. It lives in the deploy account's `~/.config/canari/restic-password` and **must be copied off the machine**: the offsite mirror is a copy of an encrypted repository, not a second chance.
-- The dumps are logical, portable across PostgreSQL minor versions. A `media_meta` restore replaces the whole volume. No S3 offsite is in use (the `BACKUP_S3_*` variables exist but are inactive).
+- The dumps are logical, portable across PostgreSQL minor versions. No S3 offsite is in use (the `BACKUP_S3_*` variables exist but are inactive).
 
 ## What reports it: `backup-report.sh`
 
-The `backups` job of `scheduled.yml` (daily 07:30 UTC, on the production runner, the account owning the backups) reads the **artefacts, never an exit code** (a vanished cron line produces no exit code) and asks what a restore would: is the newest archive later than the last scheduled run; does it hold every member with pg_dump's closing line; is it offsite at the same size; is the newest restic snapshot later than its run; does it hold `garage_data` files and `node_key`; is it in the offsite mirror. A red run is the report. `backup-report.test.sh` tests the verdict against each shape. The four scripts share `backup-config.sh`.
+The `backups` job of `scheduled.yml` (daily 07:30 UTC, on the production runner, the account owning the backups) reads the **artefacts, never an exit code** (a vanished cron line produces no exit code) and asks what a restore would: is the newest archive later than the last scheduled run; does it hold every member with pg_dump's closing line; is it offsite (the `.gpg`) and at least the same size; is the newest restic snapshot later than its run; does it hold `garage_data` files and `node_key`; is it in the offsite mirror. A red run is the report. `backup-report.test.sh` tests the verdict against each shape. The four scripts share `backup-config.sh`.
 
 It also reads the hypervisor's dump mirror (map: [every-backup-and-who-holds-its-copy](every-backup-and-who-holds-its-copy.md)) and Le Cercle's archive, because its 04:15 line lives in the same crontab: a line and a daily run, an archive later than the run, `le_cercle.db.gz` in it, and the same size offsite, with its own finding for a host without a path. That line carries its own `BACKUP_SSH_PATH` (a `le-cercle` subdirectory of Canari's offsite directory; Canari's purge is `-maxdepth 1` by name and the restic mirror's `--delete` is confined to `restic-objects/`). The report reads the variables cron hands that line (crontab-wide, then the line's own prefix), never Canari's `backup-config.sh` or `.env`.
 

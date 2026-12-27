@@ -205,29 +205,6 @@ describe('LydiaCredentialsService - the Provider pair', () => {
     });
   });
 
-  // The real proof (a second seed against Postgres) is lydia-credentials.integration.spec.ts.
-  it('the seed writes the pair together, and nothing once any Provider row exists', async () => {
-    const fake = fresh();
-    const { service } = make(fake);
-    await expect(service.seedProviderPair('env-public', 'env-private', 'seed')).resolves.toBe(true);
-    await expect(service.providerPair()).resolves.toEqual({
-      providerToken: 'env-public',
-      providerPrivateToken: 'env-private',
-    });
-    await expect(service.seedProviderPair('other-public', 'other-private', 'seed')).resolves.toBe(
-      false
-    );
-    const pasted = fresh();
-    const second = make(pasted).service;
-    await second.setProvider('provider_public', 'admin-value', 'admin-1', 'ok');
-    // A pasted public token is never paired with the env private token.
-    await expect(second.seedProviderPair('env-public', 'env-private', 'seed')).resolves.toBe(false);
-    await expect(second.providerPair()).resolves.toEqual({
-      providerToken: 'admin-value',
-      providerPrivateToken: null,
-    });
-  });
-
   it('shows the last four characters only, never the value', async () => {
     const fake = fresh();
     const { service } = make(fake);

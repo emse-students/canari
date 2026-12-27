@@ -83,6 +83,7 @@ import {
   SavedStateOfAnotherAccountError,
   isKeystoreKeyUnavailable,
   isKeystorePromptDismissed,
+  isKeystoreReadFailed,
   VaultOwnerUnprovenError,
   LocalStateNotReadyError,
   type IMlsService,
@@ -238,6 +239,9 @@ import {
   sealedStateCause,
 } from '$lib/utils/pinSaltSealedUnder';
 import { holdResealOwed, releaseResealOwed, resealOwedElsewhere } from '$lib/utils/resealOwedLock';
+import { withKeyChangeToken } from '$lib/db/keyChangeInFlight';
+import { holdLeadWhile } from '$lib/mls-client/leadHolds';
+import { IdentityRenewalFailingError } from '$lib/mls-client/identityRotationFailures';
 import { pinSaltFingerprint } from './pinReset';
 import { resealAfterResetElsewhere, type ResealOutcome } from './pinResetReseal';
 import {
@@ -248,10 +252,11 @@ import {
 import { startPushService } from '$lib/services/PushNotificationService';
 import { sessionPushAuth } from '$lib/services/sessionPushAuth';
 import { consumeFcmCache } from '$lib/utils/chat/fcmCache';
+import { registerPlaintextGuard } from './plaintextPermission';
 import type { PushPlaceholder } from '$lib/utils/chat/fcmCache';
 import { consumeNativeReadWatermarks } from '$lib/utils/chat/readWatermarkCache';
 import { dateBackgroundSentRow, reconcileOutboxSent } from '$lib/utils/chat/outboxMirror';
-import { mergeFcmMessagesIntoConversations } from '$lib/utils/chat/fcmMemoryMerge';
+import { holdsOrUnknown, mergeFcmMessagesIntoConversations } from '$lib/utils/chat/fcmMemoryMerge';
 import { appendLog } from '$lib/utils/sessionLog';
 import { Log } from '$lib/utils/Log';
 import { isTauriRuntime } from '$lib/utils/openExternal';
@@ -649,6 +654,15 @@ function vaultRefusedFailure(refusal: VaultRefusal): LoginFailure {
 }
 
 /**
+ * The typed login failure for a device whose identity rotation failed every time
+ * ({@link IdentityRenewalFailingError}): the gate shows a no-keypad notice and the sign-out, never
+ * another PIN lap.
+ */
+export function identityRenewalFailure(): LoginFailure {
+  return new LoginFailure('identity_renewal_failing', m.auth_identity_renewal_failing());
+}
+
+/**
  * The login failure for a saved state that `init` refused to open or replace - under `noFreshStart`,
  * or for a cause that proves nothing about the bytes, which is never replaced
  * (`recoveryOfStateLoadFailure`).
@@ -862,6 +876,7 @@ async function eraseAccountRecordsLocally(
   cb: ChatSessionCallbacks
 ): Promise<void> {
   localStorage.removeItem(ACCOUNT_KEY.deviceId(userIdToReset));
+  localStorage.removeItem(ACCOUNT_KEY.enrolmentPending(userIdToReset));
   localStorage.removeItem(ACCOUNT_KEY.syncGuideSeen(userIdToReset));
   forgetConversationNicknames(userIdToReset);
   forgetConversationPins(userIdToReset);
@@ -1690,6 +1705,8 @@ export async function loginImpl(
   });
   const mayWritePlaintext = (): boolean =>
     deviceConfirmed && !previewWithdrawn && !signedOutSinceStart() && !loginAbort.signal.aborted;
+  // ONE guard for every taker of the push cache (`plaintextPermission.ts`).
+  registerPlaintextGuard(mayWritePlaintext);
   const emptyTake = (): Awaited<ReturnType<typeof consumeFcmCache>> => ({
     messages: [],
     placeholders: new Map<string, PushPlaceholder>(),
@@ -1699,7 +1716,8 @@ export async function loginImpl(
       deviceKey,
       storage,
       ctx.getUserId(),
-      mayWritePlaintext
+      mayWritePlaintext,
+      (groupId) => holdsOrUnknown(ctx.ensureMls(), groupId)
     ).catch((e: unknown) => {
       // The push cache is best effort, but a failed take is the whole reason the tapped message is
       // not on screen: said, not swallowed.
@@ -2305,6 +2323,13 @@ export async function loginImpl(
       const reason = mlsInitSettled.reason;
       // The init changed nothing (`MlsInitOptions.vaultOwnerUnproven`): the PIN gate, typed.
       if (reason instanceof VaultOwnerUnprovenError) throw vaultRefusedFailure(reason.refusal);
+      // A ROTATION THAT FAILED EVERY TIME: nothing was opened, and another PIN would be another lap.
+      if (reason instanceof IdentityRenewalFailingError) {
+        cb.log(
+          `[SECURITY] ERROR: the identity rotation failed ${reason.failures} times in a row - the gate stops asking for a PIN and offers the sign-out.`
+        );
+        throw identityRenewalFailure();
+      }
       const slotRefusal = loginFailureOfSlotRefusal(reason);
       if (slotRefusal) throw slotRefusal;
       if (
@@ -2339,7 +2364,16 @@ export async function loginImpl(
       if (isBiometric && isKeystorePromptDismissed(reason)) {
         throw new LoginFailure('biometric_dismissed', m.auth_keystore_empty_enter_pin());
       }
+      // A LOCKOUT, A HARDWARE OR A DECRYPT FAILURE is not an empty keystore either: the key may be
+      // there. Its own code, the same keypad, and the log says which (never `keystore_empty`).
+      if (isBiometric && isKeystoreReadFailed(reason)) {
+        cb.log(
+          '[BIOMETRIC] the keystore read failed (lockout, hardware or decrypt) - PIN keypad, not an empty keystore'
+        );
+        throw new LoginFailure('keystore_read_failed', m.auth_keystore_empty_enter_pin());
+      }
       if (isBiometric && isKeystoreKeyUnavailable(reason)) {
+        cb.log('[BIOMETRIC] the keystore holds no key under the alias - keystore_empty');
         throw new LoginFailure('keystore_empty', m.auth_keystore_empty_enter_pin());
       }
       throw mlsInitSettled.reason;
@@ -2613,8 +2647,12 @@ export async function loginImpl(
               );
               appendLog('⚠️ Push notifications degraded - restart the app to re-enable them.');
             }
-          } catch {
-            /* non-blocking */
+          } catch (error) {
+            Log.w(
+              'sessionAuth',
+              'the push keystore health check could not run - no warning shown',
+              error
+            );
           }
         })
         .catch((e) => cb.log(`[WARN] Push registration failed: ${String(e)}`));
@@ -3013,7 +3051,8 @@ export async function loginImpl(
           fcmInjected.messages,
           cb.conversations,
           ctx.getUserId(),
-          fcmInjected.placeholders
+          fcmInjected.placeholders,
+          (groupId) => holdsOrUnknown(mlsService, groupId)
         );
         cb.log(`[FCM_CACHE] ${mergedCount} message(s) merged in memory at login`);
       }
@@ -3300,8 +3339,12 @@ export async function loginImpl(
             '⚠️ You have not logged in for more than 3 months. Some older messages may no longer be available.'
           );
         }
-      } catch {
-        /* non-blocking */
+      } catch (error) {
+        Log.w(
+          'sessionAuth',
+          'the native last-active read failed - no stale-session notice shown',
+          error
+        );
       }
     }
     stopIfSignedOut('last-active');
@@ -3704,8 +3747,9 @@ export async function nativeStorageLoginImpl(
       appendLog('[PIN] Biometric configured - skipping native storage auto-login');
       return false;
     }
-  } catch {
+  } catch (e) {
     // Cannot determine the biometric state: fall through to the auto-login attempt.
+    swallowed('PIN', 'reading the biometric state before the native auto-login')(e);
   }
 
   // Read deviceKeyB64 from the device key vault (AES-GCM encrypted), never from
@@ -3922,6 +3966,21 @@ export async function changePinImpl(
   newPin: string,
   onProgress?: PinProgressCallback
 ): Promise<void> {
+  // A TOKEN FOR THE WHOLE CHANGE, derivations and server call included: a takeover of this tab's lead
+  // waits for it before reloading the page (`db/keyChangeInFlight.ts`).
+  return withKeyChangeToken('changePin', () =>
+    changePinSteps(ctx, log, currentPin, newPin, onProgress)
+  );
+}
+
+/** The steps of {@link changePinImpl}, run under its key-change token. */
+async function changePinSteps(
+  ctx: SessionContext,
+  log: (msg: string) => void,
+  currentPin: string,
+  newPin: string,
+  onProgress?: PinProgressCallback
+): Promise<void> {
   const userId = ctx.getUserId();
   if (!userId.trim()) throw new LocalizedError(m.auth_no_user_signed_in());
   // BEFORE THE SERVER IS ASKED ANYTHING: a follower tab cannot re-seal the MLS state (see
@@ -3948,6 +4007,45 @@ export async function changePinImpl(
     computePinVerifier(userId, newPin, salt),
   ]);
 
+  // RE-ASKED RIGHT BEFORE THE VERIFIER IS ROTATED: the derivations above take seconds, and a takeover
+  // landing in them demoted this tab. Refused cleanly here, nothing asked of the server; past this
+  // line the token above holds the reload until the change ends.
+  if (!thisTabMayChangeDeviceKey(log)) throw new LocalizedError(m.auth_pin_change_follower_tab());
+  // THE LEAD IS HELD FROM HERE TO THE END OF THE CHANGE: a hidden leader's hand-over waits for lead
+  // holds (`answerHandover`), so a takeover landing after this line WAITS instead of demoting the tab
+  // between the server's new PIN and the MLS step, which forced a recovery prompt.
+  return holdLeadWhile('PIN change', () =>
+    changePinAfterLeadCheck(
+      ctx,
+      log,
+      userId,
+      token,
+      salt,
+      currentPin,
+      newPin,
+      oldVerifier,
+      newVerifier,
+      atRestScheme,
+      onProgress
+    )
+  );
+}
+
+/** The part of {@link changePinSteps} that runs with the tab lead held: the server rotation and the re-seal. */
+async function changePinAfterLeadCheck(
+  ctx: SessionContext,
+  log: (msg: string) => void,
+  userId: string,
+  token: string,
+  salt: string,
+  currentPin: string,
+  newPin: string,
+  oldVerifier: string,
+  newVerifier: string,
+  atRestScheme: AtRestKeyScheme,
+  onProgress?: PinProgressCallback
+): Promise<void> {
+  log('[PIN_CHANGE] Lead held for the rest of the change.');
   onProgress?.({ percent: 6, stage: 'server' });
   // Under the request deadline, as every PIN request (`pinServerRequest`, PIN audit row 11).
   const res = await pinServerRequest({

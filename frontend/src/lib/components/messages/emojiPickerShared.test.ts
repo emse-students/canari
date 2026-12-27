@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { Log } from '$lib/utils/Log';
 
 import {
   getPreferredSkinTone,
@@ -62,5 +63,31 @@ describe('recent emoji, shared between the reaction picker and the composer', ()
     expect(getRecentEmojis()).toEqual([]);
     localStorage.setItem('canari_recent_emojis', JSON.stringify({ not: 'an array' }));
     expect(getRecentEmojis()).toEqual([]);
+  });
+});
+
+describe('a storage fault is never silent', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it('warns on every read and write the browser refuses, and still answers', () => {
+    const warn = vi.spyOn(Log, 'w').mockImplementation(() => {});
+    vi.stubGlobal('localStorage', {
+      getItem: () => {
+        throw new Error('denied');
+      },
+      setItem: () => {
+        throw new Error('quota');
+      },
+    });
+    expect(getRecentEmojis()).toEqual([]);
+    expect(getPreferredSkinTone()).toBe(0);
+    expect(persistRecentEmoji('x')).toEqual(['x']);
+    persistPreferredSkinTone(2);
+    // two reads, plus the read inside persistRecentEmoji, plus two writes
+    expect(warn).toHaveBeenCalledTimes(5);
+    expect(warn.mock.calls.every(([tag]) => tag === 'EMOJI')).toBe(true);
   });
 });

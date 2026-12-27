@@ -32,6 +32,18 @@ export const ACCOUNT_KEY = {
    */
   deviceId: (userId: string) => `mls_device_id_${userId}`,
   /**
+   * `BaseMlsService.resolveDeviceId`: the device id this install MINTED and whose first MLS state
+   * no checkpoint has yet written - an enrolment in flight. A reload that finds the id beside it
+   * completes the enrolment under the same id instead of reading the missing state as a loss (and
+   * rotating the identity). Cleared by the first checkpoint that lands. Not a secret.
+   */
+  enrolmentPending: (userId: string) => `mls_enrolment_pending_${userId}`,
+  /**
+   * `identityRotationFailures.ts`: the identity rotations that failed in a row for this account on
+   * this install - the durable count that ends the PIN-gate loop. A small integer, not a secret.
+   */
+  rotationFailures: (userId: string) => `mls_rotation_failures_${userId}`,
+  /**
    * `visitorSession.ts`: the account's session on this browser is a PASSING-COMPUTER one, written from
    * the server's sign-in answer (docs/wiki/visitor-sign-in.md). One key per account.
    */
@@ -281,6 +293,12 @@ export const ACCOUNT_KEY = {
    */
   deviceNotices: (userId: string) => `canari_device_notices:v1:${userId}`,
   /**
+   * `ownDeviceFingerprints.ts`: the key fingerprints this device kept of the account's own devices
+   * (`userId:deviceId|fingerprint`) and whether the one-time baseline was taken - public
+   * identifiers, no secret.
+   */
+  ownDeviceFingerprints: (userId: string) => `canari_own_device_fingerprints:v1:${userId}`,
+  /**
    * `feedStoreEpoch.ts`: the account's stored-feed epoch. Called with `''` it is the prefix a
    * sign-out enumerates to end EVERY account's epoch.
    */
@@ -451,6 +469,8 @@ export const ACCOUNT_KEY = {
    * ranked game can start offline - its id and seed, no secret (the seed is the client's to see).
    */
   minesweeperSpareChallenge: (userId: string) => `canari_minesweeper_spare_challenge:v1:${userId}`,
+  /** `minesweeper/inProgress.ts`: the game being played (board, timed moves, challenge), so a crash does not lose it. */
+  minesweeperInProgress: (userId: string) => `canari_minesweeper_in_progress:v1:${userId}`,
 } as const;
 
 /** The Tauri store (`@tauri-apps/plugin-store`) that mirrors {@link ACCOUNT_KEY}`.lastActive`. */
@@ -479,6 +499,8 @@ function exactKeys(userId: string): string[] {
   return [
     ACCOUNT_KEY.sendRatchetLedger(userId),
     ACCOUNT_KEY.deviceId(userId),
+    ACCOUNT_KEY.enrolmentPending(userId),
+    ACCOUNT_KEY.rotationFailures(userId),
     ACCOUNT_KEY.visitorAccount(userId),
     ACCOUNT_KEY.visitorTakeover(userId),
     ACCOUNT_KEY.pinProven(userId),
@@ -525,6 +547,7 @@ function exactKeys(userId: string): string[] {
     ACCOUNT_KEY.serverClock(userId),
     ACCOUNT_KEY.controlRefusals(userId),
     ACCOUNT_KEY.deviceNotices(userId),
+    ACCOUNT_KEY.ownDeviceFingerprints(userId),
     ACCOUNT_KEY.feedStoreEpoch(userId),
     ACCOUNT_KEY.peerNamesEpoch(userId),
     ACCOUNT_KEY.legacyMlsAutosave(userId),
@@ -548,6 +571,7 @@ function exactKeys(userId: string): string[] {
     ACCOUNT_KEY.mailPreviewLines(userId),
     ACCOUNT_KEY.minesweeperPendingSubmits(userId),
     ACCOUNT_KEY.minesweeperSpareChallenge(userId),
+    ACCOUNT_KEY.minesweeperInProgress(userId),
   ];
 }
 

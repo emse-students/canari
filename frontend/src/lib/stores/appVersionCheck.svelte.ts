@@ -1,3 +1,4 @@
+import { guardedStorage, guardedStorageRead } from '$lib/utils/browserStorage';
 import { Log } from '$lib/utils/Log';
 import {
   buildAppVersionCheckResult,
@@ -16,7 +17,6 @@ import {
 } from '$lib/utils/appVersion';
 import { connectivity } from '$lib/stores/connectivity.svelte';
 import { parseRetentionRead, type ServedRetention } from '$lib/legal/retention';
-import type { PushMode } from '$lib/admin/pushMode';
 import { readMailModeHint, writeMailModeHint } from '$lib/mail/mailModeHint';
 
 const CACHED_SERVER_VERSION_KEY = 'canari:last_server_version_info';
@@ -39,11 +39,12 @@ function loadRetentionRead(): { days: ServedRetention['days']; readAt: number } 
 
 function saveRetentionRead(read: { days: ServedRetention['days']; readAt: number }): void {
   if (typeof sessionStorage === 'undefined') return;
-  try {
-    sessionStorage.setItem(RETENTION_READ_KEY, JSON.stringify(read));
-  } catch {
-    /* quota / private mode */
-  }
+  guardedStorage(
+    'appVersionCheck',
+    'caching the retention read',
+    'the next load asks the server again',
+    () => sessionStorage.setItem(RETENTION_READ_KEY, JSON.stringify(read))
+  );
 }
 
 let lastCheck = $state<AppVersionCheckResult | null>(null);
@@ -68,9 +69,6 @@ let liveMailMode = $state<MailMode | null>(null);
 let mailModeHint = $state<MailMode | null>(
   typeof window === 'undefined' ? null : readMailModeHint()
 );
-/** The push mode of the last LIVE answer this process obtained; see {@link serverPushMode}. */
-let livePushMode = $state<PushMode>('full');
-
 function loadCachedServerInfo(): ReturnType<typeof parseServerVersionInfo> {
   if (typeof sessionStorage === 'undefined') return null;
   try {
@@ -85,15 +83,17 @@ function loadCachedServerInfo(): ReturnType<typeof parseServerVersionInfo> {
 
 function saveCachedServerInfo(info: NonNullable<ReturnType<typeof parseServerVersionInfo>>): void {
   if (typeof sessionStorage === 'undefined') return;
-  try {
-    // The WIRE shape, the one `loadCachedServerInfo` parses: see `serverVersionInfoToWire`.
-    sessionStorage.setItem(
-      CACHED_SERVER_VERSION_KEY,
-      JSON.stringify(serverVersionInfoToWire(info))
-    );
-  } catch {
-    /* quota / private mode */
-  }
+  guardedStorage(
+    'appVersionCheck',
+    'caching the server version',
+    'the next load asks the server again',
+    () =>
+      // The WIRE shape, the one `loadCachedServerInfo` parses: see `serverVersionInfoToWire`.
+      sessionStorage.setItem(
+        CACHED_SERVER_VERSION_KEY,
+        JSON.stringify(serverVersionInfoToWire(info))
+      )
+  );
 }
 
 /** Applies cached server metadata so gates can show before the network round-trip. */
@@ -223,19 +223,6 @@ export function serverRetention(): ServedRetention | null {
 }
 
 /**
- * What this estate's MLS pushes tell Google and Apple (`push.mode`), as the LATEST LIVE `/api/version`
- * answer of THIS PROCESS gave it - `full` before one, and `full` again from the start of every
- * refresh until that refresh's live answer says otherwise. Read by the privacy policy, which
- * describes the wake only on a live `wake`: a cached `wake`, or an earlier answer kept through a
- * refresh that failed or ran offline, could outlive the switch being put back, and the policy must
- * never claim less than the estate sends (docs/wiki/protocols/content-free-push.md). While a refresh
- * runs the page therefore shows the full description - the one that never claims less.
- */
-export function serverPushMode(): PushMode {
-  return livePushMode;
-}
-
-/**
  * The server's checkpoint-skip switch (WP-CHECKPOINT-SKIP) as the last LIVE `/api/version` answer of
  * THIS PROCESS gave it, `off` before one - `off` is the durability every client has always had. Read
  * through `receiveSkipBudgetFromServer` (`mls-client/receiveCheckpointSkip.ts`), which
@@ -285,11 +272,13 @@ function adoptLiveCallAnswerUnlockMode(mode: CallAnswerUnlockMode): void {
  * heard one, or the storage is unreadable). Read with no network, by the call-answer unlock only.
  */
 export function callAnswerUnlockHint(): CallAnswerUnlockMode {
-  try {
-    return localStorage.getItem(CALL_ANSWER_UNLOCK_HINT_KEY) === 'on' ? 'on' : 'off';
-  } catch {
-    return 'off';
-  }
+  return guardedStorageRead<CallAnswerUnlockMode>(
+    'VERSION',
+    'reading the call-answer hint',
+    'taken as off',
+    () => (localStorage.getItem(CALL_ANSWER_UNLOCK_HINT_KEY) === 'on' ? 'on' : 'off'),
+    'off'
+  );
 }
 
 /**
@@ -386,9 +375,6 @@ export async function refreshAppVersionCheck(
     Log.d('VERSION', 'a live answer is held - reused, no request');
     return lastCheck;
   }
-  // Only THIS refresh's live answer may say `wake` (see serverPushMode): a failure or an offline
-  // start below leaves `full`, never the value of an earlier answer.
-  livePushMode = 'full';
   // Same for the call-answer switch: a refresh that fails must not leave an earlier `on` readable.
   liveCallAnswerUnlockMode = 'off';
 
@@ -416,7 +402,6 @@ export async function refreshAppVersionCheck(
         saveCachedServerInfo(live);
         liveCheckpointSkipMode = live.checkpointSkipMode;
         adoptLiveCallAnswerUnlockMode(live.callAnswerUnlockMode);
-        livePushMode = live.pushMode;
         adoptLiveMailMode(live.mailMode);
         if (live.retention) {
           liveRetention = { days: live.retention, readAt: Date.now() };

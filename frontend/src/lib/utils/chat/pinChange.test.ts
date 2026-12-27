@@ -338,8 +338,8 @@ describe('both PIN paths go through performPinChange', () => {
   });
 
   it('the change and the re-seal reach performPinChange only through their endings', () => {
-    expect(body('export async function changePinImpl(')).toContain('await runSessionKeyChange(');
-    expect(body('export async function changePinImpl(')).not.toMatch(
+    expect(body('async function changePinAfterLeadCheck(')).toContain('await runSessionKeyChange(');
+    expect(body('async function changePinAfterLeadCheck(')).not.toMatch(
       /reencrypt|swapSealedPayloads/
     );
     expect(body('export async function resealAfterResetElsewhereImpl(')).toContain(
@@ -350,16 +350,74 @@ describe('both PIN paths go through performPinChange', () => {
   it('the change asks whether this tab may change the key BEFORE the server rotates the verifier', () => {
     // A follower's re-seal is refused by the version guard (`pinChange.followerTab.test.ts`): asked
     // after the server took the new PIN, the refusal would still cost the user a recovery.
-    const fn = body('export async function changePinImpl(');
+    const fn = body('async function changePinSteps(');
     const guard = fn.indexOf('thisTabMayChangeDeviceKey(');
     expect(guard).toBeGreaterThan(-1);
-    expect(guard).toBeLessThan(fn.indexOf("route: 'pin-change'"));
-    expect(guard).toBeLessThan(fn.indexOf('await runSessionKeyChange('));
+    expect(guard).toBeLessThan(fn.indexOf('holdLeadWhile('));
+  });
+
+  it('the change asks AGAIN right before the verifier is rotated, after the derivations', () => {
+    // A takeover landing in the seconds of Argon2 demoted this tab: refused cleanly, nothing asked.
+    const fn = body('async function changePinSteps(');
+    const again = fn.lastIndexOf('thisTabMayChangeDeviceKey(');
+    expect(again).toBeGreaterThan(fn.indexOf('computePinVerifier('));
+    // ... and the lead is held right after it, for the server call and the re-seal that follow.
+    expect(again).toBeLessThan(fn.indexOf("holdLeadWhile('PIN change'"));
+    expect(body('async function changePinAfterLeadCheck(')).toContain("route: 'pin-change'");
+  });
+
+  it('the whole change runs under a key-change token, so a takeover waits for it', () => {
+    expect(body('export async function changePinImpl(')).toContain(
+      "withKeyChangeToken('changePin'"
+    );
   });
 
   it('the recovery hands performPinChange the STORED state, the change does not', () => {
     expect(body('async function recoverPinSteps(')).toContain('storedMlsState: state');
-    expect(body('export async function changePinImpl(')).not.toContain('storedMlsState');
+    expect(body('async function changePinSteps(')).not.toContain('storedMlsState');
+  });
+});
+
+describe('a takeover waits for a running key change (keyChangeInFlight)', () => {
+  it('performPinChange holds a token until the MLS step is done', async () => {
+    const { keyChangeRunning, whenKeyChangesSettled, resetKeyChangesForTest } =
+      await import('$lib/db/keyChangeInFlight');
+    resetKeyChangesForTest();
+    const { OLD, NEW } = keys();
+    const s = await populated(OLD);
+    storageForUser.set('u-token-change', s.gated);
+    const mls = fakeMls([], OLD);
+    let during = false;
+    let waiterDone = false;
+    mls.changeDeviceKey = vi.fn(async () => {
+      during = keyChangeRunning();
+      // A takeover's demotion asks mid-move; it must not resolve before the move ends.
+      void whenKeyChangesSettled().then(() => (waiterDone = true));
+      await flushMacrotask();
+      expect(waiterDone).toBe(false);
+    });
+
+    await performPinChange(options('u-token-change', mls), OLD, NEW);
+    await flushMacrotask();
+
+    expect(during).toBe(true);
+    expect(waiterDone).toBe(true);
+    expect(keyChangeRunning()).toBe(false);
+  });
+
+  it('moveSealedStoresOnly holds a token for its stores, released on a failure too', async () => {
+    const { keyChangeRunning, resetKeyChangesForTest } = await import('$lib/db/keyChangeInFlight');
+    resetKeyChangesForTest();
+    const { OLD, NEW } = keys();
+    const s = await populated(OLD);
+    storageForUser.set('u-token-stores', s.gated);
+    vault.clearDeviceKey.mockImplementationOnce(() => {
+      expect(keyChangeRunning()).toBe(true);
+      throw new Error('vault refused');
+    });
+
+    await expect(moveSealedStoresOnly('u-token-stores', OLD, NEW, () => {})).rejects.toThrow();
+    expect(keyChangeRunning()).toBe(false);
   });
 });
 

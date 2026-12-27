@@ -1,13 +1,13 @@
 ## Mail client: lots, eligibility readings, reactions, design benchmark and notification face
 
-target: 1.12.4
+target: 1.12.5
 
 _Consolidated by chantier (owner decision, 14 December 2026): each section below is a former entry of this area, its substance unchanged. Readings that carry the `Reading owed - ` title stay separate entries._
 
 ### The mail client for the school mailbox (Partage), in four lots (owner, 2026-11-27)
 
 
-The design, the decisions and every measurement are on [mail-client](../mail-client.md), the only copy. The four lots (transport, the Zimbra client, the screens, Android notifications) are built and shipped, and the production relay and `mail_mode` are on (`/api/version` reports `mail: on`). What no phone or production reading has closed yet is the sections below.
+The design, the decisions and every measurement are on [mail-client](../mail-client.md), the only copy. The four lots (transport, the Zimbra client, the screens, Android notifications) are built and shipped, and the production relay and `mail_mode` are on (`/api/version` reports `mail: on`). Nothing is left to BUILD here (2026-12-25): every section below is a reading (production, the owner or a phone), its decisive log line already in the build.
 
 ### The mail eligibility readings, owed once lot 1 and its claim ship: real MiConnect sign-ins and the "Activer le mail" button (lead, 2026-11-28)
 
@@ -34,7 +34,7 @@ mail sign-in's prefill.
    `account.AUTH_FAILED` instead (no account enumeration); if Partage does, D8 never fires and a closed
    mailbox reads as a refused password (the remembered one forgotten, nothing said about the closure).
    The reading: one `AuthRequest` for an address on `etu.emse.fr` that has no mailbox, its fault code
-   written into [D7](../mail-client-transport.md#d7---the-typed-errors); if it is `AUTH_FAILED`, D8 is
+   re-designed on a fact that does separate the two (a pull request, not a note). **The decisive line is built** (2026-12-25): the in-app log says `the AuthRequest was answered <code> (<kind>)` ([procedure](../mail-client-transport.md#d7---the-typed-errors)); what is left is the single sign-in.
    re-designed on a fact that does separate the two (a pull request, not a note).
 
 The production reading closes the entry (production access: the lead).
@@ -73,4 +73,3 @@ Not built on purpose: collapsing a signature in the reader (no trustworthy marke
 _Built and merged 2026-12-20 (#5078); the mechanism is [mail-client](../mail-client.md#the-new-mail-notice-draws-the-senders-face-on-android-2026-12-20). What remains is what a build cannot show:_
 
 - **Mi 9T (Android), the reading:** with the Mail switch on and the password remembered, draw a Canari member's face in the Mail tab (inbox or a conversation) so the photo is mirrored, leave the app (home, screen off), have that member send a mail to the mailbox: the notification's large icon is their circle-cropped face. PASS also needs: a mail from a sender never drawn in the Mail tab shows NO icon (and no request leaves the phone for it), and after blocking that member in Canari the next notice from them shows no icon. Logcat tag `MailWatchBridge` says `no face: ...` once per reason.
-- **iPhone 12, the reading:** with the app open on another tab, the same member's mail raises a banner whose thumbnail is their face (an attachment, not a circle); a stranger's mail raises the plain banner. A refused attachment must still raise the banner (warn `a mail banner with a face was refused` in the in-app log).

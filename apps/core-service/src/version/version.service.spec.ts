@@ -22,7 +22,6 @@ describe('VersionService', () => {
       checkpointSkipMode: 'on',
       callAnswerUnlockMode: 'on',
       mailMode: 'on',
-      pushMode: 'wake',
       groupCallsMode: 'mesh',
       callRelay: 'none',
       retentionReelDays: 365,
@@ -75,7 +74,7 @@ describe('VersionService', () => {
     expect(out.mail).toEqual({ mode: 'on' });
   });
 
-  it('publishes the push switch, which the privacy policy renders (content-free push, reading 5)', async () => {
+  it('publishes push.mode as the constant wake, which the privacy policy renders (no switch since 2026-12-24)', async () => {
     const out = await service.getVersion();
 
     expect(out.push).toEqual({ mode: 'wake' });

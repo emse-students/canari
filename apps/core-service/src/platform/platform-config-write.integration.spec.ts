@@ -104,14 +104,14 @@ maybe('a platform config write against PostgreSQL', () => {
 
     beforeEach(async () => {
       await ds.query('DELETE FROM platform_config_changes');
-      await repo.update({ id: 1 }, { callsMode: 'off', mailMode: 'off', pushMode: 'full' });
+      await repo.update({ id: 1 }, { callsMode: 'off', mailMode: 'off', livesMode: 'off' });
     });
 
     it('writes a row per changed field with the change, and serves it newest first', async () => {
-      await service.updateConfig({ pushMode: 'wake', mailMode: 'on' }, ADMIN_A);
+      await service.updateConfig({ callsMode: 'audio', mailMode: 'on' }, ADMIN_A);
       expect(await journal()).toEqual([
+        { actorId: ADMIN_A, field: 'callsMode', oldValue: 'off', newValue: 'audio' },
         { actorId: ADMIN_A, field: 'mailMode', oldValue: 'off', newValue: 'on' },
-        { actorId: ADMIN_A, field: 'pushMode', oldValue: 'full', newValue: 'wake' },
       ]);
       const page = await service.listConfigChanges({ limit: 1 });
       expect(page.rows).toHaveLength(1);
@@ -123,7 +123,7 @@ maybe('a platform config write against PostgreSQL', () => {
     });
 
     it('a PATCH that changes nothing writes no row', async () => {
-      await service.updateConfig({ pushMode: 'full', mailMode: 'off' }, ADMIN_A);
+      await service.updateConfig({ livesMode: 'off', mailMode: 'off' }, ADMIN_A);
       expect(await journal()).toEqual([]);
     });
 
@@ -199,9 +199,9 @@ maybe('a platform config write against PostgreSQL', () => {
         );
       }) as never);
       try {
-        const first = service.updateConfig({ pushMode: 'wake' }, ADMIN_A);
+        const first = service.updateConfig({ livesMode: 'on' }, ADMIN_A);
         await reachedGate;
-        const second = service.updateConfig({ pushMode: 'full' }, ADMIN_B);
+        const second = service.updateConfig({ livesMode: 'off' }, ADMIN_B);
         await asked;
         release();
         await Promise.all([first, second]);
@@ -212,8 +212,8 @@ maybe('a platform config write against PostgreSQL', () => {
         `SELECT "actorId", "oldValue", "newValue" FROM platform_config_changes ORDER BY "at", id`
       )) as { actorId: string; oldValue: string | null; newValue: string | null }[];
       expect(rows).toEqual([
-        { actorId: ADMIN_A, oldValue: 'full', newValue: 'wake' },
-        { actorId: ADMIN_B, oldValue: 'wake', newValue: 'full' },
+        { actorId: ADMIN_A, oldValue: 'off', newValue: 'on' },
+        { actorId: ADMIN_B, oldValue: 'on', newValue: 'off' },
       ]);
     });
   });

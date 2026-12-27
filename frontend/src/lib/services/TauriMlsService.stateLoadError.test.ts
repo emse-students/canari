@@ -12,7 +12,7 @@ vi.mock('$lib/stores/auth', () => ({
   signOutGeneration: () => 0,
 }));
 
-import { isKeystoreKeyUnavailable } from '$lib/mls-client';
+import { isKeystoreKeyUnavailable, isKeystoreReadFailed } from '$lib/mls-client';
 import {
   KeystoreKeyUnavailableError,
   MlsStateLoadUntypedError,
@@ -101,6 +101,15 @@ describe('TauriMlsService - initialiser_mls refusals are typed at the invoke bou
     const error = await loadError(svc);
     expect(error).toBeInstanceOf(KeystoreKeyUnavailableError);
     expect(isKeystoreKeyUnavailable(error)).toBe(true);
+    expect(svc.classifyStateLoadFailure(error)).toBe('keystore_unavailable');
+  });
+
+  it('a failed keystore read (lockout) is keystore_unavailable for the recovery and NEVER an empty keystore', async () => {
+    initRejects({ code: 'KEYSTORE_READ_FAILED', message: 'lockout' });
+    const svc = makeService();
+    const error = await loadError(svc);
+    expect(isKeystoreReadFailed(error)).toBe(true);
+    expect(isKeystoreKeyUnavailable(error)).toBe(false);
     expect(svc.classifyStateLoadFailure(error)).toBe('keystore_unavailable');
   });
 

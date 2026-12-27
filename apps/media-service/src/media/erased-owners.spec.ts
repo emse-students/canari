@@ -19,7 +19,7 @@ import {
   erasedOwnerKeptMs,
 } from './erased-owners';
 
-process.env.JWT_SECRET ??= 'test-erasure-key';
+process.env.MEDIA_ERASED_OWNER_SECRET ??= 'test-erasure-key';
 
 /** Evaluates `export const NAME = <arithmetic>;` from core's source - digits, spaces and `*` only. */
 function coreConstant(source: string, name: string): number {
@@ -56,26 +56,38 @@ describe('the erased-owner record', () => {
     }
   });
 
-  it('is keyed by an HMAC under JWT_SECRET the loader accepts, never by the id', () => {
+  it('is keyed by an HMAC under MEDIA_ERASED_OWNER_SECRET (never JWT_SECRET) the loader accepts, never by the id', () => {
     const key = erasedOwnerKey('alice');
     expect(key).toMatch(ERASED_OWNER_KEY_REGEX);
     expect(key).not.toContain('alice');
     expect(erasedOwnerKey('alice')).toBe(key);
     // DERIVED, never the raw secret: the raw secret signs the access tokens, and a key signs one kind
     // of thing only. Pinned against the construction it must not be, and the one it is.
-    const secret = process.env.JWT_SECRET as string;
+    const secret = process.env.MEDIA_ERASED_OWNER_SECRET as string;
     expect(key).not.toBe(createHmac('sha256', secret).update('alice').digest('hex'));
     const labelled = createHmac('sha256', secret).update(ERASED_OWNER_KEY_LABEL).digest();
     expect(key).toBe(createHmac('sha256', labelled).update('alice').digest('hex'));
     // KEYED: another secret, another pseudonym - a plain digest of a guessable id would not differ.
-    const prev = process.env.JWT_SECRET;
+    const prev = process.env.MEDIA_ERASED_OWNER_SECRET;
+    const prevJwt = process.env.JWT_SECRET;
     try {
-      process.env.JWT_SECRET = 'another-secret';
-      expect(erasedOwnerKey('alice')).not.toBe(key);
-      delete process.env.JWT_SECRET;
-      expect(() => erasedOwnerKey('alice')).toThrow(/JWT_SECRET/);
+      process.env.MEDIA_ERASED_OWNER_SECRET = 'another-secret';
+      const other = erasedOwnerKey('alice');
+      expect(other).not.toBe(key);
+      // THE POINT OF THE OWN SECRET: rotating or reading JWT_SECRET moves nothing here.
+      process.env.JWT_SECRET = 'a-rotated-jwt-secret';
+      expect(erasedOwnerKey('alice')).toBe(other);
+      process.env.MEDIA_ERASED_OWNER_SECRET = prev;
+      expect(erasedOwnerKey('alice')).toBe(key);
+      delete process.env.MEDIA_ERASED_OWNER_SECRET;
+      expect(() => erasedOwnerKey('alice')).toThrow(/MEDIA_ERASED_OWNER_SECRET/);
+      // and JWT_SECRET alone does not stand in for it.
+      process.env.JWT_SECRET = 'present-but-not-it';
+      expect(() => erasedOwnerKey('alice')).toThrow(/MEDIA_ERASED_OWNER_SECRET/);
     } finally {
-      process.env.JWT_SECRET = prev;
+      process.env.MEDIA_ERASED_OWNER_SECRET = prev;
+      if (prevJwt === undefined) delete process.env.JWT_SECRET;
+      else process.env.JWT_SECRET = prevJwt;
     }
   });
 

@@ -47,7 +47,9 @@ pub trait DeviceKeyStore: Send + Sync {
     fn retrieve_device_key(&self, alias: &str) -> Option<[u8; 32]> {
         match self.read_device_key(alias) {
             DeviceKeyRead::Found(key) => Some(key),
-            DeviceKeyRead::Absent | DeviceKeyRead::PromptDismissed => None,
+            DeviceKeyRead::Absent | DeviceKeyRead::PromptDismissed | DeviceKeyRead::ReadFailed => {
+                None
+            }
         }
     }
 
@@ -61,11 +63,14 @@ pub trait DeviceKeyStore: Send + Sync {
 pub enum DeviceKeyRead {
     /// The key, read.
     Found([u8; 32]),
-    /// Nothing readable under the alias: never written, wiped, or refused for a reason that is not a
-    /// dismissal.
+    /// Nothing stored under the alias: never written or wiped. ONLY that - a refused read is
+    /// [`Self::ReadFailed`] or [`Self::PromptDismissed`].
     Absent,
     /// The user cancelled the biometric sheet (or the system or the app did): the key was not read.
     PromptDismissed,
+    /// The read itself failed (a lockout after refused fingers, a hardware error, a decrypt failure):
+    /// the key may be there, it was not given. NOT [`Self::Absent`]; the platform side logs why.
+    ReadFailed,
 }
 
 /// No-op implementation for desktop/web platforms.

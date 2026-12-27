@@ -141,10 +141,23 @@ export const ACCOUNT_SUSPENDED_CLOSE_CODE = 4403;
  * said it, so the existing suspension path runs at once (every stopper, every reconnect loop
  * refusing) and no reconnect is dialled just to be refused with a 403.
  *
- * @returns whether the code was the suspension close.
+ * The flag below is global, so a socket closing late must not mark an account that is not its own:
+ * `owner` carries the account the socket was opened for and the one active now, and a 4403 from a
+ * socket whose account is no longer the active one is ignored (said in the log, nothing noted).
+ *
+ * @returns whether the code was the suspension close (noted or not).
  */
-export function noteSuspensionFromCloseCode(code: number): boolean {
+export function noteSuspensionFromCloseCode(
+  code: number,
+  owner?: { opened: string | null; active: string | null }
+): boolean {
   if (code !== ACCOUNT_SUSPENDED_CLOSE_CODE) return false;
+  if (owner && owner.opened !== null && owner.active !== owner.opened) {
+    Log.w(
+      'accountSuspension.closeCode: ignored - the socket belonged to an account no longer active'
+    );
+    return true;
+  }
   Log.d('accountSuspension.closeCode: the gateway closed this socket, the account is suspended');
   noteAccountSuspended();
   return true;

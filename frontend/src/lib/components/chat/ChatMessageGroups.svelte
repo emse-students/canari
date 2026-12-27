@@ -32,6 +32,7 @@
     isQuoteParentDeleted,
     resolveDeletedQuoteParents,
   } from '$lib/utils/chat/deletedQuoteParents.svelte';
+  import { collapseDeviceAddedRuns } from '$lib/utils/chat/deviceAddedRuns';
   import { textWaitOf } from '$lib/utils/chat/uploadProgress.svelte';
   import { activeReactions } from '$lib/utils/chat/messageReactions';
   import {
@@ -199,7 +200,7 @@
    * carrying the stack), the other members are not rows. `heldMessages` above still sees them all.
    */
   const collapsed = $derived(collapseMediaBatches(visibleMessageGroups));
-  const rows = $derived(collapsed.rows);
+  const rows = $derived(collapseDeviceAddedRuns(collapsed.rows));
 
   /** Member message id -> its stack's lead id: a hidden member's receipt and status land on the lead. */
   const leadOfMember = $derived(

@@ -99,6 +99,7 @@ vi.mock('$lib/forms/draftCopies', () => ({
 import Page from './+page.svelte';
 import { AUTOSAVE_DELAY_MS } from '$lib/forms/autosave.svelte';
 import { SocialApiError } from '$lib/associations/api';
+import { connectivity } from '$lib/stores/connectivity.svelte';
 
 /** The create key the page minted for its draft, as its first create carried it. */
 const createKey = () =>
@@ -231,7 +232,9 @@ describe('the form builder saves as it is typed', () => {
         await settle();
         // Kept on the device meanwhile, under the create key.
         expect(device.copies.has(createKey())).toBe(true);
-        window.dispatchEvent(new Event('online'));
+        // The shared signal: an answered request after an unreachable spell (not the raw hint).
+        connectivity.notifyServerUnreachable('test');
+        connectivity.notifyServerReachable();
         await vi.advanceTimersByTimeAsync(0);
         await settle();
         const keys = api.createForm.mock.calls.map(

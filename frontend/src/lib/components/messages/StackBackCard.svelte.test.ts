@@ -137,6 +137,35 @@ describe('StackBackCard', () => {
   });
 });
 
+describe('StackBackCard - a video back card (owner report, 2026-12-25: an empty outline)', () => {
+  it('paints the sender ThumbHash and the video glyph, and downloads nothing', async () => {
+    show({
+      media: ref({ type: 'video', mimeType: 'video/mp4', placeholder: 'AAgKBAAAAAAAAAAAAAAA' }),
+      enabled: true,
+    });
+    await tick();
+    const card = document.querySelector<HTMLElement>('[data-media-stack-video-placeholder]');
+    expect(card).not.toBeNull();
+    expect(card!.getAttribute('style')).toContain('data:image/');
+    expect(card!.querySelector('svg')).not.toBeNull();
+    expect(h.calls).toEqual([]);
+    expect(document.querySelector('[data-media-stack-thumb]')).toBeNull();
+  });
+
+  it('without a placeholder (an old ref) stays plain, says so once at info, and asks nothing', async () => {
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {});
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const { off } = show({ media: ref({ type: 'video', mimeType: 'video/mp4' }), enabled: true });
+    await tick();
+    expect(document.querySelector('[data-media-stack-video-placeholder]')).toBeNull();
+    expect(h.calls).toEqual([]);
+    const said = [...info.mock.calls, ...log.mock.calls].flat().join(' ');
+    expect(said).toContain('no placeholder');
+    off();
+    live.pop();
+  });
+});
+
 describe('StackBackCard - what a device reading can name (owner report, 2026-12-14)', () => {
   const lines = () =>
     (console.info as unknown as { mock: { calls: unknown[][] } }).mock.calls.map((c) =>

@@ -16,7 +16,7 @@ UNTICKED by default, written to the product's `membersOnly`. Ticked, a buyer hol
 refused at checkout with `PRODUCT_COTISANTS_ONLY` before any payment request, and the shop card greys its
 button from `viewerIsCotisant`. Like every product the top-up is LISTED on /shop only to buyers its
 association is visible to and stays payable by anyone holding the page's link
-([profiles-and-access](profiles-and-access.md#the-shop-the-partnerships-and-the-bookings-follow-the-campus-owner-2026-10-31)),
+([profiles-and-access](spaces-and-readers.md#the-shop-the-partnerships-and-the-bookings-follow-the-campus)),
 so the cotisant box, not the campus, is what reserves it. Proven in `products.service.spec.ts`.
 
 When an online top-up settles, the settlement writes a `pending` `webhook_deliveries` row in its own

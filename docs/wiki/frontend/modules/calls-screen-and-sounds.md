@@ -107,7 +107,7 @@ The tone "C1" (two canaries, the second a third below, resolving on a chord, one
   lock-screen visibility and badge are carried, a sound set to None STAYS None. **"Override Do Not Disturb" cannot be carried** (only
   the user grants it): when the old channel had it, native records the ask and, once the user is logged in and past the PIN (never on
   the login screen), the page shows a toast (`call_dnd_regrant_message`) whose button opens the channel settings
-  (`canariCall.isDndRegrantOwed()`, `openCallChannelSettings()`); only the user's ANSWER clears it (`dndRegrantAnswered`), or the new
+  (`canariCall.isDndRegrantOwed()`, a Promise, and `openCallChannelSettings()`); only the user's ANSWER clears it (`dndRegrantAnswered`), or the new
   channel already overriding DND; a toast that only timed out is shown again at the next LAUNCH (`IncomingRing.dndAsk`). Held by
   `IncomingRingTest.kt`, `notificationChannels.test.ts`, `callsCompiled.test.ts`, `androidCallRing.test.ts`.
 - **The in-app ring is no longer a media-volume beep** ([callRing.ts](../../../../frontend/src/lib/utils/callRing.ts), driven by

@@ -38,6 +38,7 @@
   import { isIosTauriRuntime, isMobileTauriRuntime } from '$lib/utils/appVersion';
   import RepostConsentSetting from './RepostConsentSetting.svelte';
   import ActivitySharingSetting from './ActivitySharingSetting.svelte';
+  import EventReminderDefaultSetting from './EventReminderDefaultSetting.svelte';
   import MailGravatarSetting from './MailGravatarSetting.svelte';
   import MailSwipeSetting from './MailSwipeSetting.svelte';
   import MailPreviewLinesSetting from './MailPreviewLinesSetting.svelte';
@@ -315,6 +316,8 @@
     <RepostConsentSetting />
 
     <ActivitySharingSetting />
+
+    <EventReminderDefaultSetting />
 
     <MailGravatarSetting />
 

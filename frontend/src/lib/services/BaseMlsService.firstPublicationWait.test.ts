@@ -77,6 +77,17 @@ describe('awaitOwnKeyPackagePublished while the first publication runs', () => {
     expect(fetchDeviceKeyPackage).toHaveBeenCalledTimes(1);
   });
 
+  it('a device whose interrupted ENROLMENT was resumed reads at once: its first round may have published before the reload', async () => {
+    // Same id as the interrupted run, so `stateWasExpected` is false yet the package may be on the
+    // server already: `!this.enrolmentResumed` is what keeps it out of the never-published skip.
+    const { ctx, fetchDeviceKeyPackage } = makeCtx();
+    const generateKeyPackage = vi.fn();
+    Object.assign(ctx, { enrolmentResumed: true, generateKeyPackage });
+    await expect(wait(ctx)).resolves.toBe('published');
+    expect(fetchDeviceKeyPackage).toHaveBeenCalledTimes(1);
+    expect(generateKeyPackage).not.toHaveBeenCalled();
+  });
+
   // A READ, NEVER A CLAIM: a claim spent one of this device's own one-time packages per join
   // attempt, and a device retrying unjoinable groups drained its pool (production 2026-11-06).
   it('reads its own publication with a peek, which claims no package', async () => {

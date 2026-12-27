@@ -1,6 +1,6 @@
 ## P2 - MiConnect: profile reform, sync in every service and the console
 
-target: 1.12.4
+target: 1.12.7
 
 _Consolidated by chantier (owner decision, 14 December 2026): each section below is a former entry of this area, its substance unchanged. Readings that carry the `Reading owed - ` title stay separate entries._
 
@@ -22,7 +22,7 @@ Alumni SAML source is enabled, not promoted,
 ### The MiConnect sync in every service
 
 Canari refreshes every field MiConnect holds every 24 h from MiConnect itself (#4605,
-[profiles-and-access](../profiles-and-access.md#the-miconnect-profile-sync-every-24-h-from-boot-owner-2026-12-08)):
+[profiles-and-access](../miconnect-profile-pipeline.md#the-24-hour-sync)):
 MiConnect is the single truth and wins on any difference. **Left:** Sky, MiGallery, Portail-etu and Le Cercle each
 keep their own copy and refresh it only at a sign-in, so an account that does not sign in drifts. Do the same in
 each (its own repo, its own pull request): a job at boot then every 24 h reading the account from MiConnect with a

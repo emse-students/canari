@@ -148,6 +148,38 @@ fn a_dismissed_biometric_sheet_is_its_own_code_and_never_an_empty_keystore() {
     assert_eq!(refusal.code, Some("KEYSTORE_PROMPT_DISMISSED"));
 }
 
+/// A keystore whose read FAILED (a lockout after refused fingers): the key may be there.
+struct LockedOutSheet;
+
+impl mls_core::keystore::DeviceKeyStore for LockedOutSheet {
+    fn store_device_key(&self, _key: &[u8; 32], _alias: &str) -> Result<(), String> {
+        Ok(())
+    }
+    fn read_device_key(&self, _alias: &str) -> mls_core::keystore::DeviceKeyRead {
+        mls_core::keystore::DeviceKeyRead::ReadFailed
+    }
+    fn delete_device_key(&self, _alias: &str) -> Result<(), String> {
+        panic!("a failed read must never delete the entry");
+    }
+}
+
+#[test]
+fn a_lockout_is_its_own_code_and_never_an_empty_keystore() {
+    let sealed = encrypt_blob(&key(1), b"cbor-mls-snapshot").expect("seal");
+    let err = MlsManager::resolve_at_rest_key(USER, DEVICE, Some(&sealed), None, &LockedOutSheet)
+        .expect_err("a failed read gives no key");
+    assert!(
+        matches!(err, MlsError::KeystoreReadFailed(_)),
+        "expected KeystoreReadFailed, got {err:?}"
+    );
+    assert!(err.to_string().starts_with("KEYSTORE_READ_FAILED: "));
+    let refusal = mls_core::StateLoadRefusal::from(err);
+    assert!(refusal.is_keystore_read_failed());
+    assert!(!refusal.is_keystore_key_unavailable());
+    assert!(!refusal.is_keystore_prompt_dismissed());
+    assert_eq!(refusal.code, Some("KEYSTORE_READ_FAILED"));
+}
+
 /// A keystore whose entry holds a key that does not open the blob, and whose delete is REFUSED -
 /// the app's at-rest guard keeping the only copy of a hardware-held key.
 struct GuardedStaleEntry {

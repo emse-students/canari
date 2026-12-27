@@ -25,6 +25,7 @@ describe('a migration that locks queued_message', () => {
     '034_queued_payload.sql',
     '035_queued_message_addressed.sql',
     '058_queued_message_delivery_ran.sql',
+    '244_drop_queued_message_content.sql',
   ])('%s sets a lock_timeout before it locks the table', (name) => {
     const sql = read(name);
     const timeout = sql.search(/^\s*SET\s+lock_timeout\s*=\s*'\d+s'\s*;/im);
@@ -105,6 +106,8 @@ describe.each([
   // `mls_group_info` is locked by every external commit (the admission gate's reading) and read by
   // every join: the provenance column of the commit gate's refusal.
   ['241_mls_group_info_written_by.sql', /^\s*ALTER\s+TABLE\s+"?mls_group_info"?/im],
+  // `key_package` is read by every invitation and every send: the composed-titles capability column.
+  ['243_key_package_composed_titles_version.sql', /^\s*ALTER\s+TABLE\s+"?key_package"?/im],
 ])('a migration that locks another hot table: %s', (file, alters) => {
   it('sets a lock_timeout before it alters the table', () => {
     const sql = read(file);

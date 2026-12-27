@@ -193,7 +193,9 @@ describe('the preview writes plaintext only once the device is confirmed', () =>
     expect(loginBody).toContain(
       'if (!(await deviceConfirmation) || !mayWritePlaintext()) return null;'
     );
-    expect(loginBody).toContain('mayWritePlaintext\n    ).catch(');
+    expect(loginBody).toContain(
+      'mayWritePlaintext,\n      (groupId) => holdsOrUnknown(ctx.ensureMls(), groupId)\n    ).catch('
+    );
   });
 
   it('shares ONE take between the preview and the restore, and says when it fails', () => {
@@ -202,5 +204,23 @@ describe('the preview writes plaintext only once the device is confirmed', () =>
     expect(loginBody).toContain(
       'fcmInjected = await takePushCache(ctx.getStorage()!, ctx.getDeviceKey());'
     );
+  });
+});
+
+describe('the held-group question at the push placeholders (round 9)', () => {
+  it('every call site asks holdsOrUnknown, so an unknown held list draws neutral - never getLocalGroups().includes', () => {
+    // sessionAuth: the login's take AND the login's merge; the landing effect: its take AND its merge.
+    expect(auth.split('holdsOrUnknown(').length - 1).toBeGreaterThanOrEqual(2);
+    expect(landing.split('holdsOrUnknown(').length - 1).toBeGreaterThanOrEqual(2);
+    expect(auth).not.toMatch(/getLocalGroups\(\)\.includes\(groupId\)/);
+    expect(landing).not.toMatch(/getLocalGroups\(\)\.includes\(groupId\)/);
+  });
+});
+
+describe('ONE plaintext guard for every taker of the push cache (round 11)', () => {
+  it('the login registers its guard and the landing effect asks it, with no weaker copy of its own', () => {
+    expect(auth).toContain('registerPlaintextGuard(mayWritePlaintext);');
+    expect(landing).toContain('mayWritePushPlaintext(selfId, globalSession.userId)');
+    expect(landing).not.toContain('() => true,');
   });
 });

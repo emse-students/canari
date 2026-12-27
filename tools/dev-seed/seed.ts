@@ -597,9 +597,6 @@ export function buildSeed(repoRoot: string = REPO_ROOT): SeedRows {
         // Dev is where lives are read on the bench phones, so its lives kill switch (migration 015)
         // is open too; production's row defaults to `off`.
         lives_mode: 'on',
-        // Dev keeps today's push payloads (migration 018); the wake-up push is moved to `wake` by
-        // hand at `/admin/platform` for its readings, and a reset puts it back.
-        push_mode: 'full',
         // Dev starts with the MLS checkpoint skip OFF like every estate (migration 020); it is moved
         // to `on` by hand at `/admin/platform` for the readings of WP-CHECKPOINT-SKIP, and a reset
         // puts it back.
@@ -608,9 +605,6 @@ export function buildSeed(repoRoot: string = REPO_ROOT): SeedRows {
         // 041); it is moved to `on` by hand at `/admin/platform` for its readings on both phones, and
         // a reset puts it back.
         call_answer_unlock_mode: 'off',
-        // Dead column since 2026-12-24 (the switch was removed, replays are always on): seeded `on`, the
-        // value both estates hold, until its drop (docs/wiki/backlog.d/drop-live-replays-mode-column.md).
-        live_replays_mode: 'on',
         // Dev starts with the Mail tab hidden like every estate (core migration 033); it is moved to
         // `on` by hand at `/admin/platform` for the mail readings, and a reset puts it back.
         mail_mode: 'off',

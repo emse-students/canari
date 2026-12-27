@@ -243,7 +243,7 @@ the table above defines it.
 - (P6) `PATCH /posts/:postId/unmask`, behind `assertModeratesPost`.
 - (P7) `viewerSeesWriter` (`SS/posts/posts.service.ts`), the one writer rule - see P8.
 - (P8) `viewerSeesWriter` (`SS/posts/posts.service.ts`, decision 11): a post published under a name that is not its writer's - an association's or "Anonyme" - is served its `authorId` when the reader moderates it (`viewerModerates`: the AP, a BM whose spaces hold it, an IM on its own institution's post - `moderatedPostIds` reads `bdeModeratesContentSql`, whose institution half is asserted in `SS/spaces/bde-moderation.integration.spec.ts`) or wrote it, and to nobody else. `withholdWriterUnlessSeen` is the only place a served post loses its writer, and every read goes through it: the card (`toPublicPostFromEntity`), the feeds and the search (`shapeListRow`) and `/posts/hidden` (`getHiddenPosts`, which once returned the raw column). Asserted in `SS/posts/posts.service.can-manage.spec.ts` (by id and in `/posts/hidden`, seven readers, and the list's rows built through the shaping) and `SS/posts/post-openable.integration.spec.ts` (PostgreSQL, the real BDE scope). The client draws it as the anonymous reveal is drawn - the association big, the writer small under it with a pen (`revealedPostAuthor`, `RevealedAuthorLine`). The notifications follow it (decision 11): `notifyPostMentions`, `withholdPublishingMember`, `pushIconOf` (`SS/posts/post-notifications.service.ts`), asserted in `post-notifications.mention-gate.spec.ts`, `post-notifications.batch.spec.ts` and, for the bell's mention discriminator (`meta.mentionIn`), `SS/spaces/read-grants.integration.spec.ts`.
-- (P9) `assertMayEdit` -> 403 `POST_EDIT_PUBLISHER_ONLY` (owner, 2026-11-02, [D23 amended](profiles-and-access.md#d23-amended---moderate-is-scoped-and-only-the-author-edits-a-post-2026-11-02)).
+- (P9) `assertMayEdit` -> 403 `POST_EDIT_PUBLISHER_ONLY` (owner, 2026-11-02, [D23 amended](post-access-rules.md#moderate-is-scoped-and-only-the-author-edits)).
 - (P10) `SS/posts/space-pins.ts` `bdePinsInSpaceSql`: `MODERATE` in the BDE OF THE SPACE (owner: pinning is not moderating), its governor of type `association` (`governorIsAnAssociationSql`, 2026-11-17): an institution governing a space with no BDE pins nothing there (decision 3), the platform admin does. Asserted in `SS/posts/space-pins.integration.spec.ts`.
 - (P11) `SS/moderation/moderation.service.ts`, `createReport` - posts only.
 
@@ -337,14 +337,16 @@ The clients draw the pencil from what the server serves, apart from the bin: `ca
 | --- | --- | --- | --- | --- | --- | --- |
 | Edit an association form's questions or text | **no** (F1) | **no**, unless it makes itself a member with `MANAGE_FORMS` - a visible act (decision 12) (F1) | yes | - | no | no |
 | Close or delete an association form | yes (recourse) | yes | yes | - | no | no |
+| Read or export its answers | **no**, unless seated with `MANAGE_FORMS` (F3) | **no**, unless seated (F3) | yes | - | no | no |
 | Edit a personal form | **no** (F1) | - | - | yes | no | no |
 | Delete a personal form | yes (recourse) | - | - | yes | no | no |
 | Report a form | does not exist | - | - | - | - | - |
 | A post's poll | follows its post | - | - | - | follows its post | - |
 | Close a salon poll | no | no | - | its author | no | CM: yes (F2) |
 
-- (F1) `managesForm` (`SS/forms/form-ownership.ts`): a global admin; `MANAGE_FORMS` through `mayAct`, which a parent super-admin passes (`MANAGE_FORMS` is not in `SUPER_ADMIN_EXCLUDED_FLAGS`); a personal form's owner.
+- (F1) `managesForm` (`SS/forms/form-ownership.ts`, the regulation tier): a global admin; `MANAGE_FORMS` through `mayAct`, which a parent super-admin passes (`MANAGE_FORMS` is not in `SUPER_ADMIN_EXCLUDED_FLAGS`); a personal form's owner.
 - (F2) `SS/channels/channel.service.ts`, the salon poll close.
+- (F3) `readsFormAnswers` (`SS/forms/form-ownership.ts`), owner 2026-12-24 (*"Seuls ses gestionnaires"*): the member tier alone, `withoutGoverningBde`. The admin and the parent BDE seat themselves first, a journaled act. Close and delete stay the admin's recourse through `managesForm`; what is done INSIDE a form (cash, waitlist, cancel, duplicate) is `managesFormInside`, no admin. [Decisions](decisions/2026-12-24/a-platform-admin-acts-in-an-association-only-once-seated.md).
 
 ### People: profile, mute, community nicknames
 

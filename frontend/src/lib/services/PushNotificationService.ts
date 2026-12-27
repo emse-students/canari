@@ -683,7 +683,7 @@ export async function startPushService(
         // Which content-free wake-up push this binary takes ON THIS PLATFORM (both declare 2 since
         // WP-W5, see `PUSH_WAKE_DECLARED`): `wakeVersion` (2 = an MLS frame and an
         // envelope), and `wake` beside it for a server that predates versions (it reads true as 1).
-        // The server writes `push_token.wakeVersion` / `wakeCapable` from them on every registration.
+        // The server writes `push_token.wakeVersion` from them on every registration.
         wake: PUSH_WAKE_DECLARED[platform] > 0,
         wakeVersion: PUSH_WAKE_DECLARED[platform],
         // The group-call protocol this build carries (WP-GC2): the server rings a device for a

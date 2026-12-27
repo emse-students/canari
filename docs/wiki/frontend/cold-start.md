@@ -1131,3 +1131,9 @@ and tile mounts, `notifyConversationRowsSeeded` and the boot drain (MLS WASM run
 11.4 MB MLS state load. `[LONGTASK] main thread busy N ms, from T ms after the page began` (every stall of
 250 ms or more, `utils/longTaskWatch.ts`) now pins it against the `[RESTORE]` lines in the next log.
 Chromium only (no Long Tasks API in WebKit).
+
+## Repeated boot reads that stay as they are (decided 2026-12-24, moved from the backlog)
+
+- **The three `users/:id/groups` reads of one boot are not merged.** The catch-up classification, the connection sweep and group discovery run one after another, never at once, so `joinInFlight` cannot merge them, and sharing one answer would hand a snapshot older than the pass to the sweeps whose branches purge on absence ("no answer may be served stale"). The `no-cache` revalidation makes the repeats a 304 each (read on dev `1.12.3-alpha.3`: 3 of 3), while every sweep still reads a current list.
+- **The stream-back `unread-counts` does not join the community load.** The two are 1 to 2.5 s apart, not overlapping, and the second is not redundant: the first was sent with the stream down, so its answer may not prove last-message ids (`streamUpAtSend`). A timer to wait for the other is refused by the rule that termination comes from a proof. Closed as not worth doing.
+- **The four social-service per-group reads** (a key group's `distribution-group` and `members`, community and salon) carry the same `Cache-Control: private, no-cache` header (`common/revalidate.ts`, #5280), with the same safety argument.

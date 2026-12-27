@@ -9,7 +9,7 @@
 //! function, and at the sizes this dashboard runs at it keeps those hashes almost exactly (the
 //! sparse encoding): whoever holds a copy of a key could add a candidate id to the copy and read
 //! whether the count moved. So the element added is `HMAC-SHA256(k, account id)` ([`UsageKey`]),
-//! with `k` derived by HKDF from the gateway's `JWT_SECRET` under the label `usage-hll/v1` and
+//! with `k` derived by HKDF from the gateway's `USAGE_KEY_SECRET` under the label `usage-hll/v1` and
 //! kept in this process only. Without `k` a key answers no question about anybody; the socket
 //! itself holds only the element, never the id.
 //!
@@ -52,16 +52,16 @@ pub(crate) fn hkdf_sha256_32(salt: &[u8], ikm: &[u8], info: &[u8]) -> [u8; 32] {
     okm
 }
 
-/// The key that turns an account id into the element its HyperLogLogs hold. Derived from a secret
-/// the gateway already holds, so nothing new is provisioned; never written anywhere.
+/// The key that turns an account id into the element its HyperLogLogs hold. Derived from the
+/// gateway's own `USAGE_KEY_SECRET` (never `JWT_SECRET`); never written anywhere.
 ///
-/// **A ROTATION** of `JWT_SECRET` changes every element: a person counted before it and again
+/// **A ROTATION** of `USAGE_KEY_SECRET` changes every element: a person counted before it and again
 /// after it is counted TWICE in that day's, week's and month's figures (and in that hour, if it
 /// falls inside one). The figures already folded are untouched.
 pub struct UsageKey([u8; 32]);
 
 impl UsageKey {
-    /// Derives the key from `secret` (the gateway's `JWT_SECRET`).
+    /// Derives the key from `secret` (the gateway's `USAGE_KEY_SECRET`).
     pub fn derive(secret: &[u8]) -> Self {
         UsageKey(hkdf_sha256_32(KEY_SALT, secret, KEY_INFO))
     }

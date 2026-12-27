@@ -431,6 +431,82 @@ maybe('account erasure queue against PostgreSQL', () => {
   }, 60_000);
 
   /**
+   * A restore replay MOVES a merged duplicate's owed top-ups instead of anonymising them: the
+   * journal carries the successor (keyed by the duplicate's digest, for a pending and a completed
+   * erasure alike), and the replay writes it on the social job only while the target is live in the
+   * restored database.
+   */
+  describe('a restore replay carries the successor of a merged duplicate', () => {
+    const REPLAY = {
+      pendingDup: 'replay-dup-pending',
+      doneDup: 'replay-dup-done',
+      goneDup: 'replay-dup-gone-target',
+      target: 'replay-target-live',
+      goneTarget: 'replay-target-erased',
+    };
+    const socialSuccessor = async (subject: string) =>
+      (
+        await ds.query(
+          `SELECT "successorId" FROM account_erasure_jobs
+            WHERE "subjectId" = $1 AND service = 'social' AND "completedAt" IS NULL`,
+          [subject]
+        )
+      )[0]?.successorId ?? null;
+
+    it('writes it on the social job when the target is live, and none when it is gone', async () => {
+      axios.delete = jest.fn(async () => ({ data: { ok: true } }));
+      const service = new AccountErasureService(ds);
+      service.drain = async () => undefined;
+      await ds.query(`DELETE FROM account_erasure_jobs`);
+      // The database about to be replaced: one pending and one completed erasure, each with a successor.
+      await ds.query(
+        `INSERT INTO account_erasure_jobs ("subjectId", service, "credentialsExpireAt", "successorId")
+         VALUES ($1, 'social', now(), $3), ($2, 'social', now(), $4)`,
+        [REPLAY.pendingDup, subjectDigest(REPLAY.goneDup), REPLAY.target, REPLAY.goneTarget]
+      );
+      await ds.query(
+        `INSERT INTO account_erasure_jobs ("subjectId", service, "credentialsExpireAt", "completedAt", "successorId")
+         VALUES ($1, 'social', now() - interval '2 days', now() - interval '1 day', $2)`,
+        [subjectDigest(REPLAY.doneDup), REPLAY.target]
+      );
+      await ds.query(
+        `UPDATE account_erasure_jobs SET "completedAt" = now() WHERE "subjectId" = $1`,
+        [subjectDigest(REPLAY.goneDup)]
+      );
+      const journal = await service.exportJournal();
+      expect(journal.successors).toEqual(
+        expect.arrayContaining([
+          { digest: subjectDigest(REPLAY.pendingDup), successorId: REPLAY.target },
+          { digest: subjectDigest(REPLAY.doneDup), successorId: REPLAY.target },
+          { digest: subjectDigest(REPLAY.goneDup), successorId: REPLAY.goneTarget },
+        ])
+      );
+
+      // The restore: the archive holds the three duplicates and ONE live target; the other target
+      // was erased after the archive and its row is not here.
+      await ds.query(`DELETE FROM account_erasure_jobs`);
+      for (const id of [REPLAY.pendingDup, REPLAY.doneDup, REPLAY.goneDup, REPLAY.target]) {
+        await ds.query(
+          `INSERT INTO users (id, "displayName", "createdAt") VALUES ($1, 'R', now() - interval '30 days')`,
+          [id]
+        );
+      }
+      await service.replayAfterRestore(journal);
+      expect(await socialSuccessor(REPLAY.pendingDup)).toBe(REPLAY.target);
+      expect(await socialSuccessor(REPLAY.doneDup)).toBe(REPLAY.target);
+      expect(await socialSuccessor(REPLAY.goneDup)).toBeNull();
+      const others = await ds.query(
+        `SELECT 1 FROM account_erasure_jobs WHERE "successorId" IS NOT NULL AND service <> 'social'`
+      );
+      expect(others).toHaveLength(0);
+
+      // The target is erased AFTER the replay: its erasure clears the successor it was named by.
+      await service.requestErasure(REPLAY.target);
+      expect(await socialSuccessor(REPLAY.pendingDup)).toBeNull();
+    }, 60_000);
+  });
+
+  /**
    * D54, migration 030: a target erased while its merge's sibling-site jobs are still owed. NOTHING
    * CASCADES to a job - the jobs a site settled go with the merge's history, every job still owed
    * becomes an `erase` of the duplicate's account there - and an open merge into it loses the reason

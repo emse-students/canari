@@ -35,6 +35,7 @@ import {
 } from './videoEncodingPlan';
 import {
   audioHoleMap,
+  describeHolesRestored,
   packetHoles,
   pairedPackets,
   restoreAudioTimestamp,
@@ -333,15 +334,15 @@ export async function prepareVideoForUpload(
           ` ${Math.round(holes.holeSeconds * 1000)} ms in all`
       );
       if (audioRoute === 'encode') {
+        const prePassAt = performance.now();
         const placed = await placeAudioHoles(mb, keptAudio, packetTimes, {
           start: windowStart,
           signal,
         });
         if (placed.kind === 'map') {
           audioHoles = placed.steps;
-          console.debug(
-            `[video-prep] audio holes placed on the decoder's timeline: ${placed.holes} step(s),` +
-              ` ${Math.round(placed.holeSeconds * 1000)} ms, ${placed.overlaps} overlap(s)`
+          console.info(
+            describeHolesRestored(placed, packetTimes.length, performance.now() - prePassAt)
           );
         } else {
           // The restore cannot run: the route the source would have had without its holes is kept,

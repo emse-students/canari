@@ -20,7 +20,7 @@
 #   | no crontab line for the script                   | nothing schedules it                     |
 #   | newest archive older than the last scheduled run | the run failed, or never happened        |
 #   | a member missing, or a dump without its trailer  | an archive a restore would find partial  |
-#   | offsite copy absent or a different size          | one disk holds the only copy             |
+#   | offsite copy absent or smaller                 | one disk holds the only copy             |
 #   | newest snapshot older than the last run          | the media run failed, or never happened  |
 #   | a snapshot with no garage_data file              | it backed up the wrong volumes (09-24)   |
 #   | a snapshot without node_key                      | Garage would restore as another node     |
@@ -29,6 +29,8 @@
 #   | Le Cercle: offsite host but no offsite path      | 10-30 to 12-03: its copy failed nightly  |
 #   | Le Cercle: offsite copy absent or another size   | one disk holds its only copy             |
 #   | hypervisor mirror empty, or a file over 30 h old | the hypervisor's dumps stopped arriving  |
+#   | restore test failed, or last ran over 36 h ago   | the newest archive does not restore      |
+#   | restore test never ran                           | a NOTICE: nothing proves a restore works |
 #
 # LE CERCLE SHARES THIS CRONTAB (its 04:15 line runs its own deployed `backup.sh`), so it shares
 # this report: its offsite copy failed 36 nights in a row (2026-10-30 to 2026-12-03) because its line
@@ -194,7 +196,7 @@ gather() {
 
   # THE NEWEST ARCHIVE, and its time from its NAME: the name is when the run started, the mtime is
   # whatever last touched the file.
-  local archive="" archive_epoch=0 archive_size=0 members="" incomplete="" media_meta_ok="no"
+  local archive="" archive_epoch=0 archive_size=0 members="" incomplete=""
   archive="$(find "$BACKUP_DIR" -maxdepth 1 -name 'canari-backup-*.tar.gz' -type f -printf '%f\n' 2>/dev/null | sort | tail -1)"
   if [ -n "$archive" ]; then
     local stamp="${archive#canari-backup-}"
@@ -212,12 +214,11 @@ gather() {
           ;;
       esac
     done
-    tar -xOzf "$BACKUP_DIR/$archive" ./media_meta.tar.gz 2>/dev/null | gzip -t 2>/dev/null && media_meta_ok="yes"
   fi
 
   local offsite_archive_size="disabled" offsite_snapshot="disabled"
   if [ -n "$BACKUP_SSH_HOST" ] && [ -n "$archive" ]; then
-    offsite_archive_size="$(remote "stat -c %s '$BACKUP_SSH_PATH/$archive' 2>/dev/null || echo absent")"
+    offsite_archive_size="$(remote "stat -c %s '$BACKUP_SSH_PATH/$archive.gpg' 2>/dev/null || echo absent")"
   fi
 
   # THE NEWEST MEDIA SNAPSHOT, read-only: no lock, so a report can never block a backup.
@@ -268,9 +269,25 @@ gather() {
     fi
   fi
 
+  # THE NIGHTLY RESTORE TEST's verdict (restore-test.sh writes it beside the archives): when the
+  # newest archive last restored into a scratch database, and whether it did. Absent = never run.
+  local rt_state="absent" rt_epoch=0 rt_archive="" rt_detail="" rt_file="$BACKUP_DIR/restore-test.result"
+  if [ -r "$rt_file" ]; then
+    rt_state="$(sed -n 's/^status=//p' "$rt_file")"
+    rt_epoch="$(sed -n 's/^epoch=//p' "$rt_file")"
+    rt_archive="$(sed -n 's/^archive=//p' "$rt_file")"
+    rt_detail="$(sed -n 's/^detail=//p' "$rt_file")"
+    case "$rt_state" in ok | failed) : ;; *) rt_state="unreadable" ;; esac
+    case "$rt_epoch" in '' | *[!0-9]*) rt_epoch=0 ;; esac
+  fi
+
   {
     printf 'host=%q\n' "$(hostname)"
     printf 'now_epoch=%q\n' "$now"
+    printf 'rt_state=%q\n' "$rt_state"
+    printf 'rt_epoch=%q\n' "$rt_epoch"
+    printf 'rt_archive=%q\n' "$rt_archive"
+    printf 'rt_detail=%q\n' "$rt_detail"
     printf 'backup_dir=%q\n' "$BACKUP_DIR"
     printf 'backup_cron=%q\n' "${b_min:+$b_min $b_hour}"
     printf 'backup_daily=%q\n' "$b_daily"
@@ -283,7 +300,6 @@ gather() {
     printf 'archive_size=%q\n' "$archive_size"
     printf 'members=%q\n' "$members"
     printf 'incomplete=%q\n' "${incomplete# }"
-    printf 'media_meta_ok=%q\n' "$media_meta_ok"
     printf 'authentik_expected=%q\n' "$([ -n "$MICONNECT_PG_CONTAINER" ] && echo yes || echo no)"
     printf 'offsite_archive_size=%q\n' "$offsite_archive_size"
     printf 'password_readable=%q\n' "$([ -r "$RESTIC_PASSWORD_FILE" ] && echo yes || echo no)"
@@ -317,6 +333,12 @@ judge() {
   # shellcheck disable=SC1090  # written by `gather` above
   . "$facts"
 
+  # An older facts file has no restore-test facts: read it as "never ran", not as an unbound variable.
+  rt_state="${rt_state:-absent}"
+  rt_epoch="${rt_epoch:-0}"
+  rt_archive="${rt_archive:-}"
+  rt_detail="${rt_detail:-}"
+
   at() { if [ "$1" -gt 0 ]; then date -d "@$1" '+%Y-%m-%d %H:%M %Z'; else printf 'never'; fi; }
   finding() { printf '::error::%s\n' "$1"; findings=$((findings + 1)); }
 
@@ -342,7 +364,8 @@ judge() {
   fi
 
   if [ -n "$archive" ]; then
-    local want="MANIFEST.txt media_meta.tar.gz postgres_auth_db.sql.gz" w
+    # media_meta.tar.gz is no longer a member (2026-12-26): an older archive that still holds it is simply not judged on it.
+    local want="MANIFEST.txt postgres_auth_db.sql.gz" w
     [ "$authentik_expected" = "yes" ] && want="$want authentik_db.sql.gz"
     for w in $want; do
       case " $members " in
@@ -351,14 +374,19 @@ judge() {
       esac
     done
     [ -z "$incomplete" ] || finding "${archive}: ${incomplete} lack pg_dump's closing line - the dump was cut"
-    case " $members " in
-      *" media_meta.tar.gz "*) [ "$media_meta_ok" = "yes" ] || finding "${archive}: media_meta.tar.gz does not decompress" ;;
-    esac
+    # media_meta_ok (is the legacy member readable) was deleted 2026-12-26: archives that held it have aged out
+    # of the retention, and a restore ignores the member anyway.
+    # THE OFFSITE COPY IS THE ENCRYPTED ONE (${archive}.gpg, 2026-12-24): never smaller than the
+    # plain archive it holds (gpg adds a few bytes and the archive is already compressed), so a
+    # smaller one is a cut copy and an absent one is no copy.
     case "$offsite_archive_size" in
       disabled) : ;;
-      "$archive_size") : ;;
       unreachable) finding "the offsite host cannot be reached from ${host} - ${archive} may be the only copy" ;;
-      *) finding "${archive} offsite is '${offsite_archive_size}' against ${archive_size} bytes here - one disk holds the only whole copy" ;;
+      ''|*[!0-9]*) finding "${archive}.gpg offsite is '${offsite_archive_size}' against ${archive_size} bytes here - one disk holds the only whole copy" ;;
+      *)
+        [ "$offsite_archive_size" -ge "$archive_size" ] ||
+          finding "${archive}.gpg offsite is '${offsite_archive_size}' against ${archive_size} bytes here - one disk holds the only whole copy"
+        ;;
     esac
   fi
 
@@ -407,6 +435,20 @@ judge() {
       *) finding "${cercle_archive} offsite is '${cercle_offsite_size}' against ${cercle_archive_size} bytes here - one disk holds Le Cercle's only whole copy" ;;
     esac
   fi
+
+  # --- the nightly restore test (restore-test.sh): the newest archive restored into a scratch database ---
+  # Its own cron line follows the archive's; 36 h tolerates one missed night before it is a finding.
+  local rt_window=$((36 * 3600))
+  case "$rt_state" in
+    absent) printf 'NOTICE: the nightly restore test has never run on %s - no archive is yet PROVEN to restore.\n' "${host}" ;;
+    failed) finding "the restore test of ${rt_archive:-an archive} FAILED at $(at "$rt_epoch") on ${host}: ${rt_detail:-no detail} - that archive does not restore" ;;
+    ok)
+      printf '    restore test: %s restored at %s\n' "${rt_archive:-?}" "$(at "$rt_epoch")"
+      [ $((now_epoch - rt_epoch)) -le "$rt_window" ] ||
+        finding "the last successful restore test on ${host} was $(at "$rt_epoch") - over 36 h ago, so the newest archive is not proven to restore"
+      ;;
+    *) finding "the restore test result on ${host} is unreadable - read ${backup_dir}/restore-test.result" ;;
+  esac
 
   # --- the hypervisor's dump mirror (a root script there, 04:30, into the offsite host) ---
   # Each container's newest dump is mirrored every night, so ANY file older than the window is a

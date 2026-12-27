@@ -87,6 +87,12 @@
      * manages, so a row that only said its title would leave the caller guessing.
      */
     scoped?: boolean;
+    /**
+     * False when the caller manages the form without being one of its entity's own members (the
+     * parent BDE, the platform admin, unseated): the answers route refuses them (owner,
+     * 2026-12-24), so no responses control is drawn and no answers read is made.
+     */
+    canReadAnswers?: boolean;
     /** A tab inside a card draws its rows inset (`bg-cn-bg`) so they read against the card. */
     inset?: boolean;
     /**
@@ -107,6 +113,7 @@
     createHref,
     scoped = false,
     inset = false,
+    canReadAnswers = true,
     paymentsReady,
     headingTag = 'h2',
     notice,
@@ -161,7 +168,7 @@
       // The cash strip is the tab's: one association's forms, a handful of reads. `/forms` spans
       // every association the caller manages, so it would fire one read per cash form on EVERY
       // open; there, cash is validated in the responses accordion, which holds the same actions.
-      if (scoped) void loadPendingCash(forms.filter((f) => f.allowCashPayment));
+      if (scoped && canReadAnswers) void loadPendingCash(forms.filter((f) => f.allowCashPayment));
     } catch (e) {
       Log.w('FormsManagerList', `loading the forms failed: ${e}`);
       loadError = true;
@@ -629,19 +636,21 @@
                   {m.form_list_edit_button()}
                 </Button>
               {/if}
-              <Button
-                variant="secondary"
-                onclick={() => toggleResponses(form.id)}
-                aria-expanded={!!expandedForms[form.id]}
-                data-testid="form-responses-toggle"
-              >
-                {#if expandedForms[form.id]}
-                  <ChevronUp size={16} />
-                {:else}
-                  <Users size={16} />
-                {/if}
-                {m.form_list_responses_button()}
-              </Button>
+              {#if canReadAnswers}
+                <Button
+                  variant="secondary"
+                  onclick={() => toggleResponses(form.id)}
+                  aria-expanded={!!expandedForms[form.id]}
+                  data-testid="form-responses-toggle"
+                >
+                  {#if expandedForms[form.id]}
+                    <ChevronUp size={16} />
+                  {:else}
+                    <Users size={16} />
+                  {/if}
+                  {m.form_list_responses_button()}
+                </Button>
+              {/if}
               <FormRowMenu
                 isDraft={draft}
                 isClosed={isClosedForm(form)}

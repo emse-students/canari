@@ -222,6 +222,56 @@ object BackgroundWelcomeAnswer {
         if (token in EXPECTED_PREPARE_REFUSALS) Level.DEBUG else Level.WARN
 
     /**
+     * The refusals the server must be TOLD (`POST mls/push/admission-refused`): this phone is behind its group,
+     * so the request would wait for its app. The two prepare refusals (`catch-up-too-far`,
+     * `queued-frame-would-strand`, before any commit) AND the two commit-time 409s of the gate
+     * (`epoch_mismatch`, `queued_frame_would_strand`). The server no longer wakes on its own for the latter:
+     * it cannot know when this phone's add-lock is released, only the phone can. Mirrors the server's
+     * `PHONE_ADMISSION_REFUSALS`; every other refusal is someone else's state or a fault.
+     */
+    val REPORTED_REFUSALS = setOf(
+        "catch-up-too-far", "queued-frame-would-strand",
+        Refusal.EPOCH_MISMATCH.token, Refusal.QUEUED_FRAME_WOULD_STRAND.token,
+    )
+
+    /** True when a refusal [token] is one the server is told about ([REPORTED_REFUSALS]). */
+    fun refusalIsReported(token: String?): Boolean = token in REPORTED_REFUSALS
+
+    /** The token to report for a commit the gate refused, or null when the refusal is not one the server is told. */
+    fun commitRefusalToReport(outcome: Outcome): String? =
+        (outcome as? Outcome.Refused)?.reason?.token?.takeIf { refusalIsReported(it) }
+
+    /**
+     * True only when a 2xx body of `DELETE mls/push/release-add-lock` says `{"released":true}`. A body that is
+     * not JSON, or has no boolean `released`, is NOT a release: the report must not wake devices on a guess.
+     */
+    fun releaseTookEffect(body: String): Boolean =
+        try {
+            org.json.JSONObject(body).optBoolean("released", false)
+        } catch (e: org.json.JSONException) {
+            false
+        }
+
+    /**
+     * THE ORDER, as a function so a test can hold it: the add-lock is released FIRST (by this phone's own
+     * token), and a [reportable][refusalIsReported] refusal is reported ONLY IF that release succeeded. The
+     * report wakes other devices, which ask for the lock at once; reporting while it is held makes them read
+     * `acquired=false` and drop the request, with the server's once-per-epoch claim spent. A failed release
+     * reports nothing and says so through [onNotReleased] (the lock's expiry bounds it; the request waits for
+     * this phone's app, as before). A release that throws propagates and reports nothing.
+     */
+    fun releaseThenReport(
+        release: () -> Boolean,
+        reason: String?,
+        report: (String) -> Unit,
+        onNotReleased: (String) -> Unit,
+    ) {
+        val released = release()
+        if (reason == null || !refusalIsReported(reason)) return
+        if (released) report(reason) else onNotReleased(reason)
+    }
+
+    /**
      * The synthetic prepare refusal the service answers when mls.bin cannot be loaded under the lock. Said
      * at WARN, NOT ERROR: a freshly signed-in device writes its push context at sign-in and its first
      * mls.bin at the first checkpoint (a kill before it is possible, mls-desync-prevention), so a

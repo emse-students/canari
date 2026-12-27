@@ -298,10 +298,10 @@ impl MlsManager {
                 group_epoch,
                 group_id
             );
-            return Err(MlsError::OpenMls(format!(
-                "Process error: epoch gap [msg_epoch={}, group_epoch={}]",
-                msg_epoch, group_epoch
-            )));
+            return Err(MlsError::EpochGap {
+                msg_epoch: msg_epoch.as_u64(),
+                group_epoch: group_epoch.as_u64(),
+            });
         }
 
         let processed_message = match group.process_message(provider, protocol_message) {

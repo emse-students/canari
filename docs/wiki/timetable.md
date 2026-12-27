@@ -151,6 +151,8 @@ account, so two devices of one member), the Mi 9T as a third device (a Tauri deb
 files (a handful of lessons with a weekly series, a Windows zone name on two of them; and one of 989 KB, 2600 weekly series).
 No real portal link was used: the four help steps against the real portal and the quirks of the real file need a real student's link, i.e. the owner's own hand, so that reading is considered passed and deleted ([decisions](decisions/owner-decisions-of-2026-12-07.md)). Non-IANA time-zone names beyond the Windows map fall back to Europe/Paris and are counted, not read.
 
+The iPhone leg (the same layer received on the bench iPhone) is dropped (2026-12-24, rule of 2026-12-07: the iPhone is not detected and the owner deferred it); the layer is the same web code path as the Mi 9T and the web profiles, which passed.
+
 | Reading | Verdict | Evidence |
 | --- | --- | --- |
 | A note, a hide and an own slot made on W1 reach W3 | PASS | the three show on W3 after one opening, the note text identical |

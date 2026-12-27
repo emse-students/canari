@@ -141,7 +141,6 @@ maybe('migration 041 (dm_revoked_device_groups) against PostgreSQL', () => {
       ds.getRepository(GroupMember),
       ds.getRepository(Group),
       ds.getRepository(KeyPackage),
-      ds.getRepository(OneTimeKeyPackage),
       ds.getRepository(DeviceGroupMembership),
       ds.getRepository(PushToken),
       ds.getRepository(MlsCommitLog),

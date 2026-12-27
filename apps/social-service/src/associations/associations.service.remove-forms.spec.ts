@@ -31,7 +31,7 @@ function makeService(
   posters: { id: string }[] = [],
   stillCited: string[] = [],
   dependents: Dependents = NONE,
-  cashiers: Array<{ vendorToken: string; owed: boolean }> = [],
+  cashiers: Array<{ vendorToken: string; owed: boolean; untried?: boolean }> = [],
   claimed = false
 ) {
   const rows = (ids: string[]) => [ids.map((id) => ({ id })), ids.length];
@@ -143,6 +143,47 @@ describe('AssociationsService.remove - a Lydia Business with cashiers to remove 
       response: { code: LYDIA_CASHIERS_LIVE },
     });
     expect(manager.delete).not.toHaveBeenCalled();
+  });
+
+  it('a platform admin deletes past owed numbers ALL flagged not confirmed: one AUDIT ERROR per number left at Lydia', async () => {
+    const error = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    const { service, manager } = makeService([], [], NONE, [
+      { vendorToken: 'vendor-1', owed: true, untried: false },
+      { vendorToken: 'vendor-1', owed: true, untried: false },
+      { vendorToken: 'vendor-1', owed: false, untried: false },
+    ]);
+    await expect(service.remove('asso-1', 'admin-1', true, true)).resolves.toEqual({ ok: true });
+    expect(manager.delete).toHaveBeenCalled();
+    const lines = error.mock.calls.map((call) => String(call[0]));
+    expect(lines.filter((line) => line.includes('PAST an owed cashier number'))).toHaveLength(2);
+    expect(lines.some((line) => line.includes('platform admin admin-1'))).toBe(true);
+    error.mockRestore();
+  });
+
+  it('the override keeps the refusal while ONE owed number was never tried (no proof the removal was attempted)', async () => {
+    const { service, manager } = makeService([], [], NONE, [
+      { vendorToken: 'vendor-1', owed: true, untried: false },
+      { vendorToken: 'vendor-1', owed: true, untried: true },
+    ]);
+    await expect(service.remove('asso-1', 'admin-1', true, true)).rejects.toMatchObject({
+      status: 409,
+      response: { code: LYDIA_CASHIERS_LIVE },
+    });
+    expect(manager.delete).not.toHaveBeenCalled();
+  });
+
+  it("the override is a platform admin's: asked by anyone else it is ignored and the refusal stands", async () => {
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    const { service, manager } = makeService([], [], NONE, [
+      { vendorToken: 'vendor-1', owed: true, untried: false },
+    ]);
+    await expect(service.remove('asso-1', 'bde-1', false, true)).rejects.toMatchObject({
+      status: 409,
+      response: { code: LYDIA_CASHIERS_LIVE },
+    });
+    expect(manager.delete).not.toHaveBeenCalled();
+    expect(String(warn.mock.calls)).toContain('the cashier override is a platform admin');
+    warn.mockRestore();
   });
 
   it('a cashier step in flight: the typed 409, nothing deleted - its record would land on a row the delete took', async () => {

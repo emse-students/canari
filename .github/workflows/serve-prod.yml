@@ -113,6 +113,20 @@ jobs:
           git reset --hard "$INPUT_SHA"
           echo "production tree at $(git rev-parse --short HEAD)"
 
+      # THE PUBLIC KEY THE OFFSITE BACKUP IS ENCRYPTED TO TRAVELS THROUGH THE DEPLOY (owner, 2026-12-24):
+      # nobody writes into the deploy account's home by hand. The repository variable is a public
+      # key, not a secret; it is written to the account's own home (the runner is the account whose
+      # crontab runs backup.sh), refused when empty, not a public key block, or naming a private one.
+      # It runs in the deploy that first ships the encryption, before the nightly run, and before
+      # `prod-released` moves. Rotation: replace the variable, deploy.
+      - name: Install the backup encryption public key
+        working-directory: ${{ env.DEPLOY_PATH }}
+        env:
+          BACKUP_GPG_RECIPIENT_PUB: ${{ vars.BACKUP_GPG_RECIPIENT_PUB }}
+        run: |
+          set -euo pipefail
+          bash infrastructure/deploy/install-backup-recipient.sh
+
       # WHAT WOULD STOP MICONNECT'S UPGRADE, REFUSED FIRST AND BY NAME (review of #3486, 2026-11-19),
       # before production's environment is rendered: read-only, nothing changes. The deploy's own
       # read-only half: its decision and, for an upgrade, compose's proof that the up changes the tag
@@ -144,6 +158,17 @@ jobs:
         working-directory: ${{ env.DEPLOY_PATH }}
         env:
           JWT_SECRET: ${{ secrets.JWT_SECRET }}
+          # The access token's keys (docs/wiki/sessions.md, "Access tokens are signed with a private
+          # key"): core-service signs ES256 with the private half and every verifier holds the public
+          # half; the HS256 deadline is the rolling migration's only.
+          ACCESS_TOKEN_PUBLIC_KEY: ${{ secrets.ACCESS_TOKEN_PUBLIC_KEY }}
+          ACCESS_TOKEN_SIGNING_KEY: ${{ secrets.ACCESS_TOKEN_SIGNING_KEY }}
+          ACCESS_TOKEN_LEGACY_HS256_UNTIL: ${{ secrets.ACCESS_TOKEN_LEGACY_HS256_UNTIL }}
+          # The derived keys' OWN secrets, never JWT_SECRET (docs/wiki/access-token-keys.md).
+          CANAQUIZ_GUEST_TOKEN_SECRET: ${{ secrets.CANAQUIZ_GUEST_TOKEN_SECRET }}
+          MEDIA_ERASED_OWNER_SECRET: ${{ secrets.MEDIA_ERASED_OWNER_SECRET }}
+          USAGE_KEY_SECRET: ${{ secrets.USAGE_KEY_SECRET }}
+          VSS_WORK_SECRET: ${{ secrets.VSS_WORK_SECRET }}
           INTERNAL_SECRET: ${{ secrets.INTERNAL_SECRET }}
           SERVICE_ACCOUNT_USER_ID: ${{ secrets.SERVICE_ACCOUNT_USER_ID }}
           EXTERNAL_API_KEY: ${{ secrets.EXTERNAL_API_KEY }}
@@ -151,8 +176,6 @@ jobs:
           CERCLE_API_KEY: ${{ secrets.CERCLE_API_KEY }}
           # MiGallery's notice receiver (N1): unset, the route answers 404 (docs/wiki/migallery-notices.md).
           MIGALLERY_NOTICE_KEY: ${{ secrets.MIGALLERY_NOTICE_KEY }}
-          LYDIA_PROVIDER_TOKEN: ${{ secrets.LYDIA_PROVIDER_TOKEN }}
-          LYDIA_PROVIDER_PRIVATE_TOKEN: ${{ secrets.LYDIA_PROVIDER_PRIVATE_TOKEN }}
           LYDIA_KEY_ENCRYPTION_SECRET: ${{ secrets.LYDIA_KEY_ENCRYPTION_SECRET }}
           TIMETABLE_KEY_ENCRYPTION_SECRET: ${{ secrets.TIMETABLE_KEY_ENCRYPTION_SECRET }}
           LIVE_KEY_ENCRYPTION_SECRET: ${{ secrets.LIVE_KEY_ENCRYPTION_SECRET }}

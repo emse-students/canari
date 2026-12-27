@@ -284,7 +284,7 @@ describe('FormsService - anonymous forms', () => {
     it('still closes the form', async () => {
       const { service, error, formRepo } = failing();
       formRepo.update = jest.fn(() => Promise.resolve());
-      jest.spyOn(service, 'assertFormManager').mockResolvedValue(baseForm() as any);
+      jest.spyOn(service, 'assertFormRegulator').mockResolvedValue(baseForm() as any);
       await expect(service.setClosed('f1', true, 'u1', false)).resolves.toMatchObject({
         windowState: 'closed',
       });

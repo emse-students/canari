@@ -50,6 +50,7 @@ export type PushContentKey =
   | 'social_admin_profile_correction'
   | 'social_admin_report'
   | 'social_admin_alumni_duplicate'
+  | 'social_alumni_merge_done'
   | 'social_community_nickname_report'
   | 'social_booking_cancelled'
   | 'social_booking_withdrawn'
@@ -62,6 +63,7 @@ export type PushContentKey =
   | 'social_gallery_new_photos'
   | 'social_booking_open'
   | 'social_event_open'
+  | 'social_event_reminder'
   | 'form_opening_soon'
   | 'form_open'
   | 'form_paid_over_capacity'
@@ -165,6 +167,7 @@ export type PushContent = {
    * - the three live moderation keys (`social_live_cut`, `_suspended`, `_withdrawn`): nothing, always
    *   empty - the reason is a WORD, so it stays on the in-app row, which the client words
    * - the two form reminder keys: nothing, always empty
+   * - `social_alumni_merge_done`: nothing, always empty - the sentence is fixed
    * - the three admin queue keys (`social_admin_profile_correction`, `social_admin_report`,
    *   `social_admin_alumni_duplicate`) and `social_community_nickname_report`: nothing,
    *   always empty - the content-free rule
@@ -318,8 +321,8 @@ export function mentionContent(actorName: string, preview: string, icon?: PushIc
     icon,
     actorName,
     arg: preview,
-    legacyTitle: `${actorName} vous a mentionné`,
-    legacyBody: preview || 'Vous avez été mentionné dans un commentaire',
+    legacyTitle: `${actorName} t'a mentionné`,
+    legacyBody: preview || 'Tu as été mentionné dans un commentaire',
   };
 }
 
@@ -412,7 +415,7 @@ export function reactionContent(
     arg: reaction,
     ...(others !== undefined ? { count: others } : {}),
     legacyTitle: 'Nouvelle réaction',
-    legacyBody: `${actorName} a réagi ${reaction} à votre publication`,
+    legacyBody: `${actorName} a réagi ${reaction} à ta publication`,
   };
 }
 
@@ -447,7 +450,7 @@ export function formOpeningSoonContent(subject: FormReminderSubject = {}): PushC
       : 'Formulaire bientôt ouvert',
     legacyBody: title
       ? `${quoted(title)} ouvre dans 5 minutes !`
-      : 'Un formulaire que vous suivez ouvre dans 5 minutes !',
+      : 'Un formulaire que tu suis ouvre dans 5 minutes !',
   };
 }
 
@@ -462,8 +465,8 @@ export function formOpenContent(subject: FormReminderSubject = {}): PushContent 
     arg: title,
     legacyTitle: association ? `${association} : formulaire ouvert !` : 'Formulaire ouvert !',
     legacyBody: title
-      ? `${quoted(title)} est disponible - dépêchez-vous, les places sont limitées !`
-      : 'Le formulaire est disponible - dépêchez-vous, les places sont limitées !',
+      ? `${quoted(title)} est disponible - dépêche-toi, les places sont limitées !`
+      : 'Le formulaire est disponible - dépêche-toi, les places sont limitées !',
   };
 }
 
@@ -487,8 +490,8 @@ export function formWaitlistPromotedContent(subject: FormReminderSubject = {}): 
       ? `${association} : une place s'est libérée`
       : "Une place s'est libérée",
     legacyBody: title
-      ? `Vous êtes inscrit à ${quoted(title)}. Ouvrez le formulaire pour voir votre inscription.`
-      : 'Vous êtes inscrit au formulaire. Ouvrez-le pour voir votre inscription.',
+      ? `Tu es inscrit à ${quoted(title)}. Ouvre le formulaire pour voir ton inscription.`
+      : 'Tu es inscrit au formulaire. Ouvre-le pour voir ton inscription.',
   };
 }
 
@@ -511,12 +514,10 @@ export function formWaitlistPromotedPaymentDueContent(
     ...(subject.icon ? { icon: subject.icon } : {}),
     actorName: association,
     arg: title,
-    legacyTitle: association
-      ? `${association} : une place vous est gardée`
-      : 'Une place vous est gardée',
+    legacyTitle: association ? `${association} : une place t'est gardée` : "Une place t'est gardée",
     legacyBody: title
-      ? `Une place s'est libérée sur ${quoted(title)} : réglez-la pour la garder, elle passe sinon au suivant sur la liste.`
-      : "Une place s'est libérée : réglez-la pour la garder, elle passe sinon au suivant sur la liste.",
+      ? `Une place s'est libérée sur ${quoted(title)} : règle-la pour la garder, elle passe sinon au suivant sur la liste.`
+      : "Une place s'est libérée : règle-la pour la garder, elle passe sinon au suivant sur la liste.",
   };
 }
 
@@ -628,7 +629,7 @@ export function lydiaRefundIssuedContent(associationName: string): PushContent {
     actorName: '',
     arg: associationName,
     legacyTitle: 'Remboursement',
-    legacyBody: `${associationName} vous a remboursé un paiement.`,
+    legacyBody: `${associationName} t'a remboursé un paiement.`,
   };
 }
 
@@ -911,7 +912,7 @@ function likedByFrench(likedBy: NonNullable<TrendLikedBy>): string {
  * is that account's name and `count` how many others reacted, and the device words "Aimée par Léa et
  * 9 autres" - one sentence per count form (none, one, several), chosen by every native table from
  * `count`, so the plural is exact in French and English. With nobody to name, `actorName` is empty
- * and the body the fixed "Une publication qui fait réagir votre espace" - an anonymous post stays
+ * and the body the fixed "Une publication qui fait réagir ton espace" - an anonymous post stays
  * anonymous either way: only REACTORS the reader follows are named, never the author.
  */
 export function campusTrendContent(
@@ -924,7 +925,7 @@ export function campusTrendContent(
     : { actorName: '' };
   const legacyBody = likedBy
     ? likedByFrench(likedBy)
-    : 'Une publication qui fait réagir votre espace';
+    : 'Une publication qui fait réagir ton espace';
   if (!preview && media === 'photo') {
     return {
       key: 'social_campus_trend_photo',
@@ -985,7 +986,7 @@ export function repostPersonalRequestedContent(
     icon,
     actorName: associationName,
     arg: preview,
-    legacyTitle: `${associationName} demande à relayer votre publication`,
+    legacyTitle: `${associationName} demande à relayer ta publication`,
     legacyBody: preview || 'Demande de republication',
   };
 }
@@ -1020,8 +1021,8 @@ export function followRequestContent(askerName: string, icon?: PushIcon): PushCo
     icon,
     actorName: askerName,
     arg: '',
-    legacyTitle: `${askerName} demande à vous suivre`,
-    legacyBody: 'Appuyez pour répondre',
+    legacyTitle: `${askerName} demande à te suivre`,
+    legacyBody: 'Appuie pour répondre',
   };
 }
 
@@ -1035,8 +1036,8 @@ export function followAcceptedContent(accepterName: string, icon?: PushIcon): Pu
     icon,
     actorName: accepterName,
     arg: '',
-    legacyTitle: `${accepterName} a accepté votre demande`,
-    legacyBody: 'Votre demande a été acceptée',
+    legacyTitle: `${accepterName} a accepté ta demande`,
+    legacyBody: 'Ta demande a été acceptée',
   };
 }
 
@@ -1052,7 +1053,7 @@ export function birthdayContent(celebrantName: string, icon?: PushIcon): PushCon
     actorName: celebrantName,
     arg: '',
     legacyTitle: `C'est l'anniversaire de ${celebrantName}`,
-    legacyBody: 'Souhaitez-lui un bon anniversaire',
+    legacyBody: 'Souhaite-lui un bon anniversaire',
   };
 }
 
@@ -1074,7 +1075,7 @@ export function liveStartedContent(
     actorName: broadcasterName,
     arg: title,
     legacyTitle: `${broadcasterName} est en live`,
-    legacyBody: title || 'Appuyez pour regarder',
+    legacyBody: title || 'Appuie pour regarder',
   };
 }
 
@@ -1090,8 +1091,8 @@ export function liveMentionContent(actorName: string, title: string, icon?: Push
     icon,
     actorName,
     arg: title,
-    legacyTitle: `${actorName} vous a mentionné dans un live`,
-    legacyBody: title || 'Appuyez pour rejoindre le live',
+    legacyTitle: `${actorName} t'a mentionné dans un live`,
+    legacyBody: title || 'Appuie pour rejoindre le live',
   };
 }
 
@@ -1111,8 +1112,8 @@ export function liveCutContent(): PushContent {
     key: 'social_live_cut',
     actorName: '',
     arg: '',
-    legacyTitle: 'Votre live a été interrompu',
-    legacyBody: 'La modération a coupé votre live. Ceci est un avertissement.',
+    legacyTitle: 'Ton live a été interrompu',
+    legacyBody: 'La modération a coupé ton live. Ceci est un avertissement.',
   };
 }
 
@@ -1124,7 +1125,7 @@ export function liveSuspendedContent(): PushContent {
     arg: '',
     legacyTitle: 'Lives suspendus',
     legacyBody:
-      'Après une nouvelle coupure par la modération, vous ne pouvez plus lancer de live pour le moment.',
+      'Après une nouvelle coupure par la modération, tu ne peux plus lancer de live pour le moment.',
   };
 }
 
@@ -1135,7 +1136,7 @@ export function liveWithdrawnContent(): PushContent {
     actorName: '',
     arg: '',
     legacyTitle: 'Droit de lancer un live retiré',
-    legacyBody: 'La modération vous a retiré le droit de lancer un live.',
+    legacyBody: "La modération t'a retiré le droit de lancer un live.",
   };
 }
 
@@ -1150,7 +1151,7 @@ export function liveReinstatedContent(): PushContent {
     arg: '',
     legacyTitle: 'Droit de lancer un live rétabli',
     legacyBody:
-      "La modération vous a rendu le droit de lancer un live ; une suspension en cours reste appliquée jusqu'à sa fin.",
+      "La modération t'a rendu le droit de lancer un live ; une suspension en cours reste appliquée jusqu'à sa fin.",
   };
 }
 
@@ -1201,6 +1202,21 @@ export function adminAlumniDuplicateContent(): PushContent {
 }
 
 /**
+ * An admin's merge of the reader's old account into their Alumni one completed (D48, 2026-12-26): a
+ * fixed sentence, no name and no fragment - which accounts were merged is not for a lock screen. The
+ * tap opens the notifications page, where the bell row says it.
+ */
+export function alumniMergeDoneContent(): PushContent {
+  return {
+    key: 'social_alumni_merge_done',
+    actorName: '',
+    arg: '',
+    legacyTitle: 'Comptes rattachés',
+    legacyBody: 'Ton ancien compte a été rattaché à ton compte Alumni.',
+  };
+}
+
+/**
  * A nickname was reported in a community the reader moderates (owner, 2026-12-01). See
  * {@link adminProfileCorrectionContent} - the same content-free rule: neither the nickname, nor who
  * wears it, nor the community is on a lock screen; the row in the app says where to judge it.
@@ -1211,7 +1227,7 @@ export function communityNicknameReportContent(): PushContent {
     actorName: '',
     arg: '',
     legacyTitle: 'Pseudo signalé',
-    legacyBody: 'Un pseudo a été signalé dans une de vos communautés.',
+    legacyBody: 'Un pseudo a été signalé dans une de tes communautés.',
   };
 }
 
@@ -1240,8 +1256,8 @@ export function bookingWithdrawnContent(actorName: string, place: string): PushC
     key: 'social_booking_withdrawn',
     actorName,
     arg: place,
-    legacyTitle: `${actorName} a quitté votre réservation`,
-    legacyBody: place || 'Votre réservation est maintenue',
+    legacyTitle: `${actorName} a quitté ta réservation`,
+    legacyBody: place || 'Ta réservation est maintenue',
   };
 }
 
@@ -1254,8 +1270,8 @@ export function bookingAddedContent(actorName: string, place: string): PushConte
     key: 'social_booking_added',
     actorName,
     arg: place,
-    legacyTitle: `${actorName} vous a inscrit à une réservation`,
-    legacyBody: place || 'Retrouvez-la dans Réservations',
+    legacyTitle: `${actorName} t'a inscrit à une réservation`,
+    legacyBody: place || 'Retrouve-la dans Réservations',
   };
 }
 
@@ -1268,8 +1284,8 @@ export function bookingChangedContent(actorName: string, place: string): PushCon
     key: 'social_booking_changed',
     actorName,
     arg: place,
-    legacyTitle: `${actorName} a modifié votre réservation`,
-    legacyBody: place || 'Retrouvez le nouvel horaire dans Réservations',
+    legacyTitle: `${actorName} a modifié ta réservation`,
+    legacyBody: place || 'Retrouve le nouvel horaire dans Réservations',
   };
 }
 
@@ -1282,8 +1298,8 @@ export function bookingRemovedContent(actorName: string, place: string): PushCon
     key: 'social_booking_removed',
     actorName,
     arg: place,
-    legacyTitle: `${actorName} vous a retiré d'une réservation`,
-    legacyBody: place || "Vous n'en faites plus partie",
+    legacyTitle: `${actorName} t'a retiré d'une réservation`,
+    legacyBody: place || "Tu n'en fais plus partie",
   };
 }
 
@@ -1299,7 +1315,7 @@ export function bookingNewContent(actorName: string, line: string): PushContent 
     actorName,
     arg: line,
     legacyTitle: `${actorName} a fait une réservation`,
-    legacyBody: line || 'Retrouvez-la dans Réservations',
+    legacyBody: line || 'Retrouve-la dans Réservations',
   };
 }
 
@@ -1316,7 +1332,7 @@ export function quietActivityContent(): PushContent {
     actorName: '',
     arg: '',
     legacyTitle: 'Nouvelle activité',
-    legacyBody: "Ouvrez l'app pour la voir.",
+    legacyBody: "Ouvre l'app pour la voir.",
   };
 }
 
@@ -1346,7 +1362,7 @@ export function bookingReminderContent(line: string): PushContent {
     actorName: '',
     arg: line,
     legacyTitle: 'Rappel de réservation',
-    legacyBody: line || 'Votre réservation commence bientôt',
+    legacyBody: line || 'Ta réservation commence bientôt',
   };
 }
 
@@ -1361,7 +1377,21 @@ export function bookingOpenContent(associationName: string, place: string): Push
     actorName: associationName,
     arg: place,
     legacyTitle: `${associationName} ouvre les réservations`,
-    legacyBody: place || 'Retrouvez-les dans Réservations',
+    legacyBody: place || 'Retrouve-les dans Réservations',
+  };
+}
+
+/**
+ * THE REMINDER BEFORE AN EVENT THE READER JOINED (owner, 2026-12-24, docs/wiki/event-participation.md).
+ * Nobody acted: no actor, a fixed title. `arg` is the event's title and its start (`eventReminderLine`).
+ */
+export function eventReminderContent(line: string): PushContent {
+  return {
+    key: 'social_event_reminder',
+    actorName: '',
+    arg: line,
+    legacyTitle: "Rappel d'événement",
+    legacyBody: line || 'Un événement auquel tu participes commence bientôt',
   };
 }
 
@@ -1376,6 +1406,6 @@ export function eventOpenContent(associationName: string, title: string): PushCo
     actorName: associationName,
     arg: title,
     legacyTitle: `${associationName} publie un événement`,
-    legacyBody: title || "Retrouvez-le dans l'agenda",
+    legacyBody: title || "Retrouve-le dans l'agenda",
   };
 }

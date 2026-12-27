@@ -1,4 +1,5 @@
 import { parseSelfConversationVersion } from '../utils/self-conversation';
+import { parseComposedTitlesVersion } from '../utils/device-composed-titles';
 import {
   Controller,
   Get,
@@ -8,7 +9,6 @@ import {
   Body,
   Param,
   Query,
-  Inject,
   Headers,
   BadRequestException,
   NotFoundException,
@@ -21,7 +21,6 @@ import {
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, MoreThanOrEqual, DataSource, EntityManager, In, Not } from 'typeorm';
 import * as crypto from 'crypto';
-import Redis from 'ioredis';
 import {
   KeyPackage,
   KEY_PACKAGE_LIFETIME_DAYS,
@@ -30,7 +29,6 @@ import {
 import { OneTimeKeyPackage, usableOneTimePackage } from '../entities/one-time-key-package.entity';
 import { parseNotificationState, parsePushOutcome, pushPresenceLine } from '../utils/push-coverage';
 import { GroupMember } from '../entities/group-member.entity';
-import { Group } from '../entities/group.entity';
 import { DeviceGroupMembership } from '../entities/device-group-membership.entity';
 import { writePendingSeats } from '../utils/group-membership';
 import { PushToken } from '../entities/push-token.entity';
@@ -71,6 +69,12 @@ import type { RevocationReason } from '../entities/revoked-device.entity';
 import { RefusalCode } from '../utils/refusal-codes';
 import { takeEnrolmentLock, upsertDeviceKeyPackage } from '../utils/device-key-package';
 import { RouteParams } from '../common/route-params';
+import {
+  PruneDevicePrekeysBodyDto,
+  RegisterDeviceBodyDto,
+  RegisterPrekeysBodyDto,
+  UpdateDeviceMetadataBodyDto,
+} from './devices-bodies.dto';
 
 /**
  * Why a device cannot be handed a KeyPackage right now - and whether that is for ever.
@@ -99,15 +103,12 @@ export class DevicesController {
     private oneTimeKeyPackageRepo: Repository<OneTimeKeyPackage>,
     @InjectRepository(GroupMember)
     private groupMemberRepo: Repository<GroupMember>,
-    @InjectRepository(Group)
-    private groupRepo: Repository<Group>,
     @InjectRepository(DeviceGroupMembership)
     private deviceGroupRepo: Repository<DeviceGroupMembership>,
     @InjectRepository(PushToken)
     private pushTokenRepo: Repository<PushToken>,
     @InjectRepository(RevokedDevice)
     private revokedDeviceRepo: Repository<RevokedDevice>,
-    @Inject('REDIS_CLIENT') private readonly redis: Redis,
     private readonly dataSource: DataSource,
     private readonly messagingService: MessagingService,
     private readonly deviceSignatureKeys: DeviceSignatureKeysService
@@ -336,23 +337,7 @@ export class DevicesController {
   @Post('mls/register-device')
   /** Registers a new device (KeyPackage + deviceId) on the server. */
   async registerDevice(
-    @Body()
-    body: {
-      userId: string;
-      deviceId: string;
-      keyPackage: string;
-      /** ISO 8601, the package's own MLS lifetime end. Absent from clients older than 2026-09-16. */
-      notAfter?: unknown;
-      deviceName?: string;
-      deviceOs?: string;
-      deviceAppVersion?: string;
-      /** What the device's last push registration came to - see `parsePushOutcome`. */
-      pushOutcome?: unknown;
-      /** What the OS lets notifications do - see `parseNotificationState`. Absent from old clients. */
-      notificationState?: unknown;
-      /** The "Mes notes" capability of the build (`parseSelfConversationVersion`). Absent from old clients. */
-      selfConversationVersion?: unknown;
-    },
+    @Body() body: RegisterDeviceBodyDto,
     @Headers('x-user-id') headerUserId?: string
   ) {
     // IDENTITIES, not query values: this path creates a KeyPackage and a `pending` membership in
@@ -397,6 +382,7 @@ export class DevicesController {
 
     const traceId = this.makeTraceId('reg-device');
     const selfConversationVersion = parseSelfConversationVersion(body.selfConversationVersion);
+    const composedTitlesVersion = parseComposedTitlesVersion(body.composedTitlesVersion);
     if (notification.state === 'invalid') {
       // A client stated something outside the allowlist: stored as unknown, said once per call.
       this.logger.warn(
@@ -407,7 +393,7 @@ export class DevicesController {
 
     this.logger.log(
       `[REGISTER_DEVICE][${traceId}] START user=${userId} device=${deviceId} kpLen=${keyPackagePayload.length}` +
-        ` notAfter=${notAfter ? notAfter.toISOString() : 'unknown'} selfConversation=${selfConversationVersion}`
+        ` notAfter=${notAfter ? notAfter.toISOString() : 'unknown'} selfConversation=${selfConversationVersion} composedTitles=${composedTitlesVersion}`
     );
     // ONE STATEMENT, NOT A READ THEN A WRITE: two registrations of one device in the same
     // millisecond both read "no row" and the second insert answered 500 on the unique pair
@@ -493,6 +479,7 @@ export class DevicesController {
               : notification.state,
           notificationChannels: notification.channels,
           selfConversationVersion,
+          composedTitlesVersion,
         },
         crypto.randomUUID()
       );
@@ -563,7 +550,7 @@ export class DevicesController {
   @Post('mls/register-device/prekeys')
   /** Bulk-uploads one-time prekeys for the current device. */
   async registerDevicePrekeys(
-    @Body() body: { userId: string; deviceId: string; keyPackages: unknown },
+    @Body() body: RegisterPrekeysBodyDto,
     @Headers('x-user-id') headerUserId?: string
   ) {
     const userId = sanitizeQueryValue(body.userId, 'userId');
@@ -640,18 +627,7 @@ export class DevicesController {
   async updateDeviceMetadata(
     @Param('userId') userId: string,
     @Param('deviceId') deviceId: string,
-    @Body()
-    body: {
-      deviceName?: string;
-      deviceOs?: string;
-      deviceAppVersion?: string;
-      /**
-       * What the OS lets notifications do - `parseNotificationState`. Sent when the state CHANGES
-       * (a permission answered, a switch flipped in the settings), so the daily count does not
-       * read a stale one until the next unlock.
-       */
-      notificationState?: unknown;
-    },
+    @Body() body: UpdateDeviceMetadataBodyDto,
     @Headers('x-user-id') headerUserId?: string
   ) {
     const safeUserId = sanitizeQueryValue(userId, 'userId');
@@ -1052,7 +1028,7 @@ export class DevicesController {
   async pruneDevicePrekeys(
     @Param('userId') userId: string,
     @Param('deviceId') deviceId: string,
-    @Body() body: { ids: unknown },
+    @Body() body: PruneDevicePrekeysBodyDto,
     @Headers('x-user-id') headerUserId?: string
   ): Promise<{ status: string; deleted: number }> {
     const safeUserId = sanitizeQueryValue(userId, 'userId');

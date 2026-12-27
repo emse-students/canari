@@ -9,6 +9,8 @@ import EditPostForm from './EditPostForm.svelte';
 import { adoptTransitionAnimations } from '../../../test/adoptTransitionAnimations';
 import { m } from '$lib/paraglide/messages';
 import type { PostEntity } from '$lib/posts/api';
+import { ApiRefusalError } from '$lib/utils/apiRefusalError';
+import { TransportFailureError } from '$lib/utils/transportFailure';
 import { ACCOUNT_KEY } from '$lib/utils/accountLocalKeys';
 
 const updatePost = vi.hoisted(() => vi.fn());
@@ -31,26 +33,31 @@ vi.mock('$lib/associations/api', async (orig) => ({
   listLinkableValidatedCalendarEvents: () => Promise.resolve([]),
 }));
 
+vi.mock('$lib/utils/chat/channelCrypto', () => ({}));
+vi.mock('$lib/utils/chat/messaging', () => ({ liveSalonSendIds: () => new Set() }));
+import { signInForOwedWrites, signOutOfOwedWrites } from '../../../test/owedWritesSignIn';
+
 afterAll(adoptTransitionAnimations());
 
 const mounted: Record<string, unknown>[] = [];
 const DRAFT_KEY = ACCOUNT_KEY.localDraft('user-a', 'post-edit:p1');
 
 beforeEach(() => {
-  localStorage.clear();
+  signInForOwedWrites('user-a');
   localStorage.setItem('canari_saved_user', 'user-a');
   vi.spyOn(console, 'log').mockImplementation(() => {});
   vi.spyOn(console, 'error').mockImplementation(() => {});
 });
 
 afterEach(() => {
+  signOutOfOwedWrites();
   while (mounted.length) unmount(mounted.pop()!);
   document.body.innerHTML = '';
   updatePost.mockReset();
   vi.restoreAllMocks();
 });
 
-async function open(onSaved = vi.fn()) {
+async function open(onSaved = vi.fn(), onQueued = vi.fn()) {
   const post = {
     id: 'p1',
     kind: 'post',
@@ -67,7 +74,7 @@ async function open(onSaved = vi.fn()) {
   const target = document.createElement('div');
   document.body.appendChild(target);
   mounted.push(
-    mount(EditPostForm, { target, props: { post, onSaved, onQueued: vi.fn(), onCancel: vi.fn() } })
+    mount(EditPostForm, { target, props: { post, onSaved, onQueued, onCancel: vi.fn() } })
   );
   flushSync();
   for (let i = 0; i < 6; i++) await tick();
@@ -98,7 +105,8 @@ describe('EditPostForm - the device copy of an edit', () => {
     await type(first, 'edited while offline');
     expect(localStorage.getItem(DRAFT_KEY)).not.toBeNull();
 
-    updatePost.mockRejectedValueOnce(new Error('offline'));
+    // The server's verdict (not a link that is down): the editor stays on the text, the draft is kept.
+    updatePost.mockRejectedValueOnce(new ApiRefusalError(400, null, 'refused'));
     await save(first);
     expect(localStorage.getItem(DRAFT_KEY)).not.toBeNull();
 
@@ -111,8 +119,21 @@ describe('EditPostForm - the device copy of an edit', () => {
 
     updatePost.mockResolvedValueOnce({ id: 'p1' });
     await save(second);
-    expect(onSaved).toHaveBeenCalledOnce();
+    expect(updatePost).toHaveBeenCalledTimes(2);
     expect(localStorage.getItem(DRAFT_KEY)).toBeNull();
+  });
+
+  it('a save with no network is OWED: the device draft is cleared, the ledger holds the edit', async () => {
+    const onQueued = vi.fn();
+    const target = await open(vi.fn(), onQueued);
+    await type(target, 'edited while offline');
+    updatePost.mockRejectedValueOnce(new TransportFailureError(new TypeError('Failed to fetch')));
+    await save(target);
+    expect(onQueued).toHaveBeenCalledOnce();
+    expect(localStorage.getItem(DRAFT_KEY)).toBeNull();
+    expect(localStorage.getItem(ACCOUNT_KEY.owedWrites('user-a'))).toContain(
+      'edited while offline'
+    );
   });
 
   it('text equal to the saved post leaves no draft', async () => {

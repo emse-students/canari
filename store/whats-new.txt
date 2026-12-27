@@ -1,6 +1,9 @@
 version: 1.12.3
 Nouveau :
-- Dans une conversation, tire vers le bas pour fermer le clavier
-- Le champ de message commence les phrases par une majuscule
-- Le fondu sous l'en-tête flottant est plus doux, sans bord visible
-- CanaQuiz : l'écran reste allumé pendant une partie, et une connexion perdue est signalée
+- Messages : *gras*, _italique_, ~barré~ et `code`, et « Message transféré » s'affiche
+- Formulaires en plusieurs pages, avec dates et heures
+- Demande la création d'une association, ton BDE valide
+- Sur téléphone, les formulaires s'ouvrent en plein écran
+- Le retour du téléphone ramène au Menu depuis ses écrans
+- La conversation ouverte se met à jour en premier au retour dans l'appli
+- Tire vers le bas pour fermer le clavier

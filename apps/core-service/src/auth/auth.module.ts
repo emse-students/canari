@@ -5,7 +5,6 @@ import { InternalSessionsController } from './internal-sessions.controller';
 import { AdminerAccessService } from './adminer-access.service';
 import { HandoffService } from './handoff/handoff.service';
 import { HANDOFF_ACCESS, MiconnectHandoffAccess } from './handoff/handoff-access';
-import { MiconnectReaderClient } from './handoff/miconnect-reader.client';
 import { User } from '../users/entities/user.entity';
 import { SessionsModule } from './sessions.module';
 import { AuthSession } from './entities/auth-session.entity';
@@ -28,7 +27,6 @@ import { AccountErasureModule } from '../account-erasure/account-erasure.module'
     AdminerAccessService,
     RestoreCredentialsService,
     HandoffService,
-    MiconnectReaderClient,
     MiconnectHandoffAccess,
     { provide: HANDOFF_ACCESS, useExisting: MiconnectHandoffAccess },
   ],

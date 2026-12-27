@@ -400,7 +400,14 @@ assert_forwards() {
 LOCAL_ABSENT_BY_DESIGN="frontend frontend-ssr adminer"
 
 printf '\nthe local estate forwards what production forwards:\n'
-assert_forwards infrastructure/local/docker-compose.yml "$LOCAL_ABSENT_BY_DESIGN" ""
+# The local stack holds its access-token HS256 window open with ACCESS_TOKEN_LEGACY_HS256_LOCAL_FOREVER
+# instead of a deadline (a deployed estate refuses that variable, deploy-env.test.sh), so it
+# deliberately does not forward ACCESS_TOKEN_LEGACY_HS256_UNTIL.
+LOCAL_ABSENT_KEYS="call-service:ACCESS_TOKEN_LEGACY_HS256_UNTIL
+  chat-gateway:ACCESS_TOKEN_LEGACY_HS256_UNTIL
+  core-service:ACCESS_TOKEN_LEGACY_HS256_UNTIL
+  media-service:ACCESS_TOKEN_LEGACY_HS256_UNTIL"
+assert_forwards infrastructure/local/docker-compose.yml "$LOCAL_ABSENT_BY_DESIGN" "$LOCAL_ABSENT_KEYS"
 
 # ─────────────────────────────────────────────────────────────────────────────
 # THE SAME ASSERTION AGAINST `dev`, added 2026-09-22 - and what it closes is the

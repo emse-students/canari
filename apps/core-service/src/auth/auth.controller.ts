@@ -20,6 +20,7 @@ import {
   UnauthorizedException,
   UseGuards,
 } from '@nestjs/common';
+import { BindDeviceBodyDto, OidcCallbackBodyDto } from './auth-bodies.dto';
 import { Throttle } from '@nestjs/throttler';
 import type { Request, Response } from 'express';
 import { AccountThrottlerGuard } from '../common/guards/account-throttler.guard';
@@ -55,6 +56,14 @@ import {
   usesBodyRefreshTransport,
 } from './refresh-transport';
 import { ACCESS_TOKEN_TTL_SECONDS } from './token-lifetimes';
+import {
+  AccessTokenRefusal,
+  accessTokenKeys,
+  canSignAccessJwt,
+  signAccessJwt,
+  verifyAccessJwt,
+  type AccessTokenKeys,
+} from './access-token-keys';
 import { mintAvatarToken } from './avatar-token';
 import { assertMintableUserId } from '../users/user-id';
 import {
@@ -69,27 +78,10 @@ import { HandoffService, type HandoffMint } from './handoff/handoff.service';
 import type { HandoffPublicJwk } from './handoff/handoff-token';
 import { HandoffMintDto } from './handoff/handoff-mint.dto';
 import { RefusalCode, refusalBody } from '../common/refusal-codes';
+import { RestoreAssertionBodyDto, RestoreRegistrationBodyDto } from './restore-bodies.dto';
 import type { AuthenticationResponseJSON, RegistrationResponseJSON } from '@simplewebauthn/server';
 import { RouteParams } from '../common/route-params';
 import { isAccessTokenType } from './access-token-type';
-
-interface OidcCallbackDto {
-  code: string;
-  redirect_uri: string;
-  /**
-   * The PKCE verifier of the authorization request that produced `code` (RFC 7636). MiConnect checks
-   * it against the challenge the client sent, so a code captured on its way back cannot be redeemed
-   * here by anybody but the device that asked for it. Absent from a build that predates PKCE
-   * (docs/wiki/legacy-compatibility.md).
-   */
-  code_verifier?: string;
-  /**
-   * The person ticked "ordinateur de passage" before leaving for MiConnect (owner decision of
-   * 2026-12-03): this computer is not theirs, so the session is a passing one and its device ends with
-   * it (`AuthSession.visitor`, docs/wiki/visitor-sign-in.md). Absent or false: an ordinary sign-in.
-   */
-  visitor?: boolean;
-}
 
 /**
  * The typed refusals of `POST /auth/oidc/callback` when MiConnect will not redeem the code. The
@@ -156,29 +148,6 @@ interface SessionDto {
   deviceId: string | null;
   /** A passing-computer sign-in, whose device ends with it (docs/wiki/visitor-sign-in.md). */
   visitor: boolean;
-}
-
-/** Body of `PUT /auth/sessions/current/device`. */
-interface BindDeviceDto {
-  deviceId?: unknown;
-}
-
-/** Body of `POST /auth/restore/registration`. */
-interface RestoreRegistrationDto {
-  response?: unknown;
-  /** What the phone did: true when the key went to the Google backup, false on the second path. */
-  cloudBackup?: unknown;
-  /**
-   * The id of the key THIS INSTALL registered last for this session, or null. A key the session
-   * holds under any other id was not registered by this install, and replacing it is logged as the
-   * eviction of a foreign key (docs/wiki/account-restore.md, threat model).
-   */
-  previousCredentialId?: unknown;
-}
-
-/** Body of `POST /auth/restore/assertion`. */
-interface RestoreAssertionDto {
-  response?: unknown;
 }
 
 /** The account as a sign-in answers it - the MiConnect callback and a restore return the same shape. */
@@ -316,6 +285,8 @@ function maintenanceRefusal(platformConfig: { maintenanceMessage?: string | null
 export class AuthController {
   private readonly logger = new Logger(AuthController.name);
   private readonly jwtSecret: string;
+  /** The access-token keys: signs (ES256) and verifies ([`AccessTokenKeys`]). */
+  private readonly accessKeys: AccessTokenKeys;
   private readonly authentikBaseUrl: string;
   private readonly authentikClientId: string;
   private readonly authentikClientSecret: string;
@@ -363,6 +334,8 @@ export class AuthController {
       );
     }
     this.jwtSecret = secret;
+    // Refused at boot when this estate could verify or sign nothing (`access-token-keys.ts`).
+    this.accessKeys = accessTokenKeys();
     this.isProduction = process.env.NODE_ENV === 'production';
 
     // THE COOKIE'S SECURITY ATTRIBUTES COME FROM CONFIGURATION, AND THAT IS A REPAIR (2026-09-01).
@@ -450,6 +423,15 @@ export class AuthController {
     return jwt.sign(claims, this.jwtSecret, { expiresIn: REFRESH_MAX_AGE });
   }
 
+  /** Refuses with a 503 when no access token could be signed, before anything is written. */
+  private assertCanSignAccessToken(where: string): void {
+    if (canSignAccessJwt(this.accessKeys, Math.floor(Date.now() / 1000))) return;
+    // Asked BEFORE a session row is created or a refresh token rotated, so a refused signature
+    // leaves no orphan behind (the boot check makes this unreachable; this is the defence).
+    this.logger.error(`[AUTH] ${where}: no access token can be signed - refusing before any write`);
+    throw new ServiceUnavailableException('Sign-in is unavailable');
+  }
+
   /**
    * Signs an access JWT. `sid` names the session it was minted for, so what a request does with it
    * can be bound to that login: `/api/auth/verify` hands it to nginx as `X-Session-Id`, and
@@ -468,11 +450,37 @@ export class AuthController {
     sessionId: string,
     refreshTokenId: string
   ): string {
-    return jwt.sign(
+    return signAccessJwt(
+      this.accessKeys,
       { sub: userId, admin, type: 'access', sid: sessionId, rti: refreshTokenId },
       this.jwtSecret,
-      { expiresIn: ACCESS_TOKEN_TTL_SECONDS }
+      ACCESS_TOKEN_TTL_SECONDS,
+      Math.floor(Date.now() / 1000)
     );
+  }
+
+  /**
+   * Verifies an ACCESS token (ES256 under the public key; HS256 only inside the rolling window,
+   * `access-token-keys.ts`), logging the cause of a refusal. Never used for a refresh token.
+   *
+   * @throws AccessTokenRefusal
+   */
+  private verifyAccessToken<T extends object>(
+    token: string,
+    options: { ignoreExpiration?: boolean } = {}
+  ): T {
+    try {
+      return verifyAccessJwt<T>(this.accessKeys, token, Math.floor(Date.now() / 1000), options);
+    } catch (e) {
+      if (e instanceof AccessTokenRefusal && e.reason === 'legacy-window-closed') {
+        this.logger.warn(`[auth] access token refused: ${e.message}`);
+      } else {
+        this.logger.debug(
+          `[auth] access token refused: ${e instanceof Error ? e.message : String(e)}`
+        );
+      }
+      throw e;
+    }
   }
 
   /**
@@ -517,9 +525,7 @@ export class AuthController {
 
     let payload: { sub?: string; admin?: boolean; type?: string; sid?: unknown; rti?: unknown };
     try {
-      payload = jwt.verify(token, this.jwtSecret, {
-        algorithms: ['HS256'],
-      }) as typeof payload;
+      payload = this.verifyAccessToken<typeof payload>(token);
     } catch {
       throw new UnauthorizedException('Invalid or expired access token');
     }
@@ -688,7 +694,7 @@ export class AuthController {
   @Post('oidc/callback')
   @HttpCode(200)
   async oidcCallback(
-    @Body() body: OidcCallbackDto,
+    @Body() body: OidcCallbackBodyDto,
     @Req() req: Request,
     @Res({ passthrough: true }) res: Response
   ): Promise<
@@ -926,6 +932,7 @@ export class AuthController {
     // A SUSPENDED ACCOUNT MINTS NOTHING: this is the one sequence the MiConnect callback and a restore
     // share, so the refusal is made once, before any session row exists.
     await this.refuseIfSuspended(user.id, 'sign-in');
+    this.assertCanSignAccessToken('sign-in');
     // The session first: the access token names it (`sid`), so what it registers is bound to this
     // login.
     const session = await this.authSessions.create(user.id, this.clientInfo(req), { visitor });
@@ -1184,6 +1191,7 @@ export class AuthController {
     // 2026-12-06 one rule judges the previous token for every client (`RefreshProtocol`), and the
     // label says whether a line came from an old web tab or an old native build.
     const protocol = refreshProtocolOf(receipt);
+    this.assertCanSignAccessToken('refresh');
     const result = await this.authSessions.rotate(sessionId, payload.jti, protocol, client);
     if (result.status === 'device-revoked') {
       // A CODE, NOT A SENTENCE: the device answers this refusal with a full local reset instead of
@@ -1352,7 +1360,7 @@ export class AuthController {
   @Throttle({ default: { limit: RESTORE_REGISTER_LIMIT_PER_MINUTE, ttl: 60_000 } })
   async restoreRegistration(
     @Req() req: Request,
-    @Body() body: RestoreRegistrationDto
+    @Body() body: RestoreRegistrationBodyDto
   ): Promise<{ registered: true; credentialId: string }> {
     this.requireRestoreAvailable();
     const { userId, sessionId, tokenId } = await this.restoreRegistrationCaller(req);
@@ -1445,7 +1453,7 @@ export class AuthController {
   async restoreAssertion(
     @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
-    @Body() body: RestoreAssertionDto
+    @Body() body: RestoreAssertionBodyDto
   ): Promise<IssuedSession> {
     this.requireRestoreAvailable();
     if (!body?.response || typeof body.response !== 'object') {
@@ -1532,7 +1540,7 @@ export class AuthController {
   @HttpCode(200)
   async bindCurrentSessionDevice(
     @Req() req: Request,
-    @Body() body: BindDeviceDto
+    @Body() body: BindDeviceBodyDto
   ): Promise<{ bound: true }> {
     const { userId } = await this.requireAccessToken(req);
     const sessionId = this.currentSessionId(req);
@@ -1713,9 +1721,7 @@ export class AuthController {
 
     let payload: { sub: string; admin?: boolean; type?: string; sid?: unknown; rti?: unknown };
     try {
-      payload = jwt.verify(token, this.jwtSecret, {
-        algorithms: ['HS256'],
-      }) as typeof payload;
+      payload = this.verifyAccessToken<typeof payload>(token);
     } catch {
       // Invalid/expired token - pass through as anonymous; the service decides
       // whether to reject the request.
@@ -1793,10 +1799,7 @@ export class AuthController {
       // EXPIRY IS NOT CHECKED: this only names the subject to REFUSE, and the socket services accept a
       // token for 60 s past its expiry (their JWT leeway), so refusing an expired token of a suspended
       // account closes that window and harms nothing.
-      payload = jwt.verify(token, this.jwtSecret, {
-        algorithms: ['HS256'],
-        ignoreExpiration: true,
-      }) as typeof payload;
+      payload = this.verifyAccessToken<typeof payload>(token, { ignoreExpiration: true });
     } catch {
       this.logger.debug(
         '[SUSPENSION] socket credential does not verify - left to the socket service'

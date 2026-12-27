@@ -84,12 +84,15 @@ function makeService(event: Overrides) {
     ...event,
   };
 
+  // What a moved start re-plans (`rearmReminders`) is written on the lock's own manager.
+  const manager = { query: jest.fn(async () => []) };
   const notifiedValidators = jest.fn().mockResolvedValue(undefined);
   const notifiedAssoAdmins = jest.fn();
   Object.assign(service, {
     findById: jest.fn(async () => ({ id: 'asso-1' })),
     // The event lock is a transaction in production; here the work simply runs on the stub repo.
-    withEventLock: async (_id: string, work: (repo: unknown) => unknown) => work(calendarRepo),
+    withEventLock: async (_id: string, work: (repo: unknown, manager: unknown) => unknown) =>
+      work(calendarRepo, manager),
     findCalendarEventForAssociation: jest.fn(async () => row),
     batchLoadCoOwners: jest.fn(async () => new Map()),
     syncCoOwners: jest.fn(async () => []),
@@ -100,7 +103,7 @@ function makeService(event: Overrides) {
     notifyEventReopenedParties: notifiedAssoAdmins,
   });
 
-  return { service, row, saved, notifiedValidators, notifiedAssoAdmins };
+  return { service, row, saved, notifiedValidators, notifiedAssoAdmins, manager };
 }
 
 /** The one write this method makes, as the entity looked when it was handed over. */
@@ -310,5 +313,29 @@ describe('updateCalendarEvent - a validated event asks again when its dates move
     );
 
     expect(written(saved).status).toBe(AssociationCalendarEventStatus.Validated);
+  });
+});
+
+describe("updateCalendarEvent - a moved start re-plans the participants' reminders", () => {
+  it("clears the claim and restarts the delay when the START moves, in the move's own transaction", async () => {
+    const { service, manager } = makeService({});
+    await service.updateCalendarEvent(
+      'asso-1',
+      'ev-1',
+      { startsAt: '2026-10-02T18:00:00.000Z' } as never,
+      { callerUserId: 'admin-1' }
+    );
+    const rearm = (manager.query.mock.calls as unknown[][]).filter(([sql]) =>
+      String(sql).includes('UPDATE event_participants')
+    );
+    expect(rearm).toHaveLength(1);
+  });
+
+  it('leaves the reminders alone when only the title changes (a typo is not a move)', async () => {
+    const { service, manager } = makeService({});
+    await service.updateCalendarEvent('asso-1', 'ev-1', { title: 'Gala 2' } as never, {
+      callerUserId: 'admin-1',
+    });
+    expect(manager.query).not.toHaveBeenCalled();
   });
 });

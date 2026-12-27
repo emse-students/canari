@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { INLINE_CODE_CLASS } from '$lib/utils/inlineCodeClass';
+
   interface Props {
     raw: string;
   }
@@ -8,8 +10,6 @@
   const text = $derived(raw.replace(/^`|`$/g, ''));
 </script>
 
-<code
-  class="text-text-main rounded-md bg-black/[0.06] px-1.5 py-0.5 font-mono text-[0.88em] dark:bg-white/10"
->
+<code class="text-text-main {INLINE_CODE_CLASS}">
   {text}
 </code>

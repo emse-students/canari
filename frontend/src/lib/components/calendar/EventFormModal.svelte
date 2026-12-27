@@ -1,10 +1,14 @@
 <script lang="ts">
   import Button from '$lib/components/ui/Button.svelte';
   import { uploadFailureText } from '$lib/utils/mediaRequestLimits';
-  import { X, ImagePlus, Link2 } from '@lucide/svelte';
+  import { X, ImagePlus, Link2, UserCheck } from '@lucide/svelte';
   import Modal from '$lib/components/shared/Modal.svelte';
   import Input from '$lib/components/ui/Input.svelte';
   import Toggle from '$lib/components/ui/Toggle.svelte';
+  import CheckboxGroup from '$lib/components/ui/CheckboxGroup.svelte';
+  import { localizedWeekdays } from '$lib/calendar/monthGrid';
+  import { enableRecurrence, INTERVAL_CHOICES } from '$lib/calendar/recurrence';
+  import { getLocale } from '$lib/paraglide/runtime';
   import MarkdownComposerField from '$lib/components/shared/MarkdownComposerField.svelte';
   import CoOwnerPicker from '$lib/components/calendar/CoOwnerPicker.svelte';
   import InstitutionReachPicker from '$lib/components/posts/InstitutionReachPicker.svelte';
@@ -14,6 +18,7 @@
   import type { PickerOption } from '$lib/components/ui/picker';
   import { associationPickerOptions } from '$lib/associations/selectGroups';
   import { calendarErrorMessage } from '$lib/calendar/calendarErrors';
+  import type { ParticipationMode } from '$lib/calendar/eventParticipation';
   import {
     isNeutralForm,
     offersReach,
@@ -126,6 +131,37 @@
    */
   const reachOffered = $derived(offersReach(values, capabilities));
   const reachBlocks = $derived(reachBlocksSave(values, capabilities));
+
+  /**
+   * THE REPETITION (owner, 2026-12-24): offered with the date (the organiser's, E2) and never on a
+   * break. The weekdays are a set of ISO numbers, shown as the checkboxes' string values.
+   */
+  const repeatOffered = $derived(values.writeSide === 'organiser' && values.kind !== 'break');
+  const weekdayChoices = $derived(
+    localizedWeekdays(getLocale(), 'short').map((label, i) => ({ value: String(i + 1), label }))
+  );
+  const intervalOptions = $derived<PickerOption[]>(
+    INTERVAL_CHOICES.map((weeks) => ({
+      value: String(weeks),
+      label:
+        weeks === 1
+          ? m.calendar_recurrence_interval_one()
+          : weeks === 2
+            ? m.calendar_recurrence_interval_two()
+            : m.calendar_recurrence_interval_n({ weeks }),
+    }))
+  );
+
+  /**
+   * THE ORGANISER'S "INSCRIPTION" (owner, 2026-12-24): offered on the organiser side of a non-neutral
+   * event, "Par formulaire" only once a form is linked (the form is what decides who is registered).
+   */
+  const registrationOffered = $derived(!neutral && values.writeSide === 'organiser');
+  const registrationOptions = $derived<PickerOption[]>([
+    { value: 'none', label: m.event_registration_none() },
+    { value: 'simple', label: m.event_registration_simple() },
+    ...(values.linkedFormId.trim() ? [{ value: 'form', label: m.event_registration_form() }] : []),
+  ]);
 
   /** Clears the refusal left by the previous attempt whenever the modal is reopened. */
   $effect(() => {
@@ -315,6 +351,59 @@
       </div>
     {/if}
 
+    {#if repeatOffered}
+      <div class="space-y-3" data-event-recurrence={values.recurrence.enabled}>
+        <Toggle
+          bind:checked={
+            () => values.recurrence.enabled,
+            (on) =>
+              (values.recurrence = on
+                ? enableRecurrence(values.recurrence, values.start)
+                : { ...values.recurrence, enabled: false })
+          }
+          label={m.calendar_recurrence_toggle_label()}
+          hint={m.calendar_recurrence_toggle_hint()}
+        />
+        {#if values.recurrence.enabled}
+          <CheckboxGroup
+            label={m.calendar_recurrence_weekdays_label()}
+            options={weekdayChoices}
+            bind:selected={
+              () => values.recurrence.weekdays.map(String),
+              (picked) => (values.recurrence.weekdays = picked.map(Number))
+            }
+          />
+          <div class="grid gap-4 sm:grid-cols-2">
+            <div>
+              <label
+                class="text-text-main mb-1 ml-1 block text-sm font-bold"
+                for="event-form-interval"
+              >
+                {m.calendar_recurrence_interval_label()}
+              </label>
+              <Picker
+                id="event-form-interval"
+                label={m.calendar_recurrence_interval_label()}
+                value={String(values.recurrence.intervalWeeks)}
+                options={intervalOptions}
+                onValueChange={(v) => (values.recurrence.intervalWeeks = Number(v))}
+                variant="field"
+              />
+            </div>
+            <div>
+              <Input
+                id="event-form-until"
+                type="date"
+                label={m.calendar_recurrence_until_label()}
+                bind:value={values.recurrence.until}
+              />
+            </div>
+          </div>
+          <p class="text-text-muted ml-1 text-xs">{m.calendar_recurrence_until_hint()}</p>
+        {/if}
+      </div>
+    {/if}
+
     <div>
       <p class="text-text-main mb-1 ml-1 block text-sm font-bold">
         {m.asso_calendar_event_description_label()}
@@ -442,6 +531,42 @@
             variant="field"
           />
         </div>
+      </div>
+    {/if}
+
+    {#if registrationOffered}
+      <div
+        class="border-cn-border/70 bg-cn-bg/30 space-y-3 rounded-xl border p-3"
+        data-event-registration
+      >
+        <p class="text-text-muted flex items-center gap-1 text-xs font-bold">
+          <UserCheck size={14} />
+          {m.event_registration_label()}
+        </p>
+        {#if values.registrationLoad === 'loading'}
+          <p class="text-text-muted text-xs">{m.event_registration_loading()}</p>
+        {:else if values.registrationLoad === 'failed'}
+          <p class="text-text-muted text-xs">{m.event_registration_failed()}</p>
+        {:else}
+          <Picker
+            id="event-registration-mode"
+            label={m.event_registration_label()}
+            value={values.registrationMode}
+            options={registrationOptions}
+            onValueChange={(v) => (values.registrationMode = v as ParticipationMode)}
+            variant="field"
+          />
+          {#if values.registrationMode === 'simple'}
+            <Input
+              label={m.event_registration_limit_label()}
+              hint={m.event_registration_limit_hint()}
+              type="number"
+              bind:value={values.registrationLimit}
+            />
+          {:else if values.registrationMode === 'form'}
+            <p class="text-text-muted text-xs">{m.event_registration_hint_form()}</p>
+          {/if}
+        {/if}
       </div>
     {/if}
 

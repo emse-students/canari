@@ -45,6 +45,7 @@
   import { reactionTypeToEmoji } from '$lib/posts/reactions';
   import { formatRelative } from '$lib/utils/time';
   import { formatMentionsForPreview } from '$lib/utils/mentions.parse';
+  import { stripInlineFormat } from '$lib/utils/chat/messageDisplay';
   import { mentionTokenInTextRegex, normalizeMentionUserId } from '$lib/utils/mentions';
   import { resolveUserDisplayName } from '$lib/utils/users/displayName';
   import type { PostNotification } from '$lib/posts/api';
@@ -54,6 +55,7 @@
   } from '$lib/posts/notificationTarget';
   import { formatNoticeSlot, readBookingNoticeMeta, reminderWhen } from '$lib/bookings/noticeText';
   import { Log } from '$lib/utils/Log';
+  import { intlLocale } from '$lib/utils/intlLocale';
   import { m } from '$lib/paraglide/messages';
   import type { ReportReason } from '$lib/moderation/reasons';
 
@@ -173,7 +175,7 @@
    */
   const bodyText = $derived.by(() => {
     void resolveVersion; // reactive dependency: re-run after names resolve
-    return formatMentionsForPreview(notif.text);
+    return formatMentionsForPreview(stripInlineFormat(notif.text));
   });
 
   // Warm the display-name cache for anyone mentioned in this row, then re-render.
@@ -339,7 +341,10 @@
       // The reminder carries the booked space's owning association (owner, 2026-10-30). A reminder
       // written before that, or for a link-only / personal space, has none: it keeps the neutral
       // avatar - a data gap in old rows, not a fallback path (logged below).
-      notif.type === 'booking_reminder') &&
+      notif.type === 'booking_reminder' ||
+      // The event reminder carries the owning association, except a neutral ("Campus") event, which
+      // names none: that row keeps the platform's avatar by design.
+      notif.type === 'event_reminder') &&
       !!notif.associationId
   );
   $effect(() => {
@@ -429,6 +434,29 @@
   /** An association refunded the reader (system actor): a whole sentence naming the association. */
   const isLydiaRefundNotif = $derived(notif.type === 'lydia_refund_issued');
   const isBookingReminder = $derived(notif.type === 'booking_reminder');
+  /**
+   * THE REMINDER BEFORE AN EVENT THE READER JOINED (owner, 2026-12-24): worded from `meta` (title and
+   * start), in the reader's language and clock; a row without usable `meta` reads the title alone.
+   */
+  const isEventReminder = $derived(notif.type === 'event_reminder');
+  const eventReminderSentence = $derived.by(() => {
+    if (!isEventReminder) return null;
+    const meta = notif.meta ?? {};
+    const title = typeof meta.title === 'string' && meta.title ? meta.title : notif.text;
+    const start = typeof meta.startsAt === 'string' ? new Date(meta.startsAt) : null;
+    if (!start || Number.isNaN(start.getTime())) {
+      Log.d('NOTIF', 'event reminder without a usable start: the title alone', { id: notif.id });
+      return m.notif_event_reminder_text_plain({ title });
+    }
+    const when = new Intl.DateTimeFormat(intlLocale(), {
+      weekday: 'long',
+      day: 'numeric',
+      month: 'long',
+      hour: '2-digit',
+      minute: '2-digit',
+    }).format(start);
+    return m.notif_event_reminder_text({ title, when });
+  });
   const isBookingNotif = $derived(isBookingReminder || Object.hasOwn(BOOKING_TEXT, notif.type));
   /** The place and slot of a cancellation / withdrawal / booking; null (drawn as before) when `meta` is absent. */
   const bookingNotice = $derived(
@@ -465,7 +493,25 @@
    * the title. Split here so the title can stay italic and the reason can read as prose.
    */
   const eventLines = $derived(bodyText.split(/\r?\n/));
-  const eventTitle = $derived(eventLines[0]);
+  /**
+   * The answer on ONE moved session of a series (owner, 2026-12-24): `meta.occurrenceStart` is the
+   * session's original instant and `meta.eventTitle` the event's own title (the row's `text` also
+   * carries the date, for the push). The sentence is built here, in the reader's locale.
+   */
+  const moveStart = $derived.by(() => {
+    const raw = notif.meta?.occurrenceStart;
+    if (typeof raw !== 'string') return null;
+    const d = new Date(raw);
+    return Number.isNaN(d.getTime()) ? null : d;
+  });
+  const moveDate = $derived(
+    moveStart
+      ? new Intl.DateTimeFormat(intlLocale(), { day: 'numeric', month: 'long' }).format(moveStart)
+      : ''
+  );
+  const eventTitle = $derived(
+    moveStart && typeof notif.meta?.eventTitle === 'string' ? notif.meta.eventTitle : eventLines[0]
+  );
   const eventReason = $derived(eventLines.slice(1).join(' ').trim());
 
   /**
@@ -492,6 +538,8 @@
                 notif.type === 'delegation_requested' ||
                 notif.type === 'form_cash_expiring' ||
                 notif.type === 'form_stale_open' ||
+                notif.type === 'association_request_pending' ||
+                notif.type === 'association_request_decided' ||
                 notif.type === 'lydia_payments_paused' ||
                 notif.type === 'delegation_revoked' ||
                 notif.type === 'delegation_receiver_not_ready'
@@ -596,6 +644,14 @@
         <Banknote size={glyph} strokeWidth={2.75} />
       {:else if notif.type === 'form_stale_open'}
         <Hourglass size={glyph} strokeWidth={2.75} />
+      {:else if notif.type === 'association_request_pending'}
+        <UserPlus size={glyph} strokeWidth={2.75} />
+      {:else if notif.type === 'association_request_decided'}
+        {#if notif.meta?.outcome === 'accepted'}
+          <UserCheck size={glyph} strokeWidth={2.75} />
+        {:else}
+          <UserX size={glyph} strokeWidth={2.75} />
+        {/if}
       {:else if notif.type === 'lydia_payments_active' || notif.type === 'delegation_resumed'}
         <CircleCheck size={glyph} strokeWidth={2.75} />
       {:else if notif.type === 'lydia_payments_paused' || notif.type === 'delegation_revoked' || notif.type === 'delegation_receiver_not_ready'}
@@ -644,7 +700,7 @@
         <CalendarClock size={glyph} strokeWidth={2.75} />
       {:else if notif.type === 'booking_removed'}
         <CalendarMinus size={glyph} strokeWidth={2.75} />
-      {:else if isBookingReminder}
+      {:else if isBookingReminder || isEventReminder}
         <Clock size={glyph} strokeWidth={2.75} />
       {:else if isPostNotif}
         <Newspaper size={glyph} strokeWidth={2.75} />
@@ -680,6 +736,8 @@
         <span class="font-semibold">{liveModerationText}</span>
       {:else if isBookingReminder}
         <span class="font-semibold">{reminderSentence ?? m.notif_booking_reminder_text()}</span>
+      {:else if isEventReminder}
+        <span class="font-semibold"><EmojiText text={eventReminderSentence ?? ''} /></span>
       {:else if isLydiaPaymentsNotif}
         <span class="font-semibold"><EmojiText text={lydiaNoticeText} /></span>
       {:else if isLydiaRefundNotif}
@@ -695,7 +753,7 @@
           <EmojiText text={actorNames[0] || m.notif_actor_unknown()} />
         </span>
       {/if}
-      {#if isUnknownNotif || isLiveModerationNotif || isBookingReminder || isLydiaPaymentsNotif || isLydiaRefundNotif || isCampusTrend || isAdminQueueNotif}
+      {#if isUnknownNotif || isLiveModerationNotif || isBookingReminder || isEventReminder || isLydiaPaymentsNotif || isLydiaRefundNotif || isCampusTrend || isAdminQueueNotif}
         <!-- Neutral and unlinked: nothing more to say about a type this build cannot read. -->
       {:else if otherActorCount === 1}
         {m.notif_grouped_one_other()}
@@ -752,6 +810,22 @@
              form's title. The row opens the form's responses, where the three answers are. -->
         {m.notif_form_stale_open_text()}
         <span class="italic"><EmojiText text={bodyText} /></span>
+      {:else if notif.type === 'association_request_pending'}
+        <!-- A student's request waits for the BDE managers: the requester is the actor, the entity's
+             name the row's text. The row opens the decision queue. -->
+        {m.notif_association_request_pending_text()}
+        <span class="italic"><EmojiText text={bodyText} /></span>
+      {:else if notif.type === 'association_request_decided'}
+        <!-- The answer to the reader's own request, built here from `meta.outcome` in their locale;
+             a refusal carries the BDE's optional reason in `meta.reason`. -->
+        {notif.meta?.outcome === 'accepted'
+          ? m.notif_association_request_accepted_text()
+          : m.notif_association_request_refused_text()}
+        <span class="italic">
+          <EmojiText text={bodyText} />
+        </span>{#if typeof notif.meta?.reason === 'string' && notif.meta.reason}&#32;- <EmojiText
+            text={notif.meta.reason}
+          />{/if}
       {:else if isLydiaPaymentsNotif || isLydiaRefundNotif || isAdminQueueNotif}
         <!-- The whole sentence is the first span above; nothing follows it. -->
       {:else if isLiveModerationNotif}
@@ -761,21 +835,25 @@
              from a sentence the server composed. That is the whole repair. -->
         {notif.type === 'event_proposed'
           ? m.notif_event_proposed_text()
-          : notif.type === 'event_validated'
-            ? m.notif_event_validated_text()
-            : notif.type === 'event_rejected'
-              ? m.notif_event_rejected_text()
-              : notif.type === 'event_updated'
-                ? m.notif_event_updated_text()
-                : notif.type === 'event_pending'
-                  ? m.notif_event_pending_text()
-                  : notif.type === 'event_pending_coorganiser'
-                    ? notif.meta?.audience === 'validators'
-                      ? m.notif_event_pending_coorganiser_validators_text()
-                      : m.notif_event_pending_coorganiser_text()
-                    : notif.type === 'event_coorganiser_accepted'
-                      ? m.notif_event_coorganiser_accepted_text()
-                      : m.notif_event_deleted_text()}
+          : moveStart && notif.type === 'event_validated'
+            ? m.notif_event_move_validated_text({ date: moveDate })
+            : moveStart && notif.type === 'event_rejected'
+              ? m.notif_event_move_rejected_text({ date: moveDate })
+              : notif.type === 'event_validated'
+                ? m.notif_event_validated_text()
+                : notif.type === 'event_rejected'
+                  ? m.notif_event_rejected_text()
+                  : notif.type === 'event_updated'
+                    ? m.notif_event_updated_text()
+                    : notif.type === 'event_pending'
+                      ? m.notif_event_pending_text()
+                      : notif.type === 'event_pending_coorganiser'
+                        ? notif.meta?.audience === 'validators'
+                          ? m.notif_event_pending_coorganiser_validators_text()
+                          : m.notif_event_pending_coorganiser_text()
+                        : notif.type === 'event_coorganiser_accepted'
+                          ? m.notif_event_coorganiser_accepted_text()
+                          : m.notif_event_deleted_text()}
         <span class="italic"><EmojiText text={eventTitle} /></span>{#if eventReason}&#32;- <EmojiText
             text={eventReason}
           />{/if}
@@ -840,7 +918,7 @@
       {:else if isOpeningNotif}
         {OPENING_TEXT[notif.type]()}
         {#if bodyText}<span class="italic"><EmojiText text={bodyText} /></span>{/if}
-      {:else if !isUnknownNotif}
+      {:else if !isUnknownNotif && !isEventReminder}
         {m.notif_comment_text()}
         <span class="italic"><EmojiText text={bodyText} /></span>
       {/if}

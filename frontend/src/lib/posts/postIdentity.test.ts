@@ -66,20 +66,12 @@ describe('who may be offered as a live broadcaster', () => {
   it('is asked of the membership alone: a global admin who is no member is offered nothing', async () => {
     admin.on = true;
     vi.mocked(listMyAssociations).mockResolvedValue([asso('speaks', 1), asso('member', 0)]);
-    // The post picker gives a global admin everything (the server's posts accept it)...
+    // The post picker and the live list now agree (owner, 2026-12-24: elevation): the admin is
+    // offered only the associations where they hold POST_AS_ASSO, and the directory is never read.
     const { listAssociations } = await import('$lib/associations/api');
-    vi.mocked(listAssociations).mockResolvedValue([
-      asso('speaks', 1),
-      asso('member', 0),
-      asso('other'),
-    ]);
-    expect((await listPostAsAssociations()).map((a) => a.id)).toEqual([
-      'speaks',
-      'member',
-      'other',
-    ]);
-    // ...but POST /api/lives asks mayAct WITHOUT the admin tier: only POST_AS_ASSO held counts.
+    expect((await listPostAsAssociations()).map((a) => a.id)).toEqual(['speaks']);
     expect((await listLiveAssociations()).map((a) => a.id)).toEqual(['speaks']);
+    expect(listAssociations).not.toHaveBeenCalled();
     admin.on = false;
   });
 });

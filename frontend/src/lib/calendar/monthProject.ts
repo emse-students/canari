@@ -1,5 +1,6 @@
 import { DEFAULT_EXPORT_OPTIONS, type CalendarExportOptions } from '$lib/utils/calendarExport';
 import { eventOwners } from '$lib/calendar/feedEvents';
+import { eventKey } from '$lib/calendar/eventKey';
 import { sha256HexOfText } from '$lib/utils/sha256Hex';
 import type { AssociationCalendarFeedEvent } from '$lib/associations/api';
 import {
@@ -81,9 +82,13 @@ export async function eventsFingerprint(
   events: readonly AssociationCalendarFeedEvent[]
 ): Promise<string> {
   const drawn = [...events]
-    .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+    .sort((a, b) => {
+      const ka = eventKey(a);
+      const kb = eventKey(b);
+      return ka < kb ? -1 : ka > kb ? 1 : 0;
+    })
     .map((ev) => [
-      ev.id,
+      eventKey(ev),
       ev.title,
       ev.startsAt,
       ev.endsAt,

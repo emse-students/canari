@@ -16,7 +16,10 @@
     type AssociationCalendarEvent,
     type AssociationCalendarFeedEvent,
     type AssociationLinkCandidates,
+    type UpdateAssociationCalendarEventPayload,
   } from '$lib/associations/api';
+  import { saveEventEdit } from '$lib/associations/eventEditWritesOwed';
+  import { currentUserId } from '$lib/stores/userState.svelte';
   import {
     buildIcsCalendar,
     downloadTextFile,
@@ -47,6 +50,7 @@
     toUpdatePayload,
     type EventFormValues,
   } from '$lib/calendar/eventForm';
+  import { getParticipationState } from '$lib/calendar/eventParticipation';
   import { toDatetimeLocalValue } from '$lib/utils/dates';
   import { daySquareDate, formatEventDateTimeRange } from '$lib/calendar/feedEvents';
   import { createAgendaMonth } from '$lib/calendar/agendaMonth.svelte';
@@ -58,6 +62,7 @@
   import { fromPostOf, openEventLinkedToPost } from '$lib/calendar/postEventLink';
   import { Log } from '$lib/utils/Log';
   import { m } from '$lib/paraglide/messages';
+  import { eventKey, onePerEvent } from '$lib/calendar/eventKey';
 
   interface Props {
     associationId: string;
@@ -115,11 +120,14 @@
         to,
         includePending: true,
         includeRejected: canEdit,
+        occurrences: true,
       }),
   });
 
   let modalOpen = $state(false);
   let editingId = $state<string | null>(null);
+  /** The update payload the open edit form started from: what an owed edit is diffed against. */
+  let seedUpdate: UpdateAssociationCalendarEventPayload = {};
   let formValues = $state<EventFormValues>(blankEventFormValues());
   let linkCandidates = $state<AssociationLinkCandidates | null>(null);
   /** The poster of the event being edited - its state and its two endpoints, shared with the
@@ -214,8 +222,11 @@
   const validatedEvents = $derived(
     agenda.events.filter((e) => (e.status ?? 'validated') === 'validated')
   );
-  const pendingEvents = $derived(agenda.events.filter((e) => e.status === 'pending'));
-  const rejectedEvents = $derived(agenda.events.filter((e) => e.status === 'rejected'));
+  // One entry per EVENT: a series is validated once, whatever its number of sessions.
+  const pendingEvents = $derived(onePerEvent(agenda.events.filter((e) => e.status === 'pending')));
+  const rejectedEvents = $derived(
+    onePerEvent(agenda.events.filter((e) => e.status === 'rejected'))
+  );
 
   // The calendar shows validated + pending events (pending rendered greyed-out via MonthCalendarGridRich),
   // never rejected ones (those only appear in the management section below).
@@ -249,7 +260,7 @@
   }
 
   function handleDetailEdit(ev: AssociationCalendarFeedEvent) {
-    const raw = agenda.events.find((e) => e.id === ev.id);
+    const raw = agenda.events.find((e) => eventKey(e) === eventKey(ev));
     if (raw) void openEdit(raw);
   }
 
@@ -269,6 +280,7 @@
   async function openEdit(ev: AssociationCalendarEvent) {
     editingId = ev.id;
     formValues = eventFormValuesFrom(ev);
+    seedUpdate = toUpdatePayload(formValues, capabilities);
     poster.set(ev.imageUrl ?? null);
     modalOpen = true;
     // D39: the co-organisers' states (accepted / pending / refused) arrive after the form opens; the
@@ -276,9 +288,13 @@
     const fields = await loadCoOrganiserFields(
       formValues,
       () => listEventCoOrganisers(associationId, ev.id),
-      () => getEventWriteSide(associationId, ev.id)
+      () => getEventWriteSide(associationId, ev.id),
+      () => getParticipationState(ev.id)
     );
-    if (editingId === ev.id) formValues = { ...formValues, ...fields };
+    if (editingId === ev.id) {
+      formValues = { ...formValues, ...fields };
+      seedUpdate = toUpdatePayload(formValues, capabilities);
+    }
     await ensureLinkCandidates();
   }
 
@@ -297,10 +313,13 @@
    */
   async function submitEvent(values: EventFormValues) {
     if (editingId) {
-      await updateAssociationCalendarEvent(
+      await saveEventEdit(
+        currentUserId(),
         associationId,
         editingId,
-        toUpdatePayload(values, capabilities)
+        toUpdatePayload(values, capabilities),
+        seedUpdate,
+        values.title
       );
     } else {
       await createAssociationCalendarEvent(associationId, toCreatePayload(values, capabilities));
@@ -498,6 +517,11 @@
     }}
     onEdit={handleDetailEdit}
     onDelete={agenda.detailEvent?.associationId === associationId ? handleDetailDelete : undefined}
+    onOccurrenceChanged={async () => {
+      agenda.detailModalOpen = false;
+      agenda.detailEvent = null;
+      await agenda.reload();
+    }}
   />
 
   {#if canEdit && !agenda.loading && sortedPendingEvents.length > 0}

@@ -96,6 +96,9 @@ export class PublicFormsController {
       id,
       {
         answers: dto.answers,
+        // The seats and the other guests' names (`seats-and-early-bird.ts`), judged by `submit`.
+        seats: dto.seats,
+        seatNames: dto.seatNames,
         payerEmail: dto.payerEmail,
         paymentMethod: dto.paymentMethod,
         // Only what the form asks is kept; `submit` refuses the rest (`guest-identity.ts`).

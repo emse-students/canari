@@ -1151,7 +1151,7 @@ the blocks it created). Nobody else is sent it.
   other) nor upload a file (`uploadFile`) - those answer 404 like any reader outside. A participant
   keeps only `mine`. **A personal
   space whose owner has no campus is reachable only by its owner** (`sameCampusAsOwnerSql` matches
-  nobody against a NULL campus) ([profiles-and-access](profiles-and-access.md#the-shop-the-partnerships-and-the-bookings-follow-the-campus-owner-2026-10-31)).
+  nobody against a NULL campus) ([profiles-and-access](spaces-and-readers.md#the-shop-the-partnerships-and-the-bookings-follow-the-campus)).
 - **THE LISTING COSTS A FIXED NUMBER OF QUERIES, NOT ONE PER SPACE**: the rows (limit in SQL), the
   manage rights in one `mayActOnAny`, the cotisations of every association in one
   `cotisationTiersByAssociation`, and the profile (core-service) ONCE, only when some audience needs

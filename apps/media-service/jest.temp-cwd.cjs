@@ -17,12 +17,21 @@ const os = require('os');
 const path = require('path');
 
 /**
- * EVERY UPLOAD KEYS ITS OWNER. Since slice 2 of the move to Postgres, a reservation and an upload
- * in flight are ledger rows keyed by the owner's pseudonym (`erasedOwnerKey`, derived from
- * `JWT_SECRET`), so a spec that uploads needs the secret the estate always has. A spec about an
- * unset secret deletes it itself.
+ * EVERY UPLOAD KEYS ITS OWNER. A reservation and an upload in flight are ledger rows keyed by the
+ * owner's pseudonym (`erasedOwnerKey`, derived from `MEDIA_ERASED_OWNER_SECRET`), so a spec that
+ * uploads needs the secret the estate always has. A spec about an unset secret deletes it itself.
+ * `JWT_SECRET` is only the HS256 window's secret now (the HS256 specs below).
  */
+process.env.MEDIA_ERASED_OWNER_SECRET ??= 'test-erasure-key';
 process.env.JWT_SECRET ??= 'test-erasure-key';
+
+/**
+ * THE SPECS SIGN THEIR ACCESS TOKENS HS256, WHICH ONLY THE ROLLING WINDOW STILL VERIFIES (2026-12-24:
+ * an access token is ES256 now, `src/media/access-keys.ts`). Most specs only need a token the
+ * controller accepts, so the window is held open far ahead; the specs of the keys and of the token
+ * pass their own keys and never read this.
+ */
+process.env.ACCESS_TOKEN_LEGACY_HS256_LOCAL_FOREVER ??= '1';
 
 const previous = process.cwd();
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'media-service-test-'));

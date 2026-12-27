@@ -26,7 +26,12 @@ function api(body: unknown): { client: MlsDeliveryApi; fetchFn: ReturnType<typeo
   return { client, fetchFn };
 }
 
-const PARAMS = { keyPackageBase64: 'AAAA', notAfterSecs: 2_000_000_000, deviceOs: 'android' };
+const PARAMS = {
+  keyPackageBase64: 'AAAA',
+  notAfterSecs: 2_000_000_000,
+  deviceOs: 'android',
+  composedTitlesVersion: 0,
+};
 
 describe('registerDeviceKeyPackage and the push registration', () => {
   it.each([

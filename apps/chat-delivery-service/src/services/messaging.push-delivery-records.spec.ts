@@ -55,7 +55,6 @@ describe('MessagingService - the push delivery record', () => {
     platform,
     locale: 'fr',
     wakeVersion: 0,
-    wakeCapable: false,
   });
   const notRegistered = Object.assign(new Error('Requested entity was not found.'), {
     code: 'messaging/registration-token-not-registered',

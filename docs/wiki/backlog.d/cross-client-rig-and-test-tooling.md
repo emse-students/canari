@@ -1,6 +1,6 @@
 ## P2 - Cross-client rig and test tooling
 
-target: 1.12.4
+target: 1.12.6
 
 Open findings about the instrument ([cross-client-harness-findings](../cross-client-harness-findings.md)); the whole test tooling is being reformed (owner, 2026-10-18, [WP-TEST-TOOLING-REFORM](../decisions/decided-by-the-user-on-2026-10-18-every-design-question-answered.md)).
 

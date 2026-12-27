@@ -65,6 +65,15 @@ const readings = entries.some((e) => READING_TITLE.test(e.title));
 if (!/^### Readings owed$/m.test(page)) no('the page has no `### Readings owed` heading, readings or not - every `plan.md#readings-owed` link is dead');
 else ok(readings ? 'the `Readings owed` anchor is there' : 'no reading owed, and the `Readings owed` anchor is still there');
 
+// GATE 9 READS THE TITLE: a `reading-owed-*` file whose heading does not match READING_TITLE is not
+// counted as a reading, so a stable would ship unread with the gate green (found 2026-12-25: five
+// files named like readings, none titled like one).
+const blind = entries
+  .filter((e) => /^reading-owed-/.test(e.file) && !READING_TITLE.test(e.title))
+  .map((e) => `${e.file}: title "${e.title}" does not match ${READING_TITLE}`);
+if (blind.length) no(`${blind.length} reading-owed file(s) the readings gate cannot see`, blind);
+else ok('every reading-owed-* file is titled as a reading');
+
 // A reading keeps the severity it was filed with: `P2 - Reading owed - x` is a reading AND a P2.
 const scratch = mkdtempSync(join(tmpdir(), 'backlog-plan-'));
 try {

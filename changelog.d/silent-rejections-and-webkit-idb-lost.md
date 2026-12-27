@@ -1,3 +1,0 @@
-### Fixed - nine swallowed promise rejections now log, and WebKit's lost IndexedDB server is a closed connection
-
-Nine empty rejection handlers (the native socket's ping, disconnect and typing frames, the TLS closing alert, the ack flush ahead of a pull, the welcome-request member read, the post read of a link, a failed store open at close, the login cancelled by a sign-out) now leave a line; the silent-catch ratchet falls from 55 to 46. WebKit's `UnknownError` "Connection to Indexed Database server lost" is classified at the throw as a closed connection, so the next call reopens ([backlog entry](docs/wiki/backlog.d/browser-storage-and-frontend-hygiene.md)).

@@ -18,6 +18,13 @@ import {
   PayloadTooLargeException,
   Logger,
 } from '@nestjs/common';
+import {
+  AddGroupMemberBodyDto,
+  DeclineJoinRequestBodyDto,
+  DismissGroupBodyDto,
+  GroupRostersBodyDto,
+  RevokedLeavesBodyDto,
+} from './members-bodies.dto';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, MoreThanOrEqual, DataSource, In } from 'typeorm';
 import * as crypto from 'crypto';
@@ -689,7 +696,7 @@ export class MembersController {
   /** Marks a group as dismissed by this user (idempotent). Propagates the local delete/leave to the user's other devices. */
   async dismissGroup(
     @Param('userId') userId: string,
-    @Body() body: { groupId: string },
+    @Body() body: DismissGroupBodyDto,
     @Headers('x-user-id') headerUserId?: string
   ): Promise<{ status: string }> {
     const safeUserId = sanitizeQueryValue(userId, 'userId');
@@ -747,7 +754,7 @@ export class MembersController {
    */
   async addGroupMember(
     @Param('groupId') groupId: string,
-    @Body() body: { userId: string },
+    @Body() body: AddGroupMemberBodyDto,
     @Headers('x-user-id') headerUserId?: string
   ) {
     const traceId = this.makeTraceId('add-member');
@@ -1007,7 +1014,7 @@ export class MembersController {
   @UseGuards(HeaderAuthGuard)
   @Post('mls/group-rosters')
   async getGroupRosters(
-    @Body() body: { groupIds?: unknown } | undefined,
+    @Body() body: GroupRostersBodyDto | undefined,
     @Headers('x-user-id') headerUserId?: string
   ): Promise<{
     rosters: Record<string, string[]>;
@@ -1126,7 +1133,7 @@ export class MembersController {
   @Post('mls/groups/:groupId/revoked-leaves')
   async getRevokedLeaves(
     @Param('groupId') groupId: string,
-    @Body() body: { identities?: unknown } | undefined,
+    @Body() body: RevokedLeavesBodyDto | undefined,
     @Headers('x-user-id') headerUserId?: string
   ): Promise<{ revoked: string[] }> {
     const safeGroupId = sanitizeQueryValue(groupId, 'groupId');
@@ -1534,7 +1541,7 @@ export class MembersController {
     @Param('groupId') groupId: string,
     @Param('userId') userId: string,
     @Headers('x-user-id') headerUserId?: string,
-    @Body() body?: { treeEpoch?: unknown }
+    @Body() body?: DeclineJoinRequestBodyDto
   ): Promise<{ outcome: JoinDecline }> {
     const safeGroupId = sanitizeQueryValue(groupId, 'groupId');
     const safeUserId = sanitizeQueryValue(userId, 'userId');

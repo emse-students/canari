@@ -2,7 +2,11 @@ import { onAppScreenChange } from '$lib/utils/appForeground';
 import { callHoldsAppSound, noteToneSilenced } from '$lib/utils/callSoundGate';
 import { Log } from '$lib/utils/Log';
 import { armAudioSession } from '$lib/utils/audioSession';
-import { ringerSilencesAppTones } from '$lib/mobile/androidRinger';
+import {
+  ringerSilencesAppTones,
+  ringerTonePending,
+  whenRingerTold,
+} from '$lib/mobile/androidRinger';
 
 /**
  * THE APP'S ONE SOUND OUTPUT FOR SYNTHESISED TONES, AND THE RULE IT EXISTS FOR: THE APP HOLDS NO
@@ -117,6 +121,15 @@ export function playTone(
     // `Log.d`, one per tone = one per message: the COUNT reaches the in-app log on the gate's release.
     noteToneSilenced();
     Log.d('AUDIO', `${name} tone silenced - a call holds the app's sound`);
+    return [];
+  }
+  if (purpose === 'app' && ringerTonePending()) {
+    // Android has not told the ringer mode yet (a message is one-way: the first push follows the
+    // document start by one round trip). The tone is neither played nor dropped: it is asked again
+    // when the mode arrives, which decides it. No timer.
+    whenRingerTold(() => {
+      playTone(name, score, purpose);
+    });
     return [];
   }
   if (purpose === 'app' && ringerSilencesAppTones()) {

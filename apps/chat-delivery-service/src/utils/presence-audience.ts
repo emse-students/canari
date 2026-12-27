@@ -9,7 +9,7 @@ import { BadRequestException, Logger } from '@nestjs/common';
  * carries it as `maxUserIds`, and the gateway's test and this module's spec (in chat-delivery)
  * assert their own constant against it.
  */
-export const MAX_PRESENCE_AUDIENCE_USERS = 1000;
+export const MAX_PRESENCE_AUDIENCE_USERS = 999;
 
 const logger = new Logger('PresenceAudience');
 

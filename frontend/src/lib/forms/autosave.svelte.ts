@@ -1,3 +1,4 @@
+import { connectivity } from '$lib/stores/connectivity.svelte';
 import { refusalCode, refusalStatus } from '$lib/utils/apiRefusal';
 import { onAppScreenChange } from '$lib/utils/appForeground';
 import { Log } from '$lib/utils/Log';
@@ -77,7 +78,7 @@ interface Pending {
  * OFFLINE EDITS ARE KEPT ON THE DEVICE (owner, 2026-11-08): every document is written to the device
  * copy before it is sent ({@link AutosaveDeviceCopy}), so closing the tab or the app loses nothing;
  * the copy is sent again by the editor when it reopens, or by the background resend when the link
- * returns (`draftResend.ts`). `online` is a trigger to TRY, never a proof of reachability.
+ * returns (`draftResend.ts`). The reconnect is the shared signal (`connectivity.onReconnect`), emitted on proof of an answer.
  */
 export class FormAutosave {
   status = $state<AutosaveStatus>('idle');
@@ -222,7 +223,7 @@ export class FormAutosave {
 
   /**
    * Wires the page's own triggers: hidden or left saves at once (asked to outlive the page), the
-   * browser's `online` retries an edit that reached no server. Returns the cleanup, which SAVES what
+   * reconnect (`connectivity.onReconnect`, an answered request after an unreachable spell) retries an edit that reached no server. Returns the cleanup, which SAVES what
    * is pending: an in-app navigation tears the editor down with no `pagehide`, and the save runs on
    * after the page is gone.
    */
@@ -240,11 +241,11 @@ export class FormAutosave {
       if (!onScreen) void this.flush({ leaving: true });
     });
     win.addEventListener('pagehide', onLeave);
-    win.addEventListener('online', onOnline);
+    const stopReconnect = connectivity.onReconnect(onOnline);
     return () => {
       stopScreenChange();
       win.removeEventListener('pagehide', onLeave);
-      win.removeEventListener('online', onOnline);
+      stopReconnect();
       if (this.#pending)
         Log.d('forms-autosave', 'editor torn down with an edit pending: saved now');
       void this.flush();

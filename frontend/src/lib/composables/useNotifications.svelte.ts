@@ -492,8 +492,12 @@ export function useNotifications() {
     if (incomingCallNotification) {
       try {
         incomingCallNotification.close();
-      } catch {
-        /* ignore */
+      } catch (error) {
+        Log.w(
+          'NOTIF',
+          'closing the incoming-call notification failed - the reference is dropped anyway',
+          error
+        );
       }
       incomingCallNotification = null;
     }
@@ -502,8 +506,13 @@ export function useNotifications() {
       incomingCallNotifId = null;
       try {
         await removeActive([{ id }]);
-      } catch {
-        /* plugin/API unavailable - ignore */
+      } catch (error) {
+        // The plugin is absent on some platforms (expected, debug); the OS drops the notice itself.
+        Log.d(
+          'NOTIF',
+          `removing the incoming-call notification ${id} skipped - plugin unavailable`,
+          error
+        );
       }
     }
   }
@@ -533,8 +542,8 @@ export function useNotifications() {
       void (async () => {
         try {
           await Notification.requestPermission();
-        } catch {
-          /* ignore */
+        } catch (error) {
+          Log.w('NOTIF', 'the browser permission request threw - nothing was granted', error);
         } finally {
           abort.abort();
           browserPermissionRetryAbort = null;
@@ -578,8 +587,12 @@ export function useNotifications() {
           granted = result === 'granted';
         }
         console.log('[Push] Permission granted:', granted);
-      } catch {
-        /* plugin unavailable on this platform */
+      } catch (error) {
+        Log.d(
+          'NOTIF',
+          'native notification permission skipped - plugin unavailable on this platform',
+          error
+        );
       }
       return;
     }
@@ -595,8 +608,8 @@ export function useNotifications() {
     if ('Notification' in window && Notification.permission === 'default') {
       try {
         await Notification.requestPermission();
-      } catch {
-        /* ignore */
+      } catch (error) {
+        Log.w('NOTIF', 'the browser permission request threw - nothing was granted', error);
       }
 
       if (Notification.permission === 'default') {
@@ -993,8 +1006,8 @@ export function useNotifications() {
         n.onclick = () => {
           try {
             window.focus();
-          } catch {
-            /* ignore */
+          } catch (error) {
+            Log.w('NOTIF', 'focusing the window from a notification click failed', error);
           }
           // Publishing the target is all a click does - the landing effect routes (see the tap
           // listener). Said, because a selection that changed under the reader's typing has to be

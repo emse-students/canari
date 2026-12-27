@@ -155,9 +155,8 @@ describe('the post a publisher gets back carries the rights they actually hold',
       const { ctrl, calls, associationsService } = controller();
       await ctrl.createPost('admin', 'true', { markdown: 'hello', associationId: ASSO });
       expect(calls[0].isGlobalAdmin).toBe(true);
-      expect(associationsService.canPostAs).toHaveBeenCalledWith('admin', ASSO, {
-        isGlobalAdmin: true,
-      });
+      // The write gate takes NO admin tier any more (owner, 2026-12-24): a user and an association.
+      expect(associationsService.canPostAs).toHaveBeenCalledWith('admin', ASSO);
     });
 
     it('passes false when the header is absent', async () => {

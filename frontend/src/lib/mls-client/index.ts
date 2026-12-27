@@ -18,6 +18,7 @@ export {
   recoveryOfStateLoadFailure,
   isKeystoreKeyUnavailable,
   isKeystorePromptDismissed,
+  isKeystoreReadFailed,
   isMlsManagerAbsent,
   isMlsReloadUnreadable,
   isMlsStateNotWritten,

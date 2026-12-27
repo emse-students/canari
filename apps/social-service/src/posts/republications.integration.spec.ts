@@ -306,7 +306,7 @@ maybe('republication and proposals against PostgreSQL (migrations 071-073)', () 
       // link door (post-link-door.integration.spec.ts) the by-id write opens to any signed-in reader.
       expect(await sees(P(1), 'bGa')).toBe(false);
       try {
-        await expect(republications.republish(P(1), A2, 'bGa', false)).resolves.toMatchObject({
+        await expect(republications.republish(P(1), A2, 'bGa')).resolves.toMatchObject({
           postId: P(1),
         });
       } finally {
@@ -316,7 +316,7 @@ maybe('republication and proposals against PostgreSQL (migrations 071-073)', () 
 
     it('refuses the same post to an actor with no right to publish as the association (403, not a 404)', async () => {
       // The door opens the POST, never the association: the right to publish is its own check.
-      await expect(republications.republish(P(1), A2, 'cGa', false)).rejects.toBeInstanceOf(
+      await expect(republications.republish(P(1), A2, 'cGa')).rejects.toBeInstanceOf(
         ForbiddenException
       );
     });
@@ -325,7 +325,7 @@ maybe('republication and proposals against PostgreSQL (migrations 071-073)', () 
       // bGa, made a platform admin: still in Gardanne, still outside P1's audience.
       await q(`UPDATE users SET admin = true WHERE id = 'bGa'`);
       try {
-        await expect(republications.republish(P(1), A2, 'bGa', true)).resolves.toMatchObject({
+        await expect(republications.republish(P(1), A2, 'bGa')).resolves.toMatchObject({
           postId: P(1),
         });
       } finally {
@@ -341,7 +341,7 @@ maybe('republication and proposals against PostgreSQL (migrations 071-073)', () 
       expect(await sees(P(1), 'cGa')).toBe(false);
       // gMember may publish as A3: the post opens to every signed-in account by its link, so the
       // republication is theirs to make (owner, 2026-12-23: a link carries every right).
-      await expect(republications.republish(P(1), A3, 'gMember', false)).resolves.toMatchObject({
+      await expect(republications.republish(P(1), A3, 'gMember')).resolves.toMatchObject({
         postId: P(1),
       });
       try {
@@ -363,7 +363,7 @@ maybe('republication and proposals against PostgreSQL (migrations 071-073)', () 
       );
       try {
         expect(await sees(P(9), 'bGa')).toBe(true);
-        await expect(republications.republish(P(9), A2, 'bGa', false)).resolves.toMatchObject({
+        await expect(republications.republish(P(9), A2, 'bGa')).resolves.toMatchObject({
           postId: P(9),
         });
         expect(
@@ -393,14 +393,14 @@ maybe('republication and proposals against PostgreSQL (migrations 071-073)', () 
     });
 
     it('refuses a reader who may not publish as the association (403)', async () => {
-      await expect(republications.republish(P(1), A2, 'dSe', false)).rejects.toBeInstanceOf(
+      await expect(republications.republish(P(1), A2, 'dSe')).rejects.toBeInstanceOf(
         ForbiddenException
       );
     });
 
     it('republishes at once, and tells ONLY those who see the post for the first time', async () => {
       expect(await sees(P(1), 'cGa')).toBe(false);
-      const result = await republications.republish(P(1), A2, 'eSe', false);
+      const result = await republications.republish(P(1), A2, 'eSe');
       // Gardanne: bGa (a member of A2, who could not see A1's post) and cGa; and pSe, a member of A2
       // who already sees it and was never told (2026-12-03). Not the other ICM readers.
       expect(result.newlyReached).toBe(2);
@@ -417,26 +417,26 @@ maybe('republication and proposals against PostgreSQL (migrations 071-073)', () 
     });
 
     it('is idempotent: the same pair a second time is a 409, and tells nobody', async () => {
-      await expect(republications.republish(P(1), A2, 'eSe', false)).rejects.toBeInstanceOf(
+      await expect(republications.republish(P(1), A2, 'eSe')).rejects.toBeInstanceOf(
         ConflictException
       );
       expect(told).toEqual([]);
     });
 
     it('never republishes a personal post (400), whoever asks', async () => {
-      await expect(republications.republish(P(2), A2, 'eSe', false)).rejects.toBeInstanceOf(
+      await expect(republications.republish(P(2), A2, 'eSe')).rejects.toBeInstanceOf(
         BadRequestException
       );
     });
 
     it('refuses a hidden post (404); a campaign list is a valid republisher since 2026-10-31', async () => {
-      await expect(republications.republish(P(4), A2, 'eSe', false)).rejects.toBeInstanceOf(
+      await expect(republications.republish(P(4), A2, 'eSe')).rejects.toBeInstanceOf(
         NotFoundException
       );
     });
 
     it('tells nobody for a post not announced yet: the sweeper will count its new readers', async () => {
-      const result = await republications.republish(P(3), A2, 'eSe', false);
+      const result = await republications.republish(P(3), A2, 'eSe');
       expect(result.newlyReached).toBe(0);
       expect(told).toEqual([]);
       expect(await sees(P(3), 'cGa')).toBe(true);
@@ -485,7 +485,7 @@ maybe('republication and proposals against PostgreSQL (migrations 071-073)', () 
         // The announce told dSe, pSe and lister. eSe (a member of A2) sees the post too and was
         // not told; bGa and cGa are newly reached.
         const post = await entityPost({ author: 'aSe', ledger: ['dSe', 'pSe', 'lister'] });
-        const result = await republications.republish(post, A2, 'pSe', false);
+        const result = await republications.republish(post, A2, 'pSe');
         expect(told).toEqual([
           expect.objectContaining({
             type: 'association_repost',
@@ -502,17 +502,17 @@ maybe('republication and proposals against PostgreSQL (migrations 071-073)', () 
 
       it('a SECOND repost tells nobody the first told, nor the announce', async () => {
         const post = await entityPost({ author: 'aSe', ledger: ['dSe', 'pSe', 'lister'] });
-        await republications.republish(post, A2, 'pSe', false);
+        await republications.republish(post, A2, 'pSe');
         told.length = 0;
         // L reaches ICM Saint-Etienne; every reader of it is in the ledger by now (eSe by the repost).
-        await republications.republish(post, L, 'lister', false);
+        await republications.republish(post, L, 'lister');
         expect(told).toEqual([]);
         expect(await rowsOf(post)).toEqual(['bGa', 'cGa', 'eSe']);
       });
 
       it('never tells a reader the announce already told', async () => {
         const post = await entityPost({ author: 'aSe', ledger: ['eSe'] });
-        await republications.republish(post, A2, 'pSe', false);
+        await republications.republish(post, A2, 'pSe');
         // A2's readers: bGa, cGa, eSe (in the ledger), pSe (the actor).
         expect(toldTo()).toEqual(['bGa', 'cGa']);
       });
@@ -523,7 +523,7 @@ maybe('republication and proposals against PostgreSQL (migrations 071-073)', () 
           `INSERT INTO post_notifications ("recipientId", type, "postId") VALUES ('eSe', 'reaction', $1)`,
           [post]
         );
-        await republications.republish(post, A2, 'pSe', false);
+        await republications.republish(post, A2, 'pSe');
         expect(toldTo()).toEqual(['bGa', 'cGa', 'eSe']);
       });
 
@@ -532,13 +532,13 @@ maybe('republication and proposals against PostgreSQL (migrations 071-073)', () 
         await q(`INSERT INTO member_repost_notices ("postId", "recipientId") VALUES ($1, 'eSe')`, [
           post,
         ]);
-        await republications.republish(post, A2, 'pSe', false);
+        await republications.republish(post, A2, 'pSe');
         expect(toldTo()).toEqual(['bGa', 'cGa']);
       });
 
       it('never tells the post author, nor the member who reposts', async () => {
         const post = await entityPost({ author: 'bGa', ledger: ['dSe'] });
-        await republications.republish(post, A2, 'pSe', false);
+        await republications.republish(post, A2, 'pSe');
         // bGa wrote it (a reader of A2); pSe pressed the button.
         expect(toldTo()).toEqual(['cGa', 'eSe']);
       });
@@ -549,7 +549,7 @@ maybe('republication and proposals against PostgreSQL (migrations 071-073)', () 
         );
         try {
           const post = await entityPost({ author: 'aSe', ledger: ['dSe'] });
-          await republications.republish(post, A2, 'pSe', false);
+          await republications.republish(post, A2, 'pSe');
           expect(toldTo()).toEqual(['bGa', 'cGa', 'eSe']);
         } finally {
           await q(`DELETE FROM user_blocks`);
@@ -559,14 +559,14 @@ maybe('republication and proposals against PostgreSQL (migrations 071-073)', () 
       it('a post announced before the ledger existed tells only the newly reached', async () => {
         // No `announce` row: its announcement may have told eSe by a bell row since forgotten.
         const post = await entityPost({ author: 'aSe', ledger: ['dSe'], via: 'backfill' });
-        await republications.republish(post, A2, 'pSe', false);
+        await republications.republish(post, A2, 'pSe');
         expect(toldTo()).toEqual(['bGa', 'cGa']);
         expect(await ledgerOf(post)).toEqual(['bGa', 'cGa', 'dSe']);
       });
 
       it('a post not announced yet tells nobody and records nobody: the sweep will', async () => {
         const post = await entityPost({ author: 'aSe', announced: false });
-        await republications.republish(post, A2, 'pSe', false);
+        await republications.republish(post, A2, 'pSe');
         expect(told).toEqual([]);
         expect(await ledgerOf(post)).toEqual([]);
       });
@@ -585,7 +585,7 @@ maybe('republication and proposals against PostgreSQL (migrations 071-073)', () 
             [post]
           );
           expect(announced.map((r) => r.id)).toContain('eSe');
-          const repost = republications.republish(post, A2, 'pSe', false);
+          const repost = republications.republish(post, A2, 'pSe');
           // The repost reaches the post's row lock and waits there.
           // Bounded: a repost that never reaches the lock fails here, not at the jest timeout.
           const deadline = Date.now() + 5000;
@@ -728,8 +728,8 @@ maybe('republication and proposals against PostgreSQL (migrations 071-073)', () 
       it('two reposts in two transactions tell each reader once', async () => {
         const post = await entityPost({ author: 'aSe', ledger: ['dSe', 'pSe', 'lister'] });
         await Promise.all([
-          republications.republish(post, A2, 'pSe', false),
-          republications.republish(post, L, 'lister', false),
+          republications.republish(post, A2, 'pSe'),
+          republications.republish(post, L, 'lister'),
         ]);
         const everyone = told.flatMap((t) => t.recipientIds);
         expect(new Set(everyone).size).toBe(everyone.length);
@@ -846,7 +846,7 @@ maybe('republication and proposals against PostgreSQL (migrations 071-073)', () 
 
     it('a pull by the receiver settles its pending proposal as accepted', async () => {
       const proposal = await republications.propose(P(8), A2, 'aSe', false);
-      await republications.republish(P(8), A2, 'eSe', false);
+      await republications.republish(P(8), A2, 'eSe');
       const rows: { status: string; decidedBy: string }[] = await q(
         `SELECT status, "decidedBy" FROM proposals WHERE id = $1`,
         [proposal.id]
@@ -890,7 +890,7 @@ maybe('republication and proposals against PostgreSQL (migrations 071-073)', () 
 
   describe('a campaign list republishes and receives proposals (owner, 2026-10-31)', () => {
     it('lets a publisher of the list republish a post into it, and withdraw it', async () => {
-      const result = await republications.republish(P(5), L, 'lister', false);
+      const result = await republications.republish(P(5), L, 'lister');
       expect(result).toBeDefined();
       await republications.unrepublish(P(5), L, 'lister', false);
     });

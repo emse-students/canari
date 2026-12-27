@@ -1,4 +1,4 @@
-## P2 - iOS reading, deferred: no "Canari Test Alpha" tile in the share sheet after Alpha signs out
+## P2 - Reading owed - iOS: no "Canari Test Alpha" tile in the share sheet after Alpha signs out
 
 target: 1.12.4
 

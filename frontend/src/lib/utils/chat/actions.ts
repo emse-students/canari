@@ -1675,8 +1675,9 @@ export async function discoverMissingGroups(params: {
   // captured in the same window, and not one of them was the repair. Two mechanisms for one job,
   // the reachable one mute and the one that speaks dead.
   //
-  // The `existed` branch is a map scan and nothing else - no round trip, no MLS - so running it for
-  // every group costs a pass over a list this function has already fetched.
+  // The `existed` branch is a map scan, plus one MLS tree read for a HELD direct row (the direct-row
+  // invariant, `reconfirmDirectRowFromTree`), memoised per group at its epoch: a sweep re-reads only
+  // the groups whose epoch moved.
   // What a rename still owes - a frame whose send got no answer, a server copy - is settled here,
   // by the connection sweep only (`EnsureConversationDeps.nameSync`).
   const nameSync: NameSyncSettler = {

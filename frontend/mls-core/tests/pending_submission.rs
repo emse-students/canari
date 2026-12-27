@@ -6,8 +6,8 @@
 //! or a later commit would be resubmitted as an earlier one. These pin: no exported state ever
 //! holds a recorded stage without its record, the record round-trips, and every way the staged
 //! commit ends takes its record with it.
-use mls_core::MlsManager;
-use mls_core::pending_submission::{PendingSubmission, PendingSubmissionRead};
+use mls_core::pending_submission::{LoggedCommitSettle, PendingSubmission, PendingSubmissionRead};
+use mls_core::{DecryptErrorKind, MlsManager};
 
 fn make_device(user_id: &str, device_id: &str) -> MlsManager {
     MlsManager::load_or_create(user_id, device_id, None)
@@ -239,4 +239,99 @@ fn a_forgotten_group_leaves_no_record() {
     bob.forget_group(gid, 0);
     assert!(bob.groups_with_pending_commit().is_empty());
     assert_eq!(bob.pending_submission(gid), PendingSubmissionRead::None);
+}
+
+#[test]
+fn the_servers_log_settles_a_staged_own_commit_without_replaying_it() {
+    // THE PUSH PATH'S DEFECT (prod, 1.12.2). bob staged a commit, the gate accepted it, and bob's
+    // process ended before the merge. A replay of the server's log then offers bob his OWN commit:
+    // `process_message` refuses it, and the peer's next frame (sealed at the epoch it creates)
+    // stays unreadable. The log holds accepted commits only, so it settles the stage.
+    let gid = "g-log-own";
+    let (mut alice, mut bob) = alice_and_bob(gid);
+    let base = bob.get_epoch(gid).expect("epoch");
+    let sent = bob
+        .stage_self_update_recorded(gid, b"i".to_vec())
+        .expect("stage");
+    alice
+        .process_incoming_message(gid, &sent.commit)
+        .expect("the group takes the commit");
+    let next = alice.send_message(gid, b"after the commit").expect("send");
+
+    // The premise: applying the log as-is cannot reach the frame.
+    let mut naive = restart(checkpoint(&bob), "bob");
+    let own = naive
+        .process_incoming_message(gid, &sent.commit)
+        .expect_err("our own commit is refused");
+    assert_eq!(own.decrypt_kind(), DecryptErrorKind::OwnMessage);
+    // And the frame is refused as AHEAD: a typed epoch gap (the prod log called it
+    // `SenderRatchetGap`, the generic arm it used to fall into).
+    let gap = naive
+        .process_incoming_message(gid, &next)
+        .expect_err("the frame is ahead");
+    assert!(gap.to_string().contains("epoch gap"), "{gap}");
+    assert_eq!(gap.decrypt_kind(), DecryptErrorKind::EpochGap);
+
+    let mut settled = restart(checkpoint(&bob), "bob");
+    let verdict = settled
+        .settle_staged_against_logged_commit(gid, &sent.commit)
+        .expect("settle");
+    assert_eq!(verdict, LoggedCommitSettle::MergedOwn);
+    assert_eq!(settled.get_epoch(gid).unwrap(), base + 1);
+    assert!(settled.groups_with_pending_commit().is_empty());
+    assert_eq!(settled.pending_submission(gid), PendingSubmissionRead::None);
+    assert_eq!(
+        settled.process_incoming_message(gid, &next).expect("reads"),
+        Some(b"after the commit".to_vec())
+    );
+}
+
+// Kills the mutation "match on the record alone, not the bytes": a recorded stage at the right epoch
+// whose bytes differ from the logged commit (another device took the epoch) must NOT merge. The
+// `base_epoch` check beside the bytes is redundant with the framing (a record exists only while its
+// commit is staged, which only lives on its base epoch) and is pinned separately, in the unit tests.
+#[test]
+fn another_devices_logged_commit_is_not_ours_and_retires_the_stage_when_applied() {
+    let gid = "g-log-foreign";
+    let (mut alice, mut bob) = alice_and_bob(gid);
+    bob.stage_self_update_recorded(gid, b"bob's".to_vec())
+        .expect("bob stages");
+    let (alice_commit, _base) = alice.stage_self_update(gid).expect("alice stages");
+    alice.merge_pending_commit_for(gid).expect("alice merges");
+    let epoch = bob.get_epoch(gid).unwrap();
+
+    assert_eq!(
+        bob.settle_staged_against_logged_commit(gid, &alice_commit)
+            .expect("settle"),
+        LoggedCommitSettle::NotOurs
+    );
+    assert_eq!(bob.get_epoch(gid).unwrap(), epoch, "nothing moved");
+    bob.process_incoming_message(gid, &alice_commit)
+        .expect("applied");
+    assert_eq!(bob.get_epoch(gid).unwrap(), epoch + 1);
+    assert!(bob.groups_with_pending_commit().is_empty());
+}
+
+#[test]
+fn a_group_without_a_stage_has_nothing_to_settle() {
+    let gid = "g-log-none";
+    let (_alice, mut bob) = alice_and_bob(gid);
+    assert_eq!(
+        bob.settle_staged_against_logged_commit(gid, b"anything")
+            .expect("settle"),
+        LoggedCommitSettle::NoStage
+    );
+}
+
+#[test]
+fn a_plainly_staged_commit_was_never_sent_so_a_logged_commit_is_not_its() {
+    let gid = "g-log-plain";
+    let (_alice, mut bob) = alice_and_bob(gid);
+    let (commit, _base) = bob.stage_self_update(gid).expect("plain stage");
+    assert_eq!(
+        bob.settle_staged_against_logged_commit(gid, &commit)
+            .expect("settle"),
+        LoggedCommitSettle::NotOurs,
+        "no record means it never went through the gate: bytes are never matched on faith"
+    );
 }

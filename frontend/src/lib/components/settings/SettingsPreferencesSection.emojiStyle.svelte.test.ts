@@ -6,6 +6,22 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { flushSync, mount, unmount, tick } from 'svelte';
 
+vi.mock('$lib/calendar/eventParticipation', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$lib/calendar/eventParticipation')>()),
+  getReminderDefault: vi.fn(async () => ({ reminderMinutes: null })),
+  getParticipationState: vi.fn(async () => ({
+    mode: 'none',
+    limit: null,
+    count: 0,
+    full: false,
+    joined: false,
+    reminderMinutes: null,
+    defaultReminderMinutes: null,
+    canSeeList: false,
+    over: false,
+    linkedFormId: null,
+  })),
+}));
 vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
 vi.mock('$lib/posts/api', () => ({
   getRepostSettings: vi.fn().mockResolvedValue({ allowReposts: true }),

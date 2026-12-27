@@ -1,3 +1,0 @@
-### Fixed - a long Add rebuild chain keeps its add lock; a dead Welcome writes no row; a duplicate push no longer reads as a loss
-
-Each rebuild of a lost commit race now renews the add lock the device holds (`PATCH mls/add-lock` and its push twin), so a long chain cannot outlive the 30 s lifetime and let a second Add in. A Welcome that installed nothing for a group this device does not hold (deleted server-side) is no longer announced, so it writes no conversation row. The Android push log for a spent generation (`SecretReuse`) now says duplicate instead of "no retry can read it" ([channel-encryption](docs/wiki/protocols/channel-encryption.md)).

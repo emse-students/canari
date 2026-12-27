@@ -1,5 +1,6 @@
 /// <reference types="jest" />
 
+import { STALE_REFUSAL_TAKE_LUA } from '../utils/stale-add-renotify';
 import { ForbiddenException, Logger } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
@@ -186,8 +187,13 @@ describe('the MLS add-lock - one policy, both doors', () => {
     it('a release WITH its token deletes exactly that acquisition', async () => {
       await drop(controllers, 'tok-1');
 
-      expect(redis.eval).toHaveBeenCalledTimes(1);
-      const [script, keyCount, key, value, ...rest] = redis.eval.mock.calls[0];
+      // The PushSecret door also TAKES the stale-refusal marker after a release that took effect (a
+      // second eval, its own Lua): the lock release itself is the one other call.
+      const releases = redis.eval.mock.calls.filter(
+        (c: unknown[]) => c[0] !== STALE_REFUSAL_TAKE_LUA
+      );
+      expect(releases).toHaveLength(1);
+      const [script, keyCount, key, value, ...rest] = releases[0];
       expect(script).toContain("redis.call('get', KEYS[1]) == ARGV[1]");
       expect(script).toContain("redis.call('del', KEYS[1])");
       expect(keyCount).toBe(1);

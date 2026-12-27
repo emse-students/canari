@@ -24,7 +24,9 @@ import { markGroupNotReady, clearGroupNotReady, readNotReadySince } from './notR
 import { reconcileGroup } from './historyReconcile';
 import { pendingGroupExitIds } from './pendingGroupExits';
 import { ensureConversationForServerGroup } from './serverGroupConversation';
-import { retireConversation } from './conversations';
+import { retireConversation, findConversationKeyByGroupId } from './conversations';
+import { reconfirmDirectRowFromTree } from './directTree';
+import { demoteSelfRow } from './selfRowGuard';
 import { dropGroupState } from './dropGroupState';
 import { holdsGroupState } from './groupUsability';
 import { wasJoinedInBackground } from './backgroundJoins';
@@ -133,6 +135,14 @@ const noRepairerAt = new Map<string, string>();
  */
 const askedAsANewPersonAt = new Map<string, string>();
 
+/**
+ * Groups the server labelled "Mes notes" whose served tree held a leaf that is not this account's
+ * (`not_own_tree`): their row was re-typed as a group and the join is NOT retried on the label, which
+ * is all the server said. A session's record, ended by {@link resetReAddCooldowns}; a group that
+ * later becomes this device's by a member's Add or a Welcome is installed by those paths, not here.
+ */
+const refusedAsNotOwnTree = new Set<string>();
+
 /** Groups whose "own KeyPackage not published" refusal was already logged, by the reason logged. */
 const ownKeyPackageLogged = new Map<string, string>();
 
@@ -163,6 +173,7 @@ export function resetReAddCooldowns(): void {
   lastReAddAt.clear();
   noRepairerAt.clear();
   askedAsANewPersonAt.clear();
+  refusedAsNotOwnTree.clear();
   resetAskedAsANewPerson();
 }
 
@@ -355,6 +366,32 @@ async function purgePhantomConversation(groupId: string, deps: RecoveryDeps): Pr
 }
 
 /**
+ * A group labelled "Mes notes" by the server whose served tree holds a leaf of someone else: nothing was
+ * built. Its row is re-typed as a group (saved), the recovery of it stops, and it is not joined again on
+ * the label ({@link refusedAsNotOwnTree}). Accuses at warn: an honest server never labels a foreign group.
+ */
+async function refuseNotOwnTree(groupId: string, deps: RecoveryDeps): Promise<void> {
+  deps.log(
+    `[READD] ${groupId.slice(0, 8)}... the server labels it Mes notes but its tree holds a leaf that is not this account's - not joined, row re-typed as a group`
+  );
+  refusedAsNotOwnTree.add(groupId);
+  // ONLY THE THROTTLE AND THE ASK STATE GO, never `cancelReAdd`: its contract is "the group is healthy
+  // again" and it also releases the user's choice to hide the row and clears the no-holder banner. A
+  // forged label must not bring a foreign group the user hid back on the list.
+  lastReAddAt.delete(groupId);
+  noRepairerAt.delete(groupId);
+  askedAsANewPersonAt.delete(groupId);
+  noteAskedAsANewPerson(groupId, false);
+  clearGroupNotReady(deps.userId, groupId);
+  const key = findConversationKeyByGroupId(deps.conversations, groupId);
+  if (key) {
+    await demoteSelfRow(deps.conversations, key, 'its served tree is not the account alone', (k) =>
+      deps.saveConversation(k)
+    );
+  }
+}
+
+/**
  * THE TERMINATION OF A RECOVERY, and the only seam that performs one.
  *
  * Exactly two server answers END a recovery instead of deferring it: the group was TOMBSTONED, and
@@ -468,6 +505,10 @@ export async function requestReAdd(
   // Idempotence: an already-dead conversation does not restart a network recovery.
   const known = findByGroupId(deps.conversations, groupId)?.[1];
   if (known?.lifecycle === 'removed') return;
+  // A GROUP THE SERVER LABELLED "MES NOTES" WHOSE TREE WAS FOREIGN is not recovered on the label for
+  // the session: checked HERE, before any server read, throttle arm or not-ready marker, so the
+  // cadence costs nothing. Silent like the `removed` return: {@link refuseNotOwnTree} said why, once, at warn.
+  if (refusedAsNotOwnTree.has(groupId)) return;
 
   // Throttle: this seam is invoked by the watchdog every poll and by reactive paths on demand.
   // Cap it to one attempt per RECOVERY_TIMEOUT_MS per group. The marker is set only once we commit
@@ -859,8 +900,16 @@ export async function requestReAdd(
   // alone, so a served tree holding NO leaf of this account is not the account's own group - the server's
   // label may be forged or stale - and no commit is built on it. An honest self group answers
   // `further_device` (the account's other device is in it) and its door is that device's Add.
+  //
+  // AND ITS TREE IS READ BEFORE ANY DOOR (`onlyThisUser`): a group is "Mes notes" only if every leaf of
+  // the GroupInfo this join would be built on is this account's, so a label the server forged on a
+  // foreign group never gets this device to join it, now or when the D1 self-join door opens.
   const newPersonDoor =
-    meta.isGroup || meta.kind === 'self' ? ({ asANewPerson: 'ask' } as const) : {};
+    meta.kind === 'self'
+      ? ({ asANewPerson: 'ask', onlyThisUser: 'ask' } as const)
+      : meta.isGroup
+        ? ({ asANewPerson: 'ask' } as const)
+        : {};
   // AN ASK ALREADY PUT AS A NEW PERSON, AND NOTHING MOVED SINCE: the same join would read the same
   // tree and put the same ask ({@link askedAsANewPersonAt}). Nothing is fetched or asked; the pair
   // and the seat read above are what end the wait.
@@ -908,6 +957,10 @@ export async function requestReAdd(
     // silent on the path a real outage would take.
     deps.log(`[READD] ${groupId.slice(0, 8)}... externalJoin threw: ${String(e).slice(0, 120)}`);
     outcome = { joined: false, reason: 'unreachable' };
+  }
+  if (!outcome.joined && outcome.reason === 'not_own_tree') {
+    await refuseNotOwnTree(groupId, deps);
+    return;
   }
   // ANY OTHER OUTCOME OF THE FIRST JOIN is not a new person's wait: a notice an earlier pass put up
   // says nothing true any more (the D1 self-join below asks once, and never as a new person).
@@ -963,6 +1016,10 @@ export async function requestReAdd(
     deps.log(
       `[READD] ${groupId.slice(0, 8)}... further-device self-join -> ${outcome.joined ? 'joined' : outcome.reason}`
     );
+    if (!outcome.joined && outcome.reason === 'not_own_tree') {
+      await refuseNotOwnTree(groupId, deps);
+      return;
+    }
   }
   // The REASON is logged, not just the verdict. A chat group falls back to welcome_request for every
   // refusal - a peer can Welcome us where a distribution group has nobody to ask - so the branch
@@ -971,6 +1028,23 @@ export async function requestReAdd(
   deps.log(
     `[READD] ${groupId.slice(0, 8)}... externalJoin -> ${outcome.joined ? 'joined' : outcome.reason}`
   );
+  // THE GROUP IS HELD NOW, AND ITS ROW WAS DRAWN BEFORE IT WAS: `ensureConversationForServerGroup`
+  // above could only read the server's name, and for an `isGroup: false` group no Welcome follows to
+  // correct it. The one direct-row invariant (`reconfirmDirectRowFromTree`) is applied the moment the
+  // group becomes held, whether the first join or the D1 self-join built it, or found it held.
+  if (outcome.joined) {
+    const rowKey = findConversationKeyByGroupId(deps.conversations, groupId);
+    if (rowKey) {
+      await reconfirmDirectRowFromTree(
+        deps.mlsService,
+        deps.conversations,
+        rowKey,
+        deps.userId,
+        deps.log,
+        deps.saveConversation
+      );
+    }
+  }
   // NO LEAF OF THIS ACCOUNT IN A GROUP CONVERSATION'S TREE: a member's Add is the only door, so a
   // member is asked - and NOTHING ELSE, whoever answers: a user with no leaf has nothing in the tree
   // to vouch for it, so there is no self-join when nobody is online (mls-availability-no-holder.md,

@@ -130,6 +130,15 @@
   } from '$lib/minesweeper/trust';
   import { AUDIT_EVERY_DIGS, boardTampered, watchDom } from '$lib/minesweeper/domAudit';
   import { m } from '$lib/paraglide/messages';
+  import {
+    clearInProgress,
+    loadInProgress,
+    restoreBoard,
+    saveInProgress,
+    snapshotGame,
+    type InProgressGame,
+  } from '$lib/minesweeper/inProgress';
+  import { startPaintWatch } from '$lib/minesweeper/paintWatch';
   import { describeApiRefusal, refusalStatus } from '$lib/utils/apiRefusal';
 
   interface Props {
@@ -391,10 +400,15 @@
     return moves.length === 0 ? 0 : Math.max(0, Math.round(performance.now() - startTimeMs));
   }
 
-  function startTimer() {
+  /** Epoch ms of the first dig, for the saved game's wall clock (`inProgress.ts`). */
+  let gameStartedAtMs = 0;
+
+  /** `alreadyMs` is the time a resumed game had already run, so the clock goes on from there. */
+  function startTimer(alreadyMs = 0) {
     stopTimer();
-    startTimeMs = performance.now();
-    elapsedMs = 0;
+    startTimeMs = performance.now() - alreadyMs;
+    gameStartedAtMs = Date.now() - alreadyMs;
+    elapsedMs = alreadyMs;
     timerHandle = setInterval(() => {
       elapsedMs = performance.now() - startTimeMs;
     }, 100);
@@ -451,6 +465,8 @@
   }
 
   function newGame() {
+    const userId = currentUserId();
+    if (userId) clearInProgress(userId);
     startGame();
     void afterBoardChange();
   }
@@ -563,6 +579,7 @@
       dig(x, y);
       logGeneration();
       startTimer();
+      keepGame();
       // Board size is unchanged - keep the player's framed pan/zoom.
       await tick();
     } finally {
@@ -708,6 +725,38 @@
     startGame();
     void afterBoardChange();
     const userId = currentUserId();
+    const saved = userId ? loadInProgress(userId, Date.now()) : null;
+    if (userId && saved) resumeGame(userId, saved);
+    // The witness of a white board: it speaks only when the screen stops repainting or the board's geometry is wrong.
+    const stopPaintWatch = startPaintWatch(
+      () => {
+        const layer = vp.layerEl;
+        if (!layer || !gridEl) return null;
+        return {
+          connected: layer.isConnected && gridEl.isConnected,
+          layerWidth: layer.offsetWidth,
+          layerHeight: layer.offsetHeight,
+          scale: vp.scale,
+          panX: vp.panX,
+          panY: vp.panY,
+          gridChildren: gridEl.children.length,
+          cells: board.cells.length,
+        };
+      },
+      () => ({
+        moves: moves.length,
+        status: board.status,
+        ranked: rankedMode,
+        scale: vp.scale,
+        domNodes: document.getElementsByTagName('*').length,
+      })
+    );
+    const onVisibility = () =>
+      console.debug('[minesweeper] page visibility', {
+        state: document.visibilityState,
+        moves: moves.length,
+      });
+    document.addEventListener('visibilitychange', onVisibility);
     // The browser's own input events, seen at the window before any handler: what a dig is judged against.
     const stopTrail = pointerTrail.attach();
     const seeInput = (e: Event) => {
@@ -748,6 +797,8 @@
       stopTrail();
       stopSettled();
       stopDomWatch();
+      stopPaintWatch();
+      document.removeEventListener('visibilitychange', onVisibility);
       stopTimer();
       clearLongPressTimer();
       vp.dispose();
@@ -781,9 +832,57 @@
    */
   function commit() {
     board = { ...board };
+    keepGame();
     // The next move clears the bulb: what it lit was read from the board before it.
     hint = null;
     cellViews = syncCellViews(board.cells, cellViews).next;
+  }
+
+  /**
+   * Writes the game in progress after every move (`inProgress.ts`), and forgets it the moment the game ends: a white
+   * screen or a killed process then costs a reload, not the score. Nothing is written before the first dig has
+   * started the clock.
+   */
+  function keepGame() {
+    const userId = currentUserId();
+    if (!userId) return;
+    if (board.status !== 'playing') {
+      clearInProgress(userId);
+      return;
+    }
+    if (!board.minesPlaced || timerHandle === null || moves.length === 0) return;
+    saveInProgress(
+      userId,
+      snapshotGame(board, {
+        moves,
+        challengeId,
+        challengeUntil: challengeUntil ?? null,
+        rankedMode,
+        startedAtMs: gameStartedAtMs,
+        nowMs: Date.now(),
+      })
+    );
+  }
+
+  /** Puts a saved game back on screen and lets its clock run on, wall time included. */
+  function resumeGame(userId: string, saved: InProgressGame) {
+    const restored = restoreBoard(saved);
+    if (!restored) {
+      clearInProgress(userId);
+      return;
+    }
+    console.info('[minesweeper] resuming the game in progress', {
+      moves: saved.moves.length,
+      ranked: saved.rankedMode,
+    });
+    installBoard(restored);
+    moves = saved.moves.map((mv) => ({ ...mv }));
+    challengeId = saved.challengeId;
+    challengeUntil = saved.challengeUntil ?? undefined;
+    rankedMode = saved.rankedMode;
+    showModeModal = false;
+    startTimer(Math.max(Date.now() - saved.startedAtMs, moves[moves.length - 1]?.t ?? 0));
+    showToast(m.minesweeper_resumed(), 'info');
   }
 
   function clearLongPressTimer() {

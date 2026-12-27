@@ -19,19 +19,21 @@
     listMyAssociations,
     listAssociationLinkCandidates,
     createAssociationCalendarEvent,
-    updateAssociationCalendarEvent,
     deleteAssociationCalendarEvent,
     hasPermissionFlag,
     findBdeAssociationWithFlag,
     AssociationPermissionFlag,
     agendaSubscriptionIcsAbsoluteUrl,
     type AssociationCalendarFeedEvent,
+    type UpdateAssociationCalendarEventPayload,
     type Association,
     ensureAssociationSuperAdmin,
     getMyBdeReach,
     listEventCoOrganisers,
     getEventWriteSide,
   } from '$lib/associations/api';
+  import { saveEventEdit } from '$lib/associations/eventEditWritesOwed';
+  import { currentUserId } from '$lib/stores/userState.svelte';
   import {
     isGlobalAdmin,
     isAssociationSuperAdmin,
@@ -98,6 +100,7 @@
     toUpdatePayload,
     type EventFormValues,
   } from '$lib/calendar/eventForm';
+  import { getParticipationState } from '$lib/calendar/eventParticipation';
   import { daySquareDate } from '$lib/calendar/feedEvents';
   import { isToday } from '$lib/utils/dates';
   import { createAgendaMonth } from '$lib/calendar/agendaMonth.svelte';
@@ -171,6 +174,7 @@
         campus: campus || undefined,
         formation: formation || undefined,
         includePending: true,
+        occurrences: true,
       });
     },
   });
@@ -257,11 +261,10 @@
      */
     canExportPdf = isGlobalAdmin() || isAssociationSuperAdmin();
 
-    if (isGlobalAdmin()) {
-      canModerateAgenda = true;
-      canDepositEvent = true;
-      canExportPdf = true;
-    } else {
+    {
+      // The platform admin reads the SAME memberships as anyone (owner, 2026-12-24: elevation): they
+      // post as an association only where they hold PROPOSE_EVENT. What they keep is the agenda's
+      // moderation and the PDF tool, set after the probes below.
       // The two probes read the same endpoint and no longer chain: `ensureAssociationSuperAdmin`
       // derives its flag from the very list beside it, which `listMyAssociations` holds for both.
       const [superAdmin, mine, reach] = await Promise.all([
@@ -304,6 +307,10 @@
             .map((a) => a.id)
         );
       }
+    }
+    if (isGlobalAdmin()) {
+      canModerateAgenda = true;
+      canExportPdf = true;
     }
     if (canModerateAgenda) {
       try {
@@ -477,6 +484,12 @@
     agenda.detailEvent = null;
   }
 
+  /** A session of a series was changed from its detail: the open detail is stale, so it closes and the month reloads. */
+  async function handleOccurrenceChanged() {
+    closeDetail();
+    await agenda.reload();
+  }
+
   function goToday() {
     Log.d('calendar: back to today');
     agenda.focusDate = new Date();
@@ -587,7 +600,7 @@
   /**
    * WHO MAY REACH THIS FORM AT ALL, which is a WIDER question than `canDepositEvent`.
    *
-   * `canDepositEvent` means "may deposit on ANOTHER association" - a global admin, or a BDE holder of
+   * `canDepositEvent` means "may deposit on ANOTHER association" - a BDE holder of
    * VALIDATE_EVENTS. Gating the button on it sent everyone else to their association's page to do
    * a thing the server would have accepted here: `POST :id/events` asks for PROPOSE_EVENT on `:id`
    * and nothing more, and the association section has always posted exactly that request. So the
@@ -599,21 +612,21 @@
    * The associations the picker may offer - everyone's, or only the user's own.
    *
    * A proposer may create FOR their own associations and no others, so the list is narrowed here
-   * rather than left whole and refused by the server. A global admin sees all of them and a BDE
-   * validator those its spaces reach, which is what that grant is.
+   * rather than left whole and refused by the server. A platform admin sees the ones they are
+   * seated in (elevation, 2026-12-24) and a BDE validator those its spaces reach, which is what that grant is.
    */
   const depositableAssociations = $derived(
-    isGlobalAdmin()
-      ? associations
-      : associations.filter(
-          (a) => proposeAssocIds.has(a.id) || (canDepositEvent && validatedAssocIds.has(a.id))
-        )
+    associations.filter(
+      (a) => proposeAssocIds.has(a.id) || (canDepositEvent && validatedAssocIds.has(a.id))
+    )
   );
 
   let depositModalOpen = $state(false);
   let depositValues = $state<EventFormValues>(blankEventFormValues());
   /** Non-null when the modal is editing an existing event instead of depositing a new one. */
   let editingEventId = $state<string | null>(null);
+  /** The update payload the open edit form started from: what an owed edit is diffed against. */
+  let seedUpdate: UpdateAssociationCalendarEventPayload = {};
   /** Owning association of the event being edited, shown read-only (an event never changes owner). */
   let editingOwnerName = $state('');
 
@@ -662,7 +675,7 @@
   /** Whether the viewer may list - and therefore link - the forms of `associationId`. */
   function mayLinkFormOn(associationId: string): boolean {
     if (!associationId) return false;
-    return isGlobalAdmin() || proposeAssocIds.has(associationId);
+    return proposeAssocIds.has(associationId);
   }
 
   /**
@@ -726,6 +739,7 @@
     // Routed through the association that holds the right (`rewriteRouteOf`): the saving and the poster read it.
     const via = rewriteRouteOf(ev, proposeAssocIds) ?? ev.associationId;
     depositValues = { ...eventFormValuesFrom(ev), targetAssociationId: via };
+    seedUpdate = toUpdatePayload(depositValues, capabilities);
     poster.set(ev.imageUrl ?? null);
     depositModalOpen = true;
     // D39: the co-organisers' states arrive after the form opens; the list stays unsent until they
@@ -733,9 +747,13 @@
     const fields = await loadCoOrganiserFields(
       depositValues,
       () => listEventCoOrganisers(via, ev.id),
-      () => getEventWriteSide(via, ev.id)
+      () => getEventWriteSide(via, ev.id),
+      () => getParticipationState(ev.id)
     );
-    if (editingEventId === ev.id) depositValues = { ...depositValues, ...fields };
+    if (editingEventId === ev.id) {
+      depositValues = { ...depositValues, ...fields };
+      seedUpdate = toUpdatePayload(depositValues, capabilities);
+    }
   }
 
   /**
@@ -746,20 +764,23 @@
     const target = values.targetAssociationId;
     if (editingEventId) {
       // The event keeps its owner, so the URL :id is the owning association.
-      await updateAssociationCalendarEvent(
+      await saveEventEdit(
+        currentUserId(),
         target,
         editingEventId,
-        toUpdatePayload(values, capabilities)
+        toUpdatePayload(values, capabilities),
+        seedUpdate,
+        values.title
       );
     } else {
-      // Global admin: posts directly on the target association. BDE validator: posts through
+      // Proposer (a platform admin once seated): posts directly on the target association. BDE validator: posts through
       // their BDE association with targetAssocId toward the target. Both land `pending`.
       // WHOSE :id CARRIES THE RIGHT, which is the whole of the choice. `POST :id/events` asks for
-      // PROPOSE_EVENT on `:id`, so a global admin and a proposer both post straight at the target.
+      // PROPOSE_EVENT on `:id`, so a proposer, a seated admin included, posts straight at the target.
       // A validator holds nothing on the target and posts through their BDE association instead,
       // which is the only case `targetAssocId` is read from (`associations.service.ts`). Keying
       // this on `isGlobalAdmin()` alone sent a proposer's event to `''`.
-      const postsOnTarget = isGlobalAdmin() || proposeAssocIds.has(target);
+      const postsOnTarget = proposeAssocIds.has(target);
       const urlAssocId = postsOnTarget ? target : depositAuthorityAssoId;
       await createAssociationCalendarEvent(urlAssocId, {
         ...toCreatePayload(values, capabilities),
@@ -1109,6 +1130,7 @@
                 onBack={closeDetail}
                 onEdit={handleDetailEdit}
                 onDelete={handleDetailDelete}
+                onOccurrenceChanged={handleOccurrenceChanged}
               />
             {:else}
               <h2 class="text-text-main mb-3 px-1 text-lg font-bold">
@@ -1144,6 +1166,7 @@
           onBack={closeDetail}
           onEdit={handleDetailEdit}
           onDelete={handleDetailDelete}
+          onOccurrenceChanged={handleOccurrenceChanged}
         />
       {:else}
         <AgendaUpcoming
@@ -1165,6 +1188,7 @@
       onClose={closeDetail}
       onEdit={handleDetailEdit}
       onDelete={handleDetailDelete}
+      onOccurrenceChanged={handleOccurrenceChanged}
     />
 
     <FloatingSurface

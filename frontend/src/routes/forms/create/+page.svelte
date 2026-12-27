@@ -46,6 +46,7 @@
   } from '$lib/associations/requestedAssociation';
   import FormSection from '$lib/components/forms/FormSection.svelte';
   import FormAdvancedSettings from '$lib/components/forms/FormAdvancedSettings.svelte';
+  import { seatsConfigPayload } from '$lib/forms/seats';
   import FormPaymentSection from '$lib/components/forms/FormPaymentSection.svelte';
   import FormQuestionsSection from '$lib/components/forms/FormQuestionsSection.svelte';
   import FormSaveBar from '$lib/components/forms/FormSaveBar.svelte';
@@ -127,6 +128,10 @@
   let allowOnlinePayment = $state(true);
   let cashPaymentExpiryDays = $state<number | undefined>(undefined);
   let fileRetentionDays = $state(FILE_RETENTION_DEFAULT_DAYS);
+  /** Seats per answer and the early-bird price (G-SEATS, G-DATEPRICE), as the editor holds them. */
+  let maxSeatsPerAnswer = $state<number | undefined>(undefined);
+  let earlyBirdPercent = $state<number | undefined>(undefined);
+  let earlyBirdEndsAt = $state('');
   let cotisation = $state(emptyCotisationSettings());
   let priceMatrix = $state<PriceMatrix | null>(null);
   /** Formation values in use, for the formation criterion. Loaded once. */
@@ -201,13 +206,15 @@
         associationId,
         getAssociation
       );
-    } catch {
-      // Ignore - the user may belong to none, which simply means personal forms only.
+    } catch (error) {
+      // The user may belong to none (personal forms only), but a failed read looks the same: say so.
+      Log.w('forms', 'managed associations not loaded - personal forms only', error);
     }
     try {
       formations = await fetchFormations();
-    } catch {
+    } catch (error) {
       // The formation criterion offers nothing, and says so. Every other criterion still works.
+      Log.w('forms', 'formations not loaded - the formation criterion offers nothing', error);
     }
   });
 
@@ -434,6 +441,10 @@
         ? { cashPaymentExpiryDays }
         : {}),
       ...(formHasFile ? { fileRetentionDays } : {}),
+      ...seatsConfigPayload(
+        { maxSeatsPerAnswer, earlyBirdPercent, earlyBirdEndsAt },
+        { anonymous, requiresPayment }
+      ),
     };
   }
 
@@ -675,6 +686,9 @@
       associationName={selectedAssociation?.name ?? ''}
       hasFileQuestion={formHasFile}
       bind:fileRetentionDays
+      bind:maxSeatsPerAnswer
+      bind:earlyBirdPercent
+      bind:earlyBirdEndsAt
     />
   </div>
 

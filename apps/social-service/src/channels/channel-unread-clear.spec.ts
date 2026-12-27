@@ -121,7 +121,7 @@ describe('ChannelService - clearing a community unread', () => {
     await service.clearWorkspaceUnread(WS, ME, UP_TO);
 
     expect(push).toHaveBeenCalledTimes(1);
-    expect(push).toHaveBeenCalledWith(ME, 'general', {
+    expect(push).toHaveBeenCalledWith(ME, 'Canari', {
       type: 'channel_read',
       channelId: 'open',
       workspaceId: WS,

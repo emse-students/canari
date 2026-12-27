@@ -1,6 +1,6 @@
 ## P2 - Slow and weak links: local-first, uploads, captive portals and streaming
 
-target: 1.12.4
+target: 1.12.6
 
 _Consolidated by chantier (owner decision, 14 December 2026): each section below is a former entry of this area. Readings that carry the `Reading owed - ` title stay separate entries._
 
@@ -12,12 +12,15 @@ The server is not the cost (110 `POST /api/media/upload` at 0.08 s on average); 
 
 **Weak-link amplifiers removed (2026-12-23, iOS 1.12.1 log):** a head-silent pending stall no longer halves the page; concurrent roster loads of one group share one run (`rosterLoadFlight.ts`) instead of logging the same transport failure 6-12 times; the chat pane's leave test reads a null `from` through one helper (`leavesPath.ts`).
 
+**A captive portal on an upload (2026-12-25):** a part, a chunk or an init answered `200 text/html` is no longer counted as stored; it is `NotFromApiError`, a transport failure, the session kept and the part re-sent ([media-streaming-upload](../services/media-streaming-upload.md#a-2xx-that-is-not-the-api-stored-nothing-captive-portal-2026-12-25)).
+
 **Left:**
 
 1. **The native step: send while the app is AWAY.** An Android foreground service (or expedited WorkManager job) and an iOS background `URLSession` upload task fed the queue's prepared, encrypted parts. Today a send only resumes on return.
 2. **The reductions the measurements point to** ([numbers and three proposals](../frontend/modules/posts.md#what-a-post-sends-measured-2026-11-06-local-estate-desktop-chrome)): each a quality decision for the owner, none taken (a 12 MP photo leaves as 436 KB, a 16 s 1080p video as 2.83 MB).
 3. **Readings** (Mi 9T and iPhone 12 on a weak link, app backgrounded mid-send and brought back): the production rate of `[POST-CREATE] post <id> sent again` and `[COMMENT-CREATE] comment <id> sent again` and of `410` on a comment; an edit that adds media (banner "Modifications en attente", second edit refused while the first is queued, delete mid-upload leaves the post untouched); a comment with a picture appears once, Delete in the banner leaves none; on an estate without `queuedWrites` the direct way still works (logged `queuedWrites not served`).
 4. **The stall detector after a reload on a throttled link** (decided 2026-12-24, reversible): the 45 s bound STAYS. It bounds silence, never transfer; the loss of a stall is one part of at most 1 MiB (resume is part-level) and the retry healed. What was missing is evidence: the stall now carries `movedBytes` and the log says `after N of M`, so the next reading tells a link that died mid-part from one starved before its first byte. Raise the bound only if that line shows parts stalling after moving bytes on a link that was still alive (a reading owed on the next throttled-reload run, in prose here, no separate entry).
+5. **Reading: an upload behind a real captive portal** (phone on a hotspot whose login is not accepted, send a 3 MB photo in a chat and a post): the log must show `part N answered 200 by something in front of the API - not held` and `attempt ended (NotFromApiError, no answer)`, the row stays queued, and after the login is accepted the same session resumes (`resumed: the server holds K/N part(s)`), never `completed` with a part missing. Needs a shaped link, not buildable as a test beyond the fake server above.
 
 ### P2 - the slow-link chantier: no screen waits for the network to draw (owner, 2026-11-10; starts right after 1.6.10)
 
@@ -30,7 +33,6 @@ Goal: on a slow link no screen waits for the network to draw; every screen rende
 1. **Readings** on the Mi 9T / iPhone and DevTools-throttled dev: first paint with the network answering nothing for the feed, the bell and profiles; the boot's request count on a real account (nine communities: 19 requests, was 27; batched `workspaces/boot-reads` on dev); the salon poll queued offline on both phones; a cold `/` on a throttled real phone; delivery at the peer and the Android / iPhone send-kill-relaunch rows ([section 8](../frontend/offline-and-weak-network.md#8-not-measured-and-owed)).
 2. **A lower-bitrate rendition** for video on a link slower than the media (not built).
 3. **The conversation list waits for the WASM by ORDER, not by data** (WP-W3, diagnosed, not built: [section 10.3](../frontend/offline-and-weak-network.md#103-wp-w3-the-first-list-render-depends-on-the-wasm-only-by-order-and-the-order-is-the-session)); then a bundle budget (WP-W5) and on-demand features.
-4. **Today's celebrants** stay network-only (memory-only by the birthdays decision).
 
 **The community-open 200 ms budget** (goal, user 2026-10-14: rail, salons and a salon open <= 200 ms from local state, 0 request on the path). F1-F7 built; the last Mi 9T reading (`1.7.0-alpha.8`, cold medians) is tap to rail and salons 915 ms, salon to pane 433, salon to messages 865, cached reopen 354, 49 API calls, so no row meets it ([readings](../device-verification.md)). Steps, in order:
 

@@ -8,7 +8,7 @@ import { ForbiddenException } from '@nestjs/common';
  * A member never finds a review account, never opens its profile, never reads what it writes and
  * never follows, messages, adds, calls or mentions it - and a review account reaches only the
  * cohort in the same ways, whatever profile its identity provider hands it. The decision and every
- * surface it holds on: docs/wiki/profiles-and-access.md, "The review cohort".
+ * surface it holds on: docs/wiki/review-cohort.md.
  *
  * WHERE THE IDS COME FROM. `SERVICE_ACCOUNT_USER_ID`, a GitHub secret rendered into core-service,
  * social-service and chat-delivery-service: a comma-separated list of user ids. The name predates

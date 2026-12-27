@@ -46,6 +46,8 @@ ENV_FILE="$INFRA_DIR/.env"
 : "${BACKUP_SSH_HOST=}"
 # shellcheck source=backup-config.sh
 . "$SCRIPT_DIR/backup-config.sh"
+# shellcheck source=encrypt-offsite.sh
+. "$SCRIPT_DIR/encrypt-offsite.sh"
 # Par defaut le dernier instantane. Surchargeable pour remonter avant une corruption :
 #   RESTIC_SNAPSHOT=<id> ./restore.sh <archive> --yes
 RESTIC_SNAPSHOT="${RESTIC_SNAPSHOT:-latest}"
@@ -85,7 +87,7 @@ if [ "$FROM_MITV" = "yes" ]; then
   [ -n "$BACKUP_SSH_HOST" ] || fail "--latest-from-mitv needs BACKUP_SSH_HOST (<user>@<offsite-host>) exported"
   log "Recuperation de la derniere archive depuis ${BACKUP_SSH_HOST}…"
   LATEST="$(ssh -o BatchMode=yes "$BACKUP_SSH_HOST" \
-    "ls -1t '$BACKUP_SSH_PATH'/canari-backup-*.tar.gz 2>/dev/null | sed -n 1p")"
+    "ls -1t '$BACKUP_SSH_PATH'/canari-backup-*.tar.gz '$BACKUP_SSH_PATH'/canari-backup-*.tar.gz.gpg 2>/dev/null | sed -n 1p")"
   [ -n "$LATEST" ] || fail "aucune archive sur mitv"
   ARCHIVE="/tmp/$(basename "$LATEST")"
   rsync -az -e "ssh -o BatchMode=yes" "${BACKUP_SSH_HOST}:${LATEST}" "$ARCHIVE"
@@ -101,6 +103,15 @@ fi
 
 STAGE="$(mktemp -d "${TMPDIR:-/tmp}/canari-restore.XXXXXX")"
 trap 'rm -rf "$STAGE"' EXIT
+# THE OFFSITE COPY IS ENCRYPTED (2026-12-24): decrypt it with the off-host private key first
+# (RESTORE_GPG_KEY_FILE, docs/wiki/infrastructure/backup.md "Encrypted offsite copy").
+case "$ARCHIVE" in
+  *.gpg)
+    log "Dechiffrement de l archive offsite…"
+    decrypt_offsite "$ARCHIVE" "$STAGE/archive.tar.gz" || fail "dechiffrement impossible, voir ci-dessus"
+    ARCHIVE="$STAGE/archive.tar.gz"
+    ;;
+esac
 log "Extraction de l archive…"
 tar xzf "$ARCHIVE" -C "$STAGE"
 [ -f "$STAGE/MANIFEST.txt" ] && cat "$STAGE/MANIFEST.txt"
@@ -183,16 +194,14 @@ else
   comme terminee. Voir docs/wiki/infrastructure/storage-forecast.md."
 fi
 
-# ── Metadonnees media-service ─────────────────────────────────────────────────
+# ── Metadonnees media-service (ancien volume media_meta) ─────────────────────
+# Les archives d avant le 2026-12-26 portent media_meta.tar.gz : l ancien index JSON, deja importe dans
+# auth_db et plus lu par media-service. Il est IGNORE (jamais restaure : il n y a plus de volume), et
+# dit. Une archive plus recente n a pas ce membre, ce qui est normal.
 if [ -f "$STAGE/media_meta.tar.gz" ]; then
-  log "Restauration du volume media_meta…"
-  "${DC[@]}" stop media-service
-  docker run --rm \
-    -v "${CANARI_COMPOSE_PROJECT}_media_meta":/data \
-    -v "$STAGE":/in:ro \
-    alpine:latest \
-    sh -c 'rm -rf /data/* /data/..?* /data/.[!.]* 2>/dev/null; tar xzf /in/media_meta.tar.gz -C /data'
-  "${DC[@]}" start media-service
+  log "media_meta.tar.gz present dans cette archive : IGNORE (l index des medias est dans auth_db, le volume media_meta n existe plus)"
+else
+  log "pas de media_meta.tar.gz dans cette archive : normal (l index des medias est dans auth_db)"
 fi
 
 # ── Authentik ─────────────────────────────────────────────────────────────────

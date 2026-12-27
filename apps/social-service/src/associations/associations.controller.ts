@@ -1,4 +1,10 @@
 import { Throttle } from '@nestjs/throttler';
+import {
+  CalendarFeedSelectionBodyDto,
+  LydiaAccountBodyDto,
+  PurchaseCompletedBodyDto,
+  ShopCheckoutBodyDto,
+} from './association-bodies.dto';
 import { mayCollect } from './collection-policy';
 import {
   BadRequestException,
@@ -34,8 +40,11 @@ import { CONFIRM_PAYMENT_PER_MINUTE } from '../forms/forms.controller';
 import {
   PERM_FLAG_KEY,
   GlobalAdminOrAssociationRoleGuard,
+  MembersOnly,
+  PlatformAct,
+  PlatformActWhenConfirmed,
 } from './guards/global-admin-or-association-role.guard';
-import { GlobalAdminOrBdeSuperAdminGuard } from './guards/global-admin-or-bde-super-admin.guard';
+import { GlobalAdminGuard } from '../common/guards/global-admin.guard';
 import { ReviewerAccessGuard } from './guards/reviewer-access.guard';
 import { AssociationPermissionFlag } from './entities/association-member.entity';
 import { toAssociationView } from './association.projection';
@@ -53,6 +62,7 @@ import {
   UpdateAssociationDocumentDto,
   UpdateAssociationNotesDto,
   CreateAssociationCalendarEventDto,
+  SetCalendarOccurrenceDto,
   CreateProductDto,
   GrantCotisantDto,
   ClosePaidNotGrantedDto,
@@ -76,11 +86,14 @@ import { UserTagService } from '../users/user-tag.service';
 import { UserProfileService } from './user-profile.service';
 import { CreateRoleHistoryDto, UpdateRoleHistoryDto } from './dto/user-profile.dto';
 import { buildAggregatedCalendarIcs } from './calendar-ics.util';
+import { occurrenceScopeOf } from './occurrence-scope';
+import { seriesModeOf } from './calendar-series-read';
 import { sanitizeLog } from '../common/log.utils';
 import {
   ASSOCIATION_FIELD_PLATFORM_ADMIN_ONLY,
   ASSOCIATION_FIELD_RIGHT_MISSING,
   INSTITUTION_PLATFORM_ADMIN_FIELDS,
+  PLATFORM_ACT_FIELDS,
   rightsAskedBy,
 } from './association-update-rights';
 import { wholeCentsOf } from '../common/core-payment-error';
@@ -140,6 +153,8 @@ export const INSTITUTION_DELETE_ADMIN_ONLY = 'INSTITUTION_DELETE_ADMIN_ONLY';
   docId: 'uuid',
   entryId: 'uuid',
   eventId: 'uuid',
+  // An occurrence key (a stamped start the agenda serves): parsed by `parseOccurrenceKey`, no row key.
+  key: 'opaque',
   productId: 'uuid',
   purchaseId: 'uuid',
   tagId: 'uuid',
@@ -193,19 +208,25 @@ export class AssociationsController {
    */
   @UseGuards(NginxAuthGuard, ReviewerAccessGuard)
   @Get('reviewer/documents')
-  listReviewerDocuments() {
-    return this.service.listReviewerDocuments();
+  listReviewerDocuments(
+    @Headers('x-user-id') userId: string,
+    @Headers('x-global-admin') globalAdmin: string | undefined
+  ) {
+    return this.service.listReviewerDocuments({ userId, isGlobalAdmin: globalAdmin === 'true' });
   }
 
-  /** Lists all document-reviewer grants. Global admins and BDE super-admins only. */
-  @UseGuards(NginxAuthGuard, GlobalAdminOrBdeSuperAdminGuard)
+  /**
+   * Lists all document-reviewer grants. PLATFORM ADMINS ONLY (owner, 2026-12-24, decision 6): a grant
+   * reads every association's public documents, a cross-space power, so it is not a BDE's to give.
+   */
+  @UseGuards(NginxAuthGuard, GlobalAdminGuard)
   @Get('document-reviewers')
   listDocumentReviewers() {
     return this.service.listDocumentReviewers();
   }
 
-  /** Grants document-reviewer access to a user. Global admins and BDE super-admins only. */
-  @UseGuards(NginxAuthGuard, GlobalAdminOrBdeSuperAdminGuard)
+  /** Grants document-reviewer access to a user. Platform admins only (decision 6, 2026-12-24). */
+  @UseGuards(NginxAuthGuard, GlobalAdminGuard)
   @Post('document-reviewers')
   addDocumentReviewer(
     @Headers('x-user-id') grantedBy: string,
@@ -214,8 +235,8 @@ export class AssociationsController {
     return this.service.addDocumentReviewer(dto.userId, grantedBy);
   }
 
-  /** Revokes a user's document-reviewer access. Global admins and BDE super-admins only. */
-  @UseGuards(NginxAuthGuard, GlobalAdminOrBdeSuperAdminGuard)
+  /** Revokes a user's document-reviewer access. Platform admins only (decision 6, 2026-12-24). */
+  @UseGuards(NginxAuthGuard, GlobalAdminGuard)
   @Delete('document-reviewers/:userId')
   removeDocumentReviewer(@Param('userId') userId: string) {
     return this.service.removeDocumentReviewer(userId);
@@ -386,7 +407,8 @@ export class AssociationsController {
     @Query('campus') campus?: string,
     @Query('formation') formation?: string,
     @Query('sig') sig?: string,
-    @Query('token') token?: string
+    @Query('token') token?: string,
+    @Query('occurrences') occurrences?: string
   ) {
     if (token?.trim()) {
       this.logger.warn(`${AGENDA_SUBSCRIPTION_REFUSED_TAG} a token on the JSON feed: refused`);
@@ -410,6 +432,7 @@ export class AssociationsController {
         includePending: include,
         viewer: { userId: userId?.trim(), isGlobalAdmin: ga === 'true' },
         selection,
+        occurrences: seriesModeOf(occurrences),
       })
     );
     // A read with no holder (a legacy `sig` link) is answered the events and no account.
@@ -430,19 +453,25 @@ export class AssociationsController {
    * ONE EVENT BY ID, as the reader's own agenda shows it (a notification or a push names an event by
    * id and the calendar opens it in the month it falls in): the feed's rules decide, never the link,
    * so an event the reader may not see and an event that is gone answer the same 404. Pending events
-   * are returned to whoever the feed would return them to.
+   * are returned to whoever the feed would return them to. A recurring event is returned as its next
+   * session, or as the one `?occurrence=t<ms>` names (the key a notification or a link carries).
    */
   @UseGuards(NginxAuthGuard)
   @Get('calendar/events/:eventId')
   async calendarEventById(
     @Param('eventId') eventId: string,
     @Headers('x-user-id') userId: string,
-    @Headers('x-global-admin') ga?: string
+    @Headers('x-global-admin') ga?: string,
+    @Query('occurrence') occurrence?: string
   ) {
-    const event = await this.service.findCalendarEventForViewer(eventId, {
-      includePending: await this.mayIncludePending(userId, ga),
-      viewer: { userId: userId.trim(), isGlobalAdmin: ga === 'true' },
-    });
+    const event = await this.service.findCalendarEventForViewer(
+      eventId,
+      {
+        includePending: await this.mayIncludePending(userId, ga),
+        viewer: { userId: userId.trim(), isGlobalAdmin: ga === 'true' },
+      },
+      occurrence?.trim() || undefined
+    );
     if (!event) throw new NotFoundException(eventNotFoundBody());
     return withOneEventIcsSig(event);
   }
@@ -479,6 +508,8 @@ export class AssociationsController {
     return this.service.listAggregatedCalendarFeed(from, to, holder.associationId ?? undefined, {
       viewer: { userId: holder.userId },
       selection: subscriptionNarrowing(holder),
+      // The calendar app expands a series itself, from its RRULE.
+      occurrences: 'raw',
     });
   }
 
@@ -580,6 +611,7 @@ export class AssociationsController {
     const all = await this.service.listAggregatedCalendarFeed(from, to, associationId, {
       selection,
       signedEvent: Boolean(wanted),
+      occurrences: 'raw',
     });
     // `eventId` narrows the feed to ONE event: the link a phone's browser opens to hand a single
     // evening to the calendar app (iOS Safari shows its "Add to Calendar" sheet for a text/calendar
@@ -601,7 +633,7 @@ export class AssociationsController {
   @Post('calendar/feed-signature')
   async signCalendarFeedSelection(
     @Headers('x-user-id') userId: string,
-    @Body() body: { campus?: string; formation?: string; associationId?: string }
+    @Body() body: CalendarFeedSelectionBodyDto
   ) {
     const { selection, associationId } = await this.subscriptionSelection(body);
     return this.service.signAgendaFeedSelection(userId, selection, associationId);
@@ -618,7 +650,7 @@ export class AssociationsController {
   @Post('calendar/subscription')
   async subscribeCalendarFeed(
     @Headers('x-user-id') userId: string,
-    @Body() body: { campus?: string; formation?: string; associationId?: string }
+    @Body() body: CalendarFeedSelectionBodyDto
   ) {
     const { selection, associationId } = await this.subscriptionSelection(body);
     return this.service.subscribeAgenda(userId, selection, associationId);
@@ -635,11 +667,9 @@ export class AssociationsController {
   }
 
   /** The parsed body of a subscription request, or the 400 an empty one gets. */
-  private async subscriptionSelection(body: {
-    campus?: string;
-    formation?: string;
-    associationId?: string;
-  }): Promise<{ selection: SpaceSelection; associationId: string | null }> {
+  private async subscriptionSelection(
+    body: CalendarFeedSelectionBodyDto
+  ): Promise<{ selection: SpaceSelection; associationId: string | null }> {
     const selection = parseSpaceSelection(
       { campus: body?.campus, formation: body?.formation },
       await this.grid.read()
@@ -747,7 +777,8 @@ export class AssociationsController {
     @Query('includePending') includePending?: string,
     @Query('includeRejected') includeRejected?: string,
     @Headers('x-user-id') userId?: string,
-    @Headers('x-global-admin') ga?: string
+    @Headers('x-global-admin') ga?: string,
+    @Query('occurrences') occurrences?: string
   ) {
     // A member allowed to propose (any asso), a BDE admin, or a global admin
     // can see pending events on the calendar of ALL associations.
@@ -765,7 +796,7 @@ export class AssociationsController {
       }
       // Rejected events (management view) are only visible to editors of THIS asso.
       if (wantRejected) {
-        includeRej = await this.service.canPostAs(uid, id, { isGlobalAdmin: ga === 'true' });
+        includeRej = await this.service.canPostAs(uid, id);
       }
     }
     return withEventIcsSig(
@@ -773,6 +804,7 @@ export class AssociationsController {
         includePending: include,
         includeRejected: includeRej,
         viewer: { userId: userId?.trim(), isGlobalAdmin: ga === 'true' },
+        occurrences: seriesModeOf(occurrences),
       })
     );
   }
@@ -922,7 +954,8 @@ export class AssociationsController {
   async remove(
     @Param('id') id: string,
     @Headers('x-user-id') userId: string,
-    @Headers('x-global-admin') ga: string | undefined
+    @Headers('x-global-admin') ga: string | undefined,
+    @Query('overrideCashiers') overrideCashiers?: string
   ) {
     if (ga !== 'true') {
       if (!(await this.service.isAssociationSuperAdminOf(userId, id))) {
@@ -943,7 +976,7 @@ export class AssociationsController {
         });
       }
     }
-    return this.service.remove(id, userId, ga === 'true');
+    return this.service.remove(id, userId, ga === 'true', overrideCashiers === 'true');
   }
 
   // ── Association details: each field asks its own right (UPDATE_FIELD_RIGHTS) ──
@@ -1003,7 +1036,10 @@ export class AssociationsController {
       });
     }
     for (const [flag, fields] of asked.flags) {
-      if (!(await this.service.mayAct(userId, id, flag, { isGlobalAdmin }))) {
+      // ARCHIVING IS A PLATFORM ACT (owner, 2026-12-24: the admin creates and archives an entity
+      // without membership); every other field asks the admin for membership with its flag.
+      const platformAct = fields.every((f) => PLATFORM_ACT_FIELDS.includes(f));
+      if (!(await this.service.mayAct(userId, id, flag, { isGlobalAdmin, platformAct }))) {
         const name = AssociationPermissionFlag[flag];
         this.logger.warn(
           `[PERM] update ${sanitizeLog(id)} refused for ${sanitizeLog(userId)}: ${fields.join(',')} asks ${name}`
@@ -1110,6 +1146,7 @@ export class AssociationsController {
 
   /** Adds a user as a member of the association with the specified role. */
   @SetMetadata(PERM_FLAG_KEY, AssociationPermissionFlag.MANAGE_MEMBERS)
+  @PlatformAct()
   @UseGuards(NginxAuthGuard, GlobalAdminOrAssociationRoleGuard)
   @Post(':id/members')
   addMember(
@@ -1126,6 +1163,7 @@ export class AssociationsController {
 
   /** Updates the role or permission bitmask of an existing association member. */
   @SetMetadata(PERM_FLAG_KEY, AssociationPermissionFlag.MANAGE_MEMBERS)
+  @PlatformAct()
   @UseGuards(NginxAuthGuard, GlobalAdminOrAssociationRoleGuard)
   @Patch(':id/members/:userId')
   async updateMemberRole(
@@ -1138,16 +1176,17 @@ export class AssociationsController {
     const isGlobalAdmin = ga === 'true';
     // A MANAGEMENT question (the last-admin guard), so the management predicate: no BDE over an
     // institution - never the agenda rule, which reaches an institution's events.
-    const isBde = isGlobalAdmin
-      ? false
-      : await this.service.holdsBdeFlagOver(
-          callerId,
-          id,
-          AssociationPermissionFlag.VALIDATE_EVENTS
-        );
+    // Judged APART from the admin flag: an admin who is also the parent BDE's super-admin governs
+    // this roster through that tier, like a plain BDE super-admin.
+    const isBde = await this.service.holdsBdeFlagOver(
+      callerId,
+      id,
+      AssociationPermissionFlag.VALIDATE_EVENTS
+    );
     return this.service.updateMemberRole(id, targetUserId, dto.role, dto.permissions, {
       granter: { userId: callerId.trim(), isGlobalAdmin },
       bypassLastAdmin: isGlobalAdmin || isBde,
+      viaBde: isBde,
     });
   }
 
@@ -1159,8 +1198,12 @@ export class AssociationsController {
    */
   @UseGuards(NginxAuthGuard)
   @Delete(':id/members/me')
-  leaveAssociation(@Param('id') id: string, @Headers('x-user-id') callerId: string) {
-    return this.service.leaveAssociation(id, callerId.trim());
+  leaveAssociation(
+    @Param('id') id: string,
+    @Headers('x-user-id') callerId: string,
+    @Headers('x-global-admin') ga?: string
+  ) {
+    return this.service.leaveAssociation(id, callerId.trim(), ga === 'true');
   }
 
   /**
@@ -1169,6 +1212,7 @@ export class AssociationsController {
    * Lydia (owner, 2026-11-20); the service ignores it for anyone else.
    */
   @SetMetadata(PERM_FLAG_KEY, AssociationPermissionFlag.MANAGE_MEMBERS)
+  @PlatformActWhenConfirmed('lydiaResponsableAcknowledged')
   @UseGuards(NginxAuthGuard, GlobalAdminOrAssociationRoleGuard)
   @Delete(':id/members/:userId')
   async removeMember(
@@ -1181,16 +1225,17 @@ export class AssociationsController {
     const isGlobalAdmin = ga === 'true';
     // A MANAGEMENT question (the last-admin guard), so the management predicate: no BDE over an
     // institution - never the agenda rule, which reaches an institution's events.
-    const isBde = isGlobalAdmin
-      ? false
-      : await this.service.holdsBdeFlagOver(
-          callerId,
-          id,
-          AssociationPermissionFlag.VALIDATE_EVENTS
-        );
+    // Judged APART from the admin flag: an admin who is also the parent BDE's super-admin governs
+    // this roster through that tier, like a plain BDE super-admin.
+    const isBde = await this.service.holdsBdeFlagOver(
+      callerId,
+      id,
+      AssociationPermissionFlag.VALIDATE_EVENTS
+    );
     return this.service.removeMember(id, targetUserId, {
       granter: { userId: callerId.trim(), isGlobalAdmin },
       bypassLastAdmin: isGlobalAdmin || isBde,
+      viaBde: isBde,
       // A platform admin's typed confirmation that a Lydia Responsable removed keeps their rights.
       lydiaResponsableAcknowledged: lydiaAck === 'true',
     });
@@ -1217,8 +1262,10 @@ export class AssociationsController {
     // THE BDE OF THE TARGET'S SPACE, not any BDE (WP6c step 2): the validator grant is read on the
     // association the event will BELONG to, which is `targetAssocId` when one is named.
     const target = dto.targetAssocId?.trim() || id;
-    const isBde = isGlobalAdmin ? false : await this.service.mayValidateEventsOf(userId, target);
-    if (target !== id && !isGlobalAdmin && !isBde) {
+    // The deposit reach is the BDE tier ONLY (owner, 2026-12-24): an admin seated in A with
+    // PROPOSE_EVENT does not deposit on B unseated there, so no `isGlobalAdmin` shortcut.
+    const isBde = await this.service.mayValidateEventsOf(userId, target);
+    if (target !== id && !isBde) {
       // Refused rather than silently filed on `:id`: a deposit aimed at another association and
       // landing on the caller's own would put the event on the wrong calendar with nobody told.
       this.logger.debug(
@@ -1237,12 +1284,8 @@ export class AssociationsController {
    */
   @UseGuards(NginxAuthGuard)
   @Get(':id/events/reach-options')
-  listEventReachOptions(
-    @Param('id') id: string,
-    @Headers('x-user-id') userId: string,
-    @Headers('x-global-admin') ga?: string
-  ) {
-    return this.service.listEventReachOptions(userId, id, ga === 'true');
+  listEventReachOptions(@Param('id') id: string, @Headers('x-user-id') userId: string) {
+    return this.service.listEventReachOptions(userId, id);
   }
 
   /**
@@ -1309,6 +1352,47 @@ export class AssociationsController {
       isGlobalAdmin,
       isBde,
       callerUserId: userId,
+    });
+  }
+
+  /**
+   * Changes ONE SESSION of a recurring event, or it and the following ones (owner, 2026-12-24):
+   * reword, move (at most a week), change the length, cancel. `:key` is the session's `t<ms>` key
+   * (the `occurrenceKey` the agenda serves). The rewrite right, like the PATCH beside it.
+   */
+  @UseGuards(NginxAuthGuard)
+  @Put(':id/events/:eventId/occurrences/:key')
+  async setCalendarOccurrence(
+    @Headers('x-user-id') userId: string,
+    @Headers('x-global-admin') ga: string | undefined,
+    @Param('id') id: string,
+    @Param('eventId') eventId: string,
+    @Param('key') key: string,
+    @Body() dto: SetCalendarOccurrenceDto
+  ) {
+    const { isGlobalAdmin, isBde } = await this.assertMayRewriteEvent(userId, ga, id, eventId, dto);
+    return this.service.setCalendarOccurrence(id, eventId, key, dto, {
+      isGlobalAdmin,
+      isBde,
+      callerUserId: userId,
+    });
+  }
+
+  /** Puts a session back as the rule says: removes the exception of `scope` (default `one`) keyed by `:key`. */
+  @UseGuards(NginxAuthGuard)
+  @Delete(':id/events/:eventId/occurrences/:key')
+  async clearCalendarOccurrence(
+    @Headers('x-user-id') userId: string,
+    @Headers('x-global-admin') ga: string | undefined,
+    @Param('id') id: string,
+    @Param('eventId') eventId: string,
+    @Param('key') key: string,
+    @Query('scope') scope?: string
+  ) {
+    const { isGlobalAdmin, isBde } = await this.assertMayRewriteEvent(userId, ga, id, eventId);
+    return this.service.clearCalendarOccurrence(id, eventId, key, occurrenceScopeOf(scope), {
+      isGlobalAdmin,
+      isBde,
     });
   }
 
@@ -1383,6 +1467,56 @@ export class AssociationsController {
     return this.service.rejectCalendarEvent(id, eventId, userId, dto.reason);
   }
 
+  /**
+   * Validates a MOVED session of a validated series (owner, 2026-12-24): only that session waited, the
+   * rest of the series stayed visible. `scope` (default `one`) names the exception row. Same right as
+   * validating the event.
+   */
+  @UseGuards(NginxAuthGuard)
+  @Post(':id/events/:eventId/occurrences/:key/validate')
+  async validateCalendarOccurrenceMove(
+    @Headers('x-user-id') userId: string,
+    @Headers('x-global-admin') ga: string | undefined,
+    @Param('id') id: string,
+    @Param('eventId') eventId: string,
+    @Param('key') key: string,
+    @Query('scope') scope?: string
+  ) {
+    await this.assertMayDecideEvent(userId, ga, eventId);
+    return this.service.decideCalendarOccurrenceMove(
+      id,
+      eventId,
+      key,
+      occurrenceScopeOf(scope),
+      'validate',
+      userId
+    );
+  }
+
+  /** Refuses a moved session: it stays at its original time and the organiser reads the reason. */
+  @UseGuards(NginxAuthGuard)
+  @Post(':id/events/:eventId/occurrences/:key/reject')
+  async rejectCalendarOccurrenceMove(
+    @Headers('x-user-id') userId: string,
+    @Headers('x-global-admin') ga: string | undefined,
+    @Param('id') id: string,
+    @Param('eventId') eventId: string,
+    @Param('key') key: string,
+    @Body() dto: RejectCalendarEventDto,
+    @Query('scope') scope?: string
+  ) {
+    await this.assertMayDecideEvent(userId, ga, eventId);
+    return this.service.decideCalendarOccurrenceMove(
+      id,
+      eventId,
+      key,
+      occurrenceScopeOf(scope),
+      'reject',
+      userId,
+      dto.reason
+    );
+  }
+
   // ── Calendar event image ─────────────────────────────────────────────────
 
   /**
@@ -1428,6 +1562,7 @@ export class AssociationsController {
    * Client derives per-document CEK via HKDF(vaultKey, salt=docId, info="doc-vault").
    */
   @SetMetadata(PERM_FLAG_KEY, AssociationPermissionFlag.MANAGE_DOCUMENTS)
+  @MembersOnly()
   @UseGuards(NginxAuthGuard, GlobalAdminOrAssociationRoleGuard)
   @Get(':id/vault-key')
   getVaultKey(@Param('id') id: string) {
@@ -1436,6 +1571,7 @@ export class AssociationsController {
 
   /** Lists documents in the vault with quota usage stats (no mediaId). */
   @SetMetadata(PERM_FLAG_KEY, AssociationPermissionFlag.MANAGE_DOCUMENTS)
+  @MembersOnly()
   @UseGuards(NginxAuthGuard, GlobalAdminOrAssociationRoleGuard)
   @Get(':id/documents')
   listDocuments(@Param('id') id: string) {
@@ -1447,6 +1583,7 @@ export class AssociationsController {
    * Returns 409 if a document with the same name exists; 413 if quota exceeded.
    */
   @SetMetadata(PERM_FLAG_KEY, AssociationPermissionFlag.MANAGE_DOCUMENTS)
+  @MembersOnly()
   @UseGuards(NginxAuthGuard, GlobalAdminOrAssociationRoleGuard)
   @Post(':id/documents')
   createDocument(
@@ -1459,6 +1596,7 @@ export class AssociationsController {
 
   /** Returns full document detail including mediaId (for decryption + download). */
   @SetMetadata(PERM_FLAG_KEY, AssociationPermissionFlag.MANAGE_DOCUMENTS)
+  @MembersOnly()
   @UseGuards(NginxAuthGuard, GlobalAdminOrAssociationRoleGuard)
   @Get(':id/documents/:docId')
   getDocumentDetail(@Param('id') id: string, @Param('docId') docId: string) {
@@ -1470,6 +1608,7 @@ export class AssociationsController {
    * Returns 400 when trying to make a password-protected document public.
    */
   @SetMetadata(PERM_FLAG_KEY, AssociationPermissionFlag.MANAGE_DOCUMENTS)
+  @MembersOnly()
   @UseGuards(NginxAuthGuard, GlobalAdminOrAssociationRoleGuard)
   @Patch(':id/documents/:docId')
   updateDocument(
@@ -1482,6 +1621,7 @@ export class AssociationsController {
 
   /** Deletes a document record and its media blob. */
   @SetMetadata(PERM_FLAG_KEY, AssociationPermissionFlag.MANAGE_DOCUMENTS)
+  @MembersOnly()
   @UseGuards(NginxAuthGuard, GlobalAdminOrAssociationRoleGuard)
   @Delete(':id/documents/:docId')
   deleteDocument(@Param('id') id: string, @Param('docId') docId: string) {
@@ -1490,6 +1630,7 @@ export class AssociationsController {
 
   /** Returns the association's vault-encrypted shared notepad (opaque ciphertext). */
   @SetMetadata(PERM_FLAG_KEY, AssociationPermissionFlag.MANAGE_DOCUMENTS)
+  @MembersOnly()
   @UseGuards(NginxAuthGuard, GlobalAdminOrAssociationRoleGuard)
   @Get(':id/notes')
   async getNotes(@Param('id') id: string) {
@@ -1499,6 +1640,7 @@ export class AssociationsController {
 
   /** Stores the association's vault-encrypted shared notepad. */
   @SetMetadata(PERM_FLAG_KEY, AssociationPermissionFlag.MANAGE_DOCUMENTS)
+  @MembersOnly()
   @UseGuards(NginxAuthGuard, GlobalAdminOrAssociationRoleGuard)
   @Put(':id/notes')
   async setNotes(@Param('id') id: string, @Body() dto: UpdateAssociationNotesDto) {
@@ -1520,6 +1662,7 @@ export class AssociationsController {
 
   /** Lists active tags issued by this association (admins with MANAGE_MEMBERS only). */
   @SetMetadata(PERM_FLAG_KEY, AssociationPermissionFlag.MANAGE_MEMBERS)
+  @MembersOnly()
   @UseGuards(NginxAuthGuard, GlobalAdminOrAssociationRoleGuard)
   @Get(':id/tags')
   listTags(@Param('id') id: string) {
@@ -1564,6 +1707,7 @@ export class AssociationsController {
    * cotisant roster (D9). Requires MANAGE_MEMBERS flag.
    */
   @SetMetadata(PERM_FLAG_KEY, AssociationPermissionFlag.MANAGE_MEMBERS)
+  @MembersOnly()
   @UseGuards(NginxAuthGuard, GlobalAdminOrAssociationRoleGuard)
   @Get(':id/cotisants')
   listCotisants(@Param('id') id: string, @Query() query: ListCotisantsQueryDto) {
@@ -1646,6 +1790,7 @@ export class AssociationsController {
    * Requires MANAGE_MEMBERS flag.
    */
   @SetMetadata(PERM_FLAG_KEY, AssociationPermissionFlag.MANAGE_MEMBERS)
+  @MembersOnly()
   @UseGuards(NginxAuthGuard, GlobalAdminOrAssociationRoleGuard)
   @Get(':id/cotisants/export')
   async exportCotisants(@Param('id') id: string, @Res() res: Response) {
@@ -1712,6 +1857,7 @@ export class AssociationsController {
 
   /** Lists all paid purchases for this association. Requires MANAGE_PRODUCTS flag. */
   @SetMetadata(PERM_FLAG_KEY, AssociationPermissionFlag.MANAGE_PRODUCTS)
+  @MembersOnly()
   @UseGuards(NginxAuthGuard, GlobalAdminOrAssociationRoleGuard)
   @Get(':id/purchases')
   listAssociationPurchases(@Param('id') id: string) {
@@ -1720,6 +1866,7 @@ export class AssociationsController {
 
   /** Exports this association's completed purchases (boutique + paid forms) as XLSX. Requires MANAGE_PRODUCTS. */
   @SetMetadata(PERM_FLAG_KEY, AssociationPermissionFlag.MANAGE_PRODUCTS)
+  @MembersOnly()
   @UseGuards(NginxAuthGuard, GlobalAdminOrAssociationRoleGuard)
   @Get(':id/purchases/export')
   async exportAssociationPurchases(@Param('id') id: string, @Res() res: Response) {
@@ -1733,6 +1880,7 @@ export class AssociationsController {
    * and the hourly report stops counting it. Requires MANAGE_PRODUCTS, like the rest of this list.
    */
   @SetMetadata(PERM_FLAG_KEY, AssociationPermissionFlag.MANAGE_PRODUCTS)
+  @PlatformAct()
   @UseGuards(NginxAuthGuard, GlobalAdminOrAssociationRoleGuard)
   @Post(':id/purchases/:purchaseId/close')
   closePaidNotGranted(
@@ -1753,6 +1901,7 @@ export class AssociationsController {
 
   /** Lists buyers for a boutique product. Requires MANAGE_PRODUCTS flag. */
   @SetMetadata(PERM_FLAG_KEY, AssociationPermissionFlag.MANAGE_PRODUCTS)
+  @MembersOnly()
   @UseGuards(NginxAuthGuard, GlobalAdminOrAssociationRoleGuard)
   @Get(':id/products/:productId/purchases')
   listProductPurchases(@Param('id') id: string, @Param('productId') productId: string) {
@@ -1873,13 +2022,7 @@ export class AssociationsController {
     @Param('id') id: string,
     @Param('productId') productId: string,
     @Headers('x-user-id') userId: string,
-    @Body()
-    body?: {
-      customAmountCents?: unknown;
-      successUrl?: string;
-      cancelUrl?: string;
-      payerEmail?: string;
-    }
+    @Body() body?: ShopCheckoutBodyDto
   ) {
     // Read as `unknown` and checked HERE: an inline body type is never validated, so a fraction or
     // a string reached the bounds check (NaN passes it) and the charge (rounded by `toFixed(2)`).
@@ -1917,6 +2060,7 @@ export class AssociationsController {
 
   /** Lists failed Cercle webhook deliveries for admin retry. Requires MANAGE_PRODUCTS flag. */
   @SetMetadata(PERM_FLAG_KEY, AssociationPermissionFlag.MANAGE_PRODUCTS)
+  @PlatformAct()
   @UseGuards(NginxAuthGuard, GlobalAdminOrAssociationRoleGuard)
   @Get(':id/webhook-failures')
   listWebhookFailures(@Param('id') id: string) {
@@ -1929,6 +2073,7 @@ export class AssociationsController {
    * credited. Requires MANAGE_PRODUCTS flag.
    */
   @SetMetadata(PERM_FLAG_KEY, AssociationPermissionFlag.MANAGE_PRODUCTS)
+  @PlatformAct()
   @UseGuards(NginxAuthGuard, GlobalAdminOrAssociationRoleGuard)
   @Get(':id/webhook-parked')
   listParkedDeliveries(@Param('id') id: string) {
@@ -2033,6 +2178,7 @@ export class AssociationsController {
 
   /** Lists claimed codes for a partnership card with claimant names. Requires MANAGE_PARTNERSHIPS. */
   @SetMetadata(PERM_FLAG_KEY, AssociationPermissionFlag.MANAGE_PARTNERSHIPS)
+  @MembersOnly()
   @UseGuards(NginxAuthGuard, GlobalAdminOrAssociationRoleGuard)
   @Get(':id/partnerships/:cardId/claims')
   listPartnershipClaims(@Param('id') id: string, @Param('cardId') cardId: string) {
@@ -2052,6 +2198,7 @@ export class AssociationsController {
 
   /** Retries a failed Cercle webhook delivery. Requires MANAGE_PRODUCTS flag. */
   @SetMetadata(PERM_FLAG_KEY, AssociationPermissionFlag.MANAGE_PRODUCTS)
+  @PlatformAct()
   @UseGuards(NginxAuthGuard, GlobalAdminOrAssociationRoleGuard)
   @Post(':id/webhook-failures/:deliveryId/retry')
   retryWebhookDelivery(@Param('id') id: string, @Param('deliveryId') deliveryId: string) {
@@ -2063,6 +2210,7 @@ export class AssociationsController {
    * hand on the Cercle side, where a retry would credit it twice. Requires MANAGE_PRODUCTS flag.
    */
   @SetMetadata(PERM_FLAG_KEY, AssociationPermissionFlag.MANAGE_PRODUCTS)
+  @PlatformAct()
   @UseGuards(NginxAuthGuard, GlobalAdminOrAssociationRoleGuard)
   @Delete(':id/webhook-failures/:deliveryId')
   deleteWebhookDelivery(@Param('id') id: string, @Param('deliveryId') deliveryId: string) {
@@ -2116,6 +2264,7 @@ export class AssociationsController {
    * ended. Requires MANAGE_PRODUCTS.
    */
   @SetMetadata(PERM_FLAG_KEY, AssociationPermissionFlag.MANAGE_PRODUCTS)
+  @MembersOnly()
   @UseGuards(NginxAuthGuard, GlobalAdminOrAssociationRoleGuard)
   @Get(':id/payment-delegation/children/:childId/purchases')
   async listChildPurchases(@Param('id') id: string, @Param('childId') childId: string) {
@@ -2125,6 +2274,7 @@ export class AssociationsController {
 
   /** Parent accounting access: XLSX export of a delegated child's purchases. `:id` is the parent. Requires MANAGE_PRODUCTS. */
   @SetMetadata(PERM_FLAG_KEY, AssociationPermissionFlag.MANAGE_PRODUCTS)
+  @MembersOnly()
   @UseGuards(NginxAuthGuard, GlobalAdminOrAssociationRoleGuard)
   @Get(':id/payment-delegation/children/:childId/purchases/export')
   async exportChildPurchases(
@@ -2150,6 +2300,7 @@ export class AssociationsController {
    * (`approvePaymentDelegation`, owner review of #2967): a commit never leaves one withheld.
    */
   @SetMetadata(PERM_FLAG_KEY, AssociationPermissionFlag.MANAGE_PRODUCTS)
+  @PlatformAct()
   @UseGuards(NginxAuthGuard, GlobalAdminOrAssociationRoleGuard)
   @Post(':id/payment-delegation/children/:childId/approve')
   async approvePaymentDelegation(
@@ -2171,6 +2322,7 @@ export class AssociationsController {
    * (`DELEGATION_REVOKE_RECEIVER_ONLY`).
    */
   @SetMetadata(PERM_FLAG_KEY, AssociationPermissionFlag.MANAGE_PRODUCTS)
+  @PlatformAct()
   @UseGuards(NginxAuthGuard, GlobalAdminOrAssociationRoleGuard)
   @Post(':id/payment-delegation/children/:childId/reject')
   rejectPaymentDelegation(
@@ -2202,8 +2354,7 @@ export class AssociationsController {
   @Post(':id/lydia-account')
   async setLydiaAccount(
     @Param('id') id: string,
-    @Body()
-    body: { lydiaAccountId?: unknown; lydiaDashboardUrl?: unknown; businessPrivateToken?: unknown },
+    @Body() body: LydiaAccountBodyDto,
     @Headers('x-internal-secret') internalSecret: string
   ) {
     assertInternalSecret(internalSecret);
@@ -2260,7 +2411,7 @@ export class AssociationsController {
   @HttpCode(200)
   purchaseCompleted(
     @Param('productId') productId: string,
-    @Body() body: { checkoutId?: unknown; requestId?: unknown; vendorToken?: unknown },
+    @Body() body: PurchaseCompletedBodyDto,
     @Headers('x-internal-secret') internalSecret: string
   ) {
     assertInternalSecret(internalSecret);

@@ -4,6 +4,7 @@ import { Logger } from '@nestjs/common';
 import { GUARDS_METADATA } from '@nestjs/common/constants';
 import * as jwt from 'jsonwebtoken';
 import { AccountThrottlerGuard, verifiedAccessSubject } from './account-throttler.guard';
+import { accessTokenKeys } from '../../auth/access-token-keys';
 import { ClientIpThrottlerGuard } from './client-ip-throttler.guard';
 import { AuthController } from '../../auth/auth.controller';
 
@@ -83,6 +84,6 @@ describe('AccountThrottlerGuard', () => {
         tracker({ headers: { authorization: `Bearer ${token}`, 'x-real-ip': '203.0.113.7' } })
       ).resolves.toBe('ip:203.0.113.7');
     }
-    expect(verifiedAccessSubject(undefined, SECRET)).toBeNull();
+    expect(verifiedAccessSubject(undefined, accessTokenKeys())).toBeNull();
   });
 });

@@ -322,7 +322,6 @@ const REVIEWED_GROUPS: [string, string[]][] = [
       'CanariFirebaseMessagingService.kt|missing.joinToString(",").ifEmpty { "none" }',
       'CanariFirebaseMessagingService.kt|outcome.detail',
       'CanariFirebaseMessagingService.kt|read.detail',
-      'CanariFirebaseMessagingService.kt|settlement.token',
       'CanariFirebaseMessagingService.kt|shape.groupConversation',
       'CanariFirebaseMessagingService.kt|stop.token',
       // `BackgroundWelcomeAnswer.report`'s literal, its `Left.why` a literal or a server reason token.

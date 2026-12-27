@@ -82,7 +82,7 @@ Both functions return `ConversationOutcome`: `{ ok: true; key }` or `{ ok: false
 2. Await `getUserGroups`; de-duplicate rows by `groupId` (first wins).
 3. Compute `absenceIsEvidence`.
 
-- `absenceIsEvidence` is false when the fetch failed, or when the list is empty while this device holds conversation trees (key-distribution trees do not count: the list never names them).
+- `absenceIsEvidence` is false when the fetch failed, or when the list is empty while this device holds conversation trees.
 - Capturing early can only spare a group; one that truly vanished during the fetch is swept on the next pass.
 - Absence is a reason to ask, never to destroy. A transport failure logs once at `[SYNC]` and purges nothing.
 
@@ -95,11 +95,10 @@ invitation row per other device of the creator, while the conversation row does 
 - `ensureConversationForServerGroup` answers `in-creation` and writes no placeholder; discovery
   leaves the group out of its "missing locally" count.
 - `processPendingInvitations` removes the group's rows before counting them and reports the group
-  through `onGroupNotSwept`. The creation's own Add serves those rows; any row it does not answer
-  (the Add is best-effort) waits for the next sweep.
+  through `onGroupNotSwept`. The creation's Add serves those rows; the rest wait for the next sweep.
 - `processPendingInvitations` asks "is this absent group still on the server" through ONE
   `makeGroupActivityReader` per pass: the user's group list is read once, however many groups are absent
-  (it was read once per group, 6 reads per client a day). The reader dies with the pass; no TTL. Its answer is as old as the first absent group, so a `false` that leads to a delete is confirmed by one fresh read.
+ . A `false` that leads to a delete is confirmed by one fresh read.
 - `initializeConnection` filters `getLocalGroups()` through `isGroupInCreation` in the same turn,
   before choosing between a full sweep and the history audit (`groupsOwingAudit`).
 
@@ -117,15 +116,15 @@ released. A failed creation records nothing, so its group stays owed.
 4. awaits the save.
 
 - Callers: a `groupDeleted` system message, exclusion from the group, discovery finding the group gone server-side, `stopRecovering`, `markConversationDeletedRemotely`, and the local exit.
-- `confirmed` is set only with positive evidence (a Remove commit, an announced exclusion, a server-reported deletion) and takes the row's notifications down; a miss, which a Welcome may undo, leaves it unset.
+- `confirmed` is set only on positive evidence (a Remove commit, an announced exclusion, a server-reported deletion) and silences it; a miss leaves it unset.
 - `purgeConversation` removes a row outright and `deletedConversationStub` builds a stub, both in the same file.
 
 ### The recovery ladder and the early row
 
-`startSyncWatchdogImpl` reads the conversation map every 5 s and treats every key as a group that must hold local WASM state; one that does not goes to `requestReAdd`.
+`startSyncWatchdogImpl` reads the map every 5 s; a key whose group holds no local WASM state goes to `requestReAdd`.
 
 - `requestReAdd` ends in `stopRecovering` -> `retireConversation` when the server answers `NotAGroupMemberError`, says the group is deleted, or lists no seat.
-- So a row published before the group is reachable arms the ladder on a group the creator is still building: `group-info/:id` answers 403 to its own creator until `registerMember` lands, and the creator would see the deleted-conversation banner.
+- A row published before the group is reachable arms the ladder on a group being built: `group-info/:id` answers 403 to its creator until `registerMember` lands.
 - This is why step 6 of the creation sequence is last, in both paths.
 
 ### `welcome_request` outcomes
@@ -150,12 +149,12 @@ An ask for a device whose leaf is already in the tree is answered by kick + re-a
 
 ### One key per conversation
 
-The `conversations` map key is the row's `id` (the MLS group id, or `channel_<id>`), for every row.
+The map key is the row's `id` (MLS group id, or `channel_<id>`).
 
-- Parameters still spelled `contactName` / `selectedContact` in `useConversations` and `history.ts` are that key; `deriveConversationIdentity` returns the peer as a FIELD (`contactName`) of the row, never as its key.
-- Writers: boot restore (`meta.id`), the three creation paths, the Welcome's early placeholder and `upsertConversation` (`setupMessageHandler.ts`), `onWelcomeProcessed`, the FCM merge, channel builders, tab sync, and every read-modify-write of an existing key.
-- The one writer that computes a key is `upsertConversation`: a LIVE DM matched by peer under another group is deleted and re-keyed onto `joinedGroupId`.
-- Readers use `get(groupId)`; `recovery.ts` keeps a private `findByGroupId` that reads by `id`.
+- Parameters `contactName` / `selectedContact` in `useConversations` and `history.ts` are that key; `deriveConversationIdentity` returns the peer as a FIELD (`contactName`) of the row, never as its key.
+- Writers: boot restore, the creation paths, the Welcome (`upsertConversation`), `onWelcomeProcessed`, the FCM merge, channel builders, tab sync.
+- **INVARIANT: a `direct` row whose group this device HOLDS takes its type and peer from the group's MLS tree (`directTreeVerdict`), never the server's word.** One function, `reconfirmDirectRowFromTree`: only a `third-party` tree (two other users) re-types it as a group; another peer re-peers it; `incomplete` and `unreadable` leave it (`decideDirectCandidate`, shared by Welcome and discovery: named peer, nothing adopted, unless the tree names ONE other user who is not that peer). It runs at discovery, boot repair, READD, a Welcome, the held-group write and opening a DM; a confirmed read is memoised on (tree generation from the pure `treeGeneration.ts`, MLS epoch). A same-peer DM is re-keyed only if its tree confirms it. A Welcome never lets the name decide for an existing row: a DM row keeps its peer unless the tree confirms another; only a row carrying the durable `neutralPlaceholder` marker (column `neutral_placeholder`; written only where a placeholder is born, cleared by a name statement, a member notice or the Welcome) is promoted, never a real group or an unmarked legacy row, and the boot repair uses the same test (`lacksEvidenceOfGroup`). An unreadable store: no promote, no save. The boot fold takes held, tree-confirmed candidates only.
+- Readers use `get(groupId)`.
 
 ### A deleted DM is not carried into the next one
 
@@ -165,7 +164,7 @@ later DM with that peer is a new group. `findDirectConversationByPeer` skips tom
 
 | Caller | Behaviour |
 | --- | --- |
-| `upsertConversation` (the Welcome) | skips another group's tombstone; the retired DM keeps its own rows, the new group starts empty (`[WELCOME] ... starts empty`). The joined group's OWN row is revived whatever its lifecycle (a re-Welcome is a re-add) |
+| `upsertConversation` (the Welcome) | skips another group's tombstone; the retired DM keeps its rows, the new group starts empty. The joined group's OWN row is revived whatever its lifecycle (re-add) |
 | media send after a re-key (`useMessaging.svelte.ts`) | skips; a file is never sent into a retired DM |
 | discovery's local de-dup (`serverGroupConversation.ts`) | skips |
 | `startNewConversation` | skips |
@@ -211,8 +210,8 @@ local step and rethrow it last, so the classifier in `exitGroupAndCleanup` sees 
 
 The owed exit also gates the outbox:
 
-- every enqueue reads `pendingGroupExits` and refuses the group before its write and again after it (a refused read mark also leaves the owed-mark ledger; a refused text or file is logged at `warn`);
-- every ordinary flush reads it once per lane pass and withdraws the group's rows instead of sending them (`[OUTBOX] lane <id>...: this device owes the leave of the group`), except the exit's own drain; this covers a kill between steps 3 and 4;
+- every enqueue reads `pendingGroupExits` and refuses the group before its write and again after it (a refused text or file is logged at `warn`);
+- every ordinary flush reads it once per lane pass and withdraws the group's rows instead of sending them (`[OUTBOX] lane <id>...: this device owes the leave of the group`), except the exit's own drain;
 - a withdrawn entry whose send fails is dropped, and the line says who withdrew it.
 
 The `memberLeft` / `groupDeleted` notice is a direct send awaited to its delivery.

@@ -3,7 +3,10 @@
   import { Check, LoaderCircle, PenLine, UserRound } from '@lucide/svelte';
   import { fade, slide } from 'svelte/transition';
   import { Log } from '$lib/utils/Log';
-  import { updateMyProfile, type UserProfile } from '$lib/stores/user';
+  import type { UserProfile } from '$lib/stores/user';
+  import { onBioSaved, owedBio, tapProfileBio } from '$lib/profile/profileBioWritesOwed';
+  import { currentUserId } from '$lib/stores/userState.svelte';
+  import { connectivity } from '$lib/stores/connectivity.svelte';
   import ProfileBioMarkdown from '$lib/components/profile/ProfileBioMarkdown.svelte';
   import MarkdownComposerField from '$lib/components/shared/MarkdownComposerField.svelte';
   import { trimComposerText } from '$lib/utils/markdown/composerText';
@@ -35,6 +38,24 @@
 
   // A bio typed and never saved (a failed save, a kill, no network) is kept on the device
   // (`$lib/utils/localDraft`, owner 2026-11-30) and opens again in the editor.
+  // The server's answer to a bio write, whenever it comes (a replay after a kill included).
+  onMount(() =>
+    onBioSaved((saved) => {
+      Log.d('profile.bio the server holds the owed bio');
+      onSaved(saved);
+    })
+  );
+
+  // A bio saved offline and not yet sent - maybe before a kill - is shown as the member left it.
+  onMount(() => {
+    const userId = currentUserId() ?? '';
+    const owed = userId ? owedBio(userId) : null;
+    if (owed === null || owed === (profile.bio || '')) return;
+    Log.d('profile.bio an owed bio is laid over the served profile');
+    onSaved({ ...profile, bio: owed });
+    if (connectivity.isOffline) showToast(m.profile_bio_owed(), 'info');
+  });
+
   onMount(() => {
     const kept = loadLocalDraft(BIO_DRAFT_KIND, '', (raw) =>
       isDraftRecord(raw) && typeof raw.bio === 'string' && typeof raw.base === 'string'
@@ -81,7 +102,20 @@
     error = '';
     try {
       input = trimComposerText(input);
-      onSaved(await updateMyProfile({ bio: input }));
+      const userId = currentUserId() ?? '';
+      const result = await tapProfileBio(userId, input);
+      Log.d(`profile.saveBio ended ${result}`);
+      if (result === 'dropped' || result === 'superseded') {
+        // The server refused it (the handler's toast told why, with the text) or a later save
+        // replaced it: no second message here.
+        return;
+      }
+      if (result === 'pending') {
+        // Kept on the device and sent at the reconnect: shown as typed, and said to be waiting.
+        onSaved({ ...profile, bio: input });
+        showToast(m.profile_bio_owed(), 'info');
+      }
+      // `sent`: the listener above already handed the server's profile to the owner.
       clearLocalDraft(BIO_DRAFT_KIND, '');
       editing = false;
     } catch (err) {

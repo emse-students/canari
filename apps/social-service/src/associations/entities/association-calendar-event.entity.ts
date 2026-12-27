@@ -1,5 +1,10 @@
 import { Entity, Column, PrimaryGeneratedColumn, CreateDateColumn, Index } from 'typeorm';
+import {
+  DEFAULT_PARTICIPATION_MODE,
+  type ParticipationMode,
+} from '../../event-participation/event-participation';
 import type { InstitutionReachPublic, InstitutionReachSpace } from '../../spaces/institution-reach';
+import type { RecurrenceRule } from '../calendar-recurrence';
 
 export enum AssociationCalendarEventStatus {
   Pending = 'pending',
@@ -128,6 +133,18 @@ export class AssociationCalendarEvent {
   @Index()
   linkedFormId: string | null;
 
+  /**
+   * THE ORGANISER'S SETTING "INSCRIPTION" (owner, 2026-12-24; migration 250): `none` (no button),
+   * `simple` ("Je participe") or `form` (the linked form decides who is registered). Absent from an
+   * older client's write, so it is never reset by one (docs/wiki/event-participation.md).
+   */
+  @Column({ type: 'varchar', length: 8, default: DEFAULT_PARTICIPATION_MODE })
+  participationMode: ParticipationMode;
+
+  /** The seat limit of `simple` mode, per session; NULL = none. Held by the database (migration 250's trigger). */
+  @Column({ type: 'integer', nullable: true })
+  participantLimit: number | null;
+
   /** Public URL of the event poster/banner image (served via media-service). */
   @Column({ type: 'varchar', length: 500, nullable: true })
   imageUrl: string | null;
@@ -135,6 +152,19 @@ export class AssociationCalendarEvent {
   /** Internal media-service ID for the poster image (used for cleanup on update). */
   @Column({ type: 'varchar', length: 255, nullable: true })
   imageMediaId: string | null;
+
+  /**
+   * THE RULE OF A RECURRING EVENT (migration 249, owner 2026-12-24): `{weekdays, intervalWeeks, until}`,
+   * NULL on a single event. The row's `startsAt`/`endsAt` are the FIRST session; the others are
+   * computed on read (`calendar-recurrence.ts`), never stored. Set with {@link recurrenceUntil},
+   * never alone (a CHECK says so).
+   */
+  @Column({ type: 'jsonb', nullable: true, default: null })
+  recurrence: RecurrenceRule | null;
+
+  /** `recurrence.until` as a date, so a window query keeps a series that began long ago. */
+  @Column({ type: 'date', nullable: true, default: null })
+  recurrenceUntil: string | null;
 
   @CreateDateColumn()
   createdAt: Date;

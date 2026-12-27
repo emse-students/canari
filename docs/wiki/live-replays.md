@@ -950,7 +950,8 @@ kill switch for a live is still `lives_mode`.
 **The one thing kept, a legacy shim:** `GET /api/version` still publishes `liveReplays: { mode: 'on' }`, because every
 client from `1.7.0` up reads an absent field as `off` and would hide every replay surface
 ([legacy-compatibility](legacy-compatibility.md#the-live-replays-field-of-apiversion-published-as-a-constant-2026-12-24)).
-**The column stays, dead** (core `platform_config.live_replays_mode` and its CHECK, mapped in the entity with a
-warning): an image older than this change reads it at every live start and would answer 500 without it, and
-its drop is a HELD migration that would block a stable. The drop is the
-[backlog entry](backlog.d/drop-live-replays-mode-column.md). Test: `version.service.spec.ts`.
+**The column stays, dead, and is UNMAPPED** (core `platform_config.live_replays_mode` and its CHECK; the entity field went
+with the first follow-up, `platform-config-live-replays-unmapped.spec.ts` pins it): a drop shipped in the same release as the
+unmapping would fail every `platform_config` statement of the image still serving, because TypeORM names every mapped column
+(`migration-drop-column.test.mjs` refuses it, against the `prod-released` tag). The drop is a HELD migration, a LATER release
+than the unmapping, the [backlog entry](backlog.d/drop-live-replays-mode-column.md). Test: `version.service.spec.ts`.

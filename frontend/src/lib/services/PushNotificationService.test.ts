@@ -68,8 +68,7 @@ describe('startPushService - rotation de token FCM', () => {
     expect(JSON.parse((vi.mocked(globalThis.fetch).mock.calls[0][1] as any).body).platform).toBe(
       'android'
     );
-    // Android takes a wake-up push, and every registration says so: the server writes
-    // `push_token.wakeCapable` from it, false when absent.
+    // Android takes a wake-up push, and every registration says so (the server stores `wakeVersion`).
     expect(JSON.parse((vi.mocked(globalThis.fetch).mock.calls[0][1] as any).body).wake).toBe(true);
     // At version 2 (WP-W4): it takes the envelope wake too, so a sendPushToUser push may be a wake.
     expect(JSON.parse((vi.mocked(globalThis.fetch).mock.calls[0][1] as any).body).wakeVersion).toBe(

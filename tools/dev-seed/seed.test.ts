@@ -280,6 +280,16 @@ const CHECK_PREDICATES: Record<string, CheckPredicate> = {
     holds: (r) =>
       !given(r.neutralEventColor) || /^#[0-9A-Fa-f]{6}$/.test(String(r.neutralEventColor)),
   },
+  // The participation of an event (social 250): a seeded event takes the defaults ('none', no limit),
+  // so the row holds as long as it names no other mode and no limit.
+  association_calendar_events_participation_chk: {
+    sql: `"participationMode" IN ('none', 'simple', 'form')
+  AND ("participantLimit" IS NULL OR ("participationMode" = 'simple' AND "participantLimit" >= 1))`,
+    holds: (r) =>
+      (!given(r.participationMode) || ['none', 'simple', 'form'].includes(String(r.participationMode))) &&
+      (!given(r.participantLimit) ||
+        (r.participationMode === 'simple' && Number(r.participantLimit) >= 1))
+  },
   CHK_platform_config_calls_mode: {
     sql: "calls_mode IN ('off', 'audio', 'audio_video')",
     holds: oneOf('calls_mode', ['off', 'audio', 'audio_video']),
@@ -290,7 +300,9 @@ const CHECK_PREDICATES: Record<string, CheckPredicate> = {
   },
   CHK_platform_config_push_mode: {
     sql: "push_mode IN ('full', 'wake')",
-    holds: oneOf('push_mode', ['full', 'wake']),
+    // The seed omits the inert column: the row is born with its default 'wake' (migration 054),
+    // which the CHECK admits; a value the seed did name must still be one of the two.
+    holds: oneOf('push_mode', ['full', 'wake'], true),
   },
   CHK_platform_config_checkpoint_skip_mode: {
     sql: "checkpoint_skip_mode IN ('off', 'on')",
@@ -306,7 +318,9 @@ const CHECK_PREDICATES: Record<string, CheckPredicate> = {
   },
   CHK_platform_config_live_replays_mode: {
     sql: "live_replays_mode IN ('off', 'on')",
-    holds: oneOf('live_replays_mode', ['off', 'on']),
+    // Unmapped and no longer seeded (the column keeps its DB default `off` until its held drop,
+    // core migration 055): absent holds, a stated value must still fit.
+    holds: oneOf('live_replays_mode', ['off', 'on'], true),
   },
   CHK_platform_config_group_calls_mode: {
     sql: "group_calls_mode IN ('off', 'mesh')",
@@ -403,6 +417,11 @@ const CHECK_PREDICATES: Record<string, CheckPredicate> = {
   association_calendar_events_neutral_no_form_check: {
     sql: `presentation <> 'neutral' OR "linkedFormId" IS NULL`,
     holds: (r) => (r.presentation ?? 'association') !== 'neutral' || !given(r.linkedFormId),
+  },
+  // A series (migration 249) carries its rule and its end date together; the seed files no series.
+  association_calendar_events_recurrence_pair_check: {
+    sql: `(recurrence IS NULL) = ("recurrenceUntil" IS NULL)`,
+    holds: (r) => given(r.recurrence) === given(r.recurrenceUntil),
   },
   // `kind` defaults to 'post'.
   posts_kind_shape: {

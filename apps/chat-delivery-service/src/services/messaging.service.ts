@@ -67,6 +67,12 @@ import {
 } from '../utils/push-delivery-records';
 import { categoryOfDataPush, pushKindOf } from './push-category';
 import { appVersionAtLeast, MIN_APP_VERSION_DATA_KEY } from '../utils/app-version';
+import {
+  carriesPushNames,
+  composesTitlesOnDevice,
+  contentFreePush,
+  deviceComposedTitlesEnabled,
+} from '../utils/device-composed-titles';
 import { WAKE_ONLY_DATA_KEY } from '../utils/wake-only-push';
 import { UNTRACED_DATA_KEY } from '../utils/untraced-push';
 import { readDisabledCategories, readGroupNotificationLevel } from './notification-preferences';
@@ -157,13 +163,17 @@ import {
 } from '../utils/device-seat';
 import { isBlockedBetween } from '../utils/user-blocks';
 import { findRoutesOfTargets } from '../utils/erasure-redis';
-import {
-  MLS_WAKE_VERSION,
-  isEnvelopeCapable,
-  readPushMode,
-  type PushMode,
-} from '../utils/push-mode';
+import { MLS_WAKE_VERSION, isEnvelopeCapable } from '../utils/push-mode';
 import { storeEnvelopes, type EnvelopeNotWoken } from '../utils/push-envelope';
+
+/** The `push_delivery_daily` code of a wake withheld because its envelope could not be stored. */
+const ENVELOPE_NOT_STORED_CODE = 'envelope-not-stored';
+
+/** What `readDeviceBuilds` reads of a device's registry row. */
+type DeviceBuildRow = Pick<
+  KeyPackage,
+  'userId' | 'deviceId' | 'deviceAppVersion' | 'composedTitlesVersion'
+>;
 import { sameSideOfReviewCohort } from '../review-cohort';
 import {
   SHARED_PAYLOAD_WRITES_ENV,
@@ -935,7 +945,7 @@ export function readAddressedDevices(body: SendMessageBody): Set<string> | null 
  * fan-out, the background Welcome), which call {@link MessagingService.sendMessage} directly and never
  * cross this route. `recipientDevices` is here because {@link readAddressedDevices} validates it.
  */
-const CLIENT_SEND_FIELDS: ReadonlySet<string> = new Set([
+export const CLIENT_SEND_FIELDS: ReadonlySet<string> = new Set([
   'proto',
   'groupId',
   'senderId',
@@ -1254,7 +1264,7 @@ export function capLoggedDevices(ids: readonly string[]): string[] {
  */
 interface FanOutTally {
   pushed: number;
-  /** Of `pushed`, how many left as a content-free wake-up (`push_mode = 'wake'`). */
+  /** Of `pushed`, how many left as a content-free wake-up. */
   woken: number;
   pushes: Promise<unknown>[];
   /** The fan-out's durable record, flushed once when the last push settles (migration 054). */
@@ -1357,8 +1367,6 @@ export class MessagingService {
     @InjectRepository(Group) private groupRepo: Repository<Group>,
     @InjectRepository(KeyPackage)
     private keyPackageRepo: Repository<KeyPackage>,
-    @InjectRepository(OneTimeKeyPackage)
-    private oneTimeKeyPackageRepo: Repository<OneTimeKeyPackage>,
     @InjectRepository(DeviceGroupMembership)
     private deviceGroupRepo: Repository<DeviceGroupMembership>,
     @InjectRepository(PushToken)
@@ -1877,7 +1885,7 @@ export class MessagingService {
   /**
    * Everything a push says about one queued frame, decided ONCE for both carriers: the full push
    * (`sendFcmForQueued`) and the wake-up fetch (`GET /mls/push/wake`, which a device calls instead
-   * of reading the push when `push_mode = 'wake'`). Two copies of these decisions would be two
+   * of reading the push in wake mode). Two copies of these decisions would be two
    * answers to "does this frame draw, and under which names" for one frame.
    *
    * `proto` is left empty: how the ciphertext travels is the carrier's question.
@@ -2103,18 +2111,16 @@ export class MessagingService {
     // for an Android token and the data map is redundant for an iOS one - the APNs payload is
     // self-contained by design - so each token now carries exactly the half it reads.
     //
-    // THE WAKE-UP PUSH (owner, 2026-11-02): two locks, ANDed - the estate's `push_mode` and the
-    // token's own `wakeVersion` (its binary declared it understands the MLS wake). The switch is read
-    // only when some destination could take a wake, and never cached; an unreadable switch throws,
-    // and this device's push is not sent (the fan-out logs it; the frame stays queued).
-    const pushMode = pushTokens.some((pt) => pt.wakeVersion >= MLS_WAKE_VERSION)
-      ? await readPushMode(this.groupRepo.manager, this.logger)
-      : 'full';
+    // THE WAKE-UP PUSH IS THE NORMAL PUSH (owner, 2026-12-24, docs/wiki/protocols/content-free-push.md
+    // section 12): a token whose binary declared `wakeVersion >= MLS_WAKE_VERSION` is ALWAYS sent the
+    // content-free wake, there is no estate switch to read any more. Only a token below that version
+    // (a build under the `1.12.0` floor that registered before the floor) is sent the full push, the
+    // one legacy path left, because its binary would drop a wake and show nothing.
     // A fan-out's devices share its batch's record; a lone send (the deferred push) records its own.
     const delivery = batch?.delivery ?? new PushDeliveryTally('message');
     try {
       for (const pt of pushTokens) {
-        const wake = pushMode === 'wake' && pt.wakeVersion >= MLS_WAKE_VERSION;
+        const wake = pt.wakeVersion >= MLS_WAKE_VERSION;
         try {
           delivery.attempted(pt);
           await getMessaging().send(
@@ -10376,6 +10382,44 @@ export class MessagingService {
     }
   }
 
+  /**
+   * THE PHONE'S OWN REFUSAL, REPORTED (`mls/push/admission-refused`): the same re-notification as a
+   * refused stale Add, for the refusal the server never saw. The server epoch is read HERE from the
+   * group row (durable state), never taken from the phone, so the once-per-epoch claim cannot be
+   * forged open by a client naming an epoch. Never throws.
+   */
+  async renotifyAfterPhoneRefusal(
+    groupId: string,
+    refuser: { userId: string; deviceId: string },
+    requester: { userId: string; deviceId: string },
+    traceId: string
+  ): Promise<{ woken: number; reason: string }> {
+    this.logger.debug(
+      `[WELCOME_RENOTIFY][${traceId}] phone refusal reported group=${groupId} refuser=${cutUserId(refuser.userId)}:${cutDeviceId(refuser.deviceId)}`
+    );
+    try {
+      const group = await this.groupRepo.findOne({ where: { id: groupId } });
+      if (!group) {
+        this.logger.warn(
+          `[WELCOME_RENOTIFY][${traceId}] group=${groupId} not found - a phone refusal re-notified nobody`
+        );
+        return { woken: 0, reason: 'no-group' };
+      }
+      return await this.renotifyCurrentMembersOfStaleAdd(
+        groupId,
+        refuser,
+        requester,
+        group.activeEpoch,
+        traceId
+      );
+    } catch (e) {
+      this.logger.warn(
+        `[WELCOME_RENOTIFY][${traceId}] group=${groupId} phone refusal FAILED - nobody re-notified: ${String(e)}`
+      );
+      return { woken: 0, reason: 'failed' };
+    }
+  }
+
   /** Releases a renotify claim that woke nobody; a failure is said, the claim then stays (bounded: one epoch). */
   private async releaseRenotifyClaim(
     claim: { key: string; epoch: string },
@@ -10405,9 +10449,9 @@ export class MessagingService {
    * the requester's own device, which has nothing to admit.
    *
    * CONTENT-FREE FOR A VERSION-2 BINARY (WP-W3b, docs/wiki/protocols/content-free-push.md section
-   * 2): while `push_mode = wake`, a token at `wakeVersion >= 2` is sent a SILENT envelope wake - the
+   * 2): a token at `wakeVersion >= 2` is sent a SILENT envelope wake - the
    * map stored through the same envelope as `sendPushToUser` ({@link envelopesForWake}), so the device
-   * fetches exactly the map below. The switch is read ONCE for the send; the envelopes are stored one
+   * fetches exactly the map below. The envelopes are stored one
    * account at a time, so a large group holds one pool connection, never one per member. A device
    * that could not be prepared is sent NOTHING (accused at ERROR); never the full push in its place.
    * Every other token keeps the full push, unchanged.
@@ -10466,17 +10510,8 @@ export class MessagingService {
     // to drain. The wake keeps it - it announces the same request.
     const android = { priority: 'high' as const, ttl: 3_600_000 };
 
-    // ONE switch read for the whole send, then one envelope transaction per ACCOUNT (an envelope
-    // belongs to one account's devices), one after the other, as `pushJoinAsk` walks its recipients.
-    const capableCount = tokens.filter(isEnvelopeCapable).length;
-    const mode =
-      capableCount > 0
-        ? await this.readEnvelopeWakeMode(
-            '[WELCOME_REQ]',
-            traceId,
-            `${capableCount} envelope-capable device(s) of group=${groupId}`
-          )
-        : 'full';
+    // One envelope transaction per ACCOUNT (an envelope belongs to one account's devices), one after
+    // the other, as `pushJoinAsk` walks its recipients.
     const tokensByUser = new Map<string, PushToken[]>();
     for (const pt of tokens) {
       tokensByUser.set(pt.userId, [...(tokensByUser.get(pt.userId) ?? []), pt]);
@@ -10488,7 +10523,6 @@ export class MessagingService {
         userId,
         userTokens,
         { title: '', body: '', data, inline: {} },
-        mode,
         traceId
       );
       for (const pt of userTokens) {
@@ -10506,10 +10540,16 @@ export class MessagingService {
         tokens.map(async (pt) => {
           const refusal = withheld.get(pt.id);
           // Not woken, and never the full push instead. Each reason already has its ONE line, under
-          // this send's trace: `failed` accused at ERROR once for the send (switch unreadable) or once
+          // this send's trace: `failed` accused at ERROR once
           // for the account (envelope not stored); `registration-gone` and `evicted` written by
           // `storeEnvelopes` (`[PUSH_ENVELOPE] registration gone`, the cap line naming "this push").
-          if (refusal) return;
+          if (refusal) {
+            if (refusal === 'failed') {
+              delivery.attempted(pt);
+              delivery.failed(pt, ENVELOPE_NOT_STORED_CODE);
+            }
+            return;
+          }
           const envelopeId = envelopes.get(pt.id);
           try {
             delivery.attempted(pt);
@@ -10569,16 +10609,13 @@ export class MessagingService {
    */
   private async tokensAbleToOpen(
     tokens: PushToken[],
-    userId: string,
     minAppVersion: string | undefined,
+    rows: DeviceBuildRow[],
+    userId: string,
     traceId: string,
     untraced = false
   ): Promise<PushToken[]> {
     if (!minAppVersion || tokens.length === 0) return tokens;
-    const rows = await this.keyPackageRepo.find({
-      where: { userId, deviceId: In(tokens.map((t) => t.deviceId)) },
-      select: { userId: true, deviceId: true, deviceAppVersion: true },
-    });
     const versionOf = new Map(rows.map((r) => [r.deviceId, r.deviceAppVersion]));
     let unknown = 0;
     const kept = tokens.filter((t) => {
@@ -10598,32 +10635,47 @@ export class MessagingService {
   }
 
   /**
-   * The estate's `push_mode` as an ENVELOPE wake reads it, for one SEND - read once, whatever the
-   * number of accounts the send reaches, and never cached across sends. Only called when some
-   * destination could take an envelope wake (`isEnvelopeCapable`).
-   *
-   * An unreadable switch is accused at ERROR ONCE for the whole send, under the caller's own tag,
-   * and answered `unreadable`: {@link envelopesForWake} then withholds every capable device -
-   * never the full push in their place, which would hand Google and Apple exactly what the switch
-   * withholds.
-   *
-   * @param tag - The caller's log tag (`[SOCIAL_PUSH]`, `[WELCOME_REQ]`).
-   * @param traceId - The send's trace.
-   * @param scope - Which devices go unsent if it cannot be read, for the accusing line.
+   * The device registry rows of an account's tokens (`key_package`, joined by user and device id): the
+   * build a device reported and the capabilities it stated. ONE read, shared by the floor
+   * ({@link tokensAbleToOpen}) and the composed titles ({@link tokensComposingTitles}).
    */
-  private async readEnvelopeWakeMode(
-    tag: string,
+  private async readDeviceBuilds(userId: string, tokens: PushToken[]): Promise<DeviceBuildRow[]> {
+    if (tokens.length === 0) return [];
+    return this.keyPackageRepo.find({
+      where: { userId, deviceId: In(tokens.map((t) => t.deviceId)) },
+      select: {
+        userId: true,
+        deviceId: true,
+        deviceAppVersion: true,
+        composedTitlesVersion: true,
+      },
+    });
+  }
+
+  /**
+   * The tokens whose device composes the channel title itself (sealed names E2c): those whose device
+   * STATED `composedTitlesVersion >= COMPOSED_TITLES_VERSION` on its `register-device`. A device that
+   * stated nothing, or has no key package, keeps the names. Called only when the switch is open AND
+   * the push names a community or a salon (the caller reads nothing otherwise).
+   */
+  private tokensComposingTitles(
+    tokens: PushToken[],
+    rows: DeviceBuildRow[],
+    userId: string,
     traceId: string,
-    scope: string
-  ): Promise<PushMode | 'unreadable'> {
-    try {
-      return await readPushMode(this.pushTokenRepo.manager, this.logger);
-    } catch (e) {
-      this.logger.error(
-        `${tag}[${traceId}] push_mode unreadable - ${scope} sent NOTHING: ${String(e)}`
+    untraced = false
+  ): Set<string> {
+    const stated = new Map(rows.map((r) => [r.deviceId, r.composedTitlesVersion]));
+    const composing = new Set(
+      tokens.filter((t) => composesTitlesOnDevice(stated.get(t.deviceId))).map((t) => t.id)
+    );
+    // Said only when it DID something: while no build states the capability, a line per push is noise.
+    if (composing.size > 0 && !untraced) {
+      this.logger.log(
+        `[SOCIAL_PUSH][${traceId}] device-composed titles user=${userId}: ${composing.size} of ${tokens.length} device(s) sent no names`
       );
-      return 'unreadable';
     }
+    return composing;
   }
 
   /**
@@ -10631,28 +10683,24 @@ export class MessagingService {
    * docs/wiki/protocols/content-free-push.md section 3.2): which devices are woken, and under which
    * envelope.
    *
-   * Two locks, ANDed, as for an MLS frame: the estate's `push_mode` (read once per send by
-   * {@link readEnvelopeWakeMode} and passed in) and the token's `wakeVersion >=
-   * ENVELOPE_WAKE_VERSION`. When the switch reads `wake`, the push is stored once per capable device
+   * One lock since 2026-12-24 (the estate switch is gone, content-free-push section 12): the token's
+   * `wakeVersion >= ENVELOPE_WAKE_VERSION`. The push is stored once per capable device
    * (`storeEnvelopes`, ONE transaction for this account) BEFORE any wake leaves, so a device that
    * fetches at once finds it.
    *
-   * Returns the envelope per device, and the tokens to WITHHOLD: `failed` when the switch could not be
-   * read (already accused by the read) or the envelopes could not be stored (accused here) - never sent
-   * the full push in their place; `registration-gone` (the token was deleted since it was read) and
+   * Returns the envelope per device, and the tokens to WITHHOLD: `failed` when the envelopes could not
+   * be stored (accused here) - never sent the full push in their place; `registration-gone` (the token was deleted since it was read) and
    * `evicted` (the cap took the new envelope at once) are no failure - each logged by `storeEnvelopes`.
    *
    * @param userId - The account the devices belong to.
    * @param pushTokens - That account's destinations; only the capable ones are considered.
    * @param content - What the full push would have carried.
-   * @param mode - The send's switch, as {@link readEnvelopeWakeMode} read it.
    * @param traceId - The send's trace.
    */
   private async envelopesForWake(
     userId: string,
     pushTokens: PushToken[],
     content: EnvelopeContent,
-    mode: PushMode | 'unreadable',
     traceId: string
   ): Promise<{
     envelopes: Map<string, string>;
@@ -10662,11 +10710,6 @@ export class MessagingService {
     const withheld = new Map<string, 'failed' | EnvelopeNotWoken>();
     const capable = pushTokens.filter(isEnvelopeCapable);
     if (capable.length === 0) return { envelopes, withheld };
-    if (mode === 'unreadable') {
-      for (const pt of capable) withheld.set(pt.id, 'failed');
-      return { envelopes, withheld };
-    }
-    if (mode !== 'wake') return { envelopes, withheld };
 
     try {
       const stored = await storeEnvelopes(
@@ -10711,7 +10754,7 @@ export class MessagingService {
    * and the seed frame that opens it - decided per token by what that token's platform is sent
    * (`withInlineGroup`). Empty for every push that has none.
    *
-   * A device whose binary understands the envelope wake, while `push_mode = wake`, is sent a
+   * A device whose binary understands the envelope wake is sent a
    * content-free wake instead and fetches all of this from its envelope (`envelopesForWake`).
    *
    * Returns { sent, failed } - failure is non-fatal for the caller.
@@ -10779,10 +10822,16 @@ export class MessagingService {
     }
 
     const allTokens = await this.pushTokenRepo.find({ where: { userId } });
+    // ONE registry read for both questions asked of a device's row: its build (the floor) and its
+    // stated capability (composed titles, E2c). Nothing is read when neither applies.
+    const composeTitles = deviceComposedTitlesEnabled() && carriesPushNames(data);
+    const deviceRows =
+      minAppVersion || composeTitles ? await this.readDeviceBuilds(userId, allTokens) : [];
     const pushTokens = await this.tokensAbleToOpen(
       allTokens,
-      userId,
       minAppVersion,
+      deviceRows,
+      userId,
       traceId,
       untraced
     );
@@ -10792,23 +10841,31 @@ export class MessagingService {
       return { sent: 0, failed: 0 };
     }
 
-    // An untraced push never takes the envelope path: an envelope row has a time.
-    const capableCount = untraced ? 0 : pushTokens.filter(isEnvelopeCapable).length;
-    const mode =
-      capableCount > 0
-        ? await this.readEnvelopeWakeMode(
-            '[SOCIAL_PUSH]',
-            traceId,
-            `${capableCount} envelope-capable device(s) of user=${userId}`
-          )
-        : 'full';
-    const { envelopes, withheld } = await this.envelopesForWake(
-      userId,
-      pushTokens,
-      { title, body, data, inline },
-      mode,
-      traceId
-    );
+    // An untraced push never takes the envelope path: an envelope row has a time. IT IS THE ONE PUSH
+    // STILL SENT IN FULL to a wake-capable token, and its content is pinned neutral (the referents'
+    // `quietActivityContent`, asserted verbatim in social-service `push-content.spec.ts`); a new
+    // untraced sender must be as neutral, or this path must become a wake.
+    // E2c: a device whose build composes the channel title itself is sent the content-free form (off
+    // unless the switch is open), so the envelope is stored once per form.
+    const composing = composeTitles
+      ? this.tokensComposingTitles(pushTokens, deviceRows, userId, traceId, untraced)
+      : new Set<string>();
+    const contentOf = (pt: PushToken): { title: string; data: Record<string, string> } =>
+      composing.has(pt.id) ? contentFreePush(title, data) : { title, data };
+    const envelopes = new Map<string, string>();
+    const withheld = new Map<string, 'failed' | EnvelopeNotWoken>();
+    for (const form of [true, false]) {
+      const group = pushTokens.filter((pt) => composing.has(pt.id) === form);
+      if (group.length === 0 || untraced) continue;
+      const answer = await this.envelopesForWake(
+        userId,
+        group,
+        { body, inline, ...(form ? contentFreePush(title, data) : { title, data }) },
+        traceId
+      );
+      answer.envelopes.forEach((id, deviceId) => envelopes.set(deviceId, id));
+      answer.withheld.forEach((reason, tokenId) => withheld.set(tokenId, reason));
+    }
 
     let sent = 0;
     let failed = 0;
@@ -10817,13 +10874,17 @@ export class MessagingService {
       for (const pt of pushTokens) {
         const refusal = withheld.get(pt.id);
         if (refusal === 'failed') {
+          // A withheld wake is a FALLBACK signal: counted (attempted, then failed under its own code)
+          // so `push_delivery_daily` shows it, besides its ERROR line.
+          delivery.attempted(pt);
+          delivery.failed(pt, ENVELOPE_NOT_STORED_CODE);
           failed++;
           continue;
         }
         // Not woken, and not a failure: the registration went, or the cap took the new envelope.
         if (refusal) continue;
         // A WAKE-ONLY push never leaves as the full push: a device with no envelope is skipped, said
-        // once per device (the estate is not in wake mode, or the binary cannot fetch an envelope).
+        // once per device (the binary cannot fetch an envelope).
         if (wakeOnly && !envelopes.get(pt.deviceId)) {
           this.logger.log(
             `[SOCIAL_PUSH][${traceId}] wake-only push kind=${pushKindOf(data)} not sent to ` +
@@ -10838,6 +10899,7 @@ export class MessagingService {
         // Android reads the data map (onMessageReceived fires in the background) and nothing else.
         try {
           const envelopeId = envelopes.get(pt.deviceId);
+          const { title: sendTitle, data: sendData } = contentOf(pt);
           delivery.attempted(pt);
           if (envelopeId) {
             // The content-free wake: the device fetches the envelope and runs it through the path
@@ -10854,7 +10916,7 @@ export class MessagingService {
                 // (`reactionCollapseId`) - and what makes its push and the page's notification one.
                 // A post's names the post (`post_activity_<id>`), which a wake must never carry.
                 data.reaction === 'true'
-                  ? buildInternalApnsRequest(title, body, data, pt.locale).collapseId
+                  ? buildInternalApnsRequest(sendTitle, body, sendData, pt.locale).collapseId
                   : undefined
               )
             );
@@ -10869,7 +10931,7 @@ export class MessagingService {
           }
           let half: { inlined: boolean; bytes: number };
           if (pt.platform === 'ios') {
-            const ios = buildInternalApnsHalf(title, body, data, inline, pt.locale);
+            const ios = buildInternalApnsHalf(sendTitle, body, sendData, inline, pt.locale);
             half = ios;
             await getMessaging().send({
               token: pt.token,
@@ -10884,7 +10946,7 @@ export class MessagingService {
               },
             });
           } else {
-            const android = buildInternalAndroidHalf(title, body, data, inline);
+            const android = buildInternalAndroidHalf(sendTitle, body, sendData, inline);
             half = android;
             await getMessaging().send({
               token: pt.token,

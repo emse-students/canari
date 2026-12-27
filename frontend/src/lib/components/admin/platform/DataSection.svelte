@@ -1,17 +1,15 @@
 <script lang="ts">
   import PlatformSection from './PlatformSection.svelte';
-  import PlatformSwitch from './PlatformSwitch.svelte';
   import Input from '$lib/components/ui/Input.svelte';
   import InfoTip from '$lib/components/ui/InfoTip.svelte';
   import RetentionAppliedNotice from '$lib/components/admin/RetentionAppliedNotice.svelte';
   import { m } from '$lib/paraglide/messages';
-  import { PLATFORM_OWNED_FIELDS, setDraftValue } from '$lib/admin/platformConfig';
+  import { PLATFORM_OWNED_FIELDS } from '$lib/admin/platformConfig';
   import { platformConfigState } from '$lib/admin/platformConfig.svelte';
-  import { pushModeOptions } from '$lib/admin/platformOptions';
   import { MEDIA_MAX_MB_BOUNDS } from '$lib/admin/mediaMaxMb';
   import { RETENTION_ADMIN_SETTINGS, type RetentionAdminKey } from '$lib/legal/retention';
 
-  /** What the app keeps and sends: the notification detail, the largest file, the retention days. */
+  /** What the app keeps: the largest file and the retention days (there is no notification-detail switch: every push is a wake). */
   let { title }: { title: string } = $props();
 
   /** One label per retention setting, typed so a new setting cannot reach the form unlabelled. */
@@ -25,15 +23,6 @@
 
 <PlatformSection {title} owned={PLATFORM_OWNED_FIELDS.data}>
   {#snippet children(d)}
-    <PlatformSwitch
-      id="push-mode"
-      label={m.admin_platform_push_mode_label()}
-      hint={m.admin_platform_push_mode_hint()}
-      value={d.pushMode}
-      options={pushModeOptions()}
-      onchange={(v) => setDraftValue(d, 'pushMode', v)}
-    />
-
     <fieldset class="space-y-3">
       <legend class="text-text-main flex items-center gap-1 text-sm font-bold">
         {m.admin_platform_media_max_title()}

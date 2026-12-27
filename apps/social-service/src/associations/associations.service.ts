@@ -32,7 +32,10 @@ import {
   grantCeiling,
   LAST_MEMBER_MANAGER,
   logInstitutionMemberWrite,
+  logPlatformAdminMemberWrite,
   logSuperAdminExcludedGrant,
+  platformAdminMemberScope,
+  PLATFORM_ADMIN_MEMBER_WRITE_ELEVATION,
   type GranterStanding,
   type MemberGranter,
 } from './member-flag-ceiling';
@@ -147,6 +150,27 @@ import {
   typeExcludedFlags,
 } from './entities/association-member.entity';
 import { AssociationDocument } from './entities/association-document.entity';
+import { AssociationCalendarEventException } from './entities/association-calendar-event-exception.entity';
+import {
+  normaliseRecurrence,
+  parseOccurrenceKey,
+  parisDayMonth,
+  readStoredRule,
+  RecurrenceError,
+  type RecurrenceRule,
+  type SeriesException,
+} from './calendar-recurrence';
+import {
+  applySeries,
+  pendingMovesOf,
+  type SeriesReadMode,
+  type SeriesWindow,
+} from './calendar-series-read';
+import {
+  planOccurrenceChange,
+  SeriesWriteError,
+  type OccurrenceChangeInput,
+} from './calendar-series-write';
 import { DocumentReviewerGrant } from './entities/document-reviewer-grant.entity';
 import { isPasswordProtected, parseVaultMarkers } from './vault-markers.util';
 import { AssociationProduct } from './entities/association-product.entity';
@@ -320,6 +344,18 @@ import { type PublicMember, publicMemberAvatarUrl } from '../public/public-membe
 import type { NotificationType } from '../push/notification-client-floor';
 import { associationRefusal } from '../common/association-refusal-codes';
 import { associationNotFoundBody, eventNotFoundBody } from '../common/refusal-codes';
+import { assertEventEditBase, assertOwedDateNotOnSeries } from './event-edit-base';
+import { refusalBody } from '../common/refusal-body';
+import {
+  DEFAULT_PARTICIPATION_MODE,
+  PARTICIPATION_ERROR_CODES,
+} from '../event-participation/event-participation';
+import {
+  applyParticipationUpdate,
+  rearmMovedSessions,
+  rearmReminders,
+  settleRegistrationsAfterRuleChange,
+} from '../event-participation/participation-settings';
 
 const LOGO_MAX_BYTES = 2 * 1024 * 1024;
 
@@ -332,7 +368,31 @@ export interface AssociationPlacement {
   audiences: AudienceRuleDto[];
   firstAdmin?: FirstAdminDto;
 }
+/** What an accepted association request carries into the create transaction (`createFromRequest`). */
+interface RequestAcceptance {
+  requestId: string;
+  bdeId: string;
+  decider: MemberGranter;
+  firstAdminPermissions: number;
+}
 const ALLOWED_LOGO_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp']);
+
+/**
+ * What a `mayAct` / `mayActOnAny` question carries besides the flag.
+ *
+ * - `isGlobalAdmin`: the caller is a platform administrator. Alone it grants NOTHING inside an
+ *   association (owner, 2026-12-24: the admin seats themselves with the flag to act); it only means
+ *   something together with `platformAct`.
+ * - `platformAct`: the act is one of the platform-level acts the admin keeps without membership
+ *   (Lydia, archiving, seating a member, a payment delegation's receiver decision).
+ * - `withoutGoverningBde`: drop the parent-BDE super-admin tier (the act is the entity's own
+ *   members' - answers, vault, exports - or the platform's).
+ */
+export interface MayActOptions {
+  isGlobalAdmin?: boolean;
+  platformAct?: boolean;
+  withoutGoverningBde?: boolean;
+}
 
 /**
  * WHICH LOGO OF A LIST IS BEING WRITTEN.
@@ -445,6 +505,27 @@ export const CALENDAR_ERROR_CODES = {
   INVALID_END: 'CALENDAR_INVALID_END',
   END_BEFORE_START: 'CALENDAR_END_BEFORE_START',
 } as const;
+
+/**
+ * The Paris calendar date of an instant parameter, as SQL: a series is kept while its LAST day (a Paris
+ * date, migration 249) has not passed the window, whatever the hour of the cut.
+ */
+const PARIS_DATE_OF = (param: string) =>
+  `(CAST(${param} AS timestamptz) AT TIME ZONE 'Europe/Paris')::date`;
+
+/** The HTTP refusal of a rule or a session change: a typed code, never a sentence the client parses. */
+function seriesRefusal(err: unknown): never {
+  if (err instanceof RecurrenceError) {
+    throw new BadRequestException(associationRefusal(err.code, err.message));
+  }
+  if (err instanceof SeriesWriteError) {
+    if (err.code === 'OCCURRENCE_NOT_FOUND') {
+      throw new NotFoundException(associationRefusal(err.code));
+    }
+    throw new BadRequestException(associationRefusal(err.code));
+  }
+  throw err;
+}
 
 /**
  * One refusal per rule, built once rather than at each of its six call sites - create and update
@@ -880,6 +961,61 @@ export class AssociationsService {
     isGlobalAdmin: boolean,
     placement?: AssociationPlacement
   ) {
+    return this.createNew(dto, userId, isGlobalAdmin, placement);
+  }
+
+  /**
+   * THE CREATION AN ACCEPTED REQUEST MAKES (owner, 2026-12-24; association-creation-requests.service.ts).
+   *
+   * The same create path as {@link create} (slug, audience copied from the BDE, every rule the
+   * transaction judges), with what a request adds decided INSIDE its one transaction:
+   * - the BDE is a MANDATORY parent, asserted there to still be a BDE governing a space - never the
+   *   display-label fallback of a direct create;
+   * - the DECIDER is judged there: a holder of MANAGE_ASSO in that BDE, or a platform admin where the
+   *   BDE has no such holder at all (the rescue); anyone else is refused;
+   * - the request is claimed (`pending` -> `accepted`, with the new entity's id) in that same
+   *   transaction, so a refusal anywhere leaves the request pending and nothing half-made;
+   * - the requester must still exist and is seated as first admin with the kind's admin preset, the
+   *   DECIDER being the granter; the dependency journal names the decider as the actor.
+   */
+  async createFromRequest(
+    request: {
+      id: string;
+      requesterId: string;
+      name: string;
+      description: string | null;
+      logoUrl: string | null;
+      type: 'association' | 'list';
+      bdeId: string;
+    },
+    decider: MemberGranter,
+    firstAdminPermissions: number
+  ) {
+    this.logger.log(
+      `[create] request ${request.id} accepted by ${decider.userId.slice(0, 8)} for bde ${request.bdeId}`
+    );
+    const dto = {
+      name: request.name,
+      description: request.description ?? undefined,
+      logoUrl: request.logoUrl ?? undefined,
+      type: request.type,
+      parentAssociationId: request.bdeId,
+    } as CreateAssociationDto;
+    return this.createNew(dto, request.requesterId, false, undefined, {
+      requestId: request.id,
+      bdeId: request.bdeId,
+      decider,
+      firstAdminPermissions,
+    });
+  }
+
+  private async createNew(
+    dto: CreateAssociationDto,
+    userId: string,
+    isGlobalAdmin: boolean,
+    placement?: AssociationPlacement,
+    acceptance?: RequestAcceptance
+  ) {
     if (placement && !isGlobalAdmin) {
       this.logger.warn(`[create] placement refused: ${userId.slice(0, 8)} is not a platform admin`);
       throw platformAdminOnly();
@@ -906,7 +1042,8 @@ export class AssociationsService {
           logoUrl,
           userId,
           isGlobalAdmin,
-          placement
+          placement,
+          acceptance
         );
         this.logger.log(`[slug] derived ${candidate} from the name`);
         return saved;
@@ -1030,7 +1167,8 @@ export class AssociationsService {
     logoUrl: string | null,
     userId: string,
     isGlobalAdmin: boolean,
-    placement?: AssociationPlacement
+    placement?: AssociationPlacement,
+    acceptance?: RequestAcceptance
   ) {
     const asso = this.assoRepo.create({
       ...dto,
@@ -1042,7 +1180,7 @@ export class AssociationsService {
     // A parent the trigger refuses (a race with the check below, or a placement naming a parented
     // governor) reaches the client as the same typed 409 as every other dependency door (F6).
     return withDependencyRefusals(this.logger, `the creation of ${slug}`, () =>
-      this.insertAssociationTx(asso, dto, userId, isGlobalAdmin, placement)
+      this.insertAssociationTx(asso, dto, userId, isGlobalAdmin, placement, acceptance)
     );
   }
 
@@ -1056,16 +1194,21 @@ export class AssociationsService {
     dto: CreateAssociationDto,
     userId: string,
     isGlobalAdmin: boolean,
-    placement?: AssociationPlacement
+    placement?: AssociationPlacement,
+    acceptance?: RequestAcceptance
   ) {
     return this.assoRepo.manager.transaction(async (manager) => {
+      // An ACCEPTED REQUEST is judged first, under the request's row lock: still pending, and the
+      // decider still entitled (see `createFromRequest`).
+      const seat = acceptance ? await this.assertAcceptance(manager, acceptance) : null;
       const saved = await this.writeNewAssociation(
         manager,
         asso,
         dto,
         userId,
         isGlobalAdmin,
-        placement
+        placement,
+        acceptance && seat ? { acceptance, seat } : undefined
       );
       await assertNameFreeInSpace(manager, saved.id);
       return saved;
@@ -1079,7 +1222,11 @@ export class AssociationsService {
     dto: CreateAssociationDto,
     userId: string,
     isGlobalAdmin: boolean,
-    placement?: AssociationPlacement
+    placement?: AssociationPlacement,
+    accepted?: {
+      acceptance: RequestAcceptance;
+      seat: { granter: MemberGranter; standing: GranterStanding };
+    }
   ): Promise<Association> {
     // A second logo id the client NAMES is one the actor uploaded: cited under the delete drain's
     // lock before the row that stores it is written (ids are not secrets).
@@ -1088,7 +1235,9 @@ export class AssociationsService {
     }
     // Its base cotisation tag must never coincide with another association's tag names.
     await assertCotisationStemFree(manager, null, asso.slug);
-    const dependency = await this.resolveCreateDependency(manager, dto, userId, isGlobalAdmin);
+    const dependency = accepted
+      ? { parentId: accepted.acceptance.bdeId, labelId: null }
+      : await this.resolveCreateDependency(manager, dto, userId, isGlobalAdmin);
     asso.parentAssociationId = dependency.parentId;
     asso.displayParentAssociationId = dependency.labelId;
     const saved = await manager.save(asso);
@@ -1099,9 +1248,12 @@ export class AssociationsService {
         saved.id,
         null,
         dependency.parentId,
-        userId,
+        accepted ? accepted.acceptance.decider.userId : userId,
         'create'
       );
+    }
+    if (accepted) {
+      await this.sealAcceptance(manager, saved, accepted.acceptance, accepted.seat, userId);
     }
     if (placement) {
       // Only a platform admin reaches a placement (refused above otherwise).
@@ -1164,6 +1316,102 @@ export class AssociationsService {
       rules.map((r) => ({ associationId: saved.id, formation: r.formation, campus: r.campus }))
     );
     return saved;
+  }
+
+  /**
+   * Judges an accepted request INSIDE the create transaction and returns who grants the first admin's
+   * seat. The request row is locked and must still be pending; the BDE must still be a BDE governing
+   * a space; the decider must hold MANAGE_ASSO in it - or be a platform admin where it has no holder
+   * (the rescue, owner 2026-12-24: a platform admin acts inside an association only once seated,
+   * except to unblock a BDE nobody manages).
+   */
+  private async assertAcceptance(
+    manager: EntityManager,
+    acceptance: RequestAcceptance
+  ): Promise<{ granter: MemberGranter; standing: GranterStanding }> {
+    const { requestId, bdeId, decider } = acceptance;
+    const pending = (await manager.query(
+      `SELECT 1 FROM association_creation_requests WHERE id = $1 AND status = 'pending' FOR UPDATE`,
+      [requestId]
+    )) as unknown[];
+    if (pending.length === 0) {
+      this.logger.warn(`[create] request ${requestId} is not pending any more`);
+      throw new ConflictException(associationRefusal('ASSOCIATION_REQUEST_ALREADY_DECIDED'));
+    }
+    const governs = (await manager.query(
+      `SELECT 1 FROM associations a WHERE a.id = $1 AND a.type = 'association' AND NOT a.archived AND ${isBdeAssociationSql('a')}`,
+      [bdeId]
+    )) as unknown[];
+    if (governs.length === 0) {
+      this.logger.warn(`[create] request ${requestId}: bde ${bdeId} governs no space`);
+      throw new ConflictException(associationRefusal('ASSOCIATION_REQUEST_BDE_GONE'));
+    }
+    const holders = (await manager.query(
+      `SELECT "userId" FROM association_members
+        WHERE "associationId" = $1 AND (permissions & $2) <> 0`,
+      [bdeId, AssociationPermissionFlag.MANAGE_ASSO]
+    )) as { userId: string }[];
+    if (holders.some((h) => h.userId === decider.userId)) {
+      return {
+        granter: { userId: decider.userId, isGlobalAdmin: false },
+        standing: { isGlobalAdmin: false, isSuperAdminOf: true, ownPermissions: 0 },
+      };
+    }
+    if (decider.isGlobalAdmin && holders.length === 0) {
+      this.logger.warn(
+        `[create] request ${requestId}: platform rescue by ${decider.userId.slice(0, 8)}, bde ${bdeId} has no MANAGE_ASSO holder`
+      );
+      return {
+        granter: { userId: decider.userId, isGlobalAdmin: true },
+        standing: { isGlobalAdmin: true, isSuperAdminOf: false, ownPermissions: 0 },
+      };
+    }
+    this.logger.warn(
+      `[create] request ${requestId}: ${decider.userId.slice(0, 8)} may not decide for bde ${bdeId}`
+    );
+    throw new ForbiddenException(associationRefusal('ASSOCIATION_REQUEST_DECIDE_FORBIDDEN'));
+  }
+
+  /** The writes an accepted request adds once its entity row exists: seat the requester, claim the request. */
+  private async sealAcceptance(
+    manager: EntityManager,
+    saved: Association,
+    acceptance: RequestAcceptance,
+    seat: { granter: MemberGranter; standing: GranterStanding },
+    requesterId: string
+  ): Promise<void> {
+    const known = (await manager.query(`SELECT 1 FROM users WHERE id::text = $1 LIMIT 1`, [
+      requesterId,
+    ])) as unknown[];
+    if (known.length === 0) {
+      this.logger.warn(`[create] request ${acceptance.requestId}: the requester names no account`);
+      throw new BadRequestException({
+        statusCode: 400,
+        code: ADMIN_ASSOCIATION_ERROR.FIRST_ADMIN_UNKNOWN,
+        message: 'The requester names no account any more.',
+      });
+    }
+    await this.insertMembership(
+      manager,
+      saved,
+      { userId: requesterId, permissions: acceptance.firstAdminPermissions },
+      0,
+      seat.granter,
+      'create.request',
+      seat.standing
+    );
+    const claimed = (await manager.query(
+      `UPDATE association_creation_requests
+          SET status = 'accepted', "decidedBy" = $2, "decidedAt" = now(), "createdAssociationId" = $3
+        WHERE id = $1 AND status = 'pending' RETURNING id`,
+      [acceptance.requestId, acceptance.decider.userId, saved.id]
+    )) as unknown[];
+    if (claimed.length === 0) {
+      throw new ConflictException(associationRefusal('ASSOCIATION_REQUEST_ALREADY_DECIDED'));
+    }
+    this.logger.log(
+      `[create] ${saved.id} from request ${acceptance.requestId}: first admin ${requesterId.slice(0, 8)}, granted by ${acceptance.decider.userId.slice(0, 8)}`
+    );
   }
 
   /**
@@ -1307,7 +1555,8 @@ export class AssociationsService {
     member: { userId: string; permissions: number; role?: string },
     sortOrder: number,
     granter: MemberGranter,
-    what: string
+    what: string,
+    judgedStanding?: GranterStanding
   ): Promise<AssociationMember> {
     const permissions = writablePermissions(association.type, member.permissions);
     const ctx = { associationId: association.id, what };
@@ -1317,7 +1566,8 @@ export class AssociationsService {
       association.type,
       0,
       permissions,
-      what
+      what,
+      judgedStanding
     );
     await assertRosterStaysOnOneSide(manager, association.id, member.userId);
     const saved = await manager.save(
@@ -1331,6 +1581,10 @@ export class AssociationsService {
       })
     );
     logSuperAdminExcludedGrant(this.logger, standing, 0, permissions, ctx);
+    logPlatformAdminMemberWrite(this.logger, granter, 0, permissions, {
+      ...ctx,
+      targetUserId: member.userId,
+    });
     logInstitutionMemberWrite(
       this.logger,
       association.type,
@@ -1742,8 +1996,11 @@ export class AssociationsService {
    * @param actorUserId The caller, from `x-user-id`. Required: the point of the line is the name.
    * @param isGlobalAdmin The platform admin: the only caller who may delete an association that
    *   governs a space or has children (`assertMayReleaseDependents`).
+   * @param overrideCashiers A platform admin's explicit "delete anyway" past `LYDIA_CASHIERS_LIVE`,
+   *   honoured only when every owed cashier number is already flagged NOT confirmed (a Lydia that
+   *   can never confirm a removal); ignored for anyone else.
    */
-  async remove(id: string, actorUserId: string, isGlobalAdmin: boolean) {
+  async remove(id: string, actorUserId: string, isGlobalAdmin: boolean, overrideCashiers = false) {
     const [memberCount, eventCount, formCount] = await Promise.all([
       this.memberRepo.count({ where: { associationId: id } }),
       this.calendarRepo.count({ where: { associationId: id } }),
@@ -1785,8 +2042,14 @@ export class AssociationsService {
       // Lydia with nothing left to remove them, and a cashier step in flight would record on a row
       // the delete took - so the delete is refused, typed, until neither holds (review of the 1.7.1
       // flip). Read under the association's lock, with the same rows the cascade would take.
-      const liveCashiers = await this.refuseOnCashierDebt(manager, id, 'DELETE');
-      this.sayCashiersKeptAtLydia(id, 'deleted', liveCashiers);
+      const override = overrideCashiers && isGlobalAdmin;
+      if (overrideCashiers && !isGlobalAdmin) {
+        this.logger.warn(
+          `[ASSO] DELETE ${sanitizeLog(id)}: the cashier override is a platform admin's, ignored`
+        );
+      }
+      const liveCashiers = await this.refuseOnCashierDebt(manager, id, 'DELETE', null, override);
+      this.sayCashiersKeptAtLydia(id, 'deleted', liveCashiers, actorUserId);
       // Every arm is cast to text: these columns are uuid in some tables and varchar in others, and
       // a UNION of the two is a type error that failed the whole delete.
       // The stored images and vault documents this association owns, read BEFORE the rows go and
@@ -2264,7 +2527,7 @@ export class AssociationsService {
     targetUserId: string,
     role: string | undefined,
     permissions: number | undefined,
-    opts: { granter: MemberGranter; bypassLastAdmin?: boolean }
+    opts: { granter: MemberGranter; bypassLastAdmin?: boolean; viaBde?: boolean }
   ) {
     const membership = await this.memberRepo.findOne({
       where: { associationId, userId: targetUserId },
@@ -2272,6 +2535,12 @@ export class AssociationsService {
     if (!membership) {
       throw new NotFoundException(associationRefusal('MEMBER_NOT_FOUND'));
     }
+    const needsRecoveryCount = await this.platformAdminScopeNeedsCount(
+      opts.granter,
+      associationId,
+      targetUserId,
+      opts.viaBde === true
+    );
     const kind = await this.kindOf(associationId);
     // Judged against the stored bitmask seen through the same kind filter, so a right the SERVER
     // strips from a kind that sells nothing is never counted as the granter's change.
@@ -2321,6 +2590,9 @@ export class AssociationsService {
       associationId,
       'updateMemberRole',
       async (members) => {
+        if (needsRecoveryCount) {
+          await this.assertPlatformRecovery(members, opts.granter, associationId, targetUserId);
+        }
         if (guarded) await this.assertNotLastManagerLost(members, associationId, 'demotion');
         return members.update({ id: membership.id, permissions: membership.permissions }, changes);
       }
@@ -2344,6 +2616,11 @@ export class AssociationsService {
         what: 'updateMemberRole',
       });
     }
+    logPlatformAdminMemberWrite(this.logger, opts.granter, before, permissions ?? before, {
+      associationId,
+      targetUserId,
+      what: 'updateMemberRole',
+    });
     logInstitutionMemberWrite(
       this.logger,
       kind,
@@ -2361,6 +2638,83 @@ export class AssociationsService {
   }
 
   /**
+   * What a platform admin may write on a roster WITHOUT being its member manager: seat themself or
+   * recover an association with no member manager (`platformAdminMemberScope`, owner 2026-12-24).
+   * Anyone else is judged by the route guard and the ceiling, so this is a no-op for them - and for
+   * the BDE tier (`viaBde`), judged independently of the admin flag: an admin who is ALSO the parent
+   * BDE's super-admin manages the child's roster through that tier, like a plain BDE super-admin.
+   * Settles the cheap answers here (own row, own target) and returns true when only the zero-holder
+   * count can still allow the write: that count is read under the member lock
+   * (`assertPlatformRecovery`), never before it. Refused with the typed 403
+   * `PLATFORM_ADMIN_ELEVATION_REQUIRED`, logged.
+   */
+  private async platformAdminScopeNeedsCount(
+    granter: MemberGranter,
+    associationId: string,
+    targetUserId: string,
+    viaBde: boolean,
+    lydiaRescue = false
+  ): Promise<boolean> {
+    if (!granter.isGlobalAdmin) return false;
+    // Everything Lydia is a platform rescue (owner, 2026-12-24): removing the Lydia Responsable,
+    // confirmed by typing, needs no seat. Only THAT member: any other target is judged below.
+    if (
+      lydiaRescue &&
+      (await this.isLydiaResponsable(this.memberRepo.manager, associationId, targetUserId))
+    ) {
+      this.logger.debug(
+        `[MEMBER-AUDIT] platform admin roster write association=${associationId.slice(0, 8)} scope=lydia-rescue`
+      );
+      return false;
+    }
+    if (viaBde) {
+      this.logger.debug(
+        `[MEMBER-AUDIT] platform admin roster write association=${associationId.slice(0, 8)} scope=bde-tier`
+      );
+      return false;
+    }
+    const own = await this.memberRepo.findOne({
+      where: { associationId, userId: granter.userId },
+    });
+    const holdsAsMember =
+      ((own?.permissions ?? 0) & AssociationPermissionFlag.MANAGE_MEMBERS) !== 0;
+    const scope = platformAdminMemberScope({
+      granterUserId: granter.userId,
+      targetUserId,
+      holdsManageMembersAsMember: holdsAsMember,
+      manageMembersHolders: Number.POSITIVE_INFINITY,
+    });
+    this.logger.debug(
+      `[MEMBER-AUDIT] platform admin roster write association=${associationId.slice(0, 8)} scope=${scope ?? 'recovery-pending'}`
+    );
+    return scope === null;
+  }
+
+  /** The zero-holder half of the platform admin's scope, read on the locked repository. */
+  private async assertPlatformRecovery(
+    members: Repository<AssociationMember>,
+    granter: MemberGranter,
+    associationId: string,
+    targetUserId: string
+  ): Promise<void> {
+    const holders = await this.manageMembersCount(members, associationId);
+    const scope = platformAdminMemberScope({
+      granterUserId: granter.userId,
+      targetUserId,
+      holdsManageMembersAsMember: false,
+      manageMembersHolders: holders,
+    });
+    this.logger.debug(
+      `[MEMBER-AUDIT] platform admin roster write association=${associationId.slice(0, 8)} holders=${holders} scope=${scope ?? 'refused'}`
+    );
+    if (scope) return;
+    this.logger.warn(
+      `[MEMBER-AUDIT] platform admin roster write refused: association=${associationId} is neither a seating of oneself nor a recovery`
+    );
+    throw new ForbiddenException(associationRefusal(PLATFORM_ADMIN_MEMBER_WRITE_ELEVATION));
+  }
+
+  /**
    * Removes a member from the association. Blocks removal of the last admin, unless bypassLastAdmin
    * is true (global admin or BDE). HELD TO THE GRANT CEILING like a revocation: removing a member
    * takes away every flag it holds, and a remover that could part with a member above its own rights
@@ -2375,6 +2729,8 @@ export class AssociationsService {
     opts: {
       granter: MemberGranter;
       bypassLastAdmin?: boolean;
+      /** The caller governs this association through its parent BDE (judged apart from the admin tier). */
+      viaBde?: boolean;
       /**
        * A PLATFORM ADMIN confirmed, by typing it, that the Lydia Responsable removed keeps their
        * number's rights at Lydia until it is removed (owner, 2026-11-20). Ignored for anyone else.
@@ -2388,6 +2744,13 @@ export class AssociationsService {
     if (!membership) {
       throw new NotFoundException(associationRefusal('MEMBER_NOT_FOUND'));
     }
+    const needsRecoveryCount = await this.platformAdminScopeNeedsCount(
+      opts.granter,
+      associationId,
+      targetUserId,
+      opts.viaBde === true,
+      opts.lydiaResponsableAcknowledged === true
+    );
     // LEAVING (the "Quitter" button, `leaveAssociation`): the ceiling judges a write on SOMEONE
     // ELSE; removing oneself writes no right onto anyone. Only the last-member-manager guard below
     // can refuse it.
@@ -2415,6 +2778,9 @@ export class AssociationsService {
     // since its read is not the one the ceiling judged. The guard and the delete are ONE step under
     // the association's lock: two managers leaving at once would otherwise both count two.
     const deleted = await this.underMemberLock(associationId, 'removeMember', async (members) => {
+      if (needsRecoveryCount) {
+        await this.assertPlatformRecovery(members, opts.granter, associationId, targetUserId);
+      }
       if (guarded) await this.assertNotLastManagerLost(members, associationId, 'removal');
       // Under the SAME association lock a hand-over's record takes: a Responsable is never removed
       // between the hand-over's checks and its record (owner, 2026-11-19).
@@ -2435,6 +2801,12 @@ export class AssociationsService {
         message: 'This member changed meanwhile, retry.',
       });
     }
+    // The admin's own seat removal (leaving) is journaled like any other platform-admin member write.
+    logPlatformAdminMemberWrite(this.logger, opts.granter, membership.permissions, 0, {
+      associationId,
+      targetUserId,
+      what: leaving ? 'leaveAssociation' : 'removeMember',
+    });
     if (!leaving) {
       logInstitutionMemberWrite(
         this.logger,
@@ -2464,6 +2836,28 @@ export class AssociationsService {
   }
 
   /**
+   * Whether `userId` holds the live, CONFIRMED Responsable row of the association's MANAGED
+   * Business - the hand-over's own predicate. ONE question, asked by the hand-over rule and by the
+   * platform admin's Lydia rescue (`platformAdminScopeNeedsCount`).
+   */
+  private async isLydiaResponsable(
+    manager: EntityManager,
+    associationId: string,
+    userId: string
+  ): Promise<boolean> {
+    const rows = (await manager.query(
+      `SELECT 1 FROM lydia_cashiers c
+         JOIN associations a ON a.id = c."associationId"
+         ${bridgeJoinSql('a', 'b')}
+        WHERE c."associationId" = $1 AND c."userId" = $2 AND c.role = 'responsable'
+          AND c."removedAt" IS NULL AND c."confirmedAt" IS NOT NULL
+          AND c."vendorToken" = ${managedVendorTokenSql('a', 'b')}`,
+      [associationId, userId]
+    )) as unknown[];
+    return rows.length > 0;
+  }
+
+  /**
    * A LYDIA RESPONSABLE DOES NOT LEAVE BEFORE HANDING OVER (owner, 2026-11-19: "il doit d'abord passer
    * la main lui-meme"). While the hand-over is on, removing the membership of the person holding the
    * live, CONFIRMED Responsable row of the association's MANAGED Business - the hand-over's own
@@ -2484,16 +2878,7 @@ export class AssociationsService {
   ): Promise<void> {
     if (!this.responsableHandoverEnabled()) return;
     const leaving = how.leaving;
-    const rows = (await manager.query(
-      `SELECT 1 FROM lydia_cashiers c
-         JOIN associations a ON a.id = c."associationId"
-         ${bridgeJoinSql('a', 'b')}
-        WHERE c."associationId" = $1 AND c."userId" = $2 AND c.role = 'responsable'
-          AND c."removedAt" IS NULL AND c."confirmedAt" IS NOT NULL
-          AND c."vendorToken" = ${managedVendorTokenSql('a', 'b')}`,
-      [associationId, userId]
-    )) as unknown[];
-    if (rows.length === 0) return;
+    if (!(await this.isLydiaResponsable(manager, associationId, userId))) return;
     if (how.adminAcknowledged) {
       this.logger.error(
         `removeMember on association ${sanitizeLog(associationId)}: a platform admin removed the ` +
@@ -2520,10 +2905,12 @@ export class AssociationsService {
    * it is `removeMember` with the caller as both remover and removed: no ceiling, and no BDE
    * bypass of the last-manager guard (a leaver speaks for itself, not as a BDE).
    */
-  async leaveAssociation(associationId: string, userId: string) {
-    this.logger.debug(`leaveAssociation: association=${associationId} user=${userId.slice(0, 8)}`);
+  async leaveAssociation(associationId: string, userId: string, isGlobalAdmin = false) {
+    this.logger.debug(
+      `leaveAssociation: association=${associationId} user=${userId.slice(0, 8)} admin=${isGlobalAdmin}`
+    );
     return this.removeMember(associationId, userId, {
-      granter: { userId, isGlobalAdmin: false },
+      granter: { userId, isGlobalAdmin },
     });
   }
 
@@ -2554,7 +2941,8 @@ export class AssociationsService {
     kind: Association['type'] | null,
     before: number,
     after: number,
-    what: string
+    what: string,
+    judgedStanding?: GranterStanding
   ): Promise<GranterStanding> {
     // An institution's BDE-only flags are the platform admin's alone, holder or not (2026-12-02):
     // judged first, so the refusal names that rule and not the ceiling.
@@ -2566,7 +2954,9 @@ export class AssociationsService {
       after,
       { associationId, what }
     );
-    const standing = await this.granterStanding(granter, associationId);
+    // A caller that judged the granter itself inside an open transaction (an accepted request: the
+    // new row is invisible to a read outside it) hands the standing over.
+    const standing = judgedStanding ?? (await this.granterStanding(granter, associationId));
     const ceiling = grantCeiling(standing);
     this.logger.debug(
       `[MEMBER-CEILING] ${what} association=${associationId.slice(0, 8)} admin=${standing.isGlobalAdmin} superAdmin=${standing.isSuperAdminOf} ceiling=${ceiling}`
@@ -2800,6 +3190,11 @@ export class AssociationsService {
       kind: e.kind ?? AssociationCalendarEventKind.Event,
       presentation: e.presentation ?? AssociationCalendarEventPresentation.Association,
       linkedFormId: e.linkedFormId ?? null,
+      // The series rule, NULL on a single event (migration 249): `calendar-series-read.ts` turns it
+      // into sessions on the routes that serve them.
+      recurrence: readStoredRule(e.recurrence),
+      participationMode: e.participationMode ?? DEFAULT_PARTICIPATION_MODE,
+      participantLimit: e.participantLimit ?? null,
       status: e.status ?? AssociationCalendarEventStatus.Pending,
       validatedAt: e.validatedAt
         ? (e.validatedAt instanceof Date ? e.validatedAt : new Date(e.validatedAt)).toISOString()
@@ -2822,6 +3217,110 @@ export class AssociationsService {
         logoUrl: co.association?.logoUrl ?? null,
       })),
     };
+  }
+
+  /**
+   * Re-plans the reminders of the sessions an exception write just changed on the public reading
+   * (`rearmMovedSessions`), inside the write's own transaction. A single event has no session.
+   */
+  private async rearmSessionsAfter(
+    manager: EntityManager,
+    ev: AssociationCalendarEvent,
+    before: readonly SeriesException[]
+  ): Promise<void> {
+    if (!readStoredRule(ev.recurrence)) return;
+    const after = (await this.loadSeriesExceptions([ev.id], manager)).get(ev.id) ?? [];
+    await rearmMovedSessions(
+      manager,
+      {
+        id: ev.id,
+        startsAt: ev.startsAt instanceof Date ? ev.startsAt : new Date(ev.startsAt),
+        endsAt: ev.endsAt ? (ev.endsAt instanceof Date ? ev.endsAt : new Date(ev.endsAt)) : null,
+        recurrence: ev.recurrence,
+      },
+      before,
+      after
+    );
+  }
+
+  /** The stored exceptions of these series, by event: what `serveSeries` needs to count sessions. */
+  private async loadSeriesExceptions(
+    eventIds: string[],
+    manager: EntityManager = this.calendarRepo.manager
+  ): Promise<Map<string, SeriesException[]>> {
+    const byEvent = new Map<string, SeriesException[]>();
+    if (eventIds.length === 0) return byEvent;
+    const rows = await manager
+      .getRepository(AssociationCalendarEventException)
+      .find({ where: { eventId: In(eventIds) } });
+    for (const r of rows) {
+      const list = byEvent.get(r.eventId) ?? [];
+      list.push({
+        originalStart: r.originalStart,
+        scope: r.scope,
+        cancelled: r.cancelled,
+        title: r.title,
+        description: r.description,
+        shiftMinutes: r.shiftMinutes,
+        durationMinutes: r.durationMinutes,
+        moveStatus: r.moveStatus,
+        moveRejectionReason: r.moveRejectionReason,
+      });
+      byEvent.set(r.eventId, list);
+    }
+    return byEvent;
+  }
+
+  /**
+   * Turns the rows a read query returned into what the route promised (`calendar-series-read.ts`):
+   * one query for the exceptions of the series among them, and none when there is no series (the
+   * common case costs nothing).
+   */
+  private async serveSeries<T extends { id: string; recurrence?: RecurrenceRule | null }>(
+    rows: T[],
+    window: SeriesWindow,
+    mode: SeriesReadMode,
+    /** The reader may see pending work (the proposer's and validator's views): pending moves are applied, flagged. */
+    showPendingMoves = false
+  ): Promise<T[]> {
+    const seriesIds = rows.filter((r) => r.recurrence).map((r) => r.id);
+    if (seriesIds.length === 0) return rows;
+    this.logger.debug(
+      `[AGENDA] ${seriesIds.length} series served as ${mode} among ${rows.length} row(s)`
+    );
+    const byEvent = await this.loadSeriesExceptions(seriesIds);
+    return applySeries(
+      rows as unknown as Parameters<typeof applySeries>[0],
+      (id) => byEvent.get(id) ?? [],
+      window,
+      mode,
+      showPendingMoves,
+      (id) =>
+        this.logger.error(
+          `[AGENDA] the rule of series ${sanitizeLog(id.slice(0, 8))} is unreadable: served as its first session`
+        )
+    ) as unknown as T[];
+  }
+
+  /**
+   * The rule of a write, cleaned, or a typed 400. A break cannot repeat: it is a school-wide band the
+   * BDE draws by hand, and a series of bands would be a calendar of its own.
+   */
+  private seriesRuleForWrite(
+    raw: unknown,
+    startsAt: Date,
+    kind: AssociationCalendarEventKind
+  ): RecurrenceRule {
+    this.logger.debug(`[AGENDA] series rule asked (kind=${sanitizeLog(kind)})`);
+    if (kind === AssociationCalendarEventKind.Break) {
+      throw new BadRequestException(associationRefusal('RECURRENCE_NOT_FOR_BREAK'));
+    }
+    try {
+      return normaliseRecurrence(raw, startsAt);
+    } catch (err) {
+      this.logger.debug(`[AGENDA] series rule refused: ${sanitizeLog(String(err))}`);
+      return seriesRefusal(err);
+    }
   }
 
   /** Forms under this association (optional link from calendar event editor). */
@@ -3046,7 +3545,13 @@ export class AssociationsService {
     associationId: string,
     fromIso?: string,
     toIso?: string,
-    opts?: { includePending?: boolean; includeRejected?: boolean; viewer?: CalendarViewer }
+    opts?: {
+      includePending?: boolean;
+      includeRejected?: boolean;
+      viewer?: CalendarViewer;
+      /** How a recurring event is served (`calendar-series-read.ts`); `next` is what an older build reads. */
+      occurrences?: SeriesReadMode;
+    }
   ) {
     await this.findById(associationId);
     if (this.isAnonymousAgendaRead(associationId, opts?.viewer)) return [];
@@ -3072,12 +3577,20 @@ export class AssociationsService {
     if (opts?.includeRejected) statuses.push(AssociationCalendarEventStatus.Rejected);
     qb.andWhere('e.status IN (:...statuses)', { statuses });
     if (promoCutoff) {
-      qb.andWhere('e.startsAt >= :promoCutoff::timestamptz', { promoCutoff });
+      // A series that began before the cutoff may still run past it: its sessions are cut one by one.
+      qb.andWhere(
+        `(e.startsAt >= :promoCutoff::timestamptz OR e.recurrenceUntil >= ${PARIS_DATE_OF(':promoCutoff')})`,
+        { promoCutoff }
+      );
     }
     this.restrictToViewerSpaces(qb, opts?.viewer);
     if (fromIso?.trim()) {
-      // Include multi-day events that started before `from` but end within or after the window.
-      qb.andWhere('COALESCE(e.endsAt, e.startsAt) >= :from', { from: new Date(fromIso) });
+      // Include multi-day events that started before `from` but end within or after the window, and
+      // a series that began before `from` but still has a session on or after it.
+      qb.andWhere(
+        `(COALESCE(e.endsAt, e.startsAt) >= :from OR e.recurrenceUntil >= ${PARIS_DATE_OF(':from')})`,
+        { from: new Date(fromIso) }
+      );
     }
     if (toIso?.trim()) {
       qb.andWhere('e.startsAt <= :to', { to: new Date(toIso) });
@@ -3096,8 +3609,18 @@ export class AssociationsService {
         neutralEventColor: neutralColourOfRow(e, owner?.neutralEventColor),
       };
     });
+    const sessions = await this.serveSeries(
+      serialized,
+      {
+        from: fromIso?.trim() ? new Date(fromIso) : null,
+        to: toIso?.trim() ? new Date(toIso) : null,
+        notBefore: promoCutoff ? new Date(promoCutoff) : null,
+      },
+      opts?.occurrences ?? 'next',
+      opts?.includePending === true
+    );
     // THIS association's own agenda: a neutral event of it is not listed to a non-steward at all.
-    return this.presentEventsToViewer(serialized, opts?.viewer, associationId);
+    return this.presentEventsToViewer(sessions, opts?.viewer, associationId);
   }
 
   /**
@@ -3998,12 +4521,20 @@ export class AssociationsService {
    * `withoutGoverningBde` drops the middle tier for the ONE act that must be the entity's own
    * people's or the platform administrator's: accepting a payment delegation on its behalf (owner,
    * 2026-11-02) - a BDE governing the receiver does not commit its Lydia account for it.
+   *
+   * THE PLATFORM ADMINISTRATOR DOES NOT ACT INSIDE AN ASSOCIATION WITHOUT MEMBERSHIP (owner,
+   * 2026-12-24, `decisions/2026-12-24/a-platform-admin-acts-in-an-association-only-once-seated.md`): `isGlobalAdmin` is
+   * honoured ONLY with `platformAct: true`, which a caller passes for the few platform-level acts
+   * the admin keeps (Lydia, archiving, seating a member). Everything else is judged on the admin's
+   * own membership row: the admin seats themselves with the flag first, a visible and journaled
+   * act. A caller passing `isGlobalAdmin` alone therefore gets the member answer, which is why the
+   * many call sites that forward it did not need to change.
    */
   async mayAct(
     userId: string,
     associationId: string,
     flag: AssociationPermissionFlag,
-    opts?: { isGlobalAdmin?: boolean; withoutGoverningBde?: boolean }
+    opts?: MayActOptions
   ): Promise<boolean> {
     if ((flag & ANY_TYPE_EXCLUDED_FLAGS) !== 0) {
       const kind = await this.kindOf(associationId);
@@ -4014,7 +4545,7 @@ export class AssociationsService {
         return false;
       }
     }
-    if (opts?.isGlobalAdmin) return true;
+    if (opts?.isGlobalAdmin && opts.platformAct) return true;
     if (
       !opts?.withoutGoverningBde &&
       (flag & SUPER_ADMIN_EXCLUDED_FLAGS) === 0 &&
@@ -4044,7 +4575,7 @@ export class AssociationsService {
     userId: string | undefined,
     associationIds: string[],
     flag: AssociationPermissionFlag,
-    opts?: { isGlobalAdmin?: boolean; withoutGoverningBde?: boolean }
+    opts?: MayActOptions
   ): Promise<Set<string>> {
     return (await this.actOnAny(userId, associationIds, flag, opts)).granted;
   }
@@ -4093,7 +4624,7 @@ export class AssociationsService {
     userId: string | undefined,
     associationIds: string[],
     flag: AssociationPermissionFlag,
-    opts?: { isGlobalAdmin?: boolean; withoutGoverningBde?: boolean }
+    opts?: MayActOptions
   ): Promise<{
     granted: Set<string>;
     rows: { associationId: string; permissions: number }[];
@@ -4118,7 +4649,7 @@ export class AssociationsService {
         if (unique.length === 0) return none;
       }
     }
-    if (opts?.isGlobalAdmin) return { granted: new Set(unique), rows: [] };
+    if (opts?.isGlobalAdmin && opts.platformAct) return { granted: new Set(unique), rows: [] };
     if (!userId) return none;
 
     // The super-admin tier is scoped per association too: the associations among `unique` that a BDE
@@ -4164,7 +4695,12 @@ export class AssociationsService {
     const qb = this.calendarRepo
       .createQueryBuilder('e')
       .innerJoin(Association, 'a', 'a.id = e.associationId')
-      .where('e.status = :pending', { pending: AssociationCalendarEventStatus.Pending })
+      .where(
+        `(e.status = :pending OR (e.recurrence IS NOT NULL AND e.status = 'validated' AND EXISTS (
+          SELECT 1 FROM association_calendar_event_exceptions x
+          WHERE x.event_id = e.id AND x.move_status = 'pending')))`,
+        { pending: AssociationCalendarEventStatus.Pending }
+      )
       .orderBy('e.startsAt', 'ASC');
 
     const governs = holdsBdeAgendaRightOverSql(':pendingViewer', 'e."associationId"');
@@ -4205,6 +4741,9 @@ export class AssociationsService {
       .addSelect('e.presentation', 'presentation')
       .addSelect('e.reachPublic', 'reachPublic')
       .addSelect('e.reachSpaces', 'reachSpaces')
+      .addSelect('e.recurrence', 'recurrence')
+      .addSelect('e.participationMode', 'participationMode')
+      .addSelect('e.participantLimit', 'participantLimit')
       .addSelect('a.name', 'associationName')
       .addSelect('a.slug', 'associationSlug')
       .addSelect('a.color', 'associationColor')
@@ -4213,6 +4752,9 @@ export class AssociationsService {
       .addSelect(opts?.isGlobalAdmin ? 'true' : governs, 'canValidate')
       .getRawMany();
 
+    const movesByEvent = await this.loadSeriesExceptions(
+      rows.filter((r: Record<string, unknown>) => r.recurrence).map((r) => r.id as string)
+    );
     const serialized = rows.map((r: Record<string, unknown>) => {
       const base = this.serializeCalendarEvent({
         id: r.id as string,
@@ -4237,6 +4779,11 @@ export class AssociationsService {
         presentation: this.rawPresentation(r.presentation),
         reachPublic: (r.reachPublic as AssociationCalendarEvent['reachPublic']) ?? null,
         reachSpaces: (r.reachSpaces as AssociationCalendarEvent['reachSpaces']) ?? null,
+        recurrence: readStoredRule(r.recurrence),
+        recurrenceUntil: null,
+        participationMode:
+          (r.participationMode as AssociationCalendarEvent['participationMode']) ?? 'none',
+        participantLimit: (r.participantLimit as number | null) ?? null,
       });
       return {
         ...base,
@@ -4250,6 +4797,12 @@ export class AssociationsService {
         ),
         // `=== true` and nothing looser: a driver answering 't' must not widen the button.
         canValidate: r.canValidate === true,
+        // The moved sessions of a series that wait for an answer (the series itself may be validated).
+        pendingMoves: pendingMovesOf(
+          { startsAt: r.startsAt as Date, endsAt: (r.endsAt as Date | null) ?? null },
+          readStoredRule(r.recurrence),
+          movesByEvent.get(r.id as string) ?? []
+        ),
       };
     });
     // Any member with a flag sees their association's queue; only its stewards see who files a
@@ -4433,6 +4986,8 @@ export class AssociationsService {
       spaceReader?: boolean;
       /** Keep only this event: `findCalendarEventForViewer`'s one-row read through the agenda's rules. */
       eventId?: string;
+      /** How a recurring event is served (`calendar-series-read.ts`); `next` is what an older build reads. */
+      occurrences?: SeriesReadMode;
     }
   ) {
     // FAIL CLOSED (review of #4342): `spaceReader` lifts the anonymous restriction, so without BOTH
@@ -4471,10 +5026,16 @@ export class AssociationsService {
       .createQueryBuilder('e')
       .innerJoin(Association, 'a', 'a.id = e.associationId')
       // Overlap condition: event starts before window end AND ends (or starts) within/after window.
-      .where('e.startsAt <= :to AND COALESCE(e.endsAt, e.startsAt) >= :from', { from, to })
+      .where(
+        `e.startsAt <= :to AND (COALESCE(e.endsAt, e.startsAt) >= :from OR e.recurrenceUntil >= ${PARIS_DATE_OF(':from')})`,
+        { from, to }
+      )
       .orderBy('e.startsAt', 'ASC');
     if (promoCutoff) {
-      qb.andWhere('e.startsAt >= :promoCutoff::timestamptz', { promoCutoff });
+      qb.andWhere(
+        `(e.startsAt >= :promoCutoff::timestamptz OR e.recurrenceUntil >= ${PARIS_DATE_OF(':promoCutoff')})`,
+        { promoCutoff }
+      );
     }
     this.restrictToViewerSpaces(qb, opts?.viewer);
     this.restrictToSelection(qb, opts?.selection);
@@ -4513,6 +5074,7 @@ export class AssociationsService {
       .addSelect('e.createdAt', 'createdAt')
       .addSelect('e.kind', 'kind')
       .addSelect('e.linkedFormId', 'linkedFormId')
+      .addSelect('e.recurrence', 'recurrence')
       .addSelect('e.status', 'status')
       .addSelect('e.validatedAt', 'validatedAt')
       .addSelect('e.validatedBy', 'validatedBy')
@@ -4521,6 +5083,8 @@ export class AssociationsService {
       .addSelect('e.presentation', 'presentation')
       .addSelect('e.reachPublic', 'reachPublic')
       .addSelect('e.reachSpaces', 'reachSpaces')
+      .addSelect('e.participationMode', 'participationMode')
+      .addSelect('e.participantLimit', 'participantLimit')
       .addSelect('a.name', 'associationName')
       .addSelect('a.slug', 'associationSlug')
       .addSelect('a.color', 'associationColor')
@@ -4558,6 +5122,11 @@ export class AssociationsService {
           presentation: this.rawPresentation(r.presentation),
           reachPublic: (r.reachPublic as AssociationCalendarEvent['reachPublic']) ?? null,
           reachSpaces: (r.reachSpaces as AssociationCalendarEvent['reachSpaces']) ?? null,
+          recurrence: readStoredRule(r.recurrence),
+          recurrenceUntil: null,
+          participationMode:
+            (r.participationMode as AssociationCalendarEvent['participationMode']) ?? 'none',
+          participantLimit: (r.participantLimit as number | null) ?? null,
         },
         coOwnerMap.get(r.id as string) ?? []
       );
@@ -4573,9 +5142,15 @@ export class AssociationsService {
         ),
       };
     });
+    const sessions = await this.serveSeries(
+      serialized,
+      { from, to, notBefore: promoCutoff ? new Date(promoCutoff) : null },
+      opts?.occurrences ?? 'next',
+      opts?.includePending === true
+    );
     // The anonymous `.ics` passes no viewer and so reads every neutral event masked; a filter on one
     // association is that association's own agenda.
-    return this.presentEventsToViewer(serialized, opts?.viewer, aid);
+    return this.presentEventsToViewer(sessions, opts?.viewer, aid);
   }
 
   /**
@@ -4587,12 +5162,14 @@ export class AssociationsService {
    */
   async findCalendarEventForViewer(
     eventId: string,
-    opts: { includePending: boolean; viewer: CalendarViewer }
+    opts: { includePending: boolean; viewer: CalendarViewer },
+    /** A session of a series (`t<ms>`, from a notification or a link): that session is returned, not the next one. */
+    occurrenceKey?: string
   ) {
     this.logger.debug(`[AGENDA] one event ${sanitizeLog(eventId.slice(0, 8))} asked by id`);
     const row = await this.calendarRepo.findOne({
       where: { id: eventId },
-      select: { id: true, startsAt: true },
+      select: { id: true, startsAt: true, recurrenceUntil: true },
     });
     if (!row) {
       this.logger.debug(`[AGENDA] event ${sanitizeLog(eventId.slice(0, 8))} is gone`);
@@ -4602,6 +5179,34 @@ export class AssociationsService {
     // would miss a row whose fraction is cut. 1 ms either side is wider than the cut and narrower
     // than anything else, and `eventId` keeps the one row.
     const ms = row.startsAt.getTime();
+    if (row.recurrenceUntil) {
+      // A SERIES: its first session may be cancelled or moved, so the window is the series' own span
+      // (or the week around the named session), never the first instant alone.
+      const original = occurrenceKey ? parseOccurrenceKey(occurrenceKey) : null;
+      const week = 8 * 24 * 60 * 60 * 1000;
+      const from = original ? original.getTime() - week : ms - 1;
+      const to = original
+        ? original.getTime() + week
+        : new Date(`${String(row.recurrenceUntil)}T23:59:59Z`).getTime() + 24 * 60 * 60 * 1000;
+      const sessions = await this.listAggregatedCalendarFeed(
+        new Date(from).toISOString(),
+        new Date(to).toISOString(),
+        undefined,
+        { ...opts, eventId, occurrences: original ? 'expand' : 'next' }
+      );
+      const hit =
+        sessions.find(
+          (e) =>
+            e.id === eventId &&
+            (!original || (e as { occurrenceKey?: string }).occurrenceKey === occurrenceKey)
+        ) ?? null;
+      if (!hit) {
+        this.logger.debug(
+          `[AGENDA] series ${sanitizeLog(eventId.slice(0, 8))} has no such session to show its asker`
+        );
+      }
+      return hit;
+    }
     const shown = await this.listAggregatedCalendarFeed(
       new Date(ms - 1).toISOString(),
       new Date(ms + 1).toISOString(),
@@ -4633,7 +5238,9 @@ export class AssociationsService {
     eventTitle: string,
     action: 'validated' | 'updated' | 'deleted' | 'rejected',
     rejectionReason?: string,
-    eventId?: string
+    eventId?: string,
+    /** Set when the answer is about ONE moved session of a series: the session's original instant. */
+    occurrence?: Date
   ): Promise<void> {
     // NEVER REJECTS: every caller fires it with `void` after the write it reports has committed, and
     // a rejection nobody awaits is an unhandled one - which ends the process under bun. A failure is
@@ -4646,7 +5253,8 @@ export class AssociationsService {
         eventTitle,
         action,
         rejectionReason,
-        eventId
+        eventId,
+        occurrence
       );
     } catch (err) {
       this.logger.warn(
@@ -4663,7 +5271,8 @@ export class AssociationsService {
     eventTitle: string,
     action: 'validated' | 'updated' | 'deleted' | 'rejected',
     rejectionReason?: string,
-    eventId?: string
+    eventId?: string,
+    occurrence?: Date
   ): Promise<void> {
     const members = await this.memberRepo.find({
       where: { associationId },
@@ -4681,16 +5290,29 @@ export class AssociationsService {
       actorId,
       // The rejection reason is the one thing a reader cannot reconstruct from the title, so it
       // travels with it rather than being dropped for the sake of a tidy column.
-      text:
-        action === 'rejected' && rejectionReason
-          ? `${eventTitle}
+      text: (() => {
+        // A moved session's answer names the session (data, not a sentence): "Theatre - 26/10"; the
+        // bell row words it from `meta.occurrenceStart` in the reader's own locale.
+        const title = occurrence ? `${eventTitle} - ${parisDayMonth(occurrence)}` : eventTitle;
+        return action === 'rejected' && rejectionReason
+          ? `${title}
 ${rejectionReason}`
-          : eventTitle,
+          : title;
+      })(),
       // A validated or updated event still exists: the row and the push name it so the tap opens it
       // (`meta.eventId`, `socialDeepLink`). A refused or deleted one has no detail: the agenda.
-      ...(eventId && (action === 'validated' || action === 'updated')
-        ? { meta: { eventId }, pushData: { associationId, action, eventId } }
-        : { pushData: { associationId, action } }),
+      ...(occurrence
+        ? {
+            meta: {
+              ...(eventId ? { eventId } : {}),
+              occurrenceStart: occurrence.toISOString(),
+              eventTitle,
+            },
+            pushData: { associationId, action, ...(eventId ? { eventId } : {}) },
+          }
+        : eventId && (action === 'validated' || action === 'updated')
+          ? { meta: { eventId }, pushData: { associationId, action, eventId } }
+          : { pushData: { associationId, action } }),
     });
   }
 
@@ -5036,9 +5658,10 @@ ${rejectionReason}`
     callerOpts?: { isGlobalAdmin?: boolean; isBde?: boolean }
   ) {
     const isValidator = callerOpts?.isGlobalAdmin || callerOpts?.isBde;
-    // A global admin, or a BDE governing the TARGET (the controller scoped `isBde` to it), may
-    // create on behalf of another association.
-    const targetId = isValidator && dto.targetAssocId ? dto.targetAssocId : associationId;
+    // Only a BDE governing the TARGET (the controller scoped `isBde` to it) deposits on behalf of
+    // another association: the platform admin is no shortcut here (owner, 2026-12-24), a seat in A
+    // never reaches B.
+    const targetId = callerOpts?.isBde && dto.targetAssocId ? dto.targetAssocId : associationId;
     const owner = await this.findById(targetId);
     const startsAt = new Date(dto.startsAt);
     const endsAt = dto.endsAt ? new Date(dto.endsAt) : null;
@@ -5057,12 +5680,23 @@ ${rejectionReason}`
 
     const kind = dto.kind ?? AssociationCalendarEventKind.Event;
     assertMayDecideKind(kind, AssociationCalendarEventKind.Event, isValidator);
+    // A SERIES (owner, 2026-12-24): judged before the transaction, like the cap below.
+    const recurrence =
+      dto.recurrence === undefined || dto.recurrence === null
+        ? null
+        : this.seriesRuleForWrite(dto.recurrence, startsAt, kind);
     // The cap is checked BEFORE the transaction opens: a refusal costs no connection and no lock.
     assertWithinCoOrganiserCap(
       new Set((dto.coOwnerIds ?? []).filter((id) => id !== targetId)).size
     );
 
     const linkedFormId = dto.linkedFormId ?? null;
+    // THE ORGANISER'S "INSCRIPTION" (owner, 2026-12-24): judged before the transaction, like the cap.
+    const createdMode = dto.participationMode ?? DEFAULT_PARTICIPATION_MODE;
+    if (createdMode === 'form' && !linkedFormId) {
+      throw new ConflictException(refusalBody(409, PARTICIPATION_ERROR_CODES.FORM_REQUIRED));
+    }
+    const createdLimit = createdMode === 'simple' ? (dto.participantLimit ?? null) : null;
     // D39: every co-organiser named here is ASKED, so a new event has no co-owner row yet - its
     // reach and its rights stay the organiser's until one accepts. The creator writes as the
     // organiser (the guard, or the BDE / global admin tier for a deposit).
@@ -5110,6 +5744,10 @@ ${rejectionReason}`
         reachPublic: reach?.reachPublic ?? null,
         reachSpaces: reach?.reachSpaces ?? null,
         linkedFormId,
+        recurrence,
+        recurrenceUntil: recurrence?.until ?? null,
+        participationMode: createdMode,
+        participantLimit: createdLimit,
         // The three validation columns are written in ONE place, and this is not it. Spelling
         // `null` here rather than leaving them to the entity default is deliberate: a default is
         // what happens when nobody said, and this row says.
@@ -5207,6 +5845,180 @@ ${rejectionReason}`
     return this.serializeCalendarEvent(saved, coOwners);
   }
 
+  /**
+   * CHANGES ONE SESSION OF A SERIES, OR IT AND THE FOLLOWING (owner, 2026-12-24): reword it, move it,
+   * change its length, cancel it. What it means is decided by `planOccurrenceChange`; this applies the
+   * plan under the event's lock. The series stays validated: the BDE judged the series (owner, slot
+   * pattern, audience) and an exception is a move of at most a week inside it. A partner
+   * co-organiser may reword a session, never move or cancel it (E2: the date is the organiser's).
+   */
+  async setCalendarOccurrence(
+    associationId: string,
+    eventId: string,
+    key: string,
+    dto: OccurrenceChangeInput,
+    callerOpts?: { isGlobalAdmin?: boolean; isBde?: boolean; callerUserId?: string }
+  ) {
+    this.logger.debug(
+      `[AGENDA] session ${sanitizeLog(key)} of ${sanitizeLog(eventId.slice(0, 8))} changed (scope=${sanitizeLog(dto.scope)})`
+    );
+    await this.findById(associationId);
+    const canCrossAsso = callerOpts?.isGlobalAdmin || callerOpts?.isBde;
+    let pendingMove = false;
+    const saved = await this.withEventLock(eventId, async (repo, manager) => {
+      const ev = await this.findCalendarEventForAssociation(
+        eventId,
+        associationId,
+        canCrossAsso === true,
+        repo
+      );
+      if (!ev) throw new NotFoundException(eventNotFoundBody());
+      const rule = readStoredRule(ev.recurrence);
+      if (!rule) throw new BadRequestException(associationRefusal('OCCURRENCE_NOT_RECURRING'));
+      const movesTheDate =
+        dto.cancelled === true ||
+        dto.shiftMinutes !== undefined ||
+        dto.durationMinutes !== undefined;
+      if (
+        movesTheDate &&
+        eventWriteSide(ev.associationId, associationId, canCrossAsso === true) === 'partner'
+      ) {
+        this.logger.debug(
+          `[PERM] partner ${sanitizeLog(associationId.slice(0, 8))} refused moving a session of ${sanitizeLog(ev.id.slice(0, 8))}`
+        );
+        throw partnerOrganiserOnlyRefusal('date');
+      }
+      const exceptionRepo = manager.getRepository(AssociationCalendarEventException);
+      const existing = (await this.loadSeriesExceptions([ev.id], manager)).get(ev.id) ?? [];
+      let plan;
+      try {
+        const startsAt = ev.startsAt instanceof Date ? ev.startsAt : new Date(ev.startsAt);
+        const endsAt = ev.endsAt
+          ? ev.endsAt instanceof Date
+            ? ev.endsAt
+            : new Date(ev.endsAt)
+          : null;
+        plan = planOccurrenceChange(
+          { startsAt, endsAt },
+          rule,
+          existing,
+          key,
+          dto,
+          ev.status === AssociationCalendarEventStatus.Validated
+        );
+      } catch (err) {
+        this.logger.debug(`[AGENDA] session change refused: ${sanitizeLog(String(err))}`);
+        return seriesRefusal(err);
+      }
+      if (plan.kind === 'truncate') {
+        ev.recurrence = { ...rule, until: plan.until };
+        ev.recurrenceUntil = plan.until;
+        await repo.save(ev);
+        await exceptionRepo
+          .createQueryBuilder()
+          .delete()
+          .where('event_id = :id AND original_start >= :from', {
+            id: ev.id,
+            from: plan.deleteFrom,
+          })
+          .execute();
+        this.logger.debug(
+          `[AGENDA] series ${sanitizeLog(ev.id.slice(0, 8))} now ends ${sanitizeLog(plan.until)}`
+        );
+      } else if (plan.kind === 'clear') {
+        await exceptionRepo.delete({
+          eventId: ev.id,
+          originalStart: plan.originalStart,
+          scope: plan.scope,
+        });
+      } else {
+        await exceptionRepo.upsert(
+          {
+            eventId: ev.id,
+            originalStart: plan.row.originalStart,
+            scope: plan.row.scope,
+            cancelled: plan.row.cancelled,
+            title: plan.row.title,
+            description: plan.row.description,
+            shiftMinutes: plan.row.shiftMinutes,
+            durationMinutes: plan.row.durationMinutes,
+            moveStatus: plan.row.moveStatus ?? null,
+            moveRejectionReason: null,
+          },
+          ['eventId', 'originalStart', 'scope']
+        );
+        if (plan.row.moveStatus === 'pending') {
+          // The queue's "seen" marker is per event: a new ask on an already-seen series is unseen again.
+          await manager.query(
+            `DELETE FROM admin_queue_seen WHERE queue = 'agenda' AND "itemId" = $1`,
+            [ev.id]
+          );
+          this.logger.debug(
+            `[AGENDA] a move in series ${sanitizeLog(ev.id.slice(0, 8))} waits for the BDE`
+          );
+          pendingMove = true;
+        }
+      }
+      // ONLY THE SESSION THAT MOVED re-plans its reminders: compared on the public reading. A first move
+      // waiting for the BDE re-plans nothing yet; a new pending move over an earlier VALIDATED one replaces
+      // it, so the agenda reverts to the original time and the session re-plans at once (the owner's
+      // "asks again"), then again at the BDE's answer.
+      await this.rearmSessionsAfter(manager, ev, existing);
+      return ev;
+    });
+    if (pendingMove) {
+      // The validators' notice also recounts the agenda badges (its `finally`): no second tell here.
+      void this.notifyEventValidatorsOfProposal(
+        saved.associationId,
+        callerOpts?.callerUserId ?? '',
+        saved.title
+      );
+    }
+    const coOwners = await this.batchLoadCoOwners([saved.id]).then((m) => m.get(saved.id) ?? []);
+    return this.serializeCalendarEvent(saved, coOwners);
+  }
+
+  /**
+   * PUTS A SESSION BACK AS THE RULE SAYS (the "undo" of {@link setCalendarOccurrence}): removes the
+   * exception of that scope keyed by the session. Idempotent; a key that is no instant is a 400.
+   */
+  async clearCalendarOccurrence(
+    associationId: string,
+    eventId: string,
+    key: string,
+    scope: 'one' | 'following',
+    callerOpts?: { isGlobalAdmin?: boolean; isBde?: boolean }
+  ) {
+    this.logger.debug(
+      `[AGENDA] session ${sanitizeLog(key)} of ${sanitizeLog(eventId.slice(0, 8))} restored (scope=${sanitizeLog(scope)})`
+    );
+    await this.findById(associationId);
+    const original = parseOccurrenceKey(key);
+    if (!original) throw new BadRequestException(associationRefusal('OCCURRENCE_KEY_INVALID'));
+    const canCrossAsso = callerOpts?.isGlobalAdmin || callerOpts?.isBde;
+    await this.withEventLock(eventId, async (repo, manager) => {
+      const ev = await this.findCalendarEventForAssociation(
+        eventId,
+        associationId,
+        canCrossAsso === true,
+        repo
+      );
+      if (!ev) throw new NotFoundException(eventNotFoundBody());
+      if (!readStoredRule(ev.recurrence)) {
+        throw new BadRequestException(associationRefusal('OCCURRENCE_NOT_RECURRING'));
+      }
+      if (eventWriteSide(ev.associationId, associationId, canCrossAsso === true) === 'partner') {
+        throw partnerOrganiserOnlyRefusal('date');
+      }
+      const before = (await this.loadSeriesExceptions([ev.id], manager)).get(ev.id) ?? [];
+      await manager
+        .getRepository(AssociationCalendarEventException)
+        .delete({ eventId: ev.id, originalStart: original, scope });
+      await this.rearmSessionsAfter(manager, ev, before);
+    });
+    return { restored: true };
+  }
+
   /** The checks and writes of `updateCalendarEvent`, run by it inside the event's lock. */
   private async applyCalendarEventUpdate(
     repo: Repository<AssociationCalendarEvent>,
@@ -5229,6 +6041,10 @@ ${rejectionReason}`
     );
     if (!ev) throw new NotFoundException(eventNotFoundBody());
 
+    // An owed (offline) edit names what it started from: a newer state wins, before any mutation.
+    assertEventEditBase(ev, dto.base);
+    assertOwedDateNotOnSeries(ev, readStoredRule(ev.recurrence) !== null, dto);
+
     // Before any mutation: a refusal must leave the entity as it was found.
     if (dto.kind !== undefined) assertMayDecideKind(dto.kind, ev.kind, canCrossAsso);
 
@@ -5245,14 +6061,25 @@ ${rejectionReason}`
     if (dto.description !== undefined) {
       ev.description = dto.description?.trim() ? dto.description.trim() : null;
     }
-    if (dto.startsAt !== undefined) {
+    // AN OLD CLIENT EDITING A SERIES (2026-12-24): it read the NEXT session as an ordinary event
+    // and resubmits every field, so its `startsAt` is a session, not the series start. A PATCH that
+    // does not carry `recurrence` on a stored series therefore touches the text only: the dates and
+    // the rule are the series', and a new client always sends `recurrence` on a stored series.
+    const seriesDatesLocked =
+      readStoredRule(ev.recurrence) !== null && dto.recurrence === undefined;
+    if (seriesDatesLocked && (dto.startsAt !== undefined || dto.endsAt !== undefined)) {
+      this.logger.debug(
+        `[AGENDA] series ${sanitizeLog(ev.id.slice(0, 8))}: update without recurrence, dates and rule left alone`
+      );
+    }
+    if (!seriesDatesLocked && dto.startsAt !== undefined) {
       const d = new Date(dto.startsAt);
       if (Number.isNaN(d.getTime())) {
         throw calendarDateRefusal(CALENDAR_ERROR_CODES.INVALID_START, 'Invalid startsAt');
       }
       ev.startsAt = d;
     }
-    if (dto.endsAt !== undefined) {
+    if (!seriesDatesLocked && dto.endsAt !== undefined) {
       if (!dto.endsAt?.trim()) {
         ev.endsAt = null;
       } else {
@@ -5293,8 +6120,28 @@ ${rejectionReason}`
      * nobody read the new shape to earn. Pressing Validate again costs one click and is the only
      * thing that makes the stamp mean anything.
      */
+    // THE SERIES RULE (owner, 2026-12-24): replaced, removed (`null`) or re-judged against a moved first
+    // session. A changed rule or first session changes every instant the exceptions are keyed by, so
+    // they go with it; either way the dates the BDE reasoned about changed, so it is a date move.
+    const previousRule = readStoredRule(ev.recurrence);
+    let nextRule: RecurrenceRule | null = previousRule;
+    if (dto.recurrence !== undefined) {
+      nextRule =
+        dto.recurrence === null ? null : this.seriesRuleForWrite(dto.recurrence, starts, ev.kind);
+    } else if (previousRule && toMillis(ev.startsAt) !== previousStartsAt) {
+      nextRule = this.seriesRuleForWrite(previousRule, starts, ev.kind);
+    }
+    const ruleChanged = JSON.stringify(nextRule) !== JSON.stringify(previousRule);
+    const dropExceptions =
+      previousRule !== null && (ruleChanged || toMillis(ev.startsAt) !== previousStartsAt);
+    if (ruleChanged) {
+      ev.recurrence = nextRule;
+      ev.recurrenceUntil = nextRule?.until ?? null;
+    }
     const datesMoved =
-      toMillis(ev.startsAt) !== previousStartsAt || toMillis(ev.endsAt) !== previousEndsAt;
+      ruleChanged ||
+      toMillis(ev.startsAt) !== previousStartsAt ||
+      toMillis(ev.endsAt) !== previousEndsAt;
     // E2: a partner (an accepted co-organiser writing through its own association) edits the text
     // and the poster, never the date. Refused before ANY write below, and only when the date really
     // moved: both modals resubmit every field they render, so an unchanged date is not a change.
@@ -5371,12 +6218,46 @@ ${rejectionReason}`
       }
     }
 
+    // THE ORGANISER'S "INSCRIPTION" (owner, 2026-12-24), once the form link above is settled (a "Par
+    // formulaire" event needs the link it will HAVE). Absent fields leave it untouched, so an older
+    // client's save never resets it; every refusal is typed and comes before the save.
+    if (dto.participationMode !== undefined || dto.participantLimit !== undefined) {
+      await applyParticipationUpdate(manager, ev, dto, side);
+    } else if (ev.participationMode === 'form' && !ev.linkedFormId) {
+      this.logger.debug(
+        `[EVENT_PARTICIPATION] event ${sanitizeLog(ev.id.slice(0, 8))} lost its form: its registration reads none`
+      );
+    }
+    // A MOVED START RE-PLANS EVERY REMINDER, in the same transaction as the move.
+    if (toMillis(ev.startsAt) !== previousStartsAt) await rearmReminders(manager, ev.id);
+    // A CHANGED RULE OR FIRST SESSION RE-KEYS EVERY SESSION (the key is the original instant): what that
+    // does to the registrations is settled and logged, never silent.
+    if (ruleChanged || dropExceptions) {
+      await settleRegistrationsAfterRuleChange(
+        manager,
+        {
+          id: ev.id,
+          startsAt: new Date(ev.startsAt),
+          endsAt: ev.endsAt ? new Date(ev.endsAt) : null,
+          recurrence: ev.recurrence,
+          participationMode: ev.participationMode,
+        },
+        previousRule !== null
+      );
+    }
+
     // D39: the list is turned into proposals BEFORE the event is saved, so a refusal (a co-organiser
     // trying to change anything but its own presence, 403) leaves the event as it was found.
     const afterCommit: CoOrganiserAfterCommit = coOrganiserRequest
       ? await this.coOrganiserPort().sync(coOrganiserRequest, manager)
       : () => Promise.resolve();
     const saved = await repo.save(ev);
+    if (dropExceptions) {
+      this.logger.debug(
+        `[AGENDA] series ${sanitizeLog(ev.id.slice(0, 8))}: rule or first session changed, exceptions dropped`
+      );
+      await manager.getRepository(AssociationCalendarEventException).delete({ eventId: ev.id });
+    }
     return { saved, demoted, afterCommit };
   }
 
@@ -5424,19 +6305,17 @@ ${rejectionReason}`
   /**
    * The spaces an institution's event may target, for the event form (owner, 2026-11-13): the SAME
    * statement the write checks a reach against (`institutionReachOptionsOffered`, shared with the
-   * composer's route). Asked of the OWNER `associationId` by whoever may file or write its events: a
-   * platform admin, `PROPOSE_EVENT` on it (the route's own right), or the BDE agenda right over it
+   * composer's route). Asked of the OWNER `associationId` by whoever may file or write its events:
+   * `PROPOSE_EVENT` on it (the route's own right), or the BDE agenda right over it
    * (a validator depositing through `targetAssocId`, or editing it) - 403 otherwise; 400
    * `institution_reach_not_offered` for an owner that is not an institution.
    */
   async listEventReachOptions(
     userId: string,
-    associationId: string,
-    isGlobalAdmin: boolean
+    associationId: string
   ): Promise<{ spaces: InstitutionReachSpace[] }> {
     const owner = await this.findById(associationId);
     const mayFile =
-      isGlobalAdmin ||
       (await this.mayAct(userId, associationId, AssociationPermissionFlag.PROPOSE_EVENT)) ||
       (await this.mayValidateEventsOf(userId, associationId));
     if (!mayFile) {
@@ -5523,6 +6402,12 @@ ${rejectionReason}`
       ev.validatedAt = new Date();
       ev.validatedBy = userId;
       const saved = await repo.save(ev);
+      // Validating the series validates it as it stands, moves included: no second ask for them.
+      const before = (await this.loadSeriesExceptions([saved.id], manager)).get(saved.id) ?? [];
+      await manager
+        .getRepository(AssociationCalendarEventException)
+        .update({ eventId: saved.id, moveStatus: 'pending' }, { moveStatus: 'validated' });
+      await this.rearmSessionsAfter(manager, saved, before);
       await announceEventOpening(manager, saved);
       return { ev: saved, changed: true };
     });
@@ -5574,6 +6459,69 @@ ${rejectionReason}`
       reason
     );
     return this.serializeCalendarEvent(saved);
+  }
+
+  /**
+   * THE BDE'S ANSWER ON ONE MOVED SESSION OF A VALIDATED SERIES (owner, 2026-12-24: "la seance deplacee
+   * repasse en validation"). Only the moved session(s) wait: the rest of the series stays validated and
+   * visible. `validate` applies the move for everyone; `reject` keeps the session at its original time
+   * and tells the organiser why. Idempotent for the verdict already given; a move that is not pending
+   * (never asked, or answered the other way) is a typed 400.
+   */
+  async decideCalendarOccurrenceMove(
+    associationId: string,
+    eventId: string,
+    key: string,
+    scope: 'one' | 'following',
+    verdict: 'validate' | 'reject',
+    userId: string,
+    reason?: string
+  ) {
+    this.logger.debug(
+      `[AGENDA] move of ${sanitizeLog(key)} in ${sanitizeLog(eventId.slice(0, 8))} ${verdict}d (scope=${sanitizeLog(scope)})`
+    );
+    await this.findById(associationId);
+    const original = parseOccurrenceKey(key);
+    if (!original) throw new BadRequestException(associationRefusal('OCCURRENCE_KEY_INVALID'));
+    const outcome = await this.withEventLock(eventId, async (repo, manager) => {
+      const ev = await this.findCalendarEventForAssociation(eventId, associationId, false, repo);
+      if (!ev) throw new NotFoundException(eventNotFoundBody());
+      const exceptionRepo = manager.getRepository(AssociationCalendarEventException);
+      const row = await exceptionRepo.findOne({
+        where: { eventId: ev.id, originalStart: original, scope },
+      });
+      const wanted = verdict === 'validate' ? 'validated' : 'rejected';
+      if (!row || row.moveStatus === null) {
+        throw new NotFoundException(associationRefusal('OCCURRENCE_NOT_FOUND'));
+      }
+      if (row.moveStatus === wanted) return { ev, changed: false };
+      if (row.moveStatus !== 'pending') {
+        throw new BadRequestException(associationRefusal('OCCURRENCE_MOVE_NOT_PENDING'));
+      }
+      const before = (await this.loadSeriesExceptions([ev.id], manager)).get(ev.id) ?? [];
+      row.moveStatus = wanted;
+      row.moveRejectionReason = verdict === 'reject' ? reason?.trim() || null : null;
+      await exceptionRepo.save(row);
+      await this.rearmSessionsAfter(manager, ev, before);
+      return { ev, changed: true };
+    });
+    if (!outcome.changed) {
+      this.logger.debug(
+        `[AGENDA] move of ${sanitizeLog(key)} in ${sanitizeLog(eventId.slice(0, 8))} already ${verdict}d: nothing to do`
+      );
+      return { ok: true, changed: false };
+    }
+    void this.tellAdminQueues({ queue: 'agenda', associationId: outcome.ev.associationId });
+    void this.notifyAssocAdminsOfEventAction(
+      outcome.ev.associationId,
+      userId,
+      outcome.ev.title,
+      verdict === 'validate' ? 'validated' : 'rejected',
+      verdict === 'reject' ? reason : undefined,
+      outcome.ev.id,
+      original
+    );
+    return { ok: true, changed: true };
   }
 
   /**
@@ -5901,6 +6849,25 @@ ${rejectionReason}`
     return Buffer.from(derived).toString('hex');
   }
 
+  /**
+   * The associations whose public documents `viewer` reviews: `'all'` for a platform admin or a
+   * holder of an explicit grant, else the associations a BDE where it holds `MANAGE_ASSO` governs.
+   */
+  private async reviewerReach(viewer: {
+    userId: string;
+    isGlobalAdmin: boolean;
+  }): Promise<'all' | string[]> {
+    if (viewer.isGlobalAdmin || (await this.isDocumentReviewer(viewer.userId))) return 'all';
+    const governed = await this.associationsUnderBdeFlag(
+      viewer.userId,
+      AssociationPermissionFlag.MANAGE_ASSO
+    );
+    this.logger.debug(
+      `[PERM] reviewer reach user=${sanitizeLog(viewer.userId.slice(0, 8))}: ${governed.length} governed association(s)`
+    );
+    return governed;
+  }
+
   /** True when the user holds a global document-reviewer grant. */
   async isDocumentReviewer(userId: string): Promise<boolean> {
     return (await this.reviewerGrantRepo.count({ where: { userId } })) > 0;
@@ -5949,10 +6916,17 @@ ${rejectionReason}`
    * with a server-derived per-document CEK (hex) so an authorized reviewer can
    * decrypt them client-side. Private and password-protected documents are
    * excluded, and the raw vault key is never exposed.
+   *
+   * SCOPED TO THE READER'S OWN REACH (owner, 2026-12-24, decision 6): a platform admin and an
+   * explicit reviewer grant (given by a platform admin only, since 2026-12-24) read every
+   * association's public documents; a BDE super-admin WITHOUT a grant reads those of the
+   * associations its BDE governs (`MANAGE_ASSO`, `associationsUnderBdeFlag`), never another BDE's.
    */
-  async listReviewerDocuments() {
+  async listReviewerDocuments(viewer: { userId: string; isGlobalAdmin: boolean }) {
+    const reach = await this.reviewerReach(viewer);
+    if (reach !== 'all' && reach.length === 0) return [];
     const docs = await this.docRepo.find({
-      where: { visibility: 'public' },
+      where: { visibility: 'public', ...(reach === 'all' ? {} : { associationId: In(reach) }) },
       order: { createdAt: 'DESC' },
     });
     if (docs.length === 0) return [];
@@ -7814,10 +8788,14 @@ ${rejectionReason}`
     manager: EntityManager,
     id: string,
     act: 'DELETE' | 'unlink',
-    vendorToken: string | null = null
-  ): Promise<Array<{ vendorToken: string }>> {
+    vendorToken: string | null = null,
+    overrideUnconfirmed = false
+  ): Promise<Array<{ vendorToken: string; owed?: boolean }>> {
+    this.logger.debug(
+      `[ASSO] ${act} ${sanitizeLog(id)}: cashier debt check, override=${overrideUnconfirmed}`
+    );
     try {
-      return await assertNoCashierOwed(manager, id, vendorToken);
+      return await assertNoCashierOwed(manager, id, vendorToken, overrideUnconfirmed);
     } catch (err: unknown) {
       if (err instanceof ConflictException) {
         const code = (err.getResponse() as { code?: unknown }).code;
@@ -7837,9 +8815,19 @@ ${rejectionReason}`
   private sayCashiersKeptAtLydia(
     id: string,
     act: 'deleted' | 'unlinked',
-    live: Array<{ vendorToken: string }>
+    live: Array<{ vendorToken: string; owed?: boolean }>,
+    overriddenBy?: string
   ): void {
     for (const cashier of live) {
+      if (cashier.owed === true) {
+        // One line per number left at Lydia by a platform admin's override: the durable record.
+        this.logger.error(
+          `[AUDIT] [LYDIA] association ${sanitizeLog(id)} ${act} by platform admin ` +
+            `${sanitizeLog(overriddenBy ?? 'unknown')} PAST an owed cashier number Lydia never ` +
+            `confirmed removed: Business ${sanitizeLog(cashier.vendorToken)}`
+        );
+        continue;
+      }
       this.logger.error(
         `[AUDIT] [LYDIA] association ${sanitizeLog(id)} ${act} with a LIVE cashier row: ` +
           `Business ${sanitizeLog(cashier.vendorToken)} - Lydia still lists that cashier`
@@ -8612,14 +9600,16 @@ ${rejectionReason}`
    * The one right that also asks whether the association EXISTS: the answer decides whether a post
    * row may name this id, and a post naming a deleted association is a row nothing can render.
    * `POST_AS_ASSO` is in `SUPER_ADMIN_EXCLUDED_FLAGS`, so a BDE super-admin does not borrow another
-   * association's voice.
+   * association's voice, and NEITHER DOES THE PLATFORM ADMIN (owner, 2026-12-24: elevation is
+   * required to publish, comment or republish as an association - the admin seats themselves with
+   * `POST_AS_ASSO` first, a journaled act). It takes no `isGlobalAdmin` for that reason: there is
+   * no tier left to name.
    */
-  async canPostAs(
-    userId: string,
-    associationId: string,
-    opts?: { isGlobalAdmin?: boolean }
-  ): Promise<boolean> {
-    if (!(await this.mayAct(userId, associationId, AssociationPermissionFlag.POST_AS_ASSO, opts))) {
+  async canPostAs(userId: string, associationId: string): Promise<boolean> {
+    if (!(await this.mayAct(userId, associationId, AssociationPermissionFlag.POST_AS_ASSO))) {
+      this.logger.debug(
+        `[PERM] canPostAs refused: user=${userId.slice(0, 8)} holds no POST_AS_ASSO on ${associationId.slice(0, 8)}`
+      );
       return false;
     }
     const asso = await this.assoRepo.findOne({ where: { id: associationId } });
@@ -8658,6 +9648,11 @@ ${rejectionReason}`
    * A LIST (and an institution) holds no Lydia account of its own: `mayAct` answers false for the
    * flag on that kind for every tier (`TYPE_EXCLUDED_FLAGS`), so no Business is ever created at
    * Lydia for it (G5); the route says why with `payoutAccountRefusal`.
+   *
+   * ALL OF LYDIA STAYS A PLATFORM ACT (owner, 2026-12-24: "J'aime que l'admin plateforme puisse
+   * gerer tout ce qui est Lydia, ne serait-ce qu'au cas ou"): this is the one predicate core-service
+   * (credentials, unlink, the Responsable, the cashiers) and the refund routes ask, so the admin
+   * passes it WITHOUT membership. Nothing else in an association shares that allowance.
    */
   async canManagePayoutAccount(
     userId: string,
@@ -8665,7 +9660,9 @@ ${rejectionReason}`
     opts?: { isGlobalAdmin?: boolean }
   ): Promise<boolean> {
     const flag = AssociationPermissionFlag.MANAGE_PAYOUT_ACCOUNT;
-    if (!(await this.mayAct(userId, associationId, flag, opts))) return false;
+    if (!(await this.mayAct(userId, associationId, flag, { ...opts, platformAct: true }))) {
+      return false;
+    }
     const asso = await this.assoRepo.findOne({ where: { id: associationId } });
     return !!asso;
   }

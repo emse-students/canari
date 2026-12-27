@@ -41,3 +41,14 @@ describe('the Android Back press is handled by this app, not by luck', () => {
     expect(wryActivity).toMatch(/canGoBack\(\)[\s\S]{0,120}goBack\(\)/);
   });
 });
+
+describe('a Back with no history on a Menu screen is offered to the page before the app leaves', () => {
+  it('onBackPressed asks the page, and only leaves on its refusal', () => {
+    // Galaxy A32 report, 2026-12-24: Back in the Agenda opened from the Menu left the app.
+    expect(mainActivity).toMatch(
+      /window\.__canariBackAtRoot\?window\.__canariBackAtRoot\(\):false/
+    );
+    expect(mainActivity).toMatch(/answer == "true"[\s\S]{0,500}leaveAtRoot\(\)/);
+    expect(mainActivity).toMatch(/private fun leaveAtRoot\(\)[\s\S]{0,900}moveTaskToBack\(true\)/);
+  });
+});

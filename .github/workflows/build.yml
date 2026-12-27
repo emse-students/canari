@@ -341,6 +341,25 @@ jobs:
           BUILD_WEB: '1'
         run: bun run build
 
+      # THE EXPERT-FACING HASH MANIFEST (owner, 2026-12-24: invisible to ordinary users, there for
+      # experts). Computed from the very tree the images are copied from, so what is hashed is what is
+      # served. `release.yml` attaches it to the GitHub release; the page that explains how to compare
+      # it is docs/wiki/frontend/web-build-hashes.md.
+      - name: Hash the web client build
+        run: |
+          set -euo pipefail
+          mkdir -p web-build-hashes
+          bun tools/web-build-hashes/manifest.mjs frontend/build/client frontend/build/prerendered \
+            > web-build-hashes/web-build-hashes.txt
+          wc -l web-build-hashes/web-build-hashes.txt
+
+      - name: Upload the web build hashes
+        uses: actions/upload-artifact@v7
+        with:
+          name: web-build-hashes
+          path: web-build-hashes/web-build-hashes.txt
+          retention-days: 7
+
       - name: Upload frontend build artifact
         uses: actions/upload-artifact@v7
         with:

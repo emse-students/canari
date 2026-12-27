@@ -13,6 +13,7 @@ import { confirmSelfRow } from '$lib/utils/chat/selfRowGuard';
 import type { AnnouncedMessage } from '$lib/utils/chat/announcedMessages';
 import { isMobileTauriRuntime } from '$lib/utils/appVersion';
 import { movedKeyOf, forgetConversationMoves } from '$lib/utils/chat/conversationMoves';
+import { forgetDirectReconfirmations } from '$lib/utils/chat/directTree';
 import { SvelteMap, SvelteDate, SvelteSet } from 'svelte/reactivity';
 import { getToken, signOutGeneration } from '$lib/stores/auth';
 import { appendLog } from '$lib/utils/sessionLog';
@@ -717,6 +718,7 @@ export function useMessaging() {
     bulkIngestBuffer.clear();
     unstoredBatches.length = 0;
     unstoredRowWrites.length = 0;
+    forgetDirectReconfirmations();
     const moves = forgetConversationMoves();
     if (buffered + batches + writes + moves > 0)
       log(
@@ -5983,7 +5985,10 @@ export function useMessaging() {
     // THE CONVERSATION THE REEL WAS OPENED FROM, never a search by id across all of them: a message
     // id travels to peers, so another conversation may hold a row of the same id that comes first
     // in the map, and the instant would land on the wrong thread.
-    const key = movedKeyOf(conversationKey) ?? conversationKey;
+    // An existing own row wins over a recorded move (`homeOfRows`).
+    const key = ctx.conversations.has(conversationKey)
+      ? conversationKey
+      : (movedKeyOf(conversationKey) ?? conversationKey);
     // The stored key is lowercased (`persistLocalMutation`); the map key is the one shown.
     const conversationId = key.toLowerCase();
     const convo = ctx.conversations.get(key);

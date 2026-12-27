@@ -164,10 +164,13 @@ describe('the rules that read the inset', () => {
     'src/lib/components/calendar/AgendaPhone.svelte',
     'src/lib/components/calendar/CalendarScheduleList.svelte',
     'src/routes/posts/+page.svelte',
-  ])('%s sticks below the bar, never at the raw top of the wrapper', (file) => {
+  ])('%s sticks below the bar through the wrapper padding alone, never the token twice', (file) => {
+    // A sticky box measures from the scroller's content box, and `.page-scroll-wrap` already pads by
+    // the inset: `top-(--phone-top-bar-inset)` counted the bar twice (the 2026-12-25 iPhone reading:
+    // the feed pill floated 80 px too low over the first card).
     const src = readFileSync(file, 'utf8');
-    expect(src).toContain('sticky top-(--phone-top-bar-inset)');
-    expect(src).not.toMatch(/\bsticky top-0\b/);
+    expect(src).toMatch(/\bsticky top-0\b/);
+    expect(src).not.toContain('sticky top-(--phone-top-bar-inset)');
   });
 
   it('a sticky header inside an inner scroller keeps top-0 (its scrollport is not the wrapper)', () => {

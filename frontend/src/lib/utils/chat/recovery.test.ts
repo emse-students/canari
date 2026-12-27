@@ -24,7 +24,14 @@ import { purgeLocalConversationRecord } from './groupActions';
 import { registerGroupFollower } from './groupFollowers';
 import { enumerateNotReadyGroups } from './notReadyRegistry';
 import { retireIfEvicted } from './eviction';
-import { isUnopenableHere, resetNoHolderReadings } from './noHolder.svelte';
+import {
+  hideUnopenable,
+  isHiddenFromList,
+  isUnopenableHere,
+  loadHiddenUnopenable,
+  releaseHiddenOnceActive,
+  resetNoHolderReadings,
+} from './noHolder.svelte';
 import { isAskedAsANewPerson } from './newPersonAsk.svelte';
 import {
   resetReportedUninvitedEntries,
@@ -77,6 +84,7 @@ function makeMls(overrides: Record<string, unknown> = {}) {
     // this group becomes routable at that instant.
     notifyConversationAvailable: vi.fn(),
     getLocalGroups: vi.fn().mockReturnValue([]),
+    getEpoch: vi.fn().mockReturnValue(0),
     sendWelcomeRequest: vi.fn().mockResolvedValue(null),
     sendBaseRefreshRequest: vi.fn().mockResolvedValue({ noPeerOnline: false }),
     sendHistoryRequest: vi.fn().mockResolvedValue({ noPeerOnline: false }),
@@ -600,6 +608,42 @@ describe('requestReAdd', () => {
 
       expect(deps.mlsService.externalJoin).toHaveBeenCalledWith('g1', { asAFurtherDevice: 'ask' });
       expect(deps.mlsService.sendWelcomeRequest).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('the direct-row invariant right after the join (review of #5363)', () => {
+    async function joinNamedForAlice(tree: string[]) {
+      let held = false;
+      const deps = makeDeps();
+      deps.mlsService.getLocalGroups = vi.fn(() => (held ? ['g1'] : []));
+      deps.mlsService.getGroupMemberIdentities = vi.fn().mockResolvedValue(tree);
+      deps.mlsService.getGroupMeta = vi.fn().mockResolvedValue({
+        groupId: 'g1',
+        isGroup: false,
+        name: 'user-a::alice',
+        deletedAt: null,
+      });
+      deps.mlsService.getDeviceMemberships = vi
+        .fn()
+        .mockResolvedValue([membership('g1', 'active')]);
+      deps.mlsService.externalJoin = vi.fn(async () => {
+        held = true;
+        return { joined: true };
+      });
+      await requestReAdd('g1', deps);
+      return deps.conversations.get('g1');
+    }
+
+    it('a row drawn from the name BEFORE the join is re-typed once the group is held on a foreign tree', async () => {
+      const row = await joinNamedForAlice(['user-a', 'mallory', 'eve']);
+      expect(row?.conversationType).toBe('group');
+      expect(row?.directPeerId).toBeUndefined();
+    });
+
+    it('a real 1:1 stays a DM after the join', async () => {
+      const row = await joinNamedForAlice(['user-a', 'alice']);
+      expect(row?.conversationType).toBe('direct');
+      expect(row?.directPeerId).toBe('alice');
     });
   });
 
@@ -3039,10 +3083,85 @@ describe('requestReAdd - a self group ("Mes notes") the server labels for this a
       lifecycle: 'pending',
     });
     // Asked as a new person too: a tree with no leaf of this account is never joined by its own commit.
-    expect(deps.mlsService.externalJoin).toHaveBeenCalledWith('g1', GROUP_DOOR);
+    // And only on a tree that is this account's alone: the label decides nothing.
+    expect(deps.mlsService.externalJoin).toHaveBeenCalledWith('g1', {
+      ...GROUP_DOOR,
+      onlyThisUser: 'ask',
+    });
     expect(deps.mlsService.sendWelcomeRequest).toHaveBeenCalledWith('g1', {
       selfJoinIfNobody: true,
     });
+  });
+
+  it('a label on a tree holding a leaf of someone else is not joined: the row becomes a group and is not asked again', async () => {
+    // The server relabelled a FOREIGN group "Mes notes": the join reads the GroupInfo tree and
+    // refuses (`not_own_tree`) before building anything. Nobody is asked, and a second pass does not
+    // even fetch the group again on the label.
+    const deps = selfDeps(vi.fn().mockResolvedValue([{ userId: 'user-a' }]));
+    deps.mlsService.externalJoin = vi
+      .fn()
+      .mockResolvedValue({ joined: false, reason: 'not_own_tree' });
+
+    await requestReAdd('g1', deps);
+
+    expect(deps.conversations.get('g1')).toMatchObject({
+      conversationType: 'group',
+      lifecycle: 'pending',
+    });
+    expect(deps.saveConversation).toHaveBeenCalledWith('g1');
+    expect(deps.mlsService.sendWelcomeRequest).not.toHaveBeenCalled();
+
+    // The sweep that comes back costs NOTHING: no server read, no new attempt, whatever the throttle.
+    const metaReads = deps.mlsService.getGroupMeta.mock.calls.length;
+    const membershipReads = deps.mlsService.getDeviceMemberships.mock.calls.length;
+    await requestReAdd('g1', deps);
+    expect(deps.mlsService.externalJoin).toHaveBeenCalledTimes(1);
+    expect(deps.mlsService.getGroupMeta.mock.calls.length).toBe(metaReads);
+    expect(deps.mlsService.getDeviceMemberships.mock.calls.length).toBe(membershipReads);
+  });
+
+  it('a row the user hid stays hidden after the refusal (the forged label does not list it again)', async () => {
+    loadHiddenUnopenable('user-a');
+    hideUnopenable('user-a', 'g1');
+    const deps = selfDeps(vi.fn().mockResolvedValue([{ userId: 'user-a' }]));
+    deps.mlsService.externalJoin = vi
+      .fn()
+      .mockResolvedValue({ joined: false, reason: 'not_own_tree' });
+
+    await requestReAdd('g1', deps);
+
+    expect(deps.conversations.get('g1')).toMatchObject({ conversationType: 'group' });
+    expect(isHiddenFromList('g1', 'pending')).toBe(true);
+    releaseHiddenOnceActive('g1');
+  });
+
+  it('the D1 self-join reads the same refusal: nothing joined, row re-typed', async () => {
+    const deps = selfDeps(vi.fn().mockResolvedValue([{ userId: 'user-a' }]));
+    deps.mlsService.externalJoin = vi
+      .fn()
+      .mockResolvedValueOnce({ joined: false, reason: 'further_device' })
+      .mockResolvedValueOnce({ joined: false, reason: 'not_own_tree' });
+    deps.mlsService.sendWelcomeRequest = vi
+      .fn()
+      .mockResolvedValue({ status: 'stored', selfJoin: true });
+
+    await requestReAdd('g1', deps);
+
+    expect(deps.mlsService.externalJoin).toHaveBeenNthCalledWith(2, 'g1', {
+      welcomeOwed: 'ask',
+      asANewPerson: 'ask',
+      onlyThisUser: 'ask',
+    });
+    expect(deps.conversations.get('g1')).toMatchObject({ conversationType: 'group' });
+  });
+
+  it('an ordinary group join never asks for the own-tree check', async () => {
+    const deps = makeDeps();
+    deps.mlsService.externalJoin = vi
+      .fn()
+      .mockResolvedValue({ joined: false, reason: 'further_device' });
+    await requestReAdd('g1', deps);
+    expect(deps.mlsService.externalJoin).toHaveBeenCalledWith('g1', GROUP_DOOR);
   });
 
   it('a label on a tree holding no leaf of this account builds no commit of its own', async () => {

@@ -48,6 +48,7 @@
   import FormAssociationPicker from '$lib/components/forms/FormAssociationPicker.svelte';
   import FormSection from '$lib/components/forms/FormSection.svelte';
   import FormAdvancedSettings from '$lib/components/forms/FormAdvancedSettings.svelte';
+  import { seatsConfigPayload } from '$lib/forms/seats';
   import FormPaymentSection from '$lib/components/forms/FormPaymentSection.svelte';
   import FormQuestionsSection from '$lib/components/forms/FormQuestionsSection.svelte';
   import FormSaveBar from '$lib/components/forms/FormSaveBar.svelte';
@@ -158,6 +159,10 @@
   let allowOnlinePayment = $state(true);
   let cashPaymentExpiryDays = $state<number | undefined>(undefined);
   let fileRetentionDays = $state(FILE_RETENTION_DEFAULT_DAYS);
+  /** Seats per answer and the early-bird price (G-SEATS, G-DATEPRICE), as the editor holds them. */
+  let maxSeatsPerAnswer = $state<number | undefined>(undefined);
+  let earlyBirdPercent = $state<number | undefined>(undefined);
+  let earlyBirdEndsAt = $state('');
   let cotisation = $state(emptyCotisationSettings());
   let priceMatrix = $state<PriceMatrix | null>(null);
   let formations = $state<FormationOption[]>([]);
@@ -313,8 +318,9 @@
       void loadOrderedCells(id, stored);
       try {
         formations = await fetchFormations();
-      } catch {
+      } catch (error) {
         // The formation criterion offers nothing, and says so. Every other criterion still works.
+        Log.w('forms', 'formations not loaded - the formation criterion offers nothing', error);
       }
     } catch (e: unknown) {
       console.warn(`[forms-editor] form ${id} not loaded: ${e}`);
@@ -436,6 +442,10 @@
     identityChoices = editorChoicesOf(f);
     cashPaymentExpiryDays = f.cashPaymentExpiryDays ?? undefined;
     fileRetentionDays = f.fileRetentionDays ?? FILE_RETENTION_DEFAULT_DAYS;
+    maxSeatsPerAnswer =
+      f.maxSeatsPerAnswer && f.maxSeatsPerAnswer > 1 ? f.maxSeatsPerAnswer : undefined;
+    earlyBirdPercent = f.earlyBirdPercent ?? undefined;
+    earlyBirdEndsAt = isoToDatetimeLocal(f.earlyBirdEndsAt);
     imageUrl = f.imageUrl ?? null;
     items = fromFormItems(f.items ?? [], requiresPayment);
     // What was just loaded is the baseline: only an edit after it is saved. Taken once the
@@ -709,6 +719,10 @@
         ? { cashPaymentExpiryDays }
         : {}),
       ...(formHasFile ? { fileRetentionDays } : {}),
+      ...seatsConfigPayload(
+        { maxSeatsPerAnswer, earlyBirdPercent, earlyBirdEndsAt },
+        { anonymous, requiresPayment }
+      ),
       // A draft has no answer yet: its anonymity and its association are still its builder's
       // choice (server-checked). A published form's association is absent - "leave it" - as the
       // server refuses another (`FORM_ASSOCIATION_FIXED`); `''` names none.
@@ -1085,6 +1099,9 @@
       associationName={association?.name ?? ''}
       hasFileQuestion={formHasFile}
       bind:fileRetentionDays
+      bind:maxSeatsPerAnswer
+      bind:earlyBirdPercent
+      bind:earlyBirdEndsAt
     />
 
     <FormSaveBar

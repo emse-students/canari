@@ -19,12 +19,12 @@
 // What this does NOT cover: the sockets of services that are not this map
 // (docs/wiki/services/account-suspension.md).
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeSet;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use crate::state::{ConnectedUser, close_sockets_of_suspended};
+use crate::state::{ConnectedUsers, close_sockets_of_suspended};
 
 /// How long one question to core-service may take.
 const CORE_TIMEOUT: Duration = Duration::from_secs(5);
@@ -90,17 +90,17 @@ impl CoreSuspensions {
 
 /// The distinct account ids this process holds a socket for (`userId:deviceId` keys). A guest
 /// subject is never an account's and is never asked about.
-pub fn accounts_held(
-    connected_users: &Mutex<HashMap<String, HashMap<u64, ConnectedUser>>>,
-) -> Vec<String> {
-    let map = connected_users.lock().unwrap();
+pub fn accounts_held(registries: &[ConnectedUsers]) -> Vec<String> {
     let mut ids = BTreeSet::new();
-    for key in map.keys() {
-        if key.starts_with(crate::models::GUEST_SUBJECT_PREFIX) {
-            continue;
-        }
-        if let Some((user_id, _device)) = key.split_once(':') {
-            ids.insert(user_id.to_string());
+    for registry in registries {
+        let map = registry.lock().unwrap();
+        for key in map.keys() {
+            if key.starts_with(crate::models::GUEST_SUBJECT_PREFIX) {
+                continue;
+            }
+            if let Some((user_id, _device)) = key.split_once(':') {
+                ids.insert(user_id.to_string());
+            }
         }
     }
     ids.into_iter().collect()
@@ -118,10 +118,10 @@ pub struct CatchUpOutcome {
 /// the suspension channel runs once the subscription stands, and what a retry runs again. A failed
 /// question is logged at ERROR and makes the outcome incomplete (nothing is guessed).
 pub async fn close_suspended_held(
-    connected_users: &Mutex<HashMap<String, HashMap<u64, ConnectedUser>>>,
+    registries: &[ConnectedUsers],
     core: &CoreSuspensions,
 ) -> CatchUpOutcome {
-    let held = accounts_held(connected_users);
+    let held = accounts_held(registries);
     tracing::info!(
         "[suspension] catch-up: asking core-service about {} account(s) held here",
         held.len()
@@ -138,7 +138,7 @@ pub async fn close_suspended_held(
                         "[suspension] account {} was suspended while this gateway missed events - closing its sockets",
                         user_id.get(..8).unwrap_or(&user_id)
                     );
-                    outcome.closed += close_sockets_of_suspended(connected_users, &user_id);
+                    outcome.closed += close_sockets_of_suspended(registries, &user_id);
                 }
             }
             Err(why) => {
@@ -175,41 +175,32 @@ impl CatchUp {
     }
 
     /// The pass a (re)subscription runs; an incomplete one arms the retry.
-    pub async fn run(
-        &self,
-        connected_users: &Mutex<HashMap<String, HashMap<u64, ConnectedUser>>>,
-    ) -> CatchUpOutcome {
-        let outcome = close_suspended_held(connected_users, &self.core).await;
+    pub async fn run(&self, registries: &[ConnectedUsers]) -> CatchUpOutcome {
+        let outcome = close_suspended_held(registries, &self.core).await;
         self.pending.store(!outcome.complete, Ordering::SeqCst);
         outcome
     }
 
     /// Retry once if a question failed: the flag is CLAIMED (swapped to false) before the question, so
     /// two events arriving together ask once; a failed retry sets it again. Returns whether it asked.
-    pub async fn retry_if_pending(
-        &self,
-        connected_users: &Mutex<HashMap<String, HashMap<u64, ConnectedUser>>>,
-    ) -> bool {
+    pub async fn retry_if_pending(&self, registries: &[ConnectedUsers]) -> bool {
         if !self.pending.swap(false, Ordering::SeqCst) {
             return false;
         }
         tracing::info!("[suspension] retrying the catch-up a failed question left pending");
-        self.run(connected_users).await;
+        self.run(registries).await;
         true
     }
 
     /// Fire-and-forget {@link retry_if_pending} for a caller that must not wait (an admission, a
     /// message): a no-op, and no task, while nothing is pending.
-    pub fn spawn_retry(
-        self: &Arc<Self>,
-        connected_users: Arc<Mutex<HashMap<String, HashMap<u64, ConnectedUser>>>>,
-    ) {
+    pub fn spawn_retry(self: &Arc<Self>, registries: Vec<ConnectedUsers>) {
         if !self.is_pending() {
             return;
         }
         let catchup = self.clone();
         tokio::spawn(async move {
-            catchup.retry_if_pending(&connected_users).await;
+            catchup.retry_if_pending(&registries).await;
         });
     }
 }
@@ -217,13 +208,15 @@ impl CatchUp {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::HashMap;
+    use std::sync::Mutex;
     use tokio::sync::mpsc;
 
-    fn register(
-        map: &Mutex<HashMap<String, HashMap<u64, ConnectedUser>>>,
-        key: &str,
-        id: u64,
-    ) -> mpsc::Receiver<String> {
+    fn registry() -> ConnectedUsers {
+        Arc::new(Mutex::new(HashMap::new()))
+    }
+
+    fn register(map: &ConnectedUsers, key: &str, id: u64) -> mpsc::Receiver<String> {
         let (tx, rx) = mpsc::channel(4);
         map.lock()
             .unwrap()
@@ -235,14 +228,14 @@ mod tests {
 
     #[test]
     fn the_accounts_held_are_distinct_and_never_a_guest() {
-        let map = Mutex::new(HashMap::new());
+        let map = registry();
         let _a = register(&map, "u-1:d-1", 1);
         let _b = register(&map, "u-1:d-2", 2);
         let _c = register(&map, "u-2:d-1", 3);
         let guest = format!("{}x:d", crate::models::GUEST_SUBJECT_PREFIX);
         let _g = register(&map, &guest, 4);
         assert_eq!(
-            accounts_held(&map),
+            accounts_held(&[map]),
             vec!["u-1".to_string(), "u-2".to_string()]
         );
     }
@@ -259,11 +252,11 @@ mod tests {
 
     #[tokio::test]
     async fn a_failed_question_closes_nothing() {
-        let map = Mutex::new(HashMap::new());
+        let map = registry();
         let mut rx = register(&map, "u-1:d-1", 1);
         // Nothing listens on port 1.
         let core = CoreSuspensions::new("http://127.0.0.1:1".to_string(), "s".to_string());
-        let outcome = close_suspended_held(&map, &core).await;
+        let outcome = close_suspended_held(std::slice::from_ref(&map), &core).await;
         assert_eq!(
             outcome,
             CatchUpOutcome {

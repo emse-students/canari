@@ -21,8 +21,9 @@
 //! through a temporary file renamed over the old one: a reader in another process never sees half
 //! a file. The WebView is the ONLY writer (no push teaches this copy), so there is no lock.
 //!
-//! This slice writes the data directory only: the iOS App Group copy and the readers arrive with the
-//! native slices that need them. No key is handled and no MLS state touched.
+//! The data directory holds the copy the Android service and `canari_push.mm` read; on iOS the same
+//! copy is restated into the App Group the notification extension reads. No key is handled and no
+//! MLS state touched.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -284,6 +285,54 @@ pub(crate) fn lookup_channel_title(
     Ok(compose_channel_title(&held.workspace, &held.name))
 }
 
+/// What the Android reader (`nativeChannelNames`) is answered for `channel_id`: the held names and
+/// the title [`compose_channel_title`] makes of them, or the TOKEN saying why the copy holds none
+/// ([`ChannelNameAbsent::token`]). One JSON object, so the Kotlin service reads typed fields and never
+/// a reason out of prose: `{"title","workspace","channel"}` or `{"title":null,"reason":"<token>"}`.
+#[cfg_attr(
+    not(any(test, target_os = "android", target_os = "ios")),
+    allow(dead_code)
+)]
+pub(crate) fn channel_names_answer(
+    dir: &Path,
+    viewer: &str,
+    key: Option<&CacheKey>,
+    channel_id: &str,
+) -> serde_json::Value {
+    log::debug!("[CHANNEL_NAME_MIRROR] channel_names_answer");
+    let held = read_set(dir, viewer, key).and_then(|set| {
+        set.get(&salon_key(channel_id))
+            .cloned()
+            .ok_or(ChannelNameAbsent::NotHeld)
+    });
+    match held {
+        Ok(names) => serde_json::json!({
+            "title": compose_channel_title(&names.workspace, &names.name),
+            "workspace": names.workspace,
+            "channel": names.name,
+        }),
+        Err(absent) => serde_json::json!({ "title": null, "reason": absent.token() }),
+    }
+}
+
+/// The directories this account's copy lives in: the data directory, and on iOS the App Group the
+/// extension reads (as `group_names::mirror_dirs`).
+fn mirror_dirs(app: &tauri::AppHandle) -> Result<Vec<std::path::PathBuf>, String> {
+    use tauri::Manager;
+    #[allow(unused_mut)]
+    let mut dirs = vec![app.path().app_data_dir().map_err(|e| e.to_string())?];
+    #[cfg(target_os = "ios")]
+    {
+        let group = crate::app_group::app_group_dir().inspect_err(|e| {
+            log::error!(
+                "[CHANNEL_NAME_MIRROR] no App Group container - the extension keeps old names: {e}"
+            );
+        })?;
+        dirs.push(group);
+    }
+    Ok(dirs)
+}
+
 /// What [`store_channel_names`] answers - typed, so the WebView never reads a reason out of prose.
 #[derive(Debug, serde::Serialize, PartialEq, Eq)]
 #[serde(tag = "outcome", rename_all = "camelCase")]
@@ -316,12 +365,17 @@ pub(crate) async fn store_channel_names(
     tauri::async_runtime::spawn_blocking(move || {
         #[cfg(mobile)]
         {
-            use tauri::Manager;
             let Ok(key) = crate::native_cache::app_cache_key(&app) else {
                 return Ok(ChannelNamesStored::NoKey);
             };
-            let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
-            let held = replace_channel_names(&dir, &user_id, &key, &salons)?;
+            // Held across the writes into the App Group: an app suspended mid-write is killed
+            // (`0xdead10cc`, `app_group::BackgroundTime`).
+            #[cfg(target_os = "ios")]
+            let _background = crate::app_group::BackgroundTime::begin(c"canari-channel-names");
+            let mut held = 0;
+            for dir in mirror_dirs(&app)? {
+                held = replace_channel_names(&dir, &user_id, &key, &salons)?;
+            }
             Ok(ChannelNamesStored::Stored { held })
         }
         #[cfg(not(mobile))]
@@ -341,12 +395,22 @@ pub(crate) async fn store_channel_names(
 /// do. A copy of another account is left alone.
 #[tauri::command]
 pub(crate) fn forget_channel_names(app: tauri::AppHandle, user_id: String) -> Result<bool, String> {
-    use tauri::Manager;
     log::debug!("[CHANNEL_NAME_MIRROR] forget_channel_names");
-    let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
-    remove_channel_names_of(&dir, &user_id).inspect_err(|e| {
-        log::error!("[CHANNEL_NAME_MIRROR] the copy was not removed at sign-out: {e}");
-    })
+    let mut removed = false;
+    let mut first_error: Option<String> = None;
+    for dir in mirror_dirs(&app)? {
+        match remove_channel_names_of(&dir, &user_id) {
+            Ok(r) => removed |= r,
+            Err(e) => {
+                log::error!("[CHANNEL_NAME_MIRROR] a copy was not removed at sign-out: {e}");
+                first_error.get_or_insert(e);
+            }
+        }
+    }
+    match first_error {
+        Some(e) => Err(e),
+        None => Ok(removed),
+    }
 }
 
 #[cfg(test)]
@@ -378,6 +442,33 @@ mod tests {
                 )
             })
             .collect()
+    }
+
+    #[test]
+    fn the_android_answer_carries_both_names_and_the_title_or_a_token() {
+        let dir = temp_dir("answer");
+        replace_channel_names(&dir, OWNER, &KEY, &salons(&[("s1", "BDE", "general")])).unwrap();
+        let held = channel_names_answer(&dir, OWNER, Some(&KEY), "channel_S1");
+        assert_eq!(held["title"], "BDE - #general");
+        assert_eq!(held["workspace"], "BDE");
+        assert_eq!(held["channel"], "general");
+        let absent = |ans: serde_json::Value| ans["reason"].as_str().unwrap().to_string();
+        assert_eq!(
+            absent(channel_names_answer(&dir, OWNER, Some(&KEY), "s9")),
+            "channel-name-not-held"
+        );
+        assert_eq!(
+            absent(channel_names_answer(&dir, "cd", Some(&KEY), "s1")),
+            "channel-names-other-account"
+        );
+        assert_eq!(
+            absent(channel_names_answer(&dir, OWNER, None, "s1")),
+            "channel-names-no-key"
+        );
+        let none = temp_dir("answer-none");
+        let nofile = channel_names_answer(&none, OWNER, Some(&KEY), "s1");
+        assert!(nofile["title"].is_null());
+        assert_eq!(nofile["reason"], "no-channel-name-file");
     }
 
     #[test]

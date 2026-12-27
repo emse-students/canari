@@ -137,15 +137,19 @@
     !!myMembership &&
       hasPermissionFlag(myMembership.permissions ?? 0, AssociationPermissionFlag.PROPOSE_EVENT)
   );
-  /** Whether the current user can propose events and regulate this agenda (PROPOSE_EVENT flag or global admin). */
-  let canProposeEvent = $derived(isGlobalAdmin() || holdsProposeEvent);
+  /**
+   * Whether the current user can propose events as this association: the `PROPOSE_EVENT` flag of
+   * their own seat. The platform admin is no exception (owner, 2026-12-24: elevation) - they seat
+   * themselves first; their recourse on a pending event is the validation they keep elsewhere.
+   */
+  let canProposeEvent = $derived(holdsProposeEvent);
   /**
    * Whether the current user may declare a school-wide `break` band. The client mirror of the
    * server's `assertMayDecideKind`: a band is a statement about the school, so the control belongs
    * to the authority that speaks for it, and nobody else is offered a field the API will refuse.
    */
   let canDeclareBreak = $derived(
-    isGlobalAdmin() || (!!asso && bdeReach.validateEvents.includes(asso.id))
+    (isGlobalAdmin() && holdsProposeEvent) || (!!asso && bdeReach.validateEvents.includes(asso.id))
   );
 
   let following = $state(false);

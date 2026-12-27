@@ -505,7 +505,11 @@ in one sweep), which is the rule (a seat that is not an ask, absent from a confi
 leak. And a navigation in the instant after a first PIN reloads an enrolment in flight: the next
 document finds a device id with no saved state and rotates it (`[MLS] Rotating device identity
 (saved state lost ...)`, then the abandoned id retired server-side) - the rig now waits for the new
-device's KeyPackage before leaving the page.
+device's KeyPackage before leaving the page. **Closed in the client (2026-12-24):** `resolveDeviceId` writes
+`mls_enrolment_pending_<userId>` beside the id it MINTS (mark first, then id), the first checkpoint that
+lands clears it (`BaseMlsService.clearEnrolmentMark`), and a boot that finds the id beside its mark
+completes the enrolment under the same id (`stateWasExpected` false, `enrolmentResumed` true) instead of
+reading the missing state as a loss - no rotation, no abandoned id.
 
 **What it does not read.** The client's own door: the external commit is held back by the fault, so
 nothing here says the client stops building it - that is slice 3's TEST, and the rig reads it since

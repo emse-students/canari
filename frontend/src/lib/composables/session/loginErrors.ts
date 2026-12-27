@@ -99,6 +99,8 @@ export type LoginErrorCode =
   | 'keystore_empty'
   /** Biometric mode, and the user dismissed the sheet: the key is in the keystore, the keypad is asked for. */
   | 'biometric_dismissed'
+  /** Biometric mode, and the keystore read FAILED (a lockout, a hardware or decrypt error): the key may be there, the keypad is asked for. */
+  | 'keystore_read_failed'
   /** This device was revoked; local state has been wiped and it must re-register. */
   | 'device_revoked'
   /**
@@ -166,6 +168,12 @@ export type LoginErrorCode =
    * remedy is closing the other tab, never a PIN or a reset.
    */
   | 'state_written_by_another_tab'
+  /**
+   * This device's identity rotation failed several times in a row (`IdentityRenewalFailingError`):
+   * another PIN would only start another lap. Nothing was opened, rotated or erased; the gate shows no
+   * keypad and offers the sign-out (`noKeypadNoticeFor`), which earns the next try.
+   */
+  | 'identity_renewal_failing'
   /**
    * The same rotation, refused before it was written because THIS tab does not own the MLS state: a
    * follower tab (`persistCheckpoint`, `follower-tab`). Nothing was moved; the other tab holds this
@@ -349,6 +357,7 @@ export function isExpectedLoginOutcome(code: LoginErrorCode): boolean {
     (provesLocalStateExists(code) && code !== 'hardware_key_unavailable') ||
     code === 'keystore_empty' ||
     code === 'biometric_dismissed' ||
+    code === 'keystore_read_failed' ||
     code === 'server_unreachable' ||
     code === 'pin_attempts_throttled' ||
     code === 'pin_salt_changed' ||
@@ -369,6 +378,7 @@ export function isExpectedLoginOutcome(code: LoginErrorCode): boolean {
  * gate's "Se deconnecter".
  */
 export function noKeypadNoticeFor(code: LoginErrorCode | undefined): string | null {
+  if (code === 'identity_renewal_failing') return m.auth_identity_renewal_failing();
   return code === 'device_revoked' || code === 'revoked_device_wipe_owed'
     ? m.auth_device_revoked_here()
     : null;

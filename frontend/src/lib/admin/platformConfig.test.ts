@@ -18,7 +18,6 @@ const CONFIG: PlatformConfig = {
   paymentProvider: 'lydia',
   callsMode: 'audio',
   livesMode: 'on',
-  pushMode: 'full',
   checkpointSkipMode: 'off',
   callAnswerUnlockMode: 'off',
   mailMode: 'on',
@@ -111,7 +110,7 @@ describe('platformConfirmation', () => {
     expect(platformConfirmation({ paymentProvider: 'lydia' }, CONFIG)).toBeNull();
     expect(platformConfirmation({ callsMode: 'audio_video' }, CONFIG)).toBeNull();
     expect(platformConfirmation({ retentionReelDays: 400 }, CONFIG)).toBeNull();
-    expect(platformConfirmation({ mailMode: 'on', pushMode: 'wake' }, CONFIG)).toBeNull();
+    expect(platformConfirmation({ mailMode: 'on', livesMode: 'on' }, CONFIG)).toBeNull();
     expect(platformConfirmation({ groupCallsMode: 'mesh' }, CONFIG)).toBeNull();
   });
 });

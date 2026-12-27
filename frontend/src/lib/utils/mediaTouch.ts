@@ -30,7 +30,9 @@
  * feature must always be "the media expires as it would have before", never "the media expires
  * sooner".
  */
+import { guardedStorage, guardedStorageRead } from '$lib/utils/browserStorage';
 import { appendLog } from './sessionLog';
+import { errorName } from './errorName';
 
 /** Where the per-day dedup marker lives. Not sensitive: opaque ids and a date. */
 const STORAGE_KEY = 'canari-media-touched';
@@ -56,26 +58,34 @@ function today(): string {
  */
 function readTouched(): TouchedToday {
   const empty = { day: today(), ids: [] };
+  // The worst outcome of "nothing reported yet" is one redundant request.
+  const raw = guardedStorageRead<string | null>(
+    'mediaTouch',
+    'reading the touched-today record',
+    'one extra request per view',
+    () => localStorage.getItem(STORAGE_KEY),
+    null
+  );
+  if (!raw) return empty;
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return empty;
     const parsed = JSON.parse(raw) as Partial<TouchedToday>;
     if (parsed.day !== empty.day || !Array.isArray(parsed.ids)) return empty;
     return { day: empty.day, ids: parsed.ids.filter((id): id is string => typeof id === 'string') };
-  } catch {
-    // A corrupt or unavailable store must not break rendering: the worst outcome of returning
-    // "nothing reported yet" is one redundant request.
+  } catch (e) {
+    // A corrupt record must not break rendering: it is replaced at the next write.
+    appendLog(`[MEDIA-TOUCH] the touched-today record is malformed - ignored: ${errorName(e)}`);
     return empty;
   }
 }
 
 function writeTouched(record: TouchedToday): void {
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(record));
-  } catch {
-    // Storage full or blocked (private mode). The report still happened; only the dedup is lost,
-    // which costs one extra request per view and nothing else.
-  }
+  // The report still happened; only the dedup is lost, which costs one extra request per view.
+  guardedStorage(
+    'mediaTouch',
+    'saving the touched-today record',
+    'one extra request per view',
+    () => localStorage.setItem(STORAGE_KEY, JSON.stringify(record))
+  );
 }
 
 /** Ids waiting to be reported, and the base URL they belong to. */
@@ -123,6 +133,19 @@ async function flush(): Promise<void> {
       const record = readTouched();
       writeTouched({ day: record.day, ids: [...new Set([...record.ids, ...mediaIds])] });
       appendLog(`[MEDIA_TOUCH] ${mediaIds.length} cached media reported as used`);
+      // The ids the retention took, which this device may put back from its own copy. An older
+      // server sends none; an unreadable answer is logged, never a reason to fail the report.
+      const answer = (await res.json().catch((err: unknown) => {
+        appendLog(`[MEDIA_TOUCH] the answer could not be read: ${String(err)}`);
+        return null;
+      })) as { restorable?: unknown } | null;
+      const restorable = Array.isArray(answer?.restorable)
+        ? answer.restorable.filter((id): id is string => typeof id === 'string')
+        : [];
+      if (restorable.length > 0) {
+        const { restoreFromLocalCopies } = await import('./mediaRestore');
+        await restoreFromLocalCopies(restorable, baseUrl, getToken);
+      }
     } catch (e) {
       appendLog(`[MEDIA_TOUCH] report failed: ${String(e)}`);
       for (const id of mediaIds) seenThisSession.delete(id);

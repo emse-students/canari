@@ -34,6 +34,7 @@ import {
 } from '$lib/db/deviceKeyGate';
 
 export { KeyChangeSupersededError };
+import { withKeyChangeToken } from '$lib/db/keyChangeInFlight';
 import {
   clearDeviceKey,
   clearDeviceKeyAndWrapKey,
@@ -529,6 +530,18 @@ export async function performPinChange(
   oldDeviceKeyB64: string,
   newDeviceKeyB64: string
 ): Promise<void> {
+  // A TOKEN FOR THE WHOLE MOVE: a takeover of this tab's lead waits for it before reloading the page.
+  return withKeyChangeToken('performPinChange', () =>
+    performPinChangeSteps(opts, oldDeviceKeyB64, newDeviceKeyB64)
+  );
+}
+
+/** The steps of {@link performPinChange}, run under its key-change token. */
+async function performPinChangeSteps(
+  opts: PinChangeOptions,
+  oldDeviceKeyB64: string,
+  newDeviceKeyB64: string
+): Promise<void> {
   const { userId, mls, storedMlsState, setDeviceKey, log, onProgress } = opts;
   log('[DEVICEKEY_CHANGE] Starting device key change...');
   reportProgress(onProgress, { percent: 5, stage: 'mls' });
@@ -620,6 +633,18 @@ export async function performPinChange(
  * @throws {KeyChangeInterruptedError} with its stage, as {@link performPinChange} does.
  */
 export async function moveSealedStoresOnly(
+  userId: string,
+  oldDeviceKeyB64: string,
+  newDeviceKeyB64: string,
+  log: (msg: string) => void
+): Promise<void> {
+  return withKeyChangeToken('moveSealedStoresOnly', () =>
+    moveSealedStoresSteps(userId, oldDeviceKeyB64, newDeviceKeyB64, log)
+  );
+}
+
+/** The steps of {@link moveSealedStoresOnly}, run under its key-change token. */
+async function moveSealedStoresSteps(
   userId: string,
   oldDeviceKeyB64: string,
   newDeviceKeyB64: string,

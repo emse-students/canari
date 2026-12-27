@@ -50,7 +50,12 @@ describe('the key package round has a per-request deadline', () => {
 
   it('fails registerDeviceKeyPackage with DeliveryDeadlineError', async () => {
     const failing = makeApi()
-      .registerDeviceKeyPackage({ keyPackageBase64: 'AA==', notAfterSecs: 1, deviceOs: 'web' })
+      .registerDeviceKeyPackage({
+        keyPackageBase64: 'AA==',
+        notAfterSecs: 1,
+        deviceOs: 'web',
+        composedTitlesVersion: 0,
+      })
       .catch((e: unknown) => e);
     await vi.advanceTimersByTimeAsync(KEY_PACKAGE_REQUEST_DEADLINE_MS);
     const e = await failing;

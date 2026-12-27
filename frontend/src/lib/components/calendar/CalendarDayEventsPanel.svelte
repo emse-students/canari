@@ -17,6 +17,7 @@
   import { ChevronRight, CalendarDays } from '@lucide/svelte';
   import { m } from '$lib/paraglide/messages';
   import { intlLocale } from '$lib/utils/intlLocale';
+  import { eventKey } from '$lib/calendar/eventKey';
 
   interface Props {
     focusDate: Date;
@@ -71,7 +72,7 @@
       </p>
     </div>
     <ul class="divide-cn-border/40 divide-y">
-      {#each dayEvents as ev (ev.id)}
+      {#each dayEvents as ev (eventKey(ev))}
         {@const accent = eventAccentColor(ev)}
         {@const owners = eventOwnersLabel(ev, ownAssociationId)}
         {@const ownerList = eventOwners(ev)}

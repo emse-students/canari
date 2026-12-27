@@ -85,6 +85,15 @@ game (it is about input, not ranking). Pinned by `page.svelte.test.ts`, `page.mo
 `MinesweeperStats.svelte.test.ts`, `MinesweeperModal.chrome.svelte.test.ts`. The two sections below
 describe the stats and paging mechanics, now on the page (page size 25, "Voir plus").
 
+**Why the ranking appeared after seconds, and the fix (2026-12-26).** The leaderboard SQL costs about 2 ms; the delay was
+the page: `onMount` awaited the record and the promo list before asking for the overall board, two sequential round trips,
+and every visit began on an empty spinner. Now the overall board starts at mount in parallel with those two reads (the
+promo tab still waits for the promo list and loads when it lands), and `frontend/src/lib/minesweeper/boardCache.ts` keeps
+the first page per scope IN MEMORY (module-level, never localStorage). A revisit draws the kept page in its first render,
+then replaces it with the fresh answer; a failed refresh keeps the kept page and says so (`games_load_error`) and logs.
+The copy is dropped when this user's own win is submitted (`submitMinesweeperChallenge`) and after an admin moderation
+action; an epoch refuses to write back an answer that was in flight at the drop. Pinned by `page.board.svelte.test.ts`.
+
 ## Three levels in an unranked game (owner, 2026-11-25)
 
 *"le demineur est vraiment super dur, la barriere a l'entree est terrifiante ... sans remettre en cause le niveau
@@ -1356,3 +1365,13 @@ the totals and their coverage, the drain tick, the global lock, the terminal mar
 ## Chord on press (2026-12-19)
 
 `chordOnPress.ts`: a press on a revealed number runs the chord (`dig` -> `chordCell`, the flag chord and the open chord alike) from `pointerdown`, and the click that ends the press is swallowed through `longPress.fired`. Only while the view is at its fit scale: zoomed in, a finger on a number may start a pan, so the chord waits for the release. Side effect: the double-tap zoom no longer works on a revealed number at fit scale (hidden cells still zoom).
+
+## A white screen keeps the game (2026-12-25)
+
+Owner, Android 1.12.3: the board went white mid-game and a good score was lost. The log showed a LIVE JS thread (lifecycle, MLS hand-off, checkpoint all logged) and six silent minutes, so the page stopped PAINTING, or the board left the screen; no error, no long task. The cause is NOT proven from code (suspects: the board layer is `will-change: transform` and scaled up to 3x, one big compositor layer an Android WebView can drop). Two seams were added so the next occurrence names itself, and the score no longer depends on the page surviving.
+
+- **`inProgress.ts`**: after every move the board (one character per cell), the timed moves, the challenge and the first dig's wall time are written per account (`ACCOUNT_KEY.minesweeperInProgress`, cleared at sign-out). The game page reads it at mount and resumes in place of asking the mode (toast `minesweeper_resumed`); the clock is a WALL clock, so a resume can never shorten a ranked time. Dropped (and logged) when the record is corrupt, a ranked challenge has expired, or an unranked game is over a day old. Cleared when the game ends or "new game" is pressed.
+- **`paintWatch.ts`**: every 2 s one `requestAnimationFrame` is asked; a frame not run in 4 s on a visible page logs `no animation frame while visible` at `error` (once per stall, then `frames resumed`), and a board fault (grid detached, layer at size 0, view not a number, wrong cell count) logs once per distinct fault. Silent while sound. `visibilitychange` is logged at debug with the move count.
+- **`routes/games/play/+page.svelte`** wraps the board in a `svelte:boundary` that logs at `error` and shows a reload (`minesweeper_crashed`), which resumes the saved game.
+
+Tests: `inProgress.test.ts`, `paintWatch.test.ts`, `routes/games/play/page.resume.svelte.test.ts`, `page.boundary.svelte.test.ts`.

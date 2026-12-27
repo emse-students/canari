@@ -28,7 +28,7 @@ lists the bare ones (login, auth, legal, camera, `/f`, `/q`, `/vss`, `/dev`, the
 | `/calendar`, `/events`, `/timetable` | Agenda | translucent |
 | `/chat`, `/g` (group invite) | Discussions | opaque |
 | `/communities`, `/c` (invite) | Communities | opaque |
-| `/associations`, `/institutions` | Communities | translucent |
+| `/associations`, `/institutions` | Communities (the theme's key only: a visual grouping, no link between a community and an association, [decision](../decisions/2026-12-24/communities-are-autonomous.md)) | translucent |
 | `/mail` | Mail | opaque |
 | `/games`, `/canaquiz`, `/settings`, `/shop`, `/account` | their own | translucent |
 | `/notifications`, `/dashboard`, `/profile`, `/search`, `/help`, `/directory`, `/documents`, `/lists` | neutral | translucent |
@@ -141,11 +141,12 @@ safe-area inset as its `padding-top` (height `3.5rem + inset`) and the shell giv
   defines ONE token, `--phone-top-bar-inset` (the bar's height, `--phone-top-bar-height`, defined once: `3.5rem` plus the safe-area inset; `0px` everywhere else:
   website, desktop, a banner up, a conversation open). `.page-scroll-wrap` pads and scroll-pads by it, so the first row
   starts below the bar, a focused field or anchor clears it, and the chat shell (`.app-layout` is `height: 100%`)
-  shrinks by it instead of running under. The sticky sites inside a page read the same token
-  (`top-(--phone-top-bar-inset)`: `AgendaPhone`, `CalendarScheduleList`, the posts tab pill); the
+  shrinks by it instead of running under. The sticky sites inside a page (`AgendaPhone`, `CalendarScheduleList`, the posts tab pill) use `top-0`: a sticky box
+  measures from the scroller's content box, which the wrapper padding already moved below the bar, so the token as `top`
+  counted the bar twice (iPhone, 2026-12-25: the feed pill 80 px too low, over the first card); the
   `lg:` and `md:` sticky asides and the sticky headers of inner scrollers (mail list, chat sidebar, emoji grid, the
   booking `SpaceGrid` hour axis, whose scrollport is its own `max-h-[75dvh] overflow-auto` box) are
-  untouched and keep `top-0`, since the bar never overlays them. A new sticky header in a page uses the token, never `top-0`
+  untouched and keep `top-0`, since the bar never overlays them. A new sticky header in a page uses `top-0`, never the token
   (`MobileHeader.topBar.svelte.test.ts`). Reduced transparency makes the bar solid through the shared fallback block;
   WebKit does not expose that query, so `prefers-contrast: more` also turns the glass bar solid, the layout unchanged.
   A `fixed` layer inside a page is laid out against the wrapper (it carries `will-change: transform`), whose box now

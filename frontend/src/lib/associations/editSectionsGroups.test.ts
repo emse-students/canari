@@ -6,7 +6,7 @@
  * here, whatever the wording of the registry.
  */
 import { describe, it, expect } from 'vitest';
-import { AssociationPermissionFlag as F } from '$lib/associations/api';
+import { ALL_PERMISSION_FLAGS, AssociationPermissionFlag as F } from '$lib/associations/api';
 import {
   EDIT_BOTTOM_SECTIONS,
   EDIT_GROUPS,
@@ -57,7 +57,8 @@ const OLD_GATES: Record<string, (r: EditRights) => boolean> = {
   members: (r) => r.members,
   payments: (r) => r.payoutAccount || r.products,
   documents: (r) => r.documents,
-  achats: (r) => r.products,
+  // The purchases list is an own-members read (owner, 2026-12-24): the sales section follows it.
+  achats: (r) => r.purchases,
   cotisations: (r) => r.members || r.products,
   delegation: (r) => r.products,
   formulaires: (r) => r.forms,
@@ -112,7 +113,8 @@ describe('no right is lost in the regroup', () => {
       ]);
       if (mayOpenEditBlock('lydia', rights)) expect(drawn.has('collection')).toBe(true);
       if (mayOpenEditBlock('delegation', rights)) expect(drawn.has('collection')).toBe(true);
-      if (rights.products) expect(drawn.has('shop') && drawn.has('sales')).toBe(true);
+      if (rights.products) expect(drawn.has('shop')).toBe(true);
+      if (rights.purchases) expect(drawn.has('sales')).toBe(true);
       if (mayOpenEditBlock('audience', rights)) expect(drawn.has('profile')).toBe(true);
     }
   });
@@ -188,7 +190,12 @@ describe('the registry', () => {
 });
 
 describe('the hub layout and view', () => {
-  const admin = { isGlobalAdmin: true, isSuperAdmin: false, memberPermissions: 0 };
+  // A platform admin holds the member rights only once seated (owner, 2026-12-24): the full seat.
+  const admin = {
+    isGlobalAdmin: true,
+    isSuperAdmin: false,
+    memberPermissions: ALL_PERMISSION_FLAGS,
+  };
   const plain = { isGlobalAdmin: false, isSuperAdmin: false, memberPermissions: 0 };
 
   it('draws five groups and the bottom zone for a global admin on an association', () => {

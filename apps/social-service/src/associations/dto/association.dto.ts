@@ -18,6 +18,10 @@ import {
   ValidateIf,
   ValidateNested,
 } from 'class-validator';
+import {
+  PARTICIPATION_MODES,
+  type ParticipationMode,
+} from '../../event-participation/event-participation';
 import { Type } from 'class-transformer';
 import { InstitutionReachDto } from '../../spaces/institution-reach.dto';
 import {
@@ -316,6 +320,26 @@ export class UpdateAssociationNotesDto {
   ciphertext?: string;
 }
 
+/**
+ * The series rule of a calendar event, shaped for the request-size guard (`request-body-leaves.spec.ts`):
+ * its leaves are declared (at most 14 weekdays, one interval, one end date). Every field stays loosely
+ * typed on purpose: the typed codes (`RECURRENCE_*`) come from `normaliseRecurrence`, which a generic
+ * validation error would pre-empt, so only the size of `weekdays` is bounded here.
+ */
+export class RecurrenceRuleDto {
+  /** ISO weekdays 1..7; the cap leaves room for duplicates, which the rule drops. */
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(14)
+  weekdays?: unknown[];
+
+  @IsOptional()
+  intervalWeeks?: unknown;
+
+  @IsOptional()
+  until?: unknown;
+}
+
 export class CreateAssociationCalendarEventDto {
   @IsString()
   @IsNotEmpty()
@@ -377,6 +401,16 @@ export class CreateAssociationCalendarEventDto {
   reach?: InstitutionReachDto;
 
   /**
+   * Makes the event a SERIES (owner, 2026-12-24): `{ weekdays: [1..7], intervalWeeks, until }`. Loosely
+   * typed on purpose: the typed codes (`RECURRENCE_*`) come from `normaliseRecurrence`, which a
+   * generic validation error would pre-empt. `startsAt` is the first session.
+   */
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => RecurrenceRuleDto)
+  recurrence?: RecurrenceRuleDto;
+
+  /**
    * Associations ASKED to co-organise this event (D39): each gets a `coorganise` proposal and
    * co-organises only once its publishers accept it. The array bound (10) is only a transport
    * sanity limit: THE CAP IS `MAX_CO_ORGANISERS`, enforced by the service so the refusal is a typed
@@ -387,9 +421,53 @@ export class CreateAssociationCalendarEventDto {
   @ArrayMaxSize(10)
   @IsUUID('all', { each: true })
   coOwnerIds?: string[];
+
+  /** The organiser's setting "Inscription" (migration 250): `none`, `simple` or `form`. */
+  @IsOptional()
+  @IsIn(PARTICIPATION_MODES)
+  participationMode?: ParticipationMode;
+
+  /** The seat limit of "simple" mode, per session. */
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(100000)
+  participantLimit?: number;
+}
+
+/** What an owed event edit was written from (`assertEventEditBase`): only the fields it changes. */
+export class EventEditBaseDto {
+  @IsString()
+  @IsOptional()
+  @MaxLength(200)
+  title?: string;
+
+  @IsString()
+  @IsOptional()
+  @MaxLength(4000)
+  description?: string | null;
+
+  @IsDateString()
+  @IsOptional()
+  startsAt?: string;
+
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null)
+  @IsDateString()
+  endsAt?: string | null;
+
+  @IsOptional()
+  @IsEnum(AssociationCalendarEventKind)
+  kind?: AssociationCalendarEventKind;
 }
 
 export class UpdateAssociationCalendarEventDto {
+  /** What an owed (offline) edit started from; an event no longer that is a 409 `EVENT_EDIT_STALE`. */
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => EventEditBaseDto)
+  base?: EventEditBaseDto;
+
   @IsString()
   @IsOptional()
   @MaxLength(200)
@@ -423,6 +501,17 @@ export class UpdateAssociationCalendarEventDto {
   linkedFormId?: string | null;
 
   /**
+   * The series rule, replaced (an object) or removed (`null`, the event becomes a single one). A change
+   * drops the exceptions (their keys name instants of the old rule) and sends a validated event back to
+   * the queue, as any date move does.
+   */
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null)
+  @ValidateNested()
+  @Type(() => RecurrenceRuleDto)
+  recurrence?: RecurrenceRuleDto | null;
+
+  /**
    * The co-organisers the form now names (D39; cap in the service, see the create DTO): a new one is proposed, a pending one left
    * out is withdrawn, an accepted one left out is ended. Omit to leave them unchanged.
    */
@@ -446,6 +535,54 @@ export class UpdateAssociationCalendarEventDto {
   @IsOptional()
   @IsEnum(AssociationCalendarEventPresentation)
   presentation?: AssociationCalendarEventPresentation;
+
+  /** The organiser's "Inscription" (migration 250); absent leaves it unchanged (an older client). */
+  @IsOptional()
+  @IsIn(PARTICIPATION_MODES)
+  participationMode?: ParticipationMode;
+
+  /** The seat limit of "simple" mode; `null` removes it, absent leaves it unchanged. */
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null)
+  @IsInt()
+  @Min(1)
+  @Max(100000)
+  participantLimit?: number | null;
+}
+
+/**
+ * What the association changes in ONE session of a series, or from it on (owner, 2026-12-24). The
+ * session is named in the URL by its `t<ms>` key. Cancelling the following sessions ends the series
+ * the day before; every other combination is stored as an exception keyed by the original instant.
+ */
+export class SetCalendarOccurrenceDto {
+  /** `one`: this session only. `following`: this session and every later one. */
+  @IsIn(['one', 'following'])
+  scope: 'one' | 'following';
+
+  @IsOptional()
+  @IsBoolean()
+  cancelled?: boolean;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  title?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(4000)
+  description?: string;
+
+  /** Wall-clock minutes the session moves by (negative = earlier), at most one week either way. */
+  @IsOptional()
+  @IsInt()
+  shiftMinutes?: number;
+
+  /** Wall-clock minutes the session lasts. */
+  @IsOptional()
+  @IsInt()
+  durationMinutes?: number;
 }
 
 /** Optional reason provided by the BDE when rejecting a pending calendar event. */

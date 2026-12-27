@@ -106,20 +106,16 @@ function notAlreadyCarrying(post: PostEntity): (a: Association) => boolean {
  * The associations the reader may republish `post` AS, at once.
  *
  * `mine` is the reader's memberships (`listMyAssociations`, which carries `permissions`); the
- * reader must hold `POST_AS_ASSO` there - the very flag the server checks. A global admin is handed
- * the whole directory instead, the way the composer offers it (`listPostAsAssociations`).
+ * reader must hold `POST_AS_ASSO` there - the very flag the server checks. A platform admin is no
+ * exception (owner, 2026-12-24: elevation): unseated, they are offered none.
  */
-export function republishCandidates(
-  mine: readonly Association[],
-  post: PostEntity,
-  isGlobalAdmin: boolean
-): Association[] {
+export function republishCandidates(mine: readonly Association[], post: PostEntity): Association[] {
   const keep = notAlreadyCarrying(post);
   return mine.filter(
     (a) =>
       mayRepublishAtAll(a) &&
       keep(a) &&
-      (isGlobalAdmin || ((a.permissions ?? 0) & AssociationPermissionFlag.POST_AS_ASSO) !== 0)
+      ((a.permissions ?? 0) & AssociationPermissionFlag.POST_AS_ASSO) !== 0
   );
 }
 

@@ -72,7 +72,7 @@ review of the first draft. Each is reversible: a code change, with no data writt
 7. **Principle 1, "Vos messages sont a vous", and the posts a student let an institution carry**
    (lead).
    - **The fact**: a student may accept an institution's request to carry a personal post
-     ([D38b amended](../profiles-and-access.md#d38b-amended---every-kind-may-ask-and-an-institutions-request-shows-its-audience-owner-2026-11-02)).
+     ([D38b amended](../republication-and-proposals.md#a-personal-post-republished-with-its-authors-consent-d38b)).
      Its readership then follows the institution's LIVE membership. Since this decision, the
      institution's own managers write that membership.
    - **Why that is acceptable**:

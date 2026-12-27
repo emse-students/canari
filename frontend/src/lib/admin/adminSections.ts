@@ -28,6 +28,7 @@ import {
   Map,
   ShieldAlert,
   UserCog,
+  UserPlus,
   UserPen,
   UsersRound,
   Users,
@@ -87,6 +88,16 @@ const ENTRIES: readonly AdminEntry[] = [
     summary: () => m.admin_card_agenda_desc(),
     icon: CalendarClock,
     may: (t) => t.isEventValidator,
+  },
+  {
+    key: 'association-requests',
+    href: '/admin/association-requests',
+    group: 'todo',
+    label: () => m.admin_assoc_requests_label(),
+    summary: () => m.admin_assoc_requests_desc(),
+    icon: UserPlus,
+    // A BDE's MANAGE_ASSO holders and the platform admins decide (the server judges each request).
+    may: BDE_OR_GLOBAL,
   },
   {
     key: 'moderation',

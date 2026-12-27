@@ -539,7 +539,7 @@ keeps its name), and MINITEL (`minitel`, governing one gardanne space on 2026-11
 spaces AND a public (everyone, students, staff) of each post, with NO default - so the "defaults to
 the whole audience" below no longer holds for a new post - stored as two columns on `posts`
 (migration 162) rather than a `post_audiences` table
-([as built](profiles-and-access.md#an-institutions-reach-per-post-as-built-owner-2026-11-10)). The
+([as built](institution-reach.md#an-institutions-reach-per-post)). The
 EVENTS half below (`association_calendar_event_audiences`) is not built: an event a post announces
 keeps its own visibility.
 
@@ -557,7 +557,7 @@ the composer does not offer it).
   edit are not re-notified. The composer's **"Visible par"** defaults to "Toute l'audience de X".
 - Cost: one `NOT EXISTS (row) OR EXISTS (row reaching a reader space)` per candidate, indexed; the
   shape WP-C measured at +10 %
-  ([WP-C](profiles-and-access.md#nominative-read-grants-as-built-wp-c-2026-10-08)); `EXPLAIN` owed
+  ([WP-C](audiences-and-read-grants.md#nominative-read-grants-wp-c-d24)); `EXPLAIN` owed
   with WP-I.
 
 ## 4. Events validated per space slice (B6, D3, D4)
@@ -672,7 +672,7 @@ different things today.
 | 5 | Item audience | none (D38) | none | none | institution only may narrow (C1) | Differs |
 | 6 | Who governs (validate, manage, moderate) | any BDE its audience reaches (`bde.ts:35-41`) | same | same - a reaching BDE manages its members and may delete it (P8) | parent BDE, else platform admin; events per space governor | Differs |
 | 7 | Members managed by | own `MANAGE_MEMBERS`, governing BDEs, admin (`GlobalAdminOrAssociationRoleGuard` -> `mayAct`) | same | same in CODE; D20 and WP6e say "added nominatively by an admin" | association, list: own officers, parent BDE, admin; institution: **admin only** (G6) | Differs; **Disagree** (institution) |
-| 8 | Deleted by | admin, or `MANAGE_ASSO` in a governing BDE (controller 743-757; client `editSections.ts`, `delete: isGlobalAdmin \|\| isSuperAdmin`); the flag's own comment says it "does not include deleting an association" (`association-member.entity.ts:20-24`) | same | same (P8) | association, list: platform admin or the PARENT BDE's `MANAGE_ASSO` holders (E3, as today but scoped to the parent); institution: platform admin only (E5, #2949); the flag's comment corrected (WP-R5) | Differs (scope); **Disagree** (comment vs code, the comment is wrong) |
+| 8 | Deleted by | admin, or `MANAGE_ASSO` in a governing BDE (controller 743-757; client `editSections.ts`, `delete: isGlobalAdmin \|\| isSuperAdmin`); the flag's own comment says it "does not include deleting an association" (`association-member.entity.ts:20-24`) | same | same (P8) | association, list: platform admin or the PARENT BDE's `MANAGE_ASSO` holders (E3, as today but scoped to the parent); institution: platform admin only (E5, #2949); the flag's comment corrected (WP-R5, done 2026-12-25) | Differs (scope); **Disagree** (comment vs code, the comment is wrong) |
 | 9 | Profile edited by | `MANAGE_MEMBERS` holders, governing BDEs, admin (`PATCH :id`, 770-771); quota admin only; cotisation fields need `MANAGE_PRODUCTS` | same | same | a NEW "edit profile" permission, separate from `MANAGE_MEMBERS`, granted by migration to every current `MANAGE_MEMBERS` holder (E7, its own PR); super tier = parent BDE; institution: own officers + admin, never a BDE (E5) | Differs |
 | 10 | Posting as | `POST_AS_ASSO`; never through the super tier (`SUPER_ADMIN_EXCLUDED_FLAGS`) | same (since 2026-10-31) | same | unchanged | - |
 | 11 | Republishes others' posts | yes | **yes since 2026-10-31** (`posts/republication-sql.ts:7-11`); WP6e in profiles-and-access still says "a list still does not" | yes | every type, without exception (E6) | **Disagree** today (wiki stale) |
@@ -693,7 +693,7 @@ different things today.
 - **Audience shape**: keep the rule rows; the item audience reuses them.
 - **The review cohort** stays outside the model: it seals messaging, search, calls and the people
   directory, which spaces do not bound (52 call sites in 13 files)
-  ([review cohort](profiles-and-access.md#the-review-cohort---store-reviewers-in-a-world-of-their-own-2026-10-31)).
+  ([review cohort](review-cohort.md)).
 - **Staff with no cursus**: `campusWideReaderCampus` is a decision (D34-D36), left as is.
 
 ## 8. Target and path

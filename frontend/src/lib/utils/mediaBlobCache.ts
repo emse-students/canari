@@ -1,3 +1,5 @@
+import { Log } from '$lib/utils/Log';
+import { reportMediaHead } from './mediaHeadLog';
 import type { MediaRef } from '$lib/media';
 import { decryptMediaBuffer } from '$lib/mediaCrypto';
 import {
@@ -251,17 +253,22 @@ async function requestMedia<T = undefined>(
       if (from !== undefined) headers.Range = `bytes=${from}-`;
       let res: Response;
       const stamp = suspensionStamp();
+      const askedAt = performance.now();
       try {
         res = await fetch(url, { headers, signal });
       } catch (err) {
         // An abandoned load is not an unreachable link: its own abort goes up unchanged.
-        if (signal?.aborted) throw err;
+        if (signal?.aborted) {
+          reportMediaHead(mediaId, 'abandoned', performance.now() - askedAt);
+          throw err;
+        }
         // A request the app's suspension cut is told at the throw (`suspensionEpoch.ts`), and only
         // once typed: a bare fetch TypeError is the transport failure it says, nothing else is marked.
         const typed = typeBareFetchRejection(err, url, { signal });
         markMediaCutIfSuspended(stamp, typed);
         throw new MediaUnreachableError(typed);
       }
+      reportMediaHead(mediaId, 'head', performance.now() - askedAt, res.status);
       if (!res.ok && !(from !== undefined && res.status === 416)) {
         if (res.status === 410) throw new MediaPurgedError();
         if (res.status === 404) throw new MediaNotFoundError();
@@ -342,8 +349,12 @@ async function fetchCiphertext(
           return buf;
         }
       }
-    } catch {
-      // Cache API unavailable or read failed - fall through to network.
+    } catch (error) {
+      Log.d(
+        'mediaBlobCache',
+        'cache read unavailable or failed - falling through to the network',
+        error
+      );
     }
   }
 
@@ -368,8 +379,8 @@ async function fetchCiphertext(
           })
         )
       );
-    } catch {
-      // Best-effort cache write.
+    } catch (error) {
+      Log.w('mediaBlobCache', 'cache write failed - the next view downloads again', error);
     }
   }
 

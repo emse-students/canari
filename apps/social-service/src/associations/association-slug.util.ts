@@ -21,10 +21,10 @@ export const SLUG_PATTERN = /^[a-z0-9][a-z0-9-]{1,49}$/;
 /**
  * Slugs that would shadow a static route under `/associations`, `/lists` or `/institutions`: the
  * folder names of `frontend/src/routes/{associations,lists,institutions}` that are not dynamic
- * (`new`, and `edit` under `[slug]`). `association-slug.util.spec.ts` reads those folders and fails
+ * (`new`, `request`, and `edit` under `[slug]`). `association-slug.util.spec.ts` reads those folders and fails
  * when this set and the routes differ, so a new static page cannot be shadowed by a name.
  */
-export const RESERVED_SLUGS: ReadonlySet<string> = new Set(['new', 'edit']);
+export const RESERVED_SLUGS: ReadonlySet<string> = new Set(['new', 'edit', 'request']);
 
 /**
  * Letters that NFKD does not decompose, mapped by hand BEFORE folding: without it "Cœur" lost its

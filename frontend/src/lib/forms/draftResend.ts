@@ -1,7 +1,7 @@
 /**
  * The background resend of the forms' device copies (`draftCopies.ts`), wired to the session: a pass
- * when the account's session is up, and one each time the browser says the link returned (`online`,
- * a trigger to TRY - never a proof of reachability). Stopped at sign-out, whose erase deletes what
+ * when the account's session is up, and one at each reconnect (`connectivity.onReconnect`, emitted on
+ * an ANSWER after an unreachable spell - the shared signal, never the raw `online` hint). Stopped at sign-out, whose erase deletes what
  * is left.
  */
 import { createForm, saveFormDraft } from './api';
@@ -17,8 +17,9 @@ import { showToast } from '$lib/stores/toast.svelte';
 import { currentUserId } from '$lib/stores/userState.svelte';
 import { refusalStatus } from '$lib/utils/apiRefusal';
 import { Log } from '$lib/utils/Log';
+import { connectivity } from '$lib/stores/connectivity.svelte';
 
-let running: { userId: string; onOnline: () => void } | null = null;
+let running: { userId: string; stopReconnect: () => void } | null = null;
 
 /** The resend's dependencies for `userId`: the real API. */
 function depsFor(userId: string): ResendDeps {
@@ -74,22 +75,20 @@ function pass(userId: string): void {
   );
 }
 
-/** Starts the resend of `userId`'s copies: one pass now, one at each `online`. */
+/** Starts the resend of `userId`'s copies: one pass now, one at each reconnect. */
 export function startFormDraftResend(userId: string): void {
   if (running?.userId === userId) {
     pass(userId);
     return;
   }
   stopFormDraftResend();
-  const onOnline = () => pass(userId);
-  window.addEventListener('online', onOnline);
-  running = { userId, onOnline };
+  running = { userId, stopReconnect: connectivity.onReconnect(() => pass(userId)) };
   pass(userId);
 }
 
 /** Stops the resend (sign-out); the copies themselves are erased by the sign-out. */
 export function stopFormDraftResend(): void {
   if (!running) return;
-  window.removeEventListener('online', running.onOnline);
+  running.stopReconnect();
   running = null;
 }

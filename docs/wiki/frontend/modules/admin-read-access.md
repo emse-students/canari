@@ -4,7 +4,7 @@ Split out of [admin](admin.md#read-access-adminread-access) to keep that page un
 
 Two unrelated access lists, one tab each (`SegmentedControl`, `?tab=readers|reviewers`). A BDE
 super-admin sees the reviewers alone, with no tab bar: the named readers are a platform admin's (D24,
-[profiles-and-access](../../profiles-and-access.md#nominative-read-grants-as-built-wp-c-2026-10-08)).
+[profiles-and-access](../../audiences-and-read-grants.md#nominative-read-grants-wp-c-d24)).
 
 **ONE TEMPLATE FOR BOTH (user, 2026-10-16: "uniformiser, rendre plus clair").** `components/admin/access/AccessSection.svelte`
 draws each tab in the same order: a one-line summary with the full explanation behind "En savoir
@@ -63,7 +63,7 @@ in the journal in words); while it saves it is `busy` (the `Toggle`'s new prop: 
 `aria-disabled`, a click does nothing - never `disabled`, for the focus-trap reason above). The card
 says the state in one muted line under the chips. Unticking a reader's LAST box also turns their
 switch back OFF on the server (journalled `cmt_hide`), so a reader granted again starts OFF. What it changes for the reader, and why:
-[profiles-and-access](../../profiles-and-access.md#nominative-read-grants-as-built-wp-c-2026-10-08).
+[profiles-and-access](../../audiences-and-read-grants.md#nominative-read-grants-wp-c-d24).
 
 Tests: `readAccess.test.ts` (grouping, "200+", the server's page size), `ReadGrantCard.svelte.test.ts`
 (chips), `ReadAccessPanel.svelte.test.ts` (save at once, undo = inverse write, the re-read race -

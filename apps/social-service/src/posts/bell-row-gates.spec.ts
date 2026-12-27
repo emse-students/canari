@@ -9,6 +9,7 @@ import {
   TARGET_BOUND_NOTIFICATION_TYPES,
   targetBoundRowShownSql,
 } from './bell-row-gates';
+import { bdeHasNoAssoManagerSql } from '../associations/association-request-decision-sql';
 import { BIRTHDAY_NOTIFICATION } from '../birthdays/birthday-notification';
 import { POST_BOUND_NOTIFICATION_TYPES } from './post-notifications.service';
 import { NOTIFICATION_TYPE_MIN_CLIENT } from '../push/notification-client-floor';
@@ -62,5 +63,21 @@ describe('BELL_ROW_GATE', () => {
         'repost_proposed',
       ])
     );
+  });
+
+  it('shows a pending association request to a MANAGE_ASSO holder, or to a platform admin ONLY where the BDE has none', () => {
+    const gate = BELL_ROW_GATE.association_request_pending;
+    expect(typeof gate).toBe('function');
+    const sql = (gate as (a: { reader: string; target: string }) => string)({
+      reader: 'n."userId"',
+      target: 'n."postId"',
+    });
+    // The admin arm is a conjunction with the rescue fragment, never a bare OR of the admin flag ...
+    expect(sql).toMatch(/OR \([\s\S]*AND NOT EXISTS \(SELECT 1 FROM association_members nm/);
+    // ... and it is the SAME fragment the decision queue reads.
+    expect(sql).toContain(bdeHasNoAssoManagerSql('bell_acr."bdeId"'));
+    // The holder arm stays: a manager sees it whatever the admin arm says.
+    expect(sql).toContain('bell_acr."bdeId"');
+    expect(sql).toContain("bell_acr.status = 'pending'");
   });
 });

@@ -13,6 +13,7 @@
  *
  *   SOCIAL_IT_DATABASE_URL=postgres://user:pass@localhost:5432/scratch bun run test -- lydia-cashiers.integration
  */
+import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { HttpException, Logger } from '@nestjs/common';
@@ -346,6 +347,60 @@ maybe('Lydia cashiers: rows, numbers and one claim (PostgreSQL)', () => {
     takeLogged(
       'error',
       /^\[LYDIA-CASHIER\] role change on [0-9a-f-]{36} NOT recorded: the row no longer holds the number Lydia was asked about$/
+    );
+  });
+
+  it('the claim check reads the real column and the uuid cast: held under its token, not under another, not once released', async () => {
+    await reset();
+    const { claimToken } = await cashiers.claimAdd(ASSO, {
+      userId: 'member-2',
+      phone: '+33600000002',
+      role: 'vendeur',
+    });
+    await expect(cashiers.claimIsHeld(ASSO, claimToken)).resolves.toBe(true);
+    await expect(cashiers.claimIsHeld(ASSO, randomUUID())).resolves.toBe(false);
+    await expect(cashiers.release(ASSO, claimToken)).resolves.toBe(true);
+    // The claim is cleared: the very token that was held answers false (the fence refuses the removal).
+    await expect(cashiers.claimIsHeld(ASSO, claimToken)).resolves.toBe(false);
+  });
+
+  it('the "tried" proof is never stale: a number re-opened by a role change, or a new previous number, is untried again', async () => {
+    await reset();
+    const override = () =>
+      ds.transaction((manager) => assertNoCashierOwed(manager, ASSO, VENDOR, true));
+    const view = await record('member-2', '+33600000002');
+    // Never tried: the override is refused.
+    await expect(override()).rejects.toMatchObject({ response: { code: LYDIA_CASHIERS_LIVE } });
+    // Tried and NOT confirmed (flagged): the override passes and names the owed Business.
+    await revoke(view.id, 'current', false);
+    expect(await override()).toContainEqual({ vendorToken: VENDOR, owed: true });
+    // A role change re-adds the number (the flag is cleared): it was not tried since, so refused again.
+    const change = await cashiers.claimRoleChange(ASSO, { cashierId: view.id, role: 'tresorier' });
+    await cashiers.record(ASSO, {
+      vendorToken: VENDOR,
+      userId: 'member-2',
+      phone: change.phone,
+      role: 'tresorier',
+      addedByUserId: 'treasurer',
+      confirmed: true,
+      cashierId: view.id,
+      claimToken: change.claimToken,
+    });
+    await expect(override()).rejects.toMatchObject({ response: { code: LYDIA_CASHIERS_LIVE } });
+    takeLogged(
+      'error',
+      /^\[AUDIT\] Lydia cashier removal on association [0-9a-f-]{36}: row [0-9a-f]{6,8} \(current number\), by treasure - NOT confirmed by Lydia: the row stays live, flagged; Lydia may still list that number$/
+    );
+    // Close that row, then a Responsable number change: the OLD number is owed and untried.
+    await revoke(view.id, 'current', true);
+    await responsableTo('+33611111111', true);
+    const numbers = await responsableNumbers();
+    await expect(override()).rejects.toMatchObject({ response: { code: LYDIA_CASHIERS_LIVE } });
+    await revoke(numbers.id, 'previous', false);
+    expect(await override()).toContainEqual({ vendorToken: VENDOR, owed: true });
+    takeLogged(
+      'error',
+      /^\[AUDIT\] Lydia cashier removal on association [0-9a-f-]{36}: row [0-9a-f]{6,8} \(previous number\), by treasure - NOT confirmed by Lydia: the row stays live, flagged; Lydia may still list that number$/
     );
   });
 

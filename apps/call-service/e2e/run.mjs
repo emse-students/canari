@@ -174,6 +174,8 @@ function startService(pageOrigin) {
     RUST_LOG: 'info',
     NO_COLOR: '1',
     JWT_SECRET,
+    // The run signs its members HS256, which only the rolling window still honours (access_token.rs).
+    ACCESS_TOKEN_LEGACY_HS256_LOCAL_FOREVER: '1',
     CALL_ROOM_SECRET: ROOM_SECRET,
     // Never Cloudflare from a test: the env path is the one under test. Without `--turn` the SFU
     // falls back to public STUN and its host candidates carry the call (a dev box's mode).

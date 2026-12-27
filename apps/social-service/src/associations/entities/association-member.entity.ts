@@ -20,8 +20,8 @@ export enum AssociationPermissionFlag {
   /**
    * Create new associations and administer ANY association as if a member with
    * full management rights - dashboard, members, documents, forms, products
-   * (BDE only). Does not include deleting an association or toggling its BDE
-   * status, which stay global-admin-only.
+   * (BDE only). Includes deleting an association or list that depends on that BDE
+   * (owner, 2026-11-02, E3); toggling BDE status stays global-admin-only.
    */
   MANAGE_ASSO = 1 << 6,
   /** Hide, delete, pin, unmask posts, mute users, review reports: in the BDE's spaces (BDE only). */

@@ -42,10 +42,10 @@
    this slice's stable has served dev and both stores.
 1. **Core on the web** (`1.12.3`): the WASM core exposes the referent functions to the browser build, plus the shared
    vector. Gate: test 1.
-2. **BUILT 2026-12-24, `1.12.3`, the bench reading still owed.** **PC key store**: the PRF wrap and open, the zeroing, the closing event, the refusal sentence, the backup
+2. **BUILT 2026-12-24, `1.12.3`; the bench reading is dropped under the 2026-12-07 rule (the person at the PC, or a Mac, is needed).** **PC key store**: the PRF wrap and open, the zeroing, the closing event, the refusal sentence, the backup
    flags. Gates: tests 3 and 4. **The bench check that Windows Hello with Chrome offers PRF gates slice 4, not this
    slice** (lead, 2026-12-24, reversible): slice 2 is unreachable code with a typed no-PRF refusal and no fallback, so it
-   merges first ([the entry](../backlog.d/p2-pc-reading-before-opening.md)).
+   merges first ([the entry](../backlog.d/p2-vss-referents-on-a-pc-opening.md)).
 3. **Pairing mailbox**: one migration (an expiring table, classified with
    `infrastructure/local/migration-class.mjs --write`) and the routes. Gates: test 8 (the e2e round trip moves to slice 4).
 4. **The gesture and the web opening** (`1.12.4`): the PC QR screen (passkey first), the re-pairing that removes the old device first and its (i), the phone scan and its
@@ -130,7 +130,7 @@ in the PR that lands the second of the two slices.
 
 Server only, in social-service, behind `VssEnabledGuard`, then `NginxAuthGuard`, then `UserResourceThrottlerGuard`.
 **No screen calls it yet** (slice 4 does): the routes are declared `built-ahead` in the route-callers gate, which reads
-[the backlog entry](../backlog.d/p2-vss-referents-on-a-pc.md) of slice 4 and fails when it is deleted at ship.
+[the backlog entry](../backlog.d/p2-vss-referents-on-a-pc-opening.md) of slice 4 and fails when it is deleted at ship.
 
 - **Tables** (migration 245, additive, rollback lines, classified with `migration-class.mjs --write`):
   `vss_pairing_owners` (`address`, 32 bytes derived from `s`; `userId`; `expiresAt`, truncated to the minute) and

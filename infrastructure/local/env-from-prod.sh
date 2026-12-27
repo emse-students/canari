@@ -80,6 +80,7 @@ log "snapshot: $(printf '%s\n' "$PROD_NAMES" | wc -l | tr -d ' ') variables"
 # answers as production does.
 # LIVE_REPLAY_TOTAL_MAX_GB is a disk budget, a number with no secret in it: kept like the TURN budget.
 # CAMPUS_TREND_THRESHOLD is a count with no secret in it: kept, so local trends behave as production's.
+# PUSH_DEVICE_COMPOSED_TITLES is a feature switch (`1` or empty), no secret in it: kept, so local pushes behave as production does.
 KEEP="APNS_VOIP_KEY_ID APNS_VOIP_KEY_P8 APNS_VOIP_SANDBOX APNS_VOIP_TEAM_ID APNS_VOIP_TOPIC
 AUTHENTIK_BASE_URL CALL_E2E_ENCRYPTION CERCLE_API_KEY CHANNELS_ENCRYPTION_SECRET QUEUED_PAYLOAD_SHARED_WRITES
 CLOUDFLARE_ACCOUNT_ID CLOUDFLARE_CALLS_API_TOKEN CLOUDFLARE_TURN_ANALYTICS_TOKEN CLOUDFLARE_TURN_KEY_ID
@@ -88,7 +89,7 @@ CLOUDFLARE_TURN_TTL_SECONDS EXTERNAL_API_KEY
 FIREBASE_SERVICE_ACCOUNT_JSON GOOGLE_SAFE_BROWSING_API_KEY KLIPY_API_KEY
 MIGALLERY_API_KEY MIGALLERY_AVATAR_API_KEY MIGALLERY_PREVIEW_API_KEY MIGALLERY_API_URL SERVICE_ACCOUNT_USER_ID
 SKY_API_KEY SKY_API_URL TURN_CREDENTIAL TURN_URL
-TURN_USERNAME LIVE_ENABLED LIVE_REPLAY_CHAT_ENABLED CANAQUIZ_ENABLED VSS_ENABLED PROFILE_PHOTO_PROMPT_SPACES COMMUNITY_OWNED_MAX"
+TURN_USERNAME LIVE_ENABLED LIVE_REPLAY_CHAT_ENABLED CANAQUIZ_ENABLED VSS_ENABLED PROFILE_PHOTO_PROMPT_SPACES COMMUNITY_OWNED_MAX PUSH_DEVICE_COMPOSED_TITLES"
 
 # WRITTEN EMPTY, and this list exists because "no local equivalent" is not the only question.
 #
@@ -117,6 +118,10 @@ TURN_USERNAME LIVE_ENABLED LIVE_REPLAY_CHAT_ENABLED CANAQUIZ_ENABLED VSS_ENABLED
 # person straight in (docs/wiki/sessions.md, "The sign-in handoff"): a laptop holding it could forge a
 # token for anybody. Not REGENERATE either: a regenerated hex string is no EC key, and core-service
 # would say so at error on every boot. Empty, the local stack mints nothing and opens sites plainly.
+# ACCESS_TOKEN_SIGNING_KEY because it is the PRIVATE half that signs every access token of production
+# (docs/wiki/sessions.md, "Access tokens are signed with a private key"): a laptop holding it could sign in as
+# anybody. Its public half and the rolling-window deadline go blank with it: the local stack then signs and
+# verifies HS256 under its own regenerated JWT_SECRET (the compose file's own ACCESS_TOKEN_LEGACY_HS256_LOCAL_FOREVER override).
 # MIGALLERY_NOTICE_KEY because it is the credential MiGallery presents to PRODUCTION's notice route: a local
 # stack answers 404 there (unset), so a local mistake can never be told of a real person's photos.
 # MICONNECT_READER_TOKEN because it reads every MiConnect account: read-only, still personal data.
@@ -126,9 +131,10 @@ TURN_USERNAME LIVE_ENABLED LIVE_REPLAY_CHAT_ENABLED CANAQUIZ_ENABLED VSS_ENABLED
 # a local stack has no use for it, and holding it is one more copy to leak.
 # The four MEDIA_*_APPLY switches because ON means a local stack deletes stored media: off (empty) is the
 # safe local value, and a switch is flipped by hand where it is meant.
-BLANK="LYDIA_PROVIDER_PRIVATE_TOKEN LYDIA_PROVIDER_TOKEN MICONNECT_EDITOR_TOKEN
+BLANK="MICONNECT_EDITOR_TOKEN
 MEDIA_ORPHAN_RECLAIM_APPLY MEDIA_CLASSIFY_APPLY MEDIA_DELETE_OUTBOX_APPLY MEDIA_RECLAIM_APPLY
 LYDIA_RECONCILE_ENABLED MAIL_RELAY_ENABLED ANDROID_APP_LINK_SHA256 HANDOFF_SIGNING_KEY MICONNECT_READER_TOKEN MIGALLERY_NOTICE_KEY
+ACCESS_TOKEN_SIGNING_KEY ACCESS_TOKEN_PUBLIC_KEY ACCESS_TOKEN_LEGACY_HS256_UNTIL
 CLOUDFLARE_SFU_APP_ID CLOUDFLARE_SFU_APP_SECRET MICONNECT_ALUMNI_MERGE_WEBHOOK_SECRET"
 
 # Regenerated per local stack: these mint or verify credentials.
@@ -137,9 +143,10 @@ CLOUDFLARE_SFU_APP_ID CLOUDFLARE_SFU_APP_SECRET MICONNECT_ALUMNI_MERGE_WEBHOOK_S
 # open locally (their callbacks are refused), which is the intended outcome.
 # LIVE_KEY_ENCRYPTION_SECRET for the same reason: kept, a dump's live keys would open its chat and
 # segments; regenerated, a dumped live answers 503 LIVE_KEY_UNAVAILABLE locally.
-REGENERATE="AGENDA_SIGNING_KEY AVATAR_TOKEN_SECRET CALL_ROOM_SECRET INTERNAL_SECRET
+REGENERATE="AGENDA_SIGNING_KEY AVATAR_TOKEN_SECRET CALL_ROOM_SECRET CANAQUIZ_GUEST_TOKEN_SECRET INTERNAL_SECRET
 INTERNAL_SHARED_SECRET JWT_SECRET LIVE_KEY_ENCRYPTION_SECRET LIVE_REPORT_SIGNING_KEY
-LYDIA_KEY_ENCRYPTION_SECRET SCHOOL_MAIL_DIGEST_KEY TIMETABLE_KEY_ENCRYPTION_SECRET"
+LYDIA_KEY_ENCRYPTION_SECRET MEDIA_ERASED_OWNER_SECRET SCHOOL_MAIL_DIGEST_KEY TIMETABLE_KEY_ENCRYPTION_SECRET
+USAGE_KEY_SECRET VSS_WORK_SECRET"
 
 # Decided by the local topology. The values are written below, not taken from the snapshot.
 LOCAL="ALLOW_ORIGIN DELIVERY_PORT DOMAIN FRONTEND_HOST_PORT FRONTEND_URL

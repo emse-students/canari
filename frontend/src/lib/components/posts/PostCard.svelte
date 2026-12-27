@@ -43,6 +43,11 @@
     tapPostReaction,
     tapPostVote,
   } from '$lib/posts/postSetWritesOwed';
+  import {
+    applyOwedEditToPost,
+    isPostDeleteOwed,
+    postEditOwed,
+  } from '$lib/posts/postChangeWritesOwed';
   import { connectivity } from '$lib/stores/connectivity.svelte';
   import { doubleTapLike } from '$lib/actions/doubleTapLike';
   import { shownPost } from '$lib/actions/shownPost';
@@ -528,15 +533,23 @@
   $effect(() => {
     const id = postId;
     untrack(() => {
+      // A delete taken offline (maybe before a kill) is as good as done: the card goes, as it did
+      // when the author tapped, and the delete is sent at the next trigger.
+      if (currentUserId && isPostDeleteOwed(currentUserId, id)) {
+        Log.d('PostCard.owed', `${id}: a delete is owed - the card is taken off`);
+        onDelete?.();
+        return;
+      }
+      const owedEdit = currentUserId ? postEditOwed(currentUserId, id) : [];
       const owed = currentUserId ? postWritesOwed(currentUserId, id) : [];
       const owedComments = currentUserId ? commentWritesOwed(currentUserId, id) : [];
-      if (owed.length === 0 && owedComments.length === 0) return;
+      if (owed.length === 0 && owedComments.length === 0 && owedEdit.length === 0) return;
       Log.d(
         'PostCard.owed',
-        `${id}: ${owed.length + owedComments.length} owed write(s) laid over the copy`
+        `${id}: ${owed.length + owedComments.length + owedEdit.length} owed write(s) laid over the copy`
       );
       localPost = applyOwedCommentsToPost(
-        applyOwedToPost(localPost, currentUserId, owed),
+        applyOwedToPost(applyOwedEditToPost(localPost, owedEdit), currentUserId, owed),
         currentUserId,
         owedComments
       );
@@ -544,11 +557,13 @@
       // the session-start flush is already sending it, and saying "pending" would be a guess.
       if (connectivity.isOffline) {
         actionMessage =
-          owed.length === 0
-            ? m.post_comment_owed()
-            : owed.some((e) => e.kind === 'post-vote')
-              ? m.post_vote_owed()
-              : m.post_reaction_owed();
+          owed.length === 0 && owedComments.length === 0
+            ? m.post_edit_owed()
+            : owed.length === 0
+              ? m.post_comment_owed()
+              : owed.some((e) => e.kind === 'post-vote')
+                ? m.post_vote_owed()
+                : m.post_reaction_owed();
       }
     });
   });
@@ -599,7 +614,10 @@
    */
   async function handleDeletePost() {
     try {
-      if ((await deletePostAfterConfirm(localPost.id)) === 'declined') return;
+      const outcome = await deletePostAfterConfirm(localPost.id);
+      // Declined: nothing changed. Refused: the server said no and the handler told why.
+      if (outcome === 'declined' || outcome === 'refused') return;
+      if (outcome === 'pending') showToast(m.post_delete_owed(), 'info');
       onDelete?.();
     } catch (err) {
       Log.d('handleDeletePost failed', err);

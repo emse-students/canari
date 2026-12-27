@@ -93,13 +93,12 @@ hourly presence trace per account over 30 days. So the gateway adds an ELEMENT, 
 - the element is `HMAC-SHA256(k, account id)`, in hex (`usage::UsageKey::element`); the same id
   always gives the same element, so one person on two devices stays one person;
 - `k` is DERIVED, HKDF-SHA256 (RFC 5869) with salt `canari-usage` and label `usage-hll/v1`, from the
-  gateway's existing `JWT_SECRET` - nothing new is provisioned, and `k` exists only in the gateway
+  gateway's own `USAGE_KEY_SECRET` (never `JWT_SECRET`, since 2026-12-26), and `k` exists only in the gateway
   process: never in Redis, never in a log, never in the socket (which holds the element only);
 - without `k`, a copy of a key answers no question about any account. Whoever holds `k`'s source -
-  the `JWT_SECRET` - could still test an id, but that secret already lets its holder sign a session
-  for any account, so the dashboard adds no reach to it.
+  `USAGE_KEY_SECRET` - could still test an id, so that secret is held by the gateway alone.
 
-**A rotation of `JWT_SECRET`** changes every element. A person counted before it and again after it
+**A rotation of `USAGE_KEY_SECRET`** changes every element. A person counted before it and again after it
 is counted TWICE in that day's, that week's and that month's figures (and that hour's): the counts
 of the current periods restart on top of what they held. The figures already folded into
 PostgreSQL are untouched. A deliberate re-key of the dashboard alone is a new label (`usage-hll/v2`),
@@ -107,7 +106,7 @@ with the same effect.
 
 **Operating note: rotate at a month boundary.** The double count of a rotation lands in the day,
 week, month and hour that SPAN it, and once those periods are folded it is PERMANENT (the fold keeps
-the larger value, and the periods stop being re-read when their keys expire). Rotating `JWT_SECRET`
+the larger value, and the periods stop being re-read when their keys expire). Rotating `USAGE_KEY_SECRET`
 just after midnight on the first of a month confines it to that day, its ISO week and its hour, and
 leaves every month's figure clean.
 

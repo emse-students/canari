@@ -28,6 +28,7 @@ import {
   AssociationPermissionFlag,
 } from '../associations/entities/association-member.entity';
 import { AssociationCalendarEvent } from '../associations/entities/association-calendar-event.entity';
+import { AssociationCalendarEventException } from '../associations/entities/association-calendar-event-exception.entity';
 import { AssociationCalendarEventCoOwner } from '../associations/entities/association-calendar-event-co-owner.entity';
 import { AssociationDocument } from '../associations/entities/association-document.entity';
 import { Form } from '../forms/entities/form.entity';
@@ -152,6 +153,8 @@ maybe('event co-organisation against PostgreSQL (migrations 071-074)', () => {
         Association,
         AssociationMember,
         AssociationCalendarEvent,
+        // A validation rewrites the series' exceptions (migration 249).
+        AssociationCalendarEventException,
         AssociationCalendarEventCoOwner,
         Proposal,
         // What an association delete retires with it (`retireForms`).
@@ -229,6 +232,8 @@ maybe('event co-organisation against PostgreSQL (migrations 071-074)', () => {
     await q(migration('073_republications.sql'));
     await q(migration('078_read_grants.sql'));
     await q(migration('096_personal_republication_requests.sql'));
+    // The date-move path re-plans the reminders (docs/wiki/event-participation.md): its table must exist.
+    await q(migration('250_event_participation.sql'));
     for (const a of [A3, A4]) {
       await q(`DELETE FROM association_audiences WHERE "associationId" = $1`, [a]);
       await q(

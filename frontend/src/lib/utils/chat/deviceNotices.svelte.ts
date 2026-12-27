@@ -23,6 +23,7 @@ import {
   userIdOfLeaf,
 } from '$lib/mls-client/leafIdentity';
 import { ACCOUNT_KEY } from '$lib/utils/accountLocalKeys';
+import { ownKeyStatus, recordOwnDeviceKeys } from './ownDeviceFingerprints';
 import {
   bindHistoryWithheld,
   historyWithheldEntries,
@@ -607,6 +608,29 @@ export async function deliverDeviceEvents(
       }
       if ((audience === 'owner-alert' ? announced : lined).includes(key)) continue;
       if (audience === 'contact-line' && owedLines.some((o) => o.key === key)) continue;
+      // THE SERVER'S WORD MAY ONLY SUPPRESS what this device already knows. Once baselined, a key of
+      // the account's devices absent from the local record alerts BEFORE and WITHOUT any age lookup
+      // (`ownDeviceFingerprints.ts`): a server that lies about the age, or answers 503, cannot
+      // silence it or park it as undecided.
+      const unknownLocally =
+        audience === 'owner-alert' && ownKeyStatus(ctx.ownUserId, key) === 'unknown';
+      let alerted = false;
+      const raiseOwnerAlert = async (): Promise<void> => {
+        alerted = true;
+        const deviceId = deviceIdOfLeaf(event.identity);
+        const label = await ctx.deviceLabel(deviceId);
+        if (recordOwnDeviceNotice({ key, deviceId, at: ctx.now(), label })) {
+          console.log(`[DEVICE_NOTICE] a new device was added to this account (${event.trust})`);
+          claimed.push(key);
+        }
+        if (boundAccount === ctx.ownUserId) recordOwnDeviceKeys(ctx.ownUserId, [key]);
+      };
+      if (unknownLocally) {
+        console.warn(
+          `[DEVICE_NOTICE] a key of this account this device never kept - alerted without asking the server its age (${event.trust})`
+        );
+        await raiseOwnerAlert();
+      }
       // THE EVIDENCE THAT THE DEVICE IS NEW TO ITS OWNER, not merely new to this device.
       ownEnrolled ??= ctx.ownEnrolledAt();
       const [age, enrolledAt] = await Promise.all([
@@ -618,26 +642,29 @@ export async function deliverDeviceEvents(
         ownEnrolled,
       ]);
       if (age.kind === 'unanswered' || enrolledAt === 'unanswered') {
-        keepUndecided(event);
+        if (alerted) {
+          // The alert is raised; only the own-conversations line needs the age, and it is not owed
+          // again (the key is announced now), so it is skipped rather than parked.
+          console.warn(
+            '[DEVICE_NOTICE] key age unanswered - the alert stands, its line is skipped'
+          );
+        } else {
+          keepUndecided(event);
+        }
         continue;
       }
       const evidence = { learnedAt: ctx.now(), ownEnrolledAt: enrolledAt };
       // The line is bounded by the window, the owner's alert is not - an own device's line is not
       // written weeks late either (2026-10-31 review).
       const lineIsNew = isNewToItsOwner(age, { ...evidence, ownersAlert: false });
-      const alertIsNew =
+      const alertByAge =
         audience === 'owner-alert' && isNewToItsOwner(age, { ...evidence, ownersAlert: true });
-      if (!lineIsNew && !alertIsNew) {
+      if (alertByAge && !alerted) await raiseOwnerAlert();
+      if (!lineIsNew && !alerted) {
         old++;
         continue;
       }
       if (audience === 'owner-alert') {
-        const deviceId = deviceIdOfLeaf(event.identity);
-        const label = await ctx.deviceLabel(deviceId);
-        if (alertIsNew && recordOwnDeviceNotice({ key, deviceId, at: ctx.now(), label })) {
-          console.log(`[DEVICE_NOTICE] a new device was added to this account (${event.trust})`);
-          claimed.push(key);
-        }
         // AND THE SAME LINE AS EVERY MEMBER SEES, in this account's own conversations (owner,
         // 2026-10-31): the account's other devices read "X added a device" where the contacts do.
         if (lineIsNew && !lined.includes(key) && !owedLines.some((o) => o.key === key)) {

@@ -1,6 +1,6 @@
 ## P2 - iOS native: push registration, the notification extension, share and theme
 
-target: 1.12.4
+target: 1.12.6
 
 _Consolidated by chantier (owner decision, 14 December 2026): each section below is a former entry of this area, its substance unchanged. Readings that carry the `Reading owed - ` title stay separate entries._
 
@@ -149,7 +149,6 @@ device repeats.
 ### P3 - what the salon banner rule leaves to the server (2026-10-22)
 
 - **iOS extension timeout.** If the extension runs out of time while fetching or opening the seed, the system shows the push's original content, which carries the server's mention sound. The time-expiry handler should apply the blind-banner rule before it hands the content back.
-- **An opened banner's mention is the server's word alone.** The text is proven, but whether it names this reader is not checked against it. Accepted for now, because the mention level is decided by the server too.
 - **Source pins hold `\n`.** Several native source pins in `src/lib/mobile` match multi-line strings with `\n`, and would fail on a checkout with CRLF line endings. Normalise the source before matching.
 
 _Context, from the former backlog section "The harness itself":_ Open findings about the instrument; the reasoning is on

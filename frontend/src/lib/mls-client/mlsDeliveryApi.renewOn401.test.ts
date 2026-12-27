@@ -186,6 +186,7 @@ describe('the other MLS delivery writes answered 401', () => {
           keyPackageBase64: 'AQ==',
           notAfterSecs: 2_000_000_000,
           deviceOs: 'web',
+          composedTitlesVersion: 0,
         }),
       answer(201),
     ],

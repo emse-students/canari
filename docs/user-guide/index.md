@@ -14,6 +14,8 @@
 | Responsable qui doit donner des droits a ses membres | [Les permissions d'une association](permissions-association.md) |
 | Membre qui reserve une salle ou un rendez-vous, ou organisateur d'un espace de reservation (colonnes, semaine a peindre, regles) | [Reservations](reservations.md) |
 | Curieux de savoir comment tes messages sont protégés (PIN, nouvel appareil, historique) | [Comprendre le chiffrement de tes messages](chiffrement-et-historique.md) |
+| Curieux de savoir ce que Canari fait de tes données (registre, durées, droits) | [Tes données personnelles](vos-donnees-personnelles.md) |
+| Curieux de savoir ce que le serveur peut lire, et ce qu'il ne peut pas lire | [Ce que voit le serveur](ce-que-voit-le-serveur.md) |
 | Administrateur de la plateforme Canari | [Guide administrateur](administrateur.md) |
 | Nouvelle personne sur le projet (contributeur, curieux) | [Prendre Canari en main](prise-en-main/index.md) |
 | Responsable qui reprend (ou quitte) le projet | [Guide de passation](passation.md) |
@@ -25,7 +27,7 @@
 Canari est la plateforme officielle de messagerie et de vie associative de l'EMSE.
 
 - **Messagerie privee** : conversations directes ou en groupe, chiffrees de bout en bout.
-- **Communautes** : chaque association dispose d'un espace (workspace) avec des channels thematiques.
+- **Communautes** : des groupes autonomes, que n'importe qui cree, avec des channels thematiques. Utiles aux associations, mais pas seulement : une promo, un projet, des amis.
 - **Fil d'actualites** : publications des associations, sondages, partage de documents.
 - **Formulaires** : inscription aux evenements, adhesion, paiement en ligne ou sur place.
 - **Boutique** : achat de produits aupres des associations (paiement en ligne Lydia ou sur place).

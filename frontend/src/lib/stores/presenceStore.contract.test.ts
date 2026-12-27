@@ -16,6 +16,10 @@ const CONTRACT = JSON.parse(
 ) as { maxUserIds: number };
 
 describe('the presence request size follows the shared presence-audience contract', () => {
+  it('keeps every request under the 1000-leaf WAF ceiling once the gateway adds the viewer', () => {
+    expect(1 + PRESENCE_IDS_PER_REQUEST).toBeLessThanOrEqual(1000);
+  });
+
   it('splits at exactly the cap the gateway and the services refuse above', () => {
     expect(PRESENCE_IDS_PER_REQUEST).toBe(CONTRACT.maxUserIds);
   });

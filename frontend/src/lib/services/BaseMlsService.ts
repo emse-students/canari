@@ -2,6 +2,16 @@ import type { GraineSignatureEngine } from '$lib/crypto/graineV2';
 import type { HistorySealEngine } from '$lib/crypto/historySeal';
 import { DeliveryRefusal } from '$lib/mls-client/mlsDeliveryHttp';
 import { reportMlsSessionLost } from '$lib/mls-client/mlsSessionLoss';
+import {
+  clearEnrolmentMark,
+  isEnrolmentPending,
+  markEnrolmentPending,
+} from '$lib/mls-client/enrolmentMark';
+import {
+  assertIdentityRenewalNotFailing,
+  noteRotationFailed,
+  resetRotationFailures,
+} from '$lib/mls-client/identityRotationFailures';
 import { cachedCommitInstants, type ServerInstant } from '$lib/mls-client/serverInstant';
 import {
   describeCommitHold,
@@ -30,6 +40,7 @@ import {
   LocalStateNotReadyError,
   isKeystoreKeyUnavailable,
   isKeystorePromptDismissed,
+  isKeystoreReadFailed,
   isMlsManagerAbsent,
 } from '$lib/mls-client/IMlsService';
 import { MlsDeliveryApi } from '$lib/mls-client/mlsDeliveryApi';
@@ -265,7 +276,7 @@ import {
   stagePendingHistoryMarks,
 } from '$lib/utils/chat/historySeenLedger';
 import { frameFingerprint } from '$lib/mls-client/inboundFrameLedger';
-import { deviceIdOfLeaf, userIdOfLeaf } from '$lib/mls-client/leafIdentity';
+import { deviceIdOfLeaf, treeIsOnlyUser, userIdOfLeaf } from '$lib/mls-client/leafIdentity';
 import {
   KEPT_FRAME_FAILURES_ACCUSED,
   UnhandleableFrameError,
@@ -527,6 +538,8 @@ const EXTERNAL_JOIN_FACT_PASSES = 6;
  * instance's own and vanishes with it; entries live only for the span of one call.
  */
 const externalJoinFlights = new WeakMap<object, Map<string, Promise<ExternalJoinOutcome>>>();
+/** The flights of {@link externalJoinFlights} that run the own-tree check (`onlyThisUser: 'ask'`). */
+const ownTreeCheckedFlights = new WeakMap<Promise<ExternalJoinOutcome>, true>();
 
 /**
  * Abstract base class shared by WebMlsService (WASM) and TauriMlsService (Rust native).
@@ -1233,6 +1246,9 @@ export abstract class BaseMlsService implements IMlsService {
     opts?: MlsInitOptions
   ): Promise<void> {
     if (this.initPromise) return this.initPromise;
+    // A ROTATION THAT FAILED EVERY TIME ENDS HERE, before anything is opened: typed, so the gate says
+    // so instead of another lap (`identityRotationFailures.ts`).
+    assertIdentityRenewalNotFailing(userId);
     // BEFORE the impl, not after: `_initImpl` itself checkpoints on several of its recovery paths
     // (fresh start, identity rotation), and those writes need the key too.
     this.currentDeviceKeyB64 = deviceKeyB64;
@@ -1311,7 +1327,11 @@ export abstract class BaseMlsService implements IMlsService {
     // `mls-core` through the WASM constructor or `initialiser_mls` - each verdict crossed its
     // boundary as a CODE field and was typed there (`mlsStateLoadErrorOf`), never read from prose.
     if (error instanceof MlsStateVerdictError) return STATE_LOAD_FAILURE_OF_VERDICT[error.code];
-    if (isKeystoreKeyUnavailable(error) || isKeystorePromptDismissed(error)) {
+    if (
+      isKeystoreKeyUnavailable(error) ||
+      isKeystorePromptDismissed(error) ||
+      isKeystoreReadFailed(error)
+    ) {
       return 'keystore_unavailable';
     }
     // Untyped AT A BOUNDARY, which already accused it (`mlsStateLoadErrorOf` logs every untyped
@@ -3888,6 +3908,8 @@ export abstract class BaseMlsService implements IMlsService {
 
   /** @inheritdoc */
   notifyCommitsApplied(groupId: string): void {
+    // The tree moved with the epoch: the page re-reads who it holds and drops what memoised a read.
+    this.environment.groupTreeChanged(groupId, 'commits applied');
     this.replanOwedInvitationsIn(groupId, 'commit applied');
   }
 
@@ -5442,6 +5464,16 @@ export abstract class BaseMlsService implements IMlsService {
   protected stateWasExpected = false;
 
   /**
+   * This boot FOUND the id a previous boot minted, whose first state no checkpoint had written - an
+   * enrolment interrupted by a reload ({@link ACCOUNT_KEY}`.enrolmentPending`). Then
+   * {@link stateWasExpected} stays false (there is no state to expect, so no loss to accuse and no
+   * rotation), and the enrolment is COMPLETED under the same id. It is NOT a first publication,
+   * though: the interrupted boot may have published a key package, so a read is still made
+   * (`neverPublished` below).
+   */
+  protected enrolmentResumed = false;
+
+  /**
    * Set when a write was REFUSED as stale - a rotation's checkpoint ({@link rotateDeviceIdentity})
    * or any other (the refusal is permanent) - and when the client is destroyed ({@link destroy}):
    * from then on this client writes no MLS state, ever, and {@link persistCheckpoint} and {@link changeDeviceKey}
@@ -5491,7 +5523,19 @@ export abstract class BaseMlsService implements IMlsService {
       // reach this branch - it clears the native app data too, so the id below is minted instead.
       this.stateWasExpected = restored !== null;
       resolved = restored ?? this.generateDeviceId(userId);
+      // THE MARK IS WRITTEN BEFORE THE ID, so a reload between the two writes can never leave an id
+      // with no mark: the id is then absent and the next boot mints afresh (an id nothing used).
+      if (restored === null) markEnrolmentPending(userId, resolved);
       localStorage.setItem(deviceKey, resolved);
+    } else if (isEnrolmentPending(userId, resolved)) {
+      // AN ENROLMENT A RELOAD INTERRUPTED: the id was minted here and no checkpoint wrote its first
+      // state (`clearEnrolmentMark`). Reading the missing state as "saved state lost" rotated the
+      // identity of a device that never had one, and retired the id server-side.
+      console.log(
+        `[MLS] ${sanitizeForLog(resolved)} is an enrolment a reload interrupted (its first state was never written) - completing it under the same id, no rotation`
+      );
+      this.stateWasExpected = false;
+      this.enrolmentResumed = true;
     } else {
       this.stateWasExpected = true;
     }
@@ -5597,6 +5641,8 @@ export abstract class BaseMlsService implements IMlsService {
         );
         // A published round proves this page's identity is accepted: any refused-rotation run ended.
         forgetRefusedRotationReloads();
+        // The same proof ends a run of failed rotations: the count means failures IN A ROW.
+        resetRotationFailures(this.userId, 'a key package round published');
         // And the server is reachable: an abandoned id a rotation could not delete is retried here.
         this.retireAbandonedIds();
         return published;
@@ -5632,6 +5678,7 @@ export abstract class BaseMlsService implements IMlsService {
             // state behind the session's back; the unlock reopens it as the disk holds it. The cause
             // is named for what it is - a native slot found EMPTY is said so only when the native
             // side answered that (on Tauri; web has no native slot), never assumed from a failure.
+            noteRotationFailed(this.userId);
             reportMlsSessionLost(
               isMlsManagerAbsent(refused)
                 ? 'identity rotation found no native session'
@@ -5843,7 +5890,10 @@ export abstract class BaseMlsService implements IMlsService {
       // package may well be published already, and waiting on its boot round would make a failed
       // round fail a join that a read would have let through.
       const neverPublished =
-        pass === 1 && !this.stateWasExpected && this.keyPackageRoundsSettled === 0;
+        pass === 1 &&
+        !this.stateWasExpected &&
+        !this.enrolmentResumed &&
+        this.keyPackageRoundsSettled === 0;
       const answer = neverPublished
         ? null
         : // A PEEK: this reads a fact, and a claim would spend one of this device's own one-time
@@ -6044,6 +6094,8 @@ export abstract class BaseMlsService implements IMlsService {
       )
     );
     localStorage.setItem(ACCOUNT_KEY.deviceId(this.userId), this.deviceId);
+    localStorage.removeItem(ACCOUNT_KEY.enrolmentPending(this.userId));
+    resetRotationFailures(this.userId, 'a rotation succeeded');
     // THE SOCKET FOLLOWS THE IDENTITY, AT THE ONE MOMENT THE IDENTITY CHANGES. The login opens its
     // socket beside the state load that rotates here, so a socket opened (or opening) under the old
     // id is reopened under the new one - queued BEFORE the retirement below, which waits for it.
@@ -6366,8 +6418,12 @@ export abstract class BaseMlsService implements IMlsService {
           continue;
         }
         orphanIds.push(id);
-      } catch {
-        // KeyPackage not locally deserializable/validatable: don't purge it.
+      } catch (e) {
+        // KeyPackage not locally deserializable/validatable: don't purge it, and say so (a loop
+        // of these would be the seam between minting and asking, not a routine skip).
+        console.warn(
+          `[MLS] reconcile: key package ${String(id).slice(0, 8)} not checkable locally - kept: ${String(e).slice(0, 160)}`
+        );
       }
     }
 
@@ -7286,6 +7342,7 @@ export abstract class BaseMlsService implements IMlsService {
           // here on is not in it, so the decrypts resume without waiting for the seal and the put.
           if (this.checkpointCapturesAtCall) releaseOwed();
           const written = await writing;
+          if (clearEnrolmentMark(this.userId, this.deviceId)) this.enrolmentResumed = false;
           // Only a write that LANDED holds what it exported: the ledgers in it, and the frames counted
           // into `appliedAtExport`.
           if (appliedAtExport > this.durableApplied) this.durableApplied = appliedAtExport;
@@ -7954,6 +8011,9 @@ export abstract class BaseMlsService implements IMlsService {
   protected abstract joinByExternalCommit(
     groupInfoBytes: Uint8Array
   ): Promise<{ groupId: string; commit: Uint8Array }>;
+  /** Every leaf identity (`userId:deviceId`) of the tree a served GroupInfo carries, in leaf order,
+   *  read before any commit is built. An unreadable credential is the empty string (names nobody). */
+  protected abstract externalJoinTreeIdentitiesIn(groupInfoBytes: Uint8Array): Promise<string[]>;
   /** What an external commit on this GroupInfo would bring in, read off its tree: this device's
    *  own leaf, a FURTHER DEVICE OF A MEMBER, or a user holding no leaf ({@link ExternalJoinStanding}). */
   protected abstract externalJoinStandingIn(
@@ -10988,7 +11048,12 @@ export abstract class BaseMlsService implements IMlsService {
    */
   async externalJoin(
     groupId: string,
-    opts: { asAFurtherDevice?: 'ask'; asANewPerson?: 'ask'; welcomeOwed?: 'ask' } = {}
+    opts: {
+      asAFurtherDevice?: 'ask';
+      asANewPerson?: 'ask';
+      welcomeOwed?: 'ask';
+      onlyThisUser?: 'ask';
+    } = {}
   ): Promise<ExternalJoinOutcome> {
     // AN EXTERNAL JOIN IS A COMMIT, so a follower tab refuses it as {@link runCommitTransaction}
     // does: the tree it would join into is a copy no disk and no other tab will follow.
@@ -11007,6 +11072,16 @@ export abstract class BaseMlsService implements IMlsService {
     externalJoinFlights.set(this, flights);
     const running = flights.get(groupId);
     if (running) {
+      // A JOIN THAT ASKS FOR THE OWN-TREE CHECK NEVER TAKES THE ANSWER OF A FLIGHT THAT SKIPPED IT:
+      // it waits that flight out (one join per group at a time still holds) and then runs its own.
+      if (opts.onlyThisUser === 'ask' && !ownTreeCheckedFlights.has(running)) {
+        console.log(
+          `[MLS] externalJoin ${groupId.slice(0, 8)}... in flight WITHOUT the own-tree check - waiting it out, then joining with the check`
+        );
+        // A TAIL: the flight's own caller reads its rejection; this wait only needs it to be over.
+        await running.catch(() => undefined);
+        return this.externalJoin(groupId, opts);
+      }
       console.log(`[MLS] externalJoin ${groupId.slice(0, 8)}... already in flight - awaiting it`);
       return running;
     }
@@ -11107,6 +11182,28 @@ export abstract class BaseMlsService implements IMlsService {
         // caller knows the conversation's kind, so only it asks: a 1:1's own peer IS the
         // conversation, and its entry stays legitimate.
         let enteringWithNoLeaf = false;
+        // "MES NOTES" IS JOINED ONLY ON THE TREE OF THE GROUPINFO IT WOULD BE BUILT ON, never on the
+        // server's label (`onlyThisUser: 'ask'`, the caller's word for a group labelled self): a tree
+        // with a leaf that is not this account's is refused BEFORE anything is built, whatever door
+        // the rest of this block would have chosen. The same bytes the commit consumes, so the
+        // check cannot be answered differently from the join.
+        if (opts.onlyThisUser === 'ask') {
+          let leaves: string[];
+          try {
+            leaves = await this.externalJoinTreeIdentitiesIn(fromBase64(gi.groupInfo));
+          } catch (e) {
+            console.warn(
+              `[MLS] externalJoin ${short}... the served tree could not be read to confirm the account's own group: ${String(e).slice(0, 120)}`
+            );
+            return { joined: false, reason: 'build_failed' };
+          }
+          if (!treeIsOnlyUser(leaves, this.userId)) {
+            console.warn(
+              `[MLS] externalJoin ${short}... labelled as the account's own group but its served tree holds ${leaves.length} leaf(s) that are not all this account's - not joined`
+            );
+            return { joined: false, reason: 'not_own_tree' };
+          }
+        }
         if (
           opts.asAFurtherDevice === 'ask' ||
           opts.asANewPerson === 'ask' ||
@@ -11458,6 +11555,7 @@ export abstract class BaseMlsService implements IMlsService {
       this.messageScheduler.noteGroupCommitSettled(groupId);
     });
     flights.set(groupId, attempt);
+    if (opts.onlyThisUser === 'ask') ownTreeCheckedFlights.set(attempt, true);
     return attempt;
   }
 

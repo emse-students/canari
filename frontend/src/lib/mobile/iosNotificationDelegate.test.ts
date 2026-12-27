@@ -279,7 +279,7 @@ describe('a quick reply is routed on the foreground guard, as on Android', () =>
     expect(q).not.toContain('if (canari_ios_page_holds_mls()) {');
     expect(bridge).toContain('bool canari_ios_foreground_guard_holds(void);');
     expect(ffiRs).toMatch(
-      /fn canari_ios_foreground_guard_holds\(\) -> bool \{\s*crate::concurrency::foreground_is_active\(\)/
+      /fn canari_ios_foreground_guard_holds\(\) -> bool \{[^}]*crate::concurrency::foreground_is_active\(\)\s*\|\|\s*crate::concurrency::live_manager_ahead_of_file\(\)/
     );
   });
 

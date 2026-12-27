@@ -40,6 +40,7 @@
   import Modal from '$lib/components/shared/Modal.svelte';
   import AgendaMiniMonth from './AgendaMiniMonth.svelte';
   import AgendaWeekStrip from './AgendaWeekStrip.svelte';
+  import { eventKey } from '$lib/calendar/eventKey';
 
   /**
    * THE AGENDA ON A PHONE, "LIST FIRST" (owner, 2026-12-21): a week strip on top, and under it the
@@ -204,10 +205,7 @@
 
 <div data-agenda-phone>
   <!-- THE WEEK STAYS ON SCREEN while the list scrolls under it. Opaque, so a row never shows through. -->
-  <div
-    class="bg-cn-bg sticky top-(--phone-top-bar-inset) z-10 pb-2"
-    bind:clientHeight={stickyHeight}
-  >
+  <div class="bg-cn-bg sticky top-0 z-10 pb-2" bind:clientHeight={stickyHeight}>
     <div class="flex items-center justify-between gap-1" data-agenda-phone-head>
       <div class="flex min-w-0 items-center">
         <Button
@@ -264,7 +262,7 @@
               <EmptyState layout="inline" titleLevel="p" title={m.calendar_phone_today_empty()} />
             {:else}
               <ul>
-                {#each group.events as ev (ev.id)}
+                {#each group.events as ev (eventKey(ev))}
                   {@const owners = eventOwnersLabel(ev, null)}
                   {@const pending = ev.status === 'pending'}
                   <li>

@@ -11,6 +11,7 @@ import {
   Query,
   UseGuards,
 } from '@nestjs/common';
+import { PutLydiaContractBodyDto } from './lydia-contract-bodies.dto';
 import { NginxAuthGuard } from '../common/guards/nginx-auth.guard';
 import { GlobalAdminGuard } from '../common/guards/global-admin.guard';
 import {
@@ -51,7 +52,7 @@ export class PlatformAdminController {
   @Put('lydia-contract')
   putLydiaContract(
     @Headers('x-user-id') xUserId: string,
-    @Body() body: unknown
+    @Body() body: PutLydiaContractBodyDto
   ): Promise<LydiaContractSettings> {
     return this.lydiaContract.putSettings(body, xUserId.trim().toLowerCase());
   }

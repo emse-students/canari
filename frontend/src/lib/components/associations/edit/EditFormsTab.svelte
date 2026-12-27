@@ -18,6 +18,11 @@
     asso: Association;
     /** True once the payment account can collect online payments. */
     onlinePaymentsReady: boolean;
+    /**
+     * The form ANSWERS are the entity's own members' read (owner, 2026-12-24): false for the parent
+     * BDE or the platform admin unseated, whose answers route answers 403.
+     */
+    canReadAnswers?: boolean;
     /** Whether the caller can configure the payment account (tweaks the warning copy). */
     canManagePayoutAccount: boolean;
     /** Switches the parent to the Paiements tab. */
@@ -30,8 +35,14 @@
     delegationHref?: string;
   }
 
-  let { asso, onlinePaymentsReady, canManagePayoutAccount, onGoToPayments, delegationHref }: Props =
-    $props();
+  let {
+    asso,
+    onlinePaymentsReady,
+    canReadAnswers = true,
+    canManagePayoutAccount,
+    onGoToPayments,
+    delegationHref,
+  }: Props = $props();
 
   /** The create link carries the association and the way back to this tab. */
   const createHref = $derived(
@@ -62,6 +73,7 @@
     load={() => listAssociationForms(asso.id)}
     scoped
     inset
+    {canReadAnswers}
     paymentsReady={onlinePaymentsReady}
     headingTag="h3"
   >

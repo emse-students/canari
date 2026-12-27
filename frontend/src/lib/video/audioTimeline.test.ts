@@ -4,6 +4,7 @@
  */
 import {
   audioHoleMap,
+  describeHolesRestored,
   HOLE_MIN_FRAMES,
   packetHoles,
   pairedPackets,
@@ -102,5 +103,15 @@ describe('pairedPackets', () => {
   it('pairs nothing when no packet is where the first chunk says', () => {
     expect(pairedPackets(times(10), chunks(3, 20 * F))).toBeNull();
     expect(pairedPackets(times(10), [])).toBeNull();
+  });
+});
+
+describe('describeHolesRestored', () => {
+  it('says the restore worked, with the counts and the pre-pass time a phone reading needs', () => {
+    const map = { kind: 'map' as const, steps: [], holes: 7, holeSeconds: 1.491, overlaps: 1 };
+    expect(describeHolesRestored(map, 588, 2345.6)).toBe(
+      '[video-prep] audio holes restored: 7 step(s), 1491 ms, 1 overlap(s),' +
+        ' chunks matched packets one for one (588 packet(s) in the track), pre-pass decode 2346 ms'
+    );
   });
 });

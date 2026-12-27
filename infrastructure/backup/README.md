@@ -10,7 +10,7 @@ Sauvegarde complete de toutes les donnees persistantes, avec une copie locale
 | --- | --- | --- |
 | PostgreSQL Canari (`auth_db`) | `pg_dump` (dump logique coherent) | users, channels, posts, forms, paiements, **et l historique MLS chiffre** (`queued_message`, `mls_*`) |
 | Garage (`${CANARI_COMPOSE_PROJECT}_garage_data`, `${CANARI_COMPOSE_PROJECT}_garage_meta`) | **depot restic deduplique uniquement** (voir plus bas) | medias chiffres |
-| media-service (`${CANARI_COMPOSE_PROJECT}_media_meta`) | tar du volume + depot restic | metadonnees media |
+| media-service (index des medias) | dans `auth_db` (dump ci-dessus) ; le volume `media_meta` n est plus sauvegarde (2026-12-26) | metadonnees media |
 | PostgreSQL Authentik (`miconnect`, **sur une autre VM**) | `pg_dump` par SSH a commande forcee | identites, config OIDC |
 
 Non sauvegarde car transitoire : Redis.
@@ -44,6 +44,16 @@ terminer en annoncant une restauration complete qui aurait saute 87 % des donnee
 - Offsite : `<utilisateur-backup>@<hote-offsite>:<dossier-offsite>`, retention
   `BACKUP_RETENTION_DAYS` jours (14 par defaut). Separees le 2026-10-24 : le disque local est
   partage ([backup](../../docs/wiki/infrastructure/backup.md#retention)).
+
+**La copie offsite est chiffree avant de partir** (2026-12-24) : `encrypt-offsite.sh` la chiffre avec
+une cle PUBLIQUE gpg (`BACKUP_GPG_RECIPIENT_FILE`, `~/.config/canari/backup-recipient.pub`), dans
+notre propre image (`Dockerfile.gpg`), rien n est installe sur l hote. La cle privee est gardee hors
+de l hote ; sans cle publique valable la copie est REFUSEE et la sauvegarde echoue, jamais de copie en
+clair. Le fichier offsite est `canari-backup-<date>.tar.gz.gpg` ; la copie locale reste en clair.
+Test de restauration nocturne : `restore-test.sh` restaure la derniere archive dans une base jetable (sans reseau, ni volume) et compare les lignes de chaque table au dump ; le rapport quotidien lit son verdict (docs/wiki/infrastructure/backup.md).
+
+Restauration : `RESTORE_GPG_KEY_FILE=<cle privee> ./restore.sh --latest-from-mitv --yes`
+([backup](../../docs/wiki/infrastructure/backup.md#encrypted-offsite-copy-2026-12-24)).
 
 L acces offsite utilise la cle SSH de `canari` (`~/.ssh/id_ed25519`), autorisee
 pour l utilisateur dedie, non privilegie, du serveur offsite.
@@ -182,7 +192,7 @@ sauvegarde dedupliquee change tout. Le modele chiffre est dans
 [storage-forecast](../../docs/wiki/infrastructure/storage-forecast.md).
 
 `backup-objects.sh` sauvegarde `${CANARI_COMPOSE_PROJECT}_garage_data`,
-`${CANARI_COMPOSE_PROJECT}_garage_meta` et `${CANARI_COMPOSE_PROJECT}_media_meta` dans un depot
+et `${CANARI_COMPOSE_PROJECT}_garage_meta` dans un depot
 **restic** (image jetable, aucune dependance hote),
 applique une retention 14 jours / 8 semaines / 6 mois, verifie l integrite du depot, puis
 miroite le depot sur le serveur offsite. Planifie a **04:00**, apres le tar.

@@ -4,13 +4,13 @@ import { FormsController } from './forms.controller';
 
 /**
  * THE RESULTS SUMMARY HAS THE RESPONSES LIST'S READER: A MANAGER OF THE FORM (G-RESULTS). The route
- * asks `assertFormManager` first, as `getSubmissions` does, so a member who answered the form - or a
+ * asks `assertFormAnswersReader` first, as `getSubmissions` does, so a member who answered the form - or a
  * stranger - reads no aggregate: a count of an anonymous form's few answers is those answers.
  */
 describe('FormsController - the results summary', () => {
   function makeController(isManager: boolean) {
     const service: any = {
-      assertFormManager: jest.fn(() =>
+      assertFormAnswersReader: jest.fn(() =>
         isManager ? Promise.resolve({}) : Promise.reject(new ForbiddenException())
       ),
       getResults: jest.fn(() => Promise.resolve({ totalAnswers: 3, questions: [] })),
@@ -38,7 +38,7 @@ describe('FormsController - the results summary', () => {
       totalAnswers: 3,
       questions: [],
     });
-    expect(service.assertFormManager).toHaveBeenCalledWith('f1', 'm1', true);
+    expect(service.assertFormAnswersReader).toHaveBeenCalledWith('f1', 'm1', true);
   });
 });
 
@@ -46,7 +46,7 @@ describe('FormsController - the results summary', () => {
 describe('FormsController - the respondents of a form', () => {
   it('refuses a member who does not manage the form, and reads no respondent', async () => {
     const service: any = {
-      assertFormManager: jest.fn(() => Promise.reject(new ForbiddenException())),
+      assertFormAnswersReader: jest.fn(() => Promise.reject(new ForbiddenException())),
       respondentsForGroup: jest.fn(),
     };
     const controller = new FormsController(

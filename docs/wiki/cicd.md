@@ -353,7 +353,7 @@ release. **That is what makes a rollback real**: production is deployed by `--ta
 exists for every service, so re-running an old release's `Deploy to Production Server` puts THAT
 release back. It used to deploy `latest`, and v0.16.1's rerun redeployed v0.16.4 while passing twenty
 steps (2026-09-06). `release-chain.test.sh` pins the pair; the GHCR prune keeps 30 pushes.
-A rollback does not revert a migration the newer release applied: read it before rolling back across one. **Rollback floor for social-service (migration 213, `submissions.email` dropped)**: an image older than 1.10.1 still names the column and its submission inserts fail once 213 has run; the last good release, 1.10.2, is safe.
+A rollback does not revert a migration the newer release applied: read it before rolling back across one. **Rollback floor for social-service (migration 213, `submissions.email` dropped)**: an image older than 1.10.1 still names the column and its submission inserts fail once 213 has run; the last good release, 1.10.2, is safe. **Rollback floor for chat-delivery (migration 244, `queued_message.content` dropped)**: an image older than 1.12.3 (on dev, older than 1.12.3-alpha.6) still names the column in every queue INSERT and SELECT, and those fail once 244 has run. **Rollback floor for social-service (migration 253, `read_grant_readers` dropped)**: an image older than 1.12.3 (on dev, older than 1.12.3-alpha.4) still runs `DELETE FROM`/`UPDATE read_grant_readers` in the account-erasure transaction, so every erasure aborts once 253 has run; images before 1.12.2 also read it.
 **Nor does it take MiConnect back**: its step runs first and finds authentik NEWER than the old
 release's pin. Production's stable passes `--newer keep`, so it keeps it (`keep-newer`: a warning
 naming both versions, the `.env` line set to the running tag, the checks on the running version,
@@ -2140,7 +2140,19 @@ different commits. Production is deployed by the release's `v<version>`; dev by 
 
 ## A pull request has one CI run: a newer push replaces the old head's
 
-`ci.yml` has a top-level `concurrency`: the group is the pull request's number and `cancel-in-progress` is on, for the `pull_request` event ONLY. Every other event (`push` on `main`, `workflow_dispatch`) gets a group of its own, the run id, so it is neither cancelled nor serialised: `release-preflight.sh` reads their `CI passed` as the verdict on a commit. A check belongs to a commit, so the cancelled run's failed `CI passed` stays on the replaced head and the new head has its own; `arm-auto-merge.yml` arms the pull request and reads the newest `CI passed` ON THE HEAD IT JUDGED. `ci.yml` listens to the default `pull_request` types and never reads the draft flag, so `ready_for_review` starts no run and the draft's finished results are the ready pull request's. `ci-passed-gate.test.mjs` evaluates the two expressions for each event and asserts all of this.
+`ci.yml` has a top-level `concurrency`: the group is the pull request's number and `cancel-in-progress` is on, for the `pull_request` event ONLY. Every other event (`push` on `main`, `workflow_dispatch`) gets a group of its own, the run id, so it is neither cancelled nor serialised: `release-preflight.sh` reads their `CI passed` as the verdict on a commit. A check belongs to a commit, so the cancelled run's failed `CI passed` stays on the replaced head and the new head has its own; `arm-auto-merge.yml` arms the pull request and reads the newest `CI passed` ON THE HEAD IT JUDGED. `ci.yml` lists `pull_request` types `opened, synchronize, reopened, ready_for_review` and reads the draft flag in ONE place, `changes` (see the next section): a draft run is skipped from there, so `ready_for_review` starts the one full run and cancels any draft run still in flight (same group). `ci-passed-gate.test.mjs` evaluates the two expressions for each event and asserts all of this.
+
+## A draft pull request runs nothing heavy; `ready_for_review` starts the one full run (2026-12-24)
+
+Owner, 2026-12-24: *"Fais des PR plus grosses, histoire d'avoir moins de CI. On change le workflow."* Measured the same day: `CI passed` of a `main` push waited more than three hours, because about fifteen pull requests, most of them drafts that agents pushed several times, each ran the full suite on the two self-hosted boxes and the hosted pool.
+
+- **One predicate, one place.** `changes` has `if: github.event.pull_request.draft != true`. Every other job `needs` it (the two that do not carry the predicate or are push-only), so a draft takes no runner at all. `push` and `workflow_dispatch` have no pull request, so the predicate is true there and `release-preflight.sh` reads them as before.
+- **No fast lane, on purpose.** A draft does not even format or lint: the commit hook already does that on the staged files in seconds (the light hook of 2026-12-16), and a lane on the boxes is exactly the cost being removed. A draft is a place to push work, the ready run is the verdict.
+- **`CI passed` on a draft is RED, never skipped.** `ci-passed` is the only job that runs. A skipped required check reads as satisfied, so it fails with "this pull request is a draft" (and fails too if `changes` is not `success` on a non-draft, so a skipped `changes` cannot pass on nothing). `arm-auto-merge.yml` is unchanged and stays correct: it arms only `draft == false` and reads the newest `CI passed` on the head it judged, which after `ready_for_review` is the full run's.
+- **`ready_for_review` is a trigger** and shares the pull request's concurrency group: exactly one full run starts on the head, and a push to a ready pull request behaves as before.
+- **Traps.** (1) `gh pr ready` right after a push can carry the previous head in its payload (the same race `arm-auto-merge.yml` handles): let the push settle, then mark ready; if the head's `CI passed` is the draft red, `gh run rerun` the `ready_for_review` run. (2) A rerun reuses the old payload, so rerunning a run raised while the pull request was a draft stays a draft run.
+- **Tests.** `ci-passed-gate.test.mjs` pins that `ready_for_review` is a trigger, that `changes` skips on a draft, that every other job is behind it or guarded, and that the aggregation fails on a draft (mutation-checked: removing either predicate fails it).
+- **The other repos** share ONE CI shape (homogeneity mandate). `tools/ecosystem-shape` does not compare `ci.yml` bodies, so nothing fails there, but Sky, MiGallery and Portail-etu would need the same three edits (`types` with `ready_for_review`, the `changes` predicate, the draft failure in `ci-passed`) to keep one shape.
 
 ## A green on main covers everything since the last green (2026-12-18)
 
@@ -2358,6 +2370,48 @@ a companion object, a plugin command missing from its ACL: none of these are vis
 `cargo clippy`, `bun run check` or any gate that runs locally. On Android specifically, the release
 build (`:app:compileUniversalReleaseKotlin`) is the first real Kotlin compile - a debug build does
 not exercise it.
+
+### The macOS jobs GitHub never started are rerun (2026-12-25)
+
+Hosted macOS capacity runs out in bursts: a job on the `xcode-27` label sits queued, then GitHub
+cancels it with NO runner name and ZERO steps ("not acquired by Runner of type hosted even after
+multiple attempts"; community discussions 211885 and 215089, actions/runner#4833). It cancelled the
+iOS release build of `v1.12.3-alpha.4` and `-alpha.5` and pull-request `Compile iOS app` jobs.
+
+**The mechanism**: job `macos-rerun` of `scheduled.yml`, on the 15-minute slot it shares with
+`upstream` (a late or dropped slot is a late rerun, never a wrong outcome), runs
+`.github/scripts/macos-never-started-rerun.mjs`. **Why there**: a run cannot rerun itself once it
+completed, a step at the end of `release.yml` would die with the run it rescues, and a fifth visible
+workflow is refused. It needs `GITHUB_TOKEN` with `actions: write` (job permissions, plus
+`contents: read`); no App token.
+
+**What it reruns**: for the newest 30 failed runs of `release.yml` and `ci.yml` (a COUNT, never a
+time span), a job named `App Store / Build iOS IPA` or `Compile iOS app` that is `cancelled`, has no
+runner (`runner_name` empty, `runner_id` 0 or null) and no step, read from the jobs API and never
+from log text. The run must be `failure`: a run `cancelled` (a human, a concurrency group) is left
+alone, because a queued job of it looks identical. A job that started, or was cancelled with a
+runner, or is not one of the two, is a real failure and is never touched. Only that job is rerun
+(`POST /actions/jobs/<id>/rerun`), not the run's other failures.
+
+**The cap is durable state**: the run's `run_attempt`. A run is rerun only while it is below 3, so
+three attempts in all. **Every rerun is a `::warning::`** naming run, job and attempt, and the sweep
+ends with a counted summary line; a refused API call is an `::error::` and a red run. By hand:
+dispatch `scheduled.yml` with `job: macos-rerun` (`dry_run` lists without rerunning). **A job rerun
+skips the preflight**: it re-runs only the job and its dependents, and `preflight` and `bump` are
+not dependents of `ios`, so the currency gate never runs again. Left alone, a superseded alpha
+would rebuild its old sha for TestFlight and a superseded stable would redeploy production at the
+old version (`serve-prod` needs `ios`). So the sweep asks the question itself, through the
+preflight's own `classify_prerelease_currency` (store-band order, valid for a stable too), and
+reruns a release run only when its tag answers `current`. A `ci.yml` run is rerun only if its pull
+request is open and its head is still the PR's (or branch's) head, and no OTHER job really failed
+(`CI passed` would fail anyway). No run older than 48 h is touched, on top of the 30-run window.
+
+**Does the PR iOS compile run only for iOS code?** Yes: `compile-ios-app` is gated on
+`run-ios-app`, set by `ci-scopes.sh` only for `gen/apple`, Swift/ObjC sources, plugin/patch `ios`
+trees, `src-tauri` Cargo.toml/build.rs/tauri conf, `ios.yml`, the ios scripts, the toolchain pin, or
+a changed `src-tauri/src` file holding iOS-only Rust. Docs, frontend and other Rust never request
+macOS (`Cargo.lock` is excluded on purpose); only the no-base fallback (`run_all`) runs it.
+Self-test: `.github/scripts/tests/macos-never-started-rerun.test.mjs`.
 
 ### A pull request compiles the iOS app, unsigned (`compile-ios-app`, 2026-11-04)
 
@@ -3808,7 +3862,7 @@ root bought them nothing - the four Bun services run as the image's `bun` user, 
 (`make test-ci-scripts`) fails a final stage left as root, a compose `user: root`, and an `apt-get
 install` with recommends. One image stays root BY NAME in its allowlist, with its reason, and
 the entry fails once it gains a `USER`: the nginx frontend (port 80). media-service moved to `USER bun` on 2026-12-20:
-its only mount is `media_meta`, read-only, and root-owned 755 directories stay readable by uid 1000 - [backlog](backlog.d/infrastructure-images-pins-and-dated-drift.md#p3---nginx-root-and-the-two-dev-checks-the-media-service-the-trixie-base-shipped-miconnect-impersonation-merged-and-applied-by-the-1122-stable).
+it mounts no volume (the read-only `media_meta` of the legacy index was removed 2026-12-26) - [backlog](backlog.d/infrastructure-images-pins-and-dated-drift.md#p3---nginx-root-and-the-two-dev-checks-the-media-service-the-trixie-base-shipped-miconnect-impersonation-merged-and-applied-by-the-1122-stable).
 
 ### The images production RUNS are scanned weekly, and each finding is one issue (2026-12-07)
 
@@ -4123,7 +4177,7 @@ Four scripts, and nothing else names a check's command:
 | --- | --- | --- |
 | `.github/scripts/ci-base.sh` | WHICH commit the range is measured against (a push: the nearest green ancestor, [why](#a-green-on-main-covers-everything-since-the-last-green-2026-12-18)) | the `changes` job of `ci.yml` |
 | `.github/scripts/ci-scopes.sh` | WHICH areas a range touches (`frontend=true`, the rust matrix...) | the `changes` job of `ci.yml`, and the pre-push |
-| `.github/scripts/checks.sh` | HOW a check runs (`rust <crate> [step]`, `ts <svc> [step]`, `frontend-lint`, `frontend-lint-changed`, `dead-code`, `frontend-test`, `frontend-build`, `mls-wasm-build`/`verify`, `lockfile-version`, `tauri-parity`) | `ci.yml`, the hooks, `local-ci.sh` |
+| `.github/scripts/checks.sh` | HOW a check runs (`rust <crate> [step]`, `ts <svc> [step]`, `frontend-lint`, `frontend-lint-changed`, `dead-code`, `av-sync`, `frontend-test`, `frontend-build`, `mls-wasm-build`/`verify`, `lockfile-version`, `tauri-parity`) | `ci.yml`, the hooks, `local-ci.sh` |
 | `.github/scripts/local-ci.sh` | WHEN a check runs locally: `commit`, `push`, `all` (`make run-ci`), and `JOB_TIERS`, the tier of every `ci.yml` job | `.husky/pre-commit`, `.husky/pre-push`, the Makefile |
 
 `local-ci.test.sh` (in `make test-ci-scripts`) fails when a job of `ci.yml` has no tier in `JOB_TIERS`, when `JOB_TIERS` names a job that is gone, and when this section does not name every job.

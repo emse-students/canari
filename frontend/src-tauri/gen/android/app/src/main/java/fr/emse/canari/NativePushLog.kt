@@ -1,6 +1,7 @@
 package fr.emse.canari
 
 import android.util.Log
+import fr.emse.canari.push.NativePushAnswer
 import fr.emse.canari.push.NativePushLogLine
 import java.time.ZoneId
 
@@ -18,14 +19,20 @@ object NativePushLog {
 
     private const val TAG = "NativePushLog"
 
-    /** Whether a failure was already said, so a dead writer costs one logcat line, not one per line. */
-    @Volatile private var failureSaid = false
+    /**
+     * The failures already said, one logcat line per DISTINCT cause (a dead writer costs one line,
+     * not one per line, and a second cause after the first is still heard). Bounded: past
+     * [MAX_CAUSES_SAID] distinct causes the rest are dropped, since a cause that carries a varying
+     * message must not grow this without end.
+     */
+    private val causesSaid: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+    private const val MAX_CAUSES_SAID = 16
 
     /**
-     * Appends one line under `dataDir`; true when written. [info] stores it in the recorded-INFO
+     * Appends one line under `dataDir`; answers a [NativePushAnswer] token, `ok` when written. [info] stores it in the recorded-INFO
      * stream, whose own budget can never evict a WARN or ERROR line. See `lib.rs`.
      */
-    private external fun nativeAppendPushLog(dataDir: String, line: String, info: Boolean): Boolean
+    private external fun nativeAppendPushLog(dataDir: String, line: String, info: Boolean): String?
 
     /** Records one service line when its level is one the in-app log carries ([NativePushLogLine.records]). */
     fun record(level: Char, tag: String, message: String, error: Throwable?) {
@@ -54,8 +61,12 @@ object NativePushLog {
         }
         return try {
             val line = NativePushLogLine.format(System.currentTimeMillis(), level, tag, message, error, ZoneId.systemDefault())
-            val written = nativeAppendPushLog(MlsContextLoader.tauriDataDir(context).absolutePath, line, level == 'I')
-            if (!written) sayOnce("the native writer refused a line")
+            val answer = NativePushAnswer.parse(
+                NativePushAnswer.PUSH_LOG,
+                nativeAppendPushLog(MlsContextLoader.tauriDataDir(context).absolutePath, line, level == 'I'),
+            )
+            val written = answer == NativePushAnswer.Outcome.Ok
+            if (!written) sayOnce("the native writer refused a line: ${NativePushAnswer.describe(answer)}") // log-safe: NativePushAnswer.describe names a closed contract cause or an answer token, no content or path
             written
         } catch (e: Throwable) {
             // UnsatisfiedLinkError included: a library without the symbol must not take the push with it.
@@ -65,8 +76,7 @@ object NativePushLog {
     }
 
     private fun sayOnce(why: String) {
-        if (failureSaid) return
-        failureSaid = true
+        if (causesSaid.size >= MAX_CAUSES_SAID || !causesSaid.add(why)) return
         Log.e(TAG, "the push service's lines are NOT reaching the in-app log: $why")
     }
 }

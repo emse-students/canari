@@ -111,11 +111,11 @@ impl PushText<'_> {
             Self::MemberLeft => s("a quitté le groupe", "left the group"),
             Self::GroupDeleted => s("a supprimé la conversation", "deleted the conversation"),
             Self::Invited(Some(name)) => pick(
-                format!("vous a invité à rejoindre « {name} »"),
+                format!("t'a invité à rejoindre « {name} »"),
                 format!("invited you to join \"{name}\""),
             ),
             Self::Invited(None) => s(
-                "vous a invité à rejoindre une communauté",
+                "t'a invité à rejoindre une communauté",
                 "invited you to join a community",
             ),
             Self::UnknownEvent(event) => pick(
@@ -357,12 +357,12 @@ mod tests {
             ),
             (
                 PushText::Invited(Some("Gala")),
-                "vous a invité à rejoindre « Gala »",
+                "t'a invité à rejoindre « Gala »",
                 "invited you to join \"Gala\"",
             ),
             (
                 PushText::Invited(None),
-                "vous a invité à rejoindre une communauté",
+                "t'a invité à rejoindre une communauté",
                 "invited you to join a community",
             ),
             (

@@ -48,6 +48,7 @@
  */
 import type { IStorage } from './types';
 import { deleteConversationOwningWriters } from './conversationDeletion';
+import { withKeyChangeToken } from './keyChangeInFlight';
 import { ACCOUNT_KEY } from '$lib/utils/accountLocalKeys';
 
 /** The channel a key change is announced on, to the other realms of this origin. */
@@ -509,6 +510,19 @@ export type KeyChangeWaiting = () => void;
  * @throws {KeyChangeSupersededError} when another tab changed the key first; `work` never ran.
  */
 export async function holdOtherRealmsForKeyChange<T>(
+  userId: string,
+  work: () => Promise<T>,
+  onWaiting?: KeyChangeWaiting
+): Promise<T> {
+  // A token for the hold too: a caller that moves stores without `performPinChange` (the
+  // re-seal after a reset elsewhere, the hardware-key migration) is covered the same way.
+  return withKeyChangeToken('holdOtherRealmsForKeyChange', () =>
+    holdOtherRealmsSteps(userId, work, onWaiting)
+  );
+}
+
+/** The body of {@link holdOtherRealmsForKeyChange}, run under its key-change token. */
+async function holdOtherRealmsSteps<T>(
   userId: string,
   work: () => Promise<T>,
   onWaiting?: KeyChangeWaiting

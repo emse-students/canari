@@ -54,3 +54,19 @@ describe('CalendarEventDetailModal - neutral chip', () => {
     expect(chip.querySelector('a')).toBeNull();
   });
 });
+vi.mock('$lib/calendar/eventParticipation', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$lib/calendar/eventParticipation')>()),
+  getReminderDefault: vi.fn(async () => ({ reminderMinutes: null })),
+  getParticipationState: vi.fn(async () => ({
+    mode: 'none',
+    limit: null,
+    count: 0,
+    full: false,
+    joined: false,
+    reminderMinutes: null,
+    defaultReminderMinutes: null,
+    canSeeList: false,
+    over: false,
+    linkedFormId: null,
+  })),
+}));

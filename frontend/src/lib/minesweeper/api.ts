@@ -6,6 +6,7 @@ import { withClientVersionHeader } from '$lib/utils/appVersion';
 import { refusalFromResponse } from '$lib/utils/apiRefusalError';
 import { Log } from '$lib/utils/Log';
 import { LATEST_GENERATOR_VERSION, type GeneratorVersion, type MinesweeperConfig } from './game';
+import { invalidateBoards } from './boardCache';
 import { packMoves } from './movePacking';
 import { loadOwedDeclares, oweDeclare, settleDeclare, type OwedDeclare } from './owedDeclares';
 import type { ReplaySource, TimedMove } from './replay';
@@ -251,6 +252,8 @@ export async function submitMinesweeperChallenge(
   if (!res.ok) {
     throw await refusalFromResponse(res, 'Submit failed');
   }
+  // The win is declared: a kept ranking page would hide it on the next visit of the Games page.
+  invalidateBoards('own win submitted');
   return res.json();
 }
 

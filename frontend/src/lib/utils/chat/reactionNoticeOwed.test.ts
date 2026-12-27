@@ -1,0 +1,79 @@
+// @vitest-environment happy-dom
+/**
+ * THE PUSH TO A REACTION'S AUTHOR IS OWED (offline audit row 7): a reaction made with no network no
+ * longer loses it. Kept on the device, sent ONCE at the reconnect, dropped on a verdict, forgotten when
+ * the reaction is taken back before it went.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { setCurrentUserId } from '$lib/stores/userState.svelte';
+
+const h = vi.hoisted(() => ({ apiFetch: vi.fn() }));
+vi.mock('$lib/utils/apiFetch', () => ({ apiFetch: h.apiFetch }));
+vi.mock('$lib/utils/apiUrl', () => ({ deliveryUrl: () => 'https://delivery.example.test' }));
+vi.mock('$lib/utils/chat/channelCrypto', () => ({}));
+vi.mock('$lib/utils/chat/messaging', () => ({ liveSalonSendIds: () => new Set() }));
+vi.mock('$lib/utils/graine/salonSendGate', async (orig) => ({
+  ...(await orig<typeof import('$lib/utils/graine/salonSendGate')>()),
+  whenSalonSendable: vi.fn(),
+}));
+
+import { TransportFailureError } from '$lib/utils/transportFailure';
+import { flushOwedWrites, listOwedWrites, resetOwedWritesForTest } from './owedWrites';
+import { registerOwedWriteHandlers } from './owedWriteHandlers';
+import { forgetPushToAuthor, owePushToAuthor } from './reactionNoticeOwed';
+
+const ME = 'Member-1';
+const notice = { groupId: 'g1', targetSenderId: 'u2', emoji: 'x', messageId: 'm1', at: 5 };
+const unreachable = () =>
+  Promise.reject(new TransportFailureError(new TypeError('Failed to fetch')));
+const answered = (status: number) => Promise.resolve(new Response('{}', { status }));
+
+beforeEach(() => {
+  localStorage.clear();
+  resetOwedWritesForTest({ handlers: true });
+  registerOwedWriteHandlers();
+  setCurrentUserId(ME);
+  h.apiFetch.mockReset();
+  for (const level of ['log', 'warn', 'error', 'debug', 'info'] as const) {
+    vi.spyOn(console, level).mockImplementation(() => {});
+  }
+});
+afterEach(() => {
+  setCurrentUserId(null);
+  resetOwedWritesForTest({ handlers: true });
+  vi.restoreAllMocks();
+});
+
+describe('the push to the author of a reacted message', () => {
+  it('goes at once online', async () => {
+    h.apiFetch.mockImplementation(() => answered(201));
+    expect(await owePushToAuthor(ME, notice)).toBe('sent');
+    expect(h.apiFetch).toHaveBeenCalledTimes(1);
+    expect(listOwedWrites(ME)).toEqual([]);
+  });
+
+  it('is kept with no network and sent ONCE after a kill', async () => {
+    h.apiFetch.mockImplementationOnce(unreachable);
+    expect(await owePushToAuthor(ME, notice)).toBe('pending');
+    resetOwedWritesForTest();
+    registerOwedWriteHandlers();
+    h.apiFetch.mockReset().mockImplementation(() => answered(201));
+    await Promise.all([flushOwedWrites(ME, 'reconnect'), flushOwedWrites(ME, 'foreground')]);
+    expect(h.apiFetch).toHaveBeenCalledTimes(1);
+    expect(listOwedWrites(ME)).toEqual([]);
+  });
+
+  it('a verdict (403) drops it; a server error (503) keeps it', async () => {
+    h.apiFetch.mockImplementationOnce(() => answered(403));
+    expect(await owePushToAuthor(ME, notice)).toBe('dropped');
+    h.apiFetch.mockImplementationOnce(() => answered(503));
+    expect(await owePushToAuthor(ME, notice)).toBe('pending');
+  });
+
+  it('is forgotten when the reaction is taken back before it went', async () => {
+    h.apiFetch.mockImplementationOnce(unreachable);
+    await owePushToAuthor(ME, notice);
+    forgetPushToAuthor(ME, 'g1', 'm1', 'x');
+    expect(listOwedWrites(ME)).toEqual([]);
+  });
+});

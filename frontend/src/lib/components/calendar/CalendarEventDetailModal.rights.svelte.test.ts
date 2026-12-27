@@ -9,6 +9,22 @@ import { flushSync, mount, unmount } from 'svelte';
 import type { AssociationCalendarFeedEvent } from '$lib/associations/api';
 import { setLocale } from '$lib/paraglide/runtime';
 
+vi.mock('$lib/calendar/eventParticipation', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$lib/calendar/eventParticipation')>()),
+  getReminderDefault: vi.fn(async () => ({ reminderMinutes: null })),
+  getParticipationState: vi.fn(async () => ({
+    mode: 'none',
+    limit: null,
+    count: 0,
+    full: false,
+    joined: false,
+    reminderMinutes: null,
+    defaultReminderMinutes: null,
+    canSeeList: false,
+    over: false,
+    linkedFormId: null,
+  })),
+}));
 vi.mock('$lib/associations/api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('$lib/associations/api')>()),
   listEventCoOrganisers: vi.fn(async () => []),

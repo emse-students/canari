@@ -9,10 +9,12 @@
     listPendingCalendarEvents,
     validateAssociationCalendarEvent,
     rejectAssociationCalendarEvent,
+    decideCalendarOccurrenceMove,
     deleteAssociationCalendarEvent,
     associationLogoSrc,
     type AssociationCalendarFeedEvent,
     type PendingCalendarEvent,
+    type PendingCalendarMove,
   } from '$lib/associations/api';
   import { Check, X, Trash2, ExternalLink } from '@lucide/svelte';
   import Textarea from '$lib/components/ui/Textarea.svelte';
@@ -37,6 +39,8 @@
   let rejectTarget = $state<AssociationCalendarFeedEvent | null>(null);
   let rejectReason = $state('');
   let rejecting = $state(false);
+  /** Set when the reject modal is for ONE MOVED SESSION of the validated series `rejectTarget` names. */
+  let rejectMove = $state<PendingCalendarMove | null>(null);
 
   /** Event currently previewed in the shared detail modal (read-only). */
   let previewEvent = $state<AssociationCalendarFeedEvent | null>(null);
@@ -97,21 +101,63 @@
     }
   }
 
-  function openRejectModal(ev: AssociationCalendarFeedEvent) {
+  function openRejectModal(
+    ev: AssociationCalendarFeedEvent,
+    move: PendingCalendarMove | null = null
+  ) {
     rejectTarget = ev;
+    rejectMove = move;
     rejectReason = '';
+  }
+
+  /** Whether the series itself waits (the buttons below the title) or only some moved sessions do. */
+  function seriesWaits(ev: PendingCalendarEvent): boolean {
+    return ev.status === 'pending';
+  }
+
+  /** The moved session of a validated series is validated, alone: the rest of the series stays as it was. */
+  async function validateMove(ev: PendingCalendarEvent, move: PendingCalendarMove) {
+    actingId = ev.id;
+    try {
+      await decideCalendarOccurrenceMove(ev.associationId, ev.id, move.key, move.scope, 'validate');
+      await load();
+    } catch (e) {
+      Log.d('admin.agenda.validateMove failed', e);
+      error = m.common_generic_error_label();
+    } finally {
+      actingId = null;
+    }
+  }
+
+  function moveLine(move: PendingCalendarMove): string {
+    return m.admin_agenda_move_line({
+      from: formatEventDateTimeRange({ startsAt: move.originalStartsAt }),
+      to: formatEventDateTimeRange(move),
+    });
   }
 
   async function confirmReject() {
     if (!rejectTarget) return;
     rejecting = true;
     try {
-      await rejectAssociationCalendarEvent(
-        rejectTarget.associationId,
-        rejectTarget.id,
-        rejectReason
-      );
+      if (rejectMove) {
+        await decideCalendarOccurrenceMove(
+          rejectTarget.associationId,
+          rejectTarget.id,
+          rejectMove.key,
+          rejectMove.scope,
+          'reject',
+          rejectReason
+        );
+      } else {
+        await rejectAssociationCalendarEvent(
+          rejectTarget.associationId,
+          rejectTarget.id,
+          rejectReason
+        );
+      }
       rejectTarget = null;
+      rejectMove = null;
       await load();
     } catch (e) {
       Log.d('admin.agenda.confirmReject failed', e);
@@ -228,11 +274,51 @@
                 {ev.description}
               </p>
             {/if}
+            {#if (ev.pendingMoves ?? []).length > 0}
+              <!-- A validated series with MOVED sessions: only those wait (owner, 2026-12-24). -->
+              <div class="border-cn-border mt-2 space-y-2 rounded-xl border p-3" data-pending-moves>
+                <p class="text-text-main text-xs font-bold">{m.admin_agenda_moves_heading()}</p>
+                <ul class="space-y-2">
+                  {#each ev.pendingMoves ?? [] as move (`${move.key}~${move.scope}`)}
+                    <li class="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                      <span class="text-text-muted text-xs">
+                        {moveLine(move)}
+                        {#if move.scope === 'following'}
+                          {m.admin_agenda_move_following()}
+                        {/if}
+                      </span>
+                      {#if ev.canValidate}
+                        <span class="flex gap-2">
+                          <Button
+                            variant="secondary"
+                            size="compact"
+                            onclick={() => validateMove(ev, move)}
+                            disabled={actingId === ev.id}
+                          >
+                            <Check size={14} />
+                            {m.common_validate_button()}
+                          </Button>
+                          <Button
+                            variant="danger-outline"
+                            size="compact"
+                            onclick={() => openRejectModal(ev, move)}
+                            disabled={actingId === ev.id}
+                          >
+                            <X size={14} />
+                            {m.admin_agenda_reject_button()}
+                          </Button>
+                        </span>
+                      {/if}
+                    </li>
+                  {/each}
+                </ul>
+              </div>
+            {/if}
           </div>
           <div class="flex shrink-0 flex-wrap gap-2">
             <!-- Per event, from the server: the BDE of THIS event association's space decides it
                  (WP6c step 2), so the queue may hold rows this viewer sees but does not judge. -->
-            {#if ev.canValidate}
+            {#if ev.canValidate && seriesWaits(ev)}
               <Button
                 variant="secondary"
                 size="compact"
@@ -292,17 +378,22 @@
 -->
 <ModalOverlay
   open={!!rejectTarget}
-  onClose={() => (rejectTarget = null)}
+  onClose={() => {
+    rejectTarget = null;
+    rejectMove = null;
+  }}
   label={m.admin_agenda_reject_modal_title({ title: rejectTarget?.title ?? '' })}
   role="alertdialog"
   panelClass="w-full max-w-md space-y-4 rounded-2xl bg-(--cn-surface) p-6 shadow-xl"
 >
   {#if rejectTarget}
     <h3 class="text-text-main text-base font-bold">
-      {m.admin_agenda_reject_modal_title({ title: rejectTarget.title })}
+      {rejectMove
+        ? m.admin_agenda_move_reject_title({ title: rejectTarget.title })
+        : m.admin_agenda_reject_modal_title({ title: rejectTarget.title })}
     </h3>
     <p class="text-text-muted text-sm">
-      {m.admin_agenda_reject_modal_desc()}
+      {rejectMove ? m.admin_agenda_move_reject_desc() : m.admin_agenda_reject_modal_desc()}
     </p>
     <div class="space-y-1.5">
       <span class="text-text-muted text-xs font-semibold">
@@ -320,6 +411,7 @@
         variant="secondary"
         onclick={() => {
           rejectTarget = null;
+          rejectMove = null;
         }}
       >
         {m.common_cancel_button()}

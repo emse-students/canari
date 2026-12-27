@@ -3,6 +3,7 @@ import { onMount } from 'svelte';
 import { SvelteDate } from 'svelte/reactivity';
 import type { AssociationCalendarFeedEvent } from '$lib/associations/api';
 import { calendarDayOf } from '$lib/calendar/feedEvents';
+import { eventKey } from '$lib/calendar/eventKey';
 import { readAgendaWindow } from '$lib/calendar/agendaCopy';
 import { Log } from '$lib/utils/Log';
 import { m } from '$lib/paraglide/messages';
@@ -148,8 +149,8 @@ function mergeEventsById(
   incoming: AssociationCalendarFeedEvent[]
 ): AssociationCalendarFeedEvent[] {
   // eslint-disable-next-line svelte/prefer-svelte-reactivity -- a local index, discarded on return
-  const byId = new Map(current.map((event) => [event.id, event]));
-  for (const event of incoming) byId.set(event.id, event);
+  const byId = new Map(current.map((event) => [eventKey(event), event]));
+  for (const event of incoming) byId.set(eventKey(event), event);
   return [...byId.values()];
 }
 

@@ -89,6 +89,8 @@
 "notif.social.admin_report.body" = "Some content or a person was reported.";
 "notif.social.admin_alumni_duplicate.title" = "Alumni duplicate to merge";
 "notif.social.admin_alumni_duplicate.body" = "An account created through Alumni looks like an existing one.";
+"notif.social.alumni_merge_done.title" = "Accounts merged";
+"notif.social.alumni_merge_done.body" = "Your old account was merged into your Alumni account.";
 "notif.social.community_nickname_report.title" = "Nickname reported";
 "notif.social.community_nickname_report.body" = "A nickname was reported in one of your communities.";
 "notif.social.booking_cancelled.title" = "%@ cancelled a booking";
@@ -113,6 +115,8 @@
 "notif.social.gallery_new_photos.body" = "Open Canari to find them on MiGallery.";
 "notif.social.booking_reminder.title" = "Booking reminder";
 "notif.social.booking_reminder.body" = "Your booking starts soon";
+"notif.social.event_reminder.title" = "Event reminder";
+"notif.social.event_reminder.body" = "An event you are taking part in starts soon";
 "notif.form.opening_soon.title" = "Form opening soon";
 "notif.form.opening_soon.body" = "A form you are watching opens in 5 minutes!";
 "notif.form.open.title" = "Form now open!";

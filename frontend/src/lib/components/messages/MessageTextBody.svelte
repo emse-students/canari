@@ -7,6 +7,8 @@
   import { parseCanariLinkTarget } from '$lib/utils/canariLinkPreviewFormat';
   import MessageInlineText from './MessageInlineText.svelte';
   import EmojiText from '../shared/EmojiText.svelte';
+  import InlineFormatSpan from './InlineFormatSpan.svelte';
+  import { formatInlineSegments } from '$lib/utils/chat/inlineFormat';
 
   import type { TextLinkSegment as TextSegment } from '$lib/utils/chat/messageDisplay';
 
@@ -41,6 +43,9 @@
   // map back to the original text and a pre-folded needle would hide that from its signature.
   const normalizedSearchTerm = $derived(searchTerm.trim());
 
+  /** The runs of the message with their `*bold*` / `_italic_` / `~strike~` / `code` style. */
+  const runs = $derived(formatInlineSegments(textSegments));
+
   /** True if the message contains only a link (no surrounding text) - the raw URL is hidden.
    * Excludes GIFs, which render inline inside the <p>. */
   const isLinkOnly = $derived(
@@ -58,24 +63,26 @@
       ? 'italic opacity-60'
       : ''}"
   >
-    {#each textSegments as segment, index (`${segment.type}-${segment.value}-${index}`)}
-      {#if segment.type === 'link'}
-        {#if !segment.noEmbed && isGifUrl(segment.value)}
-          <GifEmbed url={segment.value} />
-        {:else}
-          <AppLink href={segment.value} />
-        {/if}
-      {:else}
-        {#each splitWithHighlight(segment.value, normalizedSearchTerm) as part, pIndex (`${pIndex}-${part.text}`)}
-          {#if part.hit}
-            <mark class="bg-accent/20 rounded px-0.5 text-inherit">
-              <EmojiText text={part.text} />
-            </mark>
+    {#each runs as segment, index (`${segment.type}-${segment.value}-${index}`)}
+      <InlineFormatSpan style={segment.style}>
+        {#if segment.type === 'link'}
+          {#if !segment.noEmbed && isGifUrl(segment.value)}
+            <GifEmbed url={segment.value} />
           {:else}
-            <MessageInlineText text={part.text} {onOwnBubble} {everyoneHonoured} />
+            <AppLink href={segment.value} />
           {/if}
-        {/each}
-      {/if}
+        {:else}
+          {#each splitWithHighlight(segment.value, normalizedSearchTerm) as part, pIndex (`${pIndex}-${part.text}`)}
+            {#if part.hit}
+              <mark class="bg-accent/20 rounded px-0.5 text-inherit">
+                <EmojiText text={part.text} />
+              </mark>
+            {:else}
+              <MessageInlineText text={part.text} {onOwnBubble} {everyoneHonoured} />
+            {/if}
+          {/each}
+        {/if}
+      </InlineFormatSpan>
     {/each}
   </p>
 {/if}

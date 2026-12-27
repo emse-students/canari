@@ -147,3 +147,32 @@ describe('noteMediaCacheHit', () => {
     expect(urls).toContain(`${other}/api/media/touch`);
   });
 });
+
+describe('the ids the server says the retention took', () => {
+  const ID = '11111111-1111-4111-8111-111111111111';
+
+  it('puts back each restorable id from the local copy, once', async () => {
+    await import('./mediaRestore'); // load (slow, real time) before the fake clock matters
+    vi.stubGlobal('caches', {
+      open: async () => ({ match: async () => new Response(new Uint8Array(8).buffer) }),
+    });
+    fetchMock.mockImplementation(async (url: string) =>
+      url.endsWith('/touch')
+        ? new Response(JSON.stringify({ refreshed: 0, restorable: [ID] }), { status: 200 })
+        : new Response(JSON.stringify({ restored: true }), { status: 200 })
+    );
+    noteMediaCacheHit(ID, BASE);
+    await vi.advanceTimersByTimeAsync(2_100);
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+
+    expect(fetchMock.mock.calls[1][0]).toBe(`${BASE}/api/media/restore/${ID}`);
+  });
+
+  it('uploads nothing when the answer names none (an older server, or a live media)', async () => {
+    noteMediaCacheHit('id-a', BASE);
+    await runFlush();
+    await vi.advanceTimersByTimeAsync(100);
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+});

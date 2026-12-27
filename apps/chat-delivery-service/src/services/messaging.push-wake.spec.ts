@@ -25,14 +25,13 @@ jest.mock('firebase-admin/messaging', () => ({
 
 /**
  * THE CONTENT-FREE WAKE-UP PUSH, asserted on what reaches FCM through the real service: two locks
- * ANDed (the estate's `push_mode` and the token's `wakeVersion`), and a wake frame that names
+ * decided by the token's `wakeVersion` alone (the estate switch is gone, owner 2026-12-24), and a wake frame that names
  * nobody (docs/wiki/backlog.d/push-payloads-content-free-push.md).
  */
 describe('MessagingService - the wake-up push', () => {
   let service: MessagingService;
-  /** What `SELECT push_mode FROM platform_config` answers. */
+  /** What `SELECT push_mode FROM platform_config` would answer: a stale `full`, which nothing reads. */
   let modeRows: unknown[];
-  let errorLog: jest.SpyInstance;
   const manager = {
     findOne: jest.fn().mockResolvedValue(null),
     query: jest.fn(async (sql: string, _params?: unknown[]) =>
@@ -69,7 +68,7 @@ describe('MessagingService - the wake-up push', () => {
       apns?: { payload: Record<string, unknown>; headers: Record<string, string> };
     };
 
-  const token = (platform: 'android' | 'ios', capable: boolean, wakeCapable = capable) => ({
+  const token = (platform: 'android' | 'ios', capable: boolean) => ({
     id: 1,
     userId: 'u1',
     deviceId: 'pixel',
@@ -77,15 +76,14 @@ describe('MessagingService - the wake-up push', () => {
     platform,
     locale: 'fr',
     wakeVersion: capable ? 1 : 0,
-    wakeCapable,
   });
 
   beforeEach(async () => {
     jest.clearAllMocks();
     manager.findOne.mockResolvedValue(null);
     jest.spyOn(Logger.prototype, 'log').mockImplementation(() => {});
-    errorLog = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => {});
-    modeRows = [{ push_mode: 'wake' }];
+    jest.spyOn(Logger.prototype, 'error').mockImplementation(() => {});
+    modeRows = [{ push_mode: 'full' }];
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         MessagingService,
@@ -112,12 +110,6 @@ describe('MessagingService - the wake-up push', () => {
     await send();
     expect(sent().data).toEqual({ type: 'wake', queuedMessageId: queued.id, silent: 'false' });
     expect(sent().apns).toBeUndefined();
-  });
-
-  it('wakes a version-1 row whose legacy wakeCapable is false: wakeVersion alone decides (WP-W3c)', async () => {
-    pushTokenRepo.find.mockResolvedValue([token('android', true, false)]);
-    await send();
-    expect(sent().data).toEqual({ type: 'wake', queuedMessageId: queued.id, silent: 'false' });
   });
 
   it('sends an iOS wake alert that names neither the conversation nor the sender', async () => {
@@ -180,8 +172,7 @@ describe('MessagingService - the wake-up push', () => {
   });
 
   it('never counts a full push as woken', async () => {
-    modeRows = [{ push_mode: 'full' }];
-    pushTokenRepo.find.mockResolvedValue([token('android', true)]);
+    pushTokenRepo.find.mockResolvedValue([token('android', false)]);
     await send();
     expect((await countedRows()).some((row) => row.includes('/woken/'))).toBe(false);
   });
@@ -194,19 +185,17 @@ describe('MessagingService - the wake-up push', () => {
     expect(manager.query).not.toHaveBeenCalledWith(expect.stringMatching(/push_mode/));
   });
 
-  it('sends the full push to a capable token while the switch is full', async () => {
+  it('wakes a capable token whatever a stale platform_config row says, and never reads the switch', async () => {
     modeRows = [{ push_mode: 'full' }];
-    pushTokenRepo.find.mockResolvedValue([token('android', true)]);
+    pushTokenRepo.find.mockResolvedValue([
+      token('android', true),
+      { ...token('ios', true), id: 2 },
+    ]);
     await send();
-    expect(sent().data?.type).toBe('message');
-  });
-
-  it('reads an absent switch row as full, at error', async () => {
-    modeRows = [];
-    pushTokenRepo.find.mockResolvedValue([token('android', true)]);
-    await send();
-    expect(sent().data?.type).toBe('message');
-    expect(errorLog).toHaveBeenCalledWith(expect.stringContaining('MISSING'));
+    expect(fcmSend).toHaveBeenCalledTimes(2);
+    expect(sent(0).data?.type).toBe('wake');
+    expect(JSON.stringify(sent(1))).not.toContain('Secret group');
+    expect(manager.query).not.toHaveBeenCalledWith(expect.stringMatching(/push_mode/));
   });
 
   it('tells an Android device a frame of a mentions-only conversation must not ring', async () => {
@@ -238,12 +227,5 @@ describe('MessagingService - the wake-up push', () => {
     mentionsLevel();
     await service.describeQueuedFrame(queued as never, G1, 'sender-u2', false, 'send-trace');
     expect(logLine).toHaveBeenCalledWith(expect.stringContaining('level=mentions'));
-  });
-
-  it('sends nothing when the switch holds a value no service understands', async () => {
-    modeRows = [{ push_mode: 'maybe' }];
-    pushTokenRepo.find.mockResolvedValue([token('android', true)]);
-    await expect(send()).rejects.toThrow(/unknown value/);
-    expect(fcmSend).not.toHaveBeenCalled();
   });
 });

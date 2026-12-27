@@ -949,7 +949,7 @@
        an opaque header - the empty band of the 2026-11-22 report from an iPhone without Liquid Glass;
        a raw `-mt-6` equal to today's token would bring that band back on the day the token moves. -->
   <div
-    class="pointer-events-none sticky top-(--phone-top-bar-inset) z-10 -mt-(--page-column-top) mb-1 pt-2 pb-3 transition-transform duration-200 ease-out motion-reduce:transition-none md:mt-0 [&_button]:pointer-events-auto {tabsHidden
+    class="pointer-events-none sticky top-0 z-10 -mt-(--page-column-top) mb-1 pt-2 pb-3 transition-transform duration-200 ease-out motion-reduce:transition-none md:mt-0 [&_button]:pointer-events-auto {tabsHidden
       ? '-translate-y-full'
       : ''}"
     inert={tabsHidden}

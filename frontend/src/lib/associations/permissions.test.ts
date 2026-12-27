@@ -32,16 +32,31 @@ function asso(id: string, isBDE: boolean, permissions?: number): Association {
 }
 
 describe('mayActOnAssociation', () => {
-  it('grants a platform administrator every flag, member or not', () => {
+  it('grants a platform administrator only the platform acts unseated (owner, 2026-12-24)', () => {
+    const unseated = { isGlobalAdmin: true, isSuperAdmin: false, memberPermissions: undefined };
     for (const flag of [MANAGE_MEMBERS, MANAGE_PAYOUT_ACCOUNT, POST_AS_ASSO]) {
-      expect(
-        mayActOnAssociation(flag, {
-          isGlobalAdmin: true,
-          isSuperAdmin: false,
-          memberPermissions: undefined,
-        })
-      ).toBe(true);
+      expect(mayActOnAssociation(flag, unseated)).toBe(false);
+      expect(mayActOnAssociation(flag, { ...unseated, platformAct: true })).toBe(true);
+      expect(mayActOnAssociation(flag, { ...unseated, memberPermissions: flag })).toBe(true);
     }
+  });
+
+  it('drops BOTH the admin and the BDE tier for the entity own members reads (membersOnly)', () => {
+    const base = { platformAct: true, membersOnly: true };
+    expect(
+      mayActOnAssociation(MANAGE_MEMBERS, { ...base, isGlobalAdmin: true, isSuperAdmin: false })
+    ).toBe(false);
+    expect(
+      mayActOnAssociation(MANAGE_MEMBERS, { ...base, isGlobalAdmin: false, isSuperAdmin: true })
+    ).toBe(false);
+    expect(
+      mayActOnAssociation(MANAGE_MEMBERS, {
+        ...base,
+        isGlobalAdmin: false,
+        isSuperAdmin: false,
+        memberPermissions: MANAGE_MEMBERS,
+      })
+    ).toBe(true);
   });
 
   it('refuses a non-member with no tier', () => {
@@ -167,7 +182,12 @@ describe('the constants the server also defines', () => {
     expect(body.replace(/\s+/g, ' ')).toContain(
       'institution: AssociationPermissionFlag.MANAGE_PRODUCTS | AssociationPermissionFlag.MANAGE_PAYOUT_ACCOUNT'
     );
-    const ctx = { isGlobalAdmin: true, isSuperAdmin: false, assoType: 'list' as const };
+    const ctx = {
+      isGlobalAdmin: true,
+      isSuperAdmin: false,
+      assoType: 'list' as const,
+      memberPermissions: ALL_PERMISSION_FLAGS,
+    };
     expect(mayActOnAssociation(MANAGE_PAYOUT_ACCOUNT, ctx)).toBe(false);
     expect(mayActOnAssociation(AssociationPermissionFlag.MANAGE_PRODUCTS, ctx)).toBe(true);
   });

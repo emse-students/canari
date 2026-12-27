@@ -1,4 +1,5 @@
 import { Body, Controller, Get, Headers, HttpCode, Param, Post, UseGuards } from '@nestjs/common';
+import { RefundBodyDto, RefundResolveBodyDto } from './refund-bodies.dto';
 import { Throttle } from '@nestjs/throttler';
 import { NginxAuthGuard } from '../../common/guards/nginx-auth.guard';
 import { UserResourceThrottlerGuard } from '../../common/guards/user-resource-throttler.guard';
@@ -58,10 +59,10 @@ export class RefundsController {
     @Headers('x-global-admin') ga: string | undefined,
     @Param('id') id: string,
     @Param('purchaseId') purchaseId: string,
-    @Body() body: RefundInput
+    @Body() body: RefundBodyDto
   ) {
     await this.refunds.assertPayoutManager(userId, id, ga === 'true');
-    return this.refunds.refund(id, purchaseId, userId, body);
+    return this.refunds.refund(id, purchaseId, userId, body as RefundInput);
   }
 
   /**
@@ -76,7 +77,7 @@ export class RefundsController {
     @Headers('x-global-admin') ga: string | undefined,
     @Param('id') id: string,
     @Param('refundId') refundId: string,
-    @Body() body: { refunded?: unknown }
+    @Body() body: RefundResolveBodyDto
   ) {
     await this.refunds.assertPayoutManager(userId, id, ga === 'true');
     return this.refunds.resolve(id, refundId, userId, body?.refunded);

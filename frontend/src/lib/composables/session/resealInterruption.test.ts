@@ -51,6 +51,12 @@ import { pinSaltFingerprint } from './pinReset';
 import { KeyChangeInterruptedError, KeyChangeSupersededError } from '$lib/utils/chat/pinChange';
 import type { SessionContext } from './sessionTypes';
 import {
+  leadHoldsInFlight,
+  onLeadHoldsReleased,
+  resetLeadHoldsForTests,
+} from '$lib/mls-client/leadHolds';
+import {
+  changePinImpl,
   endSessionImpl,
   pinResetElsewhereSuspectedImpl,
   resealAfterResetElsewhereImpl,
@@ -292,5 +298,51 @@ describe('pinResetElsewhereSuspectedImpl - the check a reconnect and a return to
     notePinSaltSealedUnder(localStorage, 'user-1', 'fp');
     pinServerRequest.mockResolvedValueOnce(new Response('', { status: 502 }));
     expect(await pinResetElsewhereSuspectedImpl(ctxWithRecord(), vi.fn())).toBe(false);
+  });
+});
+
+describe('changePinImpl - a takeover in the late window waits for the change', () => {
+  beforeEach(() => {
+    performPinChange.mockReset();
+    pinServerRequest.mockReset();
+    resetLeadHoldsForTests();
+    stubLocalStorage();
+  });
+  afterEach(() => resetLeadHoldsForTests());
+
+  it('holds the lead from the second leadership check to the end, so a hand-over is answered after', async () => {
+    let takeoverAnswered = 0;
+    let heldAtServer = false;
+    let heldAtReseal = false;
+    let answeredBeforeReseal = true;
+    pinServerRequest.mockImplementation(async (args: { route: string }) => {
+      if (args.route === 'pin-salt') return answer({ salt: 'salt' });
+      // The takeover arrives HERE, after the leadership check and with the verifier about to rotate:
+      // exactly what `answerHandover` does - ask for the holds, answer when they are released.
+      heldAtServer = leadHoldsInFlight() > 0;
+      if (heldAtServer) onLeadHoldsReleased(() => void takeoverAnswered++);
+      return answer({ status: 'ok' });
+    });
+    performPinChange.mockImplementationOnce(async () => {
+      heldAtReseal = leadHoldsInFlight() > 0;
+      answeredBeforeReseal = takeoverAnswered > 0;
+    });
+
+    await changePinImpl(fakeCtx(), vi.fn(), '1234', '5678');
+
+    expect(heldAtServer).toBe(true);
+    expect(heldAtReseal).toBe(true);
+    expect(answeredBeforeReseal).toBe(false);
+    expect(performPinChange).toHaveBeenCalledTimes(1);
+    expect(leadHoldsInFlight()).toBe(0);
+    expect(takeoverAnswered).toBe(1);
+  });
+
+  it('releases the lead when the change fails, so the takeover is not stuck behind it', async () => {
+    pinServerRequest.mockImplementation(async (args: { route: string }) =>
+      args.route === 'pin-salt' ? answer({ salt: 'salt' }) : new Response('{}', { status: 403 })
+    );
+    await expect(changePinImpl(fakeCtx(), vi.fn(), '1234', '5678')).rejects.toThrow();
+    expect(leadHoldsInFlight()).toBe(0);
   });
 });

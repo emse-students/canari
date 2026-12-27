@@ -23,11 +23,19 @@
     showLydia: boolean;
     /** The delegation block (both halves): the reader holds the products right. */
     showDelegation: boolean;
+    /** The delegated purchases are the entity's own members' read (owner, 2026-12-24). */
+    canReadPurchases?: boolean;
     /** The Lydia onboarding was validated (`true`) or the account disconnected (`false`). */
     onLydiaChanged: (complete: boolean) => void;
   }
 
-  let { asso, showLydia, showDelegation, onLydiaChanged }: Props = $props();
+  let {
+    asso,
+    showLydia,
+    showDelegation,
+    canReadPurchases = true,
+    onLydiaChanged,
+  }: Props = $props();
 </script>
 
 <div class="space-y-6">
@@ -67,6 +75,6 @@
   {/if}
 
   {#if showDelegation}
-    <EditDelegationTab {asso} />
+    <EditDelegationTab {asso} {canReadPurchases} />
   {/if}
 </div>

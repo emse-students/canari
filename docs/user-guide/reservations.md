@@ -142,7 +142,7 @@ repliees. L'application previent si tu quittes avec des modifications non enregi
 ### L'essentiel
 
 Le **nom**, la **description**, l'**affiche** et le **fuseau horaire**. L'affiche (JPEG, PNG ou
-WebP) est chiffree sur ton appareil comme l'image d'une publication, et enregistree des que tu
+WebP) est envoyee comme l'image d'une publication, et enregistree des que tu
 la choisis, sans passer par le bouton d'enregistrement (Choisir, Remplacer ou Retirer l'affiche).
 Le fuseau est celui dans lequel tout le monde lit les horaires.
 

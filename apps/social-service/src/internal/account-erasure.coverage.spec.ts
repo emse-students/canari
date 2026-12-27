@@ -76,11 +76,12 @@ const RAW_TABLES = [
   'gallery_notice_invitations',
   // Migration 245: the VSS pairing mailbox, short-lived; its `userId` is classified (deleted by the erasure).
   'vss_pairing_owners',
+  // Migration 250: participation in an event and the default reminder delay; each `userId` is classified (deleted by the erasure).
+  'event_participants',
+  'user_event_reminder_default',
   'vss_pairing_messages',
   'read_grants',
   'read_grant_journal',
-  // Migration 132's per-reader switch "voit les commentaires": the reader, who set it.
-  'read_grant_readers',
   'channel_message_client_tombstones',
   // Migration 203's unread-mention entries: the named reader, until they have read the message.
   'channel_unread_mentions',

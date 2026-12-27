@@ -876,6 +876,44 @@ maybe('bell rows bound to something other than a post (PostgreSQL)', () => {
     await q(`DELETE FROM post_notifications WHERE type = $1`, [T]);
   });
 
+  it('a pending association request is served to a MANAGE_ASSO holder of its BDE, and to a platform admin ONLY where the BDE has none (the queue and the bell share one rule)', async () => {
+    const T = 'association_request_pending';
+    const servedTo1124 = async (reader: string): Promise<string[]> =>
+      (await bell.getNotifications(reader, 50, '1.12.4')).map((n) => n.type).sort();
+    const REQ = id(70);
+    const BDE_WITH = id(71);
+    const BDE_WITHOUT = id(72);
+    const REQ_WITHOUT = id(73);
+    await q(
+      `INSERT INTO users (id, admin) VALUES ('arq-adm', true), ('arq-mgr', false), ('arq-stu', false)`
+    );
+    await member(BDE_WITH, 'arq-mgr', F.MANAGE_ASSO);
+    await q(
+      `INSERT INTO association_creation_requests (id, "bdeId", "requesterId", status) VALUES ($1, $2, 'arq-stu', 'pending'), ($3, $4, 'arq-stu', 'pending')`,
+      [REQ, BDE_WITH, REQ_WITHOUT, BDE_WITHOUT]
+    );
+    for (const reader of ['arq-adm', 'arq-mgr', 'arq-stu']) {
+      await row(reader, T, REQ);
+      await row(reader, T, REQ_WITHOUT);
+    }
+    // The BDE with a manager: its manager is served, the platform admin (no seat) is NOT, a student is not.
+    // The BDE with none: the platform admin is served (the rescue), the manager of the OTHER BDE is not.
+    expect(await servedTo1124('arq-mgr')).toEqual([T]);
+    expect(await servedTo1124('arq-adm')).toEqual([T]);
+    expect(await servedTo1124('arq-stu')).toEqual([]);
+    // The admin's one row is the rescue's: seating a manager in the BDE that had none takes it away.
+    await member(BDE_WITHOUT, 'arq-mgr', F.MANAGE_ASSO);
+    expect(await servedTo1124('arq-adm')).toEqual([]);
+    expect(await servedTo1124('arq-mgr')).toEqual([T, T]);
+    // A decided request leaves every bell.
+    await q(`UPDATE association_creation_requests SET status = 'accepted'`);
+    expect(await servedTo1124('arq-mgr')).toEqual([]);
+    await q(`DELETE FROM post_notifications WHERE type = $1`, [T]);
+    await q(`DELETE FROM association_creation_requests`);
+    await q(`DELETE FROM association_members WHERE "userId" LIKE 'arq-%'`);
+    await q(`DELETE FROM users WHERE id LIKE 'arq-%'`);
+  });
+
   it("keeps the bell's one statement walking the reader's index with no sort", async () => {
     await row('f1', 'event_open', E);
     // The plan must not depend on whether autoanalyze happened to run: seed other readers' rows in

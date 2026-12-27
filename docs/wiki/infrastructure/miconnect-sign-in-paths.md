@@ -5,7 +5,7 @@ asks, and the security boundary of the Alumni link. Goal: nobody signs in twice 
 
 The blueprints are in `infrastructure/authentik/blueprints/` and the mechanisms are on
 [authentik](authentik-alumni-and-gates.md#the-alumni-sso-as-built). The decisions
-they implement (D42-D51) are on [profiles-and-access](../profiles-and-access.md).
+they implement (D42-D51) are on [profiles-and-access](../miconnect-alumni-link.md).
 
 ## The diagram
 
@@ -91,7 +91,8 @@ When the admin's "Rattacher" (D48) completes - MiConnect merged the duplicate at
 sign-in, and the push or the reconciler closes the row - core-service
 (`AlumniMergeService.complete`) posts the merge TARGET's Canari id to social-service
 (`internal/notifications/alumni-merge-done`), which writes ONE bell row of type `alumni_merge_done`
-([decision](../decisions/2026-12-11/the-merged-alumnus-is-told-by-an-in-app-notice-only.md)). The notice is sent only by the call that
+([decision](../decisions/2026-12-11/the-merged-alumnus-is-told-by-an-in-app-notice-only.md)), and, since 2026-12-26, ONE content-free
+push (`social_alumni_merge_done`, a fixed sentence, tap -> `/notifications`) to builds from `1.12.4`. The notice is sent only by the call that
 actually closes the row, and a delivery failure is logged at error and never undoes the merge.
 
 ## How the link paths work
@@ -231,4 +232,4 @@ and the parked identity, step M the merge through the shared comparison.
 
 ## See also
 
-[authentik](authentik-alumni-and-gates.md#the-alumni-sso-as-built), [profiles-and-access](../profiles-and-access.md).
+[authentik](authentik-alumni-and-gates.md#the-alumni-sso-as-built), [alumni link](../miconnect-alumni-link.md).

@@ -1,7 +1,7 @@
 # Qu'est-ce que Canari ?
 
 Canari est l'application de la vie étudiante de l'École des Mines de Saint-Étienne : messagerie,
-communautés des associations, fil d'actualités, agenda, formulaires et paiements, réservations, boîte
+communautés autonomes, associations, fil d'actualités, agenda, formulaires et paiements, réservations, boîte
 mail de l'école. Elle existe sur le web, sur Android, sur iOS et en application de bureau.
 
 Elle est écrite et maintenue par des élèves, et reprise chaque année par deux ou trois responsables.
@@ -22,7 +22,7 @@ Toute nouvelle fonctionnalité qui touche un principe le cite et ne le brise pas
 | Famille | Pour qui | Guide |
 | --- | --- | --- |
 | Discussions privées et groupes | tous les membres | [Guide membre](../membre.md) |
-| Communautés et salons des associations | membres et responsables | [Guide responsable](../responsable-association.md) |
+| Communautés et salons (des groupes autonomes, que n'importe qui crée) | tous les membres | [Guide membre](../membre.md) |
 | Fil, formulaires, boutique, réservations | tous | [Réservations](../reservations.md), [Formulaires](../formulaires-publics.md) |
 | Administration de la plateforme | administrateurs | [Guide administrateur](../administrateur.md) |
 

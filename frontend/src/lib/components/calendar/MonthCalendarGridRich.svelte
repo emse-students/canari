@@ -26,6 +26,7 @@
   import { AGENDA_CELL_MIN_WIDTH } from '$lib/utils/viewport';
   import { Log } from '$lib/utils/Log';
   import Button from '$lib/components/ui/Button.svelte';
+  import { eventKey } from '$lib/calendar/eventKey';
 
   let {
     focusDate,
@@ -336,7 +337,7 @@
                     <!-- The morning half of a day whose only event is in the afternoon. -->
                     <div class="flex-1"></div>
                   {/if}
-                  {#each visible as ev (ev.id)}
+                  {#each visible as ev (eventKey(ev))}
                     {@const colors = eventColors(ev)}
                     {@const fg = contrastColor(colors[0])}
                     {@const logos = eventLogos(ev)}

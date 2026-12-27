@@ -133,7 +133,7 @@ export interface DashboardActions {
   signOut: () => void;
 }
 
-interface DashboardEntry {
+export interface DashboardEntry {
   key: string;
   group: Exclude<DashboardGroupKey, ManagedKey>;
   /** A route, or `signOut` for the one row that is an action rather than a place. */
@@ -147,7 +147,7 @@ interface DashboardEntry {
 }
 
 /** Every static row, in the order its group lists it. */
-const ENTRIES: readonly DashboardEntry[] = [
+export const ENTRIES: readonly DashboardEntry[] = [
   {
     key: 'profile',
     group: 'identity',
@@ -310,6 +310,16 @@ const ENTRIES: readonly DashboardEntry[] = [
     tone: 'danger',
   },
 ];
+
+/**
+ * The top-level sections the Menu's own rows lead to (`/calendar`, `/associations`, `/vss`...),
+ * derived from {@link ENTRIES} so the Android Back rule (`menuBack.ts`) can never disagree with the
+ * table about what "reached from the Menu" means. The managed organisations' rows live under
+ * `/associations` and `/lists`, both already here.
+ */
+export const MENU_SECTIONS: ReadonlySet<string> = new Set(
+  ENTRIES.flatMap((e) => (typeof e.target === 'string' ? [e.target.split('/')[1] ?? ''] : []))
+);
 
 /** One managed organisation as a row: its logo when it has one, its kind's glyph otherwise. */
 function managedRow(a: MenuOrg): HubRow {

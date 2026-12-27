@@ -1001,6 +1001,36 @@ describe('LydiaPaymentProvider.addBusinessHolder - the Responsable (lot 2)', () 
     });
   });
 
+  it.each(['444', '102', '103', '3'])(
+    'the private token measure: error %s is logged as ONE line with the endpoint and the code only',
+    async (providerCode) => {
+      const log = jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+      mockedAxios.post.mockResolvedValue({ data: { error: providerCode, message: 'x' } });
+      await withKey()
+        .addBusinessHolder('asso-1', 'vendor-1', PHONE)
+        .catch(() => undefined);
+      const lines = log.mock.calls
+        .map((c) => String(c[0]))
+        .filter((l) => l.includes('[LYDIA-PRIVATE-TOKEN-CHECK]'));
+      expect(lines).toEqual([
+        `[LYDIA-PRIVATE-TOKEN-CHECK] business/addcashier answered ${providerCode}`,
+      ]);
+      expect(lines.join('')).not.toContain(PRIVATE);
+      expect(lines.join('')).not.toContain(PHONE);
+    }
+  );
+
+  it('the private token measure: an accepted add (error 0) is logged too', async () => {
+    const log = jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+    mockedAxios.post
+      .mockResolvedValueOnce({ data: { error: '0' } })
+      .mockResolvedValueOnce({ data: { error: '0', data: allRights } });
+    await withKey().addBusinessHolder('asso-1', 'vendor-1', PHONE);
+    expect(
+      log.mock.calls.map((c) => String(c[0])).filter((l) => l.includes('PRIVATE-TOKEN-CHECK'))
+    ).toContain('[LYDIA-PRIVATE-TOKEN-CHECK] business/addcashier answered 0');
+  });
+
   it('an HTML 500 or no answer is 503 LYDIA_UNREACHABLE (a retry is safe)', async () => {
     mockedAxios.post.mockRejectedValue(
       Object.assign(new Error('Request failed with status code 500'), {
@@ -1336,6 +1366,38 @@ describe('LydiaPaymentProvider - cashier roles and removal (lot 3)', () => {
       cashier_phone: PHONE,
     });
     expect(urls[2]).toMatch(/\/api\/business\/getpermission\.json$/);
+  });
+
+  it('the fence runs after the preconditions and BEFORE removecashier; a throw sends nothing', async () => {
+    const order: string[] = [];
+    mockedAxios.post.mockImplementation((url: string) => {
+      order.push(String(url).split('/').pop() ?? '');
+      return Promise.resolve(
+        String(url).includes('removecashier')
+          ? { data: { error: '0' } }
+          : {
+              data: {
+                error: '0',
+                data:
+                  String(url).includes('getpermission') && order.length > 1
+                    ? none
+                    : rightsOf(LYDIA_CASHIER_PERMISSIONS),
+              },
+            }
+      );
+    });
+    await withKey().removeCashier('asso-1', 'vendor-1', CONTEXT_PHONE, PHONE, async () => {
+      order.push('fence');
+    });
+    expect(order.slice(0, 3)).toEqual(['getpermission.json', 'fence', 'removecashier.json']);
+    mockedAxios.post.mockReset();
+    mockedAxios.post.mockResolvedValueOnce(preconditionsMet);
+    await expect(
+      withKey().removeCashier('asso-1', 'vendor-1', CONTEXT_PHONE, PHONE, async () => {
+        throw new Error('claim lost');
+      })
+    ).rejects.toThrow('claim lost');
+    expect(mockedAxios.post.mock.calls).toHaveLength(1);
   });
 
   it('a precondition not met: the typed 409 REMOVAL_PRECONDITION, and nothing is removed', async () => {

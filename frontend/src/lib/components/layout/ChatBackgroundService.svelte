@@ -44,6 +44,7 @@
   import { internalPath, isReportingPath, loginAfterSessionExpiry } from '$lib/utils/internalPath';
   import { m } from '$lib/paraglide/messages';
   import { BiometricService } from '$lib/services/biometric';
+  import { startUnlockFacts } from '$lib/composables/session/unlockFacts';
   import {
     isBiometricPromptDue,
     recordPromptedBiometricUnlock,
@@ -165,6 +166,7 @@
   import { deliveryUrl } from '$lib/utils/apiUrl';
   import { firstPinSetupFromDevice, forgetPinProven } from '$lib/utils/pinFirstSetup';
   import { consumeFcmCache } from '$lib/utils/chat/fcmCache';
+  import { mayWritePushPlaintext } from '$lib/composables/session/plaintextPermission';
   import type { PushPlaceholder } from '$lib/utils/chat/fcmCache';
   import { createFcmCacheTaker, listenForNativeFcmCache } from '$lib/utils/chat/fcmCacheSignal';
   import { dateBackgroundSentRow, reconcileOutboxSent } from '$lib/utils/chat/outboxMirror';
@@ -250,7 +252,7 @@
   import IncomingShareHost from './IncomingShareHost.svelte';
   import { warnIfSiblingDeviceInCall } from '$lib/utils/callPresence';
   import { callsAvailableAnswered } from '$lib/utils/callsAvailability';
-  import { mergeFcmMessagesAndAnnounce } from '$lib/utils/chat/fcmMemoryMerge';
+  import { holdsOrUnknown, mergeFcmMessagesAndAnnounce } from '$lib/utils/chat/fcmMemoryMerge';
   import { subscribeTabMessageUpdates } from '$lib/mls-client/tabMessageSync';
   import { serveDelegatedCommits } from '$lib/utils/chat/tabCommitDelegation';
   import { frameHandoverExecutors } from '$lib/mls-client/frameFromAnyTab';
@@ -259,6 +261,7 @@
   import { onLeaderTabChanged } from '$lib/mls-client/tabLeader';
   import { flushActiveMlsStateEncrypted } from '$lib/mls-client/mlsStatePersisterRegistry';
   import { Log } from '$lib/utils/Log';
+  import { swallowed } from '$lib/utils/swallowed';
   import { insertMessageOrdered } from '$lib/utils/chat/messageOrder';
   import { mergeRelayedBatch } from '$lib/utils/chat/messageMerge';
   import { mergeAnnouncedMessage } from '$lib/utils/chat/salonEcho';
@@ -269,6 +272,7 @@
   } from '$lib/timetable/personalLayerSync';
   import { selfTreeIsMine } from '$lib/utils/chat/selfThreadTree';
   import { resealOwedElsewhere } from '$lib/utils/resealOwedLock';
+  import { resetRotationFailures } from '$lib/mls-client/identityRotationFailures';
   import { ACCOUNT_KEY, keystoreAlias } from '$lib/utils/accountLocalKeys';
 
   /** Who is on the other end of the call - from the CALL's conversation, never the one on screen. */
@@ -1492,6 +1496,9 @@
     keyReadRefused = false;
     restartOffered = false;
     resealOwedInOtherTab = false;
+    // THE SIGN-OUT EARNS THE NEXT TRY of an identity rotation that failed every time (`identityRotationFailures.ts`).
+    const leavingUid = globalSession.userId || currentUserId();
+    if (leavingUid) resetRotationFailures(leavingUid, 'sign-out at the PIN gate');
     appendLog(
       pinOnPassingComputer
         ? '[AUTH] Sign-out from the PIN gate of a passing computer - ending the session, erasing the local state.'
@@ -1844,8 +1851,9 @@
                 messages: [...convo.messages, newMsg],
                 // A join notice is not activity: the seed does not move for it.
               });
-            } catch {
+            } catch (e) {
               // Non-blocking: system message is best-effort.
+              swallowed('CHANNEL', 'adding the join notice to the conversation')(e);
             }
           })();
         }
@@ -2349,7 +2357,15 @@
     // common case of the two - the app is backgrounded far more often than it is killed.
     globalConvs.beginConversationSource();
     try {
-      const injected = await consumeFcmCache(deviceKeyB64, storage, selfId).catch((e: unknown) => {
+      const injected = await consumeFcmCache(
+        deviceKeyB64,
+        storage,
+        selfId,
+        // THE LOGIN'S OWN GUARD (`plaintextPermission.ts`): same account, device confirmed, login not
+        // aborted, no sign-out since.
+        () => mayWritePushPlaintext(selfId, globalSession.userId),
+        (groupId) => holdsOrUnknown(globalSession.ensureMls(), groupId)
+      ).catch((e: unknown) => {
         // Acknowledged only after its writes: what was taken is handed over again at the next take.
         console.error(`[FCM_CACHE] ${reason} - the take failed, handed over again at the next:`, e);
         return {
@@ -2366,7 +2382,8 @@
         globalConvs.conversations,
         selfId,
         injected.placeholders,
-        (groupId) => globalSession.ensureMls().notifyConversationAvailable(groupId)
+        (groupId) => globalSession.ensureMls().notifyConversationAvailable(groupId),
+        (groupId) => holdsOrUnknown(globalSession.ensureMls(), groupId)
       );
     } finally {
       globalConvs.endConversationSource();
@@ -2510,6 +2527,16 @@
           return;
         }
         globalSession.userId = savedUser;
+        // THE PREFERENCES OF THE UNLOCK DECISION (biometric flag, prompt cadence) START NOW, BESIDE
+        // THE TWO GATES BELOW: no gate writes them. The STATE (keystore presence, vault) is read after
+        // both gates, as ever - a failed call-only login clears keys, so a read before it is stale
+        // (`unlockFacts.ts`).
+        const unlockFacts = startUnlockFacts({
+          isBiometricConfigured: () => BiometricService.isConfigured(),
+          isPromptDue: () => isBiometricPromptDue(),
+          log: appendLog,
+          now: () => performance.now(),
+        });
         // BEFORE ANY UNLOCK: a reset a page that is gone left unsettled holds this account's state
         // set apart, and only the server's answer settles it (round 9 of the review of #2919). A
         // committed one leaves nothing to unlock: the gate it opened is the whole flow (round 10).
@@ -2534,7 +2561,7 @@
         // Step 1: check whether biometrics are CONFIGURED (user flag) - P1-A
         // NEVER query the keystore if the user disabled biometrics, even if a leftover key exists.
         let biometricAttempted = false;
-        const isBiometricConfigured = await BiometricService.isConfigured();
+        const isBiometricConfigured = await unlockFacts.configured;
 
         if (isBiometricConfigured) {
           const deviceKey = ACCOUNT_KEY.deviceId(savedUser);
@@ -2553,7 +2580,7 @@
               // the key is read unattended and no sheet is shown - the in-app one included, which
               // would otherwise say "touch the sensor" for a read that asks nothing. A failure lands
               // on the PIN modal, whose "use biometrics" button always prompts.
-              const promptDue = await isBiometricPromptDue();
+              const promptDue = await unlockFacts.promptDue;
               showBiometricSheet = promptDue;
               // A keystore read with no prompt due asks nobody: the unlock is unattended (F1).
               if (promptDue) noteUnlockNeedsMember();

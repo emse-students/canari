@@ -53,6 +53,7 @@ import { PricingFactsService } from '../pricing/pricing-facts.service';
 import { contentDisposition } from '../common/content-disposition';
 import { FORM_FILE_MAX_BYTES, FormFilesService, type UploadedFormFile } from './form-files.service';
 import { RouteParams } from '../common/route-params';
+import { parseReviewPatch, ReviewSubmissionDto } from './answer-review';
 
 /**
  * Manages form resources including submissions, payment status, XLSX exports, and purchase history.
@@ -435,7 +436,7 @@ export class FormsController {
     @Headers('x-user-id') xUserId: string,
     @Headers('x-global-admin') ga?: string
   ) {
-    await this.service.assertFormManager(id, xUserId, ga === 'true');
+    await this.service.assertFormAnswersReader(id, xUserId, ga === 'true');
     const { data, contentType, fileName } = await this.formFiles.download(id, fileId);
     res.set({
       'Content-Type': contentType,
@@ -560,7 +561,7 @@ export class FormsController {
     @Headers('x-user-id') xUserId: string,
     @Headers('x-global-admin') ga?: string
   ) {
-    await this.service.assertFormManager(id, xUserId, ga === 'true');
+    await this.service.assertFormAnswersReader(id, xUserId, ga === 'true');
     return this.service.heldAnswers(id);
   }
 
@@ -572,7 +573,7 @@ export class FormsController {
     @Headers('x-user-id') xUserId: string,
     @Headers('x-global-admin') ga?: string
   ) {
-    await this.service.assertFormManager(id, xUserId, ga === 'true');
+    await this.service.assertFormAnswersReader(id, xUserId, ga === 'true');
     return this.service.getSubmissions(id);
   }
 
@@ -588,7 +589,7 @@ export class FormsController {
     @Headers('x-user-id') xUserId: string,
     @Headers('x-global-admin') ga?: string
   ) {
-    await this.service.assertFormManager(id, xUserId, ga === 'true');
+    await this.service.assertFormAnswersReader(id, xUserId, ga === 'true');
     return this.service.respondentsForGroup(id);
   }
 
@@ -603,7 +604,7 @@ export class FormsController {
     @Headers('x-user-id') xUserId: string,
     @Headers('x-global-admin') ga?: string
   ) {
-    await this.service.assertFormManager(id, xUserId, ga === 'true');
+    await this.service.assertFormAnswersReader(id, xUserId, ga === 'true');
     return this.service.getResults(id);
   }
 
@@ -731,6 +732,29 @@ export class FormsController {
     return this.service.promoteByHand(id, submissionId, callerId, ga === 'true');
   }
 
+  /**
+   * A MANAGER REVIEWS ONE ANSWER (G-REVIEW, `answer-review.ts`): `{ status?, note? }`, a key left
+   * out is kept and `null` clears. The same reader as the answers (`assertFormAnswersReader`, run
+   * by the service), never a respondent; refused on an anonymous form.
+   */
+  @UseGuards(NginxAuthGuard)
+  @Patch(':id/submissions/:submissionId/review')
+  reviewSubmission(
+    @Param('id') id: string,
+    @Param('submissionId') submissionId: string,
+    @Body() body: ReviewSubmissionDto,
+    @Headers('x-user-id') callerId: string,
+    @Headers('x-global-admin') ga?: string
+  ) {
+    return this.service.reviewSubmission(
+      id,
+      submissionId,
+      callerId,
+      ga === 'true',
+      parseReviewPatch(body)
+    );
+  }
+
   /** Deletes a submission. Requires form manager access. */
   @UseGuards(NginxAuthGuard)
   @Delete('submissions/:submissionId')
@@ -837,7 +861,7 @@ export class FormsController {
     @Headers('x-global-admin') ga?: string,
     @Query('format') rawFormat?: string
   ) {
-    await this.service.assertFormManager(id, xUserId, ga === 'true');
+    await this.service.assertFormAnswersReader(id, xUserId, ga === 'true');
     const { buffer, title, extension } = await this.service.exportSubmissions(
       id,
       parseExportLabels(rawLabels),

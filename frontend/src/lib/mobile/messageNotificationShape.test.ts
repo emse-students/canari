@@ -28,8 +28,8 @@ function body(signature: string): string {
 }
 
 describe('a message notification names every author (user, 2026-10-01)', () => {
-  it('labels our own lines "Vous" / "You", a name beside a name', () => {
-    expect(stringsFr).toContain('<string name="notif_sender_self">Vous</string>');
+  it('labels our own lines "Toi" / "You" (the tu voice, 2026-12-24), a name beside a name', () => {
+    expect(stringsFr).toContain('<string name="notif_sender_self">Toi</string>');
     expect(stringsEn).toContain('<string name="notif_sender_self">You</string>');
   });
 
