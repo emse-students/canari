@@ -84,7 +84,7 @@ describe('AssociationsController.pageBySlug', () => {
   it('is behind NginxAuthGuard, like every other read of the association', () => {
     const guards = Reflect.getMetadata(
       GUARDS_METADATA,
-      AssociationsController.prototype.pageBySlug
+      AssociationsController.prototype['pageBySlug']
     ) as unknown[] | undefined;
     expect(guards).toContain(NginxAuthGuard);
   });
