@@ -1,6 +1,8 @@
 // @vitest-environment happy-dom
 const invoke = vi.fn();
-vi.mock('@tauri-apps/api/core', () => ({ invoke: (...args: unknown[]) => invoke(...args) }));
+vi.mock('$lib/utils/tauriInvoke', () => ({
+  invokeNative: (...args: unknown[]) => invoke(...args),
+}));
 
 let tauri = true;
 vi.mock('$lib/utils/tauriRuntime', () => ({ isTauriRuntime: () => tauri }));
