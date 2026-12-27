@@ -98,7 +98,7 @@ jobs:
   # `prod-released` move to the target. It lives HERE because only the estate workflows may name the deploy runner
   # (no-self-hosted-ci.test.mjs), and in the same `cd-deploy` group as the stable's deploy: one writer on the host.
   deploy-server-pins:
-    name: Production estate (server-only: pinned images)
+    name: "Production estate (server-only: pinned images)"
     if: inputs.server_only
     runs-on: self-hosted
     permissions:
