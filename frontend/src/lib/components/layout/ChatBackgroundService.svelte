@@ -44,6 +44,7 @@
   import { internalPath, isReportingPath, loginAfterSessionExpiry } from '$lib/utils/internalPath';
   import { m } from '$lib/paraglide/messages';
   import { BiometricService } from '$lib/services/biometric';
+  import { startUnlockFacts } from '$lib/composables/session/unlockFacts';
   import {
     isBiometricPromptDue,
     recordPromptedBiometricUnlock,
@@ -174,8 +175,6 @@
   import { forgetSalonReadMark } from '$lib/utils/chat/salonReadMarkQueue';
   import {
     refreshAppVersionCheck,
-    callAnswerUnlockHint,
-    confirmCallAnswerUnlockLive,
     shouldBlockSessionUnlock,
   } from '$lib/stores/appVersionCheck.svelte';
   import { isGlobalAdmin } from '$lib/stores/user';
@@ -2526,6 +2525,16 @@
           return;
         }
         globalSession.userId = savedUser;
+        // THE PREFERENCES OF THE UNLOCK DECISION (biometric flag, prompt cadence) START NOW, BESIDE
+        // THE TWO GATES BELOW: no gate writes them. The STATE (keystore presence, vault) is read after
+        // both gates, as ever - a failed call-only login clears keys, so a read before it is stale
+        // (`unlockFacts.ts`).
+        const unlockFacts = startUnlockFacts({
+          isBiometricConfigured: () => BiometricService.isConfigured(),
+          isPromptDue: () => isBiometricPromptDue(),
+          log: appendLog,
+          now: () => performance.now(),
+        });
         // BEFORE ANY UNLOCK: a reset a page that is gone left unsettled holds this account's state
         // set apart, and only the server's answer settles it (round 9 of the review of #2919). A
         // committed one leaves nothing to unlock: the gate it opened is the whole flow (round 10).
@@ -2550,7 +2559,7 @@
         // Step 1: check whether biometrics are CONFIGURED (user flag) - P1-A
         // NEVER query the keystore if the user disabled biometrics, even if a leftover key exists.
         let biometricAttempted = false;
-        const isBiometricConfigured = await BiometricService.isConfigured();
+        const isBiometricConfigured = await unlockFacts.configured;
 
         if (isBiometricConfigured) {
           const deviceKey = ACCOUNT_KEY.deviceId(savedUser);
@@ -2569,7 +2578,7 @@
               // the key is read unattended and no sheet is shown - the in-app one included, which
               // would otherwise say "touch the sensor" for a read that asks nothing. A failure lands
               // on the PIN modal, whose "use biometrics" button always prompts.
-              const promptDue = await isBiometricPromptDue();
+              const promptDue = await unlockFacts.promptDue;
               showBiometricSheet = promptDue;
               // A keystore read with no prompt due asks nobody: the unlock is unattended (F1).
               if (promptDue) noteUnlockNeedsMember();
@@ -3112,8 +3121,6 @@
       why,
       nativeAnswerHeld: hasFreshNativeCallAnswer,
       phone: isMobileTauriRuntime(),
-      modeHint: callAnswerUnlockHint,
-      confirmModeLive: confirmCallAnswerUnlockLive,
       deviceUnlockedAndActive: () => deviceUnlockedAndActive(appendLog),
       keyHardwareHeld: (u) => globalSession.atRestKeyIsHardwareHeld(u),
       sessionIdle: () =>

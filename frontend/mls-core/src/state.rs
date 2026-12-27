@@ -494,8 +494,16 @@ impl MlsManager {
                     .map(|r| format!("{} {}x{}B", r.label, r.entries, r.bytes))
                     .collect::<Vec<_>>()
                     .join(", ");
+                // THE PILE'S SIZE IS ALWAYS PRINTED, not only when it is among the three heaviest:
+                // a bounded pile and an unbounded one read the same on a line that omits it (a Mi 9T
+                // 2026-12-26 showed no KeyPackage row at all, which proves "under 187 KB" and no more).
+                let key_packages = rows
+                    .iter()
+                    .find(|r| r.label == "KeyPackage")
+                    .map_or(0, |r| r.entries);
                 format!(
-                    "{total}B total; {head}; {}, {} legacy bare leaves; app ledgers {}",
+                    "{total}B total; {head}; {} key packages; {}, {} legacy bare leaves; app ledgers {}",
+                    key_packages,
                     self.device_trust.pin_summary(),
                     self.legacy_bare_leaves(),
                     self.app_ledgers_weight()
@@ -1492,6 +1500,24 @@ impl MlsManager {
             .key_package(&hash_ref)
             .map_err(|e| MlsError::OpenMls(format!("Storage read error: {:?}", e)))?;
         Ok(bundle.is_some())
+    }
+
+    /// Whether a PUBLIC key package lists the conversation-kind type in its leaf capabilities.
+    ///
+    /// Decided from the package's own bytes (never a clock or a flag), so the one-time pool remint
+    /// can tell a pre-phase-1 package the SERVER still holds from a current one. It reads no
+    /// private state and changes nothing.
+    pub fn key_package_lists_conversation_kind(&self, kp_bytes: &[u8]) -> Result<bool, MlsError> {
+        let kp_in = KeyPackageIn::tls_deserialize(&mut &kp_bytes[..])
+            .map_err(|e| MlsError::OpenMls(format!("KeyPackage deserialize error: {:?}", e)))?;
+        let key_package = kp_in
+            .validate(self.provider.crypto(), ProtocolVersion::Mls10)
+            .map_err(|e| MlsError::OpenMls(format!("KeyPackage validate error: {:?}", e)))?;
+        let lists = crate::conversation_kind::capabilities_list_kind(
+            key_package.leaf_node().capabilities(),
+        );
+        log::debug!("key_package_lists_conversation_kind: {lists}"); // log-safe: a boolean verdict
+        Ok(lists)
     }
 
     /// Forgets the private bundles for key packages the SERVER HAS CONFIRMED IT DELETED.

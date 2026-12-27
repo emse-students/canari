@@ -51,6 +51,7 @@ import { RedisService } from '../common/redis';
 import { sanitizeLog } from '../common/log.utils';
 import { isBlockedBetween } from '../common/user-blocks';
 import { memberCanModerate } from './moderation-grant';
+import { journalModerationAct } from '../moderation/moderation-journal';
 import { closeNicknameReportsOfLeaving } from './community-nicknames';
 import { ReviewCohortBoundaryException, sameSideOfReviewCohort } from '../review-cohort';
 import {
@@ -7891,6 +7892,18 @@ export class ChannelService implements OnApplicationBootstrap {
         [messageId, channelId]
       );
       await tx.getRepository(ChannelMessage).delete({ id: messageId, channelId });
+      // A MODERATOR'S removal of someone else's message is an act the community's moderators read
+      // (owner, 2026-12-06), written in the delete's own transaction: no row for a delete that rolls
+      // back, none for the author's own. Ids only - the message is a ciphertext and is gone.
+      if (moderation) {
+        await journalModerationAct(tx, {
+          act: 'community_message_removed',
+          capacity: 'community',
+          communityId: channel.workspaceId,
+          actorId: userId,
+          target: { kind: 'community_msg', id: messageId, channelId },
+        });
+      }
       return true;
     });
     if (!removed) {

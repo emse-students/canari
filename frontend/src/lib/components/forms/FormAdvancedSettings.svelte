@@ -97,6 +97,10 @@
     earlyBirdPercent?: number | undefined;
     /** End of the reduced price, as a `datetime-local` string; empty for none. */
     earlyBirdEndsAt?: string;
+    /** Deposit per seat in euros (G-DEPOSIT); read only with the balance date, on an online association form. */
+    depositEuros?: number | undefined;
+    /** Balance due date, as a `datetime-local` string; empty for one payment. */
+    balanceDueAt?: string;
   }
 
   let {
@@ -122,6 +126,8 @@
     maxSeatsPerAnswer = $bindable(undefined),
     earlyBirdPercent = $bindable(undefined),
     earlyBirdEndsAt = $bindable(''),
+    depositEuros = $bindable(undefined),
+    balanceDueAt = $bindable(''),
   }: Props = $props();
 
   /** Whether the waiting list can apply as the form is set now (`waitlistSettable`). */
@@ -145,6 +151,7 @@
       (closedAt ? 1 : 0) +
       ((maxSeatsPerAnswer ?? 1) > 1 ? 1 : 0) +
       (earlyBirdPercent && earlyBirdEndsAt ? 1 : 0) +
+      (depositEuros && balanceDueAt ? 1 : 0) +
       (settings.grantsCotisation ? 1 : 0) +
       // A file question puts a deletion delay to work, which is a setting doing something.
       (hasFileQuestion ? 1 : 0)
@@ -300,6 +307,31 @@
           density="default"
         />
         <p class={CONTROL_HINT_CLASS}>{m.form_early_bird_hint()}</p>
+      </div>
+    {/if}
+
+    <!-- G-DEPOSIT: payment in two times; the server refuses it on a public, anonymous or cash form. -->
+    {#if optionState.takesPayment && !anonymous && !isPublic}
+      <Input
+        label={m.form_deposit_label()}
+        type="number"
+        bind:value={depositEuros}
+        min="0.5"
+        step="0.01"
+      />
+      <div>
+        <label for="form-balance-due" class={CONTROL_LABEL_CLASS}>
+          {m.form_balance_due_label()}
+        </label>
+        <DateTimeField
+          id="form-balance-due"
+          value={balanceDueAt}
+          onValueChange={(v) => (balanceDueAt = v)}
+          label={m.form_balance_due_label()}
+          clearable
+          density="default"
+        />
+        <p class={CONTROL_HINT_CLASS}>{m.form_deposit_hint()}</p>
       </div>
     {/if}
 

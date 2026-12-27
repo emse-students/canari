@@ -126,6 +126,7 @@ skip apps/core-service/src/migrations/049_platform_config_media_max_mb.sql ADD C
 skip apps/core-service/src/migrations/050_platform_config_admission_gate_mode.sql ADD CONSTRAINT outside a transaction, or not after its own DROP IF EXISTS, is not schema-only
 replay apps/core-service/src/migrations/051_account_suspension.sql SET timeout, transaction wrapper, ADD COLUMN IF NOT EXISTS, CREATE TABLE, DROP CONSTRAINT IF EXISTS, DROP + ADD CHECK in a transaction, CREATE INDEX
 replay apps/core-service/src/migrations/052_avatar_access_daily.sql SET timeout, transaction wrapper, CREATE TABLE
+skip apps/core-service/src/migrations/053_cursus_entry_campus.sql UPDATE users u is not schema-only
 skip apps/core-service/src/migrations/054_platform_config_push_mode_default_wake.sql ALTER TABLE platform_config is not schema-only
 replay apps/media-service/src/migrations/001_media_index.sql SET timeout, CREATE TABLE, CREATE INDEX, ADD COLUMN IF NOT EXISTS, DROP CONSTRAINT IF EXISTS
 replay apps/media-service/src/migrations/002_media_upload_ledger.sql SET timeout, CREATE SEQUENCE, CREATE TABLE, CREATE INDEX
@@ -362,8 +363,13 @@ replay apps/social-service/src/migrations/243_gallery_notice_invitations.sql SET
 replay apps/social-service/src/migrations/244_lydia_credentials_vault.sql SET timeout, transaction wrapper, CREATE TABLE, CREATE INDEX
 replay apps/social-service/src/migrations/245_vss_pairing_mailbox.sql SET timeout, transaction wrapper, CREATE TABLE, CREATE INDEX
 replay apps/social-service/src/migrations/246_association_creation_requests.sql SET timeout, transaction wrapper, CREATE TABLE, CREATE INDEX
+skip apps/social-service/src/migrations/247_campus_formation_grid.sql INSERT INTO campuses is not schema-only
+skip apps/social-service/src/migrations/248_remove_nonexistent_couples.sql DO $$ is not schema-only
 replay apps/social-service/src/migrations/249_calendar_event_recurrence.sql SET timeout, transaction wrapper, ADD COLUMN IF NOT EXISTS, DROP CONSTRAINT IF EXISTS, DROP + ADD CHECK in a transaction, CREATE TABLE
 skip apps/social-service/src/migrations/250_event_participation.sql CREATE OR REPLACE is not schema-only
 replay apps/social-service/src/migrations/252_submission_review.sql SET timeout, transaction wrapper, ADD COLUMN IF NOT EXISTS, DROP CONSTRAINT IF EXISTS, DROP + ADD CHECK in a transaction
 skip apps/social-service/src/migrations/253_read_grant_readers_drop.sql DROP TABLE IF is not schema-only
+replay apps/social-service/src/migrations/254_minesweeper_loss_summaries.sql SET timeout, transaction wrapper, CREATE TABLE, CREATE INDEX, ADD COLUMN IF NOT EXISTS
 replay apps/social-service/src/migrations/255_forms_seats_and_early_bird.sql SET timeout, transaction wrapper, ADD COLUMN IF NOT EXISTS, DROP CONSTRAINT IF EXISTS, DROP + ADD CHECK in a transaction
+replay apps/social-service/src/migrations/256_forms_deposit_and_balance.sql SET timeout, transaction wrapper, ADD COLUMN IF NOT EXISTS, DROP CONSTRAINT IF EXISTS, DROP + ADD CHECK in a transaction
+replay apps/social-service/src/migrations/257_community_moderation_journal.sql SET timeout, transaction wrapper, ADD COLUMN IF NOT EXISTS, DROP CONSTRAINT IF EXISTS, DROP + ADD CHECK in a transaction, CREATE INDEX

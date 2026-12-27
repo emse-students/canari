@@ -38,18 +38,12 @@ import {
 } from './orphan-reclaim';
 import { v4 as uuidv4 } from 'uuid';
 import { createHash } from 'crypto';
-import * as path from 'path';
+import { typeormSynchronize } from '../typeorm-synchronize';
 import { Readable } from 'stream';
 import sharp from 'sharp';
 
 /** UUID v4 pattern - used to validate user-supplied IDs before path joins and property accesses. */
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-// THE INDEX LIVES IN POSTGRES since slice 1 of the move (owner, 2026-12-05; media-index.ts). This
-// file, on the `media_meta` volume (mounted READ-ONLY since slice 5: two replicas run at once), is
-// what a build without Postgres left: read at boot, where one WITHOUT `postgresSeq` is imported as
-// the truth, once. Nothing writes it any more.
-const MEDIA_DATA_DIR = path.join(process.cwd(), 'media_meta');
-const MEDIA_META_FILE = path.join(MEDIA_DATA_DIR, 'media_metadata.json');
 
 /**
  * The options of a section that reads the upload ledger (a budget's check, an upload counted as
@@ -85,12 +79,10 @@ export async function bootMediaIndex(): Promise<MediaIndex<MediaMetaEntry>> {
   // every other replica then reads this boot as dead (the backend's default).
   const backend = new PostgresIndexBackend<MediaMetaEntry>(pool);
   await backend.prepareSchema();
-  // A tombstone is a removal in all but name: one Postgres wrote after the rollback's base wins the
-  // roll-forward merge, as a NULL row does (media-index.ts, mergeRows).
-  const index = new MediaIndex<MediaMetaEntry>(backend, MEDIA_META_FILE, undefined, (entry) =>
-    Boolean(entry.purgedAt)
-  );
-  await index.boot();
+  const index = new MediaIndex<MediaMetaEntry>(backend);
+  // The legacy JSON index is no longer read: a database with no `import` mark refuses the boot, but
+  // for the local stack and the CI boot (the schema is built here, so the database is a new one).
+  await index.boot(typeormSynchronize());
   return index;
 }
 
@@ -1706,7 +1698,7 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
     // but the metadata write was real, and nothing would ever have undone it.
     //
     // Its premise was "metadata lost after a container restart". That is no longer true and has not
-    // been since `media_meta` became a named volume, mounted in all three estates. So this is the
+    // been since the index moved to Postgres (2026-12-05). So this is the
     // fallback rule exactly: reaching it means the primary path failed, and the fix belongs THERE -
     // in whatever lost the index - not in a branch that guesses `image/webp` and publishes on trust.
     // An asset that has genuinely lost its metadata now 404s, visibly, instead of taking every
@@ -1714,7 +1706,7 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
     if (!entry) {
       this.logger.warn(
         `media ${mediaId}: asked for as a public asset with NO metadata entry - refusing. ` +
-          `If a real logo is missing, the metadata index is what broke; the volume is media_meta.`
+          `If a real logo is missing, the metadata index is what broke: the rows are in Postgres (media_index_entries), see docs/wiki/services/media-state-postgres.md.`
       );
     }
 

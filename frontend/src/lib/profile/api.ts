@@ -155,7 +155,7 @@ export async function deleteMyRoleHistory(entryId: string): Promise<void> {
     `${socialUrl()}/api/associations/users/me/role-history/${encodeURIComponent(entryId)}`,
     { method: 'DELETE' }
   );
-  if (!res.ok) throw new Error(`Erreur (${res.status})`);
+  if (!res.ok) throw await refusalFromResponse(res, 'role history delete refused');
 }
 
 /** Formats a role history period for display. */

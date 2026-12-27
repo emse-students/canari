@@ -42,6 +42,7 @@ import { FormSeatHold } from '../forms/entities/form-seat-hold.entity';
 import { signAgendaSelection } from './agenda-signature';
 import { ERASURE_STATEMENTS } from '../internal/account-erasure';
 import { takeLogged } from '../common/testing/integration-log-guard.it-fixture';
+import { testGridService } from '../grid/grid.fixture';
 
 const URL = process.env.SOCIAL_IT_DATABASE_URL;
 const maybe = URL ? describe : describe.skip;
@@ -181,6 +182,9 @@ maybe('the agenda subscription link against PostgreSQL (migration 173)', () => {
       '078_read_grants.sql',
       '132_read_grant_readers.sql',
       '173_agenda_subscriptions.sql',
+      // The tables every agenda read asks for its registration markers, as production has them.
+      '249_calendar_event_recurrence.sql',
+      '250_event_participation.sql',
     ]) {
       await q(migration(file));
     }
@@ -239,7 +243,16 @@ maybe('the agenda subscription link against PostgreSQL (migration 173)', () => {
       none,
       { enabled: () => false, tell: async () => 0 } as never
     );
-    controller = new AssociationsController(service, none, none, none, none, none, none);
+    controller = new AssociationsController(
+      service,
+      none,
+      none,
+      none,
+      none,
+      none,
+      none,
+      testGridService()
+    );
   });
 
   afterAll(async () => {

@@ -584,12 +584,12 @@ export function productGridView(grid: ProductGrid): ProductGridView {
 /**
  * WHICH ANSWERS THE TOTALS COUNT - ONE RULE for the export's "Totaux" sheet and the responses
  * screen's "Totaux" tab (owner, 2026-11-06). Units are counted as ordered when the money landed or
- * nothing was owed (`paid`, `free`); an order placed in cash whose money is not received yet
+ * nothing was owed (`paid`, `paid_deposit`, `free`); an order placed in cash whose money is not received yet
  * (`pending_cash`) is counted apart, and the screen's switch adds it or leaves it out. A refunded,
  * cancelled, expired or still-pending online answer is never counted: no status outside these two
  * lists ever reaches a total.
  */
-export const PRODUCT_GRID_RECEIVED_STATUSES: readonly string[] = ['paid', 'free'];
+export const PRODUCT_GRID_RECEIVED_STATUSES: readonly string[] = ['paid', 'paid_deposit', 'free'];
 /** Ordered in cash, the money not yet received: counted apart, or added by the screen's switch. */
 export const PRODUCT_GRID_AWAITING_CASH_STATUSES: readonly string[] = ['pending_cash'];
 

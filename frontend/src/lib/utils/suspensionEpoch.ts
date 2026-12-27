@@ -98,6 +98,16 @@ export function currentSuspensionEpoch(): number {
   return epoch;
 }
 
+/**
+ * True from a screen edge until the first answer from our gateway after it: the RESUME WINDOW, in
+ * which no response head has yet proven the link alive since the pause. A pooled socket the OS killed
+ * during the pause is only possible here.
+ */
+export function isLinkUnprovenSinceEdge(): boolean {
+  install();
+  return !answeredSinceEdge;
+}
+
 /** What a request notes at its start. */
 export function suspensionStamp(): SuspensionStamp {
   install();

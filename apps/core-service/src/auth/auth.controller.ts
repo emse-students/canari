@@ -77,6 +77,12 @@ import { RestoreCredentialsService } from './restore/restore-credentials.service
 import { HandoffService, type HandoffMint } from './handoff/handoff.service';
 import type { HandoffPublicJwk } from './handoff/handoff-token';
 import { HandoffMintDto } from './handoff/handoff-mint.dto';
+import {
+  SOCKET_TICKET_TTL_SECONDS,
+  SOCKET_TICKET_TYPE,
+  isSocketDeviceId,
+  signSocketTicket,
+} from './socket-ticket';
 import { RefusalCode, refusalBody } from '../common/refusal-codes';
 import { RestoreAssertionBodyDto, RestoreRegistrationBodyDto } from './restore-bodies.dto';
 import type { AuthenticationResponseJSON, RegistrationResponseJSON } from '@simplewebauthn/server';
@@ -246,6 +252,9 @@ const RESTORE_REGISTER_LIMIT_PER_MINUTE = 10;
  * minute is a bound no honest account meets, and it caps what a stolen access token can mint.
  */
 const HANDOFF_MINT_LIMIT_PER_MINUTE = 20;
+
+/** A socket reconnects with a backoff, so a ticket a minute per attempt is generous: this bounds a loop. */
+const SOCKET_TICKET_LIMIT_PER_MINUTE = 30;
 
 /**
  * Requests per minute per visitor ADDRESS on each anonymous restore route. A campus sits behind one
@@ -843,7 +852,12 @@ export class AuthController {
         userinfo.name || null,
         userinfo.firstName || null,
         userinfo.lastName || null,
-        parseProfileClaims(userinfo, userinfo.sub.slice(0, 8), schoolMailGranted)
+        parseProfileClaims(
+          userinfo,
+          await this.usersService.readGrid(),
+          userinfo.sub.slice(0, 8),
+          schoolMailGranted
+        )
       )
       .catch(async (err: unknown) => {
         if (!(err instanceof UserRowGoneError)) throw err;
@@ -1657,6 +1671,44 @@ export class AuthController {
   }
 
   /**
+   * Mints the single-use ticket a native socket sends INSTEAD of the access token in its URL
+   * (`socket-ticket.ts`, docs/wiki/services/socket-ticket.md): bound to the caller's account and to
+   * `/api/ws`, valid {@link SOCKET_TICKET_TTL_SECONDS} seconds, redeemed once by the chat gateway.
+   * The device it carries is the one the CALLER names (any well-formed id): it keeps a ticket from
+   * being used by accident on another socket, it is NOT a proof of which device asked. A LIVE session
+   * only (`requireAccessToken`, which also refuses a suspended account). The ticket is a secret: it
+   * is returned, never logged.
+   */
+  @Post('socket-ticket')
+  @HttpCode(200)
+  @UseGuards(AccountThrottlerGuard)
+  @Throttle({ default: { limit: SOCKET_TICKET_LIMIT_PER_MINUTE, ttl: 60_000 } })
+  async mintSocketTicket(
+    @Req() req: Request,
+    @Body() body: BindDeviceBodyDto
+  ): Promise<{ ticket: string; expiresIn: number }> {
+    const { userId } = await this.requireAccessToken(req);
+    if (!isSocketDeviceId(body?.deviceId)) {
+      this.logger.warn(
+        `[WS-TICKET] refused user=${userId}: the device id is not one a socket accepts`
+      );
+      throw new BadRequestException('Invalid deviceId');
+    }
+    this.assertCanSignAccessToken('socket ticket');
+    this.logger.debug(`[WS-TICKET] minted user=${userId} device=${body.deviceId}`);
+    return {
+      ticket: signSocketTicket(
+        this.accessKeys,
+        this.jwtSecret,
+        userId,
+        body.deviceId,
+        Math.floor(Date.now() / 1000)
+      ),
+      expiresIn: SOCKET_TICKET_TTL_SECONDS,
+    };
+  }
+
+  /**
    * The public keys a site verifies a handoff token with. Public and cacheable for five minutes;
    * a site refetches on an unknown `kid`, so a rotation needs no coordination beyond the deploy.
    */
@@ -1801,7 +1853,9 @@ export class AuthController {
       );
       return false;
     }
-    if (!isAccessTokenType(payload.type) || !payload.sub) return false;
+    // An access token, or the single-use ticket that stands in for it in the socket URL.
+    if ((!isAccessTokenType(payload.type) && payload.type !== SOCKET_TICKET_TYPE) || !payload.sub)
+      return false;
     let suspension: Awaited<ReturnType<AccountSuspensionService['suspensionOf']>>;
     try {
       suspension = await this.suspensions.suspensionOf(payload.sub);

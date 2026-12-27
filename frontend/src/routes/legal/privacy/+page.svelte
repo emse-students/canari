@@ -2,11 +2,7 @@
   import LegalDocument from '$lib/components/legal/LegalDocument.svelte';
   import { m } from '$lib/paraglide/messages';
   import { onMount } from 'svelte';
-  import {
-    refreshAppVersionCheck,
-    serverPushMode,
-    serverRetention,
-  } from '$lib/stores/appVersionCheck.svelte';
+  import { refreshAppVersionCheck, serverRetention } from '$lib/stores/appVersionCheck.svelte';
   import { retentionInForce } from '$lib/legal/retention';
   import { durationLabel } from '$lib/legal/retentionLabel';
   import { getLocale } from '$lib/paraglide/runtime';
@@ -66,7 +62,7 @@
 <LegalDocument
   title={m.legal_privacy_title()}
   subtitle={m.legal_privacy_subtitle()}
-  updated="24/12/2026"
+  updated="26/12/2026"
   {sections}
 >
   <!-- 1 -->
@@ -856,9 +852,12 @@
           téléphone ou sur ordinateur), jamais un identifiant ni un modèle d'appareil. Seuls les
           administrateurs de la plateforme les lisent, avec la part de vos parties classées
           commencées que vous avez gagnées, calculée à la lecture ; le pointeur et l'appareil ne
-          servent jamais à refuser ni à signaler une victoire. La modération peut retirer un score
-          ou exclure un joueur du classement ; l'exclusion garde son motif, l'administrateur qui l'a
-          prononcée et sa date. Tout est supprimé avec votre compte.
+          servent jamais à refuser ni à signaler une victoire. Si vous perdez ou quittez une partie
+          classée, votre téléphone en envoie un court résumé (durée, cases ouvertes, mines trouvées,
+          drapeaux posés, jamais les coups), que vous seul voyez dans vos statistiques. La
+          modération peut retirer un score ou exclure un joueur du classement ; l'exclusion garde
+          son motif, l'administrateur qui l'a prononcée et sa date. Tout est supprimé avec votre
+          compte.
         </dd>
       </div>
       <div>
@@ -1061,19 +1060,14 @@
         </p>
         <p>
           Acheminent les notifications vers votre téléphone (Google LLC et Apple Inc., États-Unis).
-          <!-- The switch's value, live (`push.mode`): the policy says what the estate does, and a
-               binary shipped before the switch moved cannot outrun it (content-free push, reading 5). -->
-          {#if serverPushMode() === 'wake'}{m.legal_privacy_push_wake_google()}{:else}Google reçoit
-            le jeton de l'appareil et la notification elle-même : le message chiffré, et
-            <strong>en clair</strong> le nom de l'expéditeur et le nom du groupe ou du salon.{/if} Apple
-          reçoit le jeton et le titre affiché (nom de l'expéditeur ou du groupe). Pour une activité sur
-          le fil (commentaire, mention, événement), la notification contient aussi en clair le nom de
-          l'auteur et le début du texte, 60 caractères au plus. Ce choix technique permet d'afficher une
-          notification lisible ; le contenu des messages privés n'y figure jamais en clair. Quand une
-          personne que vous suivez, ou une association dont le public vous comprend, lance un direct,
-          la notification contient en clair son nom, des identifiants techniques (le direct, l'association,
-          l'image affichée) et le titre du direct s'il en a un, sans autre texte ; un avis de coupure,
-          de suspension ou de retrait du droit de diffuser est une phrase fixe, sans nom.
+          <!-- Every push is a wake since 2026-12-24 (content-free push, section 12): the policy
+               says so as a fixed sentence, no longer read from the estate (`push.mode`). -->
+          {m.legal_privacy_push_wake_google()}
+          {m.legal_privacy_push_wake_apple()} Quand une personne que vous suivez, ou une association dont
+          le public vous comprend, lance un direct, la notification contient en clair son nom, des identifiants
+          techniques (le direct, l'association, l'image affichée) et le titre du direct s'il en a un,
+          sans autre texte ; un avis de coupure, de suspension ou de retrait du droit de diffuser est
+          une phrase fixe, sans nom.
         </p>
       </li>
       <li>
@@ -1317,7 +1311,10 @@
             </td>
           </tr>
           <tr>
-            <td>Démineur : parties classées, scores, exclusions du classement</td>
+            <td>
+              Démineur : parties classées, résumés des parties perdues, scores, exclusions du
+              classement
+            </td>
             <td>
               Jusqu'à la suppression du compte ; un score retiré par la modération est supprimé
             </td>

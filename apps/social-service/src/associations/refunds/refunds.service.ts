@@ -21,6 +21,7 @@ import {
   promoteFromWaitlist,
   type PromotedAnswer,
 } from '../../forms/waitlist';
+import { FormBalanceSettlement } from '../../forms/balance-settlement';
 import { FormWaitlistNoticeService } from '../../forms/waitlist-notice.service';
 import {
   LISTED_PURCHASE_STATUSES,
@@ -195,7 +196,9 @@ export class RefundsService implements OnApplicationBootstrap {
     private readonly notifier: LydiaRefundNotifier,
     // The waiting list's one notice: a total refund of a form answer frees its seat, and whoever
     // the refund's transaction promoted is told right after its commit.
-    private readonly waitlistNotice: FormWaitlistNoticeService
+    private readonly waitlistNotice: FormWaitlistNoticeService,
+    // A refund of a form payment settles the answer's open balance request first.
+    private readonly balanceSettlement: FormBalanceSettlement
   ) {}
 
   /** Refuses anyone but a MANAGE_PAYOUT_ACCOUNT holder of the association (403). */
@@ -368,6 +371,16 @@ export class RefundsService implements OnApplicationBootstrap {
         );
         return toView(claim.replay);
       }
+      // THE ANSWER'S OPEN BALANCE REQUEST, settled now that the claim is committed: from the commit on, the
+      // pending refund is the durable mark `payBalance` refuses on, so no new balance request can be issued
+      // behind this settle (the claim locked the answer's row to order the two). A settle that cannot be
+      // done (a request being issued) withdraws the claim - nothing was sent - and refuses the refund.
+      try {
+        await this.settleOpenBalance(runner.manager, claim.row.purchaseRecordId);
+      } catch (err: unknown) {
+        await this.withdrawUncalledClaim(runner, claim.row.id);
+        throw err;
+      }
       // The start of the call, on the DATABASE clock and on this connection: what the sweep's
       // termination bound counts from. If it cannot be written, nothing is sent.
       await runner.query(`UPDATE lydia_refunds SET "calledAt" = now() WHERE id = $1`, [
@@ -387,6 +400,51 @@ export class RefundsService implements OnApplicationBootstrap {
         ).releasePostgresConnection(new Error('lydia refund call lock not released'));
       }
     }
+  }
+
+  /**
+   * Gives a claim back that never reached Lydia (`calledAt` unset): the pending row is deleted, so a
+   * refund of the answer's other part, a balance request and the manager's retry are no longer held
+   * behind it. A row it cannot delete is the abandoned-call sweep's (`sweepAbandoned`), said at ERROR.
+   */
+  private async withdrawUncalledClaim(runner: QueryRunner, refundId: string): Promise<void> {
+    try {
+      await runner.query(
+        `DELETE FROM lydia_refunds WHERE id = $1 AND status = 'pending' AND "calledAt" IS NULL`,
+        [refundId]
+      );
+      this.logger.warn(
+        `[LYDIA-REFUND] ${refundId}: the open balance request could not be settled - claim withdrawn, nothing was sent`
+      );
+    } catch (err: unknown) {
+      this.logger.error(
+        `[LYDIA-REFUND] ${refundId}: claim could not be withdrawn after a refused settle - the abandoned-call sweep marks it: ${errorText(err)}`
+      );
+    }
+  }
+
+  /**
+   * AFTER THE CLAIM, an answer paid in two times has its open balance request settled at Lydia
+   * (`FormsService.settleBalanceBeforeRefund`): cancelled, or read paid and recorded. Refunding past
+   * it would free the seat while the member can still pay a request nothing records. A payment that is
+   * not a form answer's, or a refund of an unknown payment (the claim answers that), skips it.
+   */
+  private async settleOpenBalance(manager: EntityManager, purchaseRecordId: string): Promise<void> {
+    // The refund's own connection: a second one asked here would wait for the pool while this holds it.
+    const rows = (await manager.query(
+      `SELECT "submissionId" FROM purchase_records WHERE id = $1 AND source = 'form' AND "submissionId" IS NOT NULL`,
+      [purchaseRecordId]
+    )) as { submissionId: string }[];
+    if (rows.length === 0) {
+      this.logger.debug(
+        `[LYDIA-REFUND] ${purchaseRecordId}: not a form answer's payment, no balance to settle`
+      );
+      return;
+    }
+    this.logger.log(
+      `[LYDIA-REFUND] ${purchaseRecordId}: settling the open balance request of answer ${rows[0].submissionId} first`
+    );
+    await this.balanceSettlement.settleBefore(rows[0].submissionId);
   }
 
   /**
@@ -475,6 +533,15 @@ export class RefundsService implements OnApplicationBootstrap {
         message: 'The refunds would exceed the amount paid',
         remainingCents: Math.max(0, record.amountCents - sum),
       });
+    }
+    // A FORM ANSWER'S ROW IS LOCKED before the pending row is written, and the two commit together:
+    // `payBalance` takes the same row lock and refuses while a refund of any of the answer's payments is
+    // pending (`FormsService.pendingRefundOf`), so a balance request is never issued after this point,
+    // and one issued before it is the settle's to cancel. Durable state, no clock and nothing to clear.
+    if (record.source === 'form' && record.submissionId) {
+      await manager.query(`SELECT id FROM submissions WHERE id = $1 FOR UPDATE`, [
+        record.submissionId,
+      ]);
     }
     const row = await manager.save(
       manager.create(LydiaRefund, {
@@ -720,6 +787,7 @@ export class RefundsService implements OnApplicationBootstrap {
     )) as { id: string }[];
     let swept = 0;
     for (const { id } of open) {
+      let notSent = false;
       try {
         const marked = await manager.transaction(async (tx) => {
           const [lock] = (await tx.query(
@@ -727,15 +795,33 @@ export class RefundsService implements OnApplicationBootstrap {
             [id]
           )) as { free: boolean }[];
           if (!lock?.free) return false;
+          // A call that STARTED and has no answer may have refunded (`no-answer`, a manager checks Lydia).
+          // A claim that never started (`calledAt` unset: a settle refused and its withdrawal failed, or
+          // a crash before the call) sent NOTHING: it is `refused` / `not-sent`, the truth, and it frees
+          // the payment and the answer's balance instead of asking a manager to check Lydia for nothing.
           const rows: unknown[] = await tx.query(
-            `UPDATE lydia_refunds SET "outcome" = 'no-answer'
+            `UPDATE lydia_refunds
+                SET status = CASE WHEN "calledAt" IS NULL THEN 'refused' ELSE status END,
+                    "outcome" = CASE WHEN "calledAt" IS NULL THEN 'not-sent' ELSE 'no-answer' END,
+                    "answeredAt" = CASE WHEN "calledAt" IS NULL THEN now() ELSE "answeredAt" END
               WHERE id = $1 AND status = 'pending' AND "outcome" IS NULL AND ${CALL_OVER_SQL.replace('$1', '$2')}
-              RETURNING id`,
+              RETURNING id, "outcome"`,
             [id, REFUND_CALL_BOUND_MS]
           );
-          return (Array.isArray(rows[0]) ? (rows[0] as unknown[]) : rows).length > 0;
+          const done = (Array.isArray(rows[0]) ? (rows[0] as unknown[]) : rows) as {
+            outcome: string;
+          }[];
+          if (done.length > 0 && done[0].outcome === 'not-sent') {
+            this.logger.warn(
+              `[LYDIA-REFUND] ${id}: it never reached Lydia (no call started) - marked not-sent, nothing was refunded`
+            );
+            notSent = true;
+          }
+          return done.length > 0;
         });
-        if (marked) {
+        if (marked && notSent) {
+          swept++;
+        } else if (marked) {
           swept++;
           this.logger.error(
             `[LYDIA-REFUND] ${id}: its call was abandoned (no process holds it) - marked no-answer, ` +
@@ -906,11 +992,48 @@ export class RefundsService implements OnApplicationBootstrap {
     const formId = target.ok ? target.formId : null;
     if (submissionId && formId) {
       await lockFormSeats(manager, formId);
-      await manager.query(
+      // A payment in two times has TWO records (`form-instalments.ts`): refunding one part leaves the
+      // answer registered while the other is still held - the association decides the rest, by
+      // refunding that part too. The seat is freed with the LAST received part (this one is already
+      // marked refunded above), and a plan whose deposit alone was paid frees it with the deposit.
+      // COUNTED FROM THE LOCKED ROW AS WELL AS THE RECORDS: a part is paid when `markPaid` committed,
+      // and its record is written just after (`fulfilPayment`), so a balance paid but not yet recorded
+      // is a held part the records alone would miss. The parts paid (the row's stamps, one for a single
+      // payment) minus the records already refunded, or the other received records, whichever is more.
+      const [{ remaining }] = (await manager.query(
+        `SELECT GREATEST(
+                  (SELECT count(*)::int FROM purchase_records
+                    WHERE "submissionId" = s.id AND id <> $2 AND status = ANY($3::text[])),
+                  (CASE WHEN s."depositCents" IS NULL THEN 1
+                        ELSE (s."depositPaidAt" IS NOT NULL)::int + (s."balancePaidAt" IS NOT NULL)::int END)
+                  - (SELECT count(*)::int FROM purchase_records
+                      WHERE "submissionId" = s.id AND status = 'refunded')
+                ) AS remaining
+           FROM submissions s WHERE s.id = $1 FOR UPDATE`,
+        [submissionId, record.id, RECEIVED_PURCHASE_STATUSES]
+      )) as { remaining: number }[];
+      if (remaining > 0) {
+        this.logger.log(
+          `[LYDIA-REFUND] ${refund.id}: a part of answer ${submissionId} refunded, ${remaining} part(s) still held - the seat is kept`
+        );
+        return 'part-refunded-seat-kept';
+      }
+      const freed = (await manager.query(
         `UPDATE submissions SET "paymentStatus" = 'refunded'
-          WHERE id = $1 AND "paymentStatus" IN ('paid', 'paid_over_capacity')`,
+          WHERE id = $1 AND "paymentStatus" IN ('paid', 'paid_deposit', 'paid_over_capacity') RETURNING id`,
         [submissionId]
-      );
+      )) as unknown[];
+      // `[rows, count]` or the rows, by driver version: the rows are what says whether a seat moved.
+      const freedRows = Array.isArray(freed[0]) ? (freed[0] as unknown[]) : freed;
+      if (freedRows.length === 0 && withdrawal === 'form') {
+        // The answer already left its seat (its other part was refunded first, a late balance paid on a
+        // refunded answer is refunded now): no seat changes, so nobody is promoted and the refund does
+        // not claim a freed seat.
+        this.logger.log(
+          `[LYDIA-REFUND] ${refund.id}: answer ${submissionId} holds no seat any more - the payment is refunded, no seat change, no promotion`
+        );
+        return 'part-refunded';
+      }
       // The freed seat goes to the first in line of the form's waiting list, under the lock just
       // taken and in this transaction (`waitlist.ts`), told by `settle` after the commit.
       //
@@ -1025,6 +1148,15 @@ export class RefundsService implements OnApplicationBootstrap {
           grantsCotisation: boolean;
         }[])
       : [];
+    // The parts of a payment in two times name their OWN request (migration 256): the answer's own
+    // order_ref is the LAST one, so a refund of the deposit read it would be sent to the balance's.
+    const ownRefs = answerIds.length
+      ? ((await manager.query(
+          `SELECT id, "lydiaOrderRef", "lydiaVendorToken" FROM purchase_records
+            WHERE id = ANY($1::uuid[]) AND "lydiaOrderRef" IS NOT NULL`,
+          [records.filter((r) => r.submissionId).map((r) => r.id)]
+        )) as { id: string; lydiaOrderRef: string; lydiaVendorToken: string | null }[])
+      : [];
     for (const record of records) {
       if (out.has(record.id)) continue;
       if (record.source === 'product') {
@@ -1055,14 +1187,20 @@ export class RefundsService implements OnApplicationBootstrap {
         continue;
       }
       const answer = answers.find((a) => a.id === record.submissionId);
-      if (!answer?.lydiaOrderRef || !answer.lydiaVendorToken) {
+      const own = ownRefs.find((r) => r.id === record.id);
+      const orderRef = own?.lydiaOrderRef ?? answer?.lydiaOrderRef;
+      const vendorToken = own?.lydiaOrderRef ? own.lydiaVendorToken : answer?.lydiaVendorToken;
+      if (!answer || !orderRef || !vendorToken) {
+        this.logger.warn(
+          `[LYDIA-REFUND] payment ${record.id}: no order_ref or Business to refund through (own refs: ${own ? 'yes' : 'no'})`
+        );
         out.set(record.id, { ok: false, reason: 'untraceable' });
         continue;
       }
       out.set(record.id, {
         ok: true,
-        orderRef: answer.lydiaOrderRef,
-        vendorToken: answer.lydiaVendorToken,
+        orderRef,
+        vendorToken,
         withdrawal: answer.grantsCotisation ? 'form-membership' : 'form',
         submissionId: answer.id,
         formId: answer.formId,

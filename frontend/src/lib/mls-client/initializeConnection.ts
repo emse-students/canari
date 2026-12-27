@@ -1,4 +1,5 @@
 import type { IMlsService } from './IMlsService';
+import { mintSocketTicketFor } from '$lib/mls-client/socketTicket';
 import { getStorage } from '$lib/db';
 import { GatewayOpenAbandonedError } from './gatewaySocketOpen';
 import { republishBaseIfStale } from '$lib/utils/chat/staleBase';
@@ -152,7 +153,8 @@ export function startGatewayHandshake(
   return (async () => {
     const { getToken } = await import('$lib/stores/auth');
     const token = await getToken();
-    await deps.mlsService.connect(token, fence);
+    const ticket = await mintSocketTicketFor(deps.mlsService, token);
+    await deps.mlsService.connect(token, fence, ticket);
   })().then(
     () => null,
     (e: unknown) => (e instanceof Error ? e : new Error(String(e)))
@@ -198,7 +200,8 @@ export async function openGatewayConnection(
       const fence = mlsService.socketFence();
       const { getToken } = await import('$lib/stores/auth');
       const token = await getToken();
-      await mlsService.connect(token, fence);
+      const ticket = await mintSocketTicketFor(mlsService, token);
+      await mlsService.connect(token, fence, ticket);
     }
     // THE SOCKET THAT OPENED MAY NOT BE THE ONE THAT STAYS. The login's handshake runs beside the MLS
     // state load, and that load can rotate the device identity; the rotation queues a reopen under

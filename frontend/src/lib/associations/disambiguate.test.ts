@@ -14,8 +14,8 @@ const rule = (formation: string | null, campus: string | null) =>
 const asso = (id: string, name: string, reach: Distinguishable['reach'], over = {}) =>
   ({ id, name, type: 'association', reach, ...over }) as Distinguishable;
 
-const SE = m.profile_campus_saint_etienne();
-const GARDANNE = m.profile_campus_gardanne();
+const SE = 'Saint-\u00c9tienne';
+const GARDANNE = 'Gardanne';
 
 describe('nameKey: the comparison of two names', () => {
   it('folds case, accents and whitespace', () => {

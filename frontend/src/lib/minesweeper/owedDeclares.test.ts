@@ -20,6 +20,20 @@ beforeEach(() => {
 });
 
 describe('owed declarations', () => {
+  it('keeps the figures of an owed loss summary, and drops one whose figures are not numbers', () => {
+    setCurrentUserId('alice');
+    const loss = { durationMs: 1, cellsOpened: 2, minesFound: 3, flagsPlaced: 4 };
+    oweDeclare({ event: 'loss_summary', challengeId: 'c1', loss });
+    expect(loadOwedDeclares()).toEqual([{ event: 'loss_summary', challengeId: 'c1', loss }]);
+    const key = owedDeclaresKey() as string;
+    localStorage.setItem(
+      key,
+      JSON.stringify([{ event: 'loss_summary', challengeId: 'c2', loss: { durationMs: 'x' } }])
+    );
+    expect(loadOwedDeclares()).toEqual([]);
+    setCurrentUserId(null);
+  });
+
   it('keeps each account its own debts: one account owed event is never read, or sent, as another', () => {
     setCurrentUserId('alice');
     oweDeclare({ event: 'legacy_entry' });

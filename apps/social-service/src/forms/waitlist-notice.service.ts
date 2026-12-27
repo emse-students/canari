@@ -26,7 +26,14 @@ export const FORM_WAITLIST_PROMOTED_TYPE = 'form_waitlist_promoted';
 export const FORM_WAITLIST_PROMOTED_PAYMENT_DUE_TYPE = 'form_waitlist_promoted_payment_due';
 
 /** The statuses a promoted answer may still be in when it is told: still a registration. */
-const REGISTERED_STATUSES = ['free', 'pending_cash', PAYMENT_DUE, 'pending', 'paid'];
+const REGISTERED_STATUSES = [
+  'free',
+  'pending_cash',
+  PAYMENT_DUE,
+  'pending',
+  'paid',
+  'paid_deposit',
+];
 
 /** What one notice names, read in the claim's statement: the answer, its form and its association. */
 interface PromotionFacts {

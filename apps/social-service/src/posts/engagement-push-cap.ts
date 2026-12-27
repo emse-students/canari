@@ -151,6 +151,7 @@ export const PUSH_BUDGET: Readonly<
   moderation_notice: FREE,
   form_paid_over_capacity: FREE,
   form_cash_expiring: FREE,
+  form_balance_due: FREE,
   form_waitlist_promoted: FREE,
   form_waitlist_promoted_payment_due: FREE,
   lydia_payments_active: FREE,

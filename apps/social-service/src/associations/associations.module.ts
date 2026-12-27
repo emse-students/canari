@@ -21,6 +21,8 @@ import { PartnershipCard } from './entities/partnership-card.entity';
 import { PartnershipCode } from './entities/partnership-code.entity';
 import { Space } from '../spaces/space.entity';
 import { AssociationAudience } from '../spaces/association-audience.entity';
+import { GridController } from '../grid/grid.controller';
+import { InternalGridController } from '../grid/internal-grid.controller';
 import { SpacesController, AssociationAudiencesController } from '../spaces/spaces.controller';
 import { AdminAssociationsController } from './admin-associations.controller';
 import { AssociationCreationRequest } from './entities/association-creation-request.entity';
@@ -33,6 +35,7 @@ import { Post } from '../posts/entities/post.entity';
 import { Form } from '../forms/entities/form.entity';
 import { Submission } from '../forms/entities/submission.entity';
 import { FormWaitlistNoticeService } from '../forms/waitlist-notice.service';
+import { FormBalanceSettlement } from '../forms/balance-settlement';
 import { PostNotification } from '../posts/entities/post-notification.entity';
 import { PostNotificationsService } from '../posts/post-notifications.service';
 import { AssociationsService } from './associations.service';
@@ -143,11 +146,15 @@ import { EventReminderScheduler } from '../event-participation/event-reminder.sc
     // refund (`RefundsService`, this module) and every form event (`FormsService`, whose module
     // imports this one - the reverse edge would be a cycle).
     FormWaitlistNoticeService,
+    // The seam a refund settles an open balance request through (`forms/balance-settlement.ts`).
+    FormBalanceSettlement,
   ],
   // The poster and the month controllers are listed FIRST so their literal
   // `associations/poster` and `associations/calendar-months` routes
   // register before the `associations/:id` matcher.
   controllers: [
+    GridController,
+    InternalGridController,
     SpacesController,
     ReadGrantsController,
     AssociationAudiencesController,
@@ -176,6 +183,7 @@ import { EventReminderScheduler } from '../event-participation/event-reminder.sc
     // be handed either instance - harmless, the service holds no state (see the provider above).
     PostNotificationsService,
     FormWaitlistNoticeService,
+    FormBalanceSettlement,
   ],
 })
 export class AssociationsModule {}

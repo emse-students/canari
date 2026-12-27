@@ -13,6 +13,7 @@ import { DataSource, type Repository } from 'typeorm';
 import type { User } from '../users/entities/user.entity';
 import { HelpSeen } from './entities/help-seen.entity';
 import { HelpSeenService } from './help-seen.service';
+import type { MigalleryAdmissionService } from './migallery-admission.service';
 import { HelpSeenController } from './help-seen.controller';
 import { CORE_ERASURE_STATEMENTS } from '../account-erasure/erasure-policy';
 import { applyMigrationsShaping } from '../testing/migrations.it-fixture';
@@ -45,7 +46,13 @@ maybe('help_seen against PostgreSQL', () => {
     // each must be a no-op the second time.
     await applyMigrationsShaping(ds, 'help_seen', 1, 2);
     controller = new HelpSeenController(
-      new HelpSeenService(ds.getRepository(HelpSeen), {} as Repository<User>)
+      new HelpSeenService(
+        ds.getRepository(HelpSeen),
+        {} as Repository<User>,
+        {
+          admits: async () => true,
+        } as unknown as MigalleryAdmissionService
+      )
     );
     jest.spyOn(Logger.prototype, 'debug').mockImplementation(() => undefined);
     jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);

@@ -38,6 +38,17 @@ describe('providerRefusalMessage', () => {
     expect(providerRefusalMessage(err)).toBe(m.form_payment_issue_withdrawn());
   });
 
+  it('words a balance that cannot be asked and a payment plan no form fits from their codes', () => {
+    const notDue = new SocialApiError('no balance', 'FORM_BALANCE_NOT_ASKABLE', 409);
+    expect(providerRefusalMessage(notDue)).toBe(m.form_balance_not_askable());
+    const refunding = new SocialApiError('refund', 'FORM_BALANCE_REFUND_PENDING', 409);
+    expect(providerRefusalMessage(refunding)).toBe(m.form_balance_refund_pending());
+    // Its own words, never the generic "retry in a moment": the member must contact the association.
+    expect(m.form_balance_refund_pending()).not.toBe(m.form_payment_resume_in_progress());
+    const config = new SocialApiError('bad plan', 'FORM_DEPOSIT_CONFIG', 400);
+    expect(providerRefusalMessage(config)).toBe(m.form_deposit_config_refused());
+  });
+
   it('words a cash switch refused after its card request was cancelled from its code', () => {
     const err = new SocialApiError('lost', 'CASH_SWITCH_LOST_AFTER_CANCEL', 409);
     expect(providerRefusalMessage(err)).toBe(m.form_cash_switch_lost_after_cancel());

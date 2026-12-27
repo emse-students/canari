@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { SEO_DATA_ELEMENT_ID } from './renderHead';
+import { Log } from '$lib/utils/Log';
 import { injectedSeoForPath, readInjectedSeo, resetInjectedSeoCache } from './injectedSeo';
 
 function inject(json: string): void {
@@ -49,10 +50,14 @@ describe('injectedSeo', () => {
     expect(injectedSeoForPath('/posts')).toBeNull();
   });
 
-  it('answers null on a malformed payload instead of breaking the page', () => {
+  it('answers null on a malformed payload instead of breaking the page, and says so', () => {
+    const warn = vi.spyOn(Log, 'w').mockImplementation(() => {});
     inject('{not json');
 
     expect(readInjectedSeo()).toBeNull();
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls[0][0]).toBe('seo');
+    warn.mockRestore();
   });
 
   it('rejects a payload that is not shaped like one', () => {

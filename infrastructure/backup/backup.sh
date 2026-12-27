@@ -108,19 +108,11 @@ trap 'rm -rf "$STAGE"; rm -f "$ENCRYPTED_PATH" "$ENCRYPTED_PATH.partial"' EXIT
 mkdir -p "$BACKUP_DIR"
 log "Demarrage de la sauvegarde -> $ARCHIVE_PATH"
 
-# ── 1. Metadonnees media-service ──────────────────────────────────────────────
-# AVANT le dump d auth_db, et c est voulu (2026-12-05) : l index des medias vit dans auth_db, et ce
-# volume n en garde que l instantane de repli (media_metadata.json, marque postgresSeq). Pris en
-# premier, l instantane n est jamais EN AVANCE sur le dump qui le suit : une restauration de cette
-# archive ne remet jamais un fichier qui nomme des lignes que la base restauree n a pas. Les lignes
-# ecrites entre les deux sont dans le dump, ce qui est l ordre normal. L ordre inverse est detecte
-# au demarrage (WARN, fichier mis de cote, jamais importe), docs/wiki/services/media-service.md.
-log "Archivage du volume media_meta…"
-docker run --rm \
-  -v "${CANARI_COMPOSE_PROJECT}_media_meta":/data:ro \
-  -v "$STAGE":/out \
-  alpine:latest \
-  tar czf /out/media_meta.tar.gz -C /data .
+# ── 1. (plus de volume media_meta) ────────────────────────────────────────────
+# L index des medias vit dans auth_db (donc dans le dump ci-dessous) ; le volume media_meta, qui ne
+# gardait que l ancien index JSON deja importe, n est plus monte ni archive (2026-12-26). Les
+# archives anciennes qui contiennent encore media_meta.tar.gz restent lisibles : restore.sh et
+# restore-test.sh l ignorent avec une ligne de journal.
 
 # ── 2. PostgreSQL Canari (auth_db) ────────────────────────────────────────────
 # Dump logique coherent via le conteneur (auth socket trust, pas de mot de passe).
@@ -179,8 +171,6 @@ describe_member() {
   case "$1" in
     postgres_auth_db.sql.gz)
       printf 'Canari: users, channels, posts, forms, paiements, ET l historique MLS chiffre (queued_message, mls_*)' ;;
-    media_meta.tar.gz)
-      printf 'Canari: metadonnees media-service' ;;
     authentik_db.sql.gz)
       printf 'Authentik: identites, config OIDC' ;;
     *)

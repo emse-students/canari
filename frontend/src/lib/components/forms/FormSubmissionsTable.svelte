@@ -257,6 +257,17 @@
   {/if}
 {/snippet}
 
+<!-- G-DEPOSIT: an answer paid in two times says what it paid up front and whether the balance came. -->
+{#snippet depositMark(sub: Submission)}
+  {#if sub.depositCents != null}
+    <span class="block font-sans" data-testid="answer-deposit">
+      {sub.balancePaidAt
+        ? m.form_answer_deposit_settled({ deposit: formatAmount(sub.depositCents) })
+        : m.form_answer_deposit_owed({ deposit: formatAmount(sub.depositCents) })}
+    </span>
+  {/if}
+{/snippet}
+
 {#snippet reviewPill(sub: Submission)}
   {@const review = reviewOf(sub)}
   {#if review.status}
@@ -436,7 +447,9 @@
         <tr class="text-text-main">
           <td class="py-2">{@render expandControl(sub, answered, columns)}</td>
           <td class="text-text-muted py-2 pr-4 font-mono text-xs whitespace-nowrap">
-            {formatDate(sub.createdAt)}{@render editedMark(sub)}{@render seatsMark(sub)}
+            {formatDate(sub.createdAt)}{@render editedMark(sub)}{@render seatsMark(
+              sub
+            )}{@render depositMark(sub)}
           </td>
           {#if !anonymous}
             <td class="py-2 pr-4 whitespace-nowrap">{@render submitter(sub)}</td>
@@ -511,7 +524,9 @@
       <div class="flex items-start gap-2">
         <div class="min-w-0 flex-1">
           <p class="text-text-muted text-2xs font-mono">
-            {formatDate(sub.createdAt)}{@render editedMark(sub)}{@render seatsMark(sub)}
+            {formatDate(sub.createdAt)}{@render editedMark(sub)}{@render seatsMark(
+              sub
+            )}{@render depositMark(sub)}
           </p>
           {#if !anonymous}
             <p class="text-text-main truncate font-semibold">{@render submitter(sub)}</p>

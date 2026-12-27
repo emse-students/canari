@@ -73,7 +73,7 @@ describe('FormsService.deleteSubmission', () => {
     await expect(service.deleteSubmission('s1', 'manager', false)).resolves.toBeUndefined();
     const [sql, params] = query.mock.calls[0] as unknown as [string, unknown[]];
     expect(sql).toContain('"paymentStatus" <> ALL');
-    expect(params[1]).toEqual(['paid', 'paid_over_capacity', 'pending']);
+    expect(params[1]).toEqual(['paid', 'paid_deposit', 'paid_over_capacity', 'pending']);
     expect(cancelSubmission).not.toHaveBeenCalled();
   });
 

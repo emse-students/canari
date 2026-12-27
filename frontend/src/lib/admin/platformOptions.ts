@@ -6,16 +6,12 @@ import { m } from '$lib/paraglide/messages';
 import type { PickerOption } from '$lib/components/ui/picker';
 import {
   CALLS_MODES,
-  CALL_ANSWER_UNLOCK_MODES,
   CALL_RELAYS,
-  CHECKPOINT_SKIP_MODES,
   GROUP_CALLS_MODES,
   LIVES_MODES,
   MAIL_MODES,
-  type CallAnswerUnlockMode,
   type CallRelay,
   type CallsMode,
-  type CheckpointSkipMode,
   type GroupCallsMode,
   type LivesMode,
   type MailMode,
@@ -48,14 +44,20 @@ export const pushModeOptions = (): PickerOption[] =>
     wake: m.admin_platform_push_mode_wake,
   });
 
+/**
+ * The value labels of the two switches retired on 2026-12-26 (checkpoint skip, call answer without
+ * the app lock): kept only so their past journal rows read in plain words.
+ */
+const RETIRED_SWITCH_MODES = ['off', 'on'] as const;
+
 export const checkpointSkipModeOptions = (): PickerOption[] =>
-  options<CheckpointSkipMode>(CHECKPOINT_SKIP_MODES, {
+  options<(typeof RETIRED_SWITCH_MODES)[number]>(RETIRED_SWITCH_MODES, {
     off: m.admin_platform_checkpoint_skip_mode_off,
     on: m.admin_platform_checkpoint_skip_mode_on,
   });
 
 export const callAnswerUnlockModeOptions = (): PickerOption[] =>
-  options<CallAnswerUnlockMode>(CALL_ANSWER_UNLOCK_MODES, {
+  options<(typeof RETIRED_SWITCH_MODES)[number]>(RETIRED_SWITCH_MODES, {
     off: m.admin_platform_call_answer_unlock_mode_off,
     on: m.admin_platform_call_answer_unlock_mode_on,
   });

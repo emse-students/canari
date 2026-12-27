@@ -8,7 +8,8 @@ export type PlayerAnswer =
   | { choices: number[] } // multiple_choice, poll
   | { value: boolean } // true_false
   | { text: string } // typed_answer
-  | { order: number[] }; // ordering: display positions, first rank first
+  | { order: number[] } // ordering: display positions, first rank first
+  | { value: number }; // slider: a whole number in [min, max] (true_false carries a boolean `value`)
 
 /** Whether a question is scored (a poll and a slide are not), and so can build or break a streak. */
 export function isScoredKind(kind: string): boolean {
@@ -28,6 +29,23 @@ export function scoreAnswer(basePoints: number, elapsedMs: number, limitMs: numb
 }
 
 /**
+ * Points of a slider answer: the question's points split 80 % accuracy and 20 % speed (design,
+ * `canaquiz-a-live-quiz-anyone-can-run`). `accuracy` is 1 on the exact value and falls linearly to a
+ * small positive share at the edge of the margin, so any answer inside the margin earns something.
+ * Speed decays linearly with the SERVER-measured time like {@link scoreAnswer}; late earns 0.
+ */
+export function scoreSlider(
+  basePoints: number,
+  accuracy: number,
+  elapsedMs: number,
+  limitMs: number
+): number {
+  if (basePoints <= 0 || limitMs <= 0 || elapsedMs > limitMs || accuracy <= 0) return 0;
+  const speed = 1 - Math.max(0, elapsedMs) / limitMs;
+  return Math.round(basePoints * (0.8 * Math.min(1, accuracy) + 0.2 * speed));
+}
+
+/**
  * Judges a raw client answer against its question: returns the normalised answer and whether it is
  * correct (`null` for a poll, which has no right answer), or `null` when the shape does not fit the
  * kind. Typed answers use the authoring normaliser, so what was accepted at authoring is what is
@@ -36,7 +54,7 @@ export function scoreAnswer(basePoints: number, elapsedMs: number, limitMs: numb
 export function judgeAnswer(
   question: Pick<ValidQuestion, 'kind' | 'config'>,
   raw: unknown
-): { answer: PlayerAnswer; correct: boolean | null } | null {
+): { answer: PlayerAnswer; correct: boolean | null; accuracy?: number } | null {
   const input = typeof raw === 'object' && raw !== null ? (raw as Record<string, unknown>) : null;
   if (!input) return null;
   const config = question.config;
@@ -73,6 +91,16 @@ export function judgeAnswer(
     case 'ordering': {
       const judged = judgeOrder(shownOf(config), input.order);
       return judged ? { answer: { order: judged.order }, correct: judged.correct } : null;
+    }
+    case 'slider': {
+      const min = config.min as number;
+      const max = config.max as number;
+      const v = input.value;
+      if (typeof v !== 'number' || !Number.isInteger(v) || v < min || v > max) return null;
+      const margin = config.margin as number;
+      const distance = Math.abs(v - (config.correct as number));
+      if (distance > margin) return { answer: { value: v }, correct: false, accuracy: 0 };
+      return { answer: { value: v }, correct: true, accuracy: 1 - distance / (margin + 1) };
     }
     default:
       return null;

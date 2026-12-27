@@ -13,6 +13,10 @@ import {
   POSTS,
   validateProfileEdit,
 } from './miconnect-profile';
+import { TEST_GRID } from './grid.fixture';
+
+/** `validateProfileEdit` against the six-couple test grid. */
+const validateWithGrid = (input: unknown) => validateProfileEdit(input, TEST_GRID);
 
 /**
  * The CONTRACT between core-service and MiConnect's write policy (80-profile-editor.yaml,
@@ -41,8 +45,8 @@ describe('the MiConnect write flow contract', () => {
     expect(BLUEPRINT).toContain('len(raw.encode("utf-8")) > CHANGES_MAX');
     // The widest name in UTF-8 per UTF-16 unit is a 3-byte BMP character.
     const wide = String.fromCharCode(0x20ac).repeat(NAME_MAX);
-    const checked = validateProfileEdit({
-      campus: 'saint-etienne',
+    const checked = validateWithGrid({
+      campus: 'gardanne',
       cursus: Array.from({ length: CURSUS_MAX }, () => ({ formation: 'ISMIN', promo: 2100 })),
       posts: [...POSTS],
       firstName: wide,
@@ -58,7 +62,7 @@ describe('the MiConnect write flow contract', () => {
   });
 
   it('refuses a cursus longer than CURSUS_MAX as a field problem', () => {
-    const checked = validateProfileEdit({
+    const checked = validateWithGrid({
       campus: 'gardanne',
       cursus: Array.from({ length: CURSUS_MAX + 1 }, () => ({ formation: 'ICM', promo: 2020 })),
       posts: [],
@@ -79,7 +83,7 @@ describe('the MiConnect write flow contract', () => {
         policyIsControl(code),
       ]);
     }
-    const refused = validateProfileEdit({
+    const refused = validateWithGrid({
       campus: 'gardanne',
       cursus: [],
       posts: ['EMSE'],

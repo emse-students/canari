@@ -4,7 +4,6 @@
   import { Log } from '$lib/utils/Log';
   import {
     createMyRoleHistory,
-    deleteMyRoleHistory,
     formatRoleHistoryPeriod,
     type UserRoleHistoryRow,
   } from '$lib/profile/api';
@@ -15,6 +14,12 @@
   import AssociationAvatar from '$lib/components/shared/AssociationAvatar.svelte';
   import { Plus, Trash2 } from '@lucide/svelte';
   import { m } from '$lib/paraglide/messages';
+  import { currentUserId } from '$lib/stores/userState.svelte';
+  import { showToast } from '$lib/stores/toast.svelte';
+  import {
+    isRoleHistoryDeleteOwed,
+    tapRoleHistoryDelete,
+  } from '$lib/profile/roleHistoryDeleteOwed';
 
   interface Props {
     entries: UserRoleHistoryRow[];
@@ -23,7 +28,13 @@
   }
 
   const props: Props = $props();
-  const entries = $derived(props.entries);
+  // A delete still owed is as good as done: the row stays off the list, also after a reload or a kill.
+  const entries = $derived(
+    props.entries.filter((e) => {
+      const me = currentUserId();
+      return !(me && isRoleHistoryDeleteOwed(me, e.id));
+    })
+  );
   const editable = $derived(props.editable ?? false);
 
   let showForm = $state(false);
@@ -96,16 +107,15 @@
     ) {
       return;
     }
-    try {
-      await deleteMyRoleHistory(entry.id);
-      await props.onChanged?.();
-    } catch (error) {
-      Log.w(
-        'ProfileRoleHistory',
-        'deleting a role history entry failed - the list is unchanged',
-        error
-      );
+    const me = currentUserId();
+    if (!me) {
+      Log.w('ProfileRoleHistory', 'delete not taken: no signed-in account');
+      return;
     }
+    const result = await tapRoleHistoryDelete(me, entry);
+    Log.d('ProfileRoleHistory', `delete of ${entry.id.slice(0, 8)}: ${result}`);
+    if (result === 'pending') showToast(m.profile_role_history_delete_pending(), 'info');
+    await props.onChanged?.();
   }
 </script>
 

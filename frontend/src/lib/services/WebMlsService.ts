@@ -447,7 +447,7 @@ export class WebMlsService extends BaseMlsService {
    * `open.onAbandon`, so a pause settles this open at once instead of leaving it to the deadline.
    */
   protected override async openGatewaySocket(open: GatewaySocketOpen): Promise<void> {
-    const { deviceId, token } = open;
+    const { deviceId, token, ticket } = open;
     this.clearHeartbeat();
     // Close existing socket before creating a new one
     if (this.ws) {
@@ -512,7 +512,7 @@ export class WebMlsService extends BaseMlsService {
     const wsUrl = this.baseUrl.replace(/^https?:/, (match) =>
       match === 'https:' ? 'wss:' : 'ws:'
     );
-    const { url: fullWsUrl, redacted: logUrl } = gatewaySocketUrl(wsUrl, deviceId, token);
+    const { url: fullWsUrl, redacted: logUrl } = gatewaySocketUrl(wsUrl, deviceId, token, ticket);
 
     return new Promise((resolve, reject) => {
       console.log(`[WS] Opening connection → ${logUrl}`);
@@ -1702,6 +1702,14 @@ export class WebMlsService extends BaseMlsService {
     return this.client.export_group_info(groupId) as Uint8Array;
   }
 
+  /** WASM client wrapper - `external_join_tree_identities`. */
+  protected async externalJoinTreeIdentitiesIn(groupInfoBytes: Uint8Array): Promise<string[]> {
+    return Array.from(
+      this.client.external_join_tree_identities(groupInfoBytes) as ArrayLike<string>,
+      String
+    );
+  }
+
   /** WASM client wrapper - `external_join_standing`. */
   protected async externalJoinStandingIn(
     groupInfoBytes: Uint8Array
@@ -2046,6 +2054,11 @@ export class WebMlsService extends BaseMlsService {
     } catch (e) {
       console.warn('[MLS] forgetGroup error:', e);
     }
+  }
+
+  /** WASM client wrapper - whether a public KeyPackage lists the conversation-kind type. */
+  protected async keyPackageListsConversationKind(keyPackageBytes: Uint8Array): Promise<boolean> {
+    return this.client.key_package_lists_conversation_kind(keyPackageBytes) as boolean;
   }
 
   /** WASM client wrapper - checks via `this.client.key_package_has_private` that we hold the KeyPackage's private key. */

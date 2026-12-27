@@ -18,8 +18,6 @@ const CONFIG: PlatformConfig = {
   paymentProvider: 'lydia',
   callsMode: 'audio',
   livesMode: 'on',
-  checkpointSkipMode: 'off',
-  callAnswerUnlockMode: 'off',
   mailMode: 'on',
   groupCallsMode: 'off',
   callRelay: 'none',

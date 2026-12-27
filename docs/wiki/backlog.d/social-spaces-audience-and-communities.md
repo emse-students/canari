@@ -1,19 +1,20 @@
-## P2 - Social spaces: audience, governance, community locks and moderation journal
+## P2 - Social spaces: audience, governance and community locks
 
 target: 1.12.6
 
 _Consolidated by chantier (owner decision, 14 December 2026): each section below is a former entry of this area, its substance unchanged. Readings that carry the `Reading owed - ` title stay separate entries._
 
-**Narrowed 2026-12-25.** Built and removed from this entry: the institution staff-by-campus door of the
+**Narrowed 2026-12-27.** Built and removed from this entry: the institution staff-by-campus door of the
 association-level surfaces ([institution-reach](../institution-reach.md#an-institution-as-a-whole-opens-to-the-staff-of-its-campuses-owner-2026-11-19-built-2026-12-25)),
 the `MANAGE_ASSO` comment (E3), the community-autonomy wording
 ([decision](../decisions/2026-12-24/communities-are-autonomous.md)), the platform-admin elevation
 ([decision](../decisions/2026-12-24/a-platform-admin-acts-in-an-association-only-once-seated.md)), the homonym rule and
-label ([homonyms](../association-homonyms.md)) and association creation requests
-([requests](../association-creation-requests.md)). The campus and formation settings are in flight in #5330 (WP-D1b).
-**Left, decided, each owner's-yes or held-migration work:** the community journal below; of the reform
-([reform](../spaces-and-audiences-reform.md)) WP-E (events per
-slice, held migration) and WP-R5's `openedAt` drop. The community journal is decided down to its readers and retention ([decision](../decisions/2026-12-25/community-moderation-journal-readers-and-retention.md)): migration 251, held, buildable as written there.
+label ([homonyms](../association-homonyms.md)), association creation requests
+([requests](../association-creation-requests.md)) and the community moderation journal, migration 257
+([journal](../community-moderation-journal.md)). The campus and formation settings are in flight in #5330 (WP-D1b).
+**Left, each owner's-yes, held-migration or reading work:** of the reform
+([reform](../spaces-and-audiences-reform.md)) WP-E (events per slice, held migration) and WP-R5's `openedAt` drop;
+the readings and decisions of the sections below.
 
 ### CanaReels sent to community salons (RC-8): the salon send path and the salon rows of "Envoyer à..."
 
@@ -40,17 +41,6 @@ which the reel sheet did not list and a salon's camera could not film until the 
 **Built (2026-12-24, [section 23](../frontend/modules/reels-in-chat.md#23-what-the-salon-package-rc-8-built-2026-12-24)):** the client salon send of a reel (a salon attachment, its raw take encoded once, uploaded as `chat-reel`, the file declared on the post), the salon rows of the sheet where the member may post, the salon's own camera, and the download question settled (any signed-in account may fetch the opaque blob, accepted and pinned by a spec).
 
 **Reading owed, on the first pre-release carrying it (Mi 9T and dev web; prose, not a stable gate):** a salon target, and a salon moderator's purge - the steps are the last paragraph of section 23. Left after it: one file shared between the salons, the DMs and the feed of a single press (a salon uploads its own today).
-
-### P2 - a community's own moderation leaves no trace its co-moderators can read
-
-
-_2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and the P1 entries only (owner, 2026-12-10)._
-
-_2026-12-09: moved to 1.10.1 (was 1.9.2; 1.10.0 holds in-flight work only)._
-
-**Decided by the owner, 2026-12-06; readers (current moderators only) and retention (90 days) 2026-12-25, [decision](../decisions/2026-12-25/community-moderation-journal-readers-and-retention.md)** ([open-questions](../open-questions.md#is-a-communitys-own-moderation-journaled---decided-owner-2026-12-06)): yes, a journal per community that its co-moderators read (decision 13 of [moderation-authority](../moderation-authority.md#the-journal-and-the-notice)).
-
-Build: a community's nickname clears and message removals are journaled, for the community's own moderators to read, which needs a place kind the journal does not have (a community) and a fourth peer set (its moderators). Sits beside [the peers' journal](../moderation-and-blocking.md#the-moderation-journal-decision-13). A migration, so held for the owner's approval line unless the lead's delegation covers it.
 
 ### P2 - A post's pictures and videos: the layout from one to many, designed (owner, 2026-11-15)
 

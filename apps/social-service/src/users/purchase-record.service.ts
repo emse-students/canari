@@ -29,6 +29,8 @@ export interface CreatePurchaseData {
    * answer's vendor token. Omitted for a cash or manual sale.
    */
   lydiaVendorToken?: string | null;
+  /** The order_ref a PART of a payment in two times was made under (migration 256); omitted otherwise. */
+  lydiaOrderRef?: string | null;
 }
 
 /** Creates and queries purchase history records across forms and boutique products. */
@@ -59,6 +61,7 @@ export class PurchaseRecordService {
       associationId: data.associationId,
       productName: data.productName,
       lydiaVendorToken: data.lydiaVendorToken ?? null,
+      lydiaOrderRef: data.lydiaOrderRef ?? null,
     });
     return repo.save(record);
   }

@@ -824,6 +824,97 @@ SELECT
 If a re-run ever finds a list with its own Lydia account, WP-L does not disable it on its own: the
 owner decides first, and nothing is deleted automatically.
 
+### WP-D1b as designed (2026-12-24)
+
+The owner revived WP-D1b and settled it ([decisions](decisions/2026-12-24/campuses-and-formations-are-data.md);
+the closure of 2026-12-13 is REVERSED, see [closures](decisions/2026-12-13/backlog-closures-of-2026-12-13.md)).
+Campuses and formations are DATA in the platform settings (platform admin only, journaled); a formation attaches
+to one or more campuses; a space is still one formation x campus pair.
+
+**Tables** (social-service migration 247; core-service reads them through the shared database):
+`campuses(slug PK, label, position)`, `formations(slug PK, label, position)`, `formation_campuses(formation,
+campus)` (the couples), `grid_journal(at, actor, action, formation, campus, detail)`. The `CHECK` constraints of
+071 and 078 on `spaces`, `association_audiences`, `post_audiences` and `read_grants` are replaced by foreign keys:
+formation to `formations`, campus to `campuses`, and the pair to `formation_campuses` (`MATCH SIMPLE`: a rule with
+a NULL formation or campus skips the pair key, which is exactly "a NULL rule is not an exact couple"). A slug is
+immutable (profiles and rules store it); a label is renameable.
+
+**Migrations.** 247 (not held, additive): tables, the TEN existing pairs, the foreign keys. 248 (HELD): the removal of
+the four couples through the same cleanup the screen runs, journaled. core-service 053 (HELD): every `cursus` entry
+gains the `campus` of its account. The held ones rewrite or delete stored data, so the owner merges their approval.
+
+**Cleanup semantics** (`GridService.detach`, ONE transaction, `grid-cleanup.ts`): delete the `association_audiences`
+and `read_grants` rows whose (formation, campus) is EXACTLY the couple (a NULL side is kept), clear the space's
+governor (a `dependency_journal` line, source `grid`), delete the space row, delete the attachment, one
+`grid_journal` line per deletion and one log line each. A poster map attached to the space refuses with a typed 409
+(`GRID_COUPLE_HAS_POSTER_MAP`); nothing else blocks. `GET .../impact` returns the counts the screen confirms.
+
+**D6 amendment** (several couples per person). A cursus entry is `{formation, promo, campus}`; `users.campus` stays the
+HOME campus. The parser fills a missing entry campus from the claim's `campus` (older MiConnect profiles), so a
+stored entry always carries one; 053 backfills the rows already stored. Readers moved to the entry campus:
+`isReaderSpaceSql` and `readerSpaces` (`spaces/reader-spaces.ts`): a reader's spaces are the couples of their
+entries; on the client the agenda (`readerCouples`, `calendar/agendaSelection.ts`) and the admin's profile form (a
+campus select per entry offering only attached couples). Readers still on the legacy column, on purpose: staff campus-wide agenda access (`campusWideReaderCampus`),
+the display of the home campus, form respondent identity and pricing (formation and promo only), the directory.
+The legacy column goes when nothing but the home campus needs it.
+
+**Outside the grid.** An entry whose couple is not attached is KEPT (the account works) and logged
+`[OUTSIDE_GRID]`; it opens no space. The screen counts the accounts with at least one such entry and, separately,
+the students left with no space at all.
+
+**Parity mechanism (revised 2026-12-24 after review: Canari PUSHES, MiConnect never calls Canari).** An enrolment
+that fetched the grid from Canari at run time would make Canari a dependency of every sign-up: Canari down, and nobody
+enrols on Sky, MiGallery, Le Cercle or the wiki either. So the direction is reversed. On every grid write, inside the
+admin's request, Canari writes the grid JSON (the very body of `GET /api/public/campus-grid`, built once by
+`publicGridPayload`) into ONE blueprint-identified authentik object, the group `canari-campus-grid` (its
+`attributes.grid`), through the existing profile-editor service account: social-service `GridPublisher` ->
+core-service `PUT internal/miconnect/campus-grid` -> authentik flow `miconnect-grid-write`
+(`85-campus-grid.yaml`, strict validation policy: exact keys, slug pattern, bounded labels, unique slugs, non-empty,
+attached campuses exist). The three enrolment expressions read that object LOCALLY (no HTTP, no `requests`); an empty
+or missing object logs an accusing error and the campus page shows one disabled "momentanément indisponibles" choice,
+never an empty required radio. A failed push is a typed 502 `GRID_PUSH_FAILED` with a `reason`
+(`not_configured|refused|invalid|upstream|unreachable`): the change stays saved, the screen shows the MiConnect status and a
+"publish again" button (`POST associations/spaces/grid/publish`), the journal records `miconnect_pushed` /
+`miconnect_push_failed`. Canari also pushes once at startup (idempotent), so a deploy reconciles a push lost to an
+outage. The dev estate never writes (it shares production MiConnect): core answers `pushed:false, reason:dev_estate`.
+The daily MiConnect drift job (`campus-grid-drift.sh`, `scheduled.yml`) compares the stored object with the public
+endpoint and reports any difference. The reason it is not "generate the blueprint from the grid": the grid is edited at
+run time by an admin; a generated file is stale the moment he saves. Canari's own profile edit
+(`validateProfileEdit`) refuses an unattached couple from the same tables. THE PARITY TEST
+(`.github/scripts/tests/campus-grid-parity.test.mjs`) feeds the REAL output of `publicGridPayload` and the seed of
+migrations 247/248 through the write policy and the three expressions under python (authentik stubbed), asserting
+that every campus offers exactly its attached formations, every attached couple is accepted, every other refused, no
+expression touches the network, and that a payload shape or seed drift turns it red (mutation-proven). Deferred to a
+reading: authentik evaluating them the same way on production (a scripted probe, see the backlog entry).
+
+**First deploy, a rebuilt MiConnect, and push order (2026-12-24, review).** On the first production deploy that carries
+the grid, social-service starts BEFORE "Apply MiConnect's blueprints", so its start-up push 404s (the write flow does
+not exist yet) and the blueprints then create the group EMPTY. `serve-prod.yml` therefore runs, right after the
+blueprints and before the health check and `prod-released`, ONE step: `infrastructure/deploy/publish-campus-grid.sh`
+(an in-container call of social's `POST internal/grid/publish`, gated on `INTERNAL_SECRET`) and then
+`campus-grid-drift.sh` against the public grid; either failing fails the job. No timer, no retry loop;
+`campus-grid-deploy-order.test.mjs` asserts the order. The dev estate applies no blueprint (it only dry-runs against
+production MiConnect), so it has no such step. A MiConnect REBUILT from its blueprints holds the empty group again:
+what re-pushes the grid is the admin's "publish again" (or the next grid edit), and the morning drift report names the
+gap until then; the daily comparison runs only once the released tree carries `85-campus-grid.yaml`. Two pushes cannot
+land out of order: each one takes a Postgres advisory lock, reads the grid under it and publishes before releasing, so
+the last push to run carries the newest committed grid (no version field in the payload, which stays exactly the public
+document). Canari enforces what MiConnect and core enforce before pushing: at most 12 campuses and 24 formations
+(`GRID_LIMIT_REACHED`), and a label with no tab, control character or U+2028/2029 (`GRID_LABEL_INVALID`); core's 400
+`GRID_PUSH_INVALID` surfaces as its own reason `invalid`. The couple policy reads the campus from the flow plan the session holds (a validation policy is handed only the current page's answers; measured in the CI blueprint job); the formation radio already refuses an unattached couple first. A campus with no attached formation shows "Aucune formation
+n'est proposée sur ce campus", not "indisponibles". The dev seed lists only the six kept couples.
+
+**The screen.** `/admin/platform/campuses` ("Campus et formations"): campuses and formations as lists, each formation's
+attached campuses as toggles, the impact dialog before a detach, the outside-grid counters, the journal. Strings
+through Paraglide, French in tutoiement.
+
+**Hard-coded places removed.** `SPACE_FORMATIONS` / `SPACE_CAMPUSES` (`space.entity.ts`), `FORMATIONS` / `CAMPUSES`
+(core `miconnect-profile.ts`, frontend `miconnectProfile.ts`), the CHECKs, the DTO `@IsIn` lists (`space.dto.ts`,
+`read-grants.dto.ts`), `directory-query.ts`, `respondent-identity.ts`, `pricing/validate.ts`, `public-space.ts`,
+`audience-policy.ts`, `spaceLabel.ts`, `export-labels.ts`, the enrolment blueprint's two lists, the audience grid and the
+agenda filter. The Alumni prompt's "ICM and ISMIN only" list (`alumniLink.ts`) is a product rule about a link, not the
+grid, and stays.
+
 ## 9. Questions for the owner
 
 **None open.** Decided, so no longer asked: partnerships kept (E1), the partner's rights (E2), a BDE

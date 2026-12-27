@@ -52,20 +52,10 @@ export class PlatformConfig {
   livesMode!: LivesMode;
 
   /**
-   * What a push tells Google and Apple (migration 018): today's payloads, or a content-free
-   * wake-up the device completes from this estate. A new row starts on `wake` (migration 054).
-   */
-  @Column({
-    name: 'push_mode',
-    type: 'varchar',
-    length: 16,
-    default: 'wake',
-  })
-  pushMode!: PushMode;
-
-  /**
-   * Whether a client may skip the MLS checkpoint after a drain that only received application
-   * frames (migration 020, WP-CHECKPOINT-SKIP). Read by no service: published by `GET /api/version`.
+   * DEAD COLUMN (migration 020): the checkpoint-skip switch was removed on 2026-12-26 and NOTHING reads
+   * or writes it any more - a receive-only drain always defers its checkpoint. It stays mapped, and in
+   * the database, only so that an image older than this change keeps working; the drop is
+   * docs/wiki/backlog.d/drop-answer-unlock-checkpoint-skip-columns.md. Never use it.
    */
   @Column({
     name: 'checkpoint_skip_mode',
@@ -73,12 +63,12 @@ export class PlatformConfig {
     length: 16,
     default: 'off',
   })
-  checkpointSkipMode!: CheckpointSkipMode;
+  checkpointSkipMode?: string;
 
   /**
-   * Whether an answer on the native call ring may open the session with no app lock, the messages
-   * and the feed staying behind the keypad until it is passed (migration 041, owner decision of
-   * 2026-12-05). Read by no service: published by `GET /api/version` as `callAnswerUnlock.mode`.
+   * DEAD COLUMN (migration 041): the call-answer switch was removed on 2026-12-26 and NOTHING reads or
+   * writes it any more - a native answer always joins under the keypad. Same fate as
+   * `checkpointSkipMode`: mapped and kept until the held drop. Never use it.
    */
   @Column({
     name: 'call_answer_unlock_mode',
@@ -86,7 +76,7 @@ export class PlatformConfig {
     length: 16,
     default: 'off',
   })
-  callAnswerUnlockMode!: CallAnswerUnlockMode;
+  callAnswerUnlockMode?: string;
 
   /**
    * Whether the Mail tab (the school mailbox inside Canari) is shown to eligible accounts (migration
@@ -210,43 +200,6 @@ export type LivesMode = 'off' | 'on';
 export const LIVES_MODES: readonly LivesMode[] = ['off', 'on'];
 
 /**
- * What an MLS push carries. `full` is today's payload (conversation and sender ids, the names on a
- * visible frame, the inline ciphertext); `wake` sends a device that declared it understands one only
- * `type`, `queuedMessageId` and `silent`, and the device fetches the rest from this estate
- * (docs/wiki/backlog.d/push-payloads-content-free-push.md). Read by
- * chat-delivery-service on every MLS push with a capable destination
- * (`apps/chat-delivery-service/src/utils/push-mode.ts`, the same two values, held together by the
- * column's CHECK constraint). Not published to clients: the push itself says which shape it is.
- */
-export type PushMode = 'full' | 'wake';
-
-/** Every {@link PushMode}, for the DTO's validation. */
-export const PUSH_MODES: readonly PushMode[] = ['full', 'wake'];
-
-/**
- * Whether an estate's clients may skip the full MLS checkpoint after a live drain that only received
- * application frames. `off` is today's behaviour (every drain checkpoints); `on` lets a client leave
- * that checkpoint to the next existing trigger until 100 receive generations are unsaved - the count
- * is the client's (`frontend/src/lib/mls-client/receiveCheckpointSkip.ts`, the same two values, held
- * together by the column's CHECK constraint). Published to clients by `GET /api/version`; no service
- * reads it.
- */
-export type CheckpointSkipMode = 'off' | 'on';
-
-/** Every {@link CheckpointSkipMode}, for the DTO's validation. */
-export const CHECKPOINT_SKIP_MODES: readonly CheckpointSkipMode[] = ['off', 'on'];
-
-/**
- * Whether an estate's phone clients may join a call answered on the native ring before the app lock
- * is passed (owner decision of 2026-12-05). `off` is today's behaviour (the answer waits for the PIN
- * or the fingerprint); `on` opens the session for the call with the keypad held over everything else
- * (`frontend/src/lib/stores/callAnswerUnlock.svelte.ts`, the same two values, held together by the
- * column's CHECK constraint). Published to clients by `GET /api/version`; no service reads it.
- */
-export type CallAnswerUnlockMode = 'off' | 'on';
-
-/** Every {@link CallAnswerUnlockMode}, for the DTO's validation. */
-export const CALL_ANSWER_UNLOCK_MODES: readonly CallAnswerUnlockMode[] = ['off', 'on'];
 
 /**
  * Whether the Mail tab is shown (decision D12 of the mail client). `off` hides it; `on` shows it to

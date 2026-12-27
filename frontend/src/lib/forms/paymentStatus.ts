@@ -20,6 +20,8 @@ export const PAYMENT_STATUSES = [
   'cancelled',
   'expired',
   'paid_over_capacity',
+  // A payment in two times (migration 256): the deposit landed and holds the seat, the balance is owed.
+  'paid_deposit',
   // Written by a refund from Canari (`refunds.service.ts`): the money went back, the seat is free.
   'refunded',
   // The waiting list (migration 183): an answer in line, and a promoted one whose payment is owed.
@@ -43,6 +45,7 @@ export function statusLabel(status: string): string {
   if (status === 'cancelled') return m.form_status_cancelled();
   if (status === 'expired') return m.form_status_expired();
   if (status === 'paid_over_capacity') return m.form_status_paid_over_capacity();
+  if (status === 'paid_deposit') return m.form_status_paid_deposit();
   if (status === 'refunded') return m.form_status_refunded();
   if (status === 'waiting') return m.form_status_waiting();
   if (status === 'payment_due') return m.form_status_payment_due();
@@ -59,7 +62,13 @@ export function statusClass(status: string): string {
   if (status === 'paid')
     return 'bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-300';
   if (status === 'free') return 'bg-cn-border/40 text-text-muted';
-  if (status === 'pending' || status === 'pending_cash' || status === 'payment_due')
+  // Money in, but the balance is still owed: the amber of "owed", not the green of "settled".
+  if (
+    status === 'pending' ||
+    status === 'pending_cash' ||
+    status === 'payment_due' ||
+    status === 'paid_deposit'
+  )
     return 'bg-amber-warn/15 text-amber-warn-text';
   // In line: no seat, nothing owed yet - neither settled nor refused.
   if (status === 'waiting') return 'bg-cn-border/40 text-text-main';

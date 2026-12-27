@@ -1,5 +1,6 @@
 import { SEO_DATA_ELEMENT_ID } from '$lib/seo/renderHead';
 import type { SeoMeta } from '$lib/seo/types';
+import { Log } from '$lib/utils/Log';
 
 /** What the server wrote into the shell for the page the browser was served. */
 export interface InjectedSeo {
@@ -34,8 +35,10 @@ export function readInjectedSeo(): InjectedSeo | null {
   try {
     const parsed = JSON.parse(raw) as InjectedSeo;
     if (parsed && typeof parsed.path === 'string' && parsed.meta) memo = parsed;
-  } catch {
-    // A malformed payload is a bug in the injector, not a reason to break the page.
+  } catch (e) {
+    // A malformed payload is a bug in the injector, not a reason to break the page - but it is said,
+    // so the bug is found from a log and not from a crawler's downgraded head.
+    Log.w('seo', 'the injected metadata is not JSON - the page keeps its default head', String(e));
   }
   return memo;
 }

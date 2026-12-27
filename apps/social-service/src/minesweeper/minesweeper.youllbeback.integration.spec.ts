@@ -93,6 +93,7 @@ maybe('minesweeper "You\'ll be back" against PostgreSQL', () => {
       '217_minesweeper_achievements.sql',
       '221_minesweeper_super8_topgun_catchup.sql',
       '231_minesweeper_flags_placed.sql',
+      '254_minesweeper_loss_summaries.sql',
     ])
       await q(migration(f));
     await createModerationJournal({ query: (sql) => q(sql) });

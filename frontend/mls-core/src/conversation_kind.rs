@@ -393,6 +393,31 @@ mod tests {
         }
     }
 
+    /// The manager's own answer (the remint's trigger) agrees with the capabilities of the bytes.
+    #[test]
+    fn the_manager_tells_a_legacy_package_from_a_current_one() {
+        let alice = device("alice");
+        let current = alice.generate_key_package().unwrap();
+        let legacy_one_time = alice.build_key_package_with(false, false).unwrap().public;
+        let legacy_fallback = alice.build_key_package_with(true, false).unwrap().public;
+        assert!(alice.key_package_lists_conversation_kind(&current).unwrap());
+        assert!(
+            !alice
+                .key_package_lists_conversation_kind(&legacy_one_time)
+                .unwrap()
+        );
+        assert!(
+            !alice
+                .key_package_lists_conversation_kind(&legacy_fallback)
+                .unwrap()
+        );
+        assert!(
+            alice
+                .key_package_lists_conversation_kind(&[1, 2, 3])
+                .is_err()
+        );
+    }
+
     /// The old-style package really lacks it (so the next tests prove something).
     #[test]
     fn an_old_style_key_package_does_not_list_it() {

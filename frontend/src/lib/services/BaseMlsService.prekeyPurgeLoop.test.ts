@@ -42,6 +42,8 @@ function makeCtx(
       },
       keyPackageHasPrivate: vi.fn(async (k: Uint8Array) => hasPrivate(k)),
       publishedThisSession,
+      // The remint has its own spec (BaseMlsService.legacyPoolRemint.test.ts).
+      remintLegacyOneTimePool: vi.fn().mockResolvedValue(undefined),
     },
     pruneOwnPrekeys,
   };
@@ -56,6 +58,13 @@ const reconcile = (ctx: unknown): Promise<void> =>
 
 describe('reconcilePublishedKeyPackages never undoes its own top-up', () => {
   beforeEach(() => vi.restoreAllMocks());
+
+  it('hands the server list to the legacy-pool remint', async () => {
+    const published = [{ id: 'id-1', keyPackage: kp(1) }];
+    const { ctx } = makeCtx(published, () => true, new Set());
+    await reconcile(ctx);
+    expect(ctx.remintLegacyOneTimePool).toHaveBeenCalledWith(published);
+  });
 
   it('refuses to purge the 49 of 50 it just published, and ACCUSES instead of staying silent', async () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});

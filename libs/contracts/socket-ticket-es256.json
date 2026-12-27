@@ -1,0 +1,10 @@
+{
+  "note": "A throwaway ES256 socket ticket, as core-service signSocketTicket signs it (type ws_ticket, sock ws, 30 s life, expiring in 2100 so it never ages). Read by chat-gateway socket_ticket.rs and by socket-ticket.spec.ts. The private key was discarded.",
+  "algorithm": "ES256",
+  "publicKeySpkiDerBase64": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEa94FwwLDM9JDEKFy9cKnbYsnIl4mknhV21K8c/l5b2lH91cRQzRHfuzwJjHx/DOFCLU5+3lrawgsuu3laM4/qg==",
+  "subject": "user-1",
+  "deviceId": "device-1",
+  "jti": "jti-contract-1",
+  "expiresAt": 4102444800,
+  "ticket": "eyJhbGciOiJFUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1c2VyLTEiLCJ0eXBlIjoid3NfdGlja2V0IiwianRpIjoianRpLWNvbnRyYWN0LTEiLCJkZXYiOiJkZXZpY2UtMSIsInNvY2siOiJ3cyIsImlhdCI6NDEwMjQ0NDc3MCwiZXhwIjo0MTAyNDQ0ODAwfQ.SoM2AHeAc4kDip4rk-pspMH8eFtIQtH-15UQyLGOevDEPrH5fD522LlTTGNMfQ6NhbMLIBFRxuaTfdo-z7Lnfw"
+}

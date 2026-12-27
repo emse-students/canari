@@ -28,8 +28,6 @@ const FIELD_LABELS: Record<PlatformFieldKey, () => string> = {
   paymentProvider: m.admin_platform_payment_provider_label,
   callsMode: m.admin_platform_calls_mode_label,
   livesMode: m.admin_platform_lives_mode_label,
-  checkpointSkipMode: m.admin_platform_checkpoint_skip_mode_label,
-  callAnswerUnlockMode: m.admin_platform_call_answer_unlock_mode_label,
   mailMode: m.admin_platform_mail_mode_label,
   groupCallsMode: m.admin_platform_group_calls_mode_label,
   callRelay: m.admin_platform_call_relay_label,
@@ -44,8 +42,6 @@ const FIELD_LABELS: Record<PlatformFieldKey, () => string> = {
 const VALUE_OPTIONS: Partial<Record<PlatformFieldKey, () => PickerOption[]>> = {
   callsMode: callsModeOptions,
   livesMode: livesModeOptions,
-  checkpointSkipMode: checkpointSkipModeOptions,
-  callAnswerUnlockMode: callAnswerUnlockModeOptions,
   mailMode: mailModeOptions,
   groupCallsMode: groupCallsModeOptions,
   callRelay: callRelayOptions,
@@ -60,11 +56,16 @@ const RETIRED_FIELD_LABELS: Record<string, () => string> = {
   liveReplaysMode: m.admin_platform_retired_live_replays_mode_label,
   // The notification-detail switch, retired 2026-12-24: every push is a wake.
   pushMode: m.admin_platform_retired_push_mode_label,
+  // The two rollout switches retired 2026-12-26: a rollout switch is removed once final for a stable.
+  checkpointSkipMode: m.admin_platform_retired_checkpoint_skip_mode_label,
+  callAnswerUnlockMode: m.admin_platform_retired_call_answer_unlock_mode_label,
 };
 
 /** The value labels of a retired setting's picker, kept so its past changes read in plain words. */
 const RETIRED_VALUE_OPTIONS: Record<string, () => PickerOption[]> = {
   pushMode: pushModeOptions,
+  checkpointSkipMode: checkpointSkipModeOptions,
+  callAnswerUnlockMode: callAnswerUnlockModeOptions,
 };
 
 function isKnownField(field: string): field is PlatformFieldKey {

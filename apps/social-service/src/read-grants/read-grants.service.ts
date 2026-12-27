@@ -2,6 +2,7 @@ import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { RedisService } from '../common/redis/redis.service';
 import { invalidatePostListCache } from '../posts/post-list-cache';
+import { assertRuleInGrid, loadGrid } from '../grid/grid';
 import type { SpaceCampus, SpaceFormation } from '../spaces/space.entity';
 import { sanitizeLog } from '../common/log.utils';
 import { userNotFoundBody } from '../common/refusal-codes';
@@ -96,6 +97,8 @@ export class ReadGrantsService {
     );
     const changed = await this.dataSource.transaction(async (manager) => {
       if (granted) {
+        // A cell the grid does not hold would be a standing grant on nothing (the foreign key refuses it too).
+        assertRuleInGrid(await loadGrid(manager), { campus, formation });
         const known = (await manager.query(`SELECT 1 FROM users WHERE id = $1`, [
           userId,
         ])) as unknown[];

@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
+  depositConfigPayload,
   earlyBirdPercentNow,
   partyPayload,
   partyReady,
@@ -79,5 +80,50 @@ describe('the editor payload', () => {
         { anonymous: true, requiresPayment: false }
       )
     ).toEqual({ maxSeatsPerAnswer: 1, earlyBirdPercent: null, earlyBirdEndsAt: null });
+  });
+});
+
+describe('the payment in two times of a form save', () => {
+  const ok = {
+    anonymous: false,
+    requiresPayment: true,
+    isPublic: false,
+    allowCashPayment: false,
+    allowOnlinePayment: true,
+    grantsCotisation: false,
+    hasAssociation: true,
+  };
+  const state = { depositEuros: 30, balanceDueAt: '2026-06-01T10:00' };
+
+  it('sends the deposit in cents and the date as an ISO instant', () => {
+    const out = depositConfigPayload(state, ok);
+    expect(out.depositCents).toBe(3000);
+    expect(out.balanceDueAt).toBe(new Date('2026-06-01T10:00').toISOString());
+  });
+
+  it.each([
+    ['anonymous', { anonymous: true }],
+    ['public', { isPublic: true }],
+    ['cash allowed', { allowCashPayment: true }],
+    ['online off', { allowOnlinePayment: false }],
+    ['cotisation', { grantsCotisation: true }],
+    ['no association', { hasAssociation: false }],
+    ['free', { requiresPayment: false }],
+  ])('clears the plan on a form that is %s', (_name, patch) => {
+    expect(depositConfigPayload(state, { ...ok, ...patch })).toEqual({
+      depositCents: null,
+      balanceDueAt: null,
+    });
+  });
+
+  it('clears a half-set plan and a deposit under the provider minimum', () => {
+    const none = { depositCents: null, balanceDueAt: null };
+    expect(depositConfigPayload({ depositEuros: 30, balanceDueAt: '' }, ok)).toEqual(none);
+    expect(
+      depositConfigPayload({ depositEuros: undefined, balanceDueAt: state.balanceDueAt }, ok)
+    ).toEqual(none);
+    expect(
+      depositConfigPayload({ depositEuros: 0.4, balanceDueAt: state.balanceDueAt }, ok)
+    ).toEqual(none);
   });
 });

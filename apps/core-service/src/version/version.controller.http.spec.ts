@@ -36,8 +36,6 @@ describe('GET /version - revalidation over real HTTP', () => {
                 groupCallsMode: 'none',
                 callRelay: 'none',
                 livesMode: 'off',
-                checkpointSkipMode: 'off',
-                callAnswerUnlockMode: 'off',
                 mailMode: 'off',
               }),
             } as never),

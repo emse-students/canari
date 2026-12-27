@@ -119,12 +119,13 @@ export const SOCKET_CAPABILITIES = [ADDRESSED_HISTORY_CAPABILITY, JOIN_ASK_CAPAB
  * The gateway socket URL, built in ONE place for both openers (web and Tauri) so the two cannot
  * declare different capabilities. Every session declares: a tab is a reader of every frame routed
  * to the device, so each one says what it applies. `redacted` is the same URL with the token masked,
- * the only form that may reach a log line.
+ * the only form that may reach a log line. A `ticket` (single-use, `socketTicket.ts`) replaces `token`.
  */
 export function gatewaySocketUrl(
   wsBase: string,
   deviceId: string,
-  token?: string
+  token?: string,
+  ticket?: string
 ): { url: string; redacted: string } {
   // `platform` and `app_version` feed the gateway's anonymous census (counts by platform and version,
   // never attached to an identity): declared here so both openers declare the same thing.
@@ -133,6 +134,14 @@ export function gatewaySocketUrl(
     `&caps=${encodeURIComponent(SOCKET_CAPABILITIES)}` +
     `&platform=${encodeURIComponent(clientPlatform())}` +
     `&app_version=${encodeURIComponent(getClientAppVersion())}`;
+  // A TICKET REPLACES THE TOKEN, never rides beside it: the URL then holds nothing that opens any
+  // other route (`socketTicket.ts`).
+  if (ticket) {
+    return {
+      url: `${base}&ticket=${encodeURIComponent(ticket)}`,
+      redacted: `${base}&ticket=***`,
+    };
+  }
   return {
     url: token ? `${base}&token=${encodeURIComponent(token)}` : base,
     redacted: token ? `${base}&token=***` : `${base} (no token)`,

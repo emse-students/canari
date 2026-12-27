@@ -19,6 +19,12 @@ measurement or a device nobody here has. None of them is waiting on an implement
 
 ### DECIDED 2026-11-07 (lead, owner's delegation): build with K=100 behind checkpoint_skip_mode, OFF; flip after the dev readings below
 
+> **2026-12-26: the switch is REMOVED** (it was `on` in production from 2026-12-14, four stables ago): K = 100 is now
+> unconditional on native mobile, `checkpointSkip.mode` is published as the constant `on` for old clients, and the
+> column is a dead column until its held drop. Native builds therefore defer from the FIRST drain (before: offline cold
+> starts and the window before the first `/api/version` answer checkpointed every drain). The text below is the measured reasoning and the protocol; where it
+> speaks of the switch or a LIVE answer, read "always on, native mobile".
+
 *The question, asked 2026-10-13: may a drain that only RECEIVED application frames skip its full checkpoint?*
 
 **ANSWERED 2026-10-18 (user): yes, but ONLY after the Mi 9T crash measurement below.** The
@@ -790,7 +796,7 @@ formation admin would turn `SPACE_FORMATIONS` / `SPACE_CAMPUSES` and the CHECK c
 schema change: one space per campus with a BDE each (today's model), or one shared space. The first keeps the
 model and costs rows; the second changes who validates and who is in an audience. The owner rated the whole admin
 *"peu utile mais on sait jamais"*; nothing is built, and the schema change is a held migration.
-ABANDONED by the owner on 2026-12-13: campus and formations stay code-managed ([closures](decisions/2026-12-13/backlog-closures-of-2026-12-13.md)).
+Abandoned on 2026-12-13, REVERSED on 2026-12-24: the admin is built ([decisions](decisions/2026-12-24/campuses-and-formations-are-data.md)).
 
 **DECIDED (owner, 2026-12-06): one space per campus, with a BDE each - today's model, no schema change for it.**
 The admin, when built, adds rows to the lists; it does not change what a space is.
@@ -806,8 +812,8 @@ does not have. Not reversible cheaply once rows exist, so it waits for the owner
 own moderation leave a trace its co-moderators read?
 
 **DECIDED (owner, 2026-12-06): YES, a journal per community that its co-moderators read** (decision 13 of
-[moderation-authority](moderation-authority.md#the-journal-and-the-notice)). Backlog:
-[a community's own moderation is journaled](backlog.d/social-spaces-audience-and-communities.md#p2---a-communitys-own-moderation-leaves-no-trace-its-co-moderators-can-read).
+[moderation-authority](moderation-authority.md#the-journal-and-the-notice)). Read by its current moderators, kept 90 days.
+BUILT 2026-12-27: [the community moderation journal](community-moderation-journal.md).
 
 ## May a call be answered without the app lock? (RESOLVED 2026-12-05, principle 1)
 

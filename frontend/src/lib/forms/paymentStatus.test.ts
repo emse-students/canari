@@ -21,6 +21,12 @@ describe('payment status labels', () => {
     expect(labels.paid_over_capacity).toBe(m.form_status_paid_over_capacity());
   });
 
+  it('names a deposit-only answer and does not colour it as settled', () => {
+    expect(statusLabel('paid_deposit')).toBe(m.form_status_paid_deposit());
+    expect(statusLabels().paid_deposit).toBe(m.form_status_paid_deposit());
+    expect(statusClass('paid_deposit')).not.toBe(statusClass('paid'));
+  });
+
   it('does not colour a payment over capacity as settled', () => {
     expect(statusClass('paid_over_capacity')).not.toBe(statusClass('paid'));
   });

@@ -2,7 +2,11 @@ import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import {
   MODERATION_ACTS,
+  HANDLED_MODERATION_RECORD_DAYS,
+  journalModerationAct,
   journalVisibleSql,
+  readCommunityJournal,
+  readJournal,
   staffCapacity,
   type ModerationAct,
 } from './moderation-journal';
@@ -207,5 +211,107 @@ describe('the journal capacity and scope fragments', () => {
     expect(sql).toContain(`j."actedAs" = 'bureau'`);
     expect(sql).not.toContain(`'platform'`);
     expect(sql).not.toContain(`'author'`);
+  });
+});
+
+describe('the community journal (owner, 2026-12-26): scoped by the community, read by its current moderators', () => {
+  /** A fake database recording every statement and answering with `answer`. */
+  function fakeDb(answer: unknown[] = []) {
+    const calls: { sql: string; params: unknown[] }[] = [];
+    return {
+      calls,
+      query: jest.fn(async (sql: string, params: unknown[] = []) => {
+        calls.push({ sql, params });
+        return answer;
+      }),
+    };
+  }
+
+  it('a community act is ONE insert carrying the community id, with no notice query, association or author place', async () => {
+    const db = fakeDb();
+    await journalModerationAct(db as never, {
+      act: 'community_message_removed',
+      capacity: 'community',
+      communityId: 'ws-1',
+      actorId: 'mod-1',
+      target: { kind: 'community_msg', id: 'msg-1', channelId: 'salon-1' },
+    });
+    // The insert alone: no place lookup before it, no bell notice after it.
+    expect(db.calls).toHaveLength(1);
+    expect(db.calls[0].sql).toContain('INSERT INTO moderation_journal');
+    expect(db.calls[0].params).toEqual([
+      'community_message_removed',
+      'community',
+      'community_msg',
+      'msg-1',
+      'salon-1',
+      null,
+      null,
+      null,
+      'mod-1',
+      null,
+      'ws-1',
+    ]);
+  });
+
+  it('refuses an entry whose capacity and community id disagree', async () => {
+    const db = fakeDb();
+    await expect(
+      journalModerationAct(db as never, {
+        act: 'nickname_cleared',
+        capacity: 'community',
+        actorId: 'mod-1',
+        target: { kind: 'user', id: 'u1' },
+      })
+    ).rejects.toThrow('go together');
+    await expect(
+      journalModerationAct(db as never, {
+        act: 'nickname_cleared',
+        capacity: 'moderator',
+        communityId: 'ws-1',
+        actorId: 'mod-1',
+        target: { kind: 'user', id: 'u1' },
+      })
+    ).rejects.toThrow('go together');
+    expect(db.calls).toEqual([]);
+  });
+
+  it("the community's read keys on the community and the window alone: no actor clause, no name join", async () => {
+    const db = fakeDb();
+    await readCommunityJournal(db as never, 'ws-1', { limit: 10, offset: 0 });
+    const { sql, params } = db.calls[0];
+    expect(sql).toContain(`j."actedAs" = 'community' AND j."placeCommunityId" = $1::uuid`);
+    expect(sql).toContain('make_interval(days => $2)');
+    // A former moderator reads nothing of his own lines: no `actorId = viewer` shortcut exists.
+    expect(sql).not.toMatch(/actorId" = \$/);
+    expect(sql).not.toMatch(/JOIN|displayName|associations/);
+    expect(params).toEqual(['ws-1', HANDLED_MODERATION_RECORD_DAYS, 10, 0]);
+  });
+
+  it('the global read never serves a community row, to a peer, an actor or the platform admin', async () => {
+    for (const isGlobalAdmin of [true, false]) {
+      const db = fakeDb();
+      await readJournal(db as never, { userId: 'u1', isGlobalAdmin }, { limit: 10, offset: 0 });
+      expect(db.calls[0].sql).toContain(`j."actedAs" <> 'community' AND`);
+    }
+  });
+});
+
+describe('the journal CHECK lists fit their columns (a value longer than its varchar fails only on PostgreSQL)', () => {
+  const migrations = join(__dirname, '..', 'migrations');
+  const sql = ['195_moderation_journal.sql', '257_community_moderation_journal.sql']
+    .map((f) => readFileSync(join(migrations, f), 'utf8'))
+    .join('\n');
+  /** The quoted literals of the CHECK on `column`, as the migrations list them. */
+  const literals = (constraint: string): string[] =>
+    [...sql.matchAll(new RegExp(`"${constraint}"[\\s\\S]*?\\)\\);?\\n`, 'g'))]
+      .flatMap((m) => [...m[0].matchAll(/'([a-z_]+)'/g)].map((l) => l[1]))
+      .filter((v) => v.length > 0);
+
+  it('every targetKind fits varchar(16), every actedAs varchar(16), every act varchar(40)', () => {
+    expect(literals('CHK_moderation_journal_target_kind').filter((v) => v.length > 16)).toEqual([]);
+    expect(literals('CHK_moderation_journal_acted_as').filter((v) => v.length > 16)).toEqual([]);
+    expect(MODERATION_ACTS.filter((a) => a.length > 40)).toEqual([]);
+    expect(literals('CHK_moderation_journal_target_kind')).toContain('community_msg');
   });
 });

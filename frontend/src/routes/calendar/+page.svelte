@@ -19,19 +19,20 @@
     listMyAssociations,
     listAssociationLinkCandidates,
     createAssociationCalendarEvent,
-    updateAssociationCalendarEvent,
-    deleteAssociationCalendarEvent,
     hasPermissionFlag,
     findBdeAssociationWithFlag,
     AssociationPermissionFlag,
     agendaSubscriptionIcsAbsoluteUrl,
     type AssociationCalendarFeedEvent,
+    type UpdateAssociationCalendarEventPayload,
     type Association,
     ensureAssociationSuperAdmin,
     getMyBdeReach,
     listEventCoOrganisers,
     getEventWriteSide,
   } from '$lib/associations/api';
+  import { saveEventEdit } from '$lib/associations/eventEditWritesOwed';
+  import { currentUserId } from '$lib/stores/userState.svelte';
   import {
     isGlobalAdmin,
     isAssociationSuperAdmin,
@@ -56,7 +57,7 @@
   import { createSubscriptionLink } from '$lib/calendar/subscriptionLink.svelte';
   import { showConfirm } from '$lib/stores/confirm.svelte';
   import { showToast } from '$lib/stores/toast.svelte';
-  import { describeApiRefusal, refusalStatus } from '$lib/utils/apiRefusal';
+  import { tapEventDelete } from '$lib/associations/eventDeleteWritesOwed';
   import Card from '$lib/components/ui/Card.svelte';
   import MonthCalendarGridRich from '$lib/components/calendar/MonthCalendarGridRich.svelte';
   import AgendaUpcoming from '$lib/components/calendar/AgendaUpcoming.svelte';
@@ -560,23 +561,19 @@
     }
     agenda.detailModalOpen = false;
     agenda.detailEvent = null;
-    try {
-      await deleteAssociationCalendarEvent(target.associationId, id);
-      await agenda.reload();
-    } catch (e) {
-      // SAID AND LOGGED, never swallowed: a delete needs the server's verdict (permissions and
-      // co-organisers), so it is not queued - the event is still in the agenda and the admin knows.
-      console.error(`[CALENDAR] delete of event ${id.slice(0, 8)} failed:`, e);
-      // THE SENTENCE FOLLOWS THE ANSWER: a refusal (403 ...) is not cured by a connection.
-      const status = refusalStatus(e);
-      showToast(
-        status === null
-          ? m.asso_calendar_delete_failed()
-          : (describeApiRefusal(status, m.asso_calendar_action_delete()) ??
-              m.asso_calendar_delete_failed_server()),
-        'error'
-      );
+    const userId = currentUserId();
+    if (!userId) {
+      console.warn(`[CALENDAR] delete of event ${id.slice(0, 8)} not taken: no signed-in account`);
+      showToast(m.asso_calendar_delete_failed(), 'error');
+      return;
     }
+    // An OWED write: kept on the device, sent now, replayed at the reconnect. The server's permission
+    // and co-organiser answers decide at replay; a refusal is told by the handler (never a silent drop).
+    const result = await tapEventDelete(userId, target);
+    console.log(`[CALENDAR] delete of event ${id.slice(0, 8)}: ${result}`);
+    if (result === 'pending') showToast(m.asso_calendar_delete_pending(), 'info');
+    // A refused delete reloads the agenda by itself (the handler tells it, and told the member).
+    if (result !== 'dropped') await agenda.reload();
   }
 
   // ── Event deposit (global admins + BDE validators) ────────────────────────
@@ -623,6 +620,8 @@
   let depositValues = $state<EventFormValues>(blankEventFormValues());
   /** Non-null when the modal is editing an existing event instead of depositing a new one. */
   let editingEventId = $state<string | null>(null);
+  /** The update payload the open edit form started from: what an owed edit is diffed against. */
+  let seedUpdate: UpdateAssociationCalendarEventPayload = {};
   /** Owning association of the event being edited, shown read-only (an event never changes owner). */
   let editingOwnerName = $state('');
 
@@ -735,6 +734,7 @@
     // Routed through the association that holds the right (`rewriteRouteOf`): the saving and the poster read it.
     const via = rewriteRouteOf(ev, proposeAssocIds) ?? ev.associationId;
     depositValues = { ...eventFormValuesFrom(ev), targetAssociationId: via };
+    seedUpdate = toUpdatePayload(depositValues, capabilities);
     poster.set(ev.imageUrl ?? null);
     depositModalOpen = true;
     // D39: the co-organisers' states arrive after the form opens; the list stays unsent until they
@@ -745,7 +745,10 @@
       () => getEventWriteSide(via, ev.id),
       () => getParticipationState(ev.id)
     );
-    if (editingEventId === ev.id) depositValues = { ...depositValues, ...fields };
+    if (editingEventId === ev.id) {
+      depositValues = { ...depositValues, ...fields };
+      seedUpdate = toUpdatePayload(depositValues, capabilities);
+    }
   }
 
   /**
@@ -756,10 +759,13 @@
     const target = values.targetAssociationId;
     if (editingEventId) {
       // The event keeps its owner, so the URL :id is the owning association.
-      await updateAssociationCalendarEvent(
+      await saveEventEdit(
+        currentUserId(),
         target,
         editingEventId,
-        toUpdatePayload(values, capabilities)
+        toUpdatePayload(values, capabilities),
+        seedUpdate,
+        values.title
       );
     } else {
       // Proposer (a platform admin once seated): posts directly on the target association. BDE validator: posts through

@@ -81,7 +81,7 @@ import { classifyIncomingDecryptError } from '../mlsDecryptError';
 import { SenderMismatchError } from '../verifiedSender';
 import { isFrameFromThisDevice } from '../ownDeviceFrame';
 import { createMlsStatePersister } from '../mlsStatePersister';
-import { receiveSkipBudgetFromServer } from '../receiveCheckpointSkip';
+import { receiveSkipBudgetForPlatform } from '../receiveCheckpointSkip';
 import { installMlsStatePersisterLifecycle } from '../mlsStatePersisterLifecycle';
 import { registerMlsStatePersister } from '../mlsStatePersisterRegistry';
 import { applyReactionFrame } from './reactionFrame';
@@ -274,14 +274,12 @@ export function setupMessageHandler(handlerDeps: MessageHandlerDeps): void {
   // And what a dev build of #2815 left behind (review of #2817): nothing reads it any more.
   forgetLegacyAdmissionFreeze(log);
 
-  // WP-CHECKPOINT-SKIP: the server's switch, read at every drain end (not once here), so a mode
-  // moved at `/admin/platform` - or the first `/api/version` answer of a cold start - reaches this
-  // session without a restart. `off` until a live answer says `on`, and 0 off native mobile; the
-  // persister logs each change. Pinned by setupMessageHandler.checkpointSkip.test.ts.
+  // WP-CHECKPOINT-SKIP: always on native mobile (the server switch was removed 2026-12-26), 0 off
+  // native mobile; read at every drain end, and the persister logs each change. Pinned by setupMessageHandler.checkpointSkip.test.ts.
   const statePersister = createMlsStatePersister({
     mlsService,
     log,
-    receiveSkipBudget: receiveSkipBudgetFromServer,
+    receiveSkipBudget: receiveSkipBudgetForPlatform,
   });
   registerMlsStatePersister(statePersister);
   installMlsStatePersisterLifecycle(statePersister);
@@ -1119,8 +1117,13 @@ async function handleWelcome(args: WelcomeArgs): Promise<boolean> {
                   let data: any = {};
                   try {
                     data = appMsg.system.data ? JSON.parse(appMsg.system.data) : {};
-                  } catch {
-                    /* noop */
+                  } catch (e) {
+                    // The live path's verdict and line: a buffered event whose payload does not
+                    // parse is handled with NO data, which every branch reads as "not for me", so
+                    // it is said instead of passing for an event nobody wanted.
+                    log(
+                      `[MLS] buffered system event '${event}' for ${joinedGroupId.slice(0, 8)}... carries unparseable data - replayed with none: ${String(e).slice(0, 120)}`
+                    );
                   }
                   const convo = deps.conversations.get(joinedGroupId);
                   if (convo) {

@@ -873,7 +873,7 @@ in `criteriaOptions.ts`, `FIRST_PROMO_YEAR` in `pricing/validate.ts` - because `
 refuses everywhere else.
 
 **A formation criterion names a formation a profile can carry** (2026-11-15). A cursus may only name
-the five of `SPACE_FORMATIONS` (D4: `Autre` is the one bucket for masters, doctorates and the rest),
+the formations of the grid (`formations` table, WP-D1b; D4: `Autre` is the one bucket for masters, doctorates and the rest),
 so any other string in a criterion - a question's `showIf`, the submit condition, a grid dimension -
 matches nobody for ever. `asFormationValues` (`pricing/validate.ts`) refuses it where it is written,
 `400 { code: 'AUDIENCE_FORMATION_UNKNOWN' }`, worded through Paraglide (`paymentRefusal.ts`). The

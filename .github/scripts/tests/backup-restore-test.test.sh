@@ -152,6 +152,18 @@ if ! grep -Eq ' -v [^ ]+:|--volume|--mount|--publish| -p [0-9]' "$CASE/docker.lo
 else
   fail "the scratch container mounts or publishes something: $(cat "$CASE/docker.log")"
 fi
+# Archives before 2026-12-26 hold media_meta.tar.gz (the legacy index): ignored, said. Newer ones do not.
+if [ "$RC" -eq 0 ] && grep -q "media_meta.tar.gz is in this archive: ignored" "$CASE/out.log"; then
+  pass "an OLD archive (with media_meta.tar.gz) restores, the member ignored with a log line"
+else
+  fail "an old archive with media_meta.tar.gz was not tolerated and logged: rc=$RC $(cat "$CASE/out.log")"
+fi
+DROP=media_meta.tar.gz run_case nomedia
+if [ "$RC" -eq 0 ] && [ "$(result status)" = ok ] && grep -q "no media_meta.tar.gz in this archive: expected" "$CASE/out.log"; then
+  pass "a NEW archive (no media_meta.tar.gz) restores, its absence expected and logged"
+else
+  fail "a new archive without media_meta.tar.gz was refused: rc=$RC $(cat "$CASE/out.log")"
+fi
 DROP=authentik_db.sql.gz run_case noauthentik MICONNECT_PG_CONTAINER=
 if [ "$RC" -eq 0 ]; then pass "an archive without Authentik passes when MICONNECT_PG_CONTAINER is set empty"; else fail "excluded Authentik demanded"; fi
 
@@ -172,8 +184,6 @@ DROP=postgres_auth_db.sql.gz run_case nodump
 must_fail "an archive with no auth_db dump" "no postgres_auth_db.sql.gz"
 DROP=authentik_db.sql.gz run_case noauth
 must_fail "an archive with no Authentik dump while one is expected" "no authentik_db.sql.gz"
-DROP=media_meta.tar.gz run_case nomedia
-must_fail "an archive with no media_meta member" "no media_meta.tar.gz"
 NO_ARCHIVE=1 run_case noarchive
 must_fail "no archive at all" "no readable canari-backup"
 run_case norun STUB_RUN_RC=1

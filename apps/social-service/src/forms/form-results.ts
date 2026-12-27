@@ -33,7 +33,7 @@ export const ANONYMOUS_MIN_ANSWERS = 5;
 
 /** Answers that are a person's answer now, as SQL on a `submissions s` row. See the header. */
 export const COUNTED_ANSWER_SQL = `(
-  s."paymentStatus" IN ('paid', 'free', 'pending_cash', 'paid_over_capacity')
+  s."paymentStatus" IN ('paid', 'paid_deposit', 'free', 'pending_cash', 'paid_over_capacity')
   OR (s."paymentStatus" IN ('pending', 'payment_due')
       AND s."paymentRequestedAt" > ${PENDING_HOLD_CUTOFF_SQL})
 )`;

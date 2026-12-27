@@ -40,9 +40,9 @@
   import { audienceRuleText } from '$lib/associations/audienceText';
   import { audienceRefusalMessage } from '$lib/associations/audienceRefusal';
   import { reachedCells, toRules, type Cell } from '$lib/associations/audienceRules';
+  import { formationsOfCampus } from '$lib/grid/campusGrid.svelte';
   import {
     CAMPUSES,
-    FORMATIONS,
     campusLabel,
     formationLabel,
     type Campus,
@@ -72,9 +72,12 @@
   const editableRules = $derived((currentRules ?? []).filter((r) => r.editable));
   let preset = $state<AudiencePreset | null>(null);
   let campus = $state<Campus | ''>('');
-  /** The CheckboxGroup binds plain strings; they are only ever `FORMATIONS` values. */
+  /** The CheckboxGroup binds plain strings; they are only ever formations of the grid. */
   let ticked = $state<string[]>([]);
-  const formations = $derived(ticked as Formation[]);
+  // A tick left over from another campus is not a couple here: only attached formations count.
+  const formations = $derived(
+    (ticked as Formation[]).filter((f) => formationsOfCampus(campus).includes(f))
+  );
   /** The `custom` preset: the pairs ticked on the grid (a global admin's, any union). */
   let cells = $state<Set<Cell>>(new Set());
 
@@ -107,8 +110,9 @@
   const campusOptions = $derived<PickerOption[]>(
     CAMPUSES.map((c) => ({ value: c, label: campusLabel(c) }))
   );
+  /** The formations attached to the chosen campus: the grid's couples, nothing else. */
   const formationOptions = $derived(
-    FORMATIONS.map((f) => ({ value: f, label: formationLabel(f) }))
+    formationsOfCampus(campus).map((f) => ({ value: f, label: formationLabel(f) }))
   );
 
   onMount(async () => {
