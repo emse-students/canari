@@ -1079,7 +1079,8 @@ carrying the ordinal (`serve #10 of this empty episode`); the other serves log a
 ends when a claim finds a package for the device again (`RepeatCounter.end`, one `[KP] ... serves
 again` line), so the next dry spell is reported afresh. No clock decides it, and the map is
 per process and bounded (a restart or an overflow only makes a device say its line again, the
-conservative direction). A peek never reaches it. The count is the witness a rate needs; it replaces
+conservative direction). Each replica of the service keeps its own map, so N replicas can print up
+to N lines per episode, the device's serve count split between them. A peek never reaches it. The count is the witness a rate needs; it replaces
 the "hourly count" first sketched, which would have needed a timer. Pinned in
 `devices.controller.static-fallback.spec.ts`.
 
