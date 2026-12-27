@@ -333,6 +333,29 @@ maybe('Pour toi against PostgreSQL (feed=foryou)', () => {
     }
   });
 
+  it('caps the first band at FOR_YOU_BAND_MAX_AGE_DAYS after a long absence, the older post ranked normally', async () => {
+    const OLD = P(30);
+    // The reader last saw the feed 60 days ago: every followed post of the window is "unseen". Fold is
+    // 10 days old (older than the cap, inside the 14-day window): it must leave band 0 but stay in the list.
+    await q(
+      `INSERT INTO user_seen_up_to ("userId", "seenUpTo") VALUES ('v', now() - interval '60 days')`
+    );
+    await q(
+      `INSERT INTO posts (id, "authorId", markdown, "publishedAt", "createdAt")
+         VALUES ($1, 'f', '', now() - interval '10 days', now() - interval '10 days')`,
+      [OLD]
+    );
+    try {
+      const all = names(await rows('foryou')).map((n) => (n === OLD ? 'Fold' : n));
+      // Band 0: the posts under 7 days (2 and 3 days old included), by score; then the suggestion; then
+      // Fold, ranked normally in band 2 although unseen; then the tail.
+      expect(all).toEqual(['F1', 'F3', 'F2', 'F4', 'Tb', 'Ta', 'S1', 'Fold', 'F6', 'F5']);
+    } finally {
+      await q(`DELETE FROM posts WHERE id = $1`, [OLD]);
+      await q(`DELETE FROM user_seen_up_to`);
+    }
+  });
+
   it('moves the seen-up-to date forward only, and never past the database clock', async () => {
     const seen = new SeenUpToService(ds);
     const now = Date.now();
