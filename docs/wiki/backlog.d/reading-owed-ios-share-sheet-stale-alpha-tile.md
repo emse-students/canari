@@ -1,6 +1,8 @@
 ## P2 - Reading owed - iOS: no "Canari Test Alpha" tile in the share sheet after Alpha signs out
 
-target: 1.12.4
+target: 1.12.5
+
+_2026-12-27: moved to `1.12.5` owner, 2026-12-27: "Reporter encore à la 1.12.5" (the bench iPhone is not detected). Not a regression._
 
 Deferred from 1.12.3 (owner, 2026-12-23): the bench iPhone was not reachable over USB; not a regression.
 

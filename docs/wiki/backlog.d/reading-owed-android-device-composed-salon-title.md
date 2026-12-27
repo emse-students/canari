@@ -1,6 +1,8 @@
 ## P2 - Reading owed - the salon push named from the sealed copy on the phone (Android, and iOS since PR 4)
 
-target: 1.12.4
+target: 1.12.5
+
+_2026-12-27: moved to `1.12.5` by the lead: the reading needs `PUSH_DEVICE_COMPOSED_TITLES=1` in the dev host's env file, which the deploy account owns and the lead's account cannot write; the switch stays off on production meanwhile. Not a regression._
 
 reading-bucket: E
 reading-when: next-alpha
