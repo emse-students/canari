@@ -889,18 +889,17 @@ describe('an unclean end is reported at the next boot', () => {
     await appLog.flushAppLog();
     await nextProcess();
 
+    // The shell answers LATER, settled by hand once the boot is under way (no timer).
+    let answer: (verdict: string) => void = () => {};
     (window as unknown as { canariProcessExit: { take(): Promise<string> } }).canariProcessExit = {
-      take: () =>
-        new Promise((resolve) =>
-          setTimeout(
-            () => resolve('{"inFront":false,"reason":"low-memory","importance":"cached"}'),
-            5
-          )
-        ),
+      take: () => new Promise<string>((resolve) => (answer = resolve)),
     };
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const info = vi.spyOn(console, 'info').mockImplementation(() => {});
     appLog.installAppLogFlushTriggers();
+    await appLog.flushAppLog();
+    expect(info).not.toHaveBeenCalledWith(expect.stringContaining('ended'));
+    answer('{"inFront":false,"reason":"low-memory","importance":"cached"}');
     await vi.waitFor(() =>
       expect(info).toHaveBeenCalledWith(expect.stringContaining('ended in the background'))
     );
