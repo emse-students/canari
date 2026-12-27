@@ -1,3 +1,0 @@
-### Added - the merged alumnus gets a push, and the photo invite skips a person MiGallery refuses
-
-The notice an alumnus gets when an admin's merge completes is now also a content-free push (`social_alumni_merge_done`, builds from 1.12.4, native strings on Android and iOS). The profile-photo invite is hidden when MiGallery's Alumni gate refuses the person, from their MiConnect facts cached by durable state, never a TTL; unreadable facts show the invite and log an error. See [mobile](docs/wiki/frontend/mobile.md) and [guided-help](docs/wiki/frontend/guided-help.md#the-profile-photo-prompt-owner-2026-11-07). The native half is compiled only by the store builds.

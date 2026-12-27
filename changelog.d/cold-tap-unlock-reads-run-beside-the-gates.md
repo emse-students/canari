@@ -1,3 +1,0 @@
-### Changed - a killed-app notification tap reads the biometric preferences beside the two gates, not after them
-
-On Android the cold start asked the unsettled-reset check, the call-answer check, the biometric flag and the prompt cadence one after the other. The flag and the cadence now start with the first two and are consumed afterwards; the keystore and the vault are still read after the gates. `[UNLOCK_FACTS]` says how early the answers were ready ([notification-to-conversation-latency](docs/wiki/frontend/notification-to-conversation-latency.md#the-unlock-reads-run-beside-the-gates-2026-12-26-reading-owed)).
