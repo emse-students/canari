@@ -812,8 +812,8 @@ does not have. Not reversible cheaply once rows exist, so it waits for the owner
 own moderation leave a trace its co-moderators read?
 
 **DECIDED (owner, 2026-12-06): YES, a journal per community that its co-moderators read** (decision 13 of
-[moderation-authority](moderation-authority.md#the-journal-and-the-notice)). Backlog:
-[a community's own moderation is journaled](backlog.d/social-spaces-audience-and-communities.md#p2---a-communitys-own-moderation-leaves-no-trace-its-co-moderators-can-read).
+[moderation-authority](moderation-authority.md#the-journal-and-the-notice)). Read by its current moderators, kept 90 days.
+BUILT 2026-12-27: [the community moderation journal](community-moderation-journal.md).
 
 ## May a call be answered without the app lock? (RESOLVED 2026-12-05, principle 1)
 

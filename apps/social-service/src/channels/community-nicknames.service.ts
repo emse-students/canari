@@ -183,6 +183,18 @@ export class CommunityNicknamesService {
     const rows = await this.writeNickname(workspaceId, actor, target, normalized.value, {
       // A moderator's write replaces the version a report may name: those reports are handled.
       reviewReportsOnReplaced: moderating,
+      // A moderator's CLEAR of another member's name is an act its co-moderators read (owner,
+      // 2026-12-06); a member clearing their own name, and a set, are not moderation acts.
+      journal:
+        moderating && actor !== target && normalized.value === null
+          ? {
+              act: 'nickname_cleared',
+              capacity: 'community',
+              communityId: workspaceId,
+              actorId: actor,
+              target: { kind: 'user', id: target },
+            }
+          : undefined,
     });
     if (!rows?.[0]) {
       // The target left between the read above and this write: the membership is gone, and the
@@ -217,15 +229,20 @@ export class CommunityNicknamesService {
     opts: {
       reviewReportsOnReplaced: boolean;
       onlyIfReported?: string;
-      /** The platform admin's clear is an act its peers read (decision 13), journaled in this write. */
+      /**
+       * The clear is an act its peers read, journaled in this write: the platform admin's (decision 13)
+       * or a community moderator's (`community` capacity, read only by that community's moderators).
+       */
       journal?: JournalEntry;
     }
   ): Promise<NicknameRow[] | null> {
     return this.memberRepo.manager.transaction(async (tx) => {
-      await tx.query(
-        `SELECT 1 FROM channel_members WHERE "workspaceId" = $1 AND "userId" = $2 FOR UPDATE`,
+      const locked: { nickname: string | null }[] = await tx.query(
+        `SELECT nickname FROM channel_members WHERE "workspaceId" = $1 AND "userId" = $2 FOR UPDATE`,
         [workspaceId, target]
       );
+      // The nickname shown when the write took the lock: a clear of nothing is no act to journal.
+      const hadNickname = locked[0]?.nickname != null;
       if (opts.onlyIfReported) {
         // THE CLEAR OF A REPORTED VERSION IS CONDITIONAL, decided UNDER THE ROW LOCK: the version the
         // report names must still be the one shown, and the report still pending. A replace that
@@ -265,9 +282,18 @@ export class CommunityNicknamesService {
           RETURNING id::text, "userId", nickname, "nicknameSetBy", "nicknameSetAt"`,
         [workspaceId, target, value, actor]
       );
-      if (opts.journal) await journalModerationAct(tx, opts.journal);
       // node-postgres answers an UPDATE ... RETURNING through TypeORM as [rows, count].
-      return (Array.isArray(updated[0]) ? updated[0] : updated) as NicknameRow[];
+      const written = (Array.isArray(updated[0]) ? updated[0] : updated) as NicknameRow[];
+      // Journaled only when the write really cleared a name: the target may have left between the
+      // caller's read and this lock (no row updated), or have no nickname left to clear.
+      if (opts.journal && written.length > 0 && hadNickname) {
+        await journalModerationAct(tx, opts.journal);
+      } else if (opts.journal) {
+        this.logger.log(
+          `[NICKNAME] workspace=${workspaceId} target=${target.slice(0, 8)}: nothing cleared (rows=${written.length} hadNickname=${hadNickname}) - not journaled`
+        );
+      }
+      return written;
     });
   }
 

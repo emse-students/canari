@@ -13,7 +13,7 @@ Two points were left open and are now answered, each by the recommended option:
 2. **Retention: 90 days**, by the same weekly purge as the spaces journal (`purgeModerationJournal`,
    `HANDLED_MODERATION_RECORD_DAYS`, [moderation-and-blocking](../../moderation-and-blocking.md#the-moderation-journal-decision-13)).
 
-Build (migration 251, held for the owner's approval line): widen the journal's CHECKs with a community place
+Build (migration 257 - 251 was taken by another change; built 2026-12-27, [the page](../../community-moderation-journal.md)): widen the journal's CHECKs with a community place
 kind and its acts, add the place column, extend `journalVisibleSql` with a fourth peer set (the community's
 current moderators), and write the row in the act's own transaction through `journalModerationAct`. Planned in
 [the entry](../../backlog.d/social-spaces-audience-and-communities.md).
