@@ -1,26 +1,14 @@
-import type { Logger } from '@nestjs/common';
-import type { EntityManager } from 'typeorm';
-
 /**
- * Whether this estate lets a GROUP call start - the switch of WP-GC2 (2026-11-13).
+ * The constants of a GROUP call: the mesh seat caps and the group-call versions a build declares.
  *
- * `platform_config.group_calls_mode` is owned by core-service (migration
- * `022_platform_config_group_calls_mode.sql`, edited at `/admin/platform`) and READ here, as
- * `readCallsMode` reads `calls_mode`: enforced where a call starts, never cached.
- *
- * - `off` (the default): `initiate` for a conversation of more than two members answers 403
- *   `GROUP_CALLS_DISABLED`. A 1:1 call is untouched.
- * - `mesh`: a group call goes peer to peer, every participant holding one connection per other one,
- *   up to {@link MESH_SEATS_AUDIO} participants in audio and {@link MESH_SEATS_VIDEO} in video (owner
- *   decision D-A, 2026-10-31). The cap is signed into the room token (`max_seats`) and call-service
- *   refuses the user past it.
- *
- * `calls_mode = off` still closes every call, group ones included: `assertCallsOpen` runs first.
+ * Group calls are always open on the peer-to-peer mesh (the `platform_config.group_calls_mode` switch
+ * was removed on 2026-12-27, it had been `mesh` in production since 2026-12-14): `initiate` for a
+ * conversation of more than two members goes peer to peer, every participant holding one connection
+ * per other one, up to {@link MESH_SEATS_AUDIO} participants in audio and {@link MESH_SEATS_VIDEO} in
+ * video (owner decision D-A, 2026-10-31). The cap is signed into the room token (`max_seats`) and
+ * call-service refuses the user past it. `calls_mode = off` still closes every call, group ones
+ * included: `assertCallsOpen` runs first.
  */
-export type GroupCallsMode = 'off' | 'mesh';
-
-/** The two values, the same list as the column's CHECK (asserted across every copy). */
-export const GROUP_CALLS_MODES: readonly GroupCallsMode[] = ['off', 'mesh'];
 
 /** The mesh cap of an AUDIO group call: the owner's D-A, where the uplink and ICE cost start to matter. */
 export const MESH_SEATS_AUDIO = 4;
@@ -69,29 +57,4 @@ export function parseGroupCallVersion(declared: unknown): { version: number; mal
     return { version: Math.min(Number(declared), GROUP_CALL_SFU_VERSION), malformed: false };
   }
   return { version: 0, malformed: true };
-}
-
-/**
- * The mode as the database holds it RIGHT NOW. An absent row reads `off` and logs at ERROR (a
- * missing row is a defect, a closed switch a decision); an unknown value THROWS - a switch that
- * cannot be read is not read as open.
- */
-export async function readGroupCallsMode(
-  manager: EntityManager,
-  logger: Logger
-): Promise<GroupCallsMode> {
-  const rows: { group_calls_mode?: unknown }[] = await manager.query(
-    `SELECT group_calls_mode FROM platform_config WHERE id = 1 LIMIT 1`
-  );
-  if (rows.length === 0) {
-    logger.error(
-      '[call] platform_config row 1 is MISSING - group calls read as off (has core-service booted against this database?)'
-    );
-    return 'off';
-  }
-  const value = rows[0]?.group_calls_mode;
-  if (typeof value === 'string' && (GROUP_CALLS_MODES as readonly string[]).includes(value)) {
-    return value as GroupCallsMode;
-  }
-  throw new Error(`platform_config.group_calls_mode holds an unknown value: ${String(value)}`);
 }

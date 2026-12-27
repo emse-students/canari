@@ -130,7 +130,7 @@
     groupCallsAvailable,
     groupCallVideoAvailable,
   } from '$lib/utils/callsAvailability';
-  import { serverCallsMode, serverGroupCallsMode } from '$lib/stores/appVersionCheck.svelte';
+  import { serverCallsMode } from '$lib/stores/appVersionCheck.svelte';
   import type {
     AddMessageToChatOptions,
     ChatMessage,
@@ -1911,8 +1911,8 @@
 
   /**
    * The kind of conversation on screen, for its call buttons: a one-to-one DM calls whenever calls
-   * are open; a GROUP conversation calls only when the server runs group calls on the peer-to-peer
-   * mesh (WP-GC2, `serverGroupCallsMode`). A community channel has no call.
+   * are open; a GROUP conversation calls on the peer-to-peer mesh whenever calls are open (WP-GC2).
+   * A community channel has no call.
    */
   let selectedType = $derived(
     convs.selectedContact
@@ -1922,13 +1922,12 @@
   let canStartAudioCall = $derived(
     selectedType === 'direct'
       ? callsAvailable(serverCallsMode())
-      : selectedType === 'group' && groupCallsAvailable(serverCallsMode(), serverGroupCallsMode())
+      : selectedType === 'group' && groupCallsAvailable(serverCallsMode())
   );
   let canStartVideoCall = $derived(
     selectedType === 'direct'
       ? callVideoAvailable(serverCallsMode())
-      : selectedType === 'group' &&
-          groupCallVideoAvailable(serverCallsMode(), serverGroupCallsMode())
+      : selectedType === 'group' && groupCallVideoAvailable(serverCallsMode())
   );
 
   /** Starts a voice or video call in the conversation on screen: a DM, or a group (WP-GC2). */

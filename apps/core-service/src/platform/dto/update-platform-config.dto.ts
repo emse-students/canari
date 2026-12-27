@@ -14,13 +14,11 @@ import { RETENTION_SETTINGS, type RetentionKey } from '../retention';
 import {
   CALLS_MODES,
   CALL_RELAYS,
-  GROUP_CALLS_MODES,
   MEDIA_MAX_MB,
   LIVES_MODES,
   MAIL_MODES,
   type CallRelay,
   type CallsMode,
-  type GroupCallsMode,
   type LivesMode,
   type MailMode,
 } from '../entities/platform-config.entity';
@@ -68,11 +66,6 @@ export class UpdatePlatformConfigDto {
   @IsOptional()
   @IsIn(MAIL_MODES)
   mailMode?: MailMode;
-
-  /** The group calls switch: `off` refuses every group call, `mesh` allows peer-to-peer ones up to the cap. */
-  @IsOptional()
-  @IsIn(GROUP_CALLS_MODES)
-  groupCallsMode?: GroupCallsMode;
 
   /**
    * Which relay carries a group call: `none` (the mesh only), `call-service` (our SFU) or

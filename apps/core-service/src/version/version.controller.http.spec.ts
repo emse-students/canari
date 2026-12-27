@@ -33,7 +33,6 @@ describe('GET /version - revalidation over real HTTP', () => {
                 maintenanceEnabled: state.maintenanceEnabled,
                 maintenanceMessage: null,
                 callsMode: 'off',
-                groupCallsMode: 'none',
                 callRelay: 'none',
                 livesMode: 'off',
                 mailMode: 'off',

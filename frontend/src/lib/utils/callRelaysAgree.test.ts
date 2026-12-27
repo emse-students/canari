@@ -5,8 +5,8 @@ import { describe, expect, it } from 'vitest';
 import { CALL_RELAYS } from './appVersion';
 
 /**
- * THE CALL RELAY IS SPELLED IN FIVE PLACES (the CHECK now in migration 026), AND THEY MUST SPELL IT THE SAME - the reasoning of
- * `groupCallsModesAgree.test.ts`: the SQL CHECK decides what the column may hold, core's entity what
+ * THE CALL RELAY IS SPELLED IN FIVE PLACES (the CHECK now in migration 026), AND THEY MUST SPELL IT THE SAME - the reasoning:
+ * the SQL CHECK decides what the column may hold, core's entity what
  * the admin route accepts, chat-delivery's reader what `initiate` acts on, this client's list what
  * it reads, and the admin page what it offers. Read as TEXT, since three copies live in other packages.
  */

@@ -50,8 +50,8 @@ door onto the same lock (`utils/add-lock.ts`). Both doors check the group with `
 
 **Kill switch.** `initiate`, `room-token`, `ring` and `ice-servers` read `platform_config.calls_mode`
 (core-service's row, plain SQL, on every request, never cached): `off` answers `403 CALLS_DISABLED`,
-`audio` answers a video ring `403 CALLS_VIDEO_DISABLED`. A group call also needs
-`group_calls_mode` open (`403 GROUP_CALLS_DISABLED`). `ring-end`, `presence` and `sibling-status` are never gated.
+`audio` answers a video ring `403 CALLS_VIDEO_DISABLED`. A group call has no switch of its own since
+2026-12-27 (`403 GROUP_CALLS_DISABLED` is no longer raised). `ring-end`, `presence` and `sibling-status` are never gated.
 
 **Sibling status.** A presence claim is believed only while its claimant device's gateway presence key
 `user:online:<user>:<device>` exists and the call it names still has its room binding. A claim whose

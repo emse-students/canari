@@ -7,7 +7,6 @@ import type {
   CallsMode,
   LivesMode,
   MailMode,
-  GroupCallsMode,
   CallRelay,
 } from '../platform/entities/platform-config.entity';
 
@@ -35,12 +34,12 @@ export type AppVersionResponse = {
   calls: {
     mode: CallsMode;
     /**
-     * The group calls switch (`platform_config.group_calls_mode`): `mesh` lets a group conversation
-     * call peer to peer (4 in audio, 3 in video). ENFORCED BY CHAT-DELIVERY-SERVICE at `initiate`
-     * (403 `GROUP_CALLS_DISABLED`); a client reads it to hide the control, and reads an absent or
-     * unknown value as `off`. `mode = off` still closes everything.
+     * LEGACY SHIM (docs/wiki/legacy-compatibility.md): the group calls switch was removed (2026-12-27),
+     * a group conversation always calls peer to peer (4 in audio, 3 in video), and every client up to
+     * `1.12.3` reads an absent or unknown value as `off` and hides the group call control. So it is
+     * published as the constant `mesh` until the floor passes the last client that reads it.
      */
-    groupMode: GroupCallsMode;
+    groupMode: 'mesh';
     /**
      * Which relay carries a group call (`platform_config.call_relay`, WP-GC4): `none` - the mesh,
      * refused past its cap; `call-service` - our SFU, from the start. ENFORCED BY
@@ -229,7 +228,7 @@ export class VersionService {
       },
       calls: {
         mode: platform.callsMode,
-        groupMode: platform.groupCallsMode,
+        groupMode: 'mesh',
         relay: platform.callRelay,
       },
       lives: { mode: platform.livesMode },

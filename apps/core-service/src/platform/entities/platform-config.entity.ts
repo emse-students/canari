@@ -92,8 +92,10 @@ export class PlatformConfig {
   mailMode!: MailMode;
 
   /**
-   * Whether a group conversation may hold a call (migration 022). Read by chat-delivery-service at
-   * `initiate`; published by `GET /api/version` as `calls.groupMode`. `calls_mode = off` still wins.
+   * DEAD COLUMN (migration 022): the group-calls switch was removed on 2026-12-27 and NOTHING reads or
+   * writes it any more - a group call is always open on the mesh. It stays mapped, and in the
+   * database, only so that an image older than this change keeps working; the drop is
+   * docs/wiki/backlog.d/drop-group-calls-mode-column.md. Never use it.
    */
   @Column({
     name: 'group_calls_mode',
@@ -101,7 +103,7 @@ export class PlatformConfig {
     length: 16,
     default: 'off',
   })
-  groupCallsMode!: GroupCallsMode;
+  groupCallsMode?: string;
 
   /**
    * What chat-delivery-service's commit gate does with an external commit by a user holding no leaf
@@ -210,17 +212,6 @@ export type MailMode = 'off' | 'on';
 
 /** Every {@link MailMode}, for the DTO's validation. */
 export const MAIL_MODES: readonly MailMode[] = ['off', 'on'];
-
-/**
- * Whether a group conversation may hold a call (owner decision D-A). `off` refuses every group
- * `initiate` (403 `GROUP_CALLS_DISABLED`); `mesh` allows peer-to-peer group calls up to 4 participants
- * in audio and 3 in video. Read by chat-delivery-service at `initiate`, held together with the column's
- * CHECK and the frontend by `groupCallsModesAgree.test.ts`. `callsMode = off` still closes everything.
- */
-export type GroupCallsMode = 'off' | 'mesh';
-
-/** Every {@link GroupCallsMode}, for the DTO's validation. */
-export const GROUP_CALLS_MODES: readonly GroupCallsMode[] = ['off', 'mesh'];
 
 /**
  * Which relay carries a group call (owner decision D2). `none`: the mesh, and the participant past

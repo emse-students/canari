@@ -82,7 +82,6 @@ describe('parseServerVersionInfo', () => {
       minClientVersion: '1.0.0',
       maintenance: { enabled: true, message: 'Pause' },
       callsMode: 'off',
-      groupCallsMode: 'off',
       callRelay: 'none',
       livesMode: 'off',
       mailMode: 'off',
@@ -180,6 +179,16 @@ describe('parseServerVersionInfo', () => {
     expect(serverVersionInfoToWire(info!)).not.toHaveProperty('callAnswerUnlock');
   });
 
+  it('ignores the removed calls.groupMode field a server still publishes (legacy shim)', () => {
+    const info = parseServerVersionInfo({
+      version: '1.2.3',
+      calls: { mode: 'audio', groupMode: 'mesh' },
+    });
+    expect(info).not.toHaveProperty('groupCallsMode');
+    expect(info?.callsMode).toBe('audio');
+    expect(serverVersionInfoToWire(info!).calls).not.toHaveProperty('groupMode');
+  });
+
   it.each(['off', 'on'] as const)('survives the cache round trip with lives %s', (mode) => {
     const info = parseServerVersionInfo({
       version: '1.2.3',
@@ -205,7 +214,6 @@ describe('buildAppVersionCheckResult', () => {
       minClientVersion: '0.0.0',
       maintenance: { enabled: false, message: null },
       callsMode: 'audio',
-      groupCallsMode: 'mesh',
       callRelay: 'none',
       livesMode: 'on',
       mailMode: 'off',
@@ -228,7 +236,6 @@ describe('buildAppVersionCheckResult', () => {
       minClientVersion: '99.99.99',
       maintenance: { enabled: false, message: null },
       callsMode: 'off',
-      groupCallsMode: 'off',
       callRelay: 'none',
       livesMode: 'off',
       mailMode: 'off',
@@ -302,7 +309,6 @@ describe('fetchServerAppVersionReliable', () => {
       minClientVersion: '1.0.0',
       maintenance: { enabled: false, message: null },
       callsMode: 'off',
-      groupCallsMode: 'off',
       callRelay: 'none',
       livesMode: 'off',
       mailMode: 'off',
@@ -481,31 +487,6 @@ describe('the mail switch of /api/version', () => {
     const cached = JSON.parse(JSON.stringify(serverVersionInfoToWire(info!))) as unknown;
     expect(parseServerVersionInfo(cached)).toEqual(info);
     expect(info?.mailMode).toBe('on');
-  });
-});
-
-describe('the group calls switch of /api/version (calls.groupMode)', () => {
-  it.each(['off', 'mesh'] as const)('reads %s', (mode) => {
-    expect(
-      parseServerVersionInfo({ version: '1.2.3', calls: { mode: 'audio_video', groupMode: mode } })
-        ?.groupCallsMode
-    ).toBe(mode);
-  });
-  it.each([undefined, 'mesh', { mode: 'audio' }, { groupMode: 'MESH' }, { groupMode: true }])(
-    'reads %j as CLOSED - a switch that cannot be read fails closed',
-    (raw) => {
-      expect(parseServerVersionInfo({ version: '1.2.3', calls: raw })?.groupCallsMode).toBe('off');
-    }
-  );
-  it('survives the cache round trip', () => {
-    const info = parseServerVersionInfo({
-      version: '1.2.3',
-      calls: { mode: 'audio', groupMode: 'mesh' },
-    });
-    const cached = JSON.parse(JSON.stringify(serverVersionInfoToWire(info!))) as unknown;
-    expect(parseServerVersionInfo(cached)).toEqual(info);
-    expect(info?.groupCallsMode).toBe('mesh');
-    expect(info?.callsMode).toBe('audio');
   });
 });
 

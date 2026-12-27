@@ -60,12 +60,8 @@ interface PlatformEntry {
 
 /** The "off" values that count as a closed feature on the hub line. */
 function closedFeatures(c: PlatformConfig): number {
-  return [
-    c.callsMode === 'off',
-    c.groupCallsMode === 'off',
-    c.livesMode === 'off',
-    c.mailMode === 'off',
-  ].filter(Boolean).length;
+  return [c.callsMode === 'off', c.livesMode === 'off', c.mailMode === 'off'].filter(Boolean)
+    .length;
 }
 
 /** Every entry, in the order of its group. */

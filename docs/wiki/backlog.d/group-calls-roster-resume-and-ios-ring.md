@@ -33,12 +33,12 @@ Left is the SFU part, in order, before `call_relay = cloudflare` can be read on 
    wrongly (a caller alone at join, then two answer: the caller's hang-up ends the call for everyone) and a
    late joiner is never pulled by those seated. Also missing: the `sfu` flavour, a camera turned on mid-call,
    the video-quality ladder on a relay call, and the "reconnecting" state plus ICE restart for relay calls
-   (`updateReconnecting` reads only `legs`). **Do not flip `groupCallVersion` 3 or `group_calls_mode=cloudflare`
+   (`updateReconnecting` reads only `legs`). **Do not flip `groupCallVersion` 3 or `call_relay=cloudflare`
    before item 2 lands.**
 2. **The roster announcement** the proxy does not send: a participant that pushed tells the room (a new
    signal type on the conversation's own channel) so the others call `syncRoster()`; a join also syncs. No timer.
-3. **Deploy-order gate (mesh version 2):** `group_calls_mode` opens only after the server carrying mesh
-   version 2 is deployed on that estate (an old server reads a v2 client as SFU v2 and signs it a relay
+3. **Deploy-order gate (mesh version 2):** group calls have no switch since 2026-12-27, so the server carrying mesh
+   version 2 must be deployed on an estate before any client of this wire reaches it (an old server reads a v2 client as SFU v2 and signs it a relay
    token); check `SELECT "groupCallVersion", count(*) FROM push_token GROUP BY 1;` first.
 4. **`groupCallVersion` 3** (`GROUP_CALL_SFU_VERSION`; the client's `GROUP_CALL_VERSION` is the mesh's 2),
    only once 1 and 2 pass their tests.

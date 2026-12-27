@@ -16,7 +16,7 @@ items were kept; measurements, narratives and per-alpha lists were cut). Source 
 >   clients hide every call control when it says `off`; a dev build shows calls whatever the server says.
 > - **Video**: `CALLS_VIDEO_ENABLED = CALLS_ENABLED` since #2711; production answers `audio_video` (read 2026-11-02).
 > - **The native ring** (`CALLS_NATIVE_RING_COMPILED = true`, #2727): a closed or locked phone rings full screen.
-> - **Group calls** (`group_calls_mode`) stay OFF in production; the deploy-order gate is in [the key rollover](calls-group-key-rollover.md).
+> - **Group calls** are always open on the mesh (the `group_calls_mode` switch was removed 2026-12-27, `mesh` in production since 2026-12-14); the deploy-order history is in [the key rollover](calls-group-key-rollover.md).
 > - **Never infer a store, a version or a switch from a line here**: `GET /api/version` shows the mode, `gh release list` the shipped version.
 >
 > History: the whole surface was held off from 0.14.15 to 1.4.x (`CALLS_ENABLED = false`) because none of it had run and App Review

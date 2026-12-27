@@ -27,7 +27,7 @@ survive the split.
 | 3 | Payment provider (`lydia` or disabled) | all payments go through it, at once | setting + emergency | rare | same |
 | 4 | "Remettre en vente les produits retenus" | releases shop items held while payments were off | one-off action | rare, after 3 | `POST .../release-withheld-products` |
 | 5 | Calls (off / audio / audio + video) | opens or shuts calls | rollout switch / kill switch | rare | same |
-| 6 | Group calls (off / mesh) | group calls, peer to peer | rollout switch | rare | same |
+| 6 | Group calls (off / mesh) - REMOVED 2026-12-27 | group calls, peer to peer | rollout switch | rare | same |
 | 7 | Group call relay (none / our server / Cloudflare) | where group media goes | rollout switch | rare | same |
 | 8 | Lives (off / on) | opens lives | rollout switch / kill switch | rare | same |
 | 9 | Live replays (off / on) - REMOVED 2026-12-24 | keeps a live as a replay | rollout switch | rare | same |
@@ -61,6 +61,7 @@ Save button: a maintenance toggle and a retention duration share a button.
 **Obsolete or soon obsolete.** Each of these is a switch whose feature shipped; its value must be
 read from `GET /api/version` and the admin journal BEFORE removal, never inferred from this page:
 - Checkpoint skip and call answer without the app lock (rows 11 and 12 of the first inventory): REMOVED 2026-12-26, both `on` in production since 2026-12-14 and four stables shipped since (1.12.0 to 1.12.3); the columns stay as dead columns until [their held drop](../backlog.d/drop-answer-unlock-checkpoint-skip-columns.md).
+- Group calls (row 6): REMOVED 2026-12-27, `mesh` in production since 2026-12-14 and four stables shipped since (1.12.0 to 1.12.3); the column stays as a dead column until [its held drop](../backlog.d/drop-group-calls-mode-column.md). The group call relay (7) stays: a real configuration with work left.
 - Live replays (9): REMOVED 2026-12-24; it was turned `on` in production on 2026-11-19 ([live-replays](../live-replays.md));
   nothing else depends on `off` except the kill-switch value.
 - Lives (8) and Calls (5): shipped, but a live or a call can pour load on the host, so they stay as
