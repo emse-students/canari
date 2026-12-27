@@ -110,7 +110,14 @@ maybe('one agenda event by id against PostgreSQL', () => {
         [id, name, name.toLowerCase().replace(/ /g, '-')]
       );
     }
-    for (const file of ['071_spaces.sql', '078_read_grants.sql', '132_read_grant_readers.sql']) {
+    // 249 and 250 are the tables every agenda read asks (the registration marker), as production has them.
+    for (const file of [
+      '071_spaces.sql',
+      '078_read_grants.sql',
+      '132_read_grant_readers.sql',
+      '249_calendar_event_recurrence.sql',
+      '250_event_participation.sql',
+    ]) {
       await q(migration(file));
     }
     // 071 gave every association (ICM, saint-etienne); G is the whole Gardanne campus.

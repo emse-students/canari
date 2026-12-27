@@ -181,6 +181,9 @@ maybe('the agenda subscription link against PostgreSQL (migration 173)', () => {
       '078_read_grants.sql',
       '132_read_grant_readers.sql',
       '173_agenda_subscriptions.sql',
+      // The tables every agenda read asks for its registration markers, as production has them.
+      '249_calendar_event_recurrence.sql',
+      '250_event_participation.sql',
     ]) {
       await q(migration(file));
     }
