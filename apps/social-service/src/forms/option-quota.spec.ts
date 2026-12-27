@@ -110,6 +110,9 @@ describe('a menu per guest: the places an answer takes', () => {
     expect(placesTakenBy(each, { q1: ['a', 'a'] }, 3)).toBe(3);
     expect(placesTakenBy(each, { q1: ['a', 'a', 'a', 'a'] }, 3)).toBe(3);
     expect(placesTakenBy(each, { q1: ['b', 'b'] }, 3)).toBe(0);
+    // A list holding a non-string is not complete: whole party per distinct string option.
+    expect(placesTakenBy(each, { q1: ['a', 3, 'b'] }, 3)).toBe(3);
+    expect(placesTakenBy(each, { q1: ['b', null, 'b'] }, 3)).toBe(0);
     // Complete: per element.
     expect(placesTakenBy(each, { q1: ['a', 'a', 'b'] }, 3)).toBe(2);
   });
@@ -144,12 +147,18 @@ describe('a menu per guest: the places an answer takes', () => {
     // 2 taken + 2 guests > 3
     expect(full.map((o) => o.optionId)).toEqual(['a']);
     // The SQL is the same rule: a list element on a seat-list question is one place, a string is `seats`.
-    expect(OPTION_PICKS_SQL).toContain(
-      "jsonb_typeof(a.val) = 'array' AND a.item_id = ANY($4::text[])"
-    );
-    expect(OPTION_PICKS_SQL).toContain('AND jsonb_array_length(a.val) = s.seats THEN count(*)');
+    expect(OPTION_PICKS_SQL).toContain('a.item_id = ANY($4::text[])');
+    // The length test sits INSIDE the array branch: AND order is not guaranteed in PostgreSQL.
+    expect(OPTION_PICKS_SQL).toContain("CASE WHEN jsonb_typeof(a.val) = 'array' THEN");
+    expect(OPTION_PICKS_SQL).toContain('AND jsonb_array_length(a.val) = s.seats');
+    expect(OPTION_PICKS_SQL).not.toMatch(/jsonb_typeof\(a\.val\) = 'array'\s+AND/);
+    // Only string elements are picks, in the SQL as in `pickedIds`.
+    expect(OPTION_PICKS_SQL).toContain("AND jsonb_typeof(v.elem) = 'string'");
+    expect(OPTION_PICKS_SQL).toContain("jsonb_typeof(e) <> 'string'");
     expect(OPTION_PICKS_SQL).toContain('ELSE s.seats END AS w');
-    expect(OPTION_PICKS_SQL).toContain('GROUP BY s.id, a.item_id, a.val, v.value, s.seats');
+    expect(OPTION_PICKS_SQL).toContain(
+      "GROUP BY s.id, a.item_id, a.val, (v.elem #>> '{}'), s.seats"
+    );
   });
 
   it('lets a party fit when its guests take fewer places than its seats', async () => {
