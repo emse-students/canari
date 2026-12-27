@@ -161,6 +161,7 @@ jobs:
           APP_URL: ${{ secrets.BASE_URL }}
           IDP_URL: ${{ secrets.AUTHENTIK_URL }}
           IDP_CLIENT: ${{ secrets.AUTHENTIK_CLIENT_ID }}
+          NATIVE_CLIENT: Desktop
         run: bash ../.github/scripts/native-frontend-env.sh .env
 
       # NAMED BUNDLES, never `all`: a bundler that cannot run on this OS (rpm, msi, a pre-release

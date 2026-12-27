@@ -258,6 +258,7 @@ jobs:
           APP_URL: ${{ secrets.BASE_URL }}
           IDP_URL: ${{ secrets.AUTHENTIK_URL }}
           IDP_CLIENT: ${{ secrets.AUTHENTIK_CLIENT_ID }}
+          NATIVE_CLIENT: Android
         # ONE implementation for every native client (android, ios, desktop): the estate assertion
         # and the variable set live in `native-frontend-env.sh`, covered by its test.
         run: bash ../.github/scripts/native-frontend-env.sh .env

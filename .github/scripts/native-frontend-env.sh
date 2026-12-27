@@ -7,7 +7,8 @@
 # `build.yml`, `android.yml` and `ios.yml` share.
 #
 # Usage: native-frontend-env.sh <env-file>
-# Reads IS_PRERELEASE (the string "true" or "false"), APP_URL, IDP_URL and IDP_CLIENT.
+# Reads IS_PRERELEASE (the string "true" or "false"), APP_URL, IDP_URL and IDP_CLIENT, and
+# NATIVE_CLIENT (Android, iOS, Desktop) for the `<client> build targets <estate>` line.
 # Exits 1, writing nothing, when a name is empty or the URL belongs to the wrong estate.
 set -euo pipefail
 
@@ -38,6 +39,11 @@ if [ "$KIND" = "stable" ] && [ "$VERDICT" != "production" ]; then
   echo "::error::This is a STABLE release but its backend URL resolves to '${VERDICT}', not production. Refusing to build a production native app pointing anywhere else."
   exit 1
 fi
+
+# The line the tester-build gate reads in the job log (`tools/cross-client-harness/testerbuild.mjs`,
+# TARGETS_DEV): "Android build targets dev (...)". NATIVE_CLIENT names the client, as it did when
+# each workflow printed its own.
+echo "${NATIVE_CLIENT:-Native} build targets ${VERDICT} (${APP_URL})"
 
 {
   for v in FRONTEND GATEWAY DELIVERY MEDIA CALL SOCIAL CORE; do
