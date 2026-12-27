@@ -296,11 +296,14 @@ Pinned by `guideNews.test.ts` (version, derivation, the engine rules over made-u
 button gone, replay declared). Owed on hardware: the three hints and the Settings replay read on the
 Mi 9T and the iPhone 12.
 
+## What's new in 1.12.4
+
+The what's-new (`guides/whatsNew1124.ts`), replacing 1.12.3's. ONE id, `whats-new-1-12-4`, `news: true`, a centred
+"Quoi de neuf" summary on `/posts`, three one-line items: taking part in an event with a reminder, recurring events, and forms with several places and payment in two times. Pinned in `guides/whatsNew1124.test.ts`. 1.12.3's id stays on the allowlist for old clients (retirement rule below). `store/whats-new.txt` (`version: 1.12.4`) adds the Minesweeper stats, the moderation journal and the quick reply fix.
+
 ## What's new in 1.12.3
 
-The what's-new (`guides/whatsNew1123.ts`), replacing 1.12.2's. ONE id, `whats-new-1-12-3`, `news: true`, a centred
-"Quoi de neuf" summary on `/posts`, two one-line items: a downward drag closes the keyboard in a conversation, and the composer starts sentences with a capital. Pinned in `guides/whatsNew1123.test.ts`. 1.12.2's id stays on the allowlist for old clients (retirement
-rule below). `store/whats-new.txt` (`version: 1.12.3`) says more: the softer fade under the floating header and CanaQuiz keeping the screen awake. The VSS reporting scheme is left out until its entry is shown in the menu.
+The what's-new of 1.12.3 (retired by 1.12.4; `guides/whatsNew1123.ts` is gone), replacing 1.12.2's. ONE id, `whats-new-1-12-3`: a downward drag closes the keyboard in a conversation, and the composer starts sentences with a capital.
 
 ## What's new in 1.12.2
 
