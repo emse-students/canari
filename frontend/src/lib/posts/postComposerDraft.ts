@@ -216,7 +216,10 @@ let durableChain: Promise<unknown> = Promise.resolve();
 
 function chainDurable<T>(job: () => Promise<T>): Promise<T> {
   const next = durableChain.then(job, job);
-  durableChain = next.catch(() => undefined);
+  durableChain = next.catch((e: unknown) => {
+    // The jobs never reject (the store logs); a throw here would otherwise poison every later write.
+    console.warn('[POST_COMPOSER] a device copy job threw - the chain goes on', e);
+  });
   return next;
 }
 
@@ -283,7 +286,8 @@ export async function restorePostComposerMedia(
   if (!userId) return false;
   const copy = await chainDurable(() => loadComposerMedia(userId));
   if (copy === null) {
-    console.warn('[POST_COMPOSER] device copy could not be read - it is left untouched');
+    // The store already warned (once); expected where there is no IndexedDB, so not a second warning.
+    console.log('[POST_COMPOSER] device copy could not be read - it is left untouched');
     return false;
   }
   const block = copy.length > 0 ? blocked() : null;

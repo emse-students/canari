@@ -17,6 +17,13 @@ import {
 let n = 0;
 let user = '';
 
+/** The stored list; a failed read throws so a test never reads a null as an empty copy. */
+async function stored(u: string): Promise<File[]> {
+  const r = await loadComposerMedia(u);
+  if (r === null) throw new Error('the device copy could not be read');
+  return r;
+}
+
 const file = (name: string, text = 'bytes', type = 'image/jpeg') =>
   new File([text], name, { type, lastModified: 1_700_000_000_000 });
 
@@ -37,7 +44,7 @@ describe('composer media device copy', () => {
     expect(
       await saveComposerMedia(user, [file('a.jpg', 'AAA'), file('b.pdf', 'BB', 'application/pdf')])
     ).toBe('saved');
-    const back = await loadComposerMedia(user);
+    const back = await stored(user);
     expect(back.map((f) => [f.name, f.type, f.size, f.lastModified])).toEqual([
       ['a.jpg', 'image/jpeg', 3, 1_700_000_000_000],
       ['b.pdf', 'application/pdf', 2, 1_700_000_000_000],
@@ -48,7 +55,7 @@ describe('composer media device copy', () => {
   it('replaces the whole list on every save and deletes it on an empty one', async () => {
     await saveComposerMedia(user, [file('a.jpg'), file('b.jpg')]);
     await saveComposerMedia(user, [file('c.jpg')]);
-    expect((await loadComposerMedia(user)).map((f) => f.name)).toEqual(['c.jpg']);
+    expect((await stored(user)).map((f) => f.name)).toEqual(['c.jpg']);
     expect(await saveComposerMedia(user, [])).toBe('cleared');
     expect(await loadComposerMedia(user)).toEqual([]);
   });
