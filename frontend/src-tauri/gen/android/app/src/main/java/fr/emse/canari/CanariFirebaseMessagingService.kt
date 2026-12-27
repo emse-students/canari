@@ -1266,7 +1266,9 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                 // ([ConversationShape]).
                 .apply { existing.shortcutId?.let { setShortcutId(it) } }
                 .apply { if (bundled) setGroup(GROUP_KEY_MESSAGES) }
-            if (groupId.isNotEmpty() && !groupId.startsWith("channel_")) {
+            // A banner of reactions only offers no Reply / Mark-as-read: there is no message to
+            // answer or to read, the same rule as the main post path.
+            if (bundled && groupId.isNotEmpty() && !groupId.startsWith("channel_")) {
                 // The suggestions answer the newest line SOMEBODY ELSE wrote, which may be a
                 // placeholder ([PlaceholderReplies]); this account's own lines are skipped.
                 val replies = PlaceholderReplies.of(newestIsPlaceholder(style.messages))
