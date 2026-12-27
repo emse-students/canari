@@ -3299,10 +3299,12 @@ export class CallService {
     // Never a retry with the token after the server refuses a ticket.
     let query = '';
     try {
-      const token = await getToken();
-      const ticket = token
-        ? await withinDeadline(mintCallSocketTicket(token, fetch, attemptTimeoutMs), expired)
-        : undefined;
+      // Bounded by the attempt's deadline too: a deadline that fires here skips the mint entirely.
+      const token = await withinDeadline(Promise.resolve(getToken()), expired);
+      const ticket =
+        token && !attemptExpired
+          ? await withinDeadline(mintCallSocketTicket(token, fetch, attemptTimeoutMs), expired)
+          : undefined;
       query = callSocketQuery(ticket, token);
     } catch {
       appendLog('[Call] signalling WS: no in-memory token, relying on canari_ws_token cookie');
@@ -3317,13 +3319,30 @@ export class CallService {
       throw e;
     }
 
+    // A deadline that passed while the credential was being prepared fails the attempt HERE: a socket
+    // built now would carry the access token in a URL that can no longer be used.
+    if (attemptExpired) {
+      window.clearTimeout(attemptTimer);
+      appendLog('[Call] signalling WS not opened - the resume attempt deadline passed first');
+      throw new Error(`call signalling resume attempt timeout (${attemptTimeoutMs} ms)`);
+    }
+
     const wsUrl = `${wsBase}/api/call${query}`;
     appendLog(
       `[Call] connecting signalling WebSocket${query.startsWith('?ticket=') ? ' (ticket in query)' : query ? ' (token in query)' : ' (cookie auth)'}`
     );
 
     return new Promise<void>((resolve, reject) => {
-      const ws = new WebSocket(wsUrl);
+      let ws: WebSocket;
+      try {
+        ws = new WebSocket(wsUrl);
+      } catch (e) {
+        // A constructor that throws (a malformed URL) must not leave the attempt timer armed.
+        window.clearTimeout(attemptTimer);
+        appendLog('[Call] signalling WS constructor threw');
+        reject(e);
+        return;
+      }
       this.signaledWs = ws;
       let settled = false;
       // The relay seated us on THIS socket. Only a socket that was joined can be LOST: one that

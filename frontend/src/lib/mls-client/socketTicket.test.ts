@@ -176,3 +176,23 @@ describe('withinDeadline', () => {
     await expect(withinDeadline(Promise.resolve('t'), undefined)).resolves.toBe('t');
   });
 });
+
+describe('the mint budget', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  const answer = () =>
+    vi.fn(
+      async () => new Response(JSON.stringify({ ticket: 't' }), { status: 200 })
+    ) as unknown as typeof fetch;
+
+  it.each([
+    [undefined, 8000],
+    [20000, 8000],
+    [3000, 3000],
+    [0, 1],
+  ])('passes min(ceiling, budget) to the abort signal: budget %p -> %p ms', async (budget, ms) => {
+    const timeout = vi.spyOn(AbortSignal, 'timeout');
+    await mintCallSocketTicket('acc', answer(), budget);
+    expect(timeout).toHaveBeenCalledWith(ms);
+  });
+});

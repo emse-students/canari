@@ -127,7 +127,9 @@ pub async fn redeem(
     };
     // The entry must outlive the ticket on THIS clock: a fixed ttl would let a clock running behind
     // the minter's by more than the margin see the key expire while the ticket still passes `exp`.
-    let ttl = (claims.exp as u64).saturating_sub(now) + LEDGER_MARGIN_SECS;
+    let ttl = (claims.exp as u64)
+        .saturating_sub(now)
+        .saturating_add(LEDGER_MARGIN_SECS);
     match ledger.first_use(jti, ttl).await {
         Ok(true) => Ok(claims.sub),
         Ok(false) => {

@@ -85,7 +85,7 @@ export async function withinDeadline<T>(
   return await Promise.race([
     pending,
     expired.then(() => {
-      console.warn('[CALL] socket ticket mint outlived its attempt deadline - using the token');
+      console.warn('[CALL] socket credential step outlived its attempt deadline');
       return undefined;
     }),
   ]);
