@@ -1,6 +1,6 @@
 -- canari:hold-for-owner - a DROP COLUMN: `platform_config.push_mode`, the retired estate switch.
 --
--- Migration 055: the column goes (owner, 2026-12-24 and 2026-12-27: every push is a wake, Google and
+-- Migration 056: the column goes (owner, 2026-12-24 and 2026-12-27: every push is a wake, Google and
 -- Apple see no content; docs/wiki/protocols/content-free-push-2026-12.md sections 12 to 15).
 --
 -- WHY IT IS DEAD. chat-delivery stopped reading it on 2026-12-25 (the server wakes every device that

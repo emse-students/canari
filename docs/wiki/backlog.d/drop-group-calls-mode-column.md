@@ -18,7 +18,7 @@ line is merged BEFORE the release that carries the drop, which must not be the s
 2. A core migration `NNN_drop_platform_config_group_calls_mode.sql`: `DROP CONSTRAINT IF EXISTS`
    `"CHK_platform_config_group_calls_mode"`, then `DROP COLUMN IF EXISTS`, headed `-- canari:hold-for-owner`, with its integration
    spec; classified with `bun infrastructure/local/migration-class.mjs --write`. It may share one file with the other column
-   drops ([live replays](drop-live-replays-mode-column.md), [answer unlock and checkpoint skip](drop-answer-unlock-checkpoint-skip-columns.md))
+   drops ([answer unlock and checkpoint skip](drop-answer-unlock-checkpoint-skip-columns.md))
    if they land in the same release. Its approval line in `infrastructure/migration-approvals.txt` is the owner's or the
    lead's, merged by hand.
 3. COUNT BEFORE, read-only, on EACH estate: `SELECT group_calls_mode FROM platform_config WHERE id = 1;` must answer `mesh`
