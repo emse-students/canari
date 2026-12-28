@@ -7,6 +7,8 @@ mod backup_exclusion;
 mod bound_key;
 mod commands;
 mod concurrency;
+#[cfg(desktop)]
+mod desktop_updater;
 mod happy_eyeballs;
 mod ipc_base64;
 mod keystore_bridge;
@@ -1893,6 +1895,11 @@ pub fn run() {
     #[cfg(all(desktop, not(dev)))]
     let builder = builder.plugin(tauri_plugin_localhost::Builder::new(port).build());
 
+    // Self-update from the signed manifest on the stable release (`desktop_updater`). Registered on
+    // every desktop build; the module decides whether this build may use it.
+    #[cfg(desktop)]
+    let builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
+
     #[cfg(mobile)]
     let builder = builder
         .plugin(tauri_plugin_biometric::init())
@@ -2122,8 +2129,14 @@ pub fn run() {
             {
                 let show_item = MenuItemBuilder::with_id("show", "Afficher Canari").build(app)?;
                 let quit_item = MenuItemBuilder::with_id("quit", "Quitter").build(app)?;
+                // Disabled until the updater has downloaded and verified a newer version.
+                let update_item =
+                    MenuItemBuilder::with_id(desktop_updater::MENU_ID, desktop_updater::LABEL_IDLE)
+                        .enabled(false)
+                        .build(app)?;
                 let menu = MenuBuilder::new(app)
                     .item(&show_item)
+                    .item(&update_item)
                     .separator()
                     .item(&quit_item)
                     .build()?;
@@ -2147,6 +2160,7 @@ pub fn run() {
                                 let _ = win.set_focus();
                             }
                         }
+                        desktop_updater::MENU_ID => desktop_updater::install_pending(app_handle),
                         "quit" => {
                             app_handle.exit(0);
                         }
@@ -2165,6 +2179,8 @@ pub fn run() {
                         }
                     })
                     .build(app)?;
+
+                desktop_updater::start(app.handle(), update_item);
             }
 
             Ok(())

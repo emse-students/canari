@@ -59,7 +59,13 @@ check(/workflow_dispatch' && format\('\{0\}', inputs\.prerelease\) != 'true' && 
 check(/SHA256SUMS_/.test(code), 'it publishes SHA-256 sums with the installers', 'no checksums beside the unsigned installers');
 check(/desktop-collect\.sh/.test(code) && /two bundles map to/.test(read('.github/scripts/desktop-collect.sh')), 'a name collision fails instead of last-wins (in the collect script the workflow calls)', 'two bundles may overwrite each other');
 check(!/uses: .*(upload-google-play|testflight)|altool|submit\.mjs/.test(code), 'it reaches no store', 'it reaches a store');
-check(!/ANDROID_KEY|APPLE_|CERTIFICATE|SIGNING_IDENTITY|TAURI_SIGNING/.test(code), 'it reads no signing secret (unsigned by decision)', 'it reads a signing secret');
+check(!/ANDROID_KEY|APPLE_|CERTIFICATE|SIGNING_IDENTITY/.test(code), 'it reads no code-signing secret (unsigned by decision)', 'it reads a code-signing secret');
+// The ONE key it holds is the updater's: named exactly, the private half and its password, nothing wider.
+const tauriSecrets = [...new Set(code.match(/secrets\.TAURI_[A-Z_]+/g) || [])].sort().join(',');
+check(tauriSecrets === 'secrets.TAURI_SIGNING_PRIVATE_KEY,secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD', 'the only Tauri secrets are the updater key and its password', `it reads Tauri secrets '${tauriSecrets}'`);
+check(/desktop-updater-preflight\.sh/.test(code), 'the updater key pair is asserted before the build', 'the build runs without asserting the updater key pair');
+check(/--config src-tauri\/tauri\.updater\.conf\.json/.test(code), 'the desktop build turns the updater artefacts on', 'the desktop build does not create updater artefacts');
+check(/bundles: dmg,app/.test(code), 'macOS builds the app bundle (the updater archive needs it)', 'macOS lost the app bundle: no updater archive');
 check(!/ref: main$/m.test(code), 'it never checks out main by name', 'it checks out main by name');
 
 console.log('the matrix:');
@@ -90,6 +96,7 @@ const dev = jobBlock(release, 'desktop-attach-dev');
 check(stable !== '' && dev !== '', 'release.yml has both attach jobs', 'an attach job is missing: some installers are never attached');
 check(/needs: \[preflight, desktop, serve-prod\]/.test(stable), 'a stable waits for the build AND serve-prod', `a stable's needs are '${needsOf(stable).trim()}': a client could be published before production took it`);
 check(/kind == 'stable'/.test(stable), 'the stable job is the stable only', 'the stable job is not limited to a stable');
+check(/manifest: 'true'/.test(stable) && !/manifest/.test(dev), 'only a stable publishes the update manifest', 'an alpha would publish a manifest the stable channel then follows');
 check(/needs: \[preflight, desktop, serve-dev\]/.test(dev), 'an alpha waits for the build AND serve-dev', `an alpha's needs are '${needsOf(dev).trim()}'`);
 check(/kind == 'prerelease'/.test(dev), 'the dev job is the pre-release only', 'the dev job is not limited to a pre-release');
 for (const [n, b] of [['stable', stable], ['dev', dev]]) {
@@ -99,6 +106,7 @@ for (const [n, b] of [['stable', stable], ['dev', dev]]) {
 }
 const action = strip(read('.github/actions/attach-desktop/action.yml'));
 check(/gh release upload/.test(action) && /pattern: desktop-\*/.test(action), 'the action uploads the desktop artefacts', 'the attach action uploads nothing');
+check(action.indexOf('desktop-out/* --clobber') < action.indexOf('latest.json --clobber') && action.includes('inputs.manifest'), 'the manifest is uploaded AFTER the installers it points at', 'the manifest can exist before its installers');
 
 check(
   /kind == 'prerelease' && vars\.DEV_ENVIRONMENT_ENABLED != 'true'/.test(jobBlock(release, 'desktop-not-attached')) &&

@@ -419,6 +419,7 @@ test-ci-scripts: lint-ci-scripts
 	@bash .github/scripts/tests/backend-url.test.sh
 	@bash .github/scripts/tests/native-frontend-env.test.sh
 	@bash .github/scripts/tests/desktop-collect.test.sh
+	@bash .github/scripts/tests/desktop-update-manifest.test.sh
 	@bun .github/scripts/tests/desktop-arm.test.mjs
 	@bash .github/scripts/tests/release-chain.test.sh
 	@bash .github/scripts/tests/release-notes-body.test.sh

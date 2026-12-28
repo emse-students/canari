@@ -2,8 +2,10 @@ name: Desktop app (Windows, macOS, Linux)
 
 # CALLED BY `release.yml`, AND BY NOTHING ELSE - a library, never a fifth visible workflow
 # (docs/wiki/cicd.md). The owner's decision of 2026-11-27: the desktop apps are distributed UNSIGNED
-# (no code-signing certificate, no store), so there is no secret to validate and no store to reach;
-# what this builds is attached to the GitHub release and that is all. docs/wiki/desktop-app.md
+# (no code-signing certificate, no store), so there is no store to reach and no platform signing
+# secret; what this builds is attached to the GitHub release and that is all. The ONE key it holds is
+# the Tauri UPDATER key (`TAURI_SIGNING_PRIVATE_KEY`): it signs the update files the in-app updater
+# verifies, it is not a code-signing certificate. docs/wiki/desktop-app.md#updates
 #
 # IT BUILDS AND UPLOADS ARTEFACTS, NOTHING ELSE: no job here can write to a release (`contents: read`).
 # ATTACHING is `release.yml`'s `desktop-attach` job, which waits for the estate the build points at
@@ -87,7 +89,8 @@ jobs:
           - name: macOS
             runner: macos-15
             os: macos
-            bundles: dmg
+            # `app` too: the updater's macOS file is the `.app.tar.gz`, made only when the app bundle is a target.
+            bundles: dmg,app
             args: --target universal-apple-darwin
             optional: true
 
@@ -164,17 +167,29 @@ jobs:
           NATIVE_CLIENT: Desktop
         run: bash ../.github/scripts/native-frontend-env.sh .env
 
+      # THE UPDATER KEY PAIR IS ASSERTED BEFORE A RUNNER IS SPENT: the private half is a repository
+      # secret, the public half is `plugins.updater.pubkey`. Either missing fails the leg here and says
+      # which, rather than shipping an updater nobody can verify.
+      - name: Require the updater key pair
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        run: bash .github/scripts/desktop-updater-preflight.sh frontend/src-tauri/tauri.conf.json
+
       # NAMED BUNDLES, never `all`: a bundler that cannot run on this OS (rpm, msi, a pre-release
-      # version string) would fail a build whose other formats are fine.
+      # version string) would fail a build whose other formats are fine. `tauri.updater.conf.json`
+      # turns the updater artefacts (and their signatures) on for this build only: the phones' builds
+      # never read it.
       - name: Build the desktop bundles
         working-directory: frontend
         env:
           BUNDLES: ${{ matrix.bundles }}
           EXTRA_ARGS: ${{ matrix.args }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
           # EXTRA_ARGS is empty or one trusted matrix flag pair: unquoted on purpose, to split.
           # shellcheck disable=SC2086
-          bun tauri build --bundles "$BUNDLES" $EXTRA_ARGS
+          bun tauri build --bundles "$BUNDLES" --config src-tauri/tauri.updater.conf.json $EXTRA_ARGS
 
       # THE FILE NAME NAMES THE PLATFORM, because three platforms attach to ONE release and Tauri's own
       # names (`Canari_1.12.4_amd64.deb`, `Canari_1.12.4_x64-setup.exe`) do not say which is which for a
