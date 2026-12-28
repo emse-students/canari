@@ -182,10 +182,9 @@ describe('equivalence with the whole chain, and the proof the test can fail', ()
   }, 15 * MINUTES);
 
   test('a retired column entry is kept in the HEAD reference: a stale one (its drop already applied) shows as a difference', async () => {
-    // RETIRED_COLUMNS is empty between two unmap-then-drop pairs, so the mechanism is proved with an
-    // injected entry: queued_message.content is in the baselines and dropped by chat-delivery 244, so
+    // The mechanism is proved with an injected entry (a stale one, independent of the live list): queued_message.content is in the baselines and dropped by chat-delivery 244, so
     // an entry naming it re-adds the column the chain no longer has.
-    expect(RETIRED_COLUMNS).toEqual([]);
+    expect(RETIRED_COLUMNS.every((c) => c.table && c.column && c.type)).toBe(true);
     const stale = await buildHeadReference({ baselines, retired: [{ table: 'queued_message', column: 'content', type: 'character varying' }] });
     try {
       const diffs = await check({ baselines, reference: stale });
