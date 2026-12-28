@@ -1,6 +1,7 @@
 import { acceptedFollowSql } from '../follows/follow-status';
 import { inReviewCohortSql, isInReviewCohort } from '../review-cohort';
-import { ruleReachesSpaceSql } from './rule-sql';
+import { institutionReachHoldsSpaceSql, ruleReachesSpaceSql } from './rule-sql';
+import { eventSliceDoorSql, eventSliceValidatedSql, eventSpaceSql } from './event-slices';
 import type { SpaceCampus, SpaceFormation } from './space.entity';
 
 /**
@@ -275,6 +276,18 @@ export interface ReadOpts {
    * partnerships, bookings, lives), never by who-is-notified or who-is-suggested callers.
    */
   institutionStaffCampus?: boolean;
+  /**
+   * An EVENT's doors through a space also open while that space's slice is still PENDING (no decision
+   * of its governor yet, never a rejected one): the agenda of a viewer allowed to see proposals
+   * (`includePending`). Without it a space opens an event only once its governor VALIDATED it
+   * (WP-E, `event-slices.ts`). Read by `eventVisibleToUserSql` alone.
+   */
+  pendingSlices?: boolean;
+  /**
+   * Judge an event as the doors stood BEFORE slices (a space opens it whatever its governor decided): the "would
+   * they see it if every slice were validated" half of {@link eventLostToSlicesSql}.
+   */
+  ignoreSlices?: boolean;
 }
 
 /**
@@ -366,12 +379,15 @@ export function eventReachesSpaceMatchingSql(
   const ownDoor = associationRulesReachSpaceMatchingSql(
     `${event}."associationId"`,
     filter,
-    (space) => institutionReachHoldsSpaceSql(event, space)
+    (space) =>
+      `${institutionReachHoldsSpaceSql(event, space)} AND ${eventSliceValidatedSql(event, space)}`
   );
   return `(${event}."reachPublic" IS DISTINCT FROM 'staff' AND (${ownDoor}
     OR EXISTS (SELECT 1 FROM association_calendar_event_co_owners sel_coorg
       WHERE sel_coorg.event_id = ${event}.id
-        AND ${associationRulesReachSpaceMatchingSql('sel_coorg.association_id', filter)})))`;
+        AND ${associationRulesReachSpaceMatchingSql('sel_coorg.association_id', filter, (space) =>
+          eventSliceValidatedSql(event, space)
+        )})))`;
 }
 
 /**
@@ -663,20 +679,7 @@ export function postPublicAdmitsViewerSql(post: string, viewer: string): string 
     AND ${postPublicAdmitsUserSql(post, 'so_viewer')})`;
 }
 
-/**
- * THE SPACES AN INSTITUTION TICKED (owner, 2026-11-10 for posts, migration 162; 2026-11-13 for
- * calendar events, migration 165): space row `space` is one that row `item` - a post or an
- * `association_calendar_events` row, both carrying `"reachSpaces"` - reaches through its OWN
- * association. The item carries no reach (`reachSpaces` NULL: every space of the association's
- * audience, as before), or the space is one of its ticked pairs. Containment (`@>`) as `users.cursus`
- * is read: a malformed value contains nothing, so the item then reaches nobody through its rules (it
- * fails closed). Always ANDed with the association's own rules reaching that same space, so the reach
- * never widens the audience and shrinks with it.
- */
-export function institutionReachHoldsSpaceSql(item: string, space: string): string {
-  return `(${item}."reachSpaces" IS NULL OR ${item}."reachSpaces" @> jsonb_build_array(
-      jsonb_build_object('formation', ${space}.formation, 'campus', ${space}.campus)))`;
-}
+export { institutionReachHoldsSpaceSql } from './rule-sql';
 
 /**
  * User row `user` is STAFF OF A CAMPUS: a campus and staff ({@link isStaffSql}: a post EMSE or ME, not
@@ -701,13 +704,17 @@ export function isCampusStaffSql(user: string): string {
  * Read from the row: an edit to "Étudiants", or unticking the campus, closes the door at once. The
  * public gate ({@link institutionReachAdmitsUserSql}) still ANDs over it.
  */
-export function institutionReachStaffCampusDoorSql(item: string, user: string): string {
+export function institutionReachStaffCampusDoorSql(
+  item: string,
+  user: string,
+  spaceFilter?: SpaceFilter
+): string {
   return `(${item}."reachPublic" IN ('all', 'staff') AND ${item}."reachSpaces" IS NOT NULL
     AND ${isCampusStaffSql(user)}
     AND EXISTS (SELECT 1 FROM association_audiences sc_rule
       JOIN spaces sc_space ON ${ruleReachesSpaceSql('sc_rule', 'sc_space')}
       WHERE sc_rule."associationId" = ${item}."associationId" AND sc_space.campus = ${user}.campus
-        AND ${institutionReachHoldsSpaceSql(item, 'sc_space')}))`;
+        AND ${institutionReachHoldsSpaceSql(item, 'sc_space')}${andSpaceFilter(spaceFilter, 'sc_space')}))`;
 }
 
 /**
@@ -1296,44 +1303,79 @@ export function sameCampusAsViewerSql(owner: string, viewer: string): string {
  * public gate above.
  * Read from the row at every query: an edit narrows or widens the event for every path at once.
  *
- * Status and dates are NOT decided here: each caller keeps its own (validated only, a window).
+ * EVENTS ARE VALIDATED PER SPACE SLICE (WP-E, reform section 4): every door THROUGH A SPACE (the rules of
+ * the organiser or of an accepted co-organiser, a read grant, the staff-by-campus door) additionally
+ * requires that space's governor to have VALIDATED the event ({@link eventSliceDoorSql}); membership
+ * (D21) is no space and reads it whatever the slices say. `opts.pendingSlices` lets a viewer who
+ * sees proposals through a slice still pending.
+ *
+ * The SUMMARY status and the dates are NOT decided here: each caller keeps its own (`status` is the
+ * coarse pre-filter - validated if any slice is -, a window).
  */
 export function eventVisibleToUserSql(event: string, user: string, opts: ReadOpts = {}): string {
   const grantGuard = opts.grantGuard
     ? `(${opts.grantGuard} AND ${institutionReachNotForStudentsSql(event)})`
     : institutionReachNotForStudentsSql(event);
-  const coOpts: ReadOpts = { ...opts, grantGuard };
+  // WP-E: a space opens the event only through a slice its governor validated (or, for a viewer who
+  // sees proposals, one still pending); membership (D21) is not a space and is never filtered.
+  const sliceDoor: SpaceFilter = (space) =>
+    opts.ignoreSlices ? 'TRUE' : eventSliceDoorSql(event, space, opts.pendingSlices === true);
+  const coOpts: ReadOpts = { ...opts, grantGuard, spaceFilter: sliceDoor };
   const ownOpts: ReadOpts = {
     ...coOpts,
-    spaceFilter: (space) => institutionReachHoldsSpaceSql(event, space),
+    spaceFilter: (space) =>
+      `${institutionReachHoldsSpaceSql(event, space)} AND ${sliceDoor(space)}`,
   };
   const coOrganiserMember = `EXISTS (SELECT 1 FROM association_calendar_event_co_owners vis_comember
       WHERE vis_comember.event_id = ${event}.id
         AND ${isMemberSql('vis_comember.association_id', user)})`;
   return `((${institutionReachAdmitsUserSql(event, user)} OR ${coOrganiserMember})
     AND (${associationVisibleToUserSql(`${event}."associationId"`, user, ownOpts)}
-    OR ${institutionReachStaffCampusDoorSql(event, user)}
+    OR ${institutionReachStaffCampusDoorSql(event, user, sliceDoor)}
     OR EXISTS (SELECT 1 FROM association_calendar_event_co_owners vis_coorg
       WHERE vis_coorg.event_id = ${event}.id
         AND ${associationVisibleToUserSql('vis_coorg.association_id', user, coOpts)})))`;
 }
 
 /**
- * THE EVENT CARD ON A POST, AND THE EVENT A POST LINKS (owner, 2026-11-13): an event carrying no
- * reach is shown wherever its post is, as before; one an institution gave a reach is shown only to a
- * viewer (placeholder `viewer`) the event's own predicate admits ({@link eventVisibleToViewerSql}) -
- * "an event announced by a post keeps its own visibility". An absent viewer sees no reached event.
+ * The person `user` (a SQL expression naming a user id) cannot see event row `event` ONLY BECAUSE of its slices:
+ * they would see it were every slice validated, and do not now. THE slice cause and nothing else - a seat holder
+ * of a form shared by link, a platform admin or a person with no row never match, so what concerned them before
+ * WP-E (a reminder, say) still does.
+ */
+export function eventLostToSlicesSql(event: string, user: string): string {
+  return `EXISTS (SELECT 1 FROM users lost_u WHERE lost_u.id = ${user}
+    AND ${eventVisibleToUserSql(event, 'lost_u', { readGrants: true, ignoreSlices: true })}
+    AND NOT ${eventVisibleToUserSql(event, 'lost_u', { readGrants: true })})`;
+}
+
+/**
+ * THE EVENT CARD ON A POST, AND THE EVENT A POST LINKS: "an event announced by a post keeps its own
+ * visibility" - since WP-E ALWAYS (a first rule shown an event with no reach wherever its post was, which a
+ * slice that REJECTED the event would then read through the post). So the card is shown to a viewer
+ * (placeholder `viewer`) the event's own predicate admits ({@link eventVisibleToViewerSql}); an ABSENT viewer
+ * is judged as the public agenda and the `.ics` judge one (a public event a validated slice reaches).
  */
 export function eventCardShownToViewerSql(event: string, viewer: string): string {
-  return `(${event}."reachPublic" IS NULL OR ${eventVisibleToViewerSql(event, viewer)})`;
+  return eventVisibleToViewerSql(event, viewer);
 }
 
 /**
  * Event row `event` is visible to the viewer whose id is the placeholder `viewer` - the signed-in
- * agenda's filter (`AssociationsService.restrictToViewerSpaces`). An absent viewer sees nothing.
+ * agenda's filter (`AssociationsService.restrictToViewerSpaces`). An ABSENT viewer (a NULL placeholder: an
+ * anonymous reader of a post's card) is granted exactly what the public agenda and the `.ics` grant one:
+ * an event of public reach (`reachPublic` NULL or 'all', never students or staff) that a space reaches
+ * through a slice its governor VALIDATED.
  */
-export function eventVisibleToViewerSql(event: string, viewer: string): string {
-  return `EXISTS (SELECT 1 FROM users vis_viewer WHERE vis_viewer.id = ${viewer} AND ${eventVisibleToUserSql(event, 'vis_viewer', { readGrants: true })})`;
+export function eventVisibleToViewerSql(
+  event: string,
+  viewer: string,
+  pendingSlices = false
+): string {
+  return `(EXISTS (SELECT 1 FROM users vis_viewer WHERE vis_viewer.id = ${viewer} AND ${eventVisibleToUserSql(event, 'vis_viewer', { readGrants: true, pendingSlices })})
+    OR (${viewer}::text IS NULL AND (${event}."reachPublic" IS NULL OR ${event}."reachPublic" = 'all')
+      AND EXISTS (SELECT 1 FROM spaces vis_anon WHERE ${eventSpaceSql(event, 'vis_anon')}
+        AND ${eventSliceValidatedSql(event, 'vis_anon')})))`;
 }
 
 /**

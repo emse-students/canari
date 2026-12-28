@@ -797,8 +797,12 @@ describe('AssociationsController event verdicts and deposits (WP6c step 2)', () 
     await controller.validateCalendarEvent('bde1', undefined, 'asso1', 'ev1');
     await controller.rejectCalendarEvent('bde1', undefined, 'asso1', 'ev1', { reason: 'no' });
     expect(service.mayValidateEvent).toHaveBeenCalledWith('bde1', 'ev1');
-    expect(service.validateCalendarEvent).toHaveBeenCalledWith('asso1', 'ev1', 'bde1');
-    expect(service.rejectCalendarEvent).toHaveBeenCalledWith('asso1', 'ev1', 'bde1', 'no');
+    expect(service.validateCalendarEvent).toHaveBeenCalledWith('asso1', 'ev1', 'bde1', {
+      isGlobalAdmin: false,
+    });
+    expect(service.rejectCalendarEvent).toHaveBeenCalledWith('asso1', 'ev1', 'bde1', 'no', {
+      isGlobalAdmin: false,
+    });
   });
 
   it('refuses the BDE of another space, on both verdicts', async () => {

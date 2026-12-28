@@ -16,6 +16,7 @@
  *
  * The reasoning per decision is on docs/wiki/account-erasure.md.
  */
+import { EVENT_SLICES_LOCK_KEY, EVENT_SLICES_LOCK_SQL } from '../spaces/event-slices-lock';
 import type { StoredComment as RemovableComment } from '../posts/comment-identity';
 import { pruneEmptyTombstones } from '../posts/comment-removal';
 import { directoryLine } from '../associations/published-carte';
@@ -348,6 +349,9 @@ export const ACCOUNT_ERASURE_COVERAGE: Record<string, ErasureDisposition> = {
   'association_calendar_events.createdBy': { action: 'anonymise' },
   'association_calendar_events.validatedBy': { action: 'anonymise' },
   'association_calendar_events.rejectedBy': { action: 'anonymise' },
+  // Migration 261: one validation decision per space slice of an event - the decision stays, WHO took it is anonymised.
+  'association_calendar_event_decisions.decided_by': { action: 'anonymise' },
+  'association_calendar_exception_decisions.decided_by': { action: 'anonymise' },
   'association_documents.uploadedBy': { action: 'anonymise' },
   'associations.createdBy': { action: 'anonymise' },
   // A Lydia cashier (migration 118): a Tresorier's or Vendeur's row whose removal Lydia did not confirm
@@ -1170,6 +1174,14 @@ export const ERASURE_ROW_STATEMENTS: readonly ErasureStatement[] = [
     sql: `UPDATE association_calendar_events SET "rejectedBy" = $2 WHERE "rejectedBy" = $1`,
   },
   {
+    label: 'calendar_decided',
+    sql: `UPDATE association_calendar_event_decisions SET decided_by = $2 WHERE decided_by = $1`,
+  },
+  {
+    label: 'calendar_move_decided',
+    sql: `UPDATE association_calendar_exception_decisions SET decided_by = $2 WHERE decided_by = $1`,
+  },
+  {
     label: 'documents',
     sql: `UPDATE association_documents SET "uploadedBy" = $2 WHERE "uploadedBy" = $1`,
   },
@@ -1381,6 +1393,11 @@ export const ERASURE_ASSOCIATION_LOCK_SQL = `SELECT a.id FROM associations a
     UNION SELECT "targetId" FROM account_bells WHERE "userId" = $1 AND "targetKind" = 'association'
     UNION SELECT "associationId"::text FROM association_calendar_events
            WHERE "createdBy" = $1 OR "validatedBy" = $1 OR "rejectedBy" = $1
+    UNION SELECT e."associationId"::text FROM association_calendar_events e
+            JOIN association_calendar_event_decisions d ON d.event_id = e.id WHERE d.decided_by = $1
+    UNION SELECT e2."associationId"::text FROM association_calendar_events e2
+            JOIN association_calendar_event_exceptions x ON x.event_id = e2.id
+            JOIN association_calendar_exception_decisions xd ON xd.exception_id = x.id WHERE xd.decided_by = $1
     UNION SELECT "associationId"::text FROM forms WHERE "ownerId" = $1
     UNION SELECT f."associationId"::text FROM form_respondents fr
             JOIN forms f ON f.id = fr."formId" WHERE fr."userId" = $1
@@ -2130,6 +2147,9 @@ export async function eraseSocialRows(
   userId: string,
   successor: string | null = null
 ): Promise<SocialErasureResult> {
+  // Before ANY row lock: the event-slices lock (this erasure rewrites the author of decisions, which an
+  // association delete or a governor change also lock).
+  await db.read(EVENT_SLICES_LOCK_SQL, [EVENT_SLICES_LOCK_KEY]);
   // First of all, the account locks: the move of a duplicate's rows onto an account and that
   // account's own erasure exclude each other here, in this transaction, whichever commits first.
   //

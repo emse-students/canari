@@ -14,6 +14,7 @@ import {
   SUBJECT_SQL,
   type HomonymRow,
 } from '../associations/association-name-space';
+import { ASSOCIATION_LIVE_EVENT_IDS_SQL, LIVE_EVENTS_OF_SPACES_SQL } from './event-slices';
 import { Space } from './space.entity';
 import { FULL_GRID } from '../grid/grid.fixture';
 
@@ -176,6 +177,14 @@ describe('SpacesService', () => {
         if (sql === HOMONYMS_IN_SPACE_SQL) {
           return (homonymReads++ === 0 ? opts.homonyms?.before : opts.homonyms?.after) ?? [];
         }
+        // WP-E: a space or an audience edit first lists the live events it could move between slices.
+        if (sql === LIVE_EVENTS_OF_SPACES_SQL || sql === ASSOCIATION_LIVE_EVENT_IDS_SQL) return [];
+        // ... and the governors it compares, and the ended events whose decisions a new governor inherits.
+        if (
+          sql.includes('FROM spaces WHERE id = ANY') ||
+          sql.includes('association_calendar_event_decisions')
+        )
+          return [];
         return IN_THE_AUDIENCE_WRITE.includes(sql) ? standing(sql) : undefined;
       }),
       find: jest

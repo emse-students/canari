@@ -2,12 +2,10 @@ import { Logger } from '@nestjs/common';
 import { AssociationsService } from './associations.service';
 import {
   ASSOCIATIONS_UNDER_BDE_FLAG_SQL,
-  BDE_AGENDA_RIGHT_HOLDERS_OVER_SQL,
-  HOLDS_BDE_AGENDA_RIGHT_OVER_SQL,
   HOLDS_BDE_FLAG_OVER_SQL,
   PLATFORM_ADMINS_SQL,
-  EVENT_HAS_MANAGER_SQL,
 } from '../spaces/bde';
+import { eventHasUnmanagedSliceQuery, eventSliceHoldersSql } from '../spaces/event-slices';
 import {
   AssociationPermissionFlag,
   SUPER_ADMIN_EXCLUDED_FLAGS,
@@ -444,12 +442,15 @@ describe('AssociationsService scoped event governance', () => {
     managed?: boolean;
     admins?: string[];
   }) {
-    const query = jest.fn((sql: string) =>
+    // WP-E: the right and the holders are read from the event's own slices, by the event id.
+    const query = jest.fn((sql: string, params?: unknown[]) =>
       Promise.resolve(
-        sql === HOLDS_BDE_AGENDA_RIGHT_OVER_SQL
-          ? [{ holds: opts.holds ?? false }]
-          : sql === EVENT_HAS_MANAGER_SQL
-            ? [{ managed: opts.managed ?? true }]
+        sql.includes('FROM association_calendar_events mv_ev')
+          ? params?.[1] === 'missing'
+            ? []
+            : [{ holds: opts.holds ?? false }]
+          : sql === eventHasUnmanagedSliceQuery(true)
+            ? [{ unmanaged: !(opts.managed ?? true) }]
             : sql === PLATFORM_ADMINS_SQL
               ? (opts.admins ?? []).map((userId) => ({ userId }))
               : (opts.holders ?? []).map((userId) => ({ userId }))
@@ -483,8 +484,11 @@ describe('AssociationsService scoped event governance', () => {
   it("judges an event on its OWN association's BDE, read from the row", async () => {
     const { service, query } = makeGovernanceService({ holds: true });
     await expect(service.mayValidateEvent('bde1', 'ev1')).resolves.toBe(true);
-    // The AGENDA predicate (owner, 2026-11-03), never the management one.
-    expect(query).toHaveBeenCalledWith(HOLDS_BDE_AGENDA_RIGHT_OVER_SQL, ['bde1', 'owner-asso']);
+    // The AGENDA predicate (owner, 2026-11-03) over the event's own slices (WP-E), by its id.
+    expect(query).toHaveBeenCalledWith(expect.stringContaining('mv_ev.id = $2::uuid'), [
+      'bde1',
+      'ev1',
+    ]);
   });
 
   it('refuses when the BDE does not govern the event association', async () => {
@@ -492,10 +496,9 @@ describe('AssociationsService scoped event governance', () => {
     await expect(service.mayValidateEvent('bde2', 'ev1')).resolves.toBe(false);
   });
 
-  it('refuses an unknown event without asking any BDE', async () => {
-    const { service, query } = makeGovernanceService({ holds: true });
+  it('refuses an unknown event: no row, no slice, no right', async () => {
+    const { service } = makeGovernanceService({ holds: true });
     await expect(service.mayValidateEvent('bde1', 'missing')).resolves.toBe(false);
-    expect(query).not.toHaveBeenCalled();
   });
 
   it('lets a global admin validate any event, even of an association reaching no space', async () => {
@@ -517,11 +520,15 @@ describe('AssociationsService scoped event governance', () => {
     });
     const notify = (
       service as unknown as {
-        notifyEventValidatorsOfProposal: (a: string, actor: string, t: string) => Promise<void>;
+        notifyEventValidatorsOfProposal: (
+          e: { id: string; associationId: string },
+          actor: string,
+          t: string
+        ) => Promise<void>;
       }
     ).notifyEventValidatorsOfProposal.bind(service);
-    await notify('club', 'author', 'Gala');
-    expect(query).toHaveBeenCalledWith(BDE_AGENDA_RIGHT_HOLDERS_OVER_SQL, ['club']);
+    await notify({ id: 'ev1', associationId: 'club' }, 'author', 'Gala');
+    expect(query).toHaveBeenCalledWith(eventSliceHoldersSql(true), ['ev1']);
     expect(notifications.createNotifications).toHaveBeenCalledWith(
       expect.objectContaining({ recipientIds: ['se1', 'ga1'], type: 'event_proposed' })
     );
@@ -538,10 +545,14 @@ describe('AssociationsService scoped event governance', () => {
     });
     const notify = (
       service as unknown as {
-        notifyEventValidatorsOfProposal: (a: string, actor: string, t: string) => Promise<string[]>;
+        notifyEventValidatorsOfProposal: (
+          e: { id: string; associationId: string },
+          actor: string,
+          t: string
+        ) => Promise<string[]>;
       }
     ).notifyEventValidatorsOfProposal.bind(service);
-    const told = await notify('school', 'author', 'Forum');
+    const told = await notify({ id: 'ev2', associationId: 'school' }, 'author', 'Forum');
     expect(notifications.createNotifications).toHaveBeenCalledWith(
       expect.objectContaining({ recipientIds: ['se1', 'admin1'], type: 'event_proposed' })
     );
@@ -577,10 +588,14 @@ describe('AssociationsService scoped event governance', () => {
     notifications.createNotifications.mockResolvedValueOnce(0);
     const notify = (
       service as unknown as {
-        notifyEventValidatorsOfProposal: (a: string, actor: string, t: string) => Promise<void>;
+        notifyEventValidatorsOfProposal: (
+          e: { id: string; associationId: string },
+          actor: string,
+          t: string
+        ) => Promise<void>;
       }
     ).notifyEventValidatorsOfProposal.bind(service);
-    await notify('orphan', 'author', 'Soiree');
+    await notify({ id: 'ev3', associationId: 'orphan' }, 'author', 'Soiree');
     expect(warn).toHaveBeenCalledWith(expect.stringContaining('nobody who may validate it'));
     warn.mockRestore();
   });

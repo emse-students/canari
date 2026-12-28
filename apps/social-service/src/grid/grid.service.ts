@@ -1,3 +1,9 @@
+import { lockEventSlices } from '../spaces/event-slices-lock';
+import {
+  eventsAffectedBy,
+  recomputeEventSummaries,
+  reopenAfterSpaceAdded,
+} from '../associations/event-decisions';
 import {
   BadRequestException,
   ConflictException,
@@ -293,6 +299,7 @@ export class GridService implements OnApplicationBootstrap {
   /** Attaches a formation to a campus: the couple exists and its space is created, ungoverned. */
   async attach(formation: string, campus: string, actor: string): Promise<void> {
     await this.dataSource.transaction(async (m) => {
+      await lockEventSlices(m);
       const grid = await loadGrid(m);
       if (!hasFormation(grid, formation)) {
         throw refusal(GRID_ERROR.UNKNOWN_FORMATION, `Unknown formation: ${formation}`, 404);
@@ -311,10 +318,32 @@ export class GridService implements OnApplicationBootstrap {
         formation,
         campus,
       ]);
-      await m.query(
-        `INSERT INTO spaces (formation, campus) VALUES ($1, $2) ON CONFLICT (formation, campus) DO NOTHING`,
+      const inserted = (await m.query(
+        `INSERT INTO spaces (formation, campus) VALUES ($1, $2) ON CONFLICT (formation, campus) DO NOTHING RETURNING id`,
         [formation, campus]
-      );
+      )) as unknown;
+      // node-postgres answers an INSERT ... RETURNING through TypeORM as the rows themselves.
+      const [created] = (
+        Array.isArray(inserted) && Array.isArray(inserted[0]) ? inserted[0] : inserted
+      ) as {
+        id: string;
+      }[];
+      // WP-E: a NEW space is ungoverned, so it joins the platform admin's slice of every live event whose
+      // ceiling reaches it - that slice GAINED a space, its validation is spent and it is asked again.
+      if (created) {
+        const reopened = await reopenAfterSpaceAdded(
+          m,
+          created.id,
+          formation,
+          campus,
+          'space_added'
+        );
+        if (reopened.size > 0) {
+          this.logger.warn(
+            `[EVENT_SLICE] couple ${formation}:${campus} attached: ${reopened.size} live event(s) re-asked of the platform admin's slice`
+          );
+        }
+      }
       await this.journal(m, actor, 'couple_attached', formation, campus, {});
     });
     this.logger.log(`[grid] couple ${formation}:${campus} attached by an admin`);
@@ -331,6 +360,7 @@ export class GridService implements OnApplicationBootstrap {
    */
   async detach(formation: string, campus: string, actor: string): Promise<CoupleImpact> {
     const impact = await this.dataSource.transaction(async (m) => {
+      await lockEventSlices(m);
       const grid = await loadGrid(m);
       if (!hasCouple(grid, formation, campus)) {
         throw refusal(
@@ -352,7 +382,17 @@ export class GridService implements OnApplicationBootstrap {
           message: 'Content would lose its last space: move or delete it first',
         });
       }
+      // The summaries of the events that reach the couple follow their slices: re-derived after the space goes.
+      const spaceRows = (await m.query(
+        `SELECT id FROM spaces WHERE formation = $1 AND campus = $2`,
+        [formation, campus]
+      )) as { id: string }[];
+      const affected = await eventsAffectedBy(
+        m,
+        spaceRows.map((r) => r.id)
+      );
       await cleanupCouple(m, formation, campus, actor, 'admin', this.logger);
+      await recomputeEventSummaries(m, affected);
       return before;
     });
     this.logger.log(

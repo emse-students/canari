@@ -1,3 +1,4 @@
+import { lockEventSlices } from './event-slices-lock';
 import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, EntityManager, In, Repository } from 'typeorm';
@@ -6,6 +7,14 @@ import { RedisService } from '../common/redis/redis.service';
 import { invalidatePostListCache } from '../posts/post-list-cache';
 import { assertRuleInGrid, loadGrid } from '../grid/grid';
 import { AssociationAudience } from './association-audience.entity';
+import {
+  reopenChangedEventsOfAssociation,
+  reopenChangedSlices,
+  snapshotAssociationEvents,
+  carryPastDecisions,
+  snapshotLiveEventsOfSpaces,
+} from '../associations/event-decisions';
+import type { EventReopenReason } from '../associations/event-reopen';
 import { assertNameFreeInSpace, collidingIds } from '../associations/association-name-space';
 import { AssociationPermissionFlag } from '../associations/entities/association-member.entity';
 import { associationNotFoundBody, spaceNotFoundBody } from '../common/refusal-codes';
@@ -130,6 +139,13 @@ export function normaliseRules(rules: AudienceRuleDto[]): AudienceRule[] {
  * editing who an association addresses (D19). Every pair exists from the migration on - none is
  * opened or closed. Global-admin operations, guarded by the controller.
  */
+/**
+ * Told, AFTER the write committed, which live events had a slice re-opened by it and why: the
+ * controller hands it the one announcement every return to the queue shares
+ * (`AssociationsService.announceEventsReopened`), so this service stays free of the notifications.
+ */
+export type EventsReopenedCallback = (eventIds: string[], reason: EventReopenReason) => void;
+
 @Injectable()
 export class SpacesService {
   private readonly logger = new Logger(SpacesService.name);
@@ -197,7 +213,8 @@ export class SpacesService {
   async setBde(
     spaceId: string,
     associationId: string | null,
-    actor: DependencyActor
+    actor: DependencyActor,
+    onEventsReopened?: EventsReopenedCallback
   ): Promise<void> {
     this.logger.debug(`[DEPENDENCY] governor of space ${spaceId} -> ${associationId ?? 'none'}`);
     const space = await this.spaces.findOne({ where: { id: spaceId } });
@@ -228,12 +245,37 @@ export class SpacesService {
       this.logger.debug(`[DEPENDENCY] governor of ${spaceId} unchanged`);
       return;
     }
-    await this.mappingTriggerRefusals(() =>
+    // WP-E (reform 4.2, "a space changes governor"): the live events that have this space move between
+    // slices. The NEW governor is pending in it structurally (no decision of its own - and one it held
+    // for another space of the same event is dropped, its set having changed), the old one's decision
+    // for the event shrinks with it; both are compared under the events' locks, in this transaction.
+    const reopened = await this.mappingTriggerRefusals(() =>
       this.dataSource.transaction(async (manager) => {
+        await lockEventSlices(manager);
+        const before = await snapshotLiveEventsOfSpaces(manager, [spaceId]);
         await manager.update(Space, { id: spaceId }, { bdeAssociationId: associationId });
+        // ENDED events keep their visibility: the new governor inherits the previous one's decision.
+        await carryPastDecisions(manager, new Map([[spaceId, previous]]));
         await this.journal(manager, 'space', spaceId, previous, associationId, actor);
+        const moved: string[] = [];
+        for (const [eventId, snapshot] of before) {
+          const { changed } = await reopenChangedSlices(
+            manager,
+            eventId,
+            snapshot,
+            'governor_changed'
+          );
+          if (changed.length > 0) moved.push(eventId);
+        }
+        return moved;
       })
     );
+    if (reopened.length > 0) {
+      this.logger.log(
+        `[EVENT_SLICE] governor of space ${spaceId} changed: ${reopened.length} live event(s) re-sliced`
+      );
+      onEventsReopened?.(reopened, 'governor_changed');
+    }
     this.logger.log(
       `[DEPENDENCY] governor of ${space.formation} x ${space.campus}: ${previous ?? 'none'} -> ${associationId ?? 'none'} by ${actor.userId.slice(0, 8)}`
     );
@@ -522,11 +564,14 @@ export class SpacesService {
   async setAudiences(
     associationId: string,
     submitted: AudienceRuleDto[],
-    actor: { userId: string; isGlobalAdmin: boolean }
+    actor: { userId: string; isGlobalAdmin: boolean },
+    onEventsReopened?: EventsReopenedCallback
   ): Promise<AudienceRuleView[]> {
     const rules = normaliseRules(submitted);
     let governedBy: SpaceStanding[] | null = null;
+    let reopenedEvents: string[] = [];
     const stored = await this.dataSource.transaction('READ COMMITTED', async (manager) => {
+      await lockEventSlices(manager);
       const [locked] = (await manager.query(AUDIENCE_WRITE_LOCK_SQL, [associationId])) as {
         type: string;
       }[];
@@ -563,6 +608,9 @@ export class SpacesService {
       // The name is judged on the reach it would have: a collision the entity ALREADY had is not
       // charged to this write (so it can be narrowed to cure itself), a new one refuses and rolls back.
       const alreadyColliding = await collidingIds(manager, associationId);
+      // WP-E (reform 4.2): the live events of this association (organiser or accepted co-organiser)
+      // move between slices with its audience; the snapshot is taken under their locks, BEFORE the write.
+      const eventsBefore = await snapshotAssociationEvents(manager, associationId);
       await manager.delete(AssociationAudience, { associationId });
       if (rules.length > 0) {
         await manager.insert(
@@ -571,8 +619,20 @@ export class SpacesService {
         );
       }
       await assertNameFreeInSpace(manager, associationId, alreadyColliding);
+      const reopened = await reopenChangedEventsOfAssociation(
+        manager,
+        eventsBefore,
+        'audience_changed'
+      );
+      reopenedEvents = [...reopened.keys()];
       return rules;
     });
+    if (reopenedEvents.length > 0) {
+      this.logger.log(
+        `[EVENT_SLICE] audience of ${associationId} edited: ${reopenedEvents.length} event slice(s) re-opened`
+      );
+      onEventsReopened?.(reopenedEvents, 'audience_changed');
+    }
     await this.invalidateFeedCache();
     const bound = governedBy as SpaceStanding[] | null;
     return stored.map((r) => ({

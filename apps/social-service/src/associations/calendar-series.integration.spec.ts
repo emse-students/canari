@@ -14,6 +14,7 @@
  * Everything happens in a throwaway schema, dropped at the end.
  */
 // FIRST: the review cohort the import-time fragments of reader-spaces are built with.
+import { eventSliceSetupSql } from '../spaces/event-slices.it-fixture';
 import '../spaces/review-cohort.it-fixture';
 import { readFileSync } from 'fs';
 import { join } from 'path';
@@ -28,6 +29,9 @@ import { AssociationMember } from './entities/association-member.entity';
 import { Form } from '../forms/entities/form.entity';
 import { Submission } from '../forms/entities/submission.entity';
 import { FormSeatHold } from '../forms/entities/form-seat-hold.entity';
+import { ACTIVITY_DUMP_SQL, settledFlag, untilWaiting } from '../common/lock-wait.it-fixture';
+import { lockEventSlices } from '../spaces/event-slices-lock';
+import { takeLogged } from '../common/testing/integration-log-guard.it-fixture';
 import { createPostNotificationsTable } from '../posts/post-notifications.it-schema';
 
 const URL = process.env.SOCIAL_IT_DATABASE_URL;
@@ -151,6 +155,14 @@ maybe('recurring calendar events against PostgreSQL', () => {
       .spyOn(service as never, 'notifyAssocAdminsOfEventAction' as never)
       .mockResolvedValue(undefined as never);
     jest.spyOn(service, 'announceEventReopened').mockResolvedValue(undefined as never);
+    // WP-E: the per-slice agenda tables, the seeding trigger and migration 261's backfill of what was seeded.
+    await ds.query(eventSliceSetupSql());
+    // What the validation path writes besides the decisions: the dependency journal, the opening reminders, the follows.
+    await q(migration('129_dependencies_schema.sql'));
+    await q(migration('151_opening_reminders.sql'));
+    await q(
+      `CREATE TABLE IF NOT EXISTS association_follows (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), "followerUserId" varchar(255) NOT NULL, "associationId" uuid NOT NULL, "createdAt" timestamptz NOT NULL DEFAULT now(), UNIQUE ("followerUserId", "associationId"))`
+    );
   });
 
   afterAll(async () => {
@@ -269,7 +281,16 @@ maybe('recurring calendar events against PostgreSQL', () => {
       '2026-11-02T17:00:00.000Z',
       '2026-11-09T17:00:00.000Z',
     ]);
-    await service.decideCalendarOccurrenceMove(N, ev.id, k2, 'one', 'validate', 'validator');
+    await service.decideCalendarOccurrenceMove(
+      N,
+      ev.id,
+      k2,
+      'one',
+      'validate',
+      'validator',
+      undefined,
+      { isGlobalAdmin: true }
+    );
     const moved = (await mine()).find((e) => e.occurrenceKey === k2);
     expect(moved).toMatchObject({
       startsAt: '2026-11-03T17:30:00.000Z',
@@ -411,6 +432,10 @@ maybe('recurring calendar events against PostgreSQL', () => {
     expect(
       (await q(`SELECT count(*)::int AS n FROM admin_queue_seen WHERE "itemId" = $1`, [ev.id]))[0].n
     ).toBe(0);
+    await q(
+      `UPDATE association_calendar_events SET "recurrenceUntil" = CURRENT_DATE + 60 WHERE id = $1`,
+      [ev.id]
+    );
     const queue = await service.listPendingCalendarEvents('admin', { isGlobalAdmin: true });
     const entry = queue.find((e: { id: string }) => e.id === ev.id) as Record<string, any>;
     expect(entry.status).toBe('validated');
@@ -431,12 +456,18 @@ maybe('recurring calendar events against PostgreSQL', () => {
         key('2026-11-02T17:00:00Z'),
         'one',
         'validate',
-        'v'
+        'v',
+        undefined,
+        { isGlobalAdmin: true }
       )
     ).rejects.toMatchObject({ response: { code: 'OCCURRENCE_NOT_FOUND' } });
-    await service.decideCalendarOccurrenceMove(N, ev.id, k2, 'one', 'reject', 'v', 'room taken');
+    await service.decideCalendarOccurrenceMove(N, ev.id, k2, 'one', 'reject', 'v', 'room taken', {
+      isGlobalAdmin: true,
+    });
     await expect(
-      service.decideCalendarOccurrenceMove(N, ev.id, k2, 'one', 'validate', 'v')
+      service.decideCalendarOccurrenceMove(N, ev.id, k2, 'one', 'validate', 'v', undefined, {
+        isGlobalAdmin: true,
+      })
     ).rejects.toMatchObject({ response: { code: 'OCCURRENCE_MOVE_NOT_PENDING' } });
     const after = (await sessions('expand')).filter((e) => e.id === ev.id);
     expect(after.find((e) => e.occurrenceKey === k2)).toMatchObject({
@@ -480,7 +511,9 @@ maybe('recurring calendar events against PostgreSQL', () => {
     );
     // Waiting for the BDE: the agenda still shows the old time, so nothing is re-planned yet.
     expect([await sentOf(k1), await sentOf(k2)]).toEqual([true, true]);
-    await service.decideCalendarOccurrenceMove(N, ev.id, k2, 'one', 'validate', 'v');
+    await service.decideCalendarOccurrenceMove(N, ev.id, k2, 'one', 'validate', 'v', undefined, {
+      isGlobalAdmin: true,
+    });
     expect([await sentOf(k1), await sentOf(k2)]).toEqual([true, false]);
   });
 
@@ -610,9 +643,27 @@ maybe('recurring calendar events against PostgreSQL', () => {
 
     const notify = jest.spyOn(service as never, 'notifyAssocAdminsOfEventAction' as never);
     notify.mockClear();
-    await service.decideCalendarOccurrenceMove(N, ev.id, k2, 'one', 'validate', 'validator');
+    await service.decideCalendarOccurrenceMove(
+      N,
+      ev.id,
+      k2,
+      'one',
+      'validate',
+      'validator',
+      undefined,
+      { isGlobalAdmin: true }
+    );
     // The idempotent repeat answers without telling anyone again.
-    await service.decideCalendarOccurrenceMove(N, ev.id, k2, 'one', 'validate', 'validator');
+    await service.decideCalendarOccurrenceMove(
+      N,
+      ev.id,
+      k2,
+      'one',
+      'validate',
+      'validator',
+      undefined,
+      { isGlobalAdmin: true }
+    );
     expect(notify).toHaveBeenCalledTimes(1);
     expect(notify.mock.calls[0][6]).toEqual(new Date('2026-10-26T17:00:00Z'));
 
@@ -630,8 +681,353 @@ maybe('recurring calendar events against PostgreSQL', () => {
       (await service.listPendingCalendarEvents('admin', { isGlobalAdmin: true })).some(
         (e: { id: string }) => e.id === ev.id
       );
+    await q(
+      `UPDATE association_calendar_events SET "recurrenceUntil" = CURRENT_DATE + 60 WHERE id = $1`,
+      [ev.id]
+    );
     expect(await inQueue()).toBe(true);
     await q(`UPDATE association_calendar_events SET status = 'rejected' WHERE id = $1`, [ev.id]);
     expect(await inQueue()).toBe(false);
+  });
+
+  it('a REJECTION of the event settles the moves it was blocking, as refused', async () => {
+    const ev = await create({ title: 'Theatre refused with a move waiting' });
+    await validate(ev.id);
+    const k2 = `t${new Date('2026-10-26T17:00:00Z').getTime()}`;
+    await service.setCalendarOccurrence(
+      N,
+      ev.id,
+      k2,
+      { scope: 'one', shiftMinutes: 90 },
+      { isGlobalAdmin: true }
+    );
+    await service.rejectCalendarEvent(N, ev.id, 'validator', 'non', { isGlobalAdmin: true });
+    expect(
+      await q(`SELECT move_status FROM association_calendar_event_exceptions WHERE event_id = $1`, [
+        ev.id,
+      ])
+    ).toEqual([{ move_status: 'rejected' }]);
+  });
+
+  /**
+   * Two slices on one event: N (ICM x saint-etienne, governor G1) and a partner P accepted on the event
+   * (ICM x gardanne, governor G2); v1 and v2 hold VALIDATE_EVENTS in G1 and G2. Everything it writes is
+   * undone, the event included, so the other cases of this file see the schema they started from.
+   */
+  async function withTwoSlices(
+    run: (ctx: { eventId: string; k2: string; partner: string }) => Promise<void>
+  ) {
+    const G1 = '00000000-0000-4000-8000-0000000b1011';
+    const G2 = '00000000-0000-4000-8000-0000000b1012';
+    const P = '00000000-0000-4000-8000-0000000b1013';
+    for (const [id, slug] of [
+      [G1, 'g1'],
+      [G2, 'g2'],
+      [P, 'partner'],
+    ]) {
+      await q(
+        `INSERT INTO associations (id, name, slug, type, "createdBy") VALUES ($1, $2, $2, 'association', 'it')`,
+        [id, slug]
+      );
+    }
+    await q(
+      `INSERT INTO association_members ("associationId", "userId", role, permissions) VALUES ($1, 'v1', 'member', 32), ($2, 'v2', 'member', 32)`,
+      [G1, G2]
+    );
+    await q(
+      `INSERT INTO association_audiences ("associationId", formation, campus) VALUES ($1, 'ICM', 'gardanne')`,
+      [P]
+    );
+    await q(
+      `UPDATE spaces SET "bdeAssociationId" = $1 WHERE formation = 'ICM' AND campus = 'saint-etienne'`,
+      [G1]
+    );
+    await q(
+      `UPDATE spaces SET "bdeAssociationId" = $1 WHERE formation = 'ICM' AND campus = 'gardanne'`,
+      [G2]
+    );
+    const ev = await create({ title: 'Two slices' });
+    try {
+      await q(
+        `INSERT INTO association_calendar_event_co_owners (id, event_id, association_id) VALUES (gen_random_uuid(), $1, $2)`,
+        [ev.id, P]
+      );
+      await service.validateCalendarEvent(N, ev.id, 'v1', { isGlobalAdmin: false });
+      await service.validateCalendarEvent(N, ev.id, 'v2', { isGlobalAdmin: false });
+      expect(
+        (await q(`SELECT status FROM association_calendar_events WHERE id = $1`, [ev.id]))[0].status
+      ).toBe('validated');
+      await run({
+        eventId: ev.id,
+        k2: `t${new Date('2026-10-26T17:00:00Z').getTime()}`,
+        partner: P,
+      });
+    } finally {
+      await q(`DELETE FROM association_calendar_events WHERE id = $1`, [ev.id]);
+      await q(`DELETE FROM association_calendar_event_decisions WHERE governor_id IN ($1, $2)`, [
+        G1,
+        G2,
+      ]);
+      await q(`UPDATE spaces SET "bdeAssociationId" = NULL WHERE "bdeAssociationId" IN ($1, $2)`, [
+        G1,
+        G2,
+      ]);
+      await q(`DELETE FROM association_audiences WHERE "associationId" = $1`, [P]);
+      await q(`DELETE FROM association_members WHERE "associationId" IN ($1, $2)`, [G1, G2]);
+      await q(`DELETE FROM association_calendar_event_co_owners WHERE association_id = $1`, [P]);
+      await q(`DELETE FROM associations WHERE id IN ($1, $2, $3)`, [G1, G2, P]);
+    }
+  }
+  const moveStatus = async (eventId: string) =>
+    (
+      await q(`SELECT move_status FROM association_calendar_event_exceptions WHERE event_id = $1`, [
+        eventId,
+      ])
+    )[0]?.move_status as string;
+
+  /** An attendee of session `k2` whose reminder was already sent: a move that shows the session elsewhere must re-plan it. */
+  const attendee = async (eventId: string, k2: string) =>
+    q(
+      `INSERT INTO event_participants ("eventId", "occurrenceKey", "userId", "reminderMinutes", "reminderSetAt", "reminderSentAt")
+       VALUES ($1, $2, 'att', 60, now() - interval '30 days', now() - interval '1 day')`,
+      [eventId, k2]
+    );
+  const reminderSent = async (eventId: string) =>
+    (
+      await q(
+        `SELECT "reminderSentAt" IS NOT NULL AS sent FROM event_participants WHERE "eventId" = $1 AND "userId" = 'att'`,
+        [eventId]
+      )
+    )[0]?.sent as boolean;
+
+  it('a slice that disappears settles the moves still waiting: the remaining slices had all validated', async () => {
+    await withTwoSlices(async ({ eventId, k2 }) => {
+      await attendee(eventId, k2);
+      await service.setCalendarOccurrence(
+        N,
+        eventId,
+        k2,
+        { scope: 'one', shiftMinutes: 60 },
+        { isGlobalAdmin: true }
+      );
+      await service.decideCalendarOccurrenceMove(
+        N,
+        eventId,
+        k2,
+        'one',
+        'validate',
+        'v1',
+        undefined,
+        { isGlobalAdmin: false }
+      );
+      // G2 has not answered: the move waits.
+      expect(await moveStatus(eventId)).toBe('pending');
+      // The partner withdraws (the organiser's edit without it): G2's slice is gone, and G1's answer is all that is left.
+      // The port is the co-organisation module's (not loaded in this schema): its `end` is a row delete, which is all
+      // this case needs of it - the settling under test is the service's own, after the delete.
+      (service as unknown as { coOrganisers: unknown }).coOrganisers = {
+        check: async () => undefined,
+        sync: async (
+          req: { eventId: string },
+          manager: { query: (s: string, p: unknown[]) => Promise<unknown> }
+        ) => {
+          await manager.query(
+            `DELETE FROM association_calendar_event_co_owners WHERE event_id = $1`,
+            [req.eventId]
+          );
+          return async () => undefined;
+        },
+      };
+      await service.updateCalendarEvent(N, eventId, { coOwnerIds: [] } as never, {
+        isGlobalAdmin: true,
+        callerUserId: 'it-user',
+      });
+      expect(await moveStatus(eventId)).toBe('validated');
+      // The move was applied by `settlePendingMoves`, outside any verdict: the session's reminder is re-planned.
+      expect(await reminderSent(eventId)).toBe(false);
+    });
+  });
+
+  it('a slice that REJECTS the event leaves a move the other slices validated: it applies', async () => {
+    await withTwoSlices(async ({ eventId, k2 }) => {
+      await attendee(eventId, k2);
+      await service.setCalendarOccurrence(
+        N,
+        eventId,
+        k2,
+        { scope: 'one', shiftMinutes: 60 },
+        { isGlobalAdmin: true }
+      );
+      await service.decideCalendarOccurrenceMove(
+        N,
+        eventId,
+        k2,
+        'one',
+        'validate',
+        'v1',
+        undefined,
+        { isGlobalAdmin: false }
+      );
+      expect(await moveStatus(eventId)).toBe('pending');
+      await service.rejectCalendarEvent(N, eventId, 'v2', 'non', { isGlobalAdmin: false });
+      expect(await moveStatus(eventId)).toBe('validated');
+      expect(await reminderSent(eventId)).toBe(false);
+    });
+  });
+
+  it('a slice that refused the event and VALIDATES it again does not see a move it never decided: it waits for its own answer', async () => {
+    await withTwoSlices(async ({ eventId, k2 }) => {
+      await attendee(eventId, k2);
+      await service.setCalendarOccurrence(
+        N,
+        eventId,
+        k2,
+        { scope: 'one', shiftMinutes: 60 },
+        { isGlobalAdmin: true }
+      );
+      await service.decideCalendarOccurrenceMove(
+        N,
+        eventId,
+        k2,
+        'one',
+        'validate',
+        'v1',
+        undefined,
+        {
+          isGlobalAdmin: false,
+        }
+      );
+      await service.rejectCalendarEvent(N, eventId, 'v2', 'non', { isGlobalAdmin: false });
+      // Applied without it (the other slice had validated it).
+      expect(await moveStatus(eventId)).toBe('validated');
+      await q(`UPDATE event_participants SET "reminderSentAt" = now() WHERE "eventId" = $1`, [
+        eventId,
+      ]);
+      await service.validateCalendarEvent(N, eventId, 'v2', { isGlobalAdmin: false });
+      // The returning slice's validation of the EVENT is not an answer to the move: back to pending, session at its original time.
+      expect(await moveStatus(eventId)).toBe('pending');
+      expect(await reminderSent(eventId)).toBe(false);
+      // Its own answer applies it.
+      await service.decideCalendarOccurrenceMove(
+        N,
+        eventId,
+        k2,
+        'one',
+        'validate',
+        'v2',
+        undefined,
+        {
+          isGlobalAdmin: false,
+        }
+      );
+      expect(await moveStatus(eventId)).toBe('validated');
+    });
+  });
+
+  it('a caller who governs no slice is refused 403 EVENT_VALIDATE_OR_ADMIN_REQUIRED, on the event and on a move', async () => {
+    const ev = await create({ title: 'Theatre, a stranger answers' });
+    await validate(ev.id);
+    const k2 = `t${new Date('2026-10-26T17:00:00Z').getTime()}`;
+    await service.setCalendarOccurrence(
+      N,
+      ev.id,
+      k2,
+      { scope: 'one', shiftMinutes: 60 },
+      { isGlobalAdmin: true }
+    );
+    await expect(
+      service.validateCalendarEvent(N, ev.id, 'stranger', { isGlobalAdmin: false })
+    ).rejects.toMatchObject({ response: { code: 'EVENT_VALIDATE_OR_ADMIN_REQUIRED' } });
+    await expect(
+      service.decideCalendarOccurrenceMove(N, ev.id, k2, 'one', 'validate', 'stranger', undefined, {
+        isGlobalAdmin: false,
+      })
+    ).rejects.toMatchObject({ response: { code: 'EVENT_VALIDATE_OR_ADMIN_REQUIRED' } });
+    expect(
+      await q(`SELECT move_status FROM association_calendar_event_exceptions WHERE event_id = $1`, [
+        ev.id,
+      ])
+    ).toEqual([{ move_status: 'pending' }]);
+  });
+
+  it('a summary that disagrees with the decisions is corrected AND accused when a verdict finds nothing to do', async () => {
+    const ev = await create({ title: 'Theatre, a stale summary' });
+    await validate(ev.id);
+    // What an older image leaves during migration 261: the status moved, the decisions did not.
+    await q(`UPDATE association_calendar_events SET status = 'pending' WHERE id = $1`, [ev.id]);
+    await service.validateCalendarEvent(N, ev.id, 'validator', { isGlobalAdmin: true });
+    takeLogged(
+      'error',
+      /^\[EVENT_SLICE_SUMMARY_ANOMALY\] [0-9a-f]{8}: stored summary 'pending' disagrees with its decisions \('validated'\), corrected - .*$/
+    );
+    expect(
+      (await q(`SELECT status FROM association_calendar_events WHERE id = $1`, [ev.id]))[0].status
+    ).toBe('validated');
+  });
+
+  it('the delete of a governor and a validation on an event reaching its space never deadlock: one waits on the event-slices lock', async () => {
+    const G = '00000000-0000-4000-8000-0000000b1002';
+    await q(
+      `INSERT INTO associations (id, name, slug, type, "createdBy") VALUES ($1, 'BDE G', 'bde-g', 'association', 'it')`,
+      [G]
+    );
+    await q(
+      `UPDATE spaces SET "bdeAssociationId" = $1 WHERE formation = 'ICM' AND campus = 'saint-etienne'`,
+      [G]
+    );
+    const ev = await create({ title: 'Lock order' });
+    let openHeld!: () => void;
+    const held = new Promise<void>((resolve) => (openHeld = resolve));
+    let openHold!: () => void;
+    const hold = new Promise<void>((resolve) => (openHold = resolve));
+    // The delete's order: the slices lock, THEN the association row, then what its release writes.
+    const deleting = ds.transaction(async (manager) => {
+      await lockEventSlices(manager);
+      await manager.query(`SELECT id FROM associations WHERE id = $1 FOR UPDATE`, [G]);
+      openHeld();
+      await hold;
+      await (
+        service as unknown as {
+          releaseDependents: (m: unknown, id: string, actor: string) => Promise<void>;
+        }
+      ).releaseDependents(manager, G, 'admin');
+    });
+    await held;
+    const validating = service.validateCalendarEvent(N, ev.id, 'admin', { isGlobalAdmin: true });
+    const waited = await untilWaiting({
+      waiting: async () =>
+        (
+          await q(
+            `SELECT count(*)::int AS n FROM pg_locks l
+              WHERE NOT l.granted AND l.locktype = 'advisory'
+                AND l.pid IN (SELECT pid FROM pg_stat_activity WHERE application_name = $1)`,
+            [schema]
+          )
+        )[0].n as number,
+      settled: settledFlag(validating),
+      what: 'the validation',
+      dump: () => q(ACTIVITY_DUMP_SQL),
+    });
+    expect(waited.outcome).toBe('waiting');
+    openHold();
+    // Neither is a deadlock victim (40P01): the delete finishes, then the validation decides the slice.
+    await expect(deleting).resolves.toBeUndefined();
+    await expect(validating).resolves.toBeDefined();
+    takeLogged(
+      'warn',
+      new RegExp(
+        `^\\[EVENT_SLICE\\] DELETE ${G}: \\d+ live event\\(s\\) re-asked of the platform admin's slice$`
+      ),
+      { min: 1, max: 1 }
+    );
+    takeLogged(
+      'warn',
+      new RegExp(
+        `^\\[DEPENDENCY\\] DELETE ${G}: 0 child\\(ren\\) left without a parent, 1 space\\(s\\) without a governor, 0 label\\(s\\) cleared$`
+      )
+    );
+    expect(
+      (await q(`SELECT status FROM association_calendar_events WHERE id = $1`, [ev.id]))[0].status
+    ).toBe('validated');
   });
 });

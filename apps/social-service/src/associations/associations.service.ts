@@ -243,12 +243,9 @@ import { invalidatePostListCache } from '../posts/post-list-cache';
 import {
   ASSOCIATIONS_UNDER_BDE_AGENDA_RIGHT_SQL,
   ASSOCIATIONS_UNDER_BDE_FLAG_SQL,
-  BDE_AGENDA_RIGHT_HOLDERS_OVER_SQL,
   PLATFORM_ADMINS_SQL,
-  EVENT_HAS_MANAGER_SQL,
   HOLDS_BDE_AGENDA_RIGHT_OVER_SQL,
   HOLDS_BDE_FLAG_OVER_SQL,
-  holdsBdeAgendaRightOverSql,
   isBdeAssociationSql,
 } from '../spaces/bde';
 import {
@@ -337,6 +334,35 @@ import {
   type EventReopenReason,
   type ReopenedEvent,
 } from './event-reopen';
+import {
+  carryPastDecisions,
+  clearDecisions,
+  decideMoves,
+  eventsAffectedBy,
+  recomputeEventSummaries,
+  decideSlices,
+  eventGovernors,
+  eventSlices,
+  eventSlicesOf,
+  governorsHeldBy,
+  recomputeEventSummary,
+  reopenChangedEventsOfAssociation,
+  reopenChangedSlices,
+  reopenMovesForReturningSlices,
+  settleMove,
+  settlePendingMoves,
+  snapshotEventSpaces,
+  snapshotLiveEventsOfSpaces,
+  type EventSlice,
+  type Governor,
+} from './event-decisions';
+import { lockEventSlices } from '../spaces/event-slices-lock';
+import {
+  eventHasUnmanagedSliceQuery,
+  eventSliceHoldersSql,
+  holdsAgendaRightOverEventSql,
+} from '../spaces/event-slices';
+import { calendarEventPendingSql } from '../admin-queues/admin-queue-sql';
 import { UserTagService } from '../users/user-tag.service';
 import { sanitizeLog, describeError } from '../common/log.utils';
 import { appendLydiaAccountEvent, LYDIA_REFUSAL_CODES } from './lydia-account-events';
@@ -1944,10 +1970,33 @@ export class AssociationsService {
     for (const child of children) {
       await writeDependencyJournal(manager, 'entity', child.id, id, null, actorUserId, 'admin');
     }
+    // WP-E: the spaces it governed fall into the platform admin's slice. The LIVE events that reach them are
+    // compared before and after (the admin slice GAINED spaces: its validation is spent, never silently
+    // applied to what another governor decided), and ENDED ones keep their visibility (the admin slice
+    // inherits the deleted governor's decision).
+    const governed = (await manager.query(`SELECT id FROM spaces WHERE "bdeAssociationId" = $1`, [
+      id,
+    ])) as { id: string }[];
+    const governedIds = governed.map((sp) => sp.id);
+    const eventsBefore =
+      governedIds.length > 0 ? await snapshotLiveEventsOfSpaces(manager, governedIds) : new Map();
     const [spaces] = (await manager.query(
       `UPDATE spaces SET "bdeAssociationId" = NULL WHERE "bdeAssociationId" = $1 RETURNING id`,
       [id]
     )) as [{ id: string }[], number];
+    if (governedIds.length > 0) {
+      await carryPastDecisions(manager, new Map(governedIds.map((sid) => [sid, id])));
+      const reopened = await reopenChangedEventsOfAssociation(
+        manager,
+        eventsBefore,
+        'governor_changed'
+      );
+      if (reopened.size > 0) {
+        this.logger.warn(
+          `[EVENT_SLICE] DELETE ${id}: ${reopened.size} live event(s) re-asked of the platform admin's slice`
+        );
+      }
+    }
     for (const space of spaces) {
       await writeDependencyJournal(manager, 'space', space.id, id, null, actorUserId, 'admin');
     }
@@ -2039,6 +2088,8 @@ export class AssociationsService {
       [id]
     );
     await this.assoRepo.manager.transaction(async (manager) => {
+      // BEFORE ANY ROW LOCK: the event-slices lock, since this delete releases the spaces it governed.
+      await lockEventSlices(manager);
       // THE ASSOCIATION FIRST, before anything its delete reaches: the lock order every proposal
       // write follows (`ProposalsService.lockInOrder`: associations `FOR KEY SHARE`, then the
       // subject, then the proposal). The event delete below locks proposals through migration 074's
@@ -2083,6 +2134,17 @@ export class AssociationsService {
         `SELECT "mediaId" AS id FROM association_documents WHERE "associationId" = $1`,
         [id]
       );
+      const organised = new Set(
+        (
+          (await manager.query(
+            `SELECT id FROM association_calendar_events WHERE "associationId" = $1`,
+            [id]
+          )) as { id: string }[]
+        ).map((r) => r.id)
+      );
+      const coOrganised = (await eventsAffectedBy(manager, [], id)).filter(
+        (eventId) => !organised.has(eventId)
+      );
       await manager.delete(AssociationCalendarEvent, { associationId: id });
       await retireForms(manager, { associationId: id });
       await manager.delete(AssociationMember, { associationId: id });
@@ -2094,6 +2156,8 @@ export class AssociationsService {
         [id]
       );
       await manager.delete(Association, id);
+      // The events it co-organised lose a partner (cascade): their summaries follow their slices.
+      await recomputeEventSummaries(manager, coOrganised);
       await queueMediaDeletes(
         manager,
         this.logger,
@@ -3112,7 +3176,9 @@ export class AssociationsService {
    * THE LOCK ORDER IS THE GLOBAL ONE - associations first, then the subject (`ProposalsService
    * .lockInOrder`; `AssociationsService.remove` takes its association `FOR UPDATE` before it
    * deletes the events): the event's organiser and every association the edit names as a partner
-   * (`associationIds`), `FOR KEY SHARE` in id order, then the event row `FOR NO KEY UPDATE`.
+   * (`associationIds`), `FOR KEY SHARE` in id order, then the event row `FOR NO KEY UPDATE`. ALL OF IT UNDER THE EVENT-SLICES
+   * ADVISORY LOCK, taken first (`lockEventSlices`): the decisions an event write makes name governors whose foreign key
+   * takes `KEY SHARE` on them, and no row-lock order of our own could keep that clear of a delete of one.
    * The reverse (event first) let an edit hold the event while its proposal insert waited on an
    * association a delete held, the delete waiting on the event.
    *
@@ -3129,6 +3195,7 @@ export class AssociationsService {
     associationIds: readonly string[] = []
   ): Promise<T> {
     return this.calendarRepo.manager.transaction(async (manager) => {
+      await lockEventSlices(manager);
       await this.keyShareAssociations(manager, associationIds, eventId);
       await manager.query(
         'SELECT id FROM association_calendar_events WHERE id = $1 FOR NO KEY UPDATE',
@@ -3447,9 +3514,9 @@ export class AssociationsService {
 
   /**
    * THE EVENT A POST LINKS, AS ITS READER MAY BE SHOWN IT: validated, presented in its association's
-   * name, and - for an event an institution gave a reach (owner, 2026-11-13) - admitted by the
-   * event's own predicate for `viewerId` (`eventCardShownToViewerSql`): "an event announced by a
-   * post keeps its own visibility". An event with no reach is shown wherever its post is, as before.
+   * name, and admitted by the event's own predicate for `viewerId` (`eventCardShownToViewerSql`): "an
+   * event announced by a post keeps its own visibility" - always, since WP-E (a slice that rejected the
+   * event must not read it through a post).
    */
   private async findShownLinkedEvent(
     eventId: string,
@@ -3498,7 +3565,7 @@ export class AssociationsService {
       .createQueryBuilder('e')
       .where('e."linkedFormId" = :formId', { formId })
       .andWhere('e.status = :validated', { validated: AssociationCalendarEventStatus.Validated });
-    if (!viewer.isGlobalAdmin) this.restrictToViewerSpaces(qb, viewer);
+    if (!viewer.isGlobalAdmin) this.restrictToViewerSpaces(qb, viewer, false);
     const ev = await qb.getOne();
     if (!ev) {
       this.logger.debug(`[AGENDA] form ${formId.slice(0, 8)} links no event this reader sees`);
@@ -3598,7 +3665,7 @@ export class AssociationsService {
         { promoCutoff }
       );
     }
-    this.restrictToViewerSpaces(qb, opts?.viewer);
+    this.restrictToViewerSpaces(qb, opts?.viewer, opts?.includePending === true);
     if (fromIso?.trim()) {
       // Include multi-day events that started before `from` but end within or after the window, and
       // a series that began before `from` but still has a session on or after it.
@@ -3614,10 +3681,16 @@ export class AssociationsService {
     const coOwnerMap = await this.batchLoadCoOwners(rows.map((r) => r.id));
     const ownerById = await this.batchLoadEventOwners(rows.map((r) => r.associationId));
     const markers = await this.loadRegistrationMarkers(rows.map((r) => r.id));
+    // The slice lines are for the people who PROPOSE (reform 4.3), never for an ordinary reader.
+    const slicesById =
+      opts?.includePending === true
+        ? await this.slicesOf(rows.map((r) => r.id))
+        : new Map<string, EventSlice[]>();
     const serialized = rows.map((e) => {
       const owner = ownerById.get(e.associationId);
       return {
         ...this.serializeCalendarEvent(e, coOwnerMap.get(e.id) ?? []),
+        ...(slicesById.has(e.id) ? { slices: slicesById.get(e.id) } : {}),
         registrationMarker: markers.get(e.id) ?? '',
         associationName: owner?.name ?? '',
         associationSlug: owner?.slug ?? '',
@@ -3728,12 +3801,15 @@ export class AssociationsService {
    */
   private restrictToViewerSpaces(
     qb: SelectQueryBuilder<AssociationCalendarEvent>,
-    viewer: CalendarViewer | undefined
+    viewer: CalendarViewer | undefined,
+    pendingSlices: boolean
   ): void {
     const viewerId = viewer?.userId?.trim();
     if (!viewerId) return;
     this.logger.debug(`[AGENDA] restricted to the spaces of ${viewerId.slice(0, 8)}`);
-    qb.andWhere(eventVisibleToViewerSql('e', ':agendaViewerId'), {
+    // WP-E: a space opens an event once its governor validated it; a viewer who sees proposals
+    // (`includePending`) also gets the slices still waiting.
+    qb.andWhere(eventVisibleToViewerSql('e', ':agendaViewerId', pendingSlices), {
       agendaViewerId: viewerId,
     });
   }
@@ -3953,9 +4029,10 @@ export class AssociationsService {
   }
 
   /**
-   * `mayValidateEventsOf` for the association that OWNS event `eventId` - read from the row, never
-   * from the URL, which names whatever association the client routed through. A missing event is
-   * false: the route that loads it answers 404 itself.
+   * May `userId` decide a SLICE of event `eventId` (WP-E): a global admin, or VALIDATE_EVENTS in the
+   * governor of one of the event's spaces - the organiser's or an accepted co-organiser's, narrowed by an
+   * institution's ticks. Read from the row, never from the URL, which names whatever association the
+   * client routed through. A missing event is false: the route that loads it answers 404 itself.
    */
   async mayValidateEvent(
     userId: string,
@@ -3963,15 +4040,19 @@ export class AssociationsService {
     opts?: { isGlobalAdmin?: boolean }
   ): Promise<boolean> {
     if (opts?.isGlobalAdmin) return true;
-    const ev = await this.calendarRepo.findOne({
-      where: { id: eventId },
-      select: { id: true, associationId: true },
-    });
-    if (!ev) {
+    if (!userId || !eventId) return false;
+    // WP-E: the right is read from the EVENT'S OWN SLICES - VALIDATE_EVENTS in the governor of one of its
+    // spaces (a co-organiser's included), not from its organiser's audience alone.
+    const rows = (await this.memberRepo.query(
+      `SELECT ${holdsAgendaRightOverEventSql('$1', 'mv_ev')} AS "holds"
+         FROM association_calendar_events mv_ev WHERE mv_ev.id = $2::uuid`,
+      [userId, eventId]
+    )) as { holds: boolean }[];
+    if (rows.length === 0) {
       this.logger.debug(`[PERM] mayValidateEvent: event ${sanitizeLog(eventId)} not found`);
       return false;
     }
-    return this.mayValidateEventsOf(userId, ev.associationId);
+    return rows[0].holds === true;
   }
 
   /**
@@ -4712,15 +4793,15 @@ export class AssociationsService {
     const qb = this.calendarRepo
       .createQueryBuilder('e')
       .innerJoin(Association, 'a', 'a.id = e.associationId')
-      .where(
-        `(e.status = :pending OR (e.recurrence IS NOT NULL AND e.status = 'validated' AND EXISTS (
-          SELECT 1 FROM association_calendar_event_exceptions x
-          WHERE x.event_id = e.id AND x.move_status = 'pending')))`,
-        { pending: AssociationCalendarEventStatus.Pending }
-      )
+      // The ONE definition of "waits for a validator" (the badge reads it too): pending, or a pending
+      // SLICE of a partly validated event, or a moved session of a validated series.
+      .where(calendarEventPendingSql('e'))
       .orderBy('e.startsAt', 'ASC');
 
-    const governs = holdsBdeAgendaRightOverSql(':pendingViewer', 'e."associationId"');
+    // WP-E: a validator's queue holds the events with a PENDING slice of their governor (the slice
+    // none of its governors decided yet); `canValidate` is the right over ANY slice, to decide it.
+    const governs = holdsAgendaRightOverEventSql(':pendingViewer', 'e', true);
+    const mayDecide = holdsAgendaRightOverEventSql(':pendingViewer', 'e');
     if (!opts?.isGlobalAdmin) {
       const myMemberships = await this.memberRepo.find({
         where: { userId },
@@ -4766,9 +4847,12 @@ export class AssociationsService {
       .addSelect('a.color', 'associationColor')
       .addSelect('a.neutralEventColor', 'ownerNeutralEventColor')
       .addSelect('a.logoUrl', 'associationLogoUrl')
-      .addSelect(opts?.isGlobalAdmin ? 'true' : governs, 'canValidate')
+      .addSelect(opts?.isGlobalAdmin ? 'true' : mayDecide, 'canValidate')
       .getRawMany();
 
+    const slicesById = await this.slicesOf(
+      rows.map((r: Record<string, unknown>) => r.id as string)
+    );
     const movesByEvent = await this.loadSeriesExceptions(
       rows.filter((r: Record<string, unknown>) => r.recurrence).map((r) => r.id as string)
     );
@@ -4816,6 +4900,8 @@ export class AssociationsService {
         ),
         // `=== true` and nothing looser: a driver answering 't' must not widen the button.
         canValidate: r.canValidate === true,
+        // One line per slice: who validated, who is still asked, who refused and why (reform 4.3).
+        slices: slicesById.get(r.id as string) ?? [],
         // The moved sessions of a series that wait for an answer (the series itself may be validated).
         pendingMoves: pendingMovesOf(
           { startsAt: r.startsAt as Date, endsAt: (r.endsAt as Date | null) ?? null },
@@ -5056,7 +5142,7 @@ export class AssociationsService {
         { promoCutoff }
       );
     }
-    this.restrictToViewerSpaces(qb, opts?.viewer);
+    this.restrictToViewerSpaces(qb, opts?.viewer, opts?.includePending === true);
     this.restrictToSelection(qb, opts?.selection);
     this.restrictAnonymousToPublicReach(qb, opts);
     if (opts?.eventId) qb.andWhere('e.id = :onlyEventId', { onlyEventId: opts.eventId });
@@ -5354,14 +5440,14 @@ ${rejectionReason}`
   ): Promise<void> {
     // NEVER REJECTS: every caller is fire-and-forget or runs after a commit that must stay a success
     // (a rejection would turn a committed acceptance into a 500, or be an unhandled rejection).
-    let current: { status: AssociationCalendarEventStatus } | null;
+    let pendingSlices: number;
     try {
       // RE-READ, never trusted from the write: between the commit and this notice a validator may
-      // have said yes again, and "waiting for validation" would then be false.
-      current = await this.calendarRepo.findOne({
-        where: { id: ev.id },
-        select: { id: true, status: true },
-      });
+      // have said yes again, and "waiting for validation" would then be false. Since WP-E "waiting"
+      // is a PENDING SLICE - a partly validated event waits for the governors that have not decided.
+      pendingSlices = (await eventSlices(this.calendarRepo.manager, ev.id)).filter(
+        (slice) => slice.verdict === 'pending'
+      ).length;
     } catch (err) {
       this.logger.warn(
         `[EVENT_REOPENED] ${sanitizeLog(ev.id.slice(0, 8))} (${reason}): the status could not be re-read, not announced`,
@@ -5371,9 +5457,9 @@ ${rejectionReason}`
       await this.tellAdminQueues({ queue: 'agenda', associationId: ev.associationId });
       return;
     }
-    if (current?.status !== AssociationCalendarEventStatus.Pending) {
+    if (pendingSlices === 0) {
       this.logger.log(
-        `[EVENT_REOPENED] ${sanitizeLog(ev.id.slice(0, 8))} (${reason}): no longer pending (${current?.status ?? 'gone'}), not announced`
+        `[EVENT_REOPENED] ${sanitizeLog(ev.id.slice(0, 8))} (${reason}): no slice waiting any more, not announced`
       );
       return;
     }
@@ -5400,16 +5486,13 @@ ${rejectionReason}`
     // nobody, so nobody is excluded and that person is told once as a party instead - a notice with
     // the reason, but not the actionable one.
     const validatorIds: string[] = await this.notifyEventValidatorsOfProposal(
-      ev.associationId,
+      ev,
       actorId,
       ev.title,
       {
         // An ACCEPTANCE is not a proposal: the acceptor must not be shown as proposing, so it has
-        // its own typed notice; a date move keeps the proposal's.
-        type:
-          reason === 'coorganiser_joined'
-            ? EVENT_REOPEN_NOTIFICATION_TYPE[reason]
-            : 'event_proposed',
+        // its own typed notice; every other cause keeps the proposal's (`meta.reason` names it).
+        type: reason === 'coorganiser_joined' ? 'event_pending_coorganiser' : 'event_proposed',
         // `eventId` on EVERY reopening: the row of a validator the dedupe took out of the parties
         // (`toldAsParty`, added per recipient) stays while either right holds (`BELL_ROW_GATE`).
         meta: { reason, audience: 'validators', eventId: ev.id },
@@ -5477,10 +5560,19 @@ ${rejectionReason}`
     partyIds: ReadonlySet<string>,
     alreadyTold: ReadonlySet<string>
   ): Promise<void> {
+    const type = EVENT_REOPEN_NOTIFICATION_TYPE[reason];
+    if (!type) {
+      // A cause with no sentence for the parties yet (it needs its own notification type in the native
+      // tables): its validators were told; say it, never skip it silently.
+      this.logger.log(
+        `[EVENT_REOPENED] ${sanitizeLog(ev.id.slice(0, 8))} (${reason}): no party notice exists for this cause yet`
+      );
+      return;
+    }
     const recipientIds = [...partyIds].filter((id) => !alreadyTold.has(id));
     const written = await this.notifications.createNotifications({
       recipientIds,
-      type: EVENT_REOPEN_NOTIFICATION_TYPE[reason],
+      type,
       postId: ev.associationId,
       actorId,
       text: ev.title,
@@ -5539,7 +5631,7 @@ ${rejectionReason}`
    * party right is left (`PostNotificationsService.getNotifications`).
    */
   private async notifyEventValidatorsOfProposal(
-    associationId: string,
+    event: { id: string; associationId: string },
     actorId: string,
     eventTitle: string,
     notice?: {
@@ -5547,8 +5639,11 @@ ${rejectionReason}`
       meta: Record<string, unknown>;
       pushData: Record<string, string>;
     },
-    parties?: ReadonlySet<string>
+    parties?: ReadonlySet<string>,
+    /** 'pending' (default): the governors of the slices still waiting; 'all': every governor (a moved session). */
+    slices: 'pending' | 'all' = 'pending'
   ): Promise<string[]> {
+    const associationId = event.associationId;
     // NEVER REJECTS, and that is the contract of this function - not of its callers: it runs after a
     // commit and is mostly fire-and-forget (`void`), where a rejection is an unhandled rejection
     // (social-service has no handler) and a notice's failure must never fail a committed write.
@@ -5558,11 +5653,12 @@ ${rejectionReason}`
     // "not all", which is what is known here.
     try {
       return await this.notifyEventValidatorsOfProposalOrThrow(
-        associationId,
+        event,
         actorId,
         eventTitle,
         notice,
-        parties
+        parties,
+        slices
       );
     } catch (err) {
       this.logger.warn(
@@ -5572,13 +5668,13 @@ ${rejectionReason}`
       return [];
     } finally {
       // THE ONE PLACE AN EVENT STARTS WAITING (a proposal, a reopening): the agenda badges recount.
-      await this.tellAdminQueues({ queue: 'agenda', associationId });
+      await this.tellAdminQueues({ queue: 'agenda', associationId, eventId: event.id });
     }
   }
 
   /** The body of `notifyEventValidatorsOfProposal`: may throw, and is only called through it. */
   private async notifyEventValidatorsOfProposalOrThrow(
-    associationId: string,
+    event: { id: string; associationId: string },
     actorId: string,
     eventTitle: string,
     notice?: {
@@ -5586,21 +5682,27 @@ ${rejectionReason}`
       meta: Record<string, unknown>;
       pushData: Record<string, string>;
     },
-    parties?: ReadonlySet<string>
+    parties?: ReadonlySet<string>,
+    slices: 'pending' | 'all' = 'pending'
   ): Promise<string[]> {
+    const associationId = event.associationId;
+    const pendingOnly = slices === 'pending';
+    // WP-E (reform 4.2, F7): the validators CONCERNED are the holders of VALIDATE_EVENTS in the
+    // governors of the slices still waiting - a governor that already decided is not asked again.
     const validators: { userId: string }[] = await this.memberRepo.query(
-      BDE_AGENDA_RIGHT_HOLDERS_OVER_SQL,
-      [associationId]
+      eventSliceHoldersSql(pendingOnly),
+      [event.id]
     );
-    const [target] = (await this.memberRepo.query(EVENT_HAS_MANAGER_SQL, [associationId])) as {
-      managed: boolean;
-    }[];
-    // Owner, 2026-12-16: a platform admin is told only when no active event manager holds the event.
+    const [target] = (await this.memberRepo.query(eventHasUnmanagedSliceQuery(pendingOnly), [
+      event.id,
+    ])) as { unmanaged: boolean }[];
+    // Owner, 2026-12-16: a platform admin is told only when no active event manager holds the event -
+    // per slice since WP-E: when a waiting slice has none.
     const admins: { userId: string }[] =
-      target?.managed === true ? [] : await this.memberRepo.query(PLATFORM_ADMINS_SQL);
+      target?.unmanaged === true ? await this.memberRepo.query(PLATFORM_ADMINS_SQL) : [];
     const recipientIds = [...new Set([...validators, ...admins].map((r) => r.userId))];
     this.logger.debug(
-      `[notify] event proposed for asso ${sanitizeLog(associationId)}: ${validators.length} BDE validator(s), managed=${target?.managed === true}, ${admins.length} platform admin(s) told`
+      `[notify] event proposed for asso ${sanitizeLog(associationId)}: ${validators.length} slice validator(s), unmanaged slice=${target?.unmanaged === true}, ${admins.length} platform admin(s) told`
     );
 
     // Two groups, one notice: the validators who are also parties carry `toldAsParty` (see the doc
@@ -5808,7 +5910,7 @@ ${rejectionReason}`
     // the same act; repeating it now would be a notification about a publication that has not
     // happened, and adding a second one at creation would make a cross-asso deposit the only event
     // in the system that notifies its owner twice.
-    void this.notifyEventValidatorsOfProposal(targetId, userId, saved.title);
+    void this.notifyEventValidatorsOfProposal(saved, userId, saved.title);
     return this.serializeCalendarEvent(saved, coOwners);
   }
 
@@ -5826,7 +5928,7 @@ ${rejectionReason}`
     await this.findById(associationId);
     // EVERY CHECK AND EVERY WRITE UNDER THE EVENT'S LOCK: the event is read AFTER the lock is
     // taken, so a validation or an acceptance that committed first is what this edit starts from.
-    const { saved, demoted, afterCommit } = await this.withEventLock(
+    const { saved, demoted, reopened, afterCommit } = await this.withEventLock(
       eventId,
       (repo, manager) =>
         this.applyCalendarEventUpdate(repo, manager, associationId, eventId, dto, callerOpts),
@@ -5851,6 +5953,11 @@ ${rejectionReason}`
         'date_moved',
         callerOpts?.callerUserId ?? saved.createdBy
       );
+    }
+    if (!demoted && reopened) {
+      // The event's SPACES changed (an institution's ticks, a partner who left): the governors whose
+      // set changed are asked again, with the cause (reform 4.2).
+      void this.announceEventReopened(saved, reopened, callerOpts?.callerUserId ?? saved.createdBy);
     }
     // Notify asso admins when BDE modifies an event from another asso
     if (canCrossAsso && saved.associationId !== associationId && callerOpts?.callerUserId) {
@@ -5989,10 +6096,15 @@ ${rejectionReason}`
     });
     if (pendingMove) {
       // The validators' notice also recounts the agenda badges (its `finally`): no second tell here.
+      // A moved session is answered PER SLICE (applied once every slice validated), so the
+      // holders of EVERY slice are told, not only of the pending ones.
       void this.notifyEventValidatorsOfProposal(
-        saved.associationId,
+        saved,
         callerOpts?.callerUserId ?? '',
-        saved.title
+        saved.title,
+        undefined,
+        undefined,
+        'all'
       );
     }
     const coOwners = await this.batchLoadCoOwners([saved.id]).then((m) => m.get(saved.id) ?? []);
@@ -6051,6 +6163,7 @@ ${rejectionReason}`
   ): Promise<{
     saved: AssociationCalendarEvent;
     demoted: boolean;
+    reopened: EventReopenReason | null;
     afterCommit: CoOrganiserAfterCommit;
   }> {
     const canCrossAsso = callerOpts?.isGlobalAdmin || callerOpts?.isBde;
@@ -6073,7 +6186,12 @@ ${rejectionReason}`
     // MOVED, never a `startsAt` that merely appeared in the DTO: both modals submit every field
     // they render, so keying off `dto.startsAt !== undefined` would demote an event whose author
     // only fixed a typo in the title.
-    const wasValidated = ev.status === AssociationCalendarEventStatus.Validated;
+    // WP-E: the event's spaces BEFORE this write, so a change of its reach or of its partners re-asks
+    // exactly the governors whose set of spaces moved (reform 4.2).
+    const slicesBefore =
+      dto.reach !== undefined || dto.coOwnerIds !== undefined
+        ? await snapshotEventSpaces(manager, ev.id)
+        : null;
     const previousStartsAt = toMillis(ev.startsAt);
     const previousEndsAt = toMillis(ev.endsAt);
 
@@ -6185,12 +6303,6 @@ ${rejectionReason}`
       );
       throw partnerOrganiserOnlyRefusal('linkedForm');
     }
-    const demoted = wasValidated && datesMoved;
-    if (demoted) {
-      ev.status = AssociationCalendarEventStatus.Pending;
-      ev.validatedAt = null;
-      ev.validatedBy = null;
-    }
 
     // The presentation is the organiser's, and a neutral event is checked as it WILL be (its partners
     // and its form link after this write) - read-only, so it sits with the refusals below.
@@ -6279,7 +6391,44 @@ ${rejectionReason}`
       );
       await manager.getRepository(AssociationCalendarEventException).delete({ eventId: ev.id });
     }
-    return { saved, demoted, afterCommit };
+    // WP-E (reform 4.2): the decisions this write invalidates are DELETED in this transaction and the
+    // summary recomputed - never carried by the row's own `status`, which this method no longer sets.
+    let demoted = false;
+    let reopened: EventReopenReason | null = null;
+    if (datesMoved) {
+      // A DATE moves (owner, 2026-12-28, "Tout repasse en validation"): EVERY decision is deleted,
+      // validations AND refusals, so every slice is asked again (a recurring series' single moved session
+      // never reaches here: it goes back alone, `setCalendarOccurrence`).
+      const removed = await clearDecisions(manager, ev.id, 'date_moved');
+      // The summary is recomputed even when no decision row was found: a row's own `status` is only
+      // ever the summary of them, so one that says "validated" over no decision must not survive a move.
+      if (removed.length > 0 || ev.status !== AssociationCalendarEventStatus.Pending) {
+        await this.applySummary(manager, saved);
+      }
+      demoted = removed.length > 0;
+    } else if (slicesBefore) {
+      const cause: EventReopenReason =
+        dto.reach !== undefined ? 'reach_changed' : 'coorganiser_left';
+      const { changed } = await reopenChangedSlices(manager, ev.id, slicesBefore, cause);
+      if (changed.length > 0) {
+        await this.applySummary(manager, saved);
+        reopened = cause;
+      }
+    }
+    return { saved, demoted, reopened, afterCommit };
+  }
+
+  /** Reads the summary the decisions imply back onto `saved`, so the answer carries what was written. */
+  private async applySummary(
+    manager: EntityManager,
+    saved: AssociationCalendarEvent
+  ): Promise<void> {
+    const status = await recomputeEventSummary(manager, saved.id);
+    saved.status = status as AssociationCalendarEventStatus;
+    if (status !== AssociationCalendarEventStatus.Validated) {
+      saved.validatedAt = null;
+      saved.validatedBy = null;
+    }
   }
 
   /**
@@ -6409,33 +6558,142 @@ ${rejectionReason}`
     ev.presentation = next;
   }
 
-  /** Marks a pending calendar event as validated (visible on public agenda and feeds). */
-  async validateCalendarEvent(associationId: string, eventId: string, userId: string) {
+  /** The slices (reform 4.3) of each of `eventIds`, keyed by event: ONE statement for all of them. */
+  private async slicesOf(eventIds: string[]): Promise<Map<string, EventSlice[]>> {
+    return eventSlicesOf(this.calendarRepo.manager, eventIds);
+  }
+
+  /**
+   * THE ONE ANNOUNCEMENT AFTER A WRITE THAT RE-OPENED SLICES OF LIVE EVENTS WITHOUT AN EDIT OF THE EVENT
+   * (an audience edit, a space changing governor - reform 4.2): per event, the same notice as any
+   * return to the queue (`announceEventReopened`), carrying the typed cause. Fire-and-forget after the
+   * commit; never rejects.
+   */
+  announceEventsReopened(eventIds: string[], reason: EventReopenReason, actorId: string): void {
+    void (async () => {
+      for (const id of eventIds) {
+        try {
+          const ev = await this.calendarRepo.findOne({
+            where: { id },
+            select: { id: true, associationId: true, title: true },
+          });
+          if (ev) await this.announceEventReopened(ev, reason, actorId);
+        } catch (err) {
+          this.logger.warn(
+            `[EVENT_REOPENED] ${sanitizeLog(id.slice(0, 8))} (${reason}): not announced`,
+            err instanceof Error ? err.stack : String(err)
+          );
+        }
+      }
+    })();
+  }
+
+  /**
+   * Decides the slices of event `eventId` that the caller governs with `verdict` - EVERY slice for a
+   * platform admin, only those whose governor the caller holds VALIDATE_EVENTS in otherwise (reform
+   * 4.1: "a governor DECLINES its slice; it never deletes the event"). Idempotent: slices that already
+   * carry the verdict are left alone and nothing is announced. The summary status is recomputed in the
+   * same transaction. A caller who governs no slice of it is a typed 403, whatever route they took.
+   */
+  private async decideEventSlices(
+    verdict: 'validated' | 'rejected',
+    associationId: string,
+    eventId: string,
+    userId: string,
+    opts?: { isGlobalAdmin?: boolean },
+    reason?: string
+  ) {
     await this.findById(associationId);
-    // Under the event's lock, so a validation never overwrites an edit or an acceptance it did not see.
-    const outcome = await this.withEventLock(eventId, async (repo, manager) => {
+    // Under the event's lock, so a decision never overwrites an edit or an acceptance it did not see.
+    return this.withEventLock(eventId, async (repo, manager) => {
       const ev = await this.findCalendarEventForAssociation(eventId, associationId, false, repo);
       if (!ev) throw new NotFoundException(eventNotFoundBody());
-      if (ev.status === AssociationCalendarEventStatus.Validated) {
-        return { ev, changed: false };
+      const mine: Governor[] = opts?.isGlobalAdmin
+        ? await eventGovernors(manager, ev.id)
+        : await governorsHeldBy(manager, ev.id, userId);
+      if (mine.length === 0) {
+        this.logger.debug(
+          `[PERM] slice verdict refused on ${sanitizeLog(ev.id.slice(0, 8))}: ${sanitizeLog(userId.slice(0, 8))} governs none of its slices`
+        );
+        throw new ForbiddenException(associationRefusal('EVENT_VALIDATE_OR_ADMIN_REQUIRED'));
       }
-      ev.status = AssociationCalendarEventStatus.Validated;
-      ev.validatedAt = new Date();
-      ev.validatedBy = userId;
-      const saved = await repo.save(ev);
-      // Validating the series validates it as it stands, moves included: no second ask for them.
-      const before = (await this.loadSeriesExceptions([saved.id], manager)).get(saved.id) ?? [];
-      await manager
-        .getRepository(AssociationCalendarEventException)
-        .update({ eventId: saved.id, moveStatus: 'pending' }, { moveStatus: 'validated' });
-      await this.rearmSessionsAfter(manager, saved, before);
-      await announceEventOpening(manager, saved);
-      return { ev: saved, changed: true };
+      const current = await eventSlices(manager, ev.id);
+      const todo = mine.filter(
+        (g) => current.find((slice) => slice.governorId === g)?.verdict !== verdict
+      );
+      if (todo.length === 0) {
+        // Nothing to write, but the summary is still re-derived and corrected: a write by the previous image
+        // (during migration 261) may have left it disagreeing with the decisions - logged as an anomaly.
+        const status = await recomputeEventSummary(manager, ev.id, true);
+        const stable = await repo.findOneOrFail({ where: { id: ev.id } });
+        stable.status = status as AssociationCalendarEventStatus;
+        return { ev: stable, changed: false, decided: [] as Governor[] };
+      }
+      // The slices that REFUSED the event and now validate it (their moves wait for their own answer).
+      const returning = todo.filter(
+        (g) =>
+          verdict === 'validated' &&
+          current.find((slice) => slice.governorId === g)?.verdict === 'rejected'
+      );
+      await decideSlices(manager, ev.id, todo, verdict, userId, reason);
+      const status = await recomputeEventSummary(manager, ev.id);
+      const saved = await repo.findOneOrFail({ where: { id: ev.id } });
+      saved.status = status as AssociationCalendarEventStatus;
+      // The moved sessions still waiting settle from the slices' answers (`settleMove`, which re-plans the
+      // reminders of the sessions it shows differently): a validation answers them for the slices decided here,
+      // a REJECTION of the event takes this slice out of the move's governors, which can leave a move nobody
+      // was left to answer (it would wait for ever).
+      if (verdict === 'validated' && returning.length > 0) {
+        // A slice that refused the event and now validates it never decided the moves applied without it: they
+        // wait for its own answer, and its validation of the EVENT does not answer them.
+        await reopenMovesForReturningSlices(manager, saved.id, returning);
+      }
+      const pendingMoves = (await manager.query(
+        `SELECT id FROM association_calendar_event_exceptions WHERE event_id = $1::uuid AND move_status = 'pending'`,
+        [saved.id]
+      )) as { id: string }[];
+      if (pendingMoves.length > 0) {
+        if (verdict === 'validated') {
+          await decideMoves(
+            manager,
+            pendingMoves.map((m) => m.id),
+            todo.filter((g) => !returning.includes(g)),
+            'validated',
+            userId
+          );
+        }
+        await settlePendingMoves(manager, saved.id);
+      }
+      if (verdict === 'validated') {
+        // Followers who see the event THROUGH this slice are told now (the rows of the readers a slice
+        // validated earlier already exist and are left alone).
+        await announceEventOpening(manager, saved);
+      }
+      return { ev: saved, changed: true, decided: todo };
     });
+  }
+
+  /**
+   * Marks the slices of a calendar event the caller governs as validated (visible on the agenda and
+   * the feeds of the readers of those slices' spaces). See {@link decideEventSlices}.
+   */
+  async validateCalendarEvent(
+    associationId: string,
+    eventId: string,
+    userId: string,
+    opts?: { isGlobalAdmin?: boolean }
+  ) {
+    const outcome = await this.decideEventSlices('validated', associationId, eventId, userId, opts);
     if (!outcome.changed) return this.serializeCalendarEvent(outcome.ev);
     const saved = outcome.ev;
-    this.logger.debug(`Event validated: ${saved.id} by ${userId}`);
-    void this.tellAdminQueues({ queue: 'agenda', associationId: saved.associationId });
+    this.logger.debug(
+      `Event validated: ${saved.id} by ${userId} (${outcome.decided.length} slice(s))`
+    );
+    void this.tellAdminQueues({
+      queue: 'agenda',
+      associationId: saved.associationId,
+      eventId: saved.id,
+    });
     // Notify asso admins that their event has been validated
     void this.notifyAssocAdminsOfEventAction(
       saved.associationId,
@@ -6445,33 +6703,42 @@ ${rejectionReason}`
       undefined,
       saved.id
     );
-    return this.serializeCalendarEvent(saved);
+    return {
+      ...this.serializeCalendarEvent(saved),
+      slices: await this.slicesOf([saved.id]).then((m) => m.get(saved.id)),
+    };
   }
 
-  /** Rejects a pending calendar event; keeps it visible to asso admins with a reason. */
+  /**
+   * Rejects the slices of a calendar event the caller governs, with a reason the organiser reads. A
+   * rejected slice stays visible to the people who propose it (the editor's view); the event itself is
+   * never deleted by a governor (B3), and the other slices stand. See {@link decideEventSlices}.
+   */
   async rejectCalendarEvent(
     associationId: string,
     eventId: string,
     userId: string,
-    reason?: string
+    reason?: string,
+    opts?: { isGlobalAdmin?: boolean }
   ) {
-    await this.findById(associationId);
-    const outcome = await this.withEventLock(eventId, async (repo) => {
-      const ev = await this.findCalendarEventForAssociation(eventId, associationId, false, repo);
-      if (!ev) throw new NotFoundException(eventNotFoundBody());
-      if (ev.status === AssociationCalendarEventStatus.Rejected) {
-        return { ev, changed: false };
-      }
-      ev.status = AssociationCalendarEventStatus.Rejected;
-      ev.rejectedAt = new Date();
-      ev.rejectedBy = userId;
-      ev.rejectionReason = reason ?? null;
-      return { ev: await repo.save(ev), changed: true };
-    });
+    const outcome = await this.decideEventSlices(
+      'rejected',
+      associationId,
+      eventId,
+      userId,
+      opts,
+      reason
+    );
     if (!outcome.changed) return this.serializeCalendarEvent(outcome.ev);
     const saved = outcome.ev;
-    this.logger.debug(`Event rejected: ${saved.id} by ${userId}`);
-    void this.tellAdminQueues({ queue: 'agenda', associationId: saved.associationId });
+    this.logger.debug(
+      `Event rejected: ${saved.id} by ${userId} (${outcome.decided.length} slice(s))`
+    );
+    void this.tellAdminQueues({
+      queue: 'agenda',
+      associationId: saved.associationId,
+      eventId: saved.id,
+    });
     void this.notifyAssocAdminsOfEventAction(
       saved.associationId,
       userId,
@@ -6479,7 +6746,10 @@ ${rejectionReason}`
       'rejected',
       reason
     );
-    return this.serializeCalendarEvent(saved);
+    return {
+      ...this.serializeCalendarEvent(saved),
+      slices: await this.slicesOf([saved.id]).then((m) => m.get(saved.id)),
+    };
   }
 
   /**
@@ -6496,7 +6766,8 @@ ${rejectionReason}`
     scope: 'one' | 'following',
     verdict: 'validate' | 'reject',
     userId: string,
-    reason?: string
+    reason?: string,
+    opts?: { isGlobalAdmin?: boolean }
   ) {
     this.logger.debug(
       `[AGENDA] move of ${sanitizeLog(key)} in ${sanitizeLog(eventId.slice(0, 8))} ${verdict}d (scope=${sanitizeLog(scope)})`
@@ -6519,12 +6790,25 @@ ${rejectionReason}`
       if (row.moveStatus !== 'pending') {
         throw new BadRequestException(associationRefusal('OCCURRENCE_MOVE_NOT_PENDING'));
       }
-      const before = (await this.loadSeriesExceptions([ev.id], manager)).get(ev.id) ?? [];
-      row.moveStatus = wanted;
-      row.moveRejectionReason = verdict === 'reject' ? reason?.trim() || null : null;
-      await exceptionRepo.save(row);
-      await this.rearmSessionsAfter(manager, ev, before);
-      return { ev, changed: true };
+      // PER SLICE (owner, 2026-12-28): the governors the caller holds answer for THEIR slices; the move is
+      // applied once every slice validated it, and refused as soon as one refuses (settleMove).
+      const mine: Governor[] = opts?.isGlobalAdmin
+        ? await eventGovernors(manager, ev.id)
+        : await governorsHeldBy(manager, ev.id, userId);
+      if (mine.length === 0) {
+        throw new ForbiddenException(associationRefusal('EVENT_VALIDATE_OR_ADMIN_REQUIRED'));
+      }
+      await decideMoves(
+        manager,
+        [row.id],
+        mine,
+        wanted,
+        userId,
+        verdict === 'reject' ? reason?.trim() || null : null
+      );
+      const settled = await settleMove(manager, ev.id, row.id);
+      // `settleMove` re-plans the reminders of the sessions it shows differently.
+      return { ev, changed: settled !== 'pending' };
     });
     if (!outcome.changed) {
       this.logger.debug(

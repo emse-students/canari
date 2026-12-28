@@ -191,7 +191,11 @@ describe('createCalendarEvent - who is told about a creation', () => {
       isGlobalAdmin: true,
     });
 
-    expect(notifyEventValidatorsOfProposal).toHaveBeenCalledWith('asso-1', 'root-1', 'Gala');
+    expect(notifyEventValidatorsOfProposal).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'ev-new', associationId: 'asso-1' }),
+      'root-1',
+      'Gala'
+    );
   });
 
   it('does NOT tell the target association its event is validated - nothing is', async () => {

@@ -165,6 +165,8 @@ export interface ProposalKindHandler {
    * after, so the decision must take them in the same order or the two can deadlock.
    */
   lockSubject?(manager: EntityManager, subjectId: string): Promise<void>;
+  /** A lock taken BEFORE any row lock of the decision (an advisory one that serialises a family of writers). */
+  lockFirst?(manager: EntityManager): Promise<void>;
   /**
    * Does what accepting means, INSIDE the transaction that records the acceptance - so a failure
    * here leaves the proposal pending. Returns what to do once it has committed.
@@ -209,6 +211,8 @@ export interface UserProposalKindHandler {
   ): Promise<string>;
   /** As `ProposalKindHandler.lockSubject`, and not optional: `apply` locks the subject. */
   lockSubject(manager: EntityManager, subjectId: string): Promise<void>;
+  /** As `ProposalKindHandler.lockFirst`. */
+  lockFirst?(manager: EntityManager): Promise<void>;
   /**
    * Whether the member who asked STILL speaks for the sending association - the sender flag held,
    * the account not restricted - judged inside the acceptance's transaction. A request whose asker
@@ -908,6 +912,7 @@ export class ProposalsService {
     subjectId: string,
     associationIds: (string | null)[]
   ): Promise<void> {
+    if (handler.lockFirst) await handler.lockFirst(manager);
     const ids = associationIds.filter((id): id is string => !!id);
     await manager.query(`SELECT 1 FROM associations WHERE id = ANY($1::uuid[]) FOR KEY SHARE`, [
       ids,

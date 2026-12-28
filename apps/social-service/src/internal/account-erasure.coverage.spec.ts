@@ -105,6 +105,11 @@ const RAW_TABLES = [
   'post_space_pins',
   // Migration 129's dependency journal: the platform admin who changed a parent or a governor.
   'dependency_journal',
+  // Migration 261's per-slice validation decisions of an event: a governor id, a verdict, who decided
+  // (`decided_by`, anonymised), a date and the reason of a refusal (free text, no account).
+  'association_calendar_event_decisions',
+  // ... and the same per moved session of a series (`decided_by`, anonymised).
+  'association_calendar_exception_decisions',
   // Migration 247's campus and formation grid (slugs and labels, no account) and its journal: the
   // platform admin who changed it (`grid_journal.actor`, anonymised).
   'campuses',

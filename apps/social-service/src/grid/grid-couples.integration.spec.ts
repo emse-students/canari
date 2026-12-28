@@ -26,6 +26,13 @@ import { DataSource } from 'typeorm';
 import type { RedisService } from '../common/redis/redis.service';
 import { BadGatewayException } from '@nestjs/common';
 import { takeLogged } from '../common/testing/integration-log-guard.it-fixture';
+import { eventSliceSetupSql } from '../spaces/event-slices.it-fixture';
+import { eventSliceValidatedSql } from '../spaces/event-slices';
+import { decideSlices, recomputeEventSummary } from '../associations/event-decisions';
+import { AssociationsService } from '../associations/associations.service';
+import { SpacesService } from '../spaces/spaces.service';
+import { Space } from '../spaces/space.entity';
+import { AssociationAudience } from '../spaces/association-audience.entity';
 import { GRID_PUSH_FAILED, type GridPublisher } from './grid-publisher';
 import { GRID_ERROR, GridService } from './grid.service';
 
@@ -168,6 +175,7 @@ maybe('the campus and formation grid against PostgreSQL', () => {
     await client.connect();
     await client.query(`SET search_path TO ${schema}`);
     await client.query(PRE_247);
+    await client.query(eventSliceSetupSql());
     if (apply247) await client.query(M247);
     return { client, schema };
   }
@@ -829,6 +837,174 @@ maybe('the campus and formation grid against PostgreSQL', () => {
       expect((await svc.overview()).miconnect).toMatchObject({ ok: true });
       await ds.destroy();
       await client.end();
+    });
+  });
+
+  /**
+   * EVERY PATH THAT CHANGES WHICH SLICE A SPACE BELONGS TO RE-ASKS THE SLICE (WP-E, review rounds 1 and 2):
+   * each case runs the REAL service method, then reads the door every reader goes through
+   * (`eventSliceValidatedSql`) on the newly reached space. Deleting the wiring call of a path makes its case fail.
+   */
+  describe('a path that moves a space between slices re-asks the slice it enlarged', () => {
+    const Z = '00000000-0000-4000-8000-00000000c0a1';
+    const G1 = '00000000-0000-4000-8000-00000000c0b1';
+    const G2 = '00000000-0000-4000-8000-00000000c0b2';
+    const EV = '00000000-0000-4000-8000-00000000c0e1';
+
+    const opened: (() => Promise<void>)[] = [];
+    /** A failed expectation must not leave a connection open (the run would never exit). */
+    afterEach(async () => {
+      for (const close of opened.splice(0)) await close().catch(() => undefined);
+    });
+
+    /** A schema with a governor G1 over ICM and ISMIN at saint-etienne, and a validated live event of Z. */
+    async function scene(rules: [string | null, string | null][]) {
+      const made = await fresh();
+      const c = made.client;
+      await c.query(`ALTER TABLE associations ADD COLUMN type varchar NOT NULL DEFAULT 'association',
+        ADD COLUMN archived boolean NOT NULL DEFAULT false, ADD COLUMN promo integer, ADD COLUMN "parentAssociationId" uuid,
+        ADD COLUMN "displayParentAssociationId" uuid`);
+      for (const [id, name] of [
+        [Z, 'Z'],
+        [G1, 'G1'],
+        [G2, 'G2'],
+      ]) {
+        await c.query(`INSERT INTO associations (id, name) VALUES ($1, $2)`, [id, name]);
+      }
+      await c.query(
+        `UPDATE spaces SET "bdeAssociationId" = $1 WHERE campus = 'saint-etienne' AND formation IN ('ICM', 'ISMIN')`,
+        [G1]
+      );
+      for (const [formation, campus] of rules) {
+        await c.query(
+          `INSERT INTO association_audiences ("associationId", formation, campus) VALUES ($1, $2, $3)`,
+          [Z, formation, campus]
+        );
+      }
+      // Seeded as validated: the seeding trigger gives every governor its reach decided (as the backfill would).
+      await c.query(
+        `INSERT INTO association_calendar_events (id, "associationId", "startsAt", status) VALUES ($1, $2, now() + interval '10 days', 'validated')`,
+        [EV, Z]
+      );
+      const ds = new DataSource({
+        type: 'postgres',
+        url: URL,
+        entities: [Space, AssociationAudience],
+        synchronize: false,
+        extra: { options: `-c search_path=${made.schema}` },
+      });
+      await ds.initialize();
+      const db = {
+        query: async (sql: string, params?: unknown[]) =>
+          (await c.query(sql, params as unknown[])).rows,
+      };
+      /** Does the door of space (formation, campus) show the event: its governor validated it. */
+      const door = async (formation: string, campus: string) =>
+        (
+          await c.query(
+            `SELECT ${eventSliceValidatedSql('e', 'sp')} AS ok FROM association_calendar_events e, spaces sp
+              WHERE e.id = $1 AND sp.formation = $2 AND sp.campus = $3`,
+            [EV, formation, campus]
+          )
+        ).rows[0].ok as boolean;
+      const redis = { incr: async () => 1, deleteByPattern: async () => 0 } as never;
+      const spaces = new SpacesService(
+        ds.getRepository(Space),
+        {
+          findOne: async ({ where }: { where: { id: string } }) => ({
+            id: where.id,
+            type: 'association',
+            parentAssociationId: null,
+          }),
+        } as never,
+        ds.getRepository(AssociationAudience),
+        ds,
+        redis
+      );
+      const close = async () => {
+        await ds.destroy();
+        await made.client.end();
+      };
+      opened.push(close);
+      return { ...made, c, ds, db, door, spaces, close, redis };
+    }
+
+    it('GridService.attach: the platform admin slice gained a space, so its validation is spent', async () => {
+      const t = await scene([[null, 'gardanne']]);
+      const { svc, ds: gridDs } = await service(t.schema);
+      opened.push(async () => gridDs.destroy());
+      expect(await t.door('ICM', 'gardanne')).toBe(true);
+      await svc.upsertFormation('MBA', 'MBA', 'admin-1');
+      await svc.attach('MBA', 'gardanne', 'admin-1');
+      takeLogged(
+        'warn',
+        "[EVENT_SLICE] couple MBA:gardanne attached: 1 live event(s) re-asked of the platform admin's slice"
+      );
+      expect(await t.door('MBA', 'gardanne')).toBe(false);
+      expect(await t.door('ICM', 'gardanne')).toBe(false);
+      await decideSlices(t.db, EV, [null], 'validated', 'admin-1');
+      await recomputeEventSummary(t.db, EV);
+      expect(await t.door('MBA', 'gardanne')).toBe(true);
+      await gridDs.destroy();
+    });
+
+    it('SpacesService.setBde: a governor that gains a space must validate again', async () => {
+      const t = await scene([
+        [null, 'saint-etienne'],
+        [null, 'gardanne'],
+      ]);
+      expect(await t.door('ICM', 'saint-etienne')).toBe(true);
+      const gardanneIcm = (
+        await t.c.query(`SELECT id FROM spaces WHERE formation = 'ICM' AND campus = 'gardanne'`)
+      ).rows[0].id as string;
+      await t.spaces.setBde(gardanneIcm, G1, { userId: 'admin-1', isGlobalAdmin: true } as never);
+      expect(await t.door('ICM', 'gardanne')).toBe(false);
+      expect(await t.door('ICM', 'saint-etienne')).toBe(false);
+      await decideSlices(t.db, EV, [G1], 'validated', 'v');
+      expect(await t.door('ICM', 'gardanne')).toBe(true);
+    });
+
+    it('SpacesService.setAudiences: a governor whose set gains a space must validate again', async () => {
+      const t = await scene([['ICM', 'saint-etienne']]);
+      expect(await t.door('ICM', 'saint-etienne')).toBe(true);
+      await t.spaces.setAudiences(
+        Z,
+        [
+          { formation: 'ICM', campus: 'saint-etienne' },
+          { formation: 'ISMIN', campus: 'saint-etienne' },
+        ],
+        { userId: 'admin-1', isGlobalAdmin: true }
+      );
+      expect(await t.door('ISMIN', 'saint-etienne')).toBe(false);
+      expect(await t.door('ICM', 'saint-etienne')).toBe(false);
+      await decideSlices(t.db, EV, [G1], 'validated', 'v');
+      expect(await t.door('ISMIN', 'saint-etienne')).toBe(true);
+    });
+
+    it('releaseDependents (the association delete): the spaces fall to the admin slice, which must validate', async () => {
+      const t = await scene([[null, 'saint-etienne']]);
+      const assos = new (AssociationsService as unknown as new (...deps: unknown[]) => object)(
+        ...Array.from({ length: 14 }, () => ({}))
+      );
+      expect(await t.door('ICM', 'saint-etienne')).toBe(true);
+      await t.ds.transaction(async (manager) => {
+        await (
+          assos as unknown as {
+            releaseDependents: (m: unknown, id: string, actor: string) => Promise<void>;
+          }
+        ).releaseDependents(manager, G1, 'admin-1');
+      });
+      takeLogged(
+        'warn',
+        `[EVENT_SLICE] DELETE ${G1}: 1 live event(s) re-asked of the platform admin's slice`
+      );
+      takeLogged(
+        'warn',
+        `[DEPENDENCY] DELETE ${G1}: 0 child(ren) left without a parent, 2 space(s) without a governor, 0 label(s) cleared`
+      );
+      expect(await t.door('ICM', 'saint-etienne')).toBe(false);
+      await decideSlices(t.db, EV, [null], 'validated', 'admin-1');
+      expect(await t.door('ICM', 'saint-etienne')).toBe(true);
     });
   });
 });

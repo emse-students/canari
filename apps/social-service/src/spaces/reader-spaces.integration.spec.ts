@@ -15,6 +15,7 @@
  * Everything happens in a throwaway schema, dropped at the end. The tables other services own
  * (`users`, `associations`, `posts`, ...) are built with only the columns these fragments read.
  */
+import { eventSliceSetupSql } from './event-slices.it-fixture';
 import { readFileSync } from 'fs';
 import { join } from 'path';
 import { Client } from 'pg';
@@ -290,6 +291,11 @@ maybe('reader spaces against PostgreSQL (migration 071 included)', () => {
         );
       }
     }
+    // WP-E: the per-slice agenda tables, the seeding trigger and migration 261's backfill of what was seeded.
+    await client.query(eventSliceSetupSql());
+    // These events carried no status (the predicates under test never read one): they are all decided now, by the
+    // governors their ceiling reaches - the seeding trigger runs migration 261's backfill for each.
+    await client.query(`UPDATE association_calendar_events SET status = 'validated'`);
   });
 
   afterAll(async () => {
