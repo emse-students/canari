@@ -138,8 +138,9 @@ export class AccountErasureService implements OnModuleInit, OnModuleDestroy {
    * under a share lock on the merge row in THIS transaction: the target's own erasure takes that
    * row for update first (`alumni_merges_lock`) and clears every successor naming it
    * (`account_erasure_successor`): the target erased first, no successor is written; after, it is
-   * cleared from every job not yet sent. NOT covered: a social call already in flight with the
-   * successor when the target's erasure commits (docs/wiki/backlog.d/backups-retention-and-gdpr.md).
+   * cleared from every job not yet sent. A social call already in flight when the target's erasure
+   * commits is ordered in SOCIAL's transaction, not here: it takes a lock keyed by the target and
+   * reads the erasure fact itself (docs/wiki/account-erasure.md).
    * A restore replay carries the successor the journal recorded ({@link ErasureSuccessor.mergeId} null).
    */
   async requestErasure(subjectId: string, successor?: ErasureSuccessor): Promise<void> {

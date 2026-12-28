@@ -57,6 +57,24 @@ caller's environment override `.env`.
    `write_env` status 1 always means the file is byte for byte as before; 2 that neither read back.
 5. **The change**: `docker compose up -d --no-deps server worker`. The stack directory is read from
    the containers' compose labels, so no host path is in the repository.
+   **Every other service of the stack follows** (owner, 2026-12-28; the `gate`'s nginx ran 1.31.9 for weeks
+   while the tree pinned 1.31.11, because the decision above reads server and worker alone):
+   `plan_other_services` compares, read-only and in `preflight` too, each service's running image
+   reference with what `compose config --format json` resolves for it (sorted by name; a service with no
+   running container is skipped, a release never creates one). A differing DATABASE (service or image
+   named postgres, mariadb, mysql) is NEVER recreated and NEVER refuses the run (owner review,
+   2026-12-28: a refusal would hold an authentik security upgrade behind a manual database recreate): it is
+   a `::warning::` naming the running and the pinned image and the hand command, and the run goes on.
+   The daily drift report's image compare names that drift every morning, which is the standing report.
+   Any other differing service is recreated alone after server and worker are healthy, on every outcome
+   that keeps the stack (no-op, record, keep-newer, upgrade): anonymous pull, `up -d --no-deps --pull never
+   <service>`, then image, health and the front door are checked. A failure exits 1 naming the service and
+   the hand command; the version upgrade stays, and the retention (step 8) still runs first.
+   **Failure mode: the old container may be down.** Compose stops the old container before it creates the
+   new one, so a failed `up` can leave the service (the gate: every sign-in) DOWN. The run then tries once
+   `docker start` on the old container (it answers on the OLD image, said in the log); if that fails too,
+   it names the hand command `docker compose up -d --no-deps <service>` in the stack's directory.
+   A tag moved under the same reference is out of scope; a digest pin compares by its full reference.
 6. **The checks**: Docker's health verdict (a restart DURING this run counts as failure, against a
    per-run baseline of `RestartCount`; `unhealthy` is not final while the migration count still rises),
    then both on the pin, `/-/health/live/`, `/-/health/ready/` and the discovery document of the

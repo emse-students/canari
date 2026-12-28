@@ -721,13 +721,28 @@ What follows from it:
 - **Encryption is not a cost worth chasing**: AES-GCM of 436 KB or 2.8 MB is inside the upload
   figures above, which are dominated by the network even unthrottled.
 
-**Reductions proposed, none taken** (each changes what a reader sees, so each is the owner's call
-on these numbers):
+**The photo row above is the state BEFORE #3064**: a post photo has left at 1600 px, quality 0.85
+since 2026-11-06 (`IMAGE_COMPRESS_PRESETS.post`), not at 2048 px / 0.92. What is left to decide is
+whether to go lower, and the owner chose to MEASURE first (2026-12-28), then KEPT the shipped setting ("Garder le réglage actuel", 2026-12-28): `bun
+tools/photo-quality-measure/measure.mjs <dir>` runs the real `compressImage` on one synthetic
+4032x3024 input at 2048/0.92, 2048/0.85, 1600/0.92 and the shipped setting, and saves each image
+for a side-by-side look ([README](../../../../tools/photo-quality-measure/README.md)). Run of
+2026-12-28 (input 3.36 MB, row 1 weighing about what the wiki measured): **419 KB**, **182 KB**,
+**160 KB**, shipped 1600/0.85 **101 KB**. A synthetic picture ranks the settings; it is not a
+real photo's size. No quality was changed.
 
-1. **Photo quality 0.92 -> 0.85 at 2048 px**, or **2048 -> 1600 px** at 0.92. Both cut the 436 KB,
-   neither was measured here; measure them on the same inputs before deciding.
-2. **Prepare media N+1 while media N uploads** (no quality change): saves the prepare time of every
-   media but the first - ~0.5 s per photo here, several seconds per video on a phone.
+**Reductions, status:**
+
+1. **Photo quality / size**: measured as above; DECIDED 2026-12-28: the shipped 1600 px / 0.85 (101 KB) stays, the lighter-than-baseline options being heavier (160 and 182 KB).
+2. **BUILT (2026-12-28): media N+1 is prepared while media N uploads.** In `process`, once the
+   upload of media i is about to start, `startAhead` prepares media i+1 (read, resize or encode,
+   placeholder) under the pass's abort, with no store write and no progress line (the row belongs
+   to the upload). The loop takes that result at i+1 and records it as it always did, so the
+   durable-state rules, the one-by-one upload order, Pause, Retry and Delete are unchanged. Memory
+   is bounded to ONE prepared-ahead media. A failure of the ahead preparation is kept and thrown
+   when its turn comes, at stage `mediaPrepare`, through the one classification path; Pause,
+   Delete, a failed upload or the end of the pass abort it and drop its result (log:
+   `prepared-ahead media N discarded`). Saves the prepare time of every media but the first.
 3. **A feed thumbnail** (WP-W7 of the weak-network page): the feed would download a small preview,
    not the 2048 px image. Sending side unchanged.
 
