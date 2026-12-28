@@ -8,10 +8,7 @@ _2026-12-28: the updater is built ([desktop-app](../desktop-app.md#updates)), wa
 
 **What is left.**
 
-1. **The updater key pair and the first signed build, all the lead's** (the code is merged; every desktop build FAILS until step c, by design):
-   a. `cd frontend && bun tauri signer generate -w ../../updater.key` (outside the repository; choose a password). It prints the public key and writes `updater.key.pub`.
-   b. Store the private half and its password as REPOSITORY secrets: `gh secret set TAURI_SIGNING_PRIVATE_KEY < ../../updater.key` and `gh secret set TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. Keep a copy of the key and password in the private notes: a lost key strands every installed client (they could never verify the next build, and would need a manual download).
-   c. Put the content of `updater.key.pub` (one base64 line, as is) in `plugins.updater.pubkey` of `frontend/src-tauri/tauri.conf.json` and merge that one-line pull request. Never change the key afterwards without a manual reinstall for everyone.
+1. **The first signed build, the lead's** (the key pair exists since 2026-12-28: the private half and its password are repository secrets, a copy is in the private notes, and the public half is in `plugins.updater.pubkey`; never change it without a manual reinstall for everyone):
    d. Cut an alpha (`gh release create vX.Y.Z-alpha.N --prerelease --generate-notes`) and check `desktop.yml` is green on Linux and Windows: the `.sig` files are in the run's artefacts.
    e. Install the Windows setup from that alpha on the lead's PC with a test account, and KEEP IT INSTALLED. An alpha never self-updates (see [desktop-app](../desktop-app.md#updates)), so the update itself is read at the first stable: install the stable's Windows setup instead, then, when the NEXT stable ships, confirm the tray item offers it and installs it, and the session survives.
 2. **A reading per release on a real machine of each OS** ([device-verification](../device-verification.md)): the Windows install read end to end on the lead's machine, Linux from the CI build under a virtual display plus the Secret Service leg on a real desktop, macOS later. Procedure in [desktop-app](../desktop-app.md#owed-and-why-it-is-not-built).
