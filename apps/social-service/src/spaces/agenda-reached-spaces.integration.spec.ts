@@ -18,6 +18,7 @@
  *
  *   SOCIAL_IT_DATABASE_URL=postgres://user:pass@localhost:5432/scratch bun run test -- agenda-reached-spaces
  */
+import { eventSliceSetupSql } from './event-slices.it-fixture';
 import { readFileSync } from 'fs';
 import { join } from 'path';
 import { Client } from 'pg';
@@ -143,6 +144,11 @@ maybe('the agenda reached spaces against PostgreSQL', () => {
       `INSERT INTO association_calendar_events (id, "associationId") VALUES ($1, $4), ($2, $5), ($3, $6)`,
       [E1, E2, E3, A1, A2, A3]
     );
+    // WP-E: the per-slice agenda tables, the seeding trigger and migration 260's backfill of what was seeded.
+    await client.query(eventSliceSetupSql());
+    // These events carried no status (the predicates under test never read one): they are all decided now, by the
+    // governors their ceiling reaches - the seeding trigger runs migration 260's backfill for each.
+    await client.query(`UPDATE association_calendar_events SET status = 'validated'`);
   });
 
   afterAll(async () => {

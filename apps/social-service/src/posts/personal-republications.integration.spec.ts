@@ -324,6 +324,7 @@ maybe('personal republication by consent against PostgreSQL (migration 096)', ()
       CREATE TABLE account_bells ("userId" varchar, "targetKind" varchar, "targetId" varchar);
       CREATE TABLE association_calendar_events ("associationId" uuid, "createdBy" varchar,
         "validatedBy" varchar, "rejectedBy" varchar);
+      CREATE TABLE association_calendar_event_decisions (event_id uuid, governor_id uuid, verdict varchar, decided_by varchar);
       CREATE TABLE forms (id uuid PRIMARY KEY, "associationId" uuid, "ownerId" varchar);
       CREATE TABLE form_respondents ("formId" uuid, "userId" varchar);
       CREATE TABLE booking_spaces (id uuid PRIMARY KEY, "associationId" uuid, "ownerId" varchar);

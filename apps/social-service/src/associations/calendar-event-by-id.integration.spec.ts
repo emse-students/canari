@@ -17,6 +17,10 @@
  * Everything happens in a throwaway schema, dropped at the end.
  */
 // FIRST: the review cohort the import-time fragments of reader-spaces are built with.
+import {
+  eventDecisionSeedTriggerDdl,
+  eventSliceTablesDdl,
+} from '../spaces/event-slices.it-fixture';
 import '../spaces/review-cohort.it-fixture';
 import { readFileSync } from 'fs';
 import { join } from 'path';
@@ -121,6 +125,9 @@ maybe('one agenda event by id against PostgreSQL', () => {
     ]) {
       await q(migration(file));
     }
+    // The per-slice agenda tables, and the seeding trigger that decides what a bare `status` write meant (WP-E).
+    await q(eventSliceTablesDdl());
+    await q(eventDecisionSeedTriggerDdl());
     // 071 gave every association (ICM, saint-etienne); G is the whole Gardanne campus.
     await q(`DELETE FROM association_audiences WHERE "associationId" = $1`, [G]);
     await q(

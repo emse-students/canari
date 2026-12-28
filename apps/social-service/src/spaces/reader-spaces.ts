@@ -1,6 +1,7 @@
 import { acceptedFollowSql } from '../follows/follow-status';
 import { inReviewCohortSql, isInReviewCohort } from '../review-cohort';
-import { ruleReachesSpaceSql } from './rule-sql';
+import { institutionReachHoldsSpaceSql, ruleReachesSpaceSql } from './rule-sql';
+import { eventSliceDoorSql, eventSliceValidatedSql } from './event-slices';
 import type { SpaceCampus, SpaceFormation } from './space.entity';
 
 /**
@@ -275,6 +276,13 @@ export interface ReadOpts {
    * partnerships, bookings, lives), never by who-is-notified or who-is-suggested callers.
    */
   institutionStaffCampus?: boolean;
+  /**
+   * An EVENT's doors through a space also open while that space's slice is still PENDING (no decision
+   * of its governor yet, never a rejected one): the agenda of a viewer allowed to see proposals
+   * (`includePending`). Without it a space opens an event only once its governor VALIDATED it
+   * (WP-E, `event-slices.ts`). Read by `eventVisibleToUserSql` alone.
+   */
+  pendingSlices?: boolean;
 }
 
 /**
@@ -366,12 +374,15 @@ export function eventReachesSpaceMatchingSql(
   const ownDoor = associationRulesReachSpaceMatchingSql(
     `${event}."associationId"`,
     filter,
-    (space) => institutionReachHoldsSpaceSql(event, space)
+    (space) =>
+      `${institutionReachHoldsSpaceSql(event, space)} AND ${eventSliceValidatedSql(event, space)}`
   );
   return `(${event}."reachPublic" IS DISTINCT FROM 'staff' AND (${ownDoor}
     OR EXISTS (SELECT 1 FROM association_calendar_event_co_owners sel_coorg
       WHERE sel_coorg.event_id = ${event}.id
-        AND ${associationRulesReachSpaceMatchingSql('sel_coorg.association_id', filter)})))`;
+        AND ${associationRulesReachSpaceMatchingSql('sel_coorg.association_id', filter, (space) =>
+          eventSliceValidatedSql(event, space)
+        )})))`;
 }
 
 /**
@@ -663,20 +674,7 @@ export function postPublicAdmitsViewerSql(post: string, viewer: string): string 
     AND ${postPublicAdmitsUserSql(post, 'so_viewer')})`;
 }
 
-/**
- * THE SPACES AN INSTITUTION TICKED (owner, 2026-11-10 for posts, migration 162; 2026-11-13 for
- * calendar events, migration 165): space row `space` is one that row `item` - a post or an
- * `association_calendar_events` row, both carrying `"reachSpaces"` - reaches through its OWN
- * association. The item carries no reach (`reachSpaces` NULL: every space of the association's
- * audience, as before), or the space is one of its ticked pairs. Containment (`@>`) as `users.cursus`
- * is read: a malformed value contains nothing, so the item then reaches nobody through its rules (it
- * fails closed). Always ANDed with the association's own rules reaching that same space, so the reach
- * never widens the audience and shrinks with it.
- */
-export function institutionReachHoldsSpaceSql(item: string, space: string): string {
-  return `(${item}."reachSpaces" IS NULL OR ${item}."reachSpaces" @> jsonb_build_array(
-      jsonb_build_object('formation', ${space}.formation, 'campus', ${space}.campus)))`;
-}
+export { institutionReachHoldsSpaceSql } from './rule-sql';
 
 /**
  * User row `user` is STAFF OF A CAMPUS: a campus and staff ({@link isStaffSql}: a post EMSE or ME, not
@@ -701,13 +699,17 @@ export function isCampusStaffSql(user: string): string {
  * Read from the row: an edit to "Étudiants", or unticking the campus, closes the door at once. The
  * public gate ({@link institutionReachAdmitsUserSql}) still ANDs over it.
  */
-export function institutionReachStaffCampusDoorSql(item: string, user: string): string {
+export function institutionReachStaffCampusDoorSql(
+  item: string,
+  user: string,
+  spaceFilter?: SpaceFilter
+): string {
   return `(${item}."reachPublic" IN ('all', 'staff') AND ${item}."reachSpaces" IS NOT NULL
     AND ${isCampusStaffSql(user)}
     AND EXISTS (SELECT 1 FROM association_audiences sc_rule
       JOIN spaces sc_space ON ${ruleReachesSpaceSql('sc_rule', 'sc_space')}
       WHERE sc_rule."associationId" = ${item}."associationId" AND sc_space.campus = ${user}.campus
-        AND ${institutionReachHoldsSpaceSql(item, 'sc_space')}))`;
+        AND ${institutionReachHoldsSpaceSql(item, 'sc_space')}${andSpaceFilter(spaceFilter, 'sc_space')}))`;
 }
 
 /**
@@ -1296,23 +1298,35 @@ export function sameCampusAsViewerSql(owner: string, viewer: string): string {
  * public gate above.
  * Read from the row at every query: an edit narrows or widens the event for every path at once.
  *
- * Status and dates are NOT decided here: each caller keeps its own (validated only, a window).
+ * EVENTS ARE VALIDATED PER SPACE SLICE (WP-E, reform section 4): every door THROUGH A SPACE (the rules of
+ * the organiser or of an accepted co-organiser, a read grant, the staff-by-campus door) additionally
+ * requires that space's governor to have VALIDATED the event ({@link eventSliceDoorSql}); membership
+ * (D21) is no space and reads it whatever the slices say. `opts.pendingSlices` lets a viewer who
+ * sees proposals through a slice still pending.
+ *
+ * The SUMMARY status and the dates are NOT decided here: each caller keeps its own (`status` is the
+ * coarse pre-filter - validated if any slice is -, a window).
  */
 export function eventVisibleToUserSql(event: string, user: string, opts: ReadOpts = {}): string {
   const grantGuard = opts.grantGuard
     ? `(${opts.grantGuard} AND ${institutionReachNotForStudentsSql(event)})`
     : institutionReachNotForStudentsSql(event);
-  const coOpts: ReadOpts = { ...opts, grantGuard };
+  // WP-E: a space opens the event only through a slice its governor validated (or, for a viewer who
+  // sees proposals, one still pending); membership (D21) is not a space and is never filtered.
+  const sliceDoor: SpaceFilter = (space) =>
+    eventSliceDoorSql(event, space, opts.pendingSlices === true);
+  const coOpts: ReadOpts = { ...opts, grantGuard, spaceFilter: sliceDoor };
   const ownOpts: ReadOpts = {
     ...coOpts,
-    spaceFilter: (space) => institutionReachHoldsSpaceSql(event, space),
+    spaceFilter: (space) =>
+      `${institutionReachHoldsSpaceSql(event, space)} AND ${sliceDoor(space)}`,
   };
   const coOrganiserMember = `EXISTS (SELECT 1 FROM association_calendar_event_co_owners vis_comember
       WHERE vis_comember.event_id = ${event}.id
         AND ${isMemberSql('vis_comember.association_id', user)})`;
   return `((${institutionReachAdmitsUserSql(event, user)} OR ${coOrganiserMember})
     AND (${associationVisibleToUserSql(`${event}."associationId"`, user, ownOpts)}
-    OR ${institutionReachStaffCampusDoorSql(event, user)}
+    OR ${institutionReachStaffCampusDoorSql(event, user, sliceDoor)}
     OR EXISTS (SELECT 1 FROM association_calendar_event_co_owners vis_coorg
       WHERE vis_coorg.event_id = ${event}.id
         AND ${associationVisibleToUserSql('vis_coorg.association_id', user, coOpts)})))`;
@@ -1332,8 +1346,12 @@ export function eventCardShownToViewerSql(event: string, viewer: string): string
  * Event row `event` is visible to the viewer whose id is the placeholder `viewer` - the signed-in
  * agenda's filter (`AssociationsService.restrictToViewerSpaces`). An absent viewer sees nothing.
  */
-export function eventVisibleToViewerSql(event: string, viewer: string): string {
-  return `EXISTS (SELECT 1 FROM users vis_viewer WHERE vis_viewer.id = ${viewer} AND ${eventVisibleToUserSql(event, 'vis_viewer', { readGrants: true })})`;
+export function eventVisibleToViewerSql(
+  event: string,
+  viewer: string,
+  pendingSlices = false
+): string {
+  return `EXISTS (SELECT 1 FROM users vis_viewer WHERE vis_viewer.id = ${viewer} AND ${eventVisibleToUserSql(event, 'vis_viewer', { readGrants: true, pendingSlices })})`;
 }
 
 /**

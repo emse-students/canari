@@ -4,6 +4,7 @@ import { DataSource } from 'typeorm';
 import { RedisService } from '../common/redis/redis.service';
 import { bdeModeratesCommentSql, reportInBdeScopeSql } from '../spaces/bde-moderation';
 import { eventHasManagerSql, holdsBdeAgendaRightOverSql } from '../spaces/bde';
+import { holdsAgendaRightOverEventSql } from '../spaces/event-slices';
 import { bdeHasNoAssoManagerSql } from '../associations/association-request-decision-sql';
 import { AssociationPermissionFlag } from '../associations/entities/association-member.entity';
 import {
@@ -23,7 +24,8 @@ export type AdminQueueChange =
   | { queue: 'profile-corrections' }
   | { queue: 'alumni-duplicates' }
   | { queue: 'moderation'; reportIds: readonly string[] }
-  | { queue: 'agenda'; associationId: string }
+  /** `eventId`: the event whose slices moved, so the governors of ITS spaces (a partner's included) recount. */
+  | { queue: 'agenda'; associationId: string; eventId?: string }
   /** An association creation request entered or left the pending queue of BDE `bdeId`. */
   | { queue: 'association-requests'; bdeId: string }
   /** A membership gained, lost or changed VALIDATE_EVENTS: every admin and that account recount. */
@@ -92,7 +94,12 @@ const RECIPIENTS_SQL: Record<AdminQueueChange['queue'], string> = {
   // A global admin only when no event manager holds the event (owner, 2026-12-16).
   agenda: `SELECT id AS uid FROM users WHERE admin = true AND NOT ${eventHasManagerSql('$1::uuid')}
     UNION SELECT aqs_c.uid FROM ${STAFF_SQL}
-    WHERE ${holdsBdeAgendaRightOverSql('aqs_c.uid', '$1::uuid')}`,
+    WHERE ${holdsBdeAgendaRightOverSql('aqs_c.uid', '$1::uuid')}
+  -- WP-E: the event's own slices - the governors of ITS spaces (a co-organiser's included), and every
+  -- admin (whose count moves with the pending slices no manager holds).
+  UNION SELECT aqs_c.uid FROM ${STAFF_SQL}, association_calendar_events aqs_ev
+    WHERE aqs_ev.id = $2::uuid AND ${holdsAgendaRightOverEventSql('aqs_c.uid', 'aqs_ev')}
+  UNION SELECT id AS uid FROM users WHERE admin = true AND $2::uuid IS NOT NULL`,
   // The deciders of a request addressed to BDE `$1`: its MANAGE_ASSO holders, and the platform admins
   // only while it has none (the rescue) - the same two arms as `REQUEST_MAY_DECIDE_SQL`.
   'association-requests': `SELECT ar_m."userId" AS uid FROM association_members ar_m
@@ -142,7 +149,7 @@ export class AdminQueueSignal {
         change.queue === 'moderation'
           ? [change.reportIds]
           : change.queue === 'agenda'
-            ? [change.associationId]
+            ? [change.associationId, change.eventId ?? null]
             : change.queue === 'association-requests'
               ? [change.bdeId]
               : change.queue === 'agenda-managers'

@@ -13,6 +13,7 @@
  *
  *   SOCIAL_IT_DATABASE_URL=postgres://user:pass@localhost:5432/scratch bun run test -- birthdays.integration
  */
+import { eventSliceSetupSql } from '../spaces/event-slices.it-fixture';
 import { readFileSync } from 'fs';
 import { join } from 'path';
 import { Client } from 'pg';
@@ -174,6 +175,8 @@ maybe('birthdays against PostgreSQL (migration 148)', () => {
     notifier = new BirthdayNotifier(ds, notifications);
     // The bell's one statement reads what its target gates name (`bell-row-gates.ts`).
     await createBellTargetTables(q);
+    // WP-E: the per-slice agenda tables, the seeding trigger and migration 260's backfill of what was seeded.
+    await q(eventSliceSetupSql());
   });
 
   afterAll(async () => {

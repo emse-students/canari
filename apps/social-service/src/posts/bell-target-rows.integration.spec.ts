@@ -25,6 +25,10 @@
  * `test-social-integration` sets it. Everything happens in a throwaway schema, dropped at the end.
  */
 // FIRST: the review cohort the import-time fragments of reader-spaces are built with.
+import {
+  eventDecisionSeedTriggerDdl,
+  eventSliceTablesDdl,
+} from '../spaces/event-slices.it-fixture';
 import '../spaces/review-cohort.it-fixture';
 import { readFileSync } from 'fs';
 import { join } from 'path';
@@ -140,6 +144,9 @@ maybe('bell rows bound to something other than a post (PostgreSQL)', () => {
       await q(migration(file));
     }
     await createBellTargetTables(q);
+    // The per-slice agenda tables, and the seeding trigger that decides what a bare `status` write meant (WP-E).
+    await q(eventSliceTablesDdl());
+    await q(eventDecisionSeedTriggerDdl());
 
     for (const [aid, name] of [
       [O, 'O'],

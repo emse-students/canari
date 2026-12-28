@@ -1498,7 +1498,9 @@ export class AssociationsController {
     @Param('eventId') eventId: string
   ) {
     await this.assertMayDecideEvent(userId, ga, eventId);
-    return this.service.validateCalendarEvent(id, eventId, userId);
+    return this.service.validateCalendarEvent(id, eventId, userId, {
+      isGlobalAdmin: ga === 'true',
+    });
   }
 
   /**
@@ -1515,7 +1517,9 @@ export class AssociationsController {
     @Body() dto: RejectCalendarEventDto
   ) {
     await this.assertMayDecideEvent(userId, ga, eventId);
-    return this.service.rejectCalendarEvent(id, eventId, userId, dto.reason);
+    return this.service.rejectCalendarEvent(id, eventId, userId, dto.reason, {
+      isGlobalAdmin: ga === 'true',
+    });
   }
 
   /**

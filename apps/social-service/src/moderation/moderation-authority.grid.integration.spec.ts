@@ -18,6 +18,7 @@
  * GATED ON `SOCIAL_IT_DATABASE_URL` like `bde-moderation.integration.spec.ts`; everything happens in a
  * throwaway schema, dropped at the end.
  */
+import { eventSliceSetupSql } from '../spaces/event-slices.it-fixture';
 import { existsSync, readFileSync } from 'fs';
 import { join } from 'path';
 import { ForbiddenException, Logger } from '@nestjs/common';
@@ -989,6 +990,8 @@ maybe('THE MODERATION AUTHORITY GRID against PostgreSQL', () => {
       logger,
     }) as LivesService;
     fixture = { svc, posts: postsService, lives, client };
+    // WP-E: the per-slice agenda tables, the seeding trigger and migration 260's backfill of what was seeded.
+    await client.query(eventSliceSetupSql());
   });
 
   afterAll(async () => {

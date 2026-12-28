@@ -11,6 +11,7 @@
  *
  * Everything happens in a throwaway schema, dropped at the end.
  */
+import { eventSliceTablesDdl } from '../spaces/event-slices.it-fixture';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Logger } from '@nestjs/common';
@@ -104,6 +105,8 @@ maybe('no two active entities are indistinguishable, against PostgreSQL', () => 
       readFileSync(join(__dirname, '..', 'migrations', '129_dependencies_schema.sql'), 'utf8')
     );
     await ds.query(`CREATE TABLE users (id text PRIMARY KEY, campus text, cursus text)`);
+    // An audience edit lists the live events it could move between slices (WP-E).
+    await ds.query(eventSliceTablesDdl());
     assos = ds.getRepository(Association);
     audiences = ds.getRepository(AssociationAudience);
     const unused = {} as never;

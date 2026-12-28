@@ -14,6 +14,7 @@
  *
  *   SOCIAL_IT_DATABASE_URL=postgres://user:pass@localhost:5432/scratch bun run test -- opening-reminders.integration
  */
+import { eventSliceSetupSql } from '../spaces/event-slices.it-fixture';
 import { readFileSync } from 'fs';
 import { join } from 'path';
 import { Client } from 'pg';
@@ -239,6 +240,8 @@ maybe('opening reminders against PostgreSQL (engagement WP-4)', () => {
       );
     scheduler = make();
     replica = make();
+    // WP-E: the per-slice agenda tables, the seeding trigger and migration 260's backfill of what was seeded.
+    await q(eventSliceSetupSql());
   });
 
   afterAll(async () => {

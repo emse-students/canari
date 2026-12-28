@@ -15,6 +15,7 @@
  *
  *   SOCIAL_IT_DATABASE_URL=postgres://user:pass@localhost:5432/scratch bun run test -- follow-requests.integration
  */
+import { eventSliceTablesDdl } from '../spaces/event-slices.it-fixture';
 import { readFileSync } from 'fs';
 import { join } from 'path';
 import {
@@ -194,6 +195,8 @@ maybe('follow requests against PostgreSQL (WP-F2)', () => {
     ]) {
       await admin.query(readFileSync(join(__dirname, '..', 'migrations', name), 'utf8'));
     }
+    // The bell's validator gate resolves the per-slice agenda tables (WP-E).
+    await admin.query(eventSliceTablesDdl());
     for (const id of PEOPLE) {
       await admin.query(`INSERT INTO users (id, "displayName") VALUES ($1, $2)`, [
         id,

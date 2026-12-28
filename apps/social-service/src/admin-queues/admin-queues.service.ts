@@ -10,7 +10,10 @@ import {
   SYSTEM_ACTOR_NAME,
 } from '../posts/post-notifications.service';
 import { reportInBdeScopeSql } from '../spaces/bde-moderation';
-import { eventHasManagerSql, holdsBdeAgendaRightOverSql } from '../spaces/bde';
+import {
+  eventHasUnmanagedPendingSliceSql,
+  holdsAgendaRightOverEventSql,
+} from '../spaces/event-slices';
 import {
   AdminQueueSignal,
   REPORT_REGULATORS_SQL,
@@ -94,9 +97,10 @@ const SEEN_QUEUES: Record<
     from: 'association_calendar_events',
     alias: 'e',
     pending: calendarEventPendingSql('e'),
-    // A global admin is counted only for an event NO manager holds (owner, 2026-12-16): the page
-    // still lists everything, the badge counts what is the admin's work.
-    scope: `(($2::boolean AND NOT ${eventHasManagerSql('e."associationId"')}) OR ${holdsBdeAgendaRightOverSql('$1::varchar', 'e."associationId"')})`,
+    // A global admin is counted only for an event with a pending slice NO manager holds (owner,
+    // 2026-12-16, per slice since WP-E): the page still lists everything, the badge counts what is the
+    // admin's work. A validator is counted for the events with a PENDING slice of their governor.
+    scope: `(($2::boolean AND ${eventHasUnmanagedPendingSliceSql('e')}) OR ${holdsAgendaRightOverEventSql('$1::varchar', 'e', true)})`,
   },
 };
 

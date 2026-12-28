@@ -215,12 +215,12 @@ describe('AdminQueuesService', () => {
       const { service, query } = make({ row: { agenda: 1 } });
       await service.queueStatus('adm', true);
       const sql = query.mock.calls[0][0] as string;
-      // Admin AND NOT managed, OR the caller's own right: the page lists all, the badge only this.
-      expect(sql).toMatch(
-        /\(\$2::boolean AND NOT EXISTS \(SELECT 1 FROM association_members mgr_m/
-      );
-      expect(sql).toContain('JOIN users mgr_u ON mgr_u.id = mgr_m."userId"');
-      expect(sql).toContain(`) OR EXISTS (SELECT 1 FROM association_members bde_member`);
+      // Admin AND an unmanaged PENDING SLICE (WP-E: no active manager holds it), OR the caller's own
+      // right over a slice still waiting: the page lists all, the badge only this.
+      expect(sql).toContain('um_space."bdeAssociationId" IS NULL OR NOT EXISTS');
+      expect(sql).toContain('JOIN users um_u ON um_u.id = um_m."userId"');
+      expect(sql).toContain('$2::boolean AND');
+      expect(sql).toContain('EXISTS (SELECT 1 FROM association_members ev_member');
     });
 
     it('has no unseen for the queues that are not read on a page, and none for a member', async () => {

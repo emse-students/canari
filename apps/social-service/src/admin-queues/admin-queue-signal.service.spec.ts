@@ -27,7 +27,7 @@ describe('AdminQueueSignal', () => {
   it('sends one empty frame to each account named once', async () => {
     const { signal, query, publishChannelEvent } = make([{ uid: 'a' }, { uid: 'b' }, { uid: 'a' }]);
     await signal.changed({ queue: 'agenda', associationId: 'asso' });
-    expect(query.mock.calls[0][1]).toEqual(['asso']);
+    expect(query.mock.calls[0][1]).toEqual(['asso', null]);
     expect(publishChannelEvent).toHaveBeenCalledWith(ADMIN_QUEUES_CHANGED_EVENT, {}, ['a', 'b']);
   });
 

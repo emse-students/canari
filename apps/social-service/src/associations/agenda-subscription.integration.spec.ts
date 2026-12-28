@@ -23,6 +23,7 @@
  * Everything happens in a throwaway schema, dropped at the end.
  */
 // FIRST: the review cohort the import-time fragments of reader-spaces are built with.
+import { eventSliceSetupSql } from '../spaces/event-slices.it-fixture';
 import '../spaces/review-cohort.it-fixture';
 import { readFileSync } from 'fs';
 import { join } from 'path';
@@ -253,6 +254,8 @@ maybe('the agenda subscription link against PostgreSQL (migration 173)', () => {
       none,
       testGridService()
     );
+    // WP-E: the per-slice agenda tables, the seeding trigger and migration 260's backfill of what was seeded.
+    await ds.query(eventSliceSetupSql());
   });
 
   afterAll(async () => {

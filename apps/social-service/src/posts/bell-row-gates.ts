@@ -1,6 +1,10 @@
 import { AssociationPermissionFlag } from '../associations/entities/association-member.entity';
 import { bdeHasNoAssoManagerSql } from '../associations/association-request-decision-sql';
 import { eventHasManagerSql, holdsBdeAgendaRightOverSql } from '../spaces/bde';
+import {
+  eventHasUnmanagedPendingSliceSql,
+  holdsAgendaRightOverEventSql,
+} from '../spaces/event-slices';
 import { communityModeratesNicknameReportSql } from '../channels/community-nicknames';
 import { associationVisibleToViewerSql, eventVisibleToViewerSql } from '../spaces/reader-spaces';
 import { staleOpenAskedSql } from '../forms/stale-open-forms';
@@ -108,10 +112,19 @@ const roleInTarget =
  * the administrator's row clears). The administrator is read as a scalar on the primary key, for
  * the reason `holdsFlagSql` gives.
  */
-function eventValidatorSql({ reader, target }: BellRowRefs): string {
-  return `(${holdsBdeAgendaRightOverSql(reader, target)}
-    OR (COALESCE((SELECT bool_or(bell_admin.admin) FROM users bell_admin WHERE bell_admin.id = ${reader}), false)
-      AND NOT ${eventHasManagerSql(target)}))`;
+function eventValidatorSql({ reader, target, meta }: BellRowRefs): string {
+  const admin = `COALESCE((SELECT bool_or(bell_admin.admin) FROM users bell_admin WHERE bell_admin.id = ${reader}), false)`;
+  const event = asUuidSql(`(${meta}->>'eventId')`);
+  // WP-E: a row that NAMES its event (`meta.eventId`) is asked per SLICE of that event - the governors
+  // of ITS spaces, a co-organiser's included, and the platform admin while a pending slice has no
+  // manager. A row written before it carried one (a first proposal of an older build) is asked per
+  // association, as before.
+  return `(CASE WHEN ${event} IS NOT NULL THEN EXISTS (SELECT 1 FROM association_calendar_events bell_slice_ev
+        WHERE bell_slice_ev.id = ${event}
+          AND (${holdsAgendaRightOverEventSql(reader, 'bell_slice_ev')}
+            OR (${admin} AND ${eventHasUnmanagedPendingSliceSql('bell_slice_ev')})))
+    ELSE (${holdsBdeAgendaRightOverSql(reader, target)}
+      OR (${admin} AND NOT ${eventHasManagerSql(target)})) END)`;
 }
 
 /**

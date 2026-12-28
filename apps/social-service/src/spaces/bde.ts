@@ -68,7 +68,8 @@ export function governingBdeJoinSql(child: string, bde: string): string {
  * THE AGENDA IS NOT GOVERNANCE. "c'est le BDE qui a tous les droits sur l'agenda des formations dont
  * il est le BDE" (owner, 2026-11-03): validating and every other agenda right follow the spaces an
  * event TARGETS, whoever organises it - an institution's event included. That is
- * `holdsBdeAgendaRightOverSql`, still read per space until WP-E.
+ * `holdsBdeAgendaRightOverSql` for an association's events in general, and per SLICE of one event since WP-E
+ * (`holdsAgendaRightOverEventSql`, event-slices.ts).
  */
 export function holdsBdeFlagOverSql(user: string, association: string, flag: string): string {
   return `EXISTS (SELECT 1 FROM associations gov_child
@@ -81,7 +82,7 @@ export function holdsBdeFlagOverSql(user: string, association: string, flag: str
 /**
  * THE AGENDA PREDICATE (owner, 2026-11-03): user `user` holds `VALIDATE_EVENTS` in the BDE of a
  * space the events of association `association` target - and so validates, rejects, edits, deposits
- * on and declares a break for them. Until per-event targeting (WP-E) an event targets the spaces its
+ * on and declares a break for them. An event targets the spaces its
  * organiser's audience rules reach: an INSTITUTION's event is validated by the BDE of the spaces it
  * targets (or the platform admin), though no BDE governs the institution itself. The flag is fixed
  * here, so no caller can read a management right through this door. It is NOT the governance

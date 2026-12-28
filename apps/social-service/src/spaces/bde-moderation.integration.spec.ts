@@ -16,6 +16,7 @@ import { ForbiddenException, Logger } from '@nestjs/common';
 import { Client } from 'pg';
 import { of } from 'rxjs';
 import { DataSource } from 'typeorm';
+import { eventSliceSetupSql } from './event-slices.it-fixture';
 import { ContentReport } from '../moderation/entities/content-report.entity';
 import { AssociationsService } from '../associations/associations.service';
 import { AssociationPermissionFlag } from '../associations/entities/association-member.entity';
@@ -649,6 +650,9 @@ maybe('BDE moderation scope against PostgreSQL', () => {
          ($1, 'pending'), ($1, 'validated'), ($2, 'pending'), ($3, 'pending')`,
       [A.clubSe, A.clubGa, A.clubNone]
     );
+    // The queue's agenda count reads the event's own slices (WP-E): the tables, and the validated
+    // event's decisions as migration 260 would have written them.
+    await client.query(eventSliceSetupSql());
     await client.query(
       `CREATE TABLE IF NOT EXISTS profile_correction_requests (id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
          "userId" varchar NOT NULL, status varchar(16) NOT NULL DEFAULT 'pending')`

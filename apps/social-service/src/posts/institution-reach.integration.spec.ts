@@ -36,6 +36,7 @@
  * Everything happens in a throwaway schema, dropped at the end.
  */
 // FIRST: the review cohort the import-time fragments of reader-spaces are built with.
+import { eventSliceSetupSql } from '../spaces/event-slices.it-fixture';
 import { REVIEW_A } from '../spaces/review-cohort.it-fixture';
 import { readFileSync } from 'fs';
 import { join } from 'path';
@@ -352,6 +353,8 @@ maybe("an institution's reach against PostgreSQL (migration 162)", () => {
     );
     // The bell's one statement reads what its target gates name (`bell-row-gates.ts`).
     await createBellTargetTables(q);
+    // WP-E: the per-slice agenda tables, the seeding trigger and migration 260's backfill of what was seeded.
+    await q(eventSliceSetupSql());
   });
 
   afterEach(async () => {

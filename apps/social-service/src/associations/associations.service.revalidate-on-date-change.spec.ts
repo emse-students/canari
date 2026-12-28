@@ -1,4 +1,5 @@
 import { AssociationsService } from './associations.service';
+import { EVENT_SLICE_GOVERNORS_SQL } from '../spaces/event-slices';
 import {
   AssociationCalendarEventKind,
   AssociationCalendarEventStatus,
@@ -41,12 +42,17 @@ function makeService(event: Overrides) {
   const saved: Overrides[] = [];
   const calendarRepo = {
     save: jest.fn(async (e: Overrides) => {
-      // A snapshot, because the service keeps mutating the same entity object afterwards.
-      saved.push({ ...e });
+      // The LIVE entity, on purpose (WP-E): the summary the decisions imply is read back onto it after
+      // the write, so what is asserted is what the caller is handed, not the half-way image.
+      saved.push(e);
       return e;
     }),
     // The announcement re-reads the status (it must still be pending): the stored row, as written.
     findOne: jest.fn(async () => row),
+    // ... and, since WP-E, the slices still waiting, read through the repository's own manager.
+    get manager() {
+      return manager;
+    },
   };
 
   // POSITIONAL, AND FOURTEEN LONG - keep these comments aligned with the parameter list in
@@ -85,7 +91,35 @@ function makeService(event: Overrides) {
   };
 
   // What a moved start re-plans (`rearmReminders`) is written on the lock's own manager.
-  const manager = { query: jest.fn(async () => []) };
+  // WP-E: a decision lives in a table now. The stub keeps ONE slice (governor 'bde-g') whose decision is
+  // the row's initial status: a date move deletes a VALIDATION only, and the summary is recomputed
+  // from what is left.
+  let decision: string | null =
+    row.status === AssociationCalendarEventStatus.Pending ? null : (row.status as string);
+  const manager = {
+    query: jest.fn(async (sql: string) => {
+      if (sql.includes('DELETE FROM association_calendar_event_decisions')) {
+        if (decision !== 'validated') return [[], 0];
+        decision = null;
+        return [[{ governor_id: 'bde-g' }], 1];
+      }
+      if (sql === EVENT_SLICE_GOVERNORS_SQL) return [{ governor: 'bde-g' }];
+      if (sql.includes('FROM association_calendar_event_decisions')) {
+        return decision
+          ? [
+              {
+                governor_id: 'bde-g',
+                verdict: decision,
+                decided_by: 'bde-1',
+                decided_at: new Date(),
+                reason: null,
+              },
+            ]
+          : [];
+      }
+      return [];
+    }),
+  };
   const notifiedValidators = jest.fn().mockResolvedValue(undefined);
   const notifiedAssoAdmins = jest.fn();
   Object.assign(service, {
@@ -142,7 +176,7 @@ describe('updateCalendarEvent - a validated event asks again when its dates move
     // than the defect it replaces, the event having at least been visible before.
     // The notice names its event, and hands the parties over so a validator among them is marked.
     expect(notifiedValidators).toHaveBeenCalledWith(
-      'asso-1',
+      expect.objectContaining({ id: 'ev-1', associationId: 'asso-1' }),
       'admin-1',
       'Gala',
       {

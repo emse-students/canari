@@ -3,6 +3,7 @@ import { GlobalAdminGuard } from '../common/guards/global-admin.guard';
 import { NginxAuthGuard } from '../common/guards/nginx-auth.guard';
 import { SetAudiencesDto, SetDependencyDto, SetSpaceBdeDto } from './dto/space.dto';
 import { SpacesService } from './spaces.service';
+import { AssociationsService } from '../associations/associations.service';
 import { RouteParams } from '../common/route-params';
 
 /**
@@ -14,7 +15,10 @@ import { RouteParams } from '../common/route-params';
 @Controller('associations/spaces')
 @UseGuards(NginxAuthGuard, GlobalAdminGuard)
 export class SpacesController {
-  constructor(private readonly service: SpacesService) {}
+  constructor(
+    private readonly service: SpacesService,
+    private readonly associations: AssociationsService
+  ) {}
 
   /** Lists every space with its BDE. */
   @Get()
@@ -33,7 +37,9 @@ export class SpacesController {
     @Headers('x-user-id') userId: string,
     @Body() dto: SetSpaceBdeDto
   ) {
-    await this.service.setBde(id, dto.associationId, { userId });
+    await this.service.setBde(id, dto.associationId, { userId }, (eventIds, reason) =>
+      this.associations.announceEventsReopened(eventIds, reason, userId)
+    );
   }
 
   /** Every entity with its governing parent, its label and its mismatches (the Dependencies panel). */
@@ -72,7 +78,10 @@ export class SpacesController {
 @Controller('associations/:id/audiences')
 @UseGuards(NginxAuthGuard)
 export class AssociationAudiencesController {
-  constructor(private readonly service: SpacesService) {}
+  constructor(
+    private readonly service: SpacesService,
+    private readonly associations: AssociationsService
+  ) {}
 
   /** The rules of one association (global admin, or a BDE star within its campus). */
   @Get()
@@ -92,6 +101,11 @@ export class AssociationAudiencesController {
     @Headers('x-global-admin') ga: string | undefined,
     @Body() dto: SetAudiencesDto
   ) {
-    return this.service.setAudiences(id, dto.rules, { userId, isGlobalAdmin: ga === 'true' });
+    return this.service.setAudiences(
+      id,
+      dto.rules,
+      { userId, isGlobalAdmin: ga === 'true' },
+      (eventIds, reason) => this.associations.announceEventsReopened(eventIds, reason, userId)
+    );
   }
 }
