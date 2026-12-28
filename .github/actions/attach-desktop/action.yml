@@ -6,6 +6,12 @@ inputs:
   version:
     description: The release version, without the leading v
     required: true
+  manifest:
+    description: >
+      The string "true" to also publish the updater manifest (`latest.json`), LAST, after the
+      installers it points at. Only a stable does: installed stables follow the latest stable release.
+    required: false
+    default: 'false'
 runs:
   using: composite
   steps:
@@ -27,3 +33,18 @@ runs:
         echo "attaching to ${TAG}:"
         ls -l desktop-out
         gh release upload "$TAG" desktop-out/* --clobber --repo "$GITHUB_REPOSITORY"
+
+    # THE MANIFEST COMES LAST: a client reads `latest.json` and follows it to the installers, so it must
+    # not exist before they do. It is built from the signatures the build made (docs/wiki/desktop-app.md#updates).
+    - name: Publish the updater manifest
+      if: inputs.manifest == 'true'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        TAG: v${{ inputs.version }}
+        VERSION: ${{ inputs.version }}
+      run: |
+        set -euo pipefail
+        bash .github/scripts/desktop-update-manifest.sh desktop-out "$VERSION" "$GITHUB_REPOSITORY" latest.json
+        cat latest.json
+        gh release upload "$TAG" latest.json --clobber --repo "$GITHUB_REPOSITORY"

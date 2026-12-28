@@ -713,6 +713,9 @@ jobs:
       - uses: ./.github/actions/attach-desktop
         with:
           version: ${{ needs.preflight.outputs.version }}
+          # ONLY A STABLE PUBLISHES THE UPDATE MANIFEST: `releases/latest` is the newest stable, which is
+          # the channel an installed stable follows. An alpha's installers update nobody.
+          manifest: 'true'
 
   desktop-attach-dev:
     name: Attach the desktop installers (pre-release)
