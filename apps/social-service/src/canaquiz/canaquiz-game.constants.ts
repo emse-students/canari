@@ -73,3 +73,9 @@ export const CANAQUIZ_TYPED_SPELLINGS_SHOWN = 12;
 
 /** How many distinct words a word cloud's host view lists at most (the most given first). */
 export const CANAQUIZ_CLOUD_WORDS_SHOWN = 40;
+
+/** How many distinct open answers the host's screen lists at most (each can run to 250 characters). */
+export const CANAQUIZ_OPEN_ANSWERS_SHOWN = 12;
+
+/** The raw bound of an open answer on the wire, before invisible characters are dropped. */
+export const CANAQUIZ_MAX_OPEN_INPUT_LENGTH = 1000;

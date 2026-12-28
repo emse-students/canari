@@ -74,6 +74,8 @@
         return m.canaquiz_kind_poll();
       case 'word_cloud':
         return m.canaquiz_kind_word_cloud();
+      case 'open_answer':
+        return m.canaquiz_kind_open_answer();
       case 'slide':
         return m.canaquiz_kind_slide();
     }
@@ -379,6 +381,8 @@
               {m.canaquiz_item_add()}
             </Button>
           {/if}
+        {:else if q.kind === 'open_answer'}
+          <p class="text-text-muted text-sm">{m.canaquiz_open_editor_hint()}</p>
         {:else if q.kind === 'word_cloud'}
           <p class="text-text-muted text-sm">{m.canaquiz_cloud_editor_hint()}</p>
         {:else if q.kind === 'typed_answer'}

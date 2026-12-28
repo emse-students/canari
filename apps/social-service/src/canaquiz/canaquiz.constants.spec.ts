@@ -22,6 +22,7 @@ describe('canaquiz constants', () => {
     expect(c.CANAQUIZ_MAX_ORDER_ITEMS).toBe(contract.maxOrderItems);
     expect(c.CANAQUIZ_MAX_SLIDER_SPAN).toBe(contract.maxSliderSpan);
     expect(c.CANAQUIZ_MAX_TYPED_ANSWER_LENGTH).toBe(contract.maxTypedAnswerLength);
+    expect(c.CANAQUIZ_MAX_OPEN_ANSWER_LENGTH).toBe(contract.maxOpenAnswerLength);
     expect(c.CANAQUIZ_MAX_SLIDE_BODY_LENGTH).toBe(contract.maxSlideBodyLength);
     expect(c.CANAQUIZ_MIN_TIME_LIMIT_SEC).toBe(contract.minTimeLimitSec);
     expect(c.CANAQUIZ_MAX_TIME_LIMIT_SEC).toBe(contract.maxTimeLimitSec);

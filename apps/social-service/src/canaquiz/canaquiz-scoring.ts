@@ -1,13 +1,20 @@
 import { normalizeTypedAnswer, stripInvisible, type ValidQuestion } from './canaquiz-question';
 import { judgeOrder, shownOf } from './canaquiz-ordering';
-import { CANAQUIZ_MAX_TYPED_INPUT_LENGTH } from './canaquiz-game.constants';
-import { CANAQUIZ_MAX_TYPED_ANSWER_LENGTH, CANAQUIZ_SCORED_KINDS } from './canaquiz.constants';
+import {
+  CANAQUIZ_MAX_OPEN_INPUT_LENGTH,
+  CANAQUIZ_MAX_TYPED_INPUT_LENGTH,
+} from './canaquiz-game.constants';
+import {
+  CANAQUIZ_MAX_OPEN_ANSWER_LENGTH,
+  CANAQUIZ_MAX_TYPED_ANSWER_LENGTH,
+  CANAQUIZ_SCORED_KINDS,
+} from './canaquiz.constants';
 
 /** A player's answer as the wire carries it; its shape depends on the question's kind. */
 export type PlayerAnswer =
   | { choices: number[] } // multiple_choice, poll
   | { value: boolean } // true_false
-  | { text: string } // typed_answer, word_cloud
+  | { text: string } // typed_answer, word_cloud, open_answer
   | { order: number[] } // ordering: display positions, first rank first
   | { value: number }; // slider: a whole number in [min, max] (true_false carries a boolean `value`)
 
@@ -51,6 +58,14 @@ export function scoreSlider(
  */
 export function cloudWord(text: string): string {
   return stripInvisible(text).trim().toLowerCase().replace(/\s+/g, ' ');
+}
+
+/**
+ * An open answer as it is stored: invisible characters dropped, trimmed, runs of spaces collapsed
+ * (a newline becomes a space, so the host's card is one paragraph), CASE KEPT as the person wrote it.
+ */
+export function openAnswerText(text: string): string {
+  return stripInvisible(text).trim().replace(/\s+/g, ' ');
 }
 
 /**
@@ -114,6 +129,23 @@ export function judgeAnswer(
         return null;
       }
       return { answer: { text: word }, correct: null };
+    }
+    case 'open_answer': {
+      // Free text for the host's screen, up to 250 characters, never scored. Stored trimmed with its
+      // case, so the host's hide gesture (which matches the stored text exactly) hides one text.
+      if (typeof input.text !== 'string' || input.text.length > CANAQUIZ_MAX_OPEN_INPUT_LENGTH) {
+        return null;
+      }
+      const text = openAnswerText(input.text);
+      // Counted in code points, as a person counts; only punctuation draws a blank card.
+      if (
+        !text ||
+        [...text].length > CANAQUIZ_MAX_OPEN_ANSWER_LENGTH ||
+        /^[\p{P}\p{Z}]*$/u.test(text)
+      ) {
+        return null;
+      }
+      return { answer: { text }, correct: null };
     }
     case 'ordering': {
       const judged = judgeOrder(shownOf(config), input.order);
