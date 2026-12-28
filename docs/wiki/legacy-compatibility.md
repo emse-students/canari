@@ -500,7 +500,7 @@ plus the 120 s skew and the sockets' 60 s leeway). From that instant the HS256 p
 renews through its refresh token.
 **The window closes:** at `ACCESS_TOKEN_LEGACY_HS256_UNTIL`, set at step 2 to that deploy plus two hours; unset, it is
 closed (and it is `open`, with no end, only from step 1 until step 2). Read it on the estate (`GET /api/auth/verify` with an HS256 test token answers anonymous), never inferred.
-**Removal:** from **2027-01-07**, and once the window has been closed on production for a week: delete the HS256 branch
+**Removal:** one week after production's step 2 (stored right before the `1.12.5` stable is cut; production's window is NOT closed yet), and not before **2027-01-07**: delete the HS256 branch
 of `loadAccessTokenKeys`/`verifyAccessJwt` (core-service), `access-keys.ts` and `checkSignature`'s `HS256` arm
 (media-service), `AccessKeys.legacy` and `TokenRejection::LegacyWindowClosed` (`access_token.rs` in chat-gateway and
 call-service), the three `ACCESS_TOKEN_LEGACY_HS256_UNTIL` env lines, the manifest row and the workflow lines, and make

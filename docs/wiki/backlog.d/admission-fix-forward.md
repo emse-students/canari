@@ -1,6 +1,6 @@
 ## P1 - admission fix-forward: re-arm the refusal at the commit gate
 
-target: 1.12.4
+target: 1.12.5
 
 _2026-12-25: retargeted from `1.12.3` (shipped 2026-12-25): the reading is due on or after 2026-12-29._
 

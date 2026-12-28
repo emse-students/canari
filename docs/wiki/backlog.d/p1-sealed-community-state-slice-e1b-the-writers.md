@@ -1,6 +1,6 @@
 ## P1 - sealed community state, slice E1b: the writers, behind the floor carrying E1a
 
-target: 1.12.4
+target: 1.12.5
 
 _2026-12-25: retargeted from `1.12.3` (shipped 2026-12-25): the one production reading is still owed._
 

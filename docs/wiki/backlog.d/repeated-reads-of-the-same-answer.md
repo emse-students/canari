@@ -1,6 +1,6 @@
 ## P2 - the same answer read again and again: only measurements are left
 
-target: 1.12.4
+target: 1.12.5
 
 Built, and described where it lives: the `key-package` expired-device loop ([key-package-pool](../protocols/key-package-pool.md#how-a-client-reads-a-key-package-404-and-which-answers-retire-an-invitation-floor-127)); `/api/version` ([auth](../frontend/modules/auth.md#how-many-get-apiversion-a-boot-and-a-return-cost-2026-12-20)); the avatar version on the presence answer ([core-service](../services/core-service-avatars.md#the-version-in-the-address-2026-12-17)); one `users/:id/groups` reader per pending-invitations pass ([group lifecycle](../frontend/modules/chat-group-lifecycle.md)); the per-salon `unread-count` ([chat-unread-counts](../frontend/modules/chat-unread-counts.md#a-salons-badge-the-server-counts-this-device-merges)); `Cache-Control: private, no-cache` on the per-group reads and four social-service reads.
 
