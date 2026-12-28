@@ -56,6 +56,8 @@ _2026-11-20: moved to 1.7.2 when 1.7.1 shipped._
 
 _2026-11-20: moved to 1.7.3 when 1.7.2 shipped._
 
+_2026-12-28: the forms gaps section is deleted: every item is built or closed (seats, early bird, instalments, one-year answer retention; [seats](../frontend/modules/forms-seats-earlybird-instalments.md), [retention](../forms-answer-retention.md)); the concurrency of the last seat is pinned by `forms-seats.integration.spec.ts` and `forms-deposit.integration.spec.ts`._
+
 _2026-12-24: items 3, 5, 6 and 8 are built or settled ([payments](../frontend/modules/payments.md#the-cashiers-enrolment-lot-3), "Four residuals")._
 
 Found by the adversarial review of the 1.7.1 flip of the cashier gate
@@ -116,23 +118,6 @@ Also done in 1.7.1 from the same review: a French number keeping its trunk 0 (`+
 every server check and rewritten by the client, so one line has one spelling for the one-number-one-row
 check; the unconfirmed-cashier wording says "remove it, then add it again" instead of a retry that does
 not exist.
-
-### P2 - forms: the gaps associations hit that the priced grid did not close (audit of 2026-11-06, section 5 from G-DUP down)
-
-
-_2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and the P1 entries only (owner, 2026-12-10)._
-
-_2026-12-09: moved to 1.10.1 (was 1.9.1; 1.10.0 holds in-flight work only)._
-
-The audit's defects and its decided priced grid (`product_grid`, WP-G0..G5) shipped from `1.6.6` on.
-Built since: **G-DUP** duplicate a whole form
-(BUILT, owner 2026-11-30, target 1.8.5: [forms](../frontend/modules/forms.md#duplicating-a-form-g-dup-owner-2026-11-30); read on dev 2026-12-02 ([sitting](../device-verification.md#the-web-and-dev-readings-of-2026-12-02-185-alpha3-seats-on-dev-and-read-only-production)); the editor already duplicates a question), **G-RESULTS** a managers-only summary (BUILT, owner 2026-11-21, target 1.8.0; read on dev as a manager 2026-11-30, 1.8.4-alpha.6), **G-WAITLIST** ([forms](../frontend/modules/forms.md#a-waiting-list-on-a-limited-form-owner-decision-of-2026-11-23-180)), **G-EXPORT** the payment method and Lydia reference columns ([forms](../frontend/modules/forms.md#the-accounting-columns-of-the-export-g-export-2026-12-17), 2026-12-17) and **G-QUOTA** a quota per option ([forms](../frontend/modules/forms.md#a-quota-per-option-g-quota-2026-12-17), 2026-12-17; read on dev 2026-12-23, [campaign page](../cross-client-campaign-1-4-1.md#g-quota-2026-12-23-pass-on-dev)).
-**G-REVIEW built 2026-12-25** ([forms](../frontend/modules/forms-answer-review.md)). **Built 2026-12-25** ([seats, early-bird and instalments](../frontend/modules/forms-seats-earlybird-instalments.md)): G-SEATS (up to N named seats per answer, capacity, waiting list and option quotas count seats; migration 255) and G-DATEPRICE (the early-bird price frozen at the send, judged on the database clock). G-PROMO is CLOSED (owner, 2026-12-25: no). **G-DEPOSIT built 2026-12-26** (payment in two times, migration 256: [design and build](../frontend/modules/forms-seats-earlybird-instalments.md#g-deposit-payment-in-two-times-built-2026-12-26-migration-256)). **G-SEATS is complete:** the per-guest MENU at the gala is built 2026-12-27 ([a menu per guest](../frontend/modules/forms-seats-earlybird-instalments.md#a-menu-per-guest-g-seats-leftover-built-2026-12-27-no-migration)), and its export columns (seats, guests, early-bird percent) too. **Built 2026-12-24** ([forms](../frontend/modules/forms.md#pages-a-confirmation-message-and-date-and-time-answers-g-sections-g-confirm-g-date-2026-12-24)): G-SECTIONS (pages), G-CONFIRM (the confirmation message, no push) and G-DATE / G-TIME (formats of a short text). G-EDIT
-is closed (won't do) and G-STOCK is "not now" (owner, 2026-11-06); the owner's answers Q1-Q8 are in
-[section 8 of the audit](../forms-capability-audit-2026-11-06.md#8-decided-by-the-owner-2026-11-06). G-VALID (answer formats) moved to [its own entry](../frontend/modules/forms.md#answer-formats-on-a-short-text-question-and-the-empty-answer-stored-as-absent-owner-2026-11-21-180), owner 2026-11-21.
-
-Impact, effort, files, migration and risk of each, and the benchmark behind them:
-[forms capability audit, section 5](../forms-capability-audit-2026-11-06.md#5-the-other-gaps-ranked).
 
 ### P3 - an anonymous form's answer, copied to its sender through the conversation with oneself
 
