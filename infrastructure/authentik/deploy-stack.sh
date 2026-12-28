@@ -1,6 +1,3 @@
-  if [ -e "$compose_log" ]; then had_log=yes; fi
-  # A READ THAT SAID NOTHING LEAVES NO FILE: a no-op run would otherwise add one empty log per run.
-  if [ "$had_log" = no ] && [ ! -s "$compose_log" ]; then rm -f -- "$compose_log"; fi
 #!/usr/bin/env bash
 # THE RELEASE DEPLOYS MICONNECT'S VERSION (owner, 2026-11-13: "Pourquoi on a du authentik dans notre
 # repo si ce n'est pour ça ?"). A pre-release puts the test stack on the authentik image this tree
