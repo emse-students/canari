@@ -108,6 +108,8 @@ describe.each([
   ['241_mls_group_info_written_by.sql', /^\s*ALTER\s+TABLE\s+"?mls_group_info"?/im],
   // `key_package` is read by every invitation and every send: the composed-titles capability column.
   ['243_key_package_composed_titles_version.sql', /^\s*ALTER\s+TABLE\s+"?key_package"?/im],
+  // `push_token` a last time: the legacy wake boolean's drop.
+  ['245_drop_push_token_wake_capable.sql', /^\s*ALTER\s+TABLE\s+"?push_token"?/im],
 ])('a migration that locks another hot table: %s', (file, alters) => {
   it('sets a lock_timeout before it alters the table', () => {
     const sql = read(file);
