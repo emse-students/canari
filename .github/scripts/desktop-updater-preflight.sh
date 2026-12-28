@@ -22,7 +22,7 @@ pub=$(jq -r '.plugins.updater.pubkey // ""' "$conf")
 if [ -z "$pub" ]; then
   echo "::error::plugins.updater.pubkey is empty in $conf: put the public half of the updater key there (docs/wiki/desktop-app.md#updates)"
   fail=1
-elif ! printf '%s' "$pub" | base64 -d 2>/dev/null | head -n 1 | grep -q '^untrusted comment:'; then
+elif decoded=$(printf '%s' "$pub" | base64 -d 2>/dev/null) && [[ "$decoded" != "untrusted comment:"* ]] || [ -z "${decoded:-}" ]; then
   echo "::error::plugins.updater.pubkey in $conf is not a minisign public key (base64 of 'untrusted comment: ...'): paste the content of the .key.pub file as is"
   fail=1
 fi
