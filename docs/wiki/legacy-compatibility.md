@@ -486,7 +486,7 @@ fallen, for the 7 days before, to the rate of failed mints the clients WARN abou
 401, drop the `token` arm of `socketCredentialsOf` for it, and return the `/api/ws` and `/api/call` error log to the
 server default ([logging](infrastructure/logging.md#the-error-log-of-a-websocket-location), the mail relay and the call socket carry tickets since 2026-12-27; the call socket counts under `canari:call-credential:<kind>:<day>`). Not built: the refusal is dated, not written.
 
-### Access tokens signed HS256 (2026-12-24, window closed by the lead, code removed from 2027-01-07)
+### Access tokens signed HS256 (2026-12-24, code removed from 2027-01-07)
 
 **What:** until 2026-12-24 every access token was HS256 under the shared `JWT_SECRET`; it is ES256 now, signed by
 core-service alone ([access token keys](access-token-keys.md)). For the rolling migration every verifier (core-service's
