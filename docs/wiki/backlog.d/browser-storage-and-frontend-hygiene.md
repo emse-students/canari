@@ -25,7 +25,8 @@ Each is the visible end of something upstream ("NOISE IS NEVER ACCEPTABLE"). The
 
 Each line is deleted when it ships. (The system-server throw while replaying a held frame shipped 2026-12-28: [chat-delivery-push-client](../services/chat-delivery-push-client.md#a-replayed-frame-whose-post-the-system-refused-keeps-its-decrypted-line-in-memory-2026-12-28).)
 
-1. **A landing counted as a gesture - the test half.** The cause half shipped (`advanceSelectionTurn('gesture' | 'landing')`, the skipped selection's line names which one it met). `followPendingChatOpening.svelte.test.ts` still asserts by reading the source of `MainChatPage.svelte` (last case): replace it with a behavioural test once a mounted `MainChatPage` harness exists (no test mounts it today).
+1. **A system-server throw in the FIRST live post** (`presentFrame` from `handleMlsFrame`) still only logs: the replay retries from memory ([chat-delivery-push-client](../services/chat-delivery-push-client.md#a-replayed-frame-whose-post-the-system-refused-keeps-its-decrypted-line-in-memory-2026-12-28)), the live path has no job to retry it. Build: hold the frame and reuse `DecryptedRetention` keyed by the queued id.
+2. **A landing counted as a gesture - the test half.** The cause half shipped (`advanceSelectionTurn('gesture' | 'landing')`, the skipped selection's line names which one it met). `followPendingChatOpening.svelte.test.ts` still asserts by reading the source of `MainChatPage.svelte` (last case): replace it with a behavioural test once a mounted `MainChatPage` harness exists (no test mounts it today).
 
 ### P3 - about a hundred promise rejections in the frontend end in an empty handler: triage owed, no fix yet
 

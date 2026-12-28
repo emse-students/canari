@@ -173,7 +173,8 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         /**
          * Whether [e] is the system server's failure - the binder's `RemoteException` (a
          * `TransactionTooLargeException`, a `DeadObjectException`, a `DeadSystemException` when the
-         * system died), raised directly or through `rethrowFromSystemServer`. Classified by TYPE, never
+         * system died), as the CAUSE of the RuntimeException `rethrowFromSystemServer` raises (the only form
+         * that reaches a `catch (RuntimeException)`: a direct `RemoteException` is a checked one). Classified by TYPE, never
          * by message: anything else is a defect of ours and is settled as failed at once.
          */
         internal fun isSystemServerFault(e: Throwable): Boolean =
@@ -8383,14 +8384,18 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
      */
     private fun replayWakeFrameOnLane(held: HeldFrame, fields: Map<String, String>): HeldFrames.Replay {
         val stillHeld = HeldFrames.wakesHeld(HeldFrameWorker.heldNow(this)).any { it.frameKey == held.frameKey }
-        if (!stillHeld) return HeldFrames.Replay.GONE
+        if (!stillHeld) {
+            postRetention.release(held.frameKey)
+            return HeldFrames.Replay.GONE
+        }
         if (fields["silent"] == "true") {
             handleMlsFrame(fields, silent = true)
             return HeldFrames.Replay.REPLAYED
         }
         when (HeldFrameWorker.claimDraw(this, held.frameKey)) {
-            DrawnWakes.Claim.DRAWN -> return HeldFrames.Replay.GONE
-            DrawnWakes.Claim.DRAWING -> return HeldFrames.Replay.DRAWING
+            // No post is owed here now: a retained line is dropped, never left holding a slot.
+            DrawnWakes.Claim.DRAWN -> { postRetention.release(held.frameKey); return HeldFrames.Replay.GONE }
+            DrawnWakes.Claim.DRAWING -> { postRetention.release(held.frameKey); return HeldFrames.Replay.DRAWING }
             DrawnWakes.Claim.TAKEN, DrawnWakes.Claim.RETAKEN -> Unit
         }
         var replay = HeldFrames.Replay.FAILED
