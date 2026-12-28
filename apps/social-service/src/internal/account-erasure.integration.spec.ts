@@ -164,8 +164,13 @@ maybe('account erasure against PostgreSQL', () => {
     }
     // An estate a few migrations behind lacks the newest columns: add each covered one from the
     // migration that introduces it, so the test measures this code and not the estate's lag.
-    // A column a statement WRITES without it being the account column (migration 260's `detachedAt`).
-    for (const key of [...Object.keys(ACCOUNT_ERASURE_COVERAGE), 'lydia_cashiers.detachedAt']) {
+    // Columns a statement WRITES without being the account column (the detach UPDATE: migration 119's
+    // `previousPhoneEnd`, migration 260's `detachedAt`); the table here comes from migration 118 alone.
+    for (const key of [
+      ...Object.keys(ACCOUNT_ERASURE_COVERAGE),
+      'lydia_cashiers.previousPhoneEnd',
+      'lydia_cashiers.detachedAt',
+    ]) {
       const [table, column] = key.split('.');
       if (!TABLES.includes(table)) continue; // carried out by code, not by a statement here
       const present = await client.query(
