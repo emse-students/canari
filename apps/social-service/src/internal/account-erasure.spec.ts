@@ -727,6 +727,9 @@ describe('InternalController.deleteUserData', () => {
     const error = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => {});
     await controller.deleteUserData('erased', SECRET);
     expect(String(log.mock.calls)).toContain('detached a cashier row of association asso-detached');
+    expect(
+      String(log.mock.calls.filter((c) => String(c[0]).includes('detached a cashier row')))
+    ).not.toContain('user=');
     expect(String(error.mock.calls)).not.toContain('asso-detached');
     expect(String(error.mock.calls)).toContain(
       'deleted a LIVE cashier row: association asso-deleted'

@@ -418,7 +418,7 @@ export class InternalController {
       if (cashier.detached) {
         // Kept WITHOUT the person (migration 260): the daily sweep asks Lydia again, then ends it at 30 days.
         this.logger.log(
-          `[AUDIT] [LYDIA] account erasure of user=${who} detached a cashier row of association ` +
+          `[AUDIT] [LYDIA] an account erasure detached a cashier row of association ` +
             `${sanitizeLog(cashier.associationId)}: Lydia has not confirmed the removal, the sealed ` +
             `number is kept without the person until it does (30 days at most)`
         );

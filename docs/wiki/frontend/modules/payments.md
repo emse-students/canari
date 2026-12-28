@@ -1426,6 +1426,14 @@ classified OTHER by `migration-class.mjs` (`DROP NOT NULL`), so a replayed local
 constraint. Register C23 and the privacy policy carry the retention line (sealed number of an erased
 cashier: until Lydia confirms its removal, 30 days at most).
 
+**Two consequences of keeping the sealed number** (review of #5502). (1) A detached row's number still
+counts as held by a live row, so adding the SAME number again (to anyone) is refused with
+`LYDIA_CASHIER_PHONE_IN_USE` for up to 30 days, or until Lydia confirms the removal: Lydia still lists
+it, and a re-add would overwrite or confuse its rights. (2) A detached row is retried only while its
+Business is the association's managed one (`managedVendorTokenSql` in `settleDepartures`): on an
+unlinked or replaced Business nothing is asked, and the row only EXPIRES at 30 days with its ERROR line
+naming the association. The detached log line names the association and no account.
+
 **Migration 119's rollback is guarded**: it drops the columns only when no row still tracks another number
 or an unconfirmed removal (`previousPhoneSealed`, `revokeUnconfirmedAt` and `previousRevokeUnconfirmedAt`
 all null) - otherwise it RAISEs, since dropping them would lose a number Lydia may still list.

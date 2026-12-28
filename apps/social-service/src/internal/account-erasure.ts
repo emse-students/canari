@@ -32,7 +32,9 @@ export function isErasedAccount(userId: string): boolean {
 }
 
 /**
- * `delete` - the rows go. `anonymise` - the row stays (it also belongs to other people, or is an
+ * `delete` - the rows go. `detach` - a row that must outlive the account for a reason other than
+ * its own content keeps no account: the column goes NULL and the rest of the row stays until a proof
+ * ends it (a cashier row whose number Lydia still lists). `anonymise` - the row stays (it also belongs to other people, or is an
  * accounting record) and the id becomes {@link DELETED_ACCOUNT}, or NULL where the column allows
  * it. `kept` - deliberately untouched, with the reason. `code` - carried out by code rather than a
  * statement, named in `by`. `via` names the column whose statement carries this one out when it is
@@ -41,6 +43,7 @@ export function isErasedAccount(userId: string): boolean {
 export type ErasureDisposition =
   | { action: 'delete'; via?: string }
   | { action: 'anonymise'; via?: string }
+  | { action: 'detach'; via?: string }
   | { action: 'kept'; reason: string }
   | { action: 'code'; by: string };
 
@@ -347,10 +350,11 @@ export const ACCOUNT_ERASURE_COVERAGE: Record<string, ErasureDisposition> = {
   'association_calendar_events.rejectedBy': { action: 'anonymise' },
   'association_documents.uploadedBy': { action: 'anonymise' },
   'associations.createdBy': { action: 'anonymise' },
-  // A Lydia cashier (migration 118): the person's own row goes, sealed phone included - EXCEPT a
-  // Tresorier's or Vendeur's whose removal Lydia did not confirm, which is detached (userId NULL,
-  // statement `lydia_cashiers_detached`) until Lydia confirms, 30 days at most (docs/wiki/account-erasure.md).
-  'lydia_cashiers.userId': { action: 'delete' },
+  // A Lydia cashier (migration 118): a Tresorier's or Vendeur's row whose removal Lydia did not confirm
+  // is DETACHED (userId NULL, statement `lydia_cashiers_detached`) until Lydia confirms, 30 days at
+  // most; every other row of the account (closed, a Responsable's) is deleted by `lydia_cashiers`
+  // (docs/wiki/account-erasure.md).
+  'lydia_cashiers.userId': { action: 'detach' },
   'lydia_cashiers.addedByUserId': { action: 'anonymise' },
   'poster_projects.createdBy': { action: 'anonymise' },
   'workspace_invites.createdBy': { action: 'anonymise' },
