@@ -245,7 +245,7 @@ const spaceLabel = () => `${formationLabel('ICM')} · ${campusLabel('saint-etien
 
 it('lets an institution govern, and reads the axis again rather than the rules', async () => {
   api.listSpaces.mockResolvedValue([
-    { id: 's1', formation: 'ICM', campus: 'saint-etienne', openedAt: '', bde: null },
+    { id: 's1', formation: 'ICM', campus: 'saint-etienne', bde: null },
   ]);
   api.setSpaceBde.mockResolvedValue(undefined);
   const target = await render();
@@ -271,7 +271,6 @@ it("toggles a governor's reach like any other box", async () => {
       id: 's1',
       formation: 'ICM',
       campus: 'saint-etienne',
-      openedAt: '',
       bde: { id: 'a1', name: 'Club Photo' },
     },
   ]);

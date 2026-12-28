@@ -64,7 +64,6 @@ export interface SpaceView {
   id: string;
   formation: SpaceFormation;
   campus: SpaceCampus;
-  openedAt: Date;
   bde: { id: string; name: string } | null;
 }
 
@@ -177,7 +176,6 @@ export class SpacesService {
         id: space.id,
         formation: space.formation,
         campus: space.campus,
-        openedAt: space.openedAt,
         bde: bde ? { id: bde.id, name: bde.name } : null,
       };
     });
