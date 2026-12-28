@@ -30,9 +30,11 @@ import { invalidatePostListCache, invalidatePostListCacheFor } from '../posts/po
 import { PostMediaRetentionService } from '../posts/post-media-retention.service';
 import {
   type ErasureDb,
+  ERASURE_SUCCESSOR_ERASED_PARAM,
   ERASURE_SUCCESSOR_PARAM,
   eraseSocialRows,
   erasureSuccessor,
+  erasureSuccessorErased,
   unknownErasureParams,
   keptPostMediaIds,
 } from './account-erasure';
@@ -350,7 +352,8 @@ export class InternalController {
     @Param('userId') userId: string,
     @Headers('x-internal-secret') headerSecret: string,
     @Query(ERASURE_SUCCESSOR_PARAM) successorParam?: unknown,
-    @Query() query?: unknown
+    @Query() query?: unknown,
+    @Query(ERASURE_SUCCESSOR_ERASED_PARAM) successorErasedParam?: unknown
   ) {
     assertInternalSecret(headerSecret);
     const who = userId.slice(0, 8);
@@ -369,9 +372,19 @@ export class InternalController {
       this.logger.warn(`[INTERNAL_DELETE] refused for user=${who}: a malformed successor`);
       throw new BadRequestException(internalAreaRefusal('SUCCESSOR_INVALID'));
     }
+    const successorErased = erasureSuccessorErased(successor, successorErasedParam);
+    if (successorErased === undefined) {
+      this.logger.warn(
+        `[INTERNAL_DELETE] refused for user=${who}: a malformed successorErased (or one without a successor)`
+      );
+      throw new BadRequestException(internalAreaRefusal('SUCCESSOR_INVALID'));
+    }
     this.logger.log(
       `[INTERNAL_DELETE] starting social data for user=${who}` +
-        (successor ? ` - owed Cercle top-ups follow ${successor.slice(0, 8)}` : '')
+        (successor
+          ? ` - owed Cercle top-ups follow ${successor.slice(0, 8)}` +
+            (successorErased ? ' (already erased: moved rows are closed too)' : '')
+          : '')
     );
 
     const workspaces = await this.channelService.removeAccountFromWorkspaces(userId);
@@ -402,7 +415,7 @@ export class InternalController {
     }
 
     const result = await this.postRepo.manager.transaction((manager) =>
-      eraseSocialRows(erasureDb(manager), userId, successor)
+      eraseSocialRows(erasureDb(manager), userId, successor, successorErased)
     );
 
     if (result.counts.webhook_deliveries_owed_kept) {
@@ -449,6 +462,7 @@ export class InternalController {
     return {
       ok: true,
       successor,
+      successorErased,
       webhookDeliveriesMoved: result.counts.webhook_deliveries_moved ?? 0,
     };
   }

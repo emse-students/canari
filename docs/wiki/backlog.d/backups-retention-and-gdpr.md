@@ -14,9 +14,9 @@ Each service grew its own backup, so the guarantees differ. One design for all, 
 
 Host names and routes stay in the private operations notes; none belongs here.
 
-### P2 - Erasure of owed Le Cercle top-ups: two windows still open
+### P2 - Erasure of owed Le Cercle top-ups: one window still open
 
-The core is fixed ([account-erasure](../account-erasure.md)). Two windows around the Alumni merge's successor (D52) stay open (built 2026-12-25, [account-erasure](../account-erasure.md)): the restore replay now carries the successor, and social refuses an unknown erasure parameter, so the NEXT parameter core adds fails before anything is erased when social is older:
+The core is fixed ([account-erasure](../account-erasure.md)). One window around the Alumni merge's successor (D52) stays open (the replay and the refusal of unknown parameters built 2026-12-25, the successor erased in flight built 2026-12-28, [account-erasure](../account-erasure.md)):
 
 - **A send already in flight when the duplicate's erasure moves the rows** goes out under the
   duplicate's id. Whether that money reaches the target depends on Le Cercle: a CREDIT lands on the
@@ -24,11 +24,6 @@ The core is fixed ([account-erasure](../account-erasure.md)). Two windows around
   does not prove, carries it; a PARK under the duplicate's id is answered by payment intent on
   Canari's next re-send, which names the target. What closes it: Le Cercle's test that a credit or
   park landing under a merged-away subject, before or after its transfer, ends on the target's balance.
-- **The target's erasure committing while the duplicate's social call carries `?successor=<target>`**
-  moves the owed rows onto the target's id after the target's own social pass may have run: they then
-  wait for the target's final settlement, or stay under an erased person's id if that pass ran first
-  (the `erasedAt` close then never fires for them: the test is that a moved row of an erased target is
-  closed too).
 
 ### P2 - GDPR compliance: the open items of the register (2026-10-16)
 

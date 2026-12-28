@@ -102,9 +102,21 @@ lock, so a target erased meanwhile gives no successor and one erased after clear
 An older export without `successors` replays as before. Social REFUSES any erasure query parameter it
 does not list (`ERASURE_KNOWN_PARAMS`, a 400 before anything is erased), so a core ahead of social
 fails loudly instead of anonymising what a new parameter promised to move; core's test pins its
-parameter set to that list. **Not covered:** a duplicate's social call already IN FLIGHT with
-`?successor=` when the successor's erasure commits moves the rows onto the erased id, possibly after
-that erasure's social pass ran - open in [the open races entry](backlog.d/backups-retention-and-gdpr.md#p2---erasure-of-owed-le-cercle-top-ups-two-windows-still-open)
+parameter set to that list. **A call in flight when the successor's erasure commits (2026-12-28):** the worker makes the social
+call of a job that carries a successor INSIDE a transaction holding a SHARE advisory lock on the
+successor's erasure lock (`lockSubjectShared`, the key `lockSubject` takes exclusively before a
+`users` row is deleted), and reads the successor's `users` row under it. The two orders are the
+whole proof, with no timer: (1) the successor's erasure committed first, so the read finds no row,
+and the call carries `successorErased=1` - social then moves the owed rows stamped `erasedAt` and
+closes the final ones (`parked` as failed, `failed` with no retry anonymised) in the SAME transaction
+as the move (`MOVE_OWED_CERCLE_DELIVERIES_TO_ERASED_SQL`, `CLOSE_ERASED_SUCCESSOR_DELIVERIES_SQL`),
+as the erasure of an erased account does; rows still owed wait for the send that settles them, as the
+target's own do; (2) the call took the lock first, so the successor's erasure WAITS for the call to
+end (bounded by its 120 s timeout) and its own social pass runs after the move, finding the moved
+rows under its id like any owed row. Social echoes `successorErased` and the worker fails the job when
+it asked and reads no echo (an older social, which refuses the unknown parameter first). No marker
+of erased ids is kept: the fact lives only in the call. The lock holder takes no other lock, so it
+cannot join a cycle.
 ([profiles-and-access](alumni-merge.md)).
 
 **What would make it wrong is reported.** Every failed attempt is a `warn` naming the service, the

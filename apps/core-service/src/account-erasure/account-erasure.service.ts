@@ -12,6 +12,7 @@ import {
   afterSuccess,
   classifyFailure,
   describeFailure,
+  ERASURE_SUCCESSOR_ERASED_PARAM,
   ERASURE_SUCCESSOR_PARAM,
   SUCCESSOR_NOT_APPLIED,
   replayCandidates,
@@ -138,8 +139,8 @@ export class AccountErasureService implements OnModuleInit, OnModuleDestroy {
    * under a share lock on the merge row in THIS transaction: the target's own erasure takes that
    * row for update first (`alumni_merges_lock`) and clears every successor naming it
    * (`account_erasure_successor`): the target erased first, no successor is written; after, it is
-   * cleared from every job not yet sent. NOT covered: a social call already in flight with the
-   * successor when the target's erasure commits (docs/wiki/backlog.d/backups-retention-and-gdpr.md).
+   * cleared from every job not yet sent. A call already in flight is covered by the SHARE lock the
+   * call holds on the target's erasure lock (`run`): the target's erasure waits for it.
    * A restore replay carries the successor the journal recorded ({@link ErasureSuccessor.mergeId} null).
    */
   async requestErasure(subjectId: string, successor?: ErasureSuccessor): Promise<void> {
@@ -446,27 +447,67 @@ export class AccountErasureService implements OnModuleInit, OnModuleDestroy {
       );
       return JSON.stringify(counts);
     }
-    // The successor travels as a query parameter: social re-points the owed top-ups to it in its
-    // erasure transaction (only the social job ever carries one).
-    const base = target.url(job.subjectId);
-    const url = job.successorId
-      ? `${base}?${ERASURE_SUCCESSOR_PARAM}=${encodeURIComponent(job.successorId)}`
-      : base;
-    const res = await axios.delete(url, {
+    if (!job.successorId) return this.callService(job, target.url(job.subjectId), null, false);
+    // A job that carries a successor reads the fact "is the successor erased" and makes the call
+    // under a SHARE lock on the successor's erasure lock, held to the end of the call: the
+    // successor's own erasure takes that lock exclusively before it deletes its `users` row, so
+    // either it committed first (the read below says erased) or it waits for this call to end and
+    // its social pass runs after the move. No timer, and no window between the read and the move.
+    const successorId = job.successorId;
+    const who = job.subjectId.slice(0, 8);
+    return this.dataSource.transaction(async (manager) => {
+      await lockSubjectShared(manager, successorId);
+      const live = (await manager.query(`SELECT 1 FROM users WHERE id = $1`, [
+        successorId,
+      ])) as unknown[];
+      const erased = live.length === 0;
+      this.logger.log(
+        `[ERASURE] user=${who} service=${job.service}: successor=${successorId.slice(0, 8)} ` +
+          (erased
+            ? 'is already erased - the moved rows are closed too'
+            : 'is live - the rows move to it')
+      );
+      return this.callService(job, target.url(job.subjectId), successorId, erased);
+    });
+  }
+
+  /**
+   * The internal DELETE of one service. The successor travels as a query parameter: social re-points
+   * the owed top-ups to it in its erasure transaction (only the social job ever carries one), with
+   * `successorErased` when the successor's account is gone.
+   */
+  private async callService(
+    job: ClaimedJob,
+    base: string,
+    successorId: string | null,
+    successorErased: boolean
+  ): Promise<string> {
+    const params = successorId
+      ? `?${ERASURE_SUCCESSOR_PARAM}=${encodeURIComponent(successorId)}` +
+        (successorErased ? `&${ERASURE_SUCCESSOR_ERASED_PARAM}=1` : '')
+      : '';
+    const res = await axios.delete(`${base}${params}`, {
       headers: { 'x-internal-secret': this.internalSecret },
       timeout: CALL_TIMEOUT_MS,
     });
     // A successor sent must come back as APPLIED: a drift of the parameter's name between the two
     // services would otherwise be a 200 that anonymised the money instead of moving it.
-    if (
-      job.successorId &&
-      (res.data as { successor?: unknown } | null)?.successor !== job.successorId
-    ) {
+    const answer = res.data as { successor?: unknown; successorErased?: unknown } | null;
+    if (successorId && answer?.successor !== successorId) {
       this.logger.error(
         `[ERASURE] user=${job.subjectId.slice(0, 8)} service=${job.service}: the successor sent was ` +
           'not applied - the owed Le Cercle top-ups were anonymised, not moved (D52)'
       );
       throw Object.assign(new Error('the successor sent was not applied'), {
+        code: SUCCESSOR_NOT_APPLIED,
+      });
+    }
+    if (successorId && successorErased && answer?.successorErased !== true) {
+      this.logger.error(
+        `[ERASURE] user=${job.subjectId.slice(0, 8)} service=${job.service}: the erased successor ` +
+          'was not closed - social did not echo successorErased (an older build?)'
+      );
+      throw Object.assign(new Error('the erased successor was not closed'), {
         code: SUCCESSOR_NOT_APPLIED,
       });
     }
@@ -669,6 +710,16 @@ export async function erasureStateIn(
  */
 export async function lockSubject(manager: EntityManager, subjectId: string): Promise<void> {
   await manager.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [
+    `account-erasure:${subjectId}`,
+  ]);
+}
+
+/**
+ * The SHARE side of {@link lockSubject}'s lock: held by a job's call that names this account as the
+ * successor, so the account's own erasure (exclusive) and that call exclude each other.
+ */
+export async function lockSubjectShared(manager: EntityManager, subjectId: string): Promise<void> {
+  await manager.query(`SELECT pg_advisory_xact_lock_shared(hashtextextended($1, 0))`, [
     `account-erasure:${subjectId}`,
   ]);
 }

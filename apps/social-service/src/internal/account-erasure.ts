@@ -1885,13 +1885,24 @@ export function jsonStringLikePattern(userId: string): string {
 export const ERASURE_SUCCESSOR_PARAM = 'successor';
 
 /**
+ * The query parameter that qualifies the successor (core's `ERASURE_SUCCESSOR_ERASED_PARAM`): `1`
+ * when core read, under the successor's erasure lock and at the moment of the call, that the
+ * successor's account is ALREADY ERASED (its `users` row is gone). Its owed rows are then moved
+ * AND closed as an erased account's are, instead of being moved onto a dead account.
+ */
+export const ERASURE_SUCCESSOR_ERASED_PARAM = 'successorErased';
+
+/**
  * Every query parameter the erasure call understands. A name outside this list is REFUSED
  * ({@link unknownErasureParams}): during a deploy where core-service is ahead of this service, a
  * parameter that carries a promise (like the successor, which moves money) would otherwise be
  * ignored by a 200 that anonymised what it was meant to move. Add a name here in the same change
  * that makes the route act on it.
  */
-export const ERASURE_KNOWN_PARAMS: readonly string[] = [ERASURE_SUCCESSOR_PARAM];
+export const ERASURE_KNOWN_PARAMS: readonly string[] = [
+  ERASURE_SUCCESSOR_PARAM,
+  ERASURE_SUCCESSOR_ERASED_PARAM,
+];
 
 /** The names in an erasure call's query that {@link ERASURE_KNOWN_PARAMS} does not list. */
 export function unknownErasureParams(query: unknown): string[] {
@@ -1914,6 +1925,20 @@ export function erasureSuccessor(userId: string, value: unknown): string | null 
 }
 
 /**
+ * Whether an erasure call says its successor is already erased: false when the parameter is absent,
+ * true for the exact value `1`, undefined when it is anything else or comes without a successor
+ * (nothing to qualify) - which the route refuses, never guesses.
+ */
+export function erasureSuccessorErased(
+  successor: string | null,
+  value: unknown
+): boolean | undefined {
+  if (value === undefined) return false;
+  if (value !== '1' || successor === null) return undefined;
+  return true;
+}
+
+/**
  * THE ALUMNI MERGE'S HALF OF THE CERCLE DELIVERIES (D52): every top-up still OWED to Le Cercle
  * (`pending`, `parked`, `failed` - anything not `delivered`) under the erased duplicate (`$1`) is
  * re-pointed to the account it was merged into (`$2`), so the next attempt names the person who
@@ -1924,6 +1949,23 @@ export function erasureSuccessor(userId: string, value: unknown): string | null 
  */
 export const MOVE_OWED_CERCLE_DELIVERIES_SQL = `UPDATE webhook_deliveries SET "userId" = $2
   WHERE "userId" = $1 AND status <> 'delivered'`;
+
+/**
+ * The move for a successor that is ALREADY ERASED: the same re-pointing, and the rows moved are
+ * stamped `erasedAt` as the erasure of their new owner would have stamped them, so the settlement
+ * (`closeErasedDelivery`) anonymises each the moment a send makes it final. One statement with the
+ * move, so no row is ever under the dead account without the stamp.
+ */
+export const MOVE_OWED_CERCLE_DELIVERIES_TO_ERASED_SQL = `UPDATE webhook_deliveries SET
+  "userId" = $2, "erasedAt" = COALESCE("erasedAt", now())
+  WHERE "userId" = $1 AND status <> 'delivered'`;
+
+/**
+ * The close of an erased successor's rows that are already final (`$1` the successor, `$2` the
+ * anonymised id): `parked` closed as `failed`, final `failed` anonymised, exactly the erasure's own
+ * treatment of an erased account. Also catches a row a past move left under it unstamped.
+ */
+export const CLOSE_ERASED_SUCCESSOR_DELIVERIES_SQL = closeErasedSql('$2', '"userId" = $1 AND ');
 
 export interface ErasureDb {
   write(sql: string, params: unknown[]): Promise<number>;
@@ -1993,7 +2035,8 @@ export const OWED_DELIVERIES_KEPT_SQL = `SELECT id FROM webhook_deliveries WHERE
 export async function eraseSocialRows(
   db: ErasureDb,
   userId: string,
-  successor: string | null = null
+  successor: string | null = null,
+  successorErased = false
 ): Promise<SocialErasureResult> {
   // Before anything else: the associations, in the order an association delete takes them.
   const locked = await db.read<{ id: string }>(ERASURE_ASSOCIATION_LOCK_SQL, [userId]);
@@ -2017,11 +2060,25 @@ export async function eraseSocialRows(
   // An Alumni duplicate's owed Le Cercle top-ups follow the account it was merged into (D52), in
   // THIS transaction and BEFORE the statement that anonymises `webhook_deliveries`: whatever was
   // created before the erasure follows the target, and nothing is ever owed to '[deleted]' by it.
+  // A successor core read as ALREADY ERASED (`successorErased`) gets the same move, stamped, and its
+  // final rows closed, in this same transaction: the decision and the move are one commit.
   const movedDeliveries = successor
-    ? await db.write(MOVE_OWED_CERCLE_DELIVERIES_SQL, [userId, successor])
+    ? await db.write(
+        successorErased
+          ? MOVE_OWED_CERCLE_DELIVERIES_TO_ERASED_SQL
+          : MOVE_OWED_CERCLE_DELIVERIES_SQL,
+        [userId, successor]
+      )
     : 0;
+  const closedAtErasedSuccessor =
+    successor && successorErased
+      ? await db.write(CLOSE_ERASED_SUCCESSOR_DELIVERIES_SQL, [successor, DELETED_ACCOUNT])
+      : 0;
   const counts = await runErasureStatements(db, ERASURE_ROW_STATEMENTS, userId);
   if (successor) counts.webhook_deliveries_moved = movedDeliveries;
+  if (closedAtErasedSuccessor > 0) {
+    counts.webhook_deliveries_closed_at_erased_successor = closedAtErasedSuccessor;
+  }
   // What the statement above left: top-ups still owed, kept under the account's id so they are
   // delivered, and RECORDED in the counts (the route logs them) rather than dropped.
   const keptOwed = await db.read<{ id: string }>(OWED_DELIVERIES_KEPT_SQL, [userId]);

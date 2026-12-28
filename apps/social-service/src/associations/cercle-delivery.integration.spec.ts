@@ -19,7 +19,10 @@ import { ProductsService } from './products.service';
 import { takeLogged } from '../common/testing/integration-log-guard.it-fixture';
 import {
   ERASURE_ROW_STATEMENTS,
+  CLOSE_ERASED_SUCCESSOR_DELIVERIES_SQL,
+  DELETED_ACCOUNT,
   MOVE_OWED_CERCLE_DELIVERIES_SQL,
+  MOVE_OWED_CERCLE_DELIVERIES_TO_ERASED_SQL,
   erasureParams,
 } from '../internal/account-erasure';
 
@@ -271,6 +274,51 @@ maybe('Cercle deliveries against PostgreSQL', () => {
       /^\[CERCLE\] delivery .* intent=pi_3Gone0000…: the Cercle CREDITED it, but its row was deleted meanwhile - a credit landed with no record here$/
     );
   });
+  it('the Alumni merge into an ERASED target: the moved rows are closed too, none stays live under a dead account', async () => {
+    const past = new Date(Date.now() - HOUR);
+    const owed = await insert({
+      userId: 'dup-erased',
+      paymentIntentId: 'pi_e_owed',
+      status: 'pending',
+    });
+    const parked = await insert({
+      userId: 'dup-erased',
+      paymentIntentId: 'pi_e_parked',
+      status: 'parked',
+      nextAttemptAt: new Date(Date.now() + HOUR),
+    });
+    const exhausted = await insert({
+      userId: 'dup-erased',
+      paymentIntentId: 'pi_e_failed',
+      status: 'failed',
+      nextAttemptAt: null,
+    });
+    const retryDue = await insert({
+      userId: 'dup-erased',
+      paymentIntentId: 'pi_e_due',
+      status: 'failed',
+      nextAttemptAt: past,
+    });
+    const erase = () =>
+      ds.transaction(async (m) => {
+        await m.query(MOVE_OWED_CERCLE_DELIVERIES_TO_ERASED_SQL, ['dup-erased', 'target-erased']);
+        await m.query(CLOSE_ERASED_SUCCESSOR_DELIVERIES_SQL, ['target-erased', DELETED_ACCOUNT]);
+      });
+    await erase();
+    const row = (id: string) => repo.findOneByOrFail({ id });
+    // Final rows are anonymised now; a park is closed as a failure.
+    expect((await row(parked)).userId).toBe(DELETED_ACCOUNT);
+    expect((await row(parked)).status).toBe('failed');
+    expect((await row(exhausted)).userId).toBe(DELETED_ACCOUNT);
+    // Rows still owed are stamped erased and wait for the send that settles them (as the target's own).
+    expect((await row(owed)).userId).toBe('target-erased');
+    expect((await row(owed)).erasedAt).not.toBeNull();
+    expect((await row(retryDue)).erasedAt).not.toBeNull();
+    // Idempotent: a replay finds nothing more to move or close.
+    await erase();
+    expect((await row(owed)).userId).toBe('target-erased');
+  });
+
   it("the Alumni merge: the duplicate's erasure moves its owed top-ups to the target, then anonymises", async () => {
     const past = new Date(Date.now() - HOUR);
     // Never reached Le Cercle (refused there, on its ladder): the money the defect lost.

@@ -66,6 +66,11 @@ const SUCCESSION = {
     target: 'succ-target-mismatch',
     mc: '4d4d4d4d-0000-4000-8000-00000000e1a5',
   },
+  race: {
+    dup: 'succ-dup-race',
+    target: 'succ-target-race',
+    mc: '4e4e4e4e-0000-4000-8000-00000000e1a5',
+  },
   after: {
     dup: 'succ-dup-after',
     target: 'succ-target-after',
@@ -873,6 +878,44 @@ maybe('account erasure queue against PostgreSQL', () => {
         (await successorsOf(c.dup)).every((j: { successorId: string | null }) => !j.successorId)
       ).toBe(true);
     }, 60_000);
+    it("a social call IN FLIGHT with the successor holds the target's erasure back until it ends", async () => {
+      const c = SUCCESSION.race;
+      const mergeId = await mergedPair(c);
+      await service().requestErasure(c.dup, { userId: c.target, mergeId });
+      const events: string[] = [];
+      let release!: () => void;
+      let inFlight!: () => void;
+      const sent = new Promise<void>((r) => (inFlight = r));
+      const gate = new Promise<void>((r) => (release = r));
+      axios.delete = jest.fn(async (url: string) => {
+        if (!String(url).includes('successor=')) return { data: { ok: true } };
+        inFlight();
+        await gate;
+        events.push('call-ended');
+        return { data: { ok: true, successor: c.target } };
+      });
+      // A real second connection: the runner holds the share lock on one, the erasure asks on another.
+      const draining = new AccountErasureService(ds).drain();
+      await sent;
+      const erasing = service()
+        .requestErasure(c.target)
+        .then(() => events.push('target-erased'));
+      // Wait until the erasure is parked on the advisory lock (a state, not a delay).
+      for (let i = 0; i < 1000; i++) {
+        const [{ waiting }] = await ds.query(
+          `SELECT count(*)::int AS waiting FROM pg_locks WHERE locktype = 'advisory' AND NOT granted`
+        );
+        if (waiting > 0) break;
+        await new Promise((r) => setImmediate(r));
+      }
+      expect(events).toEqual([]);
+      expect(await ds.query(`SELECT 1 FROM users WHERE id = $1`, [c.target])).toHaveLength(1);
+      release();
+      await Promise.all([draining, erasing]);
+      expect(events).toEqual(['call-ended', 'target-erased']);
+      expect(await ds.query(`SELECT 1 FROM users WHERE id = $1`, [c.target])).toHaveLength(0);
+    }, 60_000);
+
     it('a target whose Canari id is NOT its subject (D54 broken): its erasure still clears it', async () => {
       const c = SUCCESSION.mismatch;
       const mergeId = await mergedPair(c, 'succ-subject-mismatch');

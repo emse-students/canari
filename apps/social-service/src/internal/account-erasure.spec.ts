@@ -13,6 +13,9 @@ import {
   ERASURE_CARTE_SPACES_LOCK_SQL,
   ERASURE_CARTES_LOCK_SQL,
   MOVE_OWED_CERCLE_DELIVERIES_SQL,
+  MOVE_OWED_CERCLE_DELIVERIES_TO_ERASED_SQL,
+  CLOSE_ERASED_SUCCESSOR_DELIVERIES_SQL,
+  erasureSuccessorErased,
   ERASED_DELIVERY_FINAL,
   CLOSE_ALL_ERASED_DELIVERIES_SQL,
   CLOSE_ERASED_DELIVERY_SQL,
@@ -322,7 +325,10 @@ describe('eraseSocialRows - the owed Le Cercle top-ups of a merged duplicate (D5
     const db = {
       write: async (sql: string, params: unknown[]) => {
         calls.push({ sql, params });
-        return sql === MOVE_OWED_CERCLE_DELIVERIES_SQL ? 2 : 0;
+        return sql === MOVE_OWED_CERCLE_DELIVERIES_SQL ||
+          sql === MOVE_OWED_CERCLE_DELIVERIES_TO_ERASED_SQL
+          ? 2
+          : 0;
       },
       read: async <T>(sql: string, params: unknown[]): Promise<T[]> => {
         calls.push({ sql, params });
@@ -341,6 +347,41 @@ describe('eraseSocialRows - the owed Le Cercle top-ups of a merged duplicate (D5
     expect(calls[move].params).toEqual(['dup', 'target']);
     expect(move).toBeLessThan(calls.findIndex((c) => c.sql === anonymise.sql));
     expect(result.counts.webhook_deliveries_moved).toBe(2);
+  });
+
+  it('an ERASED successor: a moved row of an erased target is closed too (stamped move, then the close), before the anonymising statement', async () => {
+    const { db, calls } = recorder();
+    const result = await eraseSocialRows(db, 'dup', 'target', true);
+    const sqls = calls.map((c) => c.sql);
+    expect(sqls).not.toContain(MOVE_OWED_CERCLE_DELIVERIES_SQL);
+    const move = sqls.indexOf(MOVE_OWED_CERCLE_DELIVERIES_TO_ERASED_SQL);
+    const close = sqls.indexOf(CLOSE_ERASED_SUCCESSOR_DELIVERIES_SQL);
+    expect(move).toBeGreaterThanOrEqual(0);
+    expect(close).toBeGreaterThan(move);
+    expect(close).toBeLessThan(sqls.indexOf(anonymise.sql));
+    expect(calls[move].params).toEqual(['dup', 'target']);
+    expect(calls[close].params).toEqual(['target', '[deleted]']);
+    expect(MOVE_OWED_CERCLE_DELIVERIES_TO_ERASED_SQL).toContain(
+      '"erasedAt" = COALESCE("erasedAt", now())'
+    );
+    expect(result.counts.webhook_deliveries_moved).toBe(2);
+  });
+
+  it('a LIVE successor: the plain move and no close', async () => {
+    const { db, calls } = recorder();
+    await eraseSocialRows(db, 'dup', 'target', false);
+    const sqls = calls.map((c) => c.sql);
+    expect(sqls).toContain(MOVE_OWED_CERCLE_DELIVERIES_SQL);
+    expect(sqls).not.toContain(CLOSE_ERASED_SUCCESSOR_DELIVERIES_SQL);
+  });
+
+  it('parses the successorErased parameter: absent false, exactly 1 true, anything else or without a successor refused', () => {
+    expect(erasureSuccessorErased('t', undefined)).toBe(false);
+    expect(erasureSuccessorErased(null, undefined)).toBe(false);
+    expect(erasureSuccessorErased('t', '1')).toBe(true);
+    expect(erasureSuccessorErased('t', 'true')).toBeUndefined();
+    expect(erasureSuccessorErased('t', ['1'])).toBeUndefined();
+    expect(erasureSuccessorErased(null, '1')).toBeUndefined();
   });
 
   it('moves nothing for an erasure that names no successor', async () => {
@@ -557,6 +598,7 @@ describe('InternalController.deleteUserData', () => {
     await expect(controller.deleteUserData('erased', SECRET)).resolves.toEqual({
       ok: true,
       successor: null,
+      successorErased: false,
       webhookDeliveriesMoved: 0,
     });
 

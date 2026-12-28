@@ -63,6 +63,12 @@ export type ErasureService = (typeof ERASURE_TARGETS)[number]['service'];
  */
 export const ERASURE_SUCCESSOR_PARAM = 'successor';
 
+/**
+ * The query parameter carrying the fact core read at the moment of the call: the successor's
+ * account is ALREADY ERASED. Social then closes the rows it moves, as for an erased account.
+ */
+export const ERASURE_SUCCESSOR_ERASED_PARAM = 'successorErased';
+
 /** The account id written in place of an erased one, as the other services spell it. */
 export const DELETED_ACCOUNT = '[deleted]';
 
@@ -154,9 +160,10 @@ export const CORE_ERASURE_STATEMENTS: readonly {
   // top-ups of a duplicate merged into it) is cleared, under the merge-row lock above: a duplicate's
   // erasure reads its successor under a share lock on that row, so either it saw the target live and
   // this clears it, or it ran after and wrote none. A move that already RAN left rows under this id,
-  // which the social part of this erasure anonymises. NOT covered: a duplicate's social call already
-  // IN FLIGHT with `?successor=` when this commits moves its rows onto this erased id after this
-  // erasure's social pass may have run (docs/wiki/backlog.d/backups-retention-and-gdpr.md).
+  // which the social part of this erasure anonymises. A duplicate's social call already IN FLIGHT
+  // holds a SHARE lock on this account's erasure lock (`run`), which this erasure takes exclusively
+  // first: it waits for that call, and its own social pass then runs after the move. A call that
+  // starts after this commits reads the account as erased and closes what it moves.
   // Matched on the Canari id AND on the subject the merge rows captured: the two are one value
   // (profiles-and-access, D54), but a target whose id is not its subject (the invariant
   // `AlumniMergeService.successorOf` accuses) still has its successor cleared.

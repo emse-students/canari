@@ -218,6 +218,65 @@ describe('AccountErasureService', () => {
       expect(queries.some(([sql]) => sql.includes('"completedAt" = now()'))).toBe(false);
     });
 
+    describe("the call under the target's erasure lock (a call in flight when the target erases)", () => {
+      /** Scripts the `users` read the job makes under the lock: the target is live or gone. */
+      function withTarget(live: boolean) {
+        const made = make([[job({ successorId: 'sub-target' })]]);
+        made.manager.query.mockImplementation(async (sql: string, params?: unknown[]) => {
+          made.txQueries.push([sql, params]);
+          return sql.includes('FROM users') ? (live ? [{ '?column?': 1 }] : []) : [[], 1];
+        });
+        return made;
+      }
+
+      it('takes the SHARE lock before reading the target and keeps it through the call', async () => {
+        const order: string[] = [];
+        const { service, manager } = withTarget(true);
+        const inner = manager.query.getMockImplementation()!;
+        manager.query.mockImplementation(async (sql: string, params?: unknown[]) => {
+          order.push(sql.includes('pg_advisory_xact_lock_shared') ? 'lock' : 'read');
+          return inner(sql, params);
+        });
+        axios.delete.mockImplementation(async () => {
+          order.push('call');
+          return { data: { ok: true, successor: 'sub-target', successorErased: false } };
+        });
+        await service.drain();
+        expect(order).toEqual(['lock', 'read', 'call']);
+        expect(manager.query.mock.calls[0][1]).toEqual(['account-erasure:sub-target']);
+      });
+
+      it('a LIVE target: no successorErased parameter', async () => {
+        const { service } = withTarget(true);
+        axios.delete.mockResolvedValue({ data: { ok: true, successor: 'sub-target' } });
+        await service.drain();
+        const sent = new URL(String(axios.delete.mock.calls[0][0]));
+        expect([...sent.searchParams.keys()]).toEqual(['successor']);
+      });
+
+      it('an ERASED target (its erasure committed after the claim): the call says so', async () => {
+        const { service } = withTarget(false);
+        axios.delete.mockResolvedValue({
+          data: { ok: true, successor: 'sub-target', successorErased: true },
+        });
+        await service.drain();
+        const sent = new URL(String(axios.delete.mock.calls[0][0]));
+        expect(sent.searchParams.get('successor')).toBe('sub-target');
+        expect(sent.searchParams.get('successorErased')).toBe('1');
+      });
+
+      it('FAILS the job when social closes nothing it was told to close (an older build)', async () => {
+        const error = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+        const { service, queries } = withTarget(false);
+        axios.delete.mockResolvedValue({ data: { ok: true, successor: 'sub-target' } });
+        await service.drain();
+        expect(error).toHaveBeenCalledWith(
+          expect.stringContaining('the erased successor was not closed')
+        );
+        expect(queries.some(([sql]) => sql.includes('"completedAt" = now()'))).toBe(false);
+      });
+    });
+
     it("the successor's own erasure clears it from every pending job naming it", () => {
       const clear = CORE_ERASURE_STATEMENTS.find((st) => st.label === 'account_erasure_successor')!;
       expect(clear.sql).toMatch(/SET "successorId" = NULL\s+WHERE "completedAt" IS NULL/);
