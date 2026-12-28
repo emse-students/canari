@@ -25,6 +25,7 @@ import sys
 
 from django.apps import apps
 from django.db import transaction
+from django.db.utils import OperationalError
 
 from authentik.blueprints.v1.common import BlueprintEntry, EntryInvalidError, Env, Find
 from authentik.blueprints.v1.importer import Importer
@@ -489,7 +490,32 @@ def diff(before, after):
     return changes
 
 
+def is_deadlock(exc):
+    """True when `exc` is Postgres choosing this transaction as a deadlock victim (a typed check on
+    the driver's own error class, never on the message)."""
+    from psycopg.errors import DeadlockDetected
+
+    return isinstance(exc, OperationalError) and isinstance(exc.__cause__, DeadlockDetected)
+
+
 def run():
+    # WHY ONE TYPED RETRY (CI run 52322888704, 2026-12-28): deleting an object cascades to its
+    # `authentik_tasks_task` rows (the monitor task, outpost_controller), which the worker updates on
+    # its own schedule. The worker owns the other half of the lock order, so this side cannot
+    # choose it, and Postgres aborts ONE transaction as the deadlock victim. The apply is atomic and
+    # idempotent (nothing was written when it is aborted), so it is re-run from the top ONCE. The
+    # retry is bounded to that one re-run: a second deadlock fails the apply loudly, it never loops.
+    try:
+        return run_once()
+    except OperationalError as exc:
+        if not is_deadlock(exc):
+            log(f"ERROR database error, not a deadlock: {exc}")
+            raise
+        log("WARN deadlock with the authentik worker (Postgres aborted this transaction, nothing was written): running the whole apply once more")
+    return run_once()
+
+
+def run_once():
     if MODE == "snapshot":  # noqa: F821
         state = snapshot()
         for attrs in state.values():
