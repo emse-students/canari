@@ -1,4 +1,5 @@
 import { Log } from '$lib/utils/Log';
+import { directKind } from '$lib/mls-client/conversationKind';
 import { swallowed } from '$lib/utils/swallowed';
 import type { DelegationRefusal } from '$lib/utils/chat/tabCommitDelegation';
 import type { IMlsService } from '$lib/mlsService';
@@ -550,7 +551,9 @@ async function createOwnedGroup(
     // The reverse failure is strictly better and already handled: a membership whose local group
     // never got created leaves a server-side orphan, which the outer catch deletes.
     await mlsService.registerMember(groupId, userId);
-    await mlsService.createGroup(groupId);
+    // A group chat says it is one in its signed context; "Mes notes" has one member and is no
+    // candidate for confusion with a DM.
+    await mlsService.createGroup(groupId, spec.kind === 'group' ? { kind: 'group' } : undefined);
 
     // Add own other devices to the group - use a single bulk commit to avoid
     // epoch fragmentation (sequential addMember would create one commit per device,
@@ -1999,7 +2002,7 @@ async function runStartNewConversation(
     // its conversation once, at the end, for the same reason and after the same check.
     await mlsService.registerMember(groupId, userId);
     log(`[DM] Server membership registered for ${userId}`);
-    await mlsService.createGroup(groupId);
+    await mlsService.createGroup(groupId, directKind(userId, contact));
     log(`[DM] Local MLS group created: ${groupId}`);
 
     // Collect ALL devices (contact + own) for a single bulk add

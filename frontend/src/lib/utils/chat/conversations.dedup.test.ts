@@ -48,6 +48,7 @@ function makeMlsService(getGroupMetaImpl: (id: string) => unknown): IMlsService 
   return {
     getGroupMeta: vi.fn().mockImplementation((id: string) => Promise.resolve(getGroupMetaImpl(id))),
     deleteGroupOnServer: vi.fn().mockResolvedValue(undefined),
+    getConversationKind: async () => ({ state: 'absent' as const }),
     getGroupMemberIdentities: vi.fn().mockResolvedValue([ME, PEER]),
     // Every id of this file is HELD here: the tree is the second witness of a fold.
     getLocalGroups: vi.fn(() => [

@@ -6,14 +6,17 @@
 //! requires EVERY member's leaf capabilities to list a group-context extension type before a group
 //! may carry it (a joiner lacking it fails the Welcome with `UnsupportedExtensions`), so the type is
 //! advertised by every KeyPackage and external-join leaf first; only once no supported client lacks
-//! that does a group get the marker (phase 2, NOT built here: nothing creates or reads a marker yet).
+//! that does a group get the marker (phase 2: the creation and the read are built here, behind the
+//! gate [`CONVERSATION_KIND_MARKER_OPEN`], shut until the floor and the census allow it).
 //!
-//! WHAT PHASE 1 DOES NOT COVER. The creator leaf in `group.rs::create_group` still uses the openmls
-//! defaults, and an existing leaf never gains the type through a commit or an Update (both keep the
-//! capabilities of the leaf they replace unless given explicit `LeafNodeParameters`). So only leaves
-//! born from a new KeyPackage or an external join advertise it.
+//! WHAT PHASE 1 DOES NOT COVER. An existing leaf never gains the type through a commit or an Update
+//! (both keep the capabilities of the leaf they replace unless given explicit `LeafNodeParameters`).
+//! So only leaves born from a new KeyPackage, an external join or (phase 2, gate open) a marked
+//! group's creation advertise it.
 
-use openmls::prelude::{Capabilities, Extension, ExtensionType, Extensions, GroupContext};
+use openmls::prelude::{
+    Capabilities, Extension, ExtensionType, Extensions, GroupContext, UnknownExtension,
+};
 
 use crate::MlsError;
 
@@ -37,25 +40,81 @@ pub fn conversation_kind_extension_type() -> ExtensionType {
 }
 
 /// The group-context extensions a NEW group is created with. Empty while
-/// [`CONVERSATION_KIND_MARKER_OPEN`] is `false`; phase 2 builds the marker here (and must set the
-/// creator leaf's capabilities in `create_group` along with it, see the module doc).
-pub fn new_group_extensions() -> Result<Extensions<GroupContext>, MlsError> {
-    new_group_extensions_with(CONVERSATION_KIND_MARKER_OPEN)
+/// [`CONVERSATION_KIND_MARKER_OPEN`] is `false` or no `kind` is given; otherwise the marker of `kind`.
+pub fn new_group_extensions(
+    kind: Option<&ConversationKind>,
+) -> Result<Extensions<GroupContext>, MlsError> {
+    new_group_extensions_with(CONVERSATION_KIND_MARKER_OPEN, kind)
 }
 
 /// [`new_group_extensions`] with the gate given (`create_group_gated` passes it, tests open it).
-pub(crate) fn new_group_extensions_with(open: bool) -> Result<Extensions<GroupContext>, MlsError> {
-    if open {
-        log::error!("new_group_extensions: the marker gate is open but phase 2 is not built");
-        return Err(MlsError::OpenMls(
-            "conversation-kind marker gate open but not built".to_string(),
-        ));
+/// Only a CONVERSATION says what it is: a group that is not one (a distribution or key group, a
+/// community key group) is created with no `kind`, and carries no marker whatever the gate.
+pub(crate) fn new_group_extensions_with(
+    open: bool,
+    kind: Option<&ConversationKind>,
+) -> Result<Extensions<GroupContext>, MlsError> {
+    let Some(kind) = kind.filter(|_| open) else {
+        log::debug!("new_group_extensions: no marker, the group is not marked");
+        return Ok(
+            Extensions::<GroupContext>::from_vec(Vec::<Extension>::new())
+                .expect("an empty extension list is valid"),
+        );
+    };
+    log::debug!("new_group_extensions: gate open, marking the group");
+    let marker = Extension::Unknown(
+        CONVERSATION_KIND_EXTENSION_TYPE,
+        UnknownExtension(kind.encode()),
+    );
+    Extensions::<GroupContext>::from_vec(vec![marker])
+        .map_err(|e| MlsError::OpenMls(format!("conversation-kind marker refused: {e:?}")))
+}
+
+/// What a group's context says of its kind, read from the signed context and nowhere else.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ConversationKindReading {
+    /// No marker: a LEGACY group (created before the marker, or while the gate was shut). Absence
+    /// never means "group": a legacy DM has none either.
+    Absent,
+    /// A marker this build decoded.
+    Marked(ConversationKind),
+    /// A marker is present but this build cannot decode it (a later version, or a malformed value).
+    /// Nothing is claimed from it.
+    Unreadable,
+}
+
+impl ConversationKindReading {
+    /// The flat form the WASM and Tauri boundaries carry: `[]` absent, `["group"]`,
+    /// `["direct", a, b]` (sorted, canonical ids), `["unreadable"]`. Never branched on by prose: the
+    /// TypeScript reader maps the first element to a typed union.
+    pub fn to_parts(&self) -> Vec<String> {
+        match self {
+            Self::Absent => Vec::new(),
+            Self::Marked(ConversationKind::Group) => vec!["group".to_string()],
+            Self::Marked(ConversationKind::Direct(users)) => {
+                let [a, b] = users.as_array();
+                vec!["direct".to_string(), a.clone(), b.clone()]
+            }
+            Self::Unreadable => vec!["unreadable".to_string()],
+        }
     }
-    log::debug!("new_group_extensions: gate shut, no group-context extension");
-    Ok(
-        Extensions::<GroupContext>::from_vec(Vec::<Extension>::new())
-            .expect("an empty extension list is valid"),
-    )
+}
+
+/// Reads the conversation-kind marker from a group-context extension list.
+pub fn read_conversation_kind(extensions: &Extensions<GroupContext>) -> ConversationKindReading {
+    let Some(Extension::Unknown(_, UnknownExtension(bytes))) = extensions
+        .iter()
+        .find(|e| matches!(e, Extension::Unknown(t, _) if *t == CONVERSATION_KIND_EXTENSION_TYPE))
+    else {
+        return ConversationKindReading::Absent;
+    };
+    match ConversationKind::decode(bytes) {
+        Ok(kind) => ConversationKindReading::Marked(kind),
+        Err(e) => {
+            log::warn!("read_conversation_kind: a marker is present but unreadable: {e}");
+            ConversationKindReading::Unreadable
+        }
+    }
 }
 
 /// Whether a leaf's capabilities list the conversation-kind type.
@@ -174,6 +233,18 @@ fn read_varint(bytes: &[u8]) -> Result<(usize, &[u8]), ConversationKindError> {
 }
 
 impl ConversationKind {
+    /// Builds a kind from the flat form the boundaries carry (`["group"]`, `["direct", a, b]`).
+    pub fn from_parts(parts: &[String]) -> Result<Self, ConversationKindError> {
+        match parts {
+            [k] if k == "group" => Ok(Self::Group),
+            [k, a, b] if k == "direct" => Ok(Self::Direct(DirectUsers::new(a, b)?)),
+            _ => {
+                log::warn!("conversation kind: {} part(s) name no kind", parts.len());
+                Err(ConversationKindError::UnknownKind(u8::MAX))
+            }
+        }
+    }
+
     /// Wire shape: `version: u8`, `kind: u8` (0 Direct, 1 Group), then for Direct two user ids, each
     /// an MLS variable-length prefix and the UTF-8 bytes, sorted ascending.
     pub fn encode(&self) -> Vec<u8> {
@@ -242,6 +313,22 @@ impl ConversationKind {
             }
             other => refuse(ConversationKindError::UnknownKind(*other)),
         }
+    }
+}
+
+impl crate::MlsManager {
+    /// What the signed group context of `group_id` says the conversation is. Read from the context
+    /// every member agreed on at the last commit, never from a label a server carries.
+    pub fn conversation_kind_of(
+        &self,
+        group_id: &str,
+    ) -> Result<ConversationKindReading, MlsError> {
+        log::debug!("conversation_kind_of: reading the group context");
+        let group = self
+            .groups
+            .get(group_id)
+            .ok_or_else(|| MlsError::GroupNotFound(group_id.to_string()))?;
+        Ok(read_conversation_kind(group.extensions()))
     }
 }
 
@@ -359,16 +446,20 @@ mod tests {
     /// THE GATE: while it is shut, a created group carries no group-context extension.
     #[test]
     fn a_new_group_carries_no_group_context_extension_while_the_gate_is_shut() {
-        assert_eq!(new_group_extensions().unwrap().iter().count(), 0);
+        assert_eq!(new_group_extensions(None).unwrap().iter().count(), 0);
         let mut alice = device("alice");
         alice.create_group("g-gate".to_string()).unwrap();
         let group = alice.groups.get("g-gate").expect("group");
         assert_eq!(group.extensions().iter().count(), 0);
         // THE WIRING: the creation reads the gate. Open, it refuses and creates nothing.
         let mut bob = device("bob");
-        assert!(bob.create_group_gated("g-open".to_string(), true).is_err());
-        assert!(!bob.groups.contains_key("g-open"));
-        bob.create_group_gated("g-shut".to_string(), false).unwrap();
+        // Open and no kind (a key group, not a conversation): created, unmarked.
+        bob.create_group_gated("g-open".to_string(), true, None)
+            .unwrap();
+        assert_eq!(kind_of(&bob, "g-open"), ConversationKindReading::Absent);
+        // Shut, a kind is ignored: the group is created exactly as before.
+        bob.create_group_gated("g-shut".to_string(), false, Some(&ConversationKind::Group))
+            .unwrap();
         assert_eq!(
             bob.groups
                 .get("g-shut")
@@ -519,5 +610,115 @@ mod tests {
         assert!(lists_kind(&reused.public));
         assert_eq!(alice.key_packages_lacking_kind().unwrap().len(), 2);
         assert_eq!(alice.key_package_census_at(now).unwrap().without_kind, 2);
+    }
+
+    fn kind_of(m: &MlsManager, gid: &str) -> ConversationKindReading {
+        m.conversation_kind_of(gid).expect("group held")
+    }
+
+    /// PHASE 2, gate open: a Direct marker is in the signed context, the creator leaf lists the type,
+    /// and an invitee with a current package joins and reads the SAME marker.
+    #[test]
+    fn an_open_gate_marks_a_direct_group_and_the_invitee_reads_it() {
+        let mut alice = device("alice");
+        let mut bob = device("bob");
+        let gid = "g-direct";
+        let kind = direct("bob", "alice");
+        alice
+            .create_group_gated(gid.to_string(), true, Some(&kind))
+            .expect("marked creation");
+        assert_eq!(
+            kind_of(&alice, gid),
+            ConversationKindReading::Marked(kind.clone())
+        );
+        let own = alice.groups.get(gid).unwrap().own_leaf_node().unwrap();
+        assert!(
+            capabilities_list_kind(own.capabilities()),
+            "creator leaf lists the type"
+        );
+
+        let kp = bob.generate_key_package().unwrap();
+        let (_, welcome, _, _) = alice.add_members_bulk(gid, &[&kp[..]]).expect("add");
+        alice.merge_pending_commit_for(gid).unwrap();
+        let tree = alice.export_ratchet_tree_for(gid).unwrap();
+        bob.process_welcome(&welcome.unwrap(), Some(&tree))
+            .expect("joins");
+        assert_eq!(kind_of(&bob, gid), ConversationKindReading::Marked(kind));
+        assert_eq!(
+            kind_of(&bob, gid).to_parts(),
+            vec!["direct".to_string(), "alice".to_string(), "bob".to_string()]
+        );
+    }
+
+    /// A Group marker survives a membership change (the context is carried by every later epoch).
+    #[test]
+    fn a_group_marker_survives_a_commit() {
+        let mut alice = device("alice");
+        let mut bob = device("bob");
+        let mut carol = device("carol");
+        let gid = "g-group";
+        alice
+            .create_group_gated(gid.to_string(), true, Some(&ConversationKind::Group))
+            .unwrap();
+        let kp = bob.generate_key_package().unwrap();
+        let (_, welcome, _, _) = alice.add_members_bulk(gid, &[&kp[..]]).unwrap();
+        alice.merge_pending_commit_for(gid).unwrap();
+        let tree = alice.export_ratchet_tree_for(gid).unwrap();
+        bob.process_welcome(&welcome.unwrap(), Some(&tree)).unwrap();
+        let kp = carol.generate_key_package().unwrap();
+        let (commit, welcome, _, _) = alice.add_members_bulk(gid, &[&kp[..]]).unwrap();
+        alice.merge_pending_commit_for(gid).unwrap();
+        bob.process_incoming_message(gid, &commit).unwrap();
+        let tree = alice.export_ratchet_tree_for(gid).unwrap();
+        carol
+            .process_welcome(&welcome.unwrap(), Some(&tree))
+            .unwrap();
+        for m in [&alice, &bob, &carol] {
+            assert_eq!(
+                kind_of(m, gid),
+                ConversationKindReading::Marked(ConversationKind::Group)
+            );
+            assert_eq!(kind_of(m, gid).to_parts(), vec!["group".to_string()]);
+        }
+    }
+
+    /// An old-style KeyPackage (no capability) cannot be added to a marked group: openmls refuses
+    /// the Add, so a marked group never silently loses its marker for a member.
+    #[test]
+    fn a_marked_group_refuses_an_old_style_key_package() {
+        let mut alice = device("alice");
+        let bob = device("bob-old");
+        let gid = "g-refuse";
+        alice
+            .create_group_gated(gid.to_string(), true, Some(&direct("alice", "bob-old")))
+            .unwrap();
+        let old = bob.build_key_package_with(false, false).unwrap().public;
+        assert!(alice.add_members_bulk(gid, &[&old[..]]).is_err());
+    }
+
+    /// Absence is LEGACY, not "group": an unmarked group reads `Absent`, an unknown group errors, and
+    /// a present marker this build cannot decode is `Unreadable`, never a guess.
+    #[test]
+    fn absence_is_legacy_and_an_undecodable_marker_is_unreadable() {
+        let mut alice = device("alice");
+        alice.create_group("g-legacy".to_string()).unwrap();
+        assert_eq!(kind_of(&alice, "g-legacy"), ConversationKindReading::Absent);
+        assert!(kind_of(&alice, "g-legacy").to_parts().is_empty());
+        assert!(alice.conversation_kind_of("nope").is_err());
+        for bad in [vec![9u8, 1], vec![1u8, 7], vec![]] {
+            let ext = Extensions::<GroupContext>::from_vec(vec![Extension::Unknown(
+                CONVERSATION_KIND_EXTENSION_TYPE,
+                UnknownExtension(bad),
+            )])
+            .unwrap();
+            assert_eq!(
+                read_conversation_kind(&ext),
+                ConversationKindReading::Unreadable
+            );
+        }
+        assert_eq!(
+            ConversationKindReading::Unreadable.to_parts(),
+            vec!["unreadable"]
+        );
     }
 }

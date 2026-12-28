@@ -277,6 +277,10 @@ import {
   stagePendingHistoryMarks,
 } from '$lib/utils/chat/historySeenLedger';
 import { frameFingerprint } from '$lib/mls-client/inboundFrameLedger';
+import type {
+  ConversationKindReading,
+  ConversationKindSpec,
+} from '$lib/mls-client/conversationKind';
 import { deviceIdOfLeaf, treeIsOnlyUser, userIdOfLeaf } from '$lib/mls-client/leafIdentity';
 import {
   KEPT_FRAME_FAILURES_ACCUSED,
@@ -8000,7 +8004,7 @@ export abstract class BaseMlsService implements IMlsService {
    * every message and commit of it after that is the follower's alone. Here rather than at each
    * caller, so no caller can create one around it.
    */
-  async createGroup(groupId: string): Promise<void> {
+  async createGroup(groupId: string, kind?: ConversationKindSpec): Promise<void> {
     if (refusesCommitsHere()) {
       console.warn(
         `[MLS] createGroup ${groupId.slice(0, 8)}... refused on a follower tab - only the leader creates groups`
@@ -8016,11 +8020,11 @@ export abstract class BaseMlsService implements IMlsService {
     // deadlock with `ensureDistributionGroup`, which calls this under the MLS mutex: the hold takes the
     // mutex BEFORE it installs the hand-off, so a creation inside the mutex ends before a hold begins
     // and one that starts after waits at the mutex, not here.
-    await this.withinHandOffGate('createGroup', () => this.createGroupImpl(groupId));
+    await this.withinHandOffGate('createGroup', () => this.createGroupImpl(groupId, kind));
   }
 
   /** The platform half of {@link createGroup}. */
-  protected abstract createGroupImpl(groupId: string): Promise<void>;
+  protected abstract createGroupImpl(groupId: string, kind?: ConversationKindSpec): Promise<void>;
 
   // ── One commit regime (C7-A unified: stage -> validate -> merge/clear) ──────
   //
@@ -12517,6 +12521,7 @@ export abstract class BaseMlsService implements IMlsService {
   abstract isGroupActive(groupId: string): Promise<boolean>;
   abstract getEpoch(groupId: string): number;
   abstract getGroupMemberIdentities(groupId: string): Promise<string[]>;
+  abstract getConversationKind(groupId: string): Promise<ConversationKindReading>;
   abstract memberSignatureKey(groupId: string, identity: string): Promise<Uint8Array | null>;
   abstract leafHoldingKeyOf(groupId: string, keyPackage: Uint8Array): Promise<string | null>;
   abstract graineRun(groupId: string): Promise<GraineRunReading>;

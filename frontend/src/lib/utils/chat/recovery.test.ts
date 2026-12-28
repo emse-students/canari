@@ -617,6 +617,7 @@ describe('requestReAdd', () => {
       const deps = makeDeps();
       deps.mlsService.getLocalGroups = vi.fn(() => (held ? ['g1'] : []));
       deps.mlsService.getGroupMemberIdentities = vi.fn().mockResolvedValue(tree);
+      deps.mlsService.getConversationKind = vi.fn().mockResolvedValue({ state: 'absent' });
       deps.mlsService.getGroupMeta = vi.fn().mockResolvedValue({
         groupId: 'g1',
         isGroup: false,

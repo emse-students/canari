@@ -68,6 +68,7 @@ export const NATIVE_MLS_COMMANDS = {
   exporter_secret_at_epoch: 'read',
   groupe_actif: 'read',
   lister_identites_membres: 'read',
+  lire_type_de_conversation: 'read',
   graine_member_signature_key: 'read',
   feuille_portant_cle: 'read',
   graine_run: 'read',

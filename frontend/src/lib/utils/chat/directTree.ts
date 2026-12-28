@@ -1,4 +1,5 @@
 import { directTreeShape } from '$lib/mls-client/leafIdentity';
+import { applyConversationKind } from '$lib/mls-client/conversationKind';
 import type { IMlsService } from '$lib/mls-client/IMlsService';
 import { Log } from '$lib/utils/Log';
 import type { Conversation } from '$lib/types';
@@ -7,9 +8,9 @@ import { treeGenerationOf } from './treeGeneration';
 
 /** What the MLS tree says of a group offered as a direct conversation. */
 export type DirectTreeVerdict =
-  /** The tree is this account plus exactly one peer: a DM with `peer`. */
+  /** The tree is this account plus exactly one peer (and a signed marker, when there is one, agrees): a DM with `peer`. */
   | { state: 'confirmed'; peer: string }
-  /** POSITIVE evidence of a group (two users other than this account): re-types a row (as does an incomplete tree naming one OTHER user). */
+  /** POSITIVE evidence of a group (two users other than this account, or a signed `group` marker, or a `direct` marker the tree contradicts): re-types a row (as does an incomplete tree naming one OTHER user). */
   | { state: 'third-party' }
   /** A side is missing (revoked peer device, own eviction): proves nothing against a DM, nothing is confirmed. */
   | { state: 'incomplete'; lone?: string }
@@ -24,10 +25,15 @@ const saidUnreadableTree = new Set<string>();
  * the `name` or `isGroup` the server supplies (a server-supplied `me::alice` must not make the real
  * conversation with Alice adopt a foreign group). The peer is the tree's, not the name's.
  *
+ * The tree is read NEXT TO the conversation-kind marker its creator signed into the group context
+ * (`conversationKind.ts`): a signed `group` is never a DM whatever the tree holds, which is what a
+ * two-person group the server flags `isGroup: false` needs. No marker is a LEGACY group and the tree
+ * alone decides (absence never means "group").
+ *
  * Deterministic and independent of conversation size: a 1:1 tree has two users whatever its history.
  */
 export async function directTreeVerdict(
-  mls: Pick<IMlsService, 'getGroupMemberIdentities'>,
+  mls: Pick<IMlsService, 'getGroupMemberIdentities' | 'getConversationKind'>,
   groupId: string,
   userId: string
 ): Promise<DirectTreeVerdict> {
@@ -35,18 +41,15 @@ export async function directTreeVerdict(
   try {
     const leaves = await mls.getGroupMemberIdentities(groupId);
     saidUnreadableTree.delete(groupId);
-    const shape = directTreeShape(leaves, userId);
-    if (shape.kind === 'confirmed') return { state: 'confirmed', peer: shape.peer };
-    if (shape.kind === 'third-party') {
+    const marker = await mls.getConversationKind(groupId);
+    const verdict = applyConversationKind(directTreeShape(leaves, userId), marker, userId);
+    if (verdict.state === 'third-party') {
       Log.w(
         'DM_TREE',
-        `${groupId.slice(0, 8)}... its tree (${leaves.length} leaf(s)) holds two users besides this account: not a DM`
+        `${groupId.slice(0, 8)}... its tree (${leaves.length} leaf(s)) and signed kind (${marker.state}) say a group: not a DM`
       );
-      return { state: 'third-party' };
     }
-    return shape.lone === undefined
-      ? { state: 'incomplete' }
-      : { state: 'incomplete', lone: shape.lone };
+    return verdict;
   } catch (e) {
     // Said once per group until a read succeeds: a boot or a sweep over a group without state would
     // otherwise repeat it at every pass.
@@ -182,7 +185,10 @@ export function forgetDirectReconfirmations(groupId?: string): void {
  * the row changed.
  */
 export async function reconfirmDirectRowFromTree(
-  mls: Pick<IMlsService, 'getGroupMemberIdentities' | 'getLocalGroups' | 'getEpoch'>,
+  mls: Pick<
+    IMlsService,
+    'getGroupMemberIdentities' | 'getConversationKind' | 'getLocalGroups' | 'getEpoch'
+  >,
   conversations: Map<string, Conversation>,
   key: string,
   userId: string,

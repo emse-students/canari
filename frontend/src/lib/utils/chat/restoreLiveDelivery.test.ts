@@ -147,6 +147,7 @@ describe('the restore and a live delivery', () => {
     const conversations = new SvelteMap<string, Conversation>();
     const service = mls({
       getUserGroups: vi.fn(async () => [{ groupId: 'g-1', isGroup: false, name: 'Equipe' }]),
+      getConversationKind: async () => ({ state: 'absent' as const }),
       getGroupMemberIdentities: vi.fn(async () => {
         deliverLive(conversations, 'g-1');
         return ['u1', 'bob'];

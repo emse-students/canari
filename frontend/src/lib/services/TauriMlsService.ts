@@ -1,4 +1,10 @@
 import { Log } from '$lib/utils/Log';
+import {
+  kindToParts,
+  readingFromParts,
+  type ConversationKindReading,
+  type ConversationKindSpec,
+} from '$lib/mls-client/conversationKind';
 import type { GraineSignatureEngine } from '$lib/crypto/graineV2';
 import { tauriGraineSignatureEngine } from '$lib/mls-client/tauriGraineSignatureEngine';
 import { tauriHistorySealEngine } from '$lib/mls-client/tauriHistorySealEngine';
@@ -1249,8 +1255,8 @@ export class TauriMlsService extends BaseMlsService {
   }
 
   /** Tauri-native `invoke` wrapper - calls `creer_groupe` in Rust and updates the local known-groups cache. */
-  protected async createGroupImpl(groupId: string): Promise<void> {
-    await this.native('creer_groupe', { groupId });
+  protected async createGroupImpl(groupId: string, kind?: ConversationKindSpec): Promise<void> {
+    await this.native('creer_groupe', { groupId, kindParts: kind ? kindToParts(kind) : null });
     this.dropListedForgetOfInstalledGroup(groupId);
     this._knownGroups.add(groupId);
     await this.refreshEpochCache(groupId);
@@ -2411,6 +2417,11 @@ export class TauriMlsService extends BaseMlsService {
    */
   async getGroupMemberIdentities(groupId: string): Promise<string[]> {
     return this.native<string[]>('lister_identites_membres', { groupId });
+  }
+
+  /** The marker the group's signed context carries (`lire_type_de_conversation`). */
+  async getConversationKind(groupId: string): Promise<ConversationKindReading> {
+    return readingFromParts(await this.native<string[]>('lire_type_de_conversation', { groupId }));
   }
 
   /** Classifies a group for the admission rule (`definir_politique_admission`). */

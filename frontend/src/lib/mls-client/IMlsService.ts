@@ -1,3 +1,4 @@
+import type { ConversationKindReading, ConversationKindSpec } from './conversationKind';
 import type { DeliveryRefusalReason } from './mlsDeliveryHttp';
 import type { SocketTicket } from '$lib/mls-client/socketTicket';
 import type { GraineSignatureEngine } from '$lib/crypto/graineV2';
@@ -1171,9 +1172,17 @@ export interface IMlsService {
   ): Promise<void>;
   /**
    * Creates a new local MLS group with the given ID. Refused on a follower tab
-   * (`FollowerTabCommitError`), whose state is a copy the leader never holds.
+   * (`FollowerTabCommitError`), whose state is a copy the leader never holds. A CONVERSATION passes
+   * its `kind` (signed into the group context once the marker gate is open, ignored while shut); a
+   * key group passes none.
    */
-  createGroup(groupId: string): Promise<void>;
+  createGroup(groupId: string, kind?: ConversationKindSpec): Promise<void>;
+  /**
+   * What the SIGNED context of `groupId` says the conversation is (the marker its creator set,
+   * `conversationKind.ts`). Throws when this device does not hold the group, like
+   * {@link getGroupMemberIdentities}: an absent marker and an absent group are opposite facts.
+   */
+  getConversationKind(groupId: string): Promise<ConversationKindReading>;
   /**
    * Creates the server's group row and enrols this device; `null` = unnamed. `kind: 'self'` creates
    * "Mes notes" (one live per account, else a typed `SelfConversationExistsError`); `replaceUnheld`

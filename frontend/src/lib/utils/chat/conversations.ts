@@ -1341,7 +1341,11 @@ export async function mergeDirectConversationDuplicates(
   log: (msg: string) => void,
   mlsService: Pick<
     IMlsService,
-    'deleteGroupOnServer' | 'getUserGroups' | 'getGroupMemberIdentities' | 'getLocalGroups'
+    | 'deleteGroupOnServer'
+    | 'getUserGroups'
+    | 'getGroupMemberIdentities'
+    | 'getConversationKind'
+    | 'getLocalGroups'
   >
 ): Promise<ConversationMeta[]> {
   const directByPeer = new Map<string, ConversationMeta[]>();

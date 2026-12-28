@@ -36,6 +36,23 @@ impl MlsManager {
         self.create_group_gated(
             group_id_str,
             crate::conversation_kind::CONVERSATION_KIND_MARKER_OPEN,
+            None,
+        )
+    }
+
+    /// [`Self::create_group`] for a conversation that says what it IS: a 1:1 between two users or a
+    /// group. `kind` is signed into the group context when the marker gate is open (and the creator
+    /// leaf advertises the type); while it is shut the group is created exactly as `create_group`
+    /// creates it.
+    pub fn create_group_of_kind(
+        &mut self,
+        group_id_str: String,
+        kind: &crate::conversation_kind::ConversationKind,
+    ) -> Result<(), MlsError> {
+        self.create_group_gated(
+            group_id_str,
+            crate::conversation_kind::CONVERSATION_KIND_MARKER_OPEN,
+            Some(kind),
         )
     }
 
@@ -45,19 +62,27 @@ impl MlsManager {
         &mut self,
         group_id_str: String,
         marker_gate_open: bool,
+        kind: Option<&crate::conversation_kind::ConversationKind>,
     ) -> Result<(), MlsError> {
         let group_id = GroupId::from_slice(group_id_str.as_bytes());
 
         // Align Ciphersuite with generate_key_package
         // The group-context extensions: none while `CONVERSATION_KIND_MARKER_OPEN` is false.
-        let extensions = crate::conversation_kind::new_group_extensions_with(marker_gate_open)?;
-        let group_config = MlsGroupCreateConfig::builder()
+        let extensions =
+            crate::conversation_kind::new_group_extensions_with(marker_gate_open, kind)?;
+        let mut group_config = MlsGroupCreateConfig::builder()
             .ciphersuite(Ciphersuite::MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519)
             .with_group_context_extensions(extensions)
             .use_ratchet_tree_extension(true)
             .max_past_epochs(2)
-            .sender_ratchet_configuration(sender_ratchet_config())
-            .build();
+            .sender_ratchet_configuration(sender_ratchet_config());
+        if marker_gate_open && kind.is_some() {
+            // The creator's leaf must list the extension the group carries (a leaf validates that
+            // locally and every peer re-runs it); the openmls defaults do not.
+            group_config =
+                group_config.capabilities(crate::conversation_kind::leaf_capabilities(false));
+        }
+        let group_config = group_config.build();
 
         let credential_with_key = CredentialWithKey {
             credential: self.credential.clone().into(),

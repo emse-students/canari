@@ -177,6 +177,7 @@ describe('the boot merge never folds a group the server lists as one', () => {
       store,
       (l) => lines.push(l),
       {
+        getConversationKind: async () => ({ state: 'absent' as const }),
         getGroupMemberIdentities: async () => [ME, PEER],
         getLocalGroups: () => [GROUP_ID, DM_ID, 'e0e00000-0000-4000-8000-000000000003'],
         deleteGroupOnServer,
@@ -207,6 +208,7 @@ describe('the boot merge never folds a group the server lists as one', () => {
       store,
       () => {},
       {
+        getConversationKind: async () => ({ state: 'absent' as const }),
         getGroupMemberIdentities: async () => [ME, PEER],
         getLocalGroups: () => [GROUP_ID, DM_ID, 'e0e00000-0000-4000-8000-000000000003'],
         deleteGroupOnServer,
@@ -235,6 +237,7 @@ describe('the boot merge never folds a group the server lists as one', () => {
       {
         deleteGroupOnServer,
         getLocalGroups: () => [GROUP_ID, DM_ID],
+        getConversationKind: async () => ({ state: 'absent' as const }),
         getGroupMemberIdentities: async () => [],
         getUserGroups: async () => [],
       }
@@ -246,6 +249,7 @@ describe('the boot merge never folds a group the server lists as one', () => {
 
     const second: string[] = [];
     await mergeDirectConversationDuplicates(metas(), ME, 'k', store, (l) => second.push(l), {
+      getConversationKind: async () => ({ state: 'absent' as const }),
       getGroupMemberIdentities: async () => [ME, PEER],
       getLocalGroups: () => [GROUP_ID, DM_ID, 'e0e00000-0000-4000-8000-000000000003'],
       deleteGroupOnServer,
@@ -259,6 +263,7 @@ describe('the boot merge never folds a group the server lists as one', () => {
     const deleteGroupOnServer = vi.fn(async () => {});
     const lines: string[] = [];
     await mergeDirectConversationDuplicates(metas(), ME, 'k', store, (l) => lines.push(l), {
+      getConversationKind: async () => ({ state: 'absent' as const }),
       getGroupMemberIdentities: async () => [ME, PEER],
       getLocalGroups: () => [GROUP_ID, DM_ID, 'e0e00000-0000-4000-8000-000000000003'],
       deleteGroupOnServer,
@@ -274,6 +279,7 @@ describe('the boot merge never folds a group the server lists as one', () => {
     const store = storage();
     const deleteGroupOnServer = vi.fn(async () => {});
     const kept = await mergeDirectConversationDuplicates(metas(), ME, 'k', store, () => {}, {
+      getConversationKind: async () => ({ state: 'absent' as const }),
       getGroupMemberIdentities: async () => [ME, PEER],
       getLocalGroups: () => [GROUP_ID, DM_ID, 'e0e00000-0000-4000-8000-000000000003'],
       deleteGroupOnServer,
