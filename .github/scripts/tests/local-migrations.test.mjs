@@ -64,6 +64,9 @@ const mustSkip = {
   'a column dropped glued after a constraint (review repro)': 'ALTER TABLE t DROP CONSTRAINT IF EXISTS c,DROP"a";',
   'a CASCADE glued to a quoted constraint (review repro)': 'ALTER TABLE t DROP CONSTRAINT IF EXISTS "c"CASCADE;',
   'a CASCADE after a constraint': 'ALTER TABLE t DROP CONSTRAINT IF EXISTS c CASCADE;',
+  'a NOT NULL dropped next to a column drop': 'ALTER TABLE t ALTER COLUMN a DROP NOT NULL, DROP COLUMN b;',
+  'a NOT NULL dropped glued to a CASCADE': 'ALTER TABLE t ALTER COLUMN a DROP NOT NULL CASCADE;',
+  'a NOT NULL SET (it can fail on existing rows)': 'ALTER TABLE t ALTER COLUMN a SET NOT NULL;',
   'an ADD CONSTRAINT with no drop before it': 'BEGIN; ALTER TABLE t ADD CONSTRAINT c CHECK (a > 0); COMMIT;',
   'a drop and an ADD CONSTRAINT outside a transaction': 'ALTER TABLE t DROP CONSTRAINT IF EXISTS c; ALTER TABLE t ADD CONSTRAINT c CHECK (a > 0);',
   'an ADD CONSTRAINT of another name than the one dropped': 'BEGIN; ALTER TABLE t DROP CONSTRAINT IF EXISTS c; ALTER TABLE t ADD CONSTRAINT d CHECK (a > 0); COMMIT;',
@@ -92,6 +95,7 @@ const mustReplay = {
   'a check dropped and added again in a transaction': 'BEGIN; ALTER TABLE t DROP CONSTRAINT IF EXISTS "c"; ALTER TABLE t ADD CONSTRAINT "c" CHECK ("a" IN (\'x\', \'y\')); COMMIT;',
   'a check with nested parentheses': 'BEGIN; ALTER TABLE t DROP CONSTRAINT IF EXISTS c; ALTER TABLE t ADD CONSTRAINT c CHECK ((a > 0) AND (b IN (1, 2))); COMMIT;',
   'a constraint dropped if it exists': 'ALTER TABLE t DROP CONSTRAINT IF EXISTS t_name_check;',
+  'a column relaxed (DROP NOT NULL) next to a new column': 'ALTER TABLE t ALTER COLUMN "a" DROP NOT NULL; ALTER TABLE t ADD COLUMN IF NOT EXISTS b timestamptz NULL;',
 };
 for (const [name, sql] of Object.entries(mustReplay)) check(classify(sql).kind === 'schema', `${name} is replayed`);
 

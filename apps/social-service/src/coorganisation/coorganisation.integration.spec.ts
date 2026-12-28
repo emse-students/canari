@@ -200,6 +200,7 @@ maybe('event co-organisation against PostgreSQL (migrations 071-074)', () => {
     // would test a schema nothing runs.
     await q(migration('118_lydia_cashiers_and_readiness.sql'));
     await q(migration('119_lydia_cashiers_lot3.sql'));
+    await q(migration('260_lydia_cashier_detached_on_erasure.sql'));
     await q('RESET lock_timeout');
     // The readers' bells, which the association delete and the erasure both write (engagement WP-3).
     await q(migration('142_account_bells.sql'));
