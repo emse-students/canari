@@ -57,6 +57,16 @@ caller's environment override `.env`.
    `write_env` status 1 always means the file is byte for byte as before; 2 that neither read back.
 5. **The change**: `docker compose up -d --no-deps server worker`. The stack directory is read from
    the containers' compose labels, so no host path is in the repository.
+   **Every other service of the stack follows** (owner, 2026-12-28; the `gate`'s nginx ran 1.31.9 for weeks
+   while the tree pinned 1.31.11, because the decision above reads server and worker alone):
+   `plan_other_services` compares, read-only and in `preflight` too, each service's running image
+   reference with what `compose config --format json` resolves for it (sorted by name; a service with no
+   running container is skipped, a release never creates one). A differing DATABASE (service or image
+   named postgres, mariadb, mysql) REFUSES before anything changes: its image change is a human step.
+   Any other differing service is recreated alone after server and worker are healthy, on every outcome
+   that keeps the stack (no-op, record, keep-newer, upgrade): anonymous pull, `up -d --no-deps --pull never
+   <service>`, then image, health and the front door are checked. A failure exits 1 naming the service and
+   the hand command; the version upgrade stays. A tag moved under the same reference is out of scope.
 6. **The checks**: Docker's health verdict (a restart DURING this run counts as failure, against a
    per-run baseline of `RestartCount`; `unhealthy` is not final while the migration count still rises),
    then both on the pin, `/-/health/live/`, `/-/health/ready/` and the discovery document of the

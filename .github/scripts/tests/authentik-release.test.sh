@@ -321,6 +321,7 @@ case "$*" in
   "ps -q --filter label=com.docker.compose.project=miconnect --filter label=com.docker.compose.service=server") [ -s "$S/server" ] && [ ! -f "$S/stopped" ] && echo server-id ;;
   "ps -q --filter label=com.docker.compose.project=miconnect --filter label=com.docker.compose.service=worker") [ -s "$S/worker" ] && [ ! -f "$S/stopped" ] && echo worker-id ;;
   "ps -q --filter label=com.docker.compose.project=miconnect --filter label=com.docker.compose.service=postgresql") echo pg-id ;;
+  "ps -q --filter label=com.docker.compose.project=miconnect --filter label=com.docker.compose.service=gate") [ -s "$S/gate" ] && echo gate-id ;;
   # a second stack, production's, for the rehearsal: `prod` holds the image its server runs
   "ps -q --filter label=com.docker.compose.project=miconnect-prod --filter label=com.docker.compose.service=server") [ -s "$S/prod" ] && echo prod-id ;;
   *"{{.Config.Image}}"*) id="${*: -1}"; cat "$S/${id%-id}" ;;
@@ -337,7 +338,7 @@ case "$*" in
     ;;
   *"compose"*"config --format json"*)
     envfile_lines | jq -R -s -c '(split("\n") | map(select(length > 0) | index("=") as $n | {key: .[:$n], value: .[$n + 1:]}) | from_entries) as $env
-      | {services: {server: {environment: ({AUTHENTIK_SECRET_KEY: "private-secret"} + $env)}, worker: {environment: ({AUTHENTIK_SECRET_KEY: "private-secret"} + $env)}}}'
+      | {services: {server: {environment: ({AUTHENTIK_SECRET_KEY: "private-secret"} + $env)}, worker: {environment: ({AUTHENTIK_SECRET_KEY: "private-secret"} + $env)}, gate: {image: $gate}, postgresql: {image: $pg}}}' --arg gate "$(cat "$S/pin-gate")" --arg pg "$(cat "$S/pin-pg")"
     ;;
   *working_dir*) if [ -f "$S/labelfail" ]; then echo "Error: template: $S/dir" >&2; exit 1; fi; echo "$S/dir" ;;
   *config_files*) echo "$S/dir/compose.yml" ;;
@@ -412,6 +413,10 @@ case "$*" in
     if [ -f "$S/migrate" ] && [ "$old" != "$tag" ] && [ "$tag" != 2026.8.0 ]; then echo 777 >"$S/migrations"; fi
     # authentik's system migrations: a new version adds its row before any Django migration runs
     if [ -f "$S/sysmigrate" ] && [ "$old" != "$tag" ] && [ "$tag" != 2026.8.0 ]; then echo $(($(cat "$S/vh") + 1)) >"$S/vh"; fi
+    ;;
+  *"compose"*"up -d --no-deps --pull never gate"*)
+    [ -f "$S/gate-up-fail" ] && { echo "error creating $S/dir/compose.yml" >&2; exit 1; }
+    cat "$S/pin-gate" >"$S/gate"
     ;;
   *"compose"*"stop server worker"*)
     [ -f "$S/stopfail" ] && { echo "cannot stop" >&2; exit 1; }
@@ -507,6 +512,10 @@ fake_reset() {
   cp "$S/dir/.env" "$S/cenv-worker"
   echo "$1" >"$S/server"
   echo "$1" >"$S/worker"
+  echo nginx:1.31.11-alpine >"$S/gate"
+  echo nginx:1.31.11-alpine >"$S/pin-gate"
+  echo postgres:18 >"$S/pg"
+  echo postgres:18 >"$S/pin-pg"
   echo 774 >"$S/migrations"
   echo 12 >"$S/vh"
   : >"$S/calls"
@@ -943,6 +952,47 @@ newer=keep run_deploy; st=$?
 eq "server newer than the pin, worker on it: refused, exit 1" "$st" 1
 eq "  and nothing touched" "$(changed)" 0
 
+
+# THE OTHER SERVICES OF THE STACK (owner, 2026-12-28): a pin moved on the gate alone must be converged.
+echo "the other services of the stack:"
+fake_reset "$pin" "$pin_tag"; echo nginx:1.31.9-alpine >"$S/gate"
+run_deploy; st=$?
+eq "a gate-only pin change (server and worker on the pin): exit 0" "$st" 0
+eq "  the gate was recreated, alone and without dependencies" "$(grep -cE '^compose .* up -d --no-deps --pull never gate$' "$S/calls")" 1
+eq "  server and worker were not recreated" "$(grep -vF -- '--dry-run' "$S/calls" | grep -c 'up -d --no-deps server worker')" 0
+eq "  the gate now runs its pin" "$(cat "$S/gate")" nginx:1.31.11-alpine
+eq "  the database was not touched" "$(grep -vF -- '--dry-run' "$S/calls" | grep -c 'pg_dump\|dropdb')" 0
+eq "  the log says what it recreated" "$(grep -c 'other services: gate runs nginx:1.31.9-alpine, pinned nginx:1.31.11-alpine -> to be recreated' "$tmp/out")" 1
+eq "  and the outcome stays noop" "$(outcome)" noop
+run_deploy; st=$?
+eq "  a second run recreates nothing more" "$st/$(grep -cE 'pull never gate$' "$S/calls")" 0/1
+
+fake_reset "$pin" "$pin_tag"
+run_deploy; st=$?
+eq "an unchanged stack: exit 0, no pull and no recreate of any service" "$st/$(changed)" 0/0
+eq "  and the log says none differs" "$(grep -c 'other services: none differs from its pin' "$tmp/out")" 1
+
+fake_reset "$pin" "$pin_tag"; echo nginx:1.31.9-alpine >"$S/gate"
+run_deploy preflight; st=$?
+eq "preflight with a gate drift: exit 0, nothing changed" "$st/$(changed)" 0/0
+eq "  and it names what the deploy would recreate" "$(grep -c 'gate runs nginx:1.31.9-alpine, pinned nginx:1.31.11-alpine -> to be recreated' "$tmp/out")" 1
+
+fake_reset "$pin" "$pin_tag"; echo postgres:17 >"$S/pg"
+run_deploy; st=$?
+eq "a postgres pin change: REFUSED, exit 1" "$st" 1
+eq "  nothing was recreated, pulled or dumped" "$(changed)" 0
+eq "  the message says a database image change is a human step" "$(grep -c "a database's image differs from its pin: postgresql (runs postgres:17, pinned postgres:18)" "$tmp/out")" 1
+fake_reset "$pin" "$pin_tag"; echo postgres:17 >"$S/pg"
+run_deploy preflight; st=$?
+eq "  the preflight refuses it too" "$st/$(changed)" 1/0
+
+fake_reset "$pin" "$pin_tag"; echo nginx:1.31.9-alpine >"$S/gate"; touch "$S/gate-up-fail"
+run_deploy; st=$?
+eq "a gate recreate that fails: exit 1, naming the service and the hand command" "$st/$(grep -c 'gate: compose could not recreate it' "$tmp/out")" 1/1
+
+fake_reset "$O" 2026.8.0; echo nginx:1.31.9-alpine >"$S/gate"
+run_deploy; st=$?
+eq "a version upgrade with a gate drift: both converge" "$st/$(outcome)/$(cat "$S/gate")" 0/upgraded/nginx:1.31.11-alpine
 echo "the step output the stable reads:"
 fake_reset "$pin" "$pin_tag"
 run_deploy; st=$?

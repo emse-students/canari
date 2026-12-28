@@ -1,3 +1,6 @@
+  if [ -e "$compose_log" ]; then had_log=yes; fi
+  # A READ THAT SAID NOTHING LEAVES NO FILE: a no-op run would otherwise add one empty log per run.
+  if [ "$had_log" = no ] && [ ! -s "$compose_log" ]; then rm -f -- "$compose_log"; fi
 #!/usr/bin/env bash
 # THE RELEASE DEPLOYS MICONNECT'S VERSION (owner, 2026-11-13: "Pourquoi on a du authentik dans notre
 # repo si ce n'est pour ça ?"). A pre-release puts the test stack on the authentik image this tree
@@ -28,6 +31,11 @@
 #   times in a row before it fails). A failure rolls back - server and worker
 #   stopped, the state read again, the old tag, the dump restored only when the state MOVED - and
 #   exits non-zero. The same after-checks also close the no-restart outcomes.
+#   EVERY OTHER SERVICE OF THE STACK (the `gate`, ...) is compared too (owner, 2026-12-28): one whose RUNNING
+#   image differs from the pin compose resolves is recreated alone (`--no-deps`) after server and worker
+#   are healthy, on every outcome that keeps the stack, then checked (image, health, the front door). A
+#   DATABASE whose image differs is REFUSED, before anything changes: that is a human step. The preflight
+#   names what the deploy would recreate.
 #   --newer: what a stack already NEWER than the pin gets. `refuse` (the default, the pre-release):
 #   refused, so the test stack always rehearses the stable's upgrade. `keep` (production's stable):
 #   left on its version - a rerun of an older release is the estate's rollback, and authentik's
@@ -726,6 +734,90 @@ env_documents() {
     docker inspect -f '{{json .Config.Env}}' "$3"
 }
 
+# THE OTHER SERVICES OF THE STACK (owner, 2026-12-28): the version decision above reads server and
+# worker alone, so a pin moved on any other service of compose.yml (the `gate`'s nginx, 1.31.9 running
+# while the tree said 1.31.11 for weeks) was invisible to every deploy. Each of them is now compared,
+# by image reference, with what compose resolves for it, and a service whose RUNNING image differs is
+# recreated alone (`--no-deps`) after server and worker. A DATABASE is never one of them: its image
+# change is a human step, so the run refuses, before it changes anything.
+other_drift=()
+
+# is_database_service <service> <image> - the stack's data stores, by name or by the image's repository.
+is_database_service() {
+  case "$1" in postgresql | postgres | mariadb | mysql) return 0 ;; esac
+  case "${2%%[:@]*}" in */postgres | postgres | */mariadb | mariadb | */mysql | mysql) return 0 ;; esac
+  return 1
+}
+
+# plan_other_services - fills `other_drift` with `service|running image|pinned image` for every service
+# other than server and worker whose running container's image differs from the pin compose resolves.
+# Read-only, deterministic (the order is compose's service names, sorted), and logged. A service with no
+# running container is said and skipped: a release upgrades a running stack, it never creates a
+# service. Refuses (exit 1, nothing changed) when a database's image differs.
+plan_other_services() {
+  local json service pinned id running refused="" had_log=no
+  other_drift=()
+  log "other services: comparing each service's pinned image with the one it runs"
+  if [ -e "$compose_log" ]; then had_log=yes; fi
+  json="$(compose_cmd --errlog "AUTHENTIK_TAG=$pin_tag" config --format json)" ||
+    { err "docker compose cannot read the stack's configuration (its messages: $(shown "$compose_log")) - nothing was changed"; exit 1; }
+  # A READ THAT SAID NOTHING LEAVES NO FILE: a no-op run would otherwise add one empty log per run.
+  if [ "$had_log" = no ] && [ ! -s "$compose_log" ]; then rm -f -- "$compose_log"; fi
+  while IFS=' ' read -r service pinned; do
+    [ -n "$service" ] || continue
+    if [ -z "$pinned" ]; then log "other services: $service has no image to compare (built or empty) - skipped"; continue; fi
+    id="$(container_of "$service")"
+    if [ -z "$id" ]; then log "other services: $service has no running container - skipped (a release never creates one)"; continue; fi
+    running="$(image_of "$id")"
+    if [ "$running" = "$pinned" ]; then log "other services: $service runs its pin - unchanged"; continue; fi
+    if is_database_service "$service" "$pinned" || is_database_service "$service" "$running"; then
+      refused="$refused, $service (runs ${running:-an unreadable image}, pinned $pinned)"
+      continue
+    fi
+    log "other services: $service runs ${running:-an unreadable image}, pinned $pinned -> to be recreated"
+    other_drift+=("$service|$running|$pinned")
+  done < <(jq -r '.services | to_entries | sort_by(.key)[] | select(.key != "server" and .key != "worker") | "\(.key) \(.value.image // "")"' <<<"$json" | tr -d '\r')
+  if [ -n "$refused" ]; then
+    err "a database's image differs from its pin: ${refused#, }. A database image change is a human step (dump, then recreate it by hand in the stack's directory) and a release never does it - nothing was changed."
+    exit 1
+  fi
+  if [ "${#other_drift[@]}" -eq 0 ]; then log "other services: none differs from its pin - nothing to recreate"; fi
+}
+
+# converge_other_services - recreates each service of `other_drift`, alone (`--no-deps`), on its pin
+# (pulled anonymously first, like authentik's), then checks that it runs the pin, is healthy and, for the
+# front door, answers. Called AFTER server and worker are healthy, so a failure here leaves the version
+# upgrade intact and says which service to look at; exit 1.
+converge_other_services() {
+  local entry service running pinned id st
+  [ "${#other_drift[@]}" -gt 0 ] || return 0
+  for entry in "${other_drift[@]}"; do
+    IFS='|' read -r service running pinned <<<"$entry"
+    log "other services: recreating $service on $pinned (was ${running:-unreadable}); nothing else restarts"
+    pull_config="$(mktemp -d 2>/dev/null)" || { err "no temporary directory for the anonymous pull of $service's image - $service was not recreated"; exit 1; }
+    st=0
+    DOCKER_CONFIG="$pull_config" docker pull --quiet "$pinned" >/dev/null || st=$?
+    rm -rf -- "$pull_config"
+    pull_config=""
+    [ "$st" -eq 0 ] || { err "cannot pull $pinned - $service was not recreated (it still runs ${running:-its old image})"; exit 1; }
+    compose_cmd --log up -d --no-deps --pull never "$service" ||
+      { err "$service: compose could not recreate it on $pinned (its messages: $(shown "$compose_log")). Server and worker are on the new version and healthy; recreate $service by hand in the stack's directory with 'docker compose up -d --no-deps $service'."; exit 1; }
+    id="$(container_of "$service")"
+    if [ "$(image_of "$id")" != "$pinned" ]; then
+      err "$service runs $(image_of "$id"), expected $pinned after the recreate - the host's compose file does not resolve this pin"
+      exit 1
+    fi
+    if [ -n "$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{end}}' "$id")" ]; then
+      wait_healthy "$service" || { err "$service did not become healthy on $pinned (compose's messages: $(shown "$compose_log"))"; exit 1; }
+    elif [ "$(docker inspect -f '{{.State.Status}}' "$id")" != running ]; then
+      err "$service is not running after the recreate on $pinned"
+      exit 1
+    fi
+    log "other services: $service now runs $pinned"
+  done
+  check_front_door || { err "MiConnect's front door fails after the recreate of the other services - look at it now"; exit 1; }
+}
+
 # run_sql_file <file> - one SQL file run read-only in the stack's postgres, its output with the
 # whitespace removed. The SQL travels on stdin, so its literals never sit inside two levels of shell
 # quoting; psql's messages go to the run's private log (they can name the stack), never the public one.
@@ -763,6 +855,10 @@ base_url_setting_check() {
     if [ -n "$note" ]; then echo "::warning title=MiConnect ($project)::$note"; fi
   done < <(ak_base_url_notes "$base_url_md5" "$answer:empty:")
 }
+
+# EVERY OTHER SERVICE AGAINST ITS PIN, read-only, before anything is changed: a database drift refuses here,
+# and the preflight says what the deploy would recreate.
+if [ "$mode" = deploy ] || [ "$mode" = preflight ]; then plan_other_services; fi
 
 if [ "$mode" = preflight ] && [ "$decision" != upgrade ]; then
   refuse_unseen_changes
@@ -831,6 +927,7 @@ case "$decision" in
     log "nothing to restart"
     set_outcome noop
     after_checks "$pin_tag" || { err "$project runs $pin, but its checks fail - this run changed nothing"; exit 1; }
+    converge_other_services
     prune_copies || err "the retention failed (above); the daily drift job's prune fails red until it is fixed"
     exit 0
     ;;
@@ -841,6 +938,7 @@ case "$decision" in
     # .env ALWAYS NAMES WHAT RUNS: a line on another tag is set to the running one, as `record` does.
     if [ "$env_tag" != "$kept" ]; then record_line "$kept"; fi
     after_checks "$kept" || { err "$project runs authentik $kept (newer than the pin) and its checks fail - nothing was restarted"; exit 1; }
+    converge_other_services
     prune_copies || err "the retention failed (above); the daily drift job's prune fails red until it is fixed"
     exit 0
     ;;
@@ -848,6 +946,7 @@ case "$decision" in
     record_line "$pin_tag"
     set_outcome recorded
     after_checks "$pin_tag" || { err "$project runs $pin, but its checks fail - this run restarted nothing"; exit 1; }
+    converge_other_services
     prune_copies || err "the retention failed (above); the daily drift job's prune fails red until it is fixed"
     exit 0
     ;;
@@ -1036,6 +1135,7 @@ compose_cmd --log up -d --no-deps server worker || rollback "compose up failed (
 after_checks "$pin_tag" || rollback "the checks after the restart failed"
 phase=finished
 set_outcome upgraded
+converge_other_services
 
 # 4. The owner's bound: three of each kind and none older than 30 days. The dump exists for THIS
 # change's rollback, and the nightly backup is what keeps history.
