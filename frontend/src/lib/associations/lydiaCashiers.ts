@@ -75,6 +75,8 @@ interface LydiaCashierRowView {
    * current number and a new Responsable is needed. Null for a member.
    */
   departed: 'cashier' | 'responsable' | null;
+  /** The person's account was erased (`LydiaCashier.detached`): drawn with no name and no phone digits. */
+  detached: boolean;
   /**
    * The Responsable, still a member, does NOT hold MANAGE_PAYOUT_ACCOUNT: they cannot reach these
    * screens to manage cashiers or hand over. A hand-over recorded with no old Responsable left can
@@ -125,8 +127,9 @@ export function lydiaCashiersView(
         cashier.role === 'responsable' &&
         cashier.state === 'confirmed' &&
         (viewer.globalAdmin || (viewer.userId != null && viewer.userId === cashier.userId)),
+      detached: cashier.detached === true,
       departed:
-        cashier.departed === true
+        cashier.departed === true && cashier.detached !== true
           ? cashier.role === 'responsable'
             ? ('responsable' as const)
             : ('cashier' as const)
@@ -135,6 +138,7 @@ export function lydiaCashiersView(
         payoutManagers != null &&
         cashier.role === 'responsable' &&
         cashier.departed !== true &&
+        cashier.userId != null &&
         !payoutManagers.has(cashier.userId),
     }));
   return { visible, canAdd: addEnabled, rows };

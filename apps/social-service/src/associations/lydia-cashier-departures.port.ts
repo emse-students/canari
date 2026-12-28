@@ -20,6 +20,8 @@ export interface LydiaCashierDeparturePort {
    * `departure`: a membership just ended (`removeMember`, which leaving goes through) -
    * `departedUserId` names who left, so a Responsable kept is accused once, for them alone.
    * `payout-read`: a payout manager opened the payments card, which draws the debt.
+   * `detached-sweep`: the daily sweep of rows whose person was erased (migration 260): every owed
+   * number of a DETACHED row is asked again, whatever it answered last time.
    * `claim-released`: a cashier step released the association's claim, which a departure may have
    * met busy.
    */
@@ -31,4 +33,8 @@ export interface LydiaCashierDeparturePort {
 }
 
 /** What asked for a departure's removal: logged with every line of the run. */
-export type LydiaCashierDepartureTrigger = 'departure' | 'payout-read' | 'claim-released';
+export type LydiaCashierDepartureTrigger =
+  | 'departure'
+  | 'payout-read'
+  | 'claim-released'
+  | 'detached-sweep';

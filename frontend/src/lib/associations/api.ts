@@ -3461,7 +3461,8 @@ export type LydiaCashierState = 'confirmed' | 'unconfirmed' | 'revoke-unconfirme
 /** One live Lydia cashier of an association, as its payout managers see it: 2 phone digits only. */
 export interface LydiaCashier {
   id: string;
-  userId: string;
+  /** NULL for a detached row: its person's account was erased. */
+  userId: string | null;
   name: string;
   role: LydiaCashierRole;
   phoneEnd: string;
@@ -3477,6 +3478,11 @@ export interface LydiaCashier {
    * older than 1.7.1, read as false.
    */
   departed?: boolean;
+  /**
+   * The person's account was erased before Lydia confirmed the removal of their number: no name, no
+   * account, no phone digits; kept until Lydia confirms, 30 days at most. Absent from an older server.
+   */
+  detached?: boolean;
 }
 
 /** The cause of the last readiness change of a Lydia Business. */

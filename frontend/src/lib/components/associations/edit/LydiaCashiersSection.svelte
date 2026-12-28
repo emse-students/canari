@@ -163,7 +163,7 @@
     error = '';
     notice = '';
     loadPickableMembers(
-      (rows) => handoverHeirs(rows, account, cashier.userId),
+      (rows) => handoverHeirs(rows, account, cashier.userId ?? ''),
       (userId) => (handoverUserId = userId)
     );
   }
@@ -263,7 +263,9 @@
         ? m.asso_lydia_cashier_revoke_previous_confirm({
             phoneEnd: cashier.previousPhoneEnd ?? '',
           })
-        : m.asso_lydia_cashier_revoke_confirm({ name: cashier.name });
+        : m.asso_lydia_cashier_revoke_confirm({
+            name: cashier.detached ? m.asso_lydia_cashier_detached_name() : cashier.name,
+          });
     if (
       !(await showConfirm(question, {
         danger: true,
@@ -303,16 +305,20 @@
         {@const cashier = row.cashier}
         <li class="border-cn-border space-y-2 rounded-lg border p-3">
           <p class="text-text-main text-sm font-semibold">
-            {cashier.name}
-            <span class="text-text-muted font-normal">
-              - {roleName(cashier.role)} ({roleHint(cashier.role)})
-            </span>
+            {cashier.detached ? m.asso_lydia_cashier_detached_title() : cashier.name}
+            {#if !cashier.detached}
+              <span class="text-text-muted font-normal">
+                - {roleName(cashier.role)} ({roleHint(cashier.role)})
+              </span>
+            {/if}
           </p>
-          <p class="text-text-muted text-xs">
-            {m.asso_lydia_cashier_phone_end({ phoneEnd: cashier.phoneEnd })} · {m.asso_lydia_cashier_added(
-              { date: formatDate(cashier.addedAt), name: cashier.addedByName }
-            )}
-          </p>
+          {#if !cashier.detached}
+            <p class="text-text-muted text-xs">
+              {m.asso_lydia_cashier_phone_end({ phoneEnd: cashier.phoneEnd })} · {m.asso_lydia_cashier_added(
+                { date: formatDate(cashier.addedAt), name: cashier.addedByName }
+              )}
+            </p>
+          {/if}
           {#if row.departed === 'responsable'}
             <p class="text-red-err text-xs" role="status">
               {m.asso_lydia_cashier_responsable_departed()}

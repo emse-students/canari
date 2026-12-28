@@ -645,6 +645,8 @@ describe('InternalController.deleteUserData', () => {
       workspacesFail?: boolean;
       candidates?: unknown[];
       revoke?: () => Promise<Set<string>>;
+      /** The live cashier rows `LIVE_CASHIERS_SQL` reads, after the removal attempt. */
+      cashiers?: Array<{ associationId: string; vendorToken: string; detached: boolean }>;
     } = {}
   ) {
     process.env.INTERNAL_SECRET = SECRET;
@@ -652,6 +654,7 @@ describe('InternalController.deleteUserData', () => {
     const manager = {
       query: jest.fn(async (sql: string, _params?: unknown[]) => {
         queries.push(sql);
+        if (sql.includes('FROM lydia_cashiers WHERE')) return opts.cashiers ?? [];
         if (sql.trim().startsWith('SELECT')) return opts.candidates ?? [];
         return [[], 1];
       }),
@@ -699,6 +702,37 @@ describe('InternalController.deleteUserData', () => {
     expect(lydiaCashiers.revokeBeforeErasure.mock.invocationCallOrder[0]).toBeLessThan(
       postRepo.manager.transaction.mock.invocationCallOrder[0]
     );
+  });
+
+  it('DETACHES an unconfirmed Tresorier or Vendeur row before the delete, and the delete never runs first', () => {
+    const labels = ERASURE_ROW_STATEMENTS.map((s) => s.label);
+    const detach = ERASURE_ROW_STATEMENTS.find((s) => s.label === 'lydia_cashiers_detached')!;
+    expect(labels.indexOf('lydia_cashiers_detached')).toBeLessThan(
+      labels.indexOf('lydia_cashiers')
+    );
+    // Only a LIVE, non-Responsable row, and the person, their phone digits and nothing else go.
+    expect(detach.sql).toMatch(/SET "userId" = NULL, "detachedAt" = now\(\)/);
+    expect(detach.sql).toContain(`"removedAt" IS NULL AND role <> 'responsable'`);
+    expect(detach.sql).not.toMatch(/"phoneSealed"/);
+  });
+
+  it('says a detached cashier row at LOG (it ends by itself) and a deleted LIVE one at ERROR', async () => {
+    const { controller } = make({
+      cashiers: [
+        { associationId: 'asso-detached', vendorToken: 'v-1', detached: true },
+        { associationId: 'asso-deleted', vendorToken: 'v-2', detached: false },
+      ],
+    });
+    const log = jest.spyOn(Logger.prototype, 'log').mockImplementation(() => {});
+    const error = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => {});
+    await controller.deleteUserData('erased', SECRET);
+    expect(String(log.mock.calls)).toContain('detached a cashier row of association asso-detached');
+    expect(String(error.mock.calls)).not.toContain('asso-detached');
+    expect(String(error.mock.calls)).toContain(
+      'deleted a LIVE cashier row: association asso-deleted'
+    );
+    log.mockRestore();
+    error.mockRestore();
   });
 
   it('DELIVERS THE OWED CERCLE TOP-UPS FIRST, then erases, and says so when some stay owed', async () => {

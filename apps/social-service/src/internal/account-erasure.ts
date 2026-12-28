@@ -347,8 +347,9 @@ export const ACCOUNT_ERASURE_COVERAGE: Record<string, ErasureDisposition> = {
   'association_calendar_events.rejectedBy': { action: 'anonymise' },
   'association_documents.uploadedBy': { action: 'anonymise' },
   'associations.createdBy': { action: 'anonymise' },
-  // A Lydia cashier (migration 118): the person's own row goes, sealed phone included - the rights
-  // Lydia still holds for that number are lot 3's removal (docs/wiki/account-erasure.md).
+  // A Lydia cashier (migration 118): the person's own row goes, sealed phone included - EXCEPT a
+  // Tresorier's or Vendeur's whose removal Lydia did not confirm, which is detached (userId NULL,
+  // statement `lydia_cashiers_detached`) until Lydia confirms, 30 days at most (docs/wiki/account-erasure.md).
   'lydia_cashiers.userId': { action: 'delete' },
   'lydia_cashiers.addedByUserId': { action: 'anonymise' },
   'poster_projects.createdBy': { action: 'anonymise' },
@@ -827,6 +828,18 @@ export const ERASURE_ROW_STATEMENTS: readonly ErasureStatement[] = [
   // Own content and standing
   { label: 'posts', sql: `DELETE FROM posts WHERE "authorId" = $1` },
   { label: 'association_members', sql: `DELETE FROM association_members WHERE "userId" = $1` },
+  // A Tresorier or Vendeur whose removal Lydia did not confirm is DETACHED, not deleted (migration 260,
+  // owner 2026-12-28): no account, no name, no phone ending - only the sealed number, dated, until
+  // Lydia confirms its removal (30 days at most, `LydiaCashiersService.sweepDetached`). A Responsable's
+  // current number is never removed by the verified path (it needs a Responsable's own number as
+  // context), so tracking it would only keep a row naming a Business owner: it is deleted below, with
+  // the ERROR audit line, as before.
+  {
+    label: 'lydia_cashiers_detached',
+    sql: `UPDATE lydia_cashiers SET "userId" = NULL, "detachedAt" = now(), "phoneEnd" = NULL,
+                 "previousPhoneEnd" = NULL
+           WHERE "userId" = $1 AND "removedAt" IS NULL AND role <> 'responsable'`,
+  },
   { label: 'lydia_cashiers', sql: `DELETE FROM lydia_cashiers WHERE "userId" = $1` },
   {
     label: 'lydia_cashiers_added_by',
@@ -2054,11 +2067,12 @@ export interface SocialErasureResult {
   /** Pinned salon messages that were deleted: each salon is told its pin is gone. */
   pinsRemoved: Array<{ id: string; channelId: string }>;
   /**
-   * The account's LIVE Lydia cashier rows (`removedAt` NULL) the erasure deleted: Lydia still holds
-   * that person as a cashier of that Business, and nothing in Canari tracks it any more - the
-   * caller reports each one at ERROR. Never the phone.
+   * The account's LIVE Lydia cashier rows (`removedAt` NULL) the erasure acted on. `detached`: kept
+   * without the person until Lydia confirms the removal (a Tresorier or Vendeur; the caller logs it).
+   * Otherwise DELETED (a Responsable): Lydia still holds that person as a cashier of that Business
+   * and nothing in Canari tracks it any more - the caller reports each one at ERROR. Never the phone.
    */
-  liveCashiersErased: Array<{ associationId: string; vendorToken: string }>;
+  liveCashiersErased: Array<{ associationId: string; vendorToken: string; detached: boolean }>;
   /**
    * [LEGACY] The maps whose published directory had legacy lines (names, no ids) - every one,
    * whoever it names - BLANKED, and how many each: the caller WARNs once per map.
@@ -2067,8 +2081,8 @@ export interface SocialErasureResult {
 }
 
 /** The account's live Lydia cashier rows, read before the erasure deletes them. */
-const LIVE_CASHIERS_SQL = `SELECT "associationId", "vendorToken" FROM lydia_cashiers
-  WHERE "userId" = $1 AND "removedAt" IS NULL`;
+const LIVE_CASHIERS_SQL = `SELECT "associationId", "vendorToken", (role <> 'responsable') AS detached
+  FROM lydia_cashiers WHERE "userId" = $1 AND "removedAt" IS NULL`;
 
 /**
  * The media of the account's association posts, which stay with the association. Read BEFORE the
@@ -2155,10 +2169,11 @@ export async function eraseSocialRows(
     mentionLikePattern(userId),
   ]);
   const pinsRemoved = await db.read<{ id: string; channelId: string }>(ERASED_PINS_SQL, [userId]);
-  const liveCashiersErased = await db.read<{ associationId: string; vendorToken: string }>(
-    LIVE_CASHIERS_SQL,
-    [userId]
-  );
+  const liveCashiersErased = await db.read<{
+    associationId: string;
+    vendorToken: string;
+    detached: boolean;
+  }>(LIVE_CASHIERS_SQL, [userId]);
 
   // An Alumni duplicate's owed Le Cercle top-ups follow the account it was merged into (D52), in
   // THIS transaction and BEFORE the statement that anonymises `webhook_deliveries`: whatever was

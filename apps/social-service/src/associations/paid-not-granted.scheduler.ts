@@ -40,6 +40,8 @@ const CASHIER_DEBT_TAG = '[LYDIA_CASHIER_DEBT]';
  * removal Lydia did not confirm (flagged) and a departed member's number never tried - an ERROR
  * while any exists, naming the associations (ids, never a person or a number).
  *
+ * A separate daily cron, `sweepDetachedCashiers`, retries and expires the detached cashier rows.
+ *
  * NO USER DATA in the lines: counts only. On zero they still print, because that line is the
  * report's own liveness proof - without it, a report that stopped running would read like an empty
  * count.
@@ -155,5 +157,22 @@ export class PaidNotGrantedScheduler {
         'each holder is refused other tiers until a manager grants them one'
     );
     return count;
+  }
+
+  /**
+   * Daily, 04:35: the DETACHED cashier rows of erased accounts (`LydiaCashiersService.sweepDetached`,
+   * migration 260) - their removal asked again at Lydia, then the 30-day ceiling. Its own method and
+   * cron so the hourly report above is untouched; it never throws.
+   */
+  @Cron('35 4 * * *')
+  async sweepDetachedCashiers(): Promise<void> {
+    try {
+      await this.cashiers.sweepDetached();
+    } catch (e) {
+      // sweepDetached catches per step; reaching here is a defect, and the ceiling is unenforced.
+      this.logger.error(
+        `[LYDIA-CASHIER] the detached-cashier sweep failed - unwatched today: ${String(e)}`
+      );
+    }
   }
 }
