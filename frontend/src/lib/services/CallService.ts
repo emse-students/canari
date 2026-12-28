@@ -43,6 +43,11 @@ import {
   whenMlsReady,
 } from '$lib/composables/session/mlsReadiness';
 import { mlsGestureHost } from '$lib/mls-client/mlsGestureHost';
+import {
+  callSocketQuery,
+  mintCallSocketTicket,
+  withinDeadline,
+} from '$lib/mls-client/socketTicket';
 import { getTabLeadership } from '$lib/mls-client/tabLeader';
 import {
   CallGroupSessionEndedError,
@@ -3266,29 +3271,78 @@ export class CallService {
       m === 'https:' ? 'wss:' : 'ws:'
     );
 
-    // Same-origin web can use the canari_ws_token cookie; Tauri mobile needs ?token=
-    // (cross-origin WebSocket cannot send WebView cookies - parity with chat-gateway).
-    let tokenParam = '';
+    // A resume attempt has ONE deadline for the mint, the open AND the join. Its timer starts HERE,
+    // before anything awaits, so a slow mint eats the attempt's own time and never extends it.
+    let attemptExpired = false;
+    let onAttemptExpired: (() => void) | undefined;
+    const attemptTimer =
+      attemptTimeoutMs === undefined
+        ? undefined
+        : window.setTimeout(() => {
+            attemptExpired = true;
+            onAttemptExpired?.();
+          }, attemptTimeoutMs);
+    const expired =
+      attemptTimeoutMs === undefined
+        ? undefined
+        : new Promise<void>((resolve) => {
+            const prior = onAttemptExpired;
+            onAttemptExpired = () => {
+              prior?.();
+              resolve();
+            };
+          });
+
+    // A single-use ticket INSTEAD of the access token in the URL (docs/wiki/services/socket-ticket.md):
+    // the mint success sends the ticket, a failed mint (one WARN from the mint) the query token as
+    // before, and no token at all leaves the canari_ws_token cookie (same-origin web) to authenticate.
+    // Never a retry with the token after the server refuses a ticket.
+    let query = '';
     try {
-      const token = await getToken();
-      if (token) {
-        tokenParam = `?token=${encodeURIComponent(token)}`;
-      }
+      // Bounded by the attempt's deadline too: a deadline that fires here skips the mint entirely.
+      const token = await withinDeadline(Promise.resolve(getToken()), expired);
+      const ticket =
+        token && !attemptExpired
+          ? await withinDeadline(mintCallSocketTicket(token, fetch, attemptTimeoutMs), expired)
+          : undefined;
+      query = callSocketQuery(ticket, token);
     } catch {
       appendLog('[Call] signalling WS: no in-memory token, relying on canari_ws_token cookie');
     }
     // The call may have ended during that await (a hangup, a resume racing one, or the ended
     // summary - where the room id still matches): opening a socket now would seat a device in a
     // call that is already over.
-    this.assertSetupLive(seq, 'before the signalling socket');
+    try {
+      this.assertSetupLive(seq, 'before the signalling socket');
+    } catch (e) {
+      window.clearTimeout(attemptTimer);
+      throw e;
+    }
 
-    const wsUrl = `${wsBase}/api/call${tokenParam}`;
+    // A deadline that passed while the credential was being prepared fails the attempt HERE: a socket
+    // built now would carry the access token in a URL that can no longer be used.
+    if (attemptExpired) {
+      window.clearTimeout(attemptTimer);
+      appendLog('[Call] signalling WS not opened - the resume attempt deadline passed first');
+      throw new Error(`call signalling resume attempt timeout (${attemptTimeoutMs} ms)`);
+    }
+
+    const wsUrl = `${wsBase}/api/call${query}`;
     appendLog(
-      `[Call] connecting signalling WebSocket${tokenParam ? ' (token in query)' : ' (cookie auth)'}`
+      `[Call] connecting signalling WebSocket${query.startsWith('?ticket=') ? ' (ticket in query)' : query ? ' (token in query)' : ' (cookie auth)'}`
     );
 
     return new Promise<void>((resolve, reject) => {
-      const ws = new WebSocket(wsUrl);
+      let ws: WebSocket;
+      try {
+        ws = new WebSocket(wsUrl);
+      } catch (e) {
+        // A constructor that throws (a malformed URL) must not leave the attempt timer armed.
+        window.clearTimeout(attemptTimer);
+        appendLog('[Call] signalling WS constructor threw');
+        reject(e);
+        return;
+      }
       this.signaledWs = ws;
       let settled = false;
       // The relay seated us on THIS socket. Only a socket that was joined can be LOST: one that
@@ -3308,7 +3362,7 @@ export class CallService {
 
       // A resume attempt has ONE deadline for open AND Joined (a socket stuck CONNECTING on a
       // black-holed network must not outlast the relay's seat grace); a first join keeps the two.
-      const connectTimeout = window.setTimeout(() => {
+      const failOnTimeout = () => {
         fail(
           new Error(
             attemptTimeoutMs === undefined
@@ -3317,7 +3371,14 @@ export class CallService {
           )
         );
         ws.close();
-      }, attemptTimeoutMs ?? 15_000);
+      };
+      // A first join keeps its own 15 s; a resume IS the attempt timer started above (already
+      // expired when the mint ate the whole budget).
+      const connectTimeout = attemptTimer ?? window.setTimeout(failOnTimeout, 15_000);
+      if (attemptTimer !== undefined) {
+        onAttemptExpired = failOnTimeout;
+        if (attemptExpired) failOnTimeout();
+      }
 
       let joinTimeout = 0;
 

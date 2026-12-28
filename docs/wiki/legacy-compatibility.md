@@ -484,7 +484,7 @@ without the mint send the token; a build with it sends the token only when the m
 `canari:ws-credential:query_token:<day>` counters ([socket ticket](services/socket-ticket.md#the-measured-number)) have
 fallen, for the 7 days before, to the rate of failed mints the clients WARN about: make `choose_credential` read the cookie only on `/api/ws` and answer a `?token=`
 401, drop the `token` arm of `socketCredentialsOf` for it, and return the `/api/ws` and `/api/call` error log to the
-server default ([logging](infrastructure/logging.md#the-error-log-of-a-websocket-location), only once the call socket carries tickets too; the mail relay does since 2026-12-27). Not built: the refusal is dated, not written.
+server default ([logging](infrastructure/logging.md#the-error-log-of-a-websocket-location), the mail relay and the call socket carry tickets since 2026-12-27; the call socket counts under `canari:call-credential:<kind>:<day>`). Not built: the refusal is dated, not written.
 
 ### Access tokens signed HS256 (2026-12-24, window closed by the lead, code removed from 2027-01-07)
 

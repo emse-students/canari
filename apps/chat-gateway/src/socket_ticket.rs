@@ -22,10 +22,10 @@ pub const TICKET_KIND: &str = "ws_ticket";
 pub const AUDIENCE_WS: &str = "ws";
 /// The audience of a ticket for `/api/mail/relay`: bound to the account only (that socket has no device id).
 pub const AUDIENCE_MAIL: &str = "mail";
-/// Seconds a redeemed `jti` stays in the ledger. The expiry is checked strictly in [`redeem`] (the
-/// verifier's 60 s leeway does not apply to a ticket), so the entry only has to outlive the ticket's
-/// own 30 s life: 180 s is that with a wide margin for clock skew between the minter and this process.
-const LEDGER_TTL_SECS: u64 = 180;
+/// Seconds a redeemed `jti` stays in the ledger BEYOND the ticket's own remaining life (`exp - now` on
+/// THIS process's clock). The expiry is checked strictly in [`redeem`] (the verifier's 60 s leeway does
+/// not apply to a ticket), so the entry outlives the ticket whatever the skew with the minter.
+const LEDGER_MARGIN_SECS: u64 = 180;
 
 /// What a ticket says.
 #[derive(Debug, Deserialize)]
@@ -137,7 +137,12 @@ pub async fn redeem(
         tracing::warn!("[ws-ticket] refused: no jti, single use cannot be recorded");
         return Err(TicketRefusal::Invalid);
     };
-    match ledger.first_use(jti, LEDGER_TTL_SECS).await {
+    // The entry must outlive the ticket on THIS clock: a fixed ttl would let a clock running behind
+    // the minter's by more than the margin see the key expire while the ticket still passes `exp`.
+    let ttl = (claims.exp as u64)
+        .saturating_sub(now)
+        .saturating_add(LEDGER_MARGIN_SECS);
+    match ledger.first_use(jti, ttl).await {
         Ok(true) => Ok(claims.sub),
         Ok(false) => {
             tracing::warn!("[ws-ticket] refused: already redeemed");
@@ -288,14 +293,16 @@ mod tests {
     #[derive(Default)]
     struct MemLedger {
         seen: Mutex<HashSet<String>>,
+        ttls: Mutex<Vec<u64>>,
         down: bool,
     }
 
     impl TicketLedger for MemLedger {
-        async fn first_use(&self, jti: &str, _ttl: u64) -> Result<bool, String> {
+        async fn first_use(&self, jti: &str, ttl: u64) -> Result<bool, String> {
             if self.down {
                 return Err("down".into());
             }
+            self.ttls.lock().unwrap().push(ttl);
             Ok(self.seen.lock().unwrap().insert(jti.to_string()))
         }
     }
@@ -312,6 +319,37 @@ mod tests {
         assert_eq!(first.unwrap(), "user-1");
         let second = redeem(&t, &keys(), AUDIENCE_WS, Some("dev-a"), NOW, &ledger).await;
         assert!(matches!(second, Err(TicketRefusal::Replayed)));
+    }
+
+    /// The single-use guarantee: the ledger entry outlives the ticket on this process's clock, so a
+    /// clock behind the minter's cannot see the key expire before the ticket does.
+    #[tokio::test]
+    async fn the_ledger_entry_outlives_the_ticket_whatever_the_clock_skew() {
+        let ledger = MemLedger::default();
+        redeem(
+            &ticket(NOW + 30, "dev-a", "t1"),
+            &keys(),
+            AUDIENCE_WS,
+            Some("dev-a"),
+            NOW,
+            &ledger,
+        )
+        .await
+        .unwrap();
+        redeem(
+            &ticket(NOW + 900, "dev-a", "t2"),
+            &keys(),
+            AUDIENCE_WS,
+            Some("dev-a"),
+            NOW,
+            &ledger,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            *ledger.ttls.lock().unwrap(),
+            vec![30 + LEDGER_MARGIN_SECS, 900 + LEDGER_MARGIN_SECS]
+        );
     }
 
     #[tokio::test]

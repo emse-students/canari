@@ -96,25 +96,40 @@ describe('POST /auth/socket-ticket', () => {
     expect(isAccessTokenType(claims.type)).toBe(false);
   });
 
-  it.each(['call', 42, '', {}])('refuses the socket %p', async (sock) => {
+  it('mints a call socket ticket with no device and its own socket', async () => {
+    const { controller } = build();
+    const out = await controller.mintSocketTicket(req(bearer({ sub: 'user-a', sid: 's1' })), {
+      sock: 'call',
+    });
+    const claims = jwt.verify(out.ticket, JWT_SECRET) as Record<string, unknown>;
+    expect(claims).toMatchObject({ sub: 'user-a', type: 'ws_ticket', sock: 'call' });
+    expect(claims).not.toHaveProperty('dev');
+    expect(isAccessTokenType(claims.type)).toBe(false);
+  });
+
+  it.each(['calls', 42, '', {}])('refuses the socket %p', async (sock) => {
     const { controller } = build();
     await expect(
       controller.mintSocketTicket(req(bearer({ sub: 'u', sid: 's' })), { deviceId: 'd', sock })
     ).rejects.toBeInstanceOf(BadRequestException);
   });
 
-  it('mints no mail ticket for an ended session or a suspended account', async () => {
-    await expect(
-      build({ live: false }).controller.mintSocketTicket(req(bearer({ sub: 'u', sid: 's' })), {
-        sock: 'mail',
-      })
-    ).rejects.toBeInstanceOf(UnauthorizedException);
-    await expect(
-      build({ suspended: true }).controller.mintSocketTicket(req(bearer({ sub: 'u', sid: 's' })), {
-        sock: 'mail',
-      })
-    ).rejects.toBeInstanceOf(ForbiddenException);
-  });
+  it.each(['mail', 'call'])(
+    'mints no %s ticket for an ended session or a suspended account',
+    async (sock) => {
+      await expect(
+        build({ live: false }).controller.mintSocketTicket(req(bearer({ sub: 'u', sid: 's' })), {
+          sock,
+        })
+      ).rejects.toBeInstanceOf(UnauthorizedException);
+      await expect(
+        build({ suspended: true }).controller.mintSocketTicket(
+          req(bearer({ sub: 'u', sid: 's' })),
+          { sock }
+        )
+      ).rejects.toBeInstanceOf(ForbiddenException);
+    }
+  );
 
   it('gives every ticket its own jti', async () => {
     const { controller } = build();
@@ -219,5 +234,34 @@ describe('the ES256 ticket contract (libs/contracts/socket-ticket-es256.json)', 
     expect(Object.keys(fresh).sort()).toEqual(
       Object.keys(jwt.decode(vector.ticket) as object).sort()
     );
+  });
+});
+
+describe('the ES256 call ticket contract (libs/contracts/call-socket-ticket-es256.json)', () => {
+  const vector = JSON.parse(
+    readFileSync(
+      join(__dirname, '../../../../libs/contracts/call-socket-ticket-es256.json'),
+      'utf8'
+    )
+  );
+
+  it('verifies under its public key with the claims a call ticket carries: sock call, no dev', () => {
+    const publicKey = createPublicKey({
+      key: Buffer.from(vector.publicKeySpkiDerBase64, 'base64'),
+      format: 'der',
+      type: 'spki',
+    });
+    const claims = verifyAccessJwt<Record<string, unknown>>(
+      { publicKey, privateKey: null, legacy: null },
+      vector.ticket,
+      vector.expiresAt - 10
+    );
+    expect(claims).toMatchObject({
+      sub: vector.subject,
+      type: 'ws_ticket',
+      jti: vector.jti,
+      sock: 'call',
+    });
+    expect(claims).not.toHaveProperty('dev');
   });
 });

@@ -58,19 +58,55 @@ export async function mintMailRelayTicket(
   return await requestTicket(accessToken, { sock: 'mail' }, 'MAIL-RELAY', fetchImpl);
 }
 
-/** The mint round trip both sockets share; `tag` only prefixes the log lines. */
+/**
+ * Mints the ticket for the call signalling socket (`sock: "call"`, `/api/call`): bound to the account
+ * and to that socket, with no device. Resolves `undefined` after a WARN when it cannot: the call
+ * socket then opens with the query token, exactly as the chat socket does.
+ */
+export async function mintCallSocketTicket(
+  accessToken: string,
+  fetchImpl: typeof fetch = fetch,
+  budgetMs?: number
+): Promise<string | undefined> {
+  console.debug('[CALL] asking a call socket ticket');
+  return await requestTicket(accessToken, { sock: 'call' }, 'CALL', fetchImpl, budgetMs);
+}
+
+/**
+ * Resolves with `pending`, or `undefined` (one WARN) once `expired` settles: a mint that sits inside
+ * an attempt with its own deadline must never outlive it, whatever the transport does. With no
+ * deadline it is `pending` itself.
+ */
+export async function withinDeadline<T>(
+  pending: Promise<T>,
+  expired: Promise<void> | undefined
+): Promise<T | undefined> {
+  if (expired === undefined) return await pending;
+  return await Promise.race([
+    pending,
+    expired.then(() => {
+      console.warn('[CALL] socket credential step outlived its attempt deadline');
+      return undefined;
+    }),
+  ]);
+}
+
+/** The mint round trip every socket shares; `tag` only prefixes the log lines. */
 async function requestTicket(
   accessToken: string,
-  payload: { deviceId: string } | { sock: 'mail' },
+  payload: { deviceId: string } | { sock: 'mail' | 'call' },
   tag: string,
-  fetchImpl: typeof fetch
+  fetchImpl: typeof fetch,
+  budgetMs?: number
 ): Promise<string | undefined> {
   try {
     const res = await fetchImpl(`${coreUrl()}/api/auth/socket-ticket`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
-      signal: AbortSignal.timeout(SOCKET_TICKET_REQUEST_CEILING_MS),
+      signal: AbortSignal.timeout(
+        Math.max(1, Math.min(SOCKET_TICKET_REQUEST_CEILING_MS, budgetMs ?? Infinity))
+      ),
     });
     if (!res.ok) {
       console.warn(
@@ -109,4 +145,16 @@ export async function mintSocketTicketFor(
   const deviceId = mls.getDeviceId();
   const ticket = await mintSocketTicket(accessToken, deviceId, fetchImpl);
   return ticket === undefined ? undefined : { ticket, deviceId };
+}
+
+/**
+ * The query of the call socket's URL: the single-use `ticket` when the mint succeeded, the account's
+ * access token only when it did not (a cross-origin WebView cannot send the cookie), nothing when
+ * there is neither (a same-origin web tab relies on the `canari_ws_token` cookie). A ticket is never
+ * sent beside the token: the server reads a ticket first and alone.
+ */
+export function callSocketQuery(ticket: string | undefined, token: string | undefined): string {
+  if (ticket) return `?ticket=${encodeURIComponent(ticket)}`;
+  if (token) return `?token=${encodeURIComponent(token)}`;
+  return '';
 }

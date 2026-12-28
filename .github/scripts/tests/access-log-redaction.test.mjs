@@ -171,6 +171,12 @@ if (routeMap && tokenMap && refererMap) {
       ['/api/mail/relay/?ticket=eyJSECRET', '/api/mail/relay?query-redacted'],
       ['/api/mail/relay', '/api/mail/relay'],
       ['/api/mail/relayx?ticket=keep', '/api/mail/relayx?ticket=keep'],
+      // The call socket's single-use ticket rides its query too; /api/calls/... (REST) keeps its own.
+      ['/api/call?ticket=eyJSECRET', '/api/call?query-redacted'],
+      ['/api/call/?ticket=eyJSECRET', '/api/call?query-redacted'],
+      ['/api/call?token=eyJSECRET', '/api/call?query-redacted'],
+      ['/api/call', '/api/call'],
+      ['/api/calls/ongoing?groupId=g1', '/api/calls/ongoing?groupId=g1'],
       // A form's submit routes keep the route and lose the id (2026-11-23): an anonymous answer's
       // address no longer sits beside the form it answered. Anything else under /forms/ stays.
       ['/api/forms/9b2f-1c/submit', '/api/forms/redacted/submit'],

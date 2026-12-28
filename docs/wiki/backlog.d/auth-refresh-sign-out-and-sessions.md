@@ -32,12 +32,12 @@ production providers, ship the client using it, and later drop the custom scheme
 
 ### P3 - the WebSocket credential moves out of the URL (design improvement, 2026-11-13)
 
-**Built 2026-12-26 and 2026-12-27:** the single-use ticket for `/api/ws` and for `/api/mail/relay`
-([socket-ticket](../services/socket-ticket.md)): mint endpoint, atomic redemption in the gateway's Redis, bound to
-account and device (the relay: account only), client mint with the query token as the fallback. **Left:** (1) the
-same ticket (`sock: "call"`) for the call socket (`apps/call-service/src/main.rs`, no device id: bind to the account
-only; the service needs its own ledger), so no socket carries a query credential; (2) the gateway REFUSING `?token=`, dated in
+**Built 2026-12-26 and 2026-12-27:** the single-use ticket for `/api/ws`, `/api/mail/relay` and `/api/call`
+([socket-ticket](../services/socket-ticket.md)): mint endpoint, atomic redemption in each service's Redis, bound to
+account (and device for the chat socket), client mint with the query token as the fallback. **Left:** (1) the gateway
+and call-service REFUSING `?token=`, dated in
 [legacy-compatibility](../legacy-compatibility.md#the-websocket-query-token-2026-12-26-refused-once-the-floor-covers-tickets)
-and waiting on `minClientVersion`; then the `crit` error-log level of those locations returns to the default;
-(3) the measurement on both bench phones of a ticket round trip on a weak link, taken with the 1.12.4 alpha
+and waiting on `minClientVersion`; then the `crit` error-log level of those locations returns to the default (and
+`socketCredentialsOf` drops its `token` arm);
+(2) the measurement on both bench phones of a ticket round trip on a weak link, taken with the 1.12.4 alpha
 (`Sec-WebSocket-Protocol` is built only if it shows the round trip too slow).
