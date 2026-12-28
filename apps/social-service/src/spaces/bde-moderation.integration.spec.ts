@@ -837,6 +837,10 @@ maybe('BDE moderation scope against PostgreSQL', () => {
         [ev]
       );
       expect(await seenRows('seVal', 'agenda')).toEqual([]);
+      // A reopening deletes the slices' decisions with it (`clearDecisions`).
+      await client.query(`DELETE FROM association_calendar_event_decisions WHERE event_id = $1`, [
+        ev,
+      ]);
       await client.query(
         `UPDATE association_calendar_events SET status = 'pending' WHERE id = $1 AND status = 'validated'`,
         [ev]

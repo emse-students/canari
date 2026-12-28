@@ -179,6 +179,12 @@ describe('SpacesService', () => {
         }
         // WP-E: a space or an audience edit first lists the live events it could move between slices.
         if (sql === LIVE_EVENTS_OF_SPACE_SQL || sql === ASSOCIATION_LIVE_EVENT_IDS_SQL) return [];
+        // ... and the governors it compares, and the ended events whose decisions a new governor inherits.
+        if (
+          sql.includes('FROM spaces WHERE id = ANY') ||
+          sql.includes('association_calendar_event_decisions')
+        )
+          return [];
         return IN_THE_AUDIENCE_WRITE.includes(sql) ? standing(sql) : undefined;
       }),
       find: jest

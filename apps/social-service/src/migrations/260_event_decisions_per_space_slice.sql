@@ -27,14 +27,24 @@
 -- Idempotent for CD: the table and indexes are IF NOT EXISTS, and a row is inserted only where its
 -- (event, governor) pair has none (so a re-run after a decision taken since writes nothing over it).
 --
--- ROLLBACK. An older image never reads the table and keeps its own status column, which this file never touches:
+-- ROLLBACK. An older image never reads the tables and keeps its own status column, which this file never touches:
+--   DROP TABLE IF EXISTS association_calendar_exception_decisions;
 --   DROP TABLE IF EXISTS association_calendar_event_decisions;
--- (a slice decided after the migration is then known only to the summary status, which the new service
--- recomputes in the same transaction, so the older image reads a consistent whole-event status).
+--   DROP INDEX IF EXISTS "IDX_calendar_events_status_starts";
+-- THE LEAK A ROLLBACK LEAVES, stated plainly: the older image reads the event's WHOLE-EVENT summary status, so an
+-- event that was only PARTLY validated (summary 'validated' because one governor said yes) shows to the readers of
+-- the slices that rejected it or never decided it, and a moved session decided by one governor shows to all. The
+-- decisions themselves are lost with the table. Roll back only knowing that; roll forward is the repair.
+-- THE WINDOW BEFORE IT: while this migration runs the older image still serves. A date move, a validation or a
+-- rejection it writes in that window changes the summary status and no decision, so the two disagree. The new
+-- service recomputes the summary on EVERY decision write, even a no-op, and logs the disagreement it finds at ERROR
+-- ([EVENT_SLICE_SUMMARY_ANOMALY]); until such an event is written once more its readers follow the decisions.
 --
--- LOCKS. CREATE TABLE and the indexes take locks only on the NEW table; the two foreign keys take a SHARE ROW
--- EXCLUSIVE lock on `association_calendar_events` and `associations` for the moment they are added (small
--- tables); the migration gives up after 5 s all the same.
+-- LOCKS. CREATE TABLE and the decisions indexes take locks only on the NEW tables; the foreign keys take a SHARE ROW
+-- EXCLUSIVE lock on `association_calendar_events`, `association_calendar_event_exceptions` and `associations` for
+-- the moment they are added (small tables); `IDX_calendar_events_status_starts` is a plain CREATE INDEX on
+-- `association_calendar_events` (blocks its writes for the build); the migration gives
+-- up after 5 s on any lock all the same.
 
 SET lock_timeout = '5s';
 
@@ -59,6 +69,25 @@ CREATE UNIQUE INDEX IF NOT EXISTS "UQ_event_decisions_event_governor"
     ON association_calendar_event_decisions (event_id, governor_id) WHERE governor_id IS NOT NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS "UQ_event_decisions_event_admin"
     ON association_calendar_event_decisions (event_id) WHERE governor_id IS NULL;
+-- A MOVED SESSION of a validated series is decided per slice too (the table keys the exception row, so it goes with
+-- the event): the move is applied once EVERY slice of the event validated it, and refused as soon as one refuses.
+-- No backfill: a move already validated or rejected keeps its own `move_status`, a pending one has no decision yet.
+CREATE TABLE IF NOT EXISTS association_calendar_exception_decisions (
+    id           uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    exception_id uuid NOT NULL REFERENCES association_calendar_event_exceptions (id) ON DELETE CASCADE,
+    governor_id  uuid NULL REFERENCES associations (id) ON DELETE CASCADE,
+    verdict      varchar(16) NOT NULL CHECK (verdict IN ('validated', 'rejected')),
+    decided_by   varchar(255) NULL,
+    decided_at   timestamptz NOT NULL DEFAULT now(),
+    reason       text NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS "UQ_exception_decisions_governor"
+    ON association_calendar_exception_decisions (exception_id, governor_id) WHERE governor_id IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS "UQ_exception_decisions_admin"
+    ON association_calendar_exception_decisions (exception_id) WHERE governor_id IS NULL;
+-- The validators' queue and badge filter by summary status and window (the live-events bound, 4.4).
+CREATE INDEX IF NOT EXISTS "IDX_calendar_events_status_starts"
+    ON association_calendar_events (status, "startsAt");
 -- "Which events has governor G decided" (the queue's anti-join runs the other way, by event_id).
 CREATE INDEX IF NOT EXISTS "IDX_event_decisions_governor"
     ON association_calendar_event_decisions (governor_id) WHERE governor_id IS NOT NULL;

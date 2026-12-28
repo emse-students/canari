@@ -26,6 +26,7 @@ import { DataSource } from 'typeorm';
 import type { RedisService } from '../common/redis/redis.service';
 import { BadGatewayException } from '@nestjs/common';
 import { takeLogged } from '../common/testing/integration-log-guard.it-fixture';
+import { eventSliceSetupSql } from '../spaces/event-slices.it-fixture';
 import { GRID_PUSH_FAILED, type GridPublisher } from './grid-publisher';
 import { GRID_ERROR, GridService } from './grid.service';
 
@@ -168,6 +169,7 @@ maybe('the campus and formation grid against PostgreSQL', () => {
     await client.connect();
     await client.query(`SET search_path TO ${schema}`);
     await client.query(PRE_247);
+    await client.query(eventSliceSetupSql());
     if (apply247) await client.query(M247);
     return { client, schema };
   }

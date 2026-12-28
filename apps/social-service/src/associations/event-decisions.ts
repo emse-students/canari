@@ -4,6 +4,9 @@ import {
   EVENT_SLICE_GOVERNORS_SQL,
   EVENT_SPACES_BY_GOVERNOR_SQL,
   ASSOCIATION_LIVE_EVENT_IDS_SQL,
+  LIVE_EVENTS_OF_SPACE_SQL,
+  eventLiveSql,
+  eventSpaceSql,
 } from '../spaces/event-slices';
 import type { EventReopenReason } from './event-reopen';
 
@@ -67,32 +70,50 @@ export async function eventGovernors(db: DecisionDb, eventId: string): Promise<G
  * listed (it would revive if the space came back, and that is the reason a changed set deletes it).
  */
 export async function eventSlices(db: DecisionDb, eventId: string): Promise<EventSlice[]> {
-  const governors = await eventGovernors(db, eventId);
-  const decisions = (await db.query(
-    `SELECT governor_id, verdict, decided_by, decided_at, reason
-       FROM association_calendar_event_decisions WHERE event_id = $1::uuid`,
-    [eventId]
-  )) as DecisionRow[];
-  const named = governors.filter((g): g is string => g !== null);
-  const names = new Map<string, string>(
-    named.length === 0
-      ? []
-      : (
-          (await db.query(`SELECT id, name FROM associations WHERE id = ANY($1::uuid[])`, [
-            named,
-          ])) as { id: string; name: string }[]
-        ).map((r) => [r.id, r.name])
-  );
-  return governors.map((governorId) => {
-    const d = decisions.find((x) => x.governor_id === governorId);
-    return {
-      governorId,
-      governorName: governorId === null ? null : (names.get(governorId) ?? null),
-      verdict: d?.verdict ?? 'pending',
-      reason: d?.verdict === 'rejected' ? d.reason : null,
-      decidedAt: d ? new Date(d.decided_at).toISOString() : null,
-    };
-  });
+  return (await eventSlicesOf(db, [eventId])).get(eventId) ?? [];
+}
+
+/** {@link eventSlices} for many events in ONE statement (a list's `slices` column), keyed by event. */
+export async function eventSlicesOf(
+  db: DecisionDb,
+  eventIds: readonly string[]
+): Promise<Map<string, EventSlice[]>> {
+  const out = new Map<string, EventSlice[]>();
+  if (eventIds.length === 0) return out;
+  const rows = (await db.query(
+    `SELECT ev.id AS event_id, sg.governor, a.name, d.verdict, d.reason, d.decided_at
+       FROM association_calendar_events ev
+       CROSS JOIN LATERAL (
+         SELECT DISTINCT sg_space."bdeAssociationId" AS governor FROM spaces sg_space
+          WHERE ${eventSpaceSql('ev', 'sg_space')}
+         UNION ALL
+         SELECT NULL::uuid WHERE NOT EXISTS (SELECT 1 FROM spaces sg_space2 WHERE ${eventSpaceSql('ev', 'sg_space2')})
+       ) sg
+       LEFT JOIN association_calendar_event_decisions d
+         ON d.event_id = ev.id AND d.governor_id IS NOT DISTINCT FROM sg.governor
+       LEFT JOIN associations a ON a.id = sg.governor
+      WHERE ev.id = ANY($1::uuid[])`,
+    [eventIds]
+  )) as {
+    event_id: string;
+    governor: string | null;
+    name: string | null;
+    verdict: 'validated' | 'rejected' | null;
+    reason: string | null;
+    decided_at: Date | null;
+  }[];
+  for (const r of rows) {
+    const list = out.get(r.event_id) ?? [];
+    list.push({
+      governorId: r.governor,
+      governorName: r.governor === null ? null : r.name,
+      verdict: r.verdict ?? 'pending',
+      reason: r.verdict === 'rejected' ? r.reason : null,
+      decidedAt: r.decided_at ? new Date(r.decided_at).toISOString() : null,
+    });
+    out.set(r.event_id, list);
+  }
+  return out;
 }
 
 /**
@@ -199,9 +220,20 @@ export async function clearDecisions(
  */
 export async function recomputeEventSummary(
   db: DecisionDb,
-  eventId: string
+  eventId: string,
+  /**
+   * The caller expects NOTHING to change (a verdict already given, a no-op): a summary that then
+   * disagrees with the decisions is an ANOMALY - typically a write by the previous image while migration 260
+   * ran - and is logged at ERROR with its typed tag, corrected by this very write.
+   */
+  expectStable = false
 ): Promise<SummaryStatus> {
   const governors = await eventGovernors(db, eventId);
+  const [stored] = expectStable
+    ? ((await db.query(`SELECT status FROM association_calendar_events WHERE id = $1::uuid`, [
+        eventId,
+      ])) as { status: string }[])
+    : [];
   const rows = (
     (await db.query(
       `SELECT governor_id, verdict, decided_by, decided_at, reason
@@ -215,6 +247,11 @@ export async function recomputeEventSummary(
   let status: SummaryStatus = 'pending';
   if (validated.length > 0) status = 'validated';
   else if (governors.length > 0 && rejected.length === governors.length) status = 'rejected';
+  if (expectStable && stored && stored.status !== status) {
+    logger.error(
+      `[EVENT_SLICE_SUMMARY_ANOMALY] ${short(eventId)}: stored summary '${stored.status}' disagrees with its decisions ('${status}'), corrected - a write by an older image, or a path that skipped the recompute`
+    );
+  }
   const lastValidated = validated[0];
   const lastRejected = status === 'rejected' ? rejected[0] : undefined;
   await db.query(
@@ -323,4 +360,196 @@ export async function reopenChangedEventsOfAssociation(
     if (changed.length > 0) reopened.set(eventId, changed);
   }
   return reopened;
+}
+
+/** `formation/campus` of the spaces named, with the governor each has NOW. */
+export async function governorsOfSpaces(
+  db: DecisionDb,
+  spaceIds: readonly string[]
+): Promise<Map<string, Governor>> {
+  const rows = (await db.query(
+    `SELECT id, "bdeAssociationId" AS governor FROM spaces WHERE id = ANY($1::uuid[])`,
+    [spaceIds]
+  )) as { id: string; governor: string | null }[];
+  return new Map(rows.map((r) => [r.id, r.governor]));
+}
+
+/**
+ * The snapshots of every LIVE event that reaches one of `spaceIds`, taken BEFORE a write that changes
+ * which slice a space belongs to (a governor designated, replaced or released). Locked in id order.
+ */
+export async function snapshotLiveEventsOfSpaces(
+  db: DecisionDb,
+  spaceIds: readonly string[]
+): Promise<Map<string, SpaceSnapshot>> {
+  const byEvent = new Map<string, SpaceSnapshot>();
+  for (const spaceId of [...spaceIds].sort()) {
+    const rows = (await db.query(LIVE_EVENTS_OF_SPACE_SQL, [spaceId])) as { id: string }[];
+    for (const r of rows) {
+      if (!byEvent.has(r.id)) byEvent.set(r.id, await snapshotEventSpaces(db, r.id));
+    }
+  }
+  return byEvent;
+}
+
+/**
+ * ENDED events keep their visibility when a space changes governor (reform 4.2, owner's rule: history
+ * is never hidden, and nothing newly shown undecided): the NEW governor of each space inherits the
+ * decision the PREVIOUS one held on every ended event of that space, unless it already holds one.
+ * Run AFTER the write, with the governors read BEFORE it. Returns the rows written.
+ */
+export async function carryPastDecisions(
+  db: DecisionDb,
+  previous: ReadonlyMap<string, Governor>
+): Promise<number> {
+  let written = 0;
+  const now = await governorsOfSpaces(db, [...previous.keys()]);
+  for (const [spaceId, prior] of previous) {
+    const next = now.get(spaceId) ?? null;
+    if (next === prior) continue;
+    const result = (await db.query(
+      `INSERT INTO association_calendar_event_decisions (event_id, governor_id, verdict, decided_by, decided_at, reason)
+       SELECT DISTINCT ON (cp_ev.id) cp_ev.id, cp_space."bdeAssociationId", cp_d.verdict, cp_d.decided_by, cp_d.decided_at, cp_d.reason
+         FROM spaces cp_space
+         JOIN association_calendar_events cp_ev ON ${eventSpaceSql('cp_ev', 'cp_space')}
+         JOIN association_calendar_event_decisions cp_d
+           ON cp_d.event_id = cp_ev.id AND cp_d.governor_id IS NOT DISTINCT FROM $2::uuid
+        WHERE cp_space.id = $1::uuid AND NOT ${eventLiveSql('cp_ev')}
+          AND NOT EXISTS (SELECT 1 FROM association_calendar_event_decisions cp_n
+            WHERE cp_n.event_id = cp_ev.id AND cp_n.governor_id IS NOT DISTINCT FROM cp_space."bdeAssociationId")
+        RETURNING event_id`,
+      [spaceId, prior]
+    )) as unknown;
+    const rows = (
+      Array.isArray(result) && result.length === 2 && Array.isArray(result[0]) ? result[0] : result
+    ) as unknown[];
+    written += rows.length;
+    logger.log(
+      `[EVENT_SLICE] space ${short(spaceId)} governor ${prior ? short(prior) : 'admin'} -> ${next ? short(next) : 'admin'}: ${rows.length} ended event(s) keep their visibility`
+    );
+  }
+  return written;
+}
+
+/**
+ * A NEW space (a couple attached) joins the platform admin's slice of every LIVE event whose ceiling
+ * reaches it: that slice GAINED a space, so its validation is spent (D4). The before-image is the
+ * after-image minus the space, since the space did not exist. Run right after the insert, in its
+ * transaction. Ended events keep what they had: the admin slice's own decision already covers them.
+ */
+export async function reopenAfterSpaceAdded(
+  db: DecisionDb,
+  spaceId: string,
+  formation: string,
+  campus: string,
+  cause: EventReopenReason
+): Promise<Map<string, Governor[]>> {
+  const key = `${formation}/${campus}`;
+  const events = (await db.query(LIVE_EVENTS_OF_SPACE_SQL, [spaceId])) as { id: string }[];
+  const reopened = new Map<string, Governor[]>();
+  for (const { id } of events) {
+    const after = await snapshotEventSpaces(db, id);
+    const before: SpaceSnapshot = new Map();
+    for (const [gov, spaces] of after) {
+      const kept = spaces.filter((sp) => sp !== key);
+      if (kept.length > 0) before.set(gov, kept);
+    }
+    const { changed } = await reopenChangedSlices(db, id, before, cause);
+    if (changed.length > 0) reopened.set(id, changed);
+  }
+  return reopened;
+}
+
+/**
+ * Records `verdict` for each of `governors` on the moved sessions (exception rows) `exceptionIds` of an
+ * event: a MOVED SESSION is decided per slice like the event (owner, 2026-12-28). An upsert, logged.
+ */
+export async function decideMoves(
+  db: DecisionDb,
+  exceptionIds: readonly string[],
+  governors: readonly Governor[],
+  verdict: 'validated' | 'rejected',
+  userId: string,
+  reason?: string | null
+): Promise<void> {
+  for (const exceptionId of exceptionIds) {
+    for (const governor of governors) {
+      logger.debug(
+        `[EVENT_SLICE] move ${short(exceptionId)} slice ${governor ? short(governor) : 'admin'} ${verdict} by ${short(userId)}`
+      );
+      const values = [
+        exceptionId,
+        verdict,
+        userId,
+        verdict === 'rejected' ? (reason ?? null) : null,
+      ];
+      if (governor === null) {
+        await db.query(
+          `INSERT INTO association_calendar_exception_decisions (exception_id, governor_id, verdict, decided_by, decided_at, reason)
+           VALUES ($1::uuid, NULL, $2, $3, now(), $4)
+           ON CONFLICT (exception_id) WHERE governor_id IS NULL
+           DO UPDATE SET verdict = EXCLUDED.verdict, decided_by = EXCLUDED.decided_by,
+                         decided_at = EXCLUDED.decided_at, reason = EXCLUDED.reason`,
+          values
+        );
+      } else {
+        await db.query(
+          `INSERT INTO association_calendar_exception_decisions (exception_id, governor_id, verdict, decided_by, decided_at, reason)
+           VALUES ($1::uuid, $5::uuid, $2, $3, now(), $4)
+           ON CONFLICT (exception_id, governor_id) WHERE governor_id IS NOT NULL
+           DO UPDATE SET verdict = EXCLUDED.verdict, decided_by = EXCLUDED.decided_by,
+                         decided_at = EXCLUDED.decided_at, reason = EXCLUDED.reason`,
+          [...values, governor]
+        );
+      }
+    }
+  }
+}
+
+/** The status a moved session's slice decisions imply (a pure rule, exported for its test). */
+export function moveStatusOf(
+  governors: readonly Governor[],
+  rows: readonly {
+    governor_id: Governor;
+    verdict: 'validated' | 'rejected';
+    reason: string | null;
+  }[]
+): { status: SummaryStatus; reason: string | null } {
+  const mine = rows.filter((r) => governors.includes(r.governor_id));
+  const refused = mine.find((r) => r.verdict === 'rejected');
+  // ONE refusal keeps the session at its original time for everyone: a move is never shown to a slice
+  // that refused it.
+  if (refused) return { status: 'rejected', reason: refused.reason };
+  // It is applied once EVERY slice validated it: never shown, at its new time, to a slice that has not.
+  const everyone =
+    governors.length > 0 &&
+    governors.every((g) => mine.some((r) => r.governor_id === g && r.verdict === 'validated'));
+  return { status: everyone ? 'validated' : 'pending', reason: null };
+}
+
+/**
+ * Settles the PENDING moved session `exceptionId` of event `eventId` from its slice decisions
+ * ({@link moveStatusOf}), writing \`move_status\` and the refusal's reason. Returns the new status.
+ */
+export async function settleMove(
+  db: DecisionDb,
+  eventId: string,
+  exceptionId: string
+): Promise<SummaryStatus> {
+  const governors = await eventGovernors(db, eventId);
+  const rows = (await db.query(
+    `SELECT governor_id, verdict, reason FROM association_calendar_exception_decisions
+      WHERE exception_id = $1::uuid ORDER BY decided_at`,
+    [exceptionId]
+  )) as { governor_id: Governor; verdict: 'validated' | 'rejected'; reason: string | null }[];
+  const { status, reason } = moveStatusOf(governors, rows);
+  if (status !== 'pending') {
+    await db.query(
+      `UPDATE association_calendar_event_exceptions SET move_status = $2, move_rejection_reason = $3
+        WHERE id = $1::uuid AND move_status = 'pending'`,
+      [exceptionId, status, reason]
+    );
+  }
+  logger.debug(`[EVENT_SLICE] move ${short(exceptionId)} of ${short(eventId)} settled ${status}`);
+  return status;
 }

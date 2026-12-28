@@ -62,6 +62,8 @@ const TABLES = [
   ...new Set([
     'posts',
     'spaces',
+    // Named by the lock union and the move-decision statement, never the first table of one.
+    'association_calendar_event_exceptions',
     ...ERASURE_STATEMENTS.map((s) => /(?:FROM|UPDATE)\s+([a-z_]+)/.exec(s.sql)![1]),
   ]),
 ].sort();

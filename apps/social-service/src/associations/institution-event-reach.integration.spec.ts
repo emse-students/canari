@@ -402,7 +402,7 @@ maybe("an institution's event reach against PostgreSQL (migration 165)", () => {
     expect(await inSelectionFeed(sheet)).toBe(false);
   });
 
-  it('the event card on a post: unchanged without a reach, the event predicate with one', async () => {
+  it('the event card on a post: always the event predicate, a reach or none', async () => {
     const shown = async (viewer: string | null) =>
       (
         await q(
@@ -410,8 +410,8 @@ maybe("an institution's event reach against PostgreSQL (migration 165)", () => {
           [E, viewer]
         )
       )[0].v === true;
-    // No reach: the card follows its post, whoever reads it (a republication's reader included).
-    expect(await shown('os')).toBe(true);
+    // No reach: the event predicate still decides (a card is never shown past a slice that did not validate).
+    expect(await shown('os')).toBe(false);
     await setReach({ spaces: [ICM_SE], public: 'all' });
     expect(await shown('cm')).toBe(false);
     expect(await shown('ss')).toBe(false);

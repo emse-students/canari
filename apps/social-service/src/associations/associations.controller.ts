@@ -1544,7 +1544,9 @@ export class AssociationsController {
       key,
       occurrenceScopeOf(scope),
       'validate',
-      userId
+      userId,
+      undefined,
+      { isGlobalAdmin: ga === 'true' }
     );
   }
 
@@ -1568,7 +1570,8 @@ export class AssociationsController {
       occurrenceScopeOf(scope),
       'reject',
       userId,
-      dto.reason
+      dto.reason,
+      { isGlobalAdmin: ga === 'true' }
     );
   }
 

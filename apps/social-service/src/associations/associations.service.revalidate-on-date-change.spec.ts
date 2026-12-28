@@ -92,16 +92,29 @@ function makeService(event: Overrides) {
 
   // What a moved start re-plans (`rearmReminders`) is written on the lock's own manager.
   // WP-E: a decision lives in a table now. The stub keeps ONE slice (governor 'bde-g') whose decision is
-  // the row's initial status: a date move deletes a VALIDATION only, and the summary is recomputed
-  // from what is left.
+  // the row's initial status: a date move deletes EVERY decision (owner, 2026-12-28), and the summary
+  // is recomputed from what is left.
   let decision: string | null =
     row.status === AssociationCalendarEventStatus.Pending ? null : (row.status as string);
   const manager = {
     query: jest.fn(async (sql: string) => {
       if (sql.includes('DELETE FROM association_calendar_event_decisions')) {
-        if (decision !== 'validated') return [[], 0];
+        if (decision === null) return [[], 0];
         decision = null;
         return [[{ governor_id: 'bde-g' }], 1];
+      }
+      if (sql.includes('CROSS JOIN LATERAL')) {
+        // The slices the announcement re-reads (one statement for every event asked).
+        return [
+          {
+            event_id: 'ev-1',
+            governor: 'bde-g',
+            name: null,
+            verdict: decision,
+            reason: null,
+            decided_at: decision ? new Date() : null,
+          },
+        ];
       }
       if (sql === EVENT_SLICE_GOVERNORS_SQL) return [{ governor: 'bde-g' }];
       if (sql.includes('FROM association_calendar_event_decisions')) {
@@ -313,7 +326,7 @@ describe('updateCalendarEvent - a validated event asks again when its dates move
     expect(notifiedValidators).not.toHaveBeenCalled();
   });
 
-  it('does not resurrect a REJECTED event by moving its dates', async () => {
+  it('puts a REJECTED event back in the queue too: a date move asks every slice again (owner, 2026-12-28)', async () => {
     const { service, saved } = makeService({
       status: AssociationCalendarEventStatus.Rejected,
       validatedAt: null,
@@ -327,7 +340,7 @@ describe('updateCalendarEvent - a validated event asks again when its dates move
       { callerUserId: 'admin-1' }
     );
 
-    expect(written(saved).status).toBe(AssociationCalendarEventStatus.Rejected);
+    expect(written(saved).status).toBe(AssociationCalendarEventStatus.Pending);
   });
 
   it('compares instants, not object identity, when the column comes back as a string', async () => {

@@ -125,6 +125,11 @@ export const EVENT_SPACES_BY_GOVERNOR_SQL = `SELECT sg_space."bdeAssociationId" 
   WHERE ${eventSpaceSql('sg_ev', 'sg_space')}
   GROUP BY sg_space."bdeAssociationId"`;
 
+/** Event row `event` is LIVE: not ended yet, or a series that still has sessions to come. */
+export function eventLiveSql(event: string): string {
+  return `(COALESCE(${event}."endsAt", ${event}."startsAt") >= now() OR COALESCE(${event}."recurrenceUntil" >= CURRENT_DATE, false))`;
+}
+
 /**
  * The LIVE events of association `$1` - as organiser or accepted co-organiser - that have not ended
  * yet: the events a change of that association's AUDIENCE can move between slices. Ended events are
@@ -135,7 +140,7 @@ export const EVENT_SPACES_BY_GOVERNOR_SQL = `SELECT sg_space."bdeAssociationId" 
 export const ASSOCIATION_LIVE_EVENT_IDS_SQL = `SELECT sg_ev.id FROM association_calendar_events sg_ev
   WHERE (sg_ev."associationId" = $1::uuid OR EXISTS (SELECT 1 FROM association_calendar_event_co_owners sg_co
       WHERE sg_co.event_id = sg_ev.id AND sg_co.association_id = $1::uuid))
-    AND (COALESCE(sg_ev."endsAt", sg_ev."startsAt") >= now() OR sg_ev."recurrenceUntil" >= CURRENT_DATE)
+    AND ${eventLiveSql('sg_ev')}
   ORDER BY sg_ev.id FOR NO KEY UPDATE`;
 
 /**
@@ -196,5 +201,5 @@ export function eventHasUnmanagedSliceQuery(pendingOnly: boolean): string {
 export const LIVE_EVENTS_OF_SPACE_SQL = `SELECT sg_ev.id FROM association_calendar_events sg_ev
   JOIN spaces sg_space ON sg_space.id = $1::uuid
   WHERE ${eventSpaceSql('sg_ev', 'sg_space')}
-    AND (COALESCE(sg_ev."endsAt", sg_ev."startsAt") >= now() OR sg_ev."recurrenceUntil" >= CURRENT_DATE)
+    AND ${eventLiveSql('sg_ev')}
   ORDER BY sg_ev.id FOR NO KEY UPDATE OF sg_ev`;

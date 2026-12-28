@@ -35,7 +35,9 @@ describe('AdminQueueSignal', () => {
     const { signal, query } = make([{ uid: 'a' }]);
     await signal.changed({ queue: 'agenda', associationId: 'asso' });
     const sql = query.mock.calls[0][0] as string;
-    expect(sql).toContain('admin = true AND NOT EXISTS (SELECT 1 FROM association_members mgr_m');
+    expect(sql).toContain(
+      'admin = true AND $2::uuid IS NULL AND NOT EXISTS (SELECT 1 FROM association_members mgr_m'
+    );
     // The profile queues stay the admins' alone, unscoped.
     await signal.changed({ queue: 'profile-corrections' });
     expect(query.mock.calls[1][0]).not.toContain('mgr_m');

@@ -16,6 +16,7 @@ import type { NotificationType } from '../push/notification-client-floor';
  * - `reach_changed`: an institution's ticked spaces were edited;
  * - `governor_changed`: a space changed governor (announced by the admin action that did it; the new
  *   governor has no decision, so it is pending there by construction).
+ * - `space_added`: a couple was attached, a new space joined the platform admin's slice;
  * The rule stays that whoever the event concerns is told WHY.
  */
 export type EventReopenReason =
@@ -24,7 +25,8 @@ export type EventReopenReason =
   | 'coorganiser_left'
   | 'audience_changed'
   | 'reach_changed'
-  | 'governor_changed';
+  | 'governor_changed'
+  | 'space_added';
 
 /**
  * The bell and push type each cause is announced under. The type IS the sentence's key on every

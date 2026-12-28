@@ -22,10 +22,12 @@
  */
 import { Client } from 'pg';
 import {
+  carryPastDecisions,
   clearDecisions,
   decideSlices,
   eventSlices,
   governorsHeldBy,
+  moveStatusOf,
   recomputeEventSummary,
   reopenChangedSlices,
   snapshotEventSpaces,
@@ -81,6 +83,7 @@ const USERS: Record<string, { campus: string | null; cursus: object[]; admin?: b
   nobody: { campus: 'saint-etienne', cursus: [] },
 };
 const VALIDATE_EVENTS = 1 << 5;
+const byFirst = (a: unknown[], b: unknown[]): number => String(a[0]).localeCompare(String(b[0]));
 
 maybe('events validated per space slice against PostgreSQL', () => {
   const schema = `event_slices_it_${Math.random().toString(36).slice(2, 10)}`;
@@ -309,6 +312,44 @@ maybe('events validated per space slice against PostgreSQL', () => {
     });
   });
 
+  describe('equivalence with the door-only rule over the whole population', () => {
+    const matrix = async (): Promise<string[]> => {
+      const out: string[] = [];
+      for (const user of Object.keys(USERS)) {
+        for (const event of [E_VAL, E_REJ, E_PEND, E_NONE, E_CO, E_INST]) {
+          out.push(`${user}|${event}|${await sees(user, event)}|${await seesViewer(user, event)}`);
+        }
+      }
+      return out;
+    };
+
+    it('every (user, event) pair reads as before: the backfilled decisions change nothing', async () => {
+      const after = await matrix();
+      // The pre-WP-E rule: a validated event is shown through its door alone, which is what every
+      // slice validated reads like. Built inside a transaction and rolled back.
+      await client.query('BEGIN');
+      try {
+        const validated = (
+          await client.query(
+            `SELECT id FROM association_calendar_events WHERE status = 'validated'`
+          )
+        ).rows.map((r) => r.id as string);
+        for (const event of validated) {
+          await client.query(
+            `DELETE FROM association_calendar_event_decisions WHERE event_id = $1`,
+            [event]
+          );
+          for (const slice of await eventSlices(db, event)) {
+            await decideSlices(db, event, [slice.governorId], 'validated', 'legacy');
+          }
+        }
+        expect(await matrix()).toEqual(after);
+      } finally {
+        await client.query('ROLLBACK');
+      }
+    });
+  });
+
   describe('the per-slice predicates', () => {
     beforeAll(async () => {
       await insertEvent(E_NEW, ASSO_X, 'pending');
@@ -365,11 +406,11 @@ maybe('events validated per space slice against PostgreSQL', () => {
       await clearDecisions(db, E_NEW, 'date_moved');
       await decideSlices(db, E_NEW, [BDE_GA], 'rejected', 'valGa', 'complet');
       const slices = await eventSlices(db, E_NEW);
-      expect(slices.map((s) => [s.governorName, s.verdict, s.reason]).sort()).toEqual(
+      expect(slices.map((s) => [s.governorName, s.verdict, s.reason]).sort(byFirst)).toEqual(
         [
           ['BDE Gardanne', 'rejected', 'complet'],
           ['BDE Saint-Etienne', 'pending', null],
-        ].sort()
+        ].sort(byFirst)
       );
     });
 
@@ -383,7 +424,7 @@ maybe('events validated per space slice against PostgreSQL', () => {
   describe('D4: what a change re-opens', () => {
     it('a DATE move clears every slice: the whole event is pending again', async () => {
       await decideSlices(db, E_VAL, [BDE_SE, BDE_GA], 'validated', 'v');
-      const removed = await clearDecisions(db, E_VAL, 'date_moved', undefined, 'validated');
+      const removed = await clearDecisions(db, E_VAL, 'date_moved');
       expect(removed.sort()).toEqual([BDE_GA, BDE_SE].sort());
       expect(await recomputeEventSummary(db, E_VAL)).toBe('pending');
       expect(await sees('icmSe', E_VAL)).toBe(false);
@@ -392,19 +433,74 @@ maybe('events validated per space slice against PostgreSQL', () => {
       await recomputeEventSummary(db, E_VAL);
     });
 
-    it('a DATE move spends validations only: a refusal stays (moving the dates never resurrects it)', async () => {
+    it('a DATE move clears EVERY decision, refusals included (owner, 2026-12-28)', async () => {
       await decideSlices(db, E_VAL, [BDE_SE], 'validated', 'v');
       await decideSlices(db, E_VAL, [BDE_GA], 'rejected', 'v', 'no');
-      const removed = await clearDecisions(db, E_VAL, 'date_moved', undefined, 'validated');
-      expect(removed).toEqual([BDE_SE]);
-      const left = await client.query(
-        `SELECT governor_id, verdict FROM association_calendar_event_decisions WHERE event_id = $1`,
-        [E_VAL]
-      );
-      expect(left.rows).toEqual([{ governor_id: BDE_GA, verdict: 'rejected' }]);
+      const removed = await clearDecisions(db, E_VAL, 'date_moved');
+      expect(removed.sort()).toEqual([BDE_GA, BDE_SE].sort());
+      expect(await decisions(E_VAL)).toEqual([]);
       // Restored for the next tests.
       await decideSlices(db, E_VAL, [BDE_SE, BDE_GA], 'validated', 'val-user');
       await recomputeEventSummary(db, E_VAL);
+    });
+
+    it('a space GAINED by a slice re-asks it: validations go, a refusal stays', async () => {
+      await decideSlices(db, E_VAL, [BDE_SE], 'validated', 'v');
+      await decideSlices(db, E_VAL, [BDE_GA], 'rejected', 'v', 'no');
+      const removed = await clearDecisions(db, E_VAL, 'space_added', [BDE_SE, BDE_GA], 'validated');
+      expect(removed).toEqual([BDE_SE]);
+      expect((await decisions(E_VAL)).map((d) => [d.governor, d.verdict])).toEqual([
+        [BDE_GA, 'rejected'],
+      ]);
+      await decideSlices(db, E_VAL, [BDE_SE, BDE_GA], 'validated', 'val-user');
+      await recomputeEventSummary(db, E_VAL);
+    });
+
+    it('an ENDED event keeps its visibility when a space changes governor', async () => {
+      const past = id(0xe9);
+      await insertEvent(past, ASSO_X, 'validated');
+      await client.query(
+        `UPDATE association_calendar_events SET "startsAt" = now() - interval '20 days' WHERE id = $1`,
+        [past]
+      );
+      await decideSlices(db, past, [BDE_SE, BDE_GA], 'validated', 'v');
+      const icm = (
+        await client.query(
+          `SELECT id FROM spaces WHERE formation = 'ICM' AND campus = 'saint-etienne'`
+        )
+      ).rows[0].id as string;
+      await client.query(`UPDATE spaces SET "bdeAssociationId" = $2 WHERE id = $1`, [icm, NEW_GOV]);
+      expect(await carryPastDecisions(db, new Map([[icm, BDE_SE]]))).toBe(1);
+      expect((await decisions(past)).map((d) => d.governor)).toContain(NEW_GOV);
+      // Running it again writes nothing (the new governor already holds a decision).
+      expect(await carryPastDecisions(db, new Map([[icm, BDE_SE]]))).toBe(0);
+      await client.query(`UPDATE spaces SET "bdeAssociationId" = $2 WHERE id = $1`, [icm, BDE_SE]);
+      await client.query(`DELETE FROM association_calendar_event_decisions WHERE event_id = $1`, [
+        past,
+      ]);
+      await client.query(`DELETE FROM association_calendar_events WHERE id = $1`, [past]);
+    });
+
+    it('a moved session is applied only when EVERY slice validated it, refused on any refusal', () => {
+      const v = (g: string | null) => ({
+        governor_id: g,
+        verdict: 'validated' as const,
+        reason: null,
+      });
+      const r = (g: string | null) => ({
+        governor_id: g,
+        verdict: 'rejected' as const,
+        reason: 'non',
+      });
+      const gov = [BDE_SE, BDE_GA];
+      expect(moveStatusOf(gov, []).status).toBe('pending');
+      expect(moveStatusOf(gov, [v(BDE_SE)]).status).toBe('pending');
+      expect(moveStatusOf(gov, [v(BDE_SE), v(BDE_GA)]).status).toBe('validated');
+      expect(moveStatusOf(gov, [v(BDE_SE), r(BDE_GA)])).toEqual({
+        status: 'rejected',
+        reason: 'non',
+      });
+      expect(moveStatusOf([], [v(null)]).status).toBe('pending');
     });
 
     it('a partner joining re-asks ONLY the governors whose set of spaces GAINED a space', async () => {

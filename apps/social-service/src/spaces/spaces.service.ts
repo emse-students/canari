@@ -10,10 +10,9 @@ import {
   reopenChangedEventsOfAssociation,
   reopenChangedSlices,
   snapshotAssociationEvents,
-  snapshotEventSpaces,
-  type SpaceSnapshot,
+  carryPastDecisions,
+  snapshotLiveEventsOfSpaces,
 } from '../associations/event-decisions';
-import { LIVE_EVENTS_OF_SPACE_SQL } from './event-slices';
 import type { EventReopenReason } from '../associations/event-reopen';
 import { assertNameFreeInSpace, collidingIds } from '../associations/association-name-space';
 import { AssociationPermissionFlag } from '../associations/entities/association-member.entity';
@@ -251,12 +250,10 @@ export class SpacesService {
     // for the event shrinks with it; both are compared under the events' locks, in this transaction.
     const reopened = await this.mappingTriggerRefusals(() =>
       this.dataSource.transaction(async (manager) => {
-        const events = (await manager.query(LIVE_EVENTS_OF_SPACE_SQL, [spaceId])) as {
-          id: string;
-        }[];
-        const before = new Map<string, SpaceSnapshot>();
-        for (const e of events) before.set(e.id, await snapshotEventSpaces(manager, e.id));
+        const before = await snapshotLiveEventsOfSpaces(manager, [spaceId]);
         await manager.update(Space, { id: spaceId }, { bdeAssociationId: associationId });
+        // ENDED events keep their visibility: the new governor inherits the previous one's decision.
+        await carryPastDecisions(manager, new Map([[spaceId, previous]]));
         await this.journal(manager, 'space', spaceId, previous, associationId, actor);
         const moved: string[] = [];
         for (const [eventId, snapshot] of before) {

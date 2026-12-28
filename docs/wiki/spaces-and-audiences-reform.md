@@ -587,16 +587,14 @@ the composer does not offer it).
 
 | Change | Effect |
 | --- | --- |
-| a DATE moves | every decision row is deleted: every slice back to pending (today's rule, `associations.service.ts:2563-2627`, per slice) |
-| the event's spaces change (an institution's narrowing edited, a partner joins or leaves, a partner's or the organiser's audience edited) | the decisions of governors whose set of spaces in the event CHANGED are deleted; a governor newly reached has none, so is pending; the others stand |
-| a space changes governor | the new governor has no decision: pending in that space, structurally |
+| a DATE moves | every decision row is deleted, refusals included (owner, 2026-12-28): every slice back to pending |
+| the event's spaces change (an institution's narrowing edited, a partner joins or leaves, a partner's or the organiser's audience edited) | the validations of governors whose set GAINED a space are deleted (a refusal stays; a set that only shrank keeps its validation); a governor newly reached has none, so is pending |
+| a space changes governor | the new governor has no decision: pending on live events (ended ones carry the previous decision) |
 | title, description, poster, form | nothing |
 
-Each deletion of a decision is logged with its cause. **Whenever a slice returns to pending (F7),
-the organiser and every accepted partner are notified with the reason** (the date moved, the
-audience changed, a partner joined or left, the space changed governor), **and so are the validators
-concerned** - the governors left pending (`notifyEventValidatorsOfProposal`,
-`associations.service.ts:2409`, per slice). The reason is a typed cause carried from the write that
+Each deletion is logged with its cause. **Whenever a slice returns to pending (F7), the organiser and every
+accepted partner are notified with the reason, and so are the validators concerned**
+(`notifyEventValidatorsOfProposal`, per slice). The reason is a typed cause carried from the write that
 deleted the decision, never a sentence parsed afterwards. A read-time-only change (a governor
 reassigned) is announced by the admin action that made it, with the same two notifications.
 
@@ -605,38 +603,40 @@ reassigned) is announced by the admin action that made it, with the same two not
 | Topic | Rule |
 | --- | --- |
 | Partly validated | the organiser's and partners' people see one line per slice ("Validé : X - En attente : Y - Refusé : Z, motif"); a reader sees the event only where validated; by link, 404 outside any validated slice and membership |
-| Summary `status` | kept, recomputed in the same transaction: `validated` if any decision is, `rejected` if every slice is rejected, `pending` otherwise; no reader path reads it |
+| Summary `status` | kept, recomputed in the same transaction: `validated` if any decision is, `rejected` if every slice is rejected, `pending` otherwise |
 | Declining, deleting | a governor DECLINES its slice; it never deletes the event (B3) |
 | Breaks (`kind = 'break'`) | declared by a governor's validator on its own spaces: one slice |
-| Existing events (owner's yes) | one decision row per governor the current ceiling reaches, copying the current status when it is `validated` or `rejected` (a pending event gets none): every reader sees exactly what they see today |
-| Cost | the agenda predicate gains a join on the decisions, keyed by `event_id`; measured, 4.4 |
+| Existing events (owner's yes) | backfilled, 4.4: every reader sees what they see today |
 
 ### 4.4 As built (WP-E, 2026-12-28)
 
 - **Migration 260** (held): `association_calendar_event_decisions`, two partial unique indexes (a governor, and the
   admin's NULL slice), and the backfill. **The backfill argument:** a reader reaches an event only through a space of
   its ceiling, and that space's governor now carries the very decision the whole event carried (author, date, reason
-  copied; an event with no reachable space gets the admin's slice). Members read through the summary `status`, which
-  the migration leaves alone. So every reader sees what they saw before; a pending event gets no row; a re-run
-  inserts nothing (`NOT EXISTS`). Rollback: `DROP TABLE association_calendar_event_decisions`.
-- Code: `spaces/event-slices.ts` (every predicate), `associations/event-decisions.ts` (decide, clear, recompute the
-  summary, snapshot and compare an event's spaces by governor). Readers, the anonymous selection and the `.ics` AND
-  `eventSliceDoorSql` into each space door; the queue, its badge and the bell gate read the pending slices.
-- **Decided here, each reversible:** a platform admin decides EVERY slice in one gesture, a governor only its own
-  (`governorsHeldBy`); every re-opening deletes VALIDATIONS only, a refusal stays (today's
-  rule: moving dates never resurrects a rejected event; 4.2 said "every decision row"); a series' moved session keeps
-  ONE decision, by any governor (`move_status`), not one per slice; a governor reassigned, an audience edit, a partner
-  joining or leaving compare the event's spaces per governor under the event lock, and a validation is spent only
-  where the governor's set GAINED a space (4.2 said "changed": a set that only shrank is covered by what the governor
-  validated, so a partner withdrawing never removes a validated event from the agenda).
-- **Notices:** the validators concerned (the governors of the pending slices; the admins when a pending slice has no
-  active manager) are told for every cause through `event_proposed` / `event_pending_coorganiser`
-  (`meta.reason`). The organiser and partners are told for a date move and a partner joining only: the other causes
-  have no party sentence yet (a new notification type costs a native table entry on each platform), they log instead.
+  copied; an event with no reachable space gets the admin's slice; a pending event gets none; a re-run inserts
+  nothing, `NOT EXISTS`). Members read through the summary, left alone. Rollback: drop the two tables.
+- Code: `spaces/event-slices.ts` (every predicate), `associations/event-decisions.ts` (decide, clear, recompute,
+  compare spaces by governor). Readers, the anonymous selection and the `.ics` AND `eventSliceDoorSql` into each door.
+- **Owner, 2026-12-28:** a DATE move puts EVERY decision back to pending, refusals included (a recurring series: only
+  the moved session goes back); a partner LEAVING keeps the remaining validations. **Decided here, each reversible:** a
+  platform admin decides EVERY slice in one gesture (and overwrites a governor's refusal, as today), a governor only its
+  own; a re-opening by a GAINED space (partner joining, audience edit, governor designated, a couple attached in the
+  grid, a governor released) spends validations only, a refusal stays; every path that changes which slice a space
+  belongs to snapshots and compares under the event lock. **Ended events keep their visibility:** when a space changes
+  governor the new one inherits the previous governor's decision on every ended event (`carryPastDecisions`), so history
+  is never hidden nor shown undecided. A series' moved session is decided PER SLICE (`association_calendar_exception_decisions`,
+  no backfill): applied once every slice validated, refused on any refusal.
+- **Guards:** the event card on a post always ANDs the event predicate; the queue and badge count LIVE events only
+  (index `(status, "startsAt")`); the migration runs while the old image serves, so a validate that finds nothing to do
+  still recomputes the summary and logs a disagreement as `[EVENT_SLICE_SUMMARY_ANOMALY]` (ERROR). Rollback leaks: a
+  partly validated event then shows to its rejected and pending slices (the decisions are lost).
+- **Notices:** the validators concerned (governors of the pending slices; the admins when none is active) are told for
+  every cause (`event_proposed` / `event_pending_coorganiser`, `meta.reason`). The organiser and partners only for a
+  date move and a partner joining (a new notification type costs a native table entry per platform); other causes log.
 - **Left out:** the web view of one line per slice (the API returns `slices`).
 - **Measured** (`event-slices.explain.integration.spec.ts`, `EVENT_SLICES_EXPLAIN=1`; synthetic seed of 20 000
-  events, no production figure): backfill 4.8 s; signed-in agenda 1.6 s before, 2.6 s after; anonymous selection and
-  `.ics` 0.44 s; validators' queue 1.0 s. The decisions are read by index, never scanned.
+  events, two thirds live, no production figure): backfill 2.7 s; agenda 0.8 s before, 2.4 s after; anonymous selection
+  and `.ics` 0.09 s; validators' queue 4 ms before, 1.6 s after (live bound, `(status, "startsAt")` index); badge 1.1 s.
 
 ## 5. Partnerships - co-organised events (D5)
 

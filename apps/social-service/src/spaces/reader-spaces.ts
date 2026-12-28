@@ -1333,13 +1333,14 @@ export function eventVisibleToUserSql(event: string, user: string, opts: ReadOpt
 }
 
 /**
- * THE EVENT CARD ON A POST, AND THE EVENT A POST LINKS (owner, 2026-11-13): an event carrying no
- * reach is shown wherever its post is, as before; one an institution gave a reach is shown only to a
- * viewer (placeholder `viewer`) the event's own predicate admits ({@link eventVisibleToViewerSql}) -
- * "an event announced by a post keeps its own visibility". An absent viewer sees no reached event.
+ * THE EVENT CARD ON A POST, AND THE EVENT A POST LINKS: "an event announced by a post keeps its own
+ * visibility" - since WP-E ALWAYS (a first rule shown an event with no reach wherever its post was, which a
+ * slice that REJECTED the event would then read through the post). So the card is shown to a viewer
+ * (placeholder `viewer`) the event's own predicate admits ({@link eventVisibleToViewerSql}); an absent viewer
+ * sees none.
  */
 export function eventCardShownToViewerSql(event: string, viewer: string): string {
-  return `(${event}."reachPublic" IS NULL OR ${eventVisibleToViewerSql(event, viewer)})`;
+  return eventVisibleToViewerSql(event, viewer);
 }
 
 /**

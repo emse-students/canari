@@ -335,14 +335,20 @@ import {
   type ReopenedEvent,
 } from './event-reopen';
 import {
+  carryPastDecisions,
   clearDecisions,
+  decideMoves,
   decideSlices,
   eventGovernors,
   eventSlices,
+  eventSlicesOf,
   governorsHeldBy,
   recomputeEventSummary,
+  reopenChangedEventsOfAssociation,
   reopenChangedSlices,
+  settleMove,
   snapshotEventSpaces,
+  snapshotLiveEventsOfSpaces,
   type EventSlice,
   type Governor,
 } from './event-decisions';
@@ -1959,10 +1965,33 @@ export class AssociationsService {
     for (const child of children) {
       await writeDependencyJournal(manager, 'entity', child.id, id, null, actorUserId, 'admin');
     }
+    // WP-E: the spaces it governed fall into the platform admin's slice. The LIVE events that reach them are
+    // compared before and after (the admin slice GAINED spaces: its validation is spent, never silently
+    // applied to what another governor decided), and ENDED ones keep their visibility (the admin slice
+    // inherits the deleted governor's decision).
+    const governed = (await manager.query(`SELECT id FROM spaces WHERE "bdeAssociationId" = $1`, [
+      id,
+    ])) as { id: string }[];
+    const governedIds = governed.map((sp) => sp.id);
+    const eventsBefore =
+      governedIds.length > 0 ? await snapshotLiveEventsOfSpaces(manager, governedIds) : new Map();
     const [spaces] = (await manager.query(
       `UPDATE spaces SET "bdeAssociationId" = NULL WHERE "bdeAssociationId" = $1 RETURNING id`,
       [id]
     )) as [{ id: string }[], number];
+    if (governedIds.length > 0) {
+      await carryPastDecisions(manager, new Map(governedIds.map((sid) => [sid, id])));
+      const reopened = await reopenChangedEventsOfAssociation(
+        manager,
+        eventsBefore,
+        'governor_changed'
+      );
+      if (reopened.size > 0) {
+        this.logger.warn(
+          `[EVENT_SLICE] DELETE ${id}: ${reopened.size} live event(s) re-asked of the platform admin's slice`
+        );
+      }
+    }
     for (const space of spaces) {
       await writeDependencyJournal(manager, 'space', space.id, id, null, actorUserId, 'admin');
     }
@@ -3462,9 +3491,9 @@ export class AssociationsService {
 
   /**
    * THE EVENT A POST LINKS, AS ITS READER MAY BE SHOWN IT: validated, presented in its association's
-   * name, and - for an event an institution gave a reach (owner, 2026-11-13) - admitted by the
-   * event's own predicate for `viewerId` (`eventCardShownToViewerSql`): "an event announced by a
-   * post keeps its own visibility". An event with no reach is shown wherever its post is, as before.
+   * name, and admitted by the event's own predicate for `viewerId` (`eventCardShownToViewerSql`): "an
+   * event announced by a post keeps its own visibility" - always, since WP-E (a slice that rejected the
+   * event must not read it through a post).
    */
   private async findShownLinkedEvent(
     eventId: string,
@@ -6344,11 +6373,10 @@ ${rejectionReason}`
     let demoted = false;
     let reopened: EventReopenReason | null = null;
     if (datesMoved) {
-      // A DATE moves: every VALIDATION is spent, every slice that had one goes back to pending (a
-      // recurring series' single moved session never reaches here: it goes back alone,
-      // `setCalendarOccurrence`). A REFUSAL stays: moving the dates never resurrects a rejected event
-      // (today's rule, kept - a reversible reading of reform D4, written to the wiki).
-      const removed = await clearDecisions(manager, ev.id, 'date_moved', undefined, 'validated');
+      // A DATE moves (owner, 2026-12-28, "Tout repasse en validation"): EVERY decision is deleted,
+      // validations AND refusals, so every slice is asked again (a recurring series' single moved session
+      // never reaches here: it goes back alone, `setCalendarOccurrence`).
+      const removed = await clearDecisions(manager, ev.id, 'date_moved');
       // The summary is recomputed even when no decision row was found: a row's own `status` is only
       // ever the summary of them, so one that says "validated" over no decision must not survive a move.
       if (removed.length > 0 || ev.status !== AssociationCalendarEventStatus.Pending) {
@@ -6507,11 +6535,9 @@ ${rejectionReason}`
     ev.presentation = next;
   }
 
-  /** The slices (reform 4.3) of each of `eventIds`, keyed by event: one statement pair per event. */
+  /** The slices (reform 4.3) of each of `eventIds`, keyed by event: ONE statement for all of them. */
   private async slicesOf(eventIds: string[]): Promise<Map<string, EventSlice[]>> {
-    const out = new Map<string, EventSlice[]>();
-    for (const id of eventIds) out.set(id, await eventSlices(this.calendarRepo.manager, id));
-    return out;
+    return eventSlicesOf(this.calendarRepo.manager, eventIds);
   }
 
   /**
@@ -6572,18 +6598,38 @@ ${rejectionReason}`
       const todo = mine.filter(
         (g) => current.find((slice) => slice.governorId === g)?.verdict !== verdict
       );
-      if (todo.length === 0) return { ev, changed: false, decided: [] as Governor[] };
+      if (todo.length === 0) {
+        // Nothing to write, but the summary is still re-derived and corrected: a write by the previous image
+        // (during migration 260) may have left it disagreeing with the decisions - logged as an anomaly.
+        const status = await recomputeEventSummary(manager, ev.id, true);
+        const stable = await repo.findOneOrFail({ where: { id: ev.id } });
+        stable.status = status as AssociationCalendarEventStatus;
+        return { ev: stable, changed: false, decided: [] as Governor[] };
+      }
       await decideSlices(manager, ev.id, todo, verdict, userId, reason);
       const status = await recomputeEventSummary(manager, ev.id);
       const saved = await repo.findOneOrFail({ where: { id: ev.id } });
       saved.status = status as AssociationCalendarEventStatus;
       if (verdict === 'validated') {
         // Validating the series validates it as it stands, moves included: no second ask for them.
+        // Per slice: the governors decided here validate the pending moves for THEIR slices, and a move is
+        // applied once every slice has (`settleMove`).
         const before = (await this.loadSeriesExceptions([saved.id], manager)).get(saved.id) ?? [];
-        await manager
-          .getRepository(AssociationCalendarEventException)
-          .update({ eventId: saved.id, moveStatus: 'pending' }, { moveStatus: 'validated' });
-        await this.rearmSessionsAfter(manager, saved, before);
+        const pendingMoves = (await manager.query(
+          `SELECT id FROM association_calendar_event_exceptions WHERE event_id = $1::uuid AND move_status = 'pending'`,
+          [saved.id]
+        )) as { id: string }[];
+        if (pendingMoves.length > 0) {
+          await decideMoves(
+            manager,
+            pendingMoves.map((m) => m.id),
+            todo,
+            'validated',
+            userId
+          );
+          for (const m of pendingMoves) await settleMove(manager, saved.id, m.id);
+          await this.rearmSessionsAfter(manager, saved, before);
+        }
         // Followers who see the event THROUGH this slice are told now (the rows of the readers a slice
         // validated earlier already exist and are left alone).
         await announceEventOpening(manager, saved);
@@ -6685,7 +6731,8 @@ ${rejectionReason}`
     scope: 'one' | 'following',
     verdict: 'validate' | 'reject',
     userId: string,
-    reason?: string
+    reason?: string,
+    opts?: { isGlobalAdmin?: boolean }
   ) {
     this.logger.debug(
       `[AGENDA] move of ${sanitizeLog(key)} in ${sanitizeLog(eventId.slice(0, 8))} ${verdict}d (scope=${sanitizeLog(scope)})`
@@ -6708,10 +6755,25 @@ ${rejectionReason}`
       if (row.moveStatus !== 'pending') {
         throw new BadRequestException(associationRefusal('OCCURRENCE_MOVE_NOT_PENDING'));
       }
+      // PER SLICE (owner, 2026-12-28): the governors the caller holds answer for THEIR slices; the move is
+      // applied once every slice validated it, and refused as soon as one refuses (settleMove).
+      const mine: Governor[] = opts?.isGlobalAdmin
+        ? await eventGovernors(manager, ev.id)
+        : await governorsHeldBy(manager, ev.id, userId);
+      if (mine.length === 0) {
+        throw new ForbiddenException(associationRefusal('EVENT_VALIDATE_OR_ADMIN_REQUIRED'));
+      }
       const before = (await this.loadSeriesExceptions([ev.id], manager)).get(ev.id) ?? [];
-      row.moveStatus = wanted;
-      row.moveRejectionReason = verdict === 'reject' ? reason?.trim() || null : null;
-      await exceptionRepo.save(row);
+      await decideMoves(
+        manager,
+        [row.id],
+        mine,
+        wanted,
+        userId,
+        verdict === 'reject' ? reason?.trim() || null : null
+      );
+      const settled = await settleMove(manager, ev.id, row.id);
+      if (settled === 'pending') return { ev, changed: false };
       await this.rearmSessionsAfter(manager, ev, before);
       return { ev, changed: true };
     });

@@ -36,7 +36,7 @@ export const EVENT_SLICES_SCHEMA_SQL = `
     "reachPublic" varchar(16), "reachSpaces" jsonb);
   CREATE TABLE association_calendar_event_co_owners (id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     event_id uuid NOT NULL, association_id uuid NOT NULL);
-  CREATE TABLE association_calendar_event_exceptions (event_id uuid NOT NULL, move_status varchar(16));
+  CREATE TABLE association_calendar_event_exceptions (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), event_id uuid NOT NULL, move_status varchar(16), move_rejection_reason text);
 `;
 
 /** The real migrations the predicates' tables come from, plus the formation grid's FISA step. */
@@ -78,6 +78,7 @@ export function eventSliceTablesDdl(): string {
       "createdBy" varchar(255), "reachPublic" varchar(16), "reachSpaces" jsonb);
     ALTER TABLE association_calendar_events ADD COLUMN IF NOT EXISTS status varchar(16) NOT NULL DEFAULT 'pending';
     ALTER TABLE association_calendar_events
+      ADD COLUMN IF NOT EXISTS "associationId" uuid,
       ADD COLUMN IF NOT EXISTS "startsAt" timestamptz NOT NULL DEFAULT now(),
       ADD COLUMN IF NOT EXISTS "endsAt" timestamptz,
       ADD COLUMN IF NOT EXISTS "recurrenceUntil" date,
@@ -93,7 +94,7 @@ export function eventSliceTablesDdl(): string {
     ALTER TABLE association_calendar_events ADD COLUMN IF NOT EXISTS "reachSpaces" jsonb;
     CREATE TABLE IF NOT EXISTS association_calendar_event_co_owners (id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
       event_id uuid NOT NULL, association_id uuid NOT NULL);
-    CREATE TABLE IF NOT EXISTS association_calendar_event_exceptions (event_id uuid NOT NULL, move_status varchar(16));
+    CREATE TABLE IF NOT EXISTS association_calendar_event_exceptions (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), event_id uuid NOT NULL, move_status varchar(16), move_rejection_reason text);
     ${eventDecisionsDdl()}`;
 }
 
@@ -103,7 +104,7 @@ export function eventSliceTablesDdl(): string {
  * backfill for that event, so such a seed means what it always meant ("this event was decided, by
  * the governors its ceiling reaches"). It acts only on an event with NO decision row, so the
  * service's own writes (which insert the decision first and recompute the summary after) are never
- * overwritten; a bare `UPDATE ... SET status = 'pending'` clears the decisions, as a reopening does.
+ * overwritten, and it never DELETES a decision (a seed that sets `pending` again leaves the rows, which a refusal of the service must survive).
  * Applied after {@link eventDecisionsDdl}; the function body is the migration's INSERT, narrowed to
  * `NEW.id` by one textual substitution that is checked, so a change of the migration fails loudly.
  */
@@ -122,9 +123,7 @@ export function eventDecisionSeedTriggerDdl(): string {
   return `
     CREATE OR REPLACE FUNCTION it_seed_event_decisions() RETURNS trigger AS $f$
     BEGIN
-      IF NEW.status = 'pending' THEN
-        IF TG_OP = 'UPDATE' THEN DELETE FROM association_calendar_event_decisions WHERE event_id = NEW.id; END IF;
-      ELSIF NOT EXISTS (SELECT 1 FROM association_calendar_event_decisions WHERE event_id = NEW.id) THEN
+      IF NEW.status <> 'pending' AND NOT EXISTS (SELECT 1 FROM association_calendar_event_decisions WHERE event_id = NEW.id) THEN
         ${narrowed.replace(/;\s*$/, '')};
       END IF;
       RETURN NULL;

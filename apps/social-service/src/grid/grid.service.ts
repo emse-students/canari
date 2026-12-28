@@ -1,3 +1,4 @@
+import { reopenAfterSpaceAdded } from '../associations/event-decisions';
 import {
   BadRequestException,
   ConflictException,
@@ -311,10 +312,32 @@ export class GridService implements OnApplicationBootstrap {
         formation,
         campus,
       ]);
-      await m.query(
-        `INSERT INTO spaces (formation, campus) VALUES ($1, $2) ON CONFLICT (formation, campus) DO NOTHING`,
+      const inserted = (await m.query(
+        `INSERT INTO spaces (formation, campus) VALUES ($1, $2) ON CONFLICT (formation, campus) DO NOTHING RETURNING id`,
         [formation, campus]
-      );
+      )) as unknown;
+      // node-postgres answers an INSERT ... RETURNING through TypeORM as the rows themselves.
+      const [created] = (
+        Array.isArray(inserted) && Array.isArray(inserted[0]) ? inserted[0] : inserted
+      ) as {
+        id: string;
+      }[];
+      // WP-E: a NEW space is ungoverned, so it joins the platform admin's slice of every live event whose
+      // ceiling reaches it - that slice GAINED a space, its validation is spent and it is asked again.
+      if (created) {
+        const reopened = await reopenAfterSpaceAdded(
+          m,
+          created.id,
+          formation,
+          campus,
+          'space_added'
+        );
+        if (reopened.size > 0) {
+          this.logger.warn(
+            `[EVENT_SLICE] couple ${formation}:${campus} attached: ${reopened.size} live event(s) re-asked of the platform admin's slice`
+          );
+        }
+      }
       await this.journal(m, actor, 'couple_attached', formation, campus, {});
     });
     this.logger.log(`[grid] couple ${formation}:${campus} attached by an admin`);

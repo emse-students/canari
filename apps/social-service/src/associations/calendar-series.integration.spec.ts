@@ -272,7 +272,16 @@ maybe('recurring calendar events against PostgreSQL', () => {
       '2026-11-02T17:00:00.000Z',
       '2026-11-09T17:00:00.000Z',
     ]);
-    await service.decideCalendarOccurrenceMove(N, ev.id, k2, 'one', 'validate', 'validator');
+    await service.decideCalendarOccurrenceMove(
+      N,
+      ev.id,
+      k2,
+      'one',
+      'validate',
+      'validator',
+      undefined,
+      { isGlobalAdmin: true }
+    );
     const moved = (await mine()).find((e) => e.occurrenceKey === k2);
     expect(moved).toMatchObject({
       startsAt: '2026-11-03T17:30:00.000Z',
@@ -414,6 +423,10 @@ maybe('recurring calendar events against PostgreSQL', () => {
     expect(
       (await q(`SELECT count(*)::int AS n FROM admin_queue_seen WHERE "itemId" = $1`, [ev.id]))[0].n
     ).toBe(0);
+    await q(
+      `UPDATE association_calendar_events SET "recurrenceUntil" = CURRENT_DATE + 60 WHERE id = $1`,
+      [ev.id]
+    );
     const queue = await service.listPendingCalendarEvents('admin', { isGlobalAdmin: true });
     const entry = queue.find((e: { id: string }) => e.id === ev.id) as Record<string, any>;
     expect(entry.status).toBe('validated');
@@ -434,12 +447,18 @@ maybe('recurring calendar events against PostgreSQL', () => {
         key('2026-11-02T17:00:00Z'),
         'one',
         'validate',
-        'v'
+        'v',
+        undefined,
+        { isGlobalAdmin: true }
       )
     ).rejects.toMatchObject({ response: { code: 'OCCURRENCE_NOT_FOUND' } });
-    await service.decideCalendarOccurrenceMove(N, ev.id, k2, 'one', 'reject', 'v', 'room taken');
+    await service.decideCalendarOccurrenceMove(N, ev.id, k2, 'one', 'reject', 'v', 'room taken', {
+      isGlobalAdmin: true,
+    });
     await expect(
-      service.decideCalendarOccurrenceMove(N, ev.id, k2, 'one', 'validate', 'v')
+      service.decideCalendarOccurrenceMove(N, ev.id, k2, 'one', 'validate', 'v', undefined, {
+        isGlobalAdmin: true,
+      })
     ).rejects.toMatchObject({ response: { code: 'OCCURRENCE_MOVE_NOT_PENDING' } });
     const after = (await sessions('expand')).filter((e) => e.id === ev.id);
     expect(after.find((e) => e.occurrenceKey === k2)).toMatchObject({
@@ -483,7 +502,9 @@ maybe('recurring calendar events against PostgreSQL', () => {
     );
     // Waiting for the BDE: the agenda still shows the old time, so nothing is re-planned yet.
     expect([await sentOf(k1), await sentOf(k2)]).toEqual([true, true]);
-    await service.decideCalendarOccurrenceMove(N, ev.id, k2, 'one', 'validate', 'v');
+    await service.decideCalendarOccurrenceMove(N, ev.id, k2, 'one', 'validate', 'v', undefined, {
+      isGlobalAdmin: true,
+    });
     expect([await sentOf(k1), await sentOf(k2)]).toEqual([true, false]);
   });
 
@@ -613,9 +634,27 @@ maybe('recurring calendar events against PostgreSQL', () => {
 
     const notify = jest.spyOn(service as never, 'notifyAssocAdminsOfEventAction' as never);
     notify.mockClear();
-    await service.decideCalendarOccurrenceMove(N, ev.id, k2, 'one', 'validate', 'validator');
+    await service.decideCalendarOccurrenceMove(
+      N,
+      ev.id,
+      k2,
+      'one',
+      'validate',
+      'validator',
+      undefined,
+      { isGlobalAdmin: true }
+    );
     // The idempotent repeat answers without telling anyone again.
-    await service.decideCalendarOccurrenceMove(N, ev.id, k2, 'one', 'validate', 'validator');
+    await service.decideCalendarOccurrenceMove(
+      N,
+      ev.id,
+      k2,
+      'one',
+      'validate',
+      'validator',
+      undefined,
+      { isGlobalAdmin: true }
+    );
     expect(notify).toHaveBeenCalledTimes(1);
     expect(notify.mock.calls[0][6]).toEqual(new Date('2026-10-26T17:00:00Z'));
 
@@ -633,6 +672,10 @@ maybe('recurring calendar events against PostgreSQL', () => {
       (await service.listPendingCalendarEvents('admin', { isGlobalAdmin: true })).some(
         (e: { id: string }) => e.id === ev.id
       );
+    await q(
+      `UPDATE association_calendar_events SET "recurrenceUntil" = CURRENT_DATE + 60 WHERE id = $1`,
+      [ev.id]
+    );
     expect(await inQueue()).toBe(true);
     await q(`UPDATE association_calendar_events SET status = 'rejected' WHERE id = $1`, [ev.id]);
     expect(await inQueue()).toBe(false);
