@@ -184,3 +184,9 @@ apps/chat-delivery-service/src/migrations/245_drop_push_token_wake_capable.sql 4
 # delegation, after an adversarial Opus review, 2026-12-28. It runs on dev through the next pre-release, with its
 # backup, before any stable ships it. Any edit holds it again.
 apps/core-service/src/migrations/055_drop_platform_config_live_replays_mode.sql 2ac10d2dfde139794311a50f80b64ba11c652b4b87477103cfc03cc640bd7eae
+
+# 056: drops platform_config.push_mode and its CHECK (unmapped in v1.12.4, nothing reads it); every push is a
+# wake since #5487, owner decision 2026-12-28 ("Couper maintenant"). Approved by the lead under the 2026-11-03
+# delegation, after an adversarial Opus review, 2026-12-28. It runs on dev through the next pre-release, with its
+# backup, before any stable ships it. Any edit holds it again.
+apps/core-service/src/migrations/056_drop_platform_config_push_mode.sql a4560a8cd3e80f653738103c0bdefc01a515f4d9f08799b90b5ddb1581b9727d
