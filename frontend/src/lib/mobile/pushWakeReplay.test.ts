@@ -161,8 +161,8 @@ describe("a held wake's replay", () => {
     expect(fetched.indexOf('supersedeHeldWake(queuedMessageId)')).toBeLessThan(
       fetched.indexOf('dispatchPush(outcome.fields)')
     );
-    expect(body(service, 'replayWakeFrameOnLane')).toContain(
-      'if (!stillHeld) return HeldFrames.Replay.GONE'
+    expect(body(service, 'replayWakeFrameOnLane')).toMatch(
+      /if \(!stillHeld\) \{\s*postRetention\.release\(held\.frameKey\)\s*return HeldFrames\.Replay\.GONE/
     );
   });
 });
