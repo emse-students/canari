@@ -60,7 +60,7 @@ impl Disabled {
 
 /// Decides whether this build may self-update. Pure, so the three refusals are tested.
 pub fn disabled_reason(version: &str, pubkey: &str, linux_not_appimage: bool) -> Option<Disabled> {
-    log::debug!(
+    log::debug!( // log-safe: an app version number, a boolean or an updater/IO error of this crate's own calls, never user content.
         "[Updater] disabled_reason version={version} pubkey_set={} linux_not_appimage={linux_not_appimage}",
         !pubkey.trim().is_empty()
     );
@@ -114,7 +114,7 @@ pub fn start(app: &AppHandle, item: MenuItem<Wry>) {
     let linux_not_appimage = app.env().appimage.is_none();
     #[cfg(not(target_os = "linux"))]
     let linux_not_appimage = false;
-    log::info!("[Updater] start version={version}");
+    log::info!("[Updater] start version={version}"); // log-safe: an app version number, a boolean or an updater/IO error of this crate's own calls, never user content.
     if let Some(why) = disabled_reason(&version, &pubkey, linux_not_appimage) {
         log::info!("[Updater] self-update is off: {}", why.reason());
         return;
@@ -155,12 +155,14 @@ async fn check_and_download(app: &AppHandle, item: &MenuItem<Wry>) -> Result<(),
         .is_some_and(|p| p.update.version == update.version);
     if already {
         log::info!(
+            // log-safe: an app version number, a boolean or an updater/IO error of this crate's own calls, never user content.
             "[Updater] version {} is already downloaded and waiting",
             update.version
         );
         return Ok(());
     }
     log::info!(
+        // log-safe: an app version number, a boolean or an updater/IO error of this crate's own calls, never user content.
         "[Updater] version {} is available, downloading",
         update.version
     );
@@ -183,7 +185,7 @@ async fn check_and_download(app: &AppHandle, item: &MenuItem<Wry>) -> Result<(),
     {
         log::error!("[Updater] the tray item could not be armed: {e}");
     }
-    log::info!("[Updater] version {version} verified and ready");
+    log::info!("[Updater] version {version} verified and ready"); // log-safe: an app version number, a boolean or an updater/IO error of this crate's own calls, never user content.
     Ok(())
 }
 
@@ -208,12 +210,13 @@ pub fn install_pending(app: &AppHandle) {
     };
     match pending.update.install(&pending.bytes) {
         Ok(()) => {
-            log::info!("[Updater] installed {}", pending.update.version);
+            log::info!("[Updater] installed {}", pending.update.version); // log-safe: an app version number, a boolean or an updater/IO error of this crate's own calls, never user content.
             #[cfg(not(windows))]
             app.restart();
         }
         Err(e) => {
             log::error!(
+                // log-safe: an app version number, a boolean or an updater/IO error of this crate's own calls, never user content.
                 "[Updater] install of {} failed: {e}",
                 pending.update.version
             );

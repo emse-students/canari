@@ -92,6 +92,8 @@ updater nobody can verify.
   `desktop-arm.test.mjs`), and that the crate compiles with the plugin. **It does not prove** a real
   signed update installing: that is a reading, below.
 
+**The window between a stable and its manifest.** A stable is `latest` on GitHub the moment it is created, but `latest.json` is attached only by `desktop-attach-stable`, after `serve-prod` (both stores took the version). Until then `releases/latest/download/latest.json` answers 404: each client logs a warn and checks again 6 h later, so updates pause for that window and nothing breaks. A check or download that fails (a bad signature included) is logged at warn on every 6-hour pass; there is no counter yet.
+
 ## Owed, and why it is not built
 
 1. **The updater key pair and the first signed build** are the lead's (steps in the
