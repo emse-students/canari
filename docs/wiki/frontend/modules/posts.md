@@ -726,7 +726,7 @@ since 2026-11-06 (`IMAGE_COMPRESS_PRESETS.post`), not at 2048 px / 0.92. What is
 whether to go lower, and the owner chose to MEASURE first (2026-12-28): `bun
 tools/photo-quality-measure/measure.mjs <dir>` runs the real `compressImage` on one synthetic
 4032x3024 input at 2048/0.92, 2048/0.85, 1600/0.92 and the shipped setting, and saves each image
-for a side-by-side look ([README](../../../tools/photo-quality-measure/README.md)). Run of
+for a side-by-side look ([README](../../../../tools/photo-quality-measure/README.md)). Run of
 2026-12-28 (input 3.36 MB, row 1 weighing about what the wiki measured): **419 KB**, **182 KB**,
 **160 KB**, shipped 1600/0.85 **101 KB**. A synthetic picture ranks the settings; it is not a
 real photo's size. No quality was changed.
