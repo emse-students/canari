@@ -188,6 +188,8 @@ export const ACCOUNT_KEY = {
     `canari_archived_conversations_${userId.toLowerCase()}`,
   /** `noHolder.svelte.ts`: conversations the user took off their list because no holder came back. */
   unopenableHidden: (userId: string) => `canari_unopenable_hidden:v1:${userId}`,
+  /** `kindRewriteRefused.svelte.ts`: conversations whose heal was refused for a rewritten kind. */
+  kindRewriteRefused: (userId: string) => `canari_kind_rewrite_refused:v1:${userId}`,
   /** `seenLedgerBounds.ts`: the index of the per-group seen ledgers. */
   seenCipherIndex: (userId: string) => `history_seen_cipher_index:${userId}`,
   /**
@@ -533,6 +535,7 @@ function exactKeys(userId: string): string[] {
     ACCOUNT_KEY.deviceKeyEpoch(userId),
     ACCOUNT_KEY.archivedConversations(userId),
     ACCOUNT_KEY.unopenableHidden(userId),
+    ACCOUNT_KEY.kindRewriteRefused(userId),
     ACCOUNT_KEY.seenCipherIndex(userId),
     ACCOUNT_KEY.agendaSpaceFilter(userId),
     ACCOUNT_KEY.timetableSnapshot(userId),

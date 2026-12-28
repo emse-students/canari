@@ -282,6 +282,8 @@ pub struct MlsManager {
     /// NEVER pruned by a forget: a forget is the first half of a heal, and the heal's base is exactly
     /// what this ledger judges.
     pub(crate) held_kinds: HashMap<String, Vec<u8>>,
+    /// Groups whose held-vs-context mismatch was already said this session (process memory only).
+    pub(crate) mismatch_said: RefCell<std::collections::HashSet<String>>,
 
     pub(crate) state_snapshot: RefCell<StateSnapshotCache>,
 
@@ -1005,6 +1007,7 @@ impl MlsManager {
                 app_ledgers: state.app_ledgers,
                 admission: state.admission,
                 held_kinds,
+                mismatch_said: RefCell::default(),
                 // Deliberately NOT `from_loaded(state_bytes)`, which would hand the bytes we just
                 // read straight back to the first `save_state`. That is a sound optimisation while
                 // the encoding is fixed, and exactly wrong across a format change: a device
@@ -1146,6 +1149,7 @@ impl MlsManager {
                 app_ledgers: HashMap::new(),
                 admission: HashMap::new(),
                 held_kinds: HashMap::new(),
+                mismatch_said: RefCell::default(),
                 state_snapshot: RefCell::new(StateSnapshotCache::new_dirty()),
                 fork_findings: RefCell::default(),
                 storage_view: StorageView::Whole,

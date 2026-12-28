@@ -2419,6 +2419,11 @@ export class TauriMlsService extends BaseMlsService {
     return this.native<string[]>('lister_identites_membres', { groupId });
   }
 
+  /** Releases the held kind of a conversation that ended for good (`liberer_type_de_conversation`). */
+  async releaseHeldKind(groupId: string): Promise<void> {
+    await this.native<void>('liberer_type_de_conversation', { groupId });
+  }
+
   /** The marker the group's signed context carries (`lire_type_de_conversation`). */
   async getConversationKind(groupId: string): Promise<ConversationKindReading> {
     return readingFromParts(await this.native<string[]>('lire_type_de_conversation', { groupId }));

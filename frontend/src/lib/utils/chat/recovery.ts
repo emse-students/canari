@@ -37,6 +37,12 @@ import { isNeverAdmitted } from './admissionState';
 import { readGroupSweepSnapshot } from './groupSweep';
 import { noteNoHolderReading, readNoHolder, releaseHiddenOnceActive } from './noHolder.svelte';
 import { noteAskedAsANewPerson, resetAskedAsANewPerson } from './newPersonAsk.svelte';
+import {
+  clearKindRewriteRefused,
+  isKindRewriteRefused,
+  loadKindRewriteRefused,
+  noteKindRewriteRefused,
+} from './kindRewriteRefused.svelte';
 import { mlsGestureHost } from '$lib/mls-client/mlsGestureHost';
 
 /**
@@ -441,6 +447,28 @@ async function stopRecovering(groupId: string, reason: string, deps: RecoveryDep
   });
 }
 
+/**
+ * THE END OF A RECOVERY THE HELD KIND REFUSED (`kindRewriteRefused.svelte.ts`): the group leaves the
+ * cadence for good (until it is healthy or deleted), the throttle and ask state go, and the refusal
+ * is written durably and said once at ERROR. The row stays as it is: it is not removed or retired,
+ * it simply stops being recovered, and the conversation shows a neutral notice.
+ */
+export function endOnKindRewrite(
+  groupId: string,
+  deps: Pick<RecoveryDeps, 'userId' | 'log'>
+): void {
+  if (noteKindRewriteRefused(deps.userId, groupId)) {
+    deps.log(
+      `[READD] ${groupId.slice(0, 8)}... heal refused by the held conversation kind - ended`
+    );
+  }
+  lastReAddAt.delete(groupId);
+  noRepairerAt.delete(groupId);
+  askedAsANewPersonAt.delete(groupId);
+  noteAskedAsANewPerson(groupId, false);
+  clearGroupNotReady(deps.userId, groupId);
+}
+
 /** What the caller of {@link requestReAdd} already knows, and the seam cannot read. */
 export interface ReAddOptions {
   /**
@@ -509,6 +537,10 @@ export async function requestReAdd(
   // the session: checked HERE, before any server read, throttle arm or not-ready marker, so the
   // cadence costs nothing. Silent like the `removed` return: {@link refuseNotOwnTree} said why, once, at warn.
   if (refusedAsNotOwnTree.has(groupId)) return;
+  // A HEAL THE HELD KIND REFUSED IS OVER (`kindRewriteRefused.svelte.ts`): durable, so a reload and
+  // the watchdog's cadence cost nothing and ask nobody. Silent, it was said once, at ERROR.
+  loadKindRewriteRefused(deps.userId);
+  if (isKindRewriteRefused(groupId)) return;
 
   // Throttle: this seam is invoked by the watchdog every poll and by reactive paths on demand.
   // Cap it to one attempt per RECOVERY_TIMEOUT_MS per group. The marker is set only once we commit
@@ -1028,6 +1060,13 @@ export async function requestReAdd(
   deps.log(
     `[READD] ${groupId.slice(0, 8)}... externalJoin -> ${outcome.joined ? 'joined' : outcome.reason}`
   );
+  // THE BASE CARRIES ANOTHER CONVERSATION KIND THAN THE ONE THIS DEVICE HOLDS: terminal. No ask for a
+  // Welcome (the device would refuse it too, and every ask burns an honest member's commit and a
+  // KeyPackage), the group leaves the cadence, and the row says so calmly. Only a type decides this.
+  if (!outcome.joined && outcome.reason === 'kind_rewrite') {
+    endOnKindRewrite(groupId, deps);
+    return;
+  }
   // THE GROUP IS HELD NOW, AND ITS ROW WAS DRAWN BEFORE IT WAS: `ensureConversationForServerGroup`
   // above could only read the server's name, and for an `isGroup: false` group no Welcome follows to
   // correct it. The one direct-row invariant (`reconfirmDirectRowFromTree`) is applied the moment the
@@ -1903,4 +1942,6 @@ export function cancelReAdd(groupId: string): void {
   // it off the list while it could not open.
   noteNoHolderReading(groupId, 'unknown', console.log);
   releaseHiddenOnceActive(groupId);
+  // A conversation healthy again has no refused heal to remember.
+  clearKindRewriteRefused(groupId);
 }

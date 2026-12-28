@@ -140,6 +140,9 @@ impl MlsManager {
                     &crate::device_trust::leaf_keys(&group),
                     door,
                 );
+                // Held from creation, conversation or key group alike (the load adopts every held group
+                // anyway, and the state must not change shape across a reload); a throwaway group is
+                // released by its drop (`release`), a key group by its end.
                 self.hold_kind(&group_id_str, group.extensions());
                 self.groups.insert(group_id_str, group);
                 self.mark_state_dirty();
@@ -161,6 +164,10 @@ impl MlsManager {
                             // NO SIGHTING from this tree: it is whatever storage kept (a refused
                             // external join's GroupInfo tree included), not a tree this device
                             // accepted (`crate::member_sightings`).
+                            // THE KIND IT CARRIES IS JUDGED LIKE A JOIN'S: storage may hold a refused
+                            // external join's base, whose marker must not become the held one.
+                            self.check_held_kind(&group_id_str, recovered.extensions())?;
+                            self.hold_kind(&group_id_str, recovered.extensions());
                             self.groups.insert(group_id_str.clone(), recovered);
                             self.mark_state_dirty();
                         }

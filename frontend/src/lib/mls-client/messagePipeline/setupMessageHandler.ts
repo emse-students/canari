@@ -33,6 +33,7 @@ import {
   requestReAdd,
   cancelReAdd,
   reAddIsInFlight,
+  endOnKindRewrite,
   resetReAddCooldowns,
   type ReAddOptions,
 } from '$lib/utils/chat/recovery';
@@ -1221,6 +1222,14 @@ async function handleWelcome(args: WelcomeArgs): Promise<boolean> {
       if (err.includes('CannotDecryptOwnMessage')) {
         // Welcome addressed to another device - ignore.
         log(`[WELCOME] CannotDecryptOwnMessage pour ${groupId?.slice(0, 8)}… - ACK silencieux`);
+        return null;
+      }
+      if (err.includes('CONVERSATION_KIND_REWRITE: ')) {
+        // THE HELD KIND REFUSED THE WELCOME'S CONTEXT (`MlsError::ConversationKindRewrite`, a token
+        // this repository defines): terminal for this group, like the refused external join - no
+        // recovery is started (nothing could be asked that the device would not refuse), the
+        // Welcome is ACKed (a refused one cannot be reprocessed), the row says so calmly.
+        if (target) endOnKindRewrite(target, { userId: deps.userId, log });
         return null;
       }
       log(`[WELCOME] Erreur traitement ${groupId?.slice(0, 8)}…: ${err.slice(0, 150)}`);

@@ -11453,6 +11453,15 @@ export abstract class BaseMlsService implements IMlsService {
             // ONLY FOR THE GROUP ASKED FOR. The refusal names the group the served GroupInfo is for,
             // and a base naming ANOTHER group the engine holds says nothing about this one: that is a
             // base this join cannot use, so it fails the build like any other unusable base.
+            // THE HELD KIND REFUSED THE BASE (`MlsError::ConversationKindRewrite`, a token this
+            // repository defines): its own outcome, because no ask for a Welcome can help - the
+            // refusing device refuses that Welcome too.
+            if (String(e).includes('CONVERSATION_KIND_REWRITE: ')) {
+              console.error(
+                `[MLS] externalJoin ${short}... refused: the served base carries another conversation kind than the held one - terminal for this heal`
+              );
+              return { joined: false, reason: 'kind_rewrite' };
+            }
             const held = /GROUP_ALREADY_HELD: (\S+)/.exec(String(e))?.[1];
             if (held === groupId) {
               console.error(
@@ -11751,6 +11760,7 @@ export abstract class BaseMlsService implements IMlsService {
         // it, because the next call would find it in `getLocalGroups` and return early for ever.
         await dropGroupState(this, groupId, {
           reason: 'the base could not be published, so nobody could ever join',
+          release: true,
           // Built in memory during this very call and never checkpointed: there is nothing
           // durable to undo, and a save here would cost one per failed attempt.
           checkpoint: 'never-persisted',
@@ -11796,6 +11806,7 @@ export abstract class BaseMlsService implements IMlsService {
       // never below 0.
       await dropGroupState(this, groupId, {
         reason: 'lost the first-publish race',
+        release: true,
         // Built in memory during this very call and never checkpointed: there is nothing
         // durable to undo, and a save here would cost one per failed attempt.
         checkpoint: 'never-persisted',
@@ -12522,6 +12533,7 @@ export abstract class BaseMlsService implements IMlsService {
   abstract getEpoch(groupId: string): number;
   abstract getGroupMemberIdentities(groupId: string): Promise<string[]>;
   abstract getConversationKind(groupId: string): Promise<ConversationKindReading>;
+  abstract releaseHeldKind(groupId: string): Promise<void>;
   abstract memberSignatureKey(groupId: string, identity: string): Promise<Uint8Array | null>;
   abstract leafHoldingKeyOf(groupId: string, keyPackage: Uint8Array): Promise<string | null>;
   abstract graineRun(groupId: string): Promise<GraineRunReading>;

@@ -2124,6 +2124,7 @@
   "chat_settings_title": "Settings",
   "chat_e2e_established_preview": "E2E channel established.",
   "chat_waiting_own_device": "Waiting to be added. This happens by itself as soon as another device of yours already in this conversation, or another member, opens the app.",
+  "chat_kind_rewrite_refused": "This conversation can no longer be synced on this device.",
   "chat_unopenable_here": "This conversation can no longer be opened on this device: no device that held it has come back.",
   "chat_unopenable_start_again": "Start again with the same people",
   "chat_unopenable_hide": "Remove from my list",

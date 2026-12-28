@@ -1078,6 +1078,13 @@ export class WebMlsService extends BaseMlsService {
     else this.client.create_group(groupId);
   }
 
+  /** WASM client wrapper - releases the held kind of a conversation that ended for good. */
+  async releaseHeldKind(groupId: string): Promise<void> {
+    if (!this.client)
+      throw new Error(`[MLS] WASM client not ready - cannot release ${groupId}'s held kind`);
+    this.client.release_held_kind(groupId);
+  }
+
   /** WASM client wrapper - the marker the group's signed context carries. */
   async getConversationKind(groupId: string): Promise<ConversationKindReading> {
     if (!this.client)

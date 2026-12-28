@@ -58,6 +58,7 @@ vi.mock('$lib/utils/chat/recovery', () => ({
   // the eviction path. The re-admission case has its own tests in `eviction.test.ts`.
   reAddIsInFlight: vi.fn(() => false),
   resetReAddCooldowns: vi.fn(),
+  endOnKindRewrite: vi.fn(),
 }));
 
 import { treeGenerationOf } from '$lib/utils/chat/treeGeneration';
@@ -1831,6 +1832,32 @@ describe('setupMessageHandler (MLS inbound + channel events)', () => {
     const onMsg = mls.onMessage.mock.calls[0][0] as (...a: unknown[]) => Promise<boolean>;
 
     await expect(onMsg('peer', new Uint8Array([1]), groupId, true, undefined)).resolves.toBe(ack);
+  });
+
+  it('Welcome refused by the held conversation kind -> the heal ENDS (typed), no recovery, ACK', async () => {
+    const recovery = await import('$lib/utils/chat/recovery');
+    vi.mocked(recovery.requestReAdd).mockClear();
+    vi.mocked(recovery.endOnKindRewrite).mockClear();
+    const gid = 'b3333333-3333-4333-8333-333333333333';
+    const deps = baseDeps();
+    const mls = deps.mlsService as any;
+    mls.processWelcome = vi
+      .fn()
+      .mockRejectedValue(new Error(`CONVERSATION_KIND_REWRITE: same-epoch refusal group=${gid}`));
+    mls.getDeviceId = vi.fn().mockReturnValue('dev-x');
+    setupMessageHandler(deps as any);
+    const onMsg = mls.onMessage.mock.calls[0][0] as (
+      a: string,
+      b: Uint8Array,
+      c?: string,
+      d?: boolean,
+      e?: Uint8Array
+    ) => Promise<boolean>;
+    const ok = await onMsg('peer', new Uint8Array([1]), gid, true, undefined);
+    expect(ok).toBe(true);
+    expect(recovery.endOnKindRewrite).toHaveBeenCalledWith(gid, expect.anything());
+    expect(recovery.requestReAdd).not.toHaveBeenCalled();
+    expect(mls.sendWelcomeRequest).not.toHaveBeenCalled();
   });
 
   it('Welcome (GroupAlreadyExists) → noop, ACK', async () => {

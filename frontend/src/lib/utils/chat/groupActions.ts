@@ -1,4 +1,5 @@
 import { DELIVERY, addressedHistoryAnswer } from '$lib/mls-client/frameDelivery';
+import { clearKindRewriteRefused } from './kindRewriteRefused.svelte';
 import { AddressedUnsupportedError } from '$lib/mls-client/mlsDeliveryApi';
 import { persistMlsStructuralCheckpoint } from '$lib/mls-client/mlsStatePersisterRegistry';
 import type { IMlsService } from '$lib/mlsService';
@@ -322,7 +323,12 @@ export async function deleteGroupAndBroadcast(params: {
   // this, the group stays in the deleter's WASM state and keeps appearing in getLocalGroups(),
   // triggering phantom recovery attempts. The checkpoint is awaited, because the caller is told the
   // conversation is gone and a reload must not bring it back.
-  await dropGroupState(mlsService, groupId, { reason: 'deleted here', checkpoint: 'awaited', log });
+  await dropGroupState(mlsService, groupId, {
+    reason: 'deleted here',
+    checkpoint: 'awaited',
+    release: true,
+    log,
+  });
 
   // 4. Forget any outstanding reconciliation state for this conversation - per-conversation state
   // may not outlive the conversation, and the group we have just deleted cannot answer anything.
@@ -951,7 +957,12 @@ export async function leaveGroupAndBroadcast(params: {
 
   // 3. Drop the local state. Awaited, for the reason `deleteGroupAndBroadcast` gives: the user has
   // been told they left, and a reload must not put them back in a group they can no longer read.
-  await dropGroupState(mlsService, groupId, { reason: 'left by us', checkpoint: 'awaited', log });
+  await dropGroupState(mlsService, groupId, {
+    reason: 'left by us',
+    checkpoint: 'awaited',
+    release: true,
+    log,
+  });
 
   // The local exit is complete either way; whether the SERVER performed its half is the caller's
   // to classify, and a 403/404 is one of the answers it reads as done.
@@ -1037,6 +1048,8 @@ export async function purgeLocalConversationRecord(params: {
   // recovery is owed for it. The in-memory cooldown (`lastReAddAt`) is a throttle, schedules
   // nothing, and stays.
   clearGroupNotReady(userId, groupId);
+  // A refused heal dies with the row it described (`kindRewriteRefused.svelte.ts`).
+  clearKindRewriteRefused(groupId);
   // THE MAP FIRST, THEN THE WRITES IN FLIGHT, THEN THE STORE - as `purgeConversation`, for the
   // reason `conversationRowWrites.ts` gives: a batch write that asked the map before this removal
   // lands before the clear, and none starts after it.

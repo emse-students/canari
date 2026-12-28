@@ -99,6 +99,7 @@ export const NATIVE_MLS_COMMANDS = {
   trailer_welcome: 'serialized',
   envoyer_message_bytes: 'serialized',
   recevoir_message_bytes: 'serialized',
+  liberer_type_de_conversation: 'serialized',
   recevoir_messages_batch: 'serialized',
   generer_key_packages_et_persister: 'serialized',
   oublier_key_packages: 'serialized',
@@ -118,6 +119,7 @@ export const NATIVE_MLS_COMMANDS = {
  */
 export const NATIVE_MLS_STRUCTURAL_COMMANDS = [
   'creer_groupe',
+  'liberer_type_de_conversation',
   'definir_politique_admission',
   'ajouter_membres_bulk',
   'remplacer_appareil',

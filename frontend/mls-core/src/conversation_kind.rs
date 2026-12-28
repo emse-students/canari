@@ -411,12 +411,28 @@ impl crate::MlsManager {
             return Ok(());
         }
         log::error!(
-            "[CONVERSATION_KIND] REFUSED join of group {group_id}: its context carries another \
-             conversation kind than the one this device holds - nothing stored"
+            "[CONVERSATION_KIND] REFUSED join of group {}: its context carries another \
+             conversation kind than the one this device holds - nothing stored",
+            group_id.get(..8).unwrap_or(group_id)
         );
         Err(MlsError::ConversationKindRewrite(format!(
             "group={group_id}"
         )))
+    }
+
+    /// Forgets what this device holds of the kind of `group_id`: for the EXPLICIT end of a conversation
+    /// (deleted here, left, evicted for good) and for a throwaway group, NEVER for the forget a heal
+    /// uses (the heal's base is exactly what the held kind judges). A stolen store must not list every
+    /// past 1:1 peer once the marker names both users.
+    pub fn release_held_kind(&mut self, group_id: &str) {
+        if self.held_kinds.remove(group_id).is_some() {
+            log::info!(
+                "release_held_kind: group {} released",
+                group_id.get(..8).unwrap_or(group_id)
+            );
+            self.mark_state_dirty();
+        }
+        self.mismatch_said.borrow_mut().remove(group_id);
     }
 
     /// What the signed group context of `group_id` says the conversation is. Read from the context
@@ -439,9 +455,13 @@ impl crate::MlsManager {
                 read_marker_bytes(held)
             };
             let context = read_conversation_kind(group.extensions());
-            if context != held_reading {
+            if context != held_reading
+                && self.mismatch_said.borrow_mut().insert(group_id.to_string())
+            {
+                // Said once per group and session: the read runs at every sweep.
                 log::error!(
-                    "conversation_kind_of: group {group_id} context differs from the held kind - the held kind is used"
+                    "conversation_kind_of: group {} context differs from the held kind - the held kind is used",
+                    group_id.get(..8).unwrap_or(group_id)
                 );
             }
             return Ok(held_reading);
@@ -834,6 +854,69 @@ mod tests {
             );
             assert_eq!(kind_of(&alice, gid), expected);
         }
+    }
+
+    /// ADOPTION AT LOAD: a state without the ledger (written before it) adopts the kind of every held
+    /// group once, marked or not, and skips a group whose external join is not merged yet.
+    #[test]
+    fn a_load_adopts_the_kind_of_every_held_group_but_a_pending_join() {
+        let marked = direct("alice", "bob");
+        let (mut alice, bob) = pair("g-marked", Some(&marked));
+        alice.create_group("g-plain".to_string()).unwrap();
+        // A pending external join of Alice's, not merged: Bob's group, which she never held.
+        let mut carol = device("carol");
+        let info = bob.export_group_info("g-marked").unwrap();
+        carol.join_by_external_commit(&info).unwrap();
+        // Simulate a state from before the ledger: nothing held, then a save and a reload.
+        for m in [&mut alice, &mut carol] {
+            m.held_kinds.clear();
+            m.mark_state_dirty();
+        }
+        let restored =
+            MlsManager::load_or_create("alice", "dev1", Some(alice.save_state().unwrap())).unwrap();
+        assert_eq!(
+            restored.held_kinds.get("g-marked").map(Vec::as_slice),
+            Some(&marked.encode()[..])
+        );
+        assert_eq!(restored.held_kinds.get("g-plain"), Some(&Vec::new()));
+        let carol_back =
+            MlsManager::load_or_create("carol", "dev1", Some(carol.save_state().unwrap())).unwrap();
+        assert!(
+            !carol_back.held_kinds.contains_key("g-marked"),
+            "an unmerged external join is not a group this device accepted"
+        );
+    }
+
+    /// THE RECORD AT THE MERGE of a first-sight external join: nothing is held at the join (its base
+    /// is nobody's word yet), the accepted join holds the marker it carried.
+    #[test]
+    fn a_first_sight_external_join_holds_its_kind_at_the_merge() {
+        let gid = "g-first-sight";
+        let kind = direct("alice", "bob");
+        let (alice, _bob) = pair(gid, Some(&kind));
+        let mut carol = device("carol");
+        let info = alice.export_group_info(gid).unwrap();
+        carol.join_by_external_commit(&info).unwrap();
+        assert!(!carol.held_kinds.contains_key(gid), "not held at the join");
+        carol.merge_pending_commit_for(gid).unwrap();
+        assert_eq!(
+            carol.held_kinds.get(gid).map(Vec::as_slice),
+            Some(&kind.encode()[..])
+        );
+    }
+
+    /// An explicit end releases the held kind; a heal's forget does not.
+    #[test]
+    fn only_an_explicit_release_forgets_the_held_kind() {
+        let gid = "g-release";
+        let (mut alice, _bob) = pair(gid, Some(&direct("alice", "bob")));
+        alice.forget_group(gid, 0);
+        assert!(
+            alice.held_kinds.contains_key(gid),
+            "a forget is a heal's first half"
+        );
+        alice.release_held_kind(gid);
+        assert!(!alice.held_kinds.contains_key(gid));
     }
 
     /// The reader prefers the held kind: where the context and the ledger differ (no refusal path lets

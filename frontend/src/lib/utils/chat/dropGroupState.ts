@@ -38,7 +38,8 @@ import { persistMlsStructuralCheckpoint } from '$lib/mls-client/mlsStatePersiste
 import { clearEpochGap } from './epochGapRegistry';
 
 /** What a caller of {@link dropGroupState} must be able to do. */
-export type DroppableMlsService = Pick<IMlsService, 'forgetGroup' | 'persistCheckpoint'>;
+export type DroppableMlsService = Pick<IMlsService, 'forgetGroup' | 'persistCheckpoint'> &
+  Partial<Pick<IMlsService, 'releaseHeldKind'>>;
 
 /** Options for {@link dropGroupState}. */
 export interface DropGroupStateOptions {
@@ -57,6 +58,12 @@ export interface DropGroupStateOptions {
   minEpoch?: number;
   /** How this drop becomes durable - see this module's doc. All three make a claim, not a choice. */
   checkpoint: 'awaited' | 'deferred' | 'never-persisted';
+  /**
+   * The group's conversation ENDED for good here (deleted, left, evicted) or was a throwaway: the
+   * held conversation kind is released with it. NEVER set by a heal's drop - the held kind is what
+   * judges the heal's base. Needs a service that can release (`releaseHeldKind`).
+   */
+  release?: true;
   /** Session log sink; `console.log` when the caller has none. */
   log?: (msg: string) => void;
 }
@@ -70,7 +77,7 @@ export interface DropGroupStateOptions {
 export async function dropGroupState(
   mlsService: DroppableMlsService,
   groupId: string,
-  { reason, minEpoch = 0, checkpoint, log }: DropGroupStateOptions
+  { reason, minEpoch = 0, checkpoint, release, log }: DropGroupStateOptions
 ): Promise<void> {
   const write = log ?? ((msg: string) => console.log(msg));
   const short = groupId.slice(0, 8);
@@ -80,6 +87,14 @@ export async function dropGroupState(
     write(`[MLS] dropped local state for ${short}... (${reason}, minEpoch=${minEpoch})`);
   } catch (e) {
     write(`[MLS] dropping local state for ${short}... (${reason}) FAILED: ` + String(e));
+  }
+
+  if (release) {
+    try {
+      await mlsService.releaseHeldKind?.(groupId);
+    } catch (e) {
+      write(`[MLS] releasing the held kind of ${short}... FAILED: ` + String(e));
+    }
   }
 
   // The gap describes state this device no longer holds. Cleared even when the forget threw: on

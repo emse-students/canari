@@ -773,6 +773,27 @@ pub(crate) fn creer_groupe(
     .map_err(|e| e.to_string())
 }
 
+/// Forgets the kind this device holds for a group that ended for good, never for a heal's forget
+/// (`MlsManager::release_held_kind`).
+#[tauri::command]
+pub(crate) fn liberer_type_de_conversation(
+    group_id: String,
+    state: tauri::State<AppState>,
+) -> Result<(), String> {
+    crate::concurrency::note_foreground_advance("liberer_type_de_conversation");
+    log::debug!(
+        "liberer_type_de_conversation: group={}",
+        group_id.get(..8).unwrap_or(&group_id)
+    );
+    let mut lock = state
+        .mls_manager
+        .lock()
+        .map_err(|_| "Failed to lock state")?;
+    let manager = crate::state::live_manager_mut(&mut lock)?;
+    manager.release_held_kind(&group_id);
+    Ok(())
+}
+
 /// What the signed group context says the conversation is: `[]` (a legacy group), `["group"]`,
 /// `["direct", a, b]` or `["unreadable"]`.
 #[tauri::command]

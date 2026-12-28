@@ -421,6 +421,13 @@ impl WasmMlsClient {
             .map_err(|e| JsValue::from_str(&e.to_string()))
     }
 
+    /// Forgets the kind this device holds for a group that ended for good (see
+    /// `MlsManager::release_held_kind`); never for a heal's forget.
+    #[wasm_bindgen]
+    pub fn release_held_kind(&mut self, group_id: String) {
+        self.manager.release_held_kind(&group_id);
+    }
+
     /// What the signed group context says the conversation is: `[]` (no marker, a legacy group),
     /// `["group"]`, `["direct", a, b]` or `["unreadable"]`.
     #[wasm_bindgen]

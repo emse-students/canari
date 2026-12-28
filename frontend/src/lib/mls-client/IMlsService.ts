@@ -282,6 +282,12 @@ export type ExternalJoinOutcome =
    */
   | { joined: false; reason: 'build_failed' }
   /**
+   * The served base carries ANOTHER conversation kind than the one this device holds for the group
+   * (`CONVERSATION_KIND_REWRITE`, mls-core `check_held_kind`): nothing was built or stored. TERMINAL
+   * for the heal - no Welcome request, no retry (`kindRewriteRefused.svelte.ts`).
+   */
+  | { joined: false; reason: 'kind_rewrite' }
+  /**
    * The join was NOT attempted: this device's own key package round was running and failed, so the
    * commit gate would refuse the activation (`no_key_package`). The round reported its own cause.
    */
@@ -1183,6 +1189,12 @@ export interface IMlsService {
    * {@link getGroupMemberIdentities}: an absent marker and an absent group are opposite facts.
    */
   getConversationKind(groupId: string): Promise<ConversationKindReading>;
+  /**
+   * Forgets the conversation kind this device holds for `groupId`: for the EXPLICIT end of a
+   * conversation (deleted, left, evicted for good) and a throwaway group, never for the forget a
+   * heal uses (the held kind is what judges the heal's base).
+   */
+  releaseHeldKind(groupId: string): Promise<void>;
   /**
    * Creates the server's group row and enrols this device; `null` = unnamed. `kind: 'self'` creates
    * "Mes notes" (one live per account, else a typed `SelfConversationExistsError`); `replaceUnheld`

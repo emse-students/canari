@@ -183,6 +183,7 @@ export const MLS_HOST_MEMBERS: MlsHostMemberKinds = {
   removeDepartedMembers: 'async',
   getGroupMemberIdentities: 'async',
   getConversationKind: 'async',
+  releaseHeldKind: 'async',
   memberSignatureKey: 'async',
   setAdmissionPolicy: 'async',
   graineRun: 'async',
