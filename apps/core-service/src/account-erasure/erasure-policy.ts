@@ -63,12 +63,6 @@ export type ErasureService = (typeof ERASURE_TARGETS)[number]['service'];
  */
 export const ERASURE_SUCCESSOR_PARAM = 'successor';
 
-/**
- * The query parameter carrying the fact core read at the moment of the call: the successor's
- * account is ALREADY ERASED. Social then closes the rows it moves, as for an erased account.
- */
-export const ERASURE_SUCCESSOR_ERASED_PARAM = 'successorErased';
-
 /** The account id written in place of an erased one, as the other services spell it. */
 export const DELETED_ACCOUNT = '[deleted]';
 
@@ -161,8 +155,8 @@ export const CORE_ERASURE_STATEMENTS: readonly {
   // erasure reads its successor under a share lock on that row, so either it saw the target live and
   // this clears it, or it ran after and wrote none. A move that already RAN left rows under this id,
   // which the social part of this erasure anonymises. A duplicate's social call already IN FLIGHT
-  // is covered on the worker's side (`runWithSuccessor`): it reads this erasure's job before and after
-  // the call, and calls again, closing, when the job appeared meanwhile.
+  // with `?successor=` is ordered in social's own transaction (a lock keyed by this account, and the
+  // erasure fact read there): it closes what it moves when this erasure was requested first.
   // Matched on the Canari id AND on the subject the merge rows captured: the two are one value
   // (profiles-and-access, D54), but a target whose id is not its subject (the invariant
   // `AlumniMergeService.successorOf` accuses) still has its successor cleared.
@@ -307,10 +301,6 @@ export const SUCCESSOR_NOT_APPLIED = 'SUCCESSOR_NOT_APPLIED';
 export function classifyFailure(err: unknown): FailureKind {
   const e = err as { response?: { status?: number }; code?: string };
   if (e?.code === UNKNOWN_SERVICE || e?.code === SUCCESSOR_NOT_APPLIED) return 'permanent';
-  // A newer core against a social that predates a parameter (a deploy in progress) is told so by a
-  // CODE, and the next deploy step fixes it: not a defect a human must look at.
-  const refusal = (e as { response?: { data?: { code?: unknown } } })?.response?.data?.code;
-  if (refusal === 'ERASURE_PARAM_UNKNOWN') return 'transient';
   const status = e?.response?.status;
   if (status && status >= 400 && status < 500 && status !== 408 && status !== 429) {
     return 'permanent';

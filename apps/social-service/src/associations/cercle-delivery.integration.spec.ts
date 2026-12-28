@@ -10,6 +10,7 @@
  *
  * Everything happens in a throwaway schema, dropped at the end.
  */
+import { createHash } from 'node:crypto';
 import { AxiosError } from 'axios';
 import { Client } from 'pg';
 import { of } from 'rxjs';
@@ -18,10 +19,14 @@ import { WebhookDelivery } from './entities/webhook-delivery.entity';
 import { ProductsService } from './products.service';
 import { takeLogged } from '../common/testing/integration-log-guard.it-fixture';
 import {
+  ACCOUNT_ERASED_SQL,
+  DIGEST_SQL,
+  ERASURE_ACCOUNT_LOCK_SQL,
   ERASURE_ROW_STATEMENTS,
-  DELETED_ACCOUNT,
   MOVE_OWED_CERCLE_DELIVERIES_SQL,
+  eraseSocialRows,
   erasureParams,
+  type ErasureDb,
 } from '../internal/account-erasure';
 
 const URL = process.env.SOCIAL_IT_DATABASE_URL;
@@ -112,6 +117,17 @@ maybe('Cercle deliveries against PostgreSQL', () => {
       "erasedAt" timestamptz,
       "createdAt" timestamp NOT NULL DEFAULT now()
     )`);
+    // The two tables of core's side that the erasure fact reads (the shared database holds both).
+    await ds.query(`CREATE TABLE account_erasure_jobs (
+      id serial PRIMARY KEY,
+      "subjectId" varchar NOT NULL,
+      service varchar NOT NULL DEFAULT 'social',
+      "requestedAt" timestamptz NOT NULL DEFAULT now(),
+      "completedAt" timestamptz
+    )`);
+    await ds.query(
+      `CREATE TABLE users (id varchar PRIMARY KEY, "createdAt" timestamp NOT NULL DEFAULT now())`
+    );
     repo = ds.getRepository(WebhookDelivery);
   });
 
@@ -122,6 +138,8 @@ maybe('Cercle deliveries against PostgreSQL', () => {
   });
 
   beforeEach(async () => {
+    await ds.query('DELETE FROM account_erasure_jobs');
+    await ds.query('DELETE FROM users');
     await ds.query('DELETE FROM webhook_deliveries');
     answers = {};
     sentFor = {};
@@ -272,60 +290,6 @@ maybe('Cercle deliveries against PostgreSQL', () => {
       /^\[CERCLE\] delivery .* intent=pi_3Gone0000…: the Cercle CREDITED it, but its row was deleted meanwhile - a credit landed with no record here$/
     );
   });
-  it('the Alumni merge into an ERASED target: the moved rows are closed too, none stays live under a dead account', async () => {
-    const past = new Date(Date.now() - HOUR);
-    const owed = await insert({
-      userId: 'dup-erased',
-      paymentIntentId: 'pi_e_owed',
-      status: 'pending',
-    });
-    const parked = await insert({
-      userId: 'dup-erased',
-      paymentIntentId: 'pi_e_parked',
-      status: 'parked',
-      nextAttemptAt: new Date(Date.now() + HOUR),
-    });
-    const exhausted = await insert({
-      userId: 'dup-erased',
-      paymentIntentId: 'pi_e_failed',
-      status: 'failed',
-      nextAttemptAt: null,
-    });
-    const retryDue = await insert({
-      userId: 'dup-erased',
-      paymentIntentId: 'pi_e_due',
-      status: 'failed',
-      nextAttemptAt: past,
-    });
-    // A row a LATE plain move left under the erased successor, never stamped: a retry closes it.
-    const lateUnstamped = await insert({
-      userId: 'target-erased',
-      paymentIntentId: 'pi_e_late',
-      status: 'parked',
-      nextAttemptAt: new Date(Date.now() + HOUR),
-    });
-    const erase = () =>
-      ds.transaction(async (m) => {
-        await m.query(MOVE_OWED_CERCLE_DELIVERIES_SQL, ['dup-erased', 'target-erased']);
-        const [stmt] = ERASURE_ROW_STATEMENTS.filter((st) => st.label === 'webhook_deliveries');
-        await m.query(stmt.sql, erasureParams(stmt, 'target-erased'));
-      });
-    await erase();
-    const row = (id: string) => repo.findOneByOrFail({ id });
-    // Final rows are anonymised now; a park is closed as a failure.
-    expect((await row(parked)).userId).toBe(DELETED_ACCOUNT);
-    expect((await row(parked)).status).toBe('failed');
-    expect((await row(exhausted)).userId).toBe(DELETED_ACCOUNT);
-    expect((await row(lateUnstamped)).userId).toBe(DELETED_ACCOUNT);
-    // Rows still owed are stamped erased and wait for the send that settles them (as the target's own).
-    expect((await row(owed)).userId).toBe('target-erased');
-    expect((await row(owed)).erasedAt).not.toBeNull();
-    expect((await row(retryDue)).erasedAt).not.toBeNull();
-    // Idempotent: a replay finds nothing more to move or close.
-    await erase();
-    expect((await row(owed)).userId).toBe('target-erased');
-  });
-
   it("the Alumni merge: the duplicate's erasure moves its owed top-ups to the target, then anonymises", async () => {
     const past = new Date(Date.now() - HOUR);
     // Never reached Le Cercle (refused there, on its ladder): the money the defect lost.
@@ -494,5 +458,150 @@ maybe('Cercle deliveries against PostgreSQL', () => {
       'warn',
       /^\[CERCLE\] sweep sent a queued delivery nobody was sending: .* intent=pi_live -> delivered$/
     );
+  });
+  describe('the Alumni merge into an account whose erasure races the move (one transaction, one lock)', () => {
+    const sha = (subject: string) => `sha256:${createHash('sha256').update(subject).digest('hex')}`;
+    /** Social's erasure against the real tables the move touches; the rest of its statements are no-ops here. */
+    const portOn = (m: { query: (sql: string, p?: unknown[]) => Promise<unknown> }): ErasureDb => {
+      const [anonymise] = ERASURE_ROW_STATEMENTS.filter((st) => st.label === 'webhook_deliveries');
+      const live = new Set([
+        ERASURE_ACCOUNT_LOCK_SQL,
+        ACCOUNT_ERASED_SQL,
+        MOVE_OWED_CERCLE_DELIVERIES_SQL,
+        anonymise.sql,
+      ]);
+      return {
+        read: async <T>(sql: string, params: unknown[]) =>
+          live.has(sql) ? ((await m.query(sql, params)) as T[]) : [],
+        write: async (sql: string, params: unknown[]) => {
+          if (!live.has(sql)) return 0;
+          const res = (await m.query(sql, params)) as unknown;
+          return Array.isArray(res) ? (res[1] as number) : 0;
+        },
+      };
+    };
+    const eraseOn = (account: string, successor: string | null = null) =>
+      ds.transaction((m) => eraseSocialRows(portOn(m), account, successor));
+    const requestErasureOf = (subject: string, over: { completed?: boolean } = {}) =>
+      ds.query(
+        `INSERT INTO account_erasure_jobs ("subjectId", "requestedAt", "completedAt")
+         VALUES ($1, now() - interval '1 hour', $2)`,
+        [over.completed ? sha(subject) : subject, over.completed ? new Date() : null]
+      );
+    const owedRows = async () => ({
+      pending: await insert({ userId: 'dup', paymentIntentId: 'pi_x_owed', status: 'pending' }),
+      parked: await insert({
+        userId: 'dup',
+        paymentIntentId: 'pi_x_parked',
+        status: 'parked',
+        nextAttemptAt: new Date(Date.now() + HOUR),
+      }),
+    });
+    const row = (id: string) => repo.findOneByOrFail({ id });
+
+    it("the digest the fact reads equals core's (the contract vector)", async () => {
+      const [{ d }] = await ds.query(`SELECT ${DIGEST_SQL.replace('$1', "'abc'")} AS d`);
+      expect(d).toBe('sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad');
+    });
+
+    it('T erased BEFORE the move (a pending job): what moves is closed in the same transaction', async () => {
+      await requestErasureOf('target');
+      const { pending, parked } = await owedRows();
+      await eraseOn('dup', 'target');
+      expect((await row(parked)).userId).toBe('[deleted]');
+      expect((await row(parked)).status).toBe('failed');
+      // Still owed: stamped, waits for the send that settles it, as the target\'s own would.
+      expect((await row(pending)).userId).toBe('target');
+      expect((await row(pending)).erasedAt).not.toBeNull();
+    });
+
+    it('T erased and COMPLETED, no account since: closed too', async () => {
+      await requestErasureOf('target', { completed: true });
+      const { parked } = await owedRows();
+      await eraseOn('dup', 'target');
+      expect((await row(parked)).userId).toBe('[deleted]');
+    });
+
+    it('a person who RE-CREATED the account after its erasure is live: nothing is closed', async () => {
+      await requestErasureOf('target', { completed: true });
+      await ds.query(`INSERT INTO users (id) VALUES ('target')`);
+      const { pending, parked } = await owedRows();
+      await eraseOn('dup', 'target');
+      expect((await row(parked)).userId).toBe('target');
+      expect((await row(parked)).status).toBe('parked');
+      expect((await row(pending)).erasedAt).toBeNull();
+    });
+
+    it('a target with no account row that never asked for erasure (never signed in) is live', async () => {
+      const { parked } = await owedRows();
+      await eraseOn('dup', 'target');
+      expect((await row(parked)).userId).toBe('target');
+      expect((await row(parked)).status).toBe('parked');
+    });
+
+    it("a subject that is not its account's id (D54 broken), live: untouched", async () => {
+      await ds.query(`INSERT INTO users (id) VALUES ('canari-id')`);
+      const { parked } = await owedRows();
+      await eraseOn('dup', 'subject-x');
+      expect((await row(parked)).userId).toBe('subject-x');
+      expect((await row(parked)).status).toBe('parked');
+    });
+
+    it("the move FIRST, the target's own pass waiting on its lock: the pass closes the moved rows", async () => {
+      const { pending, parked } = await owedRows();
+      let release!: () => void;
+      let moved!: () => void;
+      const hasMoved = new Promise<void>((r) => (moved = r));
+      const gate = new Promise<void>((r) => (release = r));
+      const move = ds.transaction(async (m) => {
+        await eraseSocialRows(portOn(m), 'dup', 'target');
+        moved();
+        await gate;
+      });
+      await hasMoved;
+      // T's erasure is requested while the move is uncommitted, then its pass starts and must WAIT.
+      await requestErasureOf('target');
+      const pass = eraseOn('target');
+      let waiting = 0;
+      for (let i = 0; i < 2000 && waiting === 0; i++) {
+        [{ waiting }] = await ds.query(
+          `SELECT count(*)::int AS waiting FROM pg_locks WHERE locktype = 'advisory' AND NOT granted`
+        );
+        if (waiting === 0) await new Promise((r) => setImmediate(r));
+      }
+      expect(waiting).toBeGreaterThan(0);
+      release();
+      await Promise.all([move, pass]);
+      expect((await row(parked)).userId).toBe('[deleted]');
+      expect((await row(pending)).erasedAt).not.toBeNull();
+    });
+
+    it("the target's pass FIRST, the move waiting on its lock: the move reads T as erased and closes its own rows", async () => {
+      await requestErasureOf('target');
+      const { pending, parked } = await owedRows();
+      let release!: () => void;
+      let passed!: () => void;
+      const hasPassed = new Promise<void>((r) => (passed = r));
+      const gate = new Promise<void>((r) => (release = r));
+      const pass = ds.transaction(async (m) => {
+        await eraseSocialRows(portOn(m), 'target');
+        passed();
+        await gate;
+      });
+      await hasPassed;
+      const move = eraseOn('dup', 'target');
+      let waiting = 0;
+      for (let i = 0; i < 2000 && waiting === 0; i++) {
+        [{ waiting }] = await ds.query(
+          `SELECT count(*)::int AS waiting FROM pg_locks WHERE locktype = 'advisory' AND NOT granted`
+        );
+        if (waiting === 0) await new Promise((r) => setImmediate(r));
+      }
+      expect(waiting).toBeGreaterThan(0);
+      release();
+      await Promise.all([pass, move]);
+      expect((await row(parked)).userId).toBe('[deleted]');
+      expect((await row(pending)).erasedAt).not.toBeNull();
+    });
   });
 });

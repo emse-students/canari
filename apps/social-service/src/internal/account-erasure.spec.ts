@@ -1,5 +1,11 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { Logger } from '@nestjs/common';
 import {
+  ACCOUNT_ERASED_SQL,
+  DIGEST_SQL,
+  ERASURE_ACCOUNT_LOCK_SQL,
+  erasureParams,
   jsonStringLikePattern,
   mentionLikePattern,
   scrubComments,
@@ -13,8 +19,6 @@ import {
   ERASURE_CARTE_SPACES_LOCK_SQL,
   ERASURE_CARTES_LOCK_SQL,
   MOVE_OWED_CERCLE_DELIVERIES_SQL,
-  erasureParams,
-  erasureSuccessorErased,
   ERASED_DELIVERY_FINAL,
   CLOSE_ALL_ERASED_DELIVERIES_SQL,
   CLOSE_ERASED_DELIVERY_SQL,
@@ -345,37 +349,62 @@ describe('eraseSocialRows - the owed Le Cercle top-ups of a merged duplicate (D5
     expect(result.counts.webhook_deliveries_moved).toBe(2);
   });
 
-  it('an ERASED successor: the full webhook_deliveries erasure runs on it, AFTER the move, stamping every row', async () => {
+  /** A port whose `ACCOUNT_ERASED_SQL` read answers `erased`. */
+  const withFact = (erased: boolean) => {
     const { db, calls } = recorder();
-    const result = await eraseSocialRows(db, 'dup', 'target', true);
-    const move = calls.findIndex((c) => c.sql === MOVE_OWED_CERCLE_DELIVERIES_SQL);
+    const read = db.read;
+    db.read = (async (sql: string, params: unknown[]) =>
+      sql === ACCOUNT_ERASED_SQL
+        ? (calls.push({ sql, params }), [{ erased }])
+        : read(sql, params)) as typeof db.read;
+    return { db, calls };
+  };
+
+  it('takes the account locks FIRST, sorted, for the erased account and its successor', async () => {
+    const { db, calls } = withFact(false);
+    await eraseSocialRows(db, 'zeta', 'alpha');
+    expect(calls.slice(0, 2)).toEqual([
+      { sql: ERASURE_ACCOUNT_LOCK_SQL, params: ['alpha'] },
+      { sql: ERASURE_ACCOUNT_LOCK_SQL, params: ['zeta'] },
+    ]);
+    const plain = recorder();
+    await eraseSocialRows(plain.db, 'solo');
+    expect(plain.calls[0]).toEqual({ sql: ERASURE_ACCOUNT_LOCK_SQL, params: ['solo'] });
+  });
+
+  it('an ERASED successor (read from the database under the lock): the full webhook_deliveries erasure runs on it AFTER the move, in the same transaction', async () => {
+    const { db, calls } = withFact(true);
+    const result = await eraseSocialRows(db, 'dup', 'target');
+    const sqls = calls.map((c) => c.sql);
+    const move = sqls.indexOf(MOVE_OWED_CERCLE_DELIVERIES_SQL);
+    const fact = sqls.indexOf(ACCOUNT_ERASED_SQL);
     const closes = calls
       .map((c, i) => ({ c, i }))
       .filter(({ c }) => c.sql === anonymise.sql && c.params[0] === 'target');
-    expect(move).toBeGreaterThanOrEqual(0);
+    expect(sqls.indexOf(ERASURE_ACCOUNT_LOCK_SQL)).toBeLessThan(fact);
+    expect(fact).toBeGreaterThan(move);
     expect(closes).toHaveLength(1);
-    expect(closes[0].i).toBeGreaterThan(move);
+    expect(closes[0].i).toBeGreaterThan(fact);
     expect(closes[0].c.params).toEqual(erasureParams(anonymise, 'target'));
-    // The statement stamps `erasedAt` on every row it matches: a retry closes what a late move left.
+    // The statement stamps `erasedAt` on every row it matches (it does not filter on a stamp).
     expect(anonymise.sql).toContain('"erasedAt" = COALESCE("erasedAt", now())');
+    expect(calls[fact].params).toEqual(['target']);
     expect(result.counts.webhook_deliveries_moved).toBe(2);
   });
 
-  it('a LIVE successor: the plain move and no close', async () => {
-    const { db, calls } = recorder();
-    await eraseSocialRows(db, 'dup', 'target', false);
-    const sqls = calls.map((c) => c.sql);
-    expect(sqls).toContain(MOVE_OWED_CERCLE_DELIVERIES_SQL);
+  it('a LIVE successor: the plain move and nothing closed under it', async () => {
+    const { db, calls } = withFact(false);
+    await eraseSocialRows(db, 'dup', 'target');
     expect(calls.some((c) => c.sql === anonymise.sql && c.params[0] === 'target')).toBe(false);
   });
 
-  it('parses the successorErased parameter: absent false, exactly 1 true, anything else or without a successor refused', () => {
-    expect(erasureSuccessorErased('t', undefined)).toBe(false);
-    expect(erasureSuccessorErased(null, undefined)).toBe(false);
-    expect(erasureSuccessorErased('t', '1')).toBe(true);
-    expect(erasureSuccessorErased('t', 'true')).toBeUndefined();
-    expect(erasureSuccessorErased('t', ['1'])).toBeUndefined();
-    expect(erasureSuccessorErased(null, '1')).toBeUndefined();
+  it("reads the erasure the way the contract says: the digest is the contract's, and an erasure is pending-or-completed-and-no-newer-account", () => {
+    const contract = JSON.parse(
+      readFileSync(join(__dirname, '../../../../libs/contracts/account-erasure-fact.json'), 'utf8')
+    ) as { digestSql: string };
+    expect(DIGEST_SQL).toBe(contract.digestSql.replace('{subject}', '$1'));
+    expect(ACCOUNT_ERASED_SQL).toContain('"completedAt" IS NULL');
+    expect(ACCOUNT_ERASED_SQL).toContain('u."createdAt" >= last_request.at');
   });
 
   it('moves nothing for an erasure that names no successor', async () => {
@@ -592,7 +621,6 @@ describe('InternalController.deleteUserData', () => {
     await expect(controller.deleteUserData('erased', SECRET)).resolves.toEqual({
       ok: true,
       successor: null,
-      successorErased: false,
       webhookDeliveriesMoved: 0,
     });
 
