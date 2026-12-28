@@ -633,14 +633,10 @@ reassigned) is announced by the admin action that made it, with the same two not
   active manager) are told for every cause through `event_proposed` / `event_pending_coorganiser`
   (`meta.reason`). The organiser and partners are told for a date move and a partner joining only: the other causes
   have no party sentence yet (a new notification type costs a native table entry on each platform), they log instead.
-- **Left out:** the web UI's one-line-per-slice view (the API returns `slices`), and a per-slice decision of a moved
-  session.
-- **Measured** (`event-slices.explain.integration.spec.ts`, PostgreSQL 18, synthetic seed of 20 000 events, 400
-  associations, 6 000 users, 15 000 memberships, 1 000 co-organised; no production figure is claimed): the backfill
-  took 4.8 s and wrote 25 674 decisions. The signed-in agenda went 1.6 s to 2.6 s for a viewer whose window holds
-  about 5 800 events (the decisions are read by index, never a scan); the anonymous selection behind the `.ics` 0.44 s;
-  the validators' queue 1.0 s against 2 ms for the status-only baseline, which was blind to the slices. Plans:
-  `EVENT_SLICES_EXPLAIN=1 SOCIAL_IT_DATABASE_URL=... bun run test -- event-slices.explain`.
+- **Left out:** the web view of one line per slice (the API returns `slices`).
+- **Measured** (`event-slices.explain.integration.spec.ts`, `EVENT_SLICES_EXPLAIN=1`; synthetic seed of 20 000
+  events, no production figure): backfill 4.8 s; signed-in agenda 1.6 s before, 2.6 s after; anonymous selection and
+  `.ics` 0.44 s; validators' queue 1.0 s. The decisions are read by index, never scanned.
 
 ## 5. Partnerships - co-organised events (D5)
 
