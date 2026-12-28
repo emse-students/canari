@@ -9,7 +9,8 @@
 -- 2026-12-22 a read-only count on production found no row with `wakeVersion >= 1` and `wakeCapable`
 -- false, so the boolean never carried a fact `wakeVersion` lacks.
 --
--- COUNT BEFORE (read-only, on the estate about to run it; it must be 0, else stop):
+-- COUNT BEFORE (read-only, on the estate about to run it; it must be 0, else stop). SETTLED: the
+-- lead's production reading of 2026-12-28 was 0, and dev's was 0, so this step is done:
 --   SELECT count(*) FROM push_token WHERE "wakeVersion" >= 1 AND "wakeCapable" = false;
 --
 -- WHY IT IS SAFE NOW. Step 2 (#5358) is an ancestor of `prod-released` (`v1.12.4`), and dev serves
