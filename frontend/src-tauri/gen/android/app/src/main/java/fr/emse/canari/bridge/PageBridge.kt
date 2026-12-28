@@ -98,6 +98,13 @@ const val RINGER_EVENT = "canari:ringer"
 fun answerScript(id: Int, nonce: Int, value: Boolean): String =
     "window.__canariBridgeAnswer&&window.__canariBridgeAnswer($id,$nonce,$value);"
 
+/** What `canariWakes.begin` answers when the session cannot be begun: the page sends no proof. */
+const val WAKE_SESSION_NONE = -1L
+
+/** The answer to `canariWakes.begin()`: the foreground session number (a plain integer, never quoted). */
+fun answerScript(id: Int, nonce: Int, value: Long): String =
+    "window.__canariBridgeAnswer&&window.__canariBridgeAnswer($id,$nonce,$value);"
+
 /**
  * The same answer for a request whose reply is TEXT (`canariProcessExit.take`). The value is a JSON
  * string literal ([JSONObject.quote]: quotes, backslashes and the line separators are escaped), never

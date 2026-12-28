@@ -37,6 +37,7 @@ import com.google.firebase.messaging.FirebaseMessaging
 import fr.emse.canari.bridge.BRIDGE_PORT
 import fr.emse.canari.bridge.PageBridgeCall
 import fr.emse.canari.bridge.PageBridgeMessage
+import fr.emse.canari.bridge.WAKE_SESSION_NONE
 import fr.emse.canari.bridge.answerScript
 import fr.emse.canari.bridge.matchesSignature
 import fr.emse.canari.bridge.pageBridgeMessageAccepted
@@ -439,7 +440,6 @@ class MainActivity : TauriActivity() {
         liveWebView = webView
         pageWebView = webView
         pushForeground(isInForeground)
-        webView.addJavascriptInterface(WakeSessionBridge(), "canariWakes")
         // The six chrome-and-call bridges: ONE web message listener from the app's own origin only
         // (the page API is unchanged, `assets/canari-bridges.js`). `canariCall` is exposed only when the
         // page reads its absence as a build that lost the declaration.
@@ -482,7 +482,7 @@ class MainActivity : TauriActivity() {
         Log.i("MainActivity", "page bridges: web message listener=$listener, document start script=$documentStart, call service=${callBridge != null}") // log-safe: three booleans
         if (!listener || !documentStart) {
             secureWithoutBridges("the WebView lacks a feature the bridges need")
-            Log.e("MainActivity", "page bridges: this WebView lacks a feature they need (listener=$listener, documentStart=$documentStart) - canariTheme, canariGestures, canariBack, canariAudio, canariOrientation, canariIme, canariPrivacyScreen, canariCamera, canariDeviceLock, canariDeepLink, canariProcessExit and canariCall are NOT registered") // log-safe: two booleans
+            Log.e("MainActivity", "page bridges: this WebView lacks a feature they need (listener=$listener, documentStart=$documentStart) - canariTheme, canariGestures, canariBack, canariAudio, canariOrientation, canariIme, canariPrivacyScreen, canariCamera, canariDeviceLock, canariDeepLink, canariProcessExit, canariWakes and canariCall are NOT registered") // log-safe: two booleans
             return
         }
         val source = try {
@@ -502,7 +502,7 @@ class MainActivity : TauriActivity() {
         val names = mutableListOf(
             "canariTheme", "canariGestures", "canariBack", "canariAudio", "canariOrientation",
             "canariIme", "canariPrivacyScreen", "canariCamera", "canariDeviceLock",
-            "canariDeepLink", "canariProcessExit",
+            "canariDeepLink", "canariProcessExit", "canariWakes",
         )
         if (callBridge != null) names += "canariCall"
         WebViewCompat.addDocumentStartJavaScript(webView, pageBridgeScript(source, names), origins)
@@ -595,6 +595,11 @@ class MainActivity : TauriActivity() {
                     Log.d("MainActivity", "canariProcessExit: acknowledged by the page, no verdict left to hand out")
                     (application as? CanariApplication)?.acknowledgePreviousProcessExit()
                 }
+                else -> return false
+            }
+            "canariWakes" -> when (c.method) {
+                "begin" -> wakeSessionBridge.begin(c.id ?: return false, c.nonce ?: return false)
+                "proven" -> wakeSessionBridge.proven(c.int(0)?.toLong() ?: return false, c.id ?: return false, c.nonce ?: return false)
                 else -> return false
             }
             "canariAudio" -> when (c.method) {
@@ -1161,40 +1166,89 @@ class MainActivity : TauriActivity() {
          */
         private val begunHold = java.util.concurrent.atomic.AtomicReference<Pair<Long, Long>?>(null)
 
-        @JavascriptInterface
-        fun begin(): Long {
+        /**
+         * `canariWakes.begin()` (a Promise on the page): the session number is read HERE, on the UI thread
+         * that received the message, and the page awaits the answer before it sends its registration, so
+         * the begin always precedes the registration. The hold sequence is a SharedPreferences read, so it
+         * runs off the UI thread. A read that fails answers [WAKE_SESSION_NONE]: the page then sends no
+         * proof and the wake stays held for its replay (never a hang).
+         */
+        fun begin(id: Int, nonce: Int) {
             val sessionCount = foregroundSession.get()
-            val seqCount = HeldFrameWorker.holdSeq(applicationContext)
-            begunHold.updateAndGet { it?.takeIf { (session, _) -> session == sessionCount } ?: (sessionCount to seqCount) }
-            Log.d("MainActivity", "canariWakes.begin: session=$sessionCount holdSeq=$seqCount") // log-safe: two counters
-            return sessionCount
+            Log.d("MainActivity", "canariWakes.begin: asked, session=$sessionCount, reading the hold sequence off the UI thread") // log-safe: a session counter, no content
+            val appContext = applicationContext
+            val answerNone = { why: String ->
+                Log.e("MainActivity", "canariWakes.begin: $why, answered none - the held wakes stay held") // log-safe: a fixed reason
+                runOnPage(answerScript(id, nonce, WAKE_SESSION_NONE), "canariWakes.begin request $id")
+            }
+            try {
+                bridgeIo.execute {
+                    val seqCount = try {
+                        HeldFrameWorker.holdSeq(appContext)
+                    } catch (e: Exception) {
+                        Log.e("MainActivity", "canariWakes.begin: the hold sequence could not be read: ${e.javaClass.simpleName}") // log-safe: class name only
+                        null
+                    }
+                    if (seqCount == null) {
+                        runOnUiThread { answerNone("the hold sequence is unreadable") }
+                        return@execute
+                    }
+                    begunHold.updateAndGet { it?.takeIf { (session, _) -> session == sessionCount } ?: (sessionCount to seqCount) }
+                    Log.d("MainActivity", "canariWakes.begin: session=$sessionCount holdSeq=$seqCount") // log-safe: two counters
+                    runOnUiThread { runOnPage(answerScript(id, nonce, sessionCount), "canariWakes.begin request $id") }
+                }
+            } catch (e: java.util.concurrent.RejectedExecutionException) {
+                answerNone("the read could not be scheduled")
+            }
         }
 
-        @JavascriptInterface
-        fun proven(begun: Long): Boolean = try {
-            val unlocked = !(getSystemService(KEYGUARD_SERVICE) as android.app.KeyguardManager).isDeviceLocked
-            val ok = HeldFrames.sessionProven(begun, foregroundSession.get(), isInForeground, unlocked)
-            val beforeSeq = begunHold.get()?.takeIf { (session, _) -> session == begun }?.second
-            Log.d("MainActivity", "canariWakes.proven: begun=$begun current=${foregroundSession.get()} foreground=$isInForeground unlocked=$unlocked beforeSeq=$beforeSeq -> $ok") // log-safe: counters and booleans
-            if (ok && beforeSeq == null) {
-                Log.e("MainActivity", "canariWakes.proven: no begin() recorded for this session - the held wakes stay held")
+        /**
+         * `canariWakes.proven(begun)` (a Promise<boolean> on the page): the keyguard binder call runs off
+         * the UI thread like [answerDeviceLock], and the session, [isInForeground] and the verdict are read
+         * on the UI thread that delivers the answer, so a pause during the read answers false. A failure
+         * answers false (the wakes stay held), so the Promise never hangs.
+         */
+        fun proven(begun: Long, id: Int, nonce: Int) {
+            Log.d("MainActivity", "canariWakes.proven: asked for session $begun, reading the keyguard off the UI thread") // log-safe: a session counter, no content
+            val appContext = applicationContext
+            val answerFalse = { why: String ->
+                Log.e("MainActivity", "canariWakes.proven: $why - the held wakes stay held") // log-safe: a fixed reason
+                runOnPage(answerScript(id, nonce, false), "canariWakes.proven request $id")
             }
-            if (ok && beforeSeq != null) {
-                val appContext = applicationContext
-                Thread({
-                    try {
-                        HeldFrameWorker.sessionProven(appContext, beforeSeq)
-                    } catch (e: Exception) {
-                        Log.e("MainActivity", "canariWakes.proven: the held envelope wakes were not settled: ${e.javaClass.simpleName}") // log-safe: class name only
+            try {
+                bridgeIo.execute {
+                    val unlocked = deviceUnlocked()
+                    runOnUiThread {
+                        try {
+                            val ok = HeldFrames.sessionProven(begun, foregroundSession.get(), isInForeground, unlocked)
+                            val beforeSeq = begunHold.get()?.takeIf { (session, _) -> session == begun }?.second
+                            Log.d("MainActivity", "canariWakes.proven: begun=$begun current=${foregroundSession.get()} foreground=$isInForeground unlocked=$unlocked beforeSeq=$beforeSeq -> $ok") // log-safe: counters and booleans
+                            if (ok && beforeSeq == null) {
+                                Log.e("MainActivity", "canariWakes.proven: no begin() recorded for this session - the held wakes stay held")
+                            }
+                            if (ok && beforeSeq != null) {
+                                bridgeIo.execute {
+                                    try {
+                                        HeldFrameWorker.sessionProven(appContext, beforeSeq)
+                                    } catch (e: Exception) {
+                                        Log.e("MainActivity", "canariWakes.proven: the held envelope wakes were not settled: ${e.javaClass.simpleName}") // log-safe: class name only
+                                    }
+                                }
+                            }
+                            runOnPage(answerScript(id, nonce, ok), "canariWakes.proven request $id")
+                        } catch (e: Exception) {
+                            answerFalse("the proof could not be read: ${e.javaClass.simpleName}") // log-safe: class name only
+                        }
                     }
-                }, "canari-held-frames-proven").start()
+                }
+            } catch (e: java.util.concurrent.RejectedExecutionException) {
+                answerFalse("the read could not be scheduled")
             }
-            ok
-        } catch (e: Exception) {
-            Log.e("MainActivity", "canariWakes.proven: the proof could not be read - the held wakes stay held: ${e.javaClass.simpleName}") // log-safe: class name only
-            false
         }
     }
+
+    /** The one [WakeSessionBridge]: its `begunHold` must survive between `begin` and `proven`. */
+    private val wakeSessionBridge by lazy { WakeSessionBridge() }
 
     /**
      * THE STATUS AND NAVIGATION BAR ICONS FOLLOW THE PAGE'S THEME, AND THE PAGE IS THE ONLY THING

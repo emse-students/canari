@@ -26,12 +26,14 @@ vi.mock('$lib/stores/toast.svelte', () => ({ showToast: vi.fn() }));
 import { startPushService } from './PushNotificationService';
 
 describe('startPushService - the wake session proof', () => {
-  const begin = vi.fn(() => 7);
-  const proven = vi.fn(() => true);
+  const begin = vi.fn(() => Promise.resolve(7));
+  const proven = vi.fn(() => Promise.resolve(true));
 
   beforeEach(() => {
     sessionStorage.clear();
     vi.clearAllMocks();
+    begin.mockImplementation(() => Promise.resolve(7));
+    proven.mockImplementation(() => Promise.resolve(true));
     osPlatformStub.mockReturnValue('android');
     (window as unknown as { canariWakes?: unknown }).canariWakes = { begin, proven };
     globalThis.fetch = vi.fn().mockImplementation(async () => Response.json({ pushSecret: 's' }));
@@ -75,6 +77,50 @@ describe('startPushService - the wake session proof', () => {
     await startPushService('https://api', JWT_AUTH, 'dev-2');
     expect(proven).not.toHaveBeenCalled();
     expect(warn.mock.calls.some((c) => String(c[0]).includes('canariWakes is absent'))).toBe(true);
+    warn.mockRestore();
+  });
+
+  it('the begin is AWAITED before the registration goes out (the answer carries the session)', async () => {
+    const order: string[] = [];
+    begin.mockImplementation(async () => {
+      await Promise.resolve();
+      order.push('begin answered');
+      return 7;
+    });
+    globalThis.fetch = vi.fn().mockImplementation(async () => {
+      order.push('registration sent');
+      return Response.json({ pushSecret: 's' });
+    });
+    await startPushService('https://api', JWT_AUTH, 'dev-3');
+    expect(order).toEqual(['begin answered', 'registration sent']);
+    expect(proven).toHaveBeenCalledWith(7);
+  });
+
+  it('a begin the shell could not answer (-1) or that rejects sends no proof, and says so', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    begin.mockImplementation(() => Promise.resolve(-1));
+    await startPushService('https://api', JWT_AUTH, 'dev-4');
+    expect(globalThis.fetch).toHaveBeenCalled();
+    expect(proven).not.toHaveBeenCalled();
+    expect(warn.mock.calls.some((c) => String(c[0]).includes('answered -1'))).toBe(true);
+
+    begin.mockImplementation(() => Promise.reject(new Error('the page is going away')));
+    await startPushService('https://api', JWT_AUTH, 'dev-5');
+    expect(proven).not.toHaveBeenCalled();
+    expect(warn.mock.calls.some((c) => String(c[0]).includes('canariWakes.begin failed'))).toBe(
+      true
+    );
+    warn.mockRestore();
+  });
+
+  it('a rejected proof leaves the wake held, said', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    proven.mockImplementation(() => Promise.reject(new Error('the page is going away')));
+    await startPushService('https://api', JWT_AUTH, 'dev-6');
+    expect(proven).toHaveBeenCalled();
+    expect(warn.mock.calls.some((c) => String(c[0]).includes('canariWakes.proven failed'))).toBe(
+      true
+    );
     warn.mockRestore();
   });
 });
