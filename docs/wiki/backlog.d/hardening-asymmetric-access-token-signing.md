@@ -12,6 +12,6 @@ Left, and date-gated:
   stored right before the `1.12.5` stable is cut: a server-only release does not render the environment, so the
   values must be in place first. The removal date below is then one week after that deploy, not a fixed 2027-01-07.
 - **Remove the HS256 window** from every verifier one week after that production deploy (not before 2027-01-07)
-  ([legacy-compatibility](../legacy-compatibility.md#access-tokens-signed-hs256-2026-12-24-window-closed-by-the-lead-code-removed-from-2027-01-07)).
+  ([legacy-compatibility](../legacy-compatibility.md#access-tokens-signed-hs256-2026-12-24-code-removed-from-2027-01-07)).
   That ends the last read of `JWT_SECRET` in media-service, chat-gateway and call-service: drop the variable from their
   compose entries in the same change, so `JWT_SECRET` is core-service's alone (refresh tokens).
