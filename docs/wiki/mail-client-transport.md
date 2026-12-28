@@ -2759,6 +2759,8 @@ means the resolver itself is not ready. (3) NEVER RESOLVED versus FLAPPING: ever
 failure says either "no lookup has succeeded since the process started" or "the last lookup succeeded
 N s ago". The verdict assumes the control host is a DNS name served by the embedded resolver: an IP literal (bracketed IPv6 included) or `localhost` is skipped and logged "no verdict" (`ControlVerdict::NotAName`). The control runs once, at start, so it adds no traffic and no log line per connect.
 
+**Both hops already resolve at request time (checked 2026-12-28, asserted by `mail-relay-route.test.mjs`):** nginx names the gateway through a variable under `resolver 127.0.0.11`, and the gateway's `dial_upstream_marking` looks the upstream up inside every dial and stores no address. So the "resolve at request time" design is already in place; the failure is the container's own resolver.
+
 **Root cause: not fixed here, deliberately.** The evidence (one deploy, read-only) shows the failure
 inside the container's resolver path only; nothing in the compose files or nginx of this repo sets a
 resolver, `dns`, `dns_search` or `ndots` for the gateway, so any change there would be a guess, and a
