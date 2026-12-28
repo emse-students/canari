@@ -183,6 +183,8 @@ interface Rig {
   passEndWaiters: Array<() => void>;
   /** Every line the queue logged. */
   logs: string[];
+  /** The abort signal each prepare was handed, in call order. */
+  prepareSignals: AbortSignal[];
 }
 
 function rig(
@@ -230,12 +232,14 @@ function rig(
     passesEnded: 0,
     passEndWaiters: [] as Array<() => void>,
     logs: [] as string[],
+    prepareSignals: [] as AbortSignal[],
   } as Rig;
   let n = 0;
   r.queue = new PublishQueue({
     store,
-    prepare: async (file, _onProgress, _signal, take) => {
+    prepare: async (file, _onProgress, signal, take) => {
       r.calls.push(`prepare:${file.name}`);
+      r.prepareSignals.push(signal);
       r.takes.push(take);
       const step = r.preparePlan.shift();
       if (step) await step();
@@ -1906,5 +1910,85 @@ describe('PublishQueue - an edit that adds media, and a comment with a picture (
       ['edit-1', 'edit', 'post-9'],
       ['comment-1', 'comment', 'post-9'],
     ]);
+  });
+});
+
+describe('PublishQueue - media N+1 is prepared while media N uploads', () => {
+  const refFor = (a: PublishUploadArgs): MediaRef => ({
+    type: 'image',
+    mediaId: `m-${a.fileName}`,
+    key: 'k',
+    iv: 'i',
+    mimeType: a.mimeType,
+    size: a.bytes.length,
+  });
+
+  it('starts preparing the next media before the current upload ends, ONE ahead, order kept', async () => {
+    const r = rig();
+    queuePost(r.store, 'post-1', 3);
+    let finish0!: () => void;
+    r.uploadPlan.push(
+      (a) =>
+        new Promise((resolve) => {
+          finish0 = () => resolve(refFor(a));
+        })
+    );
+    const done = r.queue.drain();
+    await settle();
+    // Upload of media 0 is still open: media 1 is already prepared, media 2 is NOT (one ahead).
+    expect(r.calls).toEqual(['prepare:p0.jpg', 'upload:p0.webp', 'prepare:p1.jpg']);
+    finish0();
+    await done;
+    expect(r.calls.filter((c) => c.startsWith('upload:'))).toEqual([
+      'upload:p0.webp',
+      'upload:p1.webp',
+      'upload:p2.webp',
+    ]);
+    // Each media is prepared exactly once, and the refs reach the create in the post's order.
+    expect(r.calls.filter((c) => c.startsWith('prepare:'))).toHaveLength(3);
+    expect(r.created[0].media.map((m) => m.mediaId.replace(/-\d+$/, ''))).toEqual([
+      'm-p0.webp',
+      'm-p1.webp',
+      'm-p2.webp',
+    ]);
+    expect(r.logs.some((l) => l.includes('media 2/3 prepared ahead'))).toBe(true);
+    expect(r.store.posts.size).toBe(0);
+  });
+
+  it('a Delete during the upload aborts the media prepared ahead and records nothing of it', async () => {
+    const r = rig();
+    queuePost(r.store, 'post-1', 2);
+    r.uploadPlan.push(
+      (a) =>
+        new Promise((_, reject) => {
+          a.transport.signal!.addEventListener('abort', () =>
+            reject(new UploadAbortedError('test'))
+          );
+          void settle().then(() => r.queue.remove('post-1'));
+        })
+    );
+    await r.queue.drain();
+    expect(r.prepareSignals).toHaveLength(2);
+    expect(r.prepareSignals[1].aborted).toBe(true);
+    expect(r.calls.filter((c) => c.startsWith('upload:'))).toEqual(['upload:p0.webp']);
+    expect(r.created).toHaveLength(0);
+    expect(r.store.files.has('post-1/1')).toBe(false);
+  });
+
+  it('a failure of the media prepared ahead is reported at ITS turn, once, and stops the post', async () => {
+    const r = rig();
+    queuePost(r.store, 'post-1', 2);
+    r.preparePlan.push(
+      async () => undefined,
+      async () => {
+        throw new VideoPrepareError('unreadable', 'cannot encode');
+      }
+    );
+    await r.queue.drain();
+    expect(r.calls.filter((c) => c.startsWith('prepare:'))).toHaveLength(2);
+    const stored = r.store.posts.get('post-1')!;
+    expect(stored.failure?.stage).toBe('mediaPrepare');
+    expect(stored.media[0].ref).toBeDefined();
+    expect(r.created).toHaveLength(0);
   });
 });

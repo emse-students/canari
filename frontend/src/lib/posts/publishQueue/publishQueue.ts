@@ -415,6 +415,15 @@ const STICKY_PHASES: ReadonlySet<PublishView['phase']> = new Set([
   'withdrawing',
 ]);
 
+/** One media being prepared while the one before it uploads. */
+interface PreparedAhead {
+  index: number;
+  result: Promise<
+    | { ok: true; made: Awaited<ReturnType<PublishQueueDeps['prepare']>>; ms: number }
+    | { ok: false; error: unknown }
+  >;
+}
+
 export class PublishQueue {
   private views = new Map<string, PublishView>();
   private current: { id: string; abort: AbortController } | null = null;
@@ -784,6 +793,12 @@ export class PublishQueue {
     let reel: { kind: 'reel'; durationMs: number } | null | undefined;
     const declare = async () =>
       reel === undefined ? (reel = await this.reelDeclaration(post)) : reel;
+    // The media prepared while the previous one uploads (`startAhead`), and its own abort: ended with
+    // the pass, so a Pause, a Delete or a failed upload leaves nothing preparing behind.
+    let ahead: PreparedAhead | null = null;
+    const aheadAbort = new AbortController();
+    const stopAhead = () => aheadAbort.abort();
+    abort.signal.addEventListener('abort', stopAhead, { once: true });
     try {
       await this.checkpoint(abort, post);
       // Before the first byte leaves, as the composer did: the server refuses a muted author's post
@@ -800,21 +815,26 @@ export class PublishQueue {
           stage = 'mediaPrepare';
           await this.checkpoint(abort, post);
           this.setView(post, { phase: 'preparing', index: i, fraction: share(0), step: 0 });
-          const original = await this.deps.store.readFile(post.id, i);
-          // Durations are logged only: the measurement the weak-network page quotes, never a bound.
-          const preparedAt = performance.now();
-          const made = await this.deps.prepare(
-            new File([original.bytes], original.name, { type: original.type }),
-            (f) => this.setView(post, { phase: 'preparing', index: i, step: f }),
-            abort.signal,
-            media.take
-          );
+          // Already prepared while the previous media went up (`startAhead`): its result, or its
+          // failure, is taken here so the failure is classified at the stage that owns it.
+          const ready = ahead?.index === i ? ahead : null;
+          if (ready) ahead = null;
+          const run = ready
+            ? await ready.result
+            : await this.prepareMedia(post, i, abort.signal, (f) =>
+                this.setView(post, { phase: 'preparing', index: i, step: f })
+              ).then(
+                (r) => ({ ok: true as const, ...r }),
+                (error: unknown) => ({ ok: false as const, error })
+              );
+          if (!run.ok) throw run.error;
+          const made = run.made;
           const prepared = made.file;
           file = { bytes: await prepared.arrayBuffer(), name: prepared.name, type: prepared.type };
           media.prepared = preparedShapeOf(made);
           if (!(await this.deps.store.update(post, { index: i, file }))) return 'gone';
           this.deps.log(
-            `[PUBLISH-QUEUE] ${post.id} media ${i + 1}/${post.media.length} prepared: ${media.type} ${media.size} -> ${file.type} ${file.bytes.byteLength} bytes in ${Math.round(performance.now() - preparedAt)} ms`
+            `[PUBLISH-QUEUE] ${post.id} media ${i + 1}/${post.media.length} prepared${ready ? ' ahead' : ''}: ${media.type} ${media.size} -> ${file.type} ${file.bytes.byteLength} bytes in ${run.ms} ms`
           );
         } else {
           file = await this.deps.store.readFile(post.id, i);
@@ -835,6 +855,9 @@ export class PublishQueue {
           if (media.uploadClass === 'archive') await this.handOverTake(post, 'not a reel');
         }
         this.setView(post, { phase: 'uploading', index: i, fraction: share(0), step: 0 });
+        // ONE media is prepared ahead, never more: memory stays bounded to the file being sent plus
+        // one prepared copy. Order and the one-by-one upload are untouched.
+        ahead = this.startAhead(post, i + 1, aheadAbort.signal, ahead);
         const uploadedAt = performance.now();
         const ref = await this.deps.upload({
           bytes: new Uint8Array(file.bytes),
@@ -946,8 +969,67 @@ export class PublishQueue {
       if (stage === 'createPost' && reelUploadExpired(error)) return this.uploadAgain(post);
       return this.failed(post, stage, error);
     } finally {
+      if (ahead) {
+        this.deps.log(
+          `[PUBLISH-QUEUE] ${post.id} prepared-ahead media ${ahead.index + 1} discarded`
+        );
+      }
+      stopAhead();
+      abort.signal.removeEventListener('abort', stopAhead);
       if (this.current?.abort === abort) this.current = null;
     }
+  }
+
+  /**
+   * Prepares media `index` of a post (no store write): the one preparation path, used in line and
+   * ahead. The duration is logged only - the measurement the weak-network page quotes, never a bound.
+   */
+  private async prepareMedia(
+    post: QueuedPost,
+    index: number,
+    signal: AbortSignal,
+    onProgress: (fraction: number) => void
+  ) {
+    this.deps.log(`[PUBLISH-QUEUE] ${post.id} preparing media ${index + 1}/${post.media.length}`);
+    const original = await this.deps.store.readFile(post.id, index);
+    const preparedAt = performance.now();
+    const made = await this.deps.prepare(
+      new File([original.bytes], original.name, { type: original.type }),
+      onProgress,
+      signal,
+      post.media[index].take
+    );
+    return { made, ms: Math.round(performance.now() - preparedAt) };
+  }
+
+  /**
+   * Starts preparing media `index` while the media before it uploads, unless it is absent, already
+   * prepared or sent, or one is already being prepared ahead. Its failure is KEPT in the result and
+   * thrown when the loop reaches that media (never an unhandled rejection, never a second
+   * classification path); it shows no progress, the view belongs to the upload.
+   */
+  private startAhead(
+    post: QueuedPost,
+    index: number,
+    signal: AbortSignal,
+    current: PreparedAhead | null
+  ): PreparedAhead | null {
+    if (current) return current;
+    const media = post.media[index];
+    if (!media || media.ref || media.prepared || signal.aborted) return null;
+    this.deps.log(
+      `[PUBLISH-QUEUE] ${post.id} preparing media ${index + 1} while the previous one uploads`
+    );
+    const result = this.prepareMedia(post, index, signal, () => {}).then(
+      (r) => ({ ok: true as const, ...r }),
+      (error: unknown) => {
+        this.deps.log(
+          `[PUBLISH-QUEUE] ${post.id} prepare-ahead of media ${index + 1} ended: ${error instanceof Error ? error.name : String(error)}; reported when its turn comes`
+        );
+        return { ok: false as const, error };
+      }
+    );
+    return { index, result };
   }
 
   /**

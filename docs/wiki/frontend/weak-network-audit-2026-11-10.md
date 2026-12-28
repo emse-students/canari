@@ -191,7 +191,7 @@ rate after the release.
 | C4 | Boot: `devices/<self>` read three times in series (`isDeviceRevoked`, `fetchPrekeyCount`, `listOwnPrekeys`), `register-device` between the 2nd and 3rd | the key-package publication path asks the server what it just learnt; MLS code, not touched in this pass | one read whose answer the publication path carries to its two later questions; or `register-device` answering the published count | 2 RTT |
 | C5 | Boot: per community `distribution-group` -> `members` -> `revoked-leaves` (3 levels, ~10 communities at once) | the key-group roster pass needs the group id, then the roster, then asks which leaves are revoked (`rosterReconcile.ts`) | a server bulk read, "my communities with their key-group refs and rosters", in ONE request; the salon rows already do not wait for it (F3, [community-open-budget](community-open-budget.md)) | 2 RTT and ~30 requests per boot |
 | C6 | Salon open: `members?presence=1` -> `distribution-group` -> `mls/send` x2 after the messages | the departure committer / seed path after the page | background, not on the paint path: left | - |
-| C7 | `users/batch` and `avatar-presence` fired in pairs for the same ids (271 and 568 in the owner's log) | two questions about one face, two endpoints | `users/batch` answers `hasPhoto` in each profile; `avatar-presence` remains for the faces with no profile read | 1 request per face batch |
+| C7 | `users/batch` and `avatar-presence` fired in pairs for the same ids (271 and 568 in the owner's log) | two questions about one face, two endpoints | REFUSED (owner, 2026-12-28: names never wait on MiGallery, the separate request stays): `users/batch` would answer `hasPhoto` in each profile; `avatar-presence` remains for the faces with no profile read | 1 request per face batch |
 | C8 | Feed form cards: `GET /api/forms/:id` + `/check` per card (~127 each in the owner's log) | one card, two reads, per form (`forms/api.ts:526`) | the post's feed row carries the form summary and the reader's answer state | 2 requests per card |
 
 ### 3.8 BUILT (2026-11-11) - C1, C2, C3 and the restore stop; C4, C7, C8 and `revoked-leaves` re-read
@@ -400,7 +400,7 @@ Also fixed in `requestGate.ts`: a needless spread (`unicorn/no-useless-spread`) 
 | 9 | C1, C2, C3 (bookings, Pour toi, association page) | **built** (1 RTT each, 3.8); C2's follow statuses **built 2026-12-02**; C3's slug read **built 2026-12-27** (section 3.9) | 1 RTT each |
 | 10 | History restore stops on the first transport failure mid-loop (section 4.2) | **built** (3.8) | N warn lines and N dead requests per drop |
 | 11 | `revoked-leaves` as a short server answer (section 4.3) | **built 2026-11-30** (`GET`, [legacy-compatibility](../legacy-compatibility.md)) | a tree-sized body per key group per session |
-| 12 | C7 (profile + photo in one read); C8 (form summary) is **built** (`forms/summaries`, #3958) | C7 designed | 1-2 requests per face batch / per form card |
+| 12 | C7 (REFUSED 2026-12-28, see 3.8); C8 (form summary) is **built** (`forms/summaries`, #3958) | C7 designed | 1-2 requests per face batch / per form card |
 
 **Expected boot after the built fixes, same bench:** 15 -> 11 serial levels (-3 for the status
 reads, -1 for the dismissed list), settle ~11.6 s -> ~9 s; on a ten-community account the status
