@@ -7,7 +7,7 @@ _Consolidated by chantier (owner decision, 14 December 2026): each section below
 ### The mail client for the school mailbox (Partage), in four lots (owner, 2026-11-27)
 
 
-The design, the decisions and every measurement are on [mail-client](../mail-client.md), the only copy. The four lots (transport, the Zimbra client, the screens, Android notifications) are built and shipped, and the production relay and `mail_mode` are on (`/api/version` reports `mail: on`). Nothing is left to BUILD here (2026-12-25): every section below is a reading (production, the owner or a phone), its decisive log line already in the build.
+The design, the decisions and every measurement are on [mail-client](../mail-client.md), the only copy. The four lots (transport, the Zimbra client, the screens, Android notifications) are built and shipped, and the production relay and `mail_mode` are on (`/api/version` reports `mail: on`). Nothing is left to BUILD here (2026-12-28): every section below is a reading (production, the owner or a phone), its decisive log line already in the build, and the school's own services are closed until 2027-01-04, so none can be taken before.
 
 ### The mail eligibility readings, owed once lot 1 and its claim ship: real MiConnect sign-ins and the "Activer le mail" button (lead, 2026-11-28)
 
@@ -35,7 +35,6 @@ mail sign-in's prefill.
    mailbox reads as a refused password (the remembered one forgotten, nothing said about the closure).
    The reading: one `AuthRequest` for an address on `etu.emse.fr` that has no mailbox, its fault code
    re-designed on a fact that does separate the two (a pull request, not a note). **The decisive line is built** (2026-12-25): the in-app log says `the AuthRequest was answered <code> (<kind>)` ([procedure](../mail-client-transport.md#d7---the-typed-errors)); what is left is the single sign-in.
-   re-designed on a fact that does separate the two (a pull request, not a note).
 
 The production reading closes the entry (production access: the lead).
 
@@ -44,14 +43,13 @@ The production reading closes the entry (production access: the lead).
 
 Owner asked 2026-12-14. The design is [mail-reactions](../mail-reactions.md) (formats, what the client
 receives, both sides). **Receiving, sending, "already sent is shown as sent and never sent twice" (1.11.1) and
-no new-mail notification for a reaction (page and Android native watch, [decision](../decisions/2026-12-17/mail-list-density-and-day-groups.md)) are built.** What is left:
+no new-mail notification for a reaction (page and Android native watch, [decision](../decisions/2026-12-17/mail-list-density-and-day-groups.md)) are built.** What is left (the reaction still counting in the server's unread number is kept on purpose, owner 2026-12-28, [mail-reactions](../mail-reactions.md#principles-and-refusals)):
 
 1. **The reads on a school mailbox, taken by the owner in production after the release** (owner, 2026-12-16: "Publie, je
    testerai en prod": no longer a gate on a stable, [decision](../decisions/2026-12-16/mail-composer-follow-up.md)): Partage returns
    `In-Reply-To` for a `header` read, `cd: reaction` for an RFC 9078 part and its content, the French Outlook fallback
    wording (which the banner rule also reads), and the raw-message send keeps `From`, files a Sent copy and keeps the
    RFC 9078 part first; Outlook and Gmail draw the reaction. Until then every failure shows the message as today and logs it.
-2. A reaction still counts in the folder's unread badge (the server's) and in a conversation's message count.
 
 Delete this section when the reads above are done.
 
