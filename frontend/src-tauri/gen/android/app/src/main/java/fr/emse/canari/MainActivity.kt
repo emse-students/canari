@@ -37,6 +37,7 @@ import com.google.firebase.messaging.FirebaseMessaging
 import fr.emse.canari.bridge.BRIDGE_PORT
 import fr.emse.canari.bridge.PageBridgeCall
 import fr.emse.canari.bridge.PageBridgeMessage
+import fr.emse.canari.bridge.WAKE_SESSION_NONE
 import fr.emse.canari.bridge.answerScript
 import fr.emse.canari.bridge.matchesSignature
 import fr.emse.canari.bridge.pageBridgeMessageAccepted
