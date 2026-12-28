@@ -403,6 +403,31 @@
         {:else}
           <div class="hint big">{m.canaquiz_game_typed_wait()}</div>
         {/if}
+      {:else if question?.kind === 'open_answer'}
+        {#if rev}
+          {#if typedList.length > 0}
+            <div class="typedl openl">
+              {#each typedList as t, i (t.text)}
+                <span style="animation-delay:{i * 0.08}s">
+                  {#if onHideText}<Button
+                      variant="bare"
+                      class="pv-text-hide"
+                      title={m.canaquiz_game_hide_text()}
+                      onclick={() => {
+                        Log.d('CANAQUIZ', 'host hides an open answer');
+                        onHideText(t.text);
+                      }}
+                    >
+                      {t.text}
+                    </Button>{:else}{t.text}{/if}
+                </span>
+              {/each}
+            </div>
+          {/if}
+          <div class="hint">{m.canaquiz_game_hint_open()}</div>
+        {:else}
+          <div class="hint big">{m.canaquiz_game_open_wait()}</div>
+        {/if}
       {:else if question?.kind === 'word_cloud'}
         {#if rev}
           {#if cloudList.length > 0}
@@ -832,6 +857,21 @@
   .typedl.cloud span {
     line-height: 1.1;
     padding: 0.3em 0.8em;
+  }
+  /* An open answer is a sentence, not a pill: a card per answer, two to a row, wrapped. */
+  .typedl.openl {
+    align-items: stretch;
+  }
+  .typedl.openl span {
+    flex: 1 1 40%;
+    max-width: 46%;
+    border-radius: 2cqw;
+    padding: 1cqw 1.6cqw;
+    font-size: 1.9cqw;
+    font-weight: 600;
+    line-height: 1.25;
+    overflow-wrap: anywhere;
+    text-align: start;
   }
   .typedl :global(.pv-text-hide) {
     cursor: pointer;

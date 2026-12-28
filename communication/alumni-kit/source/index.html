@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Kit com alumni</title>
+<meta name="claude:search" content="Kit de communication pour faire connaître aux anciens élèves les services numériques des élèves d'une école d'ingénieurs : connexion, appli, photothèque, arbre des parrainages, vitrine des associations, bar. Textes prêts à copier, chiffres clés, visuels pour les réseaux sociaux, e-mail type et questions fréquentes. Mise en page jaune et bleu nuit, une section par service.">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;700&family=Nunito:wght@400;700;800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0f1422);--ink:light-dark(#151b2c,#eef1f8);--soft:light-dark(#4a5170,#aab2c8);--card:light-dark(#f4f5f9,#1a2133);--line:light-dark(#e2e5ee,#2a3247);--y:#f6c232;--n:#151b2c}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Nunito,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:Fredoka,system-ui,sans-serif;line-height:1.05;margin:0}
+h2{font-size:clamp(28px,4vw,44px);margin-bottom:14px}h3{font-size:20px;margin:18px 0 6px}
+p{margin:.6em 0}a{color:inherit}
+.band{padding-block:clamp(28px,4vw,64px);padding-inline:max(5vw,16px)}
+.in{max-width:1240px;margin:0 auto}
+.hero{background:var(--y);color:var(--n)}
+.hero .in{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,.9fr);gap:40px;align-items:center}
+.hero h1{font-size:clamp(34px,5vw,60px);margin-bottom:22px;hyphens:none}
+.hero p{font-size:19px;max-width:60ch}
+.door{display:inline-flex;flex-wrap:wrap;gap:4px 14px;align-items:baseline;max-width:100%;background:var(--n);color:#fff;border-radius:999px;padding:12px 22px;font:700 20px Fredoka;margin-top:14px}
+.door small{font:700 15px Nunito;color:var(--y)}
+.hero .ph{display:flex;gap:18px;justify-content:center}
+.hero .ph img{width:min(46%,240px);min-width:0;border-radius:28px;border:8px solid var(--n);box-shadow:0 20px 50px rgba(21,27,44,.35)}
+.nav{position:sticky;top:0;z-index:5;background:var(--n);color:#fff;display:flex;gap:4px;overflow-x:auto;padding:8px max(5vw,16px)}
+.nav a{flex:none;text-decoration:none;padding:10px 14px;border-radius:999px;font-weight:800}
+.nav a:hover,.nav a:focus-visible{background:var(--y);color:var(--n);outline:none}
+.rules{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:16px;margin-top:22px}
+.rule{background:var(--card);border-radius:12px;padding:20px}
+.rule b{font:700 clamp(22px,3vw,30px) Fredoka;display:block;margin-bottom:6px;overflow-wrap:anywhere}
+.steps{counter-reset:s;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:14px;padding:0;list-style:none;margin:22px 0 0}
+.steps li{counter-increment:s;background:var(--card);border-radius:12px;padding:16px 16px 16px 62px;position:relative}
+.steps li::before{content:counter(s);position:absolute;left:16px;top:14px;width:34px;height:34px;border-radius:50%;background:var(--y);color:var(--n);font:700 18px/34px Fredoka;text-align:center}
+.svc{border-top:1px solid var(--line)}
+.svc .head{display:flex;gap:18px;align-items:center;margin-bottom:8px}.svc .head h2{margin-bottom:4px}
+.svc .head img{width:64px;height:64px;object-fit:contain;border-radius:22%;background:#fff}
+.svc .head span{color:var(--soft);font-weight:800}
+.grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:28px;margin-top:18px}
+.tx{background:var(--card);border-radius:12px;padding:16px 18px;margin-bottom:14px}
+.tx .lb{display:flex;justify-content:space-between;align-items:center;gap:10px;font-weight:800;color:var(--soft);font-size:14px}
+.tx p{white-space:pre-line;margin:.6em 0 0}
+button{font:800 14px Nunito;border:0;border-radius:999px;background:var(--n);color:#fff;min-height:44px;padding:0 18px;cursor:pointer}
+:root[data-theme=dark] button{background:var(--y);color:var(--n)}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]) button{background:var(--y);color:var(--n)}}
+button:focus-visible{outline:3px solid var(--y);outline-offset:2px}
+.figs{display:flex;flex-wrap:wrap;gap:10px;margin:14px 0}
+.figs span{background:var(--y);color:var(--n);border-radius:999px;padding:6px 14px;font-weight:800}
+.vis{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px;align-items:start}
+.vis figure{margin:0}.vis img{width:100%;border-radius:8px;display:block;box-shadow:0 6px 20px rgba(0,0,0,.15)}
+.vis figcaption{font-size:13px;color:var(--soft);margin-top:4px}
+.vis .wide{grid-column:1/-1}
+.shots{display:flex;gap:12px;overflow-x:auto;margin-top:12px;padding-bottom:6px}
+.shots{margin-top:24px}.shots img{height:300px;border-radius:12px;border:1px solid var(--line);flex:none}
+.warn{background:light-dark(#fff4d0,#33290a);border-radius:12px;padding:16px 18px;margin-top:22px}
+.foot{background:var(--n);color:#cfd5e6}
+.foot .in{display:flex;gap:20px;align-items:center;flex-wrap:wrap}.foot img{width:72px}
+@media(max-width:820px){.hero .in,.grid{grid-template-columns:minmax(0,1fr)}}
+@media print{
+ @page{size:A4;margin:12mm}
+ :root{color-scheme:light}
+ body{font-size:10pt;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+ .nav,button{display:none!important}
+ .band{padding:14px 0}
+ .hero .in{grid-template-columns:minmax(0,1.3fr) minmax(0,.7fr);gap:20px}
+ .hero h1{font-size:24pt;margin-bottom:10px}.hero p{font-size:11pt}.hero{padding:18px 16px;border-radius:8px}
+ .hero .ph img{width:min(46%,150px);border-width:5px;border-radius:16px}
+ h2{font-size:20pt}h3{font-size:14pt;margin:10px 0 4px}.svc .head img{width:44px;height:44px}.figs{margin:8px 0}.figs span{padding:3px 10px}.tx{padding:10px 12px;margin-bottom:8px}.vis{gap:8px}
+ .svc{break-before:page;border-top:0}
+ #connexion,#email{break-before:page}
+ .tx,.rule,.steps li,.vis figure,.warn,.head{break-inside:avoid}
+ .grid{grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px}
+ .shots{flex-wrap:nowrap;overflow:hidden;margin-top:10px}.shots img{height:150px}
+ .vis img{box-shadow:none;border:1px solid #e2e5ee}
+ .tx p{font-size:10pt}
+}
+</style></head><body>
+
+<header class="band hero"><div class="in">
+ <div>
+  <h1>Tes années aux Mines ne sont pas restées à Saint-Étienne.</h1>
+  <p>Le kit pour présenter aux anciens élèves les services construits par les élèves : textes prêts à copier, chiffres vérifiés, visuels pour les réseaux et l'e-mail type. Tout renvoie vers une seule porte d'entrée.</p>
+  <div class="door">portail-etu.emse.fr/alumni <small>les services de la communauté</small></div>
+ </div>
+ <div class="ph"><img src="captures/miconnect/miconnect-login-mobile.png" alt="Page de connexion MiConnect avec le bouton Alumni"><img src="captures/prod/canari/asso-bde-mobile.png" alt="Page d'association dans Canari"></div>
+</div></header>
+
+<nav class="nav" aria-label="Sections"><a href="#message">Le message</a><a href="#connexion">Se connecter</a><a href="#miconnect">MiConnect</a><a href="#canari">Canari</a><a href="#migallery">MiGallery</a><a href="#sky">Sky</a><a href="#portail">Portail</a><a href="#cercle">Le Cercle</a><a href="#reseaux">Réseaux</a><a href="#email">E-mail</a><a href="#faq">FAQ</a></nav>
+
+<section class="band" id="message"><div class="in">
+ <h2>Un seul message : tout part de portail-etu.emse.fr/alumni</h2>
+ <p>Les anciens entrent par portail-etu.emse.fr/alumni, la page qui présente les services de la communauté (le site mines-saint-etienne.org y mènera aussi par un bouton). Ils s'y connectent avec le compte qu'ils ont déjà sur mines-saint-etienne.org, par le bouton « Ancien élève (compte Alumni) » de MiConnect. Chaque publication et chaque QR code renvoient vers portail-etu.emse.fr/alumni.</p>
+ <div class="rules">
+  <div class="rule"><b>Ouverts à tous</b>Canari, le Portail étudiant et Sky (pour les ICM).</div>
+  <div class="rule"><b>Pour les cotisants</b>MiGallery, Le Cercle et le wiki demandent la cotisation Mines Saint-Étienne Alumni de l'année en cours.</div>
+  <div class="rule"><b>bureau@rootz-emse.fr</b>Le contact à donner pour toute difficulté, en particulier un ancien compte élève à rattacher.</div>
+ </div>
+ <div class="tx" style="margin-top:22px"><div class="lb">Le paragraphe commun<button data-c="commun">Copier</button></div><p id="commun">Les élèves ont construit leurs propres services : Canari pour la vie de l'École, MiGallery pour les photos, Sky pour l'arbre des parrainages ICM, Le Cercle pour le bar. Tous s'ouvrent avec un seul compte, MiConnect, et tu y entres avec ton compte Alumni, celui de mines-saint-etienne.org. Pas de nouveau mot de passe, rien à installer pour commencer.</p></div>
+</div></section>
+
+<section class="band" id="connexion" style="background:var(--card)"><div class="in">
+ <h2>Se connecter quand on n'est plus à l'École</h2>
+ <p>La première fois prend environ deux minutes. Les étapes 5 à 7 n'apparaissent qu'une fois.</p>
+ <ol class="steps">
+  <li>Va sur portail-etu.emse.fr/alumni.</li>
+  <li>Choisis un service : Canari, MiGallery, Sky ou Le Cercle.</li>
+  <li>Choisis « Continuer avec Ancien élève (compte Alumni) », pas « Élève ou personnel (compte de l'École) ».</li>
+  <li>Connecte-toi avec ton compte mines-saint-etienne.org et son code de sécurité.</li>
+  <li>Réponds « Non, je n'ai plus de compte de l'École », sauf si ton identifiant école marche encore.</li>
+  <li>Choisis ton campus et coche « Je suis ou j'ai été élève ».</li>
+  <li>Indique ta formation et ton année d'entrée, puis accepte les conditions d'utilisation.</li>
+  <li>Dans Canari, choisis un code PIN de 4 à 8 chiffres et note-le : il protège tes messages et personne ne peut le retrouver.</li>
+  <li>Tu avais un compte quand tu étais élève ? Écris à bureau@rootz-emse.fr avec ton nom et ta promo : il sera rattaché à ta prochaine connexion.</li>
+ </ol>
+ <div class="tx" style="margin-top:18px"><div class="lb">Version courte, en trois étapes<button data-c="trois">Copier</button></div><p id="trois">1. Va sur portail-etu.emse.fr/alumni et choisis un service.
+2. Clique sur « Continuer avec Ancien élève (compte Alumni) » et connecte-toi avec ton compte mines-saint-etienne.org.
+3. Réponds « Non, je n'ai plus de compte de l'École », puis indique ton campus, ta formation et ton année d'entrée : tous les services s'ouvrent.</p></div>
+</div></section>
+
+<div id="svcs"></div>
+
+<section class="band svc" id="reseaux"><div class="in">
+ <h2>Publications pour les réseaux</h2>
+ <div class="grid"><div id="posts"></div>
+ <div class="vis"><figure><img src="visuels/out/ecosysteme-square.png" alt="Visuel carré de lancement"><figcaption>Lancement, carré 1080</figcaption></figure><figure><img src="visuels/out/ecosysteme-story.png" alt="Story de lancement"><figcaption>Lancement, story 1080×1920</figcaption></figure><figure class="wide"><img src="visuels/out/ecosysteme-linkedin.png" alt="Bannière LinkedIn de lancement"><figcaption>Lancement, LinkedIn 1200×627</figcaption></figure></div></div>
+</div></section>
+
+<section class="band svc" id="email" style="background:var(--card)"><div class="in">
+ <h2>L'e-mail aux anciens élèves</h2>
+ <div class="tx" style="background:var(--bg)"><div class="lb">Objet et corps<button data-c="mail">Copier</button></div><p id="mail">Objet : Tes photos de promo t'attendent (et ton parrain aussi)
+
+Bonjour,
+
+Tu as quitté l'École, mais tes années aux Mines sont toujours là. Les élèves ont construit leurs propres services, et ils sont ouverts aux alumni :
+
+- MiGallery : environ 178 000 photos et vidéos des soirées, galas et WEI, et des archives de MiTV (depuis 1998) qui s'enrichissent. Tu as des photos d'époque ? MiTV les attend : bureau@mitv.fr.
+- Sky : l'arbre des parrainages ICM en carte d'étoiles. Il se construit avec ceux qui y ajoutent leurs liens : viens relier ton parrain et tes fillots.
+- Canari : l'appli de toute l'École, pour suivre les assos et les événements et écrire à tes anciens camarades.
+- Le Portail étudiant : toutes les associations de l'École, sans compte.
+
+Pour entrer, c'est en trois étapes :
+1. Va sur portail-etu.emse.fr/alumni.
+2. Choisis un service, puis « Continuer avec Ancien élève (compte Alumni) », avec ton compte mines-saint-etienne.org.
+3. Réponds « Non, je n'ai plus de compte de l'École », puis indique ton campus, ta formation et ton année d'entrée : c'est fait.
+
+Canari, Sky et le Portail sont ouverts à tous ; MiGallery et Le Cercle sont réservés aux cotisants de Mines Saint-Étienne Alumni.
+
+Une question ? bureau@rootz-emse.fr
+
+À bientôt sur le campus, ou sur Canari !</p></div>
+</div></section>
+
+<section class="band svc" id="faq"><div class="in">
+ <h2>Questions fréquentes</h2><div id="faqs" class="grid"></div>
+ <div class="warn"><b>Avant de diffuser.</b> Les chiffres ont été mesurés le 11 décembre 2026 et arrondis vers le bas ; ils restent vrais en grandissant. Toutes les captures sont réelles, prises sur les services en production. Le Cercle se présente sans alcool, sans boisson ni prix (loi Évin). Les visuels en pleine taille, les logos, les QR codes et les captures sont dans l'archive kit-com-alumni.zip, fournie avec ce document.</div>
+</div></section>
+
+<footer class="band foot"><div class="in"><img src="visuels/rootz.png" alt="Les Rootz"><p>Services développés bénévolement par des élèves, Les Rootz. Contact : bureau@rootz-emse.fr</p></div></footer>
+
+<script>
+{
+const S=[
+ {id:'miconnect',name:'MiConnect',logo:'visuels/rootz.png',tag:'La porte d\'entrée',url:'miconnect.emse.fr',
+  acc:'Un seul compte pour tout retrouver.',
+  court:'MiConnect est le compte unique qui ouvre Canari, MiGallery, Sky et Le Cercle, et tu y entres avec ton compte Alumni.',
+  long:'MiConnect, c\'est la porte d\'entrée de tous les services de la communauté Mines Saint-Étienne. Ton compte école a disparu à ta sortie ? Aucun souci : depuis portail-etu.emse.fr/alumni, choisis un service, puis « Ancien élève (compte Alumni) » et connecte-toi avec le compte que tu utilises sur mines-saint-etienne.org. La première fois, MiConnect te demande ton campus, ta formation et ton année d\'entrée, puis d\'accepter les conditions d\'utilisation, et c\'est tout.',
+  figs:['plus de 750 comptes','plus de 500 connexions par mois'],shots:['miconnect/miconnect-login-mobile.png','miconnect/miconnect-login-desktop.png']},
+ {id:'canari',name:'Canari',logo:'visuels/logo-canari.png',tag:'Toute l\'École dans une appli',url:'canari.emse.fr',
+  acc:'Garde un pied à l\'École, depuis ta poche.',
+  court:'Canari, l\'appli de toute la communauté Mines Saint-Étienne : assos, événements, actus et messagerie chiffrée, alumni compris.',
+  long:'Canari est l\'appli créée par les élèves pour toute l\'École : élèves, personnels et alumni, sur tous les campus. Tu y suis les associations, les événements et les actus, tu retrouves les communautés et tu écris à tes anciens camarades. Les messages sont chiffrés de bout en bout, sans publicité ni pistage. Gratuite, sur iPhone, Android et le web.',
+  figs:['plus de 600 membres','près de 375 actifs chaque semaine','plus de 130 événements','une centaine d\'assos, listes et institutions','plus de 70 CanaReels'],shots:['prod/canari/asso-bde-mobile.png','prod/canari/agenda-mobile.png','prod/canari/feed-mobile.png','canari/canari-landing-mobile.png']},
+ {id:'migallery',name:'MiGallery',logo:'visuels/logo-migallery.png',tag:'Par MiTV, depuis 1998',url:'gallery.mitv.fr',
+  acc:'178 000 photos. Il y en a sûrement une de toi.',
+  court:'MiGallery, la photothèque de MiTV, l\'asso photo et vidéo de l\'École depuis 1998 : plus de 550 albums, et des archives qui s\'enrichissent.',
+  long:'Gala, WEI, soirées, remises de diplômes : depuis 1998, MiTV photographie la vie de l\'École. MiGallery en rassemble déjà plus de 550 albums et environ 178 000 photos et vidéos, surtout des dix dernières années, et les archives plus anciennes y arrivent au fur et à mesure. Tu as des photos d\'époque ? Elles y ont leur place : écris à bureau@mitv.fr. Et si tu le souhaites, la reconnaissance faciale, uniquement avec ton accord, retrouve pour toi les photos où tu apparais.',
+  figs:['plus de 550 albums','environ 178 000 photos et vidéos','MiTV depuis 1998','des archives qui s\'enrichissent','environ 400 utilisent « mes photos »','réservé aux cotisants Alumni'],shots:['prod/migallery/albums-grid-desktop.png']},
+ {id:'sky',name:'Sky',logo:'visuels/logo-sky.png',tag:'Pour les ICM',url:'sky.emse.fr',
+  acc:'Ton parrain, tes fillots, toute ta lignée : viens les relier.',
+  court:'Sky, l\'arbre des parrainages ICM en carte d\'étoiles, construit par ceux qui y ajoutent leurs liens : plus de 1 900 étoiles déjà.',
+  long:'Chaque élève ICM est une étoile, et chaque parrainage trace un lien. L\'arbre se construit à la main, par ceux qui le connaissent : connecte-toi, retrouve ton étoile, ajoute ton parrain, tes fillots et ceux de ta promo. Plus tu remontes loin, plus la carte s\'étend : plus de 1 900 étoiles et 1 650 parrainages y sont déjà.',
+  figs:['plus de 1 900 étoiles','plus de 1 650 parrainages','à compléter par toi','réservé aux ICM'],shots:['prod/sky/sky-family-zoom-desktop.png','prod/sky/sky-overview-desktop.png','prod/sky/sky-person-panel-desktop.png','sky/sky-public-mobile.png']},
+ {id:'portail',name:'Portail étudiant',logo:'visuels/logo-portail.png',tag:'La vitrine de la vie asso',url:'portail-etu.emse.fr',
+  acc:'Ton asso existe toujours. Va voir qui a repris le flambeau.',
+  court:'Le Portail étudiant présente toutes les associations et listes de l\'École, avec leurs bureaux, en accès libre, sans compte.',
+  long:'Curieux de savoir ce que devient ton asso ? Le Portail étudiant présente toutes les associations et listes de l\'École avec leurs membres, et la cartographie des associations. Il se lit sans compte : un bon point de départ avant de rejoindre Canari.',
+  figs:['plus de 30 associations actives','plus de 40 listes','aucun compte nécessaire'],shots:['portail-etu/portail-home-mobile.png','portail-etu/portail-home-desktop.png']},
+ {id:'cercle',name:'Le Cercle',logo:'visuels/logo-cercle.png',tag:'Le bar des élèves',url:'cercle.emse.fr',
+  acc:'De passage sur le campus ? Le Cercle t\'attend.',
+  court:'Le Cercle, le bar des élèves, a sa caisse en ligne : compte prépayé, connexion MiConnect.',
+  long:'Plus de 219 000 consommations servies depuis 2013 : Le Cercle fait partie de l\'histoire de chaque promo. Sa caisse fonctionne désormais avec MiConnect : un compte, un solde prépayé, et tu peux recharger avant de passer pour un afterwork, un gala ou un week-end d\'anciens.',
+  figs:['plus de 219 000 consommations depuis 2013','plus de 900 perms','réservé aux cotisants Alumni'],shots:[]},
+];
+const POSTS=[
+ ['LinkedIn, lancement','Tes années aux Mines ne sont pas restées à Saint-Étienne.\n\nLes élèves ont construit leurs propres services, et ils sont ouverts aux alumni :\n- MiGallery : environ 178 000 photos des soirées, galas et WEI, signées MiTV depuis 1998\n- Sky : l\'arbre des parrainages ICM, à compléter avec ton parrain et tes fillots\n- Canari : l\'appli de toute l\'École, assos, événements, messagerie chiffrée\n- Le Portail étudiant : toutes les assos de l\'École, en accès libre\n\nTout commence sur portail-etu.emse.fr/alumni, avec ton compte Alumni.\n\n#MinesSaintEtienne #Alumni'],
+ ['Instagram, légende du carrousel','Ta promo, tes photos, ton parrain : tout est encore là.\nSwipe pour découvrir les services de la communauté Mines Saint-Étienne, ouverts aux alumni.\nTout commence sur portail-etu.emse.fr/alumni (lien en bio)\n\nOrdre des visuels : lancement, MiGallery, Sky, Canari, Portail, MiConnect.'],
+ ['Story en trois écrans','1. « Il y a 178 000 photos de l\'École sur MiGallery. »\n2. « Et sûrement une de toi. »\n3. « Tout commence sur portail-etu.emse.fr/alumni », avec le QR code.'],
+];
+const FAQ=[
+ ['Je n\'ai plus mon compte école, comment je fais ?','Tu n\'en as pas besoin : le bouton « Ancien élève (compte Alumni) » de miconnect.emse.fr utilise ton compte mines-saint-etienne.org.'],
+ ['Je n\'ai pas de compte mines-saint-etienne.org.','Crée-le sur mines-saint-etienne.org, l\'annuaire de l\'association des anciens, puis reviens sur MiConnect.'],
+ ['J\'avais déjà un compte MiConnect quand j\'étais élève.','Si ton identifiant école ne marche plus, MiConnect te crée un nouveau compte. Écris à bureau@rootz-emse.fr avec ton nom et ta promo : un administrateur rattache ton compte Alumni à l\'ancien, et c\'est fait à ta prochaine connexion « Ancien élève (compte Alumni) ».'],
+ ['Pourquoi MiGallery ou Le Cercle me refuse l\'accès ?','MiGallery, Le Cercle et le wiki sont réservés aux cotisants de l\'association Alumni de l\'année en cours. Cotise sur mines-saint-etienne.org, puis reconnecte-toi avec « Ancien élève (compte Alumni) » : MiConnect relit ta cotisation à chaque connexion.'],
+ ['Sky me dit que c\'est réservé aux ICM.','Oui : Sky est l\'arbre des parrainages de la formation ICM. Les autres services restent ouverts.'],
+ ['Mes messages sont-ils lus par quelqu\'un ?','Non. Les messages Canari sont chiffrés de bout en bout : ni les Rootz ni l\'École ne peuvent les lire. Pas de publicité, pas de pistage.'],
+ ['Qui fait tout ça ?','Des élèves bénévoles, Les Rootz, qui développent ces services pour toute l\'École. Le code de Canari est public.'],
+];
+const esc=t=>t.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let n=0;const tx=(lb,t)=>{const id='t'+(n++);return `<div class="tx"><div class="lb">${lb}<button data-c="${id}">Copier</button></div><p id="${id}">${esc(t)}</p></div>`};
+document.getElementById('svcs').innerHTML=S.map((s,i)=>`<section class="band svc" id="${s.id}" style="${i%2?'background:var(--card)':''}"><div class="in">
+<div class="head"><img src="${s.logo}" alt=""><div><h2>${s.name}</h2><span>${s.tag} · ${s.url}</span></div></div>
+<div class="grid"><div>${tx('Accroche',s.acc)}${tx('Descriptif court',s.court)}${tx('Descriptif long',s.long)}
+<div class="figs">${s.figs.map(f=>`<span>${f}</span>`).join('')}</div></div>
+<div class="vis"><figure><img src="visuels/out/${s.id}-square.png" alt="Visuel carré ${s.name}"><figcaption>Carré 1080, Instagram et LinkedIn</figcaption></figure><figure><img src="visuels/out/${s.id}-story.png" alt="Story ${s.name}"><figcaption>Story 1080×1920</figcaption></figure><figure class="wide"><img src="visuels/out/${s.id}-linkedin.png" alt="Bannière ${s.name}"><figcaption>Lien LinkedIn 1200×627</figcaption></figure></div></div>
+${s.shots.length?`<div class="shots">${s.shots.map(p=>`<img src="captures/${p}" alt="Capture d'écran ${s.name}" loading="lazy">`).join('')}</div>`:''}
+</div></section>`).join('');
+document.getElementById('posts').innerHTML=POSTS.map(([a,b])=>tx(a,b)).join('');
+document.getElementById('faqs').innerHTML=`<div>${FAQ.slice(0,4).map(([q,a])=>`<h3>${q}</h3><p>${a}</p>`).join('')}</div><div>${FAQ.slice(4).map(([q,a])=>`<h3>${q}</h3><p>${a}</p>`).join('')}</div>`;
+document.addEventListener('click',async e=>{const b=e.target.closest('button[data-c]');if(!b)return;const t=document.getElementById(b.dataset.c).textContent;try{await navigator.clipboard.writeText(t);b.textContent='Copié'}catch{b.textContent='Sélectionne le texte'}setTimeout(()=>b.textContent='Copier',1800)});
+}
+</script>
+</body></html>

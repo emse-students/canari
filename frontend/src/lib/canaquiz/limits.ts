@@ -11,6 +11,7 @@ export const MIN_CHOICES = 2;
 export const MAX_CHOICES = 6;
 export const MAX_ACCEPTED_ANSWERS = 4;
 export const MAX_TYPED_ANSWER_LENGTH = 20;
+export const MAX_OPEN_ANSWER_LENGTH = 250;
 export const MIN_ORDER_ITEMS = 3;
 export const MAX_ORDER_ITEMS = 4;
 export const MAX_SLIDER_SPAN = 1000;
@@ -27,7 +28,7 @@ export const SCORED_KINDS = [
   'ordering',
   'slider',
 ] as const;
-export const UNSCORED_KINDS = ['poll', 'word_cloud', 'slide'] as const;
+export const UNSCORED_KINDS = ['poll', 'word_cloud', 'open_answer', 'slide'] as const;
 export const KINDS = [...SCORED_KINDS, ...UNSCORED_KINDS] as const;
 export type QuestionKind = (typeof KINDS)[number];
 

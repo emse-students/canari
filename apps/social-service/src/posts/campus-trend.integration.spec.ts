@@ -647,13 +647,11 @@ maybe('campus trends against PostgreSQL (engagement WP-10)', () => {
           key: 'social_campus_trend',
           actorName: 'Léa Martin',
           count: T - 1,
-          legacyBody: `Aimée par Léa Martin et ${T - 1} autres`,
         })
       );
       expect(byReader.get('s2')).toEqual(
         expect.objectContaining({
           actorName: '',
-          legacyBody: 'Une publication qui fait réagir ton espace',
         })
       );
       expect(byReader.get('s2')?.count).toBeUndefined();

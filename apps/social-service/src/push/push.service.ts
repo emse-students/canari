@@ -32,6 +32,12 @@ export const UNTRACED_DATA_KEY = 'untraced';
 export const WAKE_ONLY_DATA_KEY = 'wakeOnly';
 
 /**
+ * The title of a push whose sentence the device composes from its key: chat-delivery refuses an empty
+ * title, and this word names nothing. (The body is empty; the wake carries neither.)
+ */
+export const NEUTRAL_PUSH_TITLE = 'Canari';
+
+/**
  * What chat-delivery says it did for one account: devices sent to, devices that failed. `null` when
  * nothing was asked (no secret), the call failed or was refused, or the answer was unreadable - the
  * caller that must not lose the push (the MiGallery outbox) retries on null.
@@ -60,10 +66,10 @@ export class PushService {
    * Sends one push whose sentence the DEVICE composes, in the reader's own language.
    *
    * The single seam through which every server-side notification now goes: the key and its two
-   * data pieces travel in the payload, and `legacyTitle` / `legacyBody` ride along only for clients
-   * built before 2026-08-19 that read those fields and know nothing of `contentKey`. When that shim
-   * is removed this method stops passing them and `notify` below can take an empty title and body,
-   * exactly as the MESSAGE push path already does.
+   * data pieces travel in the payload and nothing else: the sentence is the device's, composed from the
+   * key. chat-delivery refuses an empty title, so the title is the neutral {@link NEUTRAL_PUSH_TITLE}
+   * and the body empty (the shim of a server-composed sentence for clients before 2026-08-19 is gone,
+   * with the full push path, 2026-12-27).
    *
    * THE KEY'S FLOOR IS WRITTEN HERE, and only here (`notification-client-floor.ts`): the first build
    * whose native tables compose `content.key` travels as `minAppVersion`, and chat-delivery skips a
@@ -97,13 +103,18 @@ export class PushService {
           ? asked
           : keyFloor
         : (keyFloor ?? asked);
-    return this.notify(userId, content.legacyTitle, content.legacyBody, {
-      // The tap target, written once here: iOS opens only what the payload names (see push-target).
-      deepLink: socialDeepLink(data),
-      ...data,
-      ...(floor ? { [MIN_APP_VERSION_DATA_KEY]: floor } : {}),
-      ...pushContentData(content),
-    });
+    return this.notify(
+      userId,
+      content.fullPush?.title ?? NEUTRAL_PUSH_TITLE,
+      content.fullPush?.body ?? '',
+      {
+        // The tap target, written once here: iOS opens only what the payload names (see push-target).
+        deepLink: socialDeepLink(data),
+        ...data,
+        ...(floor ? { [MIN_APP_VERSION_DATA_KEY]: floor } : {}),
+        ...pushContentData(content),
+      }
+    );
   }
 
   async notify(

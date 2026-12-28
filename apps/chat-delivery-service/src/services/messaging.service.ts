@@ -75,7 +75,7 @@ import {
   deviceComposedTitlesEnabled,
 } from '../utils/device-composed-titles';
 import { WAKE_ONLY_DATA_KEY } from '../utils/wake-only-push';
-import { UNTRACED_DATA_KEY } from '../utils/untraced-push';
+import { UNTRACED_DATA_KEY, UNTRACED_PUSH_BODY, UNTRACED_PUSH_TITLE } from '../utils/untraced-push';
 import { readDisabledCategories, readGroupNotificationLevel } from './notification-preferences';
 import { MlsCommitLog } from '../entities/mls-commit-log.entity';
 import { MlsGroupInfo, type GroupInfoWriter } from '../entities/mls-group-info.entity';
@@ -169,6 +169,10 @@ import { storeEnvelopes, type EnvelopeNotWoken } from '../utils/push-envelope';
 
 /** The `push_delivery_daily` code of a wake withheld because its envelope could not be stored. */
 const ENVELOPE_NOT_STORED_CODE = 'envelope-not-stored';
+/** `push_delivery_daily` failure code of a send skipped for a token that never declared a wake. */
+const WAKE_UNDECLARED_CODE = 'wake-undeclared';
+/** A token that declared the MLS wake (version 1) but not the envelope wake a social push needs. */
+const WAKE_V1_ONLY_CODE = 'wake-v1-only';
 
 /** What `readDeviceBuilds` reads of a device's registry row. */
 type DeviceBuildRow = Pick<
@@ -206,22 +210,15 @@ import {
   totalGroupOwnedRows,
 } from '../utils/group-purge';
 import {
-  buildPushDataFields,
-  buildApnsRequest,
   buildWakeApnsRequest,
   buildWakeDataFields,
   isInternalSilent,
   welcomeRequestPendingData,
   type EnvelopeContent,
   type WakeKey,
-  LONGEST_FALLBACK_LOCALE,
   buildInternalAndroidHalf,
   buildInternalApnsHalf,
   buildInternalApnsRequest,
-  decideProtoCarriage,
-  measureDataFields,
-  measureApnsPayload,
-  FCM_DATA_LIMIT,
   PushMessageInput,
 } from './push-payload';
 import {
@@ -1351,6 +1348,8 @@ export class MessagingService {
   protected readonly furtherDeviceSelfJoinOpen: boolean = FURTHER_DEVICE_SELF_JOIN_OPEN;
   /** Per-device count of sends that found no push token - see `sendFcmForQueued`. */
   private readonly noPushTokenRepeats = new RepeatCounter();
+  /** Same shape, for a device that registered without declaring a wake (no push exists for it). */
+  private readonly wakeUndeclaredRepeats = new RepeatCounter();
   /**
    * An invitation link's ask repeats by design: the waiting device asks a member on every recovery
    * cadence until one answers or the ask expires (14 days), and an older client also meets the
@@ -1823,25 +1822,6 @@ export class MessagingService {
   }
 
   /**
-   * Whether FCM refused a message for SIZE rather than for the token or the network.
-   *
-   * Classified on the error CODE, never on its prose: `messaging/payload-size-limit-exceeded` is
-   * the documented code, and `invalid-argument` is what the v1 endpoint returns for the same
-   * condition. The message ("Message is too large. The maximum is 4K (4096 bytes).") is only used
-   * to narrow the second, because `invalid-argument` covers other faults too - and a distinction
-   * carried in prose is one exactly this call site may make.
-   *
-   * @param error - Whatever `getMessaging().send()` threw.
-   */
-  private isPayloadTooLargeError(error: unknown): boolean {
-    const code = fcmErrorCode(error);
-    if (code === 'messaging/payload-size-limit-exceeded') return true;
-    const asRecord = typeof error === 'object' && error ? (error as Record<string, unknown>) : {};
-    const message = typeof asRecord.message === 'string' ? asRecord.message : '';
-    return code === 'messaging/invalid-argument' && /too large/i.test(message);
-  }
-
-  /**
    * The FCM message of a content-free wake-up push for one token: the Android data map, or the APNs
    * request in the device's language - nothing else (`buildWakeDataFields`, `buildWakeApnsRequest`).
    * Android keeps the full push's priority and TTL: a wake that arrives late is fetched late, and the
@@ -2057,124 +2037,62 @@ export class MessagingService {
       return;
     }
 
-    // ONE DESCRIPTION OF THE FRAME, shared with `GET /mls/push/wake`: a wake-up push leaves it here
-    // and the device fetches the same map the full push would have carried.
-    const messageInput = await this.describeQueuedFrame(queued, groupId, senderId, silent, traceId);
-    const { senderName, groupName } = messageInput;
-
-    // Inline ciphertext eliminates the extra HTTP round-trip in the Kotlin
-    // service and avoids auth issues when the app is cold-started. FCM caps the
-    // DATA MAP at 4 KB, keys included - so what the ciphertext may occupy is
-    // whatever the other nine fields leave, computed from the fields themselves
-    // (`inlineProtoBudget`). A constant chosen ahead of them bounded the wrong
-    // quantity and let a long sender or group name push the map past the limit.
-    const protoB64 = queued.proto ?? '';
-
-    const carriage = decideProtoCarriage(messageInput, protoB64);
-    const inlineProto = carriage.proto;
-    messageInput.proto = inlineProto;
-    if (carriage.kind === 'over-budget') {
-      // A MESSAGE that did not fit is the fixed fields growing (`senderName` and `groupName` are
-      // unbounded user text) and nothing else watches them: accuse. The device still fetches it.
-      this.logger.warn(
-        `[PUSH_SEND][${traceId}] over-budget proto not inlined: ${carriage.bytes}B over a ${carriage.budget}B budget ` +
-          `(senderName=${Buffer.byteLength(senderName, 'utf8')}B groupName=${Buffer.byteLength(groupName, 'utf8')}B)`
-      );
-    } else if (carriage.kind === 'long-frame') {
-      // A long text: its own size, not the names, is what overflows. Expected - fetched by
-      // `queuedMessageId` like a Welcome.
-      this.logger.debug(
-        `[PUSH_SEND][${traceId}] long frame carried by reference: ${carriage.bytes}B, budget ${carriage.budget}B`
-      );
-    } else if (carriage.kind === 'by-reference') {
-      // A Welcome (ciphertext + ratchet tree) or a key-distribution frame over the budget (a seed
-      // bundle, up to a 255 KiB page) is fetched by `queuedMessageId` through fetch-proto: expected,
-      // so debug, not a line per frame.
-      this.logger.debug(
-        `[PUSH_SEND][${traceId}] ${carriage.reason} carried by reference: ${carriage.bytes}B, budget ${carriage.budget}B`
-      );
+    // THE WAKE-UP PUSH IS THE ONLY PUSH (owner, 2026-12-27, docs/wiki/protocols/content-free-push.md
+    // section 15): Google and Apple see an opaque id and nothing else. A token whose binary never
+    // declared `wakeVersion >= MLS_WAKE_VERSION` (a build under the `1.12.0` floor that registered
+    // before the floor, enforced client-side only) is NOT sent the full push in its place: it is
+    // counted (`push_delivery_daily`, failed / `wake-undeclared`) and said once per device, then at
+    // its 10th, 100th... send. A fan-out's devices share its batch's record; a lone send (the
+    // deferred push) records its own.
+    const delivery = batch?.delivery ?? new PushDeliveryTally('message');
+    const wakeTokens: PushToken[] = [];
+    for (const pt of pushTokens) {
+      if (pt.wakeVersion >= MLS_WAKE_VERSION) {
+        wakeTokens.push(pt);
+        continue;
+      }
+      delivery.attempted(pt);
+      delivery.failed(pt, WAKE_UNDECLARED_CODE);
+      const nth = this.wakeUndeclaredRepeats.hit(`${queued.recipientId}:${queued.deviceId}`);
+      if (nth !== null) {
+        this.logger.log(
+          `[PUSH_SEND][${traceId}] not sent to user=${cutUserId(queued.recipientId)} device=${cutDeviceId(queued.deviceId)} ` +
+            `platform=${pt.platform}: no wake declared (a build below the floor, no full push exists any more)` +
+            (nth === 1 ? ' (repeats are counted, printed at 10, 100...)' : ` - send #${nth} to it`)
+        );
+      }
+    }
+    if (wakeTokens.length === 0) {
+      if (!batch) this.recordDeliveries(delivery, traceId);
+      return;
     }
 
-    const dataFields = buildPushDataFields(messageInput);
-    const dataBytes = measureDataFields(dataFields);
-
-    // Single transport for every device: FCM. Android receives the data-only
-    // message (onMessageReceived fires foreground + background); iOS pushes are
-    // relayed by FCM to APNs via the apns block (the .p8 APNs auth key is
-    // configured in the Firebase console, so no direct APNs provider is needed).
-    // Sized on the longest fallback body, which is what `inlineProtoBudget` admitted the ciphertext
-    // against: the per-device substitution below can only make a payload SHORTER than this.
-    const sizingRequest = buildApnsRequest(messageInput, dataFields, LONGEST_FALLBACK_LOCALE);
-    const apnsBytes = measureApnsPayload(sizingRequest.payload);
-    // Neither depends on the language, so both are decided once for every device.
-    const { pushType: apnsPushType, priority: apnsPriority } = sizingRequest;
-
-    // ONE BLOCK PER TOKEN, BECAUSE THE PLATFORM IS KNOWN HERE. Every message used to carry BOTH
-    // the `data` map and an `apns` payload that `buildApnsRequest` spreads the same fields into -
-    // so the ciphertext travelled twice in one message, and FCM sizes the message, not the half
-    // the device will read. Measured on the shape that failed: data 3 789 B + apns 4 005 B =
-    // 7 794 B against a 4 096 B limit, for a proto the old guard had passed. That is what refused
-    // ten pushes in one run, twice over (2026-08-29 and 2026-08-30). FCM ignores the apns block
-    // for an Android token and the data map is redundant for an iOS one - the APNs payload is
-    // self-contained by design - so each token now carries exactly the half it reads.
-    //
-    // THE WAKE-UP PUSH IS THE NORMAL PUSH (owner, 2026-12-24, docs/wiki/protocols/content-free-push.md
-    // section 12): a token whose binary declared `wakeVersion >= MLS_WAKE_VERSION` is ALWAYS sent the
-    // content-free wake, there is no estate switch to read any more. Only a token below that version
-    // (a build under the `1.12.0` floor that registered before the floor) is sent the full push, the
-    // one legacy path left, because its binary would drop a wake and show nothing.
-    // A fan-out's devices share its batch's record; a lone send (the deferred push) records its own.
-    const delivery = batch?.delivery ?? new PushDeliveryTally('message');
+    // ONE DESCRIPTION OF THE FRAME, shared with `GET /mls/push/wake`: the wake-up push leaves with
+    // only the frame's id and the device fetches the map.
+    const messageInput = await this.describeQueuedFrame(queued, groupId, senderId, silent, traceId);
     try {
-      for (const pt of pushTokens) {
-        const wake = pt.wakeVersion >= MLS_WAKE_VERSION;
+      for (const pt of wakeTokens) {
         try {
           delivery.attempted(pt);
           await getMessaging().send(
-            wake
-              ? this.buildWakeMessage(
-                  pt,
-                  { queuedMessageId: messageInput.queuedMessageId },
-                  messageInput.silent,
-                  !!messageInput.mentionsOnly,
-                  { priority: 'high', ttl: 86_400_000 }
-                )
-              : pt.platform === 'ios'
-                ? {
-                    token: pt.token,
-                    apns: {
-                      // Built HERE and not once above: the fallback body is the one sentence this
-                      // server still composes, and only the token says which language to compose it
-                      // in. Everything else in the payload is identical across devices.
-                      payload: buildApnsRequest(messageInput, dataFields, pt.locale).payload,
-                      headers: {
-                        'apns-push-type': apnsPushType,
-                        'apns-priority': String(apnsPriority),
-                      },
-                    },
-                  }
-                : {
-                    token: pt.token,
-                    data: dataFields,
-                    android: {
-                      priority: 'high',
-                      ttl: 86_400_000,
-                    },
-                  }
+            this.buildWakeMessage(
+              pt,
+              { queuedMessageId: messageInput.queuedMessageId },
+              messageInput.silent,
+              !!messageInput.mentionsOnly,
+              { priority: 'high', ttl: 86_400_000 }
+            )
           );
           delivery.accepted(pt);
-          if (wake) delivery.woken(pt, messageWakeCode(messageInput.silent));
+          delivery.woken(pt, messageWakeCode(messageInput.silent));
           if (batch) {
             // ONE LINE PER FAN-OUT, NOT PER DEVICE: a frame queued to ~100 offline seats wrote ~100
             // of these and rolled the production log over in ~20 minutes. The caller prints the sum.
             batch.pushed++;
-            if (wake) batch.woken++;
+            batch.woken++;
           } else {
             this.logger.log(
-              `[PUSH_SEND][${traceId}] FCM sent user=${queued.recipientId} device=${pt.deviceId} platform=${pt.platform} ` +
-                (wake
-                  ? `mode=wake`
-                  : `mode=full inlineProto=${!!inlineProto} bytes=${pt.platform === 'ios' ? apnsBytes : dataBytes}`)
+              `[PUSH_SEND][${traceId}] FCM sent user=${queued.recipientId} device=${pt.deviceId} platform=${pt.platform} mode=wake`
             );
           }
         } catch (e) {
@@ -2193,22 +2111,6 @@ export class MessagingService {
             const failure = describeFcmFailure(e);
             this.logger[failure.level](
               `[PUSH_SEND][${traceId}] FCM failed user=${queued.recipientId} device=${pt.deviceId} ${failure.text}`
-            );
-          }
-          // A size refusal is the one failure whose cause is entirely in our hands, and the error
-          // FCM returns names no quantity at all - ten of them in one run said only "too large".
-          // The payload is right here, so report what was actually sent: the data map as FCM counts
-          // it, the APNs payload it is ALSO spread into (whether that duplication counts towards the
-          // same 4096 is the open question), and the largest single field.
-          if (this.isPayloadTooLargeError(e)) {
-            const [largestKey, largestValue] = Object.entries(dataFields).reduce((a, b) =>
-              Buffer.byteLength(b[1], 'utf8') > Buffer.byteLength(a[1], 'utf8') ? b : a
-            );
-            this.logger.warn(
-              `[PUSH_SIZE][${traceId}] refused over size on ${pt.platform}: ` +
-                `sent=${pt.platform === 'ios' ? apnsBytes : dataBytes}B (limit ${FCM_DATA_LIMIT}) ` +
-                `data=${dataBytes}B apnsPayload=${apnsBytes}B ` +
-                `largest=${largestKey}:${Buffer.byteLength(largestValue, 'utf8')}B inlineProto=${!!inlineProto}`
             );
           }
         }
@@ -10634,7 +10536,7 @@ export class MessagingService {
    * map stored through the same envelope as `sendPushToUser` ({@link envelopesForWake}), so the device
    * fetches exactly the map below. The envelopes are stored one
    * account at a time, so a large group holds one pool connection, never one per member. A device
-   * that could not be prepared is sent NOTHING (accused at ERROR); never the full push in its place.
+   * that could not be prepared is sent NOTHING (accused at ERROR); the request is ids-only, with no words, so nothing else stands in.
    * Every other token keeps the full push, unchanged.
    */
   private async sendFcmWelcomeRequestPending(
@@ -10720,7 +10622,7 @@ export class MessagingService {
       await Promise.all(
         tokens.map(async (pt) => {
           const refusal = withheld.get(pt.id);
-          // Not woken, and never the full push instead. Each reason already has its ONE line, under
+          // Not woken, and sent nothing else (the welcome request is ids-only, no words). Each reason already has its ONE line, under
           // this send's trace: `failed` accused at ERROR once
           // for the account (envelope not stored); `registration-gone` and `evicted` written by
           // `storeEnvelopes` (`[PUSH_ENVELOPE] registration gone`, the cap line naming "this push").
@@ -10942,8 +10844,8 @@ export class MessagingService {
    */
   async sendPushToUser(
     userId: string,
-    title: string,
-    body: string,
+    callerTitle: string,
+    callerBody: string,
     rawData: Record<string, string>,
     inline: Record<string, string> = {}
   ): Promise<{ sent: number; failed: number }> {
@@ -10959,6 +10861,10 @@ export class MessagingService {
     // AN UNTRACED PUSH IS DATED NOWHERE HERE (utils/untraced-push.ts): what a working send would log
     // is not said, and a failure names its code and never the account.
     const untraced = untracedFlag === 'true';
+    // WHATEVER THE CALLER SENT, an untraced push carries only the fixed neutral words: no sender can
+    // put a channel, community or person name into a push that nothing dates.
+    const title = untraced ? UNTRACED_PUSH_TITLE : callerTitle;
+    const body = untraced ? UNTRACED_PUSH_BODY : callerBody;
     const say = (line: string): void => {
       if (!untraced) this.logger.log(line);
     };
@@ -11064,13 +10970,29 @@ export class MessagingService {
         }
         // Not woken, and not a failure: the registration went, or the cap took the new envelope.
         if (refusal) continue;
-        // A WAKE-ONLY push never leaves as the full push: a device with no envelope is skipped, said
-        // once per device (the binary cannot fetch an envelope).
-        if (wakeOnly && !envelopes.get(pt.deviceId)) {
-          this.logger.log(
-            `[SOCIAL_PUSH][${traceId}] wake-only push kind=${pushKindOf(data)} not sent to ` +
-              `device=${pt.deviceId} platform=${pt.platform}: no content-free wake available`
+        // NO FULL PUSH FOR A DEVICE WITHOUT AN ENVELOPE (owner, 2026-12-27, content-free-push section
+        // 15): a token below the envelope wake version (a build under the `1.12.0` floor) is counted
+        // and skipped, said once per device then at its 10th, 100th... send. The ONE full push left
+        // is the UNTRACED one, to a token that CAN fetch (its neutral words are pinned in
+        // social-service `push-content.spec.ts`); a wake-only push never takes it either.
+        if (!envelopes.get(pt.deviceId) && !(untraced && isEnvelopeCapable(pt) && !wakeOnly)) {
+          delivery.attempted(pt);
+          // A v1 token declared the MLS wake only: its own reason, so the count of builds that
+          // never declared anything is not inflated by devices that did.
+          delivery.failed(
+            pt,
+            pt.wakeVersion >= MLS_WAKE_VERSION ? WAKE_V1_ONLY_CODE : WAKE_UNDECLARED_CODE
           );
+          const nth = this.wakeUndeclaredRepeats.hit(`${userId}:${pt.deviceId}`);
+          if (nth !== null) {
+            say(
+              `[SOCIAL_PUSH][${traceId}] kind=${pushKindOf(data)} not sent to device=${pt.deviceId} ` +
+                `platform=${pt.platform}: no content-free wake available (a build below the floor, no full push exists any more)` +
+                (nth === 1
+                  ? ' (repeats are counted, printed at 10, 100...)'
+                  : ` - send #${nth} to it`)
+            );
+          }
           continue;
         }
         // ONE HALF PER TOKEN, BECAUSE THE PLATFORM IS KNOWN HERE - the duplication `sendFcmForQueued`

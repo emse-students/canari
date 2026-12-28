@@ -15,6 +15,7 @@ import { PushService } from '../push/push.service';
 import {
   formOpeningSoonContent,
   formOpenContent,
+  formBellText,
   type FormReminderSubject,
 } from '../push/push-content';
 import { BOOKINGS_TARGET } from '../push/push-target';
@@ -143,7 +144,7 @@ export class FormReminderScheduler {
           type: 'form_reminder',
           postId: r.targetId,
           ...this.formReminderActor(r),
-          text: content.legacyBody,
+          text: formBellText('soon', formReminderSubject(r)),
           skipPush: true,
         });
         this.logger.log(
@@ -204,7 +205,7 @@ export class FormReminderScheduler {
         type: 'form_reminder',
         postId: r.targetId,
         ...this.formReminderActor(r),
-        text: content.legacyBody,
+        text: formBellText('open', formReminderSubject(r)),
         skipPush: true,
       });
     } else {

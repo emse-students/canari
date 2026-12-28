@@ -1,6 +1,7 @@
 import type { GameQuestion } from './entities/quiz-game.entity';
 import {
   CANAQUIZ_CLOUD_WORDS_SHOWN,
+  CANAQUIZ_OPEN_ANSWERS_SHOWN,
   CANAQUIZ_TYPED_SPELLINGS_SHOWN,
 } from './canaquiz-game.constants';
 import { correctPositions, shownOf } from './canaquiz-ordering';
@@ -66,7 +67,7 @@ export interface RevealView {
   answered: number;
   correctCount: number;
   /**
-   * Typed and word-cloud questions, HOST view only: each distinct typed spelling with how many typed it and whether it
+   * Typed, word-cloud and open-answer questions, HOST view only: each distinct typed spelling with how many typed it and whether it
    * was accepted, the most given first. Free text is never sent to the phones.
    */
   typed?: { text: string; count: number; correct: boolean }[];
@@ -115,6 +116,13 @@ export function typedSpellings(
     .slice(0, cap);
 }
 
+/** How many distinct texts the host's list of a free-text question shows. */
+function freeTextCap(kind: string): number {
+  if (kind === 'word_cloud') return CANAQUIZ_CLOUD_WORDS_SHOWN;
+  if (kind === 'open_answer') return CANAQUIZ_OPEN_ANSWERS_SHOWN;
+  return CANAQUIZ_TYPED_SPELLINGS_SHOWN;
+}
+
 /** Builds the reveal of one closed question from its answers; `forHost` adds the typed list. */
 export function buildReveal(
   index: number,
@@ -122,7 +130,7 @@ export function buildReveal(
   answers: RevealAnswer[],
   forHost = false
 ): RevealView {
-  const freeText = q.kind === 'typed_answer' || q.kind === 'word_cloud';
+  const freeText = q.kind === 'typed_answer' || q.kind === 'word_cloud' || q.kind === 'open_answer';
   const hiddenCount = freeText ? answers.filter((a) => a.textHidden).length : 0;
   let counts: number[] = [];
   let correct: RevealView['correct'] = null;
@@ -171,10 +179,7 @@ export function buildReveal(
     ...(q.kind === 'slider' ? { margin: q.config.margin as number } : {}),
     ...(forHost && freeText
       ? {
-          typed: typedSpellings(
-            answers,
-            q.kind === 'word_cloud' ? CANAQUIZ_CLOUD_WORDS_SHOWN : CANAQUIZ_TYPED_SPELLINGS_SHOWN
-          ),
+          typed: typedSpellings(answers, freeTextCap(q.kind)),
         }
       : {}),
     ...(forHost && hiddenCount > 0 ? { typedHidden: hiddenCount } : {}),

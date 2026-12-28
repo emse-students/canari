@@ -28,10 +28,12 @@ const SRC_TAURI = resolve(here, '../../../src-tauri');
  * Plugins with no JS-facing command surface, which therefore need no grant.
  *
  * `localhost` only serves the built assets over an http origin from Rust; it exposes nothing to the
- * WebView. Anything added here needs that same justification in writing - an exemption is how this
+ * WebView. `updater` (desktop only) is driven entirely from Rust (`desktop_updater.rs`: check,
+ * download, verify, then a tray item installs); the page never calls it, so granting the WebView its
+ * commands would only widen what a page could trigger. Anything added here needs that same justification in writing - an exemption is how this
  * test stops catching the bug it exists for.
  */
-const NO_JS_COMMANDS = new Set(['localhost']);
+const NO_JS_COMMANDS = new Set(['localhost', 'updater']);
 
 /** Plugin short names, as they appear in a permission identifier (`deep-link:default`). */
 function pluginsFromCargo(): string[] {

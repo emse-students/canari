@@ -344,6 +344,7 @@ test-ci-scripts: lint-ci-scripts
 	@bash .github/scripts/tests/compose-wiring.test.sh
 	@bash .github/scripts/tests/compose-logging.test.sh
 	@bash .github/scripts/tests/authentik-compose-params.test.sh
+	@bash .github/scripts/tests/apply-blueprints-deadlock-retry.test.sh
 	@bun .github/scripts/tests/image-user.test.mjs
 	@bun .github/scripts/tests/social-service-tz.test.mjs
 	@bun .github/scripts/tests/image-prod-deps.test.mjs
@@ -419,6 +420,7 @@ test-ci-scripts: lint-ci-scripts
 	@bash .github/scripts/tests/backend-url.test.sh
 	@bash .github/scripts/tests/native-frontend-env.test.sh
 	@bash .github/scripts/tests/desktop-collect.test.sh
+	@bash .github/scripts/tests/desktop-update-manifest.test.sh
 	@bun .github/scripts/tests/desktop-arm.test.mjs
 	@bash .github/scripts/tests/release-chain.test.sh
 	@bash .github/scripts/tests/release-notes-body.test.sh

@@ -1,0 +1,35 @@
+<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8"><title>Canari - affiche A4/A3</title>
+<link rel="stylesheet" href="common.css"><style>
+@page{size:210mm 297mm;margin:0}
+body{width:2480px;height:3508px} /* A4 at 300 dpi; same ratio as A3 */
+.blob.a{width:2000px;height:2000px;right:-900px;top:-900px}
+.blob.b{width:1600px;height:1600px;left:-700px;bottom:-800px}
+.top{position:absolute;left:170px;top:150px;right:170px}
+.brand{display:flex;align-items:center;gap:44px}
+.brand .icon{width:220px;height:220px}.brand span{font:700 144px Fredoka}
+h1{font-size:250px;line-height:1;margin-top:90px;letter-spacing:-2px}
+.welcome{font:700 112px/1.1 Fredoka;margin-top:70px}
+.sub{font:800 66px/1.3 Nunito;margin-top:26px}
+.chips{display:flex;flex-direction:column;align-items:flex-start;gap:28px;margin-top:64px}
+.chip{font-size:74px;padding:18px 56px}
+.card{position:absolute;left:170px;right:170px;bottom:280px;padding:70px;display:flex;align-items:center;gap:80px;text-align:left}
+.card img.qr{width:820px;flex:none}
+.card .t{font:700 124px/1.05 Fredoka}
+.card .u{font:800 82px Nunito;margin-top:50px}
+.card .p{font:700 62px Nunito;margin-top:16px;color:#4a5170}
+.foot{position:absolute;left:170px;bottom:120px;font:700 48px Nunito;opacity:.8}
+</style></head><body>
+<div class="blob a"></div><div class="blob b"></div>
+<div class="top">
+ <div class="brand"><img class="icon" src="assets/icon.png" alt=""><span class="d">Canari</span></div>
+ <h1>Toute l'École<br>dans une appli.</h1>
+ <p class="welcome d">Bienvenue à tout<br>Mines Saint-Étienne !</p>
+ <p class="sub">Messagerie, assos, événements, actus et plus encore.<br>Toutes formations, tous campus : élèves, personnels, alumni.</p>
+ <div class="chips"><span class="chip">🔒 Messages chiffrés de bout en bout</span><span class="chip">🚫 Zéro pub, zéro pistage</span><span class="chip">🎓 Créée par les élèves, pour toute l'École</span></div>
+</div>
+<div class="card">
+ <img class="qr" src="assets/qr.png" alt="QR code">
+ <div><div class="t">Scannez pour installer Canari</div><div class="u">canari.emse.fr</div><div class="p">iPhone · Android · Web</div></div>
+</div>
+<div class="foot">Application indépendante, développée par des élèves (Les Rootz). Code public.</div>
+</body></html>

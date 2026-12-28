@@ -15,6 +15,8 @@ export const CANAQUIZ_MIN_CHOICES = 2;
 export const CANAQUIZ_MAX_CHOICES = 6;
 export const CANAQUIZ_MAX_ACCEPTED_ANSWERS = 4;
 export const CANAQUIZ_MAX_TYPED_ANSWER_LENGTH = 20;
+/** The longest open answer a player sends (counted in code points). */
+export const CANAQUIZ_MAX_OPEN_ANSWER_LENGTH = 250;
 export const CANAQUIZ_MIN_ORDER_ITEMS = 3;
 export const CANAQUIZ_MAX_ORDER_ITEMS = 4;
 /** The widest a slider may be (`max - min`): a thumb on a phone cannot place more precisely than that. */
@@ -35,7 +37,7 @@ export const CANAQUIZ_SCORED_KINDS = [
   'ordering',
   'slider',
 ] as const;
-export const CANAQUIZ_UNSCORED_KINDS = ['poll', 'word_cloud', 'slide'] as const;
+export const CANAQUIZ_UNSCORED_KINDS = ['poll', 'word_cloud', 'open_answer', 'slide'] as const;
 export const CANAQUIZ_KINDS = [...CANAQUIZ_SCORED_KINDS, ...CANAQUIZ_UNSCORED_KINDS] as const;
 export type CanaquizKind = (typeof CANAQUIZ_KINDS)[number];
 

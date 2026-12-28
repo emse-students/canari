@@ -220,6 +220,8 @@ environment secret read by a job that does not declare that environment, fails `
 | `SCHOOL_MAIL_DIGEST_KEY` | production | serve-prod :: deploy-to-server |
 | `SERVICE_ACCOUNT_USER_ID` | production | serve-prod :: deploy-to-server |
 | `SKY_API_KEY` | production | serve-prod :: deploy-to-server |
+| `TAURI_SIGNING_PRIVATE_KEY` | repo | desktop :: build-desktop |
+| `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | repo | desktop :: build-desktop |
 | `TIMETABLE_KEY_ENCRYPTION_SECRET` | production | serve-prod :: deploy-to-server |
 <!-- secret-levels:end -->
 

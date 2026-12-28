@@ -253,7 +253,7 @@ export type PushOnlyNotificationType = (typeof PUSH_ONLY_NOTIFICATION_TYPES)[num
 /**
  * THE FIRST BUILD WHOSE NATIVE TABLES (`CanariFirebaseMessagingService.kt`, `canari_push.mm`, the
  * NSE) COMPOSE EACH PUSH KEY, `null` for a key every admitted build composes. Read from the release
- * tags on 2026-11-10. A device below a key's floor would show the server's French `legacyTitle` - or,
+ * tags on 2026-11-10. A device below a key's floor would show the server's French sentence - or,
  * for a live, open a route its build answers with a 404 - so it is not rung at all.
  */
 export const PUSH_KEY_MIN_CLIENT: Readonly<Record<PushContentKey, string | null>> = {

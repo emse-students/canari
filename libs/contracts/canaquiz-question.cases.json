@@ -52,6 +52,9 @@
     { "name": "a word cloud", "question": { "kind": "word_cloud", "prompt": "One word for Monday?", "points": 0, "timeLimitSec": null, "config": {} }, "reason": null },
     { "name": "a word cloud is worth nothing", "question": { "kind": "word_cloud", "prompt": "One word?", "points": 1000, "timeLimitSec": null, "config": {} }, "reason": "points_invalid" },
     { "name": "a word cloud with no config", "question": { "kind": "word_cloud", "prompt": "One word?", "points": 0, "timeLimitSec": null, "config": null }, "reason": "config_invalid" },
+    { "name": "an open answer", "question": { "kind": "open_answer", "prompt": "What did you think?", "points": 0, "timeLimitSec": null, "config": {} }, "reason": null },
+    { "name": "an open answer is worth nothing", "question": { "kind": "open_answer", "prompt": "Q", "points": 1000, "timeLimitSec": null, "config": {} }, "reason": "points_invalid" },
+    { "name": "an open answer with no config", "question": { "kind": "open_answer", "prompt": "Q", "points": 0, "timeLimitSec": null, "config": null }, "reason": "config_invalid" },
     { "name": "no config at all", "question": { "kind": "true_false", "prompt": "Q", "points": 1000, "timeLimitSec": null, "config": null }, "reason": "config_invalid" }
   ]
 }

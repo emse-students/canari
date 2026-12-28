@@ -177,12 +177,15 @@ describe('MessagingService - the wake-up push', () => {
     expect((await countedRows()).some((row) => row.includes('/woken/'))).toBe(false);
   });
 
-  it('sends the full push to a token that never declared a wake, and does not read the switch', async () => {
+  it('sends a token that never declared a wake NOTHING (no full push exists) and counts it', async () => {
     pushTokenRepo.find.mockResolvedValue([token('android', false)]);
     await send();
-    expect(sent().data?.type).toBe('message');
-    expect(sent().data?.groupId).toBe(G1);
+    expect(fcmSend).not.toHaveBeenCalled();
     expect(manager.query).not.toHaveBeenCalledWith(expect.stringMatching(/push_mode/));
+    expect(await countedRows()).toEqual([
+      'message/android/attempted/=1',
+      'message/android/failed/wake-undeclared=1',
+    ]);
   });
 
   it('wakes a capable token whatever a stale platform_config row says, and never reads the switch', async () => {
