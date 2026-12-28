@@ -283,6 +283,11 @@ export interface ReadOpts {
    * (WP-E, `event-slices.ts`). Read by `eventVisibleToUserSql` alone.
    */
   pendingSlices?: boolean;
+  /**
+   * Judge an event as the doors stood BEFORE slices (a space opens it whatever its governor decided): the "would
+   * they see it if every slice were validated" half of {@link eventLostToSlicesSql}.
+   */
+  ignoreSlices?: boolean;
 }
 
 /**
@@ -1314,7 +1319,7 @@ export function eventVisibleToUserSql(event: string, user: string, opts: ReadOpt
   // WP-E: a space opens the event only through a slice its governor validated (or, for a viewer who
   // sees proposals, one still pending); membership (D21) is not a space and is never filtered.
   const sliceDoor: SpaceFilter = (space) =>
-    eventSliceDoorSql(event, space, opts.pendingSlices === true);
+    opts.ignoreSlices ? 'TRUE' : eventSliceDoorSql(event, space, opts.pendingSlices === true);
   const coOpts: ReadOpts = { ...opts, grantGuard, spaceFilter: sliceDoor };
   const ownOpts: ReadOpts = {
     ...coOpts,
@@ -1330,6 +1335,18 @@ export function eventVisibleToUserSql(event: string, user: string, opts: ReadOpt
     OR EXISTS (SELECT 1 FROM association_calendar_event_co_owners vis_coorg
       WHERE vis_coorg.event_id = ${event}.id
         AND ${associationVisibleToUserSql('vis_coorg.association_id', user, coOpts)})))`;
+}
+
+/**
+ * The person `user` (a SQL expression naming a user id) cannot see event row `event` ONLY BECAUSE of its slices:
+ * they would see it were every slice validated, and do not now. THE slice cause and nothing else - a seat holder
+ * of a form shared by link, a platform admin or a person with no row never match, so what concerned them before
+ * WP-E (a reminder, say) still does.
+ */
+export function eventLostToSlicesSql(event: string, user: string): string {
+  return `EXISTS (SELECT 1 FROM users lost_u WHERE lost_u.id = ${user}
+    AND ${eventVisibleToUserSql(event, 'lost_u', { readGrants: true, ignoreSlices: true })}
+    AND NOT ${eventVisibleToUserSql(event, 'lost_u', { readGrants: true })})`;
 }
 
 /**

@@ -613,8 +613,8 @@ reassigned) is announced by the admin action that made it, with the same two not
 - **Migration 261** (held): `association_calendar_event_decisions`, two partial unique indexes (a governor, and the
   admin's NULL slice), and the backfill. **The backfill argument:** a reader reaches an event only through a space of
   its ceiling, and that space's governor now carries the very decision the whole event carried (author, date, reason
-  copied; an event with no reachable space gets the admin's slice; a pending event gets none; a re-run inserts
-  nothing, `NOT EXISTS`). Members read the summary. Rollback: drop the two tables.
+  copied; an event with no reachable space gets the admin's slice; a pending event gets none; it runs once: the `schema_migrations` ledger holds a
+  re-run off). Members read the summary. Rollback: drop the two tables.
 - Code: `spaces/event-slices.ts` (every predicate), `associations/event-decisions.ts` (decide, clear, recompute, compare).
 - **Owner, 2026-12-28:** a DATE move puts EVERY decision back to pending, refusals included (a recurring series: only
   the moved session goes back); a partner LEAVING keeps the remaining validations. **Decided here, each reversible:** a

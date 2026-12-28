@@ -1,3 +1,4 @@
+import { lockEventSlices } from './event-slices-lock';
 import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, EntityManager, In, Repository } from 'typeorm';
@@ -250,7 +251,8 @@ export class SpacesService {
     // for the event shrinks with it; both are compared under the events' locks, in this transaction.
     const reopened = await this.mappingTriggerRefusals(() =>
       this.dataSource.transaction(async (manager) => {
-        const before = await snapshotLiveEventsOfSpaces(manager, [spaceId], [associationId]);
+        await lockEventSlices(manager);
+        const before = await snapshotLiveEventsOfSpaces(manager, [spaceId]);
         await manager.update(Space, { id: spaceId }, { bdeAssociationId: associationId });
         // ENDED events keep their visibility: the new governor inherits the previous one's decision.
         await carryPastDecisions(manager, new Map([[spaceId, previous]]));
@@ -569,6 +571,7 @@ export class SpacesService {
     let governedBy: SpaceStanding[] | null = null;
     let reopenedEvents: string[] = [];
     const stored = await this.dataSource.transaction('READ COMMITTED', async (manager) => {
+      await lockEventSlices(manager);
       const [locked] = (await manager.query(AUDIENCE_WRITE_LOCK_SQL, [associationId])) as {
         type: string;
       }[];

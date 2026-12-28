@@ -303,7 +303,28 @@ export async function recomputeEventSummaries(
   db: DecisionDb,
   eventIds: readonly string[]
 ): Promise<void> {
-  for (const id of eventIds) await recomputeEventSummary(db, id);
+  for (const id of eventIds) {
+    await recomputeEventSummary(db, id);
+    await settlePendingMoves(db, id);
+  }
+}
+
+/**
+ * Settles every PENDING moved session of event `eventId` from the slice decisions it has now
+ * ({@link settleMove}). Run whenever the SET of slices changed (a partner left, a couple was detached, a
+ * governor released): a move whose remaining slices have all validated must apply, not wait for ever for a
+ * slice that no longer exists. Returns how many it settled (applied or refused).
+ */
+export async function settlePendingMoves(db: DecisionDb, eventId: string): Promise<number> {
+  const pending = (await db.query(
+    `SELECT id FROM association_calendar_event_exceptions WHERE event_id = $1::uuid AND move_status = 'pending' ORDER BY id`,
+    [eventId]
+  )) as { id: string }[];
+  let settled = 0;
+  for (const m of pending) {
+    if ((await settleMove(db, eventId, m.id)) !== 'pending') settled += 1;
+  }
+  return settled;
 }
 
 /** The spaces of each governor of an event, as `formation/campus` lists keyed by governor (`''` = admin slice). */
@@ -359,6 +380,7 @@ export async function reopenChangedSlices(
   const removed =
     changed.length > 0 ? await clearDecisions(db, eventId, cause, changed, 'validated') : [];
   await recomputeEventSummary(db, eventId);
+  await settlePendingMoves(db, eventId);
   return { changed, removed };
 }
 
@@ -406,32 +428,9 @@ export async function governorsOfSpaces(
 }
 
 /**
- * `FOR KEY SHARE` on the associations that govern `spaceIds` NOW plus `alsoGovernors` (the one a
- * write is about to designate), in id order. THE LOCK ORDER of every write that moves events between
- * slices is the global one - ASSOCIATIONS FIRST, then the events (`withEventLock`; the association
- * delete takes its row `FOR UPDATE` before it releases its spaces): a decision insert names its
- * governor, whose foreign key needs `KEY SHARE` on it, so taking that AFTER an event lock crossed a
- * delete of the governor (`40P01`).
- */
-export async function lockGovernorsOfSpaces(
-  db: DecisionDb,
-  spaceIds: readonly string[],
-  alsoGovernors: readonly Governor[] = []
-): Promise<void> {
-  await db.query(
-    `SELECT a.id FROM associations a
-      WHERE a.id = ANY($2::uuid[])
-         OR a.id IN (SELECT lg."bdeAssociationId" FROM spaces lg WHERE lg.id = ANY($1::uuid[]))
-      ORDER BY a.id FOR KEY SHARE OF a`,
-    [spaceIds, alsoGovernors.filter((g): g is string => g !== null)]
-  );
-}
-
-/**
  * The snapshots of every LIVE event that reaches one of `spaceIds`, taken BEFORE a write that changes
- * which slice a space belongs to (a governor designated, replaced or released). The governors are
- * `KEY SHARE`d first ({@link lockGovernorsOfSpaces}), then the events locked in ONE id order across
- * every space.
+ * which slice a space belongs to (a governor designated, replaced or released), the events locked in ONE
+ * id order across every space. The caller holds the event-slices lock (`lockEventSlices`).
  *
  * KNOWN WINDOW: an event that reaches a space only through a co-organisation ACCEPTED after the
  * locking statement read its snapshot is not in the set (its lock was free then). Its new governor
@@ -440,10 +439,8 @@ export async function lockGovernorsOfSpaces(
  */
 export async function snapshotLiveEventsOfSpaces(
   db: DecisionDb,
-  spaceIds: readonly string[],
-  alsoGovernors: readonly Governor[] = []
+  spaceIds: readonly string[]
 ): Promise<Map<string, SpaceSnapshot>> {
-  await lockGovernorsOfSpaces(db, spaceIds, alsoGovernors);
   const byEvent = new Map<string, SpaceSnapshot>();
   const rows = (await db.query(LIVE_EVENTS_OF_SPACES_SQL, [spaceIds])) as { id: string }[];
   for (const r of rows) byEvent.set(r.id, await snapshotEventSpaces(db, r.id));

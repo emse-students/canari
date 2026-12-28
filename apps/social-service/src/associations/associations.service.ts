@@ -354,9 +354,9 @@ import {
   type EventSlice,
   type Governor,
 } from './event-decisions';
+import { lockEventSlices } from '../spaces/event-slices-lock';
 import {
   eventHasUnmanagedSliceQuery,
-  eventSpaceSql,
   eventSliceHoldersSql,
   holdsAgendaRightOverEventSql,
 } from '../spaces/event-slices';
@@ -2086,6 +2086,8 @@ export class AssociationsService {
       [id]
     );
     await this.assoRepo.manager.transaction(async (manager) => {
+      // BEFORE ANY ROW LOCK: the event-slices lock, since this delete releases the spaces it governed.
+      await lockEventSlices(manager);
       // THE ASSOCIATION FIRST, before anything its delete reaches: the lock order every proposal
       // write follows (`ProposalsService.lockInOrder`: associations `FOR KEY SHARE`, then the
       // subject, then the proposal). The event delete below locks proposals through migration 074's
@@ -3155,9 +3157,6 @@ export class AssociationsService {
       `SELECT a.id FROM associations a
         WHERE a.id = ANY($1::uuid[])
            OR a.id = (SELECT e."associationId" FROM association_calendar_events e WHERE e.id = $2)
-           OR a.id IN (SELECT sp."bdeAssociationId" FROM spaces sp
-              JOIN association_calendar_events gev ON gev.id = $2::uuid
-             WHERE ${eventSpaceSql('gev', 'sp')})
         ORDER BY a.id FOR KEY SHARE OF a`,
       [named, eventOfOrganiser ?? null]
     );
@@ -3175,9 +3174,9 @@ export class AssociationsService {
    * THE LOCK ORDER IS THE GLOBAL ONE - associations first, then the subject (`ProposalsService
    * .lockInOrder`; `AssociationsService.remove` takes its association `FOR UPDATE` before it
    * deletes the events): the event's organiser and every association the edit names as a partner
-   * (`associationIds`) AND the governor of every space the event reaches (a decision names its governor, whose
-   * foreign key takes `KEY SHARE` on it: a delete of that governor, holding it `FOR UPDATE`, crossed a validation
-   * that held the event), `FOR KEY SHARE` in id order, then the event row `FOR NO KEY UPDATE`.
+   * (`associationIds`), `FOR KEY SHARE` in id order, then the event row `FOR NO KEY UPDATE`. ALL OF IT UNDER THE EVENT-SLICES
+   * ADVISORY LOCK, taken first (`lockEventSlices`): the decisions an event write makes name governors whose foreign key
+   * takes `KEY SHARE` on them, and no row-lock order of our own could keep that clear of a delete of one.
    * The reverse (event first) let an edit hold the event while its proposal insert waited on an
    * association a delete held, the delete waiting on the event.
    *
@@ -3194,6 +3193,7 @@ export class AssociationsService {
     associationIds: readonly string[] = []
   ): Promise<T> {
     return this.calendarRepo.manager.transaction(async (manager) => {
+      await lockEventSlices(manager);
       await this.keyShareAssociations(manager, associationIds, eventId);
       await manager.query(
         'SELECT id FROM association_calendar_events WHERE id = $1 FOR NO KEY UPDATE',

@@ -4,7 +4,7 @@ import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import { DELETED_ACCOUNT } from '../internal/account-erasure';
 import { seatHoldingSql } from '../forms/seat-hold';
-import { eventVisibleToViewerSql } from '../spaces/reader-spaces';
+import { eventLostToSlicesSql } from '../spaces/reader-spaces';
 import { PostNotificationsService } from '../posts/post-notifications.service';
 import { SYSTEM_ACTOR_ID, SYSTEM_ACTOR_NAME } from '../posts/system-actor';
 import type { SeriesException } from '../associations/calendar-recurrence';
@@ -50,10 +50,12 @@ const DUE_WHERE = (delay: string, setAt: string) => `
   AND ${setAt} < e."startsAt" - make_interval(mins => ${delay})`;
 
 /**
- * The participant still SEES the event through the slice predicate (WP-E): one whose slice was re-opened (a date
- * move, a space gained) no longer reads it on the agenda, so no reminder about it reaches them.
+ * The participant LOST the event to its slices (WP-E): they would see it were every slice validated and do not,
+ * because theirs was re-opened (a date move, a space gained). The slice cause ONLY: a seat holder from a form shared
+ * by link, a platform admin who joined, keep their reminder. Such a row is stamped consumed by the claim, not sent and
+ * not rescanned every minute.
  */
-const STILL_SEES_EVENT = (user: string) => eventVisibleToViewerSql('e', user);
+const LOST_TO_SLICES = (user: string) => eventLostToSlicesSql('e', user);
 
 const SELECT_COLUMNS = `e.id AS "eventId", e.title, e."startsAt",
          CASE WHEN e.presentation = 'neutral' THEN NULL ELSE e."associationId" END AS "associationId",
@@ -69,7 +71,7 @@ const SELECT_COLUMNS = `e.id AS "eventId", e.title, e."startsAt",
  */
 const CLAIM_ROWS = `
   WITH due AS (
-    SELECT p.id
+    SELECT p.id, ${LOST_TO_SLICES('p."userId"')} AS lost
       FROM event_participants p
       JOIN association_calendar_events e ON e.id = p."eventId"
      WHERE p."reminderSentAt" IS NULL AND p."reminderMinutes" IS NOT NULL AND p."userId" <> $2
@@ -79,19 +81,19 @@ const CLAIM_ROWS = `
                   SELECT 1 FROM submissions s
                    WHERE s."formId" = e."linkedFormId" AND s."userId" = p."userId" AND ${seatHoldingSql('s')})))
        AND ${DUE_WHERE('p."reminderMinutes"', 'p."reminderSetAt"')}
-       AND ${STILL_SEES_EVENT('p."userId"')}
      ORDER BY e."startsAt" ASC
      LIMIT $3
      FOR UPDATE OF p SKIP LOCKED
   ), claimed AS (
     UPDATE event_participants p SET "reminderSentAt" = $1::timestamptz
       FROM due WHERE p.id = due.id AND p."reminderSentAt" IS NULL
-    RETURNING p.id, p."eventId", p."occurrenceKey", p."userId", p."reminderMinutes"
+    RETURNING p.id, p."eventId", p."occurrenceKey", p."userId", p."reminderMinutes", due.lost AS lost
   )
   SELECT c."userId" AS "recipientId", c."occurrenceKey", c."reminderMinutes", ${SELECT_COLUMNS}
     FROM claimed c
     JOIN association_calendar_events e ON e.id = c."eventId"
-    LEFT JOIN associations a ON a.id = e."associationId"`;
+    LEFT JOIN associations a ON a.id = e."associationId"
+   WHERE NOT c.lost`;
 
 /**
  * THE CANDIDATES OF THE SESSION BRANCH: unsent reminders of a session of a validated "simple" series. A
@@ -116,7 +118,7 @@ const SESSION_CANDIDATES = `
      AND p."userId" <> $1
      AND e.status = 'validated' AND e.kind = 'event' AND e."participationMode" = 'simple'
      AND e.recurrence IS NOT NULL
-     AND ${STILL_SEES_EVENT('p."userId"')}
+     AND NOT ${LOST_TO_SLICES('p."userId"')}
      AND CASE WHEN p."occurrenceKey" ~ '^t[0-9]{1,15}$' THEN substr(p."occurrenceKey", 2)::bigint END
          BETWEEN $2::bigint AND $3::bigint`;
 
@@ -172,7 +174,7 @@ const LONGEST_DELAY_MS = 1500 * 60_000;
 const CLAIM_FORM_DEFAULTS = `
   WITH due AS (
     SELECT DISTINCT ON (e.id, s."userId") e.id AS "eventId", s."userId", d."reminderMinutes",
-           s."createdAt"::timestamptz AS "setAt"
+           s."createdAt"::timestamptz AS "setAt", ${LOST_TO_SLICES('s."userId"')} AS lost
       FROM association_calendar_events e
       JOIN submissions s ON s."formId" = e."linkedFormId" AND s."userId" IS NOT NULL
       JOIN user_event_reminder_default d ON d."userId" = s."userId"
@@ -180,7 +182,6 @@ const CLAIM_FORM_DEFAULTS = `
        AND NOT EXISTS (SELECT 1 FROM event_participants p
                         WHERE p."eventId" = e.id AND p."occurrenceKey" = '' AND p."userId" = s."userId")
        AND ${DUE_WHERE('d."reminderMinutes"', 's."createdAt"::timestamptz')}
-       AND ${STILL_SEES_EVENT('s."userId"')}
      ORDER BY e.id, s."userId", s."createdAt"
      LIMIT $3
   ), claimed AS (
@@ -192,7 +193,8 @@ const CLAIM_FORM_DEFAULTS = `
   SELECT c."userId" AS "recipientId", c."occurrenceKey", c."reminderMinutes", ${SELECT_COLUMNS}
     FROM claimed c
     JOIN association_calendar_events e ON e.id = c."eventId"
-    LEFT JOIN associations a ON a.id = e."associationId"`;
+    LEFT JOIN associations a ON a.id = e."associationId"
+   WHERE NOT EXISTS (SELECT 1 FROM due dl WHERE dl."eventId" = c."eventId" AND dl."userId" = c."userId" AND dl.lost)`;
 
 /**
  * THE EVENT REMINDER (owner, 2026-12-24, docs/wiki/event-participation.md): every minute, each person

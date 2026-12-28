@@ -1,3 +1,4 @@
+import { lockEventSlices } from '../spaces/event-slices-lock';
 import {
   associationNotFoundBody,
   coorganiserAlreadyBody,
@@ -359,6 +360,11 @@ export class CoorganisationService implements OnModuleInit, ProposalKindHandler,
    * acceptance - which may return a validated event to pending - is serialised with an edit, a
    * validation and a rejection of the same event instead of racing their status columns.
    */
+  /** The event-slices lock, the FIRST statement of every decision on a `coorganise` proposal (`ProposalsService.lockInOrder`). */
+  async lockFirst(manager: EntityManager): Promise<void> {
+    await lockEventSlices(manager);
+  }
+
   async lockSubject(manager: EntityManager, eventId: string): Promise<void> {
     await manager.query(
       `SELECT id FROM association_calendar_events WHERE id = $1 FOR NO KEY UPDATE`,

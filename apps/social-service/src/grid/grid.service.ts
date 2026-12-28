@@ -1,3 +1,4 @@
+import { lockEventSlices } from '../spaces/event-slices-lock';
 import {
   eventsAffectedBy,
   recomputeEventSummaries,
@@ -298,6 +299,7 @@ export class GridService implements OnApplicationBootstrap {
   /** Attaches a formation to a campus: the couple exists and its space is created, ungoverned. */
   async attach(formation: string, campus: string, actor: string): Promise<void> {
     await this.dataSource.transaction(async (m) => {
+      await lockEventSlices(m);
       const grid = await loadGrid(m);
       if (!hasFormation(grid, formation)) {
         throw refusal(GRID_ERROR.UNKNOWN_FORMATION, `Unknown formation: ${formation}`, 404);
@@ -358,6 +360,7 @@ export class GridService implements OnApplicationBootstrap {
    */
   async detach(formation: string, campus: string, actor: string): Promise<CoupleImpact> {
     const impact = await this.dataSource.transaction(async (m) => {
+      await lockEventSlices(m);
       const grid = await loadGrid(m);
       if (!hasCouple(grid, formation, campus)) {
         throw refusal(

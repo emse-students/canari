@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { EVENT_SLICES_LOCK_KEY, EVENT_SLICES_LOCK_SQL } from '../spaces/event-slices-lock';
 import { join } from 'node:path';
 import { Logger } from '@nestjs/common';
 import {
@@ -366,15 +367,18 @@ describe('eraseSocialRows - the owed Le Cercle top-ups of a merged duplicate (D5
   it('takes the account locks FIRST, sorted, for the erased account and its successor', async () => {
     const { db, calls } = withFact(false);
     await eraseSocialRows(db, 'zeta', 'alpha');
-    // The only read before the locks is the committed one that chose the lock set.
-    expect(calls[0].sql).toBe(ACCOUNT_SUCCESSOR_SQL);
-    expect(calls.slice(1, 3)).toEqual([
+    // The event-slices advisory lock is the very first statement (before any row lock, WP-E); the only
+    // read after it and before the account locks is the committed one that chose the lock set.
+    expect(calls[0]).toEqual({ sql: EVENT_SLICES_LOCK_SQL, params: [EVENT_SLICES_LOCK_KEY] });
+    expect(calls[1].sql).toBe(ACCOUNT_SUCCESSOR_SQL);
+    expect(calls.slice(2, 4)).toEqual([
       { sql: ERASURE_ACCOUNT_LOCK_SQL, params: ['alpha'] },
       { sql: ERASURE_ACCOUNT_LOCK_SQL, params: ['zeta'] },
     ]);
     const plain = recorder();
     await eraseSocialRows(plain.db, 'solo');
-    expect(plain.calls[0]).toEqual({ sql: ERASURE_ACCOUNT_LOCK_SQL, params: ['solo'] });
+    expect(plain.calls[0].sql).toBe(EVENT_SLICES_LOCK_SQL);
+    expect(plain.calls[1]).toEqual({ sql: ERASURE_ACCOUNT_LOCK_SQL, params: ['solo'] });
   });
 
   it('an ERASED successor (read from the database under the lock): the full webhook_deliveries erasure runs on it AFTER the move, in the same transaction', async () => {

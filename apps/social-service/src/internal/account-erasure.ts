@@ -16,6 +16,7 @@
  *
  * The reasoning per decision is on docs/wiki/account-erasure.md.
  */
+import { EVENT_SLICES_LOCK_KEY, EVENT_SLICES_LOCK_SQL } from '../spaces/event-slices-lock';
 import type { StoredComment as RemovableComment } from '../posts/comment-identity';
 import { pruneEmptyTombstones } from '../posts/comment-removal';
 import { directoryLine } from '../associations/published-carte';
@@ -2128,6 +2129,9 @@ export async function eraseSocialRows(
   userId: string,
   successor: string | null = null
 ): Promise<SocialErasureResult> {
+  // Before ANY row lock: the event-slices lock (this erasure rewrites the author of decisions, which an
+  // association delete or a governor change also lock).
+  await db.read(EVENT_SLICES_LOCK_SQL, [EVENT_SLICES_LOCK_KEY]);
   // First of all, the account locks: the move of a duplicate's rows onto an account and that
   // account's own erasure exclude each other here, in this transaction, whichever commits first.
   //

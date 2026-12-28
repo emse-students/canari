@@ -364,6 +364,43 @@ maybe('event participation (PostgreSQL)', () => {
       ]);
       expect(await scheduler.remindOnce(at({ startsAt }, 1440))).toMatchObject({ claimed: 1 });
       expect(sent.map((n) => n.recipientId)).toEqual(['mem1']);
+      // The reader who lost the event to its slice is CONSUMED, not sent and not re-scanned every minute.
+      const row = (user: string) =>
+        ds.query(
+          `SELECT "reminderSentAt" IS NOT NULL AS consumed FROM event_participants WHERE "eventId" = $1 AND "userId" = $2`,
+          [reopened, user]
+        );
+      expect(await row('out1')).toEqual([{ consumed: true }]);
+      sent.length = 0;
+      expect(await scheduler.remindOnce(at({ startsAt }, 1439))).toMatchObject({ claimed: 0 });
+      expect(sent).toEqual([]);
+    });
+
+    it('a platform admin who joined and a seat holder of a form shared by link are still reminded while a slice is pending', async () => {
+      // Neither is a reader of the event through a space, and neither lost it to a slice: only the slice cause drops a reminder.
+      await ds.query(
+        `INSERT INTO users (id, admin) VALUES ('outadmin', true) ON CONFLICT DO NOTHING`
+      );
+      const startsAt = new Date(Date.now() + 2 * 86_400_000);
+      const joined = await event({ startsAt });
+      await ds.query(
+        `INSERT INTO event_participants ("eventId", "userId", "reminderMinutes", "reminderSetAt") VALUES ($1, 'outadmin', 1440, $2)`,
+        [joined, new Date(startsAt.getTime() - 30 * 86_400_000)]
+      );
+      await ds.query(`DELETE FROM association_calendar_event_decisions WHERE event_id = $1`, [
+        joined,
+      ]);
+      const formEvent = await event({ mode: 'form', linkedFormId: FORM, startsAt });
+      await ds.query(
+        `INSERT INTO submissions ("formId", "userId", "paymentStatus", "createdAt") VALUES ($1, 'outform', 'free', now() - interval '40 days')`,
+        [FORM]
+      );
+      await service.writeDefault('outform', 1440);
+      await ds.query(`DELETE FROM association_calendar_event_decisions WHERE event_id = $1`, [
+        formEvent,
+      ]);
+      await scheduler.remindOnce(at({ startsAt }, 1440));
+      expect(sent.map((n) => n.recipientId).sort()).toEqual(['outadmin', 'outform']);
     });
 
     it('two schedulers racing (two replicas) send one notice per person', async () => {
