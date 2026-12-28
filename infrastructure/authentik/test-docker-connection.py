@@ -8,6 +8,10 @@
 # makes one of each; `check` proves the apply took only the unused one; `clean` removes what is left.
 #
 # Prints DOCKER-PLANTED / DOCKER-RETIRED / DOCKER-CLEAN, or raises.
+from django.db import transaction
+from django.db.utils import OperationalError
+from psycopg.errors import DeadlockDetected
+
 from authentik.outposts.models import DockerServiceConnection, Outpost, OutpostType
 
 MODE = globals().get("MODE")
@@ -26,8 +30,22 @@ elif MODE == "check":
     assert outpost.service_connection is not None and outpost.service_connection.name == USED, "the outpost lost its connection"
     ak_marker("DOCKER-RETIRED")
 else:
-    Outpost.objects.filter(name=OUTPOST).delete()
-    DockerServiceConnection.objects.filter(name__in=[UNUSED, USED]).delete()
+    # The deletes cascade to authentik_tasks_task rows the worker is running (outpost_controller,
+    # queued by `plant`), in a lock order this shell cannot choose: CI run 52322888704 lost one to
+    # a Postgres deadlock. ONE typed retry of the whole atomic delete, as in apply-blueprints.py;
+    # a second deadlock fails the step.
+    def remove():
+        with transaction.atomic():
+            Outpost.objects.filter(name=OUTPOST).delete()
+            DockerServiceConnection.objects.filter(name__in=[UNUSED, USED]).delete()
+
+    try:
+        remove()
+    except OperationalError as exc:
+        if not isinstance(exc.__cause__, DeadlockDetected):
+            raise
+        print("[docker-connection-rig] WARN deadlock with the worker, retrying the clean-up once", flush=True)
+        remove()
     left = DockerServiceConnection.objects.count()
     assert left == 0, f"{left} Docker connection(s) left after the clean-up"
     ak_marker("DOCKER-CLEAN")
