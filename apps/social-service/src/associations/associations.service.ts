@@ -348,7 +348,9 @@ import {
   recomputeEventSummary,
   reopenChangedEventsOfAssociation,
   reopenChangedSlices,
+  reopenMovesForReturningSlices,
   settleMove,
+  settlePendingMoves,
   snapshotEventSpaces,
   snapshotLiveEventsOfSpaces,
   type EventSlice,
@@ -6627,14 +6629,25 @@ ${rejectionReason}`
         stable.status = status as AssociationCalendarEventStatus;
         return { ev: stable, changed: false, decided: [] as Governor[] };
       }
+      // The slices that REFUSED the event and now validate it (their moves wait for their own answer).
+      const returning = todo.filter(
+        (g) =>
+          verdict === 'validated' &&
+          current.find((slice) => slice.governorId === g)?.verdict === 'rejected'
+      );
       await decideSlices(manager, ev.id, todo, verdict, userId, reason);
       const status = await recomputeEventSummary(manager, ev.id);
       const saved = await repo.findOneOrFail({ where: { id: ev.id } });
       saved.status = status as AssociationCalendarEventStatus;
-      // The moved sessions still waiting settle from the slices' answers (`settleMove`): a validation
-      // answers them for the slices decided here, a REJECTION of the event takes this slice out of the
-      // move's governors, which can leave a move nobody was left to answer (it would wait for ever).
-      const before = (await this.loadSeriesExceptions([saved.id], manager)).get(saved.id) ?? [];
+      // The moved sessions still waiting settle from the slices' answers (`settleMove`, which re-plans the
+      // reminders of the sessions it shows differently): a validation answers them for the slices decided here,
+      // a REJECTION of the event takes this slice out of the move's governors, which can leave a move nobody
+      // was left to answer (it would wait for ever).
+      if (verdict === 'validated' && returning.length > 0) {
+        // A slice that refused the event and now validates it never decided the moves applied without it: they
+        // wait for its own answer, and its validation of the EVENT does not answer them.
+        await reopenMovesForReturningSlices(manager, saved.id, returning);
+      }
       const pendingMoves = (await manager.query(
         `SELECT id FROM association_calendar_event_exceptions WHERE event_id = $1::uuid AND move_status = 'pending'`,
         [saved.id]
@@ -6644,13 +6657,12 @@ ${rejectionReason}`
           await decideMoves(
             manager,
             pendingMoves.map((m) => m.id),
-            todo,
+            todo.filter((g) => !returning.includes(g)),
             'validated',
             userId
           );
         }
-        for (const m of pendingMoves) await settleMove(manager, saved.id, m.id);
-        await this.rearmSessionsAfter(manager, saved, before);
+        await settlePendingMoves(manager, saved.id);
       }
       if (verdict === 'validated') {
         // Followers who see the event THROUGH this slice are told now (the rows of the readers a slice
@@ -6786,7 +6798,6 @@ ${rejectionReason}`
       if (mine.length === 0) {
         throw new ForbiddenException(associationRefusal('EVENT_VALIDATE_OR_ADMIN_REQUIRED'));
       }
-      const before = (await this.loadSeriesExceptions([ev.id], manager)).get(ev.id) ?? [];
       await decideMoves(
         manager,
         [row.id],
@@ -6796,9 +6807,8 @@ ${rejectionReason}`
         verdict === 'reject' ? reason?.trim() || null : null
       );
       const settled = await settleMove(manager, ev.id, row.id);
-      if (settled === 'pending') return { ev, changed: false };
-      await this.rearmSessionsAfter(manager, ev, before);
-      return { ev, changed: true };
+      // `settleMove` re-plans the reminders of the sessions it shows differently.
+      return { ev, changed: settled !== 'pending' };
     });
     if (!outcome.changed) {
       this.logger.debug(

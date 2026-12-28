@@ -52,8 +52,11 @@ const DUE_WHERE = (delay: string, setAt: string) => `
 /**
  * The participant LOST the event to its slices (WP-E): they would see it were every slice validated and do not,
  * because theirs was re-opened (a date move, a space gained). The slice cause ONLY: a seat holder from a form shared
- * by link, a platform admin who joined, keep their reminder. Such a row is stamped consumed by the claim, not sent and
- * not rescanned every minute.
+ * by link, a platform admin who joined, keep their reminder. Such a row is NOT claimed while it is lost, and NOT
+ * consumed: it stays due, and goes out once the slice validates, if that is before the start (as before WP-E, it was
+ * then sent late). The test is the LAST qualifier of the scan (the planner runs the cheap ones first), so it is made
+ * only on rows already due in time - inside their delay, the event not started - which bounds a lost row's cost to
+ * the hours between its instant and the start, never a standing rescan of the table.
  */
 const LOST_TO_SLICES = (user: string) => eventLostToSlicesSql('e', user);
 
@@ -71,7 +74,7 @@ const SELECT_COLUMNS = `e.id AS "eventId", e.title, e."startsAt",
  */
 const CLAIM_ROWS = `
   WITH due AS (
-    SELECT p.id, ${LOST_TO_SLICES('p."userId"')} AS lost
+    SELECT p.id
       FROM event_participants p
       JOIN association_calendar_events e ON e.id = p."eventId"
      WHERE p."reminderSentAt" IS NULL AND p."reminderMinutes" IS NOT NULL AND p."userId" <> $2
@@ -81,19 +84,19 @@ const CLAIM_ROWS = `
                   SELECT 1 FROM submissions s
                    WHERE s."formId" = e."linkedFormId" AND s."userId" = p."userId" AND ${seatHoldingSql('s')})))
        AND ${DUE_WHERE('p."reminderMinutes"', 'p."reminderSetAt"')}
+       AND NOT ${LOST_TO_SLICES('p."userId"')}
      ORDER BY e."startsAt" ASC
      LIMIT $3
      FOR UPDATE OF p SKIP LOCKED
   ), claimed AS (
     UPDATE event_participants p SET "reminderSentAt" = $1::timestamptz
       FROM due WHERE p.id = due.id AND p."reminderSentAt" IS NULL
-    RETURNING p.id, p."eventId", p."occurrenceKey", p."userId", p."reminderMinutes", due.lost AS lost
+    RETURNING p.id, p."eventId", p."occurrenceKey", p."userId", p."reminderMinutes"
   )
   SELECT c."userId" AS "recipientId", c."occurrenceKey", c."reminderMinutes", ${SELECT_COLUMNS}
     FROM claimed c
     JOIN association_calendar_events e ON e.id = c."eventId"
-    LEFT JOIN associations a ON a.id = e."associationId"
-   WHERE NOT c.lost`;
+    LEFT JOIN associations a ON a.id = e."associationId"`;
 
 /**
  * THE CANDIDATES OF THE SESSION BRANCH: unsent reminders of a session of a validated "simple" series. A
@@ -174,7 +177,7 @@ const LONGEST_DELAY_MS = 1500 * 60_000;
 const CLAIM_FORM_DEFAULTS = `
   WITH due AS (
     SELECT DISTINCT ON (e.id, s."userId") e.id AS "eventId", s."userId", d."reminderMinutes",
-           s."createdAt"::timestamptz AS "setAt", ${LOST_TO_SLICES('s."userId"')} AS lost
+           s."createdAt"::timestamptz AS "setAt"
       FROM association_calendar_events e
       JOIN submissions s ON s."formId" = e."linkedFormId" AND s."userId" IS NOT NULL
       JOIN user_event_reminder_default d ON d."userId" = s."userId"
@@ -182,6 +185,7 @@ const CLAIM_FORM_DEFAULTS = `
        AND NOT EXISTS (SELECT 1 FROM event_participants p
                         WHERE p."eventId" = e.id AND p."occurrenceKey" = '' AND p."userId" = s."userId")
        AND ${DUE_WHERE('d."reminderMinutes"', 's."createdAt"::timestamptz')}
+       AND NOT ${LOST_TO_SLICES('s."userId"')}
      ORDER BY e.id, s."userId", s."createdAt"
      LIMIT $3
   ), claimed AS (
@@ -193,8 +197,7 @@ const CLAIM_FORM_DEFAULTS = `
   SELECT c."userId" AS "recipientId", c."occurrenceKey", c."reminderMinutes", ${SELECT_COLUMNS}
     FROM claimed c
     JOIN association_calendar_events e ON e.id = c."eventId"
-    LEFT JOIN associations a ON a.id = e."associationId"
-   WHERE NOT EXISTS (SELECT 1 FROM due dl WHERE dl."eventId" = c."eventId" AND dl."userId" = c."userId" AND dl.lost)`;
+    LEFT JOIN associations a ON a.id = e."associationId"`;
 
 /**
  * THE EVENT REMINDER (owner, 2026-12-24, docs/wiki/event-participation.md): every minute, each person

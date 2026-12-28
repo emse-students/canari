@@ -33,7 +33,7 @@ export const EVENT_SLICES_SCHEMA_SQL = `
     "validatedAt" timestamptz, "validatedBy" varchar(255), "rejectedAt" timestamptz,
     "rejectedBy" varchar(255), "rejectionReason" text,
     "createdBy" varchar(255) NOT NULL DEFAULT 'it', "createdAt" timestamptz NOT NULL DEFAULT now(),
-    "reachPublic" varchar(16), "reachSpaces" jsonb);
+    "reachPublic" varchar(16), "reachSpaces" jsonb, recurrence jsonb);
   CREATE TABLE association_calendar_event_co_owners (id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     event_id uuid NOT NULL, association_id uuid NOT NULL);
   CREATE TABLE association_calendar_event_exceptions (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), event_id uuid NOT NULL, move_status varchar(16), move_rejection_reason text);

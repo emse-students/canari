@@ -306,6 +306,10 @@ maybe('event participation (PostgreSQL)', () => {
     });
   });
 
+  /** The rows a `DELETE ... RETURNING` answers (the driver wraps them with the count). */
+  const rowsOf = (r: unknown): Record<string, unknown>[] =>
+    (Array.isArray(r) && Array.isArray(r[0]) ? r[0] : r) as Record<string, unknown>[];
+
   describe('the reminder', () => {
     /** The instant the scheduler is asked to judge at. */
     const at = (event: { startsAt: Date }, beforeMinutes: number) =>
@@ -359,21 +363,76 @@ maybe('event participation (PostgreSQL)', () => {
       sent.length = 0;
       const reopened = await event({ startsAt });
       await join(reopened);
-      await ds.query(`DELETE FROM association_calendar_event_decisions WHERE event_id = $1`, [
-        reopened,
-      ]);
+      const decisions = rowsOf(
+        await ds.query(
+          `DELETE FROM association_calendar_event_decisions WHERE event_id = $1 RETURNING *`,
+          [reopened]
+        )
+      );
       expect(await scheduler.remindOnce(at({ startsAt }, 1440))).toMatchObject({ claimed: 1 });
       expect(sent.map((n) => n.recipientId)).toEqual(['mem1']);
-      // The reader who lost the event to its slice is CONSUMED, not sent and not re-scanned every minute.
+      // The reader who lost the event to its slice is NOT consumed: the row stays due, nothing is re-claimed...
       const row = (user: string) =>
         ds.query(
           `SELECT "reminderSentAt" IS NOT NULL AS consumed FROM event_participants WHERE "eventId" = $1 AND "userId" = $2`,
           [reopened, user]
         );
-      expect(await row('out1')).toEqual([{ consumed: true }]);
+      expect(await row('out1')).toEqual([{ consumed: false }]);
       sent.length = 0;
       expect(await scheduler.remindOnce(at({ startsAt }, 1439))).toMatchObject({ claimed: 0 });
       expect(sent).toEqual([]);
+      // ...and it goes out ONCE, late, when the slice validates again before the start.
+      for (const d of decisions) {
+        await ds.query(
+          `INSERT INTO association_calendar_event_decisions (event_id, governor_id, verdict, decided_by, decided_at, reason)
+           VALUES ($1, $2, $3, $4, $5, $6)`,
+          [reopened, d.governor_id, d.verdict, d.decided_by, d.decided_at, d.reason]
+        );
+      }
+      expect(await scheduler.remindOnce(at({ startsAt }, 1438))).toMatchObject({ claimed: 1 });
+      expect(sent.map((n) => n.recipientId)).toEqual(['out1']);
+      expect(await scheduler.remindOnce(at({ startsAt }, 1437))).toMatchObject({ claimed: 0 });
+      expect(sent).toHaveLength(1);
+    });
+
+    it('a registrant of a form event with a default delay, lost to a pending slice, gets no row written, and is reminded once the slice validates', async () => {
+      await ds.query(
+        `INSERT INTO users (id, campus, cursus) VALUES ('outdef', 'saint-etienne', '[{"formation":"ICM","campus":"saint-etienne"}]') ON CONFLICT DO NOTHING`
+      );
+      const startsAt = new Date(Date.now() + 2 * 86_400_000);
+      const formEvent = await event({ mode: 'form', linkedFormId: FORM, startsAt });
+      await ds.query(
+        `INSERT INTO submissions ("formId", "userId", "paymentStatus", "createdAt") VALUES ($1, 'outdef', 'free', now() - interval '40 days')`,
+        [FORM]
+      );
+      await service.writeDefault('outdef', 1440);
+      const decisions = rowsOf(
+        await ds.query(
+          `DELETE FROM association_calendar_event_decisions WHERE event_id = $1 RETURNING *`,
+          [formEvent]
+        )
+      );
+      await scheduler.remindOnce(at({ startsAt }, 1440));
+      expect(sent.filter((n) => n.recipientId === 'outdef')).toEqual([]);
+      expect(
+        await ds.query(
+          `SELECT 1 FROM event_participants WHERE "eventId" = $1 AND "userId" = 'outdef'`,
+          [formEvent]
+        )
+      ).toEqual([]);
+      for (const d of decisions) {
+        await ds.query(
+          `INSERT INTO association_calendar_event_decisions (event_id, governor_id, verdict, decided_by, decided_at, reason)
+           VALUES ($1, $2, $3, $4, $5, $6)`,
+          [formEvent, d.governor_id, d.verdict, d.decided_by, d.decided_at, d.reason]
+        );
+      }
+      await scheduler.remindOnce(at({ startsAt }, 1439));
+      await scheduler.remindOnce(at({ startsAt }, 1438));
+      expect(sent.filter((n) => n.recipientId === 'outdef')).toHaveLength(1);
+      // The form is shared by every form event of this file: leave nothing due for the cases that follow.
+      await ds.query(`DELETE FROM association_calendar_events WHERE id = $1`, [formEvent]);
+      await ds.query(`DELETE FROM submissions WHERE "userId" = 'outdef'`);
     });
 
     it('a platform admin who joined and a seat holder of a form shared by link are still reminded while a slice is pending', async () => {

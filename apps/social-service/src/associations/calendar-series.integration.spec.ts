@@ -785,8 +785,24 @@ maybe('recurring calendar events against PostgreSQL', () => {
       ])
     )[0]?.move_status as string;
 
+  /** An attendee of session `k2` whose reminder was already sent: a move that shows the session elsewhere must re-plan it. */
+  const attendee = async (eventId: string, k2: string) =>
+    q(
+      `INSERT INTO event_participants ("eventId", "occurrenceKey", "userId", "reminderMinutes", "reminderSetAt", "reminderSentAt")
+       VALUES ($1, $2, 'att', 60, now() - interval '30 days', now() - interval '1 day')`,
+      [eventId, k2]
+    );
+  const reminderSent = async (eventId: string) =>
+    (
+      await q(
+        `SELECT "reminderSentAt" IS NOT NULL AS sent FROM event_participants WHERE "eventId" = $1 AND "userId" = 'att'`,
+        [eventId]
+      )
+    )[0]?.sent as boolean;
+
   it('a slice that disappears settles the moves still waiting: the remaining slices had all validated', async () => {
     await withTwoSlices(async ({ eventId, k2 }) => {
+      await attendee(eventId, k2);
       await service.setCalendarOccurrence(
         N,
         eventId,
@@ -827,11 +843,14 @@ maybe('recurring calendar events against PostgreSQL', () => {
         callerUserId: 'it-user',
       });
       expect(await moveStatus(eventId)).toBe('validated');
+      // The move was applied by `settlePendingMoves`, outside any verdict: the session's reminder is re-planned.
+      expect(await reminderSent(eventId)).toBe(false);
     });
   });
 
   it('a slice that REJECTS the event leaves a move the other slices validated: it applies', async () => {
     await withTwoSlices(async ({ eventId, k2 }) => {
+      await attendee(eventId, k2);
       await service.setCalendarOccurrence(
         N,
         eventId,
@@ -851,6 +870,56 @@ maybe('recurring calendar events against PostgreSQL', () => {
       );
       expect(await moveStatus(eventId)).toBe('pending');
       await service.rejectCalendarEvent(N, eventId, 'v2', 'non', { isGlobalAdmin: false });
+      expect(await moveStatus(eventId)).toBe('validated');
+      expect(await reminderSent(eventId)).toBe(false);
+    });
+  });
+
+  it('a slice that refused the event and VALIDATES it again does not see a move it never decided: it waits for its own answer', async () => {
+    await withTwoSlices(async ({ eventId, k2 }) => {
+      await attendee(eventId, k2);
+      await service.setCalendarOccurrence(
+        N,
+        eventId,
+        k2,
+        { scope: 'one', shiftMinutes: 60 },
+        { isGlobalAdmin: true }
+      );
+      await service.decideCalendarOccurrenceMove(
+        N,
+        eventId,
+        k2,
+        'one',
+        'validate',
+        'v1',
+        undefined,
+        {
+          isGlobalAdmin: false,
+        }
+      );
+      await service.rejectCalendarEvent(N, eventId, 'v2', 'non', { isGlobalAdmin: false });
+      // Applied without it (the other slice had validated it).
+      expect(await moveStatus(eventId)).toBe('validated');
+      await q(`UPDATE event_participants SET "reminderSentAt" = now() WHERE "eventId" = $1`, [
+        eventId,
+      ]);
+      await service.validateCalendarEvent(N, eventId, 'v2', { isGlobalAdmin: false });
+      // The returning slice's validation of the EVENT is not an answer to the move: back to pending, session at its original time.
+      expect(await moveStatus(eventId)).toBe('pending');
+      expect(await reminderSent(eventId)).toBe(false);
+      // Its own answer applies it.
+      await service.decideCalendarOccurrenceMove(
+        N,
+        eventId,
+        k2,
+        'one',
+        'validate',
+        'v2',
+        undefined,
+        {
+          isGlobalAdmin: false,
+        }
+      );
       expect(await moveStatus(eventId)).toBe('validated');
     });
   });

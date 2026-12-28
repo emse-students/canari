@@ -9,6 +9,9 @@ import {
   eventSpaceSql,
 } from '../spaces/event-slices';
 import type { EventReopenReason } from './event-reopen';
+import type { EntityManager } from 'typeorm';
+import { readStoredRule, type SeriesException } from './calendar-recurrence';
+import { rearmMovedSessions } from '../event-participation/participation-settings';
 
 /**
  * THE DECISIONS OF AN EVENT, PER SPACE SLICE (WP-E, reform section 4; migration 261).
@@ -582,6 +585,108 @@ export function moveStatusOf(
   return { status: everyone ? 'validated' : 'pending', reason: null };
 }
 
+/** The stored exceptions of an event, as the series reading and the reminders' re-planning take them. */
+async function loadExceptions(db: DecisionDb, eventId: string): Promise<SeriesException[]> {
+  const rows = (await db.query(
+    `SELECT original_start, scope, cancelled, title, description, shift_minutes, duration_minutes,
+            move_status, move_rejection_reason
+       FROM association_calendar_event_exceptions WHERE event_id = $1::uuid`,
+    [eventId]
+  )) as {
+    original_start: Date;
+    scope: 'one' | 'following';
+    cancelled: boolean;
+    title: string | null;
+    description: string | null;
+    shift_minutes: number | null;
+    duration_minutes: number | null;
+    move_status: SeriesException['moveStatus'];
+    move_rejection_reason: string | null;
+  }[];
+  return rows.map((r) => ({
+    originalStart: new Date(r.original_start),
+    scope: r.scope,
+    cancelled: r.cancelled,
+    title: r.title,
+    description: r.description,
+    shiftMinutes: r.shift_minutes,
+    durationMinutes: r.duration_minutes,
+    moveStatus: r.move_status,
+    moveRejectionReason: r.move_rejection_reason,
+  }));
+}
+
+/**
+ * RUNS A WRITE THAT CHANGES A MOVED SESSION'S STATUS AND RE-PLANS THE REMINDERS OF THE SESSIONS IT SHOWS
+ * DIFFERENTLY (`rearmMovedSessions`), in the same transaction. EVERY status change of a move goes through here
+ * ({@link settleMove}, {@link reopenMovesForReturningSlices}), so no caller - the slice verdict, a partner leaving,
+ * a governor released - can apply a move and forget its reminder. A single event (no rule) has no session.
+ */
+async function withSessionsRearmed(
+  db: DecisionDb,
+  eventId: string,
+  write: () => Promise<unknown>
+): Promise<void> {
+  const [ev] = (await db.query(
+    `SELECT id, "startsAt", "endsAt", recurrence FROM association_calendar_events WHERE id = $1::uuid`,
+    [eventId]
+  )) as { id: string; startsAt: Date; endsAt: Date | null; recurrence: unknown }[];
+  if (!ev || !readStoredRule(ev.recurrence)) {
+    await write();
+    return;
+  }
+  const before = await loadExceptions(db, eventId);
+  await write();
+  const after = await loadExceptions(db, eventId);
+  await rearmMovedSessions(
+    db as EntityManager,
+    {
+      id: ev.id,
+      startsAt: new Date(ev.startsAt),
+      endsAt: ev.endsAt ? new Date(ev.endsAt) : null,
+      recurrence: ev.recurrence,
+    },
+    before,
+    after
+  );
+}
+
+/**
+ * A slice that REJECTED the event and now VALIDATES it comes back into the moves' governors. A move applied while it
+ * was out (every other slice had validated it) was never decided by it, and must not be shown to it at its new time
+ * (reform 4.2: a move is applied once EVERY slice validated it): it goes back to PENDING, the session to its original
+ * time, until the returning slice decides it. Only a move decided under the per-slice rule is touched (it has decision
+ * rows; a move validated before migration 261 has none and keeps its answer). Returns the ids put back.
+ */
+export async function reopenMovesForReturningSlices(
+  db: DecisionDb,
+  eventId: string,
+  governors: readonly Governor[]
+): Promise<string[]> {
+  const reopened: string[] = [];
+  for (const governor of governors) {
+    await withSessionsRearmed(db, eventId, async () => {
+      const rows = (await db.query(
+        `UPDATE association_calendar_event_exceptions x SET move_status = 'pending', move_rejection_reason = NULL
+          WHERE x.event_id = $1::uuid AND x.move_status = 'validated'
+            AND EXISTS (SELECT 1 FROM association_calendar_exception_decisions any_d WHERE any_d.exception_id = x.id)
+            AND NOT EXISTS (SELECT 1 FROM association_calendar_exception_decisions d
+                             WHERE d.exception_id = x.id AND d.governor_id IS NOT DISTINCT FROM $2::uuid
+                               AND d.verdict = 'validated')
+        RETURNING x.id`,
+        [eventId, governor]
+      )) as { id: string }[];
+      reopened.push(...rows.map((r) => r.id));
+    });
+  }
+  if (reopened.length > 0) {
+    logger.log(
+      `[EVENT_SLICE] ${short(eventId)}: ${reopened.length} applied move(s) back to pending for a slice that validates the event again`
+    );
+  }
+  return reopened;
+}
+
 /**
  * Settles the PENDING moved session `exceptionId` of event `eventId` from its slice decisions
  * ({@link moveStatusOf}), writing \`move_status\` and the refusal's reason. Returns the new status.
@@ -601,10 +706,12 @@ export async function settleMove(
   );
   const governors = (await eventGovernors(db, eventId)).filter((g) => !rejectedEvent.has(g));
   if (governors.length === 0) {
-    await db.query(
-      `UPDATE association_calendar_event_exceptions SET move_status = 'rejected'
-        WHERE id = $1::uuid AND move_status = 'pending'`,
-      [exceptionId]
+    await withSessionsRearmed(db, eventId, () =>
+      db.query(
+        `UPDATE association_calendar_event_exceptions SET move_status = 'rejected'
+          WHERE id = $1::uuid AND move_status = 'pending'`,
+        [exceptionId]
+      )
     );
     logger.debug(
       `[EVENT_SLICE] move ${short(exceptionId)} of ${short(eventId)} settled rejected (no slice shows the event)`
@@ -618,10 +725,12 @@ export async function settleMove(
   )) as { governor_id: Governor; verdict: 'validated' | 'rejected'; reason: string | null }[];
   const { status, reason } = moveStatusOf(governors, rows);
   if (status !== 'pending') {
-    await db.query(
-      `UPDATE association_calendar_event_exceptions SET move_status = $2, move_rejection_reason = $3
-        WHERE id = $1::uuid AND move_status = 'pending'`,
-      [exceptionId, status, reason]
+    await withSessionsRearmed(db, eventId, () =>
+      db.query(
+        `UPDATE association_calendar_event_exceptions SET move_status = $2, move_rejection_reason = $3
+          WHERE id = $1::uuid AND move_status = 'pending'`,
+        [exceptionId, status, reason]
+      )
     );
   }
   logger.debug(`[EVENT_SLICE] move ${short(exceptionId)} of ${short(eventId)} settled ${status}`);

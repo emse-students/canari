@@ -10,7 +10,7 @@
  * cycle can form among them by construction. The row locks stay, for correctness against every OTHER
  * writer, and are always taken UNDER this lock.
  *
- * Who takes it (`event-slices-lock.spec.ts` enumerates every caller and fails on one that does not):
+ * Who takes it (`event-slices-lock.spec.ts` enumerates every caller of a slice writer, across files, and fails on one whose own transaction does not take it first):
  * validation, rejection, a date move and an edit (`AssociationsService.withEventLock`), a move decision,
  * a governor designated or an audience edited (`SpacesService`), a couple attached or detached
  * (`GridService`), an association deleted (`AssociationsService.remove`), a co-organiser accepted
