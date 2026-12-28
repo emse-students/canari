@@ -1,6 +1,6 @@
 {
   "comment": "How an account's ERASURE is read from the shared database by a service that is not core-service (social-service closes an Alumni duplicate's moved rows when the account they move to is erased). A completed erasure job keeps the subject only as this digest; core's subjectDigest and social's DIGEST_SQL both equal it, asserted by each side's spec against the vector.",
-  "digestSql": "'sha256:' || encode(sha256(convert_to({subject}, 'UTF8')), 'hex')",
+  "digestSql": "'sha256:' || encode(sha256(convert_to({subject}::text, 'UTF8')), 'hex')",
   "digestVector": {
     "subject": "abc",
     "digest": "sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"

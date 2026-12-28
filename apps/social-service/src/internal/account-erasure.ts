@@ -1931,13 +1931,13 @@ export const MOVE_OWED_CERCLE_DELIVERIES_SQL = `UPDATE webhook_deliveries SET "u
  * of their transaction, so the two are ordered by the database whatever core's retries and
  * timeouts do. Nothing is held across an HTTP call: the lock lives in social's own transaction.
  */
-export const ERASURE_ACCOUNT_LOCK_SQL = `SELECT pg_advisory_xact_lock(hashtextextended('social-erasure:' || $1, 0))`;
+export const ERASURE_ACCOUNT_LOCK_SQL = `SELECT pg_advisory_xact_lock(hashtextextended('social-erasure:' || $1::text, 0))`;
 
 /**
  * The digest a COMPLETED erasure job keeps in place of the subject (core's `subjectDigest`),
  * mirrored from `libs/contracts/account-erasure-fact.json`, asserted equal by both sides' specs.
  */
-export const DIGEST_SQL = `'sha256:' || encode(sha256(convert_to($1, 'UTF8')), 'hex')`;
+export const DIGEST_SQL = `'sha256:' || encode(sha256(convert_to($1::text, 'UTF8')), 'hex')`;
 
 /**
  * Whether the account (`$1`, its subject) is ERASED, read from the shared database (core's
@@ -1953,9 +1953,9 @@ export const DIGEST_SQL = `'sha256:' || encode(sha256(convert_to($1, 'UTF8')), '
  * a duplicate's erasure that late moves rows onto it as it did before this check existed.
  */
 export const ACCOUNT_ERASED_SQL = `SELECT (
-    EXISTS (SELECT 1 FROM account_erasure_jobs WHERE "subjectId" = $1 AND "completedAt" IS NULL)
+    EXISTS (SELECT 1 FROM account_erasure_jobs WHERE "subjectId" = $1::text AND "completedAt" IS NULL)
     OR (last_request.at IS NOT NULL AND NOT EXISTS (
-      SELECT 1 FROM users u WHERE u.id::text = $1 AND u."createdAt" >= last_request.at))
+      SELECT 1 FROM users u WHERE u.id::text = $1::text AND u."createdAt" >= last_request.at))
   ) AS erased
   FROM (SELECT max("requestedAt") AS at FROM account_erasure_jobs
          WHERE "completedAt" IS NOT NULL AND "subjectId" = ${DIGEST_SQL}) last_request`;
@@ -1966,7 +1966,7 @@ export const ACCOUNT_ERASED_SQL = `SELECT (
  * one is blanked when the successor itself is erased). Null when it has none.
  */
 export const ACCOUNT_SUCCESSOR_SQL = `SELECT "successorId" FROM account_erasure_jobs
-  WHERE service = 'social' AND "successorId" IS NOT NULL AND "subjectId" IN ($1, ${DIGEST_SQL})
+  WHERE service = 'social' AND "successorId" IS NOT NULL AND "subjectId" IN ($1::text, ${DIGEST_SQL})
   ORDER BY "requestedAt" DESC LIMIT 1`;
 
 /**
