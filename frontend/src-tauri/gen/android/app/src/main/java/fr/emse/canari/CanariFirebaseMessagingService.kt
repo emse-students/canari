@@ -4691,6 +4691,9 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
              * a trigger that hands the row through [alsoAnnounces].
              */
             queuedId: String = "",
+            // CALLED ONCE THE BANNER HAS REACHED THE SHADE, before the steps that follow it (ledger, summary,
+            // badge): a throw after this point must never be retried as a post, it would draw a second line.
+            onPosted: () -> Unit = {},
             /**
              * Whether this post is a REACTION to one of this account's messages: its [body] is the
              * reaction's sentence, and it joins the conversation's banner as a silent line
@@ -5195,6 +5198,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
             // WRITTEN AFTER THE POST, so a builder that threw on the way here leaves no record of an
             // announcement that never reached the shade - the record would then suppress the retry.
             // Outside the lock: its `commit()` (durable on purpose) must not hold up a read.
+            onPosted()
             rememberAlerted(postedAlertedKeys)
             // THE NOTICES THIS POST ANSWERED ARE SPENT: recorded as announced messages just above.
             forgetWakeNotices(noticedIdsOfPost)
@@ -6090,7 +6094,11 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
 
             outcome = recoverRefused(outcome, frame)
 
-            posted = presentLive(data, silent, outcome, queuedMessageId, groupId) != 0L
+            val shown = presentLive(data, silent, outcome, queuedMessageId, groupId)
+            posted = shown.stamp != 0L
+            // A RETRY IS THE FRAME TRAVELLING: its live-wake claim goes with it to the replay, whose
+            // own onLiveWakePresented records it. Releasing it here would let a held wake copy race the replay.
+            requeued = shown.heldForReplay
         } finally {
             endLiveWakeClaim(data, posted, requeued)
         }
@@ -6110,34 +6118,55 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         outcome: PushDecrypt,
         queuedMessageId: String?,
         groupId: String,
-    ): Long {
+    ): LiveShown {
         if (outcome !is PushDecrypt.Message || silent || queuedMessageId.isNullOrEmpty()) {
-            return presentFrame(data, silent, outcome)
+            return LiveShown(presentFrame(data, silent, outcome), heldForReplay = false)
+        }
+        val note: (PostRetry.Level, String) -> Unit = { level, text ->
+            val line = "presentLive: group=${ConversationRef.of(groupId)} $text"
+            when (level) {
+                PostRetry.Level.DEBUG -> Log.d(TAG, line)
+                PostRetry.Level.WARN -> Log.w(TAG, line)
+                PostRetry.Level.ERROR -> Log.e(TAG, line)
+            }
         }
         val result = PostRetry.attempt(
             key = queuedMessageId, line = outcome, retention = postRetention,
             isFault = { isSystemServerFault(it) },
-            post = { presentFrame(data, silent, it) },
-            note = { level, text ->
-                val line = "presentLive: group=${ConversationRef.of(groupId)} $text"
-                when (level) {
-                    PostRetry.Level.DEBUG -> Log.d(TAG, line)
-                    PostRetry.Level.WARN -> Log.w(TAG, line)
-                    PostRetry.Level.ERROR -> Log.e(TAG, line)
-                }
-            },
+            post = { guardedPost { made -> presentFrame(data, silent, it, postMade = made) } },
+            note = note,
         )
         return when (result) {
-            is PostRetry.Outcome.Posted -> result.stamp
+            is PostRetry.Outcome.Posted -> LiveShown(result.stamp, heldForReplay = false)
             is PostRetry.Outcome.Retry -> {
                 // No generic line was drawn: an empty stamp set, and `HeldFrames.before(retained = true)`
-                // keeps the replay from reading that as "gone".
-                HeldFrameWorker.hold(this, HeldFrame(groupId, queuedMessageId, emptySet(), data))
-                0L
+                // keeps the replay from reading that as "gone". A frame not held is released at once.
+                val held = PostRetry.holdOrRelease(
+                    queuedMessageId, postRetention,
+                    hold = { HeldFrameWorker.hold(this, HeldFrame(groupId, queuedMessageId, emptySet(), data)) },
+                    note = note,
+                )
+                LiveShown(0L, heldForReplay = held)
             }
             is PostRetry.Outcome.GiveUp -> throw result.error
         }
     }
+
+    /**
+     * Runs one post attempt; a throw AFTER the banner reached the shade (the `postMade` flag the
+     * post sets) leaves as [PostRetry.PostMade], so the retry decision never draws a second line.
+     */
+    private fun guardedPost(post: (java.util.concurrent.atomic.AtomicBoolean) -> Long): Long {
+        val made = java.util.concurrent.atomic.AtomicBoolean(false)
+        return try {
+            post(made)
+        } catch (e: RuntimeException) {
+            if (made.get()) throw PostRetry.PostMade(e) else throw e
+        }
+    }
+
+    /** [presentLive]'s answer: the instant posted (0 for none) and whether the frame travels to the replay. */
+    private data class LiveShown(val stamp: Long, val heldForReplay: Boolean)
 
     /** Ends a live wake's claim as [DrawnWakes.afterLiveFrame] decides; nothing for any other frame. */
     private fun endLiveWakeClaim(data: Map<String, String>, posted: Boolean, requeued: Boolean) {
@@ -6253,6 +6282,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         silent: Boolean,
         outcome: PushDecrypt,
         replacing: Set<Long> = emptySet(),
+        postMade: java.util.concurrent.atomic.AtomicBoolean? = null,
     ): Long {
         val frame           = MlsFrameFields.of(data)
         val groupId         = frame.groupId
@@ -6492,6 +6522,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                     // wake set holds only rows a "could not be loaded" notice alerted for. Queue row ids are
                     // uuids (`QueuedMessage.id`), so the device-wide set cannot match another account's row.
                     queuedId = queuedMessageId.orEmpty(),
+                    onPosted = { postMade?.set(true) },
                 )
                 posted = stamp
                 if (refusedForGood && stamp != 0L) {
@@ -6598,7 +6629,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                 val posted = when (val result = PostRetry.attempt(
                     key = retryKey, line = outcome, retention = postRetention,
                     isFault = { isSystemServerFault(it) },
-                    post = { presentFrame(data, silent = false, outcome = it, replacing = replacing) },
+                    post = { guardedPost { made -> presentFrame(data, silent = false, outcome = it, replacing = replacing, postMade = made) } },
                     note = { level, text ->
                         val line = "replayDecryptOnLane: $text"
                         when (level) {

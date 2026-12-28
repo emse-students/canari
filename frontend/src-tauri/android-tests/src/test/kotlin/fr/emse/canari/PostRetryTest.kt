@@ -5,6 +5,7 @@ import fr.emse.canari.push.PostRetry
 import fr.emse.canari.push.PostRetry.Level
 import fr.emse.canari.push.PostRetry.Outcome
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
@@ -64,13 +65,54 @@ class PostRetryTest {
     }
 
     @Test
-    fun `a process death loses the line - memory only, nothing persisted`() {
+    fun `a frame the hold refused releases its line at once`() {
         val r = DecryptedRetention<String>()
         assertEquals(Outcome.Retry, run(r) { throw Fault() })
-        // The process dies: the next one starts with a new table. attempt has no persistence
-        // parameter, so the only place the line lived is this instance.
-        val reborn = DecryptedRetention<String>()
-        assertNull(reborn.take("q1"))
-        assertEquals(0, reborn.size())
+        assertEquals("line", r.take("q1"))
+        assertFalse(PostRetry.holdOrRelease("q1", r, { false }, note))
+        assertNull(r.take("q1"))
+        assertEquals(0, r.size())
+    }
+
+    @Test
+    fun `a hold that throws releases its line and is not held`() {
+        val r = DecryptedRetention<String>()
+        run(r) { throw Fault() }
+        assertFalse(PostRetry.holdOrRelease("q1", r, { throw IllegalStateException("store") }, note))
+        assertEquals(0, r.size())
+        assertEquals(Level.ERROR, notes.last().first)
+    }
+
+    @Test
+    fun `a hold that succeeds keeps the line for the replay`() {
+        val r = DecryptedRetention<String>()
+        run(r) { throw Fault() }
+        assertTrue(PostRetry.holdOrRelease("q1", r, { true }, note))
+        assertEquals("line", r.take("q1"))
+    }
+
+    @Test
+    fun `sixteen refused holds never fill the table, so a later fault still retries`() {
+        val r = DecryptedRetention<String>()
+        repeat(DecryptedRetention.CAPACITY) { i ->
+            val key = "k$i"
+            assertEquals(Outcome.Retry, PostRetry.attempt(key, "l$i", r, isFault, { throw Fault() }, note))
+            PostRetry.holdOrRelease(key, r, { false }, note)
+        }
+        assertEquals(0, r.size())
+        assertEquals(Outcome.Retry, PostRetry.attempt("next", "l", r, isFault, { throw Fault() }, note))
+    }
+
+    @Test
+    fun `a step after the post made it is not retried, the original is rethrown and nothing is kept`() {
+        val r = DecryptedRetention<String>()
+        val original = Fault()
+        try {
+            run(r) { throw PostRetry.PostMade(original) }
+            fail("expected the original throw")
+        } catch (e: Fault) {
+            assertTrue(e === original)
+        }
+        assertEquals(0, r.size())
     }
 }

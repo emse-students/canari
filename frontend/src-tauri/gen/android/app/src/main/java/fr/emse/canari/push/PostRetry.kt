@@ -20,6 +20,13 @@ object PostRetry {
     /** Log levels the decision speaks at; the caller maps them onto its logger. */
     enum class Level { DEBUG, WARN, ERROR }
 
+    /**
+     * Thrown INSTEAD of the original when a step AFTER the notification reached the shade failed
+     * (summary, badge, ledger, outbox drain). The post happened, so a retry would draw a second line:
+     * [attempt] unwraps it, forgets the line and rethrows the [cause]. A type, never a message.
+     */
+    class PostMade(cause: RuntimeException) : RuntimeException(cause.message, cause)
+
     /** What a post comes to. */
     sealed class Outcome {
         /** The post returned [stamp] (0 when nothing was posted, e.g. the app is in front). Line forgotten. */
@@ -51,6 +58,11 @@ object PostRetry {
         val stamp = try {
             post(line)
         } catch (e: RuntimeException) {
+            if (e is PostMade) {
+                retention.release(key)
+                note(Level.ERROR, "attempt: a step after the post threw -> the post was made, no retry, line forgotten")
+                throw e.cause as RuntimeException
+            }
             if (!isFault(e)) {
                 retention.release(key)
                 note(Level.ERROR, "attempt: the post threw a defect of ours, not the system's -> line forgotten, rethrown")
@@ -69,5 +81,34 @@ object PostRetry {
         }
         retention.release(key)
         return Outcome.Posted(stamp)
+    }
+
+    /**
+     * Arranges the replay that will carry a retried line: [hold] answers whether the frame is held.
+     * A refusal (the app in front, the store unwritable) or a throw means NOTHING will replay it, so the
+     * line is released at once: it would otherwise sit in memory until the process dies, and sixteen of
+     * them would turn every later fault into a give-up.
+     *
+     * @return whether the frame is held for the replay
+     */
+    fun <T : Any> holdOrRelease(
+        key: String,
+        retention: DecryptedRetention<T>,
+        hold: () -> Boolean,
+        note: (Level, String) -> Unit,
+    ): Boolean {
+        note(Level.DEBUG, "holdOrRelease: holding the frame for the replay (kept=${retention.size()})")
+        val held = try {
+            hold()
+        } catch (e: RuntimeException) {
+            note(Level.ERROR, "holdOrRelease: the hold threw (${e.javaClass.simpleName}) -> line released, nothing will replay it")
+            retention.release(key)
+            return false
+        }
+        if (!held) {
+            note(Level.WARN, "holdOrRelease: the frame was not held -> line released, the message stays in its conversation")
+            retention.release(key)
+        }
+        return held
     }
 }

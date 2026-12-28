@@ -125,6 +125,13 @@ class HeldFramesTest {
         assertEquals(Replay.FOREGROUND, HeldFrames.before(held, foreground = true, shownStamps = emptySet(), retained = true))
     }
 
+    /** A swiped generic line must not come back: `retained` only excuses a frame that never had one. */
+    @Test
+    fun `a frame whose generic line was swiped stays gone even when its line is retained`() {
+        val held = frame(stamps = setOf(100L))
+        assertEquals(Replay.GONE, HeldFrames.before(held, foreground = false, shownStamps = emptySet(), retained = true))
+    }
+
     /**
      * THE APP IN FRONT KEEPS THE FRAME, AND DOES NOT RETRY IT. An app opened offline drains nothing,
      * so the frame is still owed; its move to the background hands the job back.
