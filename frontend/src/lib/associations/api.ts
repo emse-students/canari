@@ -4258,12 +4258,11 @@ export function eventIcsAbsoluteUrl(
 
 // ── Spaces (WP6d) ─────────────────────────────────────────────────────────
 
-/** An open space: a formation x campus pair governed by at most one BDE. */
+/** A space: a formation x campus pair governed by at most one BDE. */
 export interface SpaceRow {
   id: string;
   formation: Formation;
   campus: Campus;
-  openedAt: string;
   bde: { id: string; name: string } | null;
   /** How many associations' audience rules reach this space. */
 }

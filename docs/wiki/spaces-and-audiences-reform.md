@@ -82,7 +82,7 @@ Round 7 ids are the owner's own labels; they are distinct from the G1-G7 of the 
 ### 1.1 Spaces
 
 - A **space** is one `formation x campus` pair (D16): `spaces/space.entity.ts:18-34`, five
-  formations x two campuses = **10 rows**, all present since D17 was relaxed. `openedAt` and the
+  formations x two campuses = **10 rows**, all present since D17 was relaxed. `openedAt` (unmapped, stage one of its drop) and the
   "OPEN spaces" wording are vestiges.
 - A **reader's spaces**: campus is theirs, formation one of their cursus formations
   (`isReaderSpaceSql`, `spaces/reader-spaces.ts:88-90`; twin `readerSpaces`, 52-63). Staff get their
@@ -734,7 +734,7 @@ merge on their own.
 | **WP-R4** - **built with WP-D2 (2.4, 2026-11-07)**; the moderator's edit was already removed (G3) | `MODERATE` scoped (2.4); no BDE moderates an institution's content, only the platform admin (G9) | needs WP-D2; closes P6 | none |
 | **WP-I** | Institution item audience (section 3) | additive; closes P12 | **two tables: owner's yes** |
 | **WP-E** | Events per slice (section 4) and partnerships under it (section 5): the decisions table, the space-governor predicate, both agendas and the `.ics`, per-slice notifications (the validators concerned, and the organiser and partners with the reason, F7), D4's re-opening (replacing WP-Q2's whole-event demotion), `EXPLAIN` | needs WP-D1 (space governors) and, for institutions, WP-I; closes P11, P13 | **one table + the event migration of 4.3: owner's yes** |
-| **WP-R5** | Parent presets; `openedAt` and "OPEN spaces" removed; the stale WP6e line on lists; **the `MANAGE_ASSO` comment (`association-member.entity.ts:20-24`) corrected to say it includes deleting an association or list the BDE governs (E3)** | cosmetics | dropping `openedAt`: owner's yes |
+| **WP-R5** | Parent presets; `openedAt` and "OPEN spaces" removed; the stale WP6e line on lists; **the `MANAGE_ASSO` comment (`association-member.entity.ts:20-24`) corrected to say it includes deleting an association or list the BDE governs (E3)** | cosmetics | dropping `openedAt`: owner's yes; stage one (unmap) built 2026-12-28, stage two (the held DROP COLUMN) waits one release |
 
 Each WP changes its tests (`bde.integration.spec.ts`, `spaces.service.spec.ts`,
 `associations.service.create-default-audience.spec.ts`,

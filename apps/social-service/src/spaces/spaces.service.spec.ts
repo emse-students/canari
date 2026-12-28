@@ -531,6 +531,8 @@ describe('SpacesService', () => {
     const spaces = await service.list();
     expect(spaces.map((s) => s.id)).toEqual(['s1', 's2', 's3']);
     expect(spaces[2].bde).toBeNull();
+    // WP-R5: `openedAt` left the view (every pair has existed since D17), so the wire carries no such key.
+    expect(Object.keys(spaces[0]).sort()).toEqual(['bde', 'campus', 'formation', 'id']);
   });
 
   it('replaces the rules in one transaction, de-duplicated', async () => {

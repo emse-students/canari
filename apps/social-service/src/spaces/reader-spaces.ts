@@ -219,7 +219,7 @@ function isAdminSql(user: string): string {
 /**
  * NOMINATIVE READ ACCESS (WP7, D24): user row `user` holds a read grant whose cell contains a space
  * that one of association `association`'s rules reaches. A cell is (campus, formation) with a NULL
- * formation meaning the whole campus; it contains the OPEN spaces it matches, so the answer follows
+ * formation meaning the whole campus; it contains the spaces it matches, so the answer follows
  * `spaces` like every other reach. Applies to an association of ANY type, an institution of another
  * campus included - its own audience is irrelevant here, only its rules meeting the ticked cell.
  *

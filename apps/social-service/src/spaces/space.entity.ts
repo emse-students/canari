@@ -25,9 +25,6 @@ export class Space {
   @Column({ type: 'varchar', length: 32 })
   campus: SpaceCampus;
 
-  @Column({ type: 'timestamptz', default: () => 'now()' })
-  openedAt: Date;
-
   /** The association that governs this space; null until an admin designates it. */
   @Column({ type: 'uuid', nullable: true })
   bdeAssociationId: string | null;
