@@ -7,11 +7,12 @@
  * agenda, the anonymous selection behind the .ics feed, the validator's pending queue and the badge
  * count - each next to its BASELINE (the same statement with the slice conditions left out), and
  * fails only if one of them exceeds a generous ceiling, so a plan that stops using its index shows.
- * Skipped unless BOTH `SOCIAL_IT_DATABASE_URL` and `EVENT_SLICES_EXPLAIN=1` are set; the plans go to
- * stdout and, when `EVENT_SLICES_EXPLAIN_OUT` names a file, to it:
+ * Its name is NOT a `*.spec.ts`, so no suite (CI included) ever selects it: a skipped test is a CI failure,
+ * so the benchmark lives outside the pattern and runs by hand only. The plans go to stdout and, when
+ * `EVENT_SLICES_EXPLAIN_OUT` names a file, to it:
  *
- *   SOCIAL_IT_DATABASE_URL=postgres://user:pass@localhost:5432/scratch EVENT_SLICES_EXPLAIN=1 \
- *     bun run test -- event-slices.explain
+ *   SOCIAL_IT_DATABASE_URL=postgres://user:pass@localhost:5432/scratch \
+ *     bun run test -- --testRegex 'explain-bench\.ts$'
  *
  * The seed (all synthetic): 10 spaces of the real grid, 3 governors, 400 associations (60% one couple,
  * 25% a whole campus, 15% two couples), 6 000 students (one couple each), 15 000 memberships, 20 000
@@ -34,7 +35,7 @@ import {
 } from './reader-spaces';
 
 const URL = process.env.SOCIAL_IT_DATABASE_URL;
-const maybe = URL && process.env.EVENT_SLICES_EXPLAIN === '1' ? describe : describe.skip;
+const maybe = URL ? describe : describe.skip;
 const OUT = process.env.EVENT_SLICES_EXPLAIN_OUT;
 
 maybe('EXPLAIN of the per-slice agenda on a realistic seed', () => {

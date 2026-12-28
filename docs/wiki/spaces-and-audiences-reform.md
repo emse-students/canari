@@ -632,7 +632,7 @@ reassigned) is announced by the admin action that made it, with the same two not
   every cause (`event_proposed` / `event_pending_coorganiser`, `meta.reason`). The organiser and partners only for a
   date move and a partner joining; other causes log.
 - **Left out:** the web view of one line per slice (the API returns `slices`).
-- **Measured** (`event-slices.explain.integration.spec.ts`, `EVENT_SLICES_EXPLAIN=1`; synthetic seed of 20 000
+- **Measured** (`event-slices.explain-bench.ts`, by hand; synthetic seed of 20 000
   events, two thirds live, no production figure): backfill 2.7 s; agenda 0.8 s before, 2.4 s after; anonymous selection
   and `.ics` 0.09 s; validators' queue 4 ms before, 1.6 s after (live bound, `(status, "startsAt")` index); badge 1.1 s.
 
