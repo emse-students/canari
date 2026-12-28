@@ -1,3 +1,4 @@
+import type { ConversationKindReading, ConversationKindSpec } from './conversationKind';
 import type { DeliveryRefusalReason } from './mlsDeliveryHttp';
 import type { SocketTicket } from '$lib/mls-client/socketTicket';
 import type { GraineSignatureEngine } from '$lib/crypto/graineV2';
@@ -280,6 +281,12 @@ export type ExternalJoinOutcome =
    * is `{ joined: true, alreadyHeld: true }`, read under the lock before anything is built.
    */
   | { joined: false; reason: 'build_failed' }
+  /**
+   * The served base carries ANOTHER conversation kind than the one this device holds for the group
+   * (`CONVERSATION_KIND_REWRITE`, mls-core `check_held_kind`): nothing was built or stored. TERMINAL
+   * for the heal - no Welcome request, no retry (`kindRewriteRefused.svelte.ts`).
+   */
+  | { joined: false; reason: 'kind_rewrite' }
   /**
    * The join was NOT attempted: this device's own key package round was running and failed, so the
    * commit gate would refuse the activation (`no_key_package`). The round reported its own cause.
@@ -1171,9 +1178,24 @@ export interface IMlsService {
   ): Promise<void>;
   /**
    * Creates a new local MLS group with the given ID. Refused on a follower tab
-   * (`FollowerTabCommitError`), whose state is a copy the leader never holds.
+   * (`FollowerTabCommitError`), whose state is a copy the leader never holds. A CONVERSATION passes
+   * its `kind` (signed into the group context once the marker gate is open, ignored while shut); a
+   * key group passes none.
    */
-  createGroup(groupId: string): Promise<void>;
+  createGroup(groupId: string, kind?: ConversationKindSpec): Promise<void>;
+  /**
+   * What the SIGNED context of `groupId` says the conversation is (the marker its creator set,
+   * `conversationKind.ts`). Throws when this device does not hold the group, like
+   * {@link getGroupMemberIdentities}: an absent marker and an absent group are opposite facts.
+   */
+  getConversationKind(groupId: string): Promise<ConversationKindReading>;
+  /**
+   * Forgets the conversation kind this device holds for `groupId`: for the EXPLICIT end of a
+   * conversation (deleted here, left by us, removed by an announced `memberRemoved`, deleted by a
+   * member) and a throwaway group, never for the forget a heal uses nor the eviction path that can
+   * be a heal's first half (the held kind is what judges the heal's base). See `dropGroupState`.
+   */
+  releaseHeldKind(groupId: string): Promise<void>;
   /**
    * Creates the server's group row and enrols this device; `null` = unnamed. `kind: 'self'` creates
    * "Mes notes" (one live per account, else a typed `SelfConversationExistsError`); `replaceUnheld`

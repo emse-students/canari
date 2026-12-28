@@ -152,6 +152,8 @@ export function createMlsServiceStub(
     removeDepartedMembers: vi.fn().mockResolvedValue(undefined),
     getGroupMembers: vi.fn().mockResolvedValue([]),
     getGroupMemberIdentities: vi.fn().mockResolvedValue([]),
+    getConversationKind: vi.fn().mockResolvedValue({ state: 'absent' }),
+    releaseHeldKind: vi.fn().mockResolvedValue(undefined),
     setAdmissionPolicy: vi.fn().mockResolvedValue(undefined),
     getGroupUserMembers: vi.fn().mockResolvedValue([]),
     getGroupRosterAtGeneration: vi.fn().mockResolvedValue({ members: [], seatGeneration: 0 }),

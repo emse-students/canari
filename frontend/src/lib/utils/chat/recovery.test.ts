@@ -22,7 +22,7 @@ import { saveMlsState } from '$lib/utils/hex';
 import { resetHistoryReconciliation, setHistoryProbeSender } from './historyReconcile';
 import { purgeLocalConversationRecord } from './groupActions';
 import { registerGroupFollower } from './groupFollowers';
-import { enumerateNotReadyGroups } from './notReadyRegistry';
+import { enumerateNotReadyGroups, markGroupNotReady } from './notReadyRegistry';
 import { retireIfEvicted } from './eviction';
 import {
   hideUnopenable,
@@ -33,6 +33,11 @@ import {
   resetNoHolderReadings,
 } from './noHolder.svelte';
 import { isAskedAsANewPerson } from './newPersonAsk.svelte';
+import {
+  isKindRewriteRefused,
+  noteKindRewriteRefused,
+  resetKindRewriteRefused,
+} from './kindRewriteRefused.svelte';
 import {
   resetReportedUninvitedEntries,
   setUninvitedEntryReporter,
@@ -617,6 +622,7 @@ describe('requestReAdd', () => {
       const deps = makeDeps();
       deps.mlsService.getLocalGroups = vi.fn(() => (held ? ['g1'] : []));
       deps.mlsService.getGroupMemberIdentities = vi.fn().mockResolvedValue(tree);
+      deps.mlsService.getConversationKind = vi.fn().mockResolvedValue({ state: 'absent' });
       deps.mlsService.getGroupMeta = vi.fn().mockResolvedValue({
         groupId: 'g1',
         isGroup: false,
@@ -3189,5 +3195,47 @@ describe('requestReAdd - a self group ("Mes notes") the server labels for this a
 
     expect(deps.conversations.has('g1')).toBe(false);
     expect(deps.mlsService.externalJoin).not.toHaveBeenCalled();
+  });
+});
+
+describe('requestReAdd - a heal the held conversation kind refused is over', () => {
+  beforeEach(() => resetKindRewriteRefused());
+
+  it('asks for no Welcome, leaves the cadence, and does not try again - not even after a reload', async () => {
+    const deps = makeDeps();
+    deps.mlsService.externalJoin = vi
+      .fn()
+      .mockResolvedValue({ joined: false, reason: 'kind_rewrite' });
+    markGroupNotReady('user-a', 'g1');
+    expect(enumerateNotReadyGroups('user-a')).toContain('g1');
+
+    await requestReAdd('g1', deps);
+
+    expect(deps.mlsService.externalJoin).toHaveBeenCalledTimes(1);
+    expect(deps.mlsService.sendWelcomeRequest).not.toHaveBeenCalled();
+    expect(deps.mlsService.sendBaseRefreshRequest).not.toHaveBeenCalled();
+    expect(enumerateNotReadyGroups('user-a')).not.toContain('g1');
+    expect(isKindRewriteRefused('g1')).toBe(true);
+
+    // THE CADENCE: a later pass (past the throttle) does not even join again.
+    resetReAddCooldowns();
+    await requestReAdd('g1', deps);
+    expect(deps.mlsService.externalJoin).toHaveBeenCalledTimes(1);
+    expect(deps.mlsService.sendWelcomeRequest).not.toHaveBeenCalled();
+
+    // A RELOAD: the memory is gone, the durable list is not.
+    resetKindRewriteRefused();
+    expect(isKindRewriteRefused('g1')).toBe(false);
+    resetReAddCooldowns();
+    await requestReAdd('g1', deps);
+    expect(deps.mlsService.externalJoin).toHaveBeenCalledTimes(1);
+    expect(isKindRewriteRefused('g1')).toBe(true);
+  });
+
+  it('a conversation that is healthy again (cancelReAdd) has no refusal left', () => {
+    noteKindRewriteRefused('user-a', 'g1');
+    expect(isKindRewriteRefused('g1')).toBe(true);
+    cancelReAdd('g1');
+    expect(isKindRewriteRefused('g1')).toBe(false);
   });
 });

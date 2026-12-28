@@ -190,7 +190,8 @@ describe('the banners docked in the composer place', () => {
   });
 
   it('is the class of every branch that replaces the composer, and no banner pads itself', () => {
-    expect(chatArea.match(/class="chat-docked-banner"/g)?.length).toBe(3);
+    // The refused-heal banner (`data-kind-rewrite-refused`) is the fourth branch.
+    expect(chatArea.match(/class="chat-docked-banner"/g)?.length).toBe(4);
     // No bottom-docked banner of the pane keeps the old self-padded shape.
     expect(chatArea).not.toMatch(/absolute inset-x-0 bottom-0 z-20 [^"]*py-3/);
   });

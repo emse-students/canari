@@ -36,7 +36,55 @@ impl MlsManager {
         self.create_group_gated(
             group_id_str,
             crate::conversation_kind::CONVERSATION_KIND_MARKER_OPEN,
+            None,
         )
+    }
+
+    /// [`Self::create_group`] for a conversation that says what it IS: a 1:1 between two users or a
+    /// group. `kind` is signed into the group context when the marker gate is open (and the creator
+    /// leaf advertises the type); while it is shut the group is created exactly as `create_group`
+    /// creates it.
+    pub fn create_group_of_kind(
+        &mut self,
+        group_id_str: String,
+        kind: &crate::conversation_kind::ConversationKind,
+    ) -> Result<(), MlsError> {
+        self.create_group_gated(
+            group_id_str,
+            crate::conversation_kind::CONVERSATION_KIND_MARKER_OPEN,
+            Some(kind),
+        )
+    }
+
+    /// [`Self::create_group_of_kind`] from the flat form the boundaries carry. THE GATE IS READ FIRST:
+    /// shut, the parts are not even parsed (a malformed or odd kind cannot refuse a creation that
+    /// ignores it), so a shut gate is exactly the old `create_group`.
+    pub fn create_group_of_kind_parts(
+        &mut self,
+        group_id_str: String,
+        parts: &[String],
+    ) -> Result<(), MlsError> {
+        self.create_group_of_kind_parts_gated(
+            group_id_str,
+            parts,
+            crate::conversation_kind::CONVERSATION_KIND_MARKER_OPEN,
+        )
+    }
+
+    /// [`Self::create_group_of_kind_parts`] with the gate given (tests).
+    pub(crate) fn create_group_of_kind_parts_gated(
+        &mut self,
+        group_id_str: String,
+        parts: &[String],
+        marker_gate_open: bool,
+    ) -> Result<(), MlsError> {
+        if !marker_gate_open {
+            log::debug!("create_group_of_kind_parts: gate shut, kind ignored");
+            return self.create_group_gated(group_id_str, false, None);
+        }
+        let kind = crate::conversation_kind::ConversationKind::from_parts(parts)
+            .map_err(MlsError::InvalidConversationKind)?;
+        self.create_group_gated(group_id_str, true, Some(&kind))
     }
 
     /// [`Self::create_group`] with the marker gate given, so a test can open it without editing the
@@ -45,19 +93,27 @@ impl MlsManager {
         &mut self,
         group_id_str: String,
         marker_gate_open: bool,
+        kind: Option<&crate::conversation_kind::ConversationKind>,
     ) -> Result<(), MlsError> {
         let group_id = GroupId::from_slice(group_id_str.as_bytes());
 
         // Align Ciphersuite with generate_key_package
         // The group-context extensions: none while `CONVERSATION_KIND_MARKER_OPEN` is false.
-        let extensions = crate::conversation_kind::new_group_extensions_with(marker_gate_open)?;
-        let group_config = MlsGroupCreateConfig::builder()
+        let extensions =
+            crate::conversation_kind::new_group_extensions_with(marker_gate_open, kind)?;
+        let mut group_config = MlsGroupCreateConfig::builder()
             .ciphersuite(Ciphersuite::MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519)
             .with_group_context_extensions(extensions)
             .use_ratchet_tree_extension(true)
             .max_past_epochs(2)
-            .sender_ratchet_configuration(sender_ratchet_config())
-            .build();
+            .sender_ratchet_configuration(sender_ratchet_config());
+        if marker_gate_open && kind.is_some() {
+            // The creator's leaf must list the extension the group carries (a leaf validates that
+            // locally and every peer re-runs it); the openmls defaults do not.
+            group_config =
+                group_config.capabilities(crate::conversation_kind::leaf_capabilities(false));
+        }
+        let group_config = group_config.build();
 
         let credential_with_key = CredentialWithKey {
             credential: self.credential.clone().into(),
@@ -84,6 +140,10 @@ impl MlsManager {
                     &crate::device_trust::leaf_keys(&group),
                     door,
                 );
+                // Held from creation, conversation or key group alike (the load adopts every held group
+                // anyway, and the state must not change shape across a reload); a throwaway group is
+                // released by its drop (`release`), a key group by its end.
+                self.hold_kind(&group_id_str, group.extensions());
                 self.groups.insert(group_id_str, group);
                 self.mark_state_dirty();
                 Ok(())
@@ -104,6 +164,10 @@ impl MlsManager {
                             // NO SIGHTING from this tree: it is whatever storage kept (a refused
                             // external join's GroupInfo tree included), not a tree this device
                             // accepted (`crate::member_sightings`).
+                            // THE KIND IT CARRIES IS JUDGED LIKE A JOIN'S: storage may hold a refused
+                            // external join's base, whose marker must not become the held one.
+                            self.check_held_kind(&group_id_str, recovered.extensions())?;
+                            self.hold_kind(&group_id_str, recovered.extensions());
                             self.groups.insert(group_id_str.clone(), recovered);
                             self.mark_state_dirty();
                         }

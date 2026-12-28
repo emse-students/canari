@@ -4,6 +4,7 @@ vi.mock('$lib/utils/users/displayName', () => ({
 // The MLS state drop is not what is under test: the handler's own removal of the row is.
 vi.mock('$lib/utils/chat/dropGroupState', () => ({ dropGroupState: vi.fn(async () => undefined) }));
 
+import { dropGroupState } from '$lib/utils/chat/dropGroupState';
 import { handleSystemEvent } from './systemMessageHandler';
 import { registerGroupFollower } from '$lib/utils/chat/groupFollowers';
 import { ReactionsByConversation } from '$lib/utils/chat/reactionsByConversation';
@@ -64,5 +65,11 @@ describe('groupDeleted - this account on another device', () => {
 
     expect(ctx.conversations.has('g1')).toBe(true);
     expect(removed).not.toHaveBeenCalled();
+    // A deletion by a member is an explicit end: the held conversation kind is released with it.
+    expect(dropGroupState).toHaveBeenCalledWith(
+      expect.anything(),
+      'g1',
+      expect.objectContaining({ release: true })
+    );
   });
 });

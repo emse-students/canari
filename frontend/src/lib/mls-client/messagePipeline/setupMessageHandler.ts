@@ -14,6 +14,7 @@ import { noteGroupTreeChanged } from '$lib/utils/chat/groupTreeMembers';
 import { decodeAppMessage, type IAppMessage } from '$lib/proto/codec';
 import { recordAuthorship } from '$lib/crypto/messageAuthorship';
 import { canonicalUserId } from '$lib/mls-client/leafIdentity';
+import { isKindRewriteError } from '$lib/mls-client/conversationKind';
 import { selfTreeState } from '$lib/utils/chat/selfThreadTree';
 import {
   decideDirectCandidate,
@@ -33,6 +34,7 @@ import {
   requestReAdd,
   cancelReAdd,
   reAddIsInFlight,
+  endOnKindRewrite,
   resetReAddCooldowns,
   type ReAddOptions,
 } from '$lib/utils/chat/recovery';
@@ -1221,6 +1223,20 @@ async function handleWelcome(args: WelcomeArgs): Promise<boolean> {
       if (err.includes('CannotDecryptOwnMessage')) {
         // Welcome addressed to another device - ignore.
         log(`[WELCOME] CannotDecryptOwnMessage pour ${groupId?.slice(0, 8)}… - ACK silencieux`);
+        return null;
+      }
+      if (isKindRewriteError(err)) {
+        // THE HELD KIND REFUSED THE WELCOME'S CONTEXT (`MlsError::ConversationKindRewrite`, a token
+        // this repository defines): terminal for this group, like the refused external join - no
+        // recovery is started (nothing could be asked that the device would not refuse), the
+        // Welcome is ACKed (a refused one cannot be reprocessed), the row says so calmly.
+        if (target) {
+          endOnKindRewrite(target, { userId: deps.userId, log });
+        } else {
+          log(
+            `[WELCOME] the held conversation kind refused a Welcome that names no group (${groupId?.slice(0, 8) ?? 'no id'}...) - ACKed, nothing to end`
+          );
+        }
         return null;
       }
       log(`[WELCOME] Erreur traitement ${groupId?.slice(0, 8)}…: ${err.slice(0, 150)}`);

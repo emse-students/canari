@@ -32,6 +32,7 @@ async function discover(
       mlsService: {
         getLocalGroups: () => (held ? [GROUP] : []),
         getEpoch: () => 0,
+        getConversationKind: async () => ({ state: 'absent' as const }),
         getGroupMemberIdentities: vi.fn(tree),
         getGroupUserMembers: vi.fn(async () => []),
         notifyConversationAvailable: vi.fn(),
@@ -108,6 +109,7 @@ describe('reconfirmDirectRowFromTree', () => {
       {
         getLocalGroups: () => (held ? [GROUP] : []),
         getEpoch: () => 0,
+        getConversationKind: async () => ({ state: 'absent' as const }),
         getGroupMemberIdentities: async () => {
           if (tree instanceof Error) throw tree;
           return tree;
@@ -161,6 +163,7 @@ describe('reconfirmDirectRowFromTree', () => {
     const mls = {
       getLocalGroups: () => [GROUP],
       getEpoch: () => 0,
+      getConversationKind: async () => ({ state: 'absent' as const }),
       getGroupMemberIdentities: reads,
     } as never;
     const conversations = new Map([[GROUP, row('alice')]]);
@@ -179,6 +182,7 @@ describe('reconfirmDirectRowFromTree', () => {
     let epoch = 4;
     const mls = {
       getLocalGroups: () => [GROUP],
+      getConversationKind: async () => ({ state: 'absent' as const }),
       getGroupMemberIdentities: reads,
       getEpoch: () => epoch,
     } as never;
@@ -200,6 +204,7 @@ describe('reconfirmDirectRowFromTree', () => {
         getLocalGroups: () => [GROUP],
         getEpoch: () => 0,
         // Mallory was removed, bob added with a malformed leaf: me is absent, one named user, one nameless.
+        getConversationKind: async () => ({ state: 'absent' as const }),
         getGroupMemberIdentities: async () => ['bob:d1', ''],
       } as never,
       conversations,
@@ -221,6 +226,7 @@ describe('reconfirmDirectRowFromTree', () => {
       {
         getLocalGroups: () => [GROUP],
         getEpoch: () => 0,
+        getConversationKind: async () => ({ state: 'absent' as const }),
         getGroupMemberIdentities: async () => {
           conversations.set(GROUP, { ...conversations.get(GROUP)!, conversationType: 'group' });
           return [ME, 'a', 'b'];
@@ -263,6 +269,7 @@ describe('a known DM row at discovery', () => {
         mlsService: {
           getLocalGroups: () => (held ? [GROUP] : []),
           getEpoch: () => 0,
+          getConversationKind: async () => ({ state: 'absent' as const }),
           getGroupMemberIdentities: async () => tree,
         } as unknown as IMlsService,
         userId: ME,
@@ -293,7 +300,10 @@ describe('a known DM row at discovery', () => {
 describe('the shared candidate decision (Welcome and discovery)', () => {
   it('an incomplete tree that names ONE other user who is not the name peer is no DM with the name peer (round 6)', async () => {
     const verdict = await directTreeVerdict(
-      { getGroupMemberIdentities: async () => [`${ME}:d1`, 'mallory:d1', ''] } as never,
+      {
+        getGroupMemberIdentities: async () => [`${ME}:d1`, 'mallory:d1', ''],
+        getConversationKind: async () => ({ state: 'absent' }),
+      } as never,
       GROUP,
       ME
     );
@@ -328,6 +338,7 @@ describe('the shared candidate decision (Welcome and discovery)', () => {
     forgetDirectReconfirmations();
     const warn = vi.spyOn(Log, 'w').mockImplementation(() => {});
     const mls = {
+      getConversationKind: async () => ({ state: 'absent' as const }),
       getGroupMemberIdentities: async () => {
         throw new Error('no state');
       },

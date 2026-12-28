@@ -37,6 +37,7 @@ function dmDeps(over: { silent?: boolean } = {}) {
     acquireAddLock: vi.fn(async () => true),
     acquireAddLockAnswer: vi.fn(async () => 'taken'),
     releaseAddLock: vi.fn(async () => {}),
+    getConversationKind: async () => ({ state: 'absent' as const }),
     getGroupMemberIdentities: vi.fn(async () => [] as string[]),
     runUnderMlsLock: vi.fn((fn: () => Promise<unknown>) => fn()),
     getEpoch: vi.fn().mockReturnValue(0),

@@ -1,4 +1,10 @@
 import { Log } from '$lib/utils/Log';
+import {
+  kindToParts,
+  readingFromParts,
+  type ConversationKindReading,
+  type ConversationKindSpec,
+} from '$lib/mls-client/conversationKind';
 import type { MlsPageWorkers } from '$lib/mls-client/mlsInlineWorkers';
 import type { MlsServiceEnvironment } from '$lib/mls-client/mlsServiceEnvironment';
 import type { GraineSignatureEngine } from '$lib/crypto/graineV2';
@@ -1067,8 +1073,23 @@ export class WebMlsService extends BaseMlsService {
   }
 
   /** WASM client wrapper - calls `this.client.create_group` to create a new local MLS group. */
-  protected async createGroupImpl(groupId: string): Promise<void> {
-    this.client.create_group(groupId);
+  protected async createGroupImpl(groupId: string, kind?: ConversationKindSpec): Promise<void> {
+    if (kind) this.client.create_group_of_kind(groupId, kindToParts(kind));
+    else this.client.create_group(groupId);
+  }
+
+  /** WASM client wrapper - releases the held kind of a conversation that ended for good. */
+  async releaseHeldKind(groupId: string): Promise<void> {
+    if (!this.client)
+      throw new Error(`[MLS] WASM client not ready - cannot release ${groupId}'s held kind`);
+    this.client.release_held_kind(groupId);
+  }
+
+  /** WASM client wrapper - the marker the group's signed context carries. */
+  async getConversationKind(groupId: string): Promise<ConversationKindReading> {
+    if (!this.client)
+      throw new Error(`[MLS] WASM client not ready - cannot read ${groupId}'s conversation kind`);
+    return readingFromParts(this.client.get_conversation_kind(groupId) as string[]);
   }
 
   /**

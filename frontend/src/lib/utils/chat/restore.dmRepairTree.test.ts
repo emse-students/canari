@@ -31,6 +31,7 @@ function mls(tree: () => Promise<string[]>) {
     getEpoch: vi.fn(() => 0),
     heldGroupsKnown: vi.fn(() => true),
     getUserGroups: vi.fn(async () => [{ groupId: GROUP, name: 'u1::alice', isGroup: false }]),
+    getConversationKind: async () => ({ state: 'absent' as const }),
     getGroupMemberIdentities: vi.fn(tree),
     getGroupUserMembers: vi.fn(async () => [{ userId: 'u1' }, { userId: 'alice' }]),
     notifyConversationsRestored: vi.fn(),

@@ -523,6 +523,15 @@ impl MlsManager {
                         sender_identity.as_deref(),
                     )?;
                 }
+                // The conversation-kind marker is the creator's signature: no member rewrites it.
+                // openmls has already advanced and persisted the handshake ratchet by the time the
+                // commit is staged, so the cached snapshot is stale whichever way this answers.
+                if let Err(refusal) =
+                    crate::conversation_kind::refuse_marker_rewrite(group, group_id, &staged_commit)
+                {
+                    state_snapshot.borrow_mut().invalidate_ratchet();
+                    return Err(refusal);
+                }
                 // The leaves BEFORE the merge, for the device record (`crate::device_trust`).
                 let leaves_before = leaf_keys(group);
                 // THE ADMISSION RULE, DISARMED (`crate::admission`, owner 2026-10-31): a CLOSED group

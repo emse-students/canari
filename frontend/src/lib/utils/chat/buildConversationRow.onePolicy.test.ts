@@ -103,6 +103,7 @@ function mls(overrides: Record<string, unknown> = {}) {
     acquireAddLock: vi.fn(async () => true),
     releaseAddLock: vi.fn(async () => {}),
     // The tree the Add reads first (`addDevicesRebuildingOnRace`): nobody invited holds a leaf yet.
+    getConversationKind: async () => ({ state: 'absent' as const }),
     getGroupMemberIdentities: vi.fn(async () => [] as string[]),
     // The Add reads its tree under the MLS lock (`readConfirmedTree`).
     runUnderMlsLock: vi.fn((fn: () => Promise<unknown>) => fn()),
@@ -245,6 +246,7 @@ const sites: Site[] = [
               { groupId: 'g-srv', name: 'bob::u1', isGroup: false, status: 'active' },
             ]),
             getLocalGroups: vi.fn(() => ['g-srv']),
+            getConversationKind: async () => ({ state: 'absent' as const }),
             getGroupMemberIdentities: vi.fn(async () => ['u1', 'bob']),
             heldGroupsKnown: vi.fn(() => true),
           })

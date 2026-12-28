@@ -38,7 +38,8 @@ import { persistMlsStructuralCheckpoint } from '$lib/mls-client/mlsStatePersiste
 import { clearEpochGap } from './epochGapRegistry';
 
 /** What a caller of {@link dropGroupState} must be able to do. */
-export type DroppableMlsService = Pick<IMlsService, 'forgetGroup' | 'persistCheckpoint'>;
+export type DroppableMlsService = Pick<IMlsService, 'forgetGroup' | 'persistCheckpoint'> &
+  Partial<Pick<IMlsService, 'releaseHeldKind'>>;
 
 /** Options for {@link dropGroupState}. */
 export interface DropGroupStateOptions {
@@ -57,6 +58,15 @@ export interface DropGroupStateOptions {
   minEpoch?: number;
   /** How this drop becomes durable - see this module's doc. All three make a claim, not a choice. */
   checkpoint: 'awaited' | 'deferred' | 'never-persisted';
+  /**
+   * The group's conversation ENDED for good here or was a throwaway: the held conversation kind is
+   * released with it. Set at exactly: deleted here and left by us (`groupActions.ts`), removed by an
+   * admin's announced `memberRemoved` and a member's `groupDeleted` (`systemMessageHandler.ts`), and
+   * the two throwaway-group drops of the first publish (`BaseMlsService.ts`). NEVER set by a heal's
+   * drop, nor by the eviction path of `eviction.ts` (it is also the Remove half of a re-admission,
+   * and the held kind is what judges that heal's base). Needs a service that can release.
+   */
+  release?: true;
   /** Session log sink; `console.log` when the caller has none. */
   log?: (msg: string) => void;
 }
@@ -70,7 +80,7 @@ export interface DropGroupStateOptions {
 export async function dropGroupState(
   mlsService: DroppableMlsService,
   groupId: string,
-  { reason, minEpoch = 0, checkpoint, log }: DropGroupStateOptions
+  { reason, minEpoch = 0, checkpoint, release, log }: DropGroupStateOptions
 ): Promise<void> {
   const write = log ?? ((msg: string) => console.log(msg));
   const short = groupId.slice(0, 8);
@@ -80,6 +90,14 @@ export async function dropGroupState(
     write(`[MLS] dropped local state for ${short}... (${reason}, minEpoch=${minEpoch})`);
   } catch (e) {
     write(`[MLS] dropping local state for ${short}... (${reason}) FAILED: ` + String(e));
+  }
+
+  if (release) {
+    try {
+      await mlsService.releaseHeldKind?.(groupId);
+    } catch (e) {
+      write(`[MLS] releasing the held kind of ${short}... FAILED: ` + String(e));
+    }
   }
 
   // The gap describes state this device no longer holds. Cleared even when the forget threw: on
