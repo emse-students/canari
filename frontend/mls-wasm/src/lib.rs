@@ -416,10 +416,8 @@ impl WasmMlsClient {
         kind_parts: Vec<String>,
     ) -> Result<(), JsValue> {
         log::info!("create_group_of_kind: {}", group_id);
-        let kind = mls_core::conversation_kind::ConversationKind::from_parts(&kind_parts)
-            .map_err(|e| JsValue::from_str(&e.to_string()))?;
         self.manager
-            .create_group_of_kind(group_id, &kind)
+            .create_group_of_kind_parts(group_id, &kind_parts)
             .map_err(|e| JsValue::from_str(&e.to_string()))
     }
 

@@ -27,8 +27,9 @@ export function kindToParts(spec: ConversationKindSpec): string[] {
 }
 
 /**
- * The marker of a one-to-one between `a` and `b`. Sorted here exactly as Rust sorts (byte order of
- * the canonical ids), so the value is the same whoever creates it.
+ * The marker of a one-to-one between `a` and `b`. Sorted here by UTF-16 code units, which
+ * differs from Rust's byte (UTF-8) order above U+FFFF. That is harmless: the order here is cosmetic,
+ * because Rust (`DirectUsers::new`) re-sorts by bytes and its encoding is the only wire value.
  */
 export function directKind(a: string, b: string): ConversationKindSpec {
   const pair = [canonicalUserId(a), canonicalUserId(b)].sort((x, y) =>

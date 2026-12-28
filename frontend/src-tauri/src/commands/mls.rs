@@ -759,18 +759,15 @@ pub(crate) fn creer_groupe(
     state: tauri::State<AppState>,
 ) -> Result<(), String> {
     crate::concurrency::note_foreground_advance("creer_groupe");
-    let kind = kind_parts
-        .map(|parts| mls_core::conversation_kind::ConversationKind::from_parts(&parts))
-        .transpose()
-        .map_err(|e| e.to_string())?;
     let mut lock = state
         .mls_manager
         .lock()
         .map_err(|_| "Failed to lock state")?;
     let manager = crate::state::live_manager_mut(&mut lock)?;
 
-    match kind {
-        Some(kind) => manager.create_group_of_kind(group_id, &kind),
+    // The gate is read inside mls-core BEFORE the kind is parsed: shut, this is `create_group`.
+    match kind_parts {
+        Some(parts) => manager.create_group_of_kind_parts(group_id, &parts),
         None => manager.create_group(group_id),
     }
     .map_err(|e| e.to_string())
@@ -783,6 +780,10 @@ pub(crate) fn lire_type_de_conversation(
     group_id: String,
     state: tauri::State<AppState>,
 ) -> Result<Vec<String>, String> {
+    log::debug!(
+        "lire_type_de_conversation: group={}",
+        group_id.get(..8).unwrap_or(&group_id)
+    );
     let lock = state
         .mls_manager
         .lock()
@@ -792,7 +793,14 @@ pub(crate) fn lire_type_de_conversation(
     manager
         .conversation_kind_of(&group_id)
         .map(|r| r.to_parts())
-        .map_err(|e| e.to_string())
+        .map_err(|e| {
+            log::error!(
+                "lire_type_de_conversation failed: group={} err={}",
+                group_id,
+                e
+            );
+            e.to_string()
+        })
 }
 
 /// The app's staged ledger changes as both checkpoint bridges hand them over (`stateLedgers.ts`).

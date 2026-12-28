@@ -225,6 +225,14 @@ pub enum MlsError {
     #[error("FOREIGN_EXTERNAL_REMOVE: same-epoch refusal {0}")]
     ForeignExternalRemove(String),
 
+    /// A commit carrying a GroupContextExtensions proposal that adds, changes or removes the
+    /// conversation-kind marker (`conversation_kind`), refused before the merge: Canari never issues
+    /// one, so any such proposal is a member rewriting what the creator signed. Same-epoch refusal,
+    /// like [`MlsError::ForeignExternalRemove`]; the payload is `group=<id>` and nothing else (the
+    /// marker bytes are the committer's).
+    #[error("CONVERSATION_KIND_REWRITE: same-epoch refusal {0}")]
+    ConversationKindRewrite(String),
+
     /// A frame naming an epoch AHEAD of the group's (`msg_epoch > group_epoch`), refused before
     /// `process_message` runs: this device missed at least one commit. Typed at the throw
     /// (`messaging.rs`) so no consumer reads it from prose; the text keeps the `epoch gap` wording
@@ -501,6 +509,7 @@ impl MlsError {
             MlsError::Evicted(_) => DecryptErrorKind::Evicted,
             MlsError::EpochGap { .. } => DecryptErrorKind::EpochGap,
             MlsError::ForeignExternalRemove(_) => DecryptErrorKind::SameEpochRefusal,
+            MlsError::ConversationKindRewrite(_) => DecryptErrorKind::SameEpochRefusal,
             MlsError::OpenMls(s) if s.contains("SecretReuseError") => DecryptErrorKind::SecretReuse,
             // Before the generic `Process error:` arm: a too-far-ahead generation IS a process
             // error, and reading it as a retryable ratchet gap is what queued a frame that could

@@ -56,6 +56,23 @@ impl MlsManager {
         )
     }
 
+    /// [`Self::create_group_of_kind`] from the flat form the boundaries carry. THE GATE IS READ FIRST:
+    /// shut, the parts are not even parsed (a malformed or odd kind cannot refuse a creation that
+    /// ignores it), so a shut gate is exactly the old `create_group`.
+    pub fn create_group_of_kind_parts(
+        &mut self,
+        group_id_str: String,
+        parts: &[String],
+    ) -> Result<(), MlsError> {
+        if !crate::conversation_kind::CONVERSATION_KIND_MARKER_OPEN {
+            log::debug!("create_group_of_kind_parts: gate shut, kind ignored");
+            return self.create_group(group_id_str);
+        }
+        let kind = crate::conversation_kind::ConversationKind::from_parts(parts)
+            .map_err(|e| MlsError::OpenMls(e.to_string()))?;
+        self.create_group_of_kind(group_id_str, &kind)
+    }
+
     /// [`Self::create_group`] with the marker gate given, so a test can open it without editing the
     /// constant (and prove the creation really reads it).
     pub(crate) fn create_group_gated(

@@ -15,7 +15,8 @@
 //! group's creation advertise it.
 
 use openmls::prelude::{
-    Capabilities, Extension, ExtensionType, Extensions, GroupContext, UnknownExtension,
+    Capabilities, Extension, ExtensionType, Extensions, GroupContext, Proposal, StagedCommit,
+    UnknownExtension,
 };
 
 use crate::MlsError;
@@ -316,6 +317,48 @@ impl ConversationKind {
     }
 }
 
+/// The marker's bytes in an extension list, `None` when it holds none.
+fn marker_bytes(extensions: &Extensions<GroupContext>) -> Option<&[u8]> {
+    extensions.iter().find_map(|e| match e {
+        Extension::Unknown(t, UnknownExtension(bytes))
+            if *t == CONVERSATION_KIND_EXTENSION_TYPE =>
+        {
+            Some(bytes.as_slice())
+        }
+        _ => None,
+    })
+}
+
+/// REFUSES, BEFORE THE MERGE, a staged commit whose GroupContextExtensions proposal adds, changes or
+/// removes the marker. openmls lets any member commit such a proposal and every peer accept it, and
+/// the application must judge it (as for an external Remove, `refuse_foreign_external_remove`).
+/// Canari issues no GroupContextExtensions proposal, so a proposal that touches the marker is a
+/// member rewriting what the creator signed; one that leaves the marker as it stands is not judged
+/// here. Needed whatever the gate: the reader trusts the context, so an unmarked group must not gain
+/// a marker either. Typed ([`MlsError::ConversationKindRewrite`]), logged at ERROR without content.
+pub(crate) fn refuse_marker_rewrite(
+    group: &openmls::prelude::MlsGroup,
+    group_id: &str,
+    staged_commit: &StagedCommit,
+) -> Result<(), MlsError> {
+    let current = marker_bytes(group.extensions());
+    for queued in staged_commit.queued_proposals() {
+        let Proposal::GroupContextExtensions(proposal) = queued.proposal() else {
+            continue;
+        };
+        if marker_bytes(proposal.extensions()) != current {
+            log::error!(
+                "[CONVERSATION_KIND] REFUSED on group {group_id}: a commit rewrites the \
+                 conversation-kind marker through a GroupContextExtensions proposal - nothing merged"
+            );
+            return Err(MlsError::ConversationKindRewrite(format!(
+                "group={group_id}"
+            )));
+        }
+    }
+    Ok(())
+}
+
 impl crate::MlsManager {
     /// What the signed group context of `group_id` says the conversation is. Read from the context
     /// every member agreed on at the last commit, never from a label a server carries.
@@ -451,7 +494,7 @@ mod tests {
         alice.create_group("g-gate".to_string()).unwrap();
         let group = alice.groups.get("g-gate").expect("group");
         assert_eq!(group.extensions().iter().count(), 0);
-        // THE WIRING: the creation reads the gate. Open, it refuses and creates nothing.
+        // THE WIRING: the creation reads the gate (a shut gate ignores the kind, below).
         let mut bob = device("bob");
         // Open and no kind (a key group, not a conversation): created, unmarked.
         bob.create_group_gated("g-open".to_string(), true, None)
@@ -469,6 +512,145 @@ mod tests {
                 .count(),
             0
         );
+        // And the creator leaf keeps the openmls defaults: it does NOT list the type.
+        let own = bob.groups.get("g-shut").unwrap().own_leaf_node().unwrap();
+        assert!(!capabilities_list_kind(own.capabilities()));
+    }
+
+    /// A shut gate is exactly the old creation: an odd kind (equal, empty or over-long ids) is not
+    /// even parsed, so it cannot refuse a group that would ignore it.
+    #[test]
+    fn a_shut_gate_does_not_parse_the_kind() {
+        if CONVERSATION_KIND_MARKER_OPEN {
+            return;
+        }
+        let mut alice = device("alice");
+        let odd = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        for (i, parts) in [
+            odd(&["direct", "a", "a"]),
+            odd(&["direct", "", "b"]),
+            odd(&["nonsense"]),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let gid = format!("g-odd-{i}");
+            alice
+                .create_group_of_kind_parts(gid.clone(), &parts)
+                .unwrap();
+            assert_eq!(kind_of(&alice, &gid), ConversationKindReading::Absent);
+        }
+    }
+
+    /// A member's GroupContextExtensions commit (set, flip or strip the marker) is refused BEFORE the
+    /// merge on every peer, with a typed error, and the marker reads unchanged afterwards.
+    #[test]
+    fn a_members_group_context_commit_cannot_set_flip_or_strip_the_marker() {
+        use tls_codec::Serialize as _;
+        let mut alice = device("alice");
+        let mut bob = device("bob");
+        let gid = "g-rewrite";
+        let original = ConversationKind::Group;
+        alice
+            .create_group_gated(gid.to_string(), true, Some(&original))
+            .unwrap();
+        let kp = bob.generate_key_package().unwrap();
+        let (_, welcome, _, _) = alice.add_members_bulk(gid, &[&kp[..]]).unwrap();
+        alice.merge_pending_commit_for(gid).unwrap();
+        let tree = alice.export_ratchet_tree_for(gid).unwrap();
+        bob.process_welcome(&welcome.unwrap(), Some(&tree)).unwrap();
+
+        let marker = |kind: &ConversationKind| {
+            Extension::Unknown(
+                CONVERSATION_KIND_EXTENSION_TYPE,
+                UnknownExtension(kind.encode()),
+            )
+        };
+        let required = || {
+            Extension::RequiredCapabilities(RequiredCapabilitiesExtension::new(
+                &[conversation_kind_extension_type()],
+                &[],
+                &[],
+            ))
+        };
+        let attempts: Vec<(&str, Vec<Extension>)> = vec![
+            // openmls demands the type in RequiredCapabilities to set an unknown extension: a rewriting
+            // member simply adds it in the same proposal.
+            ("flip", vec![required(), marker(&direct("alice", "bob"))]),
+            ("strip", vec![]),
+        ];
+        for (what, exts) in attempts {
+            // Bob (a member, not the creator) stages the commit.
+            let ext = Extensions::<GroupContext>::from_vec(exts).unwrap();
+            let (commit, _, _) = {
+                let group = bob.groups.get_mut(gid).unwrap();
+                group
+                    .update_group_context_extensions(&bob.provider, ext, &bob.keypair)
+                    .expect("bob stages it")
+            };
+            let bytes = commit.tls_serialize_detached().unwrap();
+            let err = alice.process_incoming_message(gid, &bytes).expect_err(what);
+            assert!(
+                matches!(err, MlsError::ConversationKindRewrite(_)),
+                "{what}: {err:?}"
+            );
+            assert_eq!(
+                err.decrypt_kind(),
+                crate::DecryptErrorKind::SameEpochRefusal
+            );
+            assert_eq!(
+                kind_of(&alice, gid),
+                ConversationKindReading::Marked(original.clone())
+            );
+            // Bob drops his staged commit: nothing was merged anywhere.
+            bob.groups
+                .get_mut(gid)
+                .unwrap()
+                .clear_pending_commit(bob.provider.storage())
+                .unwrap();
+        }
+    }
+
+    /// A GroupContextExtensions commit that leaves the marker as it stands is not this check's
+    /// business (Canari issues none, but openmls's own validation judges it).
+    #[test]
+    fn a_context_commit_keeping_the_marker_is_not_refused_here() {
+        use tls_codec::Serialize as _;
+        let mut alice = device("alice");
+        let mut bob = device("bob");
+        let gid = "g-keep";
+        let kind = ConversationKind::Group;
+        alice
+            .create_group_gated(gid.to_string(), true, Some(&kind))
+            .unwrap();
+        let kp = bob.generate_key_package().unwrap();
+        let (_, welcome, _, _) = alice.add_members_bulk(gid, &[&kp[..]]).unwrap();
+        alice.merge_pending_commit_for(gid).unwrap();
+        let tree = alice.export_ratchet_tree_for(gid).unwrap();
+        bob.process_welcome(&welcome.unwrap(), Some(&tree)).unwrap();
+        let same = Extensions::<GroupContext>::from_vec(vec![
+            Extension::RequiredCapabilities(RequiredCapabilitiesExtension::new(
+                &[conversation_kind_extension_type()],
+                &[],
+                &[],
+            )),
+            Extension::Unknown(
+                CONVERSATION_KIND_EXTENSION_TYPE,
+                UnknownExtension(kind.encode()),
+            ),
+        ])
+        .unwrap();
+        let (commit, _, _) = bob
+            .groups
+            .get_mut(gid)
+            .unwrap()
+            .update_group_context_extensions(&bob.provider, same, &bob.keypair)
+            .unwrap();
+        let bytes = commit.tls_serialize_detached().unwrap();
+        alice
+            .process_incoming_message(gid, &bytes)
+            .expect("kept marker merges");
+        assert_eq!(kind_of(&alice, gid), ConversationKindReading::Marked(kind));
     }
 
     /// PHASE 1: every KeyPackage a device publishes lists the type, the fallback as well as the pool.

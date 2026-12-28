@@ -38,10 +38,12 @@ export async function directTreeVerdict(
   userId: string
 ): Promise<DirectTreeVerdict> {
   Log.d('DM_TREE', `${groupId.slice(0, 8)}... reading the tree to confirm a direct conversation`);
+  let read = 'tree';
   try {
     const leaves = await mls.getGroupMemberIdentities(groupId);
-    saidUnreadableTree.delete(groupId);
+    read = 'signed kind';
     const marker = await mls.getConversationKind(groupId);
+    saidUnreadableTree.delete(groupId);
     const verdict = applyConversationKind(directTreeShape(leaves, userId), marker, userId);
     if (verdict.state === 'third-party') {
       Log.w(
@@ -57,7 +59,7 @@ export async function directTreeVerdict(
       saidUnreadableTree.add(groupId);
       Log.w(
         'DM_TREE',
-        `${groupId.slice(0, 8)}... tree could not be read, a direct conversation is not confirmed: ${String(e)}`
+        `${groupId.slice(0, 8)}... ${read} could not be read, a direct conversation is not confirmed: ${String(e)}`
       );
     }
     return { state: 'unreadable' };
