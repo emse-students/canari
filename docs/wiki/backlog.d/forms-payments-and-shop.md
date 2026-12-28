@@ -58,6 +58,8 @@ _2026-11-20: moved to 1.7.3 when 1.7.2 shipped._
 
 _2026-12-28: the forms gaps section is deleted: every item is built or closed (seats, early bird, instalments, one-year answer retention; [seats](../frontend/modules/forms-seats-earlybird-instalments.md), [retention](../forms-answer-retention.md)); the concurrency of the last seat is pinned by `forms-seats.integration.spec.ts` and `forms-deposit.integration.spec.ts`._
 
+_2026-12-28: item 4 is built (a detached cashier row, migration 260; [payments](../frontend/modules/payments.md#the-cashiers-enrolment-lot-3)).
+
 _2026-12-24: items 3, 5, 6 and 8 are built or settled ([payments](../frontend/modules/payments.md#the-cashiers-enrolment-lot-3), "Four residuals")._
 
 Found by the adversarial review of the 1.7.1 flip of the cashier gate
@@ -84,14 +86,6 @@ who leaves kept the row and Lydia's rights - is BUILT with the flip
    estate holds no cashier row. Owed: the same read for a number Lydia lists on that Business (add a
    fictional number on homologation, read, remove); the read-before-add then treats exactly the
    never-added answer as "unknown to Lydia" and anything else unreadable as a refusal.
-4. **An account erasure deletes the row even when Lydia did not confirm the removal.**
-   `revokeBeforeErasure` asks core for each number and logs an unconfirmed one at ERROR, but the
-   erasure then deletes the person's rows, so the card cannot show the flag and no trigger asks again.
-   Keeping the row needs a decision the code cannot take: the unique index
-   `lydia_cashiers_one_live_member` forbids a placeholder `userId`, so the row would need a nullable
-   `userId` (a migration) and the erasure would keep a sealed phone of an erased person until the
-   removal is confirmed - a retention question for the register. Found by the second review of the
-   flip (2026-11-18).
 7. **A departed Responsable has no in-app successor.** The card says "a new Responsable is needed,
    contact a platform administrator", but a platform administrator cannot set another person as
    Responsable on the same Business (`LYDIA_RESPONSABLE_ALREADY_SET`). Either an admin "replace the
@@ -106,7 +100,7 @@ who leaves kept the row and Lydia's rights - is BUILT with the flip
    refusal `LYDIA_RESPONSABLE_MUST_HAND_OVER` (a platform admin may remove a Responsable anyway after a
    typed confirmation; heirs hold `MANAGE_PAYOUT_ACCOUNT`; a cashier is promoted in one step - owner,
    2026-11-20) ([payments](../frontend/modules/payments.md#handing-the-responsable-over-owner-2026-11-19)).
-   Item 4 stands: an erased Responsable's current number stays live at Lydia under no row. It flips
+   An erased Responsable's current number stays live at Lydia under no row (item 4, built, detaches a Tresorier's or Vendeur's row only: the verified path cannot remove a Responsable's current number). It flips
    after [homologation](../device-verification.md);
    the owner's production trial is a closed reading ([closed readings](../device-verification.md)).
 The second review (2026-11-18) also asked, and 1.7.1 does: a departure re-checks membership under its

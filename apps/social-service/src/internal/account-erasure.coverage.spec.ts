@@ -366,7 +366,7 @@ describe('account erasure coverage (social)', () => {
 
   it('carries out every delete and anonymisation with a statement that names its column', () => {
     const unbacked = Object.entries(ACCOUNT_ERASURE_COVERAGE)
-      .filter(([, d]) => d.action === 'delete' || d.action === 'anonymise')
+      .filter(([, d]) => d.action === 'delete' || d.action === 'anonymise' || d.action === 'detach')
       .filter(([key, d]) => {
         const [table, column] = key.split('.');
         const col = ('via' in d && d.via) || column;
@@ -380,6 +380,12 @@ describe('account erasure coverage (social)', () => {
       })
       .map(([key]) => key);
     expect(unbacked).toEqual([]);
+  });
+
+  it('classes the cashier person column as a DETACH, carried out by an UPDATE to NULL', () => {
+    expect(ACCOUNT_ERASURE_COVERAGE['lydia_cashiers.userId']).toEqual({ action: 'detach' });
+    const detach = ERASURE_STATEMENTS.find((s) => s.label === 'lydia_cashiers_detached')!;
+    expect(detach.sql).toMatch(/^\s*UPDATE lydia_cashiers SET "userId" = NULL/);
   });
 
   it('gives every kept or code-carried column its reason', () => {

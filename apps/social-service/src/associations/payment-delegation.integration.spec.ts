@@ -94,6 +94,7 @@ maybe('a list collects through an accepted payment delegation (PostgreSQL)', () 
     // `clearLydiaAccount` closes the cashiers of the unlinked Business.
     await admin.query(migration('118_lydia_cashiers_and_readiness.sql'));
     await admin.query(migration('119_lydia_cashiers_lot3.sql'));
+    await admin.query(migration('260_lydia_cashier_detached_on_erasure.sql'));
     // The bridge's table (lydia-account-bridge.ts), read by every Lydia path: twice, idempotent.
     await admin.query(migration('167_lydia_account_bridge.sql'));
     await admin.query(migration('167_lydia_account_bridge.sql'));

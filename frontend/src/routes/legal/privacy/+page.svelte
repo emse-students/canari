@@ -62,7 +62,7 @@
 <LegalDocument
   title={m.legal_privacy_title()}
   subtitle={m.legal_privacy_subtitle()}
-  updated="26/12/2026"
+  updated="28/12/2026"
   {sections}
 >
   <!-- 1 -->
@@ -599,8 +599,11 @@
           lui ôter ses droits et vérifie auprès de Lydia qu'il n'en a plus ; ses numéros sont alors
           effacés. Ils le sont aussi quand le compte Lydia est délié de l'association. Les deux
           identifiants restent jusqu'à la suppression de votre compte Canari : avant de supprimer la
-          ligne, Canari demande à Lydia de retirer vos numéros de caissier. Lydia conserve ses
-          propres données selon sa politique.
+          ligne, Canari demande à Lydia de retirer vos numéros de caissier. Si Lydia n'a pas encore
+          confirmé ce retrait au moment de la suppression, Canari garde le numéro chiffré d'un
+          trésorier ou d'un vendeur, sans votre nom ni votre identifiant, jusqu'à ce que Lydia
+          confirme qu'il a été retiré, et au plus 30 jours ; il est ensuite effacé. Lydia conserve
+          ses propres données selon sa politique.
         </dd>
       </div>
       <div>

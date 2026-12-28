@@ -11,6 +11,7 @@
 //   CREATE TABLE IF NOT EXISTS (not `AS SELECT`), CREATE [UNIQUE] INDEX IF NOT EXISTS,
 //   CREATE SEQUENCE IF NOT EXISTS, CREATE EXTENSION IF NOT EXISTS, COMMENT ON, SET lock_timeout /
 //   statement_timeout, BEGIN/COMMIT around them, ALTER TABLE ... ADD COLUMN IF NOT EXISTS (nothing else in the statement),
+//   and ALTER TABLE <t> ALTER COLUMN <c> DROP NOT NULL ending the statement (a relaxed column, idempotent),
 //   and ALTER TABLE <t> DROP CONSTRAINT IF EXISTS <one identifier> ending the statement (a bare or a
 //   double-quoted name, so neither `,DROP "a"` nor a glued `CASCADE` can ride along),
 //   and ALTER TABLE <t> ADD CONSTRAINT <n> CHECK (...) ONLY inside a BEGIN/COMMIT and only after the
@@ -128,6 +129,13 @@ const ALLOWED = [
   [
     /^ALTER TABLE (IF EXISTS )?(ONLY )?("[^"]+"|[A-Za-z_][A-Za-z0-9_$.]*) DROP CONSTRAINT IF EXISTS ("[^"]+"|[A-Za-z_][A-Za-z0-9_$]*)$/i,
     'DROP CONSTRAINT IF EXISTS',
+  ],
+  // Relaxing a column rewrites no row and is a no-op the second time (an already nullable column). ONE
+  // identifier each, then the end, so nothing rides along (`DROP NOT NULL, DROP COLUMN x`). Without it a
+  // migration pairing a new column with a relaxed one is skipped and the column the code reads is missing.
+  [
+    /^ALTER TABLE (IF EXISTS )?(ONLY )?("[^"]+"|[A-Za-z_][A-Za-z0-9_$.]*) ALTER COLUMN ("[^"]+"|[A-Za-z_][A-Za-z0-9_$]*) DROP NOT NULL$/i,
+    'DROP NOT NULL',
   ],
   [
     /^ALTER TABLE (IF EXISTS )?(ONLY )?\S+ ADD COLUMN IF NOT EXISTS /i,

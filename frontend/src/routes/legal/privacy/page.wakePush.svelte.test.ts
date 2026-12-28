@@ -78,7 +78,7 @@ describe('the privacy policy and "Ce que voit le serveur"', () => {
       '#stockage a[href="/legal/ce-que-voit-le-serveur"]'
     );
     expect(link).not.toBeNull();
-    expect(target.textContent).toContain('26/12/2026');
+    expect(target.textContent).toContain('28/12/2026');
   });
 
   it('no longer says a post attachment is simply encrypted before sending', () => {
