@@ -172,3 +172,15 @@ apps/social-service/src/migrations/253_read_grant_readers_drop.sql da9a2b0920d0a
 # dev through the next pre-release, with their backup, before any stable ships them. Any edit holds them again.
 apps/core-service/src/migrations/053_cursus_entry_campus.sql 62a7ac6d71d3464c5c8d34468641a82a00480d14c1b2361447aef86569f436eb
 apps/social-service/src/migrations/248_remove_nonexistent_couples.sql ba6314f59cc6c08702a9f0a52c211b0d7b216e2602ef439ac870f69f636643a9
+
+# 245: drops push_token."wakeCapable", unmapped and unwritten since #5358 (rollback floor v1.12.4, dev
+# v1.12.4-alpha.1); production and dev read 0 rows with wakeVersion >= 1 AND wakeCapable = false on 2026-12-28.
+# Approved by the lead under the 2026-11-03 delegation, after an adversarial Opus review, 2026-12-28. It runs on
+# dev through the next pre-release, with its backup, before any stable ships it. Any edit holds it again.
+apps/chat-delivery-service/src/migrations/245_drop_push_token_wake_capable.sql 43e2677f424304290c0f6766b81fa0ac6879d33d8ed165190aaa4bf6e921966b
+
+# 055: drops platform_config.live_replays_mode and its CHECK, unmapped since #5373 (rollback floor v1.12.4, dev
+# v1.12.4-alpha.1); production and dev read 'on' on 2026-12-28. Approved by the lead under the 2026-11-03
+# delegation, after an adversarial Opus review, 2026-12-28. It runs on dev through the next pre-release, with its
+# backup, before any stable ships it. Any edit holds it again.
+apps/core-service/src/migrations/055_drop_platform_config_live_replays_mode.sql 2ac10d2dfde139794311a50f80b64ba11c652b4b87477103cfc03cc640bd7eae
