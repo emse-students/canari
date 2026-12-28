@@ -62,7 +62,9 @@ critical path (frontend/modules/calls.md). Nothing here splits without a behavio
 phone proves. `build.chunkSizeWarningLimit` in `vite.config.js` is therefore set to 1180 (the
 measured size, rounded up): the warning returns the day the shared chunk grows past it, which is
 the signal to split again. Re-measure and move the number with a reason here, never to a round
-figure. The split that removes the raise:
+figure. The measurement is `bun tools/chunk-composition/composition.mjs <built client dir>
+[--top N] [--limit kB]` on a build made with sourcemaps: it prints the biggest chunks' composition
+by source size and, with `--limit`, exits 1 over it (deterministic, nothing timed). The split that removes the raise:
 [backlog entry](backlog.d/boot-render-and-load-performance.md#p3---split-the-shared-12-mb-app-chunk-then-drop-the-raised-chunk-size-limit).
 
 ## Why every line printed twice
