@@ -118,11 +118,14 @@ was merged into when it has one (its social job's `successorId`, pending or comp
 is anonymised or stamped `erasedAt` (rows still owed wait for the send that settles them); else a
 plain move. The lock set is {duplicate, successor, successor's successor}, chosen from committed data
 and re-read under the locks; an erasure request that appeared in between restarts the transaction
-ONCE (`withLockSetRestart`: a request is created once and its successor is only ever blanked, so a
-second change is impossible and throws instead of looping). LIMIT, one level: a successor's successor
-that is itself erased keeps the rows moved onto it for its own pass, as a pass of the successor does on
-main. A completed job is purged after 30 days (`JOURNAL_RETENTION_DAYS`): past that, an erased account
-reads live.
+ONCE (`withLockSetRestart`); a second change (rare: a blanked successor is refilled by a later
+request's upsert, and a newer job replaces a completed one) aborts with a typed error and core's durable
+job retries with fresh state. LIMIT, one level: a successor's successor that is itself erased (its job
+completed, which core never blanks) counts as none, so the rows close under the successor instead of
+moving onto a dead account; a longer chain is not followed. A completed job is purged after 30 days
+(`JOURNAL_RETENTION_DAYS`): past that, an erased account reads live. The webhook statement runs once
+per account, inside `eraseWebhookRows`; the `rows=` line counts the moves and closes of an erased
+successor (`webhook_deliveries_erased_successor_moved` / `_closed`).
 Interleavings, the lock serialising each pair: the move first and the successor's pass after, the
 pass sees the committed rows and closes them; the pass first and the move after, the request that
 started the pass is committed before it, so the move reads the successor erased and closes its own

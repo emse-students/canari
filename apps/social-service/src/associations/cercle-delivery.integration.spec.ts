@@ -579,6 +579,27 @@ maybe('Cercle deliveries against PostgreSQL', () => {
       expect((await row(own)).userId).toBe('succ');
     });
 
+    it("the target's successor S is itself ERASED (completed): rows are closed under the target, never moved onto a dead S", async () => {
+      await requestErasureOf('target', { successor: 'succ' });
+      await requestErasureOf('succ', { completed: true });
+      const { parked } = await owedRows();
+      const own = await insert({
+        userId: 'target',
+        paymentIntentId: 'pi_x_own2',
+        status: 'parked',
+        nextAttemptAt: new Date(Date.now() + HOUR),
+      });
+      await withLockSetRestart(() => eraseOn('dup', 'target'));
+      for (const id of [parked, own]) {
+        const r = await row(id);
+        expect(r.userId).toBe('[deleted]');
+        expect(r.status).toBe('failed');
+      }
+      expect(
+        await ds.query(`SELECT 1 FROM webhook_deliveries WHERE "userId" = 'succ'`)
+      ).toHaveLength(0);
+    });
+
     it("the target's erasure committing BETWEEN the successor read and the locks restarts once and still lands the rows under S", async () => {
       const { parked } = await owedRows();
       let reads = 0;

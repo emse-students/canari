@@ -404,12 +404,15 @@ describe('eraseSocialRows - the owed Le Cercle top-ups of a merged duplicate (D5
   });
 
   /** A port scripting the two reads: whether the target is erased, and who the target's erasure moves to. */
-  const withTargetChain = (erased: boolean, successorReads: Array<string | null>) => {
+  const withTargetChain = (erasedAccounts: string[], successorReads: Array<string | null>) => {
     const { db, calls } = recorder();
     const read = db.read;
     let n = 0;
     db.read = (async (sql: string, params: unknown[]) => {
-      if (sql === ACCOUNT_ERASED_SQL) return (calls.push({ sql, params }), [{ erased }]);
+      if (sql === ACCOUNT_ERASED_SQL) {
+        calls.push({ sql, params });
+        return [{ erased: erasedAccounts.includes(params[0] as string) }];
+      }
       if (sql === ACCOUNT_SUCCESSOR_SQL) {
         calls.push({ sql, params });
         const v = successorReads[Math.min(n++, successorReads.length - 1)];
@@ -421,7 +424,7 @@ describe('eraseSocialRows - the owed Le Cercle top-ups of a merged duplicate (D5
   };
 
   it('an erased target that was itself merged into S: ITS rows follow S (move T->S, then anonymise T), never anonymised first', async () => {
-    const { db, calls } = withTargetChain(true, ['succ', 'succ']);
+    const { db, calls } = withTargetChain(['target'], ['succ', 'succ']);
     const result = await eraseSocialRows(db, 'dup', 'target');
     const seq = calls
       .filter(
@@ -442,13 +445,13 @@ describe('eraseSocialRows - the owed Le Cercle top-ups of a merged duplicate (D5
     expect(calls.filter((c) => c.sql === ERASURE_ACCOUNT_LOCK_SQL).map((c) => c.params[0])).toEqual(
       ['dup', 'succ', 'target']
     );
-    expect(result.counts.webhook_deliveries_moved_on_from_erased_successor).toBe(2);
+    expect(result.counts.webhook_deliveries_erased_successor_moved).toBe(2);
   });
 
   it("both callers use the ONE function: the account's own pass and the close of an erased target run the same statements", async () => {
     const own = recorder();
     await eraseSocialRows(own.db, 'target', 'succ');
-    const close = withTargetChain(true, ['succ']);
+    const close = withTargetChain(['target'], ['succ']);
     await eraseSocialRows(close.db, 'dup', 'target');
     const pick = (calls: Array<{ sql: string; params: unknown[] }>) =>
       calls
@@ -461,15 +464,34 @@ describe('eraseSocialRows - the owed Le Cercle top-ups of a merged duplicate (D5
     expect(pick(close.calls).slice(0, 2)).toEqual(pick(own.calls).slice(0, 2));
   });
 
+  it("a target's successor S that is ITSELF erased counts as none: the rows close under the target, never move onto a dead S", async () => {
+    const { db, calls } = withTargetChain(['target', 'succ'], ['succ', 'succ']);
+    await eraseSocialRows(db, 'dup', 'target');
+    expect(
+      calls.some((c) => c.sql === MOVE_OWED_CERCLE_DELIVERIES_SQL && c.params[1] === 'succ')
+    ).toBe(false);
+    expect(calls.some((c) => c.sql === anonymise.sql && c.params[0] === 'target')).toBe(true);
+  });
+
+  it('counts BOTH the move and the close for an erased target, and the webhook statement runs once per account', async () => {
+    const { db, calls } = withTargetChain(['target'], [null]);
+    const result = await eraseSocialRows(db, 'dup', 'target');
+    expect(result.counts).toHaveProperty('webhook_deliveries_erased_successor_moved', 0);
+    expect(calls.filter((c) => c.sql === anonymise.sql && c.params[0] === 'dup')).toHaveLength(1);
+    expect(calls.filter((c) => c.sql === anonymise.sql && c.params[0] === 'target')).toHaveLength(
+      1
+    );
+  });
+
   it('a target whose erasure was requested BETWEEN the successor read and the locks restarts the transaction', async () => {
-    const { db } = withTargetChain(true, [null, 'succ']);
+    const { db } = withTargetChain(['target'], [null, 'succ']);
     await expect(eraseSocialRows(db, 'dup', 'target')).rejects.toBeInstanceOf(
       ErasureLockSetChangedError
     );
   });
 
   it('a successor BLANKED meanwhile needs no restart (its rows are simply anonymised)', async () => {
-    const { db } = withTargetChain(true, ['succ', null]);
+    const { db } = withTargetChain(['target'], ['succ', null]);
     await expect(eraseSocialRows(db, 'dup', 'target')).resolves.toBeDefined();
   });
 
