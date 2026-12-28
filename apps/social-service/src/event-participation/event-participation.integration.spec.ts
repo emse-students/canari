@@ -400,7 +400,9 @@ maybe('event participation (PostgreSQL)', () => {
         formEvent,
       ]);
       await scheduler.remindOnce(at({ startsAt }, 1440));
-      expect(sent.map((n) => n.recipientId).sort()).toEqual(['outadmin', 'outform']);
+      expect(
+        sent.map((n) => n.recipientId).sort((a, b) => String(a).localeCompare(String(b)))
+      ).toEqual(['outadmin', 'outform']);
     });
 
     it('two schedulers racing (two replicas) send one notice per person', async () => {
