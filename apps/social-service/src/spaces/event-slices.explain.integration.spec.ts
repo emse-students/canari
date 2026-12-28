@@ -2,7 +2,7 @@
  * THE COST OF THE PER-SLICE AGENDA, MEASURED (WP-E, reform 4.3 "Cost": "the agenda predicate gains a
  * join on the decisions, keyed by event_id; EXPLAIN owed with WP-E") on a realistic seed.
  *
- * Not an assertion suite: it seeds a school-sized estate, runs migration 260's backfill (timed), then
+ * Not an assertion suite: it seeds a school-sized estate, runs migration 261's backfill (timed), then
  * prints `EXPLAIN (ANALYZE, BUFFERS)` of the four statements the change touches - the signed-in
  * agenda, the anonymous selection behind the .ics feed, the validator's pending queue and the badge
  * count - each next to its BASELINE (the same statement with the slice conditions left out), and
@@ -22,7 +22,7 @@ import { Client } from 'pg';
 import { calendarEventPendingSql } from '../admin-queues/admin-queue-sql';
 import {
   EVENT_SLICES_SCHEMA_SQL,
-  MIGRATION_260,
+  MIGRATION_261,
   applyReaderMigrations,
   migration,
 } from './event-slices.it-fixture';
@@ -121,8 +121,8 @@ maybe('EXPLAIN of the per-slice agenda on a realistic seed', () => {
       `\n## EXPLAIN of the per-slice agenda (synthetic seed, ${new Date().toISOString().slice(0, 10)})`
     );
     const t0 = Date.now();
-    await client.query(migration(MIGRATION_260));
-    emit(`\nbackfill of migration 260: ${Date.now() - t0} ms`);
+    await client.query(migration(MIGRATION_261));
+    emit(`\nbackfill of migration 261: ${Date.now() - t0} ms`);
     const counts = (
       await client.query(`SELECT
         (SELECT count(*) FROM association_calendar_events) AS events,

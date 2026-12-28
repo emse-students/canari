@@ -225,7 +225,7 @@ maybe("an institution's event reach against PostgreSQL (migration 165)", () => {
       `INSERT INTO association_calendar_events (id, "associationId", title) VALUES ($1, $2, 'Gala')`,
       [E, I]
     );
-    // WP-E: the per-slice agenda tables, the seeding trigger and migration 260's backfill of what was seeded.
+    // WP-E: the per-slice agenda tables, the seeding trigger and migration 261's backfill of what was seeded.
     await q(eventSliceSetupSql());
   });
 
@@ -416,6 +416,9 @@ maybe("an institution's event reach against PostgreSQL (migration 165)", () => {
     expect(await shown('cm')).toBe(false);
     expect(await shown('ss')).toBe(false);
     expect(await shown('si')).toBe(true);
+    // An anonymous reader gets what the public agenda gives: a PUBLIC event a validated slice reaches.
+    expect(await shown(null)).toBe(true);
+    await setReach({ spaces: [ICM_SE], public: 'students' });
     expect(await shown(null)).toBe(false);
   });
 

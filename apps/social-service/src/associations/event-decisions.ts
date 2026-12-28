@@ -4,14 +4,14 @@ import {
   EVENT_SLICE_GOVERNORS_SQL,
   EVENT_SPACES_BY_GOVERNOR_SQL,
   ASSOCIATION_LIVE_EVENT_IDS_SQL,
-  LIVE_EVENTS_OF_SPACE_SQL,
+  LIVE_EVENTS_OF_SPACES_SQL,
   eventLiveSql,
   eventSpaceSql,
 } from '../spaces/event-slices';
 import type { EventReopenReason } from './event-reopen';
 
 /**
- * THE DECISIONS OF AN EVENT, PER SPACE SLICE (WP-E, reform section 4; migration 260).
+ * THE DECISIONS OF AN EVENT, PER SPACE SLICE (WP-E, reform section 4; migration 261).
  *
  * Plain statements over anything that runs SQL (an `EntityManager`, a transaction's manager), like
  * `opening-reminders.ts`: the agenda writes call them inside their own transactions. Only the
@@ -186,7 +186,7 @@ export async function clearDecisions(
   eventId: string,
   cause: EventReopenReason,
   governors?: readonly Governor[],
-  /** Only the decisions of this verdict (a date move spends validations, never a refusal). */
+  /** Only the decisions of this verdict (a gained space spends validations, never a refusal; a date move clears every decision). */
   verdict?: 'validated' | 'rejected'
 ): Promise<Governor[]> {
   const all = governors === undefined;
@@ -223,7 +223,7 @@ export async function recomputeEventSummary(
   eventId: string,
   /**
    * The caller expects NOTHING to change (a verdict already given, a no-op): a summary that then
-   * disagrees with the decisions is an ANOMALY - typically a write by the previous image while migration 260
+   * disagrees with the decisions is an ANOMALY - typically a write by the previous image while migration 261
    * ran - and is logged at ERROR with its typed tag, corrected by this very write.
    */
   expectStable = false
@@ -275,6 +275,37 @@ export async function recomputeEventSummary(
   return status;
 }
 
+/**
+ * The ids of EVERY event (live or ended) that reaches one of `spaceIds` or is co-organised by
+ * `coOrganiserId`, so a write that removes a space or a partner can re-derive their summaries after it
+ * ({@link recomputeEventSummaries}): the summary follows the slices, and a slice that vanished must not
+ * leave a stale one behind (it would be logged as an older image's anomaly).
+ */
+export async function eventsAffectedBy(
+  db: DecisionDb,
+  spaceIds: readonly string[],
+  coOrganiserId: string | null = null
+): Promise<string[]> {
+  const rows = (await db.query(
+    `SELECT ev.id FROM association_calendar_events ev
+      WHERE EXISTS (SELECT 1 FROM spaces ea_space WHERE ea_space.id = ANY($1::uuid[])
+          AND ${eventSpaceSql('ev', 'ea_space')})
+         OR ($2::uuid IS NOT NULL AND EXISTS (SELECT 1 FROM association_calendar_event_co_owners ea_co
+          WHERE ea_co.event_id = ev.id AND ea_co.association_id = $2::uuid))
+      ORDER BY ev.id`,
+    [spaceIds, coOrganiserId]
+  )) as { id: string }[];
+  return rows.map((r) => r.id);
+}
+
+/** Re-derives the summary of each event, in the caller's transaction. */
+export async function recomputeEventSummaries(
+  db: DecisionDb,
+  eventIds: readonly string[]
+): Promise<void> {
+  for (const id of eventIds) await recomputeEventSummary(db, id);
+}
+
 /** The spaces of each governor of an event, as `formation/campus` lists keyed by governor (`''` = admin slice). */
 export type SpaceSnapshot = Map<string, string[]>;
 
@@ -322,9 +353,9 @@ export async function reopenChangedSlices(
 ): Promise<{ changed: Governor[]; removed: Governor[] }> {
   const after = await snapshotEventSpaces(db, eventId);
   const changed = changedGovernors(before, after);
-  // VALIDATIONS only: a governor's refusal stands through a change of the event's spaces, as it stands
-  // through a date move (a refusal is never resurrected by an edit; a newly reached governor has no
-  // decision and is pending anyway).
+  // VALIDATIONS only: a governor's refusal stands through a change of the event's spaces (unlike a date
+  // move, which clears every decision); a newly reached governor has no
+  // decision and is pending anyway.
   const removed =
     changed.length > 0 ? await clearDecisions(db, eventId, cause, changed, 'validated') : [];
   await recomputeEventSummary(db, eventId);
@@ -375,20 +406,47 @@ export async function governorsOfSpaces(
 }
 
 /**
+ * `FOR KEY SHARE` on the associations that govern `spaceIds` NOW plus `alsoGovernors` (the one a
+ * write is about to designate), in id order. THE LOCK ORDER of every write that moves events between
+ * slices is the global one - ASSOCIATIONS FIRST, then the events (`withEventLock`; the association
+ * delete takes its row `FOR UPDATE` before it releases its spaces): a decision insert names its
+ * governor, whose foreign key needs `KEY SHARE` on it, so taking that AFTER an event lock crossed a
+ * delete of the governor (`40P01`).
+ */
+export async function lockGovernorsOfSpaces(
+  db: DecisionDb,
+  spaceIds: readonly string[],
+  alsoGovernors: readonly Governor[] = []
+): Promise<void> {
+  await db.query(
+    `SELECT a.id FROM associations a
+      WHERE a.id = ANY($2::uuid[])
+         OR a.id IN (SELECT lg."bdeAssociationId" FROM spaces lg WHERE lg.id = ANY($1::uuid[]))
+      ORDER BY a.id FOR KEY SHARE OF a`,
+    [spaceIds, alsoGovernors.filter((g): g is string => g !== null)]
+  );
+}
+
+/**
  * The snapshots of every LIVE event that reaches one of `spaceIds`, taken BEFORE a write that changes
- * which slice a space belongs to (a governor designated, replaced or released). Locked in id order.
+ * which slice a space belongs to (a governor designated, replaced or released). The governors are
+ * `KEY SHARE`d first ({@link lockGovernorsOfSpaces}), then the events locked in ONE id order across
+ * every space.
+ *
+ * KNOWN WINDOW: an event that reaches a space only through a co-organisation ACCEPTED after the
+ * locking statement read its snapshot is not in the set (its lock was free then). Its new governor
+ * then has no decision on it, so it is PENDING for that governor, which is the right answer: what is
+ * lost is the notice to the validators, never a visibility.
  */
 export async function snapshotLiveEventsOfSpaces(
   db: DecisionDb,
-  spaceIds: readonly string[]
+  spaceIds: readonly string[],
+  alsoGovernors: readonly Governor[] = []
 ): Promise<Map<string, SpaceSnapshot>> {
+  await lockGovernorsOfSpaces(db, spaceIds, alsoGovernors);
   const byEvent = new Map<string, SpaceSnapshot>();
-  for (const spaceId of [...spaceIds].sort()) {
-    const rows = (await db.query(LIVE_EVENTS_OF_SPACE_SQL, [spaceId])) as { id: string }[];
-    for (const r of rows) {
-      if (!byEvent.has(r.id)) byEvent.set(r.id, await snapshotEventSpaces(db, r.id));
-    }
-  }
+  const rows = (await db.query(LIVE_EVENTS_OF_SPACES_SQL, [spaceIds])) as { id: string }[];
+  for (const r of rows) byEvent.set(r.id, await snapshotEventSpaces(db, r.id));
   return byEvent;
 }
 
@@ -445,7 +503,7 @@ export async function reopenAfterSpaceAdded(
   cause: EventReopenReason
 ): Promise<Map<string, Governor[]>> {
   const key = `${formation}/${campus}`;
-  const events = (await db.query(LIVE_EVENTS_OF_SPACE_SQL, [spaceId])) as { id: string }[];
+  const events = (await db.query(LIVE_EVENTS_OF_SPACES_SQL, [[spaceId]])) as { id: string }[];
   const reopened = new Map<string, Governor[]>();
   for (const { id } of events) {
     const after = await snapshotEventSpaces(db, id);
@@ -536,7 +594,26 @@ export async function settleMove(
   eventId: string,
   exceptionId: string
 ): Promise<SummaryStatus> {
-  const governors = await eventGovernors(db, eventId);
+  // A slice that REJECTED THE EVENT shows it to nobody, so it is left out of the move's governors (it
+  // could otherwise leave the move waiting for ever). When none is left the event shows nowhere and
+  // the move is moot: refused, the session keeps its original time.
+  const rejectedEvent = new Set(
+    (await eventSlices(db, eventId))
+      .filter((sl) => sl.verdict === 'rejected')
+      .map((sl) => sl.governorId)
+  );
+  const governors = (await eventGovernors(db, eventId)).filter((g) => !rejectedEvent.has(g));
+  if (governors.length === 0) {
+    await db.query(
+      `UPDATE association_calendar_event_exceptions SET move_status = 'rejected'
+        WHERE id = $1::uuid AND move_status = 'pending'`,
+      [exceptionId]
+    );
+    logger.debug(
+      `[EVENT_SLICE] move ${short(exceptionId)} of ${short(eventId)} settled rejected (no slice shows the event)`
+    );
+    return 'rejected';
+  }
   const rows = (await db.query(
     `SELECT governor_id, verdict, reason FROM association_calendar_exception_decisions
       WHERE exception_id = $1::uuid ORDER BY decided_at`,

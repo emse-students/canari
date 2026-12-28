@@ -338,6 +338,8 @@ import {
   carryPastDecisions,
   clearDecisions,
   decideMoves,
+  eventsAffectedBy,
+  recomputeEventSummaries,
   decideSlices,
   eventGovernors,
   eventSlices,
@@ -354,6 +356,7 @@ import {
 } from './event-decisions';
 import {
   eventHasUnmanagedSliceQuery,
+  eventSpaceSql,
   eventSliceHoldersSql,
   holdsAgendaRightOverEventSql,
 } from '../spaces/event-slices';
@@ -2127,6 +2130,17 @@ export class AssociationsService {
         `SELECT "mediaId" AS id FROM association_documents WHERE "associationId" = $1`,
         [id]
       );
+      const organised = new Set(
+        (
+          (await manager.query(
+            `SELECT id FROM association_calendar_events WHERE "associationId" = $1`,
+            [id]
+          )) as { id: string }[]
+        ).map((r) => r.id)
+      );
+      const coOrganised = (await eventsAffectedBy(manager, [], id)).filter(
+        (eventId) => !organised.has(eventId)
+      );
       await manager.delete(AssociationCalendarEvent, { associationId: id });
       await retireForms(manager, { associationId: id });
       await manager.delete(AssociationMember, { associationId: id });
@@ -2138,6 +2152,8 @@ export class AssociationsService {
         [id]
       );
       await manager.delete(Association, id);
+      // The events it co-organised lose a partner (cascade): their summaries follow their slices.
+      await recomputeEventSummaries(manager, coOrganised);
       await queueMediaDeletes(
         manager,
         this.logger,
@@ -3139,6 +3155,9 @@ export class AssociationsService {
       `SELECT a.id FROM associations a
         WHERE a.id = ANY($1::uuid[])
            OR a.id = (SELECT e."associationId" FROM association_calendar_events e WHERE e.id = $2)
+           OR a.id IN (SELECT sp."bdeAssociationId" FROM spaces sp
+              JOIN association_calendar_events gev ON gev.id = $2::uuid
+             WHERE ${eventSpaceSql('gev', 'sp')})
         ORDER BY a.id FOR KEY SHARE OF a`,
       [named, eventOfOrganiser ?? null]
     );
@@ -3156,7 +3175,9 @@ export class AssociationsService {
    * THE LOCK ORDER IS THE GLOBAL ONE - associations first, then the subject (`ProposalsService
    * .lockInOrder`; `AssociationsService.remove` takes its association `FOR UPDATE` before it
    * deletes the events): the event's organiser and every association the edit names as a partner
-   * (`associationIds`), `FOR KEY SHARE` in id order, then the event row `FOR NO KEY UPDATE`.
+   * (`associationIds`) AND the governor of every space the event reaches (a decision names its governor, whose
+   * foreign key takes `KEY SHARE` on it: a delete of that governor, holding it `FOR UPDATE`, crossed a validation
+   * that held the event), `FOR KEY SHARE` in id order, then the event row `FOR NO KEY UPDATE`.
    * The reverse (event first) let an edit hold the event while its proposal insert waited on an
    * association a delete held, the delete waiting on the event.
    *
@@ -6073,7 +6094,7 @@ ${rejectionReason}`
     });
     if (pendingMove) {
       // The validators' notice also recounts the agenda badges (its `finally`): no second tell here.
-      // A moved session is answered by ANY governor of the event (one decision, as today), so the
+      // A moved session is answered PER SLICE (applied once every slice validated), so the
       // holders of EVERY slice are told, not only of the pending ones.
       void this.notifyEventValidatorsOfProposal(
         saved,
@@ -6600,7 +6621,7 @@ ${rejectionReason}`
       );
       if (todo.length === 0) {
         // Nothing to write, but the summary is still re-derived and corrected: a write by the previous image
-        // (during migration 260) may have left it disagreeing with the decisions - logged as an anomaly.
+        // (during migration 261) may have left it disagreeing with the decisions - logged as an anomaly.
         const status = await recomputeEventSummary(manager, ev.id, true);
         const stable = await repo.findOneOrFail({ where: { id: ev.id } });
         stable.status = status as AssociationCalendarEventStatus;
@@ -6610,16 +6631,16 @@ ${rejectionReason}`
       const status = await recomputeEventSummary(manager, ev.id);
       const saved = await repo.findOneOrFail({ where: { id: ev.id } });
       saved.status = status as AssociationCalendarEventStatus;
-      if (verdict === 'validated') {
-        // Validating the series validates it as it stands, moves included: no second ask for them.
-        // Per slice: the governors decided here validate the pending moves for THEIR slices, and a move is
-        // applied once every slice has (`settleMove`).
-        const before = (await this.loadSeriesExceptions([saved.id], manager)).get(saved.id) ?? [];
-        const pendingMoves = (await manager.query(
-          `SELECT id FROM association_calendar_event_exceptions WHERE event_id = $1::uuid AND move_status = 'pending'`,
-          [saved.id]
-        )) as { id: string }[];
-        if (pendingMoves.length > 0) {
+      // The moved sessions still waiting settle from the slices' answers (`settleMove`): a validation
+      // answers them for the slices decided here, a REJECTION of the event takes this slice out of the
+      // move's governors, which can leave a move nobody was left to answer (it would wait for ever).
+      const before = (await this.loadSeriesExceptions([saved.id], manager)).get(saved.id) ?? [];
+      const pendingMoves = (await manager.query(
+        `SELECT id FROM association_calendar_event_exceptions WHERE event_id = $1::uuid AND move_status = 'pending'`,
+        [saved.id]
+      )) as { id: string }[];
+      if (pendingMoves.length > 0) {
+        if (verdict === 'validated') {
           await decideMoves(
             manager,
             pendingMoves.map((m) => m.id),
@@ -6627,9 +6648,11 @@ ${rejectionReason}`
             'validated',
             userId
           );
-          for (const m of pendingMoves) await settleMove(manager, saved.id, m.id);
-          await this.rearmSessionsAfter(manager, saved, before);
         }
+        for (const m of pendingMoves) await settleMove(manager, saved.id, m.id);
+        await this.rearmSessionsAfter(manager, saved, before);
+      }
+      if (verdict === 'validated') {
         // Followers who see the event THROUGH this slice are told now (the rows of the readers a slice
         // validated earlier already exist and are left alone).
         await announceEventOpening(manager, saved);

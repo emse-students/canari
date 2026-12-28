@@ -175,7 +175,7 @@ maybe('birthdays against PostgreSQL (migration 148)', () => {
     notifier = new BirthdayNotifier(ds, notifications);
     // The bell's one statement reads what its target gates name (`bell-row-gates.ts`).
     await createBellTargetTables(q);
-    // WP-E: the per-slice agenda tables, the seeding trigger and migration 260's backfill of what was seeded.
+    // WP-E: the per-slice agenda tables, the seeding trigger and migration 261's backfill of what was seeded.
     await q(eventSliceSetupSql());
   });
 

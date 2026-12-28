@@ -250,15 +250,20 @@ export class SpacesService {
     // for the event shrinks with it; both are compared under the events' locks, in this transaction.
     const reopened = await this.mappingTriggerRefusals(() =>
       this.dataSource.transaction(async (manager) => {
-        const before = await snapshotLiveEventsOfSpaces(manager, [spaceId]);
+        const before = await snapshotLiveEventsOfSpaces(manager, [spaceId], [associationId]);
         await manager.update(Space, { id: spaceId }, { bdeAssociationId: associationId });
         // ENDED events keep their visibility: the new governor inherits the previous one's decision.
         await carryPastDecisions(manager, new Map([[spaceId, previous]]));
         await this.journal(manager, 'space', spaceId, previous, associationId, actor);
         const moved: string[] = [];
         for (const [eventId, snapshot] of before) {
-          await reopenChangedSlices(manager, eventId, snapshot, 'governor_changed');
-          moved.push(eventId);
+          const { changed } = await reopenChangedSlices(
+            manager,
+            eventId,
+            snapshot,
+            'governor_changed'
+          );
+          if (changed.length > 0) moved.push(eventId);
         }
         return moved;
       })

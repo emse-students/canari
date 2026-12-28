@@ -4,7 +4,7 @@ import { institutionReachHoldsSpaceSql, ruleReachesSpaceSql } from './rule-sql';
 
 /**
  * EVENTS ARE VALIDATED PER SPACE SLICE (WP-E, docs/wiki/spaces-and-audiences-reform.md section 4;
- * migration 260). One statement of each question, spliced by every reader and every writer.
+ * migration 261). One statement of each question, spliced by every reader and every writer.
  *
  * - An event's SPACES are its ceiling: the spaces its ORGANISER's audience rules reach, narrowed to
  *   the ticked pairs when an institution gave it a reach, UNION the spaces each ACCEPTED
@@ -127,7 +127,7 @@ export const EVENT_SPACES_BY_GOVERNOR_SQL = `SELECT sg_space."bdeAssociationId" 
 
 /** Event row `event` is LIVE: not ended yet, or a series that still has sessions to come. */
 export function eventLiveSql(event: string): string {
-  return `(COALESCE(${event}."endsAt", ${event}."startsAt") >= now() OR COALESCE(${event}."recurrenceUntil" >= CURRENT_DATE, false))`;
+  return `(COALESCE(${event}."endsAt", ${event}."startsAt") >= now() OR COALESCE(${event}."recurrenceUntil" >= (now() AT TIME ZONE 'Europe/Paris')::date, false))`;
 }
 
 /**
@@ -194,12 +194,13 @@ export function eventHasUnmanagedSliceQuery(pendingOnly: boolean): string {
 }
 
 /**
- * The LIVE events (not ended) that have space `$1` (a `spaces.id`) among their spaces, locked
- * `FOR NO KEY UPDATE` in id order: the events a change of that space's GOVERNOR moves between slices.
- * Answers `id`.
+ * The LIVE events (not ended) that have one of the spaces `$1` (a `spaces.id` array) among their
+ * spaces, locked `FOR NO KEY UPDATE` in ONE global id order across all the spaces (two writers over
+ * overlapping spaces then never take two events in opposite orders): the events a change of those
+ * spaces' GOVERNOR moves between slices. Answers `id`.
  */
-export const LIVE_EVENTS_OF_SPACE_SQL = `SELECT sg_ev.id FROM association_calendar_events sg_ev
-  JOIN spaces sg_space ON sg_space.id = $1::uuid
-  WHERE ${eventSpaceSql('sg_ev', 'sg_space')}
-    AND ${eventLiveSql('sg_ev')}
+export const LIVE_EVENTS_OF_SPACES_SQL = `SELECT sg_ev.id FROM association_calendar_events sg_ev
+  WHERE ${eventLiveSql('sg_ev')}
+    AND EXISTS (SELECT 1 FROM spaces sg_space WHERE sg_space.id = ANY($1::uuid[])
+      AND ${eventSpaceSql('sg_ev', 'sg_space')})
   ORDER BY sg_ev.id FOR NO KEY UPDATE OF sg_ev`;

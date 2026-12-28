@@ -172,7 +172,7 @@ maybe('event co-organisation against PostgreSQL (migrations 071-074)', () => {
     // The tables production's `synchronize` built - minus `proposals`, which 073 creates.
     await ds.synchronize();
     await q(`DROP TABLE proposals`);
-    // The per-slice decisions (migration 260), raw SQL with no entity: the table alone, no backfill.
+    // The per-slice decisions (migration 261), raw SQL with no entity: the table alone, no backfill.
     await q(eventDecisionsDdl());
     await q(eventDecisionSeedTriggerDdl());
     // Production's co-owner table has NO unique key (the entity's index is 074's): drop it, so the

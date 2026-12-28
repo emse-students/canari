@@ -345,7 +345,7 @@ export const ACCOUNT_ERASURE_COVERAGE: Record<string, ErasureDisposition> = {
   'association_calendar_events.createdBy': { action: 'anonymise' },
   'association_calendar_events.validatedBy': { action: 'anonymise' },
   'association_calendar_events.rejectedBy': { action: 'anonymise' },
-  // Migration 260: one validation decision per space slice of an event - the decision stays, WHO took it is anonymised.
+  // Migration 261: one validation decision per space slice of an event - the decision stays, WHO took it is anonymised.
   'association_calendar_event_decisions.decided_by': { action: 'anonymise' },
   'association_calendar_exception_decisions.decided_by': { action: 'anonymise' },
   'association_documents.uploadedBy': { action: 'anonymise' },

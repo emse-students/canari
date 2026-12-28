@@ -240,7 +240,7 @@ maybe('opening reminders against PostgreSQL (engagement WP-4)', () => {
       );
     scheduler = make();
     replica = make();
-    // WP-E: the per-slice agenda tables, the seeding trigger and migration 260's backfill of what was seeded.
+    // WP-E: the per-slice agenda tables, the seeding trigger and migration 261's backfill of what was seeded.
     await q(eventSliceSetupSql());
   });
 

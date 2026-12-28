@@ -651,7 +651,7 @@ maybe('BDE moderation scope against PostgreSQL', () => {
       [A.clubSe, A.clubGa, A.clubNone]
     );
     // The queue's agenda count reads the event's own slices (WP-E): the tables, and the validated
-    // event's decisions as migration 260 would have written them.
+    // event's decisions as migration 261 would have written them.
     await client.query(eventSliceSetupSql());
     await client.query(
       `CREATE TABLE IF NOT EXISTS profile_correction_requests (id uuid PRIMARY KEY DEFAULT gen_random_uuid(),

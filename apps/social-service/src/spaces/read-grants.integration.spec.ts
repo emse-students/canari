@@ -266,7 +266,7 @@ maybe('nominative read grants against PostgreSQL (migration 078 included)', () =
     );
     // The bell's one statement reads what its target gates name (`bell-row-gates.ts`).
     await createBellTargetTables((sql) => client.query(sql));
-    // WP-E: the per-slice agenda tables, the seeding trigger and migration 260's backfill of what was seeded.
+    // WP-E: the per-slice agenda tables, the seeding trigger and migration 261's backfill of what was seeded.
     await client.query(eventSliceSetupSql());
   });
 

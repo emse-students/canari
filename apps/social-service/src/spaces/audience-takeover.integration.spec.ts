@@ -182,7 +182,7 @@ maybe('one campus with two BDEs, against PostgreSQL', () => {
         ($1, 'icmOfficer', $3), ($2, 'isminOfficer', $3)`,
       [A.bdeIcm, A.bdeIsmin, MANAGE_ASSO | MANAGE_MEMBERS | VALIDATE_EVENTS]
     );
-    // WP-E: the per-slice agenda tables, the seeding trigger and migration 260's backfill of what was seeded.
+    // WP-E: the per-slice agenda tables, the seeding trigger and migration 261's backfill of what was seeded.
     await client.query(eventSliceSetupSql());
   });
 

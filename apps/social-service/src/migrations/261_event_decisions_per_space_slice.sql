@@ -1,5 +1,5 @@
 -- canari:hold-for-owner - a new table and a BACKFILL of every existing validation decision (WP-E, reform section 4).
--- Migration 260: EVENTS ARE VALIDATED PER SPACE SLICE (docs/wiki/spaces-and-audiences-reform.md section 4, owner D3/D4/B6).
+-- Migration 261: EVENTS ARE VALIDATED PER SPACE SLICE (docs/wiki/spaces-and-audiences-reform.md section 4, owner D3/D4/B6).
 --
 -- WHAT CHANGES. An event used to carry ONE status (`association_calendar_events.status`), decided as a whole by
 -- any validator of any space its organiser reaches. It now carries one DECISION per space governor that its
@@ -25,7 +25,8 @@
 --
 -- ADDITIVE + ONE INSERT ... SELECT. No existing row is read for anything but the copy, none is changed or deleted.
 -- Idempotent for CD: the table and indexes are IF NOT EXISTS, and a row is inserted only where its
--- (event, governor) pair has none (so a re-run after a decision taken since writes nothing over it).
+-- (event, governor) pair has none (so a decision taken since is never overwritten by the backfill itself; the whole file runs once, the
+-- `schema_migrations` ledger being what stops a second run, not this guard).
 --
 -- ROLLBACK. An older image never reads the tables and keeps its own status column, which this file never touches:
 --   DROP TABLE IF EXISTS association_calendar_exception_decisions;

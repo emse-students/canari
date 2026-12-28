@@ -610,29 +610,27 @@ reassigned) is announced by the admin action that made it, with the same two not
 
 ### 4.4 As built (WP-E, 2026-12-28)
 
-- **Migration 260** (held): `association_calendar_event_decisions`, two partial unique indexes (a governor, and the
+- **Migration 261** (held): `association_calendar_event_decisions`, two partial unique indexes (a governor, and the
   admin's NULL slice), and the backfill. **The backfill argument:** a reader reaches an event only through a space of
   its ceiling, and that space's governor now carries the very decision the whole event carried (author, date, reason
   copied; an event with no reachable space gets the admin's slice; a pending event gets none; a re-run inserts
-  nothing, `NOT EXISTS`). Members read through the summary, left alone. Rollback: drop the two tables.
-- Code: `spaces/event-slices.ts` (every predicate), `associations/event-decisions.ts` (decide, clear, recompute,
-  compare spaces by governor). Readers, the anonymous selection and the `.ics` AND `eventSliceDoorSql` into each door.
+  nothing, `NOT EXISTS`). Members read the summary. Rollback: drop the two tables.
+- Code: `spaces/event-slices.ts` (every predicate), `associations/event-decisions.ts` (decide, clear, recompute, compare).
 - **Owner, 2026-12-28:** a DATE move puts EVERY decision back to pending, refusals included (a recurring series: only
   the moved session goes back); a partner LEAVING keeps the remaining validations. **Decided here, each reversible:** a
-  platform admin decides EVERY slice in one gesture (and overwrites a governor's refusal, as today), a governor only its
-  own; a re-opening by a GAINED space (partner joining, audience edit, governor designated, a couple attached in the
-  grid, a governor released) spends validations only, a refusal stays; every path that changes which slice a space
-  belongs to snapshots and compares under the event lock. **Ended events keep their visibility:** when a space changes
+  platform admin decides EVERY slice in one gesture (overwriting a governor's refusal, as today), a governor only its own; a re-opening by a GAINED space (partner joining, audience edit, governor designated, a couple attached in the
+  grid, a governor released) spends validations only, a refusal stays; every such path snapshots and compares under the event lock (order: [lock order](republication-and-proposals.md#lock-order-every-decision-ask-hide-delete-erasure)). **Ended events keep their visibility:** when a space changes
   governor the new one inherits the previous governor's decision on every ended event (`carryPastDecisions`), so history
   is never hidden nor shown undecided. A series' moved session is decided PER SLICE (`association_calendar_exception_decisions`,
-  no backfill): applied once every slice validated, refused on any refusal.
-- **Guards:** the event card on a post always ANDs the event predicate; the queue and badge count LIVE events only
-  (index `(status, "startsAt")`); the migration runs while the old image serves, so a validate that finds nothing to do
-  still recomputes the summary and logs a disagreement as `[EVENT_SLICE_SUMMARY_ANOMALY]` (ERROR). Rollback leaks: a
-  partly validated event then shows to its rejected and pending slices (the decisions are lost).
+  no backfill): applied once every slice that SHOWS the event validated, refused on any refusal; a slice that refused the
+  event is left out of the move (it shows it to nobody), and a refusal of the event settles the moves it blocked.
+- **Guards:** the event card on a post always ANDs the event predicate (an anonymous reader gets what the public agenda
+  gives: a public event a validated slice reaches); a reminder goes only to someone who still sees the event; the queue and badge count LIVE events only
+  (index `(status, "startsAt")`); the migration runs while the old image serves, so a no-op validate
+  still recomputes the summary and logs a disagreement as `[EVENT_SLICE_SUMMARY_ANOMALY]` (ERROR). A rollback leaks: a partly validated event shows to its refusing slices.
 - **Notices:** the validators concerned (governors of the pending slices; the admins when none is active) are told for
   every cause (`event_proposed` / `event_pending_coorganiser`, `meta.reason`). The organiser and partners only for a
-  date move and a partner joining (a new notification type costs a native table entry per platform); other causes log.
+  date move and a partner joining; other causes log.
 - **Left out:** the web view of one line per slice (the API returns `slices`).
 - **Measured** (`event-slices.explain.integration.spec.ts`, `EVENT_SLICES_EXPLAIN=1`; synthetic seed of 20 000
   events, two thirds live, no production figure): backfill 2.7 s; agenda 0.8 s before, 2.4 s after; anonymous selection
@@ -760,7 +758,7 @@ merge on their own.
 | **WP-D2** - **built (2.4, 2026-11-07)** | `holdsBdeFlagOverSql` on the parent (2.4); no parent = admin; parent-bounded audience writes (G8: a BDE reads every audience on its campus and writes only inside its governed spaces; a wider rule is the admin's); deletion of an association or list by its parent BDE (E3) | ships when the owner says the parents are set; closes P1, P5, P9 | none |
 | **WP-R4** - **built with WP-D2 (2.4, 2026-11-07)**; the moderator's edit was already removed (G3) | `MODERATE` scoped (2.4); no BDE moderates an institution's content, only the platform admin (G9) | needs WP-D2; closes P6 | none |
 | **WP-I** | Institution item audience (section 3) | additive; closes P12 | **two tables: owner's yes** |
-| **WP-E** - **built (4.4, 2026-12-28); migration 260 held for the owner** | Events per slice (section 4) and partnerships under it (section 5): the decisions table, the space-governor predicate, both agendas and the `.ics`, per-slice notifications (the validators concerned, and the organiser and partners with the reason, F7), D4's re-opening (replacing WP-Q2's whole-event demotion), `EXPLAIN` | needs WP-D1 (space governors) and, for institutions, WP-I; closes P11, P13 | **one table + the event migration of 4.3: owner's yes** |
+| **WP-E** - **built (4.4, 2026-12-28); migration 261 held for the owner** | Events per slice (section 4) and partnerships under it (section 5): the decisions table, the space-governor predicate, both agendas and the `.ics`, per-slice notifications (the validators concerned, and the organiser and partners with the reason, F7), D4's re-opening (replacing WP-Q2's whole-event demotion), `EXPLAIN` | needs WP-D1 (space governors) and, for institutions, WP-I; closes P11, P13 | **one table + the event migration of 4.3: owner's yes** |
 | **WP-R5** | Parent presets; `openedAt` and "OPEN spaces" removed; the stale WP6e line on lists; **the `MANAGE_ASSO` comment (`association-member.entity.ts:20-24`) corrected to say it includes deleting an association or list the BDE governs (E3)** | cosmetics | dropping `openedAt`: owner's yes; stage one (unmap) built 2026-12-28, stage two (the held DROP COLUMN) waits one release |
 
 Each WP changes its tests (`bde.integration.spec.ts`, `spaces.service.spec.ts`,

@@ -1,4 +1,8 @@
-import { reopenAfterSpaceAdded } from '../associations/event-decisions';
+import {
+  eventsAffectedBy,
+  recomputeEventSummaries,
+  reopenAfterSpaceAdded,
+} from '../associations/event-decisions';
 import {
   BadRequestException,
   ConflictException,
@@ -375,7 +379,17 @@ export class GridService implements OnApplicationBootstrap {
           message: 'Content would lose its last space: move or delete it first',
         });
       }
+      // The summaries of the events that reach the couple follow their slices: re-derived after the space goes.
+      const spaceRows = (await m.query(
+        `SELECT id FROM spaces WHERE formation = $1 AND campus = $2`,
+        [formation, campus]
+      )) as { id: string }[];
+      const affected = await eventsAffectedBy(
+        m,
+        spaceRows.map((r) => r.id)
+      );
       await cleanupCouple(m, formation, campus, actor, 'admin', this.logger);
+      await recomputeEventSummaries(m, affected);
       return before;
     });
     this.logger.log(

@@ -1,5 +1,5 @@
 /**
- * EVENTS VALIDATED PER SPACE SLICE (WP-E, reform section 4; migration 260) against a REAL PostgreSQL.
+ * EVENTS VALIDATED PER SPACE SLICE (WP-E, reform section 4; migration 261) against a REAL PostgreSQL.
  *
  * What it proves:
  *  - THE BACKFILL keeps every existing decision: for each validated or rejected event, one decision
@@ -24,11 +24,13 @@ import { Client } from 'pg';
 import {
   carryPastDecisions,
   clearDecisions,
+  decideMoves,
   decideSlices,
   eventSlices,
   governorsHeldBy,
   moveStatusOf,
   recomputeEventSummary,
+  settleMove,
   reopenChangedSlices,
   snapshotEventSpaces,
   type DecisionDb,
@@ -36,7 +38,7 @@ import {
 import { calendarEventPendingSql } from '../admin-queues/admin-queue-sql';
 import {
   EVENT_SLICES_SCHEMA_SQL,
-  MIGRATION_260,
+  MIGRATION_261,
   applyReaderMigrations,
   migration,
 } from './event-slices.it-fixture';
@@ -44,8 +46,15 @@ import {
   eventReachesSpaceMatchingSql,
   eventVisibleToUserSql,
   eventVisibleToViewerSql,
+  associationVisibleToUserSql,
+  institutionReachAdmitsUserSql,
+  institutionReachNotForStudentsSql,
+  institutionReachStaffCampusDoorSql,
+  isMemberSql,
+  type ReadOpts,
 } from './reader-spaces';
 import { holdsAgendaRightOverEventSql } from './event-slices';
+import { institutionReachHoldsSpaceSql } from './rule-sql';
 
 const URL = process.env.SOCIAL_IT_DATABASE_URL;
 const maybe = URL ? describe : describe.skip;
@@ -71,7 +80,10 @@ const E_NEW = id(0xe7);
 const T1 = '2026-12-01T10:00:00Z';
 const T2 = '2026-12-02T11:00:00Z';
 
-const USERS: Record<string, { campus: string | null; cursus: object[]; admin?: boolean }> = {
+const USERS: Record<
+  string,
+  { campus: string | null; cursus: object[]; admin?: boolean; posts?: string[] }
+> = {
   icmSe: { campus: 'saint-etienne', cursus: [{ formation: 'ICM', campus: 'saint-etienne' }] },
   isminGa: { campus: 'gardanne', cursus: [{ formation: 'ISMIN', campus: 'gardanne' }] },
   isminSe: { campus: 'saint-etienne', cursus: [{ formation: 'ISMIN', campus: 'saint-etienne' }] },
@@ -81,6 +93,7 @@ const USERS: Record<string, { campus: string | null; cursus: object[]; admin?: b
   valSe: { campus: null, cursus: [] }, // VALIDATE_EVENTS in BDE_SE
   valGa: { campus: null, cursus: [] }, // VALIDATE_EVENTS in BDE_GA
   nobody: { campus: 'saint-etienne', cursus: [] },
+  staffSe: { campus: 'saint-etienne', cursus: [], posts: ['EMSE'] }, // staff of a campus: the staff-by-campus door
 };
 const VALIDATE_EVENTS = 1 << 5;
 const byFirst = (a: unknown[], b: unknown[]): number => String(a[0]).localeCompare(String(b[0]));
@@ -188,12 +201,10 @@ maybe('events validated per space slice against PostgreSQL', () => {
       [ASSO_X, ASSO_Y, SCHOOL]
     );
     for (const [uid, u] of Object.entries(USERS)) {
-      await client.query(`INSERT INTO users (id, campus, cursus, admin) VALUES ($1, $2, $3, $4)`, [
-        uid,
-        u.campus,
-        JSON.stringify(u.cursus),
-        u.admin ?? false,
-      ]);
+      await client.query(
+        `INSERT INTO users (id, campus, cursus, admin, posts) VALUES ($1, $2, $3, $4, $5)`,
+        [uid, u.campus, JSON.stringify(u.cursus), u.admin ?? false, u.posts ?? []]
+      );
     }
     await client.query(
       `INSERT INTO association_members ("associationId", "userId", permissions) VALUES
@@ -218,7 +229,7 @@ maybe('events validated per space slice against PostgreSQL', () => {
     await insertEvent(E_INST, SCHOOL, 'validated', {
       ticks: JSON.stringify([{ formation: 'ICM', campus: 'saint-etienne' }]),
     });
-    await client.query(migration(MIGRATION_260));
+    await client.query(migration(MIGRATION_261));
   });
 
   afterAll(async () => {
@@ -227,7 +238,7 @@ maybe('events validated per space slice against PostgreSQL', () => {
     await client.end();
   });
 
-  describe('the backfill of migration 260', () => {
+  describe('the backfill of migration 261', () => {
     it('gives a validated event one decision per governor of its ceiling, copying author and date', async () => {
       const rows = await decisions(E_VAL);
       expect(rows.map((r) => r.governor).sort()).toEqual([BDE_GA, BDE_SE].sort());
@@ -268,7 +279,7 @@ maybe('events validated per space slice against PostgreSQL', () => {
       const before = (
         await client.query(`SELECT count(*)::int AS n FROM association_calendar_event_decisions`)
       ).rows[0].n;
-      await client.query(migration(MIGRATION_260));
+      await client.query(migration(MIGRATION_261));
       const after = (
         await client.query(`SELECT count(*)::int AS n FROM association_calendar_event_decisions`)
       ).rows[0].n;
@@ -313,40 +324,131 @@ maybe('events validated per space slice against PostgreSQL', () => {
   });
 
   describe('equivalence with the door-only rule over the whole population', () => {
-    const matrix = async (): Promise<string[]> => {
+    /**
+     * A LITERAL COPY of `eventVisibleToUserSql` as it stood on main before WP-E (no slice door), sharing nothing
+     * with the backfill or the new predicate except the unchanged building blocks it was made of.
+     */
+    const legacyEventVisibleToUserSql = (event: string, user: string): string => {
+      const opts = { readGrants: true } as ReadOpts;
+      const grantGuard = institutionReachNotForStudentsSql(event);
+      const coOpts: ReadOpts = { ...opts, grantGuard };
+      const ownOpts: ReadOpts = {
+        ...coOpts,
+        spaceFilter: (space) => institutionReachHoldsSpaceSql(event, space),
+      };
+      const coOrganiserMember = `EXISTS (SELECT 1 FROM association_calendar_event_co_owners vis_comember
+      WHERE vis_comember.event_id = ${event}.id
+        AND ${isMemberSql('vis_comember.association_id', user)})`;
+      return `((${institutionReachAdmitsUserSql(event, user)} OR ${coOrganiserMember})
+    AND (${associationVisibleToUserSql(`${event}."associationId"`, user, ownOpts)}
+    OR ${institutionReachStaffCampusDoorSql(event, user)}
+    OR EXISTS (SELECT 1 FROM association_calendar_event_co_owners vis_coorg
+      WHERE vis_coorg.event_id = ${event}.id
+        AND ${associationVisibleToUserSql('vis_coorg.association_id', user, coOpts)})))`;
+    };
+    const matrix = async (predicate: (e: string, u: string) => string): Promise<string[]> => {
       const out: string[] = [];
       for (const user of Object.keys(USERS)) {
         for (const event of [E_VAL, E_REJ, E_PEND, E_NONE, E_CO, E_INST]) {
-          out.push(`${user}|${event}|${await sees(user, event)}|${await seesViewer(user, event)}`);
+          const { rows } = await client.query(
+            `SELECT EXISTS (SELECT 1 FROM association_calendar_events e JOIN users u ON u.id = $1
+               WHERE e.id = $2 AND e.status = 'validated' AND ${predicate('e', 'u')}) AS seen`,
+            [user, event]
+          );
+          out.push(`${user}|${event}|${rows[0].seen}`);
         }
       }
       return out;
     };
 
     it('every (user, event) pair reads as before: the backfilled decisions change nothing', async () => {
-      const after = await matrix();
-      // The pre-WP-E rule: a validated event is shown through its door alone, which is what every
-      // slice validated reads like. Built inside a transaction and rolled back.
-      await client.query('BEGIN');
-      try {
-        const validated = (
-          await client.query(
-            `SELECT id FROM association_calendar_events WHERE status = 'validated'`
-          )
-        ).rows.map((r) => r.id as string);
-        for (const event of validated) {
-          await client.query(
-            `DELETE FROM association_calendar_event_decisions WHERE event_id = $1`,
-            [event]
-          );
-          for (const slice of await eventSlices(db, event)) {
-            await decideSlices(db, event, [slice.governorId], 'validated', 'legacy');
-          }
-        }
-        expect(await matrix()).toEqual(after);
-      } finally {
-        await client.query('ROLLBACK');
+      const before = await matrix(legacyEventVisibleToUserSql);
+      const after = await matrix((e, u) => eventVisibleToUserSql(e, u, { readGrants: true }));
+      expect(after).toEqual(before);
+      // The matrix is not vacuous: some pairs are seen, some are not, staff by campus included.
+      expect(before.some((l) => l.endsWith('|true'))).toBe(true);
+      expect(before.some((l) => l.endsWith('|false'))).toBe(true);
+      expect(before).toContain(`staffSe|${E_INST}|true`);
+    });
+  });
+
+  describe('a moved session is decided per slice, and a slice that refused the event leaves the move', () => {
+    const E_MV = id(0xea);
+    const move = id(0x4d);
+    const moveStatus = async () =>
+      (
+        await client.query(
+          `SELECT move_status FROM association_calendar_event_exceptions WHERE id = $1`,
+          [move]
+        )
+      ).rows[0].move_status as string;
+    beforeEach(async () => {
+      await insertEvent(E_MV, ASSO_X, 'pending');
+      await client.query(
+        `INSERT INTO association_calendar_event_exceptions (id, event_id, move_status) VALUES ($1, $2, 'pending')`,
+        [move, E_MV]
+      );
+    });
+    afterEach(async () => {
+      await client.query(`DELETE FROM association_calendar_event_exceptions WHERE id = $1`, [move]);
+      await client.query(`DELETE FROM association_calendar_event_decisions WHERE event_id = $1`, [
+        E_MV,
+      ]);
+      await client.query(`DELETE FROM association_calendar_events WHERE id = $1`, [E_MV]);
+    });
+
+    it('waits for EVERY slice that shows the event', async () => {
+      await decideSlices(db, E_MV, [BDE_SE, BDE_GA], 'validated', 'v');
+      await decideMoves(db, [move], [BDE_SE], 'validated', 'v');
+      expect(await settleMove(db, E_MV, move)).toBe('pending');
+      await decideMoves(db, [move], [BDE_GA], 'validated', 'v');
+      expect(await settleMove(db, E_MV, move)).toBe('validated');
+      expect(await moveStatus()).toBe('validated');
+    });
+
+    it('a slice that REJECTED the event is left out: the others decide, it never blocks the move', async () => {
+      await decideSlices(db, E_MV, [BDE_GA], 'rejected', 'v', 'non');
+      await decideSlices(db, E_MV, [BDE_SE], 'validated', 'v');
+      await decideMoves(db, [move], [BDE_SE], 'validated', 'v');
+      expect(await settleMove(db, E_MV, move)).toBe('validated');
+    });
+
+    it('when every slice refused the event nobody shows it, so the move is refused', async () => {
+      await decideSlices(db, E_MV, [BDE_SE, BDE_GA], 'rejected', 'v', 'non');
+      expect(await settleMove(db, E_MV, move)).toBe('rejected');
+      expect(await moveStatus()).toBe('rejected');
+    });
+  });
+
+  describe('an ABSENT viewer (the card of an event on a public post)', () => {
+    const card = async (event: string): Promise<boolean> =>
+      (
+        await client.query(
+          `SELECT ${eventVisibleToViewerSql('e', 'NULL')} AS seen FROM association_calendar_events e WHERE e.id = $1`,
+          [event]
+        )
+      ).rows[0].seen as boolean;
+
+    it('is granted what the public agenda grants: a public event a validated slice reaches', async () => {
+      expect(await card(E_VAL)).toBe(true);
+      expect(await card(E_INST)).toBe(true);
+    });
+
+    it('is refused a pending or refused event, a members-only one, and a students-only or staff one', async () => {
+      expect(await card(E_PEND)).toBe(false);
+      expect(await card(E_REJ)).toBe(false);
+      expect(await card(E_NONE)).toBe(false);
+      for (const reach of ['students', 'staff']) {
+        await client.query(
+          `UPDATE association_calendar_events SET "reachPublic" = $2 WHERE id = $1`,
+          [E_INST, reach]
+        );
+        expect(await card(E_INST)).toBe(false);
       }
+      await client.query(
+        `UPDATE association_calendar_events SET "reachPublic" = 'all' WHERE id = $1`,
+        [E_INST]
+      );
     });
   });
 

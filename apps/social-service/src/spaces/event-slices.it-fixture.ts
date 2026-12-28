@@ -8,7 +8,7 @@ export const migration = (name: string): string =>
   readFileSync(join(__dirname, '..', 'migrations', name), 'utf8');
 
 /** The migration under test: it creates the decisions table and backfills it. */
-export const MIGRATION_260 = '260_event_decisions_per_space_slice.sql';
+export const MIGRATION_261 = '261_event_decisions_per_space_slice.sql';
 
 /**
  * The tables the event-slice predicates read, minimal and shaped as production's (the columns the
@@ -54,12 +54,12 @@ export async function applyReaderMigrations(client: Client): Promise<void> {
 }
 
 /**
- * Migration 260's DDL alone (the table and its indexes, no backfill), for the integration specs that
+ * Migration 261's DDL alone (the table and its indexes, no backfill), for the integration specs that
  * hand-build their own minimal schema and only need the table to EXIST: every agenda predicate now
  * reads it. Needs `association_calendar_events` and `associations` (its foreign keys).
  */
 export function eventDecisionsDdl(): string {
-  const sql = migration(MIGRATION_260);
+  const sql = migration(MIGRATION_261);
   return `${sql.slice(0, sql.indexOf('INSERT INTO association_calendar_event_decisions'))}\nCOMMIT;`;
 }
 
@@ -100,7 +100,7 @@ export function eventSliceTablesDdl(): string {
 
 /**
  * A SEEDING TRIGGER for the specs that make an event `validated` or `rejected` with a bare `INSERT` or
- * `UPDATE` of `status` (the way every spec written before WP-E does): it runs migration 260's own
+ * `UPDATE` of `status` (the way every spec written before WP-E does): it runs migration 261's own
  * backfill for that event, so such a seed means what it always meant ("this event was decided, by
  * the governors its ceiling reaches"). It acts only on an event with NO decision row, so the
  * service's own writes (which insert the decision first and recompute the summary after) are never
@@ -109,7 +109,7 @@ export function eventSliceTablesDdl(): string {
  * `NEW.id` by one textual substitution that is checked, so a change of the migration fails loudly.
  */
 export function eventDecisionSeedTriggerDdl(): string {
-  const sql = migration(MIGRATION_260);
+  const sql = migration(MIGRATION_261);
   const insert = sql.slice(
     sql.indexOf('INSERT INTO association_calendar_event_decisions'),
     sql.lastIndexOf('COMMIT;')
@@ -119,7 +119,7 @@ export function eventDecisionSeedTriggerDdl(): string {
     "WHERE ev.id = NEW.id AND ev.status IN ('validated', 'rejected')"
   );
   if (narrowed === insert)
-    throw new Error('migration 260: the backfill filter changed, update the seeding trigger');
+    throw new Error('migration 261: the backfill filter changed, update the seeding trigger');
   return `
     CREATE OR REPLACE FUNCTION it_seed_event_decisions() RETURNS trigger AS $f$
     BEGIN
@@ -136,12 +136,12 @@ export function eventDecisionSeedTriggerDdl(): string {
 /**
  * ONE statement string for the specs that hand-build a schema: the per-slice tables
  * ({@link eventSliceTablesDdl}), the seeding trigger ({@link eventDecisionSeedTriggerDdl}) and migration
- * 260's own backfill run once over what the spec has seeded so far. Run it at the END of the
+ * 261's own backfill run once over what the spec has seeded so far. Run it at the END of the
  * schema-and-seed setup, where every table it names exists: a seed written as a bare `status` then
  * means what it meant before WP-E (the governors its ceiling reaches decided it).
  */
 export function eventSliceSetupSql(): string {
-  const sql = migration(MIGRATION_260);
+  const sql = migration(MIGRATION_261);
   const backfill = sql.slice(
     sql.indexOf('INSERT INTO association_calendar_event_decisions'),
     sql.lastIndexOf('COMMIT;')

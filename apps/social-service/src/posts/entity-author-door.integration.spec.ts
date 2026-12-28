@@ -198,7 +198,7 @@ maybe("an entity's post: the author's door follows the membership, against Postg
       query: (sql: string, params?: unknown[]) =>
         client.query(sql, params as unknown[]).then((r) => r.rows),
     } as unknown as EntityManager;
-    // WP-E: the per-slice agenda tables, the seeding trigger and migration 260's backfill of what was seeded.
+    // WP-E: the per-slice agenda tables, the seeding trigger and migration 261's backfill of what was seeded.
     await client.query(eventSliceSetupSql());
   });
 

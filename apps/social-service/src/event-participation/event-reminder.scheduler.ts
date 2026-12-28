@@ -4,6 +4,7 @@ import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import { DELETED_ACCOUNT } from '../internal/account-erasure';
 import { seatHoldingSql } from '../forms/seat-hold';
+import { eventVisibleToViewerSql } from '../spaces/reader-spaces';
 import { PostNotificationsService } from '../posts/post-notifications.service';
 import { SYSTEM_ACTOR_ID, SYSTEM_ACTOR_NAME } from '../posts/system-actor';
 import type { SeriesException } from '../associations/calendar-recurrence';
@@ -48,6 +49,12 @@ const DUE_WHERE = (delay: string, setAt: string) => `
   AND e."startsAt" - make_interval(mins => ${delay}) <= $1::timestamptz
   AND ${setAt} < e."startsAt" - make_interval(mins => ${delay})`;
 
+/**
+ * The participant still SEES the event through the slice predicate (WP-E): one whose slice was re-opened (a date
+ * move, a space gained) no longer reads it on the agenda, so no reminder about it reaches them.
+ */
+const STILL_SEES_EVENT = (user: string) => eventVisibleToViewerSql('e', user);
+
 const SELECT_COLUMNS = `e.id AS "eventId", e.title, e."startsAt",
          CASE WHEN e.presentation = 'neutral' THEN NULL ELSE e."associationId" END AS "associationId",
          CASE WHEN e.presentation = 'neutral' THEN NULL ELSE a.name END AS "associationName",
@@ -72,6 +79,7 @@ const CLAIM_ROWS = `
                   SELECT 1 FROM submissions s
                    WHERE s."formId" = e."linkedFormId" AND s."userId" = p."userId" AND ${seatHoldingSql('s')})))
        AND ${DUE_WHERE('p."reminderMinutes"', 'p."reminderSetAt"')}
+       AND ${STILL_SEES_EVENT('p."userId"')}
      ORDER BY e."startsAt" ASC
      LIMIT $3
      FOR UPDATE OF p SKIP LOCKED
@@ -108,6 +116,7 @@ const SESSION_CANDIDATES = `
      AND p."userId" <> $1
      AND e.status = 'validated' AND e.kind = 'event' AND e."participationMode" = 'simple'
      AND e.recurrence IS NOT NULL
+     AND ${STILL_SEES_EVENT('p."userId"')}
      AND CASE WHEN p."occurrenceKey" ~ '^t[0-9]{1,15}$' THEN substr(p."occurrenceKey", 2)::bigint END
          BETWEEN $2::bigint AND $3::bigint`;
 
@@ -171,6 +180,7 @@ const CLAIM_FORM_DEFAULTS = `
        AND NOT EXISTS (SELECT 1 FROM event_participants p
                         WHERE p."eventId" = e.id AND p."occurrenceKey" = '' AND p."userId" = s."userId")
        AND ${DUE_WHERE('d."reminderMinutes"', 's."createdAt"::timestamptz')}
+       AND ${STILL_SEES_EVENT('s."userId"')}
      ORDER BY e.id, s."userId", s."createdAt"
      LIMIT $3
   ), claimed AS (

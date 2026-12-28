@@ -29,6 +29,7 @@ import { AssociationMember } from './entities/association-member.entity';
 import { Form } from '../forms/entities/form.entity';
 import { Submission } from '../forms/entities/submission.entity';
 import { FormSeatHold } from '../forms/entities/form-seat-hold.entity';
+import { takeLogged } from '../common/testing/integration-log-guard.it-fixture';
 import { createPostNotificationsTable } from '../posts/post-notifications.it-schema';
 
 const URL = process.env.SOCIAL_IT_DATABASE_URL;
@@ -152,7 +153,7 @@ maybe('recurring calendar events against PostgreSQL', () => {
       .spyOn(service as never, 'notifyAssocAdminsOfEventAction' as never)
       .mockResolvedValue(undefined as never);
     jest.spyOn(service, 'announceEventReopened').mockResolvedValue(undefined as never);
-    // WP-E: the per-slice agenda tables, the seeding trigger and migration 260's backfill of what was seeded.
+    // WP-E: the per-slice agenda tables, the seeding trigger and migration 261's backfill of what was seeded.
     await ds.query(eventSliceSetupSql());
   });
 
@@ -679,5 +680,65 @@ maybe('recurring calendar events against PostgreSQL', () => {
     expect(await inQueue()).toBe(true);
     await q(`UPDATE association_calendar_events SET status = 'rejected' WHERE id = $1`, [ev.id]);
     expect(await inQueue()).toBe(false);
+  });
+
+  it('a REJECTION of the event settles the moves it was blocking, as refused', async () => {
+    const ev = await create({ title: 'Theatre refused with a move waiting' });
+    await validate(ev.id);
+    const k2 = `t${new Date('2026-10-26T17:00:00Z').getTime()}`;
+    await service.setCalendarOccurrence(
+      N,
+      ev.id,
+      k2,
+      { scope: 'one', shiftMinutes: 90 },
+      { isGlobalAdmin: true }
+    );
+    await service.rejectCalendarEvent(N, ev.id, 'validator', 'non', { isGlobalAdmin: true });
+    expect(
+      await q(`SELECT move_status FROM association_calendar_event_exceptions WHERE event_id = $1`, [
+        ev.id,
+      ])
+    ).toEqual([{ move_status: 'rejected' }]);
+  });
+
+  it('a caller who governs no slice is refused 403 EVENT_VALIDATE_OR_ADMIN_REQUIRED, on the event and on a move', async () => {
+    const ev = await create({ title: 'Theatre, a stranger answers' });
+    await validate(ev.id);
+    const k2 = `t${new Date('2026-10-26T17:00:00Z').getTime()}`;
+    await service.setCalendarOccurrence(
+      N,
+      ev.id,
+      k2,
+      { scope: 'one', shiftMinutes: 60 },
+      { isGlobalAdmin: true }
+    );
+    await expect(
+      service.validateCalendarEvent(N, ev.id, 'stranger', { isGlobalAdmin: false })
+    ).rejects.toMatchObject({ response: { code: 'EVENT_VALIDATE_OR_ADMIN_REQUIRED' } });
+    await expect(
+      service.decideCalendarOccurrenceMove(N, ev.id, k2, 'one', 'validate', 'stranger', undefined, {
+        isGlobalAdmin: false,
+      })
+    ).rejects.toMatchObject({ response: { code: 'EVENT_VALIDATE_OR_ADMIN_REQUIRED' } });
+    expect(
+      await q(`SELECT move_status FROM association_calendar_event_exceptions WHERE event_id = $1`, [
+        ev.id,
+      ])
+    ).toEqual([{ move_status: 'pending' }]);
+  });
+
+  it('a summary that disagrees with the decisions is corrected AND accused when a verdict finds nothing to do', async () => {
+    const ev = await create({ title: 'Theatre, a stale summary' });
+    await validate(ev.id);
+    // What an older image leaves during migration 261: the status moved, the decisions did not.
+    await q(`UPDATE association_calendar_events SET status = 'pending' WHERE id = $1`, [ev.id]);
+    await service.validateCalendarEvent(N, ev.id, 'validator', { isGlobalAdmin: true });
+    takeLogged(
+      'error',
+      /^\[EVENT_SLICE_SUMMARY_ANOMALY\] [0-9a-f]{8}: stored summary 'pending' disagrees with its decisions \('validated'\), corrected - .*$/
+    );
+    expect(
+      (await q(`SELECT status FROM association_calendar_events WHERE id = $1`, [ev.id]))[0].status
+    ).toBe('validated');
   });
 });

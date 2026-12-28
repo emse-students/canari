@@ -192,8 +192,11 @@ kind; the handler's `lockSubject` is `lockPostRow` (the post `FOR UPDATE`) for r
 | a moderation hide, a post delete | - | the post | its pending proposals |
 | a republication withdrawal (`unrepublish`) | - | the post | - |
 | the account erasure | `FOR NO KEY UPDATE`, its FIRST statement, every association its writes reach, ordered by id (`ERASURE_ASSOCIATION_LOCK_SQL`) | the posts it scrubs | LAST (`ERASURE_PROPOSAL_STATEMENTS`) |
+| an event validation, rejection or edit (`withEventLock`; WP-E) | `FOR KEY SHARE` on the organiser, the partners AND the governor of every space the event reaches (a decision names its governor: its foreign key takes `KEY SHARE`), id order | the event `FOR NO KEY UPDATE` | the decisions |
+| a write that moves a space between slices (`setBde`, an audience edit, `releaseDependents`, a grid attach) | `FOR KEY SHARE` on the governors of the spaces, and on the one designated (`lockGovernorsOfSpaces`) | the live events of ALL the spaces in ONE id order (`LIVE_EVENTS_OF_SPACES_SQL`) | the decisions deleted or carried |
 | an association delete (`AssociationsService.remove`) | `FOR UPDATE`, its FIRST statement, on the association AND every association its co-organisation reaches, id order, one statement (`association-delete-lock.ts`) | its events (074's trigger), forms, members, then the cascade (never posts: no foreign key) | trigger and cascade |
 
+- WP-E known window: a co-organisation ACCEPTED between the statement that locks the live events of a space and the governor change is missed by that snapshot. Its new governor then holds no decision, so it is pending for it (never shown); only the validators' notice is lost.
 - The delete must be `FOR UPDATE`: `FOR NO KEY UPDATE` does not conflict with `KEY SHARE`.
 - The erasure locks first every association one of its writes reaches through a row the delete removes
   (created, member, role history, push mutes, events it created/validated/rejected, forms owned or answered,

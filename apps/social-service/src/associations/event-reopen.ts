@@ -11,7 +11,7 @@ import type { NotificationType } from '../push/notification-client-floor';
  *   (`decideCalendarOccurrenceMove`, owner 2026-12-24);
  * - `coorganiser_joined`: a partner association ACCEPTED to co-organise it
  *   (`CoorganisationService.apply`) - only the governors whose set of spaces it changed are re-asked;
- * - `coorganiser_left`: a partner left or was removed - the governors whose set shrank are re-asked;
+ * - `coorganiser_left`: a partner left or was removed - a set that only SHRANK keeps its validation (owner, 2026-12-28), nothing is re-asked;
  * - `audience_changed`: the organiser's or a partner's audience was edited;
  * - `reach_changed`: an institution's ticked spaces were edited;
  * - `governor_changed`: a space changed governor (announced by the admin action that did it; the new

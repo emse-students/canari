@@ -1,7 +1,7 @@
 import { acceptedFollowSql } from '../follows/follow-status';
 import { inReviewCohortSql, isInReviewCohort } from '../review-cohort';
 import { institutionReachHoldsSpaceSql, ruleReachesSpaceSql } from './rule-sql';
-import { eventSliceDoorSql, eventSliceValidatedSql } from './event-slices';
+import { eventSliceDoorSql, eventSliceValidatedSql, eventSpaceSql } from './event-slices';
 import type { SpaceCampus, SpaceFormation } from './space.entity';
 
 /**
@@ -1336,8 +1336,8 @@ export function eventVisibleToUserSql(event: string, user: string, opts: ReadOpt
  * THE EVENT CARD ON A POST, AND THE EVENT A POST LINKS: "an event announced by a post keeps its own
  * visibility" - since WP-E ALWAYS (a first rule shown an event with no reach wherever its post was, which a
  * slice that REJECTED the event would then read through the post). So the card is shown to a viewer
- * (placeholder `viewer`) the event's own predicate admits ({@link eventVisibleToViewerSql}); an absent viewer
- * sees none.
+ * (placeholder `viewer`) the event's own predicate admits ({@link eventVisibleToViewerSql}); an ABSENT viewer
+ * is judged as the public agenda and the `.ics` judge one (a public event a validated slice reaches).
  */
 export function eventCardShownToViewerSql(event: string, viewer: string): string {
   return eventVisibleToViewerSql(event, viewer);
@@ -1345,14 +1345,20 @@ export function eventCardShownToViewerSql(event: string, viewer: string): string
 
 /**
  * Event row `event` is visible to the viewer whose id is the placeholder `viewer` - the signed-in
- * agenda's filter (`AssociationsService.restrictToViewerSpaces`). An absent viewer sees nothing.
+ * agenda's filter (`AssociationsService.restrictToViewerSpaces`). An ABSENT viewer (a NULL placeholder: an
+ * anonymous reader of a post's card) is granted exactly what the public agenda and the `.ics` grant one:
+ * an event of public reach (`reachPublic` NULL or 'all', never students or staff) that a space reaches
+ * through a slice its governor VALIDATED.
  */
 export function eventVisibleToViewerSql(
   event: string,
   viewer: string,
   pendingSlices = false
 ): string {
-  return `EXISTS (SELECT 1 FROM users vis_viewer WHERE vis_viewer.id = ${viewer} AND ${eventVisibleToUserSql(event, 'vis_viewer', { readGrants: true, pendingSlices })})`;
+  return `(EXISTS (SELECT 1 FROM users vis_viewer WHERE vis_viewer.id = ${viewer} AND ${eventVisibleToUserSql(event, 'vis_viewer', { readGrants: true, pendingSlices })})
+    OR (${viewer}::text IS NULL AND (${event}."reachPublic" IS NULL OR ${event}."reachPublic" = 'all')
+      AND EXISTS (SELECT 1 FROM spaces vis_anon WHERE ${eventSpaceSql(event, 'vis_anon')}
+        AND ${eventSliceValidatedSql(event, 'vis_anon')})))`;
 }
 
 /**

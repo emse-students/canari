@@ -68,13 +68,21 @@ maybe(
       await admin.query(`SET search_path TO ${schema},public`);
       // The tables the switch's checks read (`keyShareAssociations`, `assertEventPresentationAfterUpdate`).
       await admin.query(`CREATE TABLE associations (id uuid PRIMARY KEY)`);
-      await admin.query(`CREATE TABLE spaces ("bdeAssociationId" uuid)`);
+      await admin.query(
+        `CREATE TABLE spaces (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), formation varchar(16), campus varchar(32), "bdeAssociationId" uuid)`
+      );
       await admin.query(
         `CREATE TABLE association_calendar_event_co_owners (event_id uuid, association_id uuid)`
       );
       await admin.query(`CREATE TABLE proposals (kind varchar, "subjectId" uuid, status varchar)`);
+      await admin.query(
+        `CREATE TABLE association_audiences (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), "associationId" uuid NOT NULL, formation varchar(16), campus varchar(32))`
+      );
       await admin.query(`INSERT INTO associations (id) VALUES ($1)`, [BDE]);
-      await admin.query(`INSERT INTO spaces ("bdeAssociationId") VALUES ($1)`, [BDE]);
+      await admin.query(
+        `INSERT INTO spaces (formation, campus, "bdeAssociationId") VALUES ('ICM', 'saint-etienne', $1)`,
+        [BDE]
+      );
       ds = new DataSource({
         type: 'postgres',
         url: URL,
