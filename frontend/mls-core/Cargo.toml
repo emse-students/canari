@@ -17,7 +17,7 @@ rand = "0.10"
 base64 = "0.23"
 thiserror = "2.0.18"
 ciborium = "0.2.2"
-openmls_basic_credential = "0.6.0"
+openmls_basic_credential = "0.7.0"
 log = "0.4.29"
 zeroize = { version = "1", features = ["zeroize_derive"] }
 # The VSS keys: a signing pair rebuilt from a derived seed, which the MLS provider cannot do (it only
