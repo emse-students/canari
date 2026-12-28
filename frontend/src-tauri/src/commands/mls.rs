@@ -796,7 +796,7 @@ pub(crate) fn lire_type_de_conversation(
         .map_err(|e| {
             log::error!(
                 "lire_type_de_conversation failed: group={} err={}",
-                group_id,
+                group_id.get(..8).unwrap_or(&group_id),
                 e
             );
             e.to_string()

@@ -109,6 +109,11 @@ pub fn read_conversation_kind(extensions: &Extensions<GroupContext>) -> Conversa
     else {
         return ConversationKindReading::Absent;
     };
+    read_marker_bytes(bytes)
+}
+
+/// Decodes marker bytes (a context's or a held ledger's).
+fn read_marker_bytes(bytes: &[u8]) -> ConversationKindReading {
     match ConversationKind::decode(bytes) {
         Ok(kind) => ConversationKindReading::Marked(kind),
         Err(e) => {
@@ -318,7 +323,7 @@ impl ConversationKind {
 }
 
 /// The marker's bytes in an extension list, `None` when it holds none.
-fn marker_bytes(extensions: &Extensions<GroupContext>) -> Option<&[u8]> {
+pub(crate) fn marker_bytes(extensions: &Extensions<GroupContext>) -> Option<&[u8]> {
     extensions.iter().find_map(|e| match e {
         Extension::Unknown(t, UnknownExtension(bytes))
             if *t == CONVERSATION_KIND_EXTENSION_TYPE =>
@@ -336,6 +341,13 @@ fn marker_bytes(extensions: &Extensions<GroupContext>) -> Option<&[u8]> {
 /// member rewriting what the creator signed; one that leaves the marker as it stands is not judged
 /// here. Needed whatever the gate: the reader trusts the context, so an unmarked group must not gain
 /// a marker either. Typed ([`MlsError::ConversationKindRewrite`]), logged at ERROR without content.
+///
+/// WHAT THIS DOES NOT COVER, AND WHY IT IS SAFE. It judges the commits of OTHER members. The sender's
+/// own pending commit goes through `merge_pending_commit_for` and is not checked: it is safe only
+/// because Canari builds no GroupContextExtensions proposal, so a device's own commit never touches
+/// the marker. And a member's rewrite that the live path refuses can still reach a device that falls
+/// behind and heals from the server's base: that is judged by the held kind
+/// ([`crate::MlsManager::check_held_kind`]).
 pub(crate) fn refuse_marker_rewrite(
     group: &openmls::prelude::MlsGroup,
     group_id: &str,
@@ -360,6 +372,53 @@ pub(crate) fn refuse_marker_rewrite(
 }
 
 impl crate::MlsManager {
+    /// Records the marker `extensions` carry as the kind this device HOLDS for `group_id`, the first
+    /// time it holds the group (empty bytes = held with no marker). Later calls change nothing: what
+    /// a device first held is what the group is, for it. The residual limit is the first sight: a
+    /// device that never held the marker (a new joiner) trusts the first context it sees.
+    pub(crate) fn hold_kind(&mut self, group_id: &str, extensions: &Extensions<GroupContext>) {
+        if !self.held_kinds.contains_key(group_id) {
+            let held = marker_bytes(extensions)
+                .map(<[u8]>::to_vec)
+                .unwrap_or_default();
+            log::debug!(
+                "hold_kind: group {} first held, marked: {}",
+                group_id.get(..8).unwrap_or(group_id),
+                !held.is_empty()
+            );
+            self.held_kinds.insert(group_id.to_string(), held);
+            self.mark_state_dirty();
+        }
+    }
+
+    /// REFUSES a join of `group_id` (external commit or Welcome) whose context carries a marker other
+    /// than the one this device holds for it, or none where it held one, or one where it held none.
+    /// The recovery paths build the device's state from the server's base, and the server cannot
+    /// read the marker: a member's rewrite that the live path refused ([`refuse_marker_rewrite`]) must
+    /// not come back through a heal. Durable device state (`held_kinds`, persisted and never pruned by
+    /// a forget), not a clock. A group never held passes (first sight); an honest heal passes (same
+    /// marker, or none and none). Typed, logged at ERROR with the group id only.
+    pub(crate) fn check_held_kind(
+        &self,
+        group_id: &str,
+        offered: &Extensions<GroupContext>,
+    ) -> Result<(), MlsError> {
+        let Some(held) = self.held_kinds.get(group_id) else {
+            return Ok(());
+        };
+        let offered = marker_bytes(offered).unwrap_or_default();
+        if held.as_slice() == offered {
+            return Ok(());
+        }
+        log::error!(
+            "[CONVERSATION_KIND] REFUSED join of group {group_id}: its context carries another \
+             conversation kind than the one this device holds - nothing stored"
+        );
+        Err(MlsError::ConversationKindRewrite(format!(
+            "group={group_id}"
+        )))
+    }
+
     /// What the signed group context of `group_id` says the conversation is. Read from the context
     /// every member agreed on at the last commit, never from a label a server carries.
     pub fn conversation_kind_of(
@@ -371,6 +430,22 @@ impl crate::MlsManager {
             .groups
             .get(group_id)
             .ok_or_else(|| MlsError::GroupNotFound(group_id.to_string()))?;
+        // THE HELD KIND WINS when the two differ: a group someone rewrote is never shown with the
+        // rewriter's kind. (After the refusals they cannot differ; this is the last word.)
+        if let Some(held) = self.held_kinds.get(group_id) {
+            let held_reading = if held.is_empty() {
+                ConversationKindReading::Absent
+            } else {
+                read_marker_bytes(held)
+            };
+            let context = read_conversation_kind(group.extensions());
+            if context != held_reading {
+                log::error!(
+                    "conversation_kind_of: group {group_id} context differs from the held kind - the held kind is used"
+                );
+            }
+            return Ok(held_reading);
+        }
         Ok(read_conversation_kind(group.extensions()))
     }
 }
@@ -521,9 +596,7 @@ mod tests {
     /// even parsed, so it cannot refuse a group that would ignore it.
     #[test]
     fn a_shut_gate_does_not_parse_the_kind() {
-        if CONVERSATION_KIND_MARKER_OPEN {
-            return;
-        }
+        // Through the gated entry with the gate GIVEN shut, so it asserts whatever the constant is.
         let mut alice = device("alice");
         let odd = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         for (i, parts) in [
@@ -536,10 +609,22 @@ mod tests {
         {
             let gid = format!("g-odd-{i}");
             alice
-                .create_group_of_kind_parts(gid.clone(), &parts)
+                .create_group_of_kind_parts_gated(gid.clone(), &parts, false)
                 .unwrap();
             assert_eq!(kind_of(&alice, &gid), ConversationKindReading::Absent);
         }
+        // Open, the same odd kind IS refused, typed.
+        let err = alice
+            .create_group_of_kind_parts_gated(
+                "g-odd-open".to_string(),
+                &odd(&["direct", "a", "a"]),
+                true,
+            )
+            .unwrap_err();
+        assert!(
+            matches!(err, MlsError::InvalidConversationKind(_)),
+            "{err:?}"
+        );
     }
 
     /// A member's GroupContextExtensions commit (set, flip or strip the marker) is refused BEFORE the
@@ -609,6 +694,159 @@ mod tests {
                 .clear_pending_commit(bob.provider.storage())
                 .unwrap();
         }
+    }
+
+    /// Alice and Bob in a group whose creator marked it `kind`; both hold it.
+    fn pair(gid: &str, kind: Option<&ConversationKind>) -> (MlsManager, MlsManager) {
+        let mut alice = device("alice");
+        let mut bob = device("bob");
+        match kind {
+            Some(k) => alice
+                .create_group_gated(gid.to_string(), true, Some(k))
+                .unwrap(),
+            None => alice.create_group(gid.to_string()).unwrap(),
+        }
+        let kp = bob.generate_key_package().unwrap();
+        let (_, welcome, _, _) = alice.add_members_bulk(gid, &[&kp[..]]).unwrap();
+        alice.merge_pending_commit_for(gid).unwrap();
+        let tree = alice.export_ratchet_tree_for(gid).unwrap();
+        bob.process_welcome(&welcome.unwrap(), Some(&tree)).unwrap();
+        (alice, bob)
+    }
+
+    /// Bob commits a GroupContextExtensions proposal rewriting the marker to `exts` and MERGES it on
+    /// his side (the server accepted it: it cannot read the marker). Returns his commit bytes.
+    fn bob_rewrites(bob: &mut MlsManager, gid: &str, exts: Vec<Extension>) -> Vec<u8> {
+        use tls_codec::Serialize as _;
+        let ext = Extensions::<GroupContext>::from_vec(exts).unwrap();
+        let (commit, _, _) = bob
+            .groups
+            .get_mut(gid)
+            .unwrap()
+            .update_group_context_extensions(&bob.provider, ext, &bob.keypair)
+            .expect("bob stages it");
+        let bytes = commit.tls_serialize_detached().unwrap();
+        bob.merge_pending_commit_for(gid).unwrap();
+        bytes
+    }
+
+    fn flipped(to: &ConversationKind) -> Vec<Extension> {
+        vec![
+            Extension::RequiredCapabilities(RequiredCapabilitiesExtension::new(
+                &[conversation_kind_extension_type()],
+                &[],
+                &[],
+            )),
+            Extension::Unknown(
+                CONVERSATION_KIND_EXTENSION_TYPE,
+                UnknownExtension(to.encode()),
+            ),
+        ]
+    }
+
+    /// THE HEAL IS NOT A WAY AROUND THE REFUSAL. The server accepted Bob's rewrite, Alice refused it
+    /// live and is behind; her external rejoin from the server's base, and a re-Welcome, both carry
+    /// the rewritten marker and are refused with the typed error, nothing stored, her kind held.
+    #[test]
+    fn a_heal_from_a_rewritten_base_is_refused_and_the_held_kind_stays() {
+        let gid = "g-heal";
+        let original = ConversationKind::Group;
+        let (mut alice, mut bob) = pair(gid, Some(&original));
+        let live = bob_rewrites(&mut bob, gid, flipped(&direct("alice", "bob")));
+        assert!(matches!(
+            alice.process_incoming_message(gid, &live),
+            Err(MlsError::ConversationKindRewrite(_))
+        ));
+        // Alice heals: forget, then rejoin from Bob's base (the one the server holds at N+1).
+        alice.forget_group(gid, 0);
+        let info = bob.export_group_info(gid).unwrap();
+        let err = alice.join_by_external_commit(&info).unwrap_err();
+        assert!(
+            matches!(err, MlsError::ConversationKindRewrite(_)),
+            "{err:?}"
+        );
+        assert_eq!(
+            err.decrypt_kind(),
+            crate::DecryptErrorKind::SameEpochRefusal
+        );
+        assert!(
+            !alice.groups.contains_key(gid),
+            "nothing of the base is kept"
+        );
+        assert!(!alice.pending_external_joins.contains(gid));
+        // The Welcome route: Bob drops Alice's stale leaf and re-adds a fresh package of hers.
+        bob.remove_members_for_users(gid, &["alice"]).unwrap();
+        bob.merge_pending_commit_for(gid).unwrap();
+        let kp = alice.generate_key_package().unwrap();
+        let (_, welcome, _, _) = bob.add_members_bulk(gid, &[&kp[..]]).unwrap();
+        bob.merge_pending_commit_for(gid).unwrap();
+        let tree = bob.export_ratchet_tree_for(gid).unwrap();
+        let err = alice
+            .process_welcome(&welcome.unwrap(), Some(&tree))
+            .unwrap_err();
+        assert!(
+            matches!(err, MlsError::ConversationKindRewrite(_)),
+            "{err:?}"
+        );
+        assert!(!alice.groups.contains_key(gid));
+        // The kind she holds is still the creator's, and survives a save and a reload.
+        assert_eq!(
+            alice.held_kinds.get(gid).map(Vec::as_slice),
+            Some(&original.encode()[..])
+        );
+        let restored =
+            MlsManager::load_or_create("alice", "dev1", Some(alice.save_state().unwrap())).unwrap();
+        assert_eq!(
+            restored.held_kinds.get(gid).map(Vec::as_slice),
+            Some(&original.encode()[..])
+        );
+    }
+
+    /// A strip is refused the same way (the held marker against none).
+    #[test]
+    fn a_heal_from_a_stripped_base_is_refused() {
+        let gid = "g-strip";
+        let (mut alice, mut bob) = pair(gid, Some(&ConversationKind::Group));
+        bob_rewrites(&mut bob, gid, vec![]);
+        alice.forget_group(gid, 0);
+        let info = bob.export_group_info(gid).unwrap();
+        assert!(matches!(
+            alice.join_by_external_commit(&info),
+            Err(MlsError::ConversationKindRewrite(_))
+        ));
+    }
+
+    /// AN HONEST HEAL STILL WORKS: a marked group rejoined with the same marker, and an unmarked one
+    /// (none held, none in the base).
+    #[test]
+    fn an_honest_heal_keeps_working() {
+        for kind in [Some(direct("alice", "bob")), None] {
+            let gid = "g-honest";
+            let (mut alice, bob) = pair(gid, kind.as_ref());
+            alice.forget_group(gid, 0);
+            let info = bob.export_group_info(gid).unwrap();
+            let (_, commit) = alice.join_by_external_commit(&info).expect("honest heal");
+            let _ = commit;
+            alice.merge_pending_commit_for(gid).unwrap();
+            let expected = kind.clone().map_or(
+                ConversationKindReading::Absent,
+                ConversationKindReading::Marked,
+            );
+            assert_eq!(kind_of(&alice, gid), expected);
+        }
+    }
+
+    /// The reader prefers the held kind: where the context and the ledger differ (no refusal path lets
+    /// that in, so it is set by hand here) the held kind is what is shown.
+    #[test]
+    fn the_held_kind_wins_over_a_differing_context() {
+        let gid = "g-prefer";
+        let (mut alice, _bob) = pair(gid, Some(&ConversationKind::Group));
+        let held = direct("alice", "bob");
+        alice.held_kinds.insert(gid.to_string(), held.encode());
+        assert_eq!(kind_of(&alice, gid), ConversationKindReading::Marked(held));
+        alice.held_kinds.insert(gid.to_string(), Vec::new());
+        assert_eq!(kind_of(&alice, gid), ConversationKindReading::Absent);
     }
 
     /// A GroupContextExtensions commit that leaves the marker as it stands is not this check's

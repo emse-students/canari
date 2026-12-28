@@ -233,6 +233,11 @@ pub enum MlsError {
     #[error("CONVERSATION_KIND_REWRITE: same-epoch refusal {0}")]
     ConversationKindRewrite(String),
 
+    /// A conversation kind the caller handed over cannot be built (an unknown shape, the same user
+    /// twice, an empty or over-long id). Typed, so no caller reads it from prose.
+    #[error("invalid conversation kind: {0}")]
+    InvalidConversationKind(crate::conversation_kind::ConversationKindError),
+
     /// A frame naming an epoch AHEAD of the group's (`msg_epoch > group_epoch`), refused before
     /// `process_message` runs: this device missed at least one commit. Typed at the throw
     /// (`messaging.rs`) so no consumer reads it from prose; the text keeps the `epoch gap` wording

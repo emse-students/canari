@@ -64,13 +64,27 @@ impl MlsManager {
         group_id_str: String,
         parts: &[String],
     ) -> Result<(), MlsError> {
-        if !crate::conversation_kind::CONVERSATION_KIND_MARKER_OPEN {
+        self.create_group_of_kind_parts_gated(
+            group_id_str,
+            parts,
+            crate::conversation_kind::CONVERSATION_KIND_MARKER_OPEN,
+        )
+    }
+
+    /// [`Self::create_group_of_kind_parts`] with the gate given (tests).
+    pub(crate) fn create_group_of_kind_parts_gated(
+        &mut self,
+        group_id_str: String,
+        parts: &[String],
+        marker_gate_open: bool,
+    ) -> Result<(), MlsError> {
+        if !marker_gate_open {
             log::debug!("create_group_of_kind_parts: gate shut, kind ignored");
-            return self.create_group(group_id_str);
+            return self.create_group_gated(group_id_str, false, None);
         }
         let kind = crate::conversation_kind::ConversationKind::from_parts(parts)
-            .map_err(|e| MlsError::OpenMls(e.to_string()))?;
-        self.create_group_of_kind(group_id_str, &kind)
+            .map_err(MlsError::InvalidConversationKind)?;
+        self.create_group_gated(group_id_str, true, Some(&kind))
     }
 
     /// [`Self::create_group`] with the marker gate given, so a test can open it without editing the
@@ -126,6 +140,7 @@ impl MlsManager {
                     &crate::device_trust::leaf_keys(&group),
                     door,
                 );
+                self.hold_kind(&group_id_str, group.extensions());
                 self.groups.insert(group_id_str, group);
                 self.mark_state_dirty();
                 Ok(())
