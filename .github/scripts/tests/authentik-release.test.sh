@@ -987,7 +987,7 @@ run_deploy; st=$?
 eq "the real digest form, equal in compose and on the container: exit 0, nothing recreated" "$st/$(changed)" 0/0
 fake_reset "$pin" "$pin_tag"; echo "$dg_a" >"$S/gate"; echo "$dg_b" >"$S/pin-gate"
 run_deploy; st=$?
-eq "a gate digest-only drift is recreated, alone" "$st/$(cat "$S/gate" | sed 's/.*@//' | cut -c8-11)" 0/2222
+eq "a gate digest-only drift is recreated, alone" "$st/$(sed 's/.*@//' "$S/gate" | cut -c8-11)" 0/2222
 
 # A DATABASE IS NEVER RECREATED AND NEVER REFUSES THE RUN (owner review, 2026-12-28).
 fake_reset "$pin" "$pin_tag"; echo "$pg_a" >"$S/pg"; echo "$pg_b" >"$S/pin-pg"
@@ -1016,6 +1016,9 @@ eq "a gate failure in the no-op branch still prunes the copies, then exits 1" "$
 fake_reset "$O" 2026.8.0; echo nginx:1.31.9-alpine >"$S/gate"
 run_deploy; st=$?
 eq "a version upgrade with a gate drift: both converge" "$st/$(outcome)/$(cat "$S/gate")" 0/upgraded/nginx:1.31.11-alpine
+fake_reset "$O" 2026.8.0; echo nginx:1.31.9-alpine >"$S/gate"; touch "$S/gate-up-fail"
+run_deploy; st=$?
+eq "an upgrade whose gate recreate fails: the version stays upgraded, exit 1" "$st/$(outcome)/$(sed 's/.*://' "$S/server")" 1/upgraded/2026.11.1
 echo "the step output the stable reads:"
 fake_reset "$pin" "$pin_tag"
 run_deploy; st=$?

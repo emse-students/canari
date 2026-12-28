@@ -1167,4 +1167,4 @@ set_outcome upgraded
 converge_st=0
 converge_and_prune || converge_st=1
 log "$project now runs $pin (was $old_server); dump kept at $(shown "$dump")"
-exit "$converge_st"
+[ "$converge_st" -eq 0 ] # the last command is the exit status: 1 when the other services failed
