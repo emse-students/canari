@@ -41,6 +41,12 @@ jest.mock('firebase-admin/messaging', () => ({
  * So the assertions below are on the message that actually reaches FCM, through the real
  * controller and the real service.
  */
+/**
+ * Every push is a wake since 2026-12-27 (docs/wiki/protocols/content-free-push.md section 15); the
+ * ONE full push left is the UNTRACED one to a token that can fetch an envelope. The cases below drive
+ * the full builders through it (`untraced: 'true'`), so the APNs block, the inline group and the
+ * collapse id stay pinned for as long as a full payload exists.
+ */
 describe('InternalController - POST internal/push/notify', () => {
   let controller: InternalController;
   const pushTokenRepo = {
@@ -59,7 +65,14 @@ describe('InternalController - POST internal/push/notify', () => {
     jest.clearAllMocks();
     process.env.INTERNAL_SECRET = SECRET;
     pushTokenRepo.find.mockResolvedValue([
-      { id: 1, userId: 'u1', deviceId: 'iphone', token: 'tok-ios', platform: 'ios' },
+      {
+        id: 1,
+        userId: 'u1',
+        deviceId: 'iphone',
+        token: 'tok-ios',
+        platform: 'ios',
+        wakeVersion: 2,
+      },
     ]);
 
     const module: TestingModule = await Test.createTestingModule({
@@ -114,7 +127,13 @@ describe('InternalController - POST internal/push/notify', () => {
       userId: 'u1',
       title: 'general',
       body: '',
-      data: { type: 'channel', channelId: 'chan-42', channelName: 'general', mentioned: 'true' },
+      data: {
+        untraced: 'true',
+        type: 'channel',
+        channelId: 'chan-42',
+        channelName: 'general',
+        mentioned: 'true',
+      },
     });
 
     expect(result).toEqual({ sent: 1, failed: 0 });
@@ -131,14 +150,21 @@ describe('InternalController - POST internal/push/notify', () => {
 
   it('sends an Android token the data map alone, title and body included', async () => {
     pushTokenRepo.find.mockResolvedValue([
-      { id: 2, userId: 'u1', deviceId: 'pixel', token: 'tok-android', platform: 'android' },
+      {
+        id: 2,
+        userId: 'u1',
+        deviceId: 'pixel',
+        token: 'tok-android',
+        platform: 'android',
+        wakeVersion: 2,
+      },
     ]);
 
     await controller.notifyUser(SECRET, {
       userId: 'u1',
       title: 'general',
       body: '',
-      data: { type: 'channel', channelId: 'chan-42' },
+      data: { untraced: 'true', type: 'channel', channelId: 'chan-42' },
     });
 
     const msg = fcmSend.mock.calls[0][0] as { data: Record<string, string>; apns?: unknown };
@@ -149,8 +175,22 @@ describe('InternalController - POST internal/push/notify', () => {
   describe('the inline group - a salon message and the seed frame that opens it', () => {
     const inline = { ciphertext: 'Y2lwaGVy', seedFrame: 'ZnJhbWU=', seedGroupId: 'dist-group' };
     const tokens = [
-      { id: 1, userId: 'u1', deviceId: 'iphone', token: 'tok-ios', platform: 'ios' },
-      { id: 2, userId: 'u1', deviceId: 'pixel', token: 'tok-android', platform: 'android' },
+      {
+        id: 1,
+        userId: 'u1',
+        deviceId: 'iphone',
+        token: 'tok-ios',
+        platform: 'ios',
+        wakeVersion: 2,
+      },
+      {
+        id: 2,
+        userId: 'u1',
+        deviceId: 'pixel',
+        token: 'tok-android',
+        platform: 'android',
+        wakeVersion: 2,
+      },
     ];
     const payloadOf = (i: number): Record<string, unknown> => {
       const msg = fcmSend.mock.calls[i][0] as {
@@ -167,7 +207,7 @@ describe('InternalController - POST internal/push/notify', () => {
         userId: 'u1',
         title: 'general',
         body: '',
-        data: { type: 'channel', channelId: 'chan-42' },
+        data: { untraced: 'true', type: 'channel', channelId: 'chan-42' },
         inline,
       });
 
@@ -182,7 +222,7 @@ describe('InternalController - POST internal/push/notify', () => {
         userId: 'u1',
         title: 'general',
         body: '',
-        data: { type: 'channel', channelId: 'chan-42' },
+        data: { untraced: 'true', type: 'channel', channelId: 'chan-42' },
         // The ciphertext alone would fit; with the frame it does not. A frame without its message
         // opens nothing, and a message without its frame is the race section 19 removes.
         inline: { ...inline, ciphertext: 'A'.repeat(3700), seedFrame: 'B'.repeat(420) },
@@ -203,7 +243,7 @@ describe('InternalController - POST internal/push/notify', () => {
       userId: 'u1',
       title: 'general',
       body: '',
-      data: { type: 'channel_read', channelId: 'chan-42' },
+      data: { untraced: 'true', type: 'channel_read', channelId: 'chan-42' },
     });
 
     const msg = sentMessage();
@@ -220,7 +260,7 @@ describe('InternalController - POST internal/push/notify', () => {
       userId: 'u1',
       title: 'BDE',
       body: 'Nouveau post',
-      data: { type: 'social', postId: 'p1' },
+      data: { untraced: 'true', type: 'social', postId: 'p1' },
     });
 
     const msg = sentMessage();
@@ -236,6 +276,7 @@ describe('InternalController - POST internal/push/notify', () => {
       title: 'Alice a commenté',
       body: 'hello',
       data: {
+        untraced: 'true',
         type: 'social',
         postId: 'p1',
         contentKey: 'social_comment',
@@ -250,6 +291,27 @@ describe('InternalController - POST internal/push/notify', () => {
     expect(msg.apns.payload.aps.sound).toBeUndefined();
     expect(msg.apns.payload.aps['interruption-level']).toBe('passive');
     expect(msg.apns.payload).toMatchObject({ collapseId: 'post_activity_p1', quiet: 'true' });
+  });
+
+  it('sends a token below the wake version NOTHING, even an untraced push (no full push for it)', async () => {
+    pushTokenRepo.find.mockResolvedValue([
+      {
+        id: 1,
+        userId: 'u1',
+        deviceId: 'iphone',
+        token: 'tok-ios',
+        platform: 'ios',
+        wakeVersion: 0,
+      },
+    ]);
+    const result = await controller.notifyUser(SECRET, {
+      userId: 'u1',
+      title: 'general',
+      body: '',
+      data: { untraced: 'true', type: 'social' },
+    });
+    expect(result).toEqual({ sent: 0, failed: 0 });
+    expect(fcmSend).not.toHaveBeenCalled();
   });
 
   it('refuses a caller without the internal secret, before any send', async () => {

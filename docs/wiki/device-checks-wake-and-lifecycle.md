@@ -8,7 +8,7 @@ Each check lists its devices, preconditions, steps, the expected result and what
 
 1. Content-free push (wake mode) on the Mi 9T.
 2. Dev (wake is the only mode since 2026-12-25; there is nothing to set); app killed with `am kill`; send a 1:1 text, a group text and a salon text from a web seat.
-3. Expected: `adb logcat -s CanariFCM` shows `onMessageReceived type=wake`, `[PUSH_WAKE] fetched ... dispatched as the full push`, `decryptProto: success`; server `[PUSH_SEND] ... mode=wake:1`, `[PUSH_WAKE] served`; a salon push stays `mode=full` on `[SOCIAL_PUSH]`.
+3. Expected: `adb logcat -s CanariFCM` shows `onMessageReceived type=wake`, `[PUSH_WAKE] fetched ... dispatched as the full push`, `decryptProto: success`; server `[PUSH_SEND] ... mode=wake:1`, `[PUSH_WAKE] served`; a salon push is `mode=wake` on `[SOCIAL_PUSH]` (no `mode=full` exists since 2026-12-27).
 4. Offline case: airplane mode within about 700 ms of the send gives `[PUSH_WAKE] fetch FAILED ... stage=transport` and a "not loaded" notification (timing is hard, 4 attempts).
 5. Nothing to restore: the `push_mode` switch is gone.
 

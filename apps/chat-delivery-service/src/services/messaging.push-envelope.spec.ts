@@ -194,12 +194,16 @@ describe('MessagingService - the envelope wake', () => {
     expect(sent().apns!.headers['apns-push-type']).toBe('background');
   });
 
-  it('sends the full push to a binary below version 2, and reads neither switch nor envelope', async () => {
+  it('sends a binary below version 2 NOTHING - no full push exists any more - and counts it', async () => {
     pushTokenRepo.find.mockResolvedValue([token('t1', 'pixel', 'android', 1)]);
-    await pushSalon();
-    expect(sent().data).toMatchObject({ type: 'channel', channelName: 'secret-salon' });
-    expect(manager.query).not.toHaveBeenCalledWith(expect.stringMatching(/push_mode/));
+    await expect(pushSalon()).resolves.toEqual({ sent: 0, failed: 0 });
+    expect(fcmSend).not.toHaveBeenCalled();
     expect(store).not.toHaveBeenCalled();
+    expect(manager.query).not.toHaveBeenCalledWith(expect.stringMatching(/push_mode/));
+    expect(await countedRows()).toEqual([
+      'social/android/attempted/=1',
+      'social/android/failed/wake-undeclared=1',
+    ]);
   });
 
   it('wakes a version-2 binary whatever a stale platform_config row says', async () => {
@@ -211,15 +215,15 @@ describe('MessagingService - the envelope wake', () => {
     expect(manager.query).not.toHaveBeenCalledWith(expect.stringMatching(/push_mode/));
   });
 
-  it('wakes the capable device and sends the full push to the other, in one send', async () => {
+  it('wakes the capable device and sends nothing to the other, in one send', async () => {
     pushTokenRepo.find.mockResolvedValue([
       token('t1', 'pixel', 'android', 2),
       token('t2', 'old-iphone', 'ios', 1),
     ]);
-    await expect(pushSalon()).resolves.toEqual({ sent: 2, failed: 0 });
+    await expect(pushSalon()).resolves.toEqual({ sent: 1, failed: 0 });
     expect(store.mock.calls[0][2]).toEqual(['pixel']);
+    expect(fcmSend).toHaveBeenCalledTimes(1);
     expect(sent(0).data).toEqual({ type: 'wake', envelopeId: E1, silent: 'false' });
-    expect(sent(1).apns!.payload).toMatchObject({ type: 'channel', channelName: 'secret-salon' });
   });
 
   it('sends a capable device NOTHING when its envelope cannot be stored - never the full push', async () => {
@@ -523,11 +527,12 @@ describe('MessagingService - the envelope wake', () => {
       expect(sent().token).toBe('tok-new');
     });
 
-    it('sends an ordinary push to the same old device, so the skip comes from the flag alone', async () => {
+    it('sends an ordinary push to the same old device NOTHING either: no full push exists', async () => {
       pushTokenRepo.find.mockResolvedValue([token('t1', 'old', 'android', 0)]);
       await expect(
         service.sendPushToUser('u1', 'T', 'B', { contentKey: 'social_follow_request' })
-      ).resolves.toEqual({ sent: 1, failed: 0 });
+      ).resolves.toEqual({ sent: 0, failed: 0 });
+      expect(fcmSend).not.toHaveBeenCalled();
     });
   });
 

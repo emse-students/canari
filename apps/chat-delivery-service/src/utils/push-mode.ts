@@ -8,9 +8,9 @@
  * declared {@link MLS_WAKE_VERSION} is sent an MLS frame as a wake, one that declared
  * {@link ENVELOPE_WAKE_VERSION} is sent a `sendPushToUser` push as a wake. A device BELOW that
  * version (a build under the `1.12.0` floor that registered before the floor, enforced client-side
- * only) is still sent the full push: its binary would drop a wake and show nothing, and a blank
- * notification is worse than the content it would have carried
- * (docs/wiki/legacy-compatibility.md, the push row).
+ * only) is sent NOTHING since 2026-12-27 (owner: Google and Apple see no content, for every device),
+ * counted in `push_delivery_daily` under the failure code `wake-undeclared`
+ * (docs/wiki/legacy-compatibility.md, the push row; content-free-push.md section 15).
  */
 
 /**
