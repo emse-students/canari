@@ -92,20 +92,6 @@ export class PlatformConfig {
   mailMode!: MailMode;
 
   /**
-   * DEAD COLUMN (migration 022): the group-calls switch was removed on 2026-12-27 and NOTHING reads or
-   * writes it any more - a group call is always open on the mesh. It stays mapped, and in the
-   * database, only so that an image older than this change keeps working; the drop is
-   * docs/wiki/backlog.d/drop-group-calls-mode-column.md. Never use it.
-   */
-  @Column({
-    name: 'group_calls_mode',
-    type: 'varchar',
-    length: 16,
-    default: 'off',
-  })
-  groupCallsMode?: string;
-
-  /**
    * What chat-delivery-service's commit gate does with an external commit by a user holding no leaf
    * (migration 050, slice 5 of the admission fix-forward): `count` accepts and counts it, `refuse`
    * answers it 403 `EXTERNAL_ENTRY_NOT_ADMITTED` before the epoch moves. Read per commit by that

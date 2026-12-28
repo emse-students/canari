@@ -1,6 +1,6 @@
 ## P2 - A real two-person group flagged `isGroup: false` cannot be told from a DM by its tree (left from the review of #5363)
 
-target: 1.12.4
+target: 1.12.5
 
 After #5363 a DM is confirmed by its MLS tree (this account plus exactly one peer), never by the server's name. What stays: a genuine two-person GROUP that the server flags `isGroup: false` has the same tree as a DM with that person, so it can still be drawn as, and adopt the row of, that DM. The tree cannot carry the difference.
 

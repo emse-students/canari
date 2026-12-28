@@ -1,6 +1,6 @@
 ## P2 - Mail relay: the upstream name does not resolve for the first minutes after a deploy (502)
 
-target: 1.12.4
+target: 1.12.5
 
 Production measurement (read-only, 1.12.2 deploy): the replica started and its first lookup failed 10 s later; 8 connect failures, the last about 5 min after the start, then every connect succeeded. Every failure was `EAI_NONAME` ("Name or service not known"), not a timeout. The container uses Docker's embedded DNS (127.0.0.11) with a `search` domain and `ndots:0`. Queried directly from the host, every upstream resolver of the host answers the name with a record: not split-horizon, not a dead resolver. The cause is unexplained, likely in the embedded resolver's first minutes.
 
@@ -10,4 +10,6 @@ Production measurement (read-only, 1.12.2 deploy): the replica started and its f
 
 _2026-12-27: the dev deploy of `1.12.4-alpha.4` (08:33 UTC) resolved the upstream at start (`startup lookup: ... resolves to 1 address(es), 0 s after start`) and logged no failed lookup since: the diagnostics work, and dev did not reproduce. Production reads them at the `1.12.4` stable._
 
-**Next step, a reading at the next deploy**: the time of the first successful lookup and the control verdict (the startup line, then the first connect without a lookup failure), and whether the old replica was still serving meanwhile. Then fix where the cause lives (the embedded resolver or the host), not in the relay. Delete this entry when a deploy shows zero such lines.
+**Checked 2026-12-28 (the nginx premise does not hold)**: nginx is not in this path. The failing lookup is the gateway's own `getaddrinfo` toward the school host, and the gateway already resolves INSIDE every dial (nothing cached); nginx already names the gateway through a variable under `resolver 127.0.0.11`. Both are now asserted by `mail-relay-route.test.mjs`. No config change can honestly be called the fix without naming the cause, and the cause is only visible in the log of a production deploy.
+
+**Left: ONE reading, then the fix where the cause lives**: after the next production deploy, read the logs of the new chat-gateway replica: the `startup lookup` line (INFO or WARN, with seconds since start and the control verdict), then any lookup failure line. Zero failures: delete this entry. A failure with control verdict `ResolverNotReady` means the embedded resolver, so the fix is a `dns:` entry on the service in the compose files; `Resolves` means the name itself is missing upstream.

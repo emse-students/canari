@@ -230,6 +230,31 @@ if ! { echo 'MODE = "check"'; cat "$here/test-secrets-kept.py"; } | run_ak_shell
 fi
 echo "blueprints apply to a fresh instance and are idempotent"
 
+# THE UNUSED DOCKER CONNECTION GOES (owner, 2026-10-31). Production kept a connection from the days the
+# socket was mounted, and its monitor fails every few minutes. A fresh instance has none, so one unused
+# and one an outpost uses are planted; the next apply (apply-blueprints.py, retire_unused_docker_connections)
+# must delete exactly the unused one and say so, and the apply after it must change nothing again.
+echo "docker connection: an apply retires the unused one and keeps the one an outpost uses"
+if ! { echo 'MODE = "plant"'; cat "$here/test-docker-connection.py"; } | run_ak_shell "$worker" 2>&1 | tee >(cat >&2) | grep -x 'DOCKER-PLANTED' >/dev/null; then
+  echo "::error::the Docker connections could not be planted"
+  exit 1
+fi
+third="$(bash "$here/apply-blueprints.sh" apply "$worker" 2>&1 | tee >(cat >&2) | grep -E '^\[miconnect-blueprints\] (DELETED  docker connection .*|[0-9]+ change\(s\))$')"
+if [ "$third" != "[miconnect-blueprints] DELETED  docker connection 'rig-docker-unused' (no outpost uses it)
+[miconnect-blueprints] 1 change(s)" ]; then
+  echo "::error::the apply did not retire exactly the unused Docker connection - it reported: ${third:-nothing}"
+  exit 1
+fi
+if ! { echo 'MODE = "check"'; cat "$here/test-docker-connection.py"; } | run_ak_shell "$worker" 2>&1 | tee >(cat >&2) | grep -x 'DOCKER-RETIRED' >/dev/null; then
+  echo "::error::the apply left the unused Docker connection or took the one an outpost uses"
+  exit 1
+fi
+if ! { echo 'MODE = "clean"'; cat "$here/test-docker-connection.py"; } | run_ak_shell "$worker" 2>&1 | tee >(cat >&2) | grep -x 'DOCKER-CLEAN' >/dev/null; then
+  echo "::error::the planted Docker connections could not be removed"
+  exit 1
+fi
+echo "the apply deletes an unused Docker connection and keeps a used one"
+
 # ARCHIVES MINO IS RETIRED (owner, 2026-11-27), and an entry dropped from a file deletes nothing: the
 # `state: absent` entries must remove the application and its provider, and MinoWiki's sign-out
 # redirect, renamed in place, must point at the wiki and be the flow's ONE stage. Proven on the

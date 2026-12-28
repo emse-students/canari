@@ -1,6 +1,6 @@
 ## P3 - Dated shims and one-off lead actions
 
-target: 1.12.4
+target: 1.12.5
 
 ### P3 - revisit the `DEVICE_REVOKED` refusal that carries no reason, on 2026-12-31
 

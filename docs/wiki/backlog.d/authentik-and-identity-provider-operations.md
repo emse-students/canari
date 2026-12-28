@@ -52,15 +52,12 @@ in production. **Left:** the dev and test stacks' `gate absent` rows of `infrast
 (until 2027-01-31) leave when those stacks run the gate; the date moves only with a reason written here. Delete this
 entry when the rows are gone.
 
-### P3 - MiConnect's unused Docker service connection fails its monitor every few minutes (owner decided 2026-10-31: delete it; the lead does it)
+### P3 - MiConnect's unused Docker service connection (BUILT 2026-12-28, one reading owed)
 
-Authentik keeps a "Local Docker connection" object although the Docker socket left the worker on 2026-09-24
-([compose](../../../infrastructure/authentik/compose.yml)); its monitor task fails with `DockerException` about
-every two minutes, the only error line the worker writes (noise under the NOISE rule). Nothing references it
-(the only outpost is the embedded one). **Lead work:** over SSH, delete the object through the application's own
-shell or admin API, under [host-updates](../infrastructure/host-updates.md) (an object of ours, no host setting).
-Check: the worker log shows no new `service_connection` / `DockerException` line, and none after the next worker
-start (Authentik recreates the connection only when it finds the socket).
+`apply-blueprints.py` now deletes a Docker connection no outpost uses ([authentik-blueprints](../infrastructure/authentik-blueprints.md)),
+proven on a test instance. **Lead reading, after the first stable that carries it** (read-only, on the production worker
+through the usual remote shell): the apply output of that stable holds `DELETED  docker connection 'Local Docker connection'`,
+and `docker logs --since 1h miconnect-worker-1 2>&1 | grep -c DockerException` prints `0`. Delete this entry then.
 
 ### P3 - authentik's admin says that a hand edit is overwritten at the next stable
 
@@ -70,3 +67,7 @@ differences, [authentik](../infrastructure/authentik-blueprints.md)).
 Candidates, each to be MEASURED on the current authentik: the brand's custom CSS or a banner shown in the admin;
 the blueprint's description or managed metadata as the admin displays it; a notice in each managed object's name
 or description. If one is cheap and clearly correct, build it directly and delete this entry.
+**Measured 2026-12-28 on a test instance:** a superuser signs in only through a recovery link there (the password guard
+refuses a password), and a recovery session DISABLES custom branding ("Custom branding is disabled"), so the brand CSS
+cannot be measured in the admin from it. The measurement needs a real admin session on dev (the browser's inspector,
+looking for the admin page's header and sidebar roots, as the in-shadow-root measurements of the source buttons did).

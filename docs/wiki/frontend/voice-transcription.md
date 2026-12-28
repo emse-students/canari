@@ -193,11 +193,9 @@ VoiceTranscript.svelte (under the note)        lib/transcription/
 3. **The model is `small`** (owner, 2026-12-19). Back to `base` is: repository and revision in
    `assets.manifest.json`, new hashes, bump `version` (a new directory; old cache entries are never
    asked for again).
-4. **Native: the next pull request, not the first version.** The first version is the web one, as
-   the measurement decided; the plugin is [below](voice-transcription-native.md), and
-   a mobile build would carry Kotlin and Swift nobody has run, plus a new App Store purpose string.
-   Until it exists the action is absent in the apps, on purpose.
-5. **Readings owed** (none taken: nothing was run on a phone):
+4. **Native is built** ([below](voice-transcription-native.md)): the system's offline recogniser on
+   Android 13+ and iOS, dark behind the same switch; its readings are in the backlog entry.
+5. **Readings owed** (none taken yet, the full list is the backlog entry's):
    - web on a PHONE browser (Chrome Android, Safari iOS): the 266 MB download over mobile data and
      over Wi-Fi, time of a short and a long note, memory (does the tab survive), a spontaneous
      note's accuracy;

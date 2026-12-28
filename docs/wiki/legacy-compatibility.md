@@ -486,7 +486,7 @@ fallen, for the 7 days before, to the rate of failed mints the clients WARN abou
 401, drop the `token` arm of `socketCredentialsOf` for it, and return the `/api/ws` and `/api/call` error log to the
 server default ([logging](infrastructure/logging.md#the-error-log-of-a-websocket-location), the mail relay and the call socket carry tickets since 2026-12-27; the call socket counts under `canari:call-credential:<kind>:<day>`). Not built: the refusal is dated, not written.
 
-### Access tokens signed HS256 (2026-12-24, window closed by the lead, code removed from 2027-01-07)
+### Access tokens signed HS256 (2026-12-24, code removed from 2027-01-07)
 
 **What:** until 2026-12-24 every access token was HS256 under the shared `JWT_SECRET`; it is ES256 now, signed by
 core-service alone ([access token keys](access-token-keys.md)). For the rolling migration every verifier (core-service's
@@ -500,7 +500,7 @@ plus the 120 s skew and the sockets' 60 s leeway). From that instant the HS256 p
 renews through its refresh token.
 **The window closes:** at `ACCESS_TOKEN_LEGACY_HS256_UNTIL`, set at step 2 to that deploy plus two hours; unset, it is
 closed (and it is `open`, with no end, only from step 1 until step 2). Read it on the estate (`GET /api/auth/verify` with an HS256 test token answers anonymous), never inferred.
-**Removal:** from **2027-01-07**, and once the window has been closed on production for a week: delete the HS256 branch
+**Removal:** one week after production's step 2 (stored right before the `1.12.5` stable is cut; production's window is NOT closed yet), and not before **2027-01-07**: delete the HS256 branch
 of `loadAccessTokenKeys`/`verifyAccessJwt` (core-service), `access-keys.ts` and `checkSignature`'s `HS256` arm
 (media-service), `AccessKeys.legacy` and `TokenRejection::LegacyWindowClosed` (`access_token.rs` in chat-gateway and
 call-service), the three `ACCESS_TOKEN_LEGACY_HS256_UNTIL` env lines, the manifest row and the workflow lines, and make

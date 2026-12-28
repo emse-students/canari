@@ -168,15 +168,6 @@ describe('PlatformService', () => {
     );
   });
 
-  it('ensureDefaults creates the row with the group-calls dead column mesh, never the SQL default off', async () => {
-    repo.findOne.mockResolvedValue(null);
-    repo.save.mockImplementation(async (row) => row as PlatformConfig);
-
-    await service.ensureDefaults();
-
-    expect(repo.save).toHaveBeenCalledWith(expect.objectContaining({ groupCallsMode: 'mesh' }));
-  });
-
   it('ensureDefaults creates the row with NO relay - a group call stays a mesh until an admin says otherwise', async () => {
     repo.findOne.mockResolvedValue(null);
     repo.save.mockImplementation(async (row) => row as PlatformConfig);

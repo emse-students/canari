@@ -40,7 +40,7 @@ An access token lives one hour (`ACCESS_TOKEN_TTL_SECONDS`, `token-lifetimes.ts`
 `ACCESS_TOKEN_LEGACY_HS256_UNTIL` (unix seconds, or the word `open` for step 1 below, a window with no deadline) is ahead
 of the verifier's clock an HS256 token is still verified with `JWT_SECRET`; at that instant and after it is refused (`LegacyWindowClosed` in the Rust services, `legacy-window-closed`
 in core-service, a 401 in media-service). The clock is read at the call and passed in (`now`/`nowSec`), so the tests move
-it. The entry, its dates and its removal: [legacy-compatibility](legacy-compatibility.md#access-tokens-signed-hs256-2026-12-24-window-closed-by-the-lead-code-removed-from-2027-01-07).
+it. The entry, its dates and its removal: [legacy-compatibility](legacy-compatibility.md#access-tokens-signed-hs256-2026-12-24-code-removed-from-2027-01-07).
 
 A verifier REFUSES TO START when it could verify nothing (no public key and no open window), so a missing secret is a
 loud boot failure and never a quiet sign-out of everybody. core-service also refuses a public key that is not the
@@ -154,6 +154,6 @@ receives `JWT_SECRET` at all. media-service and chat-gateway still read it, for 
 ## What is left
 
 Remove the HS256 window from every verifier from 2027-01-07, once it has been closed on production for a week
-([legacy-compatibility](legacy-compatibility.md#access-tokens-signed-hs256-2026-12-24-window-closed-by-the-lead-code-removed-from-2027-01-07)):
+([legacy-compatibility](legacy-compatibility.md#access-tokens-signed-hs256-2026-12-24-code-removed-from-2027-01-07)):
 that deletes the last read of `JWT_SECRET` in media-service, chat-gateway and call-service, and the line in their
 compose entries. [The remaining entry](backlog.d/hardening-asymmetric-access-token-signing.md).
