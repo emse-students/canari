@@ -1,6 +1,6 @@
 ## P2 - approve the two held campus migrations right after review, then read MiConnect's enrolment on production
 
-target: 1.12.4
+target: 1.12.5
 
 WP-D1b is built and its tests run the three enrolment expressions under python against the real grid payload, and the
 write policy and the daily drift job guard the copy MiConnect holds. What no test here reaches is production authentik
