@@ -10,6 +10,7 @@ type QuestionKind =
   | 'slider'
   | 'poll'
   | 'word_cloud'
+  | 'open_answer'
   | 'slide';
 
 /** A question as a player may see it: never the answer key. */

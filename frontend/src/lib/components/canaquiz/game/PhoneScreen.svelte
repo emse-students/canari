@@ -8,6 +8,7 @@
   import Input from '$lib/components/ui/Input.svelte';
   import Confetti from './Confetti.svelte';
   import PlayStage from './PlayStage.svelte';
+  import { MAX_OPEN_ANSWER_LENGTH, MAX_TYPED_ANSWER_LENGTH } from '$lib/canaquiz/limits';
   import { isComplete, pickPosition, undoPick } from '$lib/canaquiz/orderPick';
   import { sliderStart } from '$lib/canaquiz/sliderView';
   import type { CanaquizCharacter } from '$lib/canaquiz/character';
@@ -84,8 +85,9 @@
   const seconds = $derived(Math.ceil(left / 1000));
   const choices = $derived(question?.choices ?? []);
   const isCloud = $derived(question?.kind === 'word_cloud');
-  /** A typed answer and a word cloud share the text box; only the label and the scoring differ. */
-  const isTyped = $derived(question?.kind === 'typed_answer' || isCloud);
+  /** A typed answer, a word cloud and an open answer share the text box; only the label, the length and the scoring differ. */
+  const isOpen = $derived(question?.kind === 'open_answer');
+  const isTyped = $derived(question?.kind === 'typed_answer' || isCloud || isOpen);
   const isTrueFalse = $derived(question?.kind === 'true_false');
   const isOrdering = $derived(question?.kind === 'ordering');
   const orderItems = $derived(question?.items ?? []);
@@ -263,19 +265,25 @@
           }}
         >
           <label for="cq-typed">
-            {isCloud ? m.canaquiz_game_cloud_label() : m.canaquiz_game_typed_label()}
+            {isCloud
+              ? m.canaquiz_game_cloud_label()
+              : isOpen
+                ? m.canaquiz_game_open_label()
+                : m.canaquiz_game_typed_label()}
           </label>
           <Input
             id="cq-typed"
             class="ph-typed"
             bind:value={typed}
-            maxlength="20"
+            maxlength={isOpen ? MAX_OPEN_ANSWER_LENGTH : MAX_TYPED_ANSWER_LENGTH}
             autocomplete="off"
           />
           <Button variant="bare" class="ph-btn big" type="submit" disabled={busy}>
             {m.canaquiz_game_send()}
           </Button>
-          <small>{m.canaquiz_game_typed_limit()}</small>
+          <small>
+            {isOpen ? m.canaquiz_game_open_limit() : m.canaquiz_game_typed_limit()}
+          </small>
         </form>
       {:else if isSlider}
         <div class="slider">
@@ -370,6 +378,8 @@
           <p class="hint">
             {#if game.reveal?.kind === 'word_cloud'}
               {me?.answered ? m.canaquiz_game_cloud_sent() : m.canaquiz_game_poll_none()}
+            {:else if game.reveal?.kind === 'open_answer'}
+              {me?.answered ? m.canaquiz_game_open_sent() : m.canaquiz_game_poll_none()}
             {:else}
               {pollChoice
                 ? m.canaquiz_game_poll_chose({ choice: pollChoice })

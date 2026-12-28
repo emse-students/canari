@@ -136,6 +136,7 @@ export function questionReason(input: {
       if ((correct as number) < lo || (correct as number) > hi) return 'slider_correct';
       return (margin as number) < 0 || (margin as number) > hi - lo ? 'slider_margin' : null;
     }
+    case 'open_answer':
     case 'word_cloud':
       return null;
     case 'slide': {

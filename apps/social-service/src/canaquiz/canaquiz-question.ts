@@ -224,8 +224,9 @@ export function validateQuestion(input: QuestionInput): ValidQuestion {
       normalised = { min: lo, max: hi, correct, margin };
       break;
     }
+    case 'open_answer':
     case 'word_cloud':
-      // Nothing to configure: the prompt is the question and the players type a word (a cloud has no key).
+      // Nothing to configure: the prompt is the question and the players type a word (a cloud and an open answer have no key).
       normalised = {};
       break;
     case 'slide': {
