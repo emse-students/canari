@@ -321,7 +321,8 @@ case "$*" in
   "ps -q --filter label=com.docker.compose.project=miconnect --filter label=com.docker.compose.service=server") [ -s "$S/server" ] && [ ! -f "$S/stopped" ] && echo server-id ;;
   "ps -q --filter label=com.docker.compose.project=miconnect --filter label=com.docker.compose.service=worker") [ -s "$S/worker" ] && [ ! -f "$S/stopped" ] && echo worker-id ;;
   "ps -q --filter label=com.docker.compose.project=miconnect --filter label=com.docker.compose.service=postgresql") echo pg-id ;;
-  "ps -q --filter label=com.docker.compose.project=miconnect --filter label=com.docker.compose.service=gate") [ -s "$S/gate" ] && echo gate-id ;;
+  "ps -q --filter label=com.docker.compose.project=miconnect --filter label=com.docker.compose.service=gate") [ -s "$S/gate" ] && [ ! -f "$S/gate-down" ] && echo gate-id ;;
+  "start gate-id") echo "start gate-id" >>"$S/starts"; [ -f "$S/start-fails" ] && exit 1; rm -f "$S/gate-down" ;;
   # a second stack, production's, for the rehearsal: `prod` holds the image its server runs
   "ps -q --filter label=com.docker.compose.project=miconnect-prod --filter label=com.docker.compose.service=server") [ -s "$S/prod" ] && echo prod-id ;;
   *"{{.Config.Image}}"*) id="${*: -1}"; cat "$S/${id%-id}" ;;
@@ -415,7 +416,7 @@ case "$*" in
     if [ -f "$S/sysmigrate" ] && [ "$old" != "$tag" ] && [ "$tag" != 2026.8.0 ]; then echo $(($(cat "$S/vh") + 1)) >"$S/vh"; fi
     ;;
   *"compose"*"up -d --no-deps --pull never gate"*)
-    [ -f "$S/gate-up-fail" ] && { echo "error creating $S/dir/compose.yml" >&2; exit 1; }
+    [ -f "$S/gate-up-fail" ] && { touch "$S/gate-down"; echo "error creating $S/dir/compose.yml" >&2; exit 1; }
     cat "$S/pin-gate" >"$S/gate"
     ;;
   *"compose"*"stop server worker"*)
@@ -977,18 +978,40 @@ run_deploy preflight; st=$?
 eq "preflight with a gate drift: exit 0, nothing changed" "$st/$(changed)" 0/0
 eq "  and it names what the deploy would recreate" "$(grep -c 'gate runs nginx:1.31.9-alpine, pinned nginx:1.31.11-alpine -> to be recreated' "$tmp/out")" 1
 
-fake_reset "$pin" "$pin_tag"; echo postgres:17 >"$S/pg"
+dg_a=docker.io/library/nginx:1.31.11-alpine@sha256:1111111111111111111111111111111111111111111111111111111111111111
+dg_b=docker.io/library/nginx:1.31.11-alpine@sha256:2222222222222222222222222222222222222222222222222222222222222222
+pg_a=docker.io/library/postgres:18-alpine@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+pg_b=docker.io/library/postgres:18-alpine@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+fake_reset "$pin" "$pin_tag"; echo "$dg_a" >"$S/gate"; echo "$dg_a" >"$S/pin-gate"; echo "$pg_a" >"$S/pg"; echo "$pg_a" >"$S/pin-pg"
 run_deploy; st=$?
-eq "a postgres pin change: REFUSED, exit 1" "$st" 1
-eq "  nothing was recreated, pulled or dumped" "$(changed)" 0
-eq "  the message says a database image change is a human step" "$(grep -c "a database's image differs from its pin: postgresql (runs postgres:17, pinned postgres:18)" "$tmp/out")" 1
+eq "the real digest form, equal in compose and on the container: exit 0, nothing recreated" "$st/$(changed)" 0/0
+fake_reset "$pin" "$pin_tag"; echo "$dg_a" >"$S/gate"; echo "$dg_b" >"$S/pin-gate"
+run_deploy; st=$?
+eq "a gate digest-only drift is recreated, alone" "$st/$(cat "$S/gate" | sed 's/.*@//' | cut -c8-11)" 0/2222
+
+# A DATABASE IS NEVER RECREATED AND NEVER REFUSES THE RUN (owner review, 2026-12-28).
+fake_reset "$pin" "$pin_tag"; echo "$pg_a" >"$S/pg"; echo "$pg_b" >"$S/pin-pg"
+run_deploy; st=$?
+eq "a database digest-only drift: exit 0, the run goes on" "$st" 0
+eq "  a WARNING names the running and the pinned image" "$(grep -c '::warning title=MiConnect (miconnect)::postgresql (a database) runs .*aaaa.* but is pinned .*bbbb' "$tmp/out")" 1
+eq "  the database was neither recreated, pulled nor dumped" "$(changed)/$(grep -cE 'up .*postgresql|stop .*postgresql|pg_dump|dropdb' "$S/calls")" 0/0
 fake_reset "$pin" "$pin_tag"; echo postgres:17 >"$S/pg"
 run_deploy preflight; st=$?
-eq "  the preflight refuses it too" "$st/$(changed)" 1/0
+eq "a postgres minor-version drift: the preflight passes too, with the warning" "$st/$(changed)/$(grep -c '(a database) runs postgres:17' "$tmp/out")" 0/0/1
+fake_reset "$O" 2026.8.0; echo postgres:17 >"$S/pg"; echo nginx:1.31.9-alpine >"$S/gate"
+run_deploy; st=$?
+eq "a version upgrade is not blocked by a database drift, and the gate still converges" "$st/$(outcome)/$(cat "$S/gate")" 0/upgraded/nginx:1.31.11-alpine
 
 fake_reset "$pin" "$pin_tag"; echo nginx:1.31.9-alpine >"$S/gate"; touch "$S/gate-up-fail"
 run_deploy; st=$?
 eq "a gate recreate that fails: exit 1, naming the service and the hand command" "$st/$(grep -c 'gate: compose could not recreate it' "$tmp/out")" 1/1
+eq "  the old gate container was started again, and the failure says so" "$(grep -c '^start gate-id$' "$S/starts")/$(grep -c 'the old container was started again' "$tmp/out")" 1/1
+fake_reset "$pin" "$pin_tag"; echo nginx:1.31.9-alpine >"$S/gate"; touch "$S/gate-up-fail" "$S/start-fails"
+run_deploy; st=$?
+eq "a failed gate recreate whose old container cannot start: exit 1, DOWN named with the hand command" "$st/$(grep -c 'gate is DOWN' "$tmp/out")/$(grep -c "docker compose up -d --no-deps gate" "$tmp/out")" 1/1/1
+fake_reset "$pin" "$pin_tag"; seed_copies; echo nginx:1.31.9-alpine >"$S/gate"; touch "$S/gate-up-fail"
+now=20261119T120000Z run_deploy; st=$?
+eq "a gate failure in the no-op branch still prunes the copies, then exits 1" "$st/$(kept_copies | sed 's/20261119T120000Z-compose.log //')" "1/$want_kept"
 
 fake_reset "$O" 2026.8.0; echo nginx:1.31.9-alpine >"$S/gate"
 run_deploy; st=$?
