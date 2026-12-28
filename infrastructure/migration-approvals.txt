@@ -184,3 +184,10 @@ apps/chat-delivery-service/src/migrations/245_drop_push_token_wake_capable.sql 4
 # delegation, after an adversarial Opus review, 2026-12-28. It runs on dev through the next pre-release, with its
 # backup, before any stable ships it. Any edit holds it again.
 apps/core-service/src/migrations/055_drop_platform_config_live_replays_mode.sql 2ac10d2dfde139794311a50f80b64ba11c652b4b87477103cfc03cc640bd7eae
+
+# 261: per-space-slice event validation (association_calendar_event_decisions backfilled from each event's summary status,
+# association_calendar_exception_decisions, the (status, "startsAt") index). Additive: the status column is kept;
+# a rollback leaves the leak the header states. Approved by the lead under the 2026-11-03 delegation, after five
+# adversarial Opus reviews (the last clean, 2026-12-28). It runs on dev through the next pre-release, with its
+# backup, before any stable ships it. Any edit holds it again.
+apps/social-service/src/migrations/261_event_decisions_per_space_slice.sql 77ad014846d4251efa023ad47afe57fab750065fbf27ed4ec7a8d39c78831db6
