@@ -90,7 +90,10 @@ four times that on a phone (owed), and a memory floor: a browser that reports un
 (`navigator.deviceMemory`) is told so instead of being let to crash (`voiceTranscriptionDeps.ts`).
 The first plan, `base` (77 MB, 10 s), stays a manifest swap away (below).
 Language: the model is told the interface language (`fr` or `en`), the language the measurements used;
-a note in another language is wrong in that language's sound, and a picker is a later question.
+a note in another language is wrong in that language's sound, so under a finished transcript
+"Wrong language? Transcribe again in ..." re-runs the note in the OTHER of the two (`start(language)`,
+the interface language stays the default; the stored text is replaced only by a run that succeeds, a
+cancel keeps it). A wider picker stays a later question (reversible, written 2026-12-25).
 
 ## The web build
 

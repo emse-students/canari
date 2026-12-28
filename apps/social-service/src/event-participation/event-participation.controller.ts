@@ -86,6 +86,32 @@ export class EventParticipationController {
     return this.participation.leave(eventId, occurrence, userId.trim(), ga === 'true');
   }
 
+  /** "Toutes les seances": joins every upcoming session of a series. `occurrence` is the session the page shows. */
+  @Put('events/:eventId/participation/series')
+  @UseGuards(UserResourceThrottlerGuard)
+  @Throttle({ default: { limit: PARTICIPATION_WRITES_PER_MINUTE, ttl: 60_000 } })
+  joinSeries(
+    @Param('eventId') eventId: string,
+    @Headers('x-user-id') userId: string,
+    @Headers('x-global-admin') ga: string | undefined,
+    @Query('occurrence') occurrence?: string
+  ) {
+    return this.participation.joinSeries(eventId, occurrence, userId.trim(), ga === 'true');
+  }
+
+  /** Leaves every upcoming session of a series. */
+  @Delete('events/:eventId/participation/series')
+  @UseGuards(UserResourceThrottlerGuard)
+  @Throttle({ default: { limit: PARTICIPATION_WRITES_PER_MINUTE, ttl: 60_000 } })
+  leaveSeries(
+    @Param('eventId') eventId: string,
+    @Headers('x-user-id') userId: string,
+    @Headers('x-global-admin') ga: string | undefined,
+    @Query('occurrence') occurrence?: string
+  ) {
+    return this.participation.leaveSeries(eventId, occurrence, userId.trim(), ga === 'true');
+  }
+
   /** The reader's own reminder delay for this event. */
   @Patch('events/:eventId/participation/reminder')
   @UseGuards(UserResourceThrottlerGuard)

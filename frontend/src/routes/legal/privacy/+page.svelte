@@ -2,11 +2,7 @@
   import LegalDocument from '$lib/components/legal/LegalDocument.svelte';
   import { m } from '$lib/paraglide/messages';
   import { onMount } from 'svelte';
-  import {
-    refreshAppVersionCheck,
-    serverPushMode,
-    serverRetention,
-  } from '$lib/stores/appVersionCheck.svelte';
+  import { refreshAppVersionCheck, serverRetention } from '$lib/stores/appVersionCheck.svelte';
   import { retentionInForce } from '$lib/legal/retention';
   import { durationLabel } from '$lib/legal/retentionLabel';
   import { getLocale } from '$lib/paraglide/runtime';
@@ -66,7 +62,7 @@
 <LegalDocument
   title={m.legal_privacy_title()}
   subtitle={m.legal_privacy_subtitle()}
-  updated="24/12/2026"
+  updated="26/12/2026"
   {sections}
 >
   <!-- 1 -->
@@ -467,7 +463,11 @@
           de la publication ou de son compte), le nombre de ces notifications reçues chaque jour
           (sept jours) et le nombre de suggestions reçues chaque semaine (quatorze jours après la
           fin de la semaine). Une tendance pour une publication que cet appareil a déjà affichée ne
-          vous est pas notifiée ; cette vérification se fait sur l'appareil (section 7).
+          vous est pas notifiée ; cette vérification se fait sur l'appareil (section 7). Pour que le
+          repère « Nouveau » soit le même sur tous vos appareils et que « Pour toi » commence par ce
+          que vous n'avez pas encore vu, Canari conserve une seule date par compte : celle de la
+          publication la plus récente que votre fil vous a montrée, jamais la liste des publications
+          vues, jusqu'à l'effacement de votre compte.
         </dd>
       </div>
       <div>
@@ -557,7 +557,10 @@
           Canari garde l'identifiant du responsable qui a accepté, à quel titre et la date. Un
           remboursement total retire ce que le paiement avait apporté (la cotisation, la place du
           formulaire), sauf une recharge du Cercle, dont le solde ne change pas. Aucune donnée
-          bancaire n'est reçue ni conservée par Canari. Les fichiers déposés dans un formulaire (par
+          bancaire n'est reçue ni conservée par Canari. Les réponses à un formulaire sont effacées
+          un an après la fermeture du formulaire (ou son archivage) ; le montant et la date d'un
+          paiement restent dans la comptabilité de l'association, sans les réponses ; un paiement ne
+          peut alors plus être remboursé depuis Canari. Les fichiers déposés dans un formulaire (par
           exemple un CV) sont lisibles par l'association qui l'a créé. Une image ajoutée à une
           question par l'auteur d'un formulaire est publique : quiconque a le lien du formulaire
           peut la voir, sans compte. Elle est effacée quand plus aucun formulaire ne l'affiche. Les
@@ -749,47 +752,50 @@
           et les éventuelles mesures de modération. Pour un direct : signaler un message du chat
           transmet son texte, que le serveur vérifie contre le message chiffré avant de le garder,
           signé, pour la modération ; c'est un texte que le serveur ne lisait pas avant le
-          signalement. Une coupure par la modération est enregistrée (le direct, la personne qui
-          diffusait, l'association, le modérateur, le motif, une note éventuelle de la modération
-          qui ne vous est pas montrée, les heures) ; une coupure peut viser un direct en cours ou un
-          direct qui vient de se terminer, et celle d'un direct diffusé au nom d'une association
-          compte pour la personne qui diffusait. Vous en êtes prévenu sans que le nom du modérateur
-          soit indiqué, sauf pour une première coupure d'un direct déjà terminé, qui n'est pas
-          notifiée. Toute coupure à partir de la deuxième en 90 jours suspend automatiquement le
-          droit de lancer un direct pendant 30 jours à compter de la coupure ; chaque coupure est
-          décidée par une personne, jamais par un nombre de signalements. Un retrait du droit de
-          diffuser est enregistré de la même façon. Un blocage, dans un sens ou dans l'autre,
-          empêche de voir le direct de l'autre et masque ses messages et réactions dans un chat,
-          mais il ne retire personne du nombre de spectateurs. Quand l'administration de la
-          plateforme ou un modérateur du BDE de vos espaces efface votre bio, le texte effacé est
-          conservé avec l'identité et la fonction de la personne qui l'a effacée et son motif, pour
-          qu'une erreur puisse être réparée ; ce n'est jamais réécrit et vous pouvez écrire une
-          nouvelle bio. Le texte effacé est supprimé au bout de 90 jours ; il reste alors seulement
-          la trace de l'acte (qui, sa fonction, le motif, la date), qui disparaît avec votre compte.
-          Un administrateur de la plateforme peut suspendre votre compte dans Canari seulement
-          (MiConnect n'est pas concerné), pour un motif écrit qui vous est montré avec la date : vos
-          sessions s'arrêtent, mais rien de vos messages ni de vos appareils n'est lu ni effacé, les
-          autres membres de vos conversations n'en sont pas informés, et la levée de la suspension
-          vous laisse retrouver votre compte en vous reconnectant. La suspension et sa levée sont
-          inscrites (qui, pour qui, le motif, la date), pour l'administration de la plateforme
-          seule, et cette trace disparaît avec votre compte. Chaque acte de modération (masquer,
-          supprimer, couper un direct, restreindre un compte, traiter un signalement, ouvrir un
-          contenu non publié pour le modérer...) est inscrit dans un journal : l'acte, qui l'a fait
-          et à quel titre, le contenu ou la personne visés, le lieu (l'association, le BDE ou
-          l'institution), le motif s'il y en a un, la date. Ce journal est lu par les autres
-          modérateurs du même lieu et par l'administration de la plateforme. Une personne ne lit pas
-          les actes qui visent son compte ou ses publications et directs ; pour un commentaire ou
-          une ligne de chat, le journal ne garde pas son auteur mais la publication ou le direct où
-          il se trouvait, que seul leur auteur ne lit pas. Il est supprimé au bout de 90 jours, et
-          votre nom en sort à la suppression de votre compte. Quand un modérateur ou
-          l'administration masque ou supprime votre publication, votre commentaire ou votre
-          rediffusion, ou restreint votre compte, une notification de l'app vous dit quel lieu
-          (l'administration de Canari, un BDE ou une institution) est à l'origine de l'acte et, s'il
-          y en a un, le motif, jamais la personne qui l'a décidé ; elle est écrite à partir de ce
-          journal, n'est jamais envoyée sur votre téléphone, se désactive dans les réglages de
-          notifications (« Avis de modération »), ce qui ne retire pas les avis déjà affichés, et
-          est conservée comme vos autres notifications ; celle d'un CanaReel survit à la suppression
-          du CanaReel.
+          signalement. De même, signaler le pseudo qu'un membre porte dans une communauté transmet
+          le texte que votre appareil affiche ; le serveur ne peut pas le vérifier, il le garde tel
+          quel, et seulement jusqu'au traitement du signalement ou jusqu'à ce que ce pseudo soit
+          modifié ou effacé, pour que la modération lise ce qui a été signalé. Une coupure par la
+          modération est enregistrée (le direct, la personne qui diffusait, l'association, le
+          modérateur, le motif, une note éventuelle de la modération qui ne vous est pas montrée,
+          les heures) ; une coupure peut viser un direct en cours ou un direct qui vient de se
+          terminer, et celle d'un direct diffusé au nom d'une association compte pour la personne
+          qui diffusait. Vous en êtes prévenu sans que le nom du modérateur soit indiqué, sauf pour
+          une première coupure d'un direct déjà terminé, qui n'est pas notifiée. Toute coupure à
+          partir de la deuxième en 90 jours suspend automatiquement le droit de lancer un direct
+          pendant 30 jours à compter de la coupure ; chaque coupure est décidée par une personne,
+          jamais par un nombre de signalements. Un retrait du droit de diffuser est enregistré de la
+          même façon. Un blocage, dans un sens ou dans l'autre, empêche de voir le direct de l'autre
+          et masque ses messages et réactions dans un chat, mais il ne retire personne du nombre de
+          spectateurs. Quand l'administration de la plateforme ou un modérateur du BDE de vos
+          espaces efface votre bio, le texte effacé est conservé avec l'identité et la fonction de
+          la personne qui l'a effacée et son motif, pour qu'une erreur puisse être réparée ; ce
+          n'est jamais réécrit et vous pouvez écrire une nouvelle bio. Le texte effacé est supprimé
+          au bout de 90 jours ; il reste alors seulement la trace de l'acte (qui, sa fonction, le
+          motif, la date), qui disparaît avec votre compte. Un administrateur de la plateforme peut
+          suspendre votre compte dans Canari seulement (MiConnect n'est pas concerné), pour un motif
+          écrit qui vous est montré avec la date : vos sessions s'arrêtent, mais rien de vos
+          messages ni de vos appareils n'est lu ni effacé, les autres membres de vos conversations
+          n'en sont pas informés, et la levée de la suspension vous laisse retrouver votre compte en
+          vous reconnectant. La suspension et sa levée sont inscrites (qui, pour qui, le motif, la
+          date), pour l'administration de la plateforme seule, et cette trace disparaît avec votre
+          compte. Chaque acte de modération (masquer, supprimer, couper un direct, restreindre un
+          compte, traiter un signalement, ouvrir un contenu non publié pour le modérer...) est
+          inscrit dans un journal : l'acte, qui l'a fait et à quel titre, le contenu ou la personne
+          visés, le lieu (l'association, le BDE ou l'institution), le motif s'il y en a un, la date.
+          Ce journal est lu par les autres modérateurs du même lieu et par l'administration de la
+          plateforme. Une personne ne lit pas les actes qui visent son compte ou ses publications et
+          directs ; pour un commentaire ou une ligne de chat, le journal ne garde pas son auteur
+          mais la publication ou le direct où il se trouvait, que seul leur auteur ne lit pas. Il
+          est supprimé au bout de 90 jours, et votre nom en sort à la suppression de votre compte.
+          Quand un modérateur ou l'administration masque ou supprime votre publication, votre
+          commentaire ou votre rediffusion, ou restreint votre compte, une notification de l'app
+          vous dit quel lieu (l'administration de Canari, un BDE ou une institution) est à l'origine
+          de l'acte et, s'il y en a un, le motif, jamais la personne qui l'a décidé ; elle est
+          écrite à partir de ce journal, n'est jamais envoyée sur votre téléphone, se désactive dans
+          les réglages de notifications (« Avis de modération »), ce qui ne retire pas les avis déjà
+          affichés, et est conservée comme vos autres notifications ; celle d'un CanaReel survit à
+          la suppression du CanaReel.
         </dd>
       </div>
       <div>
@@ -856,9 +862,12 @@
           téléphone ou sur ordinateur), jamais un identifiant ni un modèle d'appareil. Seuls les
           administrateurs de la plateforme les lisent, avec la part de vos parties classées
           commencées que vous avez gagnées, calculée à la lecture ; le pointeur et l'appareil ne
-          servent jamais à refuser ni à signaler une victoire. La modération peut retirer un score
-          ou exclure un joueur du classement ; l'exclusion garde son motif, l'administrateur qui l'a
-          prononcée et sa date. Tout est supprimé avec votre compte.
+          servent jamais à refuser ni à signaler une victoire. Si vous perdez ou quittez une partie
+          classée, votre téléphone en envoie un court résumé (durée, cases ouvertes, mines trouvées,
+          drapeaux posés, jamais les coups), que vous seul voyez dans vos statistiques. La
+          modération peut retirer un score ou exclure un joueur du classement ; l'exclusion garde
+          son motif, l'administrateur qui l'a prononcée et sa date. Tout est supprimé avec votre
+          compte.
         </dd>
       </div>
       <div>
@@ -1061,19 +1070,14 @@
         </p>
         <p>
           Acheminent les notifications vers votre téléphone (Google LLC et Apple Inc., États-Unis).
-          <!-- The switch's value, live (`push.mode`): the policy says what the estate does, and a
-               binary shipped before the switch moved cannot outrun it (content-free push, reading 5). -->
-          {#if serverPushMode() === 'wake'}{m.legal_privacy_push_wake_google()}{:else}Google reçoit
-            le jeton de l'appareil et la notification elle-même : le message chiffré, et
-            <strong>en clair</strong> le nom de l'expéditeur et le nom du groupe ou du salon.{/if} Apple
-          reçoit le jeton et le titre affiché (nom de l'expéditeur ou du groupe). Pour une activité sur
-          le fil (commentaire, mention, événement), la notification contient aussi en clair le nom de
-          l'auteur et le début du texte, 60 caractères au plus. Ce choix technique permet d'afficher une
-          notification lisible ; le contenu des messages privés n'y figure jamais en clair. Quand une
-          personne que vous suivez, ou une association dont le public vous comprend, lance un direct,
-          la notification contient en clair son nom, des identifiants techniques (le direct, l'association,
-          l'image affichée) et le titre du direct s'il en a un, sans autre texte ; un avis de coupure,
-          de suspension ou de retrait du droit de diffuser est une phrase fixe, sans nom.
+          <!-- Every push is a wake since 2026-12-24 (content-free push, section 12): the policy
+               says so as a fixed sentence, no longer read from the estate (`push.mode`). -->
+          {m.legal_privacy_push_wake_google()}
+          {m.legal_privacy_push_wake_apple()} Quand une personne que vous suivez, ou une association dont
+          le public vous comprend, lance un direct, la notification contient en clair son nom, des identifiants
+          techniques (le direct, l'association, l'image affichée) et le titre du direct s'il en a un,
+          sans autre texte ; un avis de coupure, de suspension ou de retrait du droit de diffuser est
+          une phrase fixe, sans nom.
         </p>
       </li>
       <li>
@@ -1317,7 +1321,10 @@
             </td>
           </tr>
           <tr>
-            <td>Démineur : parties classées, scores, exclusions du classement</td>
+            <td>
+              Démineur : parties classées, résumés des parties perdues, scores, exclusions du
+              classement
+            </td>
             <td>
               Jusqu'à la suppression du compte ; un score retiré par la modération est supprimé
             </td>
@@ -1499,6 +1506,12 @@
             <td>90 jours après leur traitement</td>
           </tr>
           <tr>
+            <td>Texte d'un pseudo de communauté signalé (porté par le signalement)</td>
+            <td>
+              Jusqu'au traitement du signalement, ou jusqu'à ce que ce pseudo soit modifié ou effacé
+            </td>
+          </tr>
+          <tr>
             <td>Journal des actes de modération</td>
             <td>90 jours après l'acte ; votre nom en sort à la suppression de votre compte</td>
           </tr>
@@ -1571,7 +1584,10 @@
         subsister jusqu'à 14 jours dans les sauvegardes de la base, sous la forme de sa publication
         (titre, auteur, durée, commentaires), jamais de ses images ni de son son. Les images et le
         son des directs et des rediffusions ne sont jamais sauvegardés. Une sauvegarde n'est relue
-        que pour restaurer le service.
+        que pour restaurer le service, ou chaque nuit pour vérifier automatiquement qu'elle se
+        restaure : elle est alors déchargée dans une base jetable, sans réseau, supprimée aussitôt,
+        et aucune donnée n'en sort. La copie de la base envoyée hors du serveur de production est
+        chiffrée ; celle gardée sur le serveur ne l'est pas.
       </p>
     </div>
   </section>

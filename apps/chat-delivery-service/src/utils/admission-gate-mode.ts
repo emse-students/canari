@@ -6,8 +6,8 @@ import type { EntityManager } from 'typeorm';
  * slice 5 of the admission fix-forward (docs/wiki/protocols/admission-fix-forward.md).
  *
  * `platform_config.admission_gate_mode` is owned by core-service (migration
- * `050_platform_config_admission_gate_mode.sql`) and READ here, as `readGroupCallsMode` reads
- * `group_calls_mode`: enforced where the commit lands, never cached.
+ * `050_platform_config_admission_gate_mode.sql`) and READ here, as `readCallsMode` reads
+ * `calls_mode`: enforced where the commit lands, never cached.
  *
  * - `count` (the default): the commit is accepted and counted in `uninvited_entries`
  *   (`gate-no-leaf`), slice 4's disarmed reading.

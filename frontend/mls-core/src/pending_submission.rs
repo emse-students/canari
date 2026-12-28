@@ -73,6 +73,21 @@ pub enum PendingSubmissionRead {
     Recorded(PendingSubmission),
 }
 
+/// What [`MlsManager::settle_staged_against_logged_commit`] decided about one logged commit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LoggedCommitSettle {
+    /// The group holds no staged commit: the logged commit is applied like any other.
+    NoStage,
+    /// The staged commit IS the logged one: merged. The logged bytes must NOT be applied again.
+    MergedOwn,
+    /// The logged commit is another device's (or ours was never submitted): apply it normally, and
+    /// processing it retires our stage - it lost the epoch.
+    NotOurs,
+    /// The staged commit's record cannot be read (or contradicts the group's epoch), so nothing is
+    /// known: the caller stops.
+    Undecided,
+}
+
 impl MlsManager {
     /// Whether `group_id` holds a staged commit not yet merged or cleared.
     pub fn has_pending_commit(&self, group_id: &str) -> Result<bool, MlsError> {
@@ -242,6 +257,71 @@ impl MlsManager {
         Ok(record)
     }
 
+    /// Settles `group_id`'s staged commit against ONE commit read from the server's accepted log, in
+    /// memory, so a replay of that log can go on past it. For a caller that replays commits and
+    /// cannot await a submission answer (the push path, which loads `mls.bin` read-only).
+    ///
+    /// **THE LOG IS THE SERVER'S ANSWER.** The commit endpoints serve only commits the epoch gate
+    /// ACCEPTED, so a logged commit byte-equal to the staged one, at the epoch it was staged on, is
+    /// the "accepted" a lost submission never delivered: the staged commit is merged here exactly as
+    /// the foreground merges it on that answer (`settleUnresolvedCommitFromLog`). Without this the
+    /// replay offered our OWN commit to `process_message`, which refuses it
+    /// (`CannotDecryptOwnMessage`), stopped there, and every frame of the epoch it creates read as
+    /// "ahead" (measured on prod, 1.12.2: a DM push fell back to the generic notification).
+    ///
+    /// It decides from the durable record only, never a clock: see [`LoggedCommitSettle`].
+    pub fn settle_staged_against_logged_commit(
+        &mut self,
+        group_id: &str,
+        logged_commit: &[u8],
+    ) -> Result<LoggedCommitSettle, MlsError> {
+        log::debug!("settle_staged_against_logged_commit: {group_id}");
+        if !self.has_pending_commit(group_id)? {
+            return Ok(LoggedCommitSettle::NoStage);
+        }
+        match self.pending_submission(group_id) {
+            PendingSubmissionRead::Recorded(record) => {
+                let epoch = self.get_epoch(group_id)?;
+                // REDUNDANT WITH THE FRAMING, AND KEPT AS A SIGNAL: a record is only ever read
+                // while its commit is staged, a staged commit only exists on the epoch it was
+                // staged on (a merge, a clear, a forget and any other member's commit all drop it
+                // and its record together), so `base_epoch == epoch` always holds. A mismatch is a
+                // state no path writes: it accuses, and decides nothing.
+                if record.base_epoch != epoch {
+                    log::error!(
+                        "settle_staged_against_logged_commit: {group_id}: IMPOSSIBLE STATE - the record says the commit was staged on epoch {} and the group is at epoch {epoch}; nothing is settled from it",
+                        record.base_epoch
+                    );
+                    return Ok(LoggedCommitSettle::Undecided);
+                }
+                if record.commit == logged_commit {
+                    log::info!(
+                        "settle_staged_against_logged_commit: {group_id}: the staged commit of epoch {epoch} is the server's accepted one - merging"
+                    );
+                    self.merge_pending_commit_for(group_id)?;
+                    Ok(LoggedCommitSettle::MergedOwn)
+                } else {
+                    log::debug!(
+                        "settle_staged_against_logged_commit: {group_id}: the logged commit is not ours (epoch {epoch})"
+                    );
+                    Ok(LoggedCommitSettle::NotOurs)
+                }
+            }
+            PendingSubmissionRead::None => {
+                log::debug!(
+                    "settle_staged_against_logged_commit: {group_id}: the staged commit was never submitted - the logged commit is not ours"
+                );
+                Ok(LoggedCommitSettle::NotOurs)
+            }
+            PendingSubmissionRead::Unreadable => {
+                log::error!(
+                    "settle_staged_against_logged_commit: {group_id}: the staged commit's record is unreadable - whether the logged commit is ours cannot be decided"
+                );
+                Ok(LoggedCommitSettle::Undecided)
+            }
+        }
+    }
+
     /// The submission of `group_id`'s staged commit. See [`PendingSubmissionRead`].
     pub fn pending_submission(&self, group_id: &str) -> PendingSubmissionRead {
         if !matches!(self.has_pending_commit(group_id), Ok(true)) {
@@ -311,5 +391,48 @@ mod tests {
             alice.pending_submission("g"),
             PendingSubmissionRead::Unreadable
         );
+    }
+
+    #[test]
+    fn an_unreadable_record_leaves_the_logged_commit_undecided() {
+        // Whose commit the log holds cannot be said from a record nobody can read: nothing merges,
+        // nothing is applied, and the stage stays for the foreground to settle.
+        let mut alice = MlsManager::load_or_create("alice", "dev1", None).expect("alice");
+        alice.create_group("g".to_string()).expect("group");
+        let sent = alice
+            .stage_self_update_recorded("g", b"{}".to_vec())
+            .expect("stage");
+        alice
+            .pending_submissions
+            .insert("g".to_string(), b"not cbor at all \xff".to_vec());
+        assert_eq!(
+            alice
+                .settle_staged_against_logged_commit("g", &sent.commit)
+                .expect("settle"),
+            LoggedCommitSettle::Undecided
+        );
+        assert!(alice.has_pending_commit("g").unwrap(), "nothing merged");
+    }
+
+    #[test]
+    fn a_record_contradicting_the_epoch_is_undecided_never_merged() {
+        // Impossible by construction (see the framing comment on the check); forced here so the
+        // branch is a pinned refusal and not a silent merge.
+        let mut alice = MlsManager::load_or_create("alice", "dev1", None).expect("alice");
+        alice.create_group("g".to_string()).expect("group");
+        let mut sent = alice
+            .stage_self_update_recorded("g", b"{}".to_vec())
+            .expect("stage");
+        sent.base_epoch += 5;
+        let mut bytes = Vec::new();
+        into_writer(&sent, &mut bytes).expect("encode");
+        alice.pending_submissions.insert("g".to_string(), bytes);
+        assert_eq!(
+            alice
+                .settle_staged_against_logged_commit("g", &sent.commit)
+                .expect("settle"),
+            LoggedCommitSettle::Undecided
+        );
+        assert!(alice.has_pending_commit("g").unwrap(), "nothing merged");
     }
 }

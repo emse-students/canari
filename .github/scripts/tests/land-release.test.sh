@@ -133,5 +133,12 @@ fi
 git fetch -q origin main
 expect 'and main did not move' test "$(git rev-parse origin/main)" = "$before"
 
+printf '\na server-only release lands nothing (2026-12-26)\n'
+before="$(git rev-parse origin/main)"
+out="$(bash .github/scripts/land-release.sh 1.0.0-server.1 "$SHIPPED" 2>&1)" && rc=0 || rc=$?
+expect 'it exits 0 and says there is nothing to land' test "$rc" = 0 -a -n "$(grep -F 'nothing to land' <<<"$out")"
+git fetch -q origin main
+expect 'and main did not move' test "$(git rev-parse origin/main)" = "$before"
+
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

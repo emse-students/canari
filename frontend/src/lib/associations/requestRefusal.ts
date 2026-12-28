@@ -30,6 +30,9 @@ export function requestRefusalText(err: unknown): string {
       return m.assoc_request_err_decided();
     case 'ASSOCIATION_REQUEST_BDE_GONE':
       return m.assoc_request_err_bde_gone();
+    case 'ASSOCIATION_IMAGE_URL_INVALID':
+    case 'IMAGE_NOT_YOURS':
+      return m.assoc_request_err_logo();
     case 'ASSOCIATION_REQUEST_NOT_FOUND':
       return m.assoc_request_err_not_found();
     default:

@@ -17,6 +17,8 @@ export const CANAQUIZ_MAX_ACCEPTED_ANSWERS = 4;
 export const CANAQUIZ_MAX_TYPED_ANSWER_LENGTH = 20;
 export const CANAQUIZ_MIN_ORDER_ITEMS = 3;
 export const CANAQUIZ_MAX_ORDER_ITEMS = 4;
+/** The widest a slider may be (`max - min`): a thumb on a phone cannot place more precisely than that. */
+export const CANAQUIZ_MAX_SLIDER_SPAN = 1000;
 export const CANAQUIZ_MAX_SLIDE_BODY_LENGTH = 500;
 export const CANAQUIZ_MIN_TIME_LIMIT_SEC = 5;
 export const CANAQUIZ_MAX_TIME_LIMIT_SEC = 120;
@@ -31,8 +33,9 @@ export const CANAQUIZ_SCORED_KINDS = [
   'true_false',
   'typed_answer',
   'ordering',
+  'slider',
 ] as const;
-export const CANAQUIZ_UNSCORED_KINDS = ['poll', 'slide'] as const;
+export const CANAQUIZ_UNSCORED_KINDS = ['poll', 'word_cloud', 'slide'] as const;
 export const CANAQUIZ_KINDS = [...CANAQUIZ_SCORED_KINDS, ...CANAQUIZ_UNSCORED_KINDS] as const;
 export type CanaquizKind = (typeof CANAQUIZ_KINDS)[number];
 
@@ -59,6 +62,9 @@ export const CANAQUIZ_REASONS = [
   'accepted_duplicate',
   'items_count',
   'items_duplicate',
+  'slider_range',
+  'slider_correct',
+  'slider_margin',
   'slide_body',
   'config_invalid',
   'title_required',

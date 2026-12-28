@@ -61,6 +61,9 @@ export const ADMIN_QUEUE_NOTICE_MIN_CLIENT_VERSION = '1.7.1';
  */
 export const EVENT_REMINDER_MIN_CLIENT_VERSION = '1.12.4';
 
+/** The first build that draws the balance notice (`form_balance_due`, G-DEPOSIT): the version it is planned for. */
+export const FORM_BALANCE_DUE_MIN_CLIENT_VERSION = '1.12.6';
+
 /**
  * The first build that draws the Alumni duplicate notice (`admin_alumni_duplicate`) and opens its
  * deep-link host: the third admin queue notice.
@@ -110,9 +113,16 @@ export const MODERATION_NOTICE_MIN_CLIENT_VERSION = '1.9.0';
 
 /**
  * The first build that draws the notice an alumnus gets when an admin's merge of their old account
- * completes (`alumni_merge_done`, 2026-12-11). A bell row only: no push, so no push key.
+ * completes (`alumni_merge_done`, 2026-12-11). Its bell row is drawn from here.
  */
 export const ALUMNI_MERGE_DONE_MIN_CLIENT_VERSION = '1.10.1';
+
+/**
+ * The first build whose native push tables carry `social_alumni_merge_done` (2026-12-26). A build
+ * below it would show the key as an unknown one, so its push is withheld (its bell row still shows
+ * from {@link ALUMNI_MERGE_DONE_MIN_CLIENT_VERSION}).
+ */
+export const ALUMNI_MERGE_DONE_PUSH_MIN_CLIENT_VERSION = '1.12.4';
 
 /**
  * The first build that draws the two association-request notices (owner, 2026-12-24): a request
@@ -213,6 +223,8 @@ export const NOTIFICATION_TYPE_MIN_CLIENT = {
   // The member's one notice before their cash hold expires (owner decision of 2026-11-21): the
   // first build that draws it, the version it is planned for.
   form_cash_expiring: '1.8.0',
+  // The member's one notice before the balance of a payment in two times is due (G-DEPOSIT): a bell row only.
+  form_balance_due: FORM_BALANCE_DUE_MIN_CLIENT_VERSION,
   // The question put to a form left open (owner, 2026-11-21): the first build that draws it. A bell
   // row only, no push, so no push key.
   form_stale_open: FORM_STALE_OPEN_MIN_CLIENT_VERSION,
@@ -308,6 +320,7 @@ export const PUSH_KEY_MIN_CLIENT: Readonly<Record<PushContentKey, string | null>
   social_admin_profile_correction: ADMIN_QUEUE_NOTICE_MIN_CLIENT_VERSION,
   social_admin_report: ADMIN_QUEUE_NOTICE_MIN_CLIENT_VERSION,
   social_admin_alumni_duplicate: ALUMNI_DUPLICATE_NOTICE_MIN_CLIENT_VERSION,
+  social_alumni_merge_done: ALUMNI_MERGE_DONE_PUSH_MIN_CLIENT_VERSION,
   social_community_nickname_report: COMMUNITY_NICKNAME_REPORT_MIN_CLIENT_VERSION,
 };
 

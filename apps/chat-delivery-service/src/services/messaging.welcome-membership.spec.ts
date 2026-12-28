@@ -199,6 +199,7 @@ describe('MessagingService - sendWelcome does not touch membership status or the
         };
       }
       return {
+        update: queuedUpdate,
         // A copy of the same Welcome already queued (`findQueuedWelcome`) - none unless a case says.
         findOne: jest.fn(async () => {
           txReads.push('queued-copy');
@@ -252,6 +253,7 @@ describe('MessagingService - sendWelcome does not touch membership status or the
   // The conversation's user roster, which `dm_group_members` answers from.
   let roster: Set<string>;
 
+  const queuedUpdate = jest.fn(async () => ({ affected: 1 }));
   const body = {
     targetDeviceId: 'd2',
     targetUserId: 'u2',
@@ -582,6 +584,97 @@ describe('MessagingService - sendWelcome does not touch membership status or the
       // THE queued row, by its id - never a second row.
       expect(envelope).toContain('q-first');
       expect(deliveryRan.get('q-first')).toBe(true);
+    });
+
+    type Committer = {
+      isCommitterOfAdmission: (...a: unknown[]) => Promise<boolean>;
+    };
+    const committerIs = (answer: boolean) =>
+      jest
+        .spyOn(service as unknown as Committer, 'isCommitterOfAdmission')
+        .mockResolvedValue(answer);
+
+    it("REPAIRS the stored tree from the committer's later copy, at ERROR, and leaves an equal one alone", async () => {
+      committerIs(true);
+      const error = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+      queuedCopy = { ...firstRow, ratchetTree: 'T0xE' } as typeof firstRow;
+      await service.sendWelcome(undefined, body);
+      expect(queuedUpdate).toHaveBeenCalledWith(
+        { id: 'q-first' },
+        { ratchetTree: body.ratchetTreePayload }
+      );
+      expect(logged(error)).toContain('WELCOME_TREE_REPAIRED');
+
+      queuedUpdate.mockClear();
+      queuedCopy = { ...firstRow, ratchetTree: body.ratchetTreePayload } as typeof firstRow;
+      await service.sendWelcome(undefined, body);
+      expect(queuedUpdate).not.toHaveBeenCalled();
+    });
+
+    it("does NOT repair from another member's copy: a differing tree is said at warn and kept", async () => {
+      committerIs(false);
+      const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+      queuedCopy = { ...firstRow, ratchetTree: 'T0xE' } as typeof firstRow;
+
+      await service.sendWelcome(undefined, body);
+
+      expect(queuedUpdate).not.toHaveBeenCalled();
+      expect(logged(warn)).toContain('WELCOME_TREE_NOT_REPAIRED');
+    });
+
+    describe('isCommitterOfAdmission', () => {
+      const target = { userId: 'u2', deviceId: 'd2', keyGroup: false, claim: null };
+      const asked = (rows: {
+        seat?: { admittedAtEpoch: number | null } | null;
+        logged?: { senderDeviceId: string } | null;
+        device?: object | null;
+      }) => {
+        const logFind = jest.fn(async () => rows.logged ?? null);
+        const manager = {
+          getRepository: (entity: unknown) => ({
+            findOne:
+              entity === DeviceGroupMembership
+                ? async () => rows.seat ?? null
+                : entity === MlsCommitLog
+                  ? logFind
+                  : async () => rows.device ?? null,
+          }),
+        };
+        return {
+          logFind,
+          run: (who: string | undefined) =>
+            (
+              service as unknown as {
+                isCommitterOfAdmission: (...a: unknown[]) => Promise<boolean>;
+              }
+            ).isCommitterOfAdmission(manager, 'g1', target, who),
+        };
+      };
+
+      it("is true for a device of the person who sent the commit at the epoch before the seat's", async () => {
+        const q = asked({
+          seat: { admittedAtEpoch: 4 },
+          logged: { senderDeviceId: 'dc' },
+          device: { userId: 'u1' },
+        });
+        await expect(q.run('u1')).resolves.toBe(true);
+        expect(q.logFind).toHaveBeenCalledWith(
+          expect.objectContaining({ where: { groupId: 'g1', baseEpoch: 3 } })
+        );
+      });
+
+      it.each([
+        ['no authenticated sender', undefined, { seat: { admittedAtEpoch: 4 } }],
+        ['no admission epoch', 'u1', { seat: { admittedAtEpoch: null } }],
+        ['no commit logged at that epoch', 'u1', { seat: { admittedAtEpoch: 4 }, logged: null }],
+        [
+          'a committer device that is another person',
+          'u1',
+          { seat: { admittedAtEpoch: 4 }, logged: { senderDeviceId: 'dc' }, device: null },
+        ],
+      ])('is false for %s', async (_why, who, rows) => {
+        await expect(asked(rows).run(who)).resolves.toBe(false);
+      });
     });
 
     it('publishes nothing when the first request already delivered the row, and re-arms its deferred push - the row is still queued', async () => {

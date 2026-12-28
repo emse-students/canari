@@ -49,10 +49,12 @@ a remembered `followed`, like a `?feed=followed` link, now opens Pour toi (`pars
    them, chronological, pins on top. Campus unchanged.
 10. **CanaReels has no tabs**: its set is every reel the reader may see, ordered by the SAME score as
     Pour toi, with the same `asOf` paging ([reels](reels.md)).
-11. **The order inside Pour toi**: a followed person's post under 48 h comes first (ranked by score
-    among themselves), then the suggestions (by score), then everything else by score. "Not yet
-    seen" was asked too: the estate keeps NO durable, cheap fact of what a reader has seen (the
-    "Nouveau" marker is a per-device client set), so the age alone decides - no clock stands in.
+11. **The order inside Pour toi**: a followed person's post placed AFTER the reader's "seen up to"
+    date comes first (ranked by score among themselves), then the suggestions (by score), then
+    everything else by score. A reader with no date yet keeps the 48 h lead
+    (`FOR_YOU_LEAD_HOURS`). **Band 0 is capped at the last 7 days** (`FOR_YOU_BAND_MAX_AGE_DAYS`, owner,
+    2026-12-27): after a long absence (holidays) an older unseen post is no longer first, it stays in the
+    feed and is ranked normally in the last band. Built 2026-12-27, see decision B below.
 12. **The "Comptes a suivre" carousel appears in Pour toi only**, and suggests PEOPLE only (lead's
     decision, reversible: Pour toi shows no entity's post, so an entity card there would offer what
     the tab never shows - `feedSuggestionCards` drops the entities; `me/suggestions` is unchanged).
@@ -65,11 +67,19 @@ Two more the same day, after the review of #3299:
   people the reader follows. `forYouFollowedSql` admits any post a followed person's repost carries
   (`MEMBER_REPOSTED_BY_FOLLOWED_SQL`); the authorship disjunct alone stays personal and
   non-anonymous. Before it, such a repost was in no tab (Associations shows no member repost).
-- **B. "Seen up to" (after 1.6.9, not built)**: one server-side date per account syncs the
-  "Nouveau" badge across devices, and Pour toi then leads with what is really unseen instead of
-  "under 48 h" ([backlog.d](../../backlog.d/social-spaces-audience-and-communities.md#p3---seen-up-to-one-server-side-date-per-account-for-the-nouveau-badge-and-a-real-unseen-first-in-pour-toi-owner-2026-11-10-after-169)).
-  **Before it is built, check it against principle 1 of the charter (keep the least data
-  possible, [Nos principes](../../../principes.md)): a per-account server-side date is a new stored datum.**
+- **B. "Seen up to" (BUILT 2026-12-27, migration 258)**: ONE server-side date per account
+  (`user_seen_up_to`, `GET|PUT /api/posts/me/seen-up-to`, epoch ms) syncs the "Nouveau" badge across
+  devices, and Pour toi leads with what is really unseen. The write is monotone (`GREATEST`) and
+  clamped to the database clock (a wrong device clock cannot hide future posts); the client
+  (`lib/posts/seenUpTo.ts`) reads the greater of the device copy and the server date at start, debounces
+  a scroll into one PUT sent after a 2 s quiet gap (every advance restarts the wait, so the route's
+  30 writes a minute are never approached) and flushes on page hide with `keepalive`; a dropped
+  request is healed at the next start, the device copy staying ahead. The first start after the
+  update seeds the server from the unscoped legacy `posts_last_seen_ts`, which the FIRST account to
+  read it takes and removes (another account on the device never inherits it); the per-account copy
+  is `ACCOUNT_KEY.feedSeenUpTo`, swept at sign-out and erasure. The GDPR line is C5
+  ([register](../../compliance/register-canari-feed.md)) and the privacy policy. Principle 1 checked:
+  one instant per account, never a history, deleted with the account.
 
 ### Pour toi - the ranked tab (owner, 2026-11-10)
 
@@ -90,7 +100,7 @@ Client: `lib/posts/rankedFeeds.ts` (`nextListPage`), `buildListPostsSearchParams
   monotone in both terms, no constant learnt from data the estate does not have. A post an hour old
   with nobody engaged (0.19) is above a day-old one with 10 accounts (0.08), itself above a 3-day-old
   one with 20 (0.04): freshness leads, popularity reorders within a day or two.
-- **The bands** (`forYouBandSql`, decision 11): 0 - a followed post placed within 48 h of `asOf`;
+- **The bands** (`forYouBandSql`, decision 11): 0 - a followed post placed after the reader's seen-up-to date (no date: within 48 h of `asOf`), and never older than 7 days before `asOf` (`FOR_YOU_BAND_MAX_AGE_DAYS`, the one spelling, inside `forYouBandSql`);
   1 - a suggestion; 2 - every other followed post of the window. The score orders each band; the
   placement time then the id break ties, so the order is total.
 - **The window.** The followed posts placed within 14 days of `asOf` (at most 200, the most recent -
@@ -824,6 +834,27 @@ queues, with a hand-over between them - exactly the chat-take adoption the reel 
 queue would then have to share. The honest extension is the other way: widen the chat outbox's own
 resumable path (RC-5, today a reel's) to photos and videos, inside the outbox. That is a backlog
 entry of its own.
+
+### A post edit and a post delete are owed writes (1.12.6)
+
+Both ride the durable owed-writes base (`utils/chat/owedWrites.ts`), the path the reactions, votes and
+comment writes already take: `posts/postChangeWritesOwed.ts` (charter 2: what the member typed is never lost).
+
+- **Delete** (`post-delete`, target the post id): the tap is confirmed (`postDeletion.ts`), then owed and
+  attempted at once. With no network it is kept; the card goes off the list at once (and again after a
+  kill: `PostCard` takes a card off whose delete is owed) and the delete is sent at the reconnect. A post
+  already gone answers 404, a SETTLED delete, so a replay lands once. Taking a delete forgets what was owed for
+  the post (an edit, a reaction, a vote). A server refusal (403) is told by the handler and the post stays.
+- **Edit** (`post-edit`, latest wins per post): only an edit that adds NO new file is owed; a file is a blob and
+  rides the publish queue. The whole edit travels with `base` (what it started from): the server answers
+  `POST_EDIT_STALE` (409) for a post that changed meanwhile, so an offline edit never overwrites a newer one.
+  A live form that is refused stays open on the text with the server's reason; a refusal at a replay is a toast
+  carrying the typed text. While owed, the card shows the new text and media over the served copy
+  (`applyOwedEditToPost`) and, offline, says the edit is kept. The answer reaches every card on the post bus
+  (`postEdit.ts`), as a queued edit's does.
+
+Same pattern for the profile bio (`profile/profileBioWritesOwed.ts`; `updateMyProfile` now throws a typed
+`ApiRefusalError`, so a 400 is a verdict and a 503 is not).
 
 ## The header's Publish and search are commands, stripped BEFORE they act (2026-10-28)
 

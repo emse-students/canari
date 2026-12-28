@@ -10,6 +10,7 @@ import {
   selfConversationIdentity,
 } from './conversations';
 import { canonicalUserId } from '$lib/mls-client/leafIdentity';
+import { decideDirectCandidate, directTreeVerdict, reconfirmDirectRowFromTree } from './directTree';
 import { holdsGroupState } from './groupUsability';
 import { readGroupUserRoster } from './groupLifecycle';
 import { isGroupInCreation } from './groupsInCreation';
@@ -831,7 +832,10 @@ export async function ensureConversationForServerGroup(
   }
   // A GROUP HELD AS A 1:1 is put right from the server's `isGroup` before anything reads it: the label
   // repair below skips a DM-typed row, so without this it kept one member's name for good.
-  if (known && isGroupHeldAsDirect(known[1], group)) {
+  // FOR A HELD GROUP THE TREE DECIDES, NOT THE SERVER'S FLAG: `reconfirmDirectRowFromTree` below
+  // re-types a held row only on a third-party tree, so a held 1:1 the server lists as `isGroup: true`
+  // stays a DM. The flag still decides for a group not held here, which has no tree.
+  if (known && isGroupHeldAsDirect(known[1], group) && !holdsGroupState(mlsService, groupId)) {
     const retyped = retypedAsGroup(known[1]);
     conversations.set(known[0], retyped);
     known[1] = retyped;
@@ -845,6 +849,19 @@ export async function ensureConversationForServerGroup(
         log(`[WARN] Group re-type persistence failed for ${groupId}: ${String(e)}`);
       }
     }
+  }
+  // THE DIRECT-ROW INVARIANT, for a known row (mirrors the self branch above): a DM row of a group
+  // this device holds takes its type and peer from the tree, never from the server's name.
+  if (known) {
+    await reconfirmDirectRowFromTree(
+      mlsService,
+      conversations,
+      known[0],
+      userId,
+      log,
+      saveConversation
+    );
+    known[1] = conversations.get(known[0]) ?? known[1];
   }
   if (known) {
     // What a rename still owes first: a pending frame is settled by the connection sweep only, and
@@ -990,10 +1007,32 @@ export async function ensureConversationForServerGroup(
   // (legacy groups can carry a self-only name -> a bogus "conversation with yourself").
   // When it is unusable, fall back to the server roster. A DM whose peer cannot be resolved yet
   // (transport error, or roster transiently self-only mid re-add) is skipped, not shown as self.
-  const directPeer = group.isGroup
+  let drawnAsGroup = group.isGroup;
+  let directPeer = group.isGroup
     ? null
     : await resolveDirectPeerId(mlsService, groupId, group.name || '', userId, log);
-  if (!group.isGroup && !directPeer) {
+  // A GROUP THIS DEVICE HOLDS IS DRAWN FROM ITS OWN TREE, NOT FROM THE SERVER'S NAME (review of
+  // #5363): a foreign group named `me::alice` joined in the background must not be drawn as the DM
+  // with Alice, or a later real Welcome would re-key that row. `foreign` draws a group; `confirmed`
+  // takes the tree's peer; an `unreadable` tree keeps the name's reading (the verdict logs both).
+  if (directPeer && holdsGroupState(mlsService, groupId)) {
+    const verdict = await directTreeVerdict(mlsService, groupId, userId);
+    // THE SAME DECISION AS THE WELCOME (`decideDirectCandidate`), so the two paths cannot diverge.
+    const decision = decideDirectCandidate(verdict, directPeer);
+    if (decision.direct) {
+      if (verdict.state === 'confirmed' && decision.peer !== directPeer) {
+        log(
+          `[DISCOVERY] ${groupIdShort(groupId)} is named for ${directPeer.slice(0, 8)}... but its tree holds ${decision.peer.slice(0, 8)}...: the tree's peer is used`
+        );
+      }
+      directPeer = decision.peer;
+    } else {
+      // `directTreeVerdict` already said so: one line per event.
+      drawnAsGroup = true;
+      directPeer = null;
+    }
+  }
+  if (!drawnAsGroup && !directPeer) {
     log(`[DISCOVERY] DM "${groupIdShort(groupId)}" peer unresolved - skip (retry next sync)`);
     return 'peer-unresolved';
   }
@@ -1030,7 +1069,7 @@ export async function ensureConversationForServerGroup(
       id: groupId,
       lifecycle: joinedLocally ? 'active' : 'pending',
       identity: {
-        conversationType: group.isGroup ? 'group' : 'direct',
+        conversationType: drawnAsGroup ? 'group' : 'direct',
         contactName: displayName,
         displayName,
         ...(directPeer ? { directPeerId: directPeer } : {}),

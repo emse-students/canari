@@ -53,7 +53,6 @@ facts_for() {
     printf 'archive_size=%q\n' 60389963
     printf 'members=%q\n' 'MANIFEST.txt authentik_db.sql.gz media_meta.tar.gz postgres_auth_db.sql.gz'
     printf 'incomplete=%q\n' ''
-    printf 'media_meta_ok=%q\n' yes
     printf 'authentik_expected=%q\n' yes
     printf 'offsite_archive_size=%q\n' 60389963
     printf 'password_readable=%q\n' yes
@@ -71,6 +70,10 @@ facts_for() {
     printf 'cercle_archive_size=%q\n' 16690144
     printf 'cercle_members=%q\n' 'MANIFEST.txt le_cercle.db.gz'
     printf 'cercle_offsite_size=%q\n' 16690144
+    printf 'rt_state=%q\n' ok
+    printf 'rt_epoch=%q\n' "$AFTER"
+    printf 'rt_archive=%q\n' canari-backup-20260930-033002.tar.gz
+    printf 'rt_detail=%q\n' 'auth_db restored (users=2)'
     printf 'hv_state=%q\n' read
     printf 'hv_error=%q\n' ''
     printf 'hv_count=%q\n' 3
@@ -132,6 +135,21 @@ else
   fail "a disabled offsite was reported as a failure"
 fi
 
+printf '\nthe nightly restore test (restore-test.sh), as the report reads it\n'
+# -----------------------------------------------------------------------------
+expect "the newest archive FAILED its restore test" \
+  "does not restore" "rt_state=failed" "rt_detail=table public.users carries 2 rows in the dump and 1 after the restore"
+expect "a restore test that last passed over 36 h ago is not proof any more" \
+  "over 36 h ago" "rt_epoch=$((NOW - 40 * 3600))"
+expect "an unreadable restore-test result is a finding, not a silent pass" \
+  "unreadable" "rt_state=unreadable"
+if [ "$(verdict "$(facts_for 'rt_state=absent' 'rt_epoch=0' 'rt_archive=')")" = "0" ] &&
+  [[ "$(text_of "$(facts_for 'rt_state=absent' 'rt_epoch=0' 'rt_archive=')")" == *"restore test has never run"* ]]; then
+  pass "a restore test that never ran is a NOTICE (not red until the host schedules it), and says so"
+else
+  fail "an absent restore test was a finding, or passed silently"
+fi
+
 printf '\nthe nights of 2026-09-26 to 2026-09-30, shape by shape\n'
 # ═════════════════════════════════════════════════════════════════════════════
 expect "no archive since the scheduled run (09-26: backup.sh died before its tar)" \
@@ -157,11 +175,15 @@ expect "an unreadable restic password is the report being blind, not a pass" \
 printf '\nan archive a restore would find partial\n'
 # ═════════════════════════════════════════════════════════════════════════════
 expect "no Authentik dump while one is expected" "has no authentik_db.sql.gz" \
-  "members=MANIFEST.txt media_meta.tar.gz postgres_auth_db.sql.gz"
+  "members=MANIFEST.txt postgres_auth_db.sql.gz"
 expect "no Canari database dump" "has no postgres_auth_db.sql.gz" \
   "members=MANIFEST.txt authentik_db.sql.gz media_meta.tar.gz"
 expect "a dump without pg_dump's closing line" "the dump was cut" "incomplete=authentik_db.sql.gz"
-expect "a media_meta that does not decompress" "does not decompress" "media_meta_ok=no"
+if [ "$(verdict "$(facts_for 'members=MANIFEST.txt authentik_db.sql.gz postgres_auth_db.sql.gz')")" = "0" ]; then
+  pass "a NEW archive (no media_meta.tar.gz member) is whole: the legacy member is no longer wanted"
+else
+  fail "an archive without media_meta.tar.gz was reported as a finding"
+fi
 expect "an offsite copy of a different size" "one disk holds the only whole copy" "offsite_archive_size=1234"
 expect "an offsite copy absent" "one disk holds the only whole copy" "offsite_archive_size=absent"
 expect "an offsite host unreachable" "cannot be reached" "offsite_archive_size=unreachable"
@@ -217,6 +239,20 @@ if [ "$(cron_of '30 3 * * 1 cd /srv/canari && ./infrastructure/backup/backup.sh'
   pass "a weekly line is read as not daily"
 else
   fail "a weekly line was read as daily"
+fi
+
+# The shipped crontab template of the restore test: a daily line, after every archive of the night.
+TEMPLATE="$HERE/../../../infrastructure/backup/restore-test.crontab.example"
+if [ -r "$TEMPLATE" ]; then
+  RT_LINE="$(cron_of "$(cat "$TEMPLATE")" infrastructure/backup/restore-test.sh)"
+  RT_HOUR="$(printf '%s' "$RT_LINE" | awk '{print $2}')"
+  if [ -n "$RT_LINE" ] && [ "$(printf '%s' "$RT_LINE" | awk '{print $3}')" = yes ] && [ "${RT_HOUR:-0}" -ge 5 ] && [ "${RT_HOUR:-0}" -le 6 ]; then
+    pass "the restore-test crontab template is a daily line between 05:00 and 06:59, after the 04:15 archive ($RT_LINE)"
+  else
+    fail "the restore-test crontab template is not a daily line between 05:00 and 06:59: '$RT_LINE'"
+  fi
+else
+  fail "the restore-test crontab template is missing"
 fi
 CERCLE=le-cercle-backups/backup.sh
 if [ "$(cron_of "$TAB" "$CERCLE")" = "15 4 yes " ]; then

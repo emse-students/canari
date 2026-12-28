@@ -10,6 +10,8 @@ Goal: tap a message notification, be in the conversation, reply, killed or backg
 
 **Left**, ranked on [the page](../frontend/notification-to-conversation-latency.md#what-is-left-after-f9-to-f13-ranked-by-evidence-2026-10-12): the thread mount (~0.3 s of main thread, the same work as the salon-page mount of [community-open-budget](../frontend/community-open-budget.md)); the ~150-250 ms each request pays behind the edge; F6-F8 not built; a salon's stored page drawn before key-ready. F4 (no-PIN path as the expected one) is the owner's call; T1 (push to banner) needed the owner's own console secret and is dropped (2026-12-07 rule).
 
+**Built 2026-12-26:** the biometric flag and prompt cadence start beside the two gates of the Android cold start instead of after them (keystore and vault stay after the gates) ([page](../frontend/notification-to-conversation-latency.md#the-unlock-reads-run-beside-the-gates-2026-12-26-reading-owed)); the token refresh and the MLS init stay serialized on purpose (the init overlapped with the refresh needs the MLS deep review). The first cold tap of the next alpha reads `[UNLOCK_FACTS]` against `login-start`.
+
 **Not built 2026-12-24 (owed on the bench, prose, no reading entry):** the thread mount, F6-F8 and the stored-page-before-key-ready item each need the CDP instrument of the page and a signed-in phone run; the first cold-start tap of the next alpha on the Mi 9T is the measurement that ranks them.
 
 **Check:** the cold-start tap on the Mi 9T (`am start` of `fr.emse.canari://chat/<groupId>` on a killed app) and the iPhone, timings from the `[TAP #n]` lines and `[WORKSPACE-LOAD] community listing waits`, against the last alpha.
@@ -35,6 +37,10 @@ SQLite FTS5 is refused: it would hold every word in clear (charter principle 1; 
 After `[RESTORE] 207 conversation row(s) seeded` the page was busy for ~2.5 s (three responses logged in the SAME millisecond, 1-1.5 s silent gaps). The request fan-out of that boot is fixed ([cold-start](../frontend/cold-start.md#a-boot-asks-for-ids-in-many-turns-one-round-in-flight-per-kind-2026-12-20)); the stall is NOT, because it needs a profile of a real large account. `[LONGTASK]` lines now carry it. **Exit:** once the stall is found and fixed, remove `utils/longTaskWatch.ts` (and its `+layout.svelte` line) or raise its threshold; it is a probe, not a permanent log source.
 
 **Not built 2026-12-24:** the culprit is found only by a profile of a real large account; nothing to chunk before it.
+
+**Built 2026-12-27:** the probe also emits `[LONGTASK] slow frame ...` with the longest scripts of the frame (long-animation-frame attribution, [cold-start](../frontend/cold-start.md#a-boot-asks-for-ids-in-many-turns-one-round-in-flight-per-kind-2026-12-20)), so the culprit is named by the log itself.
+
+**Built 2026-12-27 (second half):** the slow-frame line also splits the frame into scripts, render and style-and-layout time and names a script by its char position in a minified chunk.
 
 **Next:** read `[LONGTASK]` against `[RESTORE]` on the next large-account web log (Chromium), then chunk the culprit (candidates: 207 row sets and tile mounts, the boot drain through the in-page MLS WASM, the 11.4 MB state load). Also: 49 expired key packages sit in that state (MLS area).
 

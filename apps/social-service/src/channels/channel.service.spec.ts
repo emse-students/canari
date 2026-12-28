@@ -2712,6 +2712,9 @@ describe('ChannelService security hardening', () => {
       expect(fetchMock).toHaveBeenCalledTimes(1);
       const payload = JSON.parse(fetchMock.mock.calls[0][1].body);
       expect(payload.userId).toBe('u1');
+      // A read draws nothing, so the salon's name never leaves: a neutral title, never a refusal.
+      expect(payload.title).toBe('Canari');
+      expect(JSON.stringify(payload)).not.toContain('general');
       expect(payload.data).toMatchObject({
         type: 'channel_read',
         channelId: 'ch1',

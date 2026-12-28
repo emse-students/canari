@@ -13,6 +13,7 @@
     submitPublicForm,
     uploadPublicFormFile,
     PublicFormUnavailableError,
+    type FormItem,
     type PublicForm,
     type UploadedAnswerFile,
   } from '$lib/forms/api';
@@ -40,6 +41,16 @@
     optionModifierOf,
   } from '$lib/forms/fillPricing';
   import { appliedTierLabels, isProductGrid } from '$lib/forms/productGridFill';
+  import {
+    earlyBirdPercentNow,
+    partyPayload,
+    partyReady,
+    partyTotal,
+    seatsAllowed,
+    SOLO,
+    type Party,
+  } from '$lib/forms/seats';
+  import SeatsPicker from '$lib/components/forms/SeatsPicker.svelte';
   import { formSubmitRefusalMessage } from '$lib/forms/answerBounds';
   import { isOptionFull, OPTION_FULL } from '$lib/forms/optionQuota';
   import { refusalCode } from '$lib/utils/apiRefusal';
@@ -47,6 +58,7 @@
   import { formatFormOpensAt } from '$lib/posts/postComposerDraft';
   import FormHeader from '$lib/components/forms/FormHeader.svelte';
   import FormQuestion from '$lib/components/forms/FormQuestion.svelte';
+  import { isGuestMenu, seatLabelsOf } from '$lib/forms/guestMenu';
   import FormBlock from '$lib/components/forms/FormBlock.svelte';
   import { isFormBlock, questionNumbers } from '$lib/forms/formBlocks';
   import FormPager from '$lib/components/forms/FormPager.svelte';
@@ -221,7 +233,20 @@
   const loginHref = $derived(
     `${resolve('/login')}?returnTo=${encodeURIComponent(`/forms/${formId}`)}`
   );
-  const total = $derived(form ? price.total : 0);
+  /** The seats this answer takes and the guests' names (G-SEATS). */
+  let party = $state<Party>(SOLO);
+  /** The seat labels of a menu-per-guest question (`guestMenu.ts`): the party being typed. */
+  function seatLabelsFor(item: FormItem): string[] | undefined {
+    if (!isGuestMenu(item)) return undefined;
+    return seatLabelsOf(party.seats, party.names, {
+      you: m.form_guest_menu_you(),
+      guest: (n) => m.form_seats_guest_label({ n }),
+    });
+  }
+  const seatsMax = $derived(form ? seatsAllowed(form) : 1);
+  /** The early-bird percent shown now (a display; the server judges the send on its own clock). */
+  const earlyBirdNow = $derived(form ? earlyBirdPercentNow(form, Date.now()) : null);
+  const total = $derived(form ? partyTotal(price.total, party.seats, earlyBirdNow) : 0);
   const paysOnline = $derived(
     total > 0 && !(form?.allowCashPayment && paymentMethodChoice === 'cash')
   );
@@ -302,6 +327,11 @@
         ?.scrollIntoView({ block: 'center', behavior: scrollBehavior() });
       return;
     }
+    if (!partyReady(party)) {
+      Log.d('PublicForm', 'submit held: a guest has no name');
+      error = m.form_seats_names_missing();
+      return;
+    }
     // The promo and formation, status and campus the creator asked, said on their own fields.
     const declaredMissing = firstDeclaredProblem(askedDeclared, declared);
     if (declaredMissing) {
@@ -330,6 +360,7 @@
         fileClaims: claimsOfAnswer(answers),
         website: honeypot,
         ...guestIdentityPayload(askedFields, guestIdentity),
+        ...partyPayload(party),
         ...declaredPayload(askedDeclared, declared),
         ...(payerEmail ? { payerEmail } : {}),
         ...(total > 0 && form.allowCashPayment ? { paymentMethod: paymentMethodChoice } : {}),
@@ -544,6 +575,7 @@
                   optionClosed={(option) =>
                     !!option.id && price.unavailableOptionIds.has(option.id)}
                   optionFull={(option) => isOptionFull(form?.fullOptions, item.id, option.id)}
+                  seatLabels={seatLabelsFor(item)}
                   error={questionError(item)}
                   fileRetentionDays={form.fileRetentionDays}
                   fileMaxBytes={GUEST_FILE_MAX_BYTES}
@@ -599,6 +631,18 @@
           anonymous={form.anonymous ?? false}
           disabled={isNotOpenYet || isClosed || form.formFull || submitting}
         />
+
+        {#if seatsMax > 1}
+          <SeatsPicker max={seatsMax} bind:party disabled={submitting} />
+        {/if}
+        {#if earlyBirdNow != null && form.earlyBirdEndsAt}
+          <p class="text-text-muted text-xs" data-testid="early-bird-note">
+            {m.form_early_bird_note({
+              percent: earlyBirdNow,
+              date: new Date(form.earlyBirdEndsAt).toLocaleString(),
+            })}
+          </p>
+        {/if}
 
         {#if total > 0 && form.allowCashPayment && !cashOnly}
           <PaymentMethodChoice bind:method={paymentMethodChoice} />

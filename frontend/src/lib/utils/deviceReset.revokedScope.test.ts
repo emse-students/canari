@@ -12,6 +12,9 @@ const invokeMock = vi.fn(async (cmd: string, _args?: Record<string, unknown>) =>
   }
   return undefined;
 });
+vi.mock('$lib/utils/tauriInvoke', () => ({
+  invokeNative: (cmd: string, args?: Record<string, unknown>) => invokeMock(cmd, args),
+}));
 vi.mock('@tauri-apps/api/core', () => ({
   invoke: (cmd: string, args?: Record<string, unknown>) => invokeMock(cmd, args),
 }));

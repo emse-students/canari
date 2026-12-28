@@ -39,6 +39,18 @@ export const BOOKINGS_TARGET = 'bookings';
 export const ACTIVITY_TARGET = 'activity';
 
 /**
+ * The `target` naming the MiGallery "new photos" push's tap, and the deep-link host for it: the app
+ * opens `/ecosystem/migallery?dest=/mes-photos`, which opens the site signed in through the sign-in
+ * handoff. A typed target, from a closed set - the site and the path are written HERE, never taken
+ * from a payload. A build that predates the host lands on the notifications list (unknown-host
+ * branch), where the row is; the Android manifest and `tauri.conf.json` declare the host.
+ */
+export const GALLERY_TAP_TARGET = 'ecosystem';
+
+/** The link {@link GALLERY_TAP_TARGET} writes: MiGallery's "mes photos", `dest` URL-encoded. */
+export const GALLERY_TAP_LINK = 'fr.emse.canari://ecosystem/migallery?dest=%2Fmes-photos';
+
+/**
  * The `target`s naming the three global-admin queues a notice announces an item in (owner, 2026-11-18),
  * and the deep-link hosts for them: the profile corrections (`/admin/profile-corrections`), the
  * moderation reports (`/admin/moderation`) and the Alumni duplicates (`/admin/alumni-duplicates`). Floored at the build that owns the hosts, so no
@@ -131,6 +143,8 @@ export function socialDeepLink(data: Record<string, string>): string {
   if (data.target === ACTIVITY_TARGET) {
     return `fr.emse.canari://${ACTIVITY_TARGET}`;
   }
+  // The MiGallery new-photos push: a fixed link (site and path written here, never the payload's).
+  if (data.target === GALLERY_TAP_TARGET) return GALLERY_TAP_LINK;
   const postId = data.postId;
   if (postId) {
     const post = `fr.emse.canari://post/${encodeURIComponent(postId)}`;

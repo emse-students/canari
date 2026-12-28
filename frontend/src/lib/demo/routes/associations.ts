@@ -24,6 +24,11 @@ get<Association[]>('/api/associations', () => DEMO_ASSOCIATIONS);
 get<Association | undefined>('/api/associations/slug/:slug', (_req, { slug }) =>
   DEMO_ASSOCIATIONS.find((a) => a.slug === slug)
 );
+get('/api/associations/slug/:slug/page', (_req, { slug }) => {
+  const association = DEMO_ASSOCIATIONS.find((a) => a.slug === slug);
+  if (!association) return undefined;
+  return { association, members: [], products: [], partnerships: [], following: true };
+});
 get('/api/associations/:id/members', () => []);
 get('/api/associations/:id/follow-status', () => ({ following: true }));
 get('/api/posts/published-by', ({ query }) =>

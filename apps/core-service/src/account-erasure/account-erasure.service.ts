@@ -70,7 +70,12 @@ interface ClaimedJob {
  */
 export interface ErasureSuccessor {
   userId: string;
-  mergeId: string;
+  /**
+   * The merge naming it, whose row is locked. NULL only for a restore replay: the restored database
+   * may not hold a merge completed after the archive, so the target's own live `users` row (under
+   * its erasure lock) is what is read instead.
+   */
+  mergeId: string | null;
 }
 
 /** Where a subject's erasure stands, as the sign-in refusal needs it. */
@@ -134,8 +139,8 @@ export class AccountErasureService implements OnModuleInit, OnModuleDestroy {
    * row for update first (`alumni_merges_lock`) and clears every successor naming it
    * (`account_erasure_successor`): the target erased first, no successor is written; after, it is
    * cleared from every job not yet sent. NOT covered: a social call already in flight with the
-   * successor when the target's erasure commits, and a restore replay, which carries none
-   * (docs/wiki/backlog.d/backups-retention-and-gdpr.md).
+   * successor when the target's erasure commits (docs/wiki/backlog.d/backups-retention-and-gdpr.md).
+   * A restore replay carries the successor the journal recorded ({@link ErasureSuccessor.mergeId} null).
    */
   async requestErasure(subjectId: string, successor?: ErasureSuccessor): Promise<void> {
     const who = subjectId.slice(0, 8);
@@ -185,6 +190,29 @@ export class AccountErasureService implements OnModuleInit, OnModuleDestroy {
     successor: ErasureSuccessor,
     who: string
   ): Promise<string | null> {
+    if (successor.mergeId === null) {
+      // A restore replay (the journal carried the successor): the target's erasure holds its
+      // subject lock to its commit and clears every successor naming it as it goes, so taking that
+      // lock here means either its users row is already gone (no successor), or it commits after
+      // this job exists and clears it.
+      // LOCK ORDER: the caller already holds the duplicate's subject lock, and this takes the
+      // target's (dup, then target). A deadlock needs the target's erasure to hold its own lock
+      // and wait for the duplicate's, which no erasure path does (an erasure locks only its own
+      // subject, then clears rows naming it); were one to occur, Postgres aborts one transaction
+      // and the job retries, so it cannot wedge.
+      await lockSubject(manager, successor.userId);
+      const live = (await manager.query(`SELECT 1 FROM users WHERE id = $1`, [
+        successor.userId,
+      ])) as unknown[];
+      if (live.length === 0) {
+        this.logger.warn(
+          `[ERASURE] user=${who}: the replayed successor has no live account - no successor, the ` +
+            'owed Le Cercle top-ups are anonymised with the rest'
+        );
+        return null;
+      }
+      return successor.userId;
+    }
     const [merge] = (await manager.query(
       `SELECT "targetUuid" FROM alumni_merges WHERE id = $1 FOR SHARE`,
       [successor.mergeId]
@@ -255,10 +283,26 @@ export class AccountErasureService implements OnModuleInit, OnModuleDestroy {
          FROM account_erasure_jobs WHERE "completedAt" IS NULL
         GROUP BY "subjectId" ORDER BY "subjectId"`
     )) as Array<{ subjectId: string; requestedAt: Date | string }>;
+    // The successors of Alumni duplicates (D52), keyed by the digest of the duplicate: a replay that
+    // re-erases it must move its owed top-ups to the same target. Completed jobs keep their
+    // successorId, so one query reads both states.
+    const successors = (
+      (await this.dataSource.query(
+        `SELECT "subjectId", "completedAt" IS NOT NULL AS done, "successorId"
+           FROM account_erasure_jobs
+          WHERE service = 'social' AND "successorId" IS NOT NULL
+          ORDER BY "subjectId"`
+      )) as Array<{ subjectId: string; done: boolean; successorId: string }>
+    ).map((r) => ({
+      digest: r.done ? r.subjectId : subjectDigest(r.subjectId),
+      successorId: r.successorId,
+    }));
     this.logger.log(
-      `[ERASURE] journal exported for a restore: completed=${completed.length} pending=${pending.length}`
+      `[ERASURE] journal exported for a restore: completed=${completed.length} ` +
+        `pending=${pending.length} successors=${successors.length}`
     );
     return {
+      successors,
       completed: completed.map((r) => ({
         digest: r.digest,
         requestedAt: new Date(r.requestedAt).toISOString(),
@@ -318,7 +362,17 @@ export class AccountErasureService implements OnModuleInit, OnModuleDestroy {
       this.logger.log(
         `[ERASURE] replay erases user=${c.subjectId.slice(0, 8)} again (requested ${c.requestedBefore})`
       );
-      await this.requestErasure(c.subjectId);
+      const successorId = c.successorId;
+      if (successorId) {
+        this.logger.log(
+          `[ERASURE] replay of user=${c.subjectId.slice(0, 8)} moves its owed top-ups to ` +
+            `successor=${successorId.slice(0, 8)}`
+        );
+      }
+      await this.requestErasure(
+        c.subjectId,
+        successorId ? { userId: successorId, mergeId: null } : undefined
+      );
       replayed++;
     }
     this.logger.log(

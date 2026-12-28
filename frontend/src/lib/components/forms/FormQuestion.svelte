@@ -28,6 +28,7 @@
   import { questionImageAlt } from '$lib/forms/questionImage';
   import ProfileBioMarkdown from '$lib/components/profile/ProfileBioMarkdown.svelte';
   import { ANSWER_MAX_TEXT_LENGTH } from '$lib/forms/answerBounds';
+  import { isGuestMenu, resizeGuestMenu } from '$lib/forms/guestMenu';
 
   /**
    * ONE QUESTION OF A FORM BEING FILLED IN - its card, its label and the input its type calls for.
@@ -59,6 +60,12 @@
     optionClosed?: (opt: FormOption) => boolean;
     /** Whether this option has no place left (G-QUOTA): shut and badged "Complet". Defaults to never. */
     optionFull?: (opt: FormOption) => boolean;
+    /**
+     * The seats of the answer, one label each (the respondent, then the guests): a question marked
+     * `quotaPerGuest` then draws ONE pick per seat and `value` is the list of them (`guestMenu.ts`).
+     * Absent: the question is answered once for the whole party, as any single choice.
+     */
+    seatLabels?: string[];
     /** Days a FILE question's file is kept after the answer, said under the picker. */
     fileRetentionDays?: number;
     /** Told whenever a FILE question starts or stops uploading, so the page can hold the send. */
@@ -97,6 +104,7 @@
     optionModifier = (_item, opt) => opt.priceModifier,
     optionClosed = () => false,
     optionFull = () => false,
+    seatLabels,
     fileRetentionDays = FILE_RETENTION_DEFAULT_DAYS,
     onUploadingChange,
     uploadFile = (itemId, file, transport) => uploadFormAnswerFile(formId, itemId, file, transport),
@@ -214,6 +222,20 @@
     pickedName = null;
     fileError = null;
   }
+
+  /** A menu per guest: one pick per seat, the answer a list kept as long as the seats. */
+  const perGuest = $derived(isGuestMenu(item) && seatLabels !== undefined);
+  $effect(() => {
+    if (!perGuest || !seatLabels) return;
+    const next = resizeGuestMenu(value, seatLabels.length);
+    if (JSON.stringify(next) !== JSON.stringify(value)) {
+      Log.d(
+        'FormQuestion',
+        `question ${item.id}: menu per guest resized to ${next.length} seat(s)`
+      );
+      value = next;
+    }
+  });
 
   /** A closed combination or a full option: shut either way. */
   const shut = (opt: FormOption) => optionClosed(opt) || optionFull(opt);
@@ -420,6 +442,24 @@
         max: ANSWER_MAX_TEXT_LENGTH,
       })}
     </p>
+  {:else if perGuest && seatLabels}
+    <div class="space-y-3" data-testid="guest-menu">
+      {#each seatLabels as seatLabel, seat (seat)}
+        <Picker
+          value={Array.isArray(value) ? (value[seat] ?? '') : ''}
+          options={dropdownOptions()}
+          label={m.form_guest_menu_for({ name: seatLabel })}
+          placeholder={m.form_view_select_placeholder()}
+          {disabled}
+          triggerClass="border-cn-border text-text-main bg-cn-bg focus-visible:border-accent-icon flex w-full items-center justify-between gap-2 rounded-2xl border-2 px-4 py-3 text-left text-sm transition-all outline-none focus-visible:shadow-[0_0_0_4px_rgba(250,204,21,0.12)] disabled:opacity-50"
+          onValueChange={(v) => {
+            const next = resizeGuestMenu(value, seatLabels.length);
+            next[seat] = v;
+            value = next;
+          }}
+        />
+      {/each}
+    </div>
   {:else if item.type === 'dropdown' || item.type === 'single'}
     <Picker
       value={value ?? ''}

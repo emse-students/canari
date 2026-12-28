@@ -166,6 +166,11 @@ jobs:
           DEV_ACCESS_TOKEN_PUBLIC_KEY: ${{ secrets.DEV_ACCESS_TOKEN_PUBLIC_KEY }}
           DEV_ACCESS_TOKEN_SIGNING_KEY: ${{ secrets.DEV_ACCESS_TOKEN_SIGNING_KEY }}
           DEV_ACCESS_TOKEN_LEGACY_HS256_UNTIL: ${{ secrets.DEV_ACCESS_TOKEN_LEGACY_HS256_UNTIL }}
+          # The derived keys' OWN secrets, dev's own values: see serve-prod.yml.
+          DEV_CANAQUIZ_GUEST_TOKEN_SECRET: ${{ secrets.DEV_CANAQUIZ_GUEST_TOKEN_SECRET }}
+          DEV_MEDIA_ERASED_OWNER_SECRET: ${{ secrets.DEV_MEDIA_ERASED_OWNER_SECRET }}
+          DEV_USAGE_KEY_SECRET: ${{ secrets.DEV_USAGE_KEY_SECRET }}
+          DEV_VSS_WORK_SECRET: ${{ secrets.DEV_VSS_WORK_SECRET }}
           DEV_AUTHENTIK_URL: ${{ secrets.DEV_AUTHENTIK_URL }}
           DEV_AUTHENTIK_CLIENT_ID: ${{ secrets.DEV_AUTHENTIK_CLIENT_ID }}
           DEV_AUTHENTIK_CLIENT_SECRET: ${{ secrets.DEV_AUTHENTIK_CLIENT_SECRET }}
@@ -201,16 +206,14 @@ jobs:
           DEV_GOOGLE_SAFE_BROWSING_API_KEY: ${{ secrets.DEV_GOOGLE_SAFE_BROWSING_API_KEY }}
           DEV_KLIPY_API_KEY: ${{ secrets.DEV_KLIPY_API_KEY }}
           DEV_ANDROID_APP_LINK_SHA256: ${{ secrets.DEV_ANDROID_APP_LINK_SHA256 }}
+          # A feature switch, a GitHub VARIABLE of this environment (var: row; unset = off), bare name in both estates.
+          PUSH_DEVICE_COMPOSED_TITLES: ${{ vars.PUSH_DEVICE_COMPOSED_TITLES }}
           DEV_ANDROID_UPLOAD_KEY_SHA256: ${{ secrets.DEV_ANDROID_UPLOAD_KEY_SHA256 }}
           DEV_SERVICE_ACCOUNT_USER_ID: ${{ secrets.DEV_SERVICE_ACCOUNT_USER_ID }}
           # Push, iOS half. Available on dev on purpose: what stops a test notification reaching a
           # real member is the copy's `TRUNCATE TABLE push_token`, not an absent key, so a dev estate
           # can only reach a phone that has itself signed into dev. Absent, iOS falls back to an FCM
           # banner and the deploy says so.
-          # Lydia's HOMOLOGATION pair (their sandbox), so a Lydia onboarding or checkout can be tried
-          # on dev. `LYDIA_ENV=homologation` is pinned in docker-compose.dev.yml, not read from here.
-          DEV_LYDIA_PROVIDER_TOKEN: ${{ secrets.DEV_LYDIA_PROVIDER_TOKEN }}
-          DEV_LYDIA_PROVIDER_PRIVATE_TOKEN: ${{ secrets.DEV_LYDIA_PROVIDER_PRIVATE_TOKEN }}
           # Encrypts the Business keys managers enter on dev. Dev's OWN value: the copy of
           # production's rows then holds keys dev cannot open, by design.
           DEV_LYDIA_KEY_ENCRYPTION_SECRET: ${{ secrets.DEV_LYDIA_KEY_ENCRYPTION_SECRET }}

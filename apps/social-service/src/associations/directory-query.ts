@@ -1,6 +1,6 @@
 import { BadRequestException } from '@nestjs/common';
 import { assertAgendaSignature } from './agenda-signature';
-import { SPACE_CAMPUSES, SPACE_FORMATIONS } from '../spaces/space.entity';
+import { hasCampus, hasFormation, type Grid } from '../grid/grid';
 import type { SpaceCampus, SpaceFormation } from '../spaces/space.entity';
 import { associationRefusal } from '../common/association-refusal-codes';
 
@@ -35,7 +35,7 @@ export interface RawDirectoryQuery {
  * `scope`, `campus` and `formation` are new and REFUSE an unknown value with a 400, so a typo never
  * silently widens or empties the answer.
  */
-export function parseDirectoryQuery(raw: RawDirectoryQuery): DirectoryQuery {
+export function parseDirectoryQuery(raw: RawDirectoryQuery, grid: Grid): DirectoryQuery {
   const type =
     raw.type === 'association' || raw.type === 'list' || raw.type === 'institution'
       ? raw.type
@@ -46,7 +46,7 @@ export function parseDirectoryQuery(raw: RawDirectoryQuery): DirectoryQuery {
       associationRefusal('DIRECTORY_SCOPE_UNKNOWN', `Unknown scope: ${scope}`)
     );
   }
-  const { campus, formation } = parseSpaceSelection(raw);
+  const { campus, formation } = parseSpaceSelection(raw, grid);
   return { type, scope, campus, formation };
 }
 
@@ -57,19 +57,22 @@ export interface SpaceSelection {
 }
 
 /**
- * Parses `?campus=` / `?formation=` (D4/D6 values), shared by the directory's map filter and the
+ * Parses `?campus=` / `?formation=` (slugs of the grid), shared by the directory's map filter and the
  * anonymous agenda's selection (D40). An unknown value is a 400: a feed URL is saved once by a
  * calendar app, so a typo must fail where it is typed and never silently widen or empty it.
  */
-export function parseSpaceSelection(raw: { campus?: string; formation?: string }): SpaceSelection {
+export function parseSpaceSelection(
+  raw: { campus?: string; formation?: string },
+  grid: Grid
+): SpaceSelection {
   const campus = raw.campus?.trim() || null;
-  if (campus !== null && !(SPACE_CAMPUSES as readonly string[]).includes(campus)) {
+  if (campus !== null && !hasCampus(grid, campus)) {
     throw new BadRequestException(
       associationRefusal('DIRECTORY_CAMPUS_UNKNOWN', `Unknown campus: ${campus}`)
     );
   }
   const formation = raw.formation?.trim() || null;
-  if (formation !== null && !(SPACE_FORMATIONS as readonly string[]).includes(formation)) {
+  if (formation !== null && !hasFormation(grid, formation)) {
     throw new BadRequestException(
       associationRefusal('DIRECTORY_FORMATION_UNKNOWN', `Unknown formation: ${formation}`)
     );

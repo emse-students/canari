@@ -16,7 +16,7 @@ import { readFileSync } from 'node:fs';
 import { handleError } from '$lib/server/handleError';
 import { preloadableAsset } from '$lib/server/preload';
 import { WASM_PRELOAD_MARKER, renderWasmPreloadMeta } from '$lib/server/wasmPreload';
-import { MLS_DEVICE_ID_PREFIX } from '$lib/mls-client/wasmPrefetch';
+import { MLS_DEVICE_ID_PREFIX } from '$lib/mls-client/mlsDeviceIdPrefix';
 import { SITE } from '$lib/seo/site';
 import { inlineScripts } from '$lib/security/cspPolicy.js';
 

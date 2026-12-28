@@ -6,8 +6,9 @@ import type { SpaceCampus, SpaceFormation } from './space.entity';
 /**
  * WHO SEES WHAT, STATED ONCE: the readers of spaces (WP6b, docs/wiki/profiles-and-access.md).
  *
- * A reader's SPACES are the formation x campus pairs whose formation is one of their cursus
- * formations and whose campus is their campus (D16). No campus or no cursus is no space at all.
+ * A reader's SPACES are the formation x campus pairs that are COUPLES of their cursus: each entry
+ * names a formation and a campus (D16, D6 amended 2026-12-24: a person may hold several couples, on
+ * different campuses). An entry with no campus, or a couple that is not a space, opens nothing.
  * Every server read that serves a post, an event or an announcement asks the SQL below, and the
  * pure `readerSpaces` is its twin - `reader-spaces.integration.spec.ts` runs both against a real
  * PostgreSQL and fails the day they disagree.
@@ -39,7 +40,7 @@ export interface ReaderProfile {
   /** The reader's id, when known: a review account has no space, whatever its profile. */
   id?: string;
   campus: string | null;
-  /** jsonb `[{formation, promo}]`; anything that is not an array is no cursus. */
+  /** jsonb `[{formation, promo, campus}]`; anything that is not an array is no cursus. */
   cursus: unknown;
 }
 
@@ -85,15 +86,23 @@ export function isStaffProfile(user: StaffProfile): boolean {
  */
 export function readerSpaces(user: ReaderProfile, spaces: readonly SpacePair[]): SpacePair[] {
   if (isInReviewCohort(user.id)) return [];
-  if (!user.campus || !Array.isArray(user.cursus)) return [];
-  const formations = new Set(
-    (user.cursus as unknown[])
-      .map((entry) =>
-        entry && typeof entry === 'object' ? (entry as { formation?: unknown }).formation : null
-      )
-      .filter((f): f is string => typeof f === 'string')
-  );
-  return spaces.filter((s) => s.campus === user.campus && formations.has(s.formation));
+  if (!Array.isArray(user.cursus)) return [];
+  // D6 AMENDED (owner, 2026-12-24): a person holds SEVERAL couples, each cursus entry carrying its
+  // own campus (ISMIN Gardanne AND ICM Saint-Etienne, a change of campus mid-schooling). Their spaces
+  // are the set of those couples. An entry that carries NO campus is a LEGACY entry (stored before
+  // migration core-053 and not re-copied by a sign-in since): it takes the account's `campus`, as
+  // every entry did until then (`legacy-compatibility.md`). It goes with that shim.
+  const couples = new Set<string>();
+  for (const entry of user.cursus as unknown[]) {
+    const e = entry && typeof entry === 'object' ? (entry as Record<string, unknown>) : {};
+    if (typeof e.formation !== 'string') continue;
+    // ONLY an ABSENT `campus` key is legacy. An entry that carries the key with null (or anything but a
+    // string) says "no campus": it opens no space, exactly as `isReaderSpaceSql`'s `!exists(@.campus)`
+    // reads it (the two used to disagree: a null took the account's campus here and nothing there).
+    const campus = 'campus' in e ? (typeof e.campus === 'string' ? e.campus : null) : user.campus;
+    if (campus) couples.add(`${e.formation}|${campus}`);
+  }
+  return spaces.filter((s) => couples.has(`${s.formation}|${s.campus}`));
 }
 
 /**
@@ -112,13 +121,37 @@ export function campusWideReaderCampus(user: StaffProfile): string | null {
 // row) and uses its own inner aliases, each distinct, so nesting never shadows a name.
 
 /**
- * Space row `space` is one of user row `user`'s spaces. Containment (`@>`) rather than
+ * Space row `space` is one of user row `user`'s spaces: a COUPLE of the cursus - an entry naming the
+ * space's formation AND campus (D6 amended 2026-12-24: several couples per person) - or, for a LEGACY
+ * entry with no `campus` key (shim, removed with migration core-053's last stragglers: its rate is the
+ * query in `legacy-compatibility.md`), the formation on the account's own campus. Containment (`@>`) rather than
  * `jsonb_array_elements`: a malformed `cursus` (not an array) simply contains nothing, where the
  * function would raise and take every reader's query down with one bad row. A review account has
  * none (`review-cohort.ts`).
  */
 export function isReaderSpaceSql(space: string, user: string): string {
-  return `(${space}.campus = ${user}.campus AND ${user}.cursus @> jsonb_build_array(jsonb_build_object('formation', ${space}.formation)) AND NOT ${inReviewCohortSql(`${user}.id`)})`;
+  return `((${user}.cursus @> jsonb_build_array(jsonb_build_object('formation', ${space}.formation, 'campus', ${space}.campus))
+      OR (${user}.campus = ${space}.campus
+          AND jsonb_typeof(${user}.cursus) = 'array'
+          AND jsonb_path_exists(${user}.cursus, '$[*] ? (@.formation == $f && !exists(@.campus))', jsonb_build_object('f', ${space}.formation))))
+    AND NOT ${inReviewCohortSql(`${user}.id`)})`;
+}
+
+/**
+ * User row `user` HOLDS the couple (`formation`, `campus`) - SQL expressions - in the sense
+ * {@link isReaderSpaceSql} gives a space: a cursus entry naming the formation whose own `campus` is the
+ * campus, or, for a LEGACY entry with no `campus` key, the account's `campus`. An entry that carries
+ * `campus: null` holds nothing. The COLD-PATH twin of {@link isReaderSpaceSql} (`jsonb_array_elements`,
+ * fine for an admin's count, too heavy for a feed query): the grid's counters, the removal dialog and the
+ * held migration 248's gate all ask THIS, and `reader-spaces.integration.spec.ts` holds the two together
+ * on every shape a cursus can have. A cursus that is not an array holds nothing.
+ */
+export function holdsCoupleSql(user: string, formation: string, campus: string): string {
+  return `EXISTS (SELECT 1 FROM jsonb_array_elements(
+      CASE WHEN jsonb_typeof(${user}.cursus) = 'array' THEN ${user}.cursus ELSE '[]'::jsonb END) hc_entry(value)
+    WHERE jsonb_typeof(hc_entry.value) = 'object'
+      AND hc_entry.value ->> 'formation' = ${formation}
+      AND CASE WHEN hc_entry.value ? 'campus' THEN hc_entry.value ->> 'campus' ELSE ${user}.campus END = ${campus})`;
 }
 
 /**
@@ -236,6 +269,12 @@ export interface ReadOpts {
    * ({@link SpaceFilter}). Only for a post's OWN association: a republisher reaches its own readers.
    */
   spaceFilter?: SpaceFilter;
+  /**
+   * Add the institution staff-by-campus disjunct ({@link institutionStaffCampusReachesAssociationSql}):
+   * set by the READ paths of an institution's association-level surfaces (directory, shop,
+   * partnerships, bookings, lives), never by who-is-notified or who-is-suggested callers.
+   */
+  institutionStaffCampus?: boolean;
 }
 
 /**
@@ -262,7 +301,30 @@ export function associationVisibleToUserSql(
   const grant = opts.readGrants
     ? `\n    OR ${opts.grantGuard ? `(${opts.grantGuard} AND ${grantDoor})` : grantDoor}`
     : '';
-  return `(${isMemberSql(association, user)} OR ${associationRulesReachUserSql(association, user, opts.spaceFilter)}${grant})`;
+  const staff = opts.institutionStaffCampus
+    ? `\n    OR ${institutionStaffCampusReachesAssociationSql(association, user)}`
+    : '';
+  return `(${isMemberSql(association, user)} OR ${associationRulesReachUserSql(association, user, opts.spaceFilter)}${grant}${staff})`;
+}
+
+/**
+ * THE STAFF-BY-CAMPUS DOOR OF AN INSTITUTION AS A WHOLE (owner, 2026-11-19: "Oui, par campus"):
+ * association row `association` is an INSTITUTION, user row `user` is staff of a campus
+ * ({@link isCampusStaffSql}), and one of the institution's own audience rules reaches a space on that
+ * campus. It opens the association-level surfaces (shop, partnerships, directory, lives) that the
+ * per-item door ({@link institutionReachStaffCampusDoorSql}, posts and events) does not cover. The
+ * same campus test as that door, over the rules instead of an item's ticked spaces; an ordinary
+ * association is never touched (`type = 'institution'`), and it shrinks with the institution's rules.
+ */
+export function institutionStaffCampusReachesAssociationSql(
+  association: string,
+  user: string
+): string {
+  return `(${isCampusStaffSql(user)} AND EXISTS (SELECT 1 FROM associations isc_inst
+    JOIN association_audiences isc_rule ON isc_rule."associationId" = isc_inst.id
+    JOIN spaces isc_space ON ${ruleReachesSpaceSql('isc_rule', 'isc_space')}
+    WHERE isc_inst.id = ${association} AND isc_inst.type = 'institution'
+      AND isc_space.campus = ${user}.campus))`;
 }
 
 /**
@@ -1156,7 +1218,7 @@ export function liveVisibleToUserSql(
       OR ${acceptedFollowerOfAuthorSql(`${live}."broadcasterId"`, user)}`;
   return `(${live}."broadcasterId" = ${user}.id${cohortClause}
     OR (${live}."associationId" IS NULL AND (${sharesSpaceWithAuthorSql(`${live}."broadcasterId"`, user)}${followerClause}))
-    OR (${live}."associationId" IS NOT NULL AND ${associationVisibleToUserSql(`${live}."associationId"`, user, { readGrants: opts.readGrants })}))`;
+    OR (${live}."associationId" IS NOT NULL AND ${associationVisibleToUserSql(`${live}."associationId"`, user, { readGrants: opts.readGrants, institutionStaffCampus: opts.institutionStaffCampus })}))`;
 }
 
 /**
@@ -1169,7 +1231,7 @@ export function liveVisibleToViewerSql(
   viewer: string,
   opts: { adminSeesCohort?: boolean } = {}
 ): string {
-  return `EXISTS (SELECT 1 FROM users vis_viewer WHERE vis_viewer.id = ${viewer} AND ${liveVisibleToUserSql(live, 'vis_viewer', { readGrants: true, ...opts })})`;
+  return `EXISTS (SELECT 1 FROM users vis_viewer WHERE vis_viewer.id = ${viewer} AND ${liveVisibleToUserSql(live, 'vis_viewer', { readGrants: true, institutionStaffCampus: true, ...opts })})`;
 }
 
 /**
@@ -1181,7 +1243,7 @@ export function liveVisibleToViewerSql(
  * notified, who is suggested an association - asks {@link associationVisibleToUserSql}, plain.
  */
 export function associationVisibleToViewerSql(association: string, viewer: string): string {
-  return `EXISTS (SELECT 1 FROM users vis_viewer WHERE vis_viewer.id = ${viewer} AND ${associationVisibleToUserSql(association, 'vis_viewer', { readGrants: true })})`;
+  return `EXISTS (SELECT 1 FROM users vis_viewer WHERE vis_viewer.id = ${viewer} AND ${associationVisibleToUserSql(association, 'vis_viewer', { readGrants: true, institutionStaffCampus: true })})`;
 }
 
 /**

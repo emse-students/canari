@@ -33,11 +33,9 @@
  * gamble.
  */
 
-import { ACCOUNT_KEY } from '$lib/utils/accountLocalKeys';
+import { MLS_DEVICE_ID_PREFIX } from '$lib/mls-client/mlsDeviceIdPrefix';
+import { guardedStorageRead } from '$lib/utils/browserStorage';
 import { swallowed } from '$lib/utils/swallowed';
-
-/** The prefix `BaseMlsService.resolveDeviceId` stores an enrolled device id under, per user. */
-export const MLS_DEVICE_ID_PREFIX = ACCOUNT_KEY.deviceId('');
 
 /**
  * Whether this browser profile has ever enrolled an MLS device, and therefore will need the WASM.
@@ -71,14 +69,15 @@ export function browserHasEnrolledMlsDevice(storage: Pick<Storage, 'length' | 'k
  * failure. Reporting it twice would put a message on screen for a request nobody was waiting on.
  */
 export function prefetchMlsWasmAtBoot(): void {
-  let enrolled = false;
-  try {
-    enrolled = browserHasEnrolledMlsDevice(localStorage);
-  } catch {
-    // Storage refused (private mode, blocked site data). Not a prefetch candidate; the ordinary
-    // path still works.
-    return;
-  }
+  // Storage refused (private mode, blocked site data): not a prefetch candidate; the ordinary
+  // path still works.
+  const enrolled = guardedStorageRead(
+    'wasmPrefetch',
+    'reading the enrolled device',
+    'no prefetch at boot; the ordinary load runs later',
+    () => browserHasEnrolledMlsDevice(localStorage),
+    false
+  );
   if (!enrolled) return;
 
   void import('$lib/mls-client/mlsWasmLoader')

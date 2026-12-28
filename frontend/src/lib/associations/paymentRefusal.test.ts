@@ -38,6 +38,17 @@ describe('providerRefusalMessage', () => {
     expect(providerRefusalMessage(err)).toBe(m.form_payment_issue_withdrawn());
   });
 
+  it('words a balance that cannot be asked and a payment plan no form fits from their codes', () => {
+    const notDue = new SocialApiError('no balance', 'FORM_BALANCE_NOT_ASKABLE', 409);
+    expect(providerRefusalMessage(notDue)).toBe(m.form_balance_not_askable());
+    const refunding = new SocialApiError('refund', 'FORM_BALANCE_REFUND_PENDING', 409);
+    expect(providerRefusalMessage(refunding)).toBe(m.form_balance_refund_pending());
+    // Its own words, never the generic "retry in a moment": the member must contact the association.
+    expect(m.form_balance_refund_pending()).not.toBe(m.form_payment_resume_in_progress());
+    const config = new SocialApiError('bad plan', 'FORM_DEPOSIT_CONFIG', 400);
+    expect(providerRefusalMessage(config)).toBe(m.form_deposit_config_refused());
+  });
+
   it('words a cash switch refused after its card request was cancelled from its code', () => {
     const err = new SocialApiError('lost', 'CASH_SWITCH_LOST_AFTER_CANCEL', 409);
     expect(providerRefusalMessage(err)).toBe(m.form_cash_switch_lost_after_cancel());
@@ -49,6 +60,14 @@ describe('providerRefusalMessage', () => {
     expect(providerRefusalMessage(notActive)).toBe(m.shop_payments_not_activated());
     expect(providerRefusalMessage(blocked)).toBe(m.shop_payments_blocked());
     expect(m.shop_payments_not_activated()).not.toBe(m.shop_payments_blocked());
+  });
+
+  it('words refused payment credentials apart, never with the provider sentence, and keeps the answer', () => {
+    const err = new SocialApiError('Token marchand invalide', 'PAYMENTS_CREDENTIALS_INVALID', 409);
+    const text = providerRefusalMessage(err);
+    expect(text).toBe(m.shop_payments_credentials_invalid());
+    expect(text).not.toContain('Token marchand');
+    expect(text).not.toBe(m.shop_payments_blocked());
   });
 
   it('words an out-of-range amount from the typed bounds, not from the server prose', () => {

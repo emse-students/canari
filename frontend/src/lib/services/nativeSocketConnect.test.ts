@@ -1,6 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { isTransportFailure } from '../utils/transportFailure';
-import { connectNativeSocket } from './nativeSocketConnect';
+import { connectNativeSocket, startNativeFrames } from './nativeSocketConnect';
+
+const invoke = vi.hoisted(() => vi.fn());
+vi.mock('@tauri-apps/api/core', () => ({ invoke }));
 
 /**
  * CALL-WS-V6: the plugin's connect cannot be cancelled, so a socket that completes after the
@@ -89,5 +92,29 @@ describe('connectNativeSocket', () => {
       expect.any(Error)
     );
     warn.mockRestore();
+  });
+});
+
+describe('startNativeFrames', () => {
+  beforeEach(() => {
+    invoke.mockReset();
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+  });
+  afterEach(() => vi.restoreAllMocks());
+
+  it('releases the frames the plugin held for exactly this socket', async () => {
+    invoke.mockResolvedValue(undefined);
+    await startNativeFrames({ id: 42 });
+    expect(invoke).toHaveBeenCalledTimes(1);
+    expect(invoke).toHaveBeenCalledWith('plugin:websocket|listening', { id: 42 });
+  });
+
+  it('rejects, and says so at error level, when the plugin refuses: the socket can never deliver', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    invoke.mockRejectedValue('connection not found for the given id: 42');
+    await expect(startNativeFrames({ id: 42 })).rejects.toBe(
+      'connection not found for the given id: 42'
+    );
+    expect(error).toHaveBeenCalled();
   });
 });

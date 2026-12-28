@@ -21,7 +21,7 @@ import { takeLogged } from '../common/testing/integration-log-guard.it-fixture';
 import { ERASURE_STATEMENTS } from '../internal/account-erasure';
 import { parseGalleryNoticeBody } from './gallery-notice-body';
 import { GalleryInvitationService } from './gallery-invitation.service';
-import { NOTIFICATIONS_TARGET } from '../push/push-target';
+import { GALLERY_TAP_TARGET } from '../push/push-target';
 import { WAKE_ONLY_DATA_KEY } from '../push/push.service';
 import {
   GALLERY_PUSH_GIVE_UP_MIN_ATTEMPTS,
@@ -312,7 +312,7 @@ maybe('the MiGallery notice receipt and outbox against PostgreSQL (migration 240
       const [user, content, data] = push.mock.calls[0];
       expect(user).toBe('u-a');
       expect(content.key).toBe('social_gallery_new_photos');
-      expect(data).toEqual({ target: NOTIFICATIONS_TARGET, [WAKE_ONLY_DATA_KEY]: 'true' });
+      expect(data).toEqual({ target: GALLERY_TAP_TARGET, [WAKE_ONLY_DATA_KEY]: 'true' });
       expect(JSON.stringify([content, data])).not.toMatch(/toConfirm|newPhotos|photo[A-Z]/);
     });
 

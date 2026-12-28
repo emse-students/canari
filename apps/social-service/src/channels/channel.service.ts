@@ -51,6 +51,7 @@ import { RedisService } from '../common/redis';
 import { sanitizeLog } from '../common/log.utils';
 import { isBlockedBetween } from '../common/user-blocks';
 import { memberCanModerate } from './moderation-grant';
+import { journalModerationAct } from '../moderation/moderation-journal';
 import { closeNicknameReportsOfLeaving } from './community-nicknames';
 import { ReviewCohortBoundaryException, sameSideOfReviewCohort } from '../review-cohort';
 import {
@@ -555,6 +556,13 @@ export function cleanMentionIds(ids: readonly unknown[] | undefined): string[] {
   }
   return [...out];
 }
+
+/**
+ * The title of a `channel_read` push (owner, 2026-12-24: no notification names a salon). A read draws
+ * nothing, and chat-delivery refuses a push with no title, so it carries the neutral app name instead
+ * of the salon's: a device below the wake floor is still sent it as a full push.
+ */
+export const CHANNEL_READ_PUSH_TITLE = 'Canari';
 
 /** How far past the server's clock a `channel_read` `readAt` may be before it is clamped. */
 const READ_AT_SKEW_MS = 60_000;
@@ -6966,7 +6974,11 @@ export class ChannelService implements OnApplicationBootstrap {
     this.logger.debug(
       `[CHANNEL_READ] signal channel=${channelId} user=${userId.slice(0, 8)} readAt=${sentReadAt ?? 'none'}`
     );
-    await this.sendInternalPush(userId, channel.name, {
+    // NEUTRAL TITLE: a read draws nothing, so the salon's name has no reason to leave. A device below the
+    // wake floor is still sent this as a full push, and the title would reach Google and Apple for
+    // nothing (owner, 2026-12-24: every notification carries no name); the device cancels its banner by
+    // `channelId`, never by the title.
+    await this.sendInternalPush(userId, CHANNEL_READ_PUSH_TITLE, {
       type: 'channel_read',
       channelId: channel.id,
       workspaceId: channel.workspaceId,
@@ -7416,10 +7428,9 @@ export class ChannelService implements OnApplicationBootstrap {
     // this service rather than asked for by the client salon by salon.
     // `sendInternalPush` never throws: a refusal or a transport failure is its own warning.
     if (this.internalSecret) {
-      const byId = new Map(readable.map((c) => [c.id, c]));
       await Promise.all(
         moved.map((channelId) =>
-          this.sendInternalPush(userId, byId.get(channelId)?.name ?? '', {
+          this.sendInternalPush(userId, CHANNEL_READ_PUSH_TITLE, {
             type: 'channel_read',
             channelId,
             workspaceId,
@@ -7881,6 +7892,18 @@ export class ChannelService implements OnApplicationBootstrap {
         [messageId, channelId]
       );
       await tx.getRepository(ChannelMessage).delete({ id: messageId, channelId });
+      // A MODERATOR'S removal of someone else's message is an act the community's moderators read
+      // (owner, 2026-12-06), written in the delete's own transaction: no row for a delete that rolls
+      // back, none for the author's own. Ids only - the message is a ciphertext and is gone.
+      if (moderation) {
+        await journalModerationAct(tx, {
+          act: 'community_message_removed',
+          capacity: 'community',
+          communityId: channel.workspaceId,
+          actorId: userId,
+          target: { kind: 'community_msg', id: messageId, channelId },
+        });
+      }
       return true;
     });
     if (!removed) {

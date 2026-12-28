@@ -108,7 +108,14 @@ export async function createBellTargetTables(q: (sql: string) => Promise<unknown
       ADD COLUMN IF NOT EXISTS "userId" varchar(255),
       ADD COLUMN IF NOT EXISTS answers jsonb NOT NULL DEFAULT '{}',
       ADD COLUMN IF NOT EXISTS "respondentIdentity" jsonb,
-      ADD COLUMN IF NOT EXISTS "paymentSettledBy" varchar(64);
+      ADD COLUMN IF NOT EXISTS "paymentSettledBy" varchar(64),
+      -- A manager's review of an answer (migration 252): the erasure nulls it with the answer.
+      ADD COLUMN IF NOT EXISTS "reviewStatus" varchar(16),
+      ADD COLUMN IF NOT EXISTS "reviewNote" text,
+      ADD COLUMN IF NOT EXISTS "reviewedBy" varchar(255),
+      ADD COLUMN IF NOT EXISTS "reviewedAt" timestamptz,
+      -- The guests' names of a several-seat answer (migration 255): the erasure nulls them.
+      ADD COLUMN IF NOT EXISTS "seatNames" jsonb;
     -- A payment delegation request (delegation_requested's gate).
     CREATE TABLE IF NOT EXISTS associations (id uuid PRIMARY KEY);
     ALTER TABLE associations
@@ -140,6 +147,7 @@ export async function createBellTargetTables(q: (sql: string) => Promise<unknown
       ADD COLUMN IF NOT EXISTS "reviewedBy" varchar,
       ADD COLUMN IF NOT EXISTS "reviewedAt" timestamptz,
       ADD COLUMN IF NOT EXISTS "reportedUserId" varchar,
+      ADD COLUMN IF NOT EXISTS "carriedText" varchar(400),
       ADD COLUMN IF NOT EXISTS "createdAt" timestamp NOT NULL DEFAULT now();
     -- A reported community nickname's notice (community_nickname_report, owner, 2026-12-01) reads
     -- the community's members and roles. A FULL COPY of the two entities' columns, not the four the

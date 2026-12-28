@@ -179,7 +179,7 @@ const SAFE_LOCALS = new Set(
   remove_proposals external unattended unattributed_kept unattributed_dropped left_to_the_app
   channels_dropped parked_files leftovers flags unrecorded winner first_index unreadable_lines
   waiting uncropped lockscreenVisibility importance appSounds vibrate sound done files held_channel
-  hasVideo callEnded unlabelled domain locality bgStatus refusal fingerprint key_fingerprint current stated document dropped_ids declaredGroup serverSaysMentioned kind data_dir db_dir locale groupTag closedAs quiet origin defaultPackage providers viewHandlers chosen pinnedPackage pinnedRule`.split(
+  hasVideo callEnded unlabelled domain locality bgStatus refusal fingerprint key_fingerprint current stated document dropped_ids declaredGroup reaction serverSaysMentioned kind data_dir db_dir locale groupTag closedAs quiet origin defaultPackage providers viewHandlers chosen pinnedPackage pinnedRule`.split(
     /\s+/
   )
 );
@@ -322,7 +322,6 @@ const REVIEWED_GROUPS: [string, string[]][] = [
       'CanariFirebaseMessagingService.kt|missing.joinToString(",").ifEmpty { "none" }',
       'CanariFirebaseMessagingService.kt|outcome.detail',
       'CanariFirebaseMessagingService.kt|read.detail',
-      'CanariFirebaseMessagingService.kt|settlement.token',
       'CanariFirebaseMessagingService.kt|shape.groupConversation',
       'CanariFirebaseMessagingService.kt|stop.token',
       // `BackgroundWelcomeAnswer.report`'s literal, its `Left.why` a literal or a server reason token.

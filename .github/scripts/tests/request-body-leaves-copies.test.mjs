@@ -8,7 +8,7 @@
  * baseline JSON beside it differs between apps. A copy that drifted would be a guard that judges less
  * than the others, so this fails on any byte of difference.
  */
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 
@@ -27,6 +27,14 @@ if (drifted.length > 0) {
   );
   process.exit(1);
 }
+// `common/loose-body.ts` (the body-field decorators) is one file too, in every app that has it.
+const looseCopies = APPS.map((app) => join(ROOT, 'apps', app, 'src', 'common', 'loose-body.ts'))
+  .filter((file) => existsSync(file))
+  .map((file) => createHash('sha256').update(readFileSync(file)).digest('hex'));
+if (new Set(looseCopies).size > 1) {
+  console.error('common/loose-body.ts differs between the apps that carry it: copy it again');
+  process.exit(1);
+}
 for (const app of APPS) {
   const baseline = JSON.parse(
     readFileSync(join(ROOT, 'apps', app, 'src', 'request-body-leaves.baseline.json'), 'utf8')
@@ -42,6 +50,17 @@ for (const app of APPS) {
       console.error(`${app}: over.${dto} must record its worst case as "leaves" (> 1000)`);
       process.exit(1);
     }
+  }
+}
+// An app whose bodies are ALL classes keeps it so: its `untyped` list is empty for good (a new inline
+// or `unknown` body would be invisible to the leaf guard and to the pipe's whitelist).
+for (const app of ['chat-delivery-service', 'core-service', 'media-service']) {
+  const baseline = JSON.parse(
+    readFileSync(join(ROOT, 'apps', app, 'src', 'request-body-leaves.baseline.json'), 'utf8')
+  );
+  if (baseline.untyped.length > 0) {
+    console.error(`${app}: request-body-leaves.baseline.json lists untyped bodies (${baseline.untyped.join(', ')}): give each a class`);
+    process.exit(1);
   }
 }
 console.log(`request-body-leaves: ${APPS.length} identical copies`);

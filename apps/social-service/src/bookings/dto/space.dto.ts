@@ -28,6 +28,9 @@ import {
 export const MAX_SPACE_ITEMS = 50;
 export const MAX_AVAILABILITY_LINES = 200;
 export const MAX_AVAILABILITY_EXCEPTIONS = 100;
+/** What a legacy creation may carry of hours (see {@link LegacyCreateAvailabilityDto}). */
+export const LEGACY_CREATE_LINES_MAX = MAX_AVAILABILITY_LINES;
+export const LEGACY_CREATE_EXCEPTIONS_MAX = 50;
 /**
  * At most this many PERSONAL spaces per account, and resources per space (review of #2006): far
  * above the cases that bound the design (one music room; 14-21 alumni columns), and low enough that
@@ -94,10 +97,13 @@ export class PosterDto {
 }
 
 /**
- * Every setting of a space the organiser writes (D35). Each is optional: a PATCH sends what changed.
- * `null` clears a nullable setting, `undefined` (absent) leaves it.
+ * Every setting of a space the organiser writes (D35) EXCEPT its questions. Each is optional: a
+ * PATCH sends what changed. `null` clears a nullable setting, `undefined` (absent) leaves it.
+ * The questions (`items`) are on {@link SpaceFieldsDto} only: they are the widest property of a
+ * space (50 form items), and a creation that carried them could not fit the edge WAF's 1000-leaf
+ * budget with its hours, so the questions travel on the `PATCH` of the space once it exists.
  */
-export class SpaceFieldsDto {
+export class SpaceScalarFieldsDto {
   @IsOptional()
   @ValidateIf((_, v) => v !== null)
   @IsString()
@@ -151,13 +157,6 @@ export class SpaceFieldsDto {
   /** The forms' audience predicate (D6), validated by `parseAudienceCondition`; null = everybody. */
   @IsOptional()
   audience?: unknown;
-
-  @IsOptional()
-  @IsArray()
-  @ArrayMaxSize(MAX_SPACE_ITEMS)
-  @ValidateNested({ each: true })
-  @Type(() => FormItemDto)
-  items?: FormItemDto[];
 
   @IsOptional()
   @ValidateIf((_, v) => v !== null)
@@ -237,6 +236,16 @@ export class SpaceFieldsDto {
   @ValidateNested()
   @Type(() => PosterDto)
   poster?: PosterDto | null;
+}
+
+/** The settings of a space with its questions: what a `PATCH` may carry (`CreateSpaceDto` has none). */
+export class SpaceFieldsDto extends SpaceScalarFieldsDto {
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(MAX_SPACE_ITEMS)
+  @ValidateNested({ each: true })
+  @Type(() => FormItemDto)
+  items?: FormItemDto[];
 }
 
 /**
@@ -345,11 +354,30 @@ export class AvailabilityDto {
 }
 
 /**
+ * The hours a LEGACY creation carries, capped so the creation body fits the edge WAF's 1000-leaf
+ * budget (`request-body-leaves.spec.ts`): lines are the wizard's own `MAX_AVAILABILITY_LINES`, the
+ * closures are not sent by any build that sent hours here (the wizard wrote `exceptions: []`).
+ */
+export class LegacyCreateAvailabilityDto {
+  @IsArray()
+  @ArrayMaxSize(LEGACY_CREATE_LINES_MAX)
+  @ValidateNested({ each: true })
+  @Type(() => AvailabilityLineDto)
+  lines: AvailabilityLineDto[];
+
+  @IsArray()
+  @ArrayMaxSize(LEGACY_CREATE_EXCEPTIONS_MAX)
+  @ValidateNested({ each: true })
+  @Type(() => AvailabilityExceptionDto)
+  exceptions: AvailabilityExceptionDto[];
+}
+
+/**
  * `POST bookings/spaces` - a new space, personal or of an entity the actor manages (D2, D16).
  * Declared after {@link AvailabilityDto} because it names it as a property type, whose decorator
  * metadata is read when this class is defined.
  */
-export class CreateSpaceDto extends SpaceFieldsDto {
+export class CreateSpaceDto extends SpaceScalarFieldsDto {
   @IsString()
   @IsNotEmpty()
   @MaxLength(120)
@@ -361,12 +389,14 @@ export class CreateSpaceDto extends SpaceFieldsDto {
   associationId?: string;
 
   /**
-   * The first hours of the space's ONE default column (D44), written in the creation's own
-   * transaction, so the creation wizard (D52) never leaves a space without them when a second call
-   * fails. Absent = the column starts closed, as a column added later does.
+   * LEGACY SHAPE (docs/wiki/legacy-compatibility.md, "The first hours inside the space creation"):
+   * the first hours of the space's ONE default column (D44), which builds below the floor that ships
+   * the move send here, written in the creation's own transaction. A current client creates the
+   * space bare and sets the hours with `PUT resources/:id/availability` on the `resourceId` the
+   * creation returns. Absent = the column starts closed, as a column added later does.
    */
   @IsOptional()
   @ValidateNested()
-  @Type(() => AvailabilityDto)
-  availability?: AvailabilityDto;
+  @Type(() => LegacyCreateAvailabilityDto)
+  availability?: LegacyCreateAvailabilityDto;
 }

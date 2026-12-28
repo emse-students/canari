@@ -46,6 +46,8 @@ export interface FormItem {
   requireEveryRow?: boolean;
   /** A choice question that takes an optional free comment (kept under `commentKey(id)`). */
   allowComment?: boolean;
+  /** A single-choice question answered with one option PER SEAT (`guestMenu.ts`, G-SEATS). */
+  quotaPerGuest?: boolean;
   /** A short text question's format (`answerFormat.ts`): `number`, `phone`, `email`; absent: free text. */
   format?: string;
   /** A `number` format's inclusive bounds. */
@@ -116,6 +118,16 @@ export interface CreateFormPayload {
   currency: string;
   items: FormItem[];
   maxSubmissions?: number;
+  /** Seats one answer may take (1 or absent: one); capacity counts seats (migration 255, `seats.ts`). */
+  maxSeatsPerAnswer?: number;
+  /** The early-bird discount on the whole answer total, 1 to 90; null clears it (migration 255). */
+  earlyBirdPercent?: number | null;
+  /** ISO 8601 - the early-bird price ends at this instant; null clears it. */
+  earlyBirdEndsAt?: string | null;
+  /** Payment in two times (migration 256): the deposit per seat in cents, with the balance date; null for one payment. */
+  depositCents?: number | null;
+  /** ISO 8601 - the balance is due before this instant; movable, read live. */
+  balanceDueAt?: string | null;
   /**
    * A limited form's waiting list (migration 183, owner decision of 2026-11-23): past the capacity,
    * a member's answer waits in line and a freed place registers the first.
@@ -736,6 +748,27 @@ export async function resumeSubmissionPayment(
   return res.json();
 }
 
+/**
+ * ASKS THE BALANCE of the caller's own answer paid in two times (G-DEPOSIT): a new Lydia request
+ * for what the deposit left, handed to Lydia like a checkout. The server owns the amount and the
+ * rules; a refusal carries its typed `code` (`FORM_BALANCE_NOT_ASKABLE`, `PAYMENT_IN_PROGRESS`...).
+ */
+export async function payBalance(
+  submissionId: string,
+  payload: { payerEmail?: string; successUrl?: string; cancelUrl?: string }
+): Promise<{ submissionId: string; checkoutUrl?: string; alreadyPaid?: boolean }> {
+  const res = await apiFetch(
+    `${socialUrl()}/api/forms/submissions/${encodeURIComponent(submissionId)}/pay-balance`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }
+  );
+  if (!res.ok) throw await refusal(res, 'Failed to pay the balance');
+  return res.json();
+}
+
 /** What a switch to cash answers: the answer now waits for cash, or its card payment landed. */
 export interface CashSwitchReply {
   submissionId: string;
@@ -809,6 +842,49 @@ export interface Submission {
   deletedFileIds?: string[];
   /** The live files of this submission, by id: the name a manager's download is saved under. */
   fileNames?: Record<string, string>;
+  /** The seats this answer takes (migration 255); absent from a server that predates it. */
+  seats?: number;
+  /** The other guests' names, one per extra seat; null for one seat. */
+  seatNames?: string[] | null;
+  /** The deposit this answer owes up front, frozen at its send (migration 256); null for one payment. */
+  depositCents?: number | null;
+  /** When the deposit landed, and when the balance did (ISO); null until each. */
+  depositPaidAt?: string | null;
+  balancePaidAt?: string | null;
+  /** The early-bird percent this answer was charged under, frozen at its send; null if none. */
+  earlyBirdPercent?: number | null;
+  /** The manager's review of this answer (migration 252): null while not reviewed. */
+  reviewStatus?: ReviewStatus | null;
+  /** The manager's private memo on this answer (migration 252); null if none. */
+  reviewNote?: string | null;
+}
+
+/** The statuses of a manager's review of an answer (G-REVIEW), mirrored by `answer-review.ts`. */
+export const REVIEW_STATUSES = ['shortlisted', 'accepted', 'rejected'] as const;
+export type ReviewStatus = (typeof REVIEW_STATUSES)[number];
+/** The longest review note, mirrored by `REVIEW_NOTE_MAX` of `answer-review.ts`. */
+export const REVIEW_NOTE_MAX = 1000;
+
+/**
+ * A MANAGER REVIEWS ONE ANSWER (G-REVIEW): a key left out is kept, `null` clears. Form managers
+ * only; refused 409 `FORM_REVIEW_ANONYMOUS` on an anonymous form. Answers the stored review.
+ */
+export async function reviewSubmission(
+  formId: string,
+  submissionId: string,
+  patch: { status?: ReviewStatus | null; note?: string | null }
+): Promise<{ reviewStatus: ReviewStatus | null; reviewNote: string | null }> {
+  Log.d('FORMS', `reviewing submission ${submissionId.slice(0, 8)} of form ${formId.slice(0, 8)}`);
+  const res = await apiFetch(
+    `${socialUrl()}/api/forms/${encodeURIComponent(formId)}/submissions/${encodeURIComponent(submissionId)}/review`,
+    {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(patch),
+    }
+  );
+  if (!res.ok) throw await refusal(res, 'Failed to save the review');
+  return res.json();
 }
 
 /** Returns all submissions for a form with submitter names (form manager only). */
@@ -1055,6 +1131,13 @@ export interface ExportLabels {
   /** Headers of the payment-method and payment-reference columns, written on a paid form (G-EXPORT). */
   method: string;
   reference: string;
+  /** Headers of the deposit and balance-left columns, written on a form paid in two times (G-DEPOSIT). */
+  deposit?: string;
+  balanceLeft?: string;
+  /** Headers of the seats, guest-names and early-bird columns (G-SEATS, G-DATEPRICE). */
+  seats?: string;
+  seatNames?: string;
+  earlyBird?: string;
   /** What each stored payment method reads as (`online`, `cash`). */
   methods: Record<string, string>;
   /** The words of the respondent's identity columns, mirrored by `export-labels.ts`. */
@@ -1125,6 +1208,11 @@ export function exportLabels({ anonymous }: { anonymous: boolean }): ExportLabel
     comment: m.form_export_col_comment(),
     method: m.form_export_col_method(),
     reference: m.form_export_col_reference(),
+    deposit: m.form_deposit_column(),
+    balanceLeft: m.form_balance_left_column(),
+    seats: m.form_export_col_seats(),
+    seatNames: m.form_export_col_seat_names(),
+    earlyBird: m.form_export_col_early_bird(),
     methods: { online: m.form_responses_method_online(), cash: m.form_responses_method_cash() },
     identity: {
       promo: m.form_respondent_promo_label(),
@@ -1343,6 +1431,9 @@ export interface EditableAnswer {
   editedAt?: string | null;
   /** The questions that touch the price: drawn read-only, never sent changed. */
   lockedItemIds: string[];
+  /** The seats this answer takes and its guests' names (a menu per guest is edited per seat). */
+  seats?: number;
+  seatNames?: string[] | null;
 }
 
 /**
@@ -1397,6 +1488,9 @@ export async function submitForm(
      * then kept as `waiting`, nothing charged. Never sent otherwise, so a full form still refuses.
      */
     joinWaitlist?: boolean;
+    /** The seats this answer takes and the other guests' names (`partyPayload`); absent = one seat. */
+    seats?: number;
+    seatNames?: string[];
   }
 ): Promise<any> {
   const res = await apiFetch(`${socialUrl()}/api/forms/${id}/submit`, {
@@ -1430,6 +1524,9 @@ export type PublicForm = Pick<
   | 'currency'
   | 'allowCashPayment'
   | 'paymentsPaused'
+  | 'maxSeatsPerAnswer'
+  | 'earlyBirdPercent'
+  | 'earlyBirdEndsAt'
 > & {
   closedAt?: string | null;
   windowState?: 'open' | 'not-yet' | 'closed';
@@ -1543,6 +1640,9 @@ export async function submitPublicForm(
   payload: {
     answers: Record<string, unknown>;
     website: string;
+    /** The seats and the other guests' names (`partyPayload`); absent = one seat. */
+    seats?: number;
+    seatNames?: string[];
     payerEmail?: string;
     paymentMethod?: 'online' | 'cash';
     /** Only the fields the form asks (`guestIdentityPayload`); the server refuses any other. */

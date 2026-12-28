@@ -255,17 +255,22 @@ export function classOfMethod(method: string): RequestClass {
  *
  * @param fetchImpl `globalThis.fetch` on web, `plugin-http`'s on Tauri.
  * @param deadlineMs `0` or less disables the deadline (a route the caller knows is long-lived).
+ * @param handle receives `abort(reason)`, cutting this attempt with `reason` (see `stuckReadResend.ts`).
  */
 export async function fetchUnderDeadline(
   fetchImpl: typeof fetch,
   url: string,
   init: RequestInit,
   requestClass: RequestClass,
-  deadlineMs: number
+  deadlineMs: number,
+  handle?: { abort?: (reason: unknown) => void }
 ): Promise<Response> {
   if (deadlineMs <= 0) return fetchImpl(url, init);
 
   const ctrl = new AbortController();
+  // Lets the stuck-read ledger cut THIS attempt for its own reason (a cut that is not a deadline and
+  // not the caller's), without a second listener on the caller's possibly long-lived signal.
+  if (handle) handle.abort = (reason) => ctrl.abort(reason);
   let expired = false;
   const caller = init.signal;
   const onCallerAbort = (): void => ctrl.abort(caller?.reason);

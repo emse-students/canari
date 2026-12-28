@@ -489,7 +489,7 @@ like the theme: not per account, not wiped by a sign-out.
   `videoSound.deviceVolume` holds it and `effectiveMuted` / the speaker glyph read volume 0 as muted
   (`VideoSoundButton`). It never writes `canari-video-sound` and never mutes the element, so the
   reader's own answer returns when the volume rises. **The page PULLS the first value** when it
-  attaches (`canariAudio.mediaVolume()`, `pullDeviceVolume`), so the order of the shell and the page
+  attaches (`canariAudio.pullMediaVolume()`, `pullDeviceVolume`; a web message the shell answers with the same event), so the order of the shell and the page
   never matters (a cold start at volume 0, a reload); the shell's `DeviceVolumeWatch` (broadcast
   between `onResume` and `onPause`, one re-tell at each resume) only pushes CHANGES. At device volume
   0 the speaker AND the tap's "sound on" pop (`VideoFeedbackGlyph`) both draw the struck speaker: the

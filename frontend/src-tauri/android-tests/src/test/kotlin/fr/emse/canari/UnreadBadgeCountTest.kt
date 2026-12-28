@@ -107,10 +107,9 @@ class UnreadBadgeCountTest {
     }
 
     /**
-     * A REACTION IS NOT A CONVERSATION, and the caller passes 0 for one.
-     *
-     * It lives on its own channel and is deliberately outside the messages bundle, so counting it
-     * would put a badge on something the summary does not describe.
+     * A REACTION IS NOT A CONVERSATION. Since 2026-12-27 it is a line of its conversation's banner
+     * (a banner of reactions only is filtered by `ReactionBanner.unreadIds`, see `ReactionBannerTest`);
+     * the retired `canari_reactions_v3` channel is kept here as an OLD shade's record, still never counted.
      */
     @Test
     fun `a reaction never joins the count, posted or in the shade`() {

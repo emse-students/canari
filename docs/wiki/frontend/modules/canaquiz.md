@@ -23,6 +23,7 @@ The forms authority, reused with no new permission flag (`managesForm` and `rewr
 - a platform admin or a parent BDE never rewrites a quiz they do not hold (`withoutGoverningBde`);
 - the list is my personal quizzes plus those of the associations where I hold MANAGE_FORMS;
 - a stranger reading or rewriting a quiz gets 404, not 403 (no probing of ids); only one who manages it without the right to rewrite (a platform admin, a parent BDE) gets the typed 403 `CANAQUIZ_REWRITE_OWNER_ONLY`;
+- the game results and the answers behind them are the host's alone, and an admin unseated in the association does not read them (elevation first, [slider page](canaquiz-slider.md#who-sees-a-games-answers-owner-2026-12-26));
 - a global admin may delete any personal quiz (and any association quiz), as for forms.
 
 Refusals are typed (`{code, reason, index?, message}`); clients word them through Paraglide and the server never branches on a message. An edit carries the `revision` it was opened on: the guard is written in the UPDATE (`WHERE id AND revision AND deletedAt IS NULL`), and zero rows is a 409 `CANAQUIZ_REVISION_CONFLICT`. A delete is a soft delete (`deletedAt`).
@@ -194,7 +195,7 @@ The screen hold, the offline notice, the guest socket close and the host stop: [
 
 ## The other question types
 
-Slice 4's third part, one family at a time. Built: ordering, on [its own page](canaquiz-ordering.md#ordering-slice-4-third-part). The rest (slider next) is in the [backlog entry](../../backlog.d/canaquiz-a-live-quiz-anyone-can-run.md).
+Slice 4's third part, one family at a time. Built: ordering, on [its own page](canaquiz-ordering.md#ordering-slice-4-third-part), the slider, on [its own page](canaquiz-slider.md#slider-slice-4-fourth-part), and the word cloud, on [its own page](canaquiz-word-cloud.md#word-cloud-slice-4-fifth-part). The rest (open answer next) is in the [backlog entry](../../backlog.d/canaquiz-a-live-quiz-anyone-can-run.md).
 
 ## Settled design choices (reversible)
 

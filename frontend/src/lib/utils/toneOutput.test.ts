@@ -10,8 +10,13 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 /** The Android ringer, as `window.canariAudio` would answer it (`androidRinger.ts`). */
-const ringer = vi.hoisted(() => ({ silences: false }));
-vi.mock('$lib/mobile/androidRinger', () => ({ ringerSilencesAppTones: () => ringer.silences }));
+const ringer = vi.hoisted(() => ({ silences: false, pending: false }));
+vi.mock('$lib/mobile/androidRinger', () => ({
+  ringerSilencesAppTones: () => ringer.silences,
+  ringerTonePending: () => ringer.pending,
+  whenRingerTold: (run: () => void) =>
+    window.addEventListener('canari:ringer', run, { once: true }),
+}));
 
 import { playTone, resetToneOutputForTest, type ToneScore } from '$lib/utils/toneOutput';
 import { reportCallSoundPhase, resetCallSoundGateForTest } from '$lib/utils/callSoundGate';
@@ -62,6 +67,7 @@ function setPageVisibility(state: DocumentVisibilityState) {
 
 beforeEach(() => {
   ringer.silences = false;
+  ringer.pending = false;
   contexts.length = 0;
   resetToneOutputForTest();
   vi.stubGlobal('AudioContext', FakeContext);
@@ -165,4 +171,33 @@ it('plays no app tone while the Android ringer is silent or vibrate, and opens n
   expect(contexts).toHaveLength(0);
   // The call's own ring is not an app tone: the native ring plan decides it.
   expect(playTone('ring', tone(1, voices), 'call')).toHaveLength(1);
+});
+
+it('an app tone asked before the ringer mode is told waits for it, then plays; no timer', () => {
+  ringer.pending = true;
+  const voices: FakeOscillator[] = [];
+  expect(playTone('send', tone(1, voices))).toHaveLength(0);
+  // Nothing decided, nothing opened, nothing played while the mode is unknown.
+  expect(contexts).toHaveLength(0);
+  expect(voices).toHaveLength(0);
+  // The shell's push arrives, the mode is normal: the tone asked before it now plays.
+  ringer.pending = false;
+  window.dispatchEvent(new Event('canari:ringer'));
+  expect(voices).toHaveLength(1);
+});
+
+it('an app tone that waited is silenced when the told mode is silent', () => {
+  ringer.pending = true;
+  const voices: FakeOscillator[] = [];
+  playTone('send', tone(1, voices));
+  ringer.pending = false;
+  ringer.silences = true;
+  window.dispatchEvent(new Event('canari:ringer'));
+  expect(voices).toHaveLength(0);
+  expect(contexts).toHaveLength(0);
+});
+
+it('the call ring never waits for the ringer mode', () => {
+  ringer.pending = true;
+  expect(playTone('ring', tone(1, []), 'call')).toHaveLength(1);
 });

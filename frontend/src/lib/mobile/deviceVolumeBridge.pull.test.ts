@@ -12,10 +12,10 @@ vi.mock('$lib/utils/appVersion', async (orig) => ({
   isIosTauriRuntime: () => platform.ios,
 }));
 
-function shell(answer: () => number) {
-  const mediaVolume = vi.fn(answer);
-  Object.defineProperty(window, 'canariAudio', { configurable: true, value: { mediaVolume } });
-  return mediaVolume;
+function shell(post: () => void = () => {}) {
+  const pullMediaVolume = vi.fn(post);
+  Object.defineProperty(window, 'canariAudio', { configurable: true, value: { pullMediaVolume } });
+  return pullMediaVolume;
 }
 
 describe('page attaches after native', () => {
@@ -35,21 +35,23 @@ describe('page attaches after native', () => {
     return { videoSound, ...(await import('./deviceVolumeBridge')) };
   }
 
-  it('a shell already at volume 0 is known at attach, with no event ever sent', async () => {
-    shell(() => 0);
+  it('the attach posts the pull, and the shell answers with the event the page already listens for', async () => {
+    // The Android shell answers `pullMediaVolume` with a `canari-device-volume` event, as iOS does.
+    const ask = shell(() =>
+      window.dispatchEvent(new CustomEvent('canari-device-volume', { detail: { volume: 0 } }))
+    );
     const { videoSound, attachDeviceVolumeBridge } = await fresh();
     expect(videoSound.deviceVolume).toBeNull();
     const detach = attachDeviceVolumeBridge();
+    expect(ask).toHaveBeenCalled();
     expect(videoSound.deviceVolume).toBe(0);
     expect(videoSound.effectiveMuted).toBe(true);
     detach();
   });
 
-  it('an unreadable answer, a throw and a missing bridge leave null and say so', async () => {
+  it('a throwing post and a missing bridge return false and say so', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const { videoSound, pullDeviceVolume } = await fresh();
-    shell(() => -1);
-    expect(pullDeviceVolume()).toBe(false);
     shell(() => {
       throw new Error('boom');
     });
@@ -57,12 +59,12 @@ describe('page attaches after native', () => {
     delete (window as unknown as Record<string, unknown>).canariAudio;
     expect(pullDeviceVolume()).toBe(false);
     expect(videoSound.deviceVolume).toBeNull();
-    expect(warn).toHaveBeenCalledTimes(3);
+    expect(warn).toHaveBeenCalledTimes(2);
   });
 
   it('off Android the shell is never asked', async () => {
     platform.android = false;
-    const ask = shell(() => 0);
+    const ask = shell();
     const { pullDeviceVolume } = await fresh();
     expect(pullDeviceVolume()).toBe(false);
     expect(ask).not.toHaveBeenCalled();

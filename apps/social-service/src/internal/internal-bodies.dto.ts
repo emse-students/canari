@@ -133,3 +133,15 @@ export class CancelPendingBodyDto extends VendorTokenBodyDto {
   @IsOptional()
   sessionId?: string;
 }
+
+/** The ids a presence audience question may carry: the ceiling less `viewerId`; the util keeps its own bound. */
+export const PRESENCE_AUDIENCE_BODY_IDS_MAX = 999;
+
+/** `{ viewerId, userIds }`: which of these people share a community with the viewer. */
+export class PresenceAudienceBodyDto {
+  @IsOptional()
+  viewerId?: unknown;
+
+  @BoundedArray(PRESENCE_AUDIENCE_BODY_IDS_MAX)
+  userIds?: unknown;
+}

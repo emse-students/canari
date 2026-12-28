@@ -34,6 +34,7 @@
  * anything.
  */
 import { commitAdmits } from './commitAdmits';
+import { ratchetTreeBase64OfGroupInfo } from './groupInfoRatchetTree';
 import type { CommitRemoval } from './mlsDeliveryApi';
 import { ApiRefusalError } from '$lib/utils/apiRefusalError';
 import { SessionExpiredError } from '$lib/stores/auth';
@@ -71,6 +72,97 @@ export interface CommitSubmission {
    * accept: a commit accepted only through a later resubmission has nobody left to send it.
    */
   welcome?: string;
+  /**
+   * The Welcome the request carries INSIDE the commit ({@link inlineWelcomeOf}): present for a
+   * single-target Add or replace whose Welcome and tree fit the body, so the server stores the
+   * Welcome in the transaction that advances the epoch. Derived from the record alone, so a
+   * resubmission carries the first request's bytes - except across a flip of
+   * {@link INLINE_WELCOME_ENABLED} (an update between two submissions), where the two requests
+   * may differ; that is harmless, the server answers the second as a duplicate of the accepted
+   * commit and the separate Welcome request still follows.
+   */
+  inlineWelcome?: InlineWelcome;
+}
+
+/** The Welcome a commit request carries, as `POST /api/mls/commit` names it (`welcome`). */
+export interface InlineWelcome {
+  userId: string;
+  deviceId: string;
+  /** The Welcome, base64 - the bytes `sendWelcome` would send as `welcomePayload`. */
+  payload: string;
+  /** The tree of the epoch the commit creates, base64 - what `sendWelcome` sends as its tree. */
+  ratchetTree: string;
+}
+
+/**
+ * The most base64 characters a commit request may hold once the Welcome and its tree ride in it:
+ * the commit, its base (which holds the tree already), the Welcome and the tree again. The server
+ * parses a 10 MiB JSON body and each opaque field is bounded by that; this stays clear of it, so a
+ * group so large that the doubled tree would not fit keeps the Welcome in its own request after the
+ * accept - decided from the sizes in hand, never learned from a refusal.
+ */
+export const INLINE_WELCOME_BODY_BUDGET = 8 * 1024 * 1024;
+
+/**
+ * THE ONE SWITCH of the inline Welcome - OFF in the build that ships the server's acceptance.
+ *
+ * Store builds reach users before the estate serves the same release, and a server that predates
+ * the field answers an UNTYPED 400 to a commit naming `welcome`, which the client reads as a
+ * definitive refusal (the stage is cleared). So the server learns to accept `welcome` in one stable
+ * and the client starts sending it in the NEXT one (two-stable rollout, lead's decision 2026-12-27;
+ * the follow-up is `docs/wiki/backlog.d/mls-inline-welcome-client-switch-on.md`). Turning this on
+ * is guarded by `commitSubmission.rollout.test.ts`: it fails until the changelog of a SHIPPED
+ * stable carries the server change ({@link INLINE_WELCOME_SERVER_FRAGMENT}).
+ */
+export const INLINE_WELCOME_ENABLED = false;
+
+/**
+ * What {@link inlineWelcomeOf} reads - a TEST SEAM and nothing else: it starts as
+ * {@link INLINE_WELCOME_ENABLED} and only a test moves it, so the specs can exercise the composed
+ * request while the shipped constant stays off.
+ */
+export const inlineWelcomeGate = { on: INLINE_WELCOME_ENABLED };
+
+/**
+ * The changelog fragment of the server change that accepts `welcome`: while this file sits in
+ * `changelog.d/` no stable carries the change, and the rollout test keeps the switch off.
+ */
+export const INLINE_WELCOME_SERVER_FRAGMENT = 'mls-foreground-add-welcome-in-the-commit.md';
+
+/**
+ * THE WELCOME THAT TRAVELS WITH ITS COMMIT, or `undefined` when it goes in a request of its own.
+ *
+ * Inline only for ONE admitted device with a Welcome: the server's gate takes one Welcome with a
+ * commit (the background re-add's shape), and a bulk Add's single Welcome for several devices stays
+ * a separate request. The tree is read out of the staged base (`groupInfoRatchetTree.ts`) because
+ * the merge that makes it exportable only follows the accept.
+ *
+ * Why it matters: with the Welcome stored by a second request, the admitted seat reads `pending`
+ * with no Welcome queued between the accept and that request - the shape of a genuinely lost
+ * Welcome, which a stale ask is answered against (`admit_redundant`).
+ */
+export function inlineWelcomeOf(
+  admits: ReadonlyArray<{ userId: string; deviceId: string }>,
+  record: Pick<StagedRecord, 'commit' | 'groupInfo' | 'welcome' | 'baseEpoch'>,
+  enabled: boolean = inlineWelcomeGate.on
+): InlineWelcome | undefined {
+  if (!enabled || admits.length !== 1 || !record.welcome) return undefined;
+  // The base must be the one of the epoch the commit CREATES: base epoch + 1.
+  const ratchetTree = ratchetTreeBase64OfGroupInfo(record.groupInfo, record.baseEpoch + 1);
+  if (!ratchetTree) return undefined;
+  const payload = toBase64(record.welcome);
+  const size =
+    payload.length +
+    ratchetTree.length +
+    (record.commit.length + record.groupInfo.length) * (4 / 3);
+  if (size > INLINE_WELCOME_BODY_BUDGET) {
+    console.warn(
+      `[COMMIT] the Welcome and tree of ${admits[0].deviceId} would make a ${Math.round(size)}-byte ` +
+        'request - sent in a request of its own after the accept'
+    );
+    return undefined;
+  }
+  return { userId: admits[0].userId, deviceId: admits[0].deviceId, payload, ratchetTree };
 }
 
 /**
@@ -212,6 +304,7 @@ export function composeSubmission(record: StagedRecord): CommitSubmission | null
   // When the member decided, for the gate's Decline and removal order - only an invitation's Add.
   const invitationSeatGeneration =
     admits.length > 0 ? seatGenerationOf(intent.invitation?.seatGeneration) : undefined;
+  const inline = inlineWelcomeOf(admits, record);
   return {
     groupId: intent.groupId,
     baseEpoch: record.baseEpoch,
@@ -222,6 +315,7 @@ export function composeSubmission(record: StagedRecord): CommitSubmission | null
     ...(invitationSeatGeneration !== undefined ? { invitationSeatGeneration } : {}),
     ...(intent.removes ? { removes: intent.removes } : {}),
     ...(record.welcome ? { welcome: toBase64(record.welcome) } : {}),
+    ...(inline ? { inlineWelcome: inline } : {}),
   };
 }
 

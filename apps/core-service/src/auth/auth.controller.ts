@@ -20,6 +20,7 @@ import {
   UnauthorizedException,
   UseGuards,
 } from '@nestjs/common';
+import { BindDeviceBodyDto, OidcCallbackBodyDto, SocketTicketBodyDto } from './auth-bodies.dto';
 import { Throttle } from '@nestjs/throttler';
 import type { Request, Response } from 'express';
 import { AccountThrottlerGuard } from '../common/guards/account-throttler.guard';
@@ -76,28 +77,18 @@ import { RestoreCredentialsService } from './restore/restore-credentials.service
 import { HandoffService, type HandoffMint } from './handoff/handoff.service';
 import type { HandoffPublicJwk } from './handoff/handoff-token';
 import { HandoffMintDto } from './handoff/handoff-mint.dto';
+import {
+  SOCKET_TICKET_TTL_SECONDS,
+  SOCKET_TICKET_TYPE,
+  isSocketDeviceId,
+  isSocketTicketSocket,
+  signSocketTicket,
+} from './socket-ticket';
 import { RefusalCode, refusalBody } from '../common/refusal-codes';
+import { RestoreAssertionBodyDto, RestoreRegistrationBodyDto } from './restore-bodies.dto';
 import type { AuthenticationResponseJSON, RegistrationResponseJSON } from '@simplewebauthn/server';
 import { RouteParams } from '../common/route-params';
 import { isAccessTokenType } from './access-token-type';
-
-interface OidcCallbackDto {
-  code: string;
-  redirect_uri: string;
-  /**
-   * The PKCE verifier of the authorization request that produced `code` (RFC 7636). MiConnect checks
-   * it against the challenge the client sent, so a code captured on its way back cannot be redeemed
-   * here by anybody but the device that asked for it. Absent from a build that predates PKCE
-   * (docs/wiki/legacy-compatibility.md).
-   */
-  code_verifier?: string;
-  /**
-   * The person ticked "ordinateur de passage" before leaving for MiConnect (owner decision of
-   * 2026-12-03): this computer is not theirs, so the session is a passing one and its device ends with
-   * it (`AuthSession.visitor`, docs/wiki/visitor-sign-in.md). Absent or false: an ordinary sign-in.
-   */
-  visitor?: boolean;
-}
 
 /**
  * The typed refusals of `POST /auth/oidc/callback` when MiConnect will not redeem the code. The
@@ -164,29 +155,6 @@ interface SessionDto {
   deviceId: string | null;
   /** A passing-computer sign-in, whose device ends with it (docs/wiki/visitor-sign-in.md). */
   visitor: boolean;
-}
-
-/** Body of `PUT /auth/sessions/current/device`. */
-interface BindDeviceDto {
-  deviceId?: unknown;
-}
-
-/** Body of `POST /auth/restore/registration`. */
-interface RestoreRegistrationDto {
-  response?: unknown;
-  /** What the phone did: true when the key went to the Google backup, false on the second path. */
-  cloudBackup?: unknown;
-  /**
-   * The id of the key THIS INSTALL registered last for this session, or null. A key the session
-   * holds under any other id was not registered by this install, and replacing it is logged as the
-   * eviction of a foreign key (docs/wiki/account-restore.md, threat model).
-   */
-  previousCredentialId?: unknown;
-}
-
-/** Body of `POST /auth/restore/assertion`. */
-interface RestoreAssertionDto {
-  response?: unknown;
 }
 
 /** The account as a sign-in answers it - the MiConnect callback and a restore return the same shape. */
@@ -285,6 +253,9 @@ const RESTORE_REGISTER_LIMIT_PER_MINUTE = 10;
  * minute is a bound no honest account meets, and it caps what a stolen access token can mint.
  */
 const HANDOFF_MINT_LIMIT_PER_MINUTE = 20;
+
+/** A socket reconnects with a backoff, so a ticket a minute per attempt is generous: this bounds a loop. */
+const SOCKET_TICKET_LIMIT_PER_MINUTE = 30;
 
 /**
  * Requests per minute per visitor ADDRESS on each anonymous restore route. A campus sits behind one
@@ -733,7 +704,7 @@ export class AuthController {
   @Post('oidc/callback')
   @HttpCode(200)
   async oidcCallback(
-    @Body() body: OidcCallbackDto,
+    @Body() body: OidcCallbackBodyDto,
     @Req() req: Request,
     @Res({ passthrough: true }) res: Response
   ): Promise<
@@ -882,7 +853,12 @@ export class AuthController {
         userinfo.name || null,
         userinfo.firstName || null,
         userinfo.lastName || null,
-        parseProfileClaims(userinfo, userinfo.sub.slice(0, 8), schoolMailGranted)
+        parseProfileClaims(
+          userinfo,
+          await this.usersService.readGrid(),
+          userinfo.sub.slice(0, 8),
+          schoolMailGranted
+        )
       )
       .catch(async (err: unknown) => {
         if (!(err instanceof UserRowGoneError)) throw err;
@@ -1394,7 +1370,7 @@ export class AuthController {
   @Throttle({ default: { limit: RESTORE_REGISTER_LIMIT_PER_MINUTE, ttl: 60_000 } })
   async restoreRegistration(
     @Req() req: Request,
-    @Body() body: RestoreRegistrationDto
+    @Body() body: RestoreRegistrationBodyDto
   ): Promise<{ registered: true; credentialId: string }> {
     this.requireRestoreAvailable();
     const { userId, sessionId, tokenId } = await this.restoreRegistrationCaller(req);
@@ -1487,7 +1463,7 @@ export class AuthController {
   async restoreAssertion(
     @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
-    @Body() body: RestoreAssertionDto
+    @Body() body: RestoreAssertionBodyDto
   ): Promise<IssuedSession> {
     this.requireRestoreAvailable();
     if (!body?.response || typeof body.response !== 'object') {
@@ -1574,7 +1550,7 @@ export class AuthController {
   @HttpCode(200)
   async bindCurrentSessionDevice(
     @Req() req: Request,
-    @Body() body: BindDeviceDto
+    @Body() body: BindDeviceBodyDto
   ): Promise<{ bound: true }> {
     const { userId } = await this.requireAccessToken(req);
     const sessionId = this.currentSessionId(req);
@@ -1693,6 +1669,68 @@ export class AuthController {
     // ONLY A LIVE SESSION MINTS: `requireAccessToken` refuses an ended or sid-less token.
     const { userId } = await this.requireAccessToken(req);
     return await this.handoff.mint(userId, body?.aud, body?.dest);
+  }
+
+  /**
+   * Mints the single-use ticket a native socket sends INSTEAD of the access token in its URL
+   * (`socket-ticket.ts`, docs/wiki/services/socket-ticket.md): bound to the caller's account and to
+   * `/api/ws`, valid {@link SOCKET_TICKET_TTL_SECONDS} seconds, redeemed once by the chat gateway.
+   * The device it carries is the one the CALLER names (any well-formed id): it keeps a ticket from
+   * being used by accident on another socket, it is NOT a proof of which device asked. A LIVE session
+   * only (`requireAccessToken`, which also refuses a suspended account). The ticket is a secret: it
+   * is returned, never logged.
+   */
+  @Post('socket-ticket')
+  @HttpCode(200)
+  @UseGuards(AccountThrottlerGuard)
+  @Throttle({ default: { limit: SOCKET_TICKET_LIMIT_PER_MINUTE, ttl: 60_000 } })
+  async mintSocketTicket(
+    @Req() req: Request,
+    @Body() body: SocketTicketBodyDto
+  ): Promise<{ ticket: string; expiresIn: number }> {
+    const { userId } = await this.requireAccessToken(req);
+    // No `sock` is the chat socket, as before the mail relay took tickets; an unknown one is a 400.
+    const sock = body?.sock ?? 'ws';
+    if (!isSocketTicketSocket(sock)) {
+      this.logger.warn(`[WS-TICKET] refused user=${userId}: unknown socket`);
+      throw new BadRequestException('Invalid sock');
+    }
+    if (sock === 'mail' || sock === 'call') {
+      // The relay and the call socket have no device id: the ticket is bound to the account and to
+      // that one socket alone.
+      this.assertCanSignAccessToken('socket ticket');
+      this.logger.debug(`[WS-TICKET] minted user=${userId} sock=${sock}`);
+      return {
+        ticket: signSocketTicket(
+          this.accessKeys,
+          this.jwtSecret,
+          userId,
+          undefined,
+          Math.floor(Date.now() / 1000),
+          undefined,
+          sock
+        ),
+        expiresIn: SOCKET_TICKET_TTL_SECONDS,
+      };
+    }
+    if (!isSocketDeviceId(body?.deviceId)) {
+      this.logger.warn(
+        `[WS-TICKET] refused user=${userId}: the device id is not one a socket accepts`
+      );
+      throw new BadRequestException('Invalid deviceId');
+    }
+    this.assertCanSignAccessToken('socket ticket');
+    this.logger.debug(`[WS-TICKET] minted user=${userId} device=${body.deviceId}`);
+    return {
+      ticket: signSocketTicket(
+        this.accessKeys,
+        this.jwtSecret,
+        userId,
+        body.deviceId,
+        Math.floor(Date.now() / 1000)
+      ),
+      expiresIn: SOCKET_TICKET_TTL_SECONDS,
+    };
   }
 
   /**
@@ -1840,7 +1878,9 @@ export class AuthController {
       );
       return false;
     }
-    if (!isAccessTokenType(payload.type) || !payload.sub) return false;
+    // An access token, or the single-use ticket that stands in for it in the socket URL.
+    if ((!isAccessTokenType(payload.type) && payload.type !== SOCKET_TICKET_TYPE) || !payload.sub)
+      return false;
     let suspension: Awaited<ReturnType<AccountSuspensionService['suspensionOf']>>;
     try {
       suspension = await this.suspensions.suspensionOf(payload.sub);

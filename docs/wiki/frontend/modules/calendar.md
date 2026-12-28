@@ -996,6 +996,9 @@ fact. When omitted, `AssociationsService.defaultCalendarFeedRange()` supplies a 
 carries NO window (`agendaSubscriptionIcsPath`, the token alone), so a link saved today still shows the
 coming months a year later.
 
+A RECURRING event is exported as ONE VEVENT with an `RRULE`, `EXDATE`s and `RECURRENCE-ID` overrides in
+`Europe/Paris` local time, not as expanded sessions ([calendar-recurrence](calendar-recurrence.md#the-ical-export)).
+
 ## The subscription link is SIGNED, and the selector offers only the reader's own spaces (2026-10-06)
 
 `feed.ics` refuses a campus / formation / association selection without the `sig` the server made for

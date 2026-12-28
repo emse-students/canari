@@ -9,6 +9,7 @@
   import Confetti from './Confetti.svelte';
   import PlayStage from './PlayStage.svelte';
   import { isComplete, pickPosition, undoPick } from '$lib/canaquiz/orderPick';
+  import { sliderStart } from '$lib/canaquiz/sliderView';
   import type { CanaquizCharacter } from '$lib/canaquiz/character';
   import type { AnswerBody, GameState } from '$lib/canaquiz/gameTypes';
   import {
@@ -82,10 +83,19 @@
   const fraction = $derived(timeFraction(left, question?.timeLimitSec ?? 0));
   const seconds = $derived(Math.ceil(left / 1000));
   const choices = $derived(question?.choices ?? []);
-  const isTyped = $derived(question?.kind === 'typed_answer');
+  const isCloud = $derived(question?.kind === 'word_cloud');
+  /** A typed answer and a word cloud share the text box; only the label and the scoring differ. */
+  const isTyped = $derived(question?.kind === 'typed_answer' || isCloud);
   const isTrueFalse = $derived(question?.kind === 'true_false');
   const isOrdering = $derived(question?.kind === 'ordering');
   const orderItems = $derived(question?.items ?? []);
+  const isSlider = $derived(question?.kind === 'slider');
+  /** Slider: where the thumb is; back to the middle when the question changes. */
+  let sliderValue = $state(0);
+  $effect(() => {
+    void game.index;
+    sliderValue = sliderStart(question?.min ?? 0, question?.max ?? 0);
+  });
   /** Ordering: the positions tapped so far, first rank first; cleared when the question changes. */
   let picked = $state<number[]>([]);
   $effect(() => {
@@ -123,6 +133,7 @@
     const correct = game.reveal?.correct;
     if (!correct || !question) return '';
     if (game.reveal?.kind === 'typed_answer') return (correct as string[]).join(', ');
+    if (game.reveal?.kind === 'slider') return String(correct[0]);
     if (game.reveal?.kind === 'ordering') {
       return (correct as number[]).map((pos) => orderItems[pos] ?? '').join(' > ');
     }
@@ -187,6 +198,11 @@
     if (isComplete(picked, orderItems.length)) send({ order: picked });
   }
 
+  function submitSlider(): void {
+    Log.d('CANAQUIZ', 'phone sends a slider value');
+    send({ value: sliderValue });
+  }
+
   function undoOrder(): void {
     Log.d('CANAQUIZ', 'phone undoes the last order pick');
     picked = undoPick(picked);
@@ -246,7 +262,9 @@
             submitTyped();
           }}
         >
-          <label for="cq-typed">{m.canaquiz_game_typed_label()}</label>
+          <label for="cq-typed">
+            {isCloud ? m.canaquiz_game_cloud_label() : m.canaquiz_game_typed_label()}
+          </label>
           <Input
             id="cq-typed"
             class="ph-typed"
@@ -259,6 +277,24 @@
           </Button>
           <small>{m.canaquiz_game_typed_limit()}</small>
         </form>
+      {:else if isSlider}
+        <div class="slider">
+          <output class="sv" aria-live="polite">{sliderValue}</output>
+          <input
+            class="sr"
+            type="range"
+            min={question?.min}
+            max={question?.max}
+            step="1"
+            bind:value={sliderValue}
+            aria-label={m.canaquiz_game_slider_label()}
+            disabled={busy}
+          />
+          <div class="sb"><span>{question?.min}</span><span>{question?.max}</span></div>
+          <Button variant="bare" class="ph-btn big" disabled={busy} onclick={submitSlider}>
+            {m.canaquiz_game_send()}
+          </Button>
+        </div>
       {:else if isOrdering}
         <p class="hint">{m.canaquiz_game_order_hint()}</p>
         <div class="tiles">
@@ -332,9 +368,13 @@
         {#if isPoll}
           <h2>{m.canaquiz_game_poll_thanks()}</h2>
           <p class="hint">
-            {pollChoice
-              ? m.canaquiz_game_poll_chose({ choice: pollChoice })
-              : m.canaquiz_game_poll_none()}
+            {#if game.reveal?.kind === 'word_cloud'}
+              {me?.answered ? m.canaquiz_game_cloud_sent() : m.canaquiz_game_poll_none()}
+            {:else}
+              {pollChoice
+                ? m.canaquiz_game_poll_chose({ choice: pollChoice })
+                : m.canaquiz_game_poll_none()}
+            {/if}
           </p>
         {:else if result?.correct}
           <h2>{m.canaquiz_game_right()}</h2>
@@ -601,6 +641,29 @@
     color: var(--text-main);
     font-size: 1.2rem;
     padding: 0 1rem;
+  }
+  .slider {
+    display: flex;
+    flex-direction: column;
+    gap: 0.8rem;
+    margin-top: 1.4rem;
+    align-items: stretch;
+  }
+  .sv {
+    font-family: var(--font-display);
+    font-size: 2.4rem;
+    font-weight: 800;
+    text-align: center;
+  }
+  .sr {
+    width: 100%;
+    height: 2.4rem;
+    accent-color: var(--cq-a);
+  }
+  .sb {
+    display: flex;
+    justify-content: space-between;
+    color: var(--text-muted);
   }
   .typed small {
     color: var(--text-muted);

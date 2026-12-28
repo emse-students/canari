@@ -16,7 +16,6 @@
  *
  * The reasoning per decision is on docs/wiki/account-erasure.md.
  */
-import { Logger } from '@nestjs/common';
 import type { StoredComment as RemovableComment } from '../posts/comment-identity';
 import { pruneEmptyTombstones } from '../posts/comment-removal';
 import { directoryLine } from '../associations/published-carte';
@@ -93,6 +92,8 @@ export const ACCOUNT_ERASURE_COVERAGE: Record<string, ErasureDisposition> = {
   'engagement_push_days.userId': { action: 'delete' },
   'campus_trend_weeks.userId': { action: 'delete' },
   'user_activity_settings.userId': { action: 'delete' },
+  // The feed's "seen up to" date (migration 258): theirs alone.
+  'user_seen_up_to.userId': { action: 'delete' },
   'post_engagement_notices.recipientId': { action: 'delete' },
   // The member's birthday and visibility (migration 148), and when they last set a date.
   'profile_birthdays.userId': { action: 'delete' },
@@ -145,6 +146,7 @@ export const ACCOUNT_ERASURE_COVERAGE: Record<string, ErasureDisposition> = {
   'minesweeper_challenges.userId': { action: 'delete' },
   'minesweeper_bans.userId': { action: 'delete' },
   'minesweeper_medal_prefs.userId': { action: 'delete' },
+  'minesweeper_loss_summaries.userId': { action: 'delete' },
   // The MiGallery notice's outbox (migration 240): one row per person owed a push, deleted once sent.
   // An account erased in between is owed nothing: the row goes with it.
   'external_notice_outbox.userId': { action: 'delete' },
@@ -174,8 +176,6 @@ export const ACCOUNT_ERASURE_COVERAGE: Record<string, ErasureDisposition> = {
   ),
   'document_reviewer_grants.userId': { action: 'delete' },
   'read_grants.user_id': { action: 'delete' },
-  // The named reader's switch "voit les commentaires" (migration 132): theirs, gone with them.
-  'read_grant_readers.user_id': { action: 'delete' },
   // The claim already turned the legacy row into a `user_tags` row (deleted above); what is left is
   // the name it was matched on, which is the last nominative trace.
   'legacy_cotisations.claimedByUserId': { action: 'delete' },
@@ -249,6 +249,16 @@ export const ACCOUNT_ERASURE_COVERAGE: Record<string, ErasureDisposition> = {
   // no account (a guest, an anonymous form) names nobody this erasure knows, and is not reached.
   'submissions.respondentIdentity': { action: 'anonymise', via: 'userId' },
   'submissions.paymentSettledBy': { action: 'anonymise' },
+  // The names of the OTHER guests a member typed for their seats (migration 255): third parties' names
+  // kept with the member's answer, so they go with the account; the seat count stays (`seats`).
+  'submissions.seatNames': { action: 'delete', via: 'userId' },
+  // A manager's review of an answer (migration 252, `answer-review.ts`) is ABOUT the person who
+  // answered, so it goes with their account, answer by answer; the manager who wrote it is
+  // anonymised when THEY are erased (`reviewedBy`), the memo staying the form's.
+  'submissions.reviewStatus': { action: 'delete', via: 'userId' },
+  'submissions.reviewNote': { action: 'delete', via: 'userId' },
+  'submissions.reviewedAt': { action: 'delete', via: 'userId' },
+  'submissions.reviewedBy': { action: 'anonymise' },
   'forms.ownerId': { action: 'anonymise' },
   // A quiz (migration 207) is kept for its association or its players' results, like a form: its
   // owner becomes `[deleted]` and the row stays.
@@ -323,13 +333,15 @@ export const ACCOUNT_ERASURE_COVERAGE: Record<string, ErasureDisposition> = {
   'content_reports.reviewedBy': { action: 'anonymise' },
   'content_reports.reportedUserId': { action: 'anonymise' },
   'read_grants.granted_by': { action: 'anonymise' },
-  'read_grant_readers.updated_by': { action: 'anonymise' },
   // WP-PIN (migration 127): a pin is the space's promotion, not the pinner's - it stays, unsigned.
   'post_space_pins.pinned_by': { action: 'anonymise' },
   'read_grant_journal.user_id': { action: 'anonymise' },
   'read_grant_journal.actor': { action: 'anonymise' },
   // The dependency journal (migration 129) keeps WHAT changed; WHO did it is anonymised.
   'dependency_journal.actor': { action: 'anonymise' },
+  // The grid journal (migration 247) keeps WHAT changed in the campus and formation grid; WHO is anonymised.
+  'grid_journal.actor': { action: 'anonymise' },
+  'grid_journal.detail': NO_ACCOUNT('a grid journal line: counts, labels and an association id'),
   'association_calendar_events.createdBy': { action: 'anonymise' },
   'association_calendar_events.validatedBy': { action: 'anonymise' },
   'association_calendar_events.rejectedBy': { action: 'anonymise' },
@@ -392,6 +404,9 @@ export const ACCOUNT_ERASURE_COVERAGE: Record<string, ErasureDisposition> = {
   ),
   'association_calendar_events.reachSpaces': NO_ACCOUNT(
     "the formation x campus pairs an institution's calendar event targets (migration 165)"
+  ),
+  'association_calendar_events.recurrence': NO_ACCOUNT(
+    'the series rule of an event: weekdays, a week interval and an end date (migration 249)'
   ),
   'channel_messages.attachments': NO_ACCOUNT('encrypted attachment references of a salon message'),
   'channel_members.readMarks': NO_ACCOUNT('channel id -> read time of one member'),
@@ -573,14 +588,6 @@ export interface ErasureStatement {
   /** Short name for the log line. */
   label: string;
   sql: string;
-  /**
-   * A table the statement names that may be ABSENT: retired and dropped by a later migration, while
-   * an older image (a rollback target) or a newer one still runs this erasure. The runner asks the
-   * catalogue before it (`to_regclass`, a fact) and skips the statement when the table is gone;
-   * it never runs the statement to learn it from the error, which would abort the whole erasure
-   * transaction (GDPR Art. 17). Any other statement names a table that must exist.
-   */
-  ifTable?: string;
 }
 
 /**
@@ -898,6 +905,8 @@ export const ERASURE_ROW_STATEMENTS: readonly ErasureStatement[] = [
     label: 'user_activity_settings',
     sql: `DELETE FROM user_activity_settings WHERE "userId" = $1`,
   },
+  // The feed's "seen up to" date (migration 258): one instant, the person's own row.
+  { label: 'user_seen_up_to', sql: `DELETE FROM user_seen_up_to WHERE "userId" = $1` },
   {
     label: 'post_engagement_notices',
     sql: `DELETE FROM post_engagement_notices WHERE "recipientId" = $1`,
@@ -943,6 +952,10 @@ export const ERASURE_ROW_STATEMENTS: readonly ErasureStatement[] = [
     label: 'minesweeper_achievements',
     sql: `DELETE FROM minesweeper_achievements WHERE "userId" = $1`,
   },
+  {
+    label: 'minesweeper_loss_summaries',
+    sql: `DELETE FROM minesweeper_loss_summaries WHERE "userId" = $1`,
+  },
   { label: 'minesweeper_scores', sql: `DELETE FROM minesweeper_scores WHERE "userId" = $1` },
   {
     label: 'minesweeper_challenges',
@@ -981,11 +994,6 @@ export const ERASURE_ROW_STATEMENTS: readonly ErasureStatement[] = [
   },
   { label: 'reviewer_grants', sql: `DELETE FROM document_reviewer_grants WHERE "userId" = $1` },
   { label: 'read_grants', sql: `DELETE FROM read_grants WHERE user_id = $1` },
-  {
-    label: 'read_grant_readers',
-    sql: `DELETE FROM read_grant_readers WHERE user_id = $1`,
-    ifTable: 'read_grant_readers',
-  },
   {
     label: 'legacy_cotisations',
     sql: `DELETE FROM legacy_cotisations WHERE "claimedByUserId" = $1`,
@@ -1064,7 +1072,13 @@ export const ERASURE_ROW_STATEMENTS: readonly ErasureStatement[] = [
   // The answers go, the row stays: it is a seat the form counted and, when paid, a payment record.
   {
     label: 'submissions',
-    sql: `UPDATE submissions SET "userId" = NULL, answers = '{}'::jsonb, "respondentIdentity" = NULL WHERE "userId" = $1`,
+    sql: `UPDATE submissions SET "userId" = NULL, answers = '{}'::jsonb, "respondentIdentity" = NULL, "seatNames" = NULL,
+           "reviewStatus" = NULL, "reviewNote" = NULL, "reviewedAt" = NULL, "reviewedBy" = NULL
+           WHERE "userId" = $1`,
+  },
+  {
+    label: 'submissions_reviewed_by',
+    sql: `UPDATE submissions SET "reviewedBy" = $2 WHERE "reviewedBy" = $1`,
   },
   {
     label: 'submissions_settled_by',
@@ -1107,11 +1121,6 @@ export const ERASURE_ROW_STATEMENTS: readonly ErasureStatement[] = [
   },
   { label: 'read_grants_by', sql: `UPDATE read_grants SET granted_by = $2 WHERE granted_by = $1` },
   {
-    label: 'read_grant_readers_by',
-    sql: `UPDATE read_grant_readers SET updated_by = $2 WHERE updated_by = $1`,
-    ifTable: 'read_grant_readers',
-  },
-  {
     label: 'space_pins_by',
     sql: `UPDATE post_space_pins SET pinned_by = $2 WHERE pinned_by = $1`,
   },
@@ -1126,6 +1135,10 @@ export const ERASURE_ROW_STATEMENTS: readonly ErasureStatement[] = [
   {
     label: 'dependency_journal_actor',
     sql: `UPDATE dependency_journal SET actor = $2 WHERE actor = $1`,
+  },
+  {
+    label: 'grid_journal_actor',
+    sql: `UPDATE grid_journal SET actor = $2 WHERE actor = $1`,
   },
   {
     label: 'calendar_created',
@@ -1872,6 +1885,23 @@ export function jsonStringLikePattern(userId: string): string {
 export const ERASURE_SUCCESSOR_PARAM = 'successor';
 
 /**
+ * Every query parameter the erasure call understands. A name outside this list is REFUSED
+ * ({@link unknownErasureParams}): during a deploy where core-service is ahead of this service, a
+ * parameter that carries a promise (like the successor, which moves money) would otherwise be
+ * ignored by a 200 that anonymised what it was meant to move. Add a name here in the same change
+ * that makes the route act on it.
+ */
+export const ERASURE_KNOWN_PARAMS: readonly string[] = [ERASURE_SUCCESSOR_PARAM];
+
+/** The names in an erasure call's query that {@link ERASURE_KNOWN_PARAMS} does not list. */
+export function unknownErasureParams(query: unknown): string[] {
+  if (query === null || typeof query !== 'object') return [];
+  return Object.keys(query as Record<string, unknown>).filter(
+    (k) => !ERASURE_KNOWN_PARAMS.includes(k)
+  );
+}
+
+/**
  * The successor an erasure call names: null when it names none, the id when it names another live
  * account, and undefined when it is malformed (an empty or oversized string, an array, the erased
  * account itself, or an erased id) - which the route refuses, never guesses.
@@ -1935,14 +1965,6 @@ export async function keptPostMediaIds(db: ErasureDb, userId: string): Promise<s
     .filter((id): id is string => typeof id === 'string');
 }
 
-const ERASURE_LOG = new Logger('AccountErasure');
-
-/** Whether `table` exists on the connection's search path, read from the catalogue. */
-async function tableExists(db: ErasureDb, table: string): Promise<boolean> {
-  const rows = await db.read<{ t: string | null }>(`SELECT to_regclass($1) AS t`, [table]);
-  return rows[0]?.t != null;
-}
-
 /**
  * Runs `statements` in order on `db` (the caller's transaction) and returns the rows each one
  * changed, by label, leaving out the ones that changed nothing - the log line's `rows=`.
@@ -1954,12 +1976,6 @@ export async function runErasureStatements(
 ): Promise<Record<string, number>> {
   const counts: Record<string, number> = {};
   for (const statement of statements) {
-    if (statement.ifTable && !(await tableExists(db, statement.ifTable))) {
-      ERASURE_LOG.log(
-        `[ERASURE] ${statement.label}: table ${statement.ifTable} is absent, skipped`
-      );
-      continue;
-    }
     const affected = await db.write(statement.sql, erasureParams(statement, userId));
     if (affected > 0) counts[statement.label] = affected;
   }

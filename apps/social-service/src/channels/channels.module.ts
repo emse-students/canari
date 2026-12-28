@@ -3,6 +3,8 @@ import { HttpModule } from '@nestjs/axios';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { ChannelsController } from './channels.controller';
 import { CommunityNicknamesController } from './community-nicknames.controller';
+import { CommunityJournalController } from './community-journal.controller';
+import { CommunityJournalService } from './community-journal.service';
 import { CommunityNicknamesService } from './community-nicknames.service';
 import { ChatReelMediaClient } from './chat-reel-media.client';
 import { ChannelService } from './channel.service';
@@ -35,12 +37,13 @@ import { SealedStateSweepScheduler } from './sealed-state-sweep.scheduler';
     ]),
     HttpModule,
   ],
-  controllers: [ChannelsController, CommunityNicknamesController],
+  controllers: [ChannelsController, CommunityNicknamesController, CommunityJournalController],
   providers: [
     ChannelService,
     ChannelRetentionScheduler,
     ChatReelMediaClient,
     CommunityNicknamesService,
+    CommunityJournalService,
     SealedStateService,
     SealedStateWriterService,
     SealedStateSweepScheduler,

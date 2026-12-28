@@ -44,7 +44,37 @@ entries:
       field_key: "attributes.formation"
       label: "Formation :"
       type: "radio-button-group"
-      placeholder: "return [\"ICM\", \"ISMIN\", \"FISA\", \"PDIS\", \"Autre\"]"
+      # Only the formations attached to the campus chosen on the first page (WP-D1b).
+      placeholder: |-
+        # canari-grid-read: the ONE read of the grid (WP-D1b); the three expressions that offer or check a
+        # campus or a formation carry this same text, the parity test holds them to it. The grid is the
+        # `grid` attribute of the group `canari-campus-grid`, which CANARI WRITES here on every change an
+        # admin makes (85-campus-grid.yaml): authentik's own database, no call to anything outside.
+        import logging
+        from authentik.core.models import Group
+
+        def load_grid():
+            group = Group.objects.filter(name="canari-campus-grid").first()
+            grid = (group.attributes or {}).get("grid") if group else None
+            if isinstance(grid, dict) and grid.get("campuses") and grid.get("formations"):
+                return grid
+            logging.getLogger("canari.campus-grid").error("the campus grid is missing or empty in MiConnect: Canari has not published it, nothing is offered")
+            return {"campuses": [], "formations": []}
+        # canari-grid-read-end
+
+        # `prompt_context` is the answers so far (a flat dict, `campus` among them, read live on authentik
+        # 2026.11); the nested `prompt_data` form is read too, for a version that nests it.
+        answered = prompt_context.get("prompt_data", prompt_context)
+        campus = answered.get("campus")
+        grid = load_grid()
+        formations = [f for f in grid["formations"] if campus in f["campuses"]]
+        if not grid["campuses"]:
+            # Canari has not published the grid (or it is empty): the TEMPORARY wording, retry is honest.
+            return [{"label": "Les formations sont momentanément indisponibles : reviens en arrière et réessaie dans quelques minutes.", "value": ""}]
+        if not formations:
+            # The grid is there and this campus has no attached formation: NOT temporary, say so.
+            return [{"label": "Aucune formation n'est proposée sur ce campus pour le moment : reviens en arrière et choisis un autre campus.", "value": ""}]
+        return [{"label": f["label"], "value": f["slug"]} for f in formations]
       order: 2
       placeholder_expression: true
   - model: authentik_stages_prompt.prompt
@@ -67,7 +97,29 @@ entries:
       field_key: "campus"
       label: "Mon campus :"
       type: "radio-button-group"
-      placeholder: "return [{\"label\": \"Saint-Étienne\", \"value\": \"saint-etienne\"}, {\"label\": \"Gardanne\", \"value\": \"gardanne\"}]"
+      # The choices are Canari's grid, published into MiConnect on every admin change (WP-D1b): nothing here to keep in step.
+      placeholder: |-
+        # canari-grid-read: the ONE read of the grid (WP-D1b); the three expressions that offer or check a
+        # campus or a formation carry this same text, the parity test holds them to it. The grid is the
+        # `grid` attribute of the group `canari-campus-grid`, which CANARI WRITES here on every change an
+        # admin makes (85-campus-grid.yaml): authentik's own database, no call to anything outside.
+        import logging
+        from authentik.core.models import Group
+
+        def load_grid():
+            group = Group.objects.filter(name="canari-campus-grid").first()
+            grid = (group.attributes or {}).get("grid") if group else None
+            if isinstance(grid, dict) and grid.get("campuses") and grid.get("formations"):
+                return grid
+            logging.getLogger("canari.campus-grid").error("the campus grid is missing or empty in MiConnect: Canari has not published it, nothing is offered")
+            return {"campuses": [], "formations": []}
+        # canari-grid-read-end
+
+        campuses = load_grid()["campuses"]
+        if not campuses:
+            # A required radio with no choice would block the page with no word: say what is wrong instead.
+            return [{"label": "Les campus sont momentanément indisponibles : réessaie dans quelques minutes.", "value": ""}]
+        return [{"label": c["label"], "value": c["slug"]} for c in campuses]
       order: 1
       placeholder_expression: true
       required: true
@@ -128,6 +180,47 @@ entries:
             return True
         ak_message("Coche au moins une case : élève, École, Maison des Élèves ou Alumni.")
         return False
+  # A couple Canari does not hold is impossible at enrolment (WP-D1b, owner 2026-12-24): the choices
+  # above are the grid's own, and this refuses a posted value that was never offered. Fails closed.
+  - model: authentik_policies_expression.expressionpolicy
+    identifiers:
+      name: "miconnect-enrollment-validate-couple"
+    attrs:
+      execution_logging: true
+      expression: |-
+        # canari-grid-read: the ONE read of the grid (WP-D1b); the three expressions that offer or check a
+        # campus or a formation carry this same text, the parity test holds them to it. The grid is the
+        # `grid` attribute of the group `canari-campus-grid`, which CANARI WRITES here on every change an
+        # admin makes (85-campus-grid.yaml): authentik's own database, no call to anything outside.
+        import logging
+        from authentik.core.models import Group
+
+        def load_grid():
+            group = Group.objects.filter(name="canari-campus-grid").first()
+            grid = (group.attributes or {}).get("grid") if group else None
+            if isinstance(grid, dict) and grid.get("campuses") and grid.get("formations"):
+                return grid
+            logging.getLogger("canari.campus-grid").error("the campus grid is missing or empty in MiConnect: Canari has not published it, nothing is offered")
+            return {"campuses": [], "formations": []}
+        # canari-grid-read-end
+
+        # A validation policy is handed only the CURRENT page's answers (`context.prompt_data`: the formation and
+        # the year): the campus was answered on the FIRST page and lives in the flow plan the session holds
+        # (measured on authentik 2026.11: the page-two policy saw no `campus` and refused every couple).
+        data = context.get("prompt_data", {})
+        plan = request.http_request.session.get("authentik/flows/plan") if request.http_request is not None else None
+        earlier = plan.context.get("prompt_data", {}) if plan is not None else {}
+        campus = earlier.get("campus") or data.get("campus")
+        formation = data.get("attributes", {}).get("formation")
+        grid = load_grid()
+        for item in grid["formations"]:
+            if item["slug"] == formation and campus in item["campuses"]:
+                return True
+        if not grid["formations"]:
+            ak_message("Les formations sont momentanément indisponibles : réessaie dans quelques minutes.")
+            return False
+        ak_message("Cette formation n'existe pas sur ce campus.")
+        return False
   - model: authentik_policies_expression.expressionpolicy
     identifiers:
       name: "miconnect-enrollment-validate-promo"
@@ -168,9 +261,10 @@ entries:
         student = bool(prompt_data.get("is_student"))
         formation = attributes.get("formation") if student else None
         promo = attributes.get("promo") if student else None
-        cursus = [{"formation": formation, "promo": int(promo)}] if formation and promo is not None else []
-        posts = [post for key, post in (("post_emse", "EMSE"), ("post_me", "ME"), ("post_alumni", "ALUMNI")) if prompt_data.get(key)]
         campus = prompt_data.get("campus")
+        # Each entry carries its own campus (D6 amended, owner 2026-12-24).
+        cursus = [{"formation": formation, "promo": int(promo), "campus": campus}] if formation and promo is not None else []
+        posts = [post for key, post in (("post_emse", "EMSE"), ("post_me", "ME"), ("post_alumni", "ALUMNI")) if prompt_data.get(key)]
         attributes["school_status"] = "Elève" if student else "Personnel de l'école"
         # The membership read of an Alumni enrolment (D43, 30-sources.yaml), kept like every later one.
         if prompt_data.get("alumni_read"):
@@ -349,6 +443,7 @@ entries:
         - !Find [authentik_stages_prompt.prompt, [name, "miconnect-enrollment-prompt-formation"]]
         - !Find [authentik_stages_prompt.prompt, [name, "miconnect-enrollment-prompt-promo"]]
       validation_policies:
+        - !Find [authentik_policies_expression.expressionpolicy, [name, "miconnect-enrollment-validate-couple"]]
         - !Find [authentik_policies_expression.expressionpolicy, [name, "miconnect-enrollment-validate-promo"]]
   - model: authentik_stages_user_write.userwritestage
     identifiers:

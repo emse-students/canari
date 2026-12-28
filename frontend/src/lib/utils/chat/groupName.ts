@@ -152,7 +152,14 @@ export function groupNameSupersedes(next: DatedGroupName, held: HeldGroupName): 
  * statement beat it, and an author kept beside another rename's name would answer for it.
  */
 function namedRow(convo: Conversation, next: DatedGroupName): Conversation {
-  const { nameFromStatement: _rank, nameRenameAt: _renameAt, nameRenamedBy: _by, ...rest } = convo;
+  // A NAME STATEMENT IS GROUP EVIDENCE: the neutral-placeholder marker is cleared with it.
+  const {
+    nameFromStatement: _rank,
+    nameRenameAt: _renameAt,
+    nameRenamedBy: _by,
+    neutralPlaceholder: _placeholder,
+    ...rest
+  } = convo;
   return {
     ...rest,
     name: next.name,

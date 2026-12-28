@@ -159,30 +159,45 @@ export function listManagedSpaces(associationId: string | null): Promise<Managed
 }
 
 /** What a creation carries besides its name and owner: any setting, and a poster already uploaded. */
-export type CreateSpaceFields = Partial<Omit<SpaceSettings, 'name'>> & { poster?: SpacePoster };
+export type CreateSpaceFields = Partial<Omit<SpaceSettings, 'name' | 'items'>> & {
+  poster?: SpacePoster;
+};
 
 /**
- * A new space with its ONE default column (D44), named after it. The server writes both in one
- * transaction, with the column's first hours when `availability` is given, so no half-made space
- * is ever left behind. `fields` are the settings the creation wizard asked (D52, `wizard.ts`);
- * every setting absent starts at the server's default.
+ * A new space with its ONE default column (D44), named after it, in ONE write; the column's first
+ * hours, when `availability` has lines, go in a SECOND call, `PUT resources/:id/availability` on the
+ * column the creation returned (so the creation body never nears the edge WAF's leaf budget). If that
+ * second call fails the space exists with a closed column: `hoursSaved` is false and the organiser is
+ * told to set the hours, never asked to create the space again. `fields` are the settings the
+ * creation wizard asked (D52, `wizard.ts`); every setting absent starts at the server's default.
  */
-export function createSpace(
+export async function createSpace(
   name: string,
   associationId: string | null,
   availability?: { lines: StoredLine[]; exceptions: Closure[] },
   fields: CreateSpaceFields = {}
-): Promise<{ id: string; resourceId: string }> {
-  return call(
+): Promise<{ id: string; resourceId: string; hoursSaved: boolean }> {
+  Log.d('BOOKINGS', `createSpace lines=${availability?.lines.length ?? 0}`);
+  const created = await call<{ id: string; resourceId: string }>(
     'createSpace',
     '/spaces',
     json('POST', {
       ...fields,
       name,
       ...(associationId ? { associationId } : {}),
-      ...(availability ? { availability } : {}),
     })
   );
+  if (!availability || availability.lines.length === 0) return { ...created, hoursSaved: true };
+  try {
+    await setAvailability(created.resourceId, availability.lines, availability.exceptions);
+    return { ...created, hoursSaved: true };
+  } catch (e) {
+    Log.w(
+      'BOOKINGS',
+      `createSpace: space ${created.id.slice(0, 8)} created but its hours were not saved (${e instanceof BookingsApiError ? `status=${e.status} code=${e.code ?? 'none'}` : 'transport failure'})`
+    );
+    return { ...created, hoursSaved: false };
+  }
 }
 
 export function getManagedSpace(spaceId: string): Promise<ManagedSpace> {

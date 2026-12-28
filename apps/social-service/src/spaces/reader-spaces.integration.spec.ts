@@ -26,6 +26,7 @@ import {
   associationRulesReachSpaceMatchingSql,
   associationVisibleToViewerSql,
   campusWideReaderCampus,
+  holdsCoupleSql,
   eventReachesSpaceMatchingSql,
   eventVisibleToViewerSql,
   isCampusStaffSql,
@@ -36,6 +37,7 @@ import {
   readerSpaces,
   type SpacePair,
 } from './reader-spaces';
+import { associationVisibleTo } from './viewer-visibility';
 import { FollowRequestsService } from '../follows/follow-requests.service';
 
 const URL = process.env.SOCIAL_IT_DATABASE_URL;
@@ -308,6 +310,58 @@ maybe('reader spaces against PostgreSQL (migration 071 included)', () => {
     // And the answer is what D16 says, not merely the same in both.
     const icm = (await client.query(READER_SPACES_SQL, ['icmSe'])).rows;
     expect(icm).toEqual([{ formation: 'ICM', campus: 'saint-etienne' }]);
+  });
+
+  it('a person holding two couples on two campuses reads both spaces, SQL and pure alike (D6 amended 2026-12-24)', async () => {
+    const all = (await client.query(`SELECT formation, campus FROM spaces`)).rows as SpacePair[];
+    const key = (s: SpacePair) => `${s.formation}|${s.campus}`;
+    const cases: { id: string; campus: string; cursus: unknown; expected: string[] }[] = [
+      {
+        id: 'twoCampuses',
+        campus: 'gardanne',
+        cursus: [
+          { formation: 'ISMIN', promo: 2024, campus: 'gardanne' },
+          { formation: 'ICM', promo: 2026, campus: 'saint-etienne' },
+        ],
+        expected: ['ICM|saint-etienne', 'ISMIN|gardanne'],
+      },
+      {
+        // A legacy entry with no campus key takes the account campus (the shim).
+        id: 'legacyEntry',
+        campus: 'gardanne',
+        cursus: [{ formation: 'ISMIN', promo: 2024 }],
+        expected: ['ISMIN|gardanne'],
+      },
+      {
+        // An entry's own campus wins over the account campus.
+        id: 'ownCampusWins',
+        campus: 'gardanne',
+        cursus: [{ formation: 'ICM', promo: 2026, campus: 'saint-etienne' }],
+        expected: ['ICM|saint-etienne'],
+      },
+      {
+        // campus: null holds nothing (only an ABSENT key is the legacy shape): SQL and pure agree.
+        id: 'nullCampusEntry',
+        campus: 'gardanne',
+        cursus: [{ formation: 'ISMIN', promo: 2024, campus: null }],
+        expected: [],
+      },
+    ];
+    await client.query('BEGIN');
+    try {
+      for (const c of cases) {
+        await client.query(
+          `INSERT INTO users (id, admin, campus, cursus, posts) VALUES ($1, false, $2, $3, '{}')`,
+          [c.id, c.campus, JSON.stringify(c.cursus)]
+        );
+        const sql = (await client.query(READER_SPACES_SQL, [c.id])).rows as SpacePair[];
+        const pure = readerSpaces({ campus: c.campus, cursus: c.cursus }, all);
+        expect(sql.map(key).sort()).toEqual(c.expected);
+        expect(pure.map(key).sort()).toEqual(c.expected);
+      }
+    } finally {
+      await client.query('ROLLBACK');
+    }
   });
 
   it('isCampusStaffSql and campusWideReaderCampus agree for every reader (the staff-by-campus door)', async () => {
@@ -652,6 +706,63 @@ maybe('reader spaces against PostgreSQL (migration 071 included)', () => {
     });
   });
 
+  it('an INSTITUTION opens to the staff of a campus its rules reach, and nobody else (owner, 2026-11-19)', async () => {
+    const INST = '00000000-0000-4000-8000-0000000000f1';
+    const ORDINARY = '00000000-0000-4000-8000-0000000000f2';
+    await client.query(
+      `INSERT INTO associations (id, name, type) VALUES ($1, 'Inst', 'institution'), ($2, 'Plain', 'association')`,
+      [INST, ORDINARY]
+    );
+    await client.query(`DELETE FROM association_audiences WHERE "associationId" IN ($1, $2)`, [
+      INST,
+      ORDINARY,
+    ]);
+    // Both address the whole Saint-Etienne campus.
+    await client.query(
+      `INSERT INTO association_audiences ("associationId", formation, campus) VALUES ($1, NULL, 'saint-etienne'), ($2, NULL, 'saint-etienne')`,
+      [INST, ORDINARY]
+    );
+    await client.query(
+      `INSERT INTO users (id, admin, campus, cursus, posts) VALUES
+        ('staffGa', false, 'gardanne', '[]', '{EMSE}'),
+        ('alumniSe', false, 'saint-etienne', '[]', '{ALUMNI}')`
+    );
+    const seen = async (user: string) =>
+      (
+        await client.query(
+          `SELECT a.name FROM associations a
+            WHERE a.id IN ($2, $3) AND ${associationVisibleToViewerSql('a.id', '$1')} ORDER BY a.name`,
+          [user, INST, ORDINARY]
+        )
+      ).rows.map((r) => r.name as string);
+    // Staff of the reached campus: the institution, never the ordinary association.
+    expect(await seen('staff')).toEqual(['Inst']);
+    // Staff of another campus, a no-staff account of the reached campus, a student: not by this door.
+    expect(await seen('staffGa')).toEqual([]);
+    expect(await seen('alumniSe')).toEqual([]);
+    expect(await seen('icmSe')).toEqual(['Inst', 'Plain']);
+    // The WRITE paths the door opens ask this same predicate for ONE row by its id:
+    // PartnershipsService.claimCard and BookingsService's space gate (assertSpaceVisible) both call
+    // associationVisibleTo, so staff of the reached campus may claim and book, other staff may not.
+    const manager = {
+      query: async (sql: string, params?: unknown[]) => (await client.query(sql, params)).rows,
+    };
+    expect(await associationVisibleTo(manager, INST, 'staff')).toBe(true);
+    expect(await associationVisibleTo(manager, INST, 'staffGa')).toBe(false);
+    expect(await associationVisibleTo(manager, INST, 'alumniSe')).toBe(false);
+    // The door never opens an ordinary association with the same rules to staff.
+    expect(await associationVisibleTo(manager, ORDINARY, 'staff')).toBe(false);
+    // The door shrinks with the rules: narrow the institution to Gardanne and the campus is gone.
+    await client.query(
+      `UPDATE association_audiences SET campus = 'gardanne' WHERE "associationId" = $1`,
+      [INST]
+    );
+    expect(await seen('staff')).toEqual([]);
+    expect(await seen('staffGa')).toEqual(['Inst']);
+    await client.query(`DELETE FROM users WHERE id IN ('staffGa', 'alumniSe')`);
+    await client.query(`DELETE FROM associations WHERE id IN ($1, $2)`, [INST, ORDINARY]);
+  });
+
   it.each([
     [{ campus: 'gardanne', formation: null }, ['A2']],
     [{ campus: 'saint-etienne', formation: null }, ['A1']],
@@ -745,5 +856,56 @@ maybe('reader spaces against PostgreSQL (migration 071 included)', () => {
       ['outsider']
     );
     expect(list.rows[0].n).toBe(0);
+  });
+
+  it('holdsCoupleSql (the cold-path twin) agrees with READER_SPACES_SQL on every cursus shape', async () => {
+    const all = (await client.query(`SELECT formation, campus FROM spaces`)).rows as SpacePair[];
+    const shapes: { id: string; campus: string | null; cursus: unknown }[] = [
+      { id: 'sh1', campus: 'gardanne', cursus: [{ formation: 'ISMIN', promo: 2024 }] },
+      {
+        id: 'sh2',
+        campus: 'gardanne',
+        cursus: [{ formation: 'ICM', promo: 2026, campus: 'saint-etienne' }],
+      },
+      {
+        id: 'sh3',
+        campus: 'gardanne',
+        cursus: [{ formation: 'ISMIN', promo: 2024, campus: null }],
+      },
+      { id: 'sh4', campus: null, cursus: [{ formation: 'ICM', promo: 2024 }] },
+      { id: 'sh5', campus: 'saint-etienne', cursus: { formation: 'ICM' } },
+      {
+        id: 'sh6',
+        campus: 'saint-etienne',
+        cursus: [{ formation: 'ICM', promo: 2024 }, 'junk', 7, null],
+      },
+    ];
+    await client.query('BEGIN');
+    try {
+      for (const sh of shapes) {
+        await client.query(
+          `INSERT INTO users (id, admin, campus, cursus, posts) VALUES ($1, false, $2, $3, '{}')`,
+          [sh.id, sh.campus, JSON.stringify(sh.cursus)]
+        );
+        const hot = new Set(
+          ((await client.query(READER_SPACES_SQL, [sh.id])).rows as SpacePair[]).map(
+            (r) => `${r.formation}|${r.campus}`
+          )
+        );
+        for (const sp of all) {
+          const { rows } = await client.query(
+            `SELECT ${holdsCoupleSql('u', '$2', '$3')} AS held FROM users u WHERE u.id = $1`,
+            [sh.id, sp.formation, sp.campus]
+          );
+          expect([sh.id, `${sp.formation}|${sp.campus}`, rows[0].held]).toEqual([
+            sh.id,
+            `${sp.formation}|${sp.campus}`,
+            hot.has(`${sp.formation}|${sp.campus}`),
+          ]);
+        }
+      }
+    } finally {
+      await client.query('ROLLBACK');
+    }
   });
 });

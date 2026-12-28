@@ -18,11 +18,7 @@ const CONFIG: PlatformConfig = {
   paymentProvider: 'lydia',
   callsMode: 'audio',
   livesMode: 'on',
-  pushMode: 'full',
-  checkpointSkipMode: 'off',
-  callAnswerUnlockMode: 'off',
   mailMode: 'on',
-  groupCallsMode: 'off',
   callRelay: 'none',
   mediaMaxMb: 200,
   retentionReelDays: 365,
@@ -90,9 +86,6 @@ describe('platformConfirmation', () => {
     expect(platformConfirmation({ livesMode: 'off' }, CONFIG)).toBe(
       m.admin_platform_confirm_lives()
     );
-    expect(platformConfirmation({ groupCallsMode: 'off' }, CONFIG)).toBe(
-      m.admin_platform_confirm_group_calls()
-    );
     expect(platformConfirmation({ mailMode: 'off' }, CONFIG)).toBe(m.admin_platform_confirm_mail());
     expect(platformConfirmation({ retentionReelDays: 30 }, CONFIG)).toBe(
       m.admin_platform_confirm_retention()
@@ -111,7 +104,6 @@ describe('platformConfirmation', () => {
     expect(platformConfirmation({ paymentProvider: 'lydia' }, CONFIG)).toBeNull();
     expect(platformConfirmation({ callsMode: 'audio_video' }, CONFIG)).toBeNull();
     expect(platformConfirmation({ retentionReelDays: 400 }, CONFIG)).toBeNull();
-    expect(platformConfirmation({ mailMode: 'on', pushMode: 'wake' }, CONFIG)).toBeNull();
-    expect(platformConfirmation({ groupCallsMode: 'mesh' }, CONFIG)).toBeNull();
+    expect(platformConfirmation({ mailMode: 'on', livesMode: 'on' }, CONFIG)).toBeNull();
   });
 });

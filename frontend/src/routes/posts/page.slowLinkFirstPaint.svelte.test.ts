@@ -44,6 +44,7 @@ vi.mock('$lib/posts/feedStore', async (orig) => ({
 }));
 vi.mock('$lib/posts/api', async (orig) => ({
   ...(await orig<typeof import('$lib/posts/api')>()),
+  ...(await import('../../test/seenUpToApiDoubles')).seenUpToApiDoubles,
   listPosts: () => new Promise(() => {}),
   getScheduledPostsToEdit: () => new Promise(() => {}),
   searchPosts: () => new Promise(() => {}),

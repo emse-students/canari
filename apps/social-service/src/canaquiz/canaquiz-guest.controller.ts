@@ -17,6 +17,7 @@ import { CanaquizEnabledGuard } from './canaquiz-enabled.guard';
 import { CanaquizClock } from './canaquiz-events';
 import { CANAQUIZ_GUEST_TOKEN_INVALID, CANAQUIZ_STALE_GAME_MS } from './canaquiz-game.constants';
 import { CanaquizGameService } from './canaquiz-game.service';
+import { guestTokenSecret } from '../secrets/own-secrets';
 import { mintGuestToken, readGuestToken } from './canaquiz-guest-token';
 import { AnswerDto, GuestJoinDto } from './dto/game.dto';
 
@@ -50,7 +51,7 @@ export class CanaquizGuestController {
     );
     const token = mintGuestToken(
       { gameId: joined.gameId, playerId: joined.playerId },
-      process.env.JWT_SECRET ?? '',
+      guestTokenSecret(),
       this.clock.now(),
       CANAQUIZ_STALE_GAME_MS
     );
@@ -82,7 +83,7 @@ export class CanaquizGuestController {
   /** The player a bearer token names in game `gameId`; any failure is one 401, logged here. */
   private playerOf(auth: string | undefined, gameId: string): string {
     const raw = auth?.startsWith('Bearer ') ? auth.slice('Bearer '.length) : undefined;
-    const claims = readGuestToken(raw, process.env.JWT_SECRET ?? '', this.clock.now());
+    const claims = readGuestToken(raw, guestTokenSecret(), this.clock.now());
     if (!claims || claims.gameId !== gameId) {
       this.logger.log(
         `[CANAQUIZ] guest token refused for game ${gameId.slice(0, 8)}: ${claims ? 'another game' : 'missing, expired or forged'}`

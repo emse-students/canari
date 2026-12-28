@@ -13,6 +13,7 @@ import { In, IsNull, Repository, type EntityManager } from 'typeorm';
 import { AssociationsService } from '../associations/associations.service';
 import { UserTagService } from '../users/user-tag.service';
 import { isForeignKeyViolation } from '../common/pg-errors';
+import { loadGrid } from '../grid/grid';
 import { criteriaContextFor, parseAudienceCondition } from '../pricing/validate';
 import { BookingSpace } from './entities/booking-space.entity';
 import { BookingResource } from './entities/booking-resource.entity';
@@ -311,7 +312,11 @@ export class BookingSpacesService {
     const tiers = next.associationId
       ? await this.userTags.listCotisationTiers(next.associationId)
       : [];
-    const ctx = criteriaContextFor(tiers, items as { id?: string; options?: { id?: string }[] }[]);
+    const ctx = criteriaContextFor(
+      tiers,
+      items as { id?: string; options?: { id?: string }[] }[],
+      await loadGrid(this.spaces.manager)
+    );
     try {
       if (next.audience != null) {
         next.audience = parseAudienceCondition(next.audience, ctx, 'audience');

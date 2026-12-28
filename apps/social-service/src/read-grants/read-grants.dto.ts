@@ -1,5 +1,4 @@
-import { IsBoolean, IsIn, IsNotEmpty, IsOptional, IsString, MaxLength } from 'class-validator';
-import { SPACE_CAMPUSES, SPACE_FORMATIONS } from '../spaces/space.entity';
+import { IsBoolean, IsNotEmpty, IsOptional, IsString, MaxLength } from 'class-validator';
 import type { SpaceCampus, SpaceFormation } from '../spaces/space.entity';
 
 /**
@@ -12,12 +11,14 @@ export class SetReadGrantDto {
   @MaxLength(255)
   userId!: string;
 
-  @IsIn(SPACE_CAMPUSES)
+  @IsString()
+  @MaxLength(32)
   campus!: SpaceCampus;
 
   /** Absent or `null` is "the whole campus". */
   @IsOptional()
-  @IsIn(SPACE_FORMATIONS)
+  @IsString()
+  @MaxLength(16)
   formation?: SpaceFormation | null;
 
   @IsBoolean()

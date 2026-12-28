@@ -157,3 +157,18 @@ apps/social-service/src/migrations/235_calendar_month_projects_drop_spaceid.sql 
 # adversarial Opus review, 2026-12-25. It runs on dev through the next pre-release, with its backup, before any
 # stable ships it. Any edit holds it again.
 apps/chat-delivery-service/src/migrations/244_drop_queued_message_content.sql 8b38b0870afefd201fc10c4b2c57b6937a189549e58180d8cb9cda358fbc397a
+
+# 253: drops read_grant_readers (the retired per-reader comments switch, migration 132), unread by every image that may
+# serve since the erasure guard of v1.12.3-alpha.4 (rollback floor v1.12.3, dev v1.12.3-alpha.4). Approved by the lead
+# under the 2026-11-03 delegation, after an adversarial Opus review, 2026-12-25. It runs on dev through the next
+# pre-release, with its backup, before any stable ships it. Any edit holds it again.
+apps/social-service/src/migrations/253_read_grant_readers_drop.sql da9a2b0920d0af0436c8a60deedd3ba9c0763b16b60ef6f0398772de30d4d7cc
+
+# 053 (core-service) and 248 (social-service): every cursus entry carries its own campus, then the four
+# couples that do not exist are removed (#5330). 053 is the per-entry campus fill (and no longer fails on
+# a cursus that is not a list); 248 gates all four couples before any write and raises on content or
+# accounts it would orphan, every jsonb read guarded against a non-list. Approved by the lead under the 2026-11-03 delegation, after the adversarial
+# deep review of 2026-12-27. Neither was applied on any estate before this file's final SQL; both run on
+# dev through the next pre-release, with their backup, before any stable ships them. Any edit holds them again.
+apps/core-service/src/migrations/053_cursus_entry_campus.sql 62a7ac6d71d3464c5c8d34468641a82a00480d14c1b2361447aef86569f436eb
+apps/social-service/src/migrations/248_remove_nonexistent_couples.sql ba6314f59cc6c08702a9f0a52c211b0d7b216e2602ef439ac870f69f636643a9

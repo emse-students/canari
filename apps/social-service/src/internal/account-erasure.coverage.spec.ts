@@ -82,8 +82,6 @@ const RAW_TABLES = [
   'vss_pairing_messages',
   'read_grants',
   'read_grant_journal',
-  // Migration 132's per-reader switch "voit les commentaires": the reader, who set it.
-  'read_grant_readers',
   'channel_message_client_tombstones',
   // Migration 203's unread-mention entries: the named reader, until they have read the message.
   'channel_unread_mentions',
@@ -107,6 +105,12 @@ const RAW_TABLES = [
   'post_space_pins',
   // Migration 129's dependency journal: the platform admin who changed a parent or a governor.
   'dependency_journal',
+  // Migration 247's campus and formation grid (slugs and labels, no account) and its journal: the
+  // platform admin who changed it (`grid_journal.actor`, anonymised).
+  'campuses',
+  'formations',
+  'formation_campuses',
+  'grid_journal',
   // Migration 146's unpublished form revisions: a form id and the form's own content, no account -
   // they go with their form (ON DELETE CASCADE), as its other content does.
   'form_drafts',
@@ -131,6 +135,8 @@ const RAW_TABLES = [
   'campus_trend_weeks',
   // Migration 159 (engagement WP-9): the activity setting and the told-once ledger.
   'user_activity_settings',
+  // Migration 258: the feed's "seen up to" date, erased with the account.
+  'user_seen_up_to',
   'post_engagement_notices',
   // Migration 190's month calendars (docs/wiki/frontend/modules/calendar.md): a space, a month, its
   // settings and media references (an id and its key) - no account; they go with their space.
@@ -233,8 +239,8 @@ export function tablesAfterMigrations(sqlFiles: string[] = migrationSql()): Set<
 }
 
 /**
- * The statements that name a table gone from the schema (dropped by a migration, no entity) without
- * an existence guard: production would refuse them and abort the whole erasure transaction.
+ * The statements that name a table gone from the schema (dropped by a migration, no entity):
+ * production would refuse them and abort the whole erasure transaction.
  */
 export function staleStatements(
   statements: readonly ErasureStatement[],
@@ -243,7 +249,6 @@ export function staleStatements(
 ): string[] {
   return statements
     .filter((s) => {
-      if (s.ifTable) return false;
       const table = /(?:FROM|UPDATE)\s+"?([a-z_]+)"?/.exec(s.sql)?.[1];
       return table !== undefined && !live.has(table) && !entityTables.has(table);
     })
@@ -311,20 +316,17 @@ describe('account erasure coverage (social)', () => {
     expect(RAW_TABLES.filter((t) => !created.has(t))).toEqual([]);
   });
 
-  it('has no erasure statement naming a table the migrations dropped, unless it is existence-guarded', () => {
+  it('has no erasure statement naming a table the migrations dropped', () => {
     const entityTables = new Set(entityColumns().map((c) => c.key.split('.')[0]));
     expect(staleStatements(ERASURE_STATEMENTS, tablesAfterMigrations(), entityTables)).toEqual([]);
   });
 
-  it('the guard is not vacuous: an unguarded statement on a dropped table is reported', () => {
+  it('the guard is not vacuous: a statement on a dropped table is reported', () => {
     const live = tablesAfterMigrations();
     // 073 dropped `post_audiences`; the scan must know it is gone.
     expect(live.has('post_audiences')).toBe(false);
-    const unguarded = { label: 'synthetic', sql: 'DELETE FROM post_audiences WHERE "userId" = $1' };
-    expect(staleStatements([unguarded], live, new Set())).toEqual(['synthetic']);
-    expect(staleStatements([{ ...unguarded, ifTable: 'post_audiences' }], live, new Set())).toEqual(
-      []
-    );
+    const stale = { label: 'synthetic', sql: 'DELETE FROM post_audiences WHERE "userId" = $1' };
+    expect(staleStatements([stale], live, new Set())).toEqual(['synthetic']);
   });
 
   it('reads every spelling of a drop, ignores comments, and refuses a drop it cannot parse', () => {
@@ -347,12 +349,6 @@ describe('account erasure coverage (social)', () => {
     expect(() => tablesAfterMigrations(['DROP TABLE a\n  , b ;', 'DROP TABLE $$x$$;'])).toThrow(
       /cannot parse/
     );
-  });
-
-  it('a guarded statement names the table it is guarded on', () => {
-    for (const s of ERASURE_STATEMENTS.filter((x) => x.ifTable)) {
-      expect(s.sql).toContain(s.ifTable);
-    }
   });
 
   it('gives every column that can hold an account id a disposition', () => {

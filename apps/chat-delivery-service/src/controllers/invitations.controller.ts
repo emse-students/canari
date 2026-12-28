@@ -14,6 +14,13 @@ import {
   ForbiddenException,
   ConflictException,
 } from '@nestjs/common';
+import {
+  CreateGroupInviteBodyDto,
+  ForceLeaveBodyDto,
+  KickStaleDeviceBodyDto,
+  ReportSkippedKeyPackagesBodyDto,
+  UpdateInvitationStatusBodyDto,
+} from './invitations-bodies.dto';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import * as crypto from 'crypto';
@@ -129,7 +136,7 @@ export class InvitationsController {
   async createGroupInvite(
     @Param('groupId') groupId: string,
     @Headers('x-user-id') headerUserId?: string,
-    @Body() body?: { expiresAt?: string | null; maxUses?: number | null }
+    @Body() body?: CreateGroupInviteBodyDto
   ) {
     const safeGroupId = sanitizeQueryValue(groupId, 'groupId');
     const callerId = sanitizeQueryValue(headerUserId ?? '', 'userId');
@@ -572,15 +579,7 @@ export class InvitationsController {
   @UseGuards(HeaderAuthGuard)
   @Post('mls/invitations/status')
   async updateInvitationStatus(
-    @Body()
-    body: {
-      deviceId: string;
-      userId: string;
-      groupId: string;
-      status: 'pending' | 'active';
-      /** A self-demotion only: the stamp its ask was answered with (`answered`, `active`). */
-      seatStamp?: string;
-    },
+    @Body() body: UpdateInvitationStatusBodyDto,
     @Headers('x-user-id') headerUserId?: string
   ) {
     // IDENTITIES on the only path that can CREATE an `active` membership from nothing - the one
@@ -694,7 +693,7 @@ export class InvitationsController {
   @UseGuards(HeaderAuthGuard)
   @Post('mls/invitations/skipped')
   async reportSkippedKeyPackages(
-    @Body() body: { groupId: string; skipped: Array<{ deviceId: string; reason: string }> },
+    @Body() body: ReportSkippedKeyPackagesBodyDto,
     @Headers('x-user-id') headerUserId?: string
   ) {
     const safeGroupId = sanitizeQueryValue(body?.groupId, 'groupId');
@@ -751,7 +750,7 @@ export class InvitationsController {
   @Post('mls/kick-stale-device')
   /** Resets a single device membership in a group back to `pending` so it can be re-invited. */
   async kickStaleDevice(
-    @Body() body: { deviceId: string; userId: string; groupId: string },
+    @Body() body: KickStaleDeviceBodyDto,
     @Headers('x-user-id') headerUserId?: string
   ) {
     if (!headerUserId) throw new BadRequestException('Missing X-User-Id header');
@@ -890,7 +889,7 @@ export class InvitationsController {
   @Post('mls/groups/:groupId/force_leave')
   async forceLeave(
     @Param('groupId') groupId: string,
-    @Body() body: { deviceId: string },
+    @Body() body: ForceLeaveBodyDto,
     @Headers('x-user-id') headerUserId?: string
   ) {
     const safeGroupId = sanitizeQueryValue(groupId, 'groupId');

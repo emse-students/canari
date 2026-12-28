@@ -9,7 +9,6 @@ import {
   Body,
   Param,
   Query,
-  Inject,
   Headers,
   BadRequestException,
   NotFoundException,
@@ -22,7 +21,6 @@ import {
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, MoreThanOrEqual, DataSource, EntityManager, In, Not } from 'typeorm';
 import * as crypto from 'crypto';
-import Redis from 'ioredis';
 import {
   KeyPackage,
   KEY_PACKAGE_LIFETIME_DAYS,
@@ -31,7 +29,6 @@ import {
 import { OneTimeKeyPackage, usableOneTimePackage } from '../entities/one-time-key-package.entity';
 import { parseNotificationState, parsePushOutcome, pushPresenceLine } from '../utils/push-coverage';
 import { GroupMember } from '../entities/group-member.entity';
-import { Group } from '../entities/group.entity';
 import { DeviceGroupMembership } from '../entities/device-group-membership.entity';
 import { writePendingSeats } from '../utils/group-membership';
 import { PushToken } from '../entities/push-token.entity';
@@ -62,6 +59,7 @@ import {
 } from '../utils/revocation';
 import { banAndPurgeDevice } from '../utils/device-ban';
 import { parseSessionId } from '../utils/session-id';
+import { RepeatCounter } from '../utils/log-repeat';
 import {
   DeviceSessionsNotEndedError,
   SessionBindingUnknownError,
@@ -72,6 +70,12 @@ import type { RevocationReason } from '../entities/revoked-device.entity';
 import { RefusalCode } from '../utils/refusal-codes';
 import { takeEnrolmentLock, upsertDeviceKeyPackage } from '../utils/device-key-package';
 import { RouteParams } from '../common/route-params';
+import {
+  PruneDevicePrekeysBodyDto,
+  RegisterDeviceBodyDto,
+  RegisterPrekeysBodyDto,
+  UpdateDeviceMetadataBodyDto,
+} from './devices-bodies.dto';
 
 /**
  * Why a device cannot be handed a KeyPackage right now - and whether that is for ever.
@@ -92,6 +96,8 @@ export type KeyPackageResolution = { keyPackage: string } | { refusal: KeyPackag
 @Controller()
 export class DevicesController {
   private readonly logger = new Logger(DevicesController.name);
+  /** Serves of each device's current empty-pool episode, see {@link getDeviceKeyPackage}'s claim. */
+  private readonly emptyPoolEpisodes = new RepeatCounter();
 
   constructor(
     @InjectRepository(KeyPackage)
@@ -100,15 +106,12 @@ export class DevicesController {
     private oneTimeKeyPackageRepo: Repository<OneTimeKeyPackage>,
     @InjectRepository(GroupMember)
     private groupMemberRepo: Repository<GroupMember>,
-    @InjectRepository(Group)
-    private groupRepo: Repository<Group>,
     @InjectRepository(DeviceGroupMembership)
     private deviceGroupRepo: Repository<DeviceGroupMembership>,
     @InjectRepository(PushToken)
     private pushTokenRepo: Repository<PushToken>,
     @InjectRepository(RevokedDevice)
     private revokedDeviceRepo: Repository<RevokedDevice>,
-    @Inject('REDIS_CLIENT') private readonly redis: Redis,
     private readonly dataSource: DataSource,
     private readonly messagingService: MessagingService,
     private readonly deviceSignatureKeys: DeviceSignatureKeysService
@@ -299,10 +302,27 @@ export class DevicesController {
     // being added faster than it reconnects to replenish, or that its client stopped replenishing
     // at all - and the second is invisible from here in any other way. The fallback is correct
     // (it is reusable by construction), so this accuses the pool, not the join.
+    //
+    // SAID ONCE PER EMPTY EPISODE, THEN AT EACH POWER OF TEN (1, 10, 100 ...): one device was served
+    // empty 176 times in one night, one line each, and a rate is not read a line at a time. An
+    // episode ends the moment a claim finds a package again (`emptyPoolEpisodes.end`), so the next
+    // time the device runs dry it is reported afresh. No clock decides it: the count does, and the
+    // count a line carries is the serves of THIS episode, so a device that stays empty still shows.
+    const episode = `${userId}/${deviceId}`;
     if (!otkp) {
-      this.logger.warn(
-        `[KP] one-time pool EMPTY for ${userId}/${deviceId} - serving the static last-resort row`
-      );
+      const serves = this.emptyPoolEpisodes.hit(episode);
+      if (serves !== null) {
+        this.logger.warn(
+          `[KP] one-time pool EMPTY for ${episode} - serving the static last-resort row ` +
+            `(serve #${serves} of this empty episode)`
+        );
+      } else {
+        this.logger.debug(
+          `[KP] one-time pool still EMPTY for ${episode} - repeat serve not printed`
+        );
+      }
+    } else if (this.emptyPoolEpisodes.end(episode)) {
+      this.logger.log(`[KP] one-time pool of ${episode} serves again - empty episode over`);
     }
     if (otkp) return { keyPackage: otkp.keyPackage };
 
@@ -337,25 +357,7 @@ export class DevicesController {
   @Post('mls/register-device')
   /** Registers a new device (KeyPackage + deviceId) on the server. */
   async registerDevice(
-    @Body()
-    body: {
-      userId: string;
-      deviceId: string;
-      keyPackage: string;
-      /** ISO 8601, the package's own MLS lifetime end. Absent from clients older than 2026-09-16. */
-      notAfter?: unknown;
-      deviceName?: string;
-      deviceOs?: string;
-      deviceAppVersion?: string;
-      /** What the device's last push registration came to - see `parsePushOutcome`. */
-      pushOutcome?: unknown;
-      /** What the OS lets notifications do - see `parseNotificationState`. Absent from old clients. */
-      notificationState?: unknown;
-      /** The "Mes notes" capability of the build (`parseSelfConversationVersion`). Absent from old clients. */
-      selfConversationVersion?: unknown;
-      /** The "composed titles" capability of the build (`parseComposedTitlesVersion`). Absent from every build before E2c. */
-      composedTitlesVersion?: unknown;
-    },
+    @Body() body: RegisterDeviceBodyDto,
     @Headers('x-user-id') headerUserId?: string
   ) {
     // IDENTITIES, not query values: this path creates a KeyPackage and a `pending` membership in
@@ -568,7 +570,7 @@ export class DevicesController {
   @Post('mls/register-device/prekeys')
   /** Bulk-uploads one-time prekeys for the current device. */
   async registerDevicePrekeys(
-    @Body() body: { userId: string; deviceId: string; keyPackages: unknown },
+    @Body() body: RegisterPrekeysBodyDto,
     @Headers('x-user-id') headerUserId?: string
   ) {
     const userId = sanitizeQueryValue(body.userId, 'userId');
@@ -645,18 +647,7 @@ export class DevicesController {
   async updateDeviceMetadata(
     @Param('userId') userId: string,
     @Param('deviceId') deviceId: string,
-    @Body()
-    body: {
-      deviceName?: string;
-      deviceOs?: string;
-      deviceAppVersion?: string;
-      /**
-       * What the OS lets notifications do - `parseNotificationState`. Sent when the state CHANGES
-       * (a permission answered, a switch flipped in the settings), so the daily count does not
-       * read a stale one until the next unlock.
-       */
-      notificationState?: unknown;
-    },
+    @Body() body: UpdateDeviceMetadataBodyDto,
     @Headers('x-user-id') headerUserId?: string
   ) {
     const safeUserId = sanitizeQueryValue(userId, 'userId');
@@ -1057,7 +1048,7 @@ export class DevicesController {
   async pruneDevicePrekeys(
     @Param('userId') userId: string,
     @Param('deviceId') deviceId: string,
-    @Body() body: { ids: unknown },
+    @Body() body: PruneDevicePrekeysBodyDto,
     @Headers('x-user-id') headerUserId?: string
   ): Promise<{ status: string; deleted: number }> {
     const safeUserId = sanitizeQueryValue(userId, 'userId');

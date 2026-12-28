@@ -212,9 +212,9 @@ export function reactionTriggerRefusal(facts: ReactionTriggerFacts): string | nu
 }
 
 /**
- * The Android shade key of a conversation's REACTION notification - `reaction:<groupId>`, the Kotlin
- * `reactionNotifKey` spelled the same: a reaction never overwrites the conversation's unread message
- * notification, and a second reaction joins the first as a line.
+ * The LOG name of a conversation's reaction post - `reaction:<groupId>`. On Android a reaction is a
+ * silent line of the conversation's own banner (owner, 2026-12-27), so this names nothing in the
+ * shade any more; it only labels the `[NOTIF]` line the page writes when it asks the native builder.
  */
 export function reactionNotificationKey(conversationKey: string): string {
   return `reaction:${conversationKey}`;

@@ -333,6 +333,8 @@
       notif.type === 'form_reminder' ||
       // The association whose form waits for the member's cash, like the opening reminder.
       notif.type === 'form_cash_expiring' ||
+      // The same for the balance of a payment in two times: the association asks for it.
+      notif.type === 'form_balance_due' ||
       // An organiser of an association space cancelled or booked: the association acted (WP-N).
       notif.type === 'booking_cancelled' ||
       notif.type === 'booking_added' ||
@@ -493,7 +495,25 @@
    * the title. Split here so the title can stay italic and the reason can read as prose.
    */
   const eventLines = $derived(bodyText.split(/\r?\n/));
-  const eventTitle = $derived(eventLines[0]);
+  /**
+   * The answer on ONE moved session of a series (owner, 2026-12-24): `meta.occurrenceStart` is the
+   * session's original instant and `meta.eventTitle` the event's own title (the row's `text` also
+   * carries the date, for the push). The sentence is built here, in the reader's locale.
+   */
+  const moveStart = $derived.by(() => {
+    const raw = notif.meta?.occurrenceStart;
+    if (typeof raw !== 'string') return null;
+    const d = new Date(raw);
+    return Number.isNaN(d.getTime()) ? null : d;
+  });
+  const moveDate = $derived(
+    moveStart
+      ? new Intl.DateTimeFormat(intlLocale(), { day: 'numeric', month: 'long' }).format(moveStart)
+      : ''
+  );
+  const eventTitle = $derived(
+    moveStart && typeof notif.meta?.eventTitle === 'string' ? notif.meta.eventTitle : eventLines[0]
+  );
   const eventReason = $derived(eventLines.slice(1).join(' ').trim());
 
   /**
@@ -519,6 +539,7 @@
                 notif.type === 'form_cash_pending' ||
                 notif.type === 'delegation_requested' ||
                 notif.type === 'form_cash_expiring' ||
+                notif.type === 'form_balance_due' ||
                 notif.type === 'form_stale_open' ||
                 notif.type === 'association_request_pending' ||
                 notif.type === 'association_request_decided' ||
@@ -622,7 +643,7 @@
         <TriangleAlert size={glyph} strokeWidth={2.75} />
       {:else if notif.type === 'form_paid_over_capacity_refund'}
         <Undo2 size={glyph} strokeWidth={2.75} />
-      {:else if notif.type === 'form_cash_expiring' || notif.type === 'form_cash_pending'}
+      {:else if notif.type === 'form_cash_expiring' || notif.type === 'form_cash_pending' || notif.type === 'form_balance_due'}
         <Banknote size={glyph} strokeWidth={2.75} />
       {:else if notif.type === 'form_stale_open'}
         <Hourglass size={glyph} strokeWidth={2.75} />
@@ -787,6 +808,11 @@
              title the only data the row carries. -->
         {m.notif_form_cash_expiring_text()}
         <span class="italic"><EmojiText text={bodyText} /></span>
+      {:else if notif.type === 'form_balance_due'}
+        <!-- The balance of the member's registration is due soon: the sentence is this build's, the
+             form's title the only data the row carries. -->
+        {m.notif_form_balance_due_text()}
+        <span class="italic"><EmojiText text={bodyText} /></span>
       {:else if notif.type === 'form_stale_open'}
         <!-- The question put to a form left open: the sentence is built here, from the type and the
              form's title. The row opens the form's responses, where the three answers are. -->
@@ -817,21 +843,25 @@
              from a sentence the server composed. That is the whole repair. -->
         {notif.type === 'event_proposed'
           ? m.notif_event_proposed_text()
-          : notif.type === 'event_validated'
-            ? m.notif_event_validated_text()
-            : notif.type === 'event_rejected'
-              ? m.notif_event_rejected_text()
-              : notif.type === 'event_updated'
-                ? m.notif_event_updated_text()
-                : notif.type === 'event_pending'
-                  ? m.notif_event_pending_text()
-                  : notif.type === 'event_pending_coorganiser'
-                    ? notif.meta?.audience === 'validators'
-                      ? m.notif_event_pending_coorganiser_validators_text()
-                      : m.notif_event_pending_coorganiser_text()
-                    : notif.type === 'event_coorganiser_accepted'
-                      ? m.notif_event_coorganiser_accepted_text()
-                      : m.notif_event_deleted_text()}
+          : moveStart && notif.type === 'event_validated'
+            ? m.notif_event_move_validated_text({ date: moveDate })
+            : moveStart && notif.type === 'event_rejected'
+              ? m.notif_event_move_rejected_text({ date: moveDate })
+              : notif.type === 'event_validated'
+                ? m.notif_event_validated_text()
+                : notif.type === 'event_rejected'
+                  ? m.notif_event_rejected_text()
+                  : notif.type === 'event_updated'
+                    ? m.notif_event_updated_text()
+                    : notif.type === 'event_pending'
+                      ? m.notif_event_pending_text()
+                      : notif.type === 'event_pending_coorganiser'
+                        ? notif.meta?.audience === 'validators'
+                          ? m.notif_event_pending_coorganiser_validators_text()
+                          : m.notif_event_pending_coorganiser_text()
+                        : notif.type === 'event_coorganiser_accepted'
+                          ? m.notif_event_coorganiser_accepted_text()
+                          : m.notif_event_deleted_text()}
         <span class="italic"><EmojiText text={eventTitle} /></span>{#if eventReason}&#32;- <EmojiText
             text={eventReason}
           />{/if}

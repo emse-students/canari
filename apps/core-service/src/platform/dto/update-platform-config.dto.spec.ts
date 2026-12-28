@@ -1,3 +1,4 @@
+import { ValidationPipe } from '@nestjs/common';
 import { validate } from 'class-validator';
 import { plainToInstance } from 'class-transformer';
 import { UpdatePlatformConfigDto } from './update-platform-config.dto';
@@ -36,49 +37,25 @@ describe('UpdatePlatformConfigDto.livesMode', () => {
   });
 });
 
-/** The push switch takes exactly the two values migration 018's CHECK allows. */
-describe('UpdatePlatformConfigDto.pushMode', () => {
-  const errorsFor = (pushMode: unknown) =>
-    validate(plainToInstance(UpdatePlatformConfigDto, { pushMode }));
+/**
+ * There is no push switch any more (owner, 2026-12-24): a body naming one is IGNORED, so an old admin
+ * page that still sends it is not broken. Asserted through the production pipe, built with the
+ * options of `main.ts` (`{ whitelist: true, transform: true }`), which strips the field silently.
+ */
+describe('UpdatePlatformConfigDto.pushMode (removed, ignored)', () => {
+  const pipe = new ValidationPipe({ whitelist: true, transform: true });
 
-  it.each(['full', 'wake'])('accepts %s', async (mode) => {
-    expect(await errorsFor(mode)).toHaveLength(0);
-  });
-
-  it.each(['WAKE', 'off', 'on', '', true])('refuses %s', async (mode) => {
-    const errors = await errorsFor(mode);
-    expect(errors.map((e) => e.property)).toEqual(['pushMode']);
-  });
-});
-
-/** The checkpoint-skip switch takes exactly the two values migration 020's CHECK allows. */
-describe('UpdatePlatformConfigDto.checkpointSkipMode', () => {
-  const errorsFor = (checkpointSkipMode: unknown) =>
-    validate(plainToInstance(UpdatePlatformConfigDto, { checkpointSkipMode }));
-
-  it.each(['off', 'on'])('accepts %s', async (mode) => {
-    expect(await errorsFor(mode)).toHaveLength(0);
-  });
-
-  it.each(['ON', 'true', 'full', '', '100', true, 100])('refuses %s', async (mode) => {
-    const errors = await errorsFor(mode);
-    expect(errors.map((e) => e.property)).toEqual(['checkpointSkipMode']);
-  });
-});
-
-/** The call-answer switch takes exactly the two values migration 041's CHECK allows. */
-describe('UpdatePlatformConfigDto.callAnswerUnlockMode', () => {
-  const errorsFor = (callAnswerUnlockMode: unknown) =>
-    validate(plainToInstance(UpdatePlatformConfigDto, { callAnswerUnlockMode }));
-
-  it.each(['off', 'on'])('accepts %s', async (mode) => {
-    expect(await errorsFor(mode)).toHaveLength(0);
-  });
-
-  it.each(['ON', 'true', 'always', '', true, 1])('refuses %s', async (mode) => {
-    const errors = await errorsFor(mode);
-    expect(errors.map((e) => e.property)).toEqual(['callAnswerUnlockMode']);
-  });
+  it.each(['full', 'wake'])(
+    'strips a body that still names %s and keeps the rest',
+    async (pushMode) => {
+      const out = (await pipe.transform(
+        { pushMode, mailMode: 'on' },
+        { type: 'body', metatype: UpdatePlatformConfigDto }
+      )) as UpdatePlatformConfigDto;
+      expect(out).not.toHaveProperty('pushMode');
+      expect(out.mailMode).toBe('on');
+    }
+  );
 });
 
 /** The mail switch takes exactly the two values migration 033's CHECK allows. */
@@ -93,21 +70,6 @@ describe('UpdatePlatformConfigDto.mailMode', () => {
   it.each(['ON', 'true', 'always', '', true, 3])('refuses %s', async (mode) => {
     const errors = await errorsFor(mode);
     expect(errors.map((e) => e.property)).toEqual(['mailMode']);
-  });
-});
-
-/** The group calls switch takes exactly the two values migration 022's CHECK allows. */
-describe('UpdatePlatformConfigDto.groupCallsMode', () => {
-  const errorsFor = (groupCallsMode: unknown) =>
-    validate(plainToInstance(UpdatePlatformConfigDto, { groupCallsMode }));
-
-  it.each(['off', 'mesh'])('accepts %s', async (mode) => {
-    expect(await errorsFor(mode)).toHaveLength(0);
-  });
-
-  it.each(['MESH', 'on', 'sfu', '', true, 3])('refuses %s', async (mode) => {
-    const errors = await errorsFor(mode);
-    expect(errors.map((e) => e.property)).toEqual(['groupCallsMode']);
   });
 });
 

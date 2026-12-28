@@ -28,6 +28,13 @@ import { isSuspendedFailure } from '$lib/utils/suspensionEpoch';
 import { connectivity } from '$lib/stores/connectivity.svelte';
 import { buildUserGroupSyncIndex } from './groupSyncEligibility';
 import { holdsGroupState } from './groupUsability';
+import {
+  directTreeVerdict,
+  lacksEvidenceOfGroup,
+  reconfirmDirectRowFromTree,
+  withoutPlaceholderMark,
+  type DirectReconfirmOutcome,
+} from './directTree';
 import { migrateFromLocalStorage } from '../migration';
 import type { IMlsService } from '$lib/mlsService';
 import type { Conversation, ConversationLifecycle, ConversationType } from '$lib/types';
@@ -141,6 +148,7 @@ export function toConversationMeta(
     ...(typeof convo.localReadSeed === 'number' ? { localReadSeed: convo.localReadSeed } : {}),
     imageMediaId: convo.imageMediaId ?? null,
     awaitingAdmission: convo.awaitingAdmission === true,
+    ...(convo.neutralPlaceholder === true ? { neutralPlaceholder: true as const } : {}),
     // "Mes notes" says what it is on its row: nothing else there could (no peer, no name).
     ...(convo.conversationType === 'self' ? { kind: 'self' as const } : {}),
   };
@@ -259,10 +267,7 @@ export function retaggedAsSelf(existing: Conversation): Conversation {
  * (`unnamedGroupLabelOf`) and the label repair replaces with the server's name when there is one: the
  * row's old name is a uuid pair, never a name anyone chose.
  */
-export function retypedAsGroup(existing: Conversation): Conversation {
-  const { directPeerId: _peer, ...rest } = existing;
-  return { ...rest, conversationType: 'group', name: existing.id, contactName: existing.id };
-}
+export { retypedAsGroup } from './directTree';
 
 /**
  * Whether `row` is held as a 1:1 although the server lists its group as a GROUP - the one fact that
@@ -812,6 +817,8 @@ export interface ConversationRowSpec {
   localReadSeed?: Conversation['localReadSeed'];
   /** See {@link Conversation.awaitingAdmission}; absent keeps what `existing` holds. */
   awaitingAdmission?: Conversation['awaitingAdmission'];
+  /** See {@link Conversation.neutralPlaceholder}; `false` CLEARS it, absent keeps what `existing` holds. */
+  neutralPlaceholder?: boolean;
 }
 
 /**
@@ -870,6 +877,7 @@ export function buildConversationRow(spec: ConversationRowSpec): Conversation {
   const name = keepsDatedName && existing ? existing.name : identity.displayName;
   const nameSync = conversationType === 'group' ? (spec.nameSync ?? existing?.nameSync) : undefined;
   const awaitingAdmission = spec.awaitingAdmission ?? existing?.awaitingAdmission;
+  const neutralPlaceholder = spec.neutralPlaceholder ?? existing?.neutralPlaceholder === true;
   // A number, or nothing: the seed is written by the STORE MIGRATION (SQLite v20, IndexedDB 14), and a save that
   // states nothing keeps it (`saveConversation`).
   const localReadSeed =
@@ -900,6 +908,7 @@ export function buildConversationRow(spec: ConversationRowSpec): Conversation {
     ...(nameSync !== undefined ? { nameSync } : {}),
     ...(typeof localReadSeed === 'number' ? { localReadSeed } : {}),
     ...(awaitingAdmission === true ? { awaitingAdmission } : {}),
+    ...(neutralPlaceholder ? { neutralPlaceholder: true as const } : {}),
   };
 }
 
@@ -1330,7 +1339,10 @@ export async function mergeDirectConversationDuplicates(
   deviceKeyB64: string,
   storage: IStorage,
   log: (msg: string) => void,
-  mlsService: Pick<IMlsService, 'deleteGroupOnServer' | 'getUserGroups'>
+  mlsService: Pick<
+    IMlsService,
+    'deleteGroupOnServer' | 'getUserGroups' | 'getGroupMemberIdentities' | 'getLocalGroups'
+  >
 ): Promise<ConversationMeta[]> {
   const directByPeer = new Map<string, ConversationMeta[]>();
   for (const meta of convMetas) {
@@ -1351,13 +1363,58 @@ export async function mergeDirectConversationDuplicates(
   // push is stored `self::sender` - the same name as the real 1:1 with that sender (owner, iOS
   // `1.8.5`, 2026-12-03). Asked only when a pair exists; only a row the list names a 1:1 may fold,
   // and no answer folds nothing this boot.
-  const pairs = [...directByPeer.values()].filter((metas) => metas.length > 1);
+  const pairs = [...directByPeer.entries()].filter(([, metas]) => metas.length > 1);
   const serverKinds =
     pairs.length > 0 ? await serverKindsOf(mlsService, userId, pairs.length, log) : null;
 
+  // NO LOCAL GROUP LIST, NO FOLD: an empty answer (state not loaded yet at boot) makes every candidate
+  // look unheld, and a fold decided without any tree is the one this rule exists to refuse.
+  const localGroupsLoaded = serverKinds ? mlsService.getLocalGroups().length > 0 : false;
+  if (serverKinds && !localGroupsLoaded) {
+    const emptyKey = `${userId.toLowerCase()}|no-local-groups`;
+    if (!reportedNonCandidates.has(emptyKey)) {
+      reportedNonCandidates.add(emptyKey);
+      log(
+        `[DM_MERGE] ${pairs.length} candidate pair(s) held this boot - this device lists no local group state yet, and a fold needs each candidate's tree`
+      );
+    }
+  }
+
   const mergedAway = new Set<string>();
-  for (const candidates of serverKinds ? pairs : []) {
-    const metas = candidates.filter((m) => serverKinds!.get(m.id) === 'direct');
+  for (const [pairPeer, candidates] of localGroupsLoaded ? pairs : []) {
+    const serverDirect = candidates.filter((m) => serverKinds!.get(m.id) === 'direct');
+    // THE TREE IS THE SECOND WITNESS (review of #5363): the server's list and a stored name are the
+    // same server's word, so a fold - which moves rows and deletes a group on the server - also
+    // requires each HELD candidate's own MLS tree to be this account plus THIS peer. A tree that is
+    // not confirmed (third-party, incomplete, unreadable) keeps its row out of the fold.
+    const metas: ConversationMeta[] = [];
+    for (const m of serverDirect) {
+      // A candidate this device does NOT hold has no tree to witness it, so it is NEVER a fold
+      // candidate (review of #5363, round 6): as a survivor it would take the real 1:1's rows and
+      // delete the real 1:1 on the server, on the server's word alone. It keeps its row.
+      if (!holdsGroupState(mlsService, m.id)) {
+        const unheldKey = `${userId.toLowerCase()}|${m.id}|unheld`;
+        if (!reportedNonCandidates.has(unheldKey)) {
+          reportedNonCandidates.add(unheldKey);
+          log(
+            `[DM_MERGE] ${m.id.slice(0, 8)}... is listed as a 1:1 with ${pairPeer.slice(0, 8)}... but this device holds no state for it - no tree to confirm the peer, not a fold candidate`
+          );
+        }
+        continue;
+      }
+      const verdict = await directTreeVerdict(mlsService, m.id, userId);
+      if (verdict.state === 'confirmed' && verdict.peer === pairPeer) {
+        metas.push(m);
+      } else {
+        const treeKey = `${userId.toLowerCase()}|${m.id}|tree|${verdict.state}`;
+        if (!reportedNonCandidates.has(treeKey)) {
+          reportedNonCandidates.add(treeKey);
+          log(
+            `[DM_MERGE] ${m.id.slice(0, 8)}... is listed as a 1:1 with ${pairPeer.slice(0, 8)}... but its tree does not confirm that peer (${verdict.state}) - not a fold candidate`
+          );
+        }
+      }
+    }
     for (const m of candidates) {
       const kind = serverKinds!.get(m.id);
       const reportKey = `${userId.toLowerCase()}|${m.id}`;
@@ -1595,6 +1652,7 @@ export function restoredConversationRow(
     nameSync: meta.nameSync,
     localReadSeed: meta.localReadSeed,
     awaitingAdmission: meta.awaitingAdmission,
+    neutralPlaceholder: meta.neutralPlaceholder === true,
   });
 }
 
@@ -2038,6 +2096,35 @@ export async function loadExistingConversations(ctx: LoadConversationsContext) {
           ctx.conversations.get(meta.id)?.conversationType === 'direct' ? 'direct' : 'group'
         );
         try {
+          // THE DIRECT-ROW INVARIANT FIRST, for EVERY direct row of a held group (not only a row
+          // with an empty or self peer): the tree decides its type and peer, so a row the server's
+          // name drew as a DM for a foreign group is put right at the next boot.
+          let reconfirmed: DirectReconfirmOutcome = 'not-applicable';
+          if (!isChannelConversationId(meta.id)) {
+            reconfirmed = await replayMeter.time(
+              'repair',
+              () =>
+                reconfirmDirectRowFromTree(
+                  ctx.mlsService,
+                  ctx.conversations,
+                  meta.id,
+                  ctx.userId,
+                  ctx.log,
+                  async (key) => {
+                    const row = ctx.conversations.get(key);
+                    // The persisted name of a DM is its canonical `self::peer` key, never the bare
+                    // peer id (that reads back as a group): `toConversationMeta`, as every site.
+                    if (row) {
+                      await ctx.storage.saveConversation({
+                        ...meta,
+                        ...toConversationMeta(key, row, ctx.userId),
+                      });
+                    }
+                  }
+                ),
+              meta.id
+            );
+          }
           const existingConvo = ctx.conversations.get(meta.id);
           if (existingConvo && !isChannelConversationId(meta.id) && serverGroupIndex) {
             const row = serverGroupIndex.byGroupId.get(meta.id);
@@ -2045,50 +2132,77 @@ export async function loadExistingConversations(ctx: LoadConversationsContext) {
             if (row?.isGroup === false && row.kind !== 'self') {
               // Repair a DM whose peer identity is corrupted: either misclassified as a group,
               // or stored as direct but with a missing/self peer (legacy self-only group name).
-              // resolveDirectPeerId falls back to the authoritative roster when the name is unusable.
+              // The joined MLS tree (directTreeVerdict) confirms the type and the peer.
               const self = ctx.userId.toLowerCase();
               const currentPeer = (existingConvo.directPeerId ?? '').toLowerCase();
+              // A ROW THAT IS A REAL GROUP IS NEVER PROMOTED here (round 10): a two-member tree is
+              // the same as a 1:1's, and the server's flag is the server's word. Only a row with no
+              // local evidence of a group (`lacksEvidenceOfGroup`) is a candidate; a direct row with
+              // a missing or self peer is already a DM and is repaired as before.
+              const isDirectRow = (existingConvo.conversationType ?? 'group') === 'direct';
+              const promotable = isDirectRow || lacksEvidenceOfGroup(existingConvo);
+              const promoKey = `${ctx.userId.toLowerCase()}|${meta.id}|named-group`;
+              if (!promotable && !reportedNonCandidates.has(promoKey)) {
+                reportedNonCandidates.add(promoKey);
+                ctx.log(
+                  `[RESTORE] ${meta.id} is listed as a 1:1 but its row carries no placeholder marker - not re-typed (the tree never promotes)`
+                );
+              }
               const needsRepair =
-                (existingConvo.conversationType ?? 'group') !== 'direct' ||
-                !currentPeer ||
-                currentPeer === self;
-              if (needsRepair) {
-                const peer = await replayMeter.time(
+                promotable && (!isDirectRow || !currentPeer || currentPeer === self);
+              if (needsRepair && reconfirmed !== 'retyped') {
+                // THE TREE DECIDES TYPE AND PEER, never the server's name (review of #5363): the
+                // server's `isGroup` flag and the stored name only make the row a candidate. A
+                // `foreign` tree changes nothing; an unreadable one leaves the row for a later pass.
+                const verdict = await replayMeter.time(
                   'repair',
-                  () =>
-                    resolveDirectPeerId(
-                      ctx.mlsService,
-                      meta.id,
-                      row.name ?? meta.name,
-                      ctx.userId,
-                      ctx.log
-                    ),
+                  () => directTreeVerdict(ctx.mlsService, meta.id, ctx.userId),
                   meta.id
                 );
-                // RE-READ AFTER THE AWAIT: a live delivery may have written this row while the roster
-                // was being asked, and spreading the copy read before it would erase that message.
+                const peer = verdict.state === 'confirmed' ? verdict.peer : null;
+                if (!peer) {
+                  ctx.log(
+                    `[RESTORE] DM repair of ${meta.id} left as it is - its tree does not confirm a 1:1 (${verdict.state})`
+                  );
+                }
+                // RE-READ AFTER THE AWAIT: a live delivery may have written this row while the tree
+                // was being read, and spreading the copy read before it would erase that message.
                 const latest = ctx.conversations.get(meta.id);
                 if (!latest) {
                   // Every swallowed branch logs: the row left the map while its roster was asked
                   // (a leave, a delete or an account switch), so there is nothing left to repair.
                   ctx.log(
-                    `[RESTORE] DM repair skipped for ${meta.id} - the conversation vanished while its peer was resolved`
+                    `[RESTORE] DM repair skipped for ${meta.id} - the conversation vanished while its tree was read`
                   );
-                } else if (peer && peer !== self) {
-                  ctx.conversations.set(meta.id, {
-                    ...latest,
-                    conversationType: 'direct',
-                    directPeerId: peer,
-                    contactName: peer,
-                    name: peer,
-                  });
+                } else if (
+                  peer &&
+                  peer !== self &&
+                  // THE MARKER IS RE-EVALUATED ON THE ROW AS IT STANDS NOW: a name statement or a
+                  // Welcome may have landed during the tree read and cleared it.
+                  ((latest.conversationType ?? 'group') === 'direct' ||
+                    lacksEvidenceOfGroup(latest))
+                ) {
+                  ctx.conversations.set(
+                    meta.id,
+                    withoutPlaceholderMark({
+                      ...latest,
+                      conversationType: 'direct',
+                      directPeerId: peer,
+                      contactName: peer,
+                      name: peer,
+                    })
+                  );
                   const normalizedName = canonicalDirectName(ctx.userId, peer);
                   if (meta.name !== normalizedName) {
                     await ctx.storage.saveConversation({
-                      ...meta,
+                      ...withoutPlaceholderMark(meta),
                       name: normalizedName,
                     });
                   }
+                } else if (peer && peer !== self) {
+                  ctx.log(
+                    `[RESTORE] DM repair of ${meta.id} skipped - the row gained group evidence while its tree was read`
+                  );
                 }
               }
             }

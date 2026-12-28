@@ -359,11 +359,19 @@ export interface ErasureJournalExport {
   completed: Array<{ digest: string; requestedAt: string }>;
   /** One entry per subject with an erasure still owed - a pending row carries the id itself. */
   pending: Array<{ subjectId: string; requestedAt: string }>;
+  /**
+   * The Alumni duplicates' successors (D52): the digest of a duplicate ({@link subjectDigest}) and
+   * the account its owed Le Cercle top-ups followed. A replay re-erases the duplicate WITH it, or the
+   * rows the backup brought back would be anonymised instead of moved. Absent in an older export.
+   */
+  successors?: Array<{ digest: string; successorId: string }>;
 }
 
 /** A restored account the export names, and the request its row must predate to be erased. */
 export interface ReplayCandidate {
   subjectId: string;
+  /** The account its owed top-ups follow, when the journal recorded one for this subject. */
+  successorId?: string;
   /**
    * The account is erased again ONLY if its restored row was created before this time. A row
    * created after it is the person's new account, which nobody asked to erase - and that holds for a
@@ -386,6 +394,7 @@ export function replayCandidates(
 ): ReplayCandidate[] {
   const pending = new Map(journal.pending.map((p) => [p.subjectId, p.requestedAt]));
   const completed = new Map(journal.completed.map((c) => [c.digest, c.requestedAt]));
+  const successors = new Map((journal.successors ?? []).map((s) => [s.digest, s.successorId]));
   const candidates: ReplayCandidate[] = [];
   for (const subjectId of restoredUserIds) {
     const times = [pending.get(subjectId), completed.get(subjectDigest(subjectId))].filter(
@@ -393,7 +402,12 @@ export function replayCandidates(
     );
     if (times.length === 0) continue;
     const latest = times.reduce((a, b) => (Date.parse(a) >= Date.parse(b) ? a : b));
-    candidates.push({ subjectId, requestedBefore: latest });
+    const successorId = successors.get(subjectDigest(subjectId));
+    candidates.push({
+      subjectId,
+      requestedBefore: latest,
+      ...(successorId ? { successorId } : {}),
+    });
   }
   return candidates;
 }
@@ -411,7 +425,7 @@ const isTime = (t: unknown): t is string => typeof t === 'string' && !Number.isN
  * the defect this whole mechanism exists to prevent.
  */
 export function parseErasureJournal(body: unknown): ErasureJournalExport {
-  const b = body as { completed?: unknown; pending?: unknown } | null;
+  const b = body as { completed?: unknown; pending?: unknown; successors?: unknown } | null;
   if (!b || !Array.isArray(b.completed) || !Array.isArray(b.pending)) {
     throw new MalformedErasureJournalError('expected { completed: [], pending: [] }');
   }
@@ -430,6 +444,19 @@ export function parseErasureJournal(body: unknown): ErasureJournalExport {
     }
     if (!isTime(p.requestedAt)) {
       throw new MalformedErasureJournalError('a pending entry has no requestedAt time');
+    }
+  }
+  if (b.successors !== undefined) {
+    if (!Array.isArray(b.successors)) {
+      throw new MalformedErasureJournalError('successors is not a list');
+    }
+    for (const s of b.successors as Array<{ digest?: unknown; successorId?: unknown }>) {
+      if (typeof s?.digest !== 'string' || !/^sha256:[0-9a-f]{64}$/.test(s.digest)) {
+        throw new MalformedErasureJournalError('a successor entry has no sha256 digest');
+      }
+      if (typeof s.successorId !== 'string' || s.successorId.length === 0) {
+        throw new MalformedErasureJournalError('a successor entry has no successorId');
+      }
     }
   }
   return b as ErasureJournalExport;

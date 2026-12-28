@@ -1,10 +1,12 @@
 import { BadRequestException, ForbiddenException, Logger, NotFoundException } from '@nestjs/common';
 import { GUARDS_METADATA, PATH_METADATA } from '@nestjs/common/constants';
+import { HEADERS_METADATA } from '@nestjs/common/constants';
 import { PublicController } from './public.controller';
 import { AssociationsService } from '../associations/associations.service';
 import { ProductsService } from '../associations/products.service';
 import { PosterService } from '../associations/poster.service';
 import { PostPreviewService } from '../posts/post-preview.service';
+import { testGridService } from '../grid/grid.fixture';
 
 describe('PublicController.getPublishedCarte (WP-CARTO-1, one live map per space)', () => {
   function makeController(
@@ -19,7 +21,8 @@ describe('PublicController.getPublishedCarte (WP-CARTO-1, one live map per space
       associations as unknown as AssociationsService,
       {} as ProductsService,
       poster,
-      {} as PostPreviewService
+      {} as PostPreviewService,
+      testGridService()
     );
     return { controller, getPublished, getSoleLegacyPublished };
   }
@@ -129,7 +132,8 @@ describe('PublicController - the association directory of one space (owner, 2026
       { list, offeredInSpace, findBySlug, listMembersPublic } as unknown as AssociationsService,
       {} as ProductsService,
       {} as PosterService,
-      {} as PostPreviewService
+      {} as PostPreviewService,
+      testGridService()
     );
     return { controller, list, offeredInSpace };
   }
@@ -215,7 +219,8 @@ describe("PublicController.getMemberAvatar (a public roster row's photo)", () =>
       { publicMemberUserId } as unknown as AssociationsService,
       {} as ProductsService,
       {} as PosterService,
-      {} as PostPreviewService
+      {} as PostPreviewService,
+      testGridService()
     );
   }
 
@@ -390,7 +395,8 @@ describe('PublicController.getCotisantStatus (WP-COT-4, inbound Cercle check)', 
       associations,
       products,
       {} as PosterService,
-      {} as PostPreviewService
+      {} as PostPreviewService,
+      testGridService()
     );
     return { controller, getCotisantStatusBySlug };
   }
@@ -441,7 +447,8 @@ describe('PublicController - shared post link previews', () => {
       {} as AssociationsService,
       {} as ProductsService,
       {} as PosterService,
-      previews as PostPreviewService
+      previews as PostPreviewService,
+      testGridService()
     );
   }
 
@@ -513,5 +520,14 @@ describe('PublicController - shared post link previews', () => {
       .map((name) => Reflect.getMetadata(PATH_METADATA, proto[name]) as string | undefined)
       .filter((path): path is string => typeof path === 'string' && path.startsWith('posts'));
     expect(paths.sort()).toEqual(['posts/:postId/preview', 'posts/:postId/preview-image']);
+  });
+});
+describe('GET /api/public/campus-grid', () => {
+  it('is cached for a minute, so an admin edit reaches every client within it', () => {
+    const headers = Reflect.getMetadata(
+      HEADERS_METADATA,
+      (PublicController.prototype as unknown as Record<string, () => unknown>)['campusGrid']
+    ) as { name: string; value: string }[];
+    expect(headers).toEqual([{ name: 'Cache-Control', value: 'public, max-age=60' }]);
   });
 });

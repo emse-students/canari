@@ -18,6 +18,7 @@ import {
   type ProviderCredentialStatus,
 } from '../associations/lydia-credentials.service';
 import { assertInternalSecret } from './internal-secret.util';
+import { AssociationsService } from '../associations/associations.service';
 
 /** Body of the Provider credential write (an admin's paste). */
 export class SetProviderCredentialDto {
@@ -38,25 +39,6 @@ export class SetProviderCredentialDto {
   @IsOptional()
   @IsIn(['ok'])
   check?: 'ok';
-}
-
-/** Body of the one-time seed of an empty vault from the env pair. */
-export class SeedProviderPairDto {
-  @IsString()
-  @IsNotEmpty()
-  @MaxLength(512)
-  publicToken!: string;
-
-  @IsOptional()
-  @IsString()
-  @IsNotEmpty()
-  @MaxLength(512)
-  privateToken?: string;
-
-  @IsString()
-  @IsNotEmpty()
-  @MaxLength(64)
-  actor!: string;
 }
 
 /** Body of the completion of a claimed daily check. */
@@ -132,7 +114,10 @@ export class SetBusinessKeyDto {
 export class InternalLydiaCredentialsController {
   private readonly logger = new Logger(InternalLydiaCredentialsController.name);
 
-  constructor(private readonly credentials: LydiaCredentialsService) {}
+  constructor(
+    private readonly credentials: LydiaCredentialsService,
+    private readonly associations: AssociationsService
+  ) {}
 
   /** The decrypted Provider pair, for the payment provider's calls. */
   @Get('provider-pair')
@@ -151,24 +136,6 @@ export class InternalLydiaCredentialsController {
   ): Promise<void> {
     assertInternalSecret(secret);
     await this.credentials.setProvider(body.kind, body.value, body.actor, body.check ?? null);
-  }
-
-  /** Seeds an EMPTY vault with the env pair (both or none); never replaces a row. */
-  @Post('provider-seed')
-  @HttpCode(200)
-  @Header('Cache-Control', 'no-store')
-  async seedProviderPair(
-    @Headers('x-internal-secret') secret: string,
-    @Body() body: SeedProviderPairDto
-  ): Promise<{ written: boolean }> {
-    assertInternalSecret(secret);
-    return {
-      written: await this.credentials.seedProviderPair(
-        body.publicToken,
-        body.privateToken ?? null,
-        body.actor
-      ),
-    };
   }
 
   /** Whether an association holds the Business of a vendor token. */
@@ -256,6 +223,7 @@ export class InternalLydiaCredentialsController {
   ): Promise<void> {
     assertInternalSecret(secret);
     await this.credentials.setBusinessKey(body.vendorToken, body.key, body.actor);
+    await this.associations.clearKeyRefusalAfterVerifiedKey(body.vendorToken, body.actor);
   }
 
   /** Journals a business webhook received by core (`subject` is the vendor token, `result` the event). */

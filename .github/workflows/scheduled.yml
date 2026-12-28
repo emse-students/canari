@@ -71,7 +71,7 @@ on:
         description: 'Which one to run by hand'
         type: choice
         default: all
-        options: [all, hosts, backups, log-retention, resolver, drift, miconnect-preflight, analysis, alerts, arming-bypass, caches, ghcr-cleanup, upstream, dev-reset, stores, cargo-unreachable, vendored-upstream, cargo-lock-refresh, sfu-probe, deployed-images, macos-rerun]
+        options: [all, hosts, backups, log-retention, resolver, drift, miconnect-preflight, analysis, alerts, arming-bypass, caches, ghcr-cleanup, upstream, dev-reset, stores, cargo-unreachable, vendored-upstream, cargo-lock-refresh, sfu-probe, deployed-images, server-release, macos-rerun]
       upstream_targets:
         description: "upstream only: replace the probed targets (name|url lines) - for a drill; with dry_run unchecked it really opens and closes issues"
         type: string
@@ -378,6 +378,22 @@ jobs:
         run: |
           set -euo pipefail
           bash infrastructure/authentik/blueprint-drift.sh released-prod/infrastructure/authentik/apply-blueprints.sh
+
+      # THE CAMPUS GRID MICONNECT HOLDS (WP-D1b, owner 2026-12-24): Canari pushes its grid into MiConnect and the
+      # enrolment offers that copy; compared with what Canari publishes, a difference is a sign-up page that
+      # offers a grid the platform settings no longer say (infrastructure/authentik/campus-grid-drift.sh).
+      - name: Compare the campus grid MiConnect holds with the one Canari publishes
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          # THE RELEASED TREE DECIDES, as the blueprint drift above does: production carries neither the
+          # route nor the group until a stable ships 85-campus-grid.yaml, so main's script run before
+          # then would turn this job red every morning for a difference nobody can fix.
+          if [ -f released-prod/infrastructure/authentik/blueprints/85-campus-grid.yaml ]; then
+            bash infrastructure/authentik/campus-grid-drift.sh https://canari-emse.fr/api/public/campus-grid
+          else
+            echo "::warning title=MiConnect campus grid::production has not released the campus grid yet (no 85-campus-grid.yaml in the released tree): not compared until the stable that ships it"
+          fi
 
       # NO CACHED DECISION ON PRODUCTION MICONNECT (2026-11-30): server and worker run with
       # AUTHENTIK_CACHE__TIMEOUT_FLOWS/POLICIES=0, read from each container (deploy-stack.sh caches,
@@ -1140,8 +1156,7 @@ jobs:
   #
   # IT RIDES THE MONDAY CRON, and reports through issues rather than a red run: a run goes red only
   # when THIS reporter is broken (an unread image, a gh refusal, a build that fails with no finding).
-  # What it does NOT do yet is trigger the server-only release for a digest bump already on `main`:
-  # that release kind does not exist, and the backlog entry says what is still owed.
+  # The server-only release for a digest bump already on `main` is the `server-release` job below.
   # Trivy is installed as `code-analysis.yml`'s `image-scan` does, pinned by version and SHA-256.
   # ═══════════════════════════════════════════════════════════════════════════════════════════════
   deployed-images:
@@ -1149,7 +1164,7 @@ jobs:
     if: >
       github.event.schedule == '0 4 * * 1' ||
       (github.event_name == 'workflow_dispatch' &&
-      contains(fromJSON('["all", "deployed-images"]'), inputs.job))
+      contains(fromJSON('["all", "deployed-images", "server-release"]'), inputs.job))
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -1214,6 +1229,70 @@ jobs:
           IMAGE_SCAN_FINDINGS_FILE: ${{ runner.temp }}/deployed-findings.tsv
           DEPLOYED_IMAGE_DRY_RUN: ${{ inputs.dry_run == true && '1' || '0' }}
         run: bash .github/scripts/deployed-image-issues.sh
+
+      # THE FINDINGS TRAVEL TO `server-release` below, which decides whether a server-only release is due.
+      - name: Hand the findings to the release decision
+        uses: actions/upload-artifact@v7
+        with:
+          name: deployed-findings
+          path: ${{ runner.temp }}/deployed-findings.tsv
+          retention-days: 1
+          if-no-files-found: error
+
+  # ═══════════════════════════════════════════════════════════════════════════════════════════════
+  # A DIGEST BUMP ALREADY ON `main` GOES TO PRODUCTION WITHOUT THE STORES (owner, 2026-11-19)
+  #
+  # `server-release-trigger.sh` reads the weekly findings. When the vulnerable digest is gone from `main`
+  # it builds `server/vX.Y.Z-server.N` (production's commit plus the pin commits of `main` cherry-picked, each
+  # one image pins alone), pushes it, and - with the repository variable `SERVER_RELEASE_AUTO_TRIGGER=true`,
+  # the lead's to flip - DISPATCHES `release.yml` for it. Off, refused, or while any release run is queued or
+  # in progress: ONE issue naming the exact command (or, busy, nothing until the next week).
+  #
+  # THE WORKFLOW TOKEN IS ENOUGH, which is why there is no App token here: a workflow DISPATCH raises its run
+  # even when made with `GITHUB_TOKEN` (a published release would not), and the branch push is a plain
+  # `contents: write`. A DISPATCH runs main's workflow files, which a release event on a production-based
+  # commit could not (it would run production's `release.yml`, which does not know this kind).
+  # ═══════════════════════════════════════════════════════════════════════════════════════════════
+  server-release:
+    name: Server-only release, when a digest bump is due
+    needs: deployed-images
+    if: >
+      !cancelled() && needs.deployed-images.result == 'success' && (
+      github.event.schedule == '0 4 * * 1' ||
+      (github.event_name == 'workflow_dispatch' &&
+      contains(fromJSON('["all", "deployed-images", "server-release"]'), inputs.job)))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      # The branch `server/*` is pushed with the workflow token.
+      contents: write
+      # The fallback report IS an issue.
+      issues: write
+      # The dispatch of `release.yml`, and the read of its queued runs.
+      actions: write
+    concurrency:
+      group: server-release
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: deployed-findings
+          path: ${{ runner.temp }}/findings
+
+      - name: Decide, build the branch, dispatch or report
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          REPO_DIR: ${{ github.workspace }}
+          MAIN_REF: origin/main
+          IMAGE_SCAN_FINDINGS_FILE: ${{ runner.temp }}/findings/deployed-findings.tsv
+          SERVER_RELEASE_AUTO: ${{ vars.SERVER_RELEASE_AUTO_TRIGGER == 'true' && 'true' || 'false' }}
+          SERVER_RELEASE_DRY_RUN: ${{ inputs.dry_run == true && '1' || '0' }}
+        run: bash .github/scripts/server-release-trigger.sh
 
   # ═══════════════════════════════════════════════════════════════════════════════════════════════
   # A VENDORED FORK IS A DEPENDENCY NOTHING ELSE WATCHES

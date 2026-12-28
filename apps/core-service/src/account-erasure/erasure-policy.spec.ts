@@ -175,6 +175,22 @@ describe('erasure policy', () => {
       ]);
     });
 
+    it('hands a candidate the successor the journal recorded for it, by digest', () => {
+      const journal = {
+        completed: [{ digest: subjectDigest('dup-done'), requestedAt: at }],
+        pending: [{ subjectId: 'dup-owed', requestedAt: at }],
+        successors: [
+          { digest: subjectDigest('dup-done'), successorId: 'target' },
+          { digest: subjectDigest('dup-owed'), successorId: 'target-2' },
+          { digest: subjectDigest('someone-else'), successorId: 'target-3' },
+        ],
+      };
+      expect(replayCandidates(journal, ['dup-done', 'dup-owed'])).toEqual([
+        { subjectId: 'dup-done', requestedBefore: at, successorId: 'target' },
+        { subjectId: 'dup-owed', requestedBefore: at, successorId: 'target-2' },
+      ]);
+    });
+
     it('names nobody when the journal is empty', () => {
       expect(replayCandidates({ completed: [], pending: [] }, ['a', 'b'])).toEqual([]);
     });
@@ -185,6 +201,11 @@ describe('erasure policy', () => {
         pending: [{ subjectId: 'y', requestedAt: at }],
       };
       expect(parseErasureJournal(good)).toBe(good);
+      const withSuccessor = {
+        ...good,
+        successors: [{ digest: subjectDigest('x'), successorId: 't' }],
+      };
+      expect(parseErasureJournal(withSuccessor)).toBe(withSuccessor);
       for (const bad of [
         null,
         {},
@@ -195,6 +216,13 @@ describe('erasure policy', () => {
         { completed: [], pending: [{ subjectId: subjectDigest('y'), requestedAt: at }] },
         { completed: [], pending: [{ subjectId: '', requestedAt: at }] },
         { completed: [], pending: [{ subjectId: 'y' }] },
+        { completed: [], pending: [], successors: 'z' },
+        { completed: [], pending: [], successors: [{ digest: 'z', successorId: 't' }] },
+        {
+          completed: [],
+          pending: [],
+          successors: [{ digest: subjectDigest('z'), successorId: '' }],
+        },
       ]) {
         expect(() => parseErasureJournal(bad)).toThrow(MalformedErasureJournalError);
       }

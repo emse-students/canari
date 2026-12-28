@@ -47,11 +47,24 @@ export function filterOf(
   sub: Pick<Submission, 'paymentStatus' | 'holdsSeat'>
 ): Exclude<ResponseFilter, 'all'> | null {
   const status = sub.paymentStatus;
-  if (status === 'paid' || status === 'paid_over_capacity') return 'paid';
+  if (status === 'paid' || status === 'paid_over_capacity' || status === 'paid_deposit')
+    return 'paid';
   if (status === 'pending_cash') return 'unpaid';
   if (status === 'refunded') return 'refunded';
   if (isAbandoned(sub)) return 'abandoned';
   return null;
+}
+
+/**
+ * What the answer has actually paid: its total, except while only the deposit of a payment in two
+ * times landed (`paid_deposit`), when it is the deposit - the rest is owed, not collected. The
+ * server's `totalPaid` is the whole price from the send, so summing it would overstate the till.
+ */
+export function receivedCents(
+  sub: Pick<Submission, 'paymentStatus' | 'totalPaid' | 'depositCents'>
+): number {
+  if (sub.paymentStatus === 'paid_deposit') return sub.depositCents ?? 0;
+  return sub.totalPaid || 0;
 }
 
 /**
@@ -68,16 +81,17 @@ export function isCounted(sub: Pick<Submission, 'paymentStatus' | 'holdsSeat'>):
 /**
  * The seats taken, for the "47 / 50 places" counter: the answers the server says hold one, plus the
  * anonymous answers still waiting for their batch (`held`, not in the list yet). The same notion
- * as the server's `submissionCount`, summed from the same predicate. Null when any answer carries
+ * as the server's seat count, summed from the same predicate and over each answer's seats. Null when any answer carries
  * no `holdsSeat` (a server that predates it): the counter is then hidden, never shown as 0.
  */
 export function seatsTaken(
-  subs: readonly Pick<Submission, 'holdsSeat'>[],
+  subs: readonly Pick<Submission, 'holdsSeat' | 'seats'>[],
   held = 0
 ): number | null {
   // An older server sends no verdict: the number cannot be known, and 0 would be a confident lie.
   if (subs.some((sub) => sub.holdsSeat === undefined)) return null;
-  return subs.filter((sub) => sub.holdsSeat === true).length + held;
+  // A party of several seats counts every seat (G-SEATS); a row from a server older than that is one.
+  return subs.reduce((n, sub) => n + (sub.holdsSeat === true ? (sub.seats ?? 1) : 0), 0) + held;
 }
 
 /**
@@ -135,7 +149,7 @@ export function responsesSummary(
       if (isGuestAnswer(sub, anonymous)) summary.guests += 1;
     }
     const filter = filterOf(sub);
-    const cents = sub.totalPaid || 0;
+    const cents = receivedCents(sub);
     if (filter === 'paid') {
       // Never more than the answer paid: a standing cannot give back what was not received.
       const back = Math.min(Math.max(partialRefundedCents(sub), 0), cents);

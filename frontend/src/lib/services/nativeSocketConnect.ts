@@ -15,6 +15,7 @@
  * welcome request). It stops the loss from going on; only a fast connect prevents it.
  */
 
+import { invoke } from '@tauri-apps/api/core';
 import { TransportFailureError } from '../utils/transportFailure';
 
 /** Same deadline as the browser socket in `WebMlsService`. */
@@ -87,4 +88,26 @@ export function connectNativeSocket<S extends ClosableSocket>(
       }
     );
   });
+}
+
+/**
+ * Tells the plugin the page has registered its listener on `socket`, so the frames it read since
+ * `connect` returned are delivered, in order, and later ones flow live.
+ *
+ * WHY: `connect` hands the page an id and the plugin's read task is already running. Frames read
+ * before `addListener` reached a Channel with no listener and were dropped - among them the
+ * gateway's connect-time `pending_welcome_notify`, which it deletes once the send succeeded. The
+ * patched plugin now HOLDS every frame until this call (`FrameGate`,
+ * docs/wiki/frontend/mobile.md#the-native-socket-races-ipv6-and-ipv4). Call it exactly once,
+ * AFTER the first `addListener`. A rejection means the socket can never deliver: the caller must
+ * drop it.
+ */
+export async function startNativeFrames(socket: { id: number }): Promise<void> {
+  console.log(`[WS] native socket ${socket.id}: listener registered, releasing held frames`);
+  try {
+    await invoke('plugin:websocket|listening', { id: socket.id });
+  } catch (e) {
+    console.error(`[WS] native socket ${socket.id}: releasing its held frames failed:`, e);
+    throw e;
+  }
 }

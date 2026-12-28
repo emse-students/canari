@@ -4,6 +4,7 @@ import {
   canonicalUserId,
   canonicalUserOf,
   deviceIdOfLeaf,
+  directTreeShape,
   sameDeviceIdentity,
   treeHoldsDevice,
   treeHoldsUser,
@@ -114,5 +115,25 @@ describe('leafIdentity - whether a tree holds any leaf of a user', () => {
   it('holds nobody for an empty user id or an empty tree', () => {
     expect(treeHoldsUser(['me:self'], '')).toBe(false);
     expect(treeHoldsUser([], 'peer')).toBe(false);
+  });
+});
+
+describe('directTreeShape', () => {
+  it('confirms a me-plus-peer tree, several devices each', () => {
+    expect(directTreeShape(['ME', 'me:dev1', 'Peer', 'peer:dev2'], 'me')).toEqual({
+      kind: 'confirmed',
+      peer: 'peer',
+    });
+  });
+  it('is third-party only on positive evidence of two other users', () => {
+    expect(directTreeShape(['me', 'a', 'b'], 'me')).toEqual({ kind: 'third-party' });
+    expect(directTreeShape(['a', 'b'], 'me')).toEqual({ kind: 'third-party' });
+  });
+  it('is incomplete, never third-party, when a side is missing (revoked peer, own eviction)', () => {
+    expect(directTreeShape(['me'], 'me')).toEqual({ kind: 'incomplete' });
+    expect(directTreeShape(['a'], 'me')).toEqual({ kind: 'incomplete', lone: 'a' });
+    expect(directTreeShape(['me', 'a', ''], 'me')).toEqual({ kind: 'incomplete', lone: 'a' });
+    expect(directTreeShape([], 'me')).toEqual({ kind: 'incomplete' });
+    expect(directTreeShape(['me', ''], 'me')).toEqual({ kind: 'incomplete' });
   });
 });

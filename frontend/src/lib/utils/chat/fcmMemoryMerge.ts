@@ -1,5 +1,6 @@
 import type { StoredMessage } from '$lib/db';
 import type { Conversation } from '$lib/types';
+import type { IMlsService } from '$lib/mls-client/IMlsService';
 import { advanceLastMessageAt, compareMessageOrder } from '$lib/utils/chat/messageOrder';
 import { mapStoredMessagesToChatMessages } from '$lib/utils/chat/history';
 import { shouldUpgradeMessage, mergeMessageUpgrade } from '$lib/utils/chat/messageMerge';
@@ -8,6 +9,25 @@ import type { PushPlaceholder } from '$lib/utils/chat/fcmCache';
 import { appendLog } from '$lib/utils/sessionLog';
 import { isChannelConversationId } from '$lib/utils/chat/rawId';
 import { countingReadPoint, isUnreadForUser } from '$lib/utils/chat/readState';
+
+/**
+ * The `holdsGroup` of a caller with no MLS service to ask (the landing preview, before the session):
+ * every group counts as possibly held, so a direct placeholder is drawn NEUTRAL - the tree decides
+ * later, never the push's flag.
+ */
+export const HOLDING_UNKNOWN = (): boolean => true;
+
+/**
+ * Whether a group counts as held for the push placeholders: an UNKNOWN held list (the state is not
+ * loaded yet) is treated as held, so the placeholder is neutral and the tree decides later - the same
+ * answer in memory and in storage.
+ */
+export function holdsOrUnknown(
+  mls: Pick<IMlsService, 'heldGroupsKnown' | 'getLocalGroups'>,
+  groupId: string
+): boolean {
+  return !mls.heldGroupsKnown() || mls.getLocalGroups().includes(groupId);
+}
 
 /**
  * Merges FCM-cached messages into the in-memory conversation map.
@@ -36,6 +56,8 @@ import { countingReadPoint, isUnreadForUser } from '$lib/utils/chat/readState';
  * What it must match is the row `consumeFcmCache` just committed, so that what the user sees now is
  * what a restart would have shown them.
  *
+ * @param holdsGroup REQUIRED: whether this device holds the group's MLS state. A caller that cannot
+ *   know passes {@link HOLDING_UNKNOWN}, which draws every direct placeholder neutral.
  * @param placeholders what `consumeFcmCache` wrote, keyed by group id. Absent for callers that
  *   have no cache behind them, in which case a missing conversation is still a drop - but a LOGGED
  *   one, because a message reaching here with nowhere to go is the defect above coming back.
@@ -44,7 +66,8 @@ export function mergeFcmMessagesIntoConversations(
   injected: StoredMessage[],
   conversations: Map<string, Conversation>,
   userId: string,
-  placeholders?: ReadonlyMap<string, PushPlaceholder>
+  placeholders: ReadonlyMap<string, PushPlaceholder> | undefined,
+  holdsGroup: (groupId: string) => boolean
 ): number {
   if (injected.length === 0) return 0;
 
@@ -78,15 +101,23 @@ export function mergeFcmMessagesIntoConversations(
       // THE WHOLE IDENTITY, NOT JUST THE LABEL. Handing `buildConversationRow` a name and no type
       // made it write `group`, which is how a DM from a brand-new correspondent arrived with a
       // square avatar and no photo - see `placeholderIdentityForPushEntry`.
+      // A HELD GROUP IS NOT DRAWN AS A DM FROM THE PUSH'S FLAG: the tree decides (`directTree.ts`),
+      // so it is drawn neutral (the group-by-default placeholder) and the boot repair or discovery,
+      // which read the tree, make it a DM when the tree confirms one.
+      const neutral = placeholder.conversationType === 'direct' && holdsGroup(convoId);
       convo = buildConversationRow({
         id: convoId,
         lifecycle: 'pending',
-        identity: {
-          ...placeholder,
-          contactName: placeholder.contactName,
-          displayName: placeholder.name,
-        },
+        identity: neutral
+          ? { contactName: convoId, displayName: convoId }
+          : {
+              ...placeholder,
+              contactName: placeholder.contactName,
+              displayName: placeholder.name,
+            },
         lastMessageAt: placeholder.updatedAt,
+        // The same durable marker the storage got (`fcmCache.ts`): a neutral draw is a placeholder.
+        neutralPlaceholder: neutral || placeholder.neutralPlaceholder === true,
       });
       conversations.set(convoId, convo);
     }
@@ -151,18 +182,26 @@ export function mergeFcmMessagesIntoConversations(
  * later, by the restore's `notifyConversationsRestored`.
  *
  * @param announce called once per created row, with its group id
+ * @param holdsGroup as {@link mergeFcmMessagesIntoConversations}
  */
 export function mergeFcmMessagesAndAnnounce(
   injected: StoredMessage[],
   conversations: Map<string, Conversation>,
   userId: string,
   placeholders: ReadonlyMap<string, PushPlaceholder>,
-  announce: (groupId: string) => void
+  announce: (groupId: string) => void,
+  holdsGroup: (groupId: string) => boolean
 ): number {
   const absentBefore = new Set(
     injected.map((m) => m.conversationId).filter((id) => !conversations.has(id))
   );
-  const merged = mergeFcmMessagesIntoConversations(injected, conversations, userId, placeholders);
+  const merged = mergeFcmMessagesIntoConversations(
+    injected,
+    conversations,
+    userId,
+    placeholders,
+    holdsGroup
+  );
   for (const id of absentBefore) {
     if (conversations.has(id)) announce(id);
   }

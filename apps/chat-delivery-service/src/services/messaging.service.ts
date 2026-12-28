@@ -15,6 +15,7 @@ import {
   NotFoundException,
   ServiceUnavailableException,
   Inject,
+  HttpException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import {
@@ -163,13 +164,11 @@ import {
 } from '../utils/device-seat';
 import { isBlockedBetween } from '../utils/user-blocks';
 import { findRoutesOfTargets } from '../utils/erasure-redis';
-import {
-  MLS_WAKE_VERSION,
-  isEnvelopeCapable,
-  readPushMode,
-  type PushMode,
-} from '../utils/push-mode';
+import { MLS_WAKE_VERSION, isEnvelopeCapable } from '../utils/push-mode';
 import { storeEnvelopes, type EnvelopeNotWoken } from '../utils/push-envelope';
+
+/** The `push_delivery_daily` code of a wake withheld because its envelope could not be stored. */
+const ENVELOPE_NOT_STORED_CODE = 'envelope-not-stored';
 
 /** What `readDeviceBuilds` reads of a device's registry row. */
 type DeviceBuildRow = Pick<
@@ -651,6 +650,12 @@ interface WelcomeSeat {
   deviceId: string;
   keyGroup: boolean;
   claim: SeatClaim | null;
+  /**
+   * True when THIS commit enrols the target's person itself (its single admit, in a conversation):
+   * the roster row does not exist until {@link MessagingService.enrolAdmittedPeople} writes it in
+   * the advance's transaction, so the seat is read after that write and never before it.
+   */
+  enrolledByCommit?: boolean;
 }
 
 const COMMIT_LOG_RETENTION_MS = 365 * 24 * 60 * 60 * 1000;
@@ -947,7 +952,7 @@ export function readAddressedDevices(body: SendMessageBody): Set<string> | null 
  * fan-out, the background Welcome), which call {@link MessagingService.sendMessage} directly and never
  * cross this route. `recipientDevices` is here because {@link readAddressedDevices} validates it.
  */
-const CLIENT_SEND_FIELDS: ReadonlySet<string> = new Set([
+export const CLIENT_SEND_FIELDS: ReadonlySet<string> = new Set([
   'proto',
   'groupId',
   'senderId',
@@ -1266,7 +1271,7 @@ export function capLoggedDevices(ids: readonly string[]): string[] {
  */
 interface FanOutTally {
   pushed: number;
-  /** Of `pushed`, how many left as a content-free wake-up (`push_mode = 'wake'`). */
+  /** Of `pushed`, how many left as a content-free wake-up. */
   woken: number;
   pushes: Promise<unknown>[];
   /** The fan-out's durable record, flushed once when the last push settles (migration 054). */
@@ -1369,8 +1374,6 @@ export class MessagingService {
     @InjectRepository(Group) private groupRepo: Repository<Group>,
     @InjectRepository(KeyPackage)
     private keyPackageRepo: Repository<KeyPackage>,
-    @InjectRepository(OneTimeKeyPackage)
-    private oneTimeKeyPackageRepo: Repository<OneTimeKeyPackage>,
     @InjectRepository(DeviceGroupMembership)
     private deviceGroupRepo: Repository<DeviceGroupMembership>,
     @InjectRepository(PushToken)
@@ -1889,7 +1892,7 @@ export class MessagingService {
   /**
    * Everything a push says about one queued frame, decided ONCE for both carriers: the full push
    * (`sendFcmForQueued`) and the wake-up fetch (`GET /mls/push/wake`, which a device calls instead
-   * of reading the push when `push_mode = 'wake'`). Two copies of these decisions would be two
+   * of reading the push in wake mode). Two copies of these decisions would be two
    * answers to "does this frame draw, and under which names" for one frame.
    *
    * `proto` is left empty: how the ciphertext travels is the carrier's question.
@@ -2115,18 +2118,16 @@ export class MessagingService {
     // for an Android token and the data map is redundant for an iOS one - the APNs payload is
     // self-contained by design - so each token now carries exactly the half it reads.
     //
-    // THE WAKE-UP PUSH (owner, 2026-11-02): two locks, ANDed - the estate's `push_mode` and the
-    // token's own `wakeVersion` (its binary declared it understands the MLS wake). The switch is read
-    // only when some destination could take a wake, and never cached; an unreadable switch throws,
-    // and this device's push is not sent (the fan-out logs it; the frame stays queued).
-    const pushMode = pushTokens.some((pt) => pt.wakeVersion >= MLS_WAKE_VERSION)
-      ? await readPushMode(this.groupRepo.manager, this.logger)
-      : 'full';
+    // THE WAKE-UP PUSH IS THE NORMAL PUSH (owner, 2026-12-24, docs/wiki/protocols/content-free-push.md
+    // section 12): a token whose binary declared `wakeVersion >= MLS_WAKE_VERSION` is ALWAYS sent the
+    // content-free wake, there is no estate switch to read any more. Only a token below that version
+    // (a build under the `1.12.0` floor that registered before the floor) is sent the full push, the
+    // one legacy path left, because its binary would drop a wake and show nothing.
     // A fan-out's devices share its batch's record; a lone send (the deferred push) records its own.
     const delivery = batch?.delivery ?? new PushDeliveryTally('message');
     try {
       for (const pt of pushTokens) {
-        const wake = pushMode === 'wake' && pt.wakeVersion >= MLS_WAKE_VERSION;
+        const wake = pt.wakeVersion >= MLS_WAKE_VERSION;
         try {
           delivery.attempted(pt);
           await getMessaging().send(
@@ -3191,11 +3192,6 @@ export class MessagingService {
     // skipped the WAF's leaf wall, so this ceiling (and the packed-route caps derived from it) is
     // the only bound on `admits`, `removes` and `excludeDeviceIds`. Refused before any read.
     assertCommitListCeiling(body as unknown as Record<string, unknown>, this.logger, traceId);
-    const invitationSeatGeneration = await this.readInvitationSeatGeneration(
-      body.invitationSeatGeneration,
-      groupId,
-      traceId
-    );
 
     // A COMMIT THAT CANNOT BE REPLAYED MAY NOT ADVANCE THE EPOCH.
     //
@@ -3253,16 +3249,36 @@ export class MessagingService {
         message: 'this commit is not accepted',
       });
     }
-    if (frame.external && frame.removedLeaves.length > 0) {
-      await this.assertExternalRemoveIsOwnPriorLeaf(groupId, frame, traceId);
-    }
-    const committerClaim = await this.assertCommitterMayCommit(
+    // EVERY REFUSAL OF THE COMMIT'S OWN PREMISES FIRST ASKS WHETHER THESE BYTES ALREADY LANDED
+    // ({@link refusalOrDuplicate}): the committer removed, or a generation read, after the accept
+    // must not turn a resubmission of an accepted commit into a refusal on which the client clears.
+    const premises = await this.refusalOrDuplicate(
+      async () => {
+        const seatGeneration = await this.readInvitationSeatGeneration(
+          body.invitationSeatGeneration,
+          groupId,
+          traceId
+        );
+        if (frame.external && frame.removedLeaves.length > 0) {
+          await this.assertExternalRemoveIsOwnPriorLeaf(groupId, frame, traceId);
+        }
+        const claim = await this.assertCommitterMayCommit(
+          groupId,
+          committer,
+          deviceId,
+          frame.external,
+          traceId
+        );
+        return { seatGeneration, claim };
+      },
       groupId,
-      committer,
+      baseEpoch,
+      commitProto,
       deviceId,
-      frame.external,
       traceId
     );
+    if ('duplicate' in premises) return premises.duplicate;
+    const { seatGeneration: invitationSeatGeneration, claim: committerClaim } = premises.value;
     const admitAnswer = await this.claimKeyGroupAdmits(groupId, body.admits, baseEpoch, traceId);
     if (admitAnswer && !(admitAnswer instanceof Map)) {
       return (
@@ -3298,14 +3314,26 @@ export class MessagingService {
         targetUserId,
         targetDeviceId,
         traceId,
-        'COMMIT'
+        'COMMIT',
+        body.admits
       );
       if ('refused' in target) {
-        return {
-          accepted: false,
-          currentEpoch: targetGroup?.activeEpoch ?? 0,
-          reason: target.refused,
-        };
+        // THESE BYTES MAY HAVE LANDED ALREADY: a resubmission of an accepted commit whose target was
+        // revoked or removed since is the accepted commit again, never a refusal on which the client
+        // would clear a stage the group holds (as the admit pre-check above).
+        return (
+          (await this.answerIfAlreadyAccepted(
+            groupId,
+            baseEpoch,
+            commitProto,
+            deviceId,
+            traceId
+          )) ?? {
+            accepted: false,
+            currentEpoch: targetGroup?.activeEpoch ?? 0,
+            reason: target.refused,
+          }
+        );
       }
       welcome = {
         userId: target.userId,
@@ -3315,6 +3343,7 @@ export class MessagingService {
           typeof body.welcome.ratchetTree === 'string' ? body.welcome.ratchetTree : undefined,
         keyGroup: distributionScopeOf(targetGroup) !== null,
         claim: target.claim,
+        enrolledByCommit: target.enrolledByCommit,
       };
     }
 
@@ -3360,7 +3389,9 @@ export class MessagingService {
       // let an inconsistent device fast-forward the counter (e.g. baseEpoch=5 -> activeEpoch=6)
       // and desynchronize everyone (H4).
       // A RESUBMISSION OF A COMMIT THIS GATE ALREADY ACCEPTED IS ANSWERED AS ACCEPTED
-      // (`answerIfAlreadyAccepted`) - here, and at every other place that refuses on the epoch.
+      // (`answerIfAlreadyAccepted`) - here, at every other place that refuses on the epoch, and at the
+      // premises the committer must still meet (`refusalOrDuplicate`: seat generation, external remove,
+      // committer may commit) and the admit and Welcome-target pre-checks below.
       if (baseEpoch < group.activeEpoch) {
         const duplicate = await this.answerIfAlreadyAccepted(
           groupId,
@@ -3665,7 +3696,12 @@ export class MessagingService {
             // ...AND THE TARGET STILL HOLDS ITS SEAT, re-read under the locks this transaction holds
             // before anything is written, so a removal or an eviction racing this commit serialises
             // with it ({@link lockWelcomeSeat}).
-            if (!(await this.lockWelcomeSeat(m, welcome, group, groupId, traceId, 'COMMIT'))) {
+            // A PERSON THIS COMMIT ENROLS has no roster row yet: its seat is read below, right
+            // after the enrolment writes it, under the same locks and for the same bar.
+            if (
+              welcome.enrolledByCommit !== true &&
+              !(await this.lockWelcomeSeat(m, welcome, group, groupId, traceId, 'COMMIT'))
+            ) {
               throw new WelcomeSeatGone();
             }
           }
@@ -3815,7 +3851,15 @@ export class MessagingService {
             if (awaitingAsk) throw new AskNotAnswerable();
             // A Welcome stored with this advance would hand a refused person the epoch's secrets:
             // refused as for a Welcome whose seat went, the answer that commit's sender reads.
-            if (welcome && refused.has(welcome.userId)) {
+            // A TARGET THAT IS ONE OF THE DECLARED ADMITS is refused as every admit is
+            // (`admit_refused` below, naming the person: the client's Decline and block paths act on
+            // it); only a Welcome for a person the commit does NOT declare is `welcome_target_not_member`.
+            const targetDeclared = (body.admits ?? []).some(
+              (a) =>
+                a.deviceId === welcome?.deviceId &&
+                canonicalUserId(a.userId) === canonicalUserId(welcome.userId)
+            );
+            if (welcome && refused.has(welcome.userId) && !targetDeclared) {
               this.logger.warn(
                 `[COMMIT][${traceId}] REJECT welcome_target_not_admitted group=${groupId} ` +
                   `target=${sanitizeLogValue(welcome.userId)}:${sanitizeLogValue(welcome.deviceId)} - ` +
@@ -3830,6 +3874,14 @@ export class MessagingService {
                   `the commit would give them a leaf no seat holds; nothing advanced`
               );
               throw new AdmitRefused([...refused], committerNotOnRoster);
+            }
+            // ...AND THE TARGET'S SEAT, for a person this commit just enrolled: the roster row exists
+            // now, and the seat is held to the same bar as a target already on the roster.
+            if (
+              welcome?.enrolledByCommit === true &&
+              !(await this.lockWelcomeSeat(m, welcome, group, groupId, traceId, 'COMMIT'))
+            ) {
+              throw new WelcomeSeatGone();
             }
           }
           // THE ADMISSION A LINK'S SEAT WAITED FOR (`GroupMember.awaitingAdmission`): this commit
@@ -5522,6 +5574,39 @@ export class MessagingService {
   }
 
   /**
+   * Runs `read` (a gate's refusal-throwing premises); a refusal it throws is first asked of the commit
+   * log, and bytes this device already had accepted at this base are answered as that acceptance
+   * ({@link answerIfAlreadyAccepted}). Only an `HttpException` is a refusal; anything else is a fault
+   * and propagates. A refusal with no accepted copy is rethrown unchanged.
+   */
+  private async refusalOrDuplicate<T>(
+    read: () => Promise<T>,
+    groupId: string,
+    baseEpoch: number,
+    commitProto: string,
+    deviceId: string,
+    traceId: string
+  ): Promise<{ value: T } | { duplicate: ValidateCommitResult }> {
+    try {
+      return { value: await read() };
+    } catch (e) {
+      if (!(e instanceof HttpException)) throw e;
+      const duplicate = await this.answerIfAlreadyAccepted(
+        groupId,
+        baseEpoch,
+        commitProto,
+        deviceId,
+        traceId
+      );
+      if (!duplicate) throw e;
+      this.logger.log(
+        `[COMMIT][${traceId}] a premise refusal (${e.getStatus()}) of bytes already accepted at base ${baseEpoch} - answered as accepted`
+      );
+      return { duplicate };
+    }
+  }
+
+  /**
    * The answer to a commit this gate ALREADY ACCEPTED from this device at `baseEpoch` - accepted,
    * `duplicate` - or `null` when it did not.
    *
@@ -6480,6 +6565,35 @@ export class MessagingService {
     });
   }
 
+  /**
+   * Whether `authUserId` is the person whose device committed the epoch that admitted `target`: the
+   * seat's `admittedAtEpoch` names the commit (`mls_commit_log` at `admittedAtEpoch - 1`), whose
+   * `senderDeviceId` must be a device of `authUserId`. False - said by the caller - when any link is
+   * missing: no authenticated sender, no admission epoch, no log row, or a device of someone else.
+   */
+  private async isCommitterOfAdmission(
+    m: EntityManager,
+    groupId: string,
+    target: WelcomeSeat,
+    authUserId: string | undefined
+  ): Promise<boolean> {
+    if (!authUserId) return false;
+    const seat = await m.getRepository(DeviceGroupMembership).findOne({
+      where: { userId: target.userId, deviceId: target.deviceId, groupId },
+      select: { admittedAtEpoch: true },
+    });
+    if (seat?.admittedAtEpoch === null || seat?.admittedAtEpoch === undefined) return false;
+    const logged = await m.getRepository(MlsCommitLog).findOne({
+      where: { groupId, baseEpoch: seat.admittedAtEpoch - 1 },
+      select: { senderDeviceId: true },
+    });
+    if (!logged) return false;
+    const device = await m.getRepository(KeyPackage).findOne({
+      where: { userId: authUserId, deviceId: logged.senderDeviceId },
+    });
+    return device !== null;
+  }
+
   /** {@link lockWelcomeSeat}'s first half: whether the target still holds its seat, logged when not. */
   private async seatStandsFor(
     m: EntityManager,
@@ -6549,8 +6663,12 @@ export class MessagingService {
     targetUserId: string | undefined,
     targetDeviceId: string,
     traceId: string,
-    tag: string
-  ): Promise<{ userId: string; claim: SeatClaim | null } | { refused: WelcomeTargetRefusal }> {
+    tag: string,
+    enrolledBy?: ReadonlyArray<{ userId: string; deviceId: string }>
+  ): Promise<
+    | { userId: string; claim: SeatClaim | null; enrolledByCommit: boolean }
+    | { refused: WelcomeTargetRefusal }
+  > {
     const query: Record<string, string> = { deviceId: targetDeviceId };
     if (targetUserId) {
       query.userId = targetUserId;
@@ -6571,9 +6689,30 @@ export class MessagingService {
     const claim = scope
       ? await claimSeat(this.groupRepo.manager, groupId, deviceInfo.userId)
       : null;
-    const admissible = scope
-      ? await isEntitledToDistributionGroup(scope, deviceInfo.userId, traceId)
-      : await this.isOnRoster(groupId, deviceInfo.userId);
+    // A PERSON THE COMMIT ITSELF ENROLS IS NOT ON THE ROSTER YET, and must not be refused for it: a
+    // new member's Add (or a DM's first Add) writes the roster row in its own transaction, which
+    // decides the person under the same bar as every `admits` (`enrolAdmittedPeople`). Only a
+    // conversation has such a roster; a key group asks social-service above.
+    let enrolledByCommit = false;
+    let admissible: boolean;
+    if (scope) {
+      admissible = await isEntitledToDistributionGroup(scope, deviceInfo.userId, traceId);
+    } else {
+      admissible = await this.isOnRoster(groupId, deviceInfo.userId);
+      // A person already on the roster is checked as ever; only one the commit is about to enrol
+      // waits for that enrolment.
+      if (
+        !admissible &&
+        (enrolledBy ?? []).some(
+          (a) =>
+            a.deviceId === targetDeviceId &&
+            canonicalUserId(a.userId) === canonicalUserId(deviceInfo.userId)
+        )
+      ) {
+        enrolledByCommit = true;
+        admissible = true;
+      }
+    }
     if (!admissible) {
       this.logger.warn(
         `[${tag}][${traceId}] REJECT welcome_target_not_member group=${groupId} ` +
@@ -6581,7 +6720,7 @@ export class MessagingService {
       );
       return { refused: 'welcome_target_not_member' };
     }
-    return { userId: deviceInfo.userId, claim };
+    return { userId: deviceInfo.userId, claim, enrolledByCommit };
   }
 
   /** The queued row of a Welcome, as both doors that store one write it. */
@@ -6895,6 +7034,7 @@ export class MessagingService {
           keyGroup: distributionScopeOf(group) !== null,
           claim: deviceInfo.claim,
         },
+        treeRepairBy: authUserId,
       }
     );
     if (stored && stored !== queuedWelcome) {
@@ -8627,9 +8767,11 @@ export class MessagingService {
       seats?: { exempt: ReadonlySet<string> };
       welcome?: WelcomeSeat;
       receipt?: SentFrameKey;
+      /** The authenticated sender of a Welcome: the only one whose copy may repair a stored tree. */
+      treeRepairBy?: string;
     } = {}
   ): Promise<QueuedMessage[]> {
-    const { seats, welcome, receipt } = opts;
+    const { seats, welcome, receipt, treeRepairBy } = opts;
     if (!groupId) return this.queuedMessageRepo.save(rows);
     const stored = await this.queuedMessageRepo.manager.transaction(async (manager) => {
       // THE SEAT LOCK, SHARED, BEFORE THE GROUP ROW - the order every seat writer takes them in. The
@@ -8697,7 +8839,40 @@ export class MessagingService {
       // an owed Welcome whose first answer it never read, and the copy already queued is the answer.
       if (welcome && rows.length === 1) {
         const queued = await this.findQueuedWelcome(manager, groupId, welcome, rows[0].proto);
-        if (queued) return [queued];
+        if (queued) {
+          // THE COMMITTER'S LATER COPY REPAIRS THE TREE: it is the one exported after the merge,
+          // where an inline Welcome's was read from the staged base. Only the committer of the epoch
+          // that admitted the target may - any other member's Welcome bytes are not evidence about
+          // the tree the committer built. A row that lacks it, or holds another, is replaced and
+          // said at ERROR (it means the staged-base read and the merge disagreed).
+          const carried = rows[0].ratchetTree;
+          if (carried && carried !== queued.ratchetTree) {
+            const byCommitter = await this.isCommitterOfAdmission(
+              manager,
+              groupId,
+              welcome,
+              treeRepairBy
+            );
+            if (byCommitter) {
+              this.logger.error(
+                `[${tag}][${traceId}] WELCOME_TREE_REPAIRED group=${groupId} ` +
+                  `target=${sanitizeLogValue(welcome.userId)}:${sanitizeLogValue(welcome.deviceId)} ` +
+                  `stored=${queued.ratchetTree ? 'another tree' : 'no tree'} - replaced by the committer's copy`
+              );
+              await manager
+                .getRepository(QueuedMessage)
+                .update({ id: queued.id }, { ratchetTree: carried });
+              queued.ratchetTree = carried;
+            } else {
+              this.logger.warn(
+                `[${tag}][${traceId}] WELCOME_TREE_NOT_REPAIRED group=${groupId} ` +
+                  `target=${sanitizeLogValue(welcome.userId)}:${sanitizeLogValue(welcome.deviceId)} - ` +
+                  `the copy's sender is not the committer of the epoch that admitted it`
+              );
+            }
+          }
+          return [queued];
+        }
       }
       // ONE ID IS ONE MESSAGE, whatever its sender retries: recorded before any row, under the group
       // lock that also orders it against a delete. Asked on an empty batch too - an emptied roster
@@ -10455,9 +10630,9 @@ export class MessagingService {
    * the requester's own device, which has nothing to admit.
    *
    * CONTENT-FREE FOR A VERSION-2 BINARY (WP-W3b, docs/wiki/protocols/content-free-push.md section
-   * 2): while `push_mode = wake`, a token at `wakeVersion >= 2` is sent a SILENT envelope wake - the
+   * 2): a token at `wakeVersion >= 2` is sent a SILENT envelope wake - the
    * map stored through the same envelope as `sendPushToUser` ({@link envelopesForWake}), so the device
-   * fetches exactly the map below. The switch is read ONCE for the send; the envelopes are stored one
+   * fetches exactly the map below. The envelopes are stored one
    * account at a time, so a large group holds one pool connection, never one per member. A device
    * that could not be prepared is sent NOTHING (accused at ERROR); never the full push in its place.
    * Every other token keeps the full push, unchanged.
@@ -10516,17 +10691,8 @@ export class MessagingService {
     // to drain. The wake keeps it - it announces the same request.
     const android = { priority: 'high' as const, ttl: 3_600_000 };
 
-    // ONE switch read for the whole send, then one envelope transaction per ACCOUNT (an envelope
-    // belongs to one account's devices), one after the other, as `pushJoinAsk` walks its recipients.
-    const capableCount = tokens.filter(isEnvelopeCapable).length;
-    const mode =
-      capableCount > 0
-        ? await this.readEnvelopeWakeMode(
-            '[WELCOME_REQ]',
-            traceId,
-            `${capableCount} envelope-capable device(s) of group=${groupId}`
-          )
-        : 'full';
+    // One envelope transaction per ACCOUNT (an envelope belongs to one account's devices), one after
+    // the other, as `pushJoinAsk` walks its recipients.
     const tokensByUser = new Map<string, PushToken[]>();
     for (const pt of tokens) {
       tokensByUser.set(pt.userId, [...(tokensByUser.get(pt.userId) ?? []), pt]);
@@ -10538,7 +10704,6 @@ export class MessagingService {
         userId,
         userTokens,
         { title: '', body: '', data, inline: {} },
-        mode,
         traceId
       );
       for (const pt of userTokens) {
@@ -10556,10 +10721,16 @@ export class MessagingService {
         tokens.map(async (pt) => {
           const refusal = withheld.get(pt.id);
           // Not woken, and never the full push instead. Each reason already has its ONE line, under
-          // this send's trace: `failed` accused at ERROR once for the send (switch unreadable) or once
+          // this send's trace: `failed` accused at ERROR once
           // for the account (envelope not stored); `registration-gone` and `evicted` written by
           // `storeEnvelopes` (`[PUSH_ENVELOPE] registration gone`, the cap line naming "this push").
-          if (refusal) return;
+          if (refusal) {
+            if (refusal === 'failed') {
+              delivery.attempted(pt);
+              delivery.failed(pt, ENVELOPE_NOT_STORED_CODE);
+            }
+            return;
+          }
           const envelopeId = envelopes.get(pt.id);
           try {
             delivery.attempted(pt);
@@ -10689,61 +10860,28 @@ export class MessagingService {
   }
 
   /**
-   * The estate's `push_mode` as an ENVELOPE wake reads it, for one SEND - read once, whatever the
-   * number of accounts the send reaches, and never cached across sends. Only called when some
-   * destination could take an envelope wake (`isEnvelopeCapable`).
-   *
-   * An unreadable switch is accused at ERROR ONCE for the whole send, under the caller's own tag,
-   * and answered `unreadable`: {@link envelopesForWake} then withholds every capable device -
-   * never the full push in their place, which would hand Google and Apple exactly what the switch
-   * withholds.
-   *
-   * @param tag - The caller's log tag (`[SOCIAL_PUSH]`, `[WELCOME_REQ]`).
-   * @param traceId - The send's trace.
-   * @param scope - Which devices go unsent if it cannot be read, for the accusing line.
-   */
-  private async readEnvelopeWakeMode(
-    tag: string,
-    traceId: string,
-    scope: string
-  ): Promise<PushMode | 'unreadable'> {
-    try {
-      return await readPushMode(this.pushTokenRepo.manager, this.logger);
-    } catch (e) {
-      this.logger.error(
-        `${tag}[${traceId}] push_mode unreadable - ${scope} sent NOTHING: ${String(e)}`
-      );
-      return 'unreadable';
-    }
-  }
-
-  /**
    * THE ENVELOPE WAKE's decision for one account's devices (content-free push WP-W3,
    * docs/wiki/protocols/content-free-push.md section 3.2): which devices are woken, and under which
    * envelope.
    *
-   * Two locks, ANDed, as for an MLS frame: the estate's `push_mode` (read once per send by
-   * {@link readEnvelopeWakeMode} and passed in) and the token's `wakeVersion >=
-   * ENVELOPE_WAKE_VERSION`. When the switch reads `wake`, the push is stored once per capable device
+   * One lock since 2026-12-24 (the estate switch is gone, content-free-push section 12): the token's
+   * `wakeVersion >= ENVELOPE_WAKE_VERSION`. The push is stored once per capable device
    * (`storeEnvelopes`, ONE transaction for this account) BEFORE any wake leaves, so a device that
    * fetches at once finds it.
    *
-   * Returns the envelope per device, and the tokens to WITHHOLD: `failed` when the switch could not be
-   * read (already accused by the read) or the envelopes could not be stored (accused here) - never sent
-   * the full push in their place; `registration-gone` (the token was deleted since it was read) and
+   * Returns the envelope per device, and the tokens to WITHHOLD: `failed` when the envelopes could not
+   * be stored (accused here) - never sent the full push in their place; `registration-gone` (the token was deleted since it was read) and
    * `evicted` (the cap took the new envelope at once) are no failure - each logged by `storeEnvelopes`.
    *
    * @param userId - The account the devices belong to.
    * @param pushTokens - That account's destinations; only the capable ones are considered.
    * @param content - What the full push would have carried.
-   * @param mode - The send's switch, as {@link readEnvelopeWakeMode} read it.
    * @param traceId - The send's trace.
    */
   private async envelopesForWake(
     userId: string,
     pushTokens: PushToken[],
     content: EnvelopeContent,
-    mode: PushMode | 'unreadable',
     traceId: string
   ): Promise<{
     envelopes: Map<string, string>;
@@ -10753,11 +10891,6 @@ export class MessagingService {
     const withheld = new Map<string, 'failed' | EnvelopeNotWoken>();
     const capable = pushTokens.filter(isEnvelopeCapable);
     if (capable.length === 0) return { envelopes, withheld };
-    if (mode === 'unreadable') {
-      for (const pt of capable) withheld.set(pt.id, 'failed');
-      return { envelopes, withheld };
-    }
-    if (mode !== 'wake') return { envelopes, withheld };
 
     try {
       const stored = await storeEnvelopes(
@@ -10802,7 +10935,7 @@ export class MessagingService {
    * and the seed frame that opens it - decided per token by what that token's platform is sent
    * (`withInlineGroup`). Empty for every push that has none.
    *
-   * A device whose binary understands the envelope wake, while `push_mode = wake`, is sent a
+   * A device whose binary understands the envelope wake is sent a
    * content-free wake instead and fetches all of this from its envelope (`envelopesForWake`).
    *
    * Returns { sent, failed } - failure is non-fatal for the caller.
@@ -10889,16 +11022,10 @@ export class MessagingService {
       return { sent: 0, failed: 0 };
     }
 
-    // An untraced push never takes the envelope path: an envelope row has a time.
-    const capableCount = untraced ? 0 : pushTokens.filter(isEnvelopeCapable).length;
-    const mode =
-      capableCount > 0
-        ? await this.readEnvelopeWakeMode(
-            '[SOCIAL_PUSH]',
-            traceId,
-            `${capableCount} envelope-capable device(s) of user=${userId}`
-          )
-        : 'full';
+    // An untraced push never takes the envelope path: an envelope row has a time. IT IS THE ONE PUSH
+    // STILL SENT IN FULL to a wake-capable token, and its content is pinned neutral (the referents'
+    // `quietActivityContent`, asserted verbatim in social-service `push-content.spec.ts`); a new
+    // untraced sender must be as neutral, or this path must become a wake.
     // E2c: a device whose build composes the channel title itself is sent the content-free form (off
     // unless the switch is open), so the envelope is stored once per form.
     const composing = composeTitles
@@ -10910,12 +11037,11 @@ export class MessagingService {
     const withheld = new Map<string, 'failed' | EnvelopeNotWoken>();
     for (const form of [true, false]) {
       const group = pushTokens.filter((pt) => composing.has(pt.id) === form);
-      if (group.length === 0) continue;
+      if (group.length === 0 || untraced) continue;
       const answer = await this.envelopesForWake(
         userId,
         group,
         { body, inline, ...(form ? contentFreePush(title, data) : { title, data }) },
-        mode,
         traceId
       );
       answer.envelopes.forEach((id, deviceId) => envelopes.set(deviceId, id));
@@ -10929,13 +11055,17 @@ export class MessagingService {
       for (const pt of pushTokens) {
         const refusal = withheld.get(pt.id);
         if (refusal === 'failed') {
+          // A withheld wake is a FALLBACK signal: counted (attempted, then failed under its own code)
+          // so `push_delivery_daily` shows it, besides its ERROR line.
+          delivery.attempted(pt);
+          delivery.failed(pt, ENVELOPE_NOT_STORED_CODE);
           failed++;
           continue;
         }
         // Not woken, and not a failure: the registration went, or the cap took the new envelope.
         if (refusal) continue;
         // A WAKE-ONLY push never leaves as the full push: a device with no envelope is skipped, said
-        // once per device (the estate is not in wake mode, or the binary cannot fetch an envelope).
+        // once per device (the binary cannot fetch an envelope).
         if (wakeOnly && !envelopes.get(pt.deviceId)) {
           this.logger.log(
             `[SOCIAL_PUSH][${traceId}] wake-only push kind=${pushKindOf(data)} not sent to ` +

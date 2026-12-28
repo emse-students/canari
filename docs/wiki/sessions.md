@@ -1320,6 +1320,7 @@ which also holds **the contract a site implements**. This section is what Canari
   issuer: a dev token would be `wrong_issuer` at every production site.
 - **Single use is the SITE's.** Canari's mint is stateless; the site's ledger (`jti` as a primary
   key, the INSERT is the decision) is where a replay lands, so the site owns it.
+- **The tap route.** A push can open a site through `/ecosystem/<site>?dest=` (the MiGallery new-photos notice), the site and the path read through the same registry allowlist ([migallery-notices](migallery-notices.md#the-tap-route-2026-12-27)).
 - **The client: one opener.** `openEcosystemSite(id, dest)` (`frontend/src/lib/navigation/openEcosystemSite.ts`)
   is the only place a sibling site is opened: the launcher (`EcosystemLauncher.svelte`), the
   profile-photo button and the profile-photo prompt (`profilePhotoLink.ts`). A flagged site mints

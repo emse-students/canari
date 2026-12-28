@@ -4,19 +4,11 @@ target: 1.12.6
 
 _Consolidated by chantier (owner decision, 14 December 2026): each section below is a former entry of this area. Readings that carry the `Reading owed - ` title stay separate entries._
 
-### P2 - A foreground Add stores its Welcome in the same transaction as its commit
+### P3 - A foreground Add stores its Welcome in the same transaction as its commit: what is left
 
-**Wrong:** a foreground Add (`addMember`, `replaceMember`, `addMembersBulk`) stores its Welcome by a second call (`sendWelcome`) after the commit is accepted. For that round trip the admitted `pending` seat has no Welcome queued and reads as a genuine lost one (`admit_redundant` lets it through,
-[no-holder availability](../protocols/mls-availability-no-holder.md#2-who-answers-a-further-devices-ask)). A stale stored ask drained to a member in that round trip and answered with `replaceMember` replaces the leaf the first Add just wrote. The background Add (`POST mls/push/send-welcome-and-commit`) has no window: its Welcome is written in the advance's own transaction. The pending sweep (`processPendingInvitations`) is safe (epoch mismatch, then `alreadyALeaf`); only `handleWelcomeRequest` is exposed.
+**Built (2026-12-27):** the server accepts a foreground Add or replace's Welcome and tree inside `POST mls/commit`, and the client has the inline send built but OFF until the next stable ([switch-on entry](mls-inline-welcome-client-switch-on.md)) ([the foreground Add](../services/chat-delivery-mls-background-welcome.md#the-foreground-add-rides-the-same-door-1126); the tree is read from the staged base, pinned equal to the merged tree in `mls-core/tests/staged_base_carries_the_welcome_tree.rs`; no engine change, no migration).
 
-**Build** (still true on main: `foregroundCommitBody` in `messaging.controller.ts` strips `welcome`):
-
-- The WASM stage (`stageAddMembers`, `stageReplaceDevice`) returns the post-commit ratchet tree beside the commit, Welcome and GroupInfo (today `exportTree` runs after the merge, `BaseMlsService.ts`). Opus-reviewed engine change.
-- The foreground route takes one Welcome, as the background route does; a bulk Add's single Welcome for several devices stays two calls unless given a shape per target.
-- `findQueuedWelcome` matches on payload alone: a later `sendWelcome` (older build, owed-Welcome resend) must find the inline row and get the same answer, and an inline row must never lack the tree a later copy carries.
-- No migration (lead, 2026-12-02): closed by ordering, not a new seat column.
-
-**Check:** a spec where a stored ask is answered between the commit and the Welcome and the gate refuses the replace.
+**Left:** (1) a bulk Add of several devices shares ONE Welcome, so it still sends it in a second request (it needs a Welcome per target, or the server taking one Welcome for several seats); (2) **Check:** a server integration spec against a real database (`CHAT_DELIVERY_IT_DATABASE_URL`, like `add-enrolment.integration.spec.ts`): a stored ask answered right after the commit is refused `admit_redundant`, the seat and the Welcome row existing together; (3) the real-PostgreSQL cases (a not-yet-enrolled person, a duplicate after a revocation) are in `add-enrolment.integration.spec.ts` and run in CI only.
 
 ### P2 - A cut holder's add lock ends only by its TTL, and a refused waiter sleeps to it (design after the stable, OFF-3, 2026-10-25)
 

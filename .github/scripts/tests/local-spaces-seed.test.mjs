@@ -1,9 +1,9 @@
-// The local `spaces` seed is read from the entity's constants (never a copy of migration 071): a new
-// formation or campus there reaches the local estate, and a malformed constant is refused, not guessed.
+// The local grid seed is the migrations' own text (never a copy): migration 247 builds and seeds the grid,
+// one `spaces` row per couple follows, migration 248 narrows it to the six couples the owner kept.
 import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ENTITY, readConstant, spacesSeedSql } from '../../../infrastructure/local/spaces-seed-sql.mjs';
+import { COUPLES_MIGRATION, GRID_MIGRATION, spacesSeedSql } from '../../../infrastructure/local/spaces-seed-sql.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 let failed = 0;
@@ -20,16 +20,18 @@ const throws = (fn) => {
   }
 };
 
-const real = readFileSync(join(ROOT, ENTITY), 'utf8');
-const sql = spacesSeedSql(real);
-const formations = readConstant(real, 'SPACE_FORMATIONS');
-const campuses = readConstant(real, 'SPACE_CAMPUSES');
-check(formations.includes('FISA') && !formations.includes('FSSS'), 'the real entity names the current formations (FISA, not 187-narrowed FSSS)');
-check((sql.match(/\('/g) ?? []).length === formations.length * campuses.length, 'one row per formation x campus pair');
-check(/ON CONFLICT \(formation, campus\) DO NOTHING;\n$/.test(sql), 'idempotent on the unique key');
+const grid = readFileSync(join(ROOT, GRID_MIGRATION), 'utf8');
+const couples = readFileSync(join(ROOT, COUPLES_MIGRATION), 'utf8');
+const sql = spacesSeedSql(grid, couples);
+const at = (needle) => sql.indexOf(needle);
 
-const fake = `export const SPACE_FORMATIONS = ['A', 'B'] as const;\nexport const SPACE_CAMPUSES = ['x-y'] as const;`;
-check(spacesSeedSql(fake).includes("('A', 'x-y'), ('B', 'x-y')"), 'a changed constant changes the seed');
-check(throws(() => spacesSeedSql('nothing here')), 'a missing constant is refused');
-check(throws(() => spacesSeedSql(fake.replace("'A'", "'A\\'; DROP'"))), 'an unsafe value is refused');
+check(at(grid.trimEnd()) === 0, 'the seed starts with migration 247, verbatim');
+check(sql.trimEnd().endsWith(couples.trimEnd()), 'the seed ends with migration 248, verbatim');
+check(
+  at('INSERT INTO spaces') > at('CREATE TABLE IF NOT EXISTS formation_campuses') &&
+    at('INSERT INTO spaces') < at(couples.trimEnd()),
+  'the spaces are seeded after the grid exists and before the four couples are removed'
+);
+check(/ON CONFLICT \(formation, campus\) DO NOTHING;/.test(sql), 'idempotent on the unique key');
+check(throws(() => spacesSeedSql('nothing here', couples)), 'a grid migration that lost its table is refused');
 process.exit(failed ? 1 : 0);

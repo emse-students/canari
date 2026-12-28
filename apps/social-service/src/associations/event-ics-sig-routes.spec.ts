@@ -3,6 +3,7 @@ import type { AssociationsService } from './associations.service';
 import { signEventIcs } from './agenda-signature';
 import { FormsController } from '../forms/forms.controller';
 import { PostsController } from '../posts/posts.controller';
+import { testGridService } from '../grid/grid.fixture';
 
 /**
  * EVERY ROUTE THAT SERVES A VALIDATED EVENT SERVES ITS `icsSig` (2026-11-02): the client builds the
@@ -35,7 +36,8 @@ describe('the routes that serve an event serve its .ics signature', () => {
       {} as never,
       {} as never,
       {} as never,
-      {} as never
+      {} as never,
+      testGridService()
     );
   }
 
@@ -63,10 +65,14 @@ describe('the routes that serve an event serve its .ics signature', () => {
     });
     const row = (await controller.calendarEventById(POST, 'reader')) as { icsSig?: string };
     expect(row.icsSig).toBe(signEventIcs('ev-validated'));
-    expect(find).toHaveBeenCalledWith(POST, {
-      includePending: false,
-      viewer: { userId: 'reader', isGlobalAdmin: false },
-    });
+    expect(find).toHaveBeenCalledWith(
+      POST,
+      { includePending: false, viewer: { userId: 'reader', isGlobalAdmin: false } },
+      undefined
+    );
+    // A notification names its session of a series: the key is passed through untouched.
+    await controller.calendarEventById(POST, 'reader', undefined, ' t1793030400000 ');
+    expect(find).toHaveBeenLastCalledWith(POST, expect.anything(), 't1793030400000');
     find.mockResolvedValueOnce(null as never);
     await expect(controller.calendarEventById(POST, 'reader')).rejects.toThrow('Event not found');
   });

@@ -8,6 +8,9 @@ vi.mock('$lib/utils/openExternal', () => ({ isTauriRuntime: () => tauri }));
 vi.mock('$lib/utils/tauriRuntime', () => ({ isTauriRuntime: () => tauri }));
 
 const invokeMock = vi.fn(async (_cmd: string, _args?: Record<string, unknown>) => {});
+vi.mock('$lib/utils/tauriInvoke', () => ({
+  invokeNative: (cmd: string, args?: Record<string, unknown>) => invokeMock(cmd, args),
+}));
 vi.mock('@tauri-apps/api/core', () => ({
   invoke: (cmd: string, args?: Record<string, unknown>) => invokeMock(cmd, args),
 }));

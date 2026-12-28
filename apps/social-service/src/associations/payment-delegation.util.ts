@@ -115,6 +115,9 @@ export async function purchaseIdsTakenBy(
   childId: string,
   vendorToken: string
 ): Promise<string[]> {
+  // The last OR below is the record's own copy of the Business (migration 169): it survives the
+  // one-year erasure of a form answer (`form-answer-retention.scheduler.ts`), which clears
+  // `submissionId`, so a purged answer's payment stays in its Business's accounting scope.
   const rows = (await manager.query(
     `SELECT pr.id FROM purchase_records pr
       WHERE pr."associationId" = $1
@@ -122,7 +125,8 @@ export async function purchaseIdsTakenBy(
                       WHERE c."purchaseRecordId" = pr.id AND c.status = 'paid'
                         AND c."vendorToken" = $2)
              OR EXISTS (SELECT 1 FROM submissions s
-                         WHERE s.id = pr."submissionId" AND s."lydiaVendorToken" = $2))`,
+                         WHERE s.id = pr."submissionId" AND s."lydiaVendorToken" = $2)
+             OR pr."lydiaVendorToken" = $2)`,
     [childId, vendorToken]
   )) as { id: string }[];
   return rows.map((r) => r.id);

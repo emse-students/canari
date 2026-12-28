@@ -1,4 +1,5 @@
 import type { SkippedDevice } from './skippedKeyPackage';
+import type { InlineWelcome } from './commitSubmission';
 import {
   assertOkMlsDeliveryResponse,
   deliveryKeepalivePost,
@@ -904,6 +905,22 @@ export class GroupDeletedError extends Error {
  * docs/wiki/legacy-compatibility.md
  */
 export const SELF_CONVERSATION_VERSION = 1;
+
+/**
+ * THE DEVICE-COMPOSED PUSH TITLE CAPABILITY this build states on every `register-device` (server
+ * migration 243, `key_package."composedTitlesVersion"`): 1 when the native push reader composes
+ * `<community> - #<salon>` from the sealed copy of the names on the phone (Android and iOS native: the
+ * Kotlin service, the notification extension and `canari_push.mm`), 0 otherwise. The server strips the names from a salon push only
+ * for a device that STATED 1, never by guessing from a version string. Sent as 0 too, so an older
+ * build reinstalled on the same id reads 0 again.
+ * docs/wiki/protocols/sealed-names-slice-e2-cd.md
+ */
+const COMPOSED_TITLES_VERSION_NATIVE = 1;
+
+/** The capability a build running on `deviceOs` states: see {@link COMPOSED_TITLES_VERSION_NATIVE}. Native builds only: a web caller passes 0 itself. */
+export function composedTitlesVersionForNative(deviceOs: string): number {
+  return deviceOs === 'android' || deviceOs === 'ios' ? COMPOSED_TITLES_VERSION_NATIVE : 0;
+}
 
 /**
  * The server refused to create "Mes notes" because this account already holds a live one (409
@@ -2172,6 +2189,11 @@ export class MlsDeliveryApi {
     deviceOs: string;
     deviceAppVersion?: string;
     /**
+     * The device-composed push title capability this build states (see
+     * {@link COMPOSED_TITLES_VERSION_NATIVE}); REQUIRED so no caller can forget to state 0.
+     */
+    composedTitlesVersion: number;
+    /**
      * What this install's push registration last came to (`pushOutcomeForReport`), printed by the
      * server when it holds no registration for the device. Native only; the web registers none.
      */
@@ -2200,6 +2222,9 @@ export class MlsDeliveryApi {
           // THIS BUILD KNOWS "MES NOTES": stated on every registration, so the server seats this
           // device in the account's self group and Welcomes it (server migration 056).
           selfConversationVersion: SELF_CONVERSATION_VERSION,
+          // STATED ON EVERY REGISTRATION, 0 included: the server writes it each time, so a reinstalled
+          // older build reads 0 again (migration 243).
+          composedTitlesVersion: params.composedTitlesVersion,
         }),
       });
 
@@ -2389,6 +2414,11 @@ export class MlsDeliveryApi {
    * baseline ({@link getGroupRosterAtGeneration}): the gate orders every Decline and removal of the
    * people this Add admits against it, so one made after the member decided holds and one made
    * before does not. Only the Add of a member's invitation has one.
+   *
+   * `welcome` is the Welcome of the ONE device the commit adds, with the tree of the epoch the commit
+   * creates ({@link InlineWelcome}): the server holds its target to the Welcome's bar before the
+   * epoch moves and stores it in the transaction that advances it, so an accepted Add always has its
+   * Welcome queued. The Welcome's own request after the accept then finds that row and answers the same.
    */
   async submitCommit(
     groupId: string,
@@ -2399,7 +2429,8 @@ export class MlsDeliveryApi {
     admits?: Array<{ userId: string; deviceId: string }>,
     removes?: CommitRemoval[],
     invitationSeatGeneration?: number,
-    afterDrain?: boolean
+    afterDrain?: boolean,
+    welcome?: InlineWelcome
   ): Promise<{
     accepted: boolean;
     reason?: string;
@@ -2448,6 +2479,7 @@ export class MlsDeliveryApi {
               ...(removes?.length ? { removes } : {}),
               ...(invitationSeatGeneration !== undefined ? { invitationSeatGeneration } : {}),
               ...(afterDrain ? { afterDrain: true } : {}),
+              ...(welcome ? { welcome } : {}),
             },
             'submitCommit'
           )

@@ -52,6 +52,13 @@ function rowOf(out: { row: Conversation } | { skipped: string } | { refused: str
 }
 
 describe('a group name is ordered by the server time of the frame that stated it', () => {
+  it('a name statement is group evidence: it clears the neutral placeholder marker', () => {
+    const marked = group({ name: 'g1', neutralPlaceholder: true });
+    const row = rowOf(withDatedGroupName(marked, { name: 'Soiree', at: T }));
+    expect(row.neutralPlaceholder).toBeUndefined();
+    expect(row.name).toBe('Soiree');
+  });
+
   it('any dated statement beats an undated name (one from the server list)', () => {
     expect(groupNameSupersedes({ name: 'A', at: T }, { name: 'Groupe' })).toBe(true);
   });

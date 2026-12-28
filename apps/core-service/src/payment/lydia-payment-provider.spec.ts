@@ -18,6 +18,7 @@ import {
   PAYMENTS_PROXY_READ_TIMEOUT_MS,
   PAYMENT_PROVIDER_REFUSED,
   LYDIA_BUSINESS_BLOCKED,
+  LYDIA_BUSINESS_KEY_INVALID,
   LYDIA_PROVIDER_UNKNOWN,
   LYDIA_BUSINESS_NOT_VALIDATED,
   LYDIA_BUSINESS_TOKEN_REJECTED,
@@ -865,7 +866,20 @@ describe('LydiaPaymentProvider - a request/do refused on the Business itself (lo
   it.each([
     ['5', LYDIA_BUSINESS_NOT_VALIDATED],
     ['2701', LYDIA_BUSINESS_BLOCKED],
+    ['102', LYDIA_BUSINESS_KEY_INVALID],
+    // 103 was never seen on request/do: it stays the generic refusal until observed.
   ])('error %s is the typed %s, and no payer URL exists', async (providerCode, code) => {
+    jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    mockedAxios.post.mockResolvedValue({ data: { error: providerCode, message: 'refused' } });
+    await expect(makeProvider().createCheckoutSession(request)).rejects.toMatchObject({
+      response: { code, providerCode },
+    });
+  });
+
+  it.each([
+    ['103', PAYMENT_PROVIDER_REFUSED],
+    ['999', PAYMENT_PROVIDER_REFUSED],
+  ])('error %s stays the generic %s, and no payer URL exists', async (providerCode, code) => {
     jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
     mockedAxios.post.mockResolvedValue({ data: { error: providerCode, message: 'refused' } });
     const outcome = makeProvider().createCheckoutSession(request);
@@ -999,6 +1013,36 @@ describe('LydiaPaymentProvider.addBusinessHolder - the Responsable (lot 2)', () 
       status,
       response: { code },
     });
+  });
+
+  it.each(['444', '102', '103', '3'])(
+    'the private token measure: error %s is logged as ONE line with the endpoint and the code only',
+    async (providerCode) => {
+      const log = jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+      mockedAxios.post.mockResolvedValue({ data: { error: providerCode, message: 'x' } });
+      await withKey()
+        .addBusinessHolder('asso-1', 'vendor-1', PHONE)
+        .catch(() => undefined);
+      const lines = log.mock.calls
+        .map((c) => String(c[0]))
+        .filter((l) => l.includes('[LYDIA-PRIVATE-TOKEN-CHECK]'));
+      expect(lines).toEqual([
+        `[LYDIA-PRIVATE-TOKEN-CHECK] business/addcashier answered ${providerCode}`,
+      ]);
+      expect(lines.join('')).not.toContain(PRIVATE);
+      expect(lines.join('')).not.toContain(PHONE);
+    }
+  );
+
+  it('the private token measure: an accepted add (error 0) is logged too', async () => {
+    const log = jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+    mockedAxios.post
+      .mockResolvedValueOnce({ data: { error: '0' } })
+      .mockResolvedValueOnce({ data: { error: '0', data: allRights } });
+    await withKey().addBusinessHolder('asso-1', 'vendor-1', PHONE);
+    expect(
+      log.mock.calls.map((c) => String(c[0])).filter((l) => l.includes('PRIVATE-TOKEN-CHECK'))
+    ).toContain('[LYDIA-PRIVATE-TOKEN-CHECK] business/addcashier answered 0');
   });
 
   it('an HTML 500 or no answer is 503 LYDIA_UNREACHABLE (a retry is safe)', async () => {

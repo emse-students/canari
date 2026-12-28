@@ -8,6 +8,8 @@ import {
   BadRequestException,
   UnprocessableEntityException,
   ForbiddenException,
+  NotFoundException,
+  ConflictException,
   HttpException,
   HttpStatus,
   InternalServerErrorException,
@@ -21,6 +23,7 @@ import {
   datesFromBeforeTheErasure,
   openedBeforeTheErasure,
   erasedOwnerKey,
+  requireErasedOwnerSecret,
   erasedOwnerKeptMs,
 } from './erased-owners';
 import { MediaIndex } from './media-index';
@@ -34,18 +37,13 @@ import {
   type OrphanReclaimPlan,
 } from './orphan-reclaim';
 import { v4 as uuidv4 } from 'uuid';
-import * as path from 'path';
+import { createHash } from 'crypto';
+import { typeormSynchronize } from '../typeorm-synchronize';
 import { Readable } from 'stream';
 import sharp from 'sharp';
 
 /** UUID v4 pattern - used to validate user-supplied IDs before path joins and property accesses. */
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-// THE INDEX LIVES IN POSTGRES since slice 1 of the move (owner, 2026-12-05; media-index.ts). This
-// file, on the `media_meta` volume (mounted READ-ONLY since slice 5: two replicas run at once), is
-// what a build without Postgres left: read at boot, where one WITHOUT `postgresSeq` is imported as
-// the truth, once. Nothing writes it any more.
-const MEDIA_DATA_DIR = path.join(process.cwd(), 'media_meta');
-const MEDIA_META_FILE = path.join(MEDIA_DATA_DIR, 'media_metadata.json');
 
 /**
  * The options of a section that reads the upload ledger (a budget's check, an upload counted as
@@ -65,13 +63,10 @@ export const MEDIA_INDEX = Symbol('MEDIA_INDEX');
  * refuses the boot - a media-service with no index would answer every read as absent.
  */
 export async function bootMediaIndex(): Promise<MediaIndex<MediaMetaEntry>> {
-  // Every reservation keys its owner under a key derived from JWT_SECRET (`erasedOwnerKey`): without
-  // it every upload would fail in its section, so the boot refuses instead of answering 500s.
-  if (!process.env.JWT_SECRET) {
-    throw new Error(
-      'JWT_SECRET is unset: media-service keys every upload ledger row and erased-owner record with it - refusing to start'
-    );
-  }
+  // Every reservation keys its owner under a key derived from MEDIA_ERASED_OWNER_SECRET
+  // (`erasedOwnerKey`): without it every upload would fail in its section, so the boot refuses
+  // instead of answering 500s.
+  requireErasedOwnerSecret();
   // An estate that could verify NO access token (no public key, no open HS256 window) would answer
   // every request 500: refuse the boot instead, naming the missing key (`access-keys.ts`).
   accessKeys();
@@ -84,12 +79,10 @@ export async function bootMediaIndex(): Promise<MediaIndex<MediaMetaEntry>> {
   // every other replica then reads this boot as dead (the backend's default).
   const backend = new PostgresIndexBackend<MediaMetaEntry>(pool);
   await backend.prepareSchema();
-  // A tombstone is a removal in all but name: one Postgres wrote after the rollback's base wins the
-  // roll-forward merge, as a NULL row does (media-index.ts, mergeRows).
-  const index = new MediaIndex<MediaMetaEntry>(backend, MEDIA_META_FILE, undefined, (entry) =>
-    Boolean(entry.purgedAt)
-  );
-  await index.boot();
+  const index = new MediaIndex<MediaMetaEntry>(backend);
+  // The legacy JSON index is no longer read: a database with no `import` mark refuses the boot, but
+  // for the local stack and the CI boot (the schema is built here, so the database is a new one).
+  await index.boot(typeormSynchronize());
   return index;
 }
 
@@ -432,7 +425,7 @@ const PURGED_BY_TIME: ReadonlySet<PurgeReason> = new Set<PurgeReason>([
  */
 function tombstoneOf(
   entry:
-    | Pick<MediaMetaEntry, 'createdAt' | 'lastAccessAt' | 'ownerId' | 'retentionClass'>
+    | Pick<MediaMetaEntry, 'createdAt' | 'lastAccessAt' | 'ownerId' | 'retentionClass' | 'size'>
     | undefined,
   now: number,
   purgeReason: PurgeReason
@@ -446,12 +439,16 @@ function tombstoneOf(
     PURGED_BY_TIME.has(purgeReason) &&
     !!ownerId &&
     EXPIRABLE_REEL_UPLOAD_CLASSES.has(retentionClass ?? '');
+  // A purge BY TIME also keeps the ciphertext SIZE (a byte count, no personal data): the re-upload of
+  // an expired media ({@link MediaService.restoreExpired}) is refused when its bytes are another length.
+  const keepsSize = PURGED_BY_TIME.has(purgeReason) && typeof entry?.size === 'number';
   return {
     createdAt: entry?.createdAt ?? now,
     lastAccessAt: entry?.lastAccessAt ?? now,
     purgedAt: now,
     purgeReason,
     ...(keeps ? { ownerId, retentionClass } : {}),
+    ...(keepsSize ? { size: entry?.size } : {}),
   };
 }
 
@@ -793,6 +790,11 @@ export interface MediaMetaEntry {
    * Absent on what was stored before every class recorded it.
    */
   size?: number;
+  /**
+   * SHA-256 (hex) of the ciphertext, written ONLY on a tombstone a purge BY TIME left ({@link MediaService.stampPurgedHash}):
+   * what a re-upload of that media is checked against. Absent means not restorable.
+   */
+  sha256?: string;
   /** The holds on a shared reel file; absent means "read them from the class" ({@link holdsOf}). */
   holds?: MediaHolds;
   /**
@@ -1262,6 +1264,202 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
+   * RE-UPLOAD UNDER THE SAME ID of a media the RETENTION took (owner, 2026-12-10, charter principle 2:
+   * a copy a device still holds must not be lost to the server's window). The allowlist of what may be
+   * restored is {@link restoreRefusal}, judged TWICE: before the bytes are stored and again in the
+   * registering section, because a moderation or a delete may land between the two:
+   *  - a tombstone exists for the id (it lives 90 days after the purge): else `404`;
+   *  - its reason is BY TIME (`retention_expired`, `reel_expired`): a manual delete, a reel the sender
+   *    took back and a moderated one are DELIBERATE and never restored (`403`);
+   *  - no delete of the object is still owed (`deletePending`): `403`;
+   *  - the tombstone carries the SHA-256 of the ciphertext (recorded at the purge, {@link stampPurgedHash})
+   *    and the bytes hash to it (`422`). A tombstone WITHOUT a hash - every one written before this
+   *    existed, and a purge whose read failed - is simply not restorable: the safe direction.
+   * A live entry answers `already` with NO second write (idempotent).
+   *
+   * ONE RESTORER AT A TIME, ACROSS REPLICAS, FROM DURABLE STATE: the first section reserves the id in
+   * the upload LEDGER (`restore`, keyed by a digest of the id); a second restorer meets the row and is
+   * refused `409` before it writes a byte, so two writers never race on the store. A process that dies
+   * takes its row with it (every section deletes the rows of a dead boot), so no clock is involved.
+   *
+   * The entry is re-created `ephemeral` with NO owner: the tombstone minimised the original owner
+   * away, and attributing the object to whoever re-uploads would let THEIR account erasure delete a
+   * file other conversation members use. It is charged to NO per-owner quota and bypasses none (it has
+   * no owner; the daily bounds sum entries by `ownerId`, and the restore only returns what the
+   * member already uploaded once). Membership of the conversation is not checked, exactly as a
+   * download is not (`media.controller.download-access.spec.ts`).
+   *
+   * @param issuedAt the credential's mint time, to refuse an erased account like every upload
+   */
+  async restoreExpired(
+    mediaId: string,
+    encryptedBytes: Buffer,
+    uploaderId: string,
+    issuedAt?: number
+  ): Promise<'restored' | 'already'> {
+    this.logger.log(`[RESTORE] ${mediaId}: a re-upload of ${encryptedBytes.length} bytes asked`);
+    if (!UUID_REGEX.test(mediaId)) {
+      throw new BadRequestException('Invalid mediaId');
+    }
+    const digest = createHash('sha256').update(encryptedBytes).digest('hex');
+    const reservationKey = createHash('sha256').update(`restore:${mediaId}`).digest('hex');
+    return this.admitUploader(uploaderId, issuedAt, 'restore', async () => {
+      // THE RESERVATION AND THE FIRST JUDGEMENT ARE ONE SECTION.
+      const reserved = await this.meta.section(() => {
+        const refusal = this.restoreRefusal(mediaId, digest, encryptedBytes.length);
+        if (refusal === 'already') return null;
+        if (refusal) throw refusal;
+        if (this.meta.ledgerRows('restore', reservationKey).length > 0) {
+          this.logger.warn(`[RESTORE] ${mediaId}: refused, another re-upload of it is running`);
+          throw new ConflictException('Another re-upload of this media is running');
+        }
+        return this.meta.reserve('restore', reservationKey, 0, issuedAt ?? null);
+      }, LEDGER);
+      if (!reserved) return 'already';
+      let outcome: 'restored' | 'already' = 'restored';
+      try {
+        // Belt and braces beside the reservation: a blob already in the store is never overwritten.
+        if ((await this.storage.size(mediaId)) !== null) {
+          this.logger.warn(`[RESTORE] ${mediaId}: refused, the store already holds an object`);
+          throw new ConflictException('The store already holds this media');
+        }
+        const stamp = this.retentionStampFor('ephemeral');
+        await this.storage.put(mediaId, encryptedBytes, encryptedBytes.length);
+        let denied: HttpException | null = null;
+        await this.registerUnlessErased(
+          mediaId,
+          uploaderId,
+          issuedAt,
+          'restore',
+          () => {
+            // Re-judged in the registering section: a moderation, a delete or a trim may have
+            // landed since the first judgement. A refusal here writes nothing and the stored
+            // object is deleted below - moderated content never comes back.
+            const refusal = this.restoreRefusal(mediaId, digest, encryptedBytes.length);
+            if (refusal === 'already') {
+              outcome = 'already';
+              return;
+            }
+            if (refusal) {
+              denied = refusal;
+              return;
+            }
+            const now = Date.now();
+            this.meta.putItem(mediaId, {
+              createdAt: now,
+              lastAccessAt: now,
+              retentionClass: 'ephemeral',
+              size: encryptedBytes.length,
+              ...(stamp.idleRetentionMs !== undefined
+                ? { idleRetentionMs: stamp.idleRetentionMs }
+                : {}),
+            });
+            reserved.release();
+          },
+          undefined,
+          LEDGER
+        );
+        if (denied) {
+          this.logger.warn(
+            `[RESTORE] ${mediaId}: the tombstone changed while the bytes were stored - they are deleted, nothing restored`
+          );
+          try {
+            await this.storage.delete(mediaId);
+          } catch (err) {
+            this.logger.error(
+              `[RESTORE] ${mediaId}: the refused object could not be deleted, the orphan reconciler finds it: ${
+                err instanceof Error ? err.message : String(err)
+              }`
+            );
+          }
+          throw denied;
+        }
+        this.logger.log(
+          `[RESTORE] ${mediaId}: ${outcome}, ${encryptedBytes.length} bytes, ephemeral`
+        );
+        return outcome;
+      } finally {
+        reserved.release();
+      }
+    });
+  }
+
+  /**
+   * The allowlist of {@link restoreExpired}, inside a section: `null` when the bytes may be put back,
+   * `'already'` for a live entry, else the refusal to throw. Logs each refusal.
+   */
+  private restoreRefusal(
+    mediaId: string,
+    digest: string,
+    length: number
+  ): HttpException | 'already' | null {
+    const entry = this.meta.items[mediaId];
+    if (!entry) {
+      this.logger.warn(`[RESTORE] ${mediaId}: refused, no entry (never stored, or trimmed)`);
+      return new NotFoundException('Nothing to restore');
+    }
+    if (!entry.purgedAt) {
+      this.logger.log(`[RESTORE] ${mediaId}: already live - nothing written`);
+      return 'already';
+    }
+    if (!entry.purgeReason || !PURGED_BY_TIME.has(entry.purgeReason)) {
+      this.logger.warn(
+        `[RESTORE] ${mediaId}: refused, the purge was deliberate (${entry.purgeReason ?? 'no reason'})`
+      );
+      return new ForbiddenException('This media was deleted on purpose');
+    }
+    if (entry.deletePending) {
+      this.logger.warn(`[RESTORE] ${mediaId}: refused, its delete is still owed`);
+      return new ForbiddenException('This media is still being deleted');
+    }
+    if (!entry.sha256) {
+      this.logger.warn(
+        `[RESTORE] ${mediaId}: refused, the tombstone holds no hash (cache-only copy)`
+      );
+      return new ForbiddenException('This media cannot be verified, it is not restorable');
+    }
+    if (entry.sha256 !== digest || (typeof entry.size === 'number' && entry.size !== length)) {
+      this.logger.warn(`[RESTORE] ${mediaId}: refused, the bytes are not the purged media`);
+      return new UnprocessableEntityException('The bytes are not the purged media');
+    }
+    return null;
+  }
+
+  /**
+   * Records, on the tombstone a purge BY TIME just wrote, the SHA-256 of the ciphertext about to be
+   * deleted - the only fact that lets a later re-upload be checked ({@link restoreExpired}). Read from
+   * the store BEFORE its delete. A failure is logged and the tombstone stays hash-less (not
+   * restorable); it never blocks the delete.
+   */
+  private async stampPurgedHash(mediaId: string): Promise<void> {
+    try {
+      const stream = await this.storage.get(mediaId);
+      if (!stream) return;
+      const hash = createHash('sha256');
+      for await (const chunk of stream) hash.update(chunk as Buffer);
+      const sha256 = hash.digest('hex');
+      await this.meta.section(() => {
+        const current = this.meta.items[mediaId];
+        if (
+          !current?.purgedAt ||
+          !current.purgeReason ||
+          !PURGED_BY_TIME.has(current.purgeReason) ||
+          current.deletePending
+        ) {
+          return;
+        }
+        this.meta.putItem(mediaId, { ...current, sha256 });
+      });
+    } catch (err) {
+      this.logger.warn(
+        `[RESTORE] ${mediaId}: the ciphertext hash could not be recorded, the purge is not restorable: ${
+          err instanceof Error ? err.message : String(err)
+        }`
+      );
+    }
+  }
+
+  /**
    * Store a small public image (association logos, etc.); not encrypted; no retention purge.
    * `uploaderId` (the token's subject) is NOT recorded - a public asset outlives its uploader - but an
    * erased account is refused here like everywhere else: such an image would be cited by nothing.
@@ -1500,7 +1698,7 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
     // but the metadata write was real, and nothing would ever have undone it.
     //
     // Its premise was "metadata lost after a container restart". That is no longer true and has not
-    // been since `media_meta` became a named volume, mounted in all three estates. So this is the
+    // been since the index moved to Postgres (2026-12-05). So this is the
     // fallback rule exactly: reaching it means the primary path failed, and the fix belongs THERE -
     // in whatever lost the index - not in a branch that guesses `image/webp` and publishes on trust.
     // An asset that has genuinely lost its metadata now 404s, visibly, instead of taking every
@@ -1508,7 +1706,7 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
     if (!entry) {
       this.logger.warn(
         `media ${mediaId}: asked for as a public asset with NO metadata entry - refusing. ` +
-          `If a real logo is missing, the metadata index is what broke; the volume is media_meta.`
+          `If a real logo is missing, the metadata index is what broke: the rows are in Postgres (media_index_entries), see docs/wiki/services/media-state-postgres.md.`
       );
     }
 
@@ -1566,6 +1764,33 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
    */
   holdWindows(mediaIds: string[], now = Date.now()): Promise<Record<string, number | null>> {
     return this.meta.section(() => this.holdWindowsOf(mediaIds, now));
+  }
+
+  /**
+   * Which of `mediaIds` the retention took and a device holding the copy may put back
+   * ({@link restoreExpired}): a tombstone left BY TIME, its delete not owed. The touch answer carries
+   * them, because a device serving a media from its own cache never reaches the media route (a `410`
+   * there is only seen by a device WITHOUT the copy), and the touch is the one request such a device
+   * makes. The reason is read from the tombstone, never from a message.
+   */
+  restorableIds(mediaIds: string[]): Promise<string[]> {
+    return this.meta.section(() => {
+      const restorable = mediaIds.filter((mediaId) => {
+        if (!UUID_REGEX.test(mediaId)) return false;
+        const entry = this.meta.items[mediaId];
+        return (
+          !!entry?.purgedAt &&
+          !entry.deletePending &&
+          !!entry.sha256 &&
+          !!entry.purgeReason &&
+          PURGED_BY_TIME.has(entry.purgeReason)
+        );
+      });
+      if (restorable.length > 0) {
+        this.logger.debug(`[RESTORE] touch: ${restorable.length} purged by time, restorable`);
+      }
+      return restorable;
+    });
   }
 
   /** The body of {@link holdWindows}: reads the index, so it runs inside a section. */
@@ -3938,6 +4163,7 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
    * logged and the tombstone kept.
    */
   private async deleteExpired(mediaId: string): Promise<void> {
+    await this.stampPurgedHash(mediaId);
     try {
       await this.storage.delete(mediaId);
     } catch (err) {

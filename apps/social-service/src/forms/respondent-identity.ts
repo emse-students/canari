@@ -1,7 +1,7 @@
 import { BadRequestException, Logger } from '@nestjs/common';
 import { clientVersionAtLeast } from '../common/client-version';
 import { holdsStaffPost } from '../spaces/reader-spaces';
-import { SPACE_CAMPUSES, SPACE_FORMATIONS } from '../spaces/space.entity';
+import { hasCampus, hasFormation, type Grid } from '../grid/grid';
 import type { IdentityExportLabels } from './export-labels';
 import {
   FORM_GUEST_IDENTITY_MISSING,
@@ -369,13 +369,14 @@ function missing(field: string, formId: string): BadRequestException {
  * valid, a field not asked refused (never silently dropped). Null when the form asks nothing - an
  * answer that asks nothing stores nothing.
  *
- * "Promo et formation" asks a formation of {@link SPACE_FORMATIONS} and an entry year, or
+ * "Promo et formation" asks a formation of the grid and an entry year, or
  * {@link NO_FORMATION} and no year (someone with no cursus - staff).
  */
 export function declaredIdentityFor(
   asked: readonly DeclaredField[],
   input: DeclaredIdentityInput,
   formId: string,
+  grid: Grid,
   olderClient = false
 ): RespondentIdentity | null {
   if (asked.length === 0) {
@@ -400,7 +401,7 @@ export function declaredIdentityFor(
       if (input.declaredPromo !== undefined) throw notAsked('a promo without a formation', formId);
       identity.cursus = [];
     } else {
-      if (!(SPACE_FORMATIONS as readonly string[]).includes(formation)) {
+      if (!hasFormation(grid, formation)) {
         throw missing('a known formation', formId);
       }
       const promo = input.declaredPromo;
@@ -432,7 +433,7 @@ export function declaredIdentityFor(
   if (asked.includes('campus')) {
     const campus = input.declaredCampus;
     if (!campus) throw missing('campus', formId);
-    if (!(SPACE_CAMPUSES as readonly string[]).includes(campus)) {
+    if (!hasCampus(grid, campus)) {
       throw missing('a known campus', formId);
     }
     identity.campus = campus;

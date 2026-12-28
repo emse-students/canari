@@ -399,14 +399,19 @@ readings).
   connection BEFORE writing it and the reader drops every later frame. An ordinary `disconnect()` (1000) still
   reports its `Close` to a live page. The number is the contract between `TauriMlsService.ts` and `GOING_AWAY` in
   the patch.
+- **The plugin's own lifecycle is fixed, not inherited** (2026-12-25, four upstream behaviours found by the review of #2167, all in the `CANARI PATCH` hunks):
+  1. **`send` never holds the registry across an await.** Each writer sits behind its own lock (`Connections`), `send` clones it out and releases the registry before writing, so a stalled send (dead peer, full buffer) blocks only that connection.
+  2. **No frame is lost before the page listens.** `connect` returns the id, the page then calls `addListener`, and the read task was already running: frames read in that gap reached a Channel with no listener, among them the connect-time `pending_welcome_notify` drain (the gateway deletes the key once the send succeeded). The reader now passes every frame through a `FrameGate` that HOLDS it, and the page releases them with one `listening` command (`startNativeFrames`, called right after the first `addListener` in `TauriMlsService`), delivered in order, live afterwards. A refused `listening` means the socket can never deliver: the page drops it and the open fails onto the reconnect ladder. A server that closes before the page listens keeps its frames (the close among them) until `listening`. A page that CLOSES a connection it never listened to (a pause during the connect, a late socket, a refused `listening`) abandons it: `send` of a Close drops the outlet and its held frames (`Outlets::page_closed`), so nothing outlives the abandoned open. `listening` on a connection the page already closed is refused, which `TauriMlsService` reads as the pause's doing (`GatewayOpenAbandonedError`), never as a gateway failure.
+  3. **The writer is removed when the connection ends, not only on `Close`.** A read error or the end of the read stream retires the writer, the leaving mark and the outlet; a destroyed window closes and forgets every connection it opened (`on_window_ready`; a writer stuck in a stalled send is dropped, not waited for; a connect that finishes after its window died releases itself). A leaving mark is re-checked against the registry so a retired id is never re-marked. A page reload is covered by the leaving close above plus the read end.
+  4. **One WARN for a connect that failed**: the caller's, which carries the decision (see the line below).
 - **The line says what the race PROVES, not who won.** The preferred address won: `debug`. Another
   address won while the preferred attempt was still PENDING: `INFO` (`... while the preferred address
   was still pending - lost: ...`) - one lost SYN on a healthy link looks exactly like this, and the
   attempt is dropped before it could fail, so it accuses nothing. The preferred attempt FAILED with an
   error: `WARN` (`... the preferred address FAILED - lost: ...`). A blackholed IPv6, the CALL-WS-V6
   network, therefore shows as one INFO line per connect, and a WARN appears only where the preferred
-  path refused or errored. Every address failing is a WARN; a name that does not resolve (offline) is
-  `debug`, since the page already reports the rejection with its retry.
+  path refused or errored. Every address failing is a WARN on the CHAT path only (`connect(.., accuse = true)`): the name resolved, so the link is up enough, and the page reports the rejection at info as a transport failure - this is the one accusing line. The mail socket passes `accuse = false` and WARNs with its own decision (`connect failed`): one WARN each, never two (2026-12-25). A name that does not resolve (offline) is
+  `debug`.
 - **A connect the page abandoned is CLOSED when it completes** ([nativeSocketConnect.ts](../../../frontend/src/lib/services/nativeSocketConnect.ts)).
   The plugin's `connect` cannot be cancelled: before this, each late completion left an open,
   authenticated socket whose frames reached a listener set nobody would ever add to, and the gateway
@@ -1493,7 +1498,7 @@ destination column is what the app opens, the coverage column is what a test or 
 | `event_proposed` | FCM + APNs | `associationId`, `action` | `/admin/agenda` | same | routes (iOS read on hardware 2026-10-05) |
 | `event_validated/rejected/updated/deleted/pending` | FCM + APNs | same | `/calendar` | same | routes |
 | `profile_correction_applied/refused` | none (`skipPush`) | `requestId` | in-app row only, `/profile` | `notificationTarget.test` | no push by design |
-| `alumni_merge_done` | none (`skipPush`) | merge id | in-app row only, `/profile`; floor `1.10.1` | `notificationTarget.test` | no push by design ([decision](../decisions/2026-12-11/the-merged-alumnus-is-told-by-an-in-app-notice-only.md)) |
+| `alumni_merge_done` (2026-12-26) | FCM + APNs, key `social_alumni_merge_done` (fixed sentences, no name) | merge id + `target: 'notifications'` | `/notifications` (the row opens `/profile`); push floor `1.12.4`, row floor `1.10.1` | `push-content.spec`, `notification-client-floor.spec`, controller spec | **Android read on the Mi 9T owed after the next alpha; iOS deferred** ([decision](../decisions/2026-12-11/the-merged-alumnus-is-told-by-an-in-app-notice-only.md)) |
 | `live_cut`, `live_suspended`, `live_withdrawn` (WP-L8b, 2026-10-21) | FCM + APNs | `target: 'notifications'` (wins over `postId`, the live's or the member's id) | `/notifications`, where the inert row says it | `push-target.spec`, `deepLinkRoutes.test`, `deepLinkHostsDeclared.test` | never run on a phone; never muted by a category ([lives](../services/lives-moderation.md#the-strike-ladder)) |
 
 A push whose target is `notifications`, tapped while `/notifications` is ALREADY the open page, is a `goto` to the same route: the page does not remount, so its `onMount` read never runs. The page re-reads on `afterNavigate` when the navigation lands on the route it left (`isReentryOfSameRoute`), once, and a fresh mount from another route is not a re-entry (fixed 2026-11-18; [entry, closed by the S5 readings](../device-verification.md)).
@@ -1569,8 +1574,8 @@ activity intent (`MAIN`), WebView state restore, history (the callback page alre
 **Fix, three parts, no timer.**
 
 - **The claim has the lifetime of what it guards.** `MainActivity` holds one `LaunchUrlClaim` in its
-  companion (process lifetime, pure Kotlin, JVM-tested) exposed as `window.canariDeepLink.claim(url)`;
-  `deepLinkClaims.ts` asks it after its WebView-local check. A bridge that throws is logged with
+  companion (process lifetime, pure Kotlin, JVM-tested) exposed as `window.canariDeepLink.claim(url)` (a Promise since 2026-12-27, on the message port);
+  `deepLinkClaims.ts` asks it after its WebView-local check. A bridge that throws or rejects is logged with
   `console.error` and the local claim stands. The URL is never logged.
 - **A spent callback is typed, not guessed.** `handleOidcCallback` throws
   `OidcSignInError('no-sign-in-pending')` when no state is saved (a different state stays the CSRF
@@ -2691,6 +2696,56 @@ Diagnose from `docker logs canari-local-nginx-1` (the plugin's user agent is
 `tauri-plugin-http`, the WebView's is the iPhone's) and `idevicesyslog`.
 
 ## Android specifics
+
+### The Android bridges: six objects became one origin-checked message port (2026-12-25)
+
+`MainActivity` used to register `canariTheme`, `canariGestures`, `canariBack`, `canariAudio`,
+`canariOrientation` and `canariCall` with `addJavascriptInterface`, so ANY frame the WebView loaded
+could call them. The WebView loads only the embedded frontend, and each method does no more than the
+app itself could, so it was hardening, not an open hole. The six now share ONE
+`WebViewCompat.addWebMessageListener` named `canariBridge`, restricted to the app's own origin
+(`mailBridgeOrigins`: `http://tauri.localhost`, and the dev server in a DEBUG build, never a wildcard),
+and `onPageBridgeMessage` also drops any message not from the TOP frame
+(`bridge/PageBridge.kt`, tested on a plain JVM by `PageBridgeTest`). The same origin rules gate the
+shim: `assets/canari-bridges.js` is injected by `addDocumentStartJavaScript` for that origin only, so a
+frame of any other origin has neither the objects nor the port.
+
+**The page API is unchanged for fire-and-forget methods** (`canariTheme.set(...)`,
+`canariGestures.setRightBand(...)`, `canariCall.start(json)`, ...): the shim defines each one and
+posts `{b, m, a}`. Three things cannot be a call over a one-way message, and each was decided
+(reversible, written here):
+
+- `canariAudio.ringerMode()` stays synchronous (`toneOutput` needs it inside a tone): it returns a value the shell PUSHES,
+  at the page's `hello` (the shim's first message) and at every `RINGER_MODE_CHANGED_ACTION`, each push followed by a
+  `canari:ringer` event. Before the first push it is `RINGER_MODE_UNTOLD` (-2) and **an app tone asked in that window
+  WAITS**: `playTone` registers a one-shot listener for `canari:ringer` and decides then (no timer, no error log; the
+  call ring never waits). A push with no WebView to receive it is the one accusation (`Log.e`, `pushRingerMode`).
+- `canariAudio.mediaVolume()` became `pullMediaVolume()`: it posts, and the shell answers with the
+  `canari-device-volume` event the iOS pull already uses ([video-player](modules/video-player.md#the-sound-state)).
+- `canariCall.isDndRegrantOwed()` returns a Promise settled by `window.__canariBridgeAnswer(id, value)`
+  ([calls-screen-and-sounds](modules/calls-screen-and-sounds.md)).
+  It reads SharedPreferences and a notification channel, so the shell runs it OFF the UI thread (`bridgeIo`) and answers from there.
+
+**One contract** (`libs/contracts/android-page-bridges.json`: bridge, method, argument types, asks) is read by the shim's spec, by the Kotlin table `PageBridgeTable.kt` (a call is dispatched only when `matchesSignature` holds) and by the text of `MainActivity`'s dispatch (each `c.str(i)` / `c.int(i)` / `c.bool(i)` must match it), so they cannot drift. The shim installs in the TOP frame only (a same-origin iframe also receives a document-start script).
+
+**A WebView without `WEB_MESSAGE_LISTENER` or `DOCUMENT_START_SCRIPT` gets NO bridge, and an error
+line** (`page bridges: this WebView lacks a feature they need`); there is no fallback to
+`addJavascriptInterface`, which would reopen the hole. The page says a missing port once
+(`window.canariBridge is absent`). Messages now run on the UI thread, where they ran on a binder thread.
+The native half is compiled only by CI's Android build; `androidBridgesTransport.test.ts` runs the real
+shim against a recording port and reads `MainActivity` as text for the dispatch table.
+
+**Four more moved onto the port (2026-12-26):** `canariIme.pageReady`, `canariPrivacyScreen.set(bool)` and `canariCamera.set(state)` are fire-and-forget (same page API, same shim). `canariDeviceLock.unlockedAndActive()` now returns a Promise (`deviceLock.ts` awaits it; its caller was already async): the shell reads `isInForeground` at the message, then the keyguard binder call on `bridgeIo`, and a failed read answers locked, logged.
+
+**Answers carry a per-document nonce (2026-12-26).** Request ids restart at 1 in every document, so an answer in flight when the page reloaded could settle the new document's request 1. The shim draws a random nonce at start, sends it as `n` with every ask, and `__canariBridgeAnswer(id, nonce, value)` ignores (a warning) an answer whose nonce is not its own; the shell echoes the nonce from the request (`answerScript`). `canariDeviceLock` also re-reads `isInForeground` on the UI thread that delivers the answer and ANDs it with the keyguard result, so a pause during the binder read answers false.
+
+**Without the port, a launch link is not claimed process-wide** (the deep-link claim is a bridge request too): the WebView-local claim still stands, but a recreated activity can replay the launch URL (the 2026-12-07 sign-in callback), and the page says so once at error level. The claim is CONSUMED only when the page acknowledges the answer (`canariDeepLink.acknowledge`), so an answer dropped on the way never loses the link; every shell answer is delivered or logged with its request id, a request still pending when the document hides is rejected with a TYPED error (`pageHidden: true`, read by `isPageHiddenError`, never by message; a bfcache hide is logged once), and `answerProcessExit` answers empty when its executor refuses. A hidden page is not a failed one: `deepLinkClaims.claim` answers false and releases its local claim so the NEXT document acts, and `appLog` neither reports nor accuses (a debug line). The previous-exit verdict follows the same peek and acknowledge rule: `canariProcessExit.take` does not consume it, the page calls `acknowledge` after it has reported, so a verdict answered into a dying document is still there for the next one.
+
+**Privacy fails safe.** On a WebView without `WEB_MESSAGE_LISTENER` or `DOCUMENT_START_SCRIPT` (or when the shim asset cannot be read) the page can never ask for `FLAG_SECURE`, so `secureWithoutBridges` sets it for the WHOLE session, still logging the missing capability at error: a referent space is never open unprotected.
+
+**Two more moved (2026-12-27): `canariDeepLink.claim(url)` and `canariProcessExit.take()`, both as Promise requests** (contract: `ask`). The page was made async where it read them: `deepLinkClaims.claim` returns a Promise (`hooks.client.ts` awaits it in the `getCurrent()` chain, which was already one; the live `onOpenUrl` path only RECORDS the claim and does not wait). The WebView-local half of the claim is still decided synchronously before the first await, and the port is one ordered queue, so a claim is posted, and settled by the shell on the UI thread, in the order the page made them (claim before acting holds). `takePreviousProcessVerdict` is async and is still ASKED at every boot before this session writes anything; `reportPreviousSessionEnd` waits for both the spill fold and the verdict (a rejected ask is a warning, then the session accuses as it did with no verdict). The exit read runs on `bridgeIo`; `answerScript(id, nonce, String)` quotes a text reply as a JSON literal.
+
+**Still `addJavascriptInterface`, and why each waits:** `canariWakes.begin/proven` is read SYNCHRONOUSLY by `wakeSession.ts` (the session number goes to the push registration) and sits beside the push-payload code another chantier is changing, so it moves with that work. `canariTurn` runs inside the draw hold across a turn: its round trip must be MEASURED on the Mi 9T before it is accepted (reading in the backlog entry).
 
 ### A one-time microphone or camera grant ends the process at the save dialog (2026-12-13)
 
@@ -4144,6 +4199,22 @@ web push actions exist.
 
 ### How a reaction notifies its author - the one account
 
+**Decision of 2026-12-27 (owner, after a user's feedback: a message and its reaction reached the shade as two
+notifications): "Toujours dans la conversation".** On Android a reaction is a SILENT LINE of its conversation's
+MessagingStyle banner - same id, same bundle - never a notification of its own: it updates the banner without a
+sound (`setOnlyAlertOnce`), or creates it silently when none stands, keeps the banner's channel (a mention stays a
+mention), and is covered by any read of the conversation like the rest of the banner (`ReactionBanner`,
+`ReadElsewhereMarks.Line.reaction`). It never makes an UNREAD conversation: a banner of reactions only is not in
+the messages bundle and the launcher badge does not count it. **This retires the reaction channel of 2026-09-17**
+(`canari_reactions_v3`, which let a reader silence reactions apart from messages; WhatsApp and Messenger do the
+same): the owner traded that switch for the grouping, and the channel is deleted at the next start
+(`SUPERSEDED_CHANNELS`). A reader who wants no reaction alert mutes the category in the app (`reactions`), which
+the server still honours. Charter: principle 3 (your attention is not for sale) is served, one conversation makes one
+thing to look at; principle 2 holds, the reaction itself stays in the conversation. iOS needed nothing: its push
+already files a reaction under the conversation's `threadIdentifier` and stable id (`canari_push.mm`), the same
+notification as the messages. Open: the push carries no text of the reacted message (it never does, by design),
+so the line says "a réagi X à ton message", not a snippet.
+
 **This is the ONE statement of the current truth** (read on the Mi 9T on 2026-12-11, 1:1 and group, 3 runs
 per state: [the reading](../device-verification.md)); every
 other page links here. A reaction reaches its author by TWO independent triggers, deduplicated by
@@ -4151,12 +4222,12 @@ identity (below), and the author sees a SYSTEM NOTIFICATION or nothing - never a
 
 | Author's app | 1:1 and group (same rule) | Which trigger |
 |---|---|---|
-| Background, process alive | notification, `canari_reactions_v3`, title = the reactor, body "a réagi X à votre message" | the push (`type=social`, `reaction=true`) |
+| Background, process alive | a silent line of the conversation's own notification (Android), title = the reactor, body "a réagi X à ton message" | the push (`type=social`, `reaction=true`) |
 | Killed (swiped away, evicted, OS-killed; FCM revives the process) | the same notification | the push |
 | Force-stopped (`am force-stop`, "Force stop" in Settings) | **nothing until the app is next opened** | none: Android delivers no FCM to a force-stopped app. An OS rule, not a Canari defect |
 | Foreground, ANOTHER screen (feed, another conversation) | notification | the frame trigger (the push is suppressed by `MainActivity.isInForeground`) |
 | Foreground, THAT conversation open | **nothing, by design** | the bubble on screen carries the reaction; both triggers stand down |
-| Reactor OFFLINE when reacting | the reaction is durable, **the push is dropped** | [p3 entry](../backlog.d/owed-writes-and-offline-copies.md#p3---the-reaction-notice-to-the-author-is-dropped-when-the-reaction-is-made-offline-2026-11-30) (`notifyReaction` is fire-and-forget) |
+| Reactor OFFLINE when reacting | the reaction is durable and so is the push (1.12.6: an owed `reaction-notice` write, kept for the reconnect) | [offline](../offline.md) row 6 (`reactionNoticeOwed.ts`) |
 
 A reaction by the author on their own message notifies nobody (the server drops it, MUT-13). A removal
 notifies nobody (a second tap on the same emoji toggles it off). On the web and desktop there is no
@@ -4175,7 +4246,7 @@ emoji and the actor, never its text ([content-free-push](../protocols/content-fr
 `push_mode=wake` a `type=wake` message precedes it. Category `reactions` (`push-category.ts`).
 
 **The client half.** Android: `CanariFirebaseMessagingService.onMessageReceived` posts on
-`canari_reactions_v3` (one notification id and one key `reaction:<groupId>` per conversation: 1015 and 1016 on the bench) unless
+the conversation's own banner (the ONE notification id of the conversation, no id or key of its own) unless
 `ForegroundGuard.actsInForeground` holds, which logs `[PUSH_SHOW] outcome=suppressed-foreground-guard`.
 iOS: the NSE and `willPresent`, collapse id `reactionCollapseId`. Every client: `notifyInboundReaction`
 (`useMessaging`) asks the pure decision in `utils/chat/reactionNotification.ts`, which draws it when
@@ -4201,9 +4272,7 @@ says the bubble on screen already carries the reaction, which is true only while
 open, yet `MainActivity.isInForeground` (and iOS `willPresent`) is true on the feed and in any other
 conversation too, and a reaction had no second trigger: a reaction that landed while the app was open
 anywhere notified nobody. The frame trigger below is that second trigger; the guard is unchanged. In the
-background the reaction is posted on `canari_reactions_v3` (IMPORTANCE_DEFAULT: a sound and a shade
-entry, no heads-up, no vibration - by design), and `MainActivity.onResume` clears it with the message
-notifications.
+background the reaction is added to the conversation's banner as a SILENT line (see the decision below).
 
 #### The frame trigger of a reaction (2026-11-17)
 
@@ -4277,8 +4346,8 @@ identity makes the two posts one:
 
 - **Android**: both stamp the line with the reaction's own instant (`ReactionMsg.at`; the push carries
   it as `at`, forwarded by `notify-reaction`), and post the ONE composition `showReactionNotification`
-  (`notif_reaction_body`, `CHANNEL_REACTIONS`, no quick actions) under the ONE key `reaction:<groupId>`
-  and ONE lock (`REACTION_POST_LOCK`), so whichever lands second is recognised by `alreadyPosted` or,
+  (`notif_reaction_body`, `reaction = true`, the banner's own quick actions) on the conversation's ONE
+  notification id and ONE lock (`REACTION_POST_LOCK`), so whichever lands second is recognised by `alreadyPosted` or,
   once dismissed, by the alerted ledger. The frame reaches it through `notify_native_message` with
   `reaction = true`.
 - **iOS**: the page posts through the plugin, whose request identifier is `"\(notification.id)"`;
@@ -6747,6 +6816,29 @@ send path says ONE warn line (`drainOutboxBackground: batch encrypt failed (<pro
 message(s) stay queued`): an info line reaches logcat only, so the cause would vanish from the exported
 log, and NOT_YET also covers untyped OpenMls faults.
 
+### The other push entry points answer a typed cause too (1.12.5)
+
+Seven more `Java_fr_emse_canari_*` entry points answered a bare boolean: the key-group join's
+`nativeKeyGroupJoinSettle` and `nativeFinishKeyGroupJoin`, the pending-DB sweep
+`nativeProcessBackgroundTasks`, the outbox mirror's `nativeWriteOutboxMirror`,
+`nativeAppendOutboxJournal` and `nativeFoldOutboxMirror`, and `nativeAppendPushLog`. Each now answers
+ONE token, `ok`, `declined:<cause>` or `failed:<cause>` (`mobile/native_answer.rs`, a closed cause
+enum per entry point), and the Kotlin caller logs the cause it gets (`NativePushAnswer.describe`).
+The cause is chosen where it is thrown, as a type: `finish_key_group_join` and `cleanup_pending_db`
+return a `Failure<Cause>`, and so does the ledger edit under the settle (`with_ledger`: `lock-poisoned`,
+`ledger-unreadable`, `ledger-unwritable`); the outbox mirror's and the push log's inner functions fail
+only from the file system, so their single `io` cause is named at the shim. A string the shim cannot
+build is logged in Rust too (`native_answer::jni_token`), and `NativePushLog` says each distinct
+cause once. `declined` is a refusal that is a FACT, never logged as an
+error: only the settle has one, `slot-moved` (a switch parked the ledger; the state is elsewhere).
+The SAME refusal in the finish is `failed:slot-moved`, because there the server already holds this
+device's leaf. A token outside the entry's sets (a newer build, a null, a cause of another kind or
+entry) is `Unreadable`, said at error with the raw text. The contract is
+`libs/contracts/native-push-answer.cases.json`, read by the Rust test (`native_answer.rs`) and the
+Kotlin one (`NativePushAnswerTest`); an entry point added to one side only fails both. The predicates
+(`nativeForegroundGuardHolds`, `nativePageRingsInApp`) stay booleans: they answer a fact, not a
+success.
+
 ## The Rust half of a push in a killed Android app logs (1.8.4)
 
 **The hole.** `tauri_plugin_log` installs the logger when Tauri starts. A push in a dead app calls
@@ -6781,9 +6873,7 @@ plugin builder too. A source test (`android_never_builds_the_plugin_as_a_logger`
 `log_plugin_builder().build()` ever becomes reachable on Android, which is what would bring the second
 `set_boxed_logger` back. Dependency: `android_logger` at the version the log plugin already locks.
 
-**Still open.** The same typed answer as the Welcome join
-([above](#the-background-join-says-why-it-failed-owners-log-of-2026-11-27-184)) for the other native
-entry points that answer a bare boolean ([entry](../backlog.d/android-native-and-the-tauri-shell.md#p2---the-other-native-entry-points-of-a-push-still-answer-a-bare-boolean-so-kotlin-cannot-say-why-one-failed)).
+**Built since.** The other native entry points that answered a bare boolean answer the same typed token ([above](#the-other-push-entry-points-answer-a-typed-cause-too-1125)).
 
 Tests: `process_logger::tests` (a record before the sink reaches the fallback; after it, the sink only;
 a second sink is refused; the fallback drops `openmls` and trace as the plugin does, and a module merely
@@ -7048,6 +7138,50 @@ for every size, and nothing whole in the page above what the server could take a
   start-of-process sweep takes only ANOTHER process's records of the signed-in account
   (`InFlightReplies.plan`, so a reply that starts the process is never swept by its own sweep), drops
   the rest unread, and a sign-out clears them all (`clearAccountNotifications`).
+  **When the app's outbox takes the reply over** (2026-12-27): a reply the handler re-posted as pending
+  (not seen delivered, its line gone from the mirror because the page adopted it) was "not sent yet" on
+  its banner for good - the drain no longer sees the id and a dead handler's sweep drew it again. The
+  page now says so: after `adoptOrphanedMirrorEntries` queues a native text line (or finds it already
+  sent, or finds it still native in a queue that holds it) it calls `release_native_reply`
+  (`outboxMirror.ts`, `push.rs`), which reaches `CanariFirebaseMessagingService.quickReplyTakenByApp`:
+  the in-flight record is dropped and the pending line removed BY THE REPLY'S ID (the line carries it,
+  `replyDelivered`'s way: a takeover is not a read, only that line goes). **No timer, and the three
+  actors are serialised by one lock** (`InFlightSweep.LOCK`; the banner's `READ_ELSEWHERE.lock` always
+  comes after it): the page's takeover, the sweep (which re-reads the record under the lock and leaves a
+  taken one alone) and the handler's own re-post (`repostThenCheck`: after it ends the spinner, a
+  record that is GONE means the page took the reply first, so the line just drawn is cleared). Either
+  order ends with the spinner ended and no pending line. A control frame (`silent`) never had a line
+  and asks nothing. Tested by `InFlightSweepTest` (JVM) and `outboxMirror.ownership.test.ts`.
+  **Does `store_outbox_mirror` need the native outbox lock, or the in-flight ids? Neither - it already
+  takes the lock, and the question is the wrong one.** Since 2026-11-21 the page's write is a MERGE
+  (`merge_outbox_mirror`: only its own `owner: "page"` lines, every native line kept unless the page
+  holds its id) and it runs under `OUTBOX_LOCK` (`under_outbox_lock`); the in-flight record is a
+  separate `SharedPreferences` file that no mirror write touches, so there is nothing for the mirror
+  write to preserve. What was missing was the page telling the native side it adopted, above.
+  **Left for a device reading:** that the shade really drops the line (needs a quick reply typed while
+  the page adopts it: not reproducible without killing the handler), in the backlog entry.
+
+#### Android lint runs in CI (2026-12-27)
+
+`./gradlew :app:lintUniversalDebug` crashed in `UastGradleVisitor.visitBuildScript` (`findFirCompiledSymbol
+only works on compiled declarations`, AGP 9.0.1, Gradle 9.9): lint reads a `.gradle.kts` script for ANY
+enabled check whose scope includes Gradle files, and disabling every GradleDetector id did not stop it.
+`app/build.gradle.kts` therefore sets `checkOnly` to the checks that matter on a device (`NewApi`,
+`InlinedApi`, `MissingPermission`, exported components, immutable PendingIntents, translations,
+`ForegroundServiceType`, ... and the security checks `ExportedContentProvider`, `UnsafeIntentLaunch`,
+`SetJavaScriptEnabled`, `AddJavascriptInterface`, `JavascriptInterface`, `TrustAllX509TrustManager`,
+`HardcodedDebugMode`, `MutableImplicitPendingIntent`, `MissingSuperCall`, `ProtectedPermissions`), none of which
+reads a build script. Each was added alone and the task run (2026-12-27): NONE of those tried crashed; the
+only finding was `MissingSuperCall` on `MainActivity.onBackPressed`, which deliberately does not call super
+(a root Back backgrounds the app), now an annotated `@SuppressLint`; dependency and plugin-version
+checks stay with Dependabot. `abortOnError = true`: an error fails the task. `compile-android-app`
+(`ci.yml`, `android-app-compile.sh`) runs it and asserts it executed, about a minute and no native
+build. The first run found real false positives, fixed rather than suppressed: lint does not follow
+a `SDK_INT` read into a local (`IncomingCallActivity.sendAnswer`) or through a `takeIf` lambda
+(`recordShowOutcome`), so the guards are written on the field itself; and `app_name` and
+`main_activity_title` are `translatable="false"`. To add a check to `checkOnly`, run the task first:
+a check that scopes Gradle files brings the crash back. To reproduce locally, generate the Tauri
+Android project first (`cargo check --lib --target aarch64-linux-android` writes `tauri.settings.gradle`).
 - **Android shortcut at sign-out.** `ConversationShortcuts.push` reads the signed-in account before and
   after the platform took the shortcut, under the lock the erase takes (`ShortcutPublishGuard`), and
   withdraws what an overtaking sign-out would leave behind.

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import { applyCampusGrid } from '$lib/grid/campusGrid.svelte';
 import {
-  ALL_CELLS,
+  allCells,
   campusCells,
   cellOf,
   coverage,
@@ -15,7 +16,7 @@ import {
 
 describe('audience rules as pairs', () => {
   it('reads null as any', () => {
-    expect(reachedCells([{ formation: null, campus: null }]).size).toBe(ALL_CELLS.length);
+    expect(reachedCells([{ formation: null, campus: null }]).size).toBe(allCells().length);
     expect(reachedCells([{ formation: null, campus: 'gardanne' }])).toEqual(
       new Set(campusCells('gardanne'))
     );
@@ -25,13 +26,15 @@ describe('audience rules as pairs', () => {
   });
 
   it('writes the smallest equivalent rule set', () => {
-    expect(toRules(new Set(ALL_CELLS))).toEqual([{ formation: null, campus: null }]);
+    expect(toRules(new Set(allCells()))).toEqual([{ formation: null, campus: null }]);
     expect(toRules(new Set(campusCells('saint-etienne')))).toEqual([
       { formation: null, campus: 'saint-etienne' },
     ]);
-    expect(toRules(new Set([cellOf('ICM', 'gardanne'), cellOf('FISA', 'gardanne')]))).toEqual([
-      { formation: 'ICM', campus: 'gardanne' },
-      { formation: 'FISA', campus: 'gardanne' },
+    expect(
+      toRules(new Set([cellOf('ICM', 'saint-etienne'), cellOf('FISA', 'saint-etienne')]))
+    ).toEqual([
+      { formation: 'ICM', campus: 'saint-etienne' },
+      { formation: 'FISA', campus: 'saint-etienne' },
     ]);
     expect(toRules(new Set())).toEqual([]);
   });
@@ -49,7 +52,6 @@ describe('audience rules as pairs', () => {
     reached.delete(cellOf('FISA', 'saint-etienne'));
     expect(toRules(reached)).toEqual([
       { formation: 'ICM', campus: 'saint-etienne' },
-      { formation: 'ISMIN', campus: 'saint-etienne' },
       { formation: 'PDIS', campus: 'saint-etienne' },
       { formation: 'Autre', campus: 'saint-etienne' },
     ]);
@@ -61,9 +63,41 @@ describe('audience rules as pairs', () => {
     const all = toggleGroup(none, campus);
     expect(coverage(campus, all)).toBe('all');
     expect(toggleGroup(all, campus).size).toBe(0);
-    const some = new Set([cellOf('ICM', 'gardanne')]);
+    const some = new Set([cellOf('ISMIN', 'gardanne')]);
     expect(coverage(campus, some)).toBe('some');
     expect(coverage(campus, toggleGroup(some, campus))).toBe('all');
+  });
+});
+
+describe('the pairs are the couples of the grid (WP-D1b)', () => {
+  it('offers only the six couples, and a formation on two campuses is a pair on each', () => {
+    expect(allCells().sort()).toEqual(
+      [
+        'Autre|gardanne',
+        'Autre|saint-etienne',
+        'FISA|saint-etienne',
+        'ICM|saint-etienne',
+        'ISMIN|gardanne',
+        'PDIS|saint-etienne',
+      ].sort()
+    );
+    expect(campusCells('gardanne')).toEqual(['ISMIN|gardanne', 'Autre|gardanne']);
+  });
+
+  it('a rule naming a formation reaches it only where it is attached', () => {
+    expect(reachedCells([{ formation: 'ISMIN', campus: null }])).toEqual(
+      new Set(['ISMIN|gardanne'])
+    );
+    expect(reachedCells([{ formation: 'Autre', campus: null }]).size).toBe(2);
+  });
+
+  it('a campus with no formation attached is never a whole-campus rule', () => {
+    applyCampusGrid({
+      campuses: [{ slug: 'empty', label: 'Empty' }],
+      formations: [],
+    });
+    expect(allCells()).toEqual([]);
+    expect(toRules(new Set())).toEqual([]);
   });
 });
 
@@ -89,14 +123,14 @@ describe('which campus a grid offers once one is set', () => {
   });
 
   it('offers nothing more to an entity already on two campuses: it can only be brought back to one', () => {
-    const both = new Set([cellOf('ICM', 'saint-etienne'), cellOf('ICM', 'gardanne')]);
+    const both = new Set([cellOf('Autre', 'saint-etienne'), cellOf('Autre', 'gardanne')]);
     expect(offersCampus('association', both, 'saint-etienne')).toBe(false);
     expect(offersCampus('association', both, 'gardanne')).toBe(false);
   });
 
   it('offers both campuses to an institution, whatever it reaches', () => {
     expect(offersCampus('institution', se, 'gardanne')).toBe(true);
-    expect(offersCampus('institution', new Set(ALL_CELLS), 'saint-etienne')).toBe(true);
+    expect(offersCampus('institution', new Set(allCells()), 'saint-etienne')).toBe(true);
   });
 });
 
@@ -113,12 +147,12 @@ describe('reachChoiceToRules', () => {
   });
 
   it('custom writes the ticked pairs as the grid would: a union across campuses', () => {
-    const cells = new Set([cellOf('ICM', 'gardanne'), cellOf('ISMIN', 'saint-etienne')]);
+    const cells = new Set([cellOf('ISMIN', 'gardanne'), cellOf('ICM', 'saint-etienne')]);
     expect(reachChoiceToRules('custom', '', '', cells)).toEqual([
-      { formation: 'ISMIN', campus: 'saint-etienne' },
-      { formation: 'ICM', campus: 'gardanne' },
+      { formation: 'ICM', campus: 'saint-etienne' },
+      { formation: 'ISMIN', campus: 'gardanne' },
     ]);
-    expect(reachChoiceToRules('custom', '', '', new Set(ALL_CELLS))).toEqual([
+    expect(reachChoiceToRules('custom', '', '', new Set(allCells()))).toEqual([
       { formation: null, campus: null },
     ]);
     expect(reachChoiceToRules('custom', '', '')).toEqual([]);

@@ -46,6 +46,7 @@ use crate::concurrency::{
     background_write_mls_bin_if_unchanged_and_cold, foreground_is_active, live_manager_in_process,
     mls_bin_digest,
 };
+use crate::mobile::native_answer::{Failure, FinishCause, SettleCause};
 use crate::native_cache::{open_file, seal_file, CacheKey, Opened, Purpose};
 
 /// The ledger of joins attempted from a push, in the app data directory. SEALED at rest under the
@@ -144,24 +145,25 @@ fn with_ledger<R>(
     key: &CacheKey,
     account: Option<&str>,
     edit: impl FnOnce(&mut serde_json::Map<String, serde_json::Value>) -> (R, bool),
-) -> Result<Option<R>, String> {
-    std::fs::create_dir_all(data_dir).map_err(|e| e.to_string())?;
+) -> Result<Option<R>, Failure<SettleCause>> {
+    let unwritable = |what: String| Failure::new(SettleCause::LedgerUnwritable, what);
+    std::fs::create_dir_all(data_dir).map_err(|e| unwritable(e.to_string()))?;
     let lock = std::fs::OpenOptions::new()
         .create(true)
         .truncate(false)
         .write(true)
         .open(data_dir.join(LEDGER_LOCK_FILE))
-        .map_err(|e| format!("open {LEDGER_LOCK_FILE}: {e}"))?;
+        .map_err(|e| unwritable(format!("open {LEDGER_LOCK_FILE}: {e}")))?;
     // Released when `lock` is dropped, on every return path.
     crate::commands::push::lock_exclusive(&lock)
-        .map_err(|e| format!("lock {LEDGER_LOCK_FILE}: {e}"))?;
+        .map_err(|e| unwritable(format!("lock {LEDGER_LOCK_FILE}: {e}")))?;
     // AND THE STATE FILES' LOCK, taken second (review of #2919): the ledger is one of the files an
     // account switch parks with its state (`mls_account_state.rs`), and a write landing between a
     // park and its unpark put one account's ledger into the other's slot. Held across the read and
     // the rename, so a switch sees the ledger before or after this edit, never during.
     let _state_files = crate::concurrency::mls_bin_write_lock()
         .lock()
-        .map_err(|_| "mls_bin write lock poisoned".to_string())?;
+        .map_err(|_| Failure::new(SettleCause::LockPoisoned, "mls_bin write lock poisoned"))?;
     if let Some(account) = account {
         if !slot_is_accounts_held(data_dir, account) {
             return Ok(None);
@@ -174,15 +176,20 @@ fn with_ledger<R>(
             serde_json::Map::new()
         }),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => serde_json::Map::new(),
-        Err(e) => return Err(format!("read {LEDGER_FILE}: {e}")),
+        Err(e) => {
+            return Err(Failure::new(
+                SettleCause::LedgerUnreadable,
+                format!("read {LEDGER_FILE}: {e}"),
+            ))
+        }
     };
     let (result, changed) = edit(&mut map);
     if changed {
         let plain = serde_json::Value::Object(map).to_string();
         let sealed = seal_file(key, Purpose::KeyGroupJoinLedger, plain.as_bytes());
         let tmp = data_dir.join(format!("{LEDGER_FILE}.tmp"));
-        std::fs::write(&tmp, sealed).map_err(|e| e.to_string())?;
-        std::fs::rename(&tmp, &path).map_err(|e| e.to_string())?;
+        std::fs::write(&tmp, sealed).map_err(|e| unwritable(e.to_string()))?;
+        std::fs::rename(&tmp, &path).map_err(|e| unwritable(e.to_string()))?;
     }
     Ok(Some(result))
 }
@@ -241,7 +248,8 @@ pub fn claim(
             serde_json::json!({ "state": "attempting" }),
         );
         (Claim::Granted, true)
-    })?;
+    })
+    .map_err(|e| e.to_string())?;
     Ok(claimed.unwrap_or(Claim::NotTheAccountsSlot))
 }
 
@@ -255,7 +263,7 @@ pub fn settle(
     account: &str,
     group_id: &str,
     settlement: &Settlement,
-) -> Result<bool, String> {
+) -> Result<bool, Failure<SettleCause>> {
     let settled = with_ledger(data_dir, key, Some(account), |map| {
         let entry = match settlement {
             Settlement::Joined {
@@ -325,7 +333,8 @@ pub fn take_all(data_dir: &Path, key: &CacheKey) -> Result<Vec<TakenJoin>, Strin
             Err(e) => log::warn!("[KG_PUSH_JOIN] staged join state not deleted: {e}"),
         }
         (out, had)
-    })?;
+    })
+    .map_err(|e| e.to_string())?;
     // `None` only for an account-bound edit; the take is bound to none.
     Ok(taken.unwrap_or_default())
 }
@@ -531,7 +540,11 @@ pub fn prepare_key_group_join(
 /// unless the slot is no longer `account`'s: the stage in it is then another account's, and is left.
 ///
 /// An error here is a [`Settlement::Lost`]: the server holds a leaf this device has no secrets for.
-pub fn finish_key_group_join(data_dir: &Path, account: &str) -> Result<usize, String> {
+pub fn finish_key_group_join(
+    data_dir: &Path,
+    account: &str,
+) -> Result<usize, Failure<FinishCause>> {
+    log::debug!("[KG_PUSH_JOIN] finish_key_group_join: installing the staged state");
     let staged_path = data_dir.join(STAGED_STATE_FILE);
     // Read and removed under the state files' lock: a switch parks the stage with its state, so
     // these two steps must see one slot. The install below takes the lock again for its own swap,
@@ -539,11 +552,19 @@ pub fn finish_key_group_join(data_dir: &Path, account: &str) -> Result<usize, St
     let staged = {
         let _state_files = crate::concurrency::mls_bin_write_lock()
             .lock()
-            .map_err(|_| "mls_bin write lock poisoned".to_string())?;
+            .map_err(|_| Failure::new(FinishCause::LockPoisoned, "mls_bin write lock poisoned"))?;
         if !slot_is_accounts_held(data_dir, account) {
-            return Err("the slot is no longer the push's account's - nothing installed".into());
+            return Err(Failure::new(
+                FinishCause::SlotMoved,
+                "the slot is no longer the push's account's - nothing installed",
+            ));
         }
-        let staged = std::fs::read(&staged_path).map_err(|e| format!("read staged state: {e}"));
+        let staged = std::fs::read(&staged_path).map_err(|e| {
+            Failure::new(
+                FinishCause::StagedUnreadable,
+                format!("read staged state: {e}"),
+            )
+        });
         if let Err(e) = std::fs::remove_file(&staged_path) {
             log::warn!("[KG_PUSH_JOIN] staged state not deleted after the finish: {e}");
         }
@@ -551,11 +572,17 @@ pub fn finish_key_group_join(data_dir: &Path, account: &str) -> Result<usize, St
     };
     let staged = staged?;
     if staged.len() <= 32 {
-        return Err("staged state is truncated".into());
+        return Err(Failure::new(
+            FinishCause::StagedUnreadable,
+            "staged state is truncated",
+        ));
     }
     let (digest, sealed) = staged.split_at(32);
-    let digest: [u8; 32] = digest.try_into().map_err(|_| "staged digest".to_string())?;
-    background_write_mls_bin_if_unchanged_and_cold(&data_dir.join("mls.bin"), &digest, sealed)?;
+    let digest: [u8; 32] = digest
+        .try_into()
+        .map_err(|_| Failure::new(FinishCause::StagedUnreadable, "staged digest"))?;
+    background_write_mls_bin_if_unchanged_and_cold(&data_dir.join("mls.bin"), &digest, sealed)
+        .map_err(|e| Failure::new(FinishCause::WriteRefused, e))?;
     log::info!(
         "[KG_PUSH_JOIN] joined state installed (mls.bin {} bytes)",
         sealed.len()
@@ -766,7 +793,8 @@ mod tests {
         crate::concurrency::foreground_load_mls_bin(&f.dir.join("mls.bin")).unwrap();
         crate::concurrency::mark_foreground_inactive();
         let err = finish_key_group_join(&f.dir, USER).unwrap_err();
-        assert!(err.contains("foreground manager is loaded"), "{err}");
+        assert_eq!(err.cause, FinishCause::WriteRefused, "{err}");
+        assert!(err.detail.contains("foreground manager is loaded"), "{err}");
         assert_eq!(std::fs::read(f.dir.join("mls.bin")).unwrap(), f.state);
 
         let answer = prepare(&f, &inputs(&f, &gid, &f.sender));
@@ -805,7 +833,10 @@ mod tests {
             .unwrap();
         // Even with the heartbeat lapsed, the warm mark holds.
         crate::concurrency::mark_foreground_inactive();
-        assert!(finish_key_group_join(&g.dir, USER).is_err());
+        assert_eq!(
+            finish_key_group_join(&g.dir, USER).unwrap_err().cause,
+            FinishCause::WriteRefused
+        );
         assert_eq!(std::fs::read(g.dir.join("mls.bin")).unwrap(), before);
         mark_foreground_inactive();
     }
@@ -832,7 +863,8 @@ mod tests {
         // Another writer (the foreground, between two heartbeats) moved the file.
         std::fs::write(f.dir.join("mls.bin"), b"a newer state").unwrap();
         let err = finish_key_group_join(&f.dir, USER).unwrap_err();
-        assert!(err.contains("changed since it was loaded"), "{err}");
+        assert_eq!(err.cause, FinishCause::WriteRefused, "{err}");
+        assert!(err.detail.contains("changed since it was loaded"), "{err}");
         assert_eq!(
             std::fs::read(f.dir.join("mls.bin")).unwrap(),
             b"a newer state"
@@ -850,6 +882,18 @@ mod tests {
         abandon_key_group_join(&f.dir, USER);
         assert!(!f.dir.join(STAGED_STATE_FILE).exists());
         assert_eq!(std::fs::read(f.dir.join("mls.bin")).unwrap(), f.state);
+    }
+
+    /// A ledger that cannot be READ (here a directory where the file should be) is typed as such at
+    /// the throw, and is not the "cannot write" the settle used to lump every failure into.
+    #[test]
+    fn a_settle_types_a_ledger_it_cannot_read() {
+        let _g = serialise();
+        mark_foreground_inactive();
+        let f = fixture("unreadable-ledger");
+        std::fs::create_dir_all(f.dir.join(LEDGER_FILE)).unwrap();
+        let err = settle(&f.dir, &K, USER, "g", &Settlement::Lost("x".into())).unwrap_err();
+        assert_eq!(err.cause, SettleCause::LedgerUnreadable, "{err}");
     }
 
     /// F6 of the re-review of #2919: EVERY WRITE OF A JOIN IS BOUND TO THE PUSH'S ACCOUNT. With the
@@ -882,7 +926,11 @@ mod tests {
 
         // The other account's own stage is never deleted by this account's finish or abandon.
         std::fs::write(f.dir.join(STAGED_STATE_FILE), b"another account's stage").unwrap();
-        assert!(finish_key_group_join(&f.dir, USER).is_err());
+        assert_eq!(
+            finish_key_group_join(&f.dir, USER).unwrap_err().cause,
+            FinishCause::SlotMoved,
+            "a slot that moved is classified as such, not as a failed write"
+        );
         abandon_key_group_join(&f.dir, USER);
         assert_eq!(
             std::fs::read(f.dir.join(STAGED_STATE_FILE)).unwrap(),

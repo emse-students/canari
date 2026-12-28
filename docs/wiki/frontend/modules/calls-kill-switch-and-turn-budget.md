@@ -50,7 +50,7 @@ Part of the [calls module](calls.md) (B12 and B7 of [the rollout](calls-producti
   invite.
 - An EXISTING dev database gets the migration's `off` and must be opened once at `/admin/platform`
   ([backlog](../../backlog.md#owed-to-the-user---decisions-rotations-and-one-off-clicks)).
-- A second switch, `platform_config.call_answer_unlock_mode`, is
+- Answering without the app lock was a second switch (`call_answer_unlock_mode`), removed 2026-12-26: see
   [answering without the app lock](calls-answer-without-app-lock.md#how-b-is-built).
 
 ## The TURN budget reads Cloudflare's meter

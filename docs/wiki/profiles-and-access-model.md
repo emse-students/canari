@@ -27,12 +27,17 @@ It is the decision record D1-D33 in its current form; the mechanisms are on the 
 - **D3** No graduated/current distinction: a student and an alumnus both have a cursus; a time filter
   goes through the promo.
 - **D4** Formations: ICM, ISMIN, FISA (apprentices), PDIS, Autre (masters, doctorates, the rest; no
-  sub-values). The list lives in `SPACE_FORMATIONS` (social-service), `FORMATIONS` (frontend, one list,
-  `profileEdit.ts` re-exports it), `FORMATIONS` in core-service `miconnect-profile.ts` (it validates a
-  profile edit) and the enrolment prompt of `20-enrollment.yaml`. A formation missing from one of them
-  refuses or drops a real person, so a new one is added in all four.
+  sub-values). **The list is data since 2026-12-24 (WP-D1b)**: campuses, formations and the campuses each
+  formation is attached to are rows (`campuses`, `formations`, `formation_campuses`) the platform admin
+  edits in the platform settings; no code names them any more, Canari pushes them into MiConnect on every
+  change, and the enrolment reads that copy
+  ([design](spaces-and-audiences-reform.md#wp-d1b-as-designed-2026-12-24)). The five names are only what
+  the tables were seeded with.
 - **D5** Promo is the ENTRY year (the School's and the alumni network's convention).
-- **D6** ONE campus per person (Gardanne or Saint-Etienne), staff included.
+- **D6** A person's campus is their HOME campus (`users.campus`, staff included), and each cursus entry
+  carries the campus it is followed on (amended 2026-12-24, owner): a person may hold several couples on
+  different campuses; their spaces are the set of those couples
+  ([readers moved](spaces-and-audiences-reform.md#wp-d1b-as-designed-2026-12-24)).
 - **D9** Authentik is the ONE source of truth, edited from Canari's admin; every change is traced.
 - **D10** Only an admin edits a profile (every field, name included); a person asks through a button
   and an admin queue ([pipeline](miconnect-profile-pipeline.md)).

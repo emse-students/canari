@@ -13,6 +13,7 @@ import {
   Query,
   UseGuards,
 } from '@nestjs/common';
+import { FollowStatusesBodyDto } from './follow-bodies.dto';
 import { Throttle } from '@nestjs/throttler';
 import { NginxAuthGuard } from '../common/guards/nginx-auth.guard';
 import { UserResourceThrottlerGuard } from '../common/guards/user-resource-throttler.guard';
@@ -121,7 +122,7 @@ export class FollowRequestsController {
    * `FOLLOW_STATUS_BATCH_INVALID`. Never more than `follow-status` says per id.
    */
   @HttpPost('me/follow-statuses')
-  async statuses(@Headers('x-user-id') xUserId: string, @Body() body: { userIds?: unknown }) {
+  async statuses(@Headers('x-user-id') xUserId: string, @Body() body: FollowStatusesBodyDto) {
     const ids = body?.userIds;
     if (!Array.isArray(ids) || !ids.every((id) => typeof id === 'string' && id.length > 0)) {
       throw new BadRequestException(refusalBody(400, FOLLOW_STATUS_BATCH_INVALID));

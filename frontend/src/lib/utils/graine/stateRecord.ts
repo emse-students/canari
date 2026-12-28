@@ -17,6 +17,7 @@ import {
   type GraineSealedV2,
   type GraineSignatureEngine,
 } from '$lib/crypto/graineV2';
+import { normalizeNickname } from '$lib/utils/users/nicknameRules';
 import { stateChannelIdOf, type StateScope } from './stateScope';
 
 /** `authored`: a permission holder wrote it on purpose. `mirrored`: re-sealed from the server's plaintext. */
@@ -27,7 +28,9 @@ type StateContent =
   | { kind: 'community'; name: string; slug: string }
   | { kind: 'salon'; name: string }
   /** `labels` maps a role id to its `displayLabel`. */
-  | { kind: 'roles'; labels: Record<string, string> };
+  | { kind: 'roles'; labels: Record<string, string> }
+  /** `nickname` null is a RESET: the member has no nickname, dated like a set by the record's counter. */
+  | { kind: 'nickname'; nickname: string | null };
 
 /** The sealed plaintext of a record. */
 export interface StateRecordBody {
@@ -79,6 +82,20 @@ export function checkStateBody(scope: StateScope, body: unknown): StateRecordBod
     }
   } else if (scope.kind === 'salon') {
     if (typeof c.name !== 'string') throw new StateRecordFormatError('a salon record needs a name');
+  } else if (scope.kind === 'nickname') {
+    // The same rule every other nickname path applies, on seal AND on open: a record is held to it
+    // by every reader, as an MLS frame's nickname is (the server cannot refuse a malformed value it
+    // cannot read). Only the NORMALIZED form is a valid body: a value the rule would change is a
+    // value some writer did not run it on.
+    const nick = c.nickname;
+    if (nick !== null) {
+      const normalized = typeof nick === 'string' ? normalizeNickname(nick) : null;
+      if (!normalized || normalized.ok === false || normalized.value !== nick) {
+        throw new StateRecordFormatError(
+          'a nickname record needs null (a reset) or a normalized, non-empty nickname'
+        );
+      }
+    }
   } else {
     const labels = c.labels as Record<string, unknown> | undefined;
     if (

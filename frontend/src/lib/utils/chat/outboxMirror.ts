@@ -49,6 +49,7 @@ import {
 import { decodeAppMessage } from '$lib/proto/codec';
 import { fromBase64, toBase64 } from '$lib/utils/hex';
 import { isTauriRuntime } from '$lib/utils/openExternal';
+import { isAndroidTauriRuntime } from '$lib/utils/appVersion';
 import { appendLog } from '$lib/utils/sessionLog';
 import { showToast } from '$lib/stores/toast.svelte';
 import { m } from '$lib/paraglide/messages';
@@ -313,6 +314,43 @@ export async function reconcileOutboxSent(
   }
 }
 
+/**
+ * THE APP'S OUTBOX TOOK A NATIVE LINE OVER: tells the Android side to drop that reply's in-flight
+ * record and to remove the pending ("not sent yet") line its banner may carry (`release_native_reply`,
+ * `InFlightReplyStore`). Without it, a quick reply the handler re-posted as pending while the app was
+ * adopting it stayed "not sent yet" for good: the drain no longer sees the id, and a dead handler's
+ * sweep would draw it again. Called once the line is the page's - adopted into the queue, or found
+ * already sent - never before. A silent line is a control frame (a read mark, a reaction): it never
+ * had a banner line, so nothing is asked, and only Android keeps a native line (iOS and the desktop
+ * ask nothing). Idempotent natively; a failure is logged and never thrown: the adoption stands, and
+ * only a line still native in the mirror (the `unclaimedNative` case) is asked again by a later pass -
+ * an adopted line or one found sent is not, so a failure there leaves its pending line until the
+ * next quick reply of that conversation redraws the banner.
+ * Said (one line) only when a record was actually held; the common "already decided" is silent here
+ * (the native side logs it), so a pass that asks again adds nothing.
+ */
+export async function releaseNativeReply(
+  line: Pick<OutboxMirrorEntry, 'id' | 'groupId' | 'silent'>
+): Promise<void> {
+  if (!isAndroidTauriRuntime()) return;
+  if (line.silent) return;
+  try {
+    const held = await invoke<boolean>('release_native_reply', {
+      replyId: line.id,
+      groupId: line.groupId,
+    });
+    if (held) {
+      appendLog(
+        `[OUTBOX_MIRROR] ${line.id.slice(0, 8)}… taken over by the app - its native in-flight record released and its pending line cleared`
+      );
+    }
+  } catch (e) {
+    appendLog(
+      `[OUTBOX_MIRROR] ${line.id.slice(0, 8)}… taken over by the app but its native pending line was NOT cleared: ${String(e)}`
+    );
+  }
+}
+
 /** A mirror entry turned back into queue state: what to flush, and what to show meanwhile. */
 interface AdoptedMirrorEntry {
   outbox: OutboxEntry;
@@ -515,6 +553,8 @@ export async function adoptOrphanedMirrorEntries(
   const unclaimedNative = mirror.filter((e) => e.id && e.owner !== 'page' && known.has(e.id));
   if (claims && unclaimedNative.length) {
     for (const line of unclaimedNative) claims.hold(line.id);
+    // A page life that adopted these may have died before it told the native side: said again, it is idempotent.
+    for (const line of unclaimedNative) await releaseNativeReply(line);
     appendLog(
       `[OUTBOX_MIRROR] ${unclaimedNative.length} queued entr(y/ies) still native in the mirror - held until claimed`
     );
@@ -562,6 +602,7 @@ export async function adoptOrphanedMirrorEntries(
         `[OUTBOX_MIRROR] Orphan ${orphan.id.slice(0, 8)}… is already sent by its stored row - not adopted, the next write drops it`
       );
       sentNativeLines.add(orphan.id);
+      await releaseNativeReply(orphan);
       continue;
     }
     let rebuilt = adoptMirrorEntry(orphan, userId);
@@ -667,6 +708,7 @@ export async function adoptOrphanedMirrorEntries(
       appendLog(line);
     }
     adopted.push(orphan.id);
+    await releaseNativeReply(orphan);
   }
   appendLog(`[OUTBOX_MIRROR] ${adopted.length}/${orphans.length} orphan entr(y/ies) adopted`);
   return settleWaiting(stillWaiting, adopted);

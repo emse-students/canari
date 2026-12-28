@@ -15,12 +15,19 @@ vi.mock('@tauri-apps/api/core', async () => ({
 }));
 vi.mock('@tauri-apps/plugin-http', () => ({ fetch: vi.fn() }));
 vi.mock('@tauri-apps/plugin-websocket', () => ({ default: { connect: vi.fn() } }));
+// The ticket mint is a network call of its own (`socketTicket.test.ts`): none minted here, so the open
+// carries the token as it always did.
+const mintTicketFor = vi.hoisted(() => vi.fn());
+vi.mock('$lib/mls-client/socketTicket', () => ({
+  mintSocketTicketFor: (...args: unknown[]) => mintTicketFor(...args),
+}));
 vi.mock('$lib/stores/auth', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   getToken,
 }));
 
 import NativeWebSocketModule from '@tauri-apps/plugin-websocket';
+import { invoke } from '@tauri-apps/api/core';
 import { TauriMlsService } from './TauriMlsService';
 import { DeviceRevokedError } from '$lib/mls-client/mlsDeliveryApi';
 import { GatewayOpenAbandonedError } from '$lib/mls-client/gatewaySocketOpen';
@@ -70,6 +77,7 @@ describe('TauriMlsService - the native socket across a rotation and a pause', ()
   beforeEach(() => {
     NativeWebSocket.connect.mockReset();
     getToken.mockReset().mockResolvedValue('fresh-token');
+    mintTicketFor.mockReset().mockResolvedValue(undefined);
     localStorage.clear();
     vi.spyOn(console, 'log').mockImplementation(() => {});
     vi.spyOn(console, 'warn').mockImplementation(() => {});
@@ -104,6 +112,64 @@ describe('TauriMlsService - the native socket across a rotation and a pause', ()
     expect(late.disconnect).toHaveBeenCalledTimes(1);
     expect(internals.ws).toBeNull();
     expect(svc.isWsOpen()).toBe(false);
+  });
+
+  it('releases the plugin-held frames only AFTER its listener is registered, and drops a socket the plugin refuses', async () => {
+    const { svc, internals } = makeService();
+    const order: string[] = [];
+    const ws = { ...nativeSocket(), id: 77 };
+    ws.addListener = vi.fn(() => {
+      order.push('addListener');
+      return vi.fn();
+    });
+    NativeWebSocket.connect.mockResolvedValueOnce(ws);
+    vi.mocked(invoke).mockImplementation(async (command: string) => {
+      if (command === 'plugin:websocket|listening') {
+        order.push('listening');
+        return undefined;
+      }
+      return (await import('../../test/mocks/pageRingInvoke')).answerPageRing(command);
+    });
+    await svc.connect('token', svc.socketFence());
+    expect(order).toEqual(['addListener', 'listening']);
+    expect(invoke).toHaveBeenCalledWith('plugin:websocket|listening', { id: 77 });
+
+    // A refusal: the socket can never deliver, so it is released and the open fails.
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const deaf = { ...nativeSocket(), id: 78 };
+    NativeWebSocket.connect.mockResolvedValueOnce(deaf);
+    vi.mocked(invoke).mockImplementation(async (command: string) => {
+      if (command === 'plugin:websocket|listening') throw 'refused';
+      return undefined;
+    });
+    internals.ws = null;
+    await expect(svc.connect('token', svc.socketFence())).rejects.toBe('refused');
+    expect(deaf.disconnect).toHaveBeenCalledTimes(1);
+    expect(internals.ws).toBeNull();
+
+    // A PAUSE between `addListener` and `listening`: the page closed the socket first, so the plugin
+    // refuses `listening`. That is the pause's doing - the open is abandoned, nothing accuses.
+    const closedFirst = { ...nativeSocket(), id: 79 };
+    NativeWebSocket.connect.mockResolvedValueOnce(closedFirst);
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.mocked(invoke).mockImplementation(async (command: string) => {
+      if (command === 'plugin:websocket|listening') {
+        internals.ws = null; // the pause released the socket while `listening` was in flight
+        throw 'connection not found for the given id: 79';
+      }
+      return undefined;
+    });
+    await expect(svc.connect('token', svc.socketFence())).rejects.toBeInstanceOf(
+      GatewayOpenAbandonedError
+    );
+    expect(closedFirst.disconnect).not.toHaveBeenCalled();
+    expect(consoleError).not.toHaveBeenCalledWith(
+      '[WS] Gateway connection failed:',
+      expect.anything()
+    );
+    // The next tests answer the page ring as before.
+    const { answerPageRing } = await import('../../test/mocks/pageRingInvoke');
+    vi.mocked(invoke).mockImplementation(answerPageRing as never);
   });
 
   it('a pause then a resume while the old socket is still releasing: the late open clobbers nothing', async () => {

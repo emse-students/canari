@@ -1,6 +1,9 @@
 import { REVIEW_COHORT_ENV } from '../review-cohort';
 import {
+  associationVisibleToUserSql,
+  associationVisibleToViewerSql,
   campusWideReaderCampus,
+  liveVisibleToViewerSql,
   isStaffProfile,
   readerSpaces,
   type SpacePair,
@@ -43,6 +46,72 @@ describe('readerSpaces', () => {
     ['a formation no space carries', { campus: 'saint-etienne', cursus: [{ formation: 'CMP' }] }],
   ])('is empty with %s', (_label, user) => {
     expect(readerSpaces(user, SPACES)).toEqual([]);
+  });
+});
+
+describe('readerSpaces, several couples (D6 amended 2026-12-24)', () => {
+  const GRID_SPACES: SpacePair[] = [
+    { formation: 'ISMIN', campus: 'gardanne' },
+    { formation: 'ICM', campus: 'saint-etienne' },
+    { formation: 'Autre', campus: 'gardanne' },
+    { formation: 'Autre', campus: 'saint-etienne' },
+  ];
+
+  it('is the set of the couples, on two campuses', () => {
+    expect(
+      readerSpaces(
+        {
+          campus: 'gardanne',
+          cursus: [
+            { formation: 'ISMIN', promo: 2024, campus: 'gardanne' },
+            { formation: 'ICM', promo: 2026, campus: 'saint-etienne' },
+          ],
+        },
+        GRID_SPACES
+      )
+    ).toEqual([
+      { formation: 'ISMIN', campus: 'gardanne' },
+      { formation: 'ICM', campus: 'saint-etienne' },
+    ]);
+  });
+
+  it('an entry carrying its own campus ignores the account campus', () => {
+    expect(
+      readerSpaces(
+        {
+          campus: 'gardanne',
+          cursus: [{ formation: 'ICM', promo: 2026, campus: 'saint-etienne' }],
+        },
+        GRID_SPACES
+      )
+    ).toEqual([{ formation: 'ICM', campus: 'saint-etienne' }]);
+  });
+
+  it('a legacy entry with no campus key takes the account campus (shim)', () => {
+    expect(
+      readerSpaces(
+        { campus: 'gardanne', cursus: [{ formation: 'ISMIN', promo: 2024 }] },
+        GRID_SPACES
+      )
+    ).toEqual([{ formation: 'ISMIN', campus: 'gardanne' }]);
+  });
+
+  it('an entry with campus null holds nothing, like the SQL twin (an ABSENT key is the only legacy shape)', () => {
+    expect(
+      readerSpaces(
+        { campus: 'gardanne', cursus: [{ formation: 'ISMIN', promo: 2026, campus: null }] },
+        GRID_SPACES
+      )
+    ).toEqual([]);
+  });
+
+  it('an outside-grid couple opens no space', () => {
+    expect(
+      readerSpaces(
+        { campus: 'gardanne', cursus: [{ formation: 'ICM', promo: 2026, campus: 'gardanne' }] },
+        GRID_SPACES
+      )
+    ).toEqual([]);
   });
 });
 
@@ -109,5 +178,17 @@ describe('campusWideReaderCampus', () => {
       if (saved === undefined) delete process.env[REVIEW_COHORT_ENV];
       else process.env[REVIEW_COHORT_ENV] = saved;
     }
+  });
+});
+
+describe('the institution staff-by-campus door (owner, 2026-11-19)', () => {
+  const DOOR = "isc_inst.type = 'institution'";
+
+  it('is on the viewer read paths (directory, shop, partnerships, lives) and nowhere else', () => {
+    expect(associationVisibleToViewerSql('a.id', '$1')).toContain(DOOR);
+    expect(liveVisibleToViewerSql('l', '$1')).toContain(DOOR);
+    // Who is notified and who is suggested an association must not widen.
+    expect(associationVisibleToUserSql('a.id', 'u')).not.toContain(DOOR);
+    expect(associationVisibleToUserSql('a.id', 'u', { readGrants: true })).not.toContain(DOOR);
   });
 });

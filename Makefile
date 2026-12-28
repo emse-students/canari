@@ -329,6 +329,7 @@ test-ci-scripts: lint-ci-scripts
 	@bash .github/scripts/tests/ceiling.test.sh
 	@bash .github/scripts/tests/apt-install.test.sh
 	@bash .github/scripts/tests/workflow-expressions.test.sh
+	@bun .github/scripts/tests/workflow-yaml-parses.test.mjs
 	@bun .github/scripts/tests/messages-no-duplicate-keys.test.mjs
 	@bun .github/scripts/tests/action-pins.test.mjs
 	@bun .github/scripts/tests/app-token-permissions.test.mjs
@@ -336,10 +337,13 @@ test-ci-scripts: lint-ci-scripts
 	@bun .github/scripts/tests/ecosystem-shape-vendored.test.mjs
 	@bun .github/scripts/tests/secret-levels.test.mjs
 	@bun .github/scripts/tests/no-long-dashes.test.mjs
+	@bun .github/scripts/tests/campus-grid-parity.test.mjs
+	@bun .github/scripts/tests/campus-grid-deploy-order.test.mjs
 	@bun .github/scripts/tests/request-body-leaves-copies.test.mjs
 	@bun .github/scripts/tests/packed-body-copies.test.mjs
 	@bash .github/scripts/tests/compose-wiring.test.sh
 	@bash .github/scripts/tests/compose-logging.test.sh
+	@bash .github/scripts/tests/authentik-compose-params.test.sh
 	@bun .github/scripts/tests/image-user.test.mjs
 	@bun .github/scripts/tests/social-service-tz.test.mjs
 	@bun .github/scripts/tests/image-prod-deps.test.mjs
@@ -409,7 +413,13 @@ test-ci-scripts: lint-ci-scripts
 	@bash .github/scripts/tests/bump-staging.test.sh
 	@bash .github/scripts/tests/release-preflight.test.sh
 	@bash .github/scripts/tests/land-release.test.sh
+	@bash .github/scripts/tests/server-release-trigger.test.sh
+	@bash .github/scripts/tests/server-release-issue.test.sh
+	@bash .github/scripts/tests/server-release-deploy.test.sh
 	@bash .github/scripts/tests/backend-url.test.sh
+	@bash .github/scripts/tests/native-frontend-env.test.sh
+	@bash .github/scripts/tests/desktop-collect.test.sh
+	@bun .github/scripts/tests/desktop-arm.test.mjs
 	@bash .github/scripts/tests/release-chain.test.sh
 	@bash .github/scripts/tests/release-notes-body.test.sh
 	@bash .github/scripts/tests/scheduled.test.sh
@@ -423,6 +433,7 @@ test-ci-scripts: lint-ci-scripts
 	@bun .github/scripts/tests/image-scan-allowlist.test.mjs
 	@bash .github/scripts/tests/host-update-report.test.sh
 	@bash .github/scripts/tests/backup-report.test.sh
+	@bash .github/scripts/tests/backup-restore-test.test.sh
 	@bash .github/scripts/tests/backup-encryption.test.sh
 	@bash .github/scripts/tests/backup-recipient-install.test.sh
 	@bash .github/scripts/tests/backup-retention.test.sh
@@ -491,6 +502,8 @@ test-ci-scripts: lint-ci-scripts
 	@bun test tools/sfu-e2ee-probe
 	@bun test tools/cas-pin-probe
 	@bun test tools/transcription-assets
+	@bun test tools/web-build-hashes
+	@bun test tools/key-package-kind-census
 
 # THE 158 SCRIPTS THAT PRODUCE EVERY CAMPAIGN VERDICT ARE LINTED HERE, and were linted by nothing at
 # all until 2026-09-07. `bun run lint` is scoped to `frontend/`; this recipe ran the self-tests and
@@ -550,6 +563,7 @@ test-harness:
 	@bun tools/cross-client-harness/archive/identity-selftest.mjs
 	@bun tools/cross-client-harness/archive/devproxy-selftest.mjs
 	@bun tools/cross-client-harness/archive/devfault-selftest.mjs
+	@bun tools/cross-client-harness/archive/keptadmission-selftest.mjs
 	@bun tools/cross-client-harness/archive/exit-selftest.mjs
 	@bun tools/cross-client-harness/archive/verdict-selftest.mjs
 	@bun tools/cross-client-harness/archive/staleness-selftest.mjs
@@ -569,6 +583,8 @@ test-harness:
 	@bun tools/cross-client-harness/archive/selector-selftest.mjs
 	@bun tools/cross-client-harness/archive/purgedevices-selftest.mjs
 	@bun tools/cross-client-harness/archive/caption-selftest.mjs
+	@bun tools/cross-client-harness/archive/click-recorder-selftest.mjs
+	@bun tools/cross-client-harness/archive/open-aim-selftest.mjs
 	@bun tools/cross-client-harness/archive/picker-selftest.mjs
 	@bun tools/cross-client-harness/archive/names-selftest.mjs
 	@bun tools/cross-client-harness/archive/ownedpaths-selftest.mjs
@@ -711,11 +727,11 @@ local-stack-up:
 	@$(MAKE) --no-print-directory apply-local-migrations
 	@$(MAKE) --no-print-directory seed-local-spaces
 
-# LES ESPACES (formation x campus), LUS DANS LES CONSTANTES DE L'ENTITE (pas copiés de 071, un fichier
+# LA GRILLE (campus, formations) ET SES ESPACES: les migrations 247 et 248 lues telles quelles (des fichiers
 # de données que le rejeu saute). Idempotent. Voir infrastructure/local/spaces-seed-sql.mjs.
 seed-local-spaces:
 	@bun infrastructure/local/spaces-seed-sql.mjs | $(LOCAL_COMPOSE) exec -T postgres psql -X -q -v ON_ERROR_STOP=1 -U admin -d auth_db
-	@echo "local spaces: every formation x campus pair of space.entity.ts seeded"
+	@echo "local spaces: the grid (migrations 247 and 248) and its spaces seeded"
 
 # LES FICHIERS DE MIGRATION, REJOUÉS SUR LA BASE LOCALE (2026-11-30). Le schéma local vient de
 # `synchronize` ; sans ceci, une table que SEULE une migration crée (090, 071) n'existait jamais ici.

@@ -873,7 +873,7 @@ in `criteriaOptions.ts`, `FIRST_PROMO_YEAR` in `pricing/validate.ts` - because `
 refuses everywhere else.
 
 **A formation criterion names a formation a profile can carry** (2026-11-15). A cursus may only name
-the five of `SPACE_FORMATIONS` (D4: `Autre` is the one bucket for masters, doctorates and the rest),
+the formations of the grid (`formations` table, WP-D1b; D4: `Autre` is the one bucket for masters, doctorates and the rest),
 so any other string in a criterion - a question's `showIf`, the submit condition, a grid dimension -
 matches nobody for ever. `asFormationValues` (`pricing/validate.ts`) refuses it where it is written,
 `400 { code: 'AUDIENCE_FORMATION_UNKNOWN' }`, worded through Paraglide (`paymentRefusal.ts`). The
@@ -1315,8 +1315,8 @@ formulaire payant : retrouver qui a commandé").
 
 **Erasure and retention.** `submissions.guestEmail` is `kept` in `ACCOUNT_ERASURE_COVERAGE`: it is
 written only on rows with no account, so no account's erasure can reach it (the names are not
-account-shaped columns). They live as long as the answer - the submissions rule, which is still
-**none (OPEN)** in register row C8; a guest's own request is answered by hand, the row
+account-shaped columns). They live as long as the answer - the submissions rule: erased one year after
+the form closes ([forms-answer-retention](../../forms-answer-retention.md)); a guest's own request is answered by hand, the row
 anonymised rather than deleted ([data-subject-requests](../../compliance/data-subject-requests.md#a-guest-with-no-account-a-public-forms-answer-register-c8)).
 
 **Older clients (P3-4 of the review of #3096).** The export's word list gained `email` and `guest`

@@ -33,7 +33,7 @@ export const ANONYMOUS_MIN_ANSWERS = 5;
 
 /** Answers that are a person's answer now, as SQL on a `submissions s` row. See the header. */
 export const COUNTED_ANSWER_SQL = `(
-  s."paymentStatus" IN ('paid', 'free', 'pending_cash', 'paid_over_capacity')
+  s."paymentStatus" IN ('paid', 'paid_deposit', 'free', 'pending_cash', 'paid_over_capacity')
   OR (s."paymentStatus" IN ('pending', 'payment_due')
       AND s."paymentRequestedAt" > ${PENDING_HOLD_CUTOFF_SQL})
 )`;
@@ -46,6 +46,8 @@ export interface ResultsItem {
   id: string;
   label?: string;
   type?: string;
+  /** A menu per guest (`guest-menu.ts`): the answer is a LIST of picks, one per seat. */
+  quotaPerGuest?: boolean | null;
   options?: { id?: string; label?: string }[] | null;
   rows?: string[] | null;
   scale?: { min?: number; max?: number } | null;
@@ -250,6 +252,11 @@ async function grouped(
 /** A numeric aggregate comes back from pg as a string or a number; always a number here. */
 const num = (value: unknown): number => Number(value ?? 0);
 
+/** Whether the answer is read as a list of picks: a multiple choice, or a menu per guest. */
+const isPickList = (item: ResultsItem): boolean =>
+  item.type === 'multiple_choice' ||
+  (item.quotaPerGuest === true && CHOICE_SINGLE.has(item.type ?? ''));
+
 const labelOf = (item: ResultsItem): string => item.label ?? item.id;
 
 /** Which family of result a stored question is read as, or null when it has no results. */
@@ -288,8 +295,8 @@ export async function computeFormResults(
     items.filter(types).map((item) => item.id);
 
   const [{ n: totalAnswers }] = await query(COUNT_SQL, [form.id]);
-  const singleIds = byKind((i) => CHOICE_SINGLE.has(i.type ?? ''));
-  const multipleIds = byKind((i) => i.type === 'multiple_choice');
+  const singleIds = byKind((i) => CHOICE_SINGLE.has(i.type ?? '') && !isPickList(i));
+  const multipleIds = byKind(isPickList);
   const scaleIds = byKind((i) => i.type === 'linear_scale');
   const matrixIds = byKind((i) => MATRIX_TYPES.has(i.type ?? ''));
   const gridIds = byKind((i) => i.type === 'product_grid');
@@ -322,9 +329,9 @@ export async function computeFormResults(
         ? num(orderers.get(item.id)?.[0]?.n)
         : kind === 'scale'
           ? sumOf(scale.get(item.id)?.filter((row) => withinScale(item, num(row.value))))
-          : CHOICE_SINGLE.has(item.type ?? '')
+          : CHOICE_SINGLE.has(item.type ?? '') && !isPickList(item)
             ? sumOf(single.get(item.id))
-            : item.type === 'multiple_choice'
+            : isPickList(item)
               ? num(multipleAnswered.get(item.id)?.[0]?.n)
               : num(answeredRows.get(item.id)?.[0]?.n);
     if (!meetsAnonymityFloor(anonymous, answered)) {
@@ -337,7 +344,7 @@ export async function computeFormResults(
         questions.push({ ...base, kind, suppressed: false, answered });
         break;
       case 'choice': {
-        const rows = (item.type === 'multiple_choice' ? multiple : single).get(item.id) ?? [];
+        const rows = (isPickList(item) ? multiple : single).get(item.id) ?? [];
         questions.push(choiceResult(item, base, rows, answered));
         break;
       }
@@ -389,7 +396,7 @@ function choiceResult(
     ...base,
     kind: 'choice',
     suppressed: false,
-    multiple: item.type === 'multiple_choice',
+    multiple: isPickList(item),
     answered,
     options,
     unlisted,

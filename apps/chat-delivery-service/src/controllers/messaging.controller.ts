@@ -16,12 +16,26 @@ import { createHash } from 'node:crypto';
 import { Throttle } from '@nestjs/throttler';
 import type { Response } from 'express';
 import { QueuedMessage } from '../entities/queued-message.entity';
+import {
+  AckMessagesBodyDto,
+  BaseRefreshRequestBodyDto,
+  ForegroundCommitBodyDto,
+  HistoryBatchBodyDto,
+  HistoryRequestBodyDto,
+  IntegrityFindingBodyDto,
+  NotifyReactionBodyDto,
+  RowHealthBodyDto,
+  SendMessageBodyDto,
+  SendWelcomeBodyDto,
+  SenderMismatchBodyDto,
+  StoreGroupInfoBodyDto,
+  UninvitedEntryBodyDto,
+  WelcomeRequestBodyDto,
+} from './messaging-bodies.dto';
 import { HeaderAuthGuard } from '../guards/header-auth.guard';
 import { UserThrottlerGuard } from '../guards/user-throttler.guard';
 import {
   MessagingService,
-  SendMessageBody,
-  AckMessagesBody,
   clientSendRefusal,
   ValidateCommitBody,
 } from '../services/messaging.service';
@@ -115,7 +129,7 @@ export class MessagingController {
 
   @UseGuards(HeaderAuthGuard)
   @Post('mls/send')
-  async sendMessage(@Body() body: SendMessageBody, @Headers('x-user-id') authUserId?: string) {
+  async sendMessage(@Body() body: SendMessageBodyDto, @Headers('x-user-id') authUserId?: string) {
     // `HeaderAuthGuard` has already required the header, so a caller is always named here.
     const caller = authUserId ?? '';
     const refusal = clientSendRefusal(body, caller);
@@ -137,9 +151,10 @@ export class MessagingController {
 
   /**
    * A client's commit, handed to the gate as the fields the web client sends (`submitCommit`) and
-   * nothing else: {@link foregroundCommitBody}. A Welcome travels WITH a commit only on the
-   * background re-add (`POST mls/push/send-welcome-and-commit`); passed through here, a raw body
-   * would store one through a door nobody declared. Epoch-gated (`MessagingService.validateCommit`)
+   * nothing else: {@link foregroundCommitBody}. An Add of one device carries that device's
+   * Welcome (`welcome`), stored by the gate in the advance's own transaction exactly as the
+   * background re-add's (`POST mls/push/send-welcome-and-commit`) is; the route holds its target to
+   * the commit's `admits`. Epoch-gated (`MessagingService.validateCommit`)
    * and rate-limited per user.
    *
    * The limit sits on the route and not on the service because the background Welcome
@@ -151,7 +166,7 @@ export class MessagingController {
   @Throttle({ default: { limit: MLS_COMMIT_LIMIT_PER_MINUTE, ttl: 60_000 } })
   @Post('mls/commit')
   async validateCommit(
-    @Body() body: ForegroundCommitBody,
+    @Body() body: ForegroundCommitBodyDto,
     @Headers('x-user-id') authUserId?: string
   ) {
     return this.messagingService.validateCommit(foregroundCommitBody(body), authUserId);
@@ -263,7 +278,7 @@ export class MessagingController {
   async storeGroupInfo(
     @Headers('x-user-id') authUserId: string | undefined,
     @Param('groupId') groupId: string,
-    @Body() body: { groupInfo: string; baseEpoch: number }
+    @Body() body: StoreGroupInfoBodyDto
   ) {
     if (!authUserId) {
       throw new BadRequestException('missing x-user-id');
@@ -283,15 +298,7 @@ export class MessagingController {
   @Post('mls/welcome')
   async sendWelcome(
     @Headers('x-user-id') authUserId: string | undefined,
-    @Body()
-    body: {
-      targetDeviceId: string;
-      targetUserId?: string;
-      senderUserId?: string;
-      welcomePayload: string;
-      ratchetTreePayload?: string;
-      groupId: string;
-    }
+    @Body() body: SendWelcomeBodyDto
   ) {
     return this.messagingService.sendWelcome(authUserId, body);
   }
@@ -300,16 +307,7 @@ export class MessagingController {
   @Post('mls/welcome-request')
   async notifyWelcomeRequest(
     @Headers('x-user-id') authUserId: string | undefined,
-    @Body()
-    body: {
-      groupId: string;
-      requesterUserId: string;
-      requesterDeviceId: string;
-      selfJoinIfNobody?: boolean;
-      asANewPerson?: boolean;
-      spentWelcomeId?: string;
-      seatAnswers?: boolean;
-    }
+    @Body() body: WelcomeRequestBodyDto
   ) {
     return this.messagingService.notifyWelcomeRequest(authUserId, {
       groupId: body.groupId,
@@ -343,15 +341,7 @@ export class MessagingController {
   reportSenderMismatch(
     @Headers('x-user-id') authUserId: string | undefined,
     @Headers('x-canari-device') reporterDeviceId: string | undefined,
-    @Body()
-    body: {
-      groupId?: unknown;
-      path?: unknown;
-      kind?: unknown;
-      envelopeUserId?: unknown;
-      envelopeDeviceId?: unknown;
-      verifiedIdentity?: unknown;
-    }
+    @Body() body: SenderMismatchBodyDto
   ): { recorded: true } {
     this.logger.warn(
       `[SENDER_MISMATCH] reporter=${sanitizeDevicePairLogValue(authUserId, reporterDeviceId)} ` +
@@ -412,15 +402,7 @@ export class MessagingController {
   async reportUninvitedEntry(
     @Headers('x-user-id') authUserId: string | undefined,
     @Headers('x-canari-device') reporterDeviceId: string | undefined,
-    @Body()
-    body: {
-      groupId?: unknown;
-      entrant?: unknown;
-      epoch?: unknown;
-      keyFingerprint?: unknown;
-      kind?: unknown;
-      watchedFromEpoch?: unknown;
-    }
+    @Body() body: UninvitedEntryBodyDto
   ): Promise<{ recorded: boolean }> {
     const reporter = sanitizeDevicePairLogValue(authUserId, reporterDeviceId);
     const groupId = typeof body.groupId === 'string' ? body.groupId : '';
@@ -511,14 +493,7 @@ export class MessagingController {
   reportRowHealth(
     @Headers('x-user-id') authUserId: string | undefined,
     @Headers('x-canari-device') reporterDeviceId: string | undefined,
-    @Body()
-    body: {
-      kind?: unknown;
-      phase?: unknown;
-      count?: unknown;
-      errorName?: unknown;
-      platform?: unknown;
-    }
+    @Body() body: RowHealthBodyDto
   ): { recorded: true } {
     const kind =
       body.kind === 'acks-withheld' || body.kind === 'poison-row' ? body.kind : 'invalid';
@@ -564,15 +539,7 @@ export class MessagingController {
   async reportIntegrityFinding(
     @Headers('x-user-id') authUserId: string | undefined,
     @Headers('x-canari-device') reporterDeviceId: string | undefined,
-    @Body()
-    body: {
-      kind?: unknown;
-      groupId?: unknown;
-      epoch?: unknown;
-      peer?: unknown;
-      detail?: unknown;
-      proven?: unknown;
-    }
+    @Body() body: IntegrityFindingBodyDto
   ): Promise<{ recorded: true }> {
     const reporter = sanitizeDevicePairLogValue(authUserId, reporterDeviceId);
     const groupId = typeof body.groupId === 'string' ? body.groupId : '';
@@ -615,8 +582,7 @@ export class MessagingController {
    */
   async notifyBaseRefreshRequest(
     @Headers('x-user-id') authUserId: string | undefined,
-    @Body()
-    body: { groupId: string; requesterUserId: string; requesterDeviceId: string }
+    @Body() body: BaseRefreshRequestBodyDto
   ) {
     return this.messagingService.notifyBaseRefreshRequest(authUserId, body);
   }
@@ -625,14 +591,7 @@ export class MessagingController {
   @Post('mls/history-request')
   async notifyHistoryRequest(
     @Headers('x-user-id') authUserId: string | undefined,
-    @Body()
-    body: {
-      groupId: string;
-      requesterUserId: string;
-      requesterDeviceId: string;
-      /** Member keys (`userId:deviceId`) already heard from - see `NotifyHistoryRequestBody`. */
-      exclude?: string[];
-    }
+    @Body() body: HistoryRequestBodyDto
   ) {
     return this.messagingService.notifyHistoryRequest(authUserId, body);
   }
@@ -640,8 +599,7 @@ export class MessagingController {
   @UseGuards(HeaderAuthGuard)
   @Post('mls/history/batch')
   async getHistoryBatch(
-    @Body()
-    body: { groups?: { groupId: string; after?: string; limit?: number; until?: string }[] },
+    @Body() body: HistoryBatchBodyDto,
     @Headers('x-user-id') headerUserId?: string,
     @Headers('x-canari-device') headerDeviceId?: string
   ) {
@@ -733,7 +691,7 @@ export class MessagingController {
   @UseGuards(HeaderAuthGuard)
   @Post('mls/messages/ack')
   async acknowledgeMessages(
-    @Body() body: AckMessagesBody,
+    @Body() body: AckMessagesBodyDto,
     @Headers('x-user-id') headerUserId?: string
   ) {
     return this.messagingService.acknowledgeMessages(body, headerUserId);
@@ -775,23 +733,7 @@ export class MessagingController {
   @Post('mls/notify-reaction')
   async notifyReaction(
     @Headers('x-user-id') callerId: string,
-    @Body()
-    body: {
-      groupId: string;
-      targetSenderId: string;
-      emoji: string;
-      /** The reacted-to message, so the device can find its own copy. Never its content. */
-      messageId?: string;
-      /** Ignored: the name is resolved server-side from the caller's own account. */
-      actorName?: string;
-      /**
-       * The reaction's own instant (`ReactionMsg.at`, the reactor's clock), so the author's device
-       * recognises a push and a WebSocket frame for the SAME reaction (Android's `alreadyPosted`; on
-       * iOS the `collapseId` derived from it). Absent from a client predating it: the push then
-       * carries neither, as before.
-       */
-      at?: number;
-    }
+    @Body() body: NotifyReactionBodyDto
   ): Promise<{ sent: number; failed: number }> {
     if (!callerId) throw new BadRequestException('x-user-id header required');
     const groupId = sanitizeQueryValue(body?.groupId, 'groupId');
@@ -867,12 +809,18 @@ export class MessagingController {
   }
 }
 
-/** What `POST /mls/commit` accepts: a commit, never the Welcome only the background re-add carries. */
-export type ForegroundCommitBody = Omit<ValidateCommitBody, 'welcome'>;
+/** What `POST /mls/commit` accepts: a commit, and the Welcome of the ONE device it adds. */
+export type ForegroundCommitBody = ValidateCommitBody;
 
 /**
  * The allowlist of `POST /mls/commit`: the fields `submitCommit` sends, copied by name. Anything
- * else in the request body - `welcome` first - never reaches the gate. An absent field stays absent.
+ * else in the request body never reaches the gate. An absent field stays absent.
+ *
+ * `welcome` is the Add's Welcome for the device it admits, stored by the gate in the advance's own
+ * transaction ({@link ValidateCommitBody.welcome}). It is passed only as `{ userId, deviceId,
+ * payload, ratchetTree }` and only for the device the commit's `admits` names - exactly one - so a
+ * Welcome can never be stored for a device the commit does not put in the tree. Anything else is a
+ * typed 400 here, before the gate: the committer built a request no honest client builds.
  */
 export function foregroundCommitBody(body: ForegroundCommitBody): ForegroundCommitBody {
   const out: ForegroundCommitBody = {
@@ -890,5 +838,40 @@ export function foregroundCommitBody(body: ForegroundCommitBody): ForegroundComm
   }
   if (body.removes !== undefined) out.removes = body.removes;
   if (body.afterDrain === true) out.afterDrain = true;
+  if (body.welcome !== undefined) out.welcome = foregroundWelcome(body);
   return out;
+}
+
+/** The `welcome` of a foreground commit, held to the one device its `admits` names (see above). */
+function foregroundWelcome(
+  body: ForegroundCommitBody
+): NonNullable<ForegroundCommitBody['welcome']> {
+  const welcome = body.welcome as Partial<NonNullable<ForegroundCommitBody['welcome']>> | null;
+  const refuse = (why: string): never => {
+    Logger.warn(
+      `[COMMIT] REJECT welcome_not_admitted group=${String(body.groupId)} - ${why}`,
+      'MessagingController'
+    );
+    throw new BadRequestException({
+      error: 'welcome_not_admitted',
+      message: 'a Welcome travels only with the commit that admits its one target device',
+    });
+  };
+  if (!welcome || typeof welcome !== 'object') return refuse('welcome is not an object');
+  const admits = body.admits;
+  if (!Array.isArray(admits) || admits.length !== 1) {
+    return refuse(
+      `it names ${Array.isArray(admits) ? admits.length : 'no'} admitted device(s), not one`
+    );
+  }
+  if (welcome.userId !== admits[0].userId || welcome.deviceId !== admits[0].deviceId) {
+    return refuse('its target is not the device the commit admits');
+  }
+  if (typeof welcome.payload !== 'string' || !welcome.payload) return refuse('no payload');
+  return {
+    userId: welcome.userId,
+    deviceId: welcome.deviceId,
+    payload: welcome.payload,
+    ...(typeof welcome.ratchetTree === 'string' ? { ratchetTree: welcome.ratchetTree } : {}),
+  };
 }

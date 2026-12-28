@@ -4,76 +4,46 @@ target: 1.12.5
 
 _Consolidated by chantier (owner decision, 14 December 2026): each section below is a former entry of this area, its substance unchanged. Readings that carry the `Reading owed - ` title stay separate entries._
 
-### P2 - the other native entry points of a push still answer a bare boolean, so Kotlin cannot say why one failed
+### P3 - a quick reply adopted by the app: the shade is not read yet (built 2026-12-27)
 
+Built: the page calls `release_native_reply` when it adopts or finds sent a native text line, and the
+native side drops the in-flight record and the pending line under one lock
+([mobile](../frontend/mobile.md), "Android quick reply"). The mirror-lock question of this entry is
+settled there (the write already merges under the lock; nothing to preserve).
 
-_2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and the P1 entries only (owner, 2026-12-10)._
+**This does not gate a stable (it is no `Reading owed - ` entry, gate 9 never sees it):** both orders of the
+race are pinned by the JVM and vitest tests, so the code is proven; what is left is a confirmation that the
+shade redraws, taken when the alpha is on the phone and an overlap happens to be staged, never waited for.
+Target `1.12.5` stays.
 
-_2026-12-09: moved to 1.10.1 (was 1.9.2; 1.10.0 holds in-flight work only)._
+**Reading (the lead, on the Mi 9T, with the alpha carrying this):** type a quick reply from the
+shade with the app open in the background at the PIN gate or with its mirror read stalled, so the
+handler logs `not seen delivered and absent from the mirror ... re-posted as pending`; open the app:
+logcat shows `quickReplyTakenByApp` and `adopted: reply id=... taken over by the app`, and the banner
+loses the "not sent yet" line while keeping the peer's lines. Hard to stage (the handler and the page
+must overlap); if it cannot be staged in one session, delete this entry on the next alpha that ships
+the code, the JVM and vitest tests pinning each order.
 
-_2026-12-05: moved to 1.9.2 when 1.9.0 was cut to a weekly size (owner, 2026-12-05)._
+### P3 - two more Android JavaScript bridges still answer any frame the WebView loads
 
-_2026-12-01: moved to 1.8.5 when 1.8.4 shipped._
+_2026-12-27: `canariDeepLink.claim` and `canariProcessExit.take` moved onto the port as Promise requests, with
+their callers made async ([mobile](../frontend/mobile.md#the-android-bridges-six-objects-became-one-origin-checked-message-port-2026-12-25)).
+Their reading is item 1 below._
 
-The Welcome join answers `joined` / `failed:<cause>:<prospect>` since 2026-11-28, and a killed app's Rust lines now reach logcat ([mobile](../frontend/mobile.md#the-rust-half-of-a-push-in-a-killed-android-app-logs-184)). The other `Java_fr_emse_canari_*` entry points of `lib.rs` that answer a plain boolean leave their Kotlin caller with a bare "failed" and the cause only in the Rust line: give each the same closed, typed answer (a contract file read by the Rust and the Kotlin tests, as `libs/contracts/background-join-answer.cases.json` is), so a failure is a named case logged at its own level and "the state already holds it" is never an error. Origin: the 2026-11-17 reading ([device-verification](../device-verification.md)).
+Still `addJavascriptInterface` in `MainActivity.onWebViewCreate`: `canariWakes` (`begin` and `proven`: the
+session number goes to the push registration, so `wakeSession.ts` needs the Promise form and a proof that
+`begin` still precedes the registration; it waits for the push-payload chantier that edits the same files)
+and `canariTurn` (not an open hole: the WebView loads only the embedded frontend; it runs in the draw hold
+across a turn).
 
-### P3 - a quick reply whose process died before its decision: the line no native path can resolve
+**Reading owed (the lead, on the Mi 9T, procedures):**
 
-The spinner half is built (`InFlightReplyStore`: the handler records the reply before it enqueues it
-and clears it after its decision; the next process start decides every record left, from the
-delivered log, [mobile](../frontend/mobile.md)).
-
-What is left: a reply not seen delivered whose entry is ABSENT from `outbox_pending.ndjson` when the
-handler looks (the app's outbox adopted it, or `store_outbox_mirror` in `push.rs` erased it, since it
-rewrites the mirror whole and without the native outbox lock) is re-posted as pending and logged at
-WARN, and no native drain will ever deliver that id and clear the line. The same in-flight record
-would let the app clear the line when it adopts or drops an entry: the page side of it is not built.
-### P3 - Android lint crashes on the Gradle build script, and no CI gate runs Android lint (found 2026-10-20)
-
-
-_2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and the P1 entries only (owner, 2026-12-10)._
-
-_2026-12-09: moved to 1.10.1 (was 1.10.0; 1.10.0 holds in-flight work only)._
-
-_2026-12-05: moved to 1.10.0 when 1.9.0 was cut to a weekly size (owner, 2026-12-05)._
-
-**Re-read 2026-11-11: unchanged** - still no CI job runs Android lint, and `checkReleaseBuilds = false` is still the release gate's workaround.
-`./gradlew :app:lintUniversalDebug` (in `frontend/src-tauri/gen/android`) crashes inside Android lint's `UastGradleVisitor.visitBuildScript` on `main` as well, so it is not a regression of one branch. Nothing in CI runs Android lint, which is why nobody saw it. Owed: find which build-script construct the visitor cannot read (or the lint version that fixes it), then decide whether lint belongs in a gate.
-
-**What is known (2026-10-21, not reproduced).** `frontend/src-tauri/gen/android/app/build.gradle.kts` already carries a comment on its `lint {}` block naming the same family of crash (`KotlinScriptUClass` / `findFirCompiledSymbol`, an Android Gradle Plugin bug) and works around it for the RELEASE gate only (`checkReleaseBuilds = false`); an explicit `lintUniversalDebug` still reaches the analyzer. The pins are AGP `9.0.1` (`buildSrc/build.gradle.kts`) and Gradle `9.9.0` (re-read 2026-11-11; it was `9.1.0`); the lint version is AGP's own. **Why it was not reproduced:** the Android SDK is present on the dev box, but a bare `./gradlew` stops at `settings.gradle` line 11 (`tauri.settings.gradle` does not exist), so reproducing needs the project generated by the Tauri Android tooling and the Rust Android targets first. **What is needed:** (1) generate the project, run `./gradlew :app:lintUniversalDebug --stacktrace` and keep the full trace: the frame under `UastGradleVisitor.visitBuildScript` names the construct; (2) bisect the root `build.gradle.kts` and `app/build.gradle.kts` (the `run { ... }` cargo-registry block in the root script is the likeliest non-declarative construct); (3) try a newer AGP patch release. Nothing in CI runs Android lint, so no gate is affected meanwhile.
-
-### P3 - the Android JavaScript bridges answer any frame the WebView loads (review of WP-C-BG-A, 2026-10-19; re-read 2026-11-11)
-
-
-_2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and the P1 entries only (owner, 2026-12-10)._
-
-_2026-12-09: moved to 1.10.1 (was 1.9.2; 1.10.0 holds in-flight work only)._
-
-`MainActivity` registers six bridges with `addJavascriptInterface`: `canariTheme`, `canariGestures`,
-`canariBack`, `canariAudio`, `canariOrientation` and `canariCall`. Any frame the WebView loads can
-reach them, not only the app's origin. `WebViewCompat.addWebMessageListener` takes an origin allowlist
-and would bound them to the app's own origin.
-
-Today the WebView loads only the embedded frontend, and each method does no more than the app itself
-could. So this is hardening, not an open hole. The six move together.
-
-The rest of the entry this came from (a call surviving the app leaving the screen, WP-C-BG-A #2162 and
-WP-C-BG-I #2164, `v1.3.1`) is built. Its readings are a row of
-[the readings owed](../plan.md#readings-owed).
-
-### P3 - the vendored websocket plugin: four upstream behaviours found by the review of #2167
-
-
-_2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and the P1 entries only (owner, 2026-12-10)._
-
-_2026-12-09: moved to 1.10.1 (was 1.9.1; 1.10.0 holds in-flight work only)._
-
-_Opened 2026-11-13._
-
-All four are upstream behaviour kept by the vendored copy (`frontend/src-tauri/patches/tauri-plugin-websocket/src/lib.rs`), none introduced by the happy-eyeballs patch.
-
-- **`send` holds the global `ConnectionManager` mutex across `write.send(...).await`.** A stalled send (a dead peer, a full buffer) blocks every other `send`, and the registration in `connect`, until it resolves. Fix: release the lock before awaiting (take or clone the writer out first).
-- **Frames can reach the Channel before the page calls `addListener`, and are dropped.** `connect` returns the id, then the page registers its listener (`TauriMlsService`, `this.ws.addListener`) while the read task is already running. So even an ON-TIME socket can lose the gateway's `pending_welcome_notify` drain (`apps/chat-gateway/src/handlers.rs`, which deletes the key once the send succeeded), not only a late one ([mobile](../frontend/mobile.md)). Fix direction: buffer frames until the first listener exists.
-- **The writer is removed only on `Message::Close`.** A read error, or a page reload during or after `connect`, leaves a registered writer and a live socket for the life of the process. Fix: remove the writer when the read stream ends for any reason, and when the window is destroyed.
-- **The `every address failed` WARN is reported twice**: once by `happy_eyeballs.rs` (`[WS-NET] ... could not connect`) and once by the caller that logs the rejection with its reconnect decision. Keep the one that carries the decision.
-
+1. Install the alpha carrying this change. Kill the app from a share intent or notification, then tap a
+   notification for a chat from the background: the app opens that chat once (logcat `deep-link claim: first
+   sight`, never twice for one tap). Change the text size so the activity is recreated: no replay of the
+   launch link (`deep-link claim: already acted on in this process, refused`). At the next cold start after a
+   swipe-away the log carries one `[APPLOG] the previous session's process ended in the background` line, not
+   an "ended while on screen" accusation, and no `page bridge call refused`.
+2. For `canariTurn` before it moves: time `canariTurn.size` round trips in a held turn (logcat `turn N:
+   the page is at the new size after X ms`) and keep the median in the wiki; accept the port only if it does
+   not lengthen the held draw.

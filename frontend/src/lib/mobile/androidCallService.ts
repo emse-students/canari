@@ -95,8 +95,9 @@ export interface AndroidCallBridge {
   /**
    * True while the old calls channel's Do Not Disturb grant is owed to the user - until
    * {@link AndroidCallBridge.dndRegrantAnswered}, so an ask the user never saw is asked again.
+   * A Promise since the bridge became a web message (a one-way channel): the shell answers it.
    */
-  isDndRegrantOwed(): boolean;
+  isDndRegrantOwed(): Promise<boolean>;
   /** The user answered the ask (`settings` or `dismissed`): it is not asked again. */
   dndRegrantAnswered(how: string): void;
   /** Opens the calls channel's system settings. */
@@ -129,12 +130,22 @@ export const DND_REGRANT_TOAST_MS = 15_000;
  * button to the channel's settings, until the user ANSWERS - the button, or tapping the notice away. A
  * notice that only timed out was maybe never seen, and is asked again at the next launch.
  */
-export function askCallChannelDndIfOwed(
+export async function askCallChannelDndIfOwed(
   host: AndroidCallHost,
   show: (message: string, action: { label: string; run: () => void }, onClose: () => void) => void
-): void {
+): Promise<void> {
   const bridge = host.canariCall;
-  if (!bridge?.isDndRegrantOwed()) return;
+  if (!bridge) return;
+  let owed: boolean;
+  try {
+    owed = await bridge.isDndRegrantOwed();
+  } catch (e) {
+    appendLog(
+      '[Call] ERROR asking the shell whether the Do Not Disturb grant is owed failed: ' + String(e)
+    );
+    return;
+  }
+  if (!owed) return;
   appendLog(
     '[Call] the old calls channel overrode Do Not Disturb - asking the user to grant it again'
   );

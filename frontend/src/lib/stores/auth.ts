@@ -10,6 +10,7 @@
  * Refresh token → HttpOnly cookie set by the backend (never accessible to JS).
  */
 
+import { Log } from '$lib/utils/Log';
 import { discardLocalMessageIndex } from '$lib/search/localIndexRegistry';
 import { saveUserLocally, clearUserLocally, currentUserId, getSavedUserId } from '$lib/stores/user';
 import type { AccountLiveness } from '$lib/utils/accountLocalWipe';
@@ -40,6 +41,7 @@ import { endMailOnSignOut } from '$lib/mail/mailSignOut';
 import { owedMailSendCountOnDevice } from '$lib/mail/mailOutboxSlots';
 import { showConfirm } from '$lib/stores/confirm.svelte';
 import { eraseFormDraftCopies } from '$lib/forms/draftCopies';
+import { eraseComposerMedia } from '$lib/posts/composerMediaStore';
 import { eraseIncomingShare } from '$lib/mobile/incomingShareSignOut';
 import { endPushRegistration } from '$lib/services/PushNotificationService';
 import { pathWithoutFragment } from '$lib/utils/logSanitize';
@@ -1493,6 +1495,12 @@ export async function refresh(fetchImpl: typeof fetch = fetch, why?: string): Pr
     _noNetworkSpellFailure &&
     (_noNetworkSpellSuspended ? !isAppOnScreen() : connectivity.browserReportsNoNetwork())
   ) {
+    // THE BROWSER'S WORD ALONE HOLDS THIS SPELL, so a refused caller asks the app for the proof it can
+    // make: one probe (single-flight, bounded). A stale `navigator.onLine === false` with the server
+    // back would otherwise hold every caller until an `online` event or a foreground that may never
+    // come, because a refused caller sends nothing that could answer. A suspension spell is ended by
+    // the foreground edge and is not asked about here.
+    if (!_noNetworkSpellSuspended) connectivity.requestProbeDespiteBrowser('refresh held');
     if (!_refreshHeldForNoNetwork) {
       _refreshHeldForNoNetwork = true;
       alog(
@@ -2179,6 +2187,8 @@ async function clearAuthUnderway(
   // And the forms' edits this device kept for a save that has not landed: the next account must
   // neither see nor send them (owner, 2026-11-08).
   void eraseFormDraftCopies(leavingUserId, 'signed out');
+  // ...and the files the new-post composer copied for a kill or a reload.
+  void eraseComposerMedia(leavingUserId, 'signed out');
   // And the universal search's decrypted message index, held in memory while a search is open: the
   // next account must never search the last one's messages (`search/localIndexRegistry.ts`).
   discardLocalMessageIndex('signed out');
@@ -2506,8 +2516,8 @@ export async function hasStoredSession(): Promise<boolean> {
       try {
         await recoverSessionWithoutSavedUser();
         uid = currentUserId();
-      } catch {
-        /* cookie absent or expired */
+      } catch (error) {
+        Log.d('auth', 'no silent recovery without a saved user - cookie absent or expired', error);
       }
     }
     if (!uid) {

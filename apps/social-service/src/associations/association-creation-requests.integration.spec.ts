@@ -86,7 +86,8 @@ maybe('association creation requests against PostgreSQL (migration 246)', () => 
     service = new AssociationCreationRequestsService(
       ds.getRepository(AssociationCreationRequest),
       {} as never,
-      { createNotifications: async () => 1 } as never
+      { createNotifications: async () => 1 } as never,
+      { changed: async () => undefined } as never
     );
     // The BDE lookup reads spaces and profiles, not what this spec is about.
     service.requestableBdes = async () => [{ id: bde, name: 'BDE', slug: 'bde' }];

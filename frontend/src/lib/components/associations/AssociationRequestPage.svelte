@@ -4,6 +4,10 @@
   import Textarea from '$lib/components/ui/Textarea.svelte';
   import Picker from '$lib/components/ui/Picker.svelte';
   import SegmentedControl from '$lib/components/ui/SegmentedControl.svelte';
+  import AssociationAvatar from '$lib/components/shared/AssociationAvatar.svelte';
+  import SquareImageCropper from '$lib/components/associations/SquareImageCropper.svelte';
+  import { uploadRequestLogo } from '$lib/associations/requestLogo';
+  import { uploadFailureText } from '$lib/utils/mediaRequestLimits';
   import PageContainer from '$lib/components/layout/PageContainer.svelte';
   import PageHeader from '$lib/components/layout/PageHeader.svelte';
   import { resolve } from '$app/paths';
@@ -37,12 +41,17 @@
   let name = $state('');
   let description = $state('');
   let bdeId = $state('');
+  /** The own-media address of the logo uploaded while filing; '' when none was chosen. */
+  let logoUrl = $state('');
+  let cropping = $state(false);
+  let logoBusy = $state(false);
+  let logoError = $state('');
 
   const placesLeft = $derived(options ? Math.max(options.limit - options.pending, 0) : 0);
   const noBde = $derived(options !== null && options.bdes.length === 0);
   const full = $derived(options !== null && placesLeft === 0);
   const canSubmit = $derived(
-    !submitting && !noBde && !full && name.trim().length > 0 && bdeId !== ''
+    !submitting && !logoBusy && !noBde && !full && name.trim().length > 0 && bdeId !== ''
   );
   const bdeOptions = $derived((options?.bdes ?? []).map((b) => ({ value: b.id, label: b.name })));
 
@@ -72,6 +81,26 @@
 
   onMount(load);
 
+  /** The cropped square goes up as a public image BEFORE the request exists; its address rides along. */
+  async function onLogoExported(blob: Blob) {
+    logoBusy = true;
+    logoError = '';
+    try {
+      logoUrl = await uploadRequestLogo(blob);
+      cropping = false;
+    } catch (err) {
+      Log.d('assoc-request.logo failed', err);
+      logoError = uploadFailureText(err, m.assoc_request_logo_upload_error());
+    } finally {
+      logoBusy = false;
+    }
+  }
+
+  function removeLogo() {
+    Log.d('assoc-request.logo removed');
+    logoUrl = '';
+  }
+
   async function submit(e: SubmitEvent) {
     e.preventDefault();
     if (!canSubmit) return;
@@ -83,11 +112,14 @@
         name: name.trim(),
         description: description.trim() || undefined,
         type: kind,
+        ...(logoUrl ? { logoUrl } : {}),
         bdeId,
       });
       showToast(m.assoc_request_sent(), 'info');
       name = '';
       description = '';
+      logoUrl = '';
+      cropping = false;
       await load();
     } catch (err) {
       Log.d('assoc-request.submit failed', err);
@@ -151,6 +183,42 @@
           placeholder={m.assoc_request_desc_placeholder()}
           rows={3}
         />
+
+        <div class="space-y-2" data-testid="assoc-request-logo">
+          <p class="text-text-main ml-1 text-sm font-bold">{m.assoc_request_logo_label()}</p>
+          <div class="flex flex-wrap items-center gap-4">
+            <AssociationAvatar
+              id="new-request"
+              name={name || '?'}
+              logoUrl={logoUrl || null}
+              size="lg"
+            />
+            <div class="flex flex-wrap gap-2">
+              <Button
+                type="button"
+                variant="secondary"
+                onclick={() => (cropping = !cropping)}
+                disabled={logoBusy}
+              >
+                {cropping ? m.asso_edit_logo_close_cropper() : m.asso_edit_logo_change()}
+              </Button>
+              {#if logoUrl}
+                <Button type="button" variant="secondary" onclick={removeLogo} disabled={logoBusy}>
+                  {m.asso_edit_logo_remove()}
+                </Button>
+              {/if}
+            </div>
+          </div>
+          <p class="text-text-muted text-xs">{m.assoc_request_logo_hint()}</p>
+          {#if logoError}
+            <p class="text-red-err text-sm" role="alert" data-testid="assoc-request-logo-error">
+              {logoError}
+            </p>
+          {/if}
+          {#if cropping}
+            <SquareImageCropper onExport={onLogoExported} onCancel={() => (cropping = false)} />
+          {/if}
+        </div>
 
         {#if options.bdes.length > 1}
           <Picker

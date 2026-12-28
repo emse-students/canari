@@ -133,3 +133,46 @@ fn a_changed_signature_is_detected() {
     );
     assert_ne!(ios(&swapped), ios(IOS));
 }
+
+/// The salon-names call has one shape in Kotlin and in the JNI export (`nativeChannelNames`): four
+/// strings. Parsed from source for the same reason as the group title above.
+#[test]
+fn the_channel_names_call_has_one_shape_in_kotlin_and_jni() {
+    let want = vec!["str", "str", "str", "str"];
+    assert_eq!(
+        classes(&params_of(KOTLIN, "external fun nativeChannelNames"), false),
+        want,
+        "Kotlin external fun"
+    );
+    let list = params_of(
+        LIB,
+        "fn Java_fr_emse_canari_CanariFirebaseMessagingService_nativeChannelNames<",
+    );
+    assert_eq!(
+        classes(&split(&list)[2..].join(","), false),
+        want,
+        "JNI export"
+    );
+}
+
+/// The iOS spelling of the salon-names call: four strings in the extern "C" function and both
+/// headers, as in Kotlin and JNI above.
+#[test]
+fn the_channel_names_call_has_one_shape_on_ios() {
+    let want = vec!["str", "str", "str", "str"];
+    assert_eq!(
+        classes(&params_of(IOS, "fn canari_native_channel_names"), false),
+        want,
+        "iOS extern C fn"
+    );
+    assert_eq!(
+        classes(&params_of(NSE_H, "canari_native_channel_names"), true),
+        want,
+        "canari_mls_ffi.h"
+    );
+    assert_eq!(
+        classes(&params_of(BRIDGE_H, "canari_native_channel_names"), true),
+        want,
+        "canari_rust_bridge.h"
+    );
+}

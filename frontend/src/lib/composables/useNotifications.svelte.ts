@@ -86,7 +86,7 @@ export const NOTIFICATION_ICON = 'ic_notification';
  * THE `_v3` CHANNELS CARRY THE PALETTE-A SOUNDS (2026-10-09), AND THE CALLS CHANNEL CANARI'S RING
  * (2026-11-01). A channel's sound is IMMUTABLE once Android has created it, so changing the sound
  * meant new ids; `CanariApplication` deletes the old `canari_messages` / `canari_mentions` /
- * `canari_reactions` / `canari_calls` at startup. The ids are the same strings in Kotlin, the
+ * `canari_reactions` / `canari_calls` at startup (and `canari_reactions_v3`, retired 2026-12-27). The ids are the same strings in Kotlin, the
  * manifest and here, pinned by `notificationChannels.test.ts`. `_v3` (2026-12-09) because the `_v2`
  * sounds were stored as NUMERIC resource ids that a later build renumbered: the ids now name the raw
  * file instead ([sounds](../../../../docs/wiki/frontend/sounds.md)).
@@ -110,9 +110,10 @@ export const CHANNEL_CALLS = 'canari_calls_v3';
  */
 export const CHANNEL_MENTIONS = 'canari_mentions_v3';
 /**
- * The channel a REACTION to one of this account's messages is filed on (`canari_reactions_v3`,
- * IMPORTANCE_DEFAULT: a sound and a shade entry, no heads-up). Named by the plain path below for
- * completeness only: on Android a reaction is posted by the native builder, never by the plugin.
+ * The label the plain builders (iOS, desktop, the browser) file a REACTION under, so the page can
+ * take down the ones it raised (`raisedReactions`). NOT an Android channel: that one was retired on
+ * 2026-12-27 (owner, "Toujours dans la conversation") - on Android a reaction is a silent line of the
+ * conversation's own banner, posted by the native builder, never by the plugin.
  */
 export const CHANNEL_REACTIONS = 'canari_reactions_v3';
 
@@ -492,8 +493,12 @@ export function useNotifications() {
     if (incomingCallNotification) {
       try {
         incomingCallNotification.close();
-      } catch {
-        /* ignore */
+      } catch (error) {
+        Log.w(
+          'NOTIF',
+          'closing the incoming-call notification failed - the reference is dropped anyway',
+          error
+        );
       }
       incomingCallNotification = null;
     }
@@ -502,8 +507,13 @@ export function useNotifications() {
       incomingCallNotifId = null;
       try {
         await removeActive([{ id }]);
-      } catch {
-        /* plugin/API unavailable - ignore */
+      } catch (error) {
+        // The plugin is absent on some platforms (expected, debug); the OS drops the notice itself.
+        Log.d(
+          'NOTIF',
+          `removing the incoming-call notification ${id} skipped - plugin unavailable`,
+          error
+        );
       }
     }
   }
@@ -533,8 +543,8 @@ export function useNotifications() {
       void (async () => {
         try {
           await Notification.requestPermission();
-        } catch {
-          /* ignore */
+        } catch (error) {
+          Log.w('NOTIF', 'the browser permission request threw - nothing was granted', error);
         } finally {
           abort.abort();
           browserPermissionRetryAbort = null;
@@ -578,8 +588,12 @@ export function useNotifications() {
           granted = result === 'granted';
         }
         console.log('[Push] Permission granted:', granted);
-      } catch {
-        /* plugin unavailable on this platform */
+      } catch (error) {
+        Log.d(
+          'NOTIF',
+          'native notification permission skipped - plugin unavailable on this platform',
+          error
+        );
       }
       return;
     }
@@ -595,8 +609,8 @@ export function useNotifications() {
     if ('Notification' in window && Notification.permission === 'default') {
       try {
         await Notification.requestPermission();
-      } catch {
-        /* ignore */
+      } catch (error) {
+        Log.w('NOTIF', 'the browser permission request threw - nothing was granted', error);
       }
 
       if (Notification.permission === 'default') {
@@ -747,7 +761,7 @@ export function useNotifications() {
       const shade = reactionNotificationKey(reaction.conversationId);
       console.log(
         accepted
-          ? `[NOTIF] Raised for ${shade} by the native builder on ${CHANNEL_REACTIONS}.`
+          ? `[NOTIF] Raised for ${shade} by the native builder as a line of its conversation.`
           : `[NOTIF] Not raised for ${shade} - the native builder refused it; nothing else posts on Android.`
       );
       return;
@@ -993,8 +1007,8 @@ export function useNotifications() {
         n.onclick = () => {
           try {
             window.focus();
-          } catch {
-            /* ignore */
+          } catch (error) {
+            Log.w('NOTIF', 'focusing the window from a notification click failed', error);
           }
           // Publishing the target is all a click does - the landing effect routes (see the tap
           // listener). Said, because a selection that changed under the reader's typing has to be

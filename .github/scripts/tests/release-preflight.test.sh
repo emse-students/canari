@@ -417,7 +417,7 @@ else
   fail "it judged without the deploy's own judge (rc $hrc)"
 fi
 # shellcheck disable=SC2016 # the pattern is the script's literal text, variables unexpanded
-if grep -qF 'held_migrations_since "$PROD_SHA" HEAD' "$PREFLIGHT" && grep -qF 'infrastructure/lib/migration-hold.sh' "$PREFLIGHT"; then
+if grep -qF 'held_migrations_since "$PROD_SHA" "$TREE_REF"' "$PREFLIGHT" && grep -qF 'infrastructure/lib/migration-hold.sh' "$PREFLIGHT"; then
   pass "release-preflight.sh asks gate 6 through this function and the deploy's hold library"
 else
   fail "release-preflight.sh does not run gate 6"
@@ -449,7 +449,7 @@ shipped 2 'unanswered'     'exit 2 is an unanswered registry, told apart so the 
 shipped 127 'undecidable 127' 'any other exit decides nothing'
 shipped '' 'undecidable nothing' 'no exit at all decides nothing'
 # shellcheck disable=SC2016 # the patterns are the script's literal text
-if grep -qF 'source "$HERE/lib/audit-trees.sh"' "$PREFLIGHT" && grep -qxF '  shipped_closure_gate' "$PREFLIGHT"; then
+if grep -qF 'source "$HERE/lib/audit-trees.sh"' "$PREFLIGHT" && grep -qxF '  in_tree shipped_closure_gate' "$PREFLIGHT"; then
   pass "release-preflight.sh asks gate 7 through shipped_closure_gate and the pull-request audit's own table"
 else
   fail "release-preflight.sh does not run gate 7 from lib/audit-trees.sh"
@@ -549,7 +549,7 @@ case "$(classify_miconnect_preflight success '' g/s:2026.8.5)" in
   undecidable*) pass 'a pin the run judged that cannot be read decides nothing' ;;
   *) fail 'an unreadable judged pin was taken as an answer' ;;
 esac
-if grep -qxF '  miconnect_preflight_gate' "$PREFLIGHT"; then
+if grep -qxF '  in_tree miconnect_preflight_gate' "$PREFLIGHT"; then
   pass 'release-preflight.sh asks gate 8 through miconnect_preflight_gate'
 else
   fail 'release-preflight.sh does not run gate 8'
@@ -760,6 +760,221 @@ else
   fail "an unrunnable plan script was taken as permission: $G9_OUT"
 fi
 rm -rf "$G9"
+
+printf '\na server-only release (vX.Y.Z-server.N) is its own kind, and the hyphen rule still holds\n'
+kind '1.12.5-server.1'  'server 1'            'the exact shape -server.N is a server-only release'
+kind 'v1.12.5-server.12' 'server 12'           'a leading v is stripped and the number is carried out'
+kind '1.12.5-server'    'prerelease server'   'a bare "server" label is not the shape: it stays an ordinary label'
+kind '1.12.5-server.1.2' 'prerelease server.1.2' 'neither is a longer label'
+kind '1.12.5-alpha.1'   'prerelease alpha.1'  'an alpha is untouched'
+for k in 'stable' 'server 3'; do
+  if kind_ships_production "$k"; then pass "$k deploys production"; else fail "$k does not deploy production"; fi
+done
+if kind_ships_production 'prerelease alpha.1'; then fail 'a pre-release was taken as production'; else pass 'a pre-release does not deploy production'; fi
+
+if [ "$(printf 'v1.2.3-alpha.1\nv1.2.3-server.9\nv1.2.3-alpha.2\n' | latest_prerelease_tag 1.2.3)" = 'v1.2.3-alpha.2' ]; then
+  pass 'a server-only tag is never the latest pre-release of its version'
+else
+  fail 'latest_prerelease_tag counted a server-only tag as a pre-release'
+fi
+
+srv() {
+  local got
+  got="$(printf '%s\n' "$2" | classify_server_release "$1")"
+  if [ "$got" = "$3" ]; then pass "$4"; else fail "$4 - expected '$3', got '$got'"; fi
+}
+srv 1.2.3-server.1 $'v1.2.2\nv1.2.3\nv1.2.3-server.1' 'current' 'the first number of the latest stable (its branch listed as a version) is current'
+srv 1.2.3-server.2 $'v1.2.3\nv1.2.3-server.1\nv1.2.3-server.2' 'current' 'the highest number is current'
+srv 1.2.3-server.1 $'v1.2.3\nv1.2.3-server.1\nv1.2.3-server.2' 'stale v1.2.3-server.2' 'a lower number than one that exists is refused as stale'
+srv 1.2.4-server.1 $'v1.2.3\nv1.2.4-alpha.1\nv1.2.4-server.1' 'unshipped v1.2.4' 'a version with no stable is not what production runs: refused'
+srv 1.2.2-server.1 $'v1.2.2\nv1.2.3\nv1.2.2-server.1' 'behind v1.2.3' 'a lower stable than the latest is refused: production runs newer code'
+srv 1.2.3-server.1 $'v1.2.3' 'undecidable v1.2.3-server.1 itself is not in the list, so the list is incomplete' 'a list without the release own branch is partial and refused'
+srv 1.2.3-server.1 '' 'undecidable no tag was listed' 'an empty list is refused'
+srv 1.2.3-alpha.1 'v1.2.3-alpha.1' 'undecidable 1.2.3-alpha.1 is not a server-only version' 'an alpha is not asked this question'
+pin() { local got; got="$(printf '%b' "$1" | classify_pin_only_diff)"; if [[ "$got" == "$2"* ]]; then pass "$3"; else fail "$3 - expected '$2', got '$got'"; fi; }
+HD="diff --git a/x/Dockerfile b/x/Dockerfile\nindex 1..2 100644\n--- a/x/Dockerfile\n+++ b/x/Dockerfile\n@@ -1 +1 @@\n"
+HC="diff --git a/infrastructure/docker-compose.prod.yml b/infrastructure/docker-compose.prod.yml\n--- a/infrastructure/docker-compose.prod.yml\n+++ b/infrastructure/docker-compose.prod.yml\n@@ -3 +3 @@\n"
+DA="$(printf 'a%.0s' $(seq 64))"
+DB="${DA//a/b}"
+pin "${HD}-FROM i:1@sha256:$DA\n+FROM i:1@sha256:$DB\n" 'larger' 'a Dockerfile FROM digest swap is a STABLE: it rebuilds production source on a base dev never ran'
+pin "${HD}-COPY --from=i:1@sha256:$DA /a /b\n+COPY --from=i:1@sha256:$DB /a /b\n" 'larger' 'a COPY --from digest swap is a stable too'
+pin "${HC}-    image: i:1@sha256:$DA\n+    image: i:1@sha256:$DB\n" 'pin-only' 'a digest swap in a compose image is a bump'
+pin "${HC}-    image: i:16@sha256:$DA\n+    image: i:17@sha256:$DB\n" 'larger' 'a compose TAG change (16 to 17) is larger, whatever the digest'
+pin "${HC}-    image: a@sha256:$DA\n+    image: b@sha256:$DB\n" 'larger' 'a different compose image name is larger'
+pin "${HC}-    # image: i@sha256:$DA\n+    # image: i@sha256:$DB\n" 'larger' 'a digest in a compose COMMENT is not a pin'
+pin "${HC}-    image: i@sha256:$DA\n+    image: i@sha256:$DB # new\n" 'larger' 'a changed trailing comment is more than a digest'
+pin "${HD}-FROM i:16@sha256:$DA\n+FROM i:17@sha256:$DB\n" 'larger' 'a TAG change (16 to 17) is larger, whatever the digest'
+pin "${HD}-FROM a@sha256:$DA\n+FROM b@sha256:$DB\n" 'larger' 'a different image name is larger'
+pin "${HD}-# FROM i@sha256:$DA\n+# FROM i@sha256:$DB\n" 'larger' 'a digest in a COMMENT is not a pin'
+pin "${HD}-RUN curl x@sha256:$DA\n+RUN curl x@sha256:$DB\n" 'larger' 'a digest in a RUN line is not a pin'
+pin "${HD}-COPY --from=i@sha256:$DA /a /b\n+COPY --from=i@sha256:$DB /a /c\n" 'larger' 'a COPY --from with a changed destination is larger'
+pin "${HD}-FROM i@sha256:$DA AS build\n+FROM i@sha256:$DB AS final\n" 'larger' 'a changed stage name is larger'
+pin "diff --git a/.github/workflows/x.yml b/.github/workflows/x.yml\n--- a/.github/workflows/x.yml\n+++ b/.github/workflows/x.yml\n@@ -1 +1 @@\n-    image: i@sha256:$DA\n+    image: i@sha256:$DB\n" 'larger' 'a workflow pin never reaches production: not a pin file'
+pin "diff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n@@ -1 +1 @@\n-x\n+y\n" 'larger' 'a source file is not a pin file'
+pin "${HD}-FROM i@sha256:$DA\n" 'larger' 'a removed pin with nothing added is larger'
+pin "${HD}--- a comment line starting with two dashes\n+FROM i@sha256:$DB\n" 'larger' 'a removed line that begins with -- is read as a line, not as a header'
+pin "diff --git a/x/Dockerfile b/y/Dockerfile\nsimilarity index 90%\nrename from x/Dockerfile\nrename to y/Dockerfile\n" 'larger' 'a rename is larger'
+pin '' 'empty' 'an empty diff is not a bump'
+srcs="$(printf 'Bump x (cherry picked from commit %s)\nplain commit\n' "$(printf 'c%.0s' $(seq 40))" | server_pick_sources)"
+if [ "$(head -1 <<<"$srcs")" = "$(printf 'c%.0s' $(seq 40))" ] && [[ "$(sed -n 2p <<<"$srcs")" == none* ]]; then pass 'a pick names its source and a plain commit is flagged'; else fail "pick sources: $srcs"; fi
+if [ "$(printf 'v1.2.3-server.1\nv1.2.4-server.7\nv1.2.3-server.2\n' | next_server_tag 1.2.3)" = 'v1.2.3-server.3' ]; then
+  pass 'the next number follows the highest of the SAME version'
+else
+  fail 'next_server_tag miscounted'
+fi
+
+# THE GATES STAY WIRED: a server-only release is asked what guards production, and not what only a store needs.
+PFS="$HERE/../release-preflight.sh"
+for step in 'no advisory touches' 'production MiConnect would take'; do
+  CTX="$(grep -A2 -F "$step" "$PFS")"
+  if grep -q 'kind_ships_production' <<<"$CTX"; then pass "gate '$step' is asked of a server-only release"; else fail "gate '$step' skips a server-only release"; fi
+done
+if grep -q 'asked of each cherry-picked source' "$PFS" && grep -q 'server_release_gate' "$PFS"; then pass 'gates 2, 3 and 4 are asked per cherry-picked source for a server-only release'; else fail 'the per-source gates are gone from the preflight'; fi
+
+printf '\nthe server-only gate, END TO END on a gh stub and the REAL topology (alpha bump, landings, then pins, features and mixed commits on main)\n'
+SG="$(mktemp -d)"
+O="$SG/origin"
+git init -q -b main "$O"
+for kv in user.email=t@example.invalid user.name=t tag.gpgSign=false commit.gpgSign=false core.autocrlf=false; do git -C "$O" config "${kv%%=*}" "${kv#*=}"; done
+g() { git -C "$O" "$@"; }
+mk() { # <file> <content> <message>
+  mkdir -p "$O/$(dirname "$1")"; printf '%b' "$2" >"$O/$1"; g add -A; g commit -qm "$3"
+}
+PX() { printf 'sha256:%064d' "$1"; }
+# production's compose file (cmp) and the DEV one (dcmp): dev does not run adminer, and its digests move by their own commits
+cmp() { printf '%b  cache:\n    image: redis:7@%s\n  db:\n    image: pg:16@%s\n  adminer:\n    image: adminer:6@%s\n' "${4:-services:\n}" "$(PX "$1")" "$(PX "$2")" "$(PX "$3")"; }
+dcmp() { printf 'services:\n  cache:\n    image: redis:7@%s\n  db:\n    image: pg:16@%s\n' "$(PX "$1")" "$(PX "$2")"; }
+PROD_FILE=infrastructure/docker-compose.prod.yml
+DEV_FILE=infrastructure/docker-compose.dev.yml
+mk infrastructure/Dockerfile.x "FROM img:1@$(PX 1)\n" built
+mk $PROD_FILE "$(cmp 31 11 50)\n" compose
+mk $DEV_FILE "$(dcmp 31 11)\n" 'dev compose'
+g checkout -q -b release
+mk VERSION '1.2.2\n' 'chore: bump version to 1.2.2'
+SG_PROD="$(g rev-parse HEAD)"
+g tag v1.2.2 "$SG_PROD"
+g checkout -q main
+mk frontend/package.json '{"version":"1.2.3-alpha.1"}\n' 'land the alpha version'
+mk CHANGELOG.md '# changes\n' 'land the changelog'
+mk $PROD_FILE "$(cmp 32 11 50)\n" 'bump redis digest'
+P1="$(g rev-parse HEAD)"
+mk $DEV_FILE "$(dcmp 32 11)\n" 'dev runs the new redis'
+mk src/code.ts 'export const x = 1;\n' 'a feature'
+F1="$(g rev-parse HEAD)"
+mk infrastructure/Dockerfile.x "FROM img:1@$(PX 2)\n" 'bump a Dockerfile base digest'
+D1="$(g rev-parse HEAD)"
+mk $PROD_FILE "$(cmp 32 12 50 'services:\n  web:\n    image: nginx@'"$(PX 21)"'\n')\n" 'bump pg digest and add a service'
+M1="$(g rev-parse HEAD)"
+mk $PROD_FILE "$(cmp 32 12 51 'services:\n  web:\n    image: nginx@'"$(PX 21)"'\n')\n" 'bump adminer, which dev does not run'
+PA="$(g rev-parse HEAD)"
+mk $PROD_FILE "$(cmp 34 12 51 'services:\n  web:\n    image: nginx@'"$(PX 21)"'\n')\n" 'bump redis again, which dev has not run'
+PM="$(g rev-parse HEAD)"
+SG_DEV="$(g rev-parse HEAD)"
+mk later.md 'later\n' 'after dev'
+pick() { # <branch> <base> <sources...>: a server branch of cherry-picks (-x)
+  local b="$1" base="$2"; shift 2
+  g checkout -q -b "$b" "$base"; local c
+  for c in "$@"; do g cherry-pick -x "$c" >/dev/null 2>&1 || { g cherry-pick --abort >/dev/null 2>&1; }; done
+  SG_TIP="$(g rev-parse HEAD)"; g checkout -q main
+}
+pick t-pin "$SG_PROD" "$P1"; T_PIN="$SG_TIP"
+pick t-docker "$SG_PROD" "$D1"; T_DOCKER="$SG_TIP"
+pick t-adminer "$SG_PROD" "$PA"; T_ADMINER="$SG_TIP"
+pick t-mismatch "$SG_PROD" "$P1" "$PM"; T_MISMATCH="$SG_TIP"
+# A DISHONEST PICK: a valid `-x` line naming an honest source, with another digest in the content.
+g checkout -q -b t-dishonest "$SG_PROD"; g cherry-pick -x "$P1" >/dev/null 2>&1
+sed -i "s/$(PX 32)/$(PX 99)/" "$O/$PROD_FILE"; g commit -qa --amend --no-edit; T_DISHONEST="$(g rev-parse HEAD)"; g checkout -q main
+pick t-feature "$SG_PROD" "$P1" "$F1"; T_FEATURE="$SG_TIP"
+pick t-mixed "$SG_PROD" "$P1" "$M1"; T_MIXED="$SG_TIP"
+pick t-late "$SG_PROD" "$P1"; g checkout -q t-late; mk x.txt 'y' 'a plain commit'; T_PLAIN="$(g rev-parse HEAD)"; g checkout -q main
+g checkout -q -b t-diverged "$SG_PROD~0"; g checkout -q --orphan t-orphan; g rm -rfq --cached . >/dev/null 2>&1; g clean -fdq; mk Dockerfile.o "FROM i@$(PX 3)\n" orphan; T_ORPHAN="$(g rev-parse HEAD)"; g checkout -q main
+mkdir -p "$SG/bin"
+cat >"$SG/bin/gh" <<'STUB'
+#!/usr/bin/env bash
+a="$*"
+O="$SG_O"
+rng() { sed -E 's#.*compare/([^ ?]+)\.\.\.([^ ?]+).*#\1 \2#' <<<"$a"; }
+status() { # <base> <head> by git, as the compare API names it
+  local b h; b="$(git -C "$O" rev-parse "$1")"; h="$(git -C "$O" rev-parse "$2")"
+  if [ "$b" = "$h" ]; then echo identical
+  elif git -C "$O" merge-base --is-ancestor "$b" "$h"; then echo ahead
+  elif git -C "$O" merge-base --is-ancestor "$h" "$b"; then echo behind
+  else echo diverged; fi
+}
+case "$a" in
+  *matching-refs/tags/v*) cat "$SG_TAGS" ;;
+  *matching-refs/heads/server/*) cat "$SG_BRANCHES" ;;
+  *git/ref/tags/prod-released*) printf '%s\n' "$SG_PROD" ;;
+  *git/ref/tags/dev-deployed*) printf '%s\n' "$SG_DEV" ;;
+  *git/ref/heads/server/*) printf "%s\n" "${SG_TIP_OVERRIDE:-$SG_TARGET}" ;;
+  *contents/*) f="$(sed -E "s#.*contents/([^?]+)\?ref=(.*)#\1#" <<<"$a")"; r="$(sed -E "s#.*contents/([^?]+)\?ref=(.*)#\2#" <<<"$a")"; git -C "$O" show "$r:$f" ;;
+  *Accept*compare/*) read -r x y <<<"$(rng)"; git -C "$O" diff "$x" "$y" ;;
+  *"'.commits[]"*|*".commits[]"*) read -r x y <<<"$(rng)"
+    for c in $(git -C "$O" rev-list --reverse "$x..$y"); do git -C "$O" log -1 --format=%B "$c" | tr '\n' ' '; echo; done ;;
+  *compare/*status*) read -r x y <<<"$(rng)"; status "$x" "$y" ;;
+  *check-runs*) c="$(sed -E 's#.*commits/([0-9a-f]+)/check-runs.*#\1#' <<<"$a")"; [ "$c" = "$SG_CI_BAD" ] || echo success ;;
+  *) exit 1 ;;
+esac
+STUB
+chmod +x "$SG/bin/gh"
+sgate() { # <version> <target> [extra env VAR=val ...]
+  local v="$1" t="$2"; shift 2
+  SG_OUT="$(
+    FAILED=0
+    step() { printf 'STEP %s\n' "$1"; }
+    ok() { printf 'OK %s\n' "$1"; }
+    refuse() { FAILED=1; printf 'REFUSE %s\n' "$1"; }
+    hint() { :; }
+    : >"$SG/gh-output"; export GITHUB_OUTPUT="$SG/gh-output"
+    export PATH="$SG/bin:$PATH" SG_TARGET="$t" SG_O="$O" SG_TAGS="$SG/tags" SG_BRANCHES="$SG/branches" SG_PROD SG_DEV SG_CI_BAD=''
+    # shellcheck disable=SC2163
+    for kv in "$@"; do export "$kv"; done
+    REPO=x/y VERSION="$v" TARGET_SHA="$t" server_release_gate
+    printf 'FAILED=%s\n' "$FAILED"
+  )"
+}
+printf 'v1.2.1\nv1.2.2\nv1.2.3-alpha.1\n' >"$SG/tags"
+printf 'v1.2.2-server.1\n' >"$SG/branches"
+sgate 1.2.2-server.1 "$T_PIN"
+if grep -qx 'FAILED=0' <<<"$SG_OUT" && grep -qF 'image pins only' <<<"$SG_OUT" && grep -qF 'dev serves it' <<<"$SG_OUT"; then pass 'production plus ONE picked pin commit passes on the real topology (landings between are ignored)'; else fail "pin pick refused: $SG_OUT"; fi
+if grep -qx "prod_sha=$SG_PROD" "$SG/gh-output"; then pass 'the gate hands the prod-released commit it judged to the job output (the deploy must find it as the host tag)'; else fail "no prod_sha output: $(cat "$SG/gh-output")"; fi
+sgate 1.2.2-server.1 "$T_FEATURE"
+if grep -qx 'FAILED=1' <<<"$SG_OUT" && grep -qF 'not an image-pin bump' <<<"$SG_OUT"; then pass 'a picked FEATURE commit makes the diff larger: refused'; else fail "feature pick passed: $SG_OUT"; fi
+sgate 1.2.2-server.1 "$T_MIXED"
+if grep -qx 'FAILED=1' <<<"$SG_OUT" && grep -qF 'not an image-pin bump' <<<"$SG_OUT"; then pass 'a pin bundled with a new service is larger: refused'; else fail "mixed pick passed: $SG_OUT"; fi
+sgate 1.2.2-server.1 "$T_PLAIN"
+if grep -qx 'FAILED=1' <<<"$SG_OUT" && grep -qF 'not a cherry-pick' <<<"$SG_OUT"; then pass 'a commit that is not a cherry-pick is refused'; else fail "plain commit passed: $SG_OUT"; fi
+sgate 1.2.2-server.1 "$T_ORPHAN"
+if grep -qx 'FAILED=1' <<<"$SG_OUT" && grep -qF 'is not ahead of' <<<"$SG_OUT"; then pass 'a target that does not descend from what production serves is refused'; else fail "orphan passed: $SG_OUT"; fi
+sgate 1.2.2-server.1 "$T_DOCKER"
+if grep -qx 'FAILED=1' <<<"$SG_OUT" && grep -qF 'not an image-pin bump' <<<"$SG_OUT"; then pass 'a Dockerfile base-digest pick is refused: it is a stable'; else fail "dockerfile pick passed: $SG_OUT"; fi
+sgate 1.2.2-server.1 "$T_DISHONEST"
+if grep -qx 'FAILED=1' <<<"$SG_OUT" && grep -qF 'dev never ran this image' <<<"$SG_OUT"; then pass 'a DISHONEST pick (a valid -x line, another digest) is refused by the content check'; else fail "dishonest pick passed: $SG_OUT"; fi
+sgate 1.2.2-server.1 "$T_ADMINER"
+if grep -qx 'FAILED=1' <<<"$SG_OUT" && grep -qF 'prod-only' <<<"$SG_OUT"; then pass 'a pin on an image dev does not run (adminer, prod-only) is refused: the trigger sends it to the stable issue'; else fail "prod-only pin passed: $SG_OUT"; fi
+sgate 1.2.2-server.1 "$T_MISMATCH"
+if grep -qx 'FAILED=1' <<<"$SG_OUT" && grep -qF 'mismatch' <<<"$SG_OUT"; then pass 'a pin whose digest differs from the one dev runs is refused (prod/dev mismatch)'; else fail "mismatch pin passed: $SG_OUT"; fi
+sgate 1.2.2-server.1 "$T_PIN" "SG_TIP_OVERRIDE=$F1"
+if grep -qx 'FAILED=1' <<<"$SG_OUT" && grep -qF 'is not the tip of server/v1.2.2-server.1' <<<"$SG_OUT"; then pass 'a target that is not the tip of the server branch is refused'; else fail "stale tip passed: $SG_OUT"; fi
+g tag v9.9.9 "$T_ORPHAN"
+printf 'v1.2.1\nv1.2.2\nv9.9.9\n' >"$SG/tags"
+sgate 9.9.9-server.1 "$T_PIN"
+if grep -qx 'FAILED=1' <<<"$SG_OUT" && grep -qF 'does not descend from v9.9.9' <<<"$SG_OUT"; then pass 'a production commit that does not descend from the stable tag is refused'; else fail "wrong stable passed: $SG_OUT"; fi
+printf 'v1.2.1\nv1.2.2\nv1.2.3-alpha.1\n' >"$SG/tags"
+sgate 1.2.2-server.1 "$T_PIN" "SG_CI_BAD=$P1"
+if grep -qx 'FAILED=1' <<<"$SG_OUT" && grep -qF "is 'absent' on the source" <<<"$SG_OUT"; then pass 'a source without a green CI passed is refused'; else fail "red source passed: $SG_OUT"; fi
+sgate 1.2.2-server.1 "$T_PIN" "SG_DEV=$(g rev-parse "$P1^")"
+if grep -qx 'FAILED=1' <<<"$SG_OUT" && grep -qF 'dev has not served this pin' <<<"$SG_OUT"; then pass 'a pin dev has not served is refused'; else fail "unserved pin passed: $SG_OUT"; fi
+printf 'v1.2.1\nv1.2.2\nv1.2.3\n' >"$SG/tags"
+sgate 1.2.2-server.1 "$T_PIN"
+if grep -qx 'FAILED=1' <<<"$SG_OUT" && grep -qF 'is a higher stable than 1.2.2' <<<"$SG_OUT"; then pass 'a server release of an older stable than the latest is refused (end to end)'; else fail "older stable passed: $SG_OUT"; fi
+printf 'v1.2.1\nv1.2.2\n' >"$SG/tags"; printf 'v1.2.2-server.1\nv1.2.2-server.2\n' >"$SG/branches"
+sgate 1.2.2-server.1 "$T_PIN"
+if grep -qx 'FAILED=1' <<<"$SG_OUT" && grep -qF 'already exists' <<<"$SG_OUT"; then pass 'a number below an existing branch is refused (end to end)'; else fail "stale number passed: $SG_OUT"; fi
+printf '' >"$SG/branches"
+sgate 1.2.2-server.1 "$T_PIN"
+if grep -qx 'FAILED=1' <<<"$SG_OUT"; then pass 'an unreadable (empty) branch list refuses, never permission'; else fail "empty list passed: $SG_OUT"; fi
+rm -rf "$SG"
 
 printf '\n'
 if [ "$FAIL" -ne 0 ]; then

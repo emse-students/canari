@@ -1,6 +1,7 @@
 import {
   KeystoreKeyUnavailableError,
   KeystorePromptDismissedError,
+  KeystoreReadFailedError,
   MlsSlotMoveUnfinishedError,
   MlsSlotOwnerUnrecordedError,
   MlsStateLoadUntypedError,
@@ -46,6 +47,15 @@ describe('mlsStateLoadErrorOf', () => {
     expect(typed).toBeInstanceOf(KeystorePromptDismissedError);
     expect(typed).not.toBeInstanceOf(KeystoreKeyUnavailableError);
     expect(typed.message).toBe('KEYSTORE_PROMPT_DISMISSED: dismissed');
+    expect(error).not.toHaveBeenCalled();
+  });
+
+  it('types a failed keystore read as KeystoreReadFailedError, never an empty keystore', () => {
+    const typed = mlsStateLoadErrorOf({ code: 'KEYSTORE_READ_FAILED', message: 'lockout' });
+    expect(typed).toBeInstanceOf(KeystoreReadFailedError);
+    expect(typed).not.toBeInstanceOf(KeystoreKeyUnavailableError);
+    expect(typed).not.toBeInstanceOf(KeystorePromptDismissedError);
+    expect(typed.message).toBe('KEYSTORE_READ_FAILED: lockout');
     expect(error).not.toHaveBeenCalled();
   });
 

@@ -18,6 +18,7 @@ import { showConfirm } from '$lib/stores/confirm.svelte';
 import { createStaleBuildRecovery, installStaleBuildRecovery } from '$lib/utils/staleBuild';
 import { installBootBenchDevTools, markBoot } from '$lib/mls-client/bootBenchmark';
 import { prefetchMlsWasmAtBoot } from '$lib/mls-client/wasmPrefetch';
+import { sessionStorageOrNull } from '$lib/utils/browserStorage';
 import { describeDeepLink } from '$lib/utils/logSanitize';
 import { installAppLinkClickHandler, isTauriRuntime } from '$lib/utils/openExternal';
 import { installConsoleIdTruncation } from '$lib/utils/logTruncate';
@@ -108,13 +109,7 @@ if (!isTauriRuntime()) {
     // The web build is served from the origin root (`paths.relative` is off for it).
     versionUrl: '/_app/version.json',
     fetchFn: (input, init) => window.fetch(input, init),
-    storage: (() => {
-      try {
-        return window.sessionStorage;
-      } catch {
-        return null;
-      }
-    })(),
+    storage: sessionStorageOrNull('staleBuild'),
     confirmReload: () =>
       showConfirm(m.update_stale_build_prompt(), {
         confirmLabel: m.common_reload_button(),
@@ -181,7 +176,8 @@ if (isTauriRuntime()) {
       // processing it again published the target twice: `[hooks] Processing URL` and
       // `[notifNav] deep link received`, twice per backgrounded tap (Mi 9T, 2026-10-01).
       onOpenUrl((urls) => {
-        if (urls[0]) deepLinkClaims.claim(urls[0]);
+        // Records only: the live intent is acted on at once, so the answer is not waited for.
+        if (urls[0]) void deepLinkClaims.claim(urls[0]);
         processUrls(urls);
       });
 
@@ -211,10 +207,10 @@ if (isTauriRuntime()) {
       const checkCurrentUrl = () => {
         const n = ++attempt;
         return getCurrent()
-          .then((urls) => {
+          .then(async (urls) => {
             if (!urls) return;
             const first = Array.isArray(urls) ? urls[0] : String(urls);
-            if (!deepLinkClaims.claim(first)) {
+            if (!(await deepLinkClaims.claim(first))) {
               // NOT AN ERROR - the guard doing its job. But it is the only thing that distinguishes
               // "the app ignored my link" from "the app already acted on it", and a WebView reload
               // makes the two look the same from outside.

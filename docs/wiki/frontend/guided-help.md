@@ -296,11 +296,14 @@ Pinned by `guideNews.test.ts` (version, derivation, the engine rules over made-u
 button gone, replay declared). Owed on hardware: the three hints and the Settings replay read on the
 Mi 9T and the iPhone 12.
 
+## What's new in 1.12.4
+
+The what's-new (`guides/whatsNew1124.ts`), replacing 1.12.3's. ONE id, `whats-new-1-12-4`, `news: true`, a centred
+"Quoi de neuf" summary on `/posts`, three one-line items: taking part in an event with a reminder, recurring events, and forms with several places and payment in two times. Pinned in `guides/whatsNew1124.test.ts`. 1.12.3's id stays on the allowlist for old clients (retirement rule below). `store/whats-new.txt` (`version: 1.12.4`) adds the Minesweeper stats, the moderation journal and the quick reply fix.
+
 ## What's new in 1.12.3
 
-The what's-new (`guides/whatsNew1123.ts`), replacing 1.12.2's. ONE id, `whats-new-1-12-3`, `news: true`, a centred
-"Quoi de neuf" summary on `/posts`, two one-line items: a downward drag closes the keyboard in a conversation, and the composer starts sentences with a capital. Pinned in `guides/whatsNew1123.test.ts`. 1.12.2's id stays on the allowlist for old clients (retirement
-rule below). `store/whats-new.txt` (`version: 1.12.3`) says more: the softer fade under the floating header and CanaQuiz keeping the screen awake. The VSS reporting scheme is left out until its entry is shown in the menu.
+The what's-new of 1.12.3 (retired by 1.12.4; `guides/whatsNew1123.ts` is gone), replacing 1.12.2's. ONE id, `whats-new-1-12-3`: a downward drag closes the keyboard in a conversation, and the composer starts sentences with a capital.
 
 ## What's new in 1.12.2
 
@@ -538,6 +541,19 @@ visit after the update, ahead of the contextual hints (one help per visit, so th
   does not parse: nobody, and an error line at boot** - a typo never widens it. Core-service logs
   what the variable resolved to once at boot (`[PROFILE_PHOTO_PROMPT]`). **The gate stays**: the
   limit is the owner's standing choice, not a rollout step.
+- **NOT OFFERED TO A PERSON MIGALLERY REFUSES (2026-12-26).** The invite opens MiGallery, so
+  `profilePhotoPromptEligible` is also `false` when the gallery's own door would stop the person
+  (`MigalleryAdmissionService`, core-service `platform/`): the Alumni gate rule of the handoff mint
+  (`alumniGateAdmits`, one implementation, `libs/contracts/alumni-access.json`) run over the person's
+  MiConnect facts, read through `MiconnectReaderClient` and only while MiConnect still binds that gate
+  in its recognised shape. Three answers: admitted, REFUSED (invite hidden, one `[PROFILE_PHOTO_PROMPT]`
+  line), UNKNOWN (facts unreadable, gate unrecognised, no MiConnect uuid: the invite is SHOWN and an
+  accusing error or warn line says why - never a guess from the promo). **The cache holds the facts,
+  not the verdict, and is keyed by durable state, no TTL:** the account's synced cursus, posts and
+  Alumni-link columns plus the creation instant of its newest session (a sign-in is what writes the
+  Alumni cotisant read at MiConnect). The verdict is recomputed against today's Paris date at each
+  call, so a window closing needs no expiry. An UNKNOWN answer is remembered under the same key too, so it is asked and logged once per key change, not once per app opening; an estate with no reader token (dev) says so once at startup and stays quiet; and a person whose reminder was already shown (the prompt is over) is never looked up. Not seen until the next sign-in: a group added at
+  MiConnect with no sign-in since; the cost is one invite late, never a locked door.
 - **The rule is one pure function**, `profilePhotoPromptStage` (`guides/profilePhotoPromptStage.ts`):
   no photo + never shown -> first; shown, under 30 days -> nothing; 30 days or more and still none
   -> reminder; reminder shown -> never; a photo, or no answer -> never. Each help's `eligible` asks

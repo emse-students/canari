@@ -26,8 +26,6 @@ function deps(over: Partial<CallAnswerUnlockFlowDeps> = {}): CallAnswerUnlockFlo
     why: 'cold start',
     nativeAnswerHeld: () => true,
     phone: true,
-    modeHint: () => 'on',
-    confirmModeLive: async () => 'on',
     deviceUnlockedAndActive: async () => true,
     keyHardwareHeld: async () => true,
     sessionIdle: () => true,
@@ -44,7 +42,6 @@ afterEach(() => {
 
 describe('decideCallAnswerUnlock - each refusal names its fact', () => {
   const open = {
-    mode: 'on',
     phone: true,
     nativeAnswerHeld: true,
     deviceUnlockedAndActive: true,
@@ -59,7 +56,6 @@ describe('decideCallAnswerUnlock - each refusal names its fact', () => {
   it.each([
     [{ nativeAnswerHeld: false }, 'no-native-answer'],
     [{ phone: false }, 'not-a-phone'],
-    [{ mode: 'off' as const }, 'switch-off'],
     [{ deviceUnlockedAndActive: false }, 'phone-locked'],
     [{ keyHardwareHeld: false }, 'key-not-hardware-held'],
     [{ sessionIdle: false }, 'session-busy'],
@@ -70,42 +66,16 @@ describe('decideCallAnswerUnlock - each refusal names its fact', () => {
 
 describe('openSessionForAnsweredCall', () => {
   it('an ordinary launch (no answer held) asks nothing and holds nothing', async () => {
-    const confirmModeLive = vi.fn(async () => 'on' as const);
+    const keyHardwareHeld = vi.fn(async () => true);
     const login = vi.fn(async () => true);
     const outcome = await openSessionForAnsweredCall(
-      deps({ nativeAnswerHeld: () => false, confirmModeLive, login })
+      deps({ nativeAnswerHeld: () => false, keyHardwareHeld, login })
     );
     expect(outcome).toBe('refused');
-    expect(confirmModeLive).not.toHaveBeenCalled();
+    expect(keyHardwareHeld).not.toHaveBeenCalled();
     expect(login).not.toHaveBeenCalled();
     expect(appLockHeldForCall()).toBe(false);
     expect(log).not.toHaveBeenCalled();
-  });
-
-  it('a switch this device heard as off costs nothing: no probe, no native read, the lock', async () => {
-    const confirmModeLive = vi.fn(async () => 'on' as const);
-    const deviceUnlockedAndActive = vi.fn(async () => true);
-    const login = vi.fn(async () => true);
-    const outcome = await openSessionForAnsweredCall(
-      deps({ modeHint: () => 'off', confirmModeLive, deviceUnlockedAndActive, login })
-    );
-    expect(outcome).toBe('refused');
-    expect(confirmModeLive).not.toHaveBeenCalled();
-    expect(deviceUnlockedAndActive).not.toHaveBeenCalled();
-    expect(login).not.toHaveBeenCalled();
-  });
-
-  it('a hint of on with a live answer of off (an emergency off): the lock, as before', async () => {
-    const login = vi.fn(async () => true);
-    const keyHardwareHeld = vi.fn(async () => true);
-    const outcome = await openSessionForAnsweredCall(
-      deps({ confirmModeLive: async () => 'off', login, keyHardwareHeld })
-    );
-    expect(outcome).toBe('refused');
-    expect(login).not.toHaveBeenCalled();
-    expect(keyHardwareHeld).not.toHaveBeenCalled();
-    expect(appLockHeldForCall()).toBe(false);
-    expect(log.mock.calls.map((c) => String(c[0])).join('\n')).toContain('switch-off');
   });
 
   it('a key that is not hardware-held has no unattended copy: the lock is asked', async () => {
@@ -117,35 +87,14 @@ describe('openSessionForAnsweredCall', () => {
     expect(login).not.toHaveBeenCalled();
   });
 
-  it('THE PHONE LOCKED (a background launch, a lock screen) never opens: no probe, the lock', async () => {
-    const confirmModeLive = vi.fn(async () => 'on' as const);
+  it('THE PHONE LOCKED (a background launch, a lock screen) never opens: no key read, the lock', async () => {
+    const keyHardwareHeld = vi.fn(async () => true);
     const login = vi.fn(async () => true);
     const outcome = await openSessionForAnsweredCall(
-      deps({ deviceUnlockedAndActive: async () => false, confirmModeLive, login })
+      deps({ deviceUnlockedAndActive: async () => false, keyHardwareHeld, login })
     );
     expect(outcome).toBe('refused');
-    expect(confirmModeLive).not.toHaveBeenCalled();
-    expect(login).not.toHaveBeenCalled();
-    expect(appLockHeldForCall()).toBe(false);
-    expect(log.mock.calls.map((c) => String(c[0])).join('\n')).toContain('phone-locked');
-  });
-
-  it('a phone LOCKED WHILE THE SWITCH WAS CONFIRMED never opens: read again before the hold', async () => {
-    let locked = false;
-    const deviceUnlockedAndActive = vi.fn(async () => !locked);
-    const login = vi.fn(async () => true);
-    const outcome = await openSessionForAnsweredCall(
-      deps({
-        deviceUnlockedAndActive,
-        confirmModeLive: async () => {
-          locked = true; // the person pressed the side button during the probe
-          return 'on';
-        },
-        login,
-      })
-    );
-    expect(outcome).toBe('refused');
-    expect(deviceUnlockedAndActive).toHaveBeenCalledTimes(2);
+    expect(keyHardwareHeld).not.toHaveBeenCalled();
     expect(login).not.toHaveBeenCalled();
     expect(appLockHeldForCall()).toBe(false);
     expect(log.mock.calls.map((c) => String(c[0])).join('\n')).toContain('phone-locked');
@@ -169,14 +118,14 @@ describe('openSessionForAnsweredCall', () => {
     expect(appLockHeldForCall()).toBe(false);
   });
 
-  it('a PIN typed while the switch was confirmed wins: refused, nothing held, no login', async () => {
+  it('a PIN typed while the key was read wins: refused, nothing held, no login', async () => {
     let pinSubmitted = false;
     const login = vi.fn(async () => true);
     const outcome = await openSessionForAnsweredCall(
       deps({
-        confirmModeLive: async () => {
-          pinSubmitted = true; // the person typed the PIN during the probe
-          return 'on';
+        keyHardwareHeld: async () => {
+          pinSubmitted = true; // the person typed the PIN during the key read
+          return true;
         },
         sessionIdle: () => !pinSubmitted,
         login,
@@ -188,26 +137,26 @@ describe('openSessionForAnsweredCall', () => {
     expect(log.mock.calls.map((c) => String(c[0])).join('\n')).toContain('session-busy');
   });
 
-  it('the web and the desktop never open before the lock, whatever the switch', async () => {
-    const confirmModeLive = vi.fn(async () => 'on' as const);
+  it('the web and the desktop never open before the lock', async () => {
+    const keyHardwareHeld = vi.fn(async () => true);
     const login = vi.fn(async () => true);
     const outcome = await openSessionForAnsweredCall(
-      deps({ phone: false, confirmModeLive, login })
+      deps({ phone: false, keyHardwareHeld, login })
     );
     expect(outcome).toBe('refused');
-    expect(confirmModeLive).not.toHaveBeenCalled();
+    expect(keyHardwareHeld).not.toHaveBeenCalled();
     expect(login).not.toHaveBeenCalled();
   });
 
-  it('an answer taken or expired while the switch was read is no answer', async () => {
+  it('an answer taken or expired while the key was read is no answer', async () => {
     let held = true;
     const login = vi.fn(async () => true);
     const outcome = await openSessionForAnsweredCall(
       deps({
         nativeAnswerHeld: () => held,
-        confirmModeLive: async () => {
+        keyHardwareHeld: async () => {
           held = false;
-          return 'on';
+          return true;
         },
         login,
       })

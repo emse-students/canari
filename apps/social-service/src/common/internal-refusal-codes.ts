@@ -38,6 +38,7 @@ export const INTERNAL_REFUSALS = {
   ],
   PROFILE_NOTIFICATION_REQUEST_REQUIRED: [400, 'requestId and requesterId are required'],
   SUCCESSOR_INVALID: [400, 'successor must be another live account id'],
+  ERASURE_PARAM_UNKNOWN: [400, 'the erasure call carries a parameter this service does not know'],
   IMAGE_UNCHECKABLE: [503, 'The image could not be checked, try again'],
   MEDIA_IDS_INVALID: [400, 'mediaIds must hold 1 to 50 ids'],
 } as const;

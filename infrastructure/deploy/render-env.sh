@@ -161,6 +161,26 @@ host_value() {
   fi
 }
 
+# A feature switch the lead sets as a GITHUB VARIABLE (`var:NAME` in the manifest), not a secret: the
+# value is no credential, and an environment variable of the `development` / `production` GitHub
+# environment is read AND changed from GitHub, where the host's .env belongs to the deploy account.
+# The BARE name is read in both estates (no DEV_ prefix): the environment scopes it, so a variable
+# set on `development` is invisible to production. Unset means off, and so does any word other than
+# `1` (the services read `=== '1'`), with a warning naming the key. Same safe-word rule as
+# host_value: a value is written into a line-based .env, so nothing else is carried.
+var_value() {
+  local key="$1" value
+  value="${!key-}"
+  if [[ "$value" =~ ^[A-Za-z0-9._:/-]{0,64}$ ]]; then
+    if [ -n "$value" ] && [ "$value" != "1" ]; then
+      printf '::warning::the GitHub variable %s is "%s": a switch is ON only when it is exactly 1, so this one is OFF\n' "$key" "$value" >&2
+    fi
+    printf '%s' "$value"
+  else
+    printf '::warning::the GitHub variable %s is not a plain word (a quote or a space?), dropped: the switch is OFF\n' "$key" >&2
+  fi
+}
+
 # ── Transforms ───────────────────────────────────────────────────────────────
 # .env is line-based, so a value carrying a newline would truncate the file at that point and every
 # key after it would be lost. Both transforms below exist for exactly that reason.
@@ -339,6 +359,7 @@ while IFS=$'\t' read -r key prod dev source note; do
     # (empty = off) stands. Only a plain KEY=value line is carried; anything else is ignored.
     value="$(host_value "$key")"
     ;;
+  var:*) value="$(var_value "${source#var:}")" ;;
   secret:*) value="$(transform_value "$key" "$(secret_value "${source#secret:}")")" ;;
   *)
     printf 'render-env: %s has an unknown SOURCE "%s"\n' "$key" "$source" >&2

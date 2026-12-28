@@ -33,6 +33,11 @@ const tauri = vi.hoisted(() => ({
    * mirror's, stamped `owner: "page"`, and a native line whose id the page holds is dropped.
    */
   mergeWrites: false,
+  /** Every `release_native_reply` the page asked, and whether the next ones fail. */
+  released: [] as Array<{ replyId: string; groupId: string }>,
+  failRelease: false,
+  /** Whether the runtime is Android: only there is a native line to release. */
+  android: true,
 }));
 
 const toast = vi.hoisted(() => ({ shown: [] as string[] }));
@@ -41,6 +46,10 @@ vi.mock('$lib/stores/toast.svelte', async (importOriginal) => ({
   showToast: (message: string) => void toast.shown.push(message),
 }));
 
+vi.mock('$lib/utils/appVersion', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$lib/utils/appVersion')>()),
+  isAndroidTauriRuntime: () => tauri.android,
+}));
 vi.mock('$lib/utils/openExternal', async (importOriginal) => ({
   ...(await importOriginal<typeof import('$lib/utils/openExternal')>()),
   isTauriRuntime: () => true,
@@ -79,6 +88,11 @@ vi.mock('@tauri-apps/api/core', () => ({
         tauri.mirror = [...native, ...page];
       }
       return tauri.unreadable;
+    }
+    if (cmd === 'release_native_reply') {
+      if (tauri.failRelease) throw new Error('no native side');
+      tauri.released.push(args as { replyId: string; groupId: string });
+      return true;
     }
     if (cmd === 'read_and_clear_outbox_sent') return [];
     return null;
@@ -197,6 +211,9 @@ beforeEach(() => {
   tauri.failReads = 0;
   tauri.failWrites = false;
   tauri.mergeWrites = false;
+  tauri.released = [];
+  tauri.failRelease = false;
+  tauri.android = true;
   toast.shown = [];
 });
 
@@ -228,6 +245,69 @@ describe('adoptOrphanedMirrorEntries - only the native lines', () => {
     const storage = makeStorage();
     expect(await adoptOrphanedMirrorEntries(storage, 'key', 'me')).toEqual(['native']);
     expect([...storage._queue.keys()]).toEqual(['native']);
+  });
+
+  // THE NATIVE PENDING LINE (mobile.md, "Android quick reply"): a quick reply the handler
+  // re-posted as pending, and the app then adopted, is "not sent yet" on its banner for good unless
+  // the page tells the native side it took the reply over.
+  describe('a quick reply the app takes over', () => {
+    it('tells the native side once the line is queued, never for a page line or a control frame', async () => {
+      tauri.mirror = [
+        line('reply'),
+        line('read-mark', { silent: true }),
+        line('settled', { owner: 'page' }),
+      ];
+      expect(await adoptOrphanedMirrorEntries(makeStorage(), 'key', 'me')).toEqual([
+        'reply',
+        'read-mark',
+      ]);
+      expect(tauri.released).toEqual([{ replyId: 'reply', groupId: 'g1' }]);
+    });
+
+    it("tells it for a line found already sent, which is the app's too", async () => {
+      tauri.mirror = [line('old')];
+      const storage = makeStorage();
+      storage._rows.set('old', {
+        id: 'old',
+        conversationId: 'g1',
+        senderId: 'me',
+        content: 'hello old',
+        timestamp: 1_000,
+        serverTimestamp: 2_000,
+      });
+      expect(await adoptOrphanedMirrorEntries(storage, 'key', 'me')).toEqual([]);
+      expect(tauri.released).toEqual([{ replyId: 'old', groupId: 'g1' }]);
+    });
+
+    it('asks again for a queued entry still native in the mirror (a page life died before telling)', async () => {
+      tauri.mirror = [line('earlier')];
+      await adoptOrphanedMirrorEntries(makeStorage([textEntry('earlier')]), 'key', 'me', {
+        hold: () => {},
+        release: () => {},
+      });
+      expect(tauri.released).toEqual([{ replyId: 'earlier', groupId: 'g1' }]);
+    });
+
+    it('asks nothing off Android, where no native line exists', async () => {
+      tauri.android = false;
+      tauri.mirror = [line('reply')];
+      expect(await adoptOrphanedMirrorEntries(makeStorage(), 'key', 'me')).toEqual(['reply']);
+      expect(tauri.released).toEqual([]);
+    });
+
+    it('tells nothing for a line it could not adopt (its conversation is not stored)', async () => {
+      tauri.mirror = [line('waiting', { groupId: 'g-unknown' })];
+      expect(await adoptOrphanedMirrorEntries(makeStorage(), 'key', 'me')).toEqual([]);
+      expect(tauri.released).toEqual([]);
+    });
+
+    it('survives a native side that cannot be told: the adoption stands', async () => {
+      tauri.failRelease = true;
+      tauri.mirror = [line('reply')];
+      const storage = makeStorage();
+      expect(await adoptOrphanedMirrorEntries(storage, 'key', 'me')).toEqual(['reply']);
+      expect(storage._queue.has('reply')).toBe(true);
+    });
   });
 
   // Review of #3929: a hold taken AFTER the queue write left a window where a flush sent a line a

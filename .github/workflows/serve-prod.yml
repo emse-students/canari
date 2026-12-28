@@ -1,7 +1,9 @@
 name: Serve the production estate
 
-# CALLED BY `release.yml` WHEN THE RELEASE IS STABLE AND BOTH STORES TOOK THE VERSION, AND BY
-# NOTHING ELSE.
+# CALLED BY `release.yml` IN TWO PLACES, AND BY NOTHING ELSE: `serve-prod` when the release is a STABLE and
+# BOTH STORES TOOK THE VERSION, and `serve-prod-server` for a SERVER-ONLY release (`vX.Y.Z-server.N`,
+# 2026-12-27), which has no store to wait for - it is production's own commit plus image pins, dispatched
+# from main (docs/wiki/cicd.md, "Server-only releases"). Everything below is the same deploy for both.
 #
 # ONE ESTATE, ONE FILE, NO PHASE (2026-09-07). This job used to live in `deploy.yml` behind
 # `inputs.phase == 'production' && inputs.prerelease == 'false'`, in a file called twice - so on
@@ -45,6 +47,17 @@ on:
           actually built. Handed down rather than re-derived.'
         required: true
         type: string
+      server_only:
+        description: 'A SERVER-ONLY release (vX.Y.Z-server.N): run `deploy-server-pins` (the pinned third-party
+          images, nothing else) INSTEAD of the stable''s `deploy-to-server`. `sha` is then the target tip.'
+        required: false
+        default: false
+        type: boolean
+      base_sha:
+        description: 'The `prod-released` the gate judged (server-only releases): the deploy refuses any other base'
+        required: false
+        default: ''
+        type: string
 
 concurrency:
   group: cd-deploy
@@ -76,8 +89,71 @@ jobs:
   # next session does not "restore" it by accident.
   # -----------------------------------------------------------------------------------------------
 
+  # A SERVER-ONLY RELEASE'S ESTATE (lead, 2026-12-27): THE PINNED THIRD-PARTY IMAGES, AND NOTHING ELSE.
+  # No build, no environment render, no tree reset, none of `deploy-environment.sh`: a branch whose tree is
+  # production's old one cannot run main's deploy library (the old env manifest would ask for secrets main no longer
+  # passes, and the tree would move while the containers did not). `server-release-deploy.sh` re-proves the base and
+  # the pin-only diff, compares the resolved compose configs, dumps postgres, pulls and recreates only the services
+  # whose pin changed, verifies each, runs the stable's post-checks and rolls back on any failure. Only then does
+  # `prod-released` move to the target. It lives HERE because only the estate workflows may name the deploy runner
+  # (no-self-hosted-ci.test.mjs), and in the same `cd-deploy` group as the stable's deploy: one writer on the host.
+  deploy-server-pins:
+    name: "Production estate (server-only: pinned images)"
+    if: inputs.server_only
+    runs-on: self-hosted
+    permissions:
+      contents: write
+      packages: read
+    environment:
+      name: production
+      url: https://canari.emse.fr
+    steps:
+      # MAIN'S SCRIPTS, never the target's: the checkout is the dispatch ref, sparse (only `.github/scripts`), and it
+      # keeps no credential in the repository's config.
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+
+      - name: Recreate the services whose pin changed
+        env:
+          TARGET_SHA: ${{ inputs.sha }}
+          PROD_SHA: ${{ inputs.base_sha }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          # The base is the one the GATE judged (GitHub's prod-released); the script refuses a host tag that differs.
+          bash .github/scripts/server-release-deploy.sh \
+            --path "$DEPLOY_PATH" \
+            --base "$PROD_SHA" \
+            --target "$TARGET_SHA" \
+            --tag "v${VERSION%%-*}" \
+            --registry "$REGISTRY" \
+            --image-prefix "$IMAGE_PREFIX"
+
+      # NO TOKEN IN THE URL OR IN ARGV: the credential travels in the environment of the one push
+      # (`GIT_CONFIG_*` = a one-shot `http.extraheader`), masked in the log. It is not in the process list or the
+      # remote config; it is still readable from this step's environment by the same account, which is the runner's.
+      - name: Record the released commit
+        env:
+          TARGET_SHA: ${{ inputs.sha }}
+          VERSION: ${{ inputs.version }}
+          REPO_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          B64="$(printf 'x-access-token:%s' "$REPO_TOKEN" | base64 | tr -d '\n')"
+          echo "::add-mask::$B64"
+          git -C "$DEPLOY_PATH" tag -f prod-released "$TARGET_SHA"
+          GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraheader GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $B64" \
+            git -C "$DEPLOY_PATH" push -f \
+            "https://github.com/${REPO}.git" refs/tags/prod-released
+          echo "prod-released -> ${TARGET_SHA} (v${VERSION})"
+
   deploy-to-server:
     name: Deploy to Production Server
+    if: ${{ !inputs.server_only }}
     runs-on: self-hosted
     permissions:
       # `write` only for the `prod-released` tag the last step moves - the deploy itself reads.
@@ -164,6 +240,11 @@ jobs:
           ACCESS_TOKEN_PUBLIC_KEY: ${{ secrets.ACCESS_TOKEN_PUBLIC_KEY }}
           ACCESS_TOKEN_SIGNING_KEY: ${{ secrets.ACCESS_TOKEN_SIGNING_KEY }}
           ACCESS_TOKEN_LEGACY_HS256_UNTIL: ${{ secrets.ACCESS_TOKEN_LEGACY_HS256_UNTIL }}
+          # The derived keys' OWN secrets, never JWT_SECRET (docs/wiki/access-token-keys.md).
+          CANAQUIZ_GUEST_TOKEN_SECRET: ${{ secrets.CANAQUIZ_GUEST_TOKEN_SECRET }}
+          MEDIA_ERASED_OWNER_SECRET: ${{ secrets.MEDIA_ERASED_OWNER_SECRET }}
+          USAGE_KEY_SECRET: ${{ secrets.USAGE_KEY_SECRET }}
+          VSS_WORK_SECRET: ${{ secrets.VSS_WORK_SECRET }}
           INTERNAL_SECRET: ${{ secrets.INTERNAL_SECRET }}
           SERVICE_ACCOUNT_USER_ID: ${{ secrets.SERVICE_ACCOUNT_USER_ID }}
           EXTERNAL_API_KEY: ${{ secrets.EXTERNAL_API_KEY }}
@@ -171,8 +252,6 @@ jobs:
           CERCLE_API_KEY: ${{ secrets.CERCLE_API_KEY }}
           # MiGallery's notice receiver (N1): unset, the route answers 404 (docs/wiki/migallery-notices.md).
           MIGALLERY_NOTICE_KEY: ${{ secrets.MIGALLERY_NOTICE_KEY }}
-          LYDIA_PROVIDER_TOKEN: ${{ secrets.LYDIA_PROVIDER_TOKEN }}
-          LYDIA_PROVIDER_PRIVATE_TOKEN: ${{ secrets.LYDIA_PROVIDER_PRIVATE_TOKEN }}
           LYDIA_KEY_ENCRYPTION_SECRET: ${{ secrets.LYDIA_KEY_ENCRYPTION_SECRET }}
           TIMETABLE_KEY_ENCRYPTION_SECRET: ${{ secrets.TIMETABLE_KEY_ENCRYPTION_SECRET }}
           LIVE_KEY_ENCRYPTION_SECRET: ${{ secrets.LIVE_KEY_ENCRYPTION_SECRET }}
@@ -219,6 +298,8 @@ jobs:
           GOOGLE_SAFE_BROWSING_API_KEY: ${{ secrets.GOOGLE_SAFE_BROWSING_API_KEY }}
           KLIPY_API_KEY: ${{ secrets.KLIPY_API_KEY }}
           ANDROID_APP_LINK_SHA256: ${{ secrets.ANDROID_APP_LINK_SHA256 }}
+          # A feature switch, a GitHub VARIABLE of this environment (var: row; unset = off), bare name in both estates.
+          PUSH_DEVICE_COMPOSED_TITLES: ${{ vars.PUSH_DEVICE_COMPOSED_TITLES }}
           CHANNELS_ENCRYPTION_SECRET: ${{ secrets.CHANNELS_ENCRYPTION_SECRET }}
           INTERNAL_SHARED_SECRET: ${{ secrets.INTERNAL_SHARED_SECRET }}
           CALL_ROOM_SECRET: ${{ secrets.CALL_ROOM_SECRET }}
@@ -426,6 +507,26 @@ jobs:
           . infrastructure/authentik/release-lib.sh
           bash infrastructure/authentik/apply-blueprints.sh apply 2>&1 | ak_redact_blueprint_output
 
+      # THE CAMPUS GRID IS PUSHED INTO MICONNECT HERE, NEVER EARLIER (WP-D1b, owner 2026-12-24). social-service
+      # pushes it once at start-up, but on the first deploy that carries the grid it starts BEFORE the
+      # blueprints above create the write flow `miconnect-grid-write` (404), and the blueprints then create
+      # the group `canari-campus-grid` EMPTY: sign-up would say "indisponibles" until an admin edited the
+      # grid. So, after the blueprints, this asks the running social-service to push NOW, and
+      # `campus-grid-drift.sh` then compares what MiConnect holds with the public grid: a difference fails
+      # the job BEFORE `prod-released` moves. One call and one comparison, no timer, no retry loop; both are
+      # idempotent. The same two commands are the repair after a MiConnect rebuilt from its blueprints
+      # (the admin's "publish again", and the morning drift report that names the gap).
+      # infrastructure/deploy/publish-campus-grid.sh; docs/wiki/infrastructure/authentik-blueprints.md.
+      # IF MICONNECT IS SLOW OR RESTARTING and this step fails: RERUN THE DEPLOY. The push is idempotent, so a rerun
+      # is the whole remedy and no step has to retry.
+      - name: Push the campus grid into MiConnect and check it landed
+        if: ${{ steps.miconnect-version.outputs.outcome != 'kept-newer' }}
+        working-directory: ${{ env.DEPLOY_PATH }}
+        run: |
+          set -euo pipefail
+          bash infrastructure/deploy/publish-campus-grid.sh --environment prod --path "$DEPLOY_PATH"
+          bash infrastructure/authentik/campus-grid-drift.sh https://canari-emse.fr/api/public/campus-grid
+
       # HEALTH CHECKED AFTER BOTH: the version and the configuration. The same checks the deploy
       # above ends on, changing nothing - a blueprint that broke sign-in fails here, before
       # `prod-released` moves.
@@ -449,9 +550,14 @@ jobs:
           REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
+          # NO TOKEN IN THE URL OR IN ARGV (process list, remote config): a one-shot `http.extraheader` carried by
+          # `GIT_CONFIG_*` in the environment of the push, masked in the log (still readable by the runner account itself).
+          B64="$(printf 'x-access-token:%s' "$REPO_TOKEN" | base64 | tr -d '\n')"
+          echo "::add-mask::$B64"
           git -C "$DEPLOY_PATH" tag -f prod-released "$INPUT_SHA"
-          git -C "$DEPLOY_PATH" push -f \
-            "https://x-access-token:${REPO_TOKEN}@github.com/${REPO}.git" \
+          GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraheader GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $B64" \
+            git -C "$DEPLOY_PATH" push -f \
+            "https://github.com/${REPO}.git" \
             refs/tags/prod-released
           echo "📌 prod-released -> ${INPUT_SHA} (v${INPUT_VERSION})"
 

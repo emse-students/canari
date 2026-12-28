@@ -114,10 +114,12 @@
   import { springTrap } from '$lib/minesweeper/trap';
   import {
     declareMinesweeperAchievement,
+    reportMinesweeperLoss,
     resendOwedDeclares,
     type AchievementEvent,
   } from '$lib/minesweeper/api';
   import { lossEvents, noteCellClick, safeCellsLeft } from '$lib/minesweeper/achievementEvents';
+  import { flagsPutBy, lossSummaryOf } from '$lib/minesweeper/lossSummary';
   import {
     createInputWitness,
     INPUT_EVENTS,
@@ -128,8 +130,24 @@
     scriptedInput,
     witnessDig,
   } from '$lib/minesweeper/trust';
+  import {
+    createPointerRecorder,
+    notePointer,
+    incoherentPointer,
+    pointerSampleOf,
+    pointerSignals,
+  } from '$lib/minesweeper/pointerSignals';
   import { AUDIT_EVERY_DIGS, boardTampered, watchDom } from '$lib/minesweeper/domAudit';
   import { m } from '$lib/paraglide/messages';
+  import {
+    clearInProgress,
+    loadInProgress,
+    restoreBoard,
+    saveInProgress,
+    snapshotGame,
+    type InProgressGame,
+  } from '$lib/minesweeper/inProgress';
+  import { startPaintWatch } from '$lib/minesweeper/paintWatch';
   import { describeApiRefusal, refusalStatus } from '$lib/utils/apiRefusal';
 
   interface Props {
@@ -260,6 +278,8 @@
    * back. Plain, not reactive: the template never reads it.
    */
   let moves: TimedMove[] = [];
+  /** Flags put on the board in this game (a flag on a hidden cell, the mines a chord flagged; lifts not subtracted): the loss summary's count. */
+  let flagsPut = 0;
   /**
    * What a RANKED game has shown of a cheat (`cheat.ts`): its pace, and the reveals the numbers could not have
    * told safe. A fresh one with every game; unranked games are not watched, nothing of them is submitted.
@@ -269,6 +289,8 @@
   let inputWitness = createInputWitness();
   /** The trusted presses of this game per pointer kind (`playContext.ts`), sent with a ranked win as context. */
   let pointerTally = createPointerTally();
+  /** How the trusted mouse moved this game (`pointerSignals.ts`), sent with a ranked win for the server to judge. */
+  let pointerRecorder = createPointerRecorder();
   /** The grid of cells, audited for anything the game did not draw (`domAudit.ts`). */
   let gridEl: HTMLElement | null = $state(null);
   /** Something other than the game drew on the board during this game: evidence for a moderator, never a verdict. */
@@ -391,10 +413,15 @@
     return moves.length === 0 ? 0 : Math.max(0, Math.round(performance.now() - startTimeMs));
   }
 
-  function startTimer() {
+  /** Epoch ms of the first dig, for the saved game's wall clock (`inProgress.ts`). */
+  let gameStartedAtMs = 0;
+
+  /** `alreadyMs` is the time a resumed game had already run, so the clock goes on from there. */
+  function startTimer(alreadyMs = 0) {
     stopTimer();
-    startTimeMs = performance.now();
-    elapsedMs = 0;
+    startTimeMs = performance.now() - alreadyMs;
+    gameStartedAtMs = Date.now() - alreadyMs;
+    elapsedMs = alreadyMs;
     timerHandle = setInterval(() => {
       elapsedMs = performance.now() - startTimeMs;
     }, 100);
@@ -418,9 +445,11 @@
     vp.stopGlide();
     clearLongPressTimer();
     moves = [];
+    flagsPut = 0;
     cheatWatch = createCheatWatch();
     inputWitness = createInputWitness();
     pointerTally = createPointerTally();
+    pointerRecorder = createPointerRecorder();
     domTampered = false;
     rankedDigs = 0;
     submitMessage = null;
@@ -450,7 +479,26 @@
     vp.centerView();
   }
 
+  /**
+   * A ranked game LEFT before its end (a new game asked while this one runs) is an abandon: its summary is sent like a
+   * loss's, so the player's own totals count it (owner, 2026-12-26). A game with no dig, or one the anti-cheat trapped,
+   * sends nothing.
+   */
+  function reportAbandon() {
+    if (!rankedMode || !challengeId || board.status !== 'playing' || !board.minesPlaced) return;
+    if (!moves.some((mv) => mv.type === 'reveal')) return;
+    console.debug('[minesweeper] ranked game abandoned, summary owed');
+    void reportMinesweeperLoss(
+      challengeId,
+      lossSummaryOf(board, flagsPut, moves[moves.length - 1]?.t ?? elapsedMs),
+      challengeUntil
+    );
+  }
+
   function newGame() {
+    reportAbandon();
+    const userId = currentUserId();
+    if (userId) clearInProgress(userId);
     startGame();
     void afterBoardChange();
   }
@@ -563,6 +611,7 @@
       dig(x, y);
       logGeneration();
       startTimer();
+      keepGame();
       // Board size is unchanged - keep the player's framed pan/zoom.
       await tick();
     } finally {
@@ -630,6 +679,7 @@
       domTampered,
       pointerType: dominantPointer(pointerTally) ?? undefined,
       deviceClass: deviceClass(),
+      pointerSignals: pointerSignals(pointerRecorder) ?? undefined,
     });
     submitPending = true;
     winRank = null;
@@ -659,6 +709,13 @@
       const reveals = moves.filter((mv) => mv.type === 'reveal').length;
       for (const event of lossEvents({ trapped: trapSprung, reveals, safeLeftBeforeDig }))
         void declareEvent(event, challengeId);
+      // A game the trap lost was not played by hand: it sends no summary, like it earns no loss medal.
+      if (!trapSprung)
+        void reportMinesweeperLoss(
+          challengeId,
+          lossSummaryOf(board, flagsPut, elapsedMs),
+          challengeUntil
+        );
     }
   }
 
@@ -708,6 +765,38 @@
     startGame();
     void afterBoardChange();
     const userId = currentUserId();
+    const saved = userId ? loadInProgress(userId, Date.now()) : null;
+    if (userId && saved) resumeGame(userId, saved);
+    // The witness of a white board: it speaks only when the screen stops repainting or the board's geometry is wrong.
+    const stopPaintWatch = startPaintWatch(
+      () => {
+        const layer = vp.layerEl;
+        if (!layer || !gridEl) return null;
+        return {
+          connected: layer.isConnected && gridEl.isConnected,
+          layerWidth: layer.offsetWidth,
+          layerHeight: layer.offsetHeight,
+          scale: vp.scale,
+          panX: vp.panX,
+          panY: vp.panY,
+          gridChildren: gridEl.children.length,
+          cells: board.cells.length,
+        };
+      },
+      () => ({
+        moves: moves.length,
+        status: board.status,
+        ranked: rankedMode,
+        scale: vp.scale,
+        domNodes: document.getElementsByTagName('*').length,
+      })
+    );
+    const onVisibility = () =>
+      console.debug('[minesweeper] page visibility', {
+        state: document.visibilityState,
+        moves: moves.length,
+      });
+    document.addEventListener('visibilitychange', onVisibility);
     // The browser's own input events, seen at the window before any handler: what a dig is judged against.
     const stopTrail = pointerTrail.attach();
     const seeInput = (e: Event) => {
@@ -717,6 +806,10 @@
       if (shape) {
         noteShape(inputWitness, trusted, shape);
         notePress(pointerTally, trusted, shape.type, shape.pointerType);
+      }
+      if (trusted) {
+        const sample = pointerSampleOf(e);
+        if (sample) notePointer(pointerRecorder, sample);
       }
     };
     for (const type of INPUT_EVENTS)
@@ -748,6 +841,8 @@
       stopTrail();
       stopSettled();
       stopDomWatch();
+      stopPaintWatch();
+      document.removeEventListener('visibilitychange', onVisibility);
       stopTimer();
       clearLongPressTimer();
       vp.dispose();
@@ -781,9 +876,57 @@
    */
   function commit() {
     board = { ...board };
+    keepGame();
     // The next move clears the bulb: what it lit was read from the board before it.
     hint = null;
     cellViews = syncCellViews(board.cells, cellViews).next;
+  }
+
+  /**
+   * Writes the game in progress after every move (`inProgress.ts`), and forgets it the moment the game ends: a white
+   * screen or a killed process then costs a reload, not the score. Nothing is written before the first dig has
+   * started the clock.
+   */
+  function keepGame() {
+    const userId = currentUserId();
+    if (!userId) return;
+    if (board.status !== 'playing') {
+      clearInProgress(userId);
+      return;
+    }
+    if (!board.minesPlaced || timerHandle === null || moves.length === 0) return;
+    saveInProgress(
+      userId,
+      snapshotGame(board, {
+        moves,
+        challengeId,
+        challengeUntil: challengeUntil ?? null,
+        rankedMode,
+        startedAtMs: gameStartedAtMs,
+        nowMs: Date.now(),
+      })
+    );
+  }
+
+  /** Puts a saved game back on screen and lets its clock run on, wall time included. */
+  function resumeGame(userId: string, saved: InProgressGame) {
+    const restored = restoreBoard(saved);
+    if (!restored) {
+      clearInProgress(userId);
+      return;
+    }
+    console.info('[minesweeper] resuming the game in progress', {
+      moves: saved.moves.length,
+      ranked: saved.rankedMode,
+    });
+    installBoard(restored);
+    moves = saved.moves.map((mv) => ({ ...mv }));
+    challengeId = saved.challengeId;
+    challengeUntil = saved.challengeUntil ?? undefined;
+    rankedMode = saved.rankedMode;
+    showModeModal = false;
+    startTimer(Math.max(Date.now() - saved.startedAtMs, moves[moves.length - 1]?.t ?? 0));
+    showToast(m.minesweeper_resumed(), 'info');
   }
 
   function clearLongPressTimer() {
@@ -815,7 +958,11 @@
       cheatWatch.moveCount >= GAME_PACE_MIN_MOVES &&
       revealCell(cloneBoard(board), index % board.width, Math.floor(index / board.width)).status ===
         'won';
-    if (cheatVerdict(cheatWatch, wins) === null && !scriptedInput(inputWitness)) return;
+    // A pointer that contradicts itself (`pointerSignals.ts`): pressure, hold time and fractions no mouse produces.
+    const incoherent = incoherentPointer(pointerRecorder);
+    if (incoherent) console.debug('[minesweeper] the pointer contradicts itself', { incoherent });
+    if (cheatVerdict(cheatWatch, wins) === null && !scriptedInput(inputWitness) && !incoherent)
+      return;
     if (springTrap(board, index)) {
       trapSprung = true;
       console.debug('[minesweeper] reveal settled', { index });
@@ -831,7 +978,9 @@
     safeLeftBeforeDig = safeCellsLeft(board);
     if (rankedMode && challengeId) guardRankedReveal(y * board.width + x, t);
     moves.push({ type: 'reveal', x, y, t });
+    const flagsBefore = board.flagCount;
     revealCell(board, x, y);
+    flagsPut += flagsPutBy(flagsBefore, board.flagCount);
     commit();
     handlePostMove();
   }
@@ -854,7 +1003,9 @@
     const t = moveTime();
     if (rankedMode && challengeId) watchMove(cheatWatch, t, x, y);
     moves.push({ type: 'flag', x, y, t });
+    const flagsBefore = board.flagCount;
     toggleFlag(board, x, y);
+    flagsPut += flagsPutBy(flagsBefore, board.flagCount);
     commit();
     handlePostMove();
   }

@@ -2138,6 +2138,8 @@ server (no member device has undelivered frames for it, nobody has posted in it 
 survivor), never by a clock. The cost is an alias-aware reader everywhere a conversation is read by
 id. What is left: [backlog](../backlog.d/conversations-dm-pairs-unread-sync-and-banners.md#p2---a-crossed-11-pair-what-the-1611-fix-left-owners-decision-of-2026-11-12).
 
+**Since #5363 (conservative trade):** a held duplicate next to an UNHELD one is no longer folded. Only held groups whose own MLS tree confirms the peer feed the rule above, so an unheld group the server lists as a 1:1 can neither survive nor cause a server delete of the real one; the pair stays two rows until the unheld one is held or retired. An empty local group list folds nothing.
+
 ##### The design of the one thread (2026-12-20, not built)
 
 Written so the build can be cut in slices; nothing below exists in code.
@@ -3524,7 +3526,7 @@ it is not that. On a phone this is a minute of an empty conversation.
 
 ## HEAL-repair lands on a coin flip: the measurement and the root cause (2026-09-08)
 
-**Built 2026-11-17** - see [the fix](#the-fix-the-walk-advances-on-an-answer-built-2026-11-17) below; the harness batch that confirms it is owed in [backlog](../backlog.d/history-reconciliation-graine-and-restored-history.md#p2---a-repair-ask-is-absorbed-by-another-devices-exchange-and-the-walk-never-reaches-the-holder-reading-of-2026-11-17-built-as-the-repair-walks-to-the-member-that-holds-the-messages). The row HEAL-repair and its `PASS` of 2026-09-06 were one draw of a three-sided coin (ten runs across three builds, 2026-09-08). Two candidate causes were refuted by A/B and are not to be re-opened without new evidence ([durable-rules](../durable-rules.md)).
+**Built 2026-11-17** - see [the fix](#the-fix-the-walk-advances-on-an-answer-built-2026-11-17) below; the harness batch that confirms it is owed in [backlog](../backlog.d/history-reconciliation-graine-and-restored-history.md#p2---a-repair-ask-is-absorbed-by-another-exchange-built-the-reading-is-owed). The row HEAL-repair and its `PASS` of 2026-09-06 were one draw of a three-sided coin (ten runs across three builds, 2026-09-08). Two candidate causes were refuted by A/B and are not to be re-opened without new evidence ([durable-rules](../durable-rules.md)).
 
 **What separates a healed run from a partial one is not the asking.** The cadence is identical: three asks about 33 s apart, `escalated: true` every time. The difference is whether any one is ANSWERED. Every PARTIAL run contains zero `[HISTORY_BUNDLE]` lines; every HEALED run contains exactly one, answering the LAST ask (172 ms after it in the sampled run), never the first.
 
@@ -3558,6 +3560,10 @@ Three earlier attempts to carry "this group is incomplete" across an exchange we
 **Mixed versions.** An older responder ignores `incomplete` and stays silent - the silence escalation still applies. An older asker never sends `incomplete`, so it never receives the new frame; an unknown system event is acked silently anyway.
 
 **Known costs, stated.** A device that ACCUSES frames falsely (the TAB-3b shape below) now walks the online membership once per evidence edge instead of asking once - bounded and logged at each step, but about 2·N_online·M decrypts per cold start where it used to be about M; the figures, the measurement owed and the candidate answers are in [backlog](../backlog.d/mls-joins-welcomes-and-the-add-lock.md#p2---a-device-that-accuses-frames-falsely-walks-the-whole-online-membership-at-every-cold-start-3762). And the 01:07 `same state` anomaly above is not explained by this fix: if a state key ever agrees falsely, the walk excludes a member that held the messages. The reading entry says what would show that.
+
+### The coalescing window is keyed by what this device lacks (built 2026-12-27)
+
+`recentlyAsked(groupId, now, incomplete)` in `historyReconcile.ts`: the window a probe reserves records whether that ask carried the unreadable-frame proof. An ask raised by an unreadable frame is NOT covered by the window of a plain ask (connection audit, a peer coming back, an exchange about another gap) - the answer to "have I already asked" for a gap this device owns can only be an exchange that was about it. A plain ask is covered by either window, and a proof-carrying ask replaces the plain window it overrides, so at most one extra ask goes out per plain window; expiry and the release paths are unchanged (no clock decides anything new). Test: `historyReconcile.test.ts`, "an ask for an unreadable frame is not absorbed by the window of a PLAIN ask". The harness `HEAL-repair` batch of ten on a pre-release is still owed.
 
 ## Open questions
 

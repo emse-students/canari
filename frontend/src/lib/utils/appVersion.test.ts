@@ -82,13 +82,9 @@ describe('parseServerVersionInfo', () => {
       minClientVersion: '1.0.0',
       maintenance: { enabled: true, message: 'Pause' },
       callsMode: 'off',
-      groupCallsMode: 'off',
       callRelay: 'none',
       livesMode: 'off',
       mailMode: 'off',
-      pushMode: 'full',
-      checkpointSkipMode: 'off',
-      callAnswerUnlockMode: 'off',
       presencePost: false,
       publishQueue: false,
       queuedWrites: false,
@@ -170,52 +166,27 @@ describe('parseServerVersionInfo', () => {
     expect(parseServerVersionInfo({ version: '1.2.3', lives })?.livesMode).toBe('off');
   });
 
-  it.each(['off', 'on'] as const)('reads the checkpoint-skip switch %s', (mode) => {
-    expect(
-      parseServerVersionInfo({ version: '1.2.3', checkpointSkip: { mode } })?.checkpointSkipMode
-    ).toBe(mode);
+  it('ignores the removed checkpointSkip and callAnswerUnlock fields a server still publishes (legacy shim)', () => {
+    const wire = {
+      version: '1.2.3',
+      checkpointSkip: { mode: 'on' },
+      callAnswerUnlock: { mode: 'on' },
+    };
+    const info = parseServerVersionInfo(wire);
+    expect(info).not.toHaveProperty('checkpointSkipMode');
+    expect(info).not.toHaveProperty('callAnswerUnlockMode');
+    expect(serverVersionInfoToWire(info!)).not.toHaveProperty('checkpointSkip');
+    expect(serverVersionInfoToWire(info!)).not.toHaveProperty('callAnswerUnlock');
   });
 
-  it.each([
-    ['absent (a server before the switch)', undefined],
-    ['not an object', 'on'],
-    ['an unknown value', { mode: 'ON' }],
-    ['a count instead of a mode', { mode: 100 }],
-  ])("reads the checkpoint skip as OFF when the field is %s - today's durability", (_n, raw) => {
-    expect(
-      parseServerVersionInfo({ version: '1.2.3', checkpointSkip: raw })?.checkpointSkipMode
-    ).toBe('off');
-  });
-
-  it.each(['off', 'on'] as const)('reads the call-answer switch %s', (mode) => {
-    expect(
-      parseServerVersionInfo({ version: '1.2.3', callAnswerUnlock: { mode } })?.callAnswerUnlockMode
-    ).toBe(mode);
-  });
-
-  it.each([
-    ['absent (a server before the switch)', undefined],
-    ['not an object', 'on'],
-    ['an unknown value', { mode: 'ON' }],
-    ['a boolean', { mode: true }],
-  ])("reads the call-answer switch as OFF when the field is %s - today's lock", (_n, raw) => {
-    expect(
-      parseServerVersionInfo({ version: '1.2.3', callAnswerUnlock: raw })?.callAnswerUnlockMode
-    ).toBe('off');
-  });
-
-  it('survives the cache round trip with the call-answer switch on', () => {
-    const info = parseServerVersionInfo({ version: '1.2.3', callAnswerUnlock: { mode: 'on' } });
-    const cached = JSON.parse(JSON.stringify(serverVersionInfoToWire(info!))) as unknown;
-    expect(parseServerVersionInfo(cached)).toEqual(info);
-    expect(info?.callAnswerUnlockMode).toBe('on');
-  });
-
-  it('survives the cache round trip with the checkpoint skip on', () => {
-    const info = parseServerVersionInfo({ version: '1.2.3', checkpointSkip: { mode: 'on' } });
-    const cached = JSON.parse(JSON.stringify(serverVersionInfoToWire(info!))) as unknown;
-    expect(parseServerVersionInfo(cached)).toEqual(info);
-    expect(info?.checkpointSkipMode).toBe('on');
+  it('ignores the removed calls.groupMode field a server still publishes (legacy shim)', () => {
+    const info = parseServerVersionInfo({
+      version: '1.2.3',
+      calls: { mode: 'audio', groupMode: 'mesh' },
+    });
+    expect(info).not.toHaveProperty('groupCallsMode');
+    expect(info?.callsMode).toBe('audio');
+    expect(serverVersionInfoToWire(info!).calls).not.toHaveProperty('groupMode');
   });
 
   it.each(['off', 'on'] as const)('survives the cache round trip with lives %s', (mode) => {
@@ -243,13 +214,9 @@ describe('buildAppVersionCheckResult', () => {
       minClientVersion: '0.0.0',
       maintenance: { enabled: false, message: null },
       callsMode: 'audio',
-      groupCallsMode: 'mesh',
       callRelay: 'none',
       livesMode: 'on',
       mailMode: 'off',
-      pushMode: 'full',
-      checkpointSkipMode: 'off',
-      callAnswerUnlockMode: 'off',
       presencePost: false,
       publishQueue: false,
       queuedWrites: false,
@@ -269,13 +236,9 @@ describe('buildAppVersionCheckResult', () => {
       minClientVersion: '99.99.99',
       maintenance: { enabled: false, message: null },
       callsMode: 'off',
-      groupCallsMode: 'off',
       callRelay: 'none',
       livesMode: 'off',
       mailMode: 'off',
-      pushMode: 'full',
-      checkpointSkipMode: 'off',
-      callAnswerUnlockMode: 'off',
       presencePost: false,
       publishQueue: false,
       queuedWrites: false,
@@ -290,10 +253,6 @@ describe('buildAppVersionCheckResult', () => {
 
   it('knows lives as closed before any server has answered', () => {
     expect(buildAppVersionCheckResult(null).livesMode).toBe('off');
-  });
-
-  it('knows the checkpoint skip as off before any server has answered', () => {
-    expect(buildAppVersionCheckResult(null).checkpointSkipMode).toBe('off');
   });
 
   it('claims no presence POST before any server has answered', () => {
@@ -350,13 +309,9 @@ describe('fetchServerAppVersionReliable', () => {
       minClientVersion: '1.0.0',
       maintenance: { enabled: false, message: null },
       callsMode: 'off',
-      groupCallsMode: 'off',
       callRelay: 'none',
       livesMode: 'off',
       mailMode: 'off',
-      pushMode: 'full',
-      checkpointSkipMode: 'off',
-      callAnswerUnlockMode: 'off',
       presencePost: false,
       publishQueue: false,
       queuedWrites: false,
@@ -532,49 +487,6 @@ describe('the mail switch of /api/version', () => {
     const cached = JSON.parse(JSON.stringify(serverVersionInfoToWire(info!))) as unknown;
     expect(parseServerVersionInfo(cached)).toEqual(info);
     expect(info?.mailMode).toBe('on');
-  });
-});
-
-describe('the push switch of /api/version (content-free push, reading 5)', () => {
-  it.each(['full', 'wake'] as const)('reads %s', (mode) => {
-    expect(parseServerVersionInfo({ version: '1.2.3', push: { mode } })?.pushMode).toBe(mode);
-  });
-  it.each([undefined, 'wake', { mode: 'WAKE' }, { mode: true }])(
-    'reads %j as full - the policy never claims less than the estate may send',
-    (raw) => {
-      expect(parseServerVersionInfo({ version: '1.2.3', push: raw })?.pushMode).toBe('full');
-    }
-  );
-  it('survives the cache round trip', () => {
-    const info = parseServerVersionInfo({ version: '1.2.3', push: { mode: 'wake' } });
-    const cached = JSON.parse(JSON.stringify(serverVersionInfoToWire(info!))) as unknown;
-    expect(parseServerVersionInfo(cached)).toEqual(info);
-    expect(info?.pushMode).toBe('wake');
-  });
-});
-
-describe('the group calls switch of /api/version (calls.groupMode)', () => {
-  it.each(['off', 'mesh'] as const)('reads %s', (mode) => {
-    expect(
-      parseServerVersionInfo({ version: '1.2.3', calls: { mode: 'audio_video', groupMode: mode } })
-        ?.groupCallsMode
-    ).toBe(mode);
-  });
-  it.each([undefined, 'mesh', { mode: 'audio' }, { groupMode: 'MESH' }, { groupMode: true }])(
-    'reads %j as CLOSED - a switch that cannot be read fails closed',
-    (raw) => {
-      expect(parseServerVersionInfo({ version: '1.2.3', calls: raw })?.groupCallsMode).toBe('off');
-    }
-  );
-  it('survives the cache round trip', () => {
-    const info = parseServerVersionInfo({
-      version: '1.2.3',
-      calls: { mode: 'audio', groupMode: 'mesh' },
-    });
-    const cached = JSON.parse(JSON.stringify(serverVersionInfoToWire(info!))) as unknown;
-    expect(parseServerVersionInfo(cached)).toEqual(info);
-    expect(info?.groupCallsMode).toBe('mesh');
-    expect(info?.callsMode).toBe('audio');
   });
 });
 

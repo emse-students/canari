@@ -187,8 +187,8 @@ fn the_summary_carries_every_axis_the_census_counts() {
     let c = m.key_package_census_at(at).expect("census");
     assert!(
         line.ends_with(&format!(
-            "{} mint instant(s), largest batch {}",
-            c.mint_instants, c.largest_batch
+            "{} mint instant(s), largest batch {}; {} without the kind type",
+            c.mint_instants, c.largest_batch, c.without_kind
         )),
         "the batch shape is what tells a wholesale remint from a top-up, and it is the half a \
          reader reaches for first; got: {line}"
@@ -215,4 +215,14 @@ fn the_summary_answers_about_the_instant_it_was_given() {
         "a hundred days past an 84-day lifetime, the whole store is reclaimable and the line must \
          say so; got: {horizon}"
     );
+}
+
+/// The load-time composition line names the pile even when the pile is not among its three heaviest
+/// parts, so a bounded pile is readable as a number rather than inferred from an omission.
+#[test]
+fn the_composition_line_always_states_the_key_package_count() {
+    let m = MlsManager::load_or_create("census-line", "dev1", None).expect("device");
+    m.generate_key_packages(7).expect("a pool of 7");
+    let line = m.state_composition_summary();
+    assert!(line.contains("7 key packages"), "line was: {line}");
 }

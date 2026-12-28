@@ -224,14 +224,15 @@ describe('the responses table, rendered', () => {
     expect(table().querySelector('tbody td[colspan]')).not.toBeNull();
   });
 
+  // On an ANONYMOUS form: a named form's panel always opens, it holds the manager's review (G-REVIEW).
   it('refuses to open a response that answered nothing', () => {
-    render([WHY], [submission({ answers: {} })]);
+    render([WHY], [submission({ answers: {} })], true, true);
     const control = table().querySelector('tbody button') as HTMLButtonElement;
     expect(control.disabled).toBe(true);
   });
 
   it('refuses to open a row whose panel would only repeat its own line', () => {
-    render([ASSO], [submission({ answers: { asso: 'o1' } })]);
+    render([ASSO], [submission({ answers: { asso: 'o1' } })], true, true);
     const control = table().querySelector('tbody button') as HTMLButtonElement;
     expect(control.disabled).toBe(true);
   });
@@ -303,7 +304,12 @@ describe('the responses table of a form that asks for a file', () => {
     openFirstPanel();
     const panel = table().querySelector('tbody td[colspan]')!;
     expect(panel.textContent).toContain(m.form_answer_file_deleted());
-    expect(panel.querySelector('button')).toBeNull();
+    // Nothing to download: the only buttons left are the manager's review controls.
+    expect(
+      [...panel.querySelectorAll('button')].filter(
+        (b) => !b.closest('[data-testid="answer-review"]')
+      )
+    ).toEqual([]);
     expect(document.body.textContent).not.toContain(FILE_ID);
   });
 });

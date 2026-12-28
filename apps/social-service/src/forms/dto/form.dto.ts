@@ -22,6 +22,8 @@ import {
   registerDecorator,
   ValidationOptions,
 } from 'class-validator';
+import { BoundedArray } from '../../common/loose-body';
+import { MAX_SEATS_PER_ANSWER } from '../seats-and-early-bird';
 import { Transform, Type } from 'class-transformer';
 import {
   FILE_RETENTION_MAX_DAYS,
@@ -50,6 +52,21 @@ import { ASKED_FIELDS, type AskedField } from '../guest-identity';
 import { noteKeyOwner } from '../answer-text';
 import { ANSWER_FORMATS } from '../answer-format';
 import { ACCOUNT_FIELDS, type AccountField } from '../respondent-identity';
+
+/**
+ * The array ceilings of a form DEFINITION body, one number each so the guard
+ * (`request-body-leaves.spec.ts`) can measure the worst case instead of calling the arrays
+ * unbounded. Each sits ABOVE the product rule the service refuses with a typed code
+ * (`FORM_TOO_MANY_QUESTIONS` at {@link FORM_MAX_QUESTIONS}, `FORM_GRID_TOO_MANY_ROWS` at
+ * {@link GRID_MAX_ROWS}), so the first refused form still reads its typed 400 and only an absurd body
+ * meets the pipe's generic one. Options have no product cap (a list of schools is one question), so
+ * theirs is a safety bound at four times what one answer may tick.
+ */
+export const FORM_ITEMS_BODY_MAX = 2 * FORM_MAX_QUESTIONS;
+export const FORM_ITEM_OPTIONS_BODY_MAX = 4 * ANSWER_MAX_SELECTIONS;
+export const FORM_ITEM_ROWS_BODY_MAX = 2 * GRID_MAX_ROWS;
+/** The payment methods a form accepts: `online` and `cash` today, a few more of headroom. */
+export const FORM_PAYMENT_METHODS_BODY_MAX = 10;
 
 /**
  * Validates that `answers` is a shallow Record of at most {@link FORM_MAX_QUESTIONS} keys whose
@@ -146,12 +163,14 @@ export class FormItemDto {
   type: string;
 
   @IsArray()
+  @ArrayMaxSize(FORM_ITEM_OPTIONS_BODY_MAX)
   @ValidateNested({ each: true })
   @Type(() => FormOptionDto)
   @IsOptional()
   options?: FormOptionDto[];
 
   @IsArray()
+  @ArrayMaxSize(FORM_ITEM_ROWS_BODY_MAX)
   @IsString({ each: true })
   @IsOptional()
   rows?: string[];
@@ -171,6 +190,15 @@ export class FormItemDto {
   @IsBoolean()
   @IsOptional()
   allowComment?: boolean;
+
+  /**
+   * A single-choice or drop-down question asks ONE option PER SEAT (a menu per guest,
+   * `guest-menu.ts`); its option quotas then count one place per guest. Absent or false: the whole
+   * party picks one option, as before. Dropped at save from any other type; refused with a price.
+   */
+  @IsBoolean()
+  @IsOptional()
+  quotaPerGuest?: boolean;
 
   /**
    * A SHORT TEXT question's format (`answer-format.ts`): `number`, `phone` or `email`; absent or
@@ -304,6 +332,37 @@ export class CreateFormDto {
   @Min(1)
   maxSubmissions?: number;
 
+  /** Seats one answer may take (1 = one, the default); capacity counts the sum (`seats-and-early-bird.ts`). */
+  @IsInt()
+  @IsOptional()
+  @Min(1)
+  @Max(10)
+  maxSeatsPerAnswer?: number;
+
+  /** The early-bird price ends at this instant; null clears it. Set with `earlyBirdPercent`. */
+  @IsOptional()
+  @IsDateString()
+  earlyBirdEndsAt?: string | null;
+
+  /** The early-bird discount on the whole answer total, 1 to 90; null clears it. */
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(90)
+  earlyBirdPercent?: number | null;
+
+  /** The deposit PER SEAT owed at the send, in cents (at least 50); null clears the plan. Set with `balanceDueAt`. */
+  @IsOptional()
+  @IsInt()
+  @Min(50)
+  @Max(1_000_000)
+  depositCents?: number | null;
+
+  /** The date before which the balance is asked; null clears the plan. Set with `depositCents`. */
+  @IsOptional()
+  @IsDateString()
+  balanceDueAt?: string | null;
+
   @IsDateString()
   @IsOptional()
   opensAt?: string;
@@ -321,11 +380,13 @@ export class CreateFormDto {
   requiresPayment?: boolean;
 
   @IsArray()
+  @ArrayMaxSize(FORM_PAYMENT_METHODS_BODY_MAX)
   @IsString({ each: true })
   @IsOptional()
   paymentMethods?: string[];
 
   @IsArray()
+  @ArrayMaxSize(FORM_ITEMS_BODY_MAX)
   @ValidateNested({ each: true })
   @Type(() => FormItemDto)
   items: FormItemDto[];
@@ -591,6 +652,15 @@ export class GuestFileClaimDto {
  * back (`FormsService.submit`).
  */
 export class GuestSubmitFormDto extends DeclaredIdentityDto {
+  /** The seats this answer takes (1 when absent), judged by `parseSeatsRequest`. */
+  @IsOptional()
+  seats?: number;
+
+  /** The other guests' names, one per extra seat, judged by `parseSeatsRequest`. */
+  @IsOptional()
+  @BoundedArray(MAX_SEATS_PER_ANSWER - 1)
+  seatNames?: string[];
+
   @IsValidAnswers()
   answers: Record<string, FormAnswerValue>;
 
@@ -700,6 +770,15 @@ export class SubmitFormDto extends DeclaredIdentityDto {
   @ArrayMaxSize(10)
   @IsString({ each: true })
   announcedFields?: string[];
+
+  /** The seats this answer takes (1 when absent), judged by `parseSeatsRequest`. */
+  @IsOptional()
+  seats?: number;
+
+  /** The other guests' names, one per extra seat, judged by `parseSeatsRequest`. */
+  @IsOptional()
+  @BoundedArray(MAX_SEATS_PER_ANSWER - 1)
+  seatNames?: string[];
 
   /**
    * THE MEMBER ASKED TO JOIN THE WAITING LIST (owner, 2026-11-23, `waitlist.ts`): sent by a page that

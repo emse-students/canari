@@ -19,4 +19,4 @@ The owner's media cache was ~900 MB and never shrank. He asked why the app does 
 - Only a member of the conversation holding the copy may do it. Two devices racing is idempotent. It is only possible while the tombstone exists (90 days after the purge); after that the media is gone for good.
 - With this, an evicted copy is safe once the server holds it again; a copy evicted while the server has purged it and never reopened within the tombstone window is lost, which the owner accepts.
 
-Build and tests: [the backlog entry](../../backlog.d/media-retention-reclaim-and-legacy.md#p2---a-media-reopened-after-its-retention-expiry-is-re-uploaded-from-the-device). Not in #4713.
+Built (not in #4713): [the re-upload](../../services/media-retention.md#re-upload-after-a-retention-purge). The trigger is the touch answer, not a 410, because a copy served from the cache never reaches the media route.

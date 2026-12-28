@@ -1,6 +1,6 @@
 <resources>
-    <string name="app_name">Canari</string>
-    <string name="main_activity_title">Canari</string>
+    <string name="app_name" translatable="false">Canari</string>
+    <string name="main_activity_title" translatable="false">Canari</string>
 
     <!-- Notification channels, as Android lists them in the app's notification settings. The name
          is a heading and the description the line under it, so both are read by the user. -->
@@ -48,8 +48,6 @@
     <string name="notif_action_call_unmute">Réactiver le micro</string>
     <string name="notif_channel_mentions_name">Mentions Canari</string>
     <string name="notif_channel_mentions_desc">Messages qui te mentionnent (@)</string>
-    <string name="notif_channel_reactions_name">Réactions à tes messages</string>
-    <string name="notif_channel_reactions_desc">Quand quelqu\'un réagit à un message que tu as écrit</string>
 
     <!-- Background sync (MlsBackgroundWorker): the first pair says the sync gave up and needs the
          app opened, the second is the ongoing notification while it runs. -->
@@ -187,6 +185,8 @@
     <string name="notif_social_admin_report_body">Un contenu ou une personne a été signalé.</string>
     <string name="notif_social_admin_alumni_duplicate_title">Doublon Alumni à rattacher</string>
     <string name="notif_social_admin_alumni_duplicate_body">Un compte créé par Alumni ressemble à un compte existant.</string>
+    <string name="notif_social_alumni_merge_done_title">Comptes rattachés</string>
+    <string name="notif_social_alumni_merge_done_body">Ton ancien compte a été rattaché à ton compte Alumni.</string>
     <string name="notif_social_community_nickname_report_title">Pseudo signalé</string>
     <string name="notif_social_community_nickname_report_body">Un pseudo a été signalé dans une de tes communautés.</string>
     <string name="notif_social_booking_cancelled_title">%1$s a annulé une réservation</string>

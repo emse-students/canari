@@ -4,14 +4,10 @@ import { deployedVersion } from '../platform/deployed-version';
 import { deployBuild } from '../platform/deploy-build';
 import { publicRetention, type PublicRetention } from '../platform/retention';
 import type {
-  CallAnswerUnlockMode,
   CallsMode,
-  CheckpointSkipMode,
   LivesMode,
   MailMode,
-  GroupCallsMode,
   CallRelay,
-  PushMode,
 } from '../platform/entities/platform-config.entity';
 
 export type AppVersionResponse = {
@@ -38,12 +34,12 @@ export type AppVersionResponse = {
   calls: {
     mode: CallsMode;
     /**
-     * The group calls switch (`platform_config.group_calls_mode`): `mesh` lets a group conversation
-     * call peer to peer (4 in audio, 3 in video). ENFORCED BY CHAT-DELIVERY-SERVICE at `initiate`
-     * (403 `GROUP_CALLS_DISABLED`); a client reads it to hide the control, and reads an absent or
-     * unknown value as `off`. `mode = off` still closes everything.
+     * LEGACY SHIM (docs/wiki/legacy-compatibility.md): the group calls switch was removed (2026-12-27),
+     * a group conversation always calls peer to peer (4 in audio, 3 in video), and every client up to
+     * `1.12.3` reads an absent or unknown value as `off` and hides the group call control. So it is
+     * published as the constant `mesh` until the floor passes the last client that reads it.
      */
-    groupMode: GroupCallsMode;
+    groupMode: 'mesh';
     /**
      * Which relay carries a group call (`platform_config.call_relay`, WP-GC4): `none` - the mesh,
      * refused past its cap; `call-service` - our SFU, from the start. ENFORCED BY
@@ -61,23 +57,21 @@ export type AppVersionResponse = {
     mode: LivesMode;
   };
   /**
-   * The server's switch for WP-CHECKPOINT-SKIP (`platform_config.checkpoint_skip_mode`): `on` lets a
-   * client leave the MLS checkpoint of a live receive-only drain to the next existing trigger, until
-   * its own count of unsaved receive generations is reached. NOTHING IS ENFORCED HERE - the
-   * checkpoint is the client's own durability - so a client that cannot read the field stays `off`.
+   * LEGACY SHIM (docs/wiki/legacy-compatibility.md): the checkpoint-skip switch was removed
+   * (2026-12-26), a receive-only drain always defers its checkpoint, and every client from the build
+   * that introduced it up reads an absent field as `off`. So it is published as the constant `on`
+   * until the floor passes the last client that reads it (`1.12.3`).
    */
   checkpointSkip: {
-    mode: CheckpointSkipMode;
+    mode: 'on';
   };
   /**
-   * The server's switch for answering a call without the app lock
-   * (`platform_config.call_answer_unlock_mode`, owner decision of 2026-12-05): `on` lets a phone
-   * join a call answered on its native ring before the PIN or the fingerprint, the messages and the
-   * feed held behind the keypad until it is passed. NOTHING IS ENFORCED HERE - the lock is the
-   * client's own screen - so a client that cannot read the field stays `off`.
+   * LEGACY SHIM, same fate: the call-answer-without-lock switch was removed (2026-12-26), a native
+   * answer always joins under the keypad, and an older phone reads an absent field as `off` (it
+   * would then wait for the app lock). Published as the constant `on`.
    */
   callAnswerUnlock: {
-    mode: CallAnswerUnlockMode;
+    mode: 'on';
   };
   /**
    * LEGACY SHIM (docs/wiki/legacy-compatibility.md): the live-replays switch was removed, replays are
@@ -97,15 +91,16 @@ export type AppVersionResponse = {
     mode: MailMode;
   };
   /**
-   * What an MLS push tells Google and Apple (`platform_config.push_mode`): `wake` sends a device
-   * whose binary declared it a content-free wake-up. ENFORCED BY CHAT-DELIVERY-SERVICE on every push;
-   * published here only so the privacy policy says what this estate does - the text a member reads
-   * is the switch's value, never a sentence shipped in a binary that the switch can outrun. A client
-   * reads an absent or unknown value as `full`, the description that never understates what Google
-   * and Apple see (docs/wiki/protocols/content-free-push.md).
+   * What a push tells Google and Apple: ALWAYS `wake` since 2026-12-24 (owner; there is no switch any
+   * more, docs/wiki/protocols/content-free-push.md section 12). The field is kept, constant, for the
+   * builds that read it (the privacy policy renders its text from it, and a client reads an absent
+   * value as `full`, the description that never understates what Google and Apple see).
+   *
+   * Removal condition: minClientVersion at or above the first stable whose privacy page no longer reads `push.mode` (WP-W7, target 1.12.4); then delete the field and its test.
+   * Dated row: docs/wiki/legacy-compatibility.md, "2026-12-25 - push.mode in /api/version".
    */
   push: {
-    mode: PushMode;
+    mode: 'wake';
   };
   /**
    * The retention durations in force, in days (`platform_config.retention_*`, migration 025). The
@@ -233,15 +228,15 @@ export class VersionService {
       },
       calls: {
         mode: platform.callsMode,
-        groupMode: platform.groupCallsMode,
+        groupMode: 'mesh',
         relay: platform.callRelay,
       },
       lives: { mode: platform.livesMode },
-      checkpointSkip: { mode: platform.checkpointSkipMode },
-      callAnswerUnlock: { mode: platform.callAnswerUnlockMode },
+      checkpointSkip: { mode: 'on' },
+      callAnswerUnlock: { mode: 'on' },
       liveReplays: { mode: 'on' },
       mail: { mode: platform.mailMode },
-      push: { mode: platform.pushMode },
+      push: { mode: 'wake' },
       retention: publicRetention(platform),
       oidcPkce: true,
       presencePost: true,

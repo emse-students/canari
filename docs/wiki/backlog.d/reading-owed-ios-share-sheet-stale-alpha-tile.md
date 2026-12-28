@@ -1,6 +1,10 @@
-## P2 - iOS reading, deferred: no "Canari Test Alpha" tile in the share sheet after Alpha signs out
+## P2 - Reading owed - iOS: no "Canari Test Alpha" tile in the share sheet after Alpha signs out
 
-target: 1.12.4
+target: 1.12.5
+deferred: 2026-12-27 owner-decision: owner, 2026-12-27, "Reporter encore a la 1.12.5" (not a regression).
+deferred: 2026-12-27 hardware-absent: the bench iPhone is not detected over USB, so no iOS reading can be taken.
+
+_2026-12-27: moved to `1.12.5` owner, 2026-12-27: "Reporter encore à la 1.12.5" (the bench iPhone is not detected). Not a regression._
 
 Deferred from 1.12.3 (owner, 2026-12-23): the bench iPhone was not reachable over USB; not a regression.
 

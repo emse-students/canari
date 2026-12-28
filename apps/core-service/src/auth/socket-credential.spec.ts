@@ -13,6 +13,10 @@ describe('socketCredentialsOf', () => {
     expect(socketCredentialsOf({ canari_ws_token: 'c' }, '/api/ws?token=q')).toEqual(['c', 'q']);
   });
 
+  it('reads the ticket query of a native socket that sends a ticket instead of a token', () => {
+    expect(socketCredentialsOf(undefined, '/api/ws?device_id=d&ticket=t')).toEqual(['t']);
+  });
+
   it('carries nothing for a request with neither', () => {
     expect(socketCredentialsOf({}, '/api/ws')).toEqual([]);
     expect(socketCredentialsOf(undefined, undefined)).toEqual([]);

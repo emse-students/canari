@@ -12,7 +12,9 @@ import { m } from '$lib/paraglide/messages';
 const api = vi.hoisted(() => ({
   getParticipationState: vi.fn(),
   joinEvent: vi.fn(),
+  joinSeries: vi.fn(),
   leaveEvent: vi.fn(),
+  leaveSeries: vi.fn(),
   setEventReminder: vi.fn(),
   listParticipants: vi.fn(),
 }));
@@ -37,7 +39,16 @@ const STATE = {
   canSeeList: false,
   over: false,
   linkedFormId: null,
+  occurrence: '',
+  sessions: null,
 };
+
+const SESSIONS = [
+  { key: 't1000', startsAt: '2027-01-04T17:00:00.000Z', count: 4, full: false, joined: false },
+  { key: 't2000', startsAt: '2027-01-11T17:00:00.000Z', count: 30, full: true, joined: false },
+  { key: 't3000', startsAt: '2027-01-18T17:00:00.000Z', count: 0, full: false, joined: false },
+];
+const SERIES = { ...STATE, occurrence: 't1000', sessions: SESSIONS };
 
 async function settle() {
   for (let i = 0; i < 6; i++) {
@@ -47,8 +58,11 @@ async function settle() {
   }
 }
 
-async function render() {
-  component = mount(EventParticipationPanel, { target: document.body, props: { eventId: 'ev-1' } });
+async function render(occurrence?: string) {
+  component = mount(EventParticipationPanel, {
+    target: document.body,
+    props: { eventId: 'ev-1', ...(occurrence !== undefined ? { occurrence } : {}) },
+  });
   await settle();
 }
 
@@ -139,5 +153,118 @@ describe('EventParticipationPanel', () => {
     await render();
     expect(q('[data-participation-join]')).toBeNull();
     expect(document.body.textContent).toContain(m.event_participation_over());
+  });
+
+  describe('a series: one registration per session, and the shortcut', () => {
+    it('asks about the session it was opened on, then follows the one the server resolved', async () => {
+      api.getParticipationState.mockResolvedValue(SERIES);
+      await render('t1000');
+      expect(api.getParticipationState).toHaveBeenCalledWith('ev-1', 't1000');
+      api.joinEvent.mockResolvedValue({ ...SERIES, joined: true, count: 5 });
+      q('[data-participation-join]')!.click();
+      await settle();
+      expect(api.joinEvent).toHaveBeenCalledWith('ev-1', 't1000');
+    });
+
+    it('opened with no session named, joins the session the server answered about, never a blank one', async () => {
+      api.getParticipationState.mockResolvedValue(SERIES);
+      await render();
+      expect(api.getParticipationState).toHaveBeenCalledWith('ev-1', '');
+      api.joinEvent.mockResolvedValue({ ...SERIES, joined: true });
+      q('[data-participation-join]')!.click();
+      await settle();
+      expect(api.joinEvent).toHaveBeenCalledWith('ev-1', 't1000');
+    });
+
+    it('draws the session picker only for a series with several sessions left', async () => {
+      api.getParticipationState.mockResolvedValue(STATE);
+      await render();
+      expect(q('#event-participation-session-ev-1')).toBeNull();
+      expect(q('[data-participation-series]')).toBeNull();
+      unmount(component!);
+      document.body.innerHTML = '';
+      api.getParticipationState.mockResolvedValue(SERIES);
+      await render('t1000');
+      expect(q('#event-participation-session-ev-1')).not.toBeNull();
+    });
+
+    it('"toutes les seances" joins every session in one call and says what stayed full', async () => {
+      api.getParticipationState.mockResolvedValue(SERIES);
+      api.joinSeries.mockResolvedValue({
+        sessions: 3,
+        joined: 2,
+        alreadyIn: 0,
+        full: 1,
+        state: {
+          ...SERIES,
+          joined: true,
+          sessions: SESSIONS.map((s) => ({ ...s, joined: !s.full })),
+        },
+      });
+      await render('t1000');
+      q('[data-participation-join-all]')!.click();
+      await settle();
+      expect(api.joinSeries).toHaveBeenCalledWith('ev-1', 't1000');
+      expect(q('[data-participation-notice]')!.textContent).toBe(
+        m.event_participation_series_partial({ full: 1 })
+      );
+      // Every open session is now taken: only the leave shortcut remains.
+      expect(q('[data-participation-join-all]')).toBeNull();
+      expect(q('[data-participation-leave-all]')).not.toBeNull();
+    });
+
+    it('leaves every upcoming session in one call', async () => {
+      const joined = {
+        ...SERIES,
+        joined: true,
+        sessions: SESSIONS.map((s) => ({ ...s, joined: true })),
+      };
+      api.getParticipationState.mockResolvedValue(joined);
+      api.leaveSeries.mockResolvedValue({ left: 3, state: SERIES });
+      await render('t1000');
+      expect(q('[data-participation-join-all]')).toBeNull();
+      q('[data-participation-leave-all]')!.click();
+      await settle();
+      expect(api.leaveSeries).toHaveBeenCalledWith('ev-1', 't1000');
+      expect(q('[data-participation-leave-all]')).toBeNull();
+      expect(q('[data-participation-join]')).not.toBeNull();
+    });
+
+    it('a session cancelled while the page is open: the refusal re-reads the default session, no error stays', async () => {
+      api.getParticipationState.mockResolvedValue(SERIES);
+      await render('t1000');
+      api.joinEvent.mockRejectedValue(
+        new SocialApiError('x', 'EVENT_PARTICIPATION_BAD_OCCURRENCE', 400)
+      );
+      api.getParticipationState.mockImplementation(async (_id: string, occ: string) => {
+        if (occ === 't1000')
+          throw new SocialApiError('x', 'EVENT_PARTICIPATION_BAD_OCCURRENCE', 400);
+        return { ...SERIES, occurrence: 't3000', sessions: SESSIONS.slice(1) };
+      });
+      q('[data-participation-join]')!.click();
+      await settle();
+      expect(api.getParticipationState).toHaveBeenLastCalledWith('ev-1', '');
+      expect(q('[data-event-participation]')).not.toBeNull();
+      api.joinEvent.mockResolvedValue({ ...SERIES, occurrence: 't3000', joined: true });
+      q('[data-participation-join]')!.click();
+      await settle();
+      expect(api.joinEvent).toHaveBeenLastCalledWith('ev-1', 't3000');
+    });
+
+    it('opened on a session that no longer exists, the panel follows the default one', async () => {
+      api.getParticipationState.mockImplementation(async (_id: string, occ: string) => {
+        if (occ === 't9') throw new SocialApiError('x', 'EVENT_PARTICIPATION_BAD_OCCURRENCE', 400);
+        return SERIES;
+      });
+      await render('t9');
+      expect(q('[data-event-participation]')).not.toBeNull();
+    });
+
+    it('draws no series shortcut for a single event', async () => {
+      api.getParticipationState.mockResolvedValue(STATE);
+      await render();
+      expect(q('[data-participation-join-all]')).toBeNull();
+      expect(q('[data-participation-leave-all]')).toBeNull();
+    });
   });
 });

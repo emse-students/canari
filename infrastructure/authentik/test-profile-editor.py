@@ -228,6 +228,79 @@ finally:
     User.objects.filter(username__startswith="miconnect-editor-reach").delete()
     Group.objects.filter(name__startswith="miconnect-editor-reach").delete()
 
+# THE CAMPUS GRID (WP-D1b, 85-campus-grid.yaml): Canari PUSHES its grid into the group `canari-campus-grid`
+# through the flow `miconnect-grid-write`, and the enrolment reads it from authentik's own database. What the
+# token must be able to do: write a well formed grid, and have it stored whole. What it must NOT: write
+# anything else, or reach the group by any other path.
+GRID_FLOW = "/api/v3/flows/executor/miconnect-grid-write/?query="
+grid_group = Group.objects.get(name="canari-campus-grid")
+GOOD_GRID = {
+    "campuses": [{"slug": "saint-etienne", "label": "Saint-Étienne"}, {"slug": "gardanne", "label": "Gardanne"}],
+    "formations": [
+        {"slug": "ICM", "label": "ICM", "campuses": ["saint-etienne"]},
+        {"slug": "ISMIN", "label": "ISMIN", "campuses": ["gardanne"]},
+        {"slug": "Autre", "label": "Autre", "campuses": ["saint-etienne", "gardanne"]},
+    ],
+}
+
+
+def push(grid, token=TOKEN):
+    """One grid write through the flow, as core-service sends it (a fresh client, the token, the prompt)."""
+    body = {"component": "ak-stage-prompt", "grid": grid if isinstance(grid, str) else json.dumps(grid)}
+    headers = {} if token is None else {"HTTP_AUTHORIZATION": f"Bearer {token}"}
+    answer = Client(HTTP_HOST="localhost").post(GRID_FLOW, data=json.dumps(body), content_type="application/json", **headers)
+    if answer.status_code != 200:
+        raise AssertionError(f"the grid flow answered {answer.status_code}, not 200")
+    return answer.json()
+
+
+before_grid = dict(grid_group.attributes or {})
+try:
+    check(written(push(GOOD_GRID)), "the flow writes a well formed grid")
+    grid_group.refresh_from_db()
+    check(grid_group.attributes.get("grid") == GOOD_GRID, "the grid is stored whole, as sent")
+    check(written(push(GOOD_GRID)), "the same grid twice is accepted (idempotent)")
+    grid_group.attributes = {"keep": "me", "grid": GOOD_GRID}
+    grid_group.save(update_fields=["attributes"])
+    check(written(push({**GOOD_GRID, "campuses": GOOD_GRID["campuses"][:1], "formations": [GOOD_GRID["formations"][0]]})), "a smaller grid replaces the stored one")
+    grid_group.refresh_from_db()
+    check(grid_group.attributes.get("keep") == "me" and len(grid_group.attributes["grid"]["campuses"]) == 1, "the write replaced the grid and kept the group's other attributes")
+
+    stored = dict(grid_group.attributes)
+    for grid, label in (
+        ({**GOOD_GRID, "extra": 1}, "a document with a key beyond {campuses, formations}"),
+        ({"campuses": GOOD_GRID["campuses"]}, "a document without formations"),
+        ({"campuses": [], "formations": []}, "an empty grid (it would blank the enrolment)"),
+        ({"campuses": [{"slug": "x", "label": "X", "position": 0}], "formations": [{"slug": "F", "label": "F", "campuses": ["x"]}]}, "a campus carrying a field the payload does not define"),
+        ({"campuses": [{"slug": "x"}], "formations": [{"slug": "F", "label": "F", "campuses": ["x"]}]}, "a campus without a label"),
+        ({"campuses": [{"slug": "1x", "label": "X"}], "formations": [{"slug": "F", "label": "F", "campuses": ["1x"]}]}, "a slug that is not a slug"),
+        ({"campuses": [{"slug": "x", "label": "X"}, {"slug": "x", "label": "Y"}], "formations": [{"slug": "F", "label": "F", "campuses": ["x"]}]}, "two campuses sharing a slug"),
+        ({"campuses": [{"slug": "x", "label": "X"}], "formations": [{"slug": "F", "label": "F", "campuses": ["mars"]}]}, "a formation attached to a campus that is not in the grid"),
+        ({"campuses": [{"slug": "x", "label": "X"}], "formations": [{"slug": "F", "label": "F", "campuses": "x"}]}, "a formation whose campuses are not a list"),
+        ({"campuses": [{"slug": "x", "label": "X" * 65}], "formations": [{"slug": "F", "label": "F", "campuses": ["x"]}]}, "a label of 65 characters"),
+        ({"campuses": [{"slug": "x", "label": "X" + chr(10)}], "formations": [{"slug": "F", "label": "F", "campuses": ["x"]}]}, "a label holding a newline"),
+        ({"campuses": [{"slug": "x", "label": "X"}], "formations": [{"slug": "F", "label": "F", "campuses": ["x"]}], "pad": "x" * 17000}, "a document over 16 KiB"),
+        ("not json", "a document that is not JSON"),
+        ('{"campuses": NaN, "formations": []}', "a document holding NaN"),
+        ([GOOD_GRID], "a document that is a list"),
+    ):
+        check(refused(push(grid)), f"the grid flow refuses {label}")
+    grid_group.refresh_from_db()
+    check(dict(grid_group.attributes) == stored, "no refused grid write changed the group")
+    anonymous_grid = push({**GOOD_GRID, "campuses": GOOD_GRID["campuses"][:1], "formations": [GOOD_GRID["formations"][0]]}, token=None)
+    check(anonymous_grid.get("component") == "ak-stage-access-denied", f"a request with no token may NOT run the grid flow (got {anonymous_grid.get('component')})")
+    grid_group.refresh_from_db()
+    check(dict(grid_group.attributes) == stored, "the anonymous request wrote nothing")
+    # The role gained nothing: the group is reachable by the flow alone.
+    patched = call("patch", f"/api/v3/core/groups/{grid_group.pk}/", {"attributes": {"grid": {}}})
+    check(patched.status_code in (403, 404), f"the editor may NOT PATCH the grid group (got {patched.status_code})")
+    deleted = call("delete", f"/api/v3/core/groups/{grid_group.pk}/")
+    check(deleted.status_code in (403, 404) and Group.objects.filter(pk=grid_group.pk).exists(), f"the editor may NOT delete the grid group (got {deleted.status_code})")
+finally:
+    grid_group.refresh_from_db()
+    grid_group.attributes = before_grid
+    grid_group.save(update_fields=["attributes"])
+
 # THE MARK (D47, D48). A CAS account (the target) and an `alumni-` account the Alumni source created
 # for the same person (the duplicate). What core-service does: read both accounts' connections, then
 # write the mark on the duplicate through the flow - the merge itself is authentik's, at the next

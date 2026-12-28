@@ -352,6 +352,14 @@ export interface Conversation {
    */
   awaitingAdmission?: boolean;
   /**
+   * THE DURABLE FACT "this row was created as a neutral placeholder" (the Welcome's early row, a push
+   * placeholder for a held group): written only where such a row is created, cleared the moment any
+   * group evidence lands (the Welcome resolving it, a name statement, a member notice). Promotion of a
+   * row to a DM from the server's flag is allowed ONLY for a row carrying it (`lacksEvidenceOfGroup`), see `ConversationMeta.neutralPlaceholder`.
+   * A row from before the field has none, so it is never promoted - the safe direction.
+   */
+  neutralPlaceholder?: true;
+  /**
    * Unix-ms timestamp of the most recent message in this conversation.
    * Updated on every addMessageToChat / batchAddMessages call so the sidebar
    * can sort correctly even when `messages[]` is still empty (startup stubs).

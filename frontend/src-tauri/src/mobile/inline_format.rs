@@ -19,7 +19,7 @@ fn is_word(c: Option<char>) -> bool {
 }
 
 fn is_space(c: Option<char>) -> bool {
-    c.map_or(true, char::is_whitespace)
+    c.is_none_or(char::is_whitespace)
 }
 
 /// Trailing punctuation pasted after a URL goes; a closing bracket goes only when unbalanced.

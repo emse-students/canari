@@ -7,6 +7,64 @@ export const LONG_TASK_REPORT_MS = 250;
 export interface LongTaskEntry {
   startTime: number;
   duration: number;
+  /** Present on `long-animation-frame` entries only: the scripts that ran in the frame. */
+  scripts?: FrameScript[];
+  /** `long-animation-frame` only: when the render step began (ms since the page began). */
+  renderStart?: number;
+  /** `long-animation-frame` only: when style and layout began (ms since the page began). */
+  styleAndLayoutStart?: number;
+}
+
+/** One script of a long animation frame (the fields the Chromium entry carries, all optional). */
+interface FrameScript {
+  duration: number;
+  sourceURL?: string;
+  sourceFunctionName?: string;
+  invoker?: string;
+  /** Character offset in the source: names the function in a minified chunk that has no name. */
+  sourceCharPosition?: number;
+}
+
+/** How many of a slow frame's scripts are named, longest first. */
+const FRAME_CULPRITS_SHOWN = 3;
+
+/** Names the longest scripts of a slow frame, so the log says WHAT ran and not only how long. */
+function describeFrameScripts(scripts: FrameScript[] | undefined): string {
+  if (!scripts || scripts.length === 0) return 'no script attributed (layout, paint or style work)';
+  return [...scripts]
+    .sort((a, b) => b.duration - a.duration)
+    .slice(0, FRAME_CULPRITS_SHOWN)
+    .map((s) => {
+      const file = (s.sourceURL ?? '').split('/').pop()?.split('?')[0] || 'inline';
+      const fn = s.sourceFunctionName || s.invoker || 'anonymous';
+      const at =
+        typeof s.sourceCharPosition === 'number' && s.sourceCharPosition >= 0
+          ? `:${s.sourceCharPosition}`
+          : '';
+      return `${fn} in ${file}${at} ${Math.round(s.duration)} ms`;
+    })
+    .join('; ');
+}
+
+/**
+ * Splits a slow frame into script, render and style-and-layout time, so the log says WHICH phase held
+ * the page and a frame with no script attributed is no longer a dead end. Empty when the browser gave
+ * no phase marks (the split is only ever stated, never guessed).
+ */
+export function describeFramePhases(e: LongTaskEntry): string {
+  const scriptMs = (e.scripts ?? []).reduce((sum, s) => sum + s.duration, 0);
+  const end = e.startTime + e.duration;
+  const render = e.renderStart;
+  const layout = e.styleAndLayoutStart;
+  if (typeof render !== 'number' || typeof layout !== 'number' || render <= 0 || layout < render) {
+    return '';
+  }
+  const parts = [
+    `scripts ${Math.round(scriptMs)} ms`,
+    `render ${Math.round(layout - render)} ms`,
+    `style and layout ${Math.round(Math.max(0, end - layout))} ms`,
+  ];
+  return ` [${parts.join(', ')}]`;
 }
 
 /**
@@ -22,35 +80,71 @@ export interface LongTaskEntry {
  * @returns a function that stops the watch.
  */
 export function watchLongTasks(
-  observe: (cb: (entries: LongTaskEntry[]) => void) => (() => void) | null = observeBrowserLongTasks
+  observe: (
+    cb: (entries: LongTaskEntry[]) => void
+  ) => (() => void) | null = observeBrowserLongTasks,
+  observeFrames: (
+    cb: (entries: LongTaskEntry[]) => void
+  ) => (() => void) | null = observeBrowserLongFrames
 ): () => void {
   Log.d('LONGTASK', 'watching main-thread stalls');
-  const stop = observe((entries) => {
+  // WHY frames first: a long animation frame (Chromium 123+) contains every long task and also names
+  // WHICH script ran, so where it exists it is the ONLY reporter (one line per stall, never two).
+  const stopFrames = observeFrames((entries) => {
     for (const e of entries) {
       if (e.duration < LONG_TASK_REPORT_MS) continue;
       Log.i(
         'LONGTASK',
-        `main thread busy ${Math.round(e.duration)} ms, from ${Math.round(e.startTime)} ms after the page began`
+        `slow frame ${Math.round(e.duration)} ms, from ${Math.round(e.startTime)} ms: ${describeFrameScripts(e.scripts)}${describeFramePhases(e)}`
       );
     }
   });
-  if (!stop) {
+  // Where frames are unsupported (WebKit, Firefox) the long-task observer reports instead.
+  const stop = stopFrames
+    ? null
+    : observe((entries) => {
+        for (const e of entries) {
+          if (e.duration < LONG_TASK_REPORT_MS) continue;
+          Log.i(
+            'LONGTASK',
+            `main thread busy ${Math.round(e.duration)} ms, from ${Math.round(e.startTime)} ms after the page began`
+          );
+        }
+      });
+  if (!stop && !stopFrames) {
     Log.d('LONGTASK', 'the Long Tasks API is not available here - no stall is reported');
     return () => {};
   }
-  return stop;
+  return () => {
+    stop?.();
+    stopFrames?.();
+  };
 }
 
 /** The browser's `longtask` observer, or `null` where it does not exist. */
 function observeBrowserLongTasks(cb: (entries: LongTaskEntry[]) => void): (() => void) | null {
+  return observeEntryType('longtask', cb);
+}
+
+/** The browser's `long-animation-frame` observer (script attribution), or `null` where it does not exist. */
+function observeBrowserLongFrames(cb: (entries: LongTaskEntry[]) => void): (() => void) | null {
+  return observeEntryType('long-animation-frame', cb);
+}
+
+function observeEntryType(
+  type: string,
+  cb: (entries: LongTaskEntry[]) => void
+): (() => void) | null {
   if (typeof PerformanceObserver === 'undefined') return null;
-  if (!PerformanceObserver.supportedEntryTypes?.includes('longtask')) return null;
+  if (!PerformanceObserver.supportedEntryTypes?.includes(type)) return null;
   try {
-    const observer = new PerformanceObserver((list) => cb(list.getEntries()));
-    observer.observe({ type: 'longtask', buffered: true });
+    const observer = new PerformanceObserver((list) =>
+      cb(list.getEntries() as unknown as LongTaskEntry[])
+    );
+    observer.observe({ type, buffered: true });
     return () => observer.disconnect();
   } catch (e) {
-    Log.i('LONGTASK', `the observer could not start: ${String(e)}`);
+    Log.i('LONGTASK', `the ${type} observer could not start: ${String(e)}`);
     return null;
   }
 }

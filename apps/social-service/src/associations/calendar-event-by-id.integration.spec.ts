@@ -32,6 +32,7 @@ import { Form } from '../forms/entities/form.entity';
 import { Submission } from '../forms/entities/submission.entity';
 import { FormSeatHold } from '../forms/entities/form-seat-hold.entity';
 import { createPostNotificationsTable } from '../posts/post-notifications.it-schema';
+import { testGridService } from '../grid/grid.fixture';
 
 const URL = process.env.SOCIAL_IT_DATABASE_URL;
 const maybe = URL ? describe : describe.skip;
@@ -110,7 +111,14 @@ maybe('one agenda event by id against PostgreSQL', () => {
         [id, name, name.toLowerCase().replace(/ /g, '-')]
       );
     }
-    for (const file of ['071_spaces.sql', '078_read_grants.sql', '132_read_grant_readers.sql']) {
+    // 249 and 250 are the tables every agenda read asks (the registration marker), as production has them.
+    for (const file of [
+      '071_spaces.sql',
+      '078_read_grants.sql',
+      '132_read_grant_readers.sql',
+      '249_calendar_event_recurrence.sql',
+      '250_event_participation.sql',
+    ]) {
       await q(migration(file));
     }
     // 071 gave every association (ICM, saint-etienne); G is the whole Gardanne campus.
@@ -182,7 +190,16 @@ maybe('one agenda event by id against PostgreSQL', () => {
       none,
       { enabled: () => false, tell: async () => 0 } as never
     );
-    controller = new AssociationsController(service, none, none, none, none, none, none);
+    controller = new AssociationsController(
+      service,
+      none,
+      none,
+      none,
+      none,
+      none,
+      none,
+      testGridService()
+    );
   });
 
   afterAll(async () => {

@@ -80,6 +80,18 @@ describe('biometric login pulls the key into the session', () => {
     expect(block).not.toContain('deviceKeyB64 = sessionKey');
   });
 
+  it('a failed keystore read is its own login code, so `keystore_empty` is only a real empty keystore', () => {
+    const src = read('../composables/session/sessionAuth.ts');
+    const readFailed = src.indexOf('isKeystoreReadFailed(reason)');
+    const empty = src.indexOf('isKeystoreKeyUnavailable(reason)');
+    expect(readFailed).toBeGreaterThan(-1);
+    // The lockout branch is tested BEFORE the empty one and throws its own code.
+    expect(readFailed).toBeLessThan(empty);
+    const branch = src.slice(readFailed, empty);
+    expect(branch).toContain("new LoginFailure('keystore_read_failed'");
+    expect(branch).not.toContain("'keystore_empty'");
+  });
+
   it('fails the login rather than continuing with no key', () => {
     // Continuing means a whole session whose messages are never persisted, with nothing in the
     // log. Failing sends the user to the PIN modal, which derives a working key.
@@ -104,5 +116,32 @@ describe('the biometric entry point clears the login guard', () => {
     expect(preceding.slice(lastRelease).replace(/\/\/[^\n]*\n|\s/g, '')).toBe(
       'globalSession.isLoginInProgress=false;await'
     );
+  });
+});
+
+describe('the biometric sheet read answers only on a TERMINAL callback', () => {
+  // A failed finger keeps the system sheet open. Rejecting there reached Rust as an absent key,
+  // which the login called `keystore_empty` and answered with the PIN keypad, over a sheet that then
+  // succeeded (owner's Android log, 2026-12-25, 1.12.3). Native code is proven by compiling, so the
+  // JVM test (`SheetReadTest`) pins the decision and this pins that the plugin routes through it.
+  const plugin = read(
+    '../../../src-tauri/patches/tauri-plugin-keystore/android/src/main/java/KeystorePlugin.kt'
+  );
+  const getKeyBytes = plugin.slice(
+    plugin.indexOf('fun getKeyBytes(invoke: Invoke)'),
+    plugin.indexOf('fun getKeyBytesUnattended(invoke: Invoke)')
+  );
+  const onFailed = getKeyBytes.slice(getKeyBytes.indexOf('override fun onAuthenticationFailed()'));
+
+  it('does not reject from onAuthenticationFailed', () => {
+    expect(onFailed.length).toBeGreaterThan(0);
+    expect(onFailed).not.toContain('invoke.reject');
+    expect(onFailed).not.toContain('invoke.resolve');
+    expect(onFailed).toContain('sheet.onFailedAttempt()');
+  });
+
+  it('routes the terminal callbacks through SheetRead', () => {
+    expect(getKeyBytes).toContain('sheet.onSucceeded()');
+    expect(getKeyBytes).toContain('sheet.onError(errorCode)');
   });
 });

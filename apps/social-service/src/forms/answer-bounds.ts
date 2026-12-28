@@ -95,7 +95,7 @@ export const FORM_ANSWER_PAID = 'FORM_ANSWER_PAID';
  */
 export const FORM_BLOCK_INVALID = 'FORM_BLOCK_INVALID';
 /** The payment statuses of an answer whose money was received and kept: it is never deleted. */
-export const PAID_SUBMISSION_STATUSES = ['paid', 'paid_over_capacity'] as const;
+export const PAID_SUBMISSION_STATUSES = ['paid', 'paid_deposit', 'paid_over_capacity'] as const;
 
 /** The characters of a question's label (or a block's heading or caption) in the editor payload. */
 export const FORM_ITEM_LABEL_MAX_LENGTH = 500;

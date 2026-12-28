@@ -10,6 +10,7 @@ import {
 } from '@nestjs/common';
 import { assertInternalSecret } from '../internal/internal-secret.util';
 import { AccountErasureService } from './account-erasure.service';
+import { ErasureJournalBodyDto } from './erasure-journal-body.dto';
 import {
   MalformedErasureJournalError,
   parseErasureJournal,
@@ -42,7 +43,7 @@ export class AccountErasureRestoreController {
   @Post('replay')
   @HttpCode(200)
   async replay(
-    @Body() body: unknown,
+    @Body() body: ErasureJournalBodyDto,
     @Headers('x-internal-secret') secret?: string
   ): Promise<{ candidates: number; replayed: number; keptNewer: number }> {
     assertInternalSecret(secret);

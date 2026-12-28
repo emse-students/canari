@@ -8,6 +8,8 @@
   import AnswerShape from './AnswerShape.svelte';
   import Confetti from './Confetti.svelte';
   import { characterFor } from '$lib/canaquiz/gameCharacters';
+  import { sliderBars } from '$lib/canaquiz/sliderView';
+  import { cloudWords } from '$lib/canaquiz/wordCloud';
   import type { GameState, RankedPlayer } from '$lib/canaquiz/gameTypes';
   import {
     ANSWER_SHAPES,
@@ -194,7 +196,8 @@
     new Set(
       Array.isArray(game.reveal?.correct) &&
         game.reveal?.kind !== 'typed_answer' &&
-        game.reveal?.kind !== 'ordering'
+        game.reveal?.kind !== 'ordering' &&
+        game.reveal?.kind !== 'slider'
         ? (game.reveal?.correct as number[])
         : []
     )
@@ -205,6 +208,19 @@
       : ''
   );
   const isOrdering = $derived(question?.kind === 'ordering');
+  const isSlider = $derived(question?.kind === 'slider');
+  /** Slider reveal: the answers as bars across the range, the ones inside the margin marked. */
+  const sliderRows = $derived(
+    isSlider && game.reveal && Array.isArray(game.reveal.correct)
+      ? sliderBars(
+          game.reveal.counts ?? [],
+          question?.min ?? 0,
+          question?.max ?? 0,
+          (game.reveal.correct as number[])[0],
+          game.reveal.margin ?? 0
+        )
+      : []
+  );
   /** Ordering reveal: the items in the RIGHT order, each with how many players put it at its place. */
   const orderedRows = $derived(
     isOrdering && Array.isArray(game.reveal?.correct)
@@ -217,6 +233,8 @@
       : []
   );
   const typedList = $derived(game.reveal?.typed ?? []);
+  /** Word cloud reveal: each word the players gave, sized by how often (the host hides one with a tap). */
+  const cloudList = $derived(cloudWords(typedList));
   const choices = $derived(question?.choices ?? []);
   const podium = $derived(podiumColumns(top));
   const podiumDelay = (place: 1 | 2 | 3): number => (place === 2 ? 900 : place === 1 ? 1700 : 100);
@@ -384,6 +402,53 @@
           {/if}
         {:else}
           <div class="hint big">{m.canaquiz_game_typed_wait()}</div>
+        {/if}
+      {:else if question?.kind === 'word_cloud'}
+        {#if rev}
+          {#if cloudList.length > 0}
+            <div class="typedl cloud">
+              {#each cloudList as w, i (w.text)}
+                <span data-size={w.size} style="animation-delay:{i * 0.05}s;font-size:{w.size}cqw">
+                  {#if onHideText}<Button
+                      variant="bare"
+                      class="pv-text-hide"
+                      title={m.canaquiz_game_hide_text()}
+                      onclick={() => {
+                        Log.d('CANAQUIZ', 'host hides a word of the cloud');
+                        onHideText(w.text);
+                      }}
+                    >
+                      {w.text}
+                    </Button>{:else}{w.text}{/if}
+                </span>
+              {/each}
+            </div>
+          {/if}
+          <div class="hint">{m.canaquiz_game_hint_cloud()}</div>
+        {:else}
+          <div class="hint big">{m.canaquiz_game_cloud_wait()}</div>
+        {/if}
+      {:else if isSlider}
+        {#if rev}
+          <div class="hint big">
+            {m.canaquiz_game_slider_right({
+              value: (game.reveal?.correct as number[] | undefined)?.[0] ?? 0,
+              margin: game.reveal?.margin ?? 0,
+            })}
+          </div>
+          <div class="sliderbars">
+            {#each sliderRows as bar, i (i)}
+              <i
+                class:good={bar.good}
+                style="height:{Math.max(bar.pct, 4)}%"
+                title={String(bar.count)}
+              ></i>
+            {/each}
+          </div>
+        {:else}
+          <div class="hint big">
+            {m.canaquiz_game_slider_wait({ min: question?.min ?? 0, max: question?.max ?? 0 })}
+          </div>
         {/if}
       {:else if isOrdering}
         {#if rev}
@@ -728,6 +793,23 @@
     animation: cq-pop 0.9s ease-out both;
     -webkit-text-stroke: 0.4cqw rgb(0 0 0 / 0.12);
   }
+  .sliderbars {
+    display: flex;
+    align-items: flex-end;
+    gap: 1cqw;
+    height: 22cqw;
+    padding: 0 2cqw;
+  }
+  .sliderbars i {
+    flex: 1;
+    border-radius: 1cqw 1cqw 0 0;
+    background: var(--cq-white);
+    opacity: 0.5;
+  }
+  .sliderbars i.good {
+    background: var(--cq-ok);
+    opacity: 1;
+  }
   .typedl {
     display: flex;
     flex-wrap: wrap;
@@ -741,6 +823,15 @@
     font-size: 2.3cqw;
     font-weight: 700;
     animation: cq-join 0.5s both;
+  }
+  /* The sizes and these paddings and gaps are what `cloudHeight` (wordCloud.ts) estimates: keep them equal. */
+  .typedl.cloud {
+    align-items: center;
+    gap: 1cqw 1.4cqw;
+  }
+  .typedl.cloud span {
+    line-height: 1.1;
+    padding: 0.3em 0.8em;
   }
   .typedl :global(.pv-text-hide) {
     cursor: pointer;

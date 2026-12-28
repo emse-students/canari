@@ -205,29 +205,6 @@ describe('LydiaCredentialsService - the Provider pair', () => {
     });
   });
 
-  // The real proof (a second seed against Postgres) is lydia-credentials.integration.spec.ts.
-  it('the seed writes the pair together, and nothing once any Provider row exists', async () => {
-    const fake = fresh();
-    const { service } = make(fake);
-    await expect(service.seedProviderPair('env-public', 'env-private', 'seed')).resolves.toBe(true);
-    await expect(service.providerPair()).resolves.toEqual({
-      providerToken: 'env-public',
-      providerPrivateToken: 'env-private',
-    });
-    await expect(service.seedProviderPair('other-public', 'other-private', 'seed')).resolves.toBe(
-      false
-    );
-    const pasted = fresh();
-    const second = make(pasted).service;
-    await second.setProvider('provider_public', 'admin-value', 'admin-1', 'ok');
-    // A pasted public token is never paired with the env private token.
-    await expect(second.seedProviderPair('env-public', 'env-private', 'seed')).resolves.toBe(false);
-    await expect(second.providerPair()).resolves.toEqual({
-      providerToken: 'admin-value',
-      providerPrivateToken: null,
-    });
-  });
-
   it('shows the last four characters only, never the value', async () => {
     const fake = fresh();
     const { service } = make(fake);
@@ -397,5 +374,18 @@ describe('LydiaCredentialsService - the global admins are told when a check turn
     await service.recordBusinessCheck(ACTIVE, 'ok', 'h');
     await service.recordBusinessCheck(ACTIVE, 'refused', 'h');
     expect(notifications.createNotificationRows).not.toHaveBeenCalled();
+  });
+});
+
+describe('LydiaCredentialsService - who the daily key check covers', () => {
+  it('asks for every Business holding a key, whatever its readiness or the cause that set it', async () => {
+    const query = jest.fn(async () => [{ vendorToken: 'vendor-admin-ready' }]);
+    const service = new LydiaCredentialsService({ query } as never, {} as never);
+    expect(await service.businessesToCheck()).toEqual(['vendor-admin-ready']);
+    const sql = String((query.mock.calls[0] as unknown[])[0]);
+    // The ONLY filter is "holds a key": a Business an admin marked ready is checked like any other,
+    // and one with no stored key (a historical account) cannot be checked, which the admin screen
+    // shows as `hasKey: false`.
+    expect(sql).toMatch(/\) h WHERE h\.sealed IS NOT NULL\s*$/);
   });
 });

@@ -84,6 +84,41 @@ describe('VoiceTranscription', () => {
     expect(log.remembered).toEqual([[NOTE, 'bonjour a tous']]);
   });
 
+  it('tells the model the chosen language for a redo, and replaces the stored text', async () => {
+    const heard: string[] = [];
+    const { deps, log } = makeDeps({
+      recall: async () => 'hello everyone',
+      transcribe: async (_s, language) => {
+        heard.push(language);
+        return language === 'en' ? 'hello everyone' : 'bonjour a tous';
+      },
+    });
+    const flow = new VoiceTranscription(NOTE, deps);
+    await flow.load();
+    expect(flow.otherLanguage).toBe('en');
+    await flow.start();
+    await flow.start(flow.otherLanguage);
+    expect(heard).toEqual(['fr', 'en']);
+    expect(log.remembered.at(-1)).toEqual([NOTE, 'hello everyone']);
+  });
+
+  it('keeps the stored text when a redo is cancelled', async () => {
+    let flowRef: VoiceTranscription | null = null;
+    const { deps } = makeDeps({
+      recall: async () => 'deja la',
+      transcribe: async () => {
+        flowRef!.cancel();
+        throw new TranscribeRunError('aborted', 'cancelled');
+      },
+    });
+    const flow = new VoiceTranscription(NOTE, deps);
+    flowRef = flow;
+    await flow.load();
+    await flow.start('en');
+    expect(flow.phase).toBe('done');
+    expect(flow.text).toBe('deja la');
+  });
+
   it('refuses a device that reports too little memory before asking or downloading anything', async () => {
     const { deps, log } = makeDeps({ kitStatus: async () => MISSING, memoryAllows: () => false });
     const flow = new VoiceTranscription(NOTE, deps);

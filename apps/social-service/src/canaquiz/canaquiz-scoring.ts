@@ -1,14 +1,15 @@
-import { normalizeTypedAnswer, type ValidQuestion } from './canaquiz-question';
+import { normalizeTypedAnswer, stripInvisible, type ValidQuestion } from './canaquiz-question';
 import { judgeOrder, shownOf } from './canaquiz-ordering';
 import { CANAQUIZ_MAX_TYPED_INPUT_LENGTH } from './canaquiz-game.constants';
-import { CANAQUIZ_SCORED_KINDS } from './canaquiz.constants';
+import { CANAQUIZ_MAX_TYPED_ANSWER_LENGTH, CANAQUIZ_SCORED_KINDS } from './canaquiz.constants';
 
 /** A player's answer as the wire carries it; its shape depends on the question's kind. */
 export type PlayerAnswer =
   | { choices: number[] } // multiple_choice, poll
   | { value: boolean } // true_false
-  | { text: string } // typed_answer
-  | { order: number[] }; // ordering: display positions, first rank first
+  | { text: string } // typed_answer, word_cloud
+  | { order: number[] } // ordering: display positions, first rank first
+  | { value: number }; // slider: a whole number in [min, max] (true_false carries a boolean `value`)
 
 /** Whether a question is scored (a poll and a slide are not), and so can build or break a streak. */
 export function isScoredKind(kind: string): boolean {
@@ -28,6 +29,31 @@ export function scoreAnswer(basePoints: number, elapsedMs: number, limitMs: numb
 }
 
 /**
+ * Points of a slider answer: the question's points split 80 % accuracy and 20 % speed (design,
+ * `canaquiz-a-live-quiz-anyone-can-run`). `accuracy` is 1 on the exact value and falls linearly to a
+ * small positive share at the edge of the margin, so any answer inside the margin earns something.
+ * Speed decays linearly with the SERVER-measured time like {@link scoreAnswer}; late earns 0.
+ */
+export function scoreSlider(
+  basePoints: number,
+  accuracy: number,
+  elapsedMs: number,
+  limitMs: number
+): number {
+  if (basePoints <= 0 || limitMs <= 0 || elapsedMs > limitMs || accuracy <= 0) return 0;
+  const speed = 1 - Math.max(0, elapsedMs) / limitMs;
+  return Math.round(basePoints * (0.8 * Math.min(1, accuracy) + 0.2 * speed));
+}
+
+/**
+ * A word-cloud answer in its grouping form: invisible and format characters dropped, trimmed, lower
+ * case, runs of spaces collapsed. A word made only of invisible characters comes out empty.
+ */
+export function cloudWord(text: string): string {
+  return stripInvisible(text).trim().toLowerCase().replace(/\s+/g, ' ');
+}
+
+/**
  * Judges a raw client answer against its question: returns the normalised answer and whether it is
  * correct (`null` for a poll, which has no right answer), or `null` when the shape does not fit the
  * kind. Typed answers use the authoring normaliser, so what was accepted at authoring is what is
@@ -36,7 +62,7 @@ export function scoreAnswer(basePoints: number, elapsedMs: number, limitMs: numb
 export function judgeAnswer(
   question: Pick<ValidQuestion, 'kind' | 'config'>,
   raw: unknown
-): { answer: PlayerAnswer; correct: boolean | null } | null {
+): { answer: PlayerAnswer; correct: boolean | null; accuracy?: number } | null {
   const input = typeof raw === 'object' && raw !== null ? (raw as Record<string, unknown>) : null;
   if (!input) return null;
   const config = question.config;
@@ -66,13 +92,42 @@ export function judgeAnswer(
       const typed = normalizeTypedAnswer(input.text);
       const accepted = (config.accepted as string[]).map(normalizeTypedAnswer);
       return {
-        answer: { text: input.text.trim() },
+        answer: { text: stripInvisible(input.text).trim() },
         correct: typed !== '' && accepted.includes(typed),
       };
+    }
+    case 'word_cloud': {
+      // Stored in its grouping form (lower case, one space between words) so that "Chat" and "chat  "
+      // are ONE word on the cloud AND one spelling for the host's hide gesture, which matches the
+      // stored text exactly. No right answer: never scored.
+      if (typeof input.text !== 'string' || input.text.length > CANAQUIZ_MAX_TYPED_INPUT_LENGTH) {
+        return null;
+      }
+      const word = cloudWord(input.text);
+      // Counted in code points, as a person counts: an emoji is one character, not two.
+      if (
+        !word ||
+        [...word].length > CANAQUIZ_MAX_TYPED_ANSWER_LENGTH ||
+        // Only punctuation draws a blank pill; an emoji is a word.
+        /^[\p{P}\p{Z}]*$/u.test(word)
+      ) {
+        return null;
+      }
+      return { answer: { text: word }, correct: null };
     }
     case 'ordering': {
       const judged = judgeOrder(shownOf(config), input.order);
       return judged ? { answer: { order: judged.order }, correct: judged.correct } : null;
+    }
+    case 'slider': {
+      const min = config.min as number;
+      const max = config.max as number;
+      const v = input.value;
+      if (typeof v !== 'number' || !Number.isInteger(v) || v < min || v > max) return null;
+      const margin = config.margin as number;
+      const distance = Math.abs(v - (config.correct as number));
+      if (distance > margin) return { answer: { value: v }, correct: false, accuracy: 0 };
+      return { answer: { value: v }, correct: true, accuracy: 1 - distance / (margin + 1) };
     }
     default:
       return null;

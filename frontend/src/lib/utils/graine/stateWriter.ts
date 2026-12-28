@@ -58,13 +58,13 @@ import {
   stateIntentOf,
   type StateWriteIntent,
 } from './stateIntentJournal';
-import { stateChannelIdOf, stateScopeOf, type StateScope } from './stateScope';
+import { stateChannelIdOf, stateScopeOf, type NameStateScope, type StateScope } from './stateScope';
 import { noteOpenedStateSession, notedStateCounter } from './stateSeedNotes';
 
 /** What a caller asks for: the record and its new content. `authored` unless the heal says `mirrored`. */
 export interface StateWriteRequest {
   workspaceId: string;
-  scope: StateScope;
+  scope: NameStateScope;
   content: StateRecordBody['content'];
   /**
    * The plaintext revision THIS write produced (the server's own answer to the plaintext write, read
@@ -136,7 +136,7 @@ function serialize<T>(key: string, fn: () => Promise<T>): Promise<T> {
   return next;
 }
 
-function recordIdentity(scope: StateScope): { kind: StateRecordKind; channelId?: string } {
+function recordIdentity(scope: NameStateScope): { kind: StateRecordKind; channelId?: string } {
   return scope.kind === 'salon'
     ? { kind: 'salon', channelId: scope.channelId }
     : { kind: scope.kind };
@@ -146,7 +146,7 @@ function recordKey(workspaceId: string, scope: StateScope): string {
   return `${workspaceId}|${stateChannelIdOf(scope)}`;
 }
 
-function currentRowOf(answer: StateRecordsAnswer, scope: StateScope) {
+function currentRowOf(answer: StateRecordsAnswer, scope: NameStateScope) {
   return answer.records.find((r) =>
     scope.kind === 'salon'
       ? r.kind === 'salon' && r.channelId === scope.channelId
@@ -344,8 +344,10 @@ async function resumeIntent(
   console.debug(
     `[STATE] resuming ${stateChannelId.slice(0, 20)} counter ${intent.counter} at phase ${intent.phase}`
   );
-  if (!scope) {
-    console.error('[STATE] an intent names no state record: ended');
+  if (!scope || scope.kind === 'nickname') {
+    // A nickname record has its own writer (its own step): an intent of the names' writer never
+    // names one, so this is an accusation, ended like an intent that names nothing.
+    console.error('[STATE] an intent names no sealed-name record: ended');
     endStateIntent(deps.userId, workspaceId, stateChannelId, intent.sessionId);
     return 'refused';
   }
@@ -516,7 +518,7 @@ async function resumeIntent(
 async function serverVerdict(
   deps: StateWriterDeps,
   workspaceId: string,
-  scope: StateScope,
+  scope: NameStateScope,
   sessionId: string
 ): Promise<'off' | 'gone' | 'alive' | 'mine' | 'unknown'> {
   let answer: StateRecordsAnswer;

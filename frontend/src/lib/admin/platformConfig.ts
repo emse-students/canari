@@ -6,16 +6,7 @@
  * answer of the server: a form left open while another admin closed calls (or raised the floor)
  * must never PATCH the other admin's work back as it was loaded.
  */
-import type {
-  CallAnswerUnlockMode,
-  CallRelay,
-  CallsMode,
-  CheckpointSkipMode,
-  GroupCallsMode,
-  LivesMode,
-  MailMode,
-} from '$lib/utils/appVersion';
-import type { PushMode } from '$lib/admin/pushMode';
+import type { CallRelay, CallsMode, LivesMode, MailMode } from '$lib/utils/appVersion';
 import type { RetentionAdminKey } from '$lib/legal/retention';
 import { Log } from '$lib/utils/Log';
 
@@ -28,11 +19,7 @@ export type PlatformConfig = {
   paymentProvider: PaymentProviderChoice;
   callsMode: CallsMode;
   livesMode: LivesMode;
-  pushMode: PushMode;
-  checkpointSkipMode: CheckpointSkipMode;
-  callAnswerUnlockMode: CallAnswerUnlockMode;
   mailMode: MailMode;
-  groupCallsMode: GroupCallsMode;
   callRelay: CallRelay;
   mediaMaxMb: number;
 } & Record<RetentionAdminKey, number>;
@@ -43,17 +30,8 @@ export type PlatformFieldKey = keyof PlatformConfig;
 export const PLATFORM_OWNED_FIELDS = {
   maintenance: ['maintenanceEnabled', 'maintenanceMessage', 'minClientVersion'],
   provider: ['paymentProvider'],
-  features: [
-    'callsMode',
-    'groupCallsMode',
-    'callRelay',
-    'livesMode',
-    'mailMode',
-    'checkpointSkipMode',
-    'callAnswerUnlockMode',
-  ],
+  features: ['callsMode', 'callRelay', 'livesMode', 'mailMode'],
   data: [
-    'pushMode',
     'mediaMaxMb',
     'retentionReelDays',
     'retentionLiveReplayDays',

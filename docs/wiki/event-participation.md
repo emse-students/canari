@@ -28,7 +28,7 @@ The client only draws what the server answered.
 replicas and restarts. Due means: event `validated`, in the future, `startsAt - delay <= now`, and the choice was made before
 that instant (`reminderSetAt < startsAt - delay`, so choosing "1 h" 20 minutes before the start never fires a stale reminder),
 the account not erased. A second claim covers form registrants with a default and no row (stamped sent on insert, so it is
-once too). A move of the start (`rearmReminders`, same transaction as the date change) clears `reminderSentAt` and resets
+once too). A move of the start (`rearmReminders`, same transaction as the date change; a session of a series: [Series](#series-recurring-events-5331)) clears `reminderSentAt` and resets
 `reminderSetAt`, so the reminder is re-planned; leaving a "simple" event deletes the row; leaving in "form" mode writes a NULL-delay row instead (the answer stays the form's, and the NULL row is the opt-out the default claim respects); deleting the event cascades. **A move AFTER the reminder was sent re-sends it at the new time** (the claim is cleared with the move). A reminder change in "simple" mode is an UPDATE of the existing row, never an insert, so it cannot create a participation or be refused as full.
 The sent bell row is type `event_reminder` (meta: title, start, delay), push key `social_event_reminder`, category `events`.
 
@@ -38,9 +38,18 @@ Everyone who can see the event sees the count (and the limit). The list (`GET ..
 `mayActOnAny(PROPOSE_EVENT)` on the event's association or an accepted co-owner ([permissions](association-permissions.md)).
 A refusal is a typed 403 `EVENT_PARTICIPATION_ORGANISER_ONLY`.
 
-## Series wiring
+## Series (recurring events, #5331)
 
-Until the series wiring lands the service refuses every session key (typed 400 `EVENT_PARTICIPATION_BAD_OCCURRENCE`); only `''` is served. The table already accepts `t<ms>`.
+Registration, seats and reminder are **per session** (owner, 2026-12-24); the key is `t<ms>` of the ORIGINAL instant, so a move never loses a registration. Pure rules: `event-sessions.ts`; the sessions are the agenda's own expansion (`expandSeries`), never stored.
+
+- **Which key.** A single event takes `''` only. A series in "simple" mode takes a LIVE session key (cancelled or unknown: typed 400 `BAD_OCCURRENCE`); a WRITE with no key is refused, only `state` (a read) defaults to the next upcoming session and says which in `occurrence`. A series in "form" mode keeps ONE registration, the form's, key `''` (its reminder is not per session: left out, see below).
+- **Started** is judged on the session's shown instant, not the series' first session. Seats are per session: the trigger already counts per `(eventId, occurrenceKey)`.
+- **"Toutes les seances".** `PUT|DELETE .../participation/series` joins or leaves every UPCOMING session, idempotent. A full session does not stop the others: the answer counts `joined`, `alreadyIn`, `full` (the reader is NOT in those). `state.sessions` (upcoming sessions with count, full, joined) feeds the picker and decides which shortcut shows (`seriesShortcuts`). A single event answers 409 `NOT_A_SERIES`.
+- **Reminder.** The scheduler's session branch reads the candidates whose key is within a week of now (SQL cannot judge "due": the shown instant is computed), judges them against the agenda's expansion in TypeScript (the same predicate as `DUE_WHERE`), then claims by id AND `reminderSetAt` text, so a re-plan between read and claim wins. A cancelled session, or one whose move is not accepted, is judged where the agenda shows it.
+- **A moved session re-plans itself only.** `rearmMovedSessions` compares the public reading of the sessions before and after every write touching exceptions (a move, an undo, the BDE's verdict, the series' validation) and re-arms exactly the sessions whose shown instant changed: a FIRST move waiting for the BDE re-plans nothing, a validated one re-plans its session, siblings keep their claim. A NEW pending move over an earlier validated one replaces it, so the agenda reverts to the original time and the session re-plans at once, then again at the BDE's answer (the owner's "asks again").
+- **Leaving needs no live session.** `leave` takes any well-formed key and deletes the reader's own row, so a person registered to a session cancelled since can drop it (and it does not come back if the session is restored); the answer is then about the default session. A join that the trigger refuses for a person who got in through a twin call reads as "already in", never as full.
+- **Rule or first session edited.** Every key changes. `settleRegistrationsAfterRuleChange` (same transaction): a single event that BECOMES a series in "simple" mode loses its `''` rows (WARN with the count; the reminder claim also ignores a series' `''` rows), and registrations naming a session that no longer exists are counted at WARN.
+- **Left out.** Registrations orphaned by a rule edit stay as inert rows (nothing reminds them, no live count includes them) and are not told: only logged; re-keying them to the nearest new session is not attempted. A "form" series has no per-session registration or reminder (its reminder fires from the first session only).
 
 ## Changing the setting
 

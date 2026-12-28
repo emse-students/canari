@@ -47,7 +47,7 @@ on Android. `onAppScreenChange` subscribes to both, and every release below uses
 | None: the reel editor's render                        | Publishing an edited video reel                                                                                               | a muted `<video>` captured into a recorder                                                          | element unloaded and both capture streams stopped when the render ends, success or failure |
 
 The OS notification sounds (channels `canari_messages_v3`, `canari_mentions_v3`,
-`canari_reactions_v3`, `canari_calls_v3`, `canari_mail_v3`, `canari_comments`, `canari_forms_v2`) and CallKit's ring are posted by the platform and are not
+`canari_calls_v3`, `canari_mail_v3`, `canari_comments`, `canari_forms_v2`) and CallKit's ring are posted by the platform and are not
 the app's output.
 
 **During a call every sound above but the call's own is silenced** (2026-10-31): one gate,
@@ -75,7 +75,7 @@ the listening prototype the user chose from, and live in ONE file,
   fails on drift (tolerating a rounding step across platforms), and `notificationSoundsDrift.test.ts` runs it in CI. Re-run it after ANY palette edit and commit the files.
 - **Channel ids moved to `_v2`** (then `_v3`, below). A channel's sound is immutable once created, so
   `canari_messages`, `canari_mentions` and `canari_reactions` are deleted at startup
-  (`CanariApplication.deleteSupersededChannels`) and the three sounding channels are re-created as
+  (`CanariApplication.deleteSupersededChannels`, `canari_reactions_v3` too since 2026-12-27: a reaction is a silent line of the conversation banner) and the three sounding channels are re-created as
   `canari_*_v2` with the bundled file.
   The group summary stays silent (`setOnlyAlertOnce` + `GROUP_ALERT_CHILDREN`). Pinned by
   `notificationChannels.test.ts` and `soundPalette.test.ts`.

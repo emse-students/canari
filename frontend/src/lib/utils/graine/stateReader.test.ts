@@ -13,7 +13,7 @@ import {
   resolveListedNames,
   type StateReaderDeps,
 } from './stateReader';
-import { stateChannelIdOf, type StateScope } from './stateScope';
+import { stateChannelIdOf, type NameStateScope } from './stateScope';
 import { notedStateCounter } from './stateSeedNotes';
 import { setGraineRuntime } from './runtime';
 
@@ -35,7 +35,7 @@ let engineUses: number;
 
 /** Seals a record the way the writer does and stores its session as a reader would hold it. */
 async function serve(
-  scope: StateScope,
+  scope: NameStateScope,
   body: StateRecordBody,
   opts: {
     counter?: number;

@@ -1,5 +1,4 @@
 import { invoke } from '@tauri-apps/api/core';
-import { PUSH_MODES, type PushMode } from '$lib/admin/pushMode';
 import { MAIL_MODES, type MailMode } from '$lib/mail/mailModes';
 import { compareSemver } from '$lib/utils/semverCompare';
 import { coreUrl } from '$lib/utils/apiUrl';
@@ -55,55 +54,7 @@ export type LivesMode = 'off' | 'on';
  */
 export const LIVES_MODES: readonly LivesMode[] = ['off', 'on'];
 
-/**
- * The server's switch for WP-CHECKPOINT-SKIP (`platform_config.checkpoint_skip_mode`, published by
- * `/api/version`): `off` - every drain ends with a full MLS checkpoint, as always; `on` - a live drain
- * that only received application frames leaves it to the next existing trigger, up to the client's
- * own count (`mls-client/receiveCheckpointSkip.ts`). Nothing on the server enforces it: it is this
- * client's own durability, so the client is the only reader.
- */
-export type CheckpointSkipMode = 'off' | 'on';
-
-/**
- * Every value of {@link CheckpointSkipMode}. FOUR COPIES of these two strings exist (the SQL CHECK,
- * core's entity, this, the admin page through this) and `checkpointSkipModesAgree.test.ts` fails the
- * day one of them drifts.
- */
-export const CHECKPOINT_SKIP_MODES: readonly CheckpointSkipMode[] = ['off', 'on'];
-
-/**
- * The server's switch for answering a call without the app lock
- * (`platform_config.call_answer_unlock_mode`, published by `/api/version`, owner decision of
- * 2026-12-05): `off` - an answer on the native ring waits for the PIN or the fingerprint, as always;
- * `on` - it opens the session for the call with the keypad held over everything else
- * (`stores/callAnswerUnlock.svelte.ts`). Nothing on the server enforces it: the lock is this client's
- * own screen, so the client is the only reader.
- */
-export type CallAnswerUnlockMode = 'off' | 'on';
-
-/**
- * Every value of {@link CallAnswerUnlockMode}. FOUR COPIES of these two strings exist (the SQL CHECK,
- * core's entity, this, the admin page through this) and `callAnswerUnlockModesAgree.test.ts` fails
- * the day one of them drifts.
- */
-export const CALL_ANSWER_UNLOCK_MODES: readonly CallAnswerUnlockMode[] = ['off', 'on'];
-
 export { MAIL_MODES, type MailMode };
-
-/**
- * The server's switch for group calls (`platform_config.group_calls_mode`, published by
- * `/api/version` as `calls.groupMode`): `off` - a group conversation shows no call control and the
- * server refuses a group `initiate` (403 `GROUP_CALLS_DISABLED`); `mesh` - group calls go peer to
- * peer, up to 4 participants in audio and 3 in video. `callsMode = off` still closes everything.
- */
-export type GroupCallsMode = 'off' | 'mesh';
-
-/**
- * Every value of {@link GroupCallsMode}. FIVE COPIES of these two strings exist (the SQL CHECK,
- * core's entity, chat-delivery's reader, this, the admin page through this) and
- * `groupCallsModesAgree.test.ts` fails the day one of them drifts.
- */
-export const GROUP_CALLS_MODES: readonly GroupCallsMode[] = ['off', 'mesh'];
 
 /**
  * Which relay carries a group call (`platform_config.call_relay`, published by `/api/version` as
@@ -126,14 +77,9 @@ export type ServerVersionInfo = {
   minClientVersion: string;
   maintenance: PlatformMaintenanceInfo;
   callsMode: CallsMode;
-  groupCallsMode: GroupCallsMode;
   callRelay: CallRelay;
   livesMode: LivesMode;
   mailMode: MailMode;
-  /** What an MLS push tells Google and Apple (`push.mode`) - see {@link AppVersionCheckResult}. */
-  pushMode: PushMode;
-  checkpointSkipMode: CheckpointSkipMode;
-  callAnswerUnlockMode: CallAnswerUnlockMode;
   /** Whether this estate's gateway takes presence ids in a POST body - see {@link AppVersionCheckResult}. */
   presencePost: boolean;
   /** Whether this estate serves the background publish queue - see {@link AppVersionCheckResult}. */
@@ -154,24 +100,12 @@ export type AppVersionCheckResult = {
   maintenance: PlatformMaintenanceInfo;
   /** What the server lets calls do; `off` until a server has said otherwise. */
   callsMode: CallsMode;
-  /** Whether a group conversation may call (`calls.groupMode`); `off` until a server has said otherwise. */
-  groupCallsMode: GroupCallsMode;
   /** Which relay carries a group call (`calls.relay`); `none` until a server has said otherwise. */
   callRelay: CallRelay;
   /** Whether the server lets lives answer; `off` until a server has said otherwise. */
   livesMode: LivesMode;
   /** Whether the Mail tab is shown to eligible accounts; `off` until a server has said otherwise. */
   mailMode: MailMode;
-  /**
-   * What an MLS push tells Google and Apple (`platform_config.push_mode`); `full` until a server has
-   * said otherwise - the description that never understates what they see. Read by the privacy
-   * policy only: chat-delivery-service enforces the switch on every push.
-   */
-  pushMode: PushMode;
-  /** Whether a receive-only drain may defer its MLS checkpoint; `off` until a server has said otherwise. */
-  checkpointSkipMode: CheckpointSkipMode;
-  /** Whether a call answered on the native ring joins before the app lock; `off` until a server said otherwise. */
-  callAnswerUnlockMode: CallAnswerUnlockMode;
   /**
    * A CAPABILITY of the estate, not a switch: its chat-gateway answers `POST /api/presence` with
    * the ids in the body. `presenceStore.ts` sends the POST only when this is true, because an older
@@ -225,17 +159,6 @@ function normalizeCallsMode(raw: unknown): CallsMode {
 }
 
 /**
- * The group calls mode a `/api/version` body carries (`calls.groupMode`). ABSENT OR UNKNOWN READS AS
- * `off`, for the reason {@link normalizeCallsMode} gives: a switch that cannot be read fails closed,
- * and a server that predates it refuses group calls anyway.
- */
-function normalizeGroupCallsMode(raw: unknown): GroupCallsMode {
-  const mode =
-    raw && typeof raw === 'object' ? (raw as { groupMode?: unknown }).groupMode : undefined;
-  return GROUP_CALLS_MODES.find((known) => known === mode) ?? 'off';
-}
-
-/**
  * The call relay a `/api/version` body carries (`calls.relay`). ABSENT OR UNKNOWN READS AS `none`:
  * a server that predates it has no relay for group calls.
  */
@@ -263,33 +186,6 @@ function normalizeMailMode(raw: unknown): MailMode {
 }
 
 /**
- * The push mode a `/api/version` body carries (`push.mode`). ABSENT OR UNKNOWN READS AS `full`: the
- * privacy policy then describes the full payload, which says MORE than the estate may send - a
- * server older than the field, or a value this client does not know, never makes it claim less.
- */
-function normalizePushMode(raw: unknown): PushMode {
-  const mode = raw && typeof raw === 'object' ? (raw as { mode?: unknown }).mode : undefined;
-  return PUSH_MODES.find((known) => known === mode) ?? 'full';
-}
-
-/**
- * The checkpoint-skip mode a `/api/version` body carries. ABSENT OR UNKNOWN READS AS `off`: `off` is
- * the behaviour every client has always had, so a server that does not publish the switch - or a
- * value this client does not know - can only ever mean today's durability.
- */
-function normalizeCheckpointSkipMode(raw: unknown): CheckpointSkipMode {
-  const mode = raw && typeof raw === 'object' ? (raw as { mode?: unknown }).mode : undefined;
-  return CHECKPOINT_SKIP_MODES.find((known) => known === mode) ?? 'off';
-}
-
-/**
- * The call-answer mode a `/api/version` body carries. ABSENT OR UNKNOWN READS AS `off`: `off` is the
- * lock every client has always had, so a server that does not publish the switch - or a value this
- * client does not know - can only ever mean that the answer waits for the unlock.
- */
-function normalizeCallAnswerUnlockMode(raw: unknown): CallAnswerUnlockMode {
-  const mode = raw && typeof raw === 'object' ? (raw as { mode?: unknown }).mode : undefined;
-  return CALL_ANSWER_UNLOCK_MODES.find((known) => known === mode) ?? 'off';
 }
 
 /** Parses `/api/version` JSON into a normalized {@link ServerVersionInfo}. */
@@ -303,8 +199,6 @@ export function parseServerVersionInfo(data: unknown): ServerVersionInfo | null 
     mail?: unknown;
     push?: unknown;
     lives?: unknown;
-    checkpointSkip?: unknown;
-    callAnswerUnlock?: unknown;
     presencePost?: unknown;
     publishQueue?: unknown;
     queuedWrites?: unknown;
@@ -318,13 +212,9 @@ export function parseServerVersionInfo(data: unknown): ServerVersionInfo | null 
     minClientVersion: minRaw || '0.0.0',
     maintenance: normalizeMaintenance(obj.maintenance),
     callsMode: normalizeCallsMode(obj.calls),
-    groupCallsMode: normalizeGroupCallsMode(obj.calls),
     callRelay: normalizeCallRelay(obj.calls),
     livesMode: normalizeLivesMode(obj.lives),
     mailMode: normalizeMailMode(obj.mail),
-    pushMode: normalizePushMode(obj.push),
-    checkpointSkipMode: normalizeCheckpointSkipMode(obj.checkpointSkip),
-    callAnswerUnlockMode: normalizeCallAnswerUnlockMode(obj.callAnswerUnlock),
     presencePost: obj.presencePost === true,
     publishQueue: obj.publishQueue === true,
     queuedWrites: obj.queuedWrites === true,
@@ -342,12 +232,9 @@ export function serverVersionInfoToWire(info: ServerVersionInfo): {
   version: string;
   minClientVersion: string;
   maintenance: PlatformMaintenanceInfo;
-  calls: { mode: CallsMode; groupMode: GroupCallsMode; relay: CallRelay };
+  calls: { mode: CallsMode; relay: CallRelay };
   lives: { mode: LivesMode };
   mail: { mode: MailMode };
-  push: { mode: PushMode };
-  checkpointSkip: { mode: CheckpointSkipMode };
-  callAnswerUnlock: { mode: CallAnswerUnlockMode };
   presencePost: boolean;
   publishQueue: boolean;
   queuedWrites: boolean;
@@ -357,12 +244,9 @@ export function serverVersionInfoToWire(info: ServerVersionInfo): {
     version: info.version,
     minClientVersion: info.minClientVersion,
     maintenance: info.maintenance,
-    calls: { mode: info.callsMode, groupMode: info.groupCallsMode, relay: info.callRelay },
+    calls: { mode: info.callsMode, relay: info.callRelay },
     lives: { mode: info.livesMode },
     mail: { mode: info.mailMode },
-    push: { mode: info.pushMode },
-    checkpointSkip: { mode: info.checkpointSkipMode },
-    callAnswerUnlock: { mode: info.callAnswerUnlockMode },
     presencePost: info.presencePost,
     publishQueue: info.publishQueue,
     queuedWrites: info.queuedWrites,
@@ -435,10 +319,9 @@ export async function fetchServerAppVersion(
 
 /**
  * ONE rung of the `/api/version` ladder: a single request bounded by the per-attempt deadline the
- * ladder uses, `null` when it gave no parsable answer. The call-answer unlock confirms its switch
- * with exactly this, never the whole ladder (`confirmCallAnswerUnlockLive`).
+ * ladder uses, `null` when it gave no parsable answer. The whole ladder is built from it.
  */
-export async function fetchServerAppVersionOnce(
+async function fetchServerAppVersionOnce(
   fetchFn: typeof fetch = fetch
 ): Promise<ServerVersionInfo | null> {
   const controller = new AbortController();
@@ -485,13 +368,9 @@ export function buildAppVersionCheckResult(
     belowMinVersion,
     maintenance,
     callsMode: serverInfo?.callsMode ?? 'off',
-    groupCallsMode: serverInfo?.groupCallsMode ?? 'off',
     callRelay: serverInfo?.callRelay ?? 'none',
     livesMode: serverInfo?.livesMode ?? 'off',
     mailMode: serverInfo?.mailMode ?? 'off',
-    pushMode: serverInfo?.pushMode ?? 'full',
-    checkpointSkipMode: serverInfo?.checkpointSkipMode ?? 'off',
-    callAnswerUnlockMode: serverInfo?.callAnswerUnlockMode ?? 'off',
     presencePost: serverInfo?.presencePost ?? false,
     publishQueue: serverInfo?.publishQueue ?? false,
     queuedWrites: serverInfo?.queuedWrites ?? false,

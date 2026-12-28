@@ -31,6 +31,10 @@ pub mod graine;
 #[cfg(any(target_os = "android", target_os = "ios", test))]
 pub mod key_group_join;
 
+// The typed answer of the push entry points that used to answer a bare boolean.
+#[cfg(any(target_os = "android", target_os = "ios", test))]
+pub mod native_answer;
+
 // Which URLs the app's own WebView may start loading. Not a JNI / C-FFI entry point like its
 // siblings, but mobile-only for the same reason they are: what it prevents is an abort inside
 // wry's Android JNI frame. Wired on iOS too, because the rule is identical there and one code

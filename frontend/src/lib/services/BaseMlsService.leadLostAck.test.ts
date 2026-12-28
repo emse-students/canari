@@ -503,6 +503,8 @@ describe('the drain wires it: a commit it applied waits for the persister checkp
     registerMlsStatePersister({ flushEncrypted } as unknown as MlsStatePersister);
     Object.assign(svc, {
       userId: 'user-a',
+      // The commit applied tells the page its tree moved, through the service's environment.
+      environment: { groupTreeChanged: vi.fn() },
       messageCallback: vi.fn(async () => true),
       delivery: {
         ackMessages: vi.fn(async (ids: string[]) => {

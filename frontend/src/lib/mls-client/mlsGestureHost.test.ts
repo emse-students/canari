@@ -84,7 +84,7 @@ const ALLOWED: Record<string, string> = {
  *
  * NONE of these routes a commit to the leader (that is a hand-over, and goes through the host).
  * Two refuse a commit without handing it over, and are the ones PR 4 must look at first:
- * commitRemoval.ts and departureCommitter.ts leave the commit to "a holder's next roster pass" in a
+ * commitRemoval.ts, forget.ts and departureCommitter.ts leave the commit to "a holder's next roster pass" in a
  * tab that is not the leader. They are not rerouted here: `!== 'leader'` is stricter than
  * `runsHere()` (it also refuses an undecided tab), so the host cannot answer it without changing
  * behaviour.
@@ -117,6 +117,10 @@ const ROLE_READS_OWED: Record<string, [number, string]> = {
     'REFUSES a removal commit off the leader (see above)',
   ],
   'src/lib/utils/graine/departureCommitter.ts': [1, 'REFUSES a departure commit off the leader'],
+  'src/lib/utils/graine/forget.ts': [
+    2,
+    'REFUSES a forget commit off the leader, and defers the owed forget to it (like commitRemoval)',
+  ],
   'src/lib/utils/graine/repair.ts': [2, 'a follower asks for no seed'],
   'src/lib/utils/graine/salonReadGate.ts': [3, 'a follower does not wait for salon state'],
 };

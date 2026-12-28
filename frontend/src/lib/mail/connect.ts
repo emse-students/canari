@@ -3,6 +3,7 @@ import { isAccountSuspended, onAccountSuspended } from '$lib/stores/accountSuspe
 import { isTauriRuntime } from '$lib/utils/tauriRuntime';
 import { Log } from '$lib/utils/Log';
 import { currentUserId } from '$lib/stores/userState.svelte';
+import { mintMailRelayTicket } from '$lib/mls-client/socketTicket';
 import { mailRelayUrl, newSocketTag, relayTransport, type RelayPurpose } from './relayTransport';
 import { tauriSocketTransport } from './tauriSocketTransport';
 import { connectTls, loadMailTlsEngine } from './tlsConnection';
@@ -50,7 +51,10 @@ export function platformTransport(
       throw new MailTransportError('unreachable', 'no access token for the relay');
     }
     const cid = newSocketTag();
-    const { url, redacted } = mailRelayUrl(apiBase, token, purpose, cid);
+    // A single-use ticket INSTEAD of the token when the mint succeeds; the token only when it did not
+    // (one WARN from the mint), exactly as the chat socket. Never a retry with the token after a refusal.
+    const ticket = await mintMailRelayTicket(token);
+    const { url, redacted } = mailRelayUrl(apiBase, token, purpose, cid, ticket);
     Log.d('MAIL', `transport: the relay at ${redacted} (${purpose})`);
     // Unregistered by whatever ends the socket first, so the store's set never outgrows the sockets.
     let stop: (() => void) | null = null;

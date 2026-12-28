@@ -57,7 +57,7 @@ WHERE "lastName" ILIKE :'last' AND "firstName" ILIKE :'first';`
 | Forms and payments | `submissions`, `form_respondents`, `form_reminders`, `opening_reminders`, `purchase_records`, `webhook_deliveries`, `product_checkouts` (`userId`); `purchase_record_closings` (`closedByUserId`); `form_files` (`uploaderId`); `forms` (`ownerId`) |
 | Moderation | `content_reports` (`reporterId`, `reportedUserId`), `user_blocks` (`blockerId`, `blockedId`), `user_moderation` (`userId`), `moderation_journal` (`actorId`, `placeAuthorId`, and `targetId` where `targetKind` is `user` or `game_score`: the acts the person took and the acts on them, 90 days) |
 | Legacy | `legacy_cotisations` (`claimedByUserId`, or the match key (last name, first name, promo) for a person with no account) |
-| Games | `minesweeper_scores`, `minesweeper_challenges`, `minesweeper_bans`, `minesweeper_medal_prefs` (`userId`) |
+| Games | `minesweeper_scores`, `minesweeper_challenges`, `minesweeper_bans`, `minesweeper_medal_prefs`, `minesweeper_loss_summaries` (`userId`) |
 | Media index | media-service metadata, by `ownerId` (`GET /api/mls/admin/storage` for totals; the blobs are ciphertext) |
 
 Check the column names against the entity before running: the entity files are under
@@ -88,9 +88,12 @@ erasure makes for a member's answer (`submissions`: `"userId"` NULL, `answers = 
 
 ```sql
 UPDATE submissions
-   SET "guestLastName" = NULL, "guestFirstName" = NULL, "guestEmail" = NULL, answers = '{}'::jsonb
+   SET "guestLastName" = NULL, "guestFirstName" = NULL, "guestEmail" = NULL, "seatNames" = NULL, answers = '{}'::jsonb,
+       "reviewStatus" = NULL, "reviewNote" = NULL, "reviewedAt" = NULL, "reviewedBy" = NULL
  WHERE id = ANY(:'ids'::uuid[]) AND "userId" IS NULL;
 ```
+
+**The manager's review of the answer** (migration 252, G-REVIEW: `reviewStatus`, `reviewNote`, `reviewedAt`, `reviewedBy`, [reviewing an answer](../frontend/modules/forms-answer-review.md)) is an opinion about the person: it is cleared with the rest (the statement above), and a member's is NULLed by the account erasure. **The note is excluded from every view the respondent gets** (`submission.projection.ts`), so an Art. 15 request for it is answered BY HAND: read the `reviewStatus` and `reviewNote` of the person's rows (member: `"userId" = :'id'`; guest: the ids found above) and give them in the reply; an Art. 17 request clears them as above.
 
 Why not `DELETE`: a paid row is the association's accounting record (amount, status, Lydia request
 ids, `lines`; basis 6.1.c in C8), its `purchase_records` row points at it, and a waiting row holds

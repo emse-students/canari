@@ -148,6 +148,7 @@
     : mode === 'request'
       ? m.post_request_dialog_title()
       : m.post_republish_dialog_title()}
+  variant="form"
   maxWidth="max-w-sm"
   dismissible={!submitting}
 >
@@ -216,28 +217,27 @@
     {#if errorMessage}
       <p class="text-red-err text-sm">{errorMessage}</p>
     {/if}
-
-    <div class="flex justify-end gap-2 pt-1">
-      <Button
-        variant="bare"
-        class="text-text-muted rounded-xl px-4 py-2 text-sm font-semibold transition-colors hover:bg-black/5"
-        onclick={onClose}
-        disabled={submitting}
-      >
-        {m.common_cancel_button()}
-      </Button>
-      <Button
-        variant="bare"
-        class="bg-accent text-on-accent hover:bg-accent-hover rounded-xl px-4 py-2 text-sm font-semibold transition-colors disabled:opacity-40"
-        onclick={submit}
-        disabled={submitting || !selected}
-      >
-        {mode === 'propose'
-          ? m.post_propose_submit()
-          : mode === 'request'
-            ? m.post_request_submit()
-            : m.post_republish_submit()}
-      </Button>
-    </div>
   </div>
+  {#snippet footer()}
+    <Button
+      variant="bare"
+      class="text-text-muted rounded-xl px-4 py-2 text-sm font-semibold transition-colors hover:bg-black/5"
+      onclick={onClose}
+      disabled={submitting}
+    >
+      {m.common_cancel_button()}
+    </Button>
+    <Button
+      variant="bare"
+      class="bg-accent text-on-accent hover:bg-accent-hover rounded-xl px-4 py-2 text-sm font-semibold transition-colors disabled:opacity-40"
+      onclick={submit}
+      disabled={submitting || !selected}
+    >
+      {mode === 'propose'
+        ? m.post_propose_submit()
+        : mode === 'request'
+          ? m.post_request_submit()
+          : m.post_republish_submit()}
+    </Button>
+  {/snippet}
 </Modal>

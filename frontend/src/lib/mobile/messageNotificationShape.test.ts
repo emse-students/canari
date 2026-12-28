@@ -75,8 +75,9 @@ describe('a message notification names every author (user, 2026-10-01)', () => {
   it('is asked for by the two MESSAGE triggers and the salon push, and by nothing else', () => {
     // The MLS push, the WebSocket frame (DMs, groups and salons), and since 2026-11-01 the salon
     // push, whose line names its speaker under the salon's title (`ChannelBannerAuthor`). A reaction
-    // (a sentence about the actor) keeps the old shape, or the actor would be printed twice.
-    expect(kotlin.match(/namesEachSender = true/g)).toHaveLength(3);
+    // (a sentence about the actor) is the fourth since 2026-12-27: it is a line of the conversation's
+    // banner, so it is drawn as the messages draw it (and, on a banner that stands, in ITS shape).
+    expect(kotlin.match(/namesEachSender = true/g)).toHaveLength(4);
     expect(kotlin).toContain('namesEachSender: Boolean = false');
   });
 });
@@ -196,7 +197,7 @@ describe('a conversation notification shows one identity (user, 2026-10-05)', ()
   it('hands a group-shaped post to the platform as a conversation, through a shortcut', () => {
     // Never for a salon (2026-11-01): the shortcut cap is shared with the DMs and the share sheet.
     expect(kotlin).toContain(
-      'if (!isReactionNotif && !groupId.startsWith("channel_") && (isGroup || namesEachSender))'
+      'else if (!groupId.startsWith("channel_") && (isGroup || namesEachSender))'
     );
     // Through the recorder, so the sign-out can erase it (sharing lot S5).
     expect(kotlin).toContain('ConversationShortcuts.push(context, info)');

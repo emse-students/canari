@@ -23,7 +23,6 @@ export function platformConfirmation(
   if (changed.paymentProvider === 'disabled') sentences.push(m.admin_platform_confirm_payments());
   if (changed.callsMode === 'off') sentences.push(m.admin_platform_confirm_calls());
   if (changed.livesMode === 'off') sentences.push(m.admin_platform_confirm_lives());
-  if (changed.groupCallsMode === 'off') sentences.push(m.admin_platform_confirm_group_calls());
   if (changed.mailMode === 'off') sentences.push(m.admin_platform_confirm_mail());
   const shortened = RETENTION_ADMIN_SETTINGS.some(({ key }) => {
     const next = changed[key];

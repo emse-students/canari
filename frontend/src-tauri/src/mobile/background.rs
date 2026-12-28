@@ -50,7 +50,7 @@ fn refused(reason: &str) -> serde_json::Value {
 /// The refusal an MLS decrypt error becomes, split by the one question the native callers ask of
 /// it: can a LATER state of this group read the same bytes?
 ///
-/// `mls-refused` - perhaps: the frame names an epoch ahead of ours (`SenderRatchetGap` carries the
+/// `mls-refused` - perhaps: the frame names an epoch ahead of ours (`EpochGap` carries the
 /// gap fast-fail; on the direct path that case is read from the header first and answered
 /// `kind: EpochAhead` without asking MLS, see `MlsManager::frame_epoch_ahead`), or nothing
 /// classified it. The commit catch-up and the worker are answers to that.
@@ -66,7 +66,7 @@ fn refused_by_mls(error: &mls_core::MlsError) -> serde_json::Value {
     use mls_core::DecryptErrorKind as K;
     let kind = error.decrypt_kind();
     let reason = match kind {
-        K::SenderRatchetGap | K::Other => "mls-refused",
+        K::SenderRatchetGap | K::EpochGap | K::Other => "mls-refused",
         K::SecretReuse
         | K::GenerationTooFarAhead
         | K::PastEpochApplication
@@ -427,6 +427,7 @@ pub fn decrypt_media_blob(raw_key: &[u8], iv: &[u8], ciphertext: &[u8]) -> Optio
 use crate::commands::storage::{
     BACKGROUND_JOINS_FILE, BACKGROUND_STAGES_FILE, STALE_WELCOME_LEDGER_FILE,
 };
+use crate::mobile::native_answer::{Failure, SweepCause};
 
 /// The most groups the background-join ledger names - far above the joins of one absence. A
 /// capacity, not a clock: a join beyond it is not noted, said at error, and its conversation asks
@@ -942,6 +943,10 @@ impl CatchUpRefusal {
 ///
 /// A commit that does not apply is [`CatchUpRefusal::Failed`]; one that removes this device is
 /// [`CatchUpRefusal::Evicted`]. Nothing is written on a refusal: the caller drops the manager.
+///
+/// It does NOT use [`apply_catch_up_commits`]: its caller has refused a group holding a staged commit
+/// (`prepare_welcome_background_with_key`), so no logged commit can be ours, and settling one would
+/// move the epoch by a commit the `F = E + k + 1` bound above did not count.
 fn catch_up_bounded(
     manager: &mut MlsManager,
     group_id: &str,
@@ -1765,6 +1770,8 @@ impl SendProspect {
             | E::KeystorePromptDismissed(_)
             | E::Serialization(_)
             | E::Unrecoverable(_) => Self::Never,
+            // A lockout ends; a later drain may read the key.
+            E::KeystoreReadFailed(_) => Self::NotYet,
             E::OpenMls(_)
             | E::GroupNotFound(_)
             | E::InvalidData
@@ -1773,7 +1780,8 @@ impl SendProspect {
             | E::NoSuchMember(_)
             | E::GroupAlreadyHeld(_)
             | E::PartialStateNotWritable(_)
-            | E::ForeignExternalRemove(_) => Self::NotYet,
+            | E::ForeignExternalRemove(_)
+            | E::EpochGap { .. } => Self::NotYet,
         }
     }
 
@@ -1792,7 +1800,8 @@ impl SendProspect {
             | E::StateSealedUnderAnotherKey(_)
             | E::StateAltered(_)
             | E::KeystoreKeyUnavailable(_)
-            | E::KeystorePromptDismissed(_) => Self::of_state_load(error),
+            | E::KeystorePromptDismissed(_)
+            | E::KeystoreReadFailed(_) => Self::of_state_load(error),
             E::OpenMls(_)
             | E::GroupNotFound(_)
             | E::AlreadyMember(_)
@@ -1800,7 +1809,8 @@ impl SendProspect {
             | E::NoSuchMember(_)
             | E::GroupAlreadyHeld(_)
             | E::PartialStateNotWritable(_)
-            | E::ForeignExternalRemove(_) => Self::NotYet,
+            | E::ForeignExternalRemove(_)
+            | E::EpochGap { .. } => Self::NotYet,
         }
     }
 
@@ -1825,8 +1835,10 @@ impl SendProspect {
             | E::StateAltered(_)
             | E::KeystoreKeyUnavailable(_)
             | E::KeystorePromptDismissed(_)
+            | E::KeystoreReadFailed(_)
             | E::PartialStateNotWritable(_)
-            | E::ForeignExternalRemove(_) => Self::NotYet,
+            | E::ForeignExternalRemove(_)
+            | E::EpochGap { .. } => Self::NotYet,
         }
     }
 }
@@ -2039,8 +2051,10 @@ pub fn parse_outbox_entries_json(json: &str) -> Result<Vec<OutboxEntry>, String>
 }
 
 /// Prunes `mls_pending.db` (exhausted / expired messages). Mirrors `MlsBackgroundWorker`.
-pub fn cleanup_pending_db(files_dir: &Path) -> Result<(), String> {
-    let rt = tokio::runtime::Runtime::new().map_err(|e| e.to_string())?;
+pub fn cleanup_pending_db(files_dir: &Path) -> Result<(), Failure<SweepCause>> {
+    log::debug!("cleanup_pending_db: sweeping the pending DB");
+    let rt = tokio::runtime::Runtime::new()
+        .map_err(|e| Failure::new(SweepCause::Runtime, e.to_string()))?;
     rt.block_on(async {
         let db_path = files_dir.join("mls_pending.db");
         let pool = sqlx::sqlite::SqlitePoolOptions::new()
@@ -2052,7 +2066,7 @@ pub fn cleanup_pending_db(files_dir: &Path) -> Result<(), String> {
                     .busy_timeout(std::time::Duration::from_secs(5)),
             )
             .await
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| Failure::new(SweepCause::Database, e.to_string()))?;
 
         // The app's startup creates the table (`lib.rs`); a sweep that runs before any start on this
         // install has nothing to prune, which is a fact to read, not a DELETE to watch fail.
@@ -2061,7 +2075,7 @@ pub fn cleanup_pending_db(files_dir: &Path) -> Result<(), String> {
         )
         .fetch_optional(&pool)
         .await
-        .map_err(|e| format!("schema read: {e}"))?;
+        .map_err(|e| Failure::new(SweepCause::Database, format!("schema read: {e}")))?;
         if has_table.is_none() {
             log::debug!("cleanup_pending_db: no pending table yet - nothing to prune");
             return Ok(());
@@ -2078,7 +2092,7 @@ pub fn cleanup_pending_db(files_dir: &Path) -> Result<(), String> {
             .bind(cutoff_attempt_ns)
             .execute(&pool)
             .await
-            .map_err(|e| format!("exhausted-row prune: {e}"))?;
+            .map_err(|e| Failure::new(SweepCause::Database, format!("exhausted-row prune: {e}")))?;
 
         let cutoff_ns: i64 = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -2089,9 +2103,9 @@ pub fn cleanup_pending_db(files_dir: &Path) -> Result<(), String> {
             .bind(cutoff_ns)
             .execute(&pool)
             .await
-            .map_err(|e| format!("expired-row prune: {e}"))?;
+            .map_err(|e| Failure::new(SweepCause::Database, format!("expired-row prune: {e}")))?;
 
-        Ok::<(), String>(())
+        Ok::<(), Failure<SweepCause>>(())
     })
 }
 
@@ -2453,6 +2467,53 @@ pub fn background_group_epoch_with_key(
     manager.get_epoch(group_id).ok()
 }
 
+/// Applies the server's ordered commit log to a push-loaded manager, in memory.
+///
+/// **A STAGED OWN COMMIT IS SETTLED BY THE LOG, NOT APPLIED FROM IT.** The foreground stages a commit
+/// in `mls.bin` and merges it on the server's answer; a process that ends in between leaves it staged
+/// with the commit already accepted (measured on prod, 1.12.2: ended with a commit staged, the peer's
+/// next frame arrived 15 minutes later). The log then holds OUR commit, which `process_message`
+/// refuses as our own: the replay used to stop there, and the frame - sealed at the epoch our commit
+/// creates - was refused as "ahead" and read as a ratchet gap, so the phone showed the generic
+/// notification. The log contains only accepted commits, so one byte-equal to the staged commit at
+/// its base epoch is the answer the lost submission never delivered
+/// ([`MlsManager::settle_staged_against_logged_commit`]); it is merged here, in memory only (the
+/// foreground stays the single writer of `mls.bin` and settles it durably at its next connection).
+/// Another device's commit at that base is applied normally, which retires our stage.
+///
+/// A commit that does not apply stops the replay, as before; an unreadable submission record does
+/// too, because nothing says whose commit the log holds.
+fn apply_catch_up_commits(manager: &mut MlsManager, group_id: &str, commits: &[Vec<u8>]) {
+    log::debug!(
+        "[PushBG] key-based catch-up: {} commit(s) to apply",
+        commits.len()
+    );
+    for commit in commits {
+        match manager.settle_staged_against_logged_commit(group_id, commit) {
+            Ok(mls_core::pending_submission::LoggedCommitSettle::MergedOwn) => {
+                log::info!("[PushBG] key-based catch-up: our staged commit is in the server's log - settled in memory");
+                continue;
+            }
+            Ok(mls_core::pending_submission::LoggedCommitSettle::Undecided) => {
+                log::error!("[PushBG] key-based catch-up: the staged commit's fate is undecided (unreadable or contradicting record), stopping");
+                break;
+            }
+            Ok(_) => {}
+            Err(e) => {
+                log::error!("[PushBG] key-based catch-up: settling the staged commit failed, stopping - {e}");
+                break;
+            }
+        }
+        match manager.process_incoming_message(group_id, commit) {
+            Ok(_) => {}
+            Err(e) => {
+                log::warn!("[PushBG] key-based catch-up: commit apply failed, stopping - {e}");
+                break;
+            }
+        }
+    }
+}
+
 /// Decrypts an MLS push payload after applying `commits` in memory, read-only, answering in the
 /// same shape as [`decrypt_push_message_with_key`] - key material included.
 ///
@@ -2475,15 +2536,7 @@ pub fn decrypt_push_message_with_commits_with_key(
         return refused("state-unreadable");
     };
 
-    for commit in commits {
-        match manager.process_incoming_message(frame.group_id, commit) {
-            Ok(_) => {}
-            Err(e) => {
-                log::warn!("[PushBG] key-based catch-up: commit apply failed, stopping - {e}");
-                break;
-            }
-        }
-    }
+    apply_catch_up_commits(&mut manager, frame.group_id, commits);
 
     let answer = match manager
         .process_incoming_message_with_sender(frame.group_id, frame.ciphertext)
@@ -2690,6 +2743,16 @@ mod tests {
             SendProspect::Never
         );
         assert_eq!(J::KeyUnreadable("x".into()).prospect(), SendProspect::Never);
+        // A LOCKOUT ENDS: a failed keystore read is not permanent, whichever path reads it. An absent
+        // key and a dismissed sheet stay `never` (nothing a later drain can change).
+        let lockout = || E::KeystoreReadFailed("lockout".into());
+        assert_eq!(J::StateLoad(lockout()).prospect(), SendProspect::NotYet);
+        assert_eq!(J::Welcome(lockout()).prospect(), SendProspect::NotYet);
+        assert_eq!(SendProspect::of_encrypt(&lockout()), SendProspect::NotYet);
+        assert_eq!(
+            J::StateLoad(E::KeystoreKeyUnavailable("x".into())).prospect(),
+            SendProspect::Never
+        );
     }
 
     /// THE LOG LEVEL FOLLOWS THE PROSPECT, on every platform entry point: a failure a retry can cure
@@ -3412,7 +3475,7 @@ mod tests {
             PushLanguage::French,
         );
         assert_eq!(short["reason"], "mls-refused", "{short}");
-        assert_eq!(short["kind"], "SenderRatchetGap", "{short}");
+        assert_eq!(short["kind"], "EpochGap", "{short}");
         // And the commit the catch-up was owed does close it.
         let full = decrypt_push_message_with_commits_with_key(
             &bob_behind,
@@ -3423,7 +3486,9 @@ mod tests {
             &push,
             PushLanguage::French,
         );
-        assert_ne!(full["kind"], "SenderRatchetGap", "{full}");
+        // The frame decrypted (this test frame carries nothing to render), so MLS refused nothing.
+        assert_eq!(full["reason"], "plaintext-not-renderable", "{full}");
+        assert!(full.get("kind").is_none(), "{full}");
     }
 
     /// A COMMIT ahead of the stored state (a PublicMessage) is read from its header the same way.
@@ -3637,6 +3702,97 @@ mod tests {
                 format!("{tag}-carol")
             ])
         );
+    }
+
+    /// Alice's text frame, encrypted from `alice`'s current state (the peer's push).
+    fn alice_text_frame(tag: &str, alice: &MlsManager, seed: u8, group_id: &str) -> Vec<u8> {
+        let key = decode_base64_to_32_bytes(&key_b64(seed)).expect("key");
+        let state = alice.save_encrypted_with_key(&key).expect("encrypt alice");
+        let frame =
+            super::super::proto_fields::build_text_app_message("m-1", 1_700_000_000_000, "hi");
+        let out = send_messages_background_with_key(
+            &dir_holding(tag, &state),
+            &state,
+            &key_b64(seed),
+            &format!("{tag}-alice"),
+            "dev-a",
+            &[entry("frame-1", group_id, &frame)],
+            100,
+        )
+        .expect("alice encrypts");
+        ciphertexts_of(&out)[0].clone()
+    }
+
+    /// THE DEFECT READ ON PROD, 1.12.2: bob's process ended with his own commit staged and already
+    /// accepted by the server; the peer's next frame, sealed at the epoch that commit creates, then
+    /// pushed. The replay of the server's log offered bob his own commit, `process_message` refused
+    /// it, the replay stopped, and the frame came back `mls-refused` kind `EpochGap` (an epoch
+    /// gap) - the generic notification. The log settles the stage instead.
+    #[test]
+    fn a_staged_own_commit_the_log_holds_is_settled_before_the_frame() {
+        let _fg = quiet_foreground();
+        let tag = "stagedown";
+        let (mut alice, mut bob, group_id) = joined_pair(tag);
+        let key = decode_base64_to_32_bytes(&key_b64(81)).expect("key");
+        let sent = bob
+            .stage_self_update_recorded(&group_id, b"intent".to_vec())
+            .expect("bob stages");
+        let bob_staged = bob.save_encrypted_with_key(&key).expect("encrypt bob");
+        alice
+            .process_incoming_message(&group_id, &sent.commit)
+            .expect("the group takes bob's commit");
+        let ciphertext = alice_text_frame(tag, &alice, 81, &group_id);
+
+        let info = decrypt_push_message_with_commits_with_key(
+            &bob_staged,
+            &key_b64(81),
+            &format!("{tag}-bob"),
+            "dev-b",
+            std::slice::from_ref(&sent.commit),
+            &PushFrame {
+                group_id: &group_id,
+                sender_id: &format!("{tag}-alice"),
+                ciphertext: &ciphertext,
+            },
+            PushLanguage::French,
+        );
+        assert_eq!(info["ok"], true, "{info}");
+    }
+
+    /// Kills the mutation "match on the record alone, not the bytes": a recorded stage at the right
+    /// epoch must NOT merge when the logged commit's bytes are another device's.
+    ///
+    /// The other half of the same stage: the commit that holds the epoch is ANOTHER device's, and
+    /// ours lost the race. Applying it retires our stage, and the frame at the next epoch reads.
+    #[test]
+    fn a_staged_own_commit_that_lost_the_epoch_gives_way_to_the_logged_one() {
+        let _fg = quiet_foreground();
+        let tag = "stagedlost";
+        let (mut alice, mut bob, group_id) = joined_pair(tag);
+        let key = decode_base64_to_32_bytes(&key_b64(82)).expect("key");
+        bob.stage_self_update_recorded(&group_id, b"intent".to_vec())
+            .expect("bob stages");
+        let bob_staged = bob.save_encrypted_with_key(&key).expect("encrypt bob");
+        let (winner, _base) = alice.stage_self_update(&group_id).expect("alice stages");
+        alice
+            .merge_pending_commit_for(&group_id)
+            .expect("alice merges");
+        let ciphertext = alice_text_frame(tag, &alice, 82, &group_id);
+
+        let info = decrypt_push_message_with_commits_with_key(
+            &bob_staged,
+            &key_b64(82),
+            &format!("{tag}-bob"),
+            "dev-b",
+            &[winner],
+            &PushFrame {
+                group_id: &group_id,
+                sender_id: &format!("{tag}-alice"),
+                ciphertext: &ciphertext,
+            },
+            PushLanguage::French,
+        );
+        assert_eq!(info["ok"], true, "{info}");
     }
 
     /// The tree a push is titled by is the group's CURRENT one, not the one the message was sent

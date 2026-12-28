@@ -53,6 +53,10 @@ GROUP = "miconnect-profile-editors"
 ROLE = "miconnect-profile-editor"
 WRITE_FLOW = "miconnect-profile-write"
 FLOW_PATH = f"/api/v3/flows/executor/{WRITE_FLOW}/"
+# The second write flow (85-campus-grid.yaml): Canari publishes its campus and formation grid as the `grid`
+# attribute of the group `canari-campus-grid`. The role gains nothing; only this flow writes the group.
+GRID_FLOW = "miconnect-grid-write"
+GRID_FLOW_PATH = f"/api/v3/flows/executor/{GRID_FLOW}/"
 USERS_PATH = "/api/v3/core/users/"
 USER_CHANGE = "authentik_core.change_user"
 WRITES = ("model_created", "model_updated", "model_deleted", "password_set", "secret_rotate", "impersonation_started")
@@ -150,6 +154,35 @@ else:
         if names != [WRITE_FLOW]:
             finding(f"the write prompt's validation policies are {names}, not [{WRITE_FLOW!r}]")
 
+# 2b. THE GRID WRITE FLOW, bound the same way - checked whenever it exists (the released blueprint of a
+# production that has not applied 85-campus-grid.yaml yet has no such flow: nothing to check, not a finding).
+grid_flow = Flow.objects.filter(slug=GRID_FLOW).first()
+print(f"the grid flow is {'present' if grid_flow else 'absent'}", flush=True)
+if grid_flow is not None:
+    if grid_flow.policy_engine_mode != "all":
+        finding(f"the grid flow's policy engine mode is {grid_flow.policy_engine_mode}, not all")
+    grid_bindings = list(PolicyBinding.objects.filter(target=grid_flow).select_related("group"))
+    if not (
+        len(grid_bindings) == 1
+        and grid_bindings[0].group is not None
+        and grid_bindings[0].group.name == GROUP
+        and grid_bindings[0].policy_id is None
+        and grid_bindings[0].user_id is None
+        and grid_bindings[0].enabled
+        and not grid_bindings[0].negate
+    ):
+        finding(f"the grid flow carries {len(grid_bindings)} policy binding(s), not exactly the editors' group")
+    grid_stages = list(FlowStageBinding.objects.filter(target=grid_flow).select_related("stage"))
+    if len(grid_stages) != 1 or grid_stages[0].stage.name != GRID_FLOW:
+        finding(f"the grid flow binds {len(grid_stages)} stage(s), not exactly its prompt")
+    else:
+        if PolicyBinding.objects.filter(target=grid_stages[0]).exists():
+            finding("the grid flow's stage binding carries a policy binding")
+        grid_prompt = PromptStage.objects.filter(pk=grid_stages[0].stage.pk).first()
+        grid_names = sorted(grid_prompt.validation_policies.values_list("name", flat=True)) if grid_prompt else None
+        if grid_names != [GRID_FLOW]:
+            finding(f"the grid prompt's validation policies are {grid_names}, not [{GRID_FLOW!r}]")
+
 # 3. THE WRITES.
 # The older PATCH path is expected only before it closed: while the role still holds the permission,
 # or before the FIRST recorded revocation of it on this role.
@@ -180,9 +213,11 @@ for event in Event.objects.filter(user__username=EDITOR, action__in=WRITES).orde
     method = str(http.get("method") or "")
     user_update = event.action == "model_updated" and kind == "authentik_core.user"
     older_path = method == "PATCH" and path.startswith(USERS_PATH)
-    expected = user_update and (
+    # The grid's publication: the update of the group `canari-campus-grid`, through its own flow and no other path.
+    grid_update = event.action == "model_updated" and kind == "authentik_core.group" and path == GRID_FLOW_PATH
+    expected = grid_update or (user_update and (
         path == FLOW_PATH or (older_path and (still_open or (closed is not None and event.created < closed)))
-    )
+    ))
     if expected or str(event.pk) in known:
         continue
     # The log is public: an account's pk or uuid in the path becomes <id>.

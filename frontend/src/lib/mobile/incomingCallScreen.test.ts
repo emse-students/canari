@@ -553,18 +553,22 @@ describe('an answer on the ring reaches the server at the tap (late-answer fix, 
 describe('the phone unlocked is a native fact (M4, security review of #4470)', () => {
   it('Android: canariDeviceLock answers !isDeviceLocked && resumed', () => {
     const main = read('android/app/src/main/java/fr/emse/canari/MainActivity.kt');
+    // The page asks through the origin-checked message port, never an addJavascriptInterface.
+    expect(main).not.toContain('"canariDeviceLock")');
     expect(main).toContain(
-      'webView.addJavascriptInterface(DeviceLockBridge(), "canariDeviceLock")'
+      '"unlockedAndActive" -> answerDeviceLock(c.id ?: return false, c.nonce ?: return false)'
     );
-    const bridge = between(
+    const bridge = between(main, 'private fun deviceUnlocked()', '\n\n', 'deviceUnlocked');
+    const ask = between(
       main,
-      'private inner class DeviceLockBridge {',
+      'private fun answerDeviceLock(id: Int, nonce: Int) {',
       '\n    }\n',
-      'DeviceLockBridge'
+      'answerDeviceLock'
     );
+    // Foreground is read AGAIN where the answer is delivered, so a pause during the read answers false.
+    expect(ask).toContain('val ok = unlocked && isInForeground');
     expect(bridge).toContain('.isDeviceLocked');
-    expect(bridge).toContain('val resumed = isInForeground');
-    expect(bridge).toContain('!locked && resumed');
+    expect(bridge).toContain('!locked');
     // A read that fails is LOCKED, never unlocked.
     expect(bridge).toMatch(/catch \(e: Exception\) \{[\s\S]*?false\s*\}/);
   });
@@ -674,7 +678,7 @@ describe('Answer may start the app from the call screen', () => {
       'private fun onDecline(',
       'sendAnswer'
     );
-    expect(send).toMatch(/sdk >= 36[\s\S]*?MODE_BACKGROUND_ACTIVITY_START_ALLOW_IF_VISIBLE/);
+    expect(send).toMatch(/SDK_INT >= 36[\s\S]*?MODE_BACKGROUND_ACTIVITY_START_ALLOW_IF_VISIBLE/);
     expect(send).toContain('MODE_BACKGROUND_ACTIVITY_START_ALLOWED');
     expect(send).toContain('setPendingIntentBackgroundActivityStartMode(mode)');
     expect(send).toContain('answer.send(options.toBundle())');

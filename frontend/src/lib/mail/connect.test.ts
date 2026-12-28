@@ -8,6 +8,10 @@ vi.mock('./relayTransport', async (orig) => ({
 vi.mock('$lib/utils/tauriRuntime', () => ({ isTauriRuntime: () => false }));
 vi.mock('$lib/stores/auth', () => ({ getToken: vi.fn() }));
 vi.mock('./tauriSocketTransport', () => ({ tauriSocketTransport: vi.fn() }));
+const mintMailRelayTicket = vi.fn();
+vi.mock('$lib/mls-client/socketTicket', () => ({
+  mintMailRelayTicket: (...args: unknown[]) => mintMailRelayTicket(...args),
+}));
 vi.mock('./tlsConnection', () => ({ connectTls: vi.fn(), loadMailTlsEngine: vi.fn() }));
 
 import { platformTransport } from './connect';
@@ -18,7 +22,23 @@ const handlers = { onBytes: vi.fn(), onEnd: vi.fn() };
 describe('platformTransport on the web', () => {
   beforeEach(() => {
     relayTransport.mockReset();
+    mintMailRelayTicket.mockReset();
+    mintMailRelayTicket.mockResolvedValue(undefined);
     relayTransport.mockReturnValue(() => Promise.resolve({ send: vi.fn(), close: vi.fn() }));
+  });
+
+  it('sends a minted ticket INSTEAD of the token, and the token only when the mint failed', async () => {
+    mintMailRelayTicket.mockResolvedValueOnce('tkt-1');
+    const open = platformTransport('https://x.test', { token: () => Promise.resolve('acc-tok') });
+    await open(handlers);
+    await open(handlers);
+    const [withTicket, withToken] = relayTransport.mock.calls.map((c) => c[0] as string);
+    expect(withTicket).toContain('ticket=tkt-1');
+    expect(withTicket).not.toContain('token=');
+    expect(relayTransport.mock.calls[0][1]).toContain('ticket=***');
+    expect(mintMailRelayTicket).toHaveBeenCalledWith('acc-tok');
+    expect(withToken).toContain('token=acc-tok');
+    expect(withToken).not.toContain('ticket=');
   });
 
   it('asks for the access token at EVERY open and carries it in the query', async () => {

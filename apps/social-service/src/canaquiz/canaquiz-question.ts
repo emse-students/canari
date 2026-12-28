@@ -6,6 +6,7 @@ import {
   CANAQUIZ_MAX_ANSWER_TEXT_LENGTH,
   CANAQUIZ_MAX_CHOICES,
   CANAQUIZ_MAX_ORDER_ITEMS,
+  CANAQUIZ_MAX_SLIDER_SPAN,
   CANAQUIZ_MAX_PROMPT_LENGTH,
   CANAQUIZ_MAX_QUESTIONS,
   CANAQUIZ_MAX_SLIDE_BODY_LENGTH,
@@ -62,9 +63,19 @@ export function questionRefusal(reason: CanaquizReason, index?: number): BadRequ
 export function normalizeTypedAnswer(text: string): string {
   return text
     .toLowerCase()
-    .replace(/[\p{P}\p{S}]/gu, '')
+    .replace(/\s/g, ' ')
+    .replace(/[\p{Cf}\p{Cc}\p{P}\p{S}]/gu, '')
     .replace(/\s+/g, ' ')
     .trim();
+}
+
+/**
+ * Drops the characters a screen does not draw or that reorder it: zero-width and other format
+ * characters (ZWSP, the right-to-left override, ...) and control characters. Whitespace is turned
+ * into a plain space first, so a tab or a newline separates words instead of gluing them.
+ */
+export function stripInvisible(text: string): string {
+  return text.replace(/\s/g, ' ').replace(/[\p{Cf}\p{Cc}]/gu, '');
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
@@ -195,6 +206,28 @@ export function validateQuestion(input: QuestionInput): ValidQuestion {
       normalised = { items: texts };
       break;
     }
+    case 'slider': {
+      // Whole numbers only: a phone's thumb steps by one and a float answer is never compared.
+      const { min, max, correct, margin } = config;
+      if (![min, max, correct, margin].every((v) => Number.isInteger(v))) {
+        throw questionRefusal('config_invalid');
+      }
+      const lo = min as number;
+      const hi = max as number;
+      if (hi <= lo || hi - lo > CANAQUIZ_MAX_SLIDER_SPAN) throw questionRefusal('slider_range');
+      if ((correct as number) < lo || (correct as number) > hi) {
+        throw questionRefusal('slider_correct');
+      }
+      if ((margin as number) < 0 || (margin as number) > hi - lo) {
+        throw questionRefusal('slider_margin');
+      }
+      normalised = { min: lo, max: hi, correct, margin };
+      break;
+    }
+    case 'word_cloud':
+      // Nothing to configure: the prompt is the question and the players type a word (a cloud has no key).
+      normalised = {};
+      break;
     case 'slide': {
       const body = config.body === undefined ? '' : textOf(config.body);
       if (body === null || body.length > CANAQUIZ_MAX_SLIDE_BODY_LENGTH) {

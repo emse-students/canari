@@ -439,6 +439,11 @@ steps, each from the fact that decides it:
    handing WebCodecs an empty `AudioData`; mediabunny's encoder fills the gaps with silence. A
    decoder that keeps the packets' timestamps yields no step, correctly: the encoder sees the gaps.
 
+**The success is said too** (`describeHolesRestored`, `info`, so a phone's in-app log carries it):
+`[video-prep] audio holes restored: 7 step(s), 1491 ms, 1 overlap(s), chunks matched packets one for
+one (588 packet(s) in the track), pre-pass decode 2346 ms`. It is the phone reading of the restore's
+premise (one chunk per packet, otherwise the `console.error` below) and of the pre-pass cost.
+
 **Nothing here refuses an upload.** A decoder that throws in step 2 (an engine with no AAC decoder,
 a corrupt packet) or that does not emit one chunk per packet leaves the route the source would have
 had without its holes, and the console says the restore was lost AND what it costs:

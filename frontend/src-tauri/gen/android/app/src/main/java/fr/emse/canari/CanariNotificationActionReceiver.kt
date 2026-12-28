@@ -139,7 +139,7 @@ class CanariNotificationActionReceiver : BroadcastReceiver() {
                     messageId, groupId, text, sentAt, notifiedAt, notifiedServerAt,
                     accountId = pushCtx.userId, ownerProcess = InFlightReplyStore.PROCESS_ID,
                 ),
-            ) {
+            ) { recorded ->
                 val queued = CanariFirebaseMessagingService.enqueueOutboxMirror(
                     context,
                     CanariFirebaseMessagingService.OutboxMirrorEntry(
@@ -195,8 +195,8 @@ class CanariNotificationActionReceiver : BroadcastReceiver() {
                 // lock and hands back the receive time - the first-try success then runs here.
                 // WORDED ON WHAT IS KNOWN, and at WARN in every case - each is a reply not seen
                 // delivered. Still in the mirror: its send failed. Absent: adopted by the app's outbox,
-                // which sends or settles it, and nothing native will clear that pending line
-                // ([backlog](docs/wiki/backlog.d/android-native-and-the-tauri-shell.md)).
+                // which sends or settles it, and the PAGE clears that pending line by telling
+                // the native side it took the reply over ([InFlightSweep.adopted], mobile.md).
                 // Unreadable: unknown.
                 when (CanariFirebaseMessagingService.mirrorPresence(context, messageId)) {
                     MirrorPresence.QUEUED ->
@@ -206,8 +206,16 @@ class CanariNotificationActionReceiver : BroadcastReceiver() {
                     MirrorPresence.UNREADABLE ->
                         Log.w(TAG, "handleReply: reply id=${messageId.take(8)} not seen delivered and the outbox mirror could not be read - whether it is queued is unknown - re-posted as pending")
                 }
-                CanariFirebaseMessagingService.repostReplyPending(context, groupId, messageId, text, notifiedAt, notifiedServerAt)
-                    ?.let { late -> replyAnswered(context, groupId, pushCtx, messageId, text, sentAt, late, notifiedAt, notifiedServerAt) }
+                // THE PAGE MAY HAVE TAKEN THE REPLY OVER meanwhile (adopted it from the mirror): the re-post
+                // below ends the spinner, and then the pending line it drew is cleared again, in one
+                // critical section with the page's own clear ([InFlightSweep.repostThenCheck]) - nothing
+                // native would ever deliver that id and clear it.
+                val late = InFlightReplyStore.repostThenCheck(
+                    context, messageId, recorded,
+                    repost = { CanariFirebaseMessagingService.repostReplyPending(context, groupId, messageId, text, notifiedAt, notifiedServerAt) },
+                    clearLine = { CanariFirebaseMessagingService.clearPendingReplyLine(context, groupId, messageId) },
+                )
+                if (late != null) replyAnswered(context, groupId, pushCtx, messageId, text, sentAt, late, notifiedAt, notifiedServerAt)
             }
         } finally {
             CanariFirebaseMessagingService.settleReplyDelivery(messageId)

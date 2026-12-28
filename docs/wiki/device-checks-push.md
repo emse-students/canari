@@ -7,7 +7,7 @@ Each check lists its devices, preconditions, steps, the expected result and what
 ## Reaction notification matrix (Mi 9T, 1:1 and group, web seat reacts)
 
 1. Read with `dumpsys notification --noredact` and `logcat -s CanariFCM`.
-2. Expected: background alive: notification (channel `canari_reactions_v3`, ~4 s, `type=wake` then `type=social reaction=true`); foreground in that conversation: none (`[PUSH_SHOW] outcome=suppressed-foreground-guard`); foreground another screen: notification; killed (`am kill`): notification; `am force-stop`: nothing (Android rule).
+2. Expected: background alive: a silent line of the conversation's own notification (no channel of its own since 2026-12-27, ~4 s, `type=wake` then `type=social reaction=true`); foreground in that conversation: none (`[PUSH_SHOW] outcome=suppressed-foreground-guard`); foreground another screen: notification; killed (`am kill`): notification; `am force-stop`: nothing (Android rule).
 3. A click that removes an existing emoji notifies nobody (pick a fresh emoji).
 
 ## New-device notice on iPhone

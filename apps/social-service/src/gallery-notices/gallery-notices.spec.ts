@@ -139,7 +139,7 @@ describe('GalleryNoticesController', () => {
 
   it('checks the key BEFORE reading the body (a wrong key with a bad body is 401, not 400)', async () => {
     process.env.MIGALLERY_NOTICE_KEY = 'k';
-    await expect(controller.receive('bad', { nonsense: true })).rejects.toThrow(
+    await expect(controller.receive('bad', { nonsense: true } as never)).rejects.toThrow(
       UnauthorizedException
     );
     expect(accept).not.toHaveBeenCalled();

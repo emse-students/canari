@@ -77,6 +77,7 @@ export function inputFromForm(form: Form): Record<string, unknown> {
     description: form.description ?? undefined,
     basePrice: form.basePrice,
     maxSubmissions: form.maxSubmissions ?? undefined,
+    maxSeatsPerAnswer: form.maxSeatsPerAnswer,
     waitlistEnabled: form.waitlistEnabled,
     requiresPayment: form.requiresPayment,
     paymentMethods: form.paymentMethods,

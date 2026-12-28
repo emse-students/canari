@@ -392,6 +392,10 @@ pub struct KeyPackageCensus {
     /// Entries under a `KeyPackage` key this build could not prove were key packages. Never
     /// counted as either kind, and never deleted - see `for_each_proven_key_package`.
     pub undecodable: usize,
+    /// Of `total`, how many leaf capabilities lack the conversation-kind type (built before phase 1
+    /// of the signed marker, `conversation_kind.rs`). The measurement the phase 2 gate reads: it
+    /// must be zero on every device, and it is deterministic from the package's own bytes.
+    pub without_kind: usize,
     /// How many DISTINCT `not_before` instants the bundles carry - one per mint round.
     pub mint_instants: usize,
     /// The most bundles sharing a single `not_before`. Fifty means a wholesale remint.
@@ -490,8 +494,16 @@ impl MlsManager {
                     .map(|r| format!("{} {}x{}B", r.label, r.entries, r.bytes))
                     .collect::<Vec<_>>()
                     .join(", ");
+                // THE PILE'S SIZE IS ALWAYS PRINTED, not only when it is among the three heaviest:
+                // a bounded pile and an unbounded one read the same on a line that omits it (a Mi 9T
+                // 2026-12-26 showed no KeyPackage row at all, which proves "under 187 KB" and no more).
+                let key_packages = rows
+                    .iter()
+                    .find(|r| r.label == "KeyPackage")
+                    .map_or(0, |r| r.entries);
                 format!(
-                    "{total}B total; {head}; {}, {} legacy bare leaves; app ledgers {}",
+                    "{total}B total; {head}; {} key packages; {}, {} legacy bare leaves; app ledgers {}",
+                    key_packages,
                     self.device_trust.pin_summary(),
                     self.legacy_bare_leaves(),
                     self.app_ledgers_weight()
@@ -656,6 +668,7 @@ impl MlsManager {
         let mut total = 0usize;
         let mut last_resort = 0usize;
         let mut expired = 0usize;
+        let mut without_kind = 0usize;
         // A count per `not_before`, which is what tells a wholesale remint from an incremental
         // top-up without asking the server anything.
         let mut by_instant: HashMap<u64, usize> = HashMap::new();
@@ -669,6 +682,9 @@ impl MlsManager {
             if kp.life_time().not_after() < now_secs {
                 expired += 1;
             }
+            if !crate::conversation_kind::capabilities_list_kind(kp.leaf_node().capabilities()) {
+                without_kind += 1;
+            }
             *by_instant.entry(kp.life_time().not_before()).or_insert(0) += 1;
         });
 
@@ -678,6 +694,7 @@ impl MlsManager {
             one_time: total - last_resort,
             expired,
             undecodable,
+            without_kind,
             mint_instants: by_instant.len(),
             largest_batch: by_instant.values().copied().max().unwrap_or(0),
         })
@@ -729,14 +746,15 @@ impl MlsManager {
         match census {
             Ok(c) => format!(
                 "{} proven ({} one-time, {} last-resort); {} expired, {} undecodable; \
-                 {} mint instant(s), largest batch {}",
+                 {} mint instant(s), largest batch {}; {} without the kind type",
                 c.total,
                 c.one_time,
                 c.last_resort,
                 c.expired,
                 c.undecodable,
                 c.mint_instants,
-                c.largest_batch
+                c.largest_batch,
+                c.without_kind
             ),
             // NOT SWALLOWED INTO AN EMPTY STRING, for the reason `state_composition_summary` says:
             // a line reading as "there are no key packages" is a worse answer than none.
@@ -1221,6 +1239,16 @@ impl MlsManager {
     /// its capabilities cover the extensions it uses, and a peer re-runs that validation on the
     /// KeyPackage it was handed.
     fn build_key_package(&self, last_resort: bool) -> Result<DatedKeyPackage, MlsError> {
+        self.build_key_package_with(last_resort, true)
+    }
+
+    /// [`Self::build_key_package`], where `advertise_kind` false builds the package as a client from
+    /// before the conversation-kind capability did (only the unit tests ask for that).
+    pub(crate) fn build_key_package_with(
+        &self,
+        last_resort: bool,
+        advertise_kind: bool,
+    ) -> Result<DatedKeyPackage, MlsError> {
         let ciphersuite = Ciphersuite::MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519;
 
         let credential_with_key = CredentialWithKey {
@@ -1228,17 +1256,23 @@ impl MlsManager {
             signature_key: self.keypair.public().into(),
         };
 
+        // EVERY leaf advertises the conversation-kind extension type (phase 1 of the signed marker,
+        // `conversation_kind.rs`); the fallback also declares `LastResort`.
         let mut builder = KeyPackage::builder();
-        if last_resort {
+        if advertise_kind {
             builder = builder
-                .mark_as_last_resort()
-                .leaf_node_capabilities(Capabilities::new(
-                    None,
-                    None,
-                    Some(&[ExtensionType::LastResort]),
-                    None,
-                    None,
-                ));
+                .leaf_node_capabilities(crate::conversation_kind::leaf_capabilities(last_resort));
+        } else if last_resort {
+            builder = builder.leaf_node_capabilities(Capabilities::new(
+                None,
+                None,
+                Some(&[ExtensionType::LastResort]),
+                None,
+                None,
+            ));
+        }
+        if last_resort {
+            builder = builder.mark_as_last_resort();
         }
 
         let key_package_bundle = builder
@@ -1402,6 +1436,32 @@ impl MlsManager {
         Ok(pruned)
     }
 
+    /// The PUBLIC key packages this device holds whose leaf capabilities lack the conversation-kind
+    /// type (one-time and fallback alike): the pre-phase-1 pool. Decided from each package's own
+    /// bytes. It only LISTS them: retiring one is the purge-then-forget path, fed by what the server
+    /// confirms it deleted (`forget_key_packages`), never by a delete here, because a peer may hold a
+    /// served copy and a Welcome built on a forgotten bundle is lost. **A legacy FALLBACK is never fed
+    /// to that path**: the server hands it out without deleting it, so it only expires on its own
+    /// (84 days); only one-time packages are retired this way.
+    pub fn key_packages_lacking_kind(&self) -> Result<Vec<Vec<u8>>, MlsError> {
+        let storage = self.provider.storage();
+        let values = storage
+            .values
+            .read()
+            .map_err(|e| MlsError::OpenMls(format!("Storage lock poisoned: {e}")))?;
+        let mut lacking = Vec::new();
+        self.for_each_proven_key_package(&values, |_k, bundle| {
+            let kp = bundle.key_package();
+            if !crate::conversation_kind::capabilities_list_kind(kp.leaf_node().capabilities())
+                && let Ok(public) = kp.tls_serialize_detached()
+            {
+                lacking.push(public);
+            }
+        });
+        log::debug!("key_packages_lacking_kind: {} held", lacking.len());
+        Ok(lacking)
+    }
+
     /// The device's static fallback, served by the delivery service to every peer that finds the
     /// one-time pool empty. Reusable by construction - see [`Self::build_key_package`].
     pub fn generate_last_resort_key_package(&self) -> Result<DatedKeyPackage, MlsError> {
@@ -1440,6 +1500,24 @@ impl MlsManager {
             .key_package(&hash_ref)
             .map_err(|e| MlsError::OpenMls(format!("Storage read error: {:?}", e)))?;
         Ok(bundle.is_some())
+    }
+
+    /// Whether a PUBLIC key package lists the conversation-kind type in its leaf capabilities.
+    ///
+    /// Decided from the package's own bytes (never a clock or a flag), so the one-time pool remint
+    /// can tell a pre-phase-1 package the SERVER still holds from a current one. It reads no
+    /// private state and changes nothing.
+    pub fn key_package_lists_conversation_kind(&self, kp_bytes: &[u8]) -> Result<bool, MlsError> {
+        let kp_in = KeyPackageIn::tls_deserialize(&mut &kp_bytes[..])
+            .map_err(|e| MlsError::OpenMls(format!("KeyPackage deserialize error: {:?}", e)))?;
+        let key_package = kp_in
+            .validate(self.provider.crypto(), ProtocolVersion::Mls10)
+            .map_err(|e| MlsError::OpenMls(format!("KeyPackage validate error: {:?}", e)))?;
+        let lists = crate::conversation_kind::capabilities_list_kind(
+            key_package.leaf_node().capabilities(),
+        );
+        log::debug!("key_package_lists_conversation_kind: {lists}"); // log-safe: a boolean verdict
+        Ok(lists)
     }
 
     /// Forgets the private bundles for key packages the SERVER HAS CONFIRMED IT DELETED.
@@ -1593,6 +1671,13 @@ impl MlsManager {
         self.for_each_proven_key_package(&values, |_k, bundle| {
             let kp = bundle.key_package();
             if !kp.extensions().contains(ExtensionType::LastResort) {
+                return;
+            }
+            // A FALLBACK BUILT BEFORE PHASE 1 IS NOT REPUBLISHED, so a fresh one (with the type) is
+            // minted: decided from the package's own capabilities, never from a clock or a flag.
+            if !crate::conversation_kind::capabilities_list_kind(kp.leaf_node().capabilities()) {
+                // Debug: it repeats every round until the fallback expires; `without_kind` of the census carries the fact.
+                log::debug!("existing_last_resort_key_package: a held fallback lacks the conversation-kind type, not reused");
                 return;
             }
             let life = kp.life_time();

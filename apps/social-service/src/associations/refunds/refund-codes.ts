@@ -32,9 +32,16 @@ export const LYDIA_REFUND_ISSUED_TYPE = 'lydia_refund_issued';
  * - `not-received`: not money kept (already refunded in full, cancelled, waiting for cash);
  * - `untraceable`: Canari never kept which Lydia transaction it was (a form answer paid before
  *   migration 120, a boutique purchase before migration 101);
- * - `other-business`: the payment went to a Lydia Business this association does not hold now.
+ * - `other-business`: the payment went to a Lydia Business this association does not hold now;
+ * - `answer-erased`: a form payment whose answer was erased a year after its form closed
+ *   (`form-answer-retention.scheduler.ts`): the seat and tier it would withdraw are gone with it.
  */
-export type NotRefundableReason = 'not-online' | 'not-received' | 'untraceable' | 'other-business';
+export type NotRefundableReason =
+  | 'not-online'
+  | 'not-received'
+  | 'untraceable'
+  | 'other-business'
+  | 'answer-erased';
 
 /**
  * What a TOTAL refund of the payment withdraws, so the confirmation names it:
@@ -59,6 +66,8 @@ export type RefundSideEffect =
   | 'cotisation-revoked'
   | 'cotisation-not-held'
   | 'seat-freed'
+  | 'part-refunded-seat-kept'
+  | 'part-refunded'
   | 'seat-freed-cotisation-revoked'
   | 'seat-freed-cotisation-not-held'
   | 'purchase-refunded'

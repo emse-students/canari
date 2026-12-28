@@ -1,0 +1,29 @@
+name: Attach the desktop installers
+description: >
+  Download the installers and checksums the `desktop` job of this run built and attach them to the
+  release. Called by `release.yml`'s two attach jobs, which wait for the estate the build points at.
+inputs:
+  version:
+    description: The release version, without the leading v
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Download the installers built by this run
+      uses: actions/download-artifact@v8
+      with:
+        pattern: desktop-*
+        path: desktop-out
+        merge-multiple: true
+
+    # `--clobber` makes a re-run idempotent; attaching a file needs no release update.
+    - name: Attach to the release
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        TAG: v${{ inputs.version }}
+      run: |
+        set -euo pipefail
+        echo "attaching to ${TAG}:"
+        ls -l desktop-out
+        gh release upload "$TAG" desktop-out/* --clobber --repo "$GITHUB_REPOSITORY"

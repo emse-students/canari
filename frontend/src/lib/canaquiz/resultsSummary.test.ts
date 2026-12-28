@@ -11,6 +11,7 @@ const labels: SummaryLabels = {
   answered: (n) => `${n} answered`,
   correct: (n) => `${n} correct`,
   typedHidden: (n) => `${n} typed hidden`,
+  sliderRight: (v, margin) => `right ${v} +-${margin}`,
   points: (n) => `${n} pts`,
   hiddenName: 'Hidden name',
 };
@@ -93,5 +94,77 @@ describe('summaryLines', () => {
   it('counts the players left out of the ranking, never naming them', () => {
     expect(text).toContain('2 other participants');
     expect(text.join('\n')).not.toMatch(/Bo|Cy/);
+  });
+});
+
+describe('summaryLines of a slider', () => {
+  it('prints the right value with its margin', () => {
+    const slider = {
+      questions: [
+        {
+          index: 0,
+          question: {
+            kind: 'slider',
+            prompt: 'How many?',
+            points: 1000,
+            timeLimitSec: 20,
+            min: 0,
+            max: 99,
+          },
+          reveal: {
+            index: 0,
+            kind: 'slider',
+            scored: true,
+            correct: [42],
+            counts: [0, 0, 0, 0, 3, 1, 0, 0, 0, 1],
+            margin: 8,
+            answered: 5,
+            correctCount: 4,
+          },
+        },
+      ],
+      ranking: [],
+      othersCount: 0,
+      hiddenPlayers: 0,
+      playerCount: 5,
+    } as unknown as GameResults;
+    const lines = summaryLines(slider, labels).map((l) => l.text);
+    expect(lines).toContain('right 42 +-8');
+  });
+});
+
+describe('summaryLines of a word cloud', () => {
+  it('lists each visible word with its count and the number hidden, never a hidden text', () => {
+    const cloud = {
+      questions: [
+        {
+          index: 0,
+          question: { kind: 'word_cloud', prompt: 'One word?', points: 0, timeLimitSec: 20 },
+          reveal: {
+            index: 0,
+            kind: 'word_cloud',
+            scored: false,
+            correct: null,
+            counts: [],
+            answered: 5,
+            correctCount: 0,
+            typed: [
+              { text: 'lundi', count: 3, correct: false },
+              { text: 'cafe', count: 1, correct: false },
+            ],
+            typedHidden: 1,
+          },
+        },
+      ],
+      ranking: [],
+      othersCount: 0,
+      hiddenPlayers: 0,
+      playerCount: 0,
+    } as unknown as GameResults;
+    const text = summaryLines(cloud, labels).map((l) => l.text);
+    expect(text).toContain('lundi (3)');
+    expect(text).toContain('cafe (1)');
+    expect(text).toContain('1 typed hidden');
+    expect(text.join('\n')).not.toContain('correct');
   });
 });

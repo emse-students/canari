@@ -1,3 +1,4 @@
+import { Log } from '$lib/utils/Log';
 import { swallowed } from '$lib/utils/swallowed';
 import {
   authenticate,
@@ -149,8 +150,8 @@ export class BiometricService {
           localStorage.setItem(CONFIG_FLAG_KEY, 'true');
           return true;
         }
-      } catch {
-        /* native storage unavailable */
+      } catch (error) {
+        Log.d('biometric', 'native biometric flags unavailable - treated as not configured', error);
       }
     }
     return false;

@@ -45,11 +45,7 @@ const config = (paymentProvider: Provider = 'disabled') => ({
   paymentProvider,
   callsMode: 'audio',
   livesMode: 'off',
-  pushMode: 'full',
-  checkpointSkipMode: 'off',
-  callAnswerUnlockMode: 'off',
   mailMode: 'off',
-  groupCallsMode: 'off',
   callRelay: 'none',
   mediaMaxMb: 200,
   retentionReelDays: 365,
@@ -177,12 +173,11 @@ describe('platform sections - what a save sends', () => {
     expect(notice.props!.revision).toBeGreaterThan(afterLoad);
   });
 
-  it('the push switch is sent alone', async () => {
+  it('offers no notification-detail switch: every push is a wake', async () => {
     route();
     await render(DataSection);
-    await pick('push-mode', m.admin_platform_push_mode_wake());
-    await submit();
-    expect(patchBodies()).toEqual([{ pushMode: 'wake' }]);
+    expect(document.querySelector('#push-mode')).toBeNull();
+    expect(document.body.textContent).not.toContain('Google');
   });
 
   it('opening lives is sent alone and needs no question', async () => {
@@ -194,14 +189,11 @@ describe('platform sections - what a save sends', () => {
     expect(patchBodies()).toEqual([{ livesMode: 'on' }]);
   });
 
-  it('the checkpoint-skip and call-answer switches are each sent alone', async () => {
+  it('the retired checkpoint-skip and call-answer switches have no picker any more', async () => {
     route();
     await render(FeaturesSection);
-    await pick('checkpoint-skip-mode', m.admin_platform_checkpoint_skip_mode_on());
-    await submit();
-    await pick('call-answer-unlock-mode', m.admin_platform_call_answer_unlock_mode_on());
-    await submit();
-    expect(patchBodies()).toEqual([{ checkpointSkipMode: 'on' }, { callAnswerUnlockMode: 'on' }]);
+    expect(document.querySelector('#checkpoint-skip-mode')).toBeNull();
+    expect(document.querySelector('#call-answer-unlock-mode')).toBeNull();
   });
 
   it('saving with nothing changed sends nothing', async () => {
@@ -314,7 +306,7 @@ describe('platform sections - what a save sends', () => {
   it('a field another admin moved is not sent back by an untouched form', async () => {
     route();
     await render(DataSection);
-    route({ ...config(), pushMode: 'wake' });
+    route({ ...config(), mediaMaxMb: 250 });
     await loadPlatformConfig();
     await settle();
     await type('#media-max-mb', '300');
@@ -322,15 +314,15 @@ describe('platform sections - what a save sends', () => {
     expect(patchBodies()).toEqual([{ mediaMaxMb: 300 }]);
   });
 
-  it('asks no question to reopen lives, but asks to close group calls and mail', async () => {
-    route({ ...config(), groupCallsMode: 'mesh', mailMode: 'on' });
+  it('asks no question to reopen lives, but asks to close mail', async () => {
+    route({ ...config(), mailMode: 'on' });
     await render(FeaturesSection);
-    await pick('group-calls-mode', m.admin_platform_group_calls_mode_off());
+    await pick('mail-mode', m.admin_platform_mail_mode_off());
     await submit();
-    expect(showConfirm).toHaveBeenCalledWith(m.admin_platform_confirm_group_calls(), {
+    expect(showConfirm).toHaveBeenCalledWith(m.admin_platform_confirm_mail(), {
       danger: true,
     });
-    expect(patchBodies()).toEqual([{ groupCallsMode: 'off' }]);
+    expect(patchBodies()).toEqual([{ mailMode: 'off' }]);
   });
 
   it('sends no request at all for a reader who is not a platform administrator', async () => {

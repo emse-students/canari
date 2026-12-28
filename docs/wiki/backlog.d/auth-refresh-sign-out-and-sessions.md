@@ -32,17 +32,12 @@ production providers, ship the client using it, and later drop the custom scheme
 
 ### P3 - the WebSocket credential moves out of the URL (design improvement, 2026-11-13)
 
-`/api/ws` and the call socket (`/api/call`) carry their short-lived credential in the query string
-(`socket_token` in `apps/chat-gateway/src/handlers.rs`), because a client that cannot keep the `canari_ws_token`
-cookie has no other place on an upgrade request. Every log that prints a request line must be redacted on its own
-(the access log map `$logged_request_uri`; the error log of those two locations set to `crit`,
-[logging](../infrastructure/logging.md#the-error-log-of-a-websocket-location)): a guard to keep, not a
-property of the design.
-
-**Build (design recommendation of 2026-12-24, reversible: the single-use ticket, which needs no WebView support
-to measure and works in every shell; `Sec-WebSocket-Protocol` is the fallback only if a bench read shows a ticket
-round trip too slow on a weak link): no credential in a URL at all**, in one of two shapes, chosen by a measurement on both phones: a
-single-use socket ticket (an authenticated `POST` returns an opaque ticket, seconds of life, one use, bound to
-user and device, redeemed once by the gateway), or `Sec-WebSocket-Protocol` carrying the token (gateway and call
-service echo the accepted protocol; check every WebView sends it). Done when both sockets authenticate without a
-query credential, the gateway refuses the query path, and the `crit` level can return to the server default.
+**Built 2026-12-26 and 2026-12-27:** the single-use ticket for `/api/ws`, `/api/mail/relay` and `/api/call`
+([socket-ticket](../services/socket-ticket.md)): mint endpoint, atomic redemption in each service's Redis, bound to
+account (and device for the chat socket), client mint with the query token as the fallback. **Left:** (1) the gateway
+and call-service REFUSING `?token=`, dated in
+[legacy-compatibility](../legacy-compatibility.md#the-websocket-query-token-2026-12-26-refused-once-the-floor-covers-tickets)
+and waiting on `minClientVersion`; then the `crit` error-log level of those locations returns to the default (and
+`socketCredentialsOf` drops its `token` arm);
+(2) the measurement on both bench phones of a ticket round trip on a weak link, taken with the 1.12.4 alpha
+(`Sec-WebSocket-Protocol` is built only if it shows the round trip too slow).

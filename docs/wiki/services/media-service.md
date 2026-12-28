@@ -57,6 +57,7 @@ path parameter is declared `opaque` for `route-params.coverage.spec.ts` (the gua
 | GET | `/api/media/public/:id[.webp\|.png\|.jpg]` | none | a public asset (cached one year). The bare id is the old address; the TRUE name (`<id>.webp`) is what clients emit, same object and headers, a wrong extension is a 301 to the true one ([decision](../decisions/2026-12-18/public-images-carry-their-true-name.md)) |
 | GET | `/api/media/:id` | JWT | ciphertext, streamed; one `Range` answers `206`/`416` |
 | POST | `/api/media/touch` | JWT | refresh the retention clock of media the device holds locally |
+| POST | `/api/media/restore/:id` | JWT | put back, from the device copy, a media the retention took ([re-upload](media-retention.md#re-upload-after-a-retention-purge)) |
 | POST | `/api/media/chat-reel/:id/hold`, DELETE `/api/media/chat-reel/:id` | JWT | place / release the sender's chat hold on a reel ([holds](media-retention.md#reel-files-and-holds)) |
 | DELETE | `/api/media/:id` | secret | delete one blob, server-to-server only |
 | DELETE | `/api/media/internal/users/:userId` | secret | account erasure ([erased owner](media-reclaim-and-erasure.md#an-erased-owner-registers-nothing-2026-11-24)) |
@@ -96,7 +97,8 @@ because the account is already being destroyed. Both are declared before the cat
 
 | Variable | Meaning |
 | --- | --- |
-| `JWT_SECRET` (required) | the erased-owner and ledger keys derive from it, and it verifies legacy HS256 tokens inside the window; unset refuses the boot |
+| `MEDIA_ERASED_OWNER_SECRET` (required) | the erased-owner and ledger keys derive from it (its own secret, never `JWT_SECRET`); unset refuses the boot |
+| `JWT_SECRET` | verifies legacy HS256 tokens inside the window only |
 | `ACCESS_TOKEN_PUBLIC_KEY` | core-service's ES256 public key (SPKI DER, base64); with no key and no open window the boot is refused |
 | `ACCESS_TOKEN_LEGACY_HS256_UNTIL` | `open`, or unix seconds until which an HS256 access token is still verified |
 | `INTERNAL_SECRET` | the `internal/*` secret |

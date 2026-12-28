@@ -43,6 +43,11 @@ import {
 import { cutUserId } from '../utils/log-repeat';
 import { RefusalCode, refusalBody } from '../utils/refusal-codes';
 import { RouteParams } from '../common/route-params';
+import {
+  GroupCallsBodyDto,
+  GroupLevelBodyDto,
+  PutNotificationPreferencesBodyDto,
+} from './notification-preferences-bodies.dto';
 
 /**
  * The id builds 1.12.0 to 1.12.2 send in `enabled`, from when the referents' push was opt-in. Dropped,
@@ -98,7 +103,7 @@ export class NotificationPreferencesController {
   async setGroupCalls(
     @Headers('x-user-id') userIdRaw: string,
     @Param('groupId') groupIdRaw: string,
-    @Body() body: { allowed?: unknown }
+    @Body() body: GroupCallsBodyDto
   ): Promise<{ groupId: string; allowed: boolean }> {
     const userId = sanitizeQueryValue(userIdRaw, 'userId');
     const groupId = sanitizeQueryValue(groupIdRaw, 'groupId');
@@ -128,7 +133,7 @@ export class NotificationPreferencesController {
   async setGroupLevel(
     @Headers('x-user-id') userIdRaw: string,
     @Param('groupId') groupIdRaw: string,
-    @Body() body: { level?: unknown }
+    @Body() body: GroupLevelBodyDto
   ): Promise<{ groupId: string; level: GroupNotificationLevel }> {
     const userId = sanitizeQueryValue(userIdRaw, 'userId');
     const groupId = sanitizeQueryValue(groupIdRaw, 'groupId');
@@ -168,7 +173,7 @@ export class NotificationPreferencesController {
   @Put('mls/notification-preferences')
   async put(
     @Headers('x-user-id') userIdRaw: string,
-    @Body() body: { disabled?: unknown; enabled?: unknown },
+    @Body() body: PutNotificationPreferencesBodyDto,
     @Headers(CLIENT_VERSION_HEADER) clientVersion?: string
   ): Promise<{ disabled: string[]; enabled: string[] }> {
     const userId = sanitizeQueryValue(userIdRaw, 'userId');

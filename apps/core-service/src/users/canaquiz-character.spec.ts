@@ -101,7 +101,7 @@ describe('CanaquizCharacterController', () => {
 
   it('keeps only the validated fields, never what rode along', async () => {
     const { ctl, store } = controller();
-    await expect(ctl.save(ME, { ...ZERO, admin: true })).rejects.toBeInstanceOf(
+    await expect(ctl.save(ME, { ...ZERO, admin: true } as never)).rejects.toBeInstanceOf(
       BadRequestException
     );
     expect(store.rows.size).toBe(0);

@@ -1,9 +1,11 @@
 import {
+  FOR_YOU_BAND_MAX_AGE_DAYS,
   FOR_YOU_CURSOR_PATTERN,
   FOR_YOU_LOWEST_ID,
   FOR_YOU_WINDOW_MAX,
   RANKED_SNAPSHOTS_KEPT,
   RANKED_SNAPSHOT_TTL_SECONDS,
+  forYouBandSql,
   forYouCursorOf,
   forYouSlice,
   forYouSnapshotOf,
@@ -18,6 +20,16 @@ import { fakeRankedRedis } from './ranked-snapshots.it-fixture';
 const AS_OF = '2026-11-10T12:00:00.000000Z';
 const START = '2026-10-27T12:00:00.000000Z';
 const ID = '0f0e0d0c-0b0a-4000-8000-000000000001';
+
+describe('for-you-feed first band (the pure half)', () => {
+  it('bounds band 0 by the seen-up-to date AND by the age cap, spelled once', () => {
+    const sql = forYouBandSql('s', 'p."publishedAt"', '$2', '$3');
+    expect(FOR_YOU_BAND_MAX_AGE_DAYS).toBe(7);
+    expect(sql).toContain('GREATEST(');
+    expect(sql).toContain('COALESCE($3, $2 - make_interval(hours => 48))');
+    expect(sql).toContain(`$2 - make_interval(days => ${FOR_YOU_BAND_MAX_AGE_DAYS})`);
+  });
+});
 
 describe('for-you-feed paging (the pure half)', () => {
   it('a slice skips a withdrawn id without taking its position, and asks the tail only when short', () => {

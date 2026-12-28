@@ -609,7 +609,7 @@ async fn serve(relay: Option<MailRelay>) -> impl Fn(&str) -> String {
 async fn serve_shared(relay: Option<Arc<MailRelay>>) -> impl Fn(&str) -> String {
     let mut state = AppState::new(
         redis::Client::open("redis://127.0.0.1:1/").unwrap(),
-        SECRET.to_string(),
+        crate::state::DerivedSecrets::for_tests(SECRET),
         crate::access_token::AccessKeys::legacy_for_tests(SECRET),
         PresenceAudience::new(String::new(), String::new(), String::new()),
     );
@@ -1035,7 +1035,7 @@ fn a_socket_tag_joins_the_log_name_only_when_well_formed() {
 async fn serve_state(relay: MailRelay) -> (Arc<AppState>, impl Fn(&str) -> String) {
     let mut state = AppState::new(
         redis::Client::open("redis://127.0.0.1:1/").unwrap(),
-        SECRET.to_string(),
+        crate::state::DerivedSecrets::for_tests(SECRET),
         crate::access_token::AccessKeys::legacy_for_tests(SECRET),
         PresenceAudience::new(String::new(), String::new(), String::new()),
     );
