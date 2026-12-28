@@ -1948,7 +1948,9 @@ export const DIGEST_SQL = `'sha256:' || encode(sha256(convert_to($1, 'UTF8')), '
  * (the same rule as core's `replayAfterRestore`, which compares `createdAt` with `requestedAt`; the
  * two share the session zone, UTC in the deployed images). A target that never signed in has no
  * job, so it reads as live. A subject that is not its account's id (D54, accused elsewhere) has no
- * job under that name either: it reads as live.
+ * job under that name either: it reads as live. The journal keeps a completed job for 30 days
+ * (`JOURNAL_RETENTION_DAYS`) and then purges it: past that, an erased account reads as live here, and
+ * a duplicate's erasure that late moves rows onto it as it did before this check existed.
  */
 export const ACCOUNT_ERASED_SQL = `SELECT (
     EXISTS (SELECT 1 FROM account_erasure_jobs WHERE "subjectId" = $1 AND "completedAt" IS NULL)
@@ -1959,15 +1961,75 @@ export const ACCOUNT_ERASED_SQL = `SELECT (
          WHERE "completedAt" IS NOT NULL AND "subjectId" = ${DIGEST_SQL}) last_request`;
 
 /**
+ * The account an erased account's OWN erasure moves its owed rows to (`$1` its subject): the
+ * `successorId` of its social erasure job, pending or completed (a completed job keeps it, a pending
+ * one is blanked when the successor itself is erased). Null when it has none.
+ */
+export const ACCOUNT_SUCCESSOR_SQL = `SELECT "successorId" FROM account_erasure_jobs
+  WHERE service = 'social' AND "successorId" IS NOT NULL AND "subjectId" IN ($1, ${DIGEST_SQL})
+  ORDER BY "requestedAt" DESC LIMIT 1`;
+
+/**
+ * The lock set of an erasure changed between the read that chose it and the locks that were taken:
+ * the erasure of the successor was requested in between, so it now has a successor the transaction
+ * does not hold. Thrown inside the transaction (which rolls back) and handled by
+ * {@link withLockSetRestart}, never shown to a caller.
+ */
+export class ErasureLockSetChangedError extends Error {
+  readonly code = 'ERASURE_LOCK_SET_CHANGED';
+}
+
+/**
+ * Runs an erasure transaction, restarting it ONCE when {@link ErasureLockSetChangedError} says its lock
+ * set was stale. One restart is the whole bound: an erasure request is created once (a unique pending
+ * job per subject and part) and its successor is only ever BLANKED afterwards, so a second change is
+ * impossible - and is thrown as a plain error, never looped on.
+ */
+export async function withLockSetRestart<T>(run: () => Promise<T>): Promise<T> {
+  try {
+    return await run();
+  } catch (err) {
+    if (!(err instanceof ErasureLockSetChangedError)) throw err;
+    return await run().catch((second) => {
+      if (second instanceof ErasureLockSetChangedError) {
+        throw new Error('the erasure lock set changed twice, which no ordering allows');
+      }
+      throw second;
+    });
+  }
+}
+
+/**
  * Takes the erasure locks of every account a call touches, in sorted order (so two calls naming the
- * same pair cannot wait on each other): the erased account's own, and its successor's.
+ * same pair cannot wait on each other). Returns the set held.
  */
 async function lockErasureAccounts(
   db: ErasureDb,
   ...accounts: Array<string | null>
-): Promise<void> {
+): Promise<Set<string>> {
   const ids = [...new Set(accounts.filter((a): a is string => a !== null))].sort();
   for (const id of ids) await db.read(ERASURE_ACCOUNT_LOCK_SQL, [id]);
+  return new Set(ids);
+}
+
+/**
+ * WHAT AN ACCOUNT'S ERASURE DOES TO ITS `webhook_deliveries`, the ONE implementation: the rows still
+ * owed move to the account's successor when it has one (D52), then the rest is anonymised (final
+ * rows) or stamped `erasedAt` (rows still owed, settled by the send that follows). The account's own
+ * social pass and a duplicate's close of an already-erased target both call it, so the two can never
+ * diverge. Idempotent. Returns the rows moved.
+ */
+export async function eraseWebhookRows(
+  db: ErasureDb,
+  account: string,
+  successor: string | null
+): Promise<number> {
+  const moved = successor
+    ? await db.write(MOVE_OWED_CERCLE_DELIVERIES_SQL, [account, successor])
+    : 0;
+  const stmt = ERASURE_ROW_STATEMENTS.find((st) => st.label === 'webhook_deliveries')!;
+  await db.write(stmt.sql, erasureParams(stmt, account));
+  return moved;
 }
 
 export interface ErasureDb {
@@ -2042,7 +2104,24 @@ export async function eraseSocialRows(
 ): Promise<SocialErasureResult> {
   // First of all, the account locks: the move of a duplicate's rows onto an account and that
   // account's own erasure exclude each other here, in this transaction, whichever commits first.
-  await lockErasureAccounts(db, userId, successor);
+  //
+  // The lock set is chosen from committed data (the successor's own successor, if its erasure was
+  // requested) and CHECKED under the locks; a set that went stale restarts the transaction once.
+  const successorsSuccessor = successor
+    ? ((await db.read<{ successorId: string }>(ACCOUNT_SUCCESSOR_SQL, [successor]))[0]
+        ?.successorId ?? null)
+    : null;
+  const held = await lockErasureAccounts(db, userId, successor, successorsSuccessor);
+  let erasedSuccessorsSuccessor: string | null = null;
+  if (successor) {
+    erasedSuccessorsSuccessor =
+      (await db.read<{ successorId: string }>(ACCOUNT_SUCCESSOR_SQL, [successor]))[0]
+        ?.successorId ?? null;
+    // Blanked since (none now): nothing to hold. A new one outside the set: restart, locks in order.
+    if (erasedSuccessorsSuccessor !== null && !held.has(erasedSuccessorsSuccessor)) {
+      throw new ErasureLockSetChangedError();
+    }
+  }
   // Before anything else: the associations, in the order an association delete takes them.
   const locked = await db.read<{ id: string }>(ERASURE_ASSOCIATION_LOCK_SQL, [userId]);
   const livesLocked = await db.read<{ id: string }>(ERASURE_LIVES_LOCK_SQL, [userId]);
@@ -2066,27 +2145,25 @@ export async function eraseSocialRows(
   // THIS transaction and BEFORE the statement that anonymises `webhook_deliveries`: whatever was
   // created before the erasure follows the target, and nothing is ever owed to '[deleted]' by it.
   //
-  // THE DECISION AND THE MOVE ARE ONE COMMIT, under the successor's lock: when the successor's
-  // erasure was already requested (`ACCOUNT_ERASED_SQL`), what moves is closed in the same
-  // transaction - the account erasure's own `webhook_deliveries` statement runs on every row under
-  // the successor (`erasedAt` on all, final rows anonymised, parks closed), so nothing is left live
-  // under a dead account. Otherwise the successor's own erasure, which takes the same lock, comes
-  // after this commit and finds the moved rows.
-  const movedDeliveries = successor
-    ? await db.write(MOVE_OWED_CERCLE_DELIVERIES_SQL, [userId, successor])
-    : 0;
-  let closedAtErasedSuccessor = 0;
+  // THE DECISION AND THE MOVE ARE ONE COMMIT, under the locks: when the successor's own erasure was
+  // already requested (`ACCOUNT_ERASED_SQL`), what moved onto it gets what ITS erasure does
+  // (`eraseWebhookRows(successor, its own successor)`: owed rows move on to the account it was merged
+  // into, the rest is anonymised) - the same function its own pass calls, so the two cannot diverge.
+  // Otherwise the successor's own erasure, which takes the same lock, comes after this commit and
+  // finds the moved rows. LIMIT: one level. If the successor's successor is itself erased, the rows
+  // moved onto it stay for that account's pass, exactly as a pass of the successor does on main.
+  const movedDeliveries = await eraseWebhookRows(db, userId, successor);
+  let movedOnFromSuccessor = 0;
   if (successor) {
     const [fact] = await db.read<{ erased: boolean }>(ACCOUNT_ERASED_SQL, [successor]);
     if (fact?.erased) {
-      const stmt = ERASURE_ROW_STATEMENTS.find((st) => st.label === 'webhook_deliveries')!;
-      closedAtErasedSuccessor = await db.write(stmt.sql, erasureParams(stmt, successor));
+      movedOnFromSuccessor = await eraseWebhookRows(db, successor, erasedSuccessorsSuccessor);
     }
   }
   const counts = await runErasureStatements(db, ERASURE_ROW_STATEMENTS, userId);
   if (successor) counts.webhook_deliveries_moved = movedDeliveries;
-  if (closedAtErasedSuccessor > 0) {
-    counts.webhook_deliveries_closed_at_erased_successor = closedAtErasedSuccessor;
+  if (movedOnFromSuccessor > 0) {
+    counts.webhook_deliveries_moved_on_from_erased_successor = movedOnFromSuccessor;
   }
   // What the statement above left: top-ups still owed, kept under the account's id so they are
   // delivered, and RECORDED in the counts (the route logs them) rather than dropped.

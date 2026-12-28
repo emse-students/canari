@@ -20,6 +20,8 @@ import { ProductsService } from './products.service';
 import { takeLogged } from '../common/testing/integration-log-guard.it-fixture';
 import {
   ACCOUNT_ERASED_SQL,
+  ACCOUNT_SUCCESSOR_SQL,
+  withLockSetRestart,
   DIGEST_SQL,
   ERASURE_ACCOUNT_LOCK_SQL,
   ERASURE_ROW_STATEMENTS,
@@ -123,7 +125,8 @@ maybe('Cercle deliveries against PostgreSQL', () => {
       "subjectId" varchar NOT NULL,
       service varchar NOT NULL DEFAULT 'social',
       "requestedAt" timestamptz NOT NULL DEFAULT now(),
-      "completedAt" timestamptz
+      "completedAt" timestamptz,
+      "successorId" varchar
     )`);
     await ds.query(
       `CREATE TABLE users (id varchar PRIMARY KEY, "createdAt" timestamp NOT NULL DEFAULT now())`
@@ -467,6 +470,7 @@ maybe('Cercle deliveries against PostgreSQL', () => {
       const live = new Set([
         ERASURE_ACCOUNT_LOCK_SQL,
         ACCOUNT_ERASED_SQL,
+        ACCOUNT_SUCCESSOR_SQL,
         MOVE_OWED_CERCLE_DELIVERIES_SQL,
         anonymise.sql,
       ]);
@@ -482,11 +486,18 @@ maybe('Cercle deliveries against PostgreSQL', () => {
     };
     const eraseOn = (account: string, successor: string | null = null) =>
       ds.transaction((m) => eraseSocialRows(portOn(m), account, successor));
-    const requestErasureOf = (subject: string, over: { completed?: boolean } = {}) =>
+    const requestErasureOf = (
+      subject: string,
+      over: { completed?: boolean; successor?: string } = {}
+    ) =>
       ds.query(
-        `INSERT INTO account_erasure_jobs ("subjectId", "requestedAt", "completedAt")
-         VALUES ($1, now() - interval '1 hour', $2)`,
-        [over.completed ? sha(subject) : subject, over.completed ? new Date() : null]
+        `INSERT INTO account_erasure_jobs ("subjectId", "requestedAt", "completedAt", "successorId")
+         VALUES ($1, now() - interval '1 hour', $2, $3)`,
+        [
+          over.completed ? sha(subject) : subject,
+          over.completed ? new Date() : null,
+          over.successor ?? null,
+        ]
       );
     const owedRows = async () => ({
       pending: await insert({ userId: 'dup', paymentIntentId: 'pi_x_owed', status: 'pending' }),
@@ -547,6 +558,57 @@ maybe('Cercle deliveries against PostgreSQL', () => {
       expect((await row(parked)).status).toBe('parked');
     });
 
+    it("an erased target that was itself merged into S: dup's AND the target's own parked rows end under S, unstamped", async () => {
+      await requestErasureOf('target', { successor: 'succ' });
+      const { parked } = await owedRows();
+      const own = await insert({
+        userId: 'target',
+        paymentIntentId: 'pi_x_own',
+        status: 'parked',
+        nextAttemptAt: new Date(Date.now() + HOUR),
+      });
+      await withLockSetRestart(() => eraseOn('dup', 'target'));
+      for (const id of [parked, own]) {
+        const r = await row(id);
+        expect(r.userId).toBe('succ');
+        expect(r.status).toBe('parked');
+        expect(r.erasedAt).toBeNull();
+      }
+      // The target's own pass, later, finds nothing left to move or anonymise.
+      await withLockSetRestart(() => eraseOn('target', 'succ'));
+      expect((await row(own)).userId).toBe('succ');
+    });
+
+    it("the target's erasure committing BETWEEN the successor read and the locks restarts once and still lands the rows under S", async () => {
+      const { parked } = await owedRows();
+      let reads = 0;
+      let runs = 0;
+      const run = () =>
+        ds.transaction(async (m) => {
+          runs++;
+          const inner = portOn(m);
+          const port: ErasureDb = {
+            write: inner.write,
+            read: async <T>(sql: string, params: unknown[]) => {
+              const out = await inner.read<T>(sql, params);
+              if (sql === ACCOUNT_SUCCESSOR_SQL && reads++ === 0) {
+                // The target's erasure request commits right after the lock set was chosen.
+                await ds.query(
+                  `INSERT INTO account_erasure_jobs ("subjectId", "successorId") VALUES ('target', 'succ')`
+                );
+              }
+              return out;
+            },
+          };
+          return eraseSocialRows(port, 'dup', 'target');
+        });
+      await withLockSetRestart(run);
+      expect(runs).toBe(2);
+      const r = await row(parked);
+      expect(r.userId).toBe('succ');
+      expect(r.status).toBe('parked');
+    });
+
     it("the move FIRST, the target's own pass waiting on its lock: the pass closes the moved rows", async () => {
       const { pending, parked } = await owedRows();
       let release!: () => void;
@@ -565,7 +627,8 @@ maybe('Cercle deliveries against PostgreSQL', () => {
       let waiting = 0;
       for (let i = 0; i < 2000 && waiting === 0; i++) {
         [{ waiting }] = await ds.query(
-          `SELECT count(*)::int AS waiting FROM pg_locks WHERE locktype = 'advisory' AND NOT granted`
+          `SELECT count(*)::int AS waiting FROM pg_locks WHERE locktype = 'advisory' AND NOT granted
+             AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`
         );
         if (waiting === 0) await new Promise((r) => setImmediate(r));
       }
@@ -593,7 +656,8 @@ maybe('Cercle deliveries against PostgreSQL', () => {
       let waiting = 0;
       for (let i = 0; i < 2000 && waiting === 0; i++) {
         [{ waiting }] = await ds.query(
-          `SELECT count(*)::int AS waiting FROM pg_locks WHERE locktype = 'advisory' AND NOT granted`
+          `SELECT count(*)::int AS waiting FROM pg_locks WHERE locktype = 'advisory' AND NOT granted
+             AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`
         );
         if (waiting === 0) await new Promise((r) => setImmediate(r));
       }

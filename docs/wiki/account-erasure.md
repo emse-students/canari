@@ -112,9 +112,17 @@ shared database (`ACCOUNT_ERASED_SQL`): a PENDING erasure job with the subject e
 one (known by its digest, `libs/contracts/account-erasure-fact.json`) exists and no `users` row was
 created under that subject since its latest request (the rule of `replayAfterRestore`: a person who
 came back holds a new account, whose rows are theirs). A target that never signed in has no job and
-is live. If erased, the same transaction runs the account erasure's own `webhook_deliveries`
-statement on every row under the successor (`erasedAt` on all, final rows anonymised, parks closed;
-rows still owed wait for the send that settles them, as the target's own do); else a plain move.
+is live. If erased, the same transaction applies to the successor what ITS erasure does to its webhook rows
+(`eraseWebhookRows`, the one function its own pass also calls): the owed rows move on to the account IT
+was merged into when it has one (its social job's `successorId`, pending or completed), then the rest
+is anonymised or stamped `erasedAt` (rows still owed wait for the send that settles them); else a
+plain move. The lock set is {duplicate, successor, successor's successor}, chosen from committed data
+and re-read under the locks; an erasure request that appeared in between restarts the transaction
+ONCE (`withLockSetRestart`: a request is created once and its successor is only ever blanked, so a
+second change is impossible and throws instead of looping). LIMIT, one level: a successor's successor
+that is itself erased keeps the rows moved onto it for its own pass, as a pass of the successor does on
+main. A completed job is purged after 30 days (`JOURNAL_RETENTION_DAYS`): past that, an erased account
+reads live.
 Interleavings, the lock serialising each pair: the move first and the successor's pass after, the
 pass sees the committed rows and closes them; the pass first and the move after, the request that
 started the pass is committed before it, so the move reads the successor erased and closes its own
