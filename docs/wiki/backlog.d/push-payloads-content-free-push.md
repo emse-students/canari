@@ -2,6 +2,12 @@
 
 target: 1.12.5
 
+### G6 passed (read 2026-12-24)
+
+The 7-day production measure of `wake` passed ([content-free-push](../protocols/content-free-push-2026-12.md#g6-passed-production-stays-on-push_mode--wake-for-good-read-2026-12-24)).
+
+### P1 - push payloads carry nothing for Google and Apple (owner, recorded 2026-11-01; decided and built 2026-11-02, switch OFF; raised from P2 on 2026-11-10 by principle 1 of the charter)
+
 Everything that is code is built and shipped: every push is a wake, Google and Apple see no content, and no full push path exists any more (owner, 2026-12-27, [content-free-push section 15](../protocols/content-free-push-2026-12.md#15-no-full-push-exists-any-more-owner-2026-12-27); G6 passed 2026-12-24, [content-free-push](../protocols/content-free-push.md)). Android declares `wakeVersion` 2 (WP-W4, read on the Mi 9T), iOS since `1.12.0` (WP-W5). Two readings are left, both on a build that carries the removal:
 
 1. **Production `push_wake_daily` rows under `envelope` and the unnotified count** (the lead, read-only, a few days after the stable carrying this change is installed): the `envelope` rows by `platform` and `notification_state` (an iPhone with notifications denied is woken and never fetches), and `push_delivery_daily` `failed` / `wake-undeclared` per day and platform, which is the population of builds under the `1.12.0` floor that no longer get any notification. If that count does not fall week over week, say so to the owner (the floor is enforced in the client only).
