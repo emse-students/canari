@@ -1,0 +1,11 @@
+@font-face{font-family:Fredoka;src:url(assets/fredoka-latin-wght-normal.woff2);font-weight:300 700}
+@font-face{font-family:Nunito;src:url(assets/nunito-latin-wght-normal.woff2);font-weight:200 1000}
+*{box-sizing:border-box;margin:0;padding:0}
+:root{--yellow:#f6c232;--ink:#151b2c}
+body{background:var(--yellow);color:var(--ink);font-family:Nunito,sans-serif;overflow:hidden;position:relative}
+h1,.d{font-family:Fredoka,sans-serif;font-weight:700}
+.icon{border-radius:22%;box-shadow:0 10px 30px rgba(21,27,44,.25)}
+.chip{display:inline-flex;align-items:center;gap:.4em;background:var(--ink);color:#fff;font-family:Fredoka;font-weight:600;border-radius:999px}
+.card{background:#fff;border-radius:28px;box-shadow:0 16px 50px rgba(21,27,44,.28);text-align:center}
+.card img.qr{display:block;width:100%;height:auto}
+.blob{position:absolute;border-radius:50%;background:rgba(255,255,255,.22)}
