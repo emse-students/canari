@@ -144,6 +144,36 @@ describe('lydiaCashiersView', () => {
     expect(view.rows.map((row) => row.canRevokeCurrent)).toEqual([false, true, true]);
   });
 
+  it('a detached cashier (account erased): no person, no departure notice, never a role, still removable by hand', () => {
+    const view = lydiaCashiersView(
+      account({
+        cashiers: [
+          responsable,
+          cashier({
+            id: 'd1',
+            userId: null,
+            name: '',
+            phoneEnd: '',
+            departed: true,
+            detached: true,
+            state: 'revoke-unconfirmed',
+          }),
+        ],
+      }),
+      true,
+      { userId: null, globalAdmin: true },
+      true
+    );
+    const row = view.rows.find((r) => r.cashier.id === 'd1')!;
+    expect(row).toMatchObject({
+      detached: true,
+      departed: null,
+      canChangeRole: false,
+      canRevokeCurrent: true,
+      canHandOver: false,
+    });
+  });
+
   it('a Responsable still a member WITHOUT the payout right is named on the card; departed or unknown, never', () => {
     const flag = (overrides: Partial<AssociationPayoutAccount>) =>
       lydiaCashiersView(account(overrides), true).rows.map((row) => row.withoutPayout);

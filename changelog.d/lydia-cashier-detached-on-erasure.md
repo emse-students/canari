@@ -1,0 +1,3 @@
+### Fixed - an erased cashier's Lydia number is no longer forgotten before Lydia confirms its removal
+
+When an account is erased while Lydia has not confirmed the removal of its cashier number (a treasurer or seller), Canari now keeps the encrypted number without the person's name or account, asks Lydia again every day, deletes it on confirmation, and at the latest after 30 days (an error naming the association, so the number is removed in the Lydia console). Migration 260; the privacy policy and the register say so ([payments](docs/wiki/frontend/modules/payments.md#the-cashiers-enrolment-lot-3)).

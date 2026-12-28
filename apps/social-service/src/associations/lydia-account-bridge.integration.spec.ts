@@ -166,6 +166,7 @@ maybe(
       await admin.query(migration('113_purchase_record_closings.sql'));
       await admin.query(migration('118_lydia_cashiers_and_readiness.sql'));
       await admin.query(migration('119_lydia_cashiers_lot3.sql'));
+      await admin.query(migration('260_lydia_cashier_detached_on_erasure.sql'));
       // TWICE: CD may replay it, and every statement is IF NOT EXISTS.
       await admin.query(migration('167_lydia_account_bridge.sql'));
       await admin.query(migration('167_lydia_account_bridge.sql'));

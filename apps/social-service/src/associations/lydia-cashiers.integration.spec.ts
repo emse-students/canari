@@ -41,8 +41,17 @@ import {
   LYDIA_RESPONSABLE_HANDOVER_HEIR_NOT_PAYOUT_MANAGER,
   LYDIA_RESPONSABLE_MUST_HAND_OVER,
 } from './lydia-responsable-handover';
-import { LYDIA_CASHIER_IN_FLIGHT, LydiaCashiersService } from './lydia-cashiers.service';
-import { listLydiaCashiers } from './lydia-cashiers-list';
+import {
+  DETACHED_CASHIER_RETENTION_DAYS,
+  LYDIA_CASHIER_IN_FLIGHT,
+  LydiaCashiersService,
+} from './lydia-cashiers.service';
+import { CASHIER_DEPARTED_SQL, listLydiaCashiers } from './lydia-cashiers-list';
+import {
+  DELETED_ACCOUNT,
+  ERASURE_ROW_STATEMENTS,
+  erasureParams,
+} from '../internal/account-erasure';
 import {
   LYDIA_CASHIERS_LIVE,
   LYDIA_CASHIER_CLAIM_LOST,
@@ -105,6 +114,9 @@ maybe('Lydia cashiers: rows, numbers and one claim (PostgreSQL)', () => {
     // TWICE each: CD may replay them, and every statement is IF NOT EXISTS.
     await admin.query(migration('119_lydia_cashiers_lot3.sql'));
     await admin.query(migration('119_lydia_cashiers_lot3.sql'));
+    // Migration 260 (a cashier row that outlives its person's erasure): twice, idempotent.
+    await admin.query(migration('260_lydia_cashier_detached_on_erasure.sql'));
+    await admin.query(migration('260_lydia_cashier_detached_on_erasure.sql'));
     // The bridge's table (lydia-account-bridge.ts), read by every Lydia path: twice, idempotent.
     await admin.query(migration('167_lydia_account_bridge.sql'));
     await admin.query(migration('167_lydia_account_bridge.sql'));
@@ -599,6 +611,215 @@ maybe('Lydia cashiers: rows, numbers and one claim (PostgreSQL)', () => {
       await expect(
         ds.transaction((manager) => assertNoCashierOwed(manager, ASSO))
       ).resolves.toEqual([{ vendorToken: VENDOR }]);
+    });
+  });
+
+  describe('an account erasure DETACHES an unconfirmed cashier row (migration 260, owner 2026-12-28)', () => {
+    /** The three cashier statements of the erasure, in the order `ERASURE_ROW_STATEMENTS` runs them. */
+    const erase = async (userId: string) => {
+      for (const label of [
+        'lydia_cashiers_detached',
+        'lydia_cashiers',
+        'lydia_cashiers_added_by',
+      ]) {
+        const stmt = ERASURE_ROW_STATEMENTS.find((s) => s.label === label)!;
+        await ds.query(stmt.sql, erasureParams(stmt, userId));
+      }
+    };
+    const rowOf = async (id: string) =>
+      (await ds.query(`SELECT * FROM lydia_cashiers WHERE id = $1`, [id]))[0] as
+        | Record<string, unknown>
+        | undefined;
+    /** A service whose core answers every removal with `verified`. */
+    const withCore = (verified: boolean) => {
+      const post = jest.fn(() => of({ data: { verified, held: verified ? 0 : 13 } }));
+      return {
+        post,
+        service: new LydiaCashiersService(
+          ds.getRepository(Association),
+          associations,
+          { tellAdded, tellResponsable } as never,
+          { post } as never
+        ),
+      };
+    };
+    afterEach(() => jest.restoreAllMocks());
+
+    it('migration 260 ran twice: the person is nullable and detachedAt exists', async () => {
+      const cols = await ds.query(
+        `SELECT column_name, is_nullable FROM information_schema.columns
+          WHERE table_schema = $1 AND table_name = 'lydia_cashiers'
+            AND column_name IN ('userId', 'detachedAt')`,
+        [schema]
+      );
+      expect(
+        Object.fromEntries(cols.map((c: Record<string, string>) => [c.column_name, c.is_nullable]))
+      ).toEqual({
+        userId: 'YES',
+        detachedAt: 'YES',
+      });
+    });
+
+    it('a live row loses its person, its name and its phone digits and keeps the sealed number; a Responsable and a closed row are deleted', async () => {
+      await reset();
+      const live = await record('member-2', '+33600000002');
+      const closed = await record('member-3', '+33600000003');
+      await revoke(closed.id, 'current', true);
+      const respId = (await responsableNumbers()).id;
+      const sealedBefore = (await rowOf(live.id))!.phoneSealed;
+
+      await erase('member-2');
+      await erase('member-3');
+      await erase('holder');
+      await erase('treasurer');
+
+      const kept = (await rowOf(live.id))!;
+      expect(kept).toMatchObject({
+        userId: null,
+        phoneEnd: null,
+        previousPhoneEnd: null,
+        removedAt: null,
+        addedByUserId: DELETED_ACCOUNT,
+      });
+      expect(kept.detachedAt).toBeInstanceOf(Date);
+      // The number is still sealed, and still opens: removing it at Lydia stays possible.
+      expect(kept.phoneSealed).toBe(sealedBefore);
+      expect(openSecret(LYDIA_CASHIER_PHONE_PURPOSE, ASSO, String(kept.phoneSealed))).toBe(
+        '+33600000002'
+      );
+      expect(await rowOf(closed.id)).toBeUndefined();
+      expect(await rowOf(respId)).toBeUndefined();
+      expect(JSON.stringify(kept)).not.toMatch(/member-2|treasurer|holder/);
+    });
+
+    it('a detached row never satisfies a member check, never blocks a re-add, and is drawn with no name', async () => {
+      await reset();
+      await ds.query(`DELETE FROM association_members`);
+      await ds.query(
+        `INSERT INTO association_members ("associationId", "userId", permissions) VALUES ($1, 'holder', 0)`,
+        [ASSO]
+      );
+      const first = await record('member-2', '+33600000002');
+      const second = await record('member-3', '+33600000003');
+      await erase('member-2');
+      await erase('member-3');
+      // Two detached rows of one association coexist under lydia_cashiers_one_live_member.
+      expect((await rowOf(first.id))!.userId).toBeNull();
+      expect((await rowOf(second.id))!.userId).toBeNull();
+      // The departed predicate (the one definition) holds for both, whatever the roster says.
+      const departed = await ds.query(
+        `SELECT c.id FROM lydia_cashiers c WHERE c."associationId" = $1 AND c."removedAt" IS NULL
+            AND ${CASHIER_DEPARTED_SQL} AND c."detachedAt" IS NOT NULL`,
+        [ASSO]
+      );
+      expect(departed.map((r: { id: string }) => r.id).sort()).toEqual(
+        [first.id, second.id].sort()
+      );
+      // A person added again (a new account row would carry a new id; even the same id) is a new row.
+      const again = await record('member-2', '+33600000004');
+      expect(again.id).not.toBe(first.id);
+      const listed = await listLydiaCashiers((s, p) => ds.query(s, p), ASSO, VENDOR);
+      const gone = listed.find((c) => c.id === first.id)!;
+      expect(gone).toMatchObject({
+        detached: true,
+        userId: null,
+        name: '',
+        phoneEnd: '',
+        departed: true,
+      });
+      expect(listed.find((c) => c.id === again.id)).toMatchObject({
+        detached: false,
+        userId: 'member-2',
+        departed: true,
+      });
+    });
+
+    it('Lydia confirming the removal deletes the detached row; a refusal keeps it, flagged', async () => {
+      await reset();
+      const refused = await record('member-2', '+33600000002');
+      const confirmed = await record('member-3', '+33600000003');
+      await erase('member-2');
+      await erase('member-3');
+      await revoke(refused.id, 'current', false);
+      takeLogged('error', /NOT confirmed by Lydia: the row stays live, flagged/);
+      expect(await rowOf(refused.id)).toMatchObject({ revokeUnconfirmedAt: expect.any(Date) });
+      await revoke(confirmed.id, 'current', true);
+      expect(await rowOf(confirmed.id)).toBeUndefined();
+    });
+
+    describe('the daily sweep', () => {
+      it('asks again even a row Lydia already refused, deletes it on confirmation', async () => {
+        await reset();
+        const row = await record('member-2', '+33600000002');
+        await erase('member-2');
+        const refusing = withCore(false);
+        await expect(refusing.service.sweepDetached()).resolves.toMatchObject({
+          retried: 1,
+          expired: 0,
+        });
+        expect(refusing.post).toHaveBeenCalledTimes(1);
+        takeLogged('error', /NOT confirmed by Lydia/);
+        // A second day asks again: a flagged detached row is not "tried" for good.
+        await refusing.service.sweepDetached();
+        expect(refusing.post).toHaveBeenCalledTimes(2);
+        takeLogged('error', /NOT confirmed by Lydia/);
+        expect(await rowOf(row.id)).toBeDefined();
+        const confirming = withCore(true);
+        await confirming.service.sweepDetached();
+        expect(confirming.post).toHaveBeenCalledTimes(1);
+        expect(await rowOf(row.id)).toBeUndefined();
+      });
+
+      it('never asks Lydia about an ordinary departed member: only detached rows', async () => {
+        await reset();
+        await ds.query(`DELETE FROM association_members`);
+        await record('member-2', '+33600000002');
+        const { service, post } = withCore(true);
+        await service.sweepDetached();
+        expect(post).not.toHaveBeenCalled();
+      });
+
+      it(`deletes a row detached more than ${DETACHED_CASHIER_RETENTION_DAYS} days ago, naming the association and no person`, async () => {
+        await reset();
+        const old = await record('member-2', '+33600000002');
+        const fresh = await record('member-3', '+33600000003');
+        await erase('member-2');
+        await erase('member-3');
+        await ds.query(
+          `UPDATE lydia_cashiers SET "detachedAt" = now() - interval '31 days' WHERE id = $1`,
+          [old.id]
+        );
+        await ds.query(
+          `UPDATE lydia_cashiers SET "detachedAt" = now() - interval '29 days' WHERE id = $1`,
+          [fresh.id]
+        );
+        const { service } = withCore(false);
+        await expect(service.sweepDetached()).resolves.toMatchObject({ expired: 1 });
+        expect(await rowOf(old.id)).toBeUndefined();
+        expect(await rowOf(fresh.id)).toBeDefined();
+        takeLogged('error', /NOT confirmed by Lydia/, 2);
+        takeLogged(
+          'error',
+          new RegExp(
+            `^\\[AUDIT\\] \\[LYDIA\\] a detached cashier row of association ${ASSO} expired after 30 days ` +
+              `without Lydia confirming the removal \\(1 row\\(s\\) deleted, sealed number included\\): .*Lydia console$`
+          )
+        );
+      });
+
+      it('deletes a detached row that was closed (an unlink) without noise', async () => {
+        await reset();
+        const row = await record('member-2', '+33600000002');
+        await erase('member-2');
+        await ds.query(
+          `UPDATE lydia_cashiers SET "removedAt" = now(), "phoneSealed" = NULL WHERE id = $1`,
+          [row.id]
+        );
+        const { service, post } = withCore(true);
+        await expect(service.sweepDetached()).resolves.toMatchObject({ closed: 1, expired: 0 });
+        expect(post).not.toHaveBeenCalled();
+        expect(await rowOf(row.id)).toBeUndefined();
+      });
     });
   });
 

@@ -12,7 +12,8 @@ export type LydiaCashierNumber = 'current' | 'previous';
 /** One live cashier of an association's CURRENT Business, as the payments screen lists it. */
 export interface LydiaCashierView {
   id: string;
-  userId: string;
+  /** NULL for a DETACHED row (its person's account was erased): never a name, never an account. */
+  userId: string | null;
   name: string;
   role: LydiaCashierRole;
   /** The current number's last two digits: the ONLY phone data any read returns. */
@@ -44,6 +45,12 @@ export interface LydiaCashierView {
    * new departure asks.
    */
   departureUntried: boolean;
+  /**
+   * The person's account was erased while Lydia had not confirmed the removal of their number (owner,
+   * 2026-12-28): the row keeps only the sealed number, with no name and no account, until Lydia
+   * confirms the removal - 30 days at most. The card says "former cashier (account deleted)".
+   */
+  detached: boolean;
 }
 
 /**
@@ -57,7 +64,8 @@ export const PREVIOUS_UNTRIED_SQL = `(c."previousPhoneSealed" IS NOT NULL AND c.
 
 /**
  * The SQL predicate "this cashier row's person is no longer a member of its association", for a
- * `lydia_cashiers` alias `c`: the one definition of a departure the list and the debt read.
+ * `lydia_cashiers` alias `c`: the one definition of a departure the list and the debt read. A
+ * DETACHED row (`userId` NULL, migration 260) matches no membership: always departed, never a member.
  */
 export const CASHIER_DEPARTED_SQL = `NOT EXISTS (SELECT 1 FROM association_members m
                     WHERE m."associationId" = c."associationId" AND m."userId" = c."userId")`;
@@ -78,6 +86,7 @@ export async function listLydiaCashiers(
     `SELECT c.id, c."userId", c.role, c."phoneEnd", c."previousPhoneEnd", c."addedAt",
             (c."confirmedAt" IS NOT NULL) AS confirmed,
             (c."revokeUnconfirmedAt" IS NOT NULL) AS "revokeUnconfirmed",
+            (c."detachedAt" IS NOT NULL) AS detached,
             ${CASHIER_DEPARTED_SQL} AS departed,
             (${CASHIER_DEPARTED_SQL} AND (${CURRENT_UNTRIED_SQL} OR ${PREVIOUS_UNTRIED_SQL}))
               AS "departureUntried",
@@ -93,8 +102,8 @@ export async function listLydiaCashiers(
   )) as Array<Record<string, unknown>>;
   return rows.map((row) => ({
     id: String(row.id),
-    userId: String(row.userId),
-    name: formatUserDisplayNameFromRaw(row) || '',
+    userId: typeof row.userId === 'string' ? row.userId : null,
+    name: row.detached === true ? '' : formatUserDisplayNameFromRaw(row) || '',
     role: row.role as LydiaCashierRole,
     phoneEnd: String(row.phoneEnd ?? ''),
     state:
@@ -113,6 +122,7 @@ export async function listLydiaCashiers(
       }) || '',
     departed: row.departed === true,
     departureUntried: row.departureUntried === true,
+    detached: row.detached === true,
   }));
 }
 
