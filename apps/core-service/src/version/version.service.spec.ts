@@ -23,7 +23,6 @@ describe('VersionService', () => {
       checkpointSkipMode: 'off',
       callAnswerUnlockMode: 'off',
       mailMode: 'on',
-      groupCallsMode: 'off',
       callRelay: 'none',
       retentionReelDays: 365,
       retentionLiveReplayDays: 3,

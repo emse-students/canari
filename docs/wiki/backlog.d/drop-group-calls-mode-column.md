@@ -4,17 +4,15 @@ target: 1.12.6
 
 The switch was removed on 2026-12-27 ([admin-platform-redesign](../frontend/admin-platform-redesign.md)): the lead read it `mesh`
 in production (set 2026-12-14, never changed, four stables since), so a group call is always open on the mesh. Nothing reads or
-writes the column. It stays in the database and MAPPED in the entity as a documented dead column, because `v1.12.3` (the
-current `prod-released`) maps it and a drop would make it answer 500 on every `platform_config` statement
-(`migration-drop-column.test.mjs`). `GET /api/version` keeps publishing `calls.groupMode` as the constant `mesh`
+writes the column. It stays in the database, UNMAPPED by the entity since stage one (`platform-config-group-calls-unmapped.spec.ts`, no longer seeded): a drop
+shipped while an image still maps it would answer 500 on every `platform_config` statement (`migration-drop-column.test.mjs`). `GET /api/version` keeps publishing `calls.groupMode` as the constant `mesh`
 ([legacy-compatibility](../legacy-compatibility.md#the-group-calls-field-of-apiversion-published-as-a-constant-2026-12-27)).
 
-**Condition:** stage one (unmap the field from the entity, as for `live_replays_mode`) ships in a stable first; the held approval
-line is merged BEFORE the release that carries the drop, which must not be the stable that unmaps. Left:
+**Condition:** stage one (the unmapping, BUILT 2026-12-28) ships in a stable first: `v1.12.4` still maps the column, so the next stable
+carries it. The drop is built only once that stable is `prod-released` (`migration-drop-column.test.mjs` is red before), and its held
+approval line is merged BEFORE the release that carries the drop, which must not be the stable that unmaps. Left:
 
-1. Stage one, a core pull request: delete `groupCallsMode` from `platform-config.entity.ts` (and the `DEFAULT_ROW` value in
-   `platform.service.ts`), with a spec that the entity no longer maps it (the model is
-   `platform-config-live-replays-unmapped.spec.ts`), and stop seeding it in `tools/dev-seed` (regenerate `infrastructure/dev/seed.sql`).
+1. (done, stage one: entity, `DEFAULT_ROW` and dev seed no longer carry the column.)
 2. A core migration `NNN_drop_platform_config_group_calls_mode.sql`: `DROP CONSTRAINT IF EXISTS`
    `"CHK_platform_config_group_calls_mode"`, then `DROP COLUMN IF EXISTS`, headed `-- canari:hold-for-owner`, with its integration
    spec; classified with `bun infrastructure/local/migration-class.mjs --write`. It may share one file with the other column
@@ -23,4 +21,5 @@ line is merged BEFORE the release that carries the drop, which must not be the s
    lead's, merged by hand.
 3. COUNT BEFORE, read-only, on EACH estate: `SELECT group_calls_mode FROM platform_config WHERE id = 1;` must answer `mesh`
    (production read 2026-12-27).
-4. In the migration's pull request: the dev seed value and CHECK predicate in `tools/dev-seed/seed.test.ts`, and this entry deleted.
+4. In the migration's pull request: the CHECK predicate of `tools/dev-seed/seed.test.ts` removed, an integration step in `ci.yml` (model:
+   `live-replays-mode-drop-migration.integration.spec.ts`), and this entry deleted.

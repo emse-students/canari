@@ -318,7 +318,9 @@ const CHECK_PREDICATES: Record<string, CheckPredicate> = {
   },
   CHK_platform_config_group_calls_mode: {
     sql: "group_calls_mode IN ('off', 'mesh')",
-    holds: oneOf('group_calls_mode', ['off', 'mesh']),
+    // Unmapped and no longer seeded (the column keeps its DB default `off` until its held drop):
+    // absent holds, a stated value must still fit.
+    holds: oneOf('group_calls_mode', ['off', 'mesh'], true),
   },
   CHK_platform_config_admission_gate_mode: {
     sql: "admission_gate_mode IN ('count', 'refuse')",

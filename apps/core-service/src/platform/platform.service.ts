@@ -112,9 +112,6 @@ const DEFAULT_ROW: PlatformConfig = {
   checkpointSkipMode: 'on',
   callAnswerUnlockMode: 'on',
   mailMode: 'off',
-  // The dead column (switch removed 2026-12-27) is born `mesh`, never the SQL default `off`: a fresh
-  // estate rolled back to an older image would otherwise read `off` and lose group calls.
-  groupCallsMode: 'mesh',
   callRelay: 'none',
   mediaMaxMb: MEDIA_MAX_MB.default,
   lydiaContractAnniversary: null,
