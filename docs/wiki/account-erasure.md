@@ -102,21 +102,26 @@ lock, so a target erased meanwhile gives no successor and one erased after clear
 An older export without `successors` replays as before. Social REFUSES any erasure query parameter it
 does not list (`ERASURE_KNOWN_PARAMS`, a 400 before anything is erased), so a core ahead of social
 fails loudly instead of anonymising what a new parameter promised to move; core's test pins its
-parameter set to that list. **A call in flight when the successor's erasure commits (2026-12-28):** the worker makes the social
-call of a job that carries a successor INSIDE a transaction holding a SHARE advisory lock on the
-successor's erasure lock (`lockSubjectShared`, the key `lockSubject` takes exclusively before a
-`users` row is deleted), and reads the successor's `users` row under it. The two orders are the
-whole proof, with no timer: (1) the successor's erasure committed first, so the read finds no row,
-and the call carries `successorErased=1` - social then moves the owed rows stamped `erasedAt` and
-closes the final ones (`parked` as failed, `failed` with no retry anonymised) in the SAME transaction
-as the move (`MOVE_OWED_CERCLE_DELIVERIES_TO_ERASED_SQL`, `CLOSE_ERASED_SUCCESSOR_DELIVERIES_SQL`),
-as the erasure of an erased account does; rows still owed wait for the send that settles them, as the
-target's own do; (2) the call took the lock first, so the successor's erasure WAITS for the call to
-end (bounded by its 120 s timeout) and its own social pass runs after the move, finding the moved
-rows under its id like any owed row. Social echoes `successorErased` and the worker fails the job when
-it asked and reads no echo (an older social, which refuses the unknown parameter first). No marker
-of erased ids is kept: the fact lives only in the call. The lock holder takes no other lock, so it
-cannot join a cycle.
+parameter set to that list. **A call in flight when the successor's erasure commits (2026-12-28):** no lock, no timer, and an
+outcome independent of how long any call lives. The fact is the one the successor's erasure itself
+writes, in the transaction that deletes its account: its erasure JOB exists (raw subject while
+pending, its digest once completed). A `users` row is NOT evidence: a merge target that never signed
+in to Canari has none, and is live. `runWithSuccessor` reads the fact (1) before the social call,
+sending `successorErased=1` when it holds, and (2) after a call sent as live. Reading live after the
+call means the erasure commits after the read, hence after the move that committed before the answer,
+so the successor's own social pass finds the moved rows. Reading erased means that pass may have run
+before the move, so the call is made AGAIN with `successorErased=1` (idempotent: nothing is left to
+move). On `successorErased` social applies the account erasure's own `webhook_deliveries` statement to
+every row under the successor: `erasedAt` stamped on ALL of them (not filtered on a stamp, so a retry
+closes what a late plain move left), final rows anonymised, a park closed as failed; rows still owed
+wait for the send that settles them, as the target's own do. Social echoes `successorErased`; the
+worker fails the job when it asked and reads no echo. A failed call after the successor was seen
+erased writes it back on the job (the successor's erasure blanked it) so the retry closes it; it is
+the only place an erased id lives, on a pending job, until that call completes. Social's refusal of
+an unknown parameter (a code, `ERASURE_PARAM_UNKNOWN`) is TRANSIENT for core's queue: a deploy where
+core is ahead heals itself. Not covered: a successor whose Canari id differs from its subject (D54,
+accused elsewhere): its erasure job names the Canari id, so the fact reads live and its erasure still
+clears the successor of a job not yet claimed.
 ([profiles-and-access](alumni-merge.md)).
 
 **What would make it wrong is reported.** Every failed attempt is a `warn` naming the service, the

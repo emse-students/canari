@@ -13,8 +13,7 @@ import {
   ERASURE_CARTE_SPACES_LOCK_SQL,
   ERASURE_CARTES_LOCK_SQL,
   MOVE_OWED_CERCLE_DELIVERIES_SQL,
-  MOVE_OWED_CERCLE_DELIVERIES_TO_ERASED_SQL,
-  CLOSE_ERASED_SUCCESSOR_DELIVERIES_SQL,
+  erasureParams,
   erasureSuccessorErased,
   ERASED_DELIVERY_FINAL,
   CLOSE_ALL_ERASED_DELIVERIES_SQL,
@@ -325,10 +324,7 @@ describe('eraseSocialRows - the owed Le Cercle top-ups of a merged duplicate (D5
     const db = {
       write: async (sql: string, params: unknown[]) => {
         calls.push({ sql, params });
-        return sql === MOVE_OWED_CERCLE_DELIVERIES_SQL ||
-          sql === MOVE_OWED_CERCLE_DELIVERIES_TO_ERASED_SQL
-          ? 2
-          : 0;
+        return sql === MOVE_OWED_CERCLE_DELIVERIES_SQL ? 2 : 0;
       },
       read: async <T>(sql: string, params: unknown[]): Promise<T[]> => {
         calls.push({ sql, params });
@@ -349,21 +345,19 @@ describe('eraseSocialRows - the owed Le Cercle top-ups of a merged duplicate (D5
     expect(result.counts.webhook_deliveries_moved).toBe(2);
   });
 
-  it('an ERASED successor: a moved row of an erased target is closed too (stamped move, then the close), before the anonymising statement', async () => {
+  it('an ERASED successor: the full webhook_deliveries erasure runs on it, AFTER the move, stamping every row', async () => {
     const { db, calls } = recorder();
     const result = await eraseSocialRows(db, 'dup', 'target', true);
-    const sqls = calls.map((c) => c.sql);
-    expect(sqls).not.toContain(MOVE_OWED_CERCLE_DELIVERIES_SQL);
-    const move = sqls.indexOf(MOVE_OWED_CERCLE_DELIVERIES_TO_ERASED_SQL);
-    const close = sqls.indexOf(CLOSE_ERASED_SUCCESSOR_DELIVERIES_SQL);
+    const move = calls.findIndex((c) => c.sql === MOVE_OWED_CERCLE_DELIVERIES_SQL);
+    const closes = calls
+      .map((c, i) => ({ c, i }))
+      .filter(({ c }) => c.sql === anonymise.sql && c.params[0] === 'target');
     expect(move).toBeGreaterThanOrEqual(0);
-    expect(close).toBeGreaterThan(move);
-    expect(close).toBeLessThan(sqls.indexOf(anonymise.sql));
-    expect(calls[move].params).toEqual(['dup', 'target']);
-    expect(calls[close].params).toEqual(['target', '[deleted]']);
-    expect(MOVE_OWED_CERCLE_DELIVERIES_TO_ERASED_SQL).toContain(
-      '"erasedAt" = COALESCE("erasedAt", now())'
-    );
+    expect(closes).toHaveLength(1);
+    expect(closes[0].i).toBeGreaterThan(move);
+    expect(closes[0].c.params).toEqual(erasureParams(anonymise, 'target'));
+    // The statement stamps `erasedAt` on every row it matches: a retry closes what a late move left.
+    expect(anonymise.sql).toContain('"erasedAt" = COALESCE("erasedAt", now())');
     expect(result.counts.webhook_deliveries_moved).toBe(2);
   });
 
@@ -372,7 +366,7 @@ describe('eraseSocialRows - the owed Le Cercle top-ups of a merged duplicate (D5
     await eraseSocialRows(db, 'dup', 'target', false);
     const sqls = calls.map((c) => c.sql);
     expect(sqls).toContain(MOVE_OWED_CERCLE_DELIVERIES_SQL);
-    expect(sqls).not.toContain(CLOSE_ERASED_SUCCESSOR_DELIVERIES_SQL);
+    expect(calls.some((c) => c.sql === anonymise.sql && c.params[0] === 'target')).toBe(false);
   });
 
   it('parses the successorErased parameter: absent false, exactly 1 true, anything else or without a successor refused', () => {

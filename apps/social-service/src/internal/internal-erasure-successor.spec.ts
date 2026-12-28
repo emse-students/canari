@@ -3,7 +3,6 @@ import { Repository } from 'typeorm';
 import { InternalController } from './internal.controller';
 import {
   MOVE_OWED_CERCLE_DELIVERIES_SQL,
-  MOVE_OWED_CERCLE_DELIVERIES_TO_ERASED_SQL,
   erasureSuccessor,
   unknownErasureParams,
 } from './account-erasure';
@@ -117,14 +116,18 @@ describe('InternalController.deleteUserData - the successor of an erased duplica
     );
   });
 
-  it('an erased successor: runs the stamped move, and ECHOES successorErased', async () => {
+  it('an erased successor: moves, closes under the successor, and ECHOES successorErased', async () => {
     const { ctrl, query } = erasing();
     await expect(
       ctrl.deleteUserData('dup', 'shared-secret', 'target', undefined, '1')
     ).resolves.toMatchObject({ ok: true, successor: 'target', successorErased: true });
     const sqls = query.mock.calls.map(([sql]) => String(sql));
-    expect(sqls).toContain(MOVE_OWED_CERCLE_DELIVERIES_TO_ERASED_SQL);
-    expect(sqls).not.toContain(MOVE_OWED_CERCLE_DELIVERIES_SQL);
+    expect(sqls).toContain(MOVE_OWED_CERCLE_DELIVERIES_SQL);
+    expect(
+      (query.mock.calls as unknown as Array<[string, unknown[]?]>).some(
+        ([, params]) => params?.[0] === 'target'
+      )
+    ).toBe(true);
   });
 
   it.each([

@@ -4,6 +4,7 @@ import { AccountErasureService } from './account-erasure.service';
 import {
   CORE_ERASURE_STATEMENTS,
   ERASURE_TARGETS,
+  classifyFailure,
   describeFailure,
   subjectDigest,
 } from './erasure-policy';
@@ -33,9 +34,11 @@ describe('AccountErasureService', () => {
     const queries: Array<[string, unknown[] | undefined]> = [];
     const txQueries: Array<[string, unknown[] | undefined]> = [];
     const answer = (sql: string): unknown =>
-      sql.includes('AS pending,') && sql.includes('AS blocked') && !sql.includes('completed24h')
-        ? [state]
-        : [[], 1];
+      sql.includes('FROM account_erasure_jobs WHERE "subjectId" IN')
+        ? []
+        : sql.includes('AS pending,') && sql.includes('AS blocked') && !sql.includes('completed24h')
+          ? [state]
+          : [[], 1];
     const manager = {
       query: jest.fn(async (sql: string, params?: unknown[]) => {
         txQueries.push([sql, params]);
@@ -218,56 +221,63 @@ describe('AccountErasureService', () => {
       expect(queries.some(([sql]) => sql.includes('"completedAt" = now()'))).toBe(false);
     });
 
-    describe("the call under the target's erasure lock (a call in flight when the target erases)", () => {
-      /** Scripts the `users` read the job makes under the lock: the target is live or gone. */
-      function withTarget(live: boolean) {
+    describe("a social call that names a successor reads the target's erasure job around it", () => {
+      /**
+       * Scripts what `successorErased` reads, one answer per read: true when the target's erasure
+       * job exists. Everything else the queue asks answers as the default fake does.
+       */
+      function withReads(...reads: boolean[]) {
         const made = make([[job({ successorId: 'sub-target' })]]);
-        made.manager.query.mockImplementation(async (sql: string, params?: unknown[]) => {
-          made.txQueries.push([sql, params]);
-          return sql.includes('FROM users') ? (live ? [{ '?column?': 1 }] : []) : [[], 1];
+        const inner = made.dataSource.query.getMockImplementation()!;
+        let n = 0;
+        made.dataSource.query.mockImplementation(async (sql: string, params?: unknown[]) => {
+          if (sql.includes('FROM account_erasure_jobs WHERE "subjectId" IN')) {
+            made.queries.push([sql, params]);
+            return reads[n++] ? [{ '?column?': 1 }] : [];
+          }
+          return inner(sql, params);
         });
         return made;
       }
+      const echo = (erased: boolean) => ({
+        data: { ok: true, successor: 'sub-target', successorErased: erased },
+      });
+      const sentUrls = () => axios.delete.mock.calls.map(([u]) => new URL(String(u)));
 
-      it('takes the SHARE lock before reading the target and keeps it through the call', async () => {
-        const order: string[] = [];
-        const { service, manager } = withTarget(true);
-        const inner = manager.query.getMockImplementation()!;
-        manager.query.mockImplementation(async (sql: string, params?: unknown[]) => {
-          order.push(sql.includes('pg_advisory_xact_lock_shared') ? 'lock' : 'read');
-          return inner(sql, params);
-        });
-        axios.delete.mockImplementation(async () => {
-          order.push('call');
-          return { data: { ok: true, successor: 'sub-target', successorErased: false } };
-        });
+      it('a target with NO erasure job is live whether or not it has a users row: one call, no flag', async () => {
+        // The read is of the erasure job, never of `users`: a merge target that never signed in to
+        // Canari has no users row and is not erased.
+        const { service, queries } = withReads(false, false);
+        axios.delete.mockResolvedValue(echo(false));
         await service.drain();
-        expect(order).toEqual(['lock', 'read', 'call']);
-        expect(manager.query.mock.calls[0][1]).toEqual(['account-erasure:sub-target']);
+        expect(axios.delete).toHaveBeenCalledTimes(1);
+        expect([...sentUrls()[0].searchParams.keys()]).toEqual(['successor']);
+        expect(queries.some(([sql]) => /FROM users/.test(sql))).toBe(false);
       });
 
-      it('a LIVE target: no successorErased parameter', async () => {
-        const { service } = withTarget(true);
-        axios.delete.mockResolvedValue({ data: { ok: true, successor: 'sub-target' } });
+      it('a target already erased when the call starts: the call says so, once', async () => {
+        const { service } = withReads(true);
+        axios.delete.mockResolvedValue(echo(true));
         await service.drain();
-        const sent = new URL(String(axios.delete.mock.calls[0][0]));
-        expect([...sent.searchParams.keys()]).toEqual(['successor']);
+        expect(axios.delete).toHaveBeenCalledTimes(1);
+        expect(sentUrls()[0].searchParams.get('successorErased')).toBe('1');
       });
 
-      it('an ERASED target (its erasure committed after the claim): the call says so', async () => {
-        const { service } = withTarget(false);
-        axios.delete.mockResolvedValue({
-          data: { ok: true, successor: 'sub-target', successorErased: true },
-        });
+      it('a target erased WHILE the call was in flight: called again, closing', async () => {
+        const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+        const { service } = withReads(false, true);
+        axios.delete.mockResolvedValueOnce(echo(false)).mockResolvedValueOnce(echo(true));
         await service.drain();
-        const sent = new URL(String(axios.delete.mock.calls[0][0]));
-        expect(sent.searchParams.get('successor')).toBe('sub-target');
-        expect(sent.searchParams.get('successorErased')).toBe('1');
+        const urls = sentUrls();
+        expect(urls).toHaveLength(2);
+        expect(urls[0].searchParams.has('successorErased')).toBe(false);
+        expect(urls[1].searchParams.get('successorErased')).toBe('1');
+        expect(warn).toHaveBeenCalledWith(expect.stringContaining('was erased while the call'));
       });
 
       it('FAILS the job when social closes nothing it was told to close (an older build)', async () => {
         const error = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
-        const { service, queries } = withTarget(false);
+        const { service, queries } = withReads(true);
         axios.delete.mockResolvedValue({ data: { ok: true, successor: 'sub-target' } });
         await service.drain();
         expect(error).toHaveBeenCalledWith(
@@ -275,6 +285,29 @@ describe('AccountErasureService', () => {
         );
         expect(queries.some(([sql]) => sql.includes('"completedAt" = now()'))).toBe(false);
       });
+
+      it('a failed closing call writes the successor back on the job: the retry still knows whom to close', async () => {
+        jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+        const { service, queries } = withReads(false, true);
+        axios.delete.mockResolvedValueOnce(echo(false)).mockRejectedValueOnce(new Error('down'));
+        await service.drain();
+        const kept = queries.find(([sql]) => sql.includes('SET "successorId" = $2'));
+        expect(kept?.[1]).toEqual(['job-1', 'sub-target']);
+        expect(kept?.[0]).toContain('"successorId" IS NULL');
+      });
+
+      it('a live target whose call fails keeps nothing to write back', async () => {
+        const { service, queries } = withReads(false);
+        axios.delete.mockRejectedValueOnce(new Error('down'));
+        await service.drain();
+        expect(queries.some(([sql]) => sql.includes('SET "successorId" = $2'))).toBe(false);
+      });
+    });
+
+    it('classifies social refusing an unknown parameter (a deploy in progress) as transient, by its CODE', () => {
+      const refusal = (code: string) => ({ response: { status: 400, data: { code } } });
+      expect(classifyFailure(refusal('ERASURE_PARAM_UNKNOWN'))).toBe('transient');
+      expect(classifyFailure(refusal('SUCCESSOR_INVALID'))).toBe('permanent');
     });
 
     it("the successor's own erasure clears it from every pending job naming it", () => {

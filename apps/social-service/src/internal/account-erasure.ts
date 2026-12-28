@@ -1950,23 +1950,6 @@ export function erasureSuccessorErased(
 export const MOVE_OWED_CERCLE_DELIVERIES_SQL = `UPDATE webhook_deliveries SET "userId" = $2
   WHERE "userId" = $1 AND status <> 'delivered'`;
 
-/**
- * The move for a successor that is ALREADY ERASED: the same re-pointing, and the rows moved are
- * stamped `erasedAt` as the erasure of their new owner would have stamped them, so the settlement
- * (`closeErasedDelivery`) anonymises each the moment a send makes it final. One statement with the
- * move, so no row is ever under the dead account without the stamp.
- */
-export const MOVE_OWED_CERCLE_DELIVERIES_TO_ERASED_SQL = `UPDATE webhook_deliveries SET
-  "userId" = $2, "erasedAt" = COALESCE("erasedAt", now())
-  WHERE "userId" = $1 AND status <> 'delivered'`;
-
-/**
- * The close of an erased successor's rows that are already final (`$1` the successor, `$2` the
- * anonymised id): `parked` closed as `failed`, final `failed` anonymised, exactly the erasure's own
- * treatment of an erased account. Also catches a row a past move left under it unstamped.
- */
-export const CLOSE_ERASED_SUCCESSOR_DELIVERIES_SQL = closeErasedSql('$2', '"userId" = $1 AND ');
-
 export interface ErasureDb {
   write(sql: string, params: unknown[]): Promise<number>;
   read<T>(sql: string, params: unknown[]): Promise<T[]>;
@@ -2063,16 +2046,21 @@ export async function eraseSocialRows(
   // A successor core read as ALREADY ERASED (`successorErased`) gets the same move, stamped, and its
   // final rows closed, in this same transaction: the decision and the move are one commit.
   const movedDeliveries = successor
-    ? await db.write(
-        successorErased
-          ? MOVE_OWED_CERCLE_DELIVERIES_TO_ERASED_SQL
-          : MOVE_OWED_CERCLE_DELIVERIES_SQL,
-        [userId, successor]
-      )
+    ? await db.write(MOVE_OWED_CERCLE_DELIVERIES_SQL, [userId, successor])
     : 0;
+  // An ERASED successor (core read its erasure job): every row under it gets the account erasure's
+  // own treatment, whether the row was moved now, moved by an earlier call, or was never stamped -
+  // `erasedAt` on all of them, the final ones anonymised, a park closed as a failure. That statement
+  // stamps rather than filters on a stamp, so a retry closes whatever a late move left.
+  const erasedSuccessorStatement = ERASURE_ROW_STATEMENTS.find(
+    (st) => st.label === 'webhook_deliveries'
+  )!;
   const closedAtErasedSuccessor =
     successor && successorErased
-      ? await db.write(CLOSE_ERASED_SUCCESSOR_DELIVERIES_SQL, [successor, DELETED_ACCOUNT])
+      ? await db.write(
+          erasedSuccessorStatement.sql,
+          erasureParams(erasedSuccessorStatement, successor)
+        )
       : 0;
   const counts = await runErasureStatements(db, ERASURE_ROW_STATEMENTS, userId);
   if (successor) counts.webhook_deliveries_moved = movedDeliveries;

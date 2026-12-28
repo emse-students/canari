@@ -19,10 +19,8 @@ import { ProductsService } from './products.service';
 import { takeLogged } from '../common/testing/integration-log-guard.it-fixture';
 import {
   ERASURE_ROW_STATEMENTS,
-  CLOSE_ERASED_SUCCESSOR_DELIVERIES_SQL,
   DELETED_ACCOUNT,
   MOVE_OWED_CERCLE_DELIVERIES_SQL,
-  MOVE_OWED_CERCLE_DELIVERIES_TO_ERASED_SQL,
   erasureParams,
 } from '../internal/account-erasure';
 
@@ -299,10 +297,18 @@ maybe('Cercle deliveries against PostgreSQL', () => {
       status: 'failed',
       nextAttemptAt: past,
     });
+    // A row a LATE plain move left under the erased successor, never stamped: a retry closes it.
+    const lateUnstamped = await insert({
+      userId: 'target-erased',
+      paymentIntentId: 'pi_e_late',
+      status: 'parked',
+      nextAttemptAt: new Date(Date.now() + HOUR),
+    });
     const erase = () =>
       ds.transaction(async (m) => {
-        await m.query(MOVE_OWED_CERCLE_DELIVERIES_TO_ERASED_SQL, ['dup-erased', 'target-erased']);
-        await m.query(CLOSE_ERASED_SUCCESSOR_DELIVERIES_SQL, ['target-erased', DELETED_ACCOUNT]);
+        await m.query(MOVE_OWED_CERCLE_DELIVERIES_SQL, ['dup-erased', 'target-erased']);
+        const [stmt] = ERASURE_ROW_STATEMENTS.filter((st) => st.label === 'webhook_deliveries');
+        await m.query(stmt.sql, erasureParams(stmt, 'target-erased'));
       });
     await erase();
     const row = (id: string) => repo.findOneByOrFail({ id });
@@ -310,6 +316,7 @@ maybe('Cercle deliveries against PostgreSQL', () => {
     expect((await row(parked)).userId).toBe(DELETED_ACCOUNT);
     expect((await row(parked)).status).toBe('failed');
     expect((await row(exhausted)).userId).toBe(DELETED_ACCOUNT);
+    expect((await row(lateUnstamped)).userId).toBe(DELETED_ACCOUNT);
     // Rows still owed are stamped erased and wait for the send that settles them (as the target's own).
     expect((await row(owed)).userId).toBe('target-erased');
     expect((await row(owed)).erasedAt).not.toBeNull();

@@ -139,8 +139,8 @@ export class AccountErasureService implements OnModuleInit, OnModuleDestroy {
    * under a share lock on the merge row in THIS transaction: the target's own erasure takes that
    * row for update first (`alumni_merges_lock`) and clears every successor naming it
    * (`account_erasure_successor`): the target erased first, no successor is written; after, it is
-   * cleared from every job not yet sent. A call already in flight is covered by the SHARE lock the
-   * call holds on the target's erasure lock (`run`): the target's erasure waits for it.
+   * cleared from every job not yet sent. A call already in flight is covered by `runWithSuccessor`:
+   * it reads the target's erasure job before and after the call and calls again when it appeared.
    * A restore replay carries the successor the journal recorded ({@link ErasureSuccessor.mergeId} null).
    */
   async requestErasure(subjectId: string, successor?: ErasureSuccessor): Promise<void> {
@@ -448,27 +448,83 @@ export class AccountErasureService implements OnModuleInit, OnModuleDestroy {
       return JSON.stringify(counts);
     }
     if (!job.successorId) return this.callService(job, target.url(job.subjectId), null, false);
-    // A job that carries a successor reads the fact "is the successor erased" and makes the call
-    // under a SHARE lock on the successor's erasure lock, held to the end of the call: the
-    // successor's own erasure takes that lock exclusively before it deletes its `users` row, so
-    // either it committed first (the read below says erased) or it waits for this call to end and
-    // its social pass runs after the move. No timer, and no window between the read and the move.
-    const successorId = job.successorId;
+    return this.runWithSuccessor(job, job.successorId, target.url(job.subjectId));
+  }
+
+  /**
+   * A social call that names a successor, and the two reads of the one durable fact that says the
+   * successor is ERASED: its erasure job exists ({@link successorErased}), written in the same
+   * transaction that deletes its account, whoever it is and whether or not it ever signed in.
+   * No lock, no timer, and the outcome does not depend on how long this call lives:
+   *
+   *  1. read the fact; send the call with `successorErased` when it holds (social then closes
+   *     whatever it moves, exactly as the erasure of an erased account does);
+   *  2. after a call that sent it as LIVE, read it again. If it still reads live, the successor's
+   *     erasure commits after this read, hence after the move that committed before the answer,
+   *     so the successor's own social pass finds the moved rows. If it now reads erased, the
+   *     successor's social pass may have run BEFORE the move: send the call again with
+   *     `successorErased` (idempotent: nothing is left to move, every row under the successor is
+   *     closed).
+   *
+   * A call that fails after the successor was seen erased writes the successor back on the job
+   * (the successor's erasure blanked it): the retry must still know whom to close.
+   */
+  private async runWithSuccessor(
+    job: ClaimedJob,
+    successorId: string,
+    base: string
+  ): Promise<string> {
     const who = job.subjectId.slice(0, 8);
-    return this.dataSource.transaction(async (manager) => {
-      await lockSubjectShared(manager, successorId);
-      const live = (await manager.query(`SELECT 1 FROM users WHERE id = $1`, [
-        successorId,
-      ])) as unknown[];
-      const erased = live.length === 0;
-      this.logger.log(
-        `[ERASURE] user=${who} service=${job.service}: successor=${successorId.slice(0, 8)} ` +
-          (erased
-            ? 'is already erased - the moved rows are closed too'
-            : 'is live - the rows move to it')
+    const s8 = successorId.slice(0, 8);
+    let erased = await this.successorErased(successorId);
+    this.logger.log(
+      `[ERASURE] user=${who} service=${job.service}: successor=${s8} ` +
+        (erased ? 'is already erased - what moves is closed too' : 'is live - the rows move to it')
+    );
+    try {
+      let answer = await this.callService(job, base, successorId, erased);
+      if (!erased && (await this.successorErased(successorId))) {
+        erased = true;
+        this.logger.warn(
+          `[ERASURE] user=${who} service=${job.service}: successor=${s8} was erased while the call ` +
+            'was in flight - calling again so what moved is closed'
+        );
+        answer = await this.callService(job, base, successorId, true);
+      }
+      return answer;
+    } catch (err) {
+      if (erased) await this.keepSuccessor(job, successorId);
+      throw err;
+    }
+  }
+
+  /**
+   * True when the account's erasure has been requested: a job exists for its subject, raw while
+   * pending and as its digest once completed. That row is written by the SAME transaction that
+   * deletes the account (a `users` row is not evidence: a merge target that never signed in has none).
+   */
+  private async successorErased(successorId: string): Promise<boolean> {
+    const rows = (await this.dataSource.query(
+      `SELECT 1 FROM account_erasure_jobs WHERE "subjectId" IN ($1, $2) LIMIT 1`,
+      [successorId, subjectDigest(successorId)]
+    )) as unknown[];
+    return rows.length > 0;
+  }
+
+  /** Puts the successor back on a job whose erasure blanked it, so the retry can still close it. */
+  private async keepSuccessor(job: ClaimedJob, successorId: string): Promise<void> {
+    try {
+      await this.dataSource.query(
+        `UPDATE account_erasure_jobs SET "successorId" = $2
+          WHERE id = $1 AND "completedAt" IS NULL AND "successorId" IS NULL`,
+        [job.id, successorId]
       );
-      return this.callService(job, target.url(job.subjectId), successorId, erased);
-    });
+    } catch (err) {
+      this.logger.error(
+        `[ERASURE] user=${job.subjectId.slice(0, 8)} service=${job.service}: could not keep the ` +
+          `erased successor on the job - the retry will not close its rows: ${describeFailure(err)}`
+      );
+    }
   }
 
   /**
@@ -710,16 +766,6 @@ export async function erasureStateIn(
  */
 export async function lockSubject(manager: EntityManager, subjectId: string): Promise<void> {
   await manager.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [
-    `account-erasure:${subjectId}`,
-  ]);
-}
-
-/**
- * The SHARE side of {@link lockSubject}'s lock: held by a job's call that names this account as the
- * successor, so the account's own erasure (exclusive) and that call exclude each other.
- */
-export async function lockSubjectShared(manager: EntityManager, subjectId: string): Promise<void> {
-  await manager.query(`SELECT pg_advisory_xact_lock_shared(hashtextextended($1, 0))`, [
     `account-erasure:${subjectId}`,
   ]);
 }

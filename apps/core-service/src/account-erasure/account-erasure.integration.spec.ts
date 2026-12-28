@@ -71,6 +71,16 @@ const SUCCESSION = {
     target: 'succ-target-race',
     mc: '4e4e4e4e-0000-4000-8000-00000000e1a5',
   },
+  noRow: {
+    dup: 'succ-dup-norow',
+    target: 'succ-target-norow',
+    mc: '4f4f4f4f-0000-4000-8000-00000000e1a5',
+  },
+  d54Live: {
+    dup: 'succ-dup-d54live',
+    target: 'succ-target-d54live',
+    mc: '5a5a5a5a-0000-4000-8000-00000000e1a5',
+  },
   after: {
     dup: 'succ-dup-after',
     target: 'succ-target-after',
@@ -813,7 +823,7 @@ maybe('account erasure queue against PostgreSQL', () => {
   /**
    * THE SUCCESSOR OF A MERGED DUPLICATE (D52) against PostgreSQL: written on the social job while the
    * merge's target is live, never written once the target's erasure committed first, and cleared by
-   * a target's erasure that commits after (a social call already in flight is the 1.8.5 entry's).
+   * a target's erasure that commits after.
    */
   describe("an Alumni duplicate's successor", () => {
     async function mergedPair(
@@ -878,42 +888,67 @@ maybe('account erasure queue against PostgreSQL', () => {
         (await successorsOf(c.dup)).every((j: { successorId: string | null }) => !j.successorId)
       ).toBe(true);
     }, 60_000);
-    it("a social call IN FLIGHT with the successor holds the target's erasure back until it ends", async () => {
+    /** The successor calls the runner made to social, with the parameters each carried. */
+    const successorCalls = () =>
+      (axios.delete as jest.Mock).mock.calls
+        .map(([url]) => new globalThis.URL(String(url)))
+        .filter((u) => u.searchParams.has('successor'));
+
+    it('a target with NO users row (it never signed in) is LIVE: nothing is closed', async () => {
+      const c = SUCCESSION.noRow;
+      const mergeId = await mergedPair(c);
+      await ds.query(`DELETE FROM users WHERE id = $1`, [c.target]);
+      await service().requestErasure(c.dup, { userId: c.target, mergeId });
+      axios.delete = jest.fn(async () => ({
+        data: { ok: true, successor: c.target, successorErased: false },
+      }));
+      await new AccountErasureService(ds).drain();
+      const calls = successorCalls();
+      expect(calls).toHaveLength(1);
+      expect(calls[0].searchParams.has('successorErased')).toBe(false);
+    }, 60_000);
+
+    it('a target whose Canari id is NOT its subject and is live: nothing is closed either', async () => {
+      const c = SUCCESSION.d54Live;
+      const mergeId = await mergedPair(c, 'succ-subject-d54-live');
+      await service().requestErasure(c.dup, { userId: 'succ-subject-d54-live', mergeId });
+      axios.delete = jest.fn(async () => ({
+        data: { ok: true, successor: 'succ-subject-d54-live', successorErased: false },
+      }));
+      await new AccountErasureService(ds).drain();
+      const calls = successorCalls();
+      expect(calls).toHaveLength(1);
+      expect(calls[0].searchParams.has('successorErased')).toBe(false);
+    }, 60_000);
+
+    it("the target's erasure committing DURING the call: the call is made again, closing", async () => {
       const c = SUCCESSION.race;
       const mergeId = await mergedPair(c);
       await service().requestErasure(c.dup, { userId: c.target, mergeId });
-      const events: string[] = [];
-      let release!: () => void;
-      let inFlight!: () => void;
-      const sent = new Promise<void>((r) => (inFlight = r));
-      const gate = new Promise<void>((r) => (release = r));
+      let first = true;
       axios.delete = jest.fn(async (url: string) => {
         if (!String(url).includes('successor=')) return { data: { ok: true } };
-        inFlight();
-        await gate;
-        events.push('call-ended');
-        return { data: { ok: true, successor: c.target } };
+        const erased = !first;
+        if (first) {
+          first = false;
+          // The target's whole erasure commits while this call is in flight.
+          await service().requestErasure(c.target);
+        }
+        return { data: { ok: true, successor: c.target, successorErased: erased } };
       });
-      // A real second connection: the runner holds the share lock on one, the erasure asks on another.
-      const draining = new AccountErasureService(ds).drain();
-      await sent;
-      const erasing = service()
-        .requestErasure(c.target)
-        .then(() => events.push('target-erased'));
-      // Wait until the erasure is parked on the advisory lock (a state, not a delay).
-      for (let i = 0; i < 1000; i++) {
-        const [{ waiting }] = await ds.query(
-          `SELECT count(*)::int AS waiting FROM pg_locks WHERE locktype = 'advisory' AND NOT granted`
-        );
-        if (waiting > 0) break;
-        await new Promise((r) => setImmediate(r));
-      }
-      expect(events).toEqual([]);
-      expect(await ds.query(`SELECT 1 FROM users WHERE id = $1`, [c.target])).toHaveLength(1);
-      release();
-      await Promise.all([draining, erasing]);
-      expect(events).toEqual(['call-ended', 'target-erased']);
-      expect(await ds.query(`SELECT 1 FROM users WHERE id = $1`, [c.target])).toHaveLength(0);
+      await new AccountErasureService(ds).drain();
+      const calls = successorCalls();
+      expect(calls).toHaveLength(2);
+      expect(calls[0].searchParams.has('successorErased')).toBe(false);
+      expect(calls[1].searchParams.get('successorErased')).toBe('1');
+      // The closing call succeeded: the duplicate's social job is complete.
+      expect(
+        await ds.query(
+          `SELECT 1 FROM account_erasure_jobs WHERE service = 'social' AND "completedAt" IS NULL
+              AND "subjectId" = $1`,
+          [c.dup]
+        )
+      ).toHaveLength(0);
     }, 60_000);
 
     it('a target whose Canari id is NOT its subject (D54 broken): its erasure still clears it', async () => {
