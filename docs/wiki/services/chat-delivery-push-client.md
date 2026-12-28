@@ -168,3 +168,13 @@ schedules the next retry.
 [outbox mirror](chat-delivery-push-outbox-mirror.md), [mobile](../frontend/mobile.md),
 [calls](../frontend/modules/calls.md), [content-free-push](../protocols/content-free-push.md),
 [the group picture of a background join, the `icon=` field of `[PUSH_SHOW]`, why a silent own copy is not decrypted](../frontend/modules/chat-catch-up-open-conversation-first.md).
+
+## A replayed frame whose post the system refused keeps its decrypted line in memory (2026-12-28)
+
+`HeldFrameWorker` replays a held frame: MLS decrypts it, then `presentFrame` posts the notification. When that post throws the system server's fault (`TransactionTooLargeException`, `DeadObjectException`, a `DeadSystemException`), MLS has already consumed the frame and may refuse a second decrypt, so the frame cannot simply be replayed. Owner decision, 2026-12-28 (answering the review of #5173, which refused the simple keep-and-retry):
+
+- `DecryptedRetention` (`push/`, pure Kotlin, tested in `DecryptedRetentionTest`) keeps the decrypted line IN MEMORY ONLY, keyed by the frame's queued id: never on disk, never logged (a count only).
+- The retry is bounded without a clock: at most 3 retries after the first failure, then the frame settles as `FAILED` as before (a deterministic fault such as an oversized payload ends there); at most 16 frames held at once, a newcomer past the cap gives up rather than evict a held line.
+- The fault is classified by TYPE (`isSystemServerFault`: a `RemoteException`, direct or as the cause), never by message. Any other throw settles as failed at once.
+- A retry returns `STATE_BUSY` (kept, the run stops, WorkManager retries), reads the line back from the table and posts again; MLS is never asked twice. The line is dropped when the post succeeds, when the frame ends, or when the replay's pre-check finds the app in front or the generic line gone.
+- If the process dies meanwhile the line is lost: the notification with it, never the message, which stays in its conversation (a later replay meets MLS's refusal, `CONSUMED`).

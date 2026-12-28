@@ -47,6 +47,7 @@ import fr.emse.canari.push.AddLockAnswer
 import fr.emse.canari.push.AdmissionCatchUp
 import fr.emse.canari.push.AdmissionHold
 import fr.emse.canari.push.AlertedMessage
+import fr.emse.canari.push.DecryptedRetention
 import fr.emse.canari.push.ConversationShortcutIcon
 import fr.emse.canari.push.ReactionBanner
 import fr.emse.canari.sound.SocialSoundKinds
@@ -160,6 +161,23 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
 
     companion object {
         const val TAG = "CanariFCM"
+
+        /**
+         * The decrypted line of a replayed frame whose post the system server refused, in MEMORY ONLY
+         * for at most [DecryptedRetention.MAX_RETRIES] retries (owner, 2026-12-28): MLS is never asked
+         * for the same frame twice. A process that dies loses it - the notification with it, never the
+         * message. Keyed by the frame's queued id; touched on the push lane only.
+         */
+        private val postRetention = DecryptedRetention<PushDecrypt.Message>()
+
+        /**
+         * Whether [e] is the system server's failure - the binder's `RemoteException` (a
+         * `TransactionTooLargeException`, a `DeadObjectException`, a `DeadSystemException` when the
+         * system died), raised directly or through `rethrowFromSystemServer`. Classified by TYPE, never
+         * by message: anything else is a defect of ours and is settled as failed at once.
+         */
+        internal fun isSystemServerFault(e: Throwable): Boolean =
+            e is android.os.RemoteException || e.cause is android.os.RemoteException
 
         /**
          * The groups whose push was titled by the name the push carried, said ONCE per process each
@@ -6491,7 +6509,15 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
     internal fun replayHeldFrameOnLane(frame: HeldFrame): HeldFrames.Replay {
         val fields = MlsFrameFields.of(frame.fields)
         val shown = conversationLineStamps(fields.groupId)
-        HeldFrames.before(frame, MainActivity.isInForeground, shown)?.let { return it }
+        HeldFrames.before(frame, MainActivity.isInForeground, shown)?.let { verdict ->
+            // No post is owed or possible now: a kept plaintext is dropped, not held for a later pass.
+            val key = fields.queuedMessageId.orEmpty()
+            if (key.isNotEmpty() && postRetention.take(key) != null) {
+                postRetention.release(key)
+                Log.d(TAG, "replayHeldFrameOnLane: ${verdict.name} -> the retained line is dropped (kept=${postRetention.size()})")
+            }
+            return verdict
+        }
         return replayDecryptOnLane(frame.fields, HeldFrames.stillShown(frame, shown), shownAs = HeldFrames.Replay.UPGRADED)
     }
 
@@ -6513,13 +6539,36 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         shownAs: HeldFrames.Replay,
     ): HeldFrames.Replay {
         val fields = MlsFrameFields.of(data)
-        val outcome = recoverRefused(
+        val retryKey = fields.queuedMessageId.orEmpty()
+        // A POST THE SYSTEM REFUSED LAST TIME: the line is already decrypted and MLS has consumed the
+        // frame, so it is posted again from memory and never decrypted a second time.
+        val retained = if (retryKey.isEmpty()) null else postRetention.take(retryKey)
+        if (retained != null) Log.d(TAG, "replayDecryptOnLane: retrying the post of a retained line, no decrypt (kept=${postRetention.size()})")
+        val outcome = retained ?: recoverRefused(
             tryDecrypt(fields.queuedMessageId, fields.groupId, fields.inlineProto, fields.senderId),
             fields,
         )
         return when (outcome) {
             is PushDecrypt.Message -> {
-                val posted = presentFrame(data, silent = false, outcome = outcome, replacing = replacing)
+                val posted = try {
+                    presentFrame(data, silent = false, outcome = outcome, replacing = replacing)
+                } catch (e: RuntimeException) {
+                    if (!isSystemServerFault(e)) {
+                        postRetention.release(retryKey)
+                        throw e
+                    }
+                    when (postRetention.failed(retryKey, outcome)) {
+                        DecryptedRetention.Verdict.RETRY -> {
+                            Log.w(TAG, "replayDecryptOnLane: the system refused the post -> line kept in memory, retried (kept=${postRetention.size()}): ${throwableSite(e)}")
+                            return HeldFrames.Replay.STATE_BUSY
+                        }
+                        DecryptedRetention.Verdict.GIVE_UP -> {
+                            Log.e(TAG, "replayDecryptOnLane: the system refused the post for good -> settled as failed, the message stays in its conversation (kept=${postRetention.size()}): ${throwableSite(e)}")
+                            throw e
+                        }
+                    }
+                }
+                postRetention.release(retryKey)
                 // A live wake's frame held for the network and replayed here: its draw is recorded too.
                 if (posted != 0L) onLiveWakePresented(data)
                 if (posted != 0L) {
