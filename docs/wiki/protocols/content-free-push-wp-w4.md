@@ -71,7 +71,7 @@ already answered `GET /mls/push/wake?envelopeId=`; this is the declaration and t
 - **A held VISIBLE envelope is cleared by a PROVEN foreground session, never by a resume** (second
   review of #4963). A resume proves nothing: the app may open offline, or stop at the PIN gate, and a
   settled wake would be a notice lost for good. The proof is a registration the server ANSWERED (it
-  sweeps the server's envelopes) in the SAME foreground session: the page asks `canariWakes.begin()`
+  sweeps the server's envelopes) in the SAME foreground session: the page AWAITS `canariWakes.begin()` (a port Promise)
   before sending (a counter bumped at every `onResume`), and calls `canariWakes.proven(begun)` only when
   the answer came with a row written (`PushNotificationService`, `wakeSession.ts`; a skipped, failed or
   superseded registration proves nothing, and a registration needs the unlocked session, so the PIN gate

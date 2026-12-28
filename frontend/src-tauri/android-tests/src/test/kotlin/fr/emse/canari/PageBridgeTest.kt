@@ -4,6 +4,7 @@ import fr.emse.canari.bridge.ArgType
 import fr.emse.canari.bridge.PAGE_BRIDGE_ASKS
 import fr.emse.canari.bridge.PAGE_BRIDGE_METHODS
 import fr.emse.canari.bridge.PageBridgeMessage
+import fr.emse.canari.bridge.WAKE_SESSION_NONE
 import fr.emse.canari.bridge.answerScript
 import fr.emse.canari.bridge.pageBridgeMessageAccepted
 import fr.emse.canari.bridge.matchesSignature
@@ -116,6 +117,9 @@ class PageBridgeTest {
         // A text answer is a JSON string literal: a quote, a backslash or a newline cannot end the script.
         assertEquals("window.__canariBridgeAnswer&&window.__canariBridgeAnswer(4,5,\"{\\\"a\\\":1}\");", answerScript(4, 5, "{\"a\":1}"))
         assertEquals("window.__canariBridgeAnswer&&window.__canariBridgeAnswer(4,5,\"\");", answerScript(4, 5, ""))
+        // canariWakes.begin answers the session as a bare integer, and -1 when it cannot be begun.
+        assertEquals("window.__canariBridgeAnswer&&window.__canariBridgeAnswer(6,7,12);", answerScript(6, 7, 12L))
+        assertEquals("window.__canariBridgeAnswer&&window.__canariBridgeAnswer(6,7,-1);", answerScript(6, 7, WAKE_SESSION_NONE))
         // A newline, a backslash, a quote and the JS line separators are all escaped inside the literal.
         for (raw in listOf("a\nb", "a\\b", "a\"b", "a\u2028b", "a\u2029b", "</script>")) {
             val s = answerScript(1, 2, raw)

@@ -31,7 +31,7 @@ function routeTypes(answer: string): string[] {
 /** The text of `MainActivity.WakeSessionBridge`. */
 function bridgeText(main: string): string {
   const at = main.indexOf('private inner class WakeSessionBridge');
-  return main.slice(at, at + 4200);
+  return main.slice(at, at + 7000);
 }
 
 describe('the wake-up push the registration promises', () => {
@@ -55,13 +55,13 @@ describe('the wake-up push the registration promises', () => {
     expect(proven.slice(0, 1400)).toContain('visibleEnvelopeWakesHeld(readStore(context))');
     // The hold sequence: stamped at every hold, recorded at begin(), compared at the proof.
     expect(worker).toContain('frame.copy(seq = nextHoldSeq(context))');
-    expect(bridgeText(main)).toContain('HeldFrameWorker.holdSeq(applicationContext)');
+    expect(bridgeText(main)).toContain('HeldFrameWorker.holdSeq(appContext)');
     expect(bridgeText(main)).toContain('HeldFrameWorker.sessionProven(appContext, beforeSeq)');
     const bridge = main.slice(main.indexOf('private inner class WakeSessionBridge'));
-    expect(bridge.slice(0, 4200)).toMatch(
+    expect(bridge.slice(0, 7000)).toMatch(
       /HeldFrames\.sessionProven\(begun, foregroundSession\.get\(\), isInForeground, unlocked\)/
     );
-    expect(bridge.slice(0, 4200)).toContain('HeldFrameWorker.sessionProven(appContext, beforeSeq)');
+    expect(bridge.slice(0, 7000)).toContain('HeldFrameWorker.sessionProven(appContext, beforeSeq)');
     expect(main.match(/HeldFrameWorker\.sessionProven\(/g)?.length).toBe(1);
     expect(main).toContain('foregroundSession.incrementAndGet()');
   });

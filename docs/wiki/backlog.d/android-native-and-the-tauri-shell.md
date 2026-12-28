@@ -24,17 +24,15 @@ loses the "not sent yet" line while keeping the peer's lines. Hard to stage (the
 must overlap); if it cannot be staged in one session, delete this entry on the next alpha that ships
 the code, the JVM and vitest tests pinning each order.
 
-### P3 - two more Android JavaScript bridges still answer any frame the WebView loads
+### P3 - `canariTurn` still answers any frame the WebView loads
 
-_2026-12-27: `canariDeepLink.claim` and `canariProcessExit.take` moved onto the port as Promise requests, with
-their callers made async ([mobile](../frontend/mobile.md#the-android-bridges-six-objects-became-one-origin-checked-message-port-2026-12-25)).
-Their reading is item 1 below._
+_2026-12-28: `canariWakes` (`begin` and `proven`) moved onto the port as Promise requests, the page awaiting
+the begin before it registers ([mobile](../frontend/mobile.md#the-android-bridges-six-objects-became-one-origin-checked-message-port-2026-12-25)).
+`canariDeepLink.claim` and `canariProcessExit.take` moved on 2026-12-27._
 
-Still `addJavascriptInterface` in `MainActivity.onWebViewCreate`: `canariWakes` (`begin` and `proven`: the
-session number goes to the push registration, so `wakeSession.ts` needs the Promise form and a proof that
-`begin` still precedes the registration; it waits for the push-payload chantier that edits the same files)
-and `canariTurn` (not an open hole: the WebView loads only the embedded frontend; it runs in the draw hold
-across a turn).
+Only `canariTurn` is still `addJavascriptInterface` in `MainActivity.onWebViewCreate` (not an open hole: the
+WebView loads only the embedded frontend; it runs in the draw hold across a turn). It moves only if a Mi 9T
+measurement says the port does not lengthen the held draw, so nothing is buildable without the device.
 
 **Reading owed (the lead, on the Mi 9T, procedures):**
 
@@ -44,6 +42,10 @@ across a turn).
    launch link (`deep-link claim: already acted on in this process, refused`). At the next cold start after a
    swipe-away the log carries one `[APPLOG] the previous session's process ended in the background` line, not
    an "ended while on screen" accusation, and no `page bridge call refused`.
-2. For `canariTurn` before it moves: time `canariTurn.size` round trips in a held turn (logcat `turn N:
+2. The wake proof over the port: with a held visible envelope wake (the app killed, a push arrived, then
+   opened unlocked and online), logcat shows `canariWakes.begin: session=N holdSeq=M` BEFORE the registration
+   request and `canariWakes.proven: ... -> true`, and the held wake settles; opened at the PIN gate or
+   offline it stays held (`-> false`, or no proof sent). No `page bridge call refused` for `canariWakes`.
+3. For `canariTurn` before it moves: time `canariTurn.size` round trips in a held turn (logcat `turn N:
    the page is at the new size after X ms`) and keep the median in the wiki; accept the port only if it does
    not lengthen the held draw.

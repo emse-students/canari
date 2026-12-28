@@ -126,6 +126,25 @@ describe('canariDeepLink and canariProcessExit joined the port as Promise reques
     await expect(ask).resolves.toBe('{"inFront":false}');
   });
 
+  it('canariWakes.begin() and proven(begun) are Promise requests answered by the shell', async () => {
+    const { win, posted } = page();
+    const wakes = win.canariWakes as {
+      begin(): Promise<number>;
+      proven(b: number): Promise<boolean>;
+    };
+    const answer = win.__canariBridgeAnswer as (i: number, n: number, v: unknown) => void;
+    const begun = wakes.begin();
+    const askedBegin = posted.at(-1)!;
+    expect(askedBegin).toMatchObject({ b: 'canariWakes', m: 'begin', a: [] });
+    answer(askedBegin.i!, askedBegin.n!, 12);
+    await expect(begun).resolves.toBe(12);
+    const proof = wakes.proven(12);
+    const askedProof = posted.at(-1)!;
+    expect(askedProof).toMatchObject({ b: 'canariWakes', m: 'proven', a: [12] });
+    answer(askedProof.i!, askedProof.n!, true);
+    await expect(proof).resolves.toBe(true);
+  });
+
   it('a request still pending when the document hides is REJECTED, never left hanging', async () => {
     const listeners: Record<string, (e?: unknown) => void> = {};
     const posted: unknown[] = [];

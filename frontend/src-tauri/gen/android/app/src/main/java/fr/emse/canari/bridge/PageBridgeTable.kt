@@ -40,6 +40,10 @@ val PAGE_BRIDGE_METHODS: Map<String, Map<String, List<ArgType>>> = mapOf(
         "take" to emptyList(),
         "acknowledge" to emptyList(),
     ),
+    "canariWakes" to mapOf(
+        "begin" to emptyList(),
+        "proven" to listOf(ArgType.INT),
+    ),
     "canariCall" to mapOf(
         "start" to listOf(ArgType.STRING),
         "update" to listOf(ArgType.STRING),
@@ -60,6 +64,8 @@ val PAGE_BRIDGE_ASKS: Set<Pair<String, String>> = setOf(
     "canariDeviceLock" to "unlockedAndActive",
     "canariDeepLink" to "claim",
     "canariProcessExit" to "take",
+    "canariWakes" to "begin",
+    "canariWakes" to "proven",
 )
 
 /**
