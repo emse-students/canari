@@ -200,11 +200,44 @@ describe('MessagingService - the envelope wake', () => {
     expect(fcmSend).not.toHaveBeenCalled();
     expect(store).not.toHaveBeenCalled();
     expect(manager.query).not.toHaveBeenCalledWith(expect.stringMatching(/push_mode/));
+    // It declared the MLS wake (version 1): its own reason, never `wake-undeclared`.
+    expect(await countedRows()).toEqual([
+      'social/android/attempted/=1',
+      'social/android/failed/wake-v1-only=1',
+    ]);
+  });
+
+  it('counts a binary that declared NO wake under wake-undeclared, apart from a version-1 one', async () => {
+    pushTokenRepo.find.mockResolvedValue([token('t1', 'pixel', 'android', 0)]);
+    await expect(pushSalon()).resolves.toEqual({ sent: 0, failed: 0 });
+    expect(fcmSend).not.toHaveBeenCalled();
     expect(await countedRows()).toEqual([
       'social/android/attempted/=1',
       'social/android/failed/wake-undeclared=1',
     ]);
   });
+
+  it.each([
+    ['android', 'pixel'],
+    ['ios', 'iphone'],
+  ] as const)(
+    'sends an UNTRACED push to %s only the fixed neutral words, whatever title and body the caller sent',
+    async (platform, deviceId) => {
+      pushTokenRepo.find.mockResolvedValue([token('t1', deviceId, platform, 2)]);
+      await expect(
+        service.sendPushToUser('u1', 'Secret community - #secret-salon', 'secret-salon says hi', {
+          type: 'social',
+          contentKey: 'social_comment',
+          untraced: 'true',
+        })
+      ).resolves.toEqual({ sent: 1, failed: 0 });
+      const serialised = JSON.stringify(fcmSend.mock.calls[0][0]);
+      for (const secret of ['secret-salon', 'Secret community', 'says hi']) {
+        expect(serialised).not.toContain(secret);
+      }
+      expect(serialised).toContain('Nouvelle activité');
+    }
+  );
 
   it('wakes a version-2 binary whatever a stale platform_config row says', async () => {
     modeRows = [{ push_mode: 'full' }];

@@ -75,7 +75,7 @@ import {
   deviceComposedTitlesEnabled,
 } from '../utils/device-composed-titles';
 import { WAKE_ONLY_DATA_KEY } from '../utils/wake-only-push';
-import { UNTRACED_DATA_KEY } from '../utils/untraced-push';
+import { UNTRACED_DATA_KEY, UNTRACED_PUSH_BODY, UNTRACED_PUSH_TITLE } from '../utils/untraced-push';
 import { readDisabledCategories, readGroupNotificationLevel } from './notification-preferences';
 import { MlsCommitLog } from '../entities/mls-commit-log.entity';
 import { MlsGroupInfo, type GroupInfoWriter } from '../entities/mls-group-info.entity';
@@ -171,6 +171,8 @@ import { storeEnvelopes, type EnvelopeNotWoken } from '../utils/push-envelope';
 const ENVELOPE_NOT_STORED_CODE = 'envelope-not-stored';
 /** `push_delivery_daily` failure code of a send skipped for a token that never declared a wake. */
 const WAKE_UNDECLARED_CODE = 'wake-undeclared';
+/** A token that declared the MLS wake (version 1) but not the envelope wake a social push needs. */
+const WAKE_V1_ONLY_CODE = 'wake-v1-only';
 
 /** What `readDeviceBuilds` reads of a device's registry row. */
 type DeviceBuildRow = Pick<
@@ -10534,7 +10536,7 @@ export class MessagingService {
    * map stored through the same envelope as `sendPushToUser` ({@link envelopesForWake}), so the device
    * fetches exactly the map below. The envelopes are stored one
    * account at a time, so a large group holds one pool connection, never one per member. A device
-   * that could not be prepared is sent NOTHING (accused at ERROR); never the full push in its place.
+   * that could not be prepared is sent NOTHING (accused at ERROR); the request is ids-only, with no words, so nothing else stands in.
    * Every other token keeps the full push, unchanged.
    */
   private async sendFcmWelcomeRequestPending(
@@ -10620,7 +10622,7 @@ export class MessagingService {
       await Promise.all(
         tokens.map(async (pt) => {
           const refusal = withheld.get(pt.id);
-          // Not woken, and never the full push instead. Each reason already has its ONE line, under
+          // Not woken, and sent nothing else (the welcome request is ids-only, no words). Each reason already has its ONE line, under
           // this send's trace: `failed` accused at ERROR once
           // for the account (envelope not stored); `registration-gone` and `evicted` written by
           // `storeEnvelopes` (`[PUSH_ENVELOPE] registration gone`, the cap line naming "this push").
@@ -10842,8 +10844,8 @@ export class MessagingService {
    */
   async sendPushToUser(
     userId: string,
-    title: string,
-    body: string,
+    callerTitle: string,
+    callerBody: string,
     rawData: Record<string, string>,
     inline: Record<string, string> = {}
   ): Promise<{ sent: number; failed: number }> {
@@ -10859,6 +10861,10 @@ export class MessagingService {
     // AN UNTRACED PUSH IS DATED NOWHERE HERE (utils/untraced-push.ts): what a working send would log
     // is not said, and a failure names its code and never the account.
     const untraced = untracedFlag === 'true';
+    // WHATEVER THE CALLER SENT, an untraced push carries only the fixed neutral words: no sender can
+    // put a channel, community or person name into a push that nothing dates.
+    const title = untraced ? UNTRACED_PUSH_TITLE : callerTitle;
+    const body = untraced ? UNTRACED_PUSH_BODY : callerBody;
     const say = (line: string): void => {
       if (!untraced) this.logger.log(line);
     };
@@ -10971,7 +10977,12 @@ export class MessagingService {
         // social-service `push-content.spec.ts`); a wake-only push never takes it either.
         if (!envelopes.get(pt.deviceId) && !(untraced && isEnvelopeCapable(pt) && !wakeOnly)) {
           delivery.attempted(pt);
-          delivery.failed(pt, WAKE_UNDECLARED_CODE);
+          // A v1 token declared the MLS wake only: its own reason, so the count of builds that
+          // never declared anything is not inflated by devices that did.
+          delivery.failed(
+            pt,
+            pt.wakeVersion >= MLS_WAKE_VERSION ? WAKE_V1_ONLY_CODE : WAKE_UNDECLARED_CODE
+          );
           const nth = this.wakeUndeclaredRepeats.hit(`${userId}:${pt.deviceId}`);
           if (nth !== null) {
             say(

@@ -168,7 +168,12 @@ describe('InternalController - POST internal/push/notify', () => {
     });
 
     const msg = fcmSend.mock.calls[0][0] as { data: Record<string, string>; apns?: unknown };
-    expect(msg.data).toMatchObject({ type: 'channel', channelId: 'chan-42', title: 'general' });
+    // An untraced push carries the fixed neutral title, never the caller's `general`.
+    expect(msg.data).toMatchObject({
+      type: 'channel',
+      channelId: 'chan-42',
+      title: 'Nouvelle activité',
+    });
     expect(msg.apns).toBeUndefined();
   });
 
@@ -265,7 +270,7 @@ describe('InternalController - POST internal/push/notify', () => {
 
     const msg = sentMessage();
     expect(msg.apns.headers['apns-push-type']).toBe('alert');
-    expect((msg.apns.payload.aps.alert as { body: string }).body).toBe('Nouveau post');
+    expect((msg.apns.payload.aps.alert as { body: string }).body).toBe("Ouvre l'app pour la voir.");
     // No identity, no collapse: each such push is its own notification.
     expect(msg.apns.headers['apns-collapse-id']).toBeUndefined();
   });

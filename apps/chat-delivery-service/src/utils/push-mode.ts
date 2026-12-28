@@ -41,7 +41,7 @@ export function isEnvelopeCapable(token: { wakeVersion: number }): boolean {
  *   (a future binary understands everything below it) - a newer app against an older server is
  *   woken for what the server can send, never for what it cannot.
  * - anything else, an absent field included, is 0 (the step-1 `wake: true` declaration of a build
- *   below the `1.12.0` floor is no longer read: that device gets the full push) - a build that predates the wake, or a downgrade,
+ *   below the `1.12.0` floor is no longer read: that device is sent nothing) - a build that predates the wake, or a downgrade,
  *   is never sent a frame it would drop. `malformed` says the body tried and failed, so the
  *   registration can accuse it.
  */

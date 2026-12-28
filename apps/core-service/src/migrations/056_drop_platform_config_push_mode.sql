@@ -6,10 +6,10 @@
 -- WHY IT IS DEAD. chat-delivery stopped reading it on 2026-12-25 (the server wakes every device that
 -- declared a version), the admin picker and the PATCH field went the same day, and core-service
 -- stopped mapping it on 2026-12-26 (first shipped in `1.12.4`). `GET /api/version` publishes
--- `push.mode` as a constant, never from this column. The release that ships this file is the one
--- AFTER the release that stopped mapping the column, so the oldest image a rollback can reach
--- (`1.12.4`) no longer names it: `1.12.3` still mapped it, and the rollback floor this file sets is
--- `1.12.4`.
+-- `push.mode` as a constant, never from this column. `1.12.3` still maps the column, so once this
+-- file has run an image that old fails on every `platform_config` read. NO FLOOR IS ENFORCED YET
+-- (the rollback-floor gate is planned, docs/wiki/backlog.d/p2-deploy-refuses-a-tag-older-than-the-rollback-floor.md);
+-- migrations 055 and chat-delivery 244 already require `1.12.4`, so this one adds no new floor.
 --
 -- COUNT BEFORE (read-only, on the estate about to run it): the value an admin last left, which
 -- nothing reads any more.
@@ -26,7 +26,7 @@
 -- A request holding a lock makes the migration give up after 5 s rather than queue every read
 -- behind it; the re-run is safe.
 --
--- IDEMPOTENT: `DROP COLUMN IF EXISTS`, so a replay, or a local stack whose `synchronize` never had
+-- IDEMPOTENT: `DROP CONSTRAINT IF EXISTS` and `DROP COLUMN IF EXISTS`, so a replay, or a local stack whose `synchronize` never had
 -- the column, does nothing. The column's CHECK goes with it; no CASCADE: no index or view names it,
 -- and one that did should stop this file loudly rather than go with it.
 
@@ -34,6 +34,7 @@ SET lock_timeout = '5s';
 
 BEGIN;
 
+ALTER TABLE platform_config DROP CONSTRAINT IF EXISTS "CHK_platform_config_push_mode";
 ALTER TABLE platform_config DROP COLUMN IF EXISTS push_mode;
 
 COMMIT;
