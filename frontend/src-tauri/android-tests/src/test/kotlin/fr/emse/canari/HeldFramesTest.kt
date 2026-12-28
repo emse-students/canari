@@ -116,6 +116,15 @@ class HeldFramesTest {
         assertFalse("a gone frame is not kept", HeldFrames.keeps(Replay.GONE))
     }
 
+    /** A first live post the system refused drew no generic line: a retained line is not "gone". */
+    @Test
+    fun `a frame with no generic line is not gone while its decrypted line is retained`() {
+        val held = frame(stamps = emptySet())
+        assertEquals(Replay.GONE, HeldFrames.before(held, foreground = false, shownStamps = setOf(999L)))
+        assertNull(HeldFrames.before(held, foreground = false, shownStamps = setOf(999L), retained = true))
+        assertEquals(Replay.FOREGROUND, HeldFrames.before(held, foreground = true, shownStamps = emptySet(), retained = true))
+    }
+
     /**
      * THE APP IN FRONT KEEPS THE FRAME, AND DOES NOT RETRY IT. An app opened offline drains nothing,
      * so the frame is still owed; its move to the background hands the job back.

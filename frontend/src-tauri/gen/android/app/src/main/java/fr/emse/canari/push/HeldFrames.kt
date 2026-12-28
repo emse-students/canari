@@ -449,10 +449,12 @@ object HeldFrames {
      *
      * @param foreground `MainActivity.isInForeground` now
      * @param shownStamps the instants of the lines the conversation's notification holds now
+     * @param retained whether the decrypted line is kept in memory ([DecryptedRetention]): a first live post
+     *   the system refused drew NO generic line, so an empty stamp set is not "gone" for it
      */
-    fun before(frame: HeldFrame, foreground: Boolean, shownStamps: Set<Long>): Replay? = when {
+    fun before(frame: HeldFrame, foreground: Boolean, shownStamps: Set<Long>, retained: Boolean = false): Replay? = when {
         foreground -> Replay.FOREGROUND
-        stillShown(frame, shownStamps).isEmpty() -> Replay.GONE
+        !retained && stillShown(frame, shownStamps).isEmpty() -> Replay.GONE
         else -> null
     }
 
