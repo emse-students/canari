@@ -501,11 +501,10 @@ def is_deadlock(exc):
 def run():
     # WHY ONE TYPED RETRY (CI run 52322888704, 2026-12-28): deleting an object cascades to its
     # `authentik_tasks_task` rows (the monitor task, outpost_controller), which the worker updates on
-    # its own schedule, locking those rows and the object's in an order this transaction cannot
-    # choose. Postgres then aborts ONE side as a deadlock victim. The whole transaction is atomic
-    # and idempotent (it only converges state), so it is run again from the top, ONCE: the worker's
-    # conflicting task has finished by then, and a second deadlock is a real defect that must fail
-    # the apply, not loop.
+    # its own schedule. The worker owns the other half of the lock order, so this side cannot
+    # choose it, and Postgres aborts ONE transaction as the deadlock victim. The apply is atomic and
+    # idempotent (nothing was written when it is aborted), so it is re-run from the top ONCE. The
+    # retry is bounded to that one re-run: a second deadlock fails the apply loudly, it never loops.
     try:
         return run_once()
     except OperationalError as exc:

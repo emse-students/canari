@@ -239,6 +239,10 @@ if ! { echo 'MODE = "plant"'; cat "$here/test-docker-connection.py"; } | run_ak_
   echo "::error::the Docker connections could not be planted"
   exit 1
 fi
+if ! { echo 'MODE = "drain"'; cat "$here/test-docker-connection.py"; } | run_ak_shell "$worker" 2>&1 | tee >(cat >&2) | grep -x 'DOCKER-DRAINED' >/dev/null; then
+  echo "::error::the worker never settled its tasks for the planted Docker connections (see the drain polls above for the tasks still queued or running)"
+  exit 1
+fi
 third="$(bash "$here/apply-blueprints.sh" apply "$worker" 2>&1 | tee >(cat >&2) | grep -E '^\[miconnect-blueprints\] (DELETED  docker connection .*|[0-9]+ change\(s\))$')"
 if [ "$third" != "[miconnect-blueprints] DELETED  docker connection 'rig-docker-unused' (no outpost uses it)
 [miconnect-blueprints] 1 change(s)" ]; then
@@ -250,7 +254,7 @@ if ! { echo 'MODE = "check"'; cat "$here/test-docker-connection.py"; } | run_ak_
   exit 1
 fi
 if ! { echo 'MODE = "clean"'; cat "$here/test-docker-connection.py"; } | run_ak_shell "$worker" 2>&1 | tee >(cat >&2) | grep -x 'DOCKER-CLEAN' >/dev/null; then
-  echo "::error::the planted Docker connections could not be removed"
+  echo "::error::the planted Docker connections could not be removed (the worker never settled their tasks, or a delete failed: see above)"
   exit 1
 fi
 echo "the apply deletes an unused Docker connection and keeps a used one"
