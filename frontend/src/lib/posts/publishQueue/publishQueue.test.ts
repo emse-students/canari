@@ -1958,6 +1958,12 @@ describe('PublishQueue - media N+1 is prepared while media N uploads', () => {
   it('a Delete during the upload aborts the media prepared ahead and records nothing of it', async () => {
     const r = rig();
     queuePost(r.store, 'post-1', 2);
+    const bytesWritten: number[] = [];
+    const update = r.store.update.bind(r.store);
+    r.store.update = async (post, bytes) => {
+      if (bytes) bytesWritten.push(bytes.index);
+      return update(post, bytes);
+    };
     r.uploadPlan.push(
       (a) =>
         new Promise((_, reject) => {
@@ -1973,6 +1979,11 @@ describe('PublishQueue - media N+1 is prepared while media N uploads', () => {
     expect(r.calls.filter((c) => c.startsWith('upload:'))).toEqual(['upload:p0.webp']);
     expect(r.created).toHaveLength(0);
     expect(r.store.files.has('post-1/1')).toBe(false);
+    // Only media 0's prepared bytes were ever written; the aborted ahead one never reached the store.
+    expect(bytesWritten).toEqual([0]);
+    // The expected abort is said once, by the discard line, not as an error.
+    expect(r.logs.some((l) => l.includes('prepare-ahead of media 2 ended'))).toBe(false);
+    expect(r.logs.some((l) => l.includes('prepared-ahead media 2 discarded'))).toBe(true);
   });
 
   it('a failure of the media prepared ahead is reported at ITS turn, once, and stops the post', async () => {

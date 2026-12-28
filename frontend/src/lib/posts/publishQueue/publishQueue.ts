@@ -1023,9 +1023,11 @@ export class PublishQueue {
     const result = this.prepareMedia(post, index, signal, () => {}).then(
       (r) => ({ ok: true as const, ...r }),
       (error: unknown) => {
-        this.deps.log(
-          `[PUBLISH-QUEUE] ${post.id} prepare-ahead of media ${index + 1} ended: ${error instanceof Error ? error.name : String(error)}; reported when its turn comes`
-        );
+        // An abort (Pause, Delete, end of the pass) is expected: the pass's own "discarded" line says it.
+        if (!signal.aborted)
+          this.deps.log(
+            `[PUBLISH-QUEUE] ${post.id} prepare-ahead of media ${index + 1} ended: ${error instanceof Error ? error.name : String(error)}; reported when its turn comes`
+          );
         return { ok: false as const, error };
       }
     );
