@@ -32,6 +32,7 @@ import {
   type ErasureDb,
   ERASURE_SUCCESSOR_PARAM,
   eraseSocialRows,
+  withLockSetRestart,
   erasureSuccessor,
   unknownErasureParams,
   keptPostMediaIds,
@@ -401,8 +402,10 @@ export class InternalController {
       );
     }
 
-    const result = await this.postRepo.manager.transaction((manager) =>
-      eraseSocialRows(erasureDb(manager), userId, successor)
+    const result = await withLockSetRestart(() =>
+      this.postRepo.manager.transaction((manager) =>
+        eraseSocialRows(erasureDb(manager), userId, successor)
+      )
     );
 
     if (result.counts.webhook_deliveries_owed_kept) {

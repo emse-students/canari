@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import {
   CORE_ERASURE_STATEMENTS,
   ERASURE_ORDER,
@@ -227,5 +229,14 @@ describe('erasure policy', () => {
         expect(() => parseErasureJournal(bad)).toThrow(MalformedErasureJournalError);
       }
     });
+  });
+});
+
+describe('the erasure fact social reads (libs/contracts/account-erasure-fact.json)', () => {
+  it("subjectDigest is the contract's digest of its vector subject, the one social's SQL computes", () => {
+    const contract = JSON.parse(
+      readFileSync(join(__dirname, '../../../../libs/contracts/account-erasure-fact.json'), 'utf8')
+    ) as { digestVector: { subject: string; digest: string } };
+    expect(subjectDigest(contract.digestVector.subject)).toBe(contract.digestVector.digest);
   });
 });

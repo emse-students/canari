@@ -102,9 +102,36 @@ lock, so a target erased meanwhile gives no successor and one erased after clear
 An older export without `successors` replays as before. Social REFUSES any erasure query parameter it
 does not list (`ERASURE_KNOWN_PARAMS`, a 400 before anything is erased), so a core ahead of social
 fails loudly instead of anonymising what a new parameter promised to move; core's test pins its
-parameter set to that list. **Not covered:** a duplicate's social call already IN FLIGHT with
-`?successor=` when the successor's erasure commits moves the rows onto the erased id, possibly after
-that erasure's social pass ran - open in [the open races entry](backlog.d/backups-retention-and-gdpr.md#p2---erasure-of-owed-le-cercle-top-ups-two-windows-still-open)
+parameter set to that list. **A call in flight when the successor's erasure commits (2026-12-28, decided by the lead,
+reversible):** the decision is made in SOCIAL's transaction, not in core, because nothing orders a
+core-side read against a late social request (a timed-out call, a retry, a core restart). In
+`eraseSocialRows` the duplicate's move and the successor's OWN social pass each take a
+transaction-scoped advisory lock keyed by the successor (`ERASURE_ACCOUNT_LOCK_SQL`, sorted order for
+a pair, held to commit, never across an HTTP call). Under it the move reads the erasure fact from the
+shared database (`ACCOUNT_ERASED_SQL`): a PENDING erasure job with the subject exists, or a COMPLETED
+one (known by its digest, `libs/contracts/account-erasure-fact.json`) exists and no `users` row was
+created under that subject since its latest request (the rule of `replayAfterRestore`: a person who
+came back holds a new account, whose rows are theirs). A target that never signed in has no job and
+is live. If erased, the same transaction applies to the successor what ITS erasure does to its webhook rows
+(`eraseWebhookRows`, the one function its own pass also calls): the owed rows move on to the account IT
+was merged into when it has one (its social job's `successorId`, pending or completed), then the rest
+is anonymised or stamped `erasedAt` (rows still owed wait for the send that settles them); else a
+plain move. The lock set is {duplicate, successor, successor's successor}, chosen from committed data
+and re-read under the locks; an erasure request that appeared in between restarts the transaction
+ONCE (`withLockSetRestart`); a second change (rare: a blanked successor is refilled by a later
+request's upsert, and a newer job replaces a completed one) aborts with a typed error and core's durable
+job retries with fresh state. LIMIT, one level: a successor's successor that is itself erased (its job
+completed, which core never blanks) counts as none, so the rows close under the successor instead of
+moving onto a dead account; a longer chain is not followed. A completed job is purged after 30 days
+(`JOURNAL_RETENTION_DAYS`): past that, an erased account reads live. The webhook statement runs once
+per account, inside `eraseWebhookRows`; the `rows=` line counts the moves and closes of an erased
+successor (`webhook_deliveries_erased_successor_moved` / `_closed`).
+Interleavings, the lock serialising each pair: the move first and the successor's pass after, the
+pass sees the committed rows and closes them; the pass first and the move after, the request that
+started the pass is committed before it, so the move reads the successor erased and closes its own
+rows; the request committing between a move that read "live" and the pass, the pass still starts after
+the move commits. Core's timeouts and retries cannot change any of this. Known gap: a successor whose
+Canari id differs from its subject (D54, accused elsewhere) has its job under the id, so it reads live.
 ([profiles-and-access](alumni-merge.md)).
 
 **What would make it wrong is reported.** Every failed attempt is a `warn` naming the service, the
