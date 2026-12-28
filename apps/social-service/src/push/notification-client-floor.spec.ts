@@ -254,21 +254,17 @@ describe('campusTrendContent', () => {
       key: 'social_campus_trend',
       arg: 'Soirée jeux',
       actorName: '',
-      legacyTitle: 'Suggestion : Soirée jeux',
     });
     expect(campusTrendContent('', 'photo')).toMatchObject({
       key: 'social_campus_trend_photo',
       arg: '',
-      legacyTitle: 'Suggestion : une photo',
     });
     expect(campusTrendContent('', 'video')).toMatchObject({
       key: 'social_campus_trend_video',
-      legacyTitle: 'Suggestion : une vidéo',
     });
     expect(campusTrendContent('', null)).toMatchObject({
       key: 'social_campus_trend',
       arg: '',
-      legacyTitle: 'Suggestion : une publication',
     });
     // Text wins over the media: the opening says more than "une photo".
     expect(campusTrendContent('Soirée', 'photo').key).toBe('social_campus_trend');

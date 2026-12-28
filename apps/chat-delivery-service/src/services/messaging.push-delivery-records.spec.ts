@@ -16,12 +16,15 @@ import { MlsGroupInfo } from '../entities/mls-group-info.entity';
 import { RevokedDevice } from '../entities/revoked-device.entity';
 import type { PushMessageInput } from './push-payload';
 import { PUSH_DELIVERY_RECORDER } from '../utils/push-delivery-records';
+import { storeEnvelopes } from '../utils/push-envelope';
 
 const fcmSend = jest.fn();
 jest.mock('firebase-admin/app', () => ({ getApps: jest.fn(() => [{}]) }));
 jest.mock('firebase-admin/messaging', () => ({
   getMessaging: jest.fn(() => ({ send: fcmSend })),
 }));
+jest.mock('../utils/push-envelope', () => ({ storeEnvelopes: jest.fn() }));
+const store = storeEnvelopes as jest.MockedFunction<typeof storeEnvelopes>;
 
 /**
  * THE PUSH DELIVERY RECORD ON THE SEND PATHS (migration 054, owner 2026-11-21): a `sendPushToUser`
@@ -54,7 +57,7 @@ describe('MessagingService - the push delivery record', () => {
     token: `tok-${deviceId}`,
     platform,
     locale: 'fr',
-    wakeVersion: 0,
+    wakeVersion: 2,
   });
   const notRegistered = Object.assign(new Error('Requested entity was not found.'), {
     code: 'messaging/registration-token-not-registered',
@@ -69,6 +72,10 @@ describe('MessagingService - the push delivery record', () => {
 
   beforeEach(async () => {
     jest.clearAllMocks();
+    store.mockImplementation(async (_m, _u, deviceIds) => ({
+      ids: new Map(deviceIds.map((d) => [d, `env-${d}`])),
+      notWoken: new Map(),
+    }));
     jest.spyOn(Logger.prototype, 'log').mockImplementation(() => {});
     jest.spyOn(Logger.prototype, 'debug').mockImplementation(() => {});
     warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => {});
@@ -118,10 +125,10 @@ describe('MessagingService - the push delivery record', () => {
       expect(increments).toHaveLength(1);
       expect(increments[0][1]).toEqual([
         'social',
-        ['android', 'android', 'ios', 'ios', 'ios'],
-        ['accepted', 'attempted', 'attempted', 'failed', 'pruned'],
-        ['', '', '', 'messaging/registration-token-not-registered', ''],
-        [1, 1, 1, 1, 1],
+        ['android', 'android', 'android', 'ios', 'ios', 'ios'],
+        ['accepted', 'attempted', 'woken', 'attempted', 'failed', 'pruned'],
+        ['', '', 'envelope', '', 'messaging/registration-token-not-registered', ''],
+        [1, 1, 1, 1, 1, 1],
       ]);
       expect(writes(/"lastPushSentAt"/).map(([, p]) => p)).toEqual([[['t-and']]]);
       // The prune names the refused TOKEN too: a re-registration since the read keeps the row id.
@@ -251,10 +258,10 @@ describe('MessagingService - the push delivery record', () => {
       expect(increments).toHaveLength(1);
       expect(increments[0][1]).toEqual([
         'message',
-        ['android', 'android', 'android'],
-        ['accepted', 'attempted', 'failed'],
-        ['', '', 'messaging/internal-error'],
-        [2, 3, 1],
+        ['android', 'android', 'android', 'android'],
+        ['accepted', 'attempted', 'failed', 'woken'],
+        ['', '', 'messaging/internal-error', 'message/visible'],
+        [2, 3, 1, 2],
       ]);
       expect(writes(/"lastPushSentAt"/).map(([, p]) => p)).toEqual([[['t-d1', 't-d3']]]);
     });

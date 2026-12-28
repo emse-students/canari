@@ -114,8 +114,8 @@ export const LIVE_ENABLED = true;
  * registration; owner, 2026-11-02; docs/wiki/backlog.d/push-payloads-content-free-push.md). Sent as
  * `wakeVersion` in every push registration (and `wake: true` beside it for a server that predates
  * versions), and the server writes `push_token.wakeVersion` from it - the ONLY lock since
- * 2026-12-24 (the estate's `push_mode` switch is gone), so a platform declared `0` keeps the full
- * push. Versions are cumulative, as the server reads them (`push-mode.ts`): `1` takes an MLS
+ * 2026-12-24 (the estate's `push_mode` switch is gone), so a platform declared `0` is sent no
+ * push at all. Versions are cumulative, as the server reads them (`push-mode.ts`): `1` takes an MLS
  * frame as a wake (`queuedMessageId`), `2` also takes an envelope (`envelopeId`: the `sendPushToUser`
  * pushes and the welcome request).
  *

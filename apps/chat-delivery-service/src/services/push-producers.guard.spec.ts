@@ -13,11 +13,12 @@ import { buildMailCheckMessage } from '../utils/mail-check';
  * sends. A new producer fails the count until someone lists it here AND pins its payload.
  */
 const PRODUCERS: Record<string, { calls: number; pinnedBy: string }> = {
-  // sendFcmForQueued: wake for a token at wakeVersion >= 1 (android exact fields, iOS no names).
+  // sendFcmForQueued: wake for a token at wakeVersion >= 1 (android exact fields, iOS no names); a
+  // token below it is sent nothing (no full push exists since 2026-12-27).
   // sendPushToUser: wake for >= 2 (the shape guard), plus the ONE full push to a wake-capable token,
-  // the untraced VSS activity, whose words are pinned neutral in social-service push-content.spec.ts.
+  // the untraced VSS activity (an iOS and an Android half), whose words are pinned neutral in
+  // social-service push-content.spec.ts; a token below version 2 is sent nothing.
   // The welcome request: wake for >= 2, ids only otherwise (messaging.push-envelope.spec.ts).
-  // Two more are the full pushes of a device below the wake version (the legacy row).
   'services/messaging.service.ts': { calls: 5, pinnedBy: 'services/messaging.push-wake.spec.ts' },
   // The call ring and the ring end: ids only, never a name (decision N2), pinned by exact equality.
   'services/calls.service.ts': { calls: 2, pinnedBy: 'services/calls.service.spec.ts' },

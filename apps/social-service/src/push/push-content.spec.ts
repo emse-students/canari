@@ -10,6 +10,7 @@ import {
   reactionTypeToEmoji,
   formOpeningSoonContent,
   formOpenContent,
+  formBellText,
   formPaidOverCapacityContent,
   formPaidOverCapacityWaitlistedContent,
   formWaitlistPromotedContent,
@@ -68,7 +69,7 @@ import {
   pushContentData,
   type PushContent,
 } from './push-content';
-import { PushService } from './push.service';
+import { NEUTRAL_PUSH_TITLE, PushService } from './push.service';
 
 /**
  * The services do not know the recipient's language, so what they must send is WHAT the
@@ -145,11 +146,7 @@ describe('push content', () => {
       actorName: 'Claire',
       contentArg: 'Gala',
     });
-    expect([titled.legacyTitle, titled.legacyBody]).toEqual([
-      "Claire t'a mentionné dans un live",
-      'Gala',
-    ]);
-    expect(liveMentionContent('Claire', '').legacyBody).toBe('Appuie pour rejoindre le live');
+    expect(pushContentData(liveMentionContent('Claire', '')).contentArg).toBe('');
   });
 
   it("a live's title is the body of its push; without one, the fixed sentence (owner, 2026-11-07)", () => {
@@ -159,23 +156,17 @@ describe('push content', () => {
       actorName: 'BDE',
       contentArg: "Soirée d'intégration",
     });
-    expect([titled.legacyTitle, titled.legacyBody]).toEqual([
-      'BDE est en live',
-      "Soirée d'intégration",
-    ]);
     const plain = liveStartedContent('BDE', '');
     expect(pushContentData(plain).contentArg).toBe('');
-    expect([plain.legacyTitle, plain.legacyBody]).toEqual([
-      'BDE est en live',
-      'Appuie pour regarder',
-    ]);
   });
 
-  it('still carries the old wording, for the clients that only read that', () => {
-    // Removing these before the shim's date blanks the notification on every phone installed today.
+  it('carries no server-composed sentence: the device words every push from its key', () => {
+    // The `legacyTitle` / `legacyBody` shim went with the full push path (2026-12-27); only the
+    // untraced activity push has words of its own (`fullPush`, pinned below).
     for (const [, content] of ALL) {
-      expect(content.legacyTitle.length).toBeGreaterThan(0);
-      expect(content.legacyBody.length).toBeGreaterThan(0);
+      expect(content).not.toHaveProperty('legacyTitle');
+      expect(content).not.toHaveProperty('legacyBody');
+      expect(content.fullPush === undefined).toBe(content.key !== 'social_quiet_activity');
     }
   });
 });
@@ -325,7 +316,7 @@ describe('the icon in the payload', () => {
 });
 
 describe('PushService.notifyContent', () => {
-  it('sends the key alongside the caller data and the legacy wording', async () => {
+  it('sends the key alongside the caller data and a neutral title, never a sentence', async () => {
     process.env.INTERNAL_SECRET = 'test-secret';
     const service = new PushService();
     const sent: unknown[] = [];
@@ -350,32 +341,19 @@ describe('PushService.notifyContent', () => {
       actorName: 'Claire',
       contentArg: 'nice post',
     });
-    // The compatibility half, unchanged for a client that reads only these.
-    expect(payload.title).toBe('Claire a commenté');
-    expect(payload.body).toBe('nice post');
+    // chat-delivery refuses an empty title; this one names nothing, and the body is empty.
+    expect(payload.title).toBe(NEUTRAL_PUSH_TITLE);
+    expect(payload.body).toBe('');
   });
 });
 
 /**
- * THE SERVER'S SENTENCE AND THE PHONE'S SENTENCE ARE TWO COPIES OF ONE SENTENCE.
- *
- * `legacyTitle`/`legacyBody` are what a client too old to compose from a key is sent; the Android
- * resources are what every other client renders. They are the same sentence written twice, and
- * until 2026-09-09 nothing compared them - which let two divergences ship together in one feature.
- *
- * Both were read off the glass rather than caught here. The agenda's five pairs went into
- * `values/strings.xml` with their ACCENTS STRIPPED, and the loss changed the word: `valide` is an
- * adjective where `valide` with its acute is a participle, and the same for refuse and modifie. In
- * the same file the two FORM pairs were still English on the legacy side while the resource beside
- * them had been French for weeks, so exactly the oldest clients got the one language the app does
- * not speak. Neither is visible to a compiler, to `nativeStrings.test.ts` - which holds the two
- * RESOURCE files against each other and never sees this file - or to the tests above, which assert
- * that a key travels and never what it says.
- *
- * So this compares the pair. It is the rule this repository already states about any two copies of
- * one fact: derive it, or let a test compare them.
+ * EVERY KEY A BUILDER EMITS HAS ITS SENTENCE ON THE PHONE. The server sends no sentence any more (the
+ * `legacyTitle` / `legacyBody` shim went with the full push path, 2026-12-27), so the Android
+ * resources are the one copy of each; this holds that none is missing, and reads the union from
+ * source so a key added without a builder entry here fails.
  */
-describe('the legacy sentence and the Android resource say the same thing', () => {
+describe('the Android resources cover every key a builder emits', () => {
   const STRINGS_FR = resolve(
     __dirname,
     '../../../../frontend/src-tauri/gen/android/app/src/main/res/values/strings.xml'
@@ -400,19 +378,8 @@ describe('the legacy sentence and the Android resource say the same thing', () =
   const ACTOR = '\u0001ACTOR\u0001';
   const ARG = '\u0001ARG\u0001';
 
-  // EVERY placeholder collapses to one token, and the INDEX is deliberately not compared. The
-  // four "the BDE did it" strings take the event title as their only argument, so it is the
-  // FIRST there and the second in `proposed`, which names an actor before it - both correct, and
-  // a test reading the first slot as "the actor" would fail all four for being right. What this
-  // compares is the SENTENCE. That the arguments line up is a different contract, and it already
-  // has a test: `nativeStrings.test.ts`, "keeps the same format arguments in both languages".
-  const SLOT = '{}';
-  const slot = (s: string) => s.split(ACTOR).join(SLOT).split(ARG).join(SLOT);
-  const ANDROID_SLOT = new RegExp('%' + String.fromCharCode(92) + 'd[$]s', 'g');
-  const androidSlot = (s: string) => s.replace(ANDROID_SLOT, SLOT);
-
   // The three social bodies are the author's OWN text when there is any, and that is data rather
-  // than prose - so they are compared in the form the resource actually states, with no preview.
+  // than prose - so they are built with no preview, the form the resource actually states.
   const PAIRS: [string, PushContent][] = [
     ['social_mention', mentionContent(ACTOR, '')],
     ['social_reply', replyContent(ACTOR, '')],
@@ -506,8 +473,7 @@ describe('the legacy sentence and the Android resource say the same thing', () =
       key: 'social_quiet_activity',
       actorName: '',
       arg: '',
-      legacyTitle: 'Nouvelle activité',
-      legacyBody: "Ouvre l'app pour la voir.",
+      fullPush: { title: 'Nouvelle activité', body: "Ouvre l'app pour la voir." },
     });
   });
 
@@ -515,8 +481,8 @@ describe('the legacy sentence and the Android resource say the same thing', () =
     const content = quietActivityContent();
     const payload = JSON.stringify({
       ...pushContentData(content),
-      title: content.legacyTitle,
-      body: content.legacyBody,
+      title: content.fullPush?.title,
+      body: content.fullPush?.body,
       deepLink: socialDeepLink({ target: ACTIVITY_TARGET }),
       target: ACTIVITY_TARGET,
     });
@@ -534,19 +500,8 @@ describe('the legacy sentence and the Android resource say the same thing', () =
     expect(missing).toEqual([]);
   });
 
-  it.each(PAIRS)('%s reads the same on an old client and a current one', (key, content) => {
-    const fr = androidStrings();
-
-    // ONE assertion over both halves rather than two: `expect` takes no message under Jest, so
-    // a label there is silently dropped, and the diff of a whole pair names the key by itself.
-    expect({ title: slot(content.legacyTitle), body: slot(content.legacyBody) }).toEqual({
-      title: androidSlot(fr.get(`notif_${key}_title`) ?? ''),
-      body: androidSlot(fr.get(`notif_${key}_body`) ?? ''),
-    });
-  });
-
   // A campus trend naming a followed account who liked it (owner, 2026-11-10): one sentence per
-  // count form, the device choosing by `contentCount` - the legacy body says the same, per form.
+  // count form, the device choosing by `contentCount`.
   it.each([
     [0, 'notif_social_campus_trend_liked_by'],
     [1, 'notif_social_campus_trend_liked_by_one'],
@@ -557,9 +512,7 @@ describe('the legacy sentence and the Android resource say the same thing', () =
       const content = campusTrendContent(media ? '' : ARG, media, { name: ACTOR, others });
       expect(content.actorName).toBe(ACTOR);
       expect(pushContentData(content).contentCount).toBe(String(others));
-      expect(content.legacyBody).toBe(
-        (fr.get(res) ?? '').replace('%1$s', ACTOR).replace('%2$d', String(others))
-      );
+      expect(fr.get(res)).toContain('%1$s');
     }
   });
 
@@ -617,8 +570,7 @@ describe('form reminders name who and what (owner, 2026-11-17)', () => {
       actorName: 'BDE',
       contentArg: 'Gala',
     });
-    expect(content.legacyTitle).toContain('BDE');
-    expect(content.legacyBody).toContain('Gala');
+    expect(formBellText('open', { formTitle: 'Gala', associationName: 'BDE' })).toContain('Gala');
   });
 
   it('carries the association logo as the picture when the subject has one', () => {
@@ -636,11 +588,9 @@ describe('form reminders name who and what (owner, 2026-11-17)', () => {
 
   it('the heads-up names them too, and reads as before for a form with neither', () => {
     const soon = formOpeningSoonContent({ formTitle: 'Gala', associationName: 'BDE' });
-    expect(soon.legacyBody).toContain('Gala');
+    expect(formBellText('soon', { formTitle: 'Gala' })).toContain('Gala');
     expect(soon.actorName).toBe('BDE');
-    expect(formOpeningSoonContent().legacyBody).toBe(
-      'Un formulaire que tu suis ouvre dans 5 minutes !'
-    );
+    expect(formBellText('soon')).toBe('Un formulaire que tu suis ouvre dans 5 minutes !');
     expect(formOpenContent().actorName).toBe('');
   });
 });

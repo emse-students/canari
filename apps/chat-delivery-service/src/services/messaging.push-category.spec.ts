@@ -14,6 +14,7 @@ import { PushToken } from '../entities/push-token.entity';
 import { MlsCommitLog } from '../entities/mls-commit-log.entity';
 import { MlsGroupInfo } from '../entities/mls-group-info.entity';
 import { RevokedDevice } from '../entities/revoked-device.entity';
+import { storeEnvelopes } from '../utils/push-envelope';
 
 const fcmSend = jest.fn();
 /** A private conversation's id is a uuid, as `dm_group_members.groupId` stores it. */
@@ -22,6 +23,8 @@ jest.mock('firebase-admin/app', () => ({ getApps: jest.fn(() => [{}]) }));
 jest.mock('firebase-admin/messaging', () => ({
   getMessaging: jest.fn(() => ({ send: fcmSend })),
 }));
+jest.mock('../utils/push-envelope', () => ({ storeEnvelopes: jest.fn() }));
+const store = storeEnvelopes as jest.MockedFunction<typeof storeEnvelopes>;
 
 /**
  * The server is the ONE place a notification category is honoured: a muted social push is not sent
@@ -48,10 +51,14 @@ describe('MessagingService - notification categories', () => {
 
   beforeEach(async () => {
     jest.clearAllMocks();
+    store.mockImplementation(async (_m, _u, deviceIds) => ({
+      ids: new Map(deviceIds.map((d) => [d, `env-${d}`])),
+      notWoken: new Map(),
+    }));
     disabledRow = null;
     memberRow = null;
     pushTokenRepo.find.mockResolvedValue([
-      { id: 1, userId: 'u1', deviceId: 'pixel', token: 'tok', platform: 'android' },
+      { id: 1, userId: 'u1', deviceId: 'pixel', token: 'tok', platform: 'android', wakeVersion: 2 },
     ]);
     const module: TestingModule = await Test.createTestingModule({
       providers: [
@@ -95,9 +102,30 @@ describe('MessagingService - notification categories', () => {
 
     it('skips a device KNOWN to run a build below the push floor, keeps an unknown one, and never forwards the floor', async () => {
       pushTokenRepo.find.mockResolvedValue([
-        { id: 1, userId: 'u1', deviceId: 'old', token: 't-old', platform: 'android' },
-        { id: 2, userId: 'u1', deviceId: 'new', token: 't-new', platform: 'android' },
-        { id: 3, userId: 'u1', deviceId: 'blank', token: 't-blank', platform: 'android' },
+        {
+          id: 1,
+          userId: 'u1',
+          deviceId: 'old',
+          token: 't-old',
+          platform: 'android',
+          wakeVersion: 2,
+        },
+        {
+          id: 2,
+          userId: 'u1',
+          deviceId: 'new',
+          token: 't-new',
+          platform: 'android',
+          wakeVersion: 2,
+        },
+        {
+          id: 3,
+          userId: 'u1',
+          deviceId: 'blank',
+          token: 't-blank',
+          platform: 'android',
+          wakeVersion: 2,
+        },
       ]);
       unusedRepo.find.mockResolvedValue([
         { userId: 'u1', deviceId: 'old', deviceAppVersion: '1.5.3' },

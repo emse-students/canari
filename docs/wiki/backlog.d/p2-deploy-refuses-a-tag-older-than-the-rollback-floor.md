@@ -3,7 +3,7 @@
 target: 1.12.6
 
 Every column or table drop leaves a rollback floor: an image older than the release that unmapped it still names the
-dropped object, so once the migration has run every write of that image fails. Today the floors of core 055, chat-delivery
+dropped object, so once the migration has run every write of that image fails. Today the floors of core 055 and 056, chat-delivery
 245, social 213 and 253, and chat-delivery 244 are written only in prose
 ([cicd](../cicd.md), the migration headers). An emergency rerun of an OLDER stable's deploy after a drop would go green
 (the containers start) and then fail every write to the dropped column.

@@ -13,6 +13,7 @@ import { PushToken } from '../entities/push-token.entity';
 import { MlsCommitLog } from '../entities/mls-commit-log.entity';
 import { MlsGroupInfo } from '../entities/mls-group-info.entity';
 import { RevokedDevice } from '../entities/revoked-device.entity';
+import { storeEnvelopes } from '../utils/push-envelope';
 import { COMPOSED_TITLES_VERSION, CONTENT_FREE_PUSH_TITLE } from '../utils/device-composed-titles';
 
 const fcmSend = jest.fn();
@@ -20,6 +21,8 @@ jest.mock('firebase-admin/app', () => ({ getApps: jest.fn(() => [{}]) }));
 jest.mock('firebase-admin/messaging', () => ({
   getMessaging: jest.fn(() => ({ send: fcmSend })),
 }));
+jest.mock('../utils/push-envelope', () => ({ storeEnvelopes: jest.fn() }));
+const store = storeEnvelopes as jest.MockedFunction<typeof storeEnvelopes>;
 
 const CHANNEL_PUSH = {
   type: 'channel',
@@ -31,8 +34,9 @@ const TITLE = 'BDE - #general';
 
 /**
  * Sealed names E2c, the server half: a device whose stated capability composes the channel title
- * itself is sent a content-free title and no names; an older or unknown build, and every push while
- * the switch is closed, is exactly what it was. Asserted on what reaches FCM, through the real service.
+ * itself is stored a content-free title and no names; an older or unknown build, and every push while
+ * the switch is closed, is stored exactly what it was. Every push is a wake since 2026-12-27, so what
+ * is asserted is the envelope each device FETCHES, through the real service.
  */
 describe('MessagingService - device-composed push titles (E2c)', () => {
   let service: MessagingService;
@@ -55,20 +59,27 @@ describe('MessagingService - device-composed push titles (E2c)', () => {
     token: `tok-${id}`,
     platform: 'android',
     locale: null,
-    wakeVersion: 0,
+    wakeVersion: 2,
   });
 
-  /** The data map each device was sent, by token. */
-  const sentData = (): Record<string, Record<string, string>> =>
-    Object.fromEntries(
-      fcmSend.mock.calls.map(([m]: [{ token: string; data: Record<string, string> }]) => [
-        m.token,
-        m.data,
-      ])
-    );
+  /** The title and data each device's envelope holds (what its wake fetches), by token. */
+  const sentData = (): Record<string, Record<string, string>> => {
+    const out: Record<string, Record<string, string>> = {};
+    for (const [, , deviceIds, content] of store.mock.calls) {
+      for (const deviceId of deviceIds) {
+        const tokenName = { new: 'tok-a', old: 'tok-b', ghost: 'tok-c' }[deviceId] as string;
+        out[tokenName] = { ...content.data, title: content.title };
+      }
+    }
+    return out;
+  };
 
   beforeEach(async () => {
     jest.clearAllMocks();
+    store.mockImplementation(async (_m, _u, deviceIds) => ({
+      ids: new Map(deviceIds.map((d) => [d, `env-${d}`])),
+      notWoken: new Map(),
+    }));
     delete process.env.PUSH_DEVICE_COMPOSED_TITLES;
     stated = {};
     pushTokenRepo.find.mockResolvedValue([
