@@ -6515,7 +6515,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
             val key = fields.queuedMessageId.orEmpty()
             if (key.isNotEmpty() && postRetention.take(key) != null) {
                 postRetention.release(key)
-                Log.d(TAG, "replayHeldFrameOnLane: ${verdict.name} -> the retained line is dropped (kept=${postRetention.size()})")
+                Log.d(TAG, "replayHeldFrameOnLane: ${verdict.name} -> the retained line is dropped (kept=${postRetention.size()})") // log-safe: an enum constant's name (HeldFrames.Replay) and a count, no content
             }
             return verdict
         }

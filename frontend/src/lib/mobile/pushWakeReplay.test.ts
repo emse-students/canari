@@ -153,7 +153,9 @@ describe("a held wake's replay", () => {
       replay.indexOf('replayDecryptOnLane(')
     );
     // Another copy drawing it now: kept, its line untouched - never GONE.
-    expect(replay).toContain('DrawnWakes.Claim.DRAWING -> return HeldFrames.Replay.DRAWING');
+    expect(replay).toContain(
+      'DrawnWakes.Claim.DRAWING -> { postRetention.release(held.frameKey); return HeldFrames.Replay.DRAWING }'
+    );
     expect(replay).toContain('HeldFrameWorker.markDrawn(this, held.frameKey)');
     expect(replay).toContain('HeldFrameWorker.releaseDraw(this, held.frameKey)');
     expect(fetched.indexOf('supersedeHeldWake(queuedMessageId)')).toBeLessThan(
