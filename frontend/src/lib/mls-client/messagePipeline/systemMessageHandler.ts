@@ -1664,6 +1664,7 @@ export async function handleSystemEvent(
       await dropGroupState(mlsService, convo.id, {
         reason: 'we were removed from the group',
         checkpoint: 'deferred',
+        release: true,
         log,
       });
       // THE ANNOUNCEMENT IS ONE OF SIX EVIDENCES, NOT A SEPARATE ENDING. The retire and the notice
@@ -1740,6 +1741,7 @@ export async function handleSystemEvent(
     await dropGroupState(mlsService, convo.id, {
       reason: 'the group was deleted by a member',
       checkpoint: 'deferred',
+      release: true,
       log,
     });
 

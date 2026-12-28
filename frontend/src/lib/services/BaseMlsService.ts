@@ -277,6 +277,7 @@ import {
   stagePendingHistoryMarks,
 } from '$lib/utils/chat/historySeenLedger';
 import { frameFingerprint } from '$lib/mls-client/inboundFrameLedger';
+import { isKindRewriteError } from '$lib/mls-client/conversationKind';
 import type {
   ConversationKindReading,
   ConversationKindSpec,
@@ -11456,7 +11457,7 @@ export abstract class BaseMlsService implements IMlsService {
             // THE HELD KIND REFUSED THE BASE (`MlsError::ConversationKindRewrite`, a token this
             // repository defines): its own outcome, because no ask for a Welcome can help - the
             // refusing device refuses that Welcome too.
-            if (String(e).includes('CONVERSATION_KIND_REWRITE: ')) {
+            if (isKindRewriteError(e)) {
               console.error(
                 `[MLS] externalJoin ${short}... refused: the served base carries another conversation kind than the held one - terminal for this heal`
               );

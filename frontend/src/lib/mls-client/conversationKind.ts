@@ -6,6 +6,18 @@ import type { DirectTreeShape } from './leafIdentity';
  * `mls-core/src/conversation_kind.rs`; design: `docs/wiki/backlog.d/dm-marker-signed-in-the-group-context.md`).
  * Ids are canonical ({@link canonicalUserId}); a `direct` names its two users.
  */
+/** The token the engine's `MlsError::ConversationKindRewrite` carries; the ONE place the TS side names it. */
+const KIND_REWRITE_TOKEN = 'CONVERSATION_KIND_REWRITE: ';
+
+/**
+ * True when `e` is the engine's refusal of a join or commit whose signed conversation kind differs
+ * from the one this device holds. The single classifier shared by every consumer (external join,
+ * Welcome), so none of them reads the message on its own.
+ */
+export function isKindRewriteError(e: unknown): boolean {
+  return String(e).includes(KIND_REWRITE_TOKEN);
+}
+
 export type ConversationKindSpec = { kind: 'group' } | { kind: 'direct'; users: [string, string] };
 
 /**

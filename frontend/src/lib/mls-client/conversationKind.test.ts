@@ -3,6 +3,7 @@ import {
   applyConversationKind,
   type ConversationKindReading,
   directKind,
+  isKindRewriteError,
   kindToParts,
   readingFromParts,
 } from './conversationKind';
@@ -81,5 +82,16 @@ describe('applyConversationKind: the tree read next to the signed marker', () =>
     expect(applyConversationKind(shapeOf(['carol:d1']), marker, 'me')).toEqual({
       state: 'third-party',
     });
+  });
+});
+
+describe('isKindRewriteError', () => {
+  it('recognises the engine token in an Error or a string, and nothing else', () => {
+    expect(isKindRewriteError(new Error('CONVERSATION_KIND_REWRITE: same-epoch refusal g1'))).toBe(
+      true
+    );
+    expect(isKindRewriteError('x CONVERSATION_KIND_REWRITE: y')).toBe(true);
+    expect(isKindRewriteError(new Error('GROUP_ALREADY_HELD: g1'))).toBe(false);
+    expect(isKindRewriteError(undefined)).toBe(false);
   });
 });

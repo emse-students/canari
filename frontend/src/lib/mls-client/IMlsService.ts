@@ -1191,8 +1191,9 @@ export interface IMlsService {
   getConversationKind(groupId: string): Promise<ConversationKindReading>;
   /**
    * Forgets the conversation kind this device holds for `groupId`: for the EXPLICIT end of a
-   * conversation (deleted, left, evicted for good) and a throwaway group, never for the forget a
-   * heal uses (the held kind is what judges the heal's base).
+   * conversation (deleted here, left by us, removed by an announced `memberRemoved`, deleted by a
+   * member) and a throwaway group, never for the forget a heal uses nor the eviction path that can
+   * be a heal's first half (the held kind is what judges the heal's base). See `dropGroupState`.
    */
   releaseHeldKind(groupId: string): Promise<void>;
   /**

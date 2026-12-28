@@ -11,7 +11,11 @@ function makeCtx(overrides: Record<string, unknown> = {}) {
   const conversations = new Map<string, any>();
   conversations.set('g1', { id: 'g1', lifecycle: 'active', messages: [] });
   return {
-    mlsService: { forgetGroup: vi.fn(), persistCheckpoint: vi.fn().mockResolvedValue(undefined) },
+    mlsService: {
+      forgetGroup: vi.fn(),
+      releaseHeldKind: vi.fn().mockResolvedValue(undefined),
+      persistCheckpoint: vi.fn().mockResolvedValue(undefined),
+    },
     storage: null,
     userId: 'me',
     deviceKey: () => 'device-key',
@@ -45,6 +49,8 @@ describe('handleSystemEvent - memberRemoved (self-exclusion)', () => {
     // owns: the checkpoint is part of the drop rather than a line each caller remembers.
     expect(ctx.mlsService.forgetGroup).toHaveBeenCalledWith('g1', 0);
     expect(ctx.mlsService.persistCheckpoint).toHaveBeenCalled();
+    // An announced removal is an explicit end: the held conversation kind goes with the state.
+    expect(ctx.mlsService.releaseHeldKind).toHaveBeenCalledWith('g1');
     // System banner displayed, conversation marked `removed` and saved.
     expect(ctx.addMessageToChat).toHaveBeenCalledWith(
       'system',
@@ -67,6 +73,7 @@ describe('handleSystemEvent - memberRemoved (self-exclusion)', () => {
     expect(ctx.addMessageToChat).toHaveBeenCalled();
     expect((ctx.conversations.get('g1') as any).lifecycle).toBe('active');
     expect(ctx.mlsService.forgetGroup).not.toHaveBeenCalled();
+    expect(ctx.mlsService.releaseHeldKind).not.toHaveBeenCalled();
     expect(ctx.deleteConversation).not.toHaveBeenCalled();
   });
 });

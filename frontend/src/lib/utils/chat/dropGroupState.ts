@@ -59,9 +59,12 @@ export interface DropGroupStateOptions {
   /** How this drop becomes durable - see this module's doc. All three make a claim, not a choice. */
   checkpoint: 'awaited' | 'deferred' | 'never-persisted';
   /**
-   * The group's conversation ENDED for good here (deleted, left, evicted) or was a throwaway: the
-   * held conversation kind is released with it. NEVER set by a heal's drop - the held kind is what
-   * judges the heal's base. Needs a service that can release (`releaseHeldKind`).
+   * The group's conversation ENDED for good here or was a throwaway: the held conversation kind is
+   * released with it. Set at exactly: deleted here and left by us (`groupActions.ts`), removed by an
+   * admin's announced `memberRemoved` and a member's `groupDeleted` (`systemMessageHandler.ts`), and
+   * the two throwaway-group drops of the first publish (`BaseMlsService.ts`). NEVER set by a heal's
+   * drop, nor by the eviction path of `eviction.ts` (it is also the Remove half of a re-admission,
+   * and the held kind is what judges that heal's base). Needs a service that can release.
    */
   release?: true;
   /** Session log sink; `console.log` when the caller has none. */
