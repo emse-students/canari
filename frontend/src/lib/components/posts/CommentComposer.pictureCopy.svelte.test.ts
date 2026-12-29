@@ -110,8 +110,15 @@ const pick = async (t: HTMLElement, file: File) => {
 };
 const photo = () => new File([new Uint8Array([1, 2, 3])], 'p.jpg', { type: 'image/jpeg' });
 
-const lateIdb = () => new Promise((r) => setTimeout(r, 60));
 const kept = () => loadCommentPicture('u1', 'p1');
+/**
+ * Everything the component already asked of IndexedDB has run: transactions on one store are
+ * ordered, so a read issued now resolves after every earlier read or write. No duration guessed.
+ */
+const idbCaughtUp = async () => {
+  await kept();
+  await settle();
+};
 const copyOf = (name: string) =>
   saveCommentPicture('u1', 'p1', { file: new File(['x'], name, { type: 'image/jpeg' }) });
 
@@ -119,17 +126,17 @@ describe('the comment picture device copy', () => {
   it('brings the kept picture back into a fresh box', async () => {
     await copyOf('kept.jpg');
     const { target } = mountComposer();
-    await lateIdb();
-    await settle();
-    expect(sendButton(target).disabled).toBe(false);
+    await vi.waitFor(() => {
+      flushSync();
+      expect(sendButton(target).disabled).toBe(false);
+    });
   });
 
   it('never lets the older copy overwrite a picture picked meanwhile', async () => {
     await copyOf('old.jpg');
     const { target, onSubmit } = mountComposer();
     await pick(target, photo());
-    await lateIdb();
-    await settle();
+    await idbCaughtUp();
     sendButton(target).click();
     await settle();
     const sent = onSubmit.mock.calls[0][0] as { picture?: { file: File } };
@@ -142,38 +149,32 @@ describe('the comment picture device copy', () => {
     await pick(target, photo());
     sendButton(target).click();
     await settle();
-    await lateIdb();
-    await settle();
+    await idbCaughtUp();
     expect(sendButton(target).disabled).toBe(true);
   });
 
   it('forgets the copy once the picture was queued', async () => {
     const { target } = mountComposer('queued');
-    await lateIdb();
     await pick(target, photo());
-    await lateIdb();
-    expect((await kept())?.file.name).toBe('p.jpg');
+    await vi.waitFor(async () => expect((await kept())?.file.name).toBe('p.jpg'));
     sendButton(target).click();
     await settle();
-    await lateIdb();
-    expect(await kept()).toBeUndefined();
+    await vi.waitFor(async () => expect(await kept()).toBeUndefined());
   });
 
   it('keeps the copy through a send that failed, and stages the picture again', async () => {
     const { target } = mountComposer('failed');
-    await lateIdb();
     await pick(target, photo());
-    await lateIdb();
+    await vi.waitFor(async () => expect((await kept())?.file.name).toBe('p.jpg'));
     sendButton(target).click();
     await settle();
-    await lateIdb();
+    await idbCaughtUp();
     expect((await kept())?.file.name).toBe('p.jpg');
     expect(sendButton(target).disabled).toBe(false);
   });
 
   it('revokes the preview URL at unmount', async () => {
     const { target, stop } = mountComposer();
-    await lateIdb();
     await pick(target, photo());
     stop();
     expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:preview');
@@ -183,7 +184,7 @@ describe('the comment picture device copy', () => {
     await copyOf('old.jpg');
     const { stop } = mountComposer();
     stop();
-    await lateIdb();
+    await idbCaughtUp();
     expect(URL.createObjectURL).not.toHaveBeenCalled();
   });
 });
