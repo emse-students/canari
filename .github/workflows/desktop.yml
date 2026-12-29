@@ -173,6 +173,8 @@ jobs:
       - name: Require the updater key pair
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          SIGNER_CMD: bun --cwd frontend tauri signer sign
         run: bash .github/scripts/desktop-updater-preflight.sh frontend/src-tauri/tauri.conf.json
 
       # NAMED BUNDLES, never `all`: a bundler that cannot run on this OS (rpm, msi, a pre-release

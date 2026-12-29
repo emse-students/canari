@@ -75,5 +75,16 @@ conf 'bm90IGEga2V5'; pre 'secret'
 if [ "$RC" != 0 ] && grep -q 'not a minisign public key' "$TMP/out"; then pass 'a public key that is not minisign is refused'
 else fail 'garbage was accepted as the public key'; fi
 
+# The key must DECRYPT: a signer that refuses (wrong password) fails the leg; one that signs passes.
+printf '#!/usr/bin/env bash\necho "Wrong password for that key" >&2\nexit 1\n' > "$TMP/bad-signer"
+printf '#!/usr/bin/env bash\ntouch "$1.sig"\n' > "$TMP/good-signer"
+conf "$PUB"
+SIGNER_CMD="bash $TMP/bad-signer" pre 'secret'
+if [ "$RC" != 0 ] && grep -q 'could not sign a test file' "$TMP/out" && grep -q 'Wrong password' "$TMP/out"; then pass 'a key that cannot sign (wrong password) fails before the build'
+else fail 'a key that cannot sign was accepted'; fi
+SIGNER_CMD="bash $TMP/good-signer" pre 'secret'
+if [ "$RC" = 0 ] && grep -q 'updater key pair wired: ok' "$TMP/out"; then pass 'a key that signs passes'
+else fail 'a key that signs was refused'; fi
+
 printf '%d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

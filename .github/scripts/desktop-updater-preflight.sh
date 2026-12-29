@@ -27,5 +27,25 @@ elif decoded=$(printf '%s' "$pub" | base64 -d 2>/dev/null) && [[ "$decoded" != "
   fail=1
 fi
 
+# THE PRIVATE KEY MUST DECRYPT WITH ITS PASSWORD, which presence checks cannot tell: the first desktop
+# build (1.12.5-alpha.2) compiled for 8 minutes per leg, then died at signing with "Wrong password for
+# that key". Signing a throwaway file here costs seconds and fails the leg before the runner is spent.
+# SIGNER_CMD is the Tauri CLI's `signer sign` (the workflow passes it, run from frontend/); it reads
+# TAURI_SIGNING_PRIVATE_KEY and TAURI_SIGNING_PRIVATE_KEY_PASSWORD from the environment itself.
+if [ "$fail" -eq 0 ]; then
+  if [ -z "${SIGNER_CMD:-}" ]; then
+    echo "::warning::SIGNER_CMD is unset: the private key was NOT test-signed, a wrong password would only show at the end of the build"
+  else
+    probe=$(mktemp)
+    echo "desktop-updater-preflight: test-signing a throwaway file with the updater key"
+    # shellcheck disable=SC2086
+    if ! $SIGNER_CMD "$probe" >/dev/null 2>"$probe.err"; then
+      echo "::error::the updater private key could not sign a test file: $(tr '\n' ' ' <"$probe.err" | cut -c1-300). Check that TAURI_SIGNING_PRIVATE_KEY_PASSWORD is the password the key was generated with, and that TAURI_SIGNING_PRIVATE_KEY holds the whole .key file content (docs/wiki/desktop-app.md#updates)"
+      fail=1
+    fi
+    rm -f "$probe" "$probe.sig" "$probe.err"
+  fi
+fi
+
 [ "$fail" -eq 0 ] && echo "updater key pair wired: ok"
 exit "$fail"
