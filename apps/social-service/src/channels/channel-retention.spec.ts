@@ -49,11 +49,14 @@ describe('ChannelRetentionScheduler', () => {
 
     expect(deleted).toBe(4);
     const [sql, params] = query.mock.calls[0] as [string, unknown[]];
-    // Both halves matter: the age bound, and the exemption that keeps a human's deliberate pin.
+    // Both halves matter: the stamped expiry, and the exemption that keeps a human's deliberate pin.
+    // The sweep reads ONLY "expiresAt": no duration, no "createdAt" (the setting is stamped at the insert).
     expect(sql).toContain('DELETE FROM channel_messages');
+    expect(sql).toContain('"expiresAt" < NOW()');
     expect(sql).toContain('pinned = false');
-    expect(sql).toContain('make_interval');
-    expect(params).toEqual([CHANNEL_MESSAGE_RETENTION_DAYS]);
+    expect(sql).not.toContain('createdAt');
+    expect(sql).not.toContain('make_interval');
+    expect(params).toBeUndefined();
   });
 
   it('keeps the window at a year, which the seed sweep reads off this table', () => {
@@ -93,15 +96,17 @@ describe('ChannelRetentionScheduler tombstones', () => {
 
   afterEach(() => jest.restoreAllMocks());
 
-  it('deletes the tombstones older than 30 days at the instant it is handed', async () => {
+  it('deletes the tombstones past their expiresAt at the instant it is handed', async () => {
     query.mockResolvedValue([[], 3]);
 
     expect(await makeScheduler().purgeTombstonesOnce(NOW)).toBe(3);
 
     const [sql, params] = query.mock.calls[0] as [string, unknown[]];
     expect(sql).toContain('DELETE FROM channel_message_client_tombstones');
-    expect(sql).toContain('"deletedAt" < $1::timestamptz');
-    expect(params).toEqual([NOW.toISOString(), 30]);
+    expect(sql).toContain('"expiresAt" < $1::timestamptz');
+    expect(sql).not.toContain('deletedAt');
+    expect(sql).not.toContain('make_interval');
+    expect(params).toEqual([NOW.toISOString()]);
     expect(CHANNEL_MESSAGE_TOMBSTONE_RETENTION_DAYS).toBe(30);
   });
 

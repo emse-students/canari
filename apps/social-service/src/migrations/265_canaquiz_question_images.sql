@@ -1,4 +1,4 @@
--- Migration 262: the images CanaQuiz questions show, and who may cite them (owner decision, 2026-12-29).
+-- Migration 265: the images CanaQuiz questions show, and who may cite them (owner decision, 2026-12-29).
 --
 -- See docs/wiki/frontend/modules/canaquiz-images.md.
 --

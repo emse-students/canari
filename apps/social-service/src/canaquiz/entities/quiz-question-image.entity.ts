@@ -1,7 +1,7 @@
 import { Column, CreateDateColumn, Entity, Index, PrimaryColumn } from 'typeorm';
 
 /**
- * An image a CanaQuiz question shows (migration 262): a public asset at the media service, cited from
+ * An image a CanaQuiz question shows (migration 265): a public asset at the media service, cited from
  * `quiz_questions.config.imageUrl`. The row is the allowlist of its release - see
  * `canaquiz-images.service.ts`.
  */

@@ -6,7 +6,7 @@
 
 - **The file** goes through the existing public upload (`AssociationsService.uploadPublicImage`, media-service `POST /media/upload/public`, the 1600 px `content` bound, re-encoded to WebP so no EXIF survives), forwarded with the CALLER's own token: the uploader is the media owner, so the account erasure already deletes it (`removeAllOwnedBy`). No new storage path, no new media route.
 - **The citation** is `quiz_questions.config.imageUrl` (the public route `/api/media/public/<id>`, the only shape the validator accepts) and an optional `config.imageAlt` (300 characters). It lives in the config of ANY kind (a slide included), validated after the kind's own rules in both validators (`image_invalid`, `image_alt_too_long`, in the shared cases file); changing a question's kind keeps its picture.
-- **The allowlist** is `quiz_question_images` (migration 262): `mediaId`, `quizId` (null until the create page's first save), `uploaderId`, `createdAt`. A blob is deleted only if its id has a row here: an id with no row was never a quiz image (a logo, a post photo) whatever a quiz says.
+- **The allowlist** is `quiz_question_images` (migration 265): `mediaId`, `quizId` (null until the create page's first save), `uploaderId`, `createdAt`. A blob is deleted only if its id has a row here: an id with no row was never a quiz image (a logo, a post photo) whatever a quiz says.
 
 ## Who may upload, and what a save may cite
 

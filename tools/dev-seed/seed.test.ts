@@ -124,16 +124,18 @@ describe('every person and every address is fake', () => {
   });
 
   test('the family names sort differently from the given names, so a family-name sort discriminates', () => {
-    const byGiven = [...rows.users].sort((a, b) => String(a.firstName).localeCompare(String(b.firstName)));
+    const byGiven = [...rows.users].sort((a, b) =>
+      String(a.firstName).localeCompare(String(b.firstName))
+    );
     const byFamily = [...rows.users].sort(
       (a, b) =>
         String(a.lastName).localeCompare(String(b.lastName)) ||
-        String(a.firstName).localeCompare(String(b.firstName)),
+        String(a.firstName).localeCompare(String(b.firstName))
     );
     expect(byFamily.map((u) => u.id)).not.toEqual(byGiven.map((u) => u.id));
     // Alice, Bruno and Chloe: given order A < B < C, family order reversed.
     const ranks = ['alice', 'bruno', 'chloe'].map((k) =>
-      byFamily.findIndex((u) => u.id === userId(k)),
+      byFamily.findIndex((u) => u.id === userId(k))
     );
     expect(ranks[0]).toBeGreaterThan(ranks[1]);
     expect(ranks[1]).toBeGreaterThan(ranks[2]);
@@ -214,8 +216,14 @@ describe('references inside the set resolve', () => {
   // reset violate the key and roll back every time once 248 is applied on dev.
   test('every seeded space is a couple that survives migrations 247 and 248', () => {
     const grid = seededGrid(
-      readFileSync(join(REPO_ROOT, 'apps/social-service/src/migrations/247_campus_formation_grid.sql'), 'utf8'),
-      readFileSync(join(REPO_ROOT, 'apps/social-service/src/migrations/248_remove_nonexistent_couples.sql'), 'utf8')
+      readFileSync(
+        join(REPO_ROOT, 'apps/social-service/src/migrations/247_campus_formation_grid.sql'),
+        'utf8'
+      ),
+      readFileSync(
+        join(REPO_ROOT, 'apps/social-service/src/migrations/248_remove_nonexistent_couples.sql'),
+        'utf8'
+      )
     );
     const kept = new Set(
       grid.formations.flatMap((f: { slug: string; campuses: string[] }) =>
@@ -286,9 +294,10 @@ const CHECK_PREDICATES: Record<string, CheckPredicate> = {
     sql: `"participationMode" IN ('none', 'simple', 'form')
   AND ("participantLimit" IS NULL OR ("participationMode" = 'simple' AND "participantLimit" >= 1))`,
     holds: (r) =>
-      (!given(r.participationMode) || ['none', 'simple', 'form'].includes(String(r.participationMode))) &&
+      (!given(r.participationMode) ||
+        ['none', 'simple', 'form'].includes(String(r.participationMode))) &&
       (!given(r.participantLimit) ||
-        (r.participationMode === 'simple' && Number(r.participantLimit) >= 1))
+        (r.participationMode === 'simple' && Number(r.participantLimit) >= 1)),
   },
   CHK_platform_config_calls_mode: {
     sql: "calls_mode IN ('off', 'audio', 'audio_video')",
@@ -339,6 +348,18 @@ const CHECK_PREDICATES: Record<string, CheckPredicate> = {
   CHK_platform_config_retention_idle_file_days: {
     sql: 'retention_idle_file_days BETWEEN 1 AND 3650',
     holds: daysWithin('retention_idle_file_days', 1, 3650),
+  },
+  CHK_platform_config_retention_channel_message_days: {
+    sql: 'retention_channel_message_days BETWEEN 365 AND 3650',
+    holds: daysWithin('retention_channel_message_days', 365, 3650),
+  },
+  CHK_platform_config_retention_channel_tombstone_days: {
+    sql: 'retention_channel_tombstone_days BETWEEN 1 AND 365',
+    holds: daysWithin('retention_channel_tombstone_days', 1, 365),
+  },
+  CHK_platform_config_retention_notification_days: {
+    sql: 'retention_notification_days BETWEEN 1 AND 3650',
+    holds: daysWithin('retention_notification_days', 1, 3650),
   },
   CHK_platform_config_media_max_mb: {
     sql: 'media_max_mb BETWEEN 10 AND 1000',
@@ -426,7 +447,8 @@ const CHECK_PREDICATES: Record<string, CheckPredicate> = {
       const timed = typeof r.durationMs === 'number' && r.durationMs > 0 && given(r.expiresAt);
       // A reel may carry no length: the posts held migration 176 converted (nobody declared one).
       if (kind === 'reel') {
-        const length = !given(r.durationMs) || (typeof r.durationMs === 'number' && r.durationMs > 0);
+        const length =
+          !given(r.durationMs) || (typeof r.durationMs === 'number' && r.durationMs > 0);
         return length && given(r.expiresAt) && !given(r.liveId);
       }
       return kind === 'replay' && timed && given(r.liveId);

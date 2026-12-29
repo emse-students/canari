@@ -268,7 +268,7 @@ export const ACCOUNT_ERASURE_COVERAGE: Record<string, ErasureDisposition> = {
   // owner becomes `[deleted]` and the row stays.
   'quizzes.ownerId': { action: 'anonymise' },
   'quiz_questions.config': NO_ACCOUNT('the prompt, choices and answers of a quiz question'),
-  // The images of a quiz's questions (migration 262): public assets uploaded by their author. The
+  // The images of a quiz's questions (migration 265): public assets uploaded by their author. The
   // media service deletes the blobs the account owned; here the rows go and the questions that
   // showed them lose the picture (`quiz_question_images` statements), so no quiz points at a
   // deleted image. The quiz itself stays, like a form.

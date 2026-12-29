@@ -62,7 +62,7 @@ async function isCited(m: Pick<EntityManager, 'query'>, mediaId: string): Promis
  * The image is a PUBLIC asset at the media service (a guest player has no session), uploaded through
  * the SAME route as a form question's image (`AssociationsService.uploadPublicImage`, the 1600 px
  * `content` bound), so the uploader is the media owner and the account erasure deletes the blob.
- * `quiz_question_images` (migration 262) records each upload and is the allowlist of everything below:
+ * `quiz_question_images` (migration 265) records each upload and is the allowlist of everything below:
  * - an UPLOAD records its row - on the quiz when it exists (`quizId`), unbound from the create page;
  * - a SAVE may cite only an image whose row is this quiz's, or an unbound one its caller uploaded,
  *   which the save then binds ({@link claimForSave}, inside the save's transaction, under each

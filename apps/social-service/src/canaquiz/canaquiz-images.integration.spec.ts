@@ -1,5 +1,5 @@
 /**
- * CANAQUIZ QUESTION IMAGES AGAINST A REAL POSTGRESQL - migration 262, the claim, the release, the
+ * CANAQUIZ QUESTION IMAGES AGAINST A REAL POSTGRESQL - migration 265, the claim, the release, the
  * reconciliation and the account erasure of an uploader.
  *
  * The unit spec proves the wiring; this proves the SQL: a save claims only its own images under the
@@ -36,7 +36,7 @@ const question = (id?: string) => ({
   config: { correct: true, ...(id ? { imageUrl: url(id), imageAlt: 'alt' } : {}) },
 });
 
-maybe('CanaQuiz question images against PostgreSQL (migration 262)', () => {
+maybe('CanaQuiz question images against PostgreSQL (migration 265)', () => {
   const schema = `canaquiz_img_${Math.random().toString(36).slice(2, 10)}`;
   let admin: Client;
   let ds: DataSource;
@@ -69,8 +69,8 @@ maybe('CanaQuiz question images against PostgreSQL (migration 262)', () => {
     await ds.initialize();
     await ds.query(migration('208_canaquiz.sql'));
     await ds.query(migration('211_canaquiz_games.sql'));
-    await ds.query(migration('262_canaquiz_question_images.sql'));
-    await ds.query(migration('262_canaquiz_question_images.sql')); // idempotent
+    await ds.query(migration('265_canaquiz_question_images.sql'));
+    await ds.query(migration('265_canaquiz_question_images.sql')); // idempotent
     const http = {
       post: jest.fn((_url: string, body: { mediaIds: string[] }) => {
         deletes.push(body.mediaIds);
