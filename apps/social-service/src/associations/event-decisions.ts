@@ -161,6 +161,7 @@ export async function redactSliceReasons(
     for (const r of heldRows) held.add(r.associationId);
   }
   const out = new Map<string, EventSlice[]>();
+  let hidden = 0;
   for (const [eventId, list] of slices) {
     const party = parties.has(eventId);
     out.set(
@@ -169,13 +170,14 @@ export async function redactSliceReasons(
         if (s.reason === null || party || (s.governorId !== null && held.has(s.governorId))) {
           return s;
         }
-        logger.debug(
-          `[EVENT_SLICE] reason of ${short(eventId)} hidden from ${userId ? short(userId) : 'nobody'}`
-        );
+        hidden += 1;
         return { ...s, reason: null };
       })
     );
   }
+  logger.debug(
+    `[EVENT_SLICE] ${hidden} reason(s) hidden from ${userId ? short(userId) : 'nobody'} over ${slices.size} event(s)`
+  );
   return out;
 }
 
