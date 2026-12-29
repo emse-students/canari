@@ -27,7 +27,7 @@ import { visibleNickname } from '$lib/utils/users/conversationNicknames.svelte';
 import type { ConversationFace } from '$lib/components/chat/ConversationAvatar.svelte';
 import { getUserDisplayNameSync } from '$lib/utils/users/displayName';
 import { exactDate, timeAgo } from '$lib/utils/time';
-import { onePerEvent } from '$lib/calendar/eventKey';
+import { nextSessionPerEvent } from '$lib/calendar/eventKey';
 import { foldQuery, rankByLabels } from './rank';
 import { snippetAround } from './snippet';
 import type { LocalMessageIndex } from './localMessageIndex';
@@ -322,7 +322,10 @@ export function eventsProvider(deps: {
     source: 'list',
     async search({ query, limit }) {
       const now = deps.now();
-      const events = (await deps.agenda(eventsWindow(now))).filter((e) => e.kind !== 'break');
+      const events = nextSessionPerEvent(
+        (await deps.agenda(eventsWindow(now))).filter((e) => e.kind !== 'break'),
+        now.getTime()
+      );
       const t = now.getTime();
       const ordered = [...events].sort((a, b) => {
         const ta = new Date(a.startsAt).getTime();
@@ -332,9 +335,9 @@ export function eventsProvider(deps: {
         if (fa !== fb) return fa ? -1 : 1;
         return fa ? ta - tb : tb - ta;
       });
-      // The agenda is read per SESSION; a search hit is an EVENT, so a series keeps its first upcoming
-      // session (the ordering above) and 40 rows of one series never bury the rest.
-      const ranked = rankByLabels(onePerEvent(ordered), query, (e) => [e.title, e.associationName]);
+      // The agenda is read per SESSION; a search hit is an EVENT, so a series keeps its next
+      // session and 40 rows of one series never bury the rest.
+      const ranked = rankByLabels(ordered, query, (e) => [e.title, e.associationName]);
       return {
         total: ranked.length,
         hits: ranked.slice(0, limit).map((e) => ({

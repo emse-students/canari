@@ -6,7 +6,7 @@ import {
   PartnershipCodesPartialError,
 } from '$lib/associations/partnershipCodes';
 import { Log } from '$lib/utils/Log';
-import { onePerEvent } from '$lib/calendar/eventKey';
+import { nextSessionPerEvent } from '$lib/calendar/eventKey';
 import type { EventSliceLine } from '$lib/associations/eventSlices';
 import { getToken } from '$lib/stores/auth';
 import { coreUrl, mediaUrl, socialUrl, withTrueImageName } from '$lib/utils/apiUrl';
@@ -648,14 +648,14 @@ export async function listLinkableValidatedCalendarEvents(
   const now = new Date();
   const from = new Date(now.getFullYear(), now.getMonth() - 12, 1).toISOString();
   const to = new Date(now.getFullYear(), now.getMonth() + 24, 0, 23, 59, 59, 999).toISOString();
-  // `occurrences` read, then ONE row per series: a post links to an EVENT (the id), never a session,
+  // `occurrences` read, then ONE row per series (its next session): a post links to an EVENT (the id), never a session,
   // and the explicit mode keeps this working when the server stops defaulting to `next`.
   const sessions = await listAssociationCalendarEvents(associationId, {
     from,
     to,
     occurrences: true,
   });
-  const events = onePerEvent(sessions);
+  const events = nextSessionPerEvent(sessions, now.getTime());
   // A post is published in the association's name, so it never links a neutral event - the server
   // refuses one (`CALENDAR_NEUTRAL_LINKED_POST`), and offering it would be offering a refusal.
   return events.filter((ev) => ev.presentation !== 'neutral');
