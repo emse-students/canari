@@ -1681,6 +1681,22 @@ async function performDirectAdd(
 ): Promise<void> {
   const { mlsService, userId, deviceKeyB64, log } = deps;
 
+  // A MARKED CONVERSATION REFUSES BEFORE ANYTHING IS SUBMITTED: when a device of the peer cannot join
+  // it (its KeyPackage lacks the conversation-kind capability) the creation ends with the typed error
+  // and the caller's catch drops the group, so no commit, Welcome or roster row reaches the server
+  // (decision 2 of the marker design). Only reachable once the gate is open: no group is marked before.
+  const peerDevices = allDevices.filter((d) => contactDeviceIds.has(d.deviceId));
+  const lacking = await mlsService.deviceKeyPackagesLackingKind(groupId, peerDevices);
+  if (lacking.length > 0) {
+    log(
+      `[ADD] REFUSED before staging: ${lacking.length} device(s) of ${contact} cannot join a marked conversation (KeyPackage lacks the capability) - not creating an unmarked one in its place`
+    );
+    console.warn(
+      `[ADD][KIND] ${lacking.length} peer device(s) lack the conversation-kind capability on ${groupId}`
+    );
+    throw new ConversationKindUnsupportedError(groupId, lacking);
+  }
+
   const lockAcquired = await mlsService.acquireAddLock(groupId).catch(() => false);
   try {
     // Staged transaction (C7-A), rebuilt on a lost race (`commitRace.ts`); every candidate device
@@ -1706,26 +1722,6 @@ async function performDirectAdd(
     const bulk = raced;
     log(`[ADD] ${bulk.addedDeviceIds.length} device(s), welcome=${!!bulk.welcome}`);
     warnSkippedKeyPackages(bulk.skipped, groupId, '[ADD]', log);
-
-    // A MARKED CONVERSATION NEVER LOSES ITS PEER'S DEVICE TO A SKIP, AND NEVER BECOMES UNMARKED TO FIT
-    // IT: when a device of the peer was left out for lacking the conversation-kind capability, the
-    // creation refuses with a typed error (decision 2 of the marker design) and the caller's catch
-    // drops the group on both estates. Only reachable once the gate is open (no group is marked
-    // before), and the server's filter normally keeps such a package from being served at all.
-    const unsupported = bulk.skipped
-      .filter(
-        (s) => s.reason === 'conversation-kind-unsupported' && contactDeviceIds.has(s.deviceId)
-      )
-      .map((s) => s.deviceId);
-    if (unsupported.length > 0) {
-      log(
-        `[ADD] REFUSED: ${unsupported.length} device(s) of ${contact} cannot join a marked conversation (KeyPackage lacks the capability) - not creating an unmarked one in its place`
-      );
-      console.warn(
-        `[ADD][KIND] ${unsupported.length} peer device(s) lack the conversation-kind capability on ${groupId}`
-      );
-      throw new ConversationKindUnsupportedError(groupId, unsupported);
-    }
 
     // registerMember is user-level (upsert GroupMember): one call per userId is enough.
     // Calling once per device generates N-1 redundant transactions for a multi-device user.

@@ -770,6 +770,20 @@ impl MlsManager {
                 continue;
             }
 
+            let identity = credential_identity(kp.leaf_node().credential())
+                .ok()
+                .and_then(|id| canonical_identity(&id));
+            // ALREADY A MEMBER FIRST: a device in the tree is a benign dedup whatever its package
+            // lists, and must not be reported as a capability skip (nor retried as one).
+            if identity
+                .as_ref()
+                .is_some_and(|identity| known_identities.contains(identity))
+            {
+                log::warn!("Skipping KeyPackage already a member of the group");
+                any_already_member = true;
+                continue;
+            }
+
             if group_is_marked
                 && !crate::conversation_kind::capabilities_list_kind(kp.leaf_node().capabilities())
             {
@@ -786,15 +800,8 @@ impl MlsManager {
                 continue;
             }
 
-            let identity = credential_identity(kp.leaf_node().credential())
-                .ok()
-                .and_then(|id| canonical_identity(&id));
+            // Only a package that will really be added claims its identity within this batch.
             if let Some(identity) = &identity {
-                if known_identities.contains(identity) {
-                    log::warn!("Skipping KeyPackage already a member of the group");
-                    any_already_member = true;
-                    continue;
-                }
                 known_identities.insert(identity.clone());
             }
 

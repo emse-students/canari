@@ -170,6 +170,7 @@ function dmDeps() {
     runUnderMlsLock: vi.fn((fn: () => Promise<unknown>) => fn()),
     // The epoch a confirmed reading carries (`readConfirmedTree`).
     getEpoch: vi.fn().mockReturnValue(0),
+    deviceKeyPackagesLackingKind: vi.fn(async () => [] as string[]),
     addMembersBulk: vi.fn(async (): Promise<BulkAddResult> => ({
       addedDeviceIds: ['peer-dev'],
       skipped: [],

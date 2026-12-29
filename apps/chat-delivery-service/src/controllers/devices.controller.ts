@@ -103,6 +103,8 @@ export class DevicesController {
   private readonly logger = new Logger(DevicesController.name);
   /** Serves of each device's current empty-pool episode, see {@link getDeviceKeyPackage}'s claim. */
   private readonly emptyPoolEpisodes = new RepeatCounter();
+  /** Serves of each device's current "only held-back rows are left" episode (kind filter ON). */
+  private readonly heldBackEpisodes = new RepeatCounter();
   /**
    * Whether a package lacking the conversation-kind capability is held back
    * (`readKeyPackageKindFilter`). OFF in production until the client gate opens: ON, an old package
@@ -112,7 +114,7 @@ export class DevicesController {
     process.env[KEY_PACKAGE_KIND_FILTER_ENV],
     this.logger
   );
-  /** How many one-time rows a claim reads to find one the filter serves ({@link claimServableOneTime}). */
+  /** How many one-time rows a claim reads to find one the filter serves ({@link servableOneTimePackages}). */
   private static readonly KIND_FILTER_CLAIM_BATCH = 50;
 
   constructor(
@@ -266,7 +268,7 @@ export class DevicesController {
           !deadline && this.servesUnderFilter(device.keyPackage, userId, deviceId);
         const oneTimeServed = staticServed
           ? 0
-          : (await this.servableOneTimePackages(userId, deviceId)).length;
+          : (await this.servableOneTimePackages(userId, deviceId)).servable.length;
         this.logger.debug(
           `[KP] peek ${userId}/${deviceId} under the kind filter - static served=${staticServed}, ` +
             `servable one-time=${oneTimeServed}`
@@ -284,7 +286,35 @@ export class DevicesController {
       return published ? { keyPackage: device.keyPackage } : { refusal: 'expired' };
     }
 
+    // THE KIND FILTER READS WITHOUT A LOCK, THEN LOCKS ONE ROW AT A TIME. A locked batch
+    // (`LIMIT 50 ... FOR UPDATE SKIP LOCKED`) would hold fifty rows until commit while deleting one, so
+    // N concurrent claimers of one device (`registerDevice` re-creates N pending memberships at once)
+    // would see zero rows and be served the static row with a false "pool EMPTY". Here the servable ids
+    // are picked first, and each claimer locks the first one nobody else holds.
+    const filtered = this.kindFilterOn
+      ? await this.servableOneTimePackages(userId, deviceId)
+      : null;
     const otkp = await this.dataSource.transaction(async (manager) => {
+      if (filtered) {
+        for (const candidate of filtered.servable) {
+          const taken = await manager
+            .getRepository(OneTimeKeyPackage)
+            .createQueryBuilder('otkp')
+            .where('otkp.id = :id', { id: candidate.id })
+            .andWhere(usableOneTimePackage('otkp'))
+            .setLock('pessimistic_write')
+            .setOnLocked('skip_locked')
+            .getOne();
+          if (taken) {
+            await manager.delete(OneTimeKeyPackage, taken.id);
+            return taken;
+          }
+          this.logger.debug(
+            `[KP] servable one-time row of ${userId}/${deviceId} is taken by a concurrent claim - trying the next`
+          );
+        }
+        return null;
+      }
       const query = manager
         .getRepository(OneTimeKeyPackage)
         .createQueryBuilder('otkp')
@@ -309,19 +339,12 @@ export class DevicesController {
         // wrong, because it could not tell "oldest" from "already dead".
         .orderBy('otkp."notAfter"', 'ASC', 'NULLS LAST')
         .addOrderBy('otkp.createdAt', 'ASC')
-        // ONE ROW, as ever, unless the kind filter is on: then a short batch, so the first row the
-        // filter serves can be taken past the ones it holds back (which stay, untouched).
-        .limit(this.kindFilterOn ? DevicesController.KIND_FILTER_CLAIM_BATCH : 1)
+        .limit(1)
         // typeorm 1.0 removed 'pessimistic_partial_write' mode: express
         // FOR UPDATE SKIP LOCKED via setLock('pessimistic_write') + setOnLocked.
         .setLock('pessimistic_write')
         .setOnLocked('skip_locked');
-      // OFF: the one row, exactly as before the filter existed.
-      const found = this.kindFilterOn
-        ? (await query.getMany()).find((row) =>
-            this.servesUnderFilter(row.keyPackage, userId, deviceId)
-          )
-        : await query.getOne();
+      const found = await query.getOne();
       if (found) {
         await manager.delete(OneTimeKeyPackage, found.id);
         return found;
@@ -347,7 +370,16 @@ export class DevicesController {
     // time the device runs dry it is reported afresh. No clock decides it: the count does, and the
     // count a line carries is the serves of THIS episode, so a device that stays empty still shows.
     const episode = `${userId}/${deviceId}`;
-    if (!otkp) {
+    if (!otkp && filtered && filtered.heldBack > 0) {
+      // NOT AN EMPTY POOL: rows are left and the filter holds them back (they lack the capability).
+      // Named as such, rate-limited like the empty episode, so the line says what is true.
+      const serves = this.heldBackEpisodes.hit(episode);
+      const line =
+        `[KP] ${filtered.heldBack} one-time package(s) of ${episode} lack the conversation-kind ` +
+        `capability and are held back by the kind filter - serving the static row if it lists it`;
+      if (serves !== null) this.logger.warn(`${line} (serve #${serves} of this episode)`);
+      else this.logger.debug(`${line} - repeat serve not printed`);
+    } else if (!otkp) {
       const serves = this.emptyPoolEpisodes.hit(episode);
       if (serves !== null) {
         this.logger.warn(
@@ -362,6 +394,7 @@ export class DevicesController {
     } else if (this.emptyPoolEpisodes.end(episode)) {
       this.logger.log(`[KP] one-time pool of ${episode} serves again - empty episode over`);
     }
+    if (otkp) this.heldBackEpisodes.end(episode);
     if (otkp) return { keyPackage: otkp.keyPackage };
 
     // AND A REFUSAL IS AN ANSWER, WHERE A DEAD PACKAGE IS NOT. Serving a last-resort row the server
@@ -976,7 +1009,10 @@ export class DevicesController {
   ): Promise<void> {
     if (!routesKeyPackagesLow(deviceAppVersion)) return;
     try {
-      const usable = await this.countUsableOneTimePackages(userId, deviceId);
+      // UNDER THE FILTER ONLY WHAT IT SERVES IS A PACKAGE: a pool of held-back rows is an empty one.
+      const usable = this.kindFilterOn
+        ? (await this.servableOneTimePackages(userId, deviceId)).servable.length
+        : await this.countUsableOneTimePackages(userId, deviceId);
       if (!poolIsLow(usable)) return;
       await this.messagingService.notifyKeyPackagesLow(userId, deviceId, usable);
     } catch (e) {
@@ -1002,7 +1038,10 @@ export class DevicesController {
     return false;
   }
 
-  /** The usable one-time rows of a device the filter serves (a bounded read; never claims). */
+  /**
+   * The usable one-time rows of a device, split by the kind filter: `servable` in claim order and
+   * `heldBack`, how many it keeps back. A bounded READ, never a lock and never a claim.
+   */
   private async servableOneTimePackages(userId: string, deviceId: string) {
     const rows = await this.oneTimeKeyPackageRepo
       .createQueryBuilder('otkp')
@@ -1012,7 +1051,8 @@ export class DevicesController {
       .addOrderBy('otkp.createdAt', 'ASC')
       .limit(DevicesController.KIND_FILTER_CLAIM_BATCH)
       .getMany();
-    return rows.filter((row) => this.servesUnderFilter(row.keyPackage, userId, deviceId));
+    const servable = rows.filter((row) => this.servesUnderFilter(row.keyPackage, userId, deviceId));
+    return { servable, heldBack: rows.length - servable.length };
   }
 
   /** How many of a device's one-time packages are still usable ({@link usableOneTimePackage}). Reads, never claims. */

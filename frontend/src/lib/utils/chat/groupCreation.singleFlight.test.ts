@@ -41,6 +41,7 @@ function dmDeps(over: { silent?: boolean } = {}) {
     getGroupMemberIdentities: vi.fn(async () => [] as string[]),
     runUnderMlsLock: vi.fn((fn: () => Promise<unknown>) => fn()),
     getEpoch: vi.fn().mockReturnValue(0),
+    deviceKeyPackagesLackingKind: vi.fn(async () => [] as string[]),
     addMembersBulk: vi.fn(async () => ({
       addedDeviceIds: ['peer-dev'],
       skipped: [],

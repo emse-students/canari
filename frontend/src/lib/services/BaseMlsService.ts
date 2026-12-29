@@ -277,7 +277,10 @@ import {
   stagePendingHistoryMarks,
 } from '$lib/utils/chat/historySeenLedger';
 import { frameFingerprint } from '$lib/mls-client/inboundFrameLedger';
-import { isKindRewriteError } from '$lib/mls-client/conversationKind';
+import {
+  ConversationKindUnsupportedError,
+  isKindRewriteError,
+} from '$lib/mls-client/conversationKind';
 import type {
   ConversationKindReading,
   ConversationKindSpec,
@@ -12001,6 +12004,45 @@ export abstract class BaseMlsService implements IMlsService {
     return run;
   }
 
+  /**
+   * THE TYPED REFUSAL OF A ONE-DEVICE ADD OR REPLACE into a MARKED conversation (its signed context
+   * names its kind) for a package that does not list the capability. The engine would refuse it
+   * with an untyped openmls error (`replace`) or an all-skipped sentence (`add`), and a heal reading
+   * that as a transient failure would retry for ever; thrown here as {@link
+   * ConversationKindUnsupportedError}, read by type. An unmarked or unreadable-marker group is never
+   * judged (every group while the marker gate is shut).
+   */
+  private async refuseKeyPackageLackingKind(
+    groupId: string,
+    device: { keyPackage: Uint8Array; deviceId: string }
+  ): Promise<void> {
+    if ((await this.deviceKeyPackagesLackingKind(groupId, [device])).length === 0) return;
+    console.warn(
+      `[KIND] ${device.deviceId} cannot join the marked conversation ${groupId.slice(0, 8)}: its KeyPackage lacks the conversation-kind capability`
+    );
+    throw new ConversationKindUnsupportedError(groupId, [device.deviceId]);
+  }
+
+  async deviceKeyPackagesLackingKind(
+    groupId: string,
+    devices: ReadonlyArray<{ deviceId: string; keyPackage: Uint8Array }>
+  ): Promise<string[]> {
+    const reading = await this.getConversationKind(groupId);
+    if (reading.state === 'absent' || reading.state === 'unreadable') return [];
+    const lacking: string[] = [];
+    for (const d of devices) {
+      let lists = false;
+      try {
+        lists = await this.keyPackageListsConversationKind(d.keyPackage);
+      } catch (e) {
+        // An unreadable package counts as lacking: it cannot be vouched for, and the Add would skip it.
+        console.warn(`[KIND] could not read the capabilities of ${d.deviceId}'s KeyPackage:`, e);
+      }
+      if (!lists) lacking.push(d.deviceId);
+    }
+    return lacking;
+  }
+
   async addMember(
     groupId: string,
     device: { keyPackage: Uint8Array; userId: string; deviceId: string },
@@ -12012,6 +12054,7 @@ export abstract class BaseMlsService implements IMlsService {
     if (!verdictAdmits(verdict) && isDeviceTrustRefusal(verdict)) {
       throw new DeviceTrustRefusedError(verdict, device.userId, device.deviceId);
     }
+    await this.refuseKeyPackageLackingKind(groupId, device);
     const result = await this.runCommitTransaction(
       groupId,
       async (intent) => {
@@ -12052,6 +12095,7 @@ export abstract class BaseMlsService implements IMlsService {
     if (!verdictAdmits(verdict) && isDeviceTrustRefusal(verdict)) {
       throw new DeviceTrustRefusedError(verdict, device.userId, device.deviceId);
     }
+    await this.refuseKeyPackageLackingKind(groupId, device);
     console.info(
       `[TRUST] replacing ${sanitizeForLog(device.userId).slice(0, 8)}:${sanitizeForLog(device.deviceId)} in ${groupId.slice(0, 8)}... in one commit`
     );

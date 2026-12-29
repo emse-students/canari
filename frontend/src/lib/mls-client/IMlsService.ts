@@ -1190,6 +1190,17 @@ export interface IMlsService {
    */
   getConversationKind(groupId: string): Promise<ConversationKindReading>;
   /**
+   * The ids of the devices among `devices` whose KeyPackage cannot join `groupId` because the group
+   * is MARKED (its signed context names its kind) and the package does not list the capability. `[]`
+   * for an unmarked group, which is every group while the marker gate is shut. Asked BEFORE a commit
+   * is staged, so a creation that must refuse (`ConversationKindUnsupportedError`) leaves nothing on
+   * the server. Reads only; never throws on an unreadable package (it counts as lacking).
+   */
+  deviceKeyPackagesLackingKind(
+    groupId: string,
+    devices: ReadonlyArray<{ deviceId: string; keyPackage: Uint8Array }>
+  ): Promise<string[]>;
+  /**
    * Forgets the conversation kind this device holds for `groupId`: for the EXPLICIT end of a
    * conversation (deleted here, left by us, removed by an announced `memberRemoved`, deleted by a
    * member) and a throwaway group, never for the forget a heal uses nor the eviction path that can

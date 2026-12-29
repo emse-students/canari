@@ -90,6 +90,7 @@ function dmDeps() {
     })),
     sendWelcome: vi.fn(async () => {}),
     deleteGroupOnServer: vi.fn(async () => {}),
+    deviceKeyPackagesLackingKind: vi.fn(async () => [] as string[]),
   };
   return {
     local,
@@ -250,41 +251,29 @@ describe('startNewConversation names its refusal', () => {
 
   /**
    * DECISION 2 of the conversation-kind marker: a creation that meets a peer device whose KeyPackage
-   * lacks the capability refuses with a TYPED error and never makes an unmarked group in its place.
+   * lacks the capability refuses with a TYPED error BEFORE anything is staged, and never makes an
+   * unmarked group in its place.
    */
-  it('answers `peer-needs-update` when a peer device cannot join the marked conversation', async () => {
+  it('answers `peer-needs-update` before staging when a peer device cannot join the marked conversation', async () => {
     const d = dmDeps();
-    d.mlsService.addMembersBulk = vi.fn(async () => ({
-      addedDeviceIds: [],
-      skipped: [{ deviceId: 'peer-dev', reason: 'conversation-kind-unsupported' }],
-      welcome: undefined as never,
-    })) as never;
+    d.mlsService.deviceKeyPackagesLackingKind = vi.fn(async () => ['peer-dev']);
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
 
     const outcome = await startNewConversation('peer', d.args as never);
 
     expect(outcome).toEqual({ ok: false, reason: 'peer-needs-update' });
-    // Logged at warning level, nothing delivered, and the group is dropped on both estates.
+    // Logged at warning level; NOTHING staged or delivered; the group is dropped on both estates.
     expect(warn).toHaveBeenCalledWith(expect.stringContaining('[ADD][KIND]'));
+    expect(d.mlsService.addMembersBulk).not.toHaveBeenCalled();
     expect(d.mlsService.sendWelcome).not.toHaveBeenCalled();
     expect(d.mlsService.deleteGroupOnServer).toHaveBeenCalledWith('g-dm');
     // Exactly one group was created: no unmarked one in its place.
     expect(d.mlsService.createRemoteGroup).toHaveBeenCalledTimes(1);
+    // Only the PEER's devices are asked about: an own old device is not a reason to refuse.
+    expect(d.mlsService.deviceKeyPackagesLackingKind).toHaveBeenCalledWith('g-dm', [
+      expect.objectContaining({ deviceId: 'peer-dev' }),
+    ]);
     warn.mockRestore();
-  });
-
-  it('does not refuse when only ANOTHER reason skipped the peer device', async () => {
-    const d = dmDeps();
-    d.mlsService.addMembersBulk = vi.fn(async () => ({
-      addedDeviceIds: ['peer-dev'],
-      skipped: [{ deviceId: 'my-old-phone', reason: 'conversation-kind-unsupported' }],
-      welcome: new Uint8Array([1]),
-    })) as never;
-
-    const outcome = await startNewConversation('peer', d.args as never);
-
-    // An OWN device that cannot join is logged by the shared skip report, not a reason to refuse.
-    expect(outcome).toEqual({ ok: true, key: 'g-dm' });
   });
 
   it('answers with the key of the conversation it opened', async () => {

@@ -44,6 +44,7 @@ function makeCtx(verdict: KeyPackageVerdict) {
   };
   return {
     vetKeyPackage: proto.vetKeyPackage,
+    refuseKeyPackageLackingKind: async () => undefined,
     vetKeyPackageNative: vi.fn(async () => verdict),
     stageAddMembers: vi.fn(async () => staged),
     exportRatchetTree: vi.fn(async () => new Uint8Array([4])),
@@ -209,6 +210,7 @@ describe('BaseMlsService.replaceMember - one commit, vetted first', () => {
     const staged = { commit: new Uint8Array([1]), welcome: new Uint8Array([2]), groupInfo: null };
     return {
       vetKeyPackage: proto.vetKeyPackage,
+      refuseKeyPackageLackingKind: async () => undefined,
       vetKeyPackageNative: vi.fn(async () => verdict),
       stageReplaceDevice: vi.fn(async () => staged),
       handOverDeviceEvents: vi.fn(async () => {}),

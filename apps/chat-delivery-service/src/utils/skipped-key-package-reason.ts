@@ -14,6 +14,7 @@ export const SKIPPED_KEY_PACKAGE_REASONS = [
   'internal',
   'identity-mismatch',
   'signature-key-changed',
+  'conversation-kind-unsupported',
 ] as const;
 
 export type SkippedKeyPackageReason = (typeof SKIPPED_KEY_PACKAGE_REASONS)[number];

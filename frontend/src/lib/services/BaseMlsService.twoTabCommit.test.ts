@@ -48,6 +48,7 @@ function tab() {
   const stop = new Error('test stops here: the commit was reached');
   Object.assign(svc, {
     vetKeyPackage: async () => 'pinned',
+    refuseKeyPackageLackingKind: async () => undefined,
     assertOnPublishedBranch: async () => async () => {},
     isDistributionGroup: () => false,
     messageScheduler: { stampArrival: () => 0 },

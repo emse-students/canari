@@ -37,6 +37,8 @@ describe('DevicesController - the key-package kind filter', () => {
   let dataSource: { transaction: jest.Mock };
   let builder: ReturnType<typeof stubQueryBuilder>;
   let previous: string | undefined;
+  let lockedByOthers: Set<string>;
+  let txLimits: unknown[];
 
   /** Builds the controller as the service boots under `KEY_PACKAGE_KIND_FILTER=<value>`. */
   async function boot(value: string | undefined): Promise<void> {
@@ -44,9 +46,42 @@ describe('DevicesController - the key-package kind filter', () => {
     else process.env.KEY_PACKAGE_KIND_FILTER = value;
     manager = { delete: jest.fn() };
     builder = stubQueryBuilder({ getMany: pool, getOne: pool[0] ?? null });
+    // The transaction's builder locks ONE row by id: it answers the row whose id was asked for, unless
+    // that id is in `lockedByOthers` (a concurrent claimer holds it: SKIP LOCKED answers nothing).
     dataSource = {
       transaction: jest.fn(async (fn: (m: unknown) => unknown) =>
-        fn({ getRepository: () => ({ createQueryBuilder: () => builder }), delete: manager.delete })
+        fn({
+          getRepository: () => ({
+            createQueryBuilder: () => {
+              let wanted: string | undefined;
+              const chain: Record<string, unknown> = {};
+              for (const m of [
+                'where',
+                'andWhere',
+                'setLock',
+                'setOnLocked',
+                'orderBy',
+                'addOrderBy',
+                'limit',
+              ]) {
+                chain[m] = (...args: unknown[]) => {
+                  const params = args[1] as { id?: string } | undefined;
+                  if (params?.id) wanted = params.id;
+                  if (m === 'limit') txLimits.push(args[0]);
+                  return chain;
+                };
+              }
+              chain.getOne = async () =>
+                wanted === undefined
+                  ? (pool[0] ?? null) // the OFF path: the first row, no id asked for
+                  : !lockedByOthers.has(wanted)
+                    ? (pool.find((r) => r.id === wanted) ?? null)
+                    : null;
+              return chain;
+            },
+          }),
+          delete: manager.delete,
+        })
       ),
     };
     const module: TestingModule = await Test.createTestingModule({
@@ -93,6 +128,8 @@ describe('DevicesController - the key-package kind filter', () => {
     previous = process.env.KEY_PACKAGE_KIND_FILTER;
     staticRow = { keyPackage: CURRENT_FALLBACK, createdAt: new Date() };
     pool = [];
+    lockedByOthers = new Set();
+    txLimits = [];
   });
 
   afterEach(() => {
@@ -115,6 +152,35 @@ describe('DevicesController - the key-package kind filter', () => {
       // Only the served row is consumed: the held-back legacy rows are left untouched.
       expect(manager.delete).toHaveBeenCalledTimes(1);
       expect(manager.delete).toHaveBeenCalledWith(OneTimeKeyPackage, 'new-1');
+    });
+
+    // BLOCKER (deep review): a locked batch starved concurrent claimers. Each claim now locks ONE
+    // servable row at a time and moves on to the next when a concurrent claimer holds it.
+    it('takes the next servable row when a concurrent claimer holds the first (SKIP LOCKED)', async () => {
+      pool = [
+        { id: 'new-1', keyPackage: CURRENT },
+        { id: 'new-2', keyPackage: CURRENT },
+      ];
+      lockedByOthers = new Set(['new-1']);
+      await boot('true');
+
+      const answer = await controller.getDeviceKeyPackage('u1', 'd1');
+
+      expect(answer.keyPackage).toBe(CURRENT);
+      expect(manager.delete).toHaveBeenCalledWith(OneTimeKeyPackage, 'new-2');
+    });
+
+    it('names held-back rows instead of reporting an empty pool', async () => {
+      staticRow = { keyPackage: CURRENT_FALLBACK, createdAt: new Date() };
+      pool = [{ id: 'old-1', keyPackage: LEGACY }];
+      await boot('true');
+      const warn = jest.spyOn(controller['logger'], 'warn').mockImplementation(() => undefined);
+
+      await controller.getDeviceKeyPackage('u1', 'd1');
+
+      const lines = warn.mock.calls.map((c) => String(c[0]));
+      expect(lines.some((l) => l.includes('held back by the kind filter'))).toBe(true);
+      expect(lines.some((l) => l.includes('pool EMPTY'))).toBe(false);
     });
 
     it('with only legacy one-time rows, falls to the static row if that lists the type', async () => {
@@ -190,8 +256,7 @@ describe('DevicesController - the key-package kind filter', () => {
       const answer = await controller.getDeviceKeyPackage('u1', 'd1');
 
       expect(answer.keyPackage).toBe(LEGACY_FALLBACK);
-      const limits = builder.calls.filter((c) => c.method === 'limit').map((c) => c.args[0]);
-      expect(limits).toEqual([1]);
+      expect(txLimits).toEqual([1]);
     });
   });
 

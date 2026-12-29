@@ -1231,6 +1231,67 @@ mod tests {
         );
     }
 
+    /// The commit that skipped a legacy package still welcomes the others: two current devices are
+    /// added next to one skipped, and a joiner processes the Welcome and reads the marker.
+    #[test]
+    fn two_added_and_one_skipped_still_welcome_a_joiner() {
+        let mut alice = device("alice");
+        let bob_old = device("bob-old");
+        let mut carol = device("carol-new");
+        let mut dave = device("dave-new");
+        let gid = "g-two-one";
+        let kind = direct("alice", "carol-new");
+        alice
+            .create_group_gated(gid.to_string(), true, Some(&kind))
+            .unwrap();
+        let old = bob_old.build_key_package_with(false, false).unwrap().public;
+        let c = carol.generate_key_package().unwrap();
+        let d = dave.generate_key_package().unwrap();
+        let (_, welcome, added, skipped) = alice
+            .add_members_bulk(gid, &[&c[..], &old[..], &d[..]])
+            .expect("the two current packages are added");
+        assert_eq!(added, vec![0, 2]);
+        assert_eq!(skipped.len(), 1);
+        assert_eq!(skipped[0].index, 1);
+        assert_eq!(
+            skipped[0].reason,
+            SkippedKeyPackageReason::ConversationKindUnsupported
+        );
+        alice.merge_pending_commit_for(gid).unwrap();
+        let tree = alice.export_ratchet_tree_for(gid).unwrap();
+        let welcome = welcome.expect("welcome");
+        carol
+            .process_welcome(&welcome, Some(&tree))
+            .expect("carol joins");
+        dave.process_welcome(&welcome, Some(&tree))
+            .expect("dave joins");
+        assert_eq!(kind_of(&carol, gid), ConversationKindReading::Marked(kind));
+        assert_eq!(carol.get_epoch(gid).unwrap(), alice.get_epoch(gid).unwrap());
+    }
+
+    /// A device ALREADY in the tree is a dedup, not a capability skip, whatever its package lists:
+    /// re-adding it (alone) reports AlreadyMember and no typed skip.
+    #[test]
+    fn an_already_member_is_not_reported_as_a_capability_skip() {
+        let mut alice = device("alice");
+        let mut carol = device("carol-new");
+        let gid = "g-dedup";
+        alice
+            .create_group_gated(gid.to_string(), true, Some(&direct("alice", "carol-new")))
+            .unwrap();
+        let kp = carol.generate_key_package().unwrap();
+        let (_, welcome, _, _) = alice.add_members_bulk(gid, &[&kp[..]]).unwrap();
+        alice.merge_pending_commit_for(gid).unwrap();
+        let tree = alice.export_ratchet_tree_for(gid).unwrap();
+        carol
+            .process_welcome(&welcome.unwrap(), Some(&tree))
+            .unwrap();
+        // The same identity again, now under a legacy-style package: it is a member first.
+        let legacy = carol.build_key_package_with(false, false).unwrap().public;
+        let err = alice.add_members_bulk(gid, &[&legacy[..]]).unwrap_err();
+        assert!(matches!(err, MlsError::AlreadyMember(_)), "{err:?}");
+    }
+
     /// INERT WHILE SHUT: an unmarked group (every group while the gate is shut) judges nobody on the
     /// capability, so the old-style package is added and nothing is skipped.
     #[test]
