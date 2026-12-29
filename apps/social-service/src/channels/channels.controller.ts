@@ -85,7 +85,6 @@ export const STATE_RECORD_WRITES_PER_MINUTE = 30;
   messageId: 'uuid',
   roleId: 'uuid',
   userId: 'opaque',
-  slug: 'opaque',
   token: 'opaque',
 })
 @Controller('channels')
