@@ -296,10 +296,15 @@ Pinned by `guideNews.test.ts` (version, derivation, the engine rules over made-u
 button gone, replay declared). Owed on hardware: the three hints and the Settings replay read on the
 Mi 9T and the iPhone 12.
 
+## What's new in 1.12.5
+
+The what's-new (`guides/whatsNew1125.ts`), replacing 1.12.4's. ONE id, `whats-new-1-12-5`, `news: true`, a centred
+"Quoi de neuf" summary on `/posts`, three one-line items: CanaQuiz open-answer questions, reactions joining the notification of their conversation, and faster posts with several photos. Pinned in `guides/whatsNew1125.test.ts`. `store/whats-new.txt` (`version: 1.12.5`) adds the retry of a notification the phone refused (no platform name: the store rule).
+
 ## What's new in 1.12.4
 
-The what's-new (`guides/whatsNew1124.ts`), replacing 1.12.3's. ONE id, `whats-new-1-12-4`, `news: true`, a centred
-"Quoi de neuf" summary on `/posts`, three one-line items: taking part in an event with a reminder, recurring events, and forms with several places and payment in two times. Pinned in `guides/whatsNew1124.test.ts`. 1.12.3's id stays on the allowlist for old clients (retirement rule below). `store/whats-new.txt` (`version: 1.12.4`) adds the Minesweeper stats, the moderation journal and the quick reply fix.
+The what's-new of 1.12.4 (retired by 1.12.5; `guides/whatsNew1124.ts` is gone), replacing 1.12.3's. ONE id, `whats-new-1-12-4`, `news: true`, a centred
+"Quoi de neuf" summary on `/posts`, three one-line items: taking part in an event with a reminder, recurring events, and forms with several places and payment in two times.
 
 ## What's new in 1.12.3
 
