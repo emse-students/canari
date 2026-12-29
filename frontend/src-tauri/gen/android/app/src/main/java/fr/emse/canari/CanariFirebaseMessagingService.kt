@@ -5849,8 +5849,11 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
             // withholding is a RECORDED info line (the exported log keeps it), with no post id.
             if (isSeenTrend(this, data)) return
             val composed = composeServerNotification(data)
-            val title    = composed?.first  ?: data["title"] ?: getString(R.string.app_name)
-            val body     = composed?.second ?: data["body"]  ?: ""
+            // No server wording to fall back on (floor 1.12.4, docs/wiki/legacy-compatibility.md): the
+            // server sends the neutral title and an empty body, so a payload that composed nothing
+            // (logged by composeServerNotification) shows the app name alone.
+            val title    = composed?.first  ?: getString(R.string.app_name)
+            val body     = composed?.second ?: ""
             // explicit deepLink (message reactions) > deepLink built from postId/formId
             val postId   = data["postId"] ?: ""
             val formId   = data["formId"] ?: ""
@@ -9593,9 +9596,8 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
      * per key. This is what the message-reaction push always did; it is now the rule.
      *
      * Returns null for a payload with no `contentKey`, which only a server predating that change
-     * can send - so the caller falls back to the French/English `title`/`body` that server also
-     * sends, and LOGS it: after the shim is removed, reaching that branch means the payload lost a
-     * field rather than that an old client is being kind to.
+     * can no longer send (floor 1.12.4) - so the caller shows the app name alone, and this LOGS it:
+     * reaching that branch means the payload lost a field.
      *
      * An unknown key returns null too. Inventing a sentence for a key this build does not know
      * would be worse than the server's own wording, which at least says something true.
@@ -9603,7 +9605,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
     private fun composeServerNotification(data: Map<String, String>): Pair<String, String>? {
         val key = data["contentKey"]
         if (key.isNullOrEmpty()) {
-            Log.w(TAG, "server push with no contentKey - falling back to its own wording")
+            Log.w(TAG, "server push with no contentKey - showing the app name alone")
             return null
         }
         val res = appLocaleContext(this).resources

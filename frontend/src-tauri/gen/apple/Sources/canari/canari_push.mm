@@ -833,7 +833,7 @@ static NSString *_Nullable CanariHeldGroupName(NSString *groupId, NSString *tag,
 static void CanariComposeServerNotification(NSDictionary *data, NSString **title, NSString **body) {
   NSString *key = [data[@"contentKey"] isKindOfClass:[NSString class]] ? data[@"contentKey"] : @"";
   if (key.length == 0) {
-    NSLog(@"[CanariPush] server push with no contentKey - keeping its own wording");
+    NSLog(@"[CanariPush] server push with no contentKey - showing the app name alone");
     return;
   }
   NSString *actor = [data[@"actorName"] isKindOfClass:[NSString class]] ? data[@"actorName"] : @"";
@@ -5875,10 +5875,11 @@ static void CanariHandleFcmData(NSDictionary *data) {
   if ([msgType isEqualToString:@"social"] || [msgType isEqualToString:@"form_reminder"]) {
     // A campus trend for a post this device already displayed shows nothing (owner, 2026-11-24).
     if (CanariWithholdsSeenTrend(data)) return;
-    NSString *title = [data[@"title"] isKindOfClass:[NSString class]] ? data[@"title"] : @"Canari";
-    NSString *body = [data[@"body"] isKindOfClass:[NSString class]] ? data[@"body"] : @"";
-    // Since 2026-08-19 the sentence is written HERE, in the language chosen inside Canari; the
-    // server's own title/body above survive only for a server predating that change.
+    NSString *title = @"Canari";
+    NSString *body = @"";
+    // The sentence is written HERE, in the language chosen inside Canari; the server sends no
+    // wording of its own since the floor reached 1.12.4, so a payload that composes nothing shows
+    // the app name alone (CanariComposeServerNotification logs it).
     CanariComposeServerNotification(data, &title, &body);
     NSString *postId = [data[@"postId"] isKindOfClass:[NSString class]] ? data[@"postId"] : @"";
     NSString *formId = [data[@"formId"] isKindOfClass:[NSString class]] ? data[@"formId"] : @"";

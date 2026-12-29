@@ -3492,28 +3492,15 @@ export class ChannelService implements OnApplicationBootstrap {
   }
 
   /**
-   * Loads a workspace by its URL slug together with the channels the caller may read, its
-   * members, and its roles. `viewerCanManage` / `viewerCanModerate` are computed server-side so
-   * the frontend can gate admin controls without deriving permissions itself.
+   * Loads a workspace by its ID together with the channels the caller may read, its members, and
+   * its roles (sealed names, slice E2d, principle 1 of docs/principes.md): a client reaches a
+   * community by an id it already holds, never the plaintext slug, which E3 stops serving.
+   * `viewerCanManage` / `viewerCanModerate` are computed server-side so the frontend can gate admin
+   * controls without deriving permissions itself.
    *
-   * Members only: a slug is public knowledge (every invite link and its preview hands one out),
-   * so it must not be enough to read a community's roster or channel list from the outside.
-   */
-  async getWorkspaceBySlug(slug: string, userId: string) {
-    this.logger.debug(`[WORKSPACE] detail by slug user=${(userId ?? '').slice(0, 8)}`);
-    // A deleted community is a 404 on its own slug because there is no row, not because a
-    // filter hides one. It was the other way round until deletion became real.
-    const ws = await this.workspaceRepo.findOne({ where: { slug } });
-    if (!ws)
-      throw new NotFoundException(communityRefusal(WORKSPACE_NOT_FOUND, 'Workspace not found'));
-    return this.workspaceDetailFor(ws, userId);
-  }
-
-  /**
-   * The same answer as {@link getWorkspaceBySlug}, looked up by the community's ID (sealed names,
-   * slice E2d, principle 1 of docs/principes.md): a client that reaches a community by an id it
-   * already holds no longer needs the plaintext slug, which E3 stops serving. The refusals are the
-   * slug route's, word for word.
+   * Members only: an id or a slug is public knowledge (every invite link and its preview hands one
+   * out), so it must not be enough to read a community's roster or channel list from the outside.
+   * A deleted community is a 404 because there is no row, not because a filter hides one.
    */
   async getWorkspaceDetailById(workspaceId: string, userId: string) {
     this.logger.debug(`[WORKSPACE] detail by id user=${(userId ?? '').slice(0, 8)}`);
@@ -3523,7 +3510,7 @@ export class ChannelService implements OnApplicationBootstrap {
     return this.workspaceDetailFor(ws, userId);
   }
 
-  /** The member-only projection both detail routes share: channels, members and roles of `ws`. */
+  /** The member-only projection of the detail read: channels, members and roles of `ws`. */
   private async workspaceDetailFor(ws: Workspace, userId: string) {
     const normalizedUserId = (userId ?? '').trim().toLowerCase();
     const members = await this.memberRepo.find({ where: { workspaceId: ws.id } });
@@ -4854,7 +4841,7 @@ export class ChannelService implements OnApplicationBootstrap {
    * have made private salons invisible to the only people who can moderate them - and what leaks
    * is a salon's existence, to someone who can add themselves to it in one click anyway.
    *
-   * The same projection as `getWorkspaceBySlug` and deliberately so: two lists of the same channels
+   * The same projection as `getWorkspaceDetailById` and deliberately so: two lists of the same channels
    * differing in one field is a client that renders a salon one way through the sidebar and another
    * through the community page.
    */
@@ -4866,7 +4853,7 @@ export class ChannelService implements OnApplicationBootstrap {
       );
 
     // THE VIEWER'S STANDING, resolved once for every salon. This is the SIDEBAR's listing, and until
-    // 2026-11-10 it carried neither `writePolicy` nor `viewerCanWrite` - only `getWorkspaceBySlug`
+    // 2026-11-10 it carried neither `writePolicy` nor `viewerCanWrite` - only `getWorkspaceDetailById`
     // did - so every load drew a composer in every restricted salon, and only a live
     // `channel.updated` ever took one away (production: a moderator whose role granted nothing typed
     // into an "admins and moderators" salon and collected a 403).
@@ -8127,40 +8114,6 @@ export class ChannelService implements OnApplicationBootstrap {
   }
 
   // ================= ROLE BASE PERMISSIONS =================
-
-  /** Fetches a role's base permissions at the workspace level. */
-  async getRoleBasePermissions(roleId: string, actorUserId: string) {
-    const role = await this.roleRepo.findOne({ where: { id: roleId } });
-    if (!role) throw new NotFoundException(communityRefusal(ROLE_NOT_FOUND, 'Role not found'));
-
-    // Verify the actor has MANAGE_ROLES or MANAGE_WORKSPACE
-    const actorMember = await this.memberRepo.findOne({
-      where: { workspaceId: role.workspaceId, userId: actorUserId },
-    });
-    if (!actorMember)
-      throw new ForbiddenException(
-        communityRefusal(NOT_A_COMMUNITY_MEMBER, 'Not a member of this workspace')
-      );
-
-    let hasPerm = false;
-    if (actorMember.roleIds?.length > 0) {
-      const actorRoles = await this.roleRepo.find({ where: { id: In(actorMember.roleIds) } });
-      hasPerm = actorRoles.some((r) => roleGrantsRoleManagement(r.permissions));
-    }
-    if (!hasPerm)
-      throw new ForbiddenException(
-        permissionMissingRefusal(
-          CHANNEL_PERMISSIONS.MANAGE_ROLES,
-          'Missing MANAGE_ROLES permission'
-        )
-      );
-
-    return {
-      roleId: role.id,
-      roleName: role.name,
-      permissions: role.permissions,
-    };
-  }
 
   /**
    * The actor's right to manage this workspace's roles - refused here, never returned - and, when

@@ -20,9 +20,7 @@ It replaces every per-entry "the user's gesture, when the time comes": a removal
 the version the floor must pass, and this rule is what moves the floor there. The raise is a production
 setting, so it is done by the owner or with the owner's go, and written into the entry it unblocks.
 
-**The floor is `1.12.0` on both estates.** Read 2026-12-21 from `GET /api/version` on production AND on dev (so this line states a read, not an intention), once both stores served `1.12.0`; the entries it retires are the table [below](#entries-1120-retires-the-floor-raise-of-both-estates-2026-12-21). Before it the floor read `1.8.6` (raised 2026-12-06, owner's yes for production, once Play production and the App Store served `1.8.7`), and before that both estates read `1.8.3` (raised 2026-11-29, once both stores served `1.8.3`), and before that `1.7.0` (raised 2026-11-20 on the owner's decision of
-2026-11-18; the entries that raise retired are the `1.7.0` table below). An older figure on this page
-is the floor at the date its entry names.
+**The floor is `1.12.4` on both estates.** Read 2026-12-29 from `GET /api/version` on production AND on dev (so this line states a read, not an intention), once both stores served `1.12.4` (Play production `1.12.4`, code `101200499`; the App Store version, released 2026-12-28); raised by the lead with the owner's yes ([decision](decisions/2026-12-29/the-floor-is-raised-to-1-12-4.md)). The entries it retires are the table [below](#entries-1124-retires-the-floor-raise-of-both-estates-2026-12-29). Before it the floor read `1.12.0` (read 2026-12-21, table [below](#entries-1120-retires-the-floor-raise-of-both-estates-2026-12-21)), and before that `1.8.6` (raised 2026-12-06), `1.8.3` (2026-11-29) and `1.7.0` (2026-11-20). An older figure on this page is the floor at the date its entry names.
 
 ### Entries `1.12.0` retires (the floor raise of both estates, 2026-12-21)
 
@@ -37,32 +35,29 @@ reads `1.12.0` (both do).
 | A cross-tab `outbox_entry_*` event with no `conversationId` (`onTabOutboxEvent`, dated 2026-12-15) | a date, past | **REMOVED**: the shim block and its four tests; `conversationId` is required on the three event types and on their three publishers |
 | A visible system notice with no `message_id` (dated 2026-12-15) | the archive past 90 days AND a floor that mints the id | **KEPT, premise refuted 2026-12-21**: a silent `groupNamed` statement draws a notice with no id of its own, so requiring one would drop it ([entry](#2026-12-15---a-visible-system-notice-with-no-message_id)) |
 | A form editor that cannot draw a priced grid's "Obligatoire" switch (`productGridRequiredOnSave`'s `chosen = false` branch, `revisionItems`, the payload's `gridRequiredSwitch`) | floor `1.6.12` AND the `form_drafts` count of old-editor revisions at 0 | **REMOVED**, count read 0 on both estates 2026-12-21: `productGridRequiredOnSave` reads `item.required === true` alone (both copies of the contract), `ProductGridFormContext` lost its two fields, `revisionItems`, `gridRequiredPayload` and the DTO field are gone, specs updated |
-| The client branches for a server older than the client, read from `GET /api/version` or the check: `rankedFeeds` (Pour toi and the ranked CanaReels list, `serverRankedFeeds`, `rankedFeedsKnown`, the `followed` and `feed=all` fallbacks, the `shape: 'followed'` stored marker), `formAnswerEdit`, `eventReach`, `formWaitlist`, `gridRequiredSwitch` (`gridRequiredSwitchOn`, the empty-ORDER rule and its `PRODUCT_GRID_EMPTY` and `PRODUCT_GRID_NOT_REQUIRED` words) and `myAnswers` (the `GET :id/submission` fallback, `getSubmission`) | each flag was introduced by a stable at most `1.8.0` (`git tag --contains`: `1.6.9`, `1.6.12`, `1.7.3`, `1.8.0`), both estates serve `1.12.0` or later and say `true` on `/api/version` (read 2026-12-21), and a rollback never goes below the last stable `1.12.0` | **REMOVED**: the `server*` readers, their fields in `appVersion.ts`, every `false` branch and its tests, the files `gridRequiredGate.ts` and `calendar/eventReach.ts`, five strings (`form_pgrid_refusal_not_required`, `form_view_error_order_empty`, `form_refusal_grid_empty` and the two guest twins); the server's `/api/version` fields stay, always `true`, and `GET :id/submission` was REMOVED 2026-12-23 (no client of the floor calls it). A stored Pour toi copy in the old `followed` shape is still deleted on read (`rowsInListShape`: a device copy, not a capability) |
+| The client branches for a server older than the client, read from `GET /api/version` or the check: `rankedFeeds` (Pour toi and the ranked CanaReels list, `serverRankedFeeds`, `rankedFeedsKnown`, the `followed` and `feed=all` fallbacks, the `shape: 'followed'` stored marker), `formAnswerEdit`, `eventReach`, `formWaitlist`, `gridRequiredSwitch` (`gridRequiredSwitchOn`, the empty-ORDER rule and its `PRODUCT_GRID_EMPTY` and `PRODUCT_GRID_NOT_REQUIRED` words) and `myAnswers` (the `GET :id/submission` fallback, `getSubmission`) | each flag was introduced by a stable at most `1.8.0` (`git tag --contains`: `1.6.9`, `1.6.12`, `1.7.3`, `1.8.0`), both estates serve `1.12.0` or later and say `true` on `/api/version` (read 2026-12-21), and a rollback never goes below the last stable `1.12.0` | **REMOVED**: the `server*` readers, their fields in `appVersion.ts`, every `false` branch and its tests, the files `gridRequiredGate.ts` and `calendar/eventReach.ts`, five strings (`form_pgrid_refusal_not_required`, `form_view_error_order_empty`, `form_refusal_grid_empty` and the two guest twins); the server's `/api/version` fields stayed, always `true`, until the `1.12.4` floor removed them, and `GET :id/submission` was REMOVED 2026-12-23 (no client of the floor calls it). A stored Pour toi copy in the old `followed` shape is still deleted on read (`rowsInListShape`: a device copy, not a capability) |
 | The `DEVICE_REVOKED` accusing wording, the keyset pull's `after` date form, the dated `sender_device_id`, `remove_reaction`, `pin`/`unpin` and `read_receipt` replays | a date still ahead, or a rollback-floor or measured-silence half the floor does not prove, or native code and an MLS path | **KEPT** here; the keyset form went 2026-12-21 and the live half of the four dated shims 2026-12-24, their replays on 2027-02-14 ([diary](#2026-12-24---the-live-branches-of-four-shims-removed-the-replay-branches-stand-until-2027-02-14)); the `DEVICE_REVOKED` wording waits for 2026-12-31 |
 
-### The live replays field of `/api/version`, published as a constant (2026-12-24)
+### Entries `1.12.4` retires (the floor raise of both estates, 2026-12-29)
 
-The platform switch `live_replays_mode` is gone ([live-replays](live-replays.md#the-platform-switch-is-removed-2026-12-24)),
-but `GET /api/version` still answers `liveReplays: { mode: 'on' }` (`VersionService`), because every build from
-`1.7.0` up gates its replay surfaces on it and reads an absent or unknown value as `off`. **The last client that reads it is `1.12.3`** (the build that ships this change, `1.12.4`, drops the read).
-**Removal:** when the floor passes `1.12.3`, delete the field from `VersionService` and its test.
+The test of the `1.8.3` table applies: a removal here is the floor ALONE, or a date or a version already past. Each row
+was removed in the pull request of that day with its test, and deploys only to an estate whose floor reads `1.12.4`
+(both do; the first build the floor admits is `1.12.4`, which stopped reading every field below).
 
-### The call-answer and checkpoint-skip fields of `/api/version`, published as constants (2026-12-26)
-
-The platform switches `call_answer_unlock_mode` and `checkpoint_skip_mode` are gone ([admin-platform-redesign](frontend/admin-platform-redesign.md)),
-but `GET /api/version` still answers `callAnswerUnlock: { mode: 'on' }` and `checkpointSkip: { mode: 'on' }`
-(`VersionService`), because every build that introduced them reads an absent or unknown value as `off`: a phone would
-stop answering a call under the keypad and stop deferring its MLS checkpoint. **The last client that reads them is
-`1.12.3`** (the build that ships this change drops the read). **Removal:** when the floor passes `1.12.3`, delete both
-fields from `VersionService` and its test.
-
-### The group-calls field of `/api/version`, published as a constant (2026-12-27)
-
-The platform switch `group_calls_mode` is gone ([admin-platform-redesign](frontend/admin-platform-redesign.md)), but
-`GET /api/version` still answers `calls: { groupMode: 'mesh' }` (`VersionService`), because every build that introduced it reads
-an absent or unknown value as `off` and would hide the group call control. **The last client that reads it is `1.12.3`** (the
-build that ships this change drops the read). **Removal:** when the floor passes `1.12.3`, delete `groupMode` from
-`VersionService` and its test.
+| Entry | Condition | Disposition at `1.12.4` |
+| --- | --- | --- |
+| The constants of `GET /api/version`: `calls.groupMode`, `checkpointSkip`, `callAnswerUnlock`, `liveReplays`, `push`, `oidcPkce` (a PKCE verifier is read by builds from `1.12.2`) and the five capabilities no client of the floor reads: `formDrafts`, `gridRequiredSwitch`, `rankedFeeds`, `formAnswerEdit`, `eventReach`, `formWaitlist` | floor past the last build that read each (`1.12.3` at most) | **REMOVED**: the fields, their types and the `version.service.spec.ts` cases; the spec now asserts none is published. `presencePost`, `publishQueue` and `queuedWrites` STAY: the client still gates a server older than itself on them. The client's `push?` type member and the demo's `liveReplays` and `push` answers went too |
+| `PUT /api/associations/read-grants/comments` answered `204` and ignored (the switch "voit les commentaires" is retired) and `readers: []` on `GET /api/associations/read-grants` | the admin sheet of builds before 2026-12-23 | **REMOVED 2026-12-29** at the `1.12.4` floor (the retirement shipped in `1.12.2`) ([table](#entries-1124-retires-the-floor-raise-of-both-estates-2026-12-29)). The client branches (`canSeeComments === false`, live `chatWithheld`) are NOT part of this removal: a hidden own post and a grant-only live chat still use them |
+| `GET /api/channels/roles/:roleId/permissions` (the per-role read) | floor `1.12.1`, the release carrying the batch | **REMOVED**: the route, `getRoleBasePermissions`; the `PATCH` of the same path stays |
+| `GET /api/channels/workspaces/by-slug/:slug` and `getWorkspaceBySlug` | floor past the first stable carrying #5222 (`1.12.3`) | **REMOVED**: the route and the method; `workspaces/:id/detail` is the one read, its specs absorbed the slug read's cases and the route spec pins the by-slug URL at 404 |
+| `referent_activity` named in `enabled` of `PUT /mls/notification-preferences` (`LEGACY_OPT_IN_REFERENT_ACTIVITY`) | floor `1.12.3` | **REMOVED**: the id is now refused like any non-opt-in category (400); the spec says so |
+| `SEALED_STATE_EVENT_ENABLED` (publish of `workspace.state.written`) | floor at the first build that routes the frame (`1.12.2`) | **REMOVED, the frame is the design**: `isStateEventEnabled`, the `off` outcome and their cases; the announcement always publishes |
+| `COMMUNITY_INVITE_NAME_WRITER_ENABLED` (the named community link) | floor past the build that reads the named form (`1.12.2`) | **FLIPPED to `true`** (the parameter stays, so a test or a caller can still ask for the bare grant); the server's preview naming the community goes with sealed names E3, not the floor |
+| The native `?: data["title"]` and `?: data["body"]` arms of a social push (Android `showSimpleNotification`, `canari_push.mm`) | the server sends the neutral title and no sentence, and the floor is `1.12.4` | **REMOVED**; **compiled by CI only, not run on a device**. The NSE keeps the title the OS delivers when a payload has no `contentKey` (logged) |
+| A form with pages, a confirmation message or date and time questions seen by a build that cannot draw them (a note, no code) | floor `1.12.4` | **NOTE DELETED**: every build the floor admits draws them |
+| `SEALED_NICKNAME_WRITER_ENABLED` | floor at the first build holding N1 (`1.12.4`) | **KEPT OFF, nothing to flip yet**: the table and the writers (N2) are not built ([backlog](backlog.d/sealed-state-nicknames-second-step.md)); the floor condition is met, so N2 may ship with the switch on |
+| The `next` mode of a recurring event for a client that did not ask for sessions (`seriesModeOf`, `calendar-series-read.ts`, the two feed routes, the month sheets) | floor `1.12.4` | **DUE, NOT YET BUILT**: the floor half is met; the removal changes the default of two routes and their integration specs, so it is its own pull request ([entry below](#2026-12-24---a-recurring-event-is-served-as-its-next-session-to-a-client-that-did-not-ask-for-sessions)) |
+| Rows whose condition names a measured silence (`[LEGACY]` lines for a week), a date still ahead, or a census (the form-export words, the anonymous cursus join, `packedMoves`, the group-name push, the access-token HS256 arm, `my-scheduled`, the WebSocket query token, `KEY_PACKAGE_KIND_FILTER`, `CONVERSATION_KIND_MARKER_OPEN`, the pin register) | floor AND a reading or a date | **KEPT**: the floor half is met for those whose first stable is at most `1.12.4`; the other half is not read (no production log access from a pull request) |
 
 ### Entries `1.8.3` retires (the floor raise of both estates, 2026-11-29)
 
@@ -119,11 +114,7 @@ over 30 days (an indexed link is not retired by a floor). Until both hold, keep 
 
 ### Request bursts, second pass: the per-role permissions route and the batch route's absence (2026-12-20)
 
-**Server shim.** `GET /api/channels/roles/:roleId/permissions` is no longer called by the app (the admin
-panel reads each role's `permissions` from the workspace read), but builds up to `1.12.0` still call it
-once per role, so the route stays. **Removal condition:** `minClientVersion` >= `1.12.1` on both estates
-(the release carrying the batch); then delete the route, `getRoleBasePermissions` and its specs. Nothing
-at rest depends on it.
+**Server shim, REMOVED 2026-12-29** (floor `1.12.4`, past `1.12.1`): `GET /api/channels/roles/:roleId/permissions`, `getRoleBasePermissions` and their specs are gone; the admin panel reads each role's `permissions` from the workspace read.
 
 **Client shim.** `getPostsByIds` answers `null` after one 404 (a server older than `POST /api/posts/by-ids`),
 and `readPostCoalesced` then reads each post with `GET /api/posts/:id`. Only a dev/production version gap
@@ -318,7 +309,7 @@ build sends, so it deploys only to an estate whose floor already reads `1.6.6`.*
 | An institution's republication request accepted by a build that never showed its audience (nothing to remove) | #2965, `v1.6.3` | **CLOSED**: no floor build can meet the stuck case |
 | A creator managing two BDEs reading an old build's generic creation error (nothing to remove) | #2986, `v1.6.3` | **CLOSED** |
 | A post whose comments are withheld (`canSeeComments`), a live chat withheld (`withheld`), a moderation tombstone (`removedByModeration`) drawn by a build that knows none of them (nothing to remove) | #2998, #3014, #2999, `v1.6.5` | **CLOSED**: three dead controls no floor build draws |
-| `PUT /api/associations/read-grants/comments` answered `204` and ignored (the switch "voit les commentaires" is retired) and `readers: []` on `GET /api/associations/read-grants` | the admin sheet of builds before 2026-12-23 | **OPEN**: removed once the floor passes the stable that carries the retirement. Checked 2026-12-24: the floor reads `1.12.0` on both estates and the retirement shipped after it (`1.12.2` earliest), so a supported build still calls the shim - KEPT. The client branches (`canSeeComments === false`, live `chatWithheld`) are NOT part of this removal: a hidden own post and a grant-only live chat still use them ([backlog](backlog.d/withheld-client-branches-removal.md)) |
+| `PUT /api/associations/read-grants/comments` answered `204` and ignored (the switch "voit les commentaires" is retired) and `readers: []` on `GET /api/associations/read-grants` | the admin sheet of builds before 2026-12-23 | **OPEN**: removed once the floor passes the stable that carries the retirement. Checked 2026-12-24: the floor reads `1.12.0` on both estates and the retirement shipped after it (`1.12.2` earliest), so a supported build still calls the shim - KEPT. The client branches (`canSeeComments === false`, live `chatWithheld`) are NOT part of this removal: a hidden own post and a grant-only live chat still use them |
 | The CanaReels modes `singlePhotos`, `singleMedia` and the link kept out without `withLinks` (`full-screen-post-sql.ts`) | #3056, #3062, #3074, `v1.6.6` | **REMOVED** (2026-11-11, five entries): one clause, `FULL_SCREEN_POST_SQL`, read by `multiMedia` alone, links allowed; the three DTO fields are gone (the whitelisting pipe strips them, so a floor client that still sends them gets the same list); the cache key keeps `+carousel-links`, the one every floor client already used. A stale web tab of a pre-`1.6.6` bundle degrades rather than breaks: a `v1.6.5` bundle receives the link posts and drops them, and a tab older than `multiMedia` gets the reels only. The floor does not reach a web tab left open, so this is the tolerated cost; `list-posts-query.dto.spec.ts` pins the strip (never a `400`) |
 | The client sending `singlePhotos`, `singleMedia` and `withLinks` beside `multiMedia` (`buildListPostsSearchParams`) | server version, not a floor | **REMOVED** in the same pull request: the client sends `multiMedia=true` alone |
 | `kind=reel` on `feed=all` read as `feed=reels` | #2990, `v1.6.3` (server) | **kept**: the client switch to `feed=reels` is not made, so the floor that retires it is the stable that will carry it, then a week of `[LEGACY]` silence |
@@ -518,29 +509,6 @@ wizard of every build before the first stable carrying this change; it sent the 
 `availability` property of `CreateSpaceDto`, the `hours` branch of `BookingSpacesService.create` and its tests.
 `CreateSpaceDto` also lost `items`, so the whitelist drops them in silence; no caller sends any: `wizardPayload` (`frontend/src/lib/bookings/wizard.ts`, called by `SpaceWizard.svelte` `create()`) builds only description, poster, slot mode, step or slot length, audience, name visibility and discoverability, and `EditBookingsTab.svelte` calls `createSpace(name, ownerId)` bare. `CreateSpaceFields` omits `items` at compile time so no future caller can.
 
-### Form pages, the confirmation message and the date and time formats (2026-12-24, removal at floor `1.12.4`)
-
-**What:** a form may carry `section_block` and `confirmation_block` items and a short question the `date` or `time` format
-([forms](frontend/modules/forms.md#pages-a-confirmation-message-and-date-and-time-answers-g-sections-g-confirm-g-date-2026-12-24)).
-**What an old app does:** it draws a section or a confirmation block as a text-like block in the body (never
-required, so nothing blocks; the form is one long page, the confirmation read before the send). A `date` or `time` question is a
-plain text field with no format check on the page; the SERVER judges it, and a wrong value comes back as the
-coded 400 `FORM_ANSWER_FORMAT_INVALID`, which the old app words from the CODE alone (the generic "une de tes
-reponses n'a pas le format demande", never the `not_a_date` / `not_a_time` problem the new page words per question).
-**Removal:** none to write - there is no branch to delete; the note stays until `minClientVersion` is at or above
-the first build carrying the pages (floor rule above), when the sentence about old apps goes.
-
-### The referents' push left the opt-in set (2026-12-23, removal at floor `1.12.3`)
-
-**What:** `referent_activity` was an opt-in category in `1.12.0` to `1.12.2` and is an ordinary opt-out one now
-([decision](decisions/2026-12-23/vss-the-first-real-scheme.md)). **What an old app does:** it still sends the id in
-`enabled` on every save; `PUT /mls/notification-preferences` DROPS it (never a 400, which would fail every save of
-that account) and logs `[NOTIF_PREF] legacy opt-in id referent_activity dropped` with the client version. An old
-app's switch is false when the account never chose, since it reads the enabled set. **Removal:** the
-`LEGACY_OPT_IN_REFERENT_ACTIVITY` filter in `notification-preferences.controller.ts`, once `minClientVersion` is
-at or above `1.12.3` (floor rule above), and that alone; the line going silent is a second witness to read, not
-the condition.
-
 ### A frame an old app does not know: `calendar_personal` (2026-12-19)
 
 **What:** a snapshot of the Calendrier's personal layer, a silent control event on the account's own "Mes notes" thread
@@ -559,14 +527,13 @@ no behaviour. **A NEW client on an OLD server** (a client built before the serve
 **Removal:** nothing to delete on the server (the frames are the design); the old polls leave with
 the client that carries them, at the floor raise past the release shipping the signal.
 
-### `workspace.state.written` is gated behind a server switch (2026-12-22)
+### `workspace.state.written` is published to everyone (switch removed 2026-12-29)
 
-**What:** social-service publishes `workspace.state.written` (ids only) when a sealed state record is confirmed, so a peer re-reads its opened names ([E2](protocols/sealed-names-slice-e2.md)). **What an old app does:** `workspace.` is routed, but a client older than the first build that handles this type ends at `channelEventHandler`'s last branch and prints `[ERROR] Unhandled channel event type` plus a `console.error` on EVERY member device at every rename, role edit and salon creation, and the unknown type stays accusing on purpose. So the publish is OFF unless `SEALED_STATE_EVENT_ENABLED=true`, which ships unset. An old app loses nothing while it is off (it re-reads at its next listing, as before).
-**Removal:** the lead sets `SEALED_STATE_EVENT_ENABLED=true` once `minClientVersion` is at or above the first build that routes the frame (the one carrying `onStateRecordWritten`, `1.12.2` if it ships there); then the switch itself is deleted (the frame becomes the design) at the next floor raise.
+**What:** social-service publishes `workspace.state.written` (ids only) when a sealed state record is confirmed, so a peer re-reads its opened names ([E2](protocols/sealed-names-slice-e2.md)). It shipped OFF behind `SEALED_STATE_EVENT_ENABLED` because a build older than `1.12.2` prints an `[ERROR] Unhandled channel event type` per frame. **REMOVED at the `1.12.4` floor:** every build it admits routes the frame, so `isStateEventEnabled` and its `off` outcome are gone and the frame is the design.
 
 ### A sealed nickname's text is unknown to a build older than the nicknames' first step (2026-12-27)
 
-**What:** a nickname record's state text is `state1:nickname:<workspaceId>:<memberId>`, four segments ([sealed nicknames](protocols/sealed-nicknames.md)). **What an old app does:** `stateScopeOf` of a build that predates it returns null for it, so the seed falls to the ordinary path, is refused as an unknown salon, fills the 256-seed waiting list and can stall a repair (the reason slice E1a shipped before E1b). **So nothing writes one until the floor passes the first build that parses it:** the writers' step ships OFF (`SEALED_NICKNAME_WRITER_ENABLED`, unset) and the lead flips it once `minClientVersion` is at or above that build. The report's new `carriedText` field needs no shim: an older server's whitelisting `ValidationPipe` drops it, an older client sends none.
+**What:** a nickname record's state text is `state1:nickname:<workspaceId>:<memberId>`, four segments ([sealed nicknames](protocols/sealed-nicknames.md)). **What an old app does:** `stateScopeOf` of a build that predates it returns null for it, so the seed falls to the ordinary path, is refused as an unknown salon, fills the 256-seed waiting list and can stall a repair (the reason slice E1a shipped before E1b). **So nothing writes one until the floor passes the first build that parses it:** the writers' step ships OFF (`SEALED_NICKNAME_WRITER_ENABLED`, unset) and the lead flips it once `minClientVersion` is at or above that build (`1.12.4`, met 2026-12-29; N2 is not built yet). The report's new `carriedText` field needs no shim: an older server's whitelisting `ValidationPipe` drops it, an older client sends none.
 **Removal:** the switch is deleted at the first floor raise after it is on everywhere (the record becomes the design); nothing else to delete.
 
 ### Media batch fields 19 and 20 (2026-12-09)
@@ -857,7 +824,7 @@ entry.
 
 ### A community invite link with no name in its fragment (2026-12-22)
 
-**Shim:** the card of `/c/join/<token>` (`routes/c/join/[token]/+page.svelte`) and the in-chat card (`fetchCommunityInvitePreview`) name the community from the server's `GET invites/:token` while it answers a name (the ordinary path, silent), and from the link's fragment only when the server names none. The named form is `g=<grant>&name=<name>` (`communityInviteName.ts`); the bare grant is what every build up to `1.12.1` writes AND reads, and none of them can read an appended name (it would join with no past), so **the writer ships OFF** (`COMMUNITY_INVITE_NAME_WRITER_ENABLED`). **Removed when:** the floor is past the build that reads the named form, the writer is flipped, and one stable later the server's preview and the SSR head of `/c/join` (`communityInviteSeo`) stop naming the community (E3, [sealed-names](protocols/sealed-names-slice-e2.md)); a bare link then shows "a community" until re-shared, the cost group links paid. **Kept until then:** the plaintext is still the server's.
+**Shim:** the card of `/c/join/<token>` (`routes/c/join/[token]/+page.svelte`) and the in-chat card (`fetchCommunityInvitePreview`) name the community from the server's `GET invites/:token` while it answers a name (the ordinary path, silent), and from the link's fragment only when the server names none. The named form is `g=<grant>&name=<name>` (`communityInviteName.ts`); the bare grant is what every build up to `1.12.1` writes AND reads, and none of them can read an appended name (it would join with no past), so the writer shipped OFF (`COMMUNITY_INVITE_NAME_WRITER_ENABLED`) and **was FLIPPED to `true` on 2026-12-29** (floor `1.12.4`, past `1.12.2`, the first build that reads the named form). **Removed when:** one stable after the flip the server's preview and the SSR head of `/c/join` (`communityInviteSeo`) stop naming the community (E3, [sealed-names](protocols/sealed-names-slice-e2.md)); a bare link then shows "a community" until re-shared, the cost group links paid. **Kept until then:** the plaintext is still the server's.
 
 ### REMOVED with sealed names slice C - a group invite link with no name in its fragment (2026-11-21, removed 2026-12-06)
 
@@ -2207,26 +2174,13 @@ The unpaged admin list was replaced by the keyset page `GET /api/users/admin/peo
 - **Removal condition.** `minClientVersion` on both estates passes the stable carrying `packWhenOverBudget`, and no sooner than 2027-02-01. Then delete the "a server without the middleware answers 400" caveat from this section and the wiki page, and fold the four `over` reasons of the `request-body-leaves.baseline.json` files that name the envelope into plain "carried by the envelope" wording.
 - **Measured by.** The `[PACKED] ... refused` warn lines (a refusal means a client packed a body the server does not accept) stay at zero in the social-service and chat-delivery logs for 30 days.
 
-### A community read by its slug, for builds before 2026-12-23 (floor past the stable carrying #5222)
-
-**Site:** `GET /api/channels/workspaces/by-slug/:slug` (`channels.controller.ts`). Sealed names E2d
-(#5222) made the client read a community by its id; builds before it still ask by slug.
-**Removal condition:** `minClientVersion` at or above the first stable carrying #5222, raised once BOTH
-stores serve it; then delete the route and its method, with its specs, and this entry.
-
-### 2026-12-25 - `push.mode` in `GET /api/version`, constant `wake`
-
-**Site:** `VersionService` (`push: { mode: 'wake' }`) and its test. The estate switch is gone (owner, 2026-12-24), but builds that render the privacy policy from `push.mode` still read the field, and one that reads an absent value shows `full`, which understates what is done.
-**Built (2026-12-26):** the privacy page renders a fixed wake sentence and no longer reads `push.mode` ([content-free-push section 14](protocols/content-free-push-2026-12.md#14-the-privacy-page-and-the-entity-let-go-of-the-switch-2026-12-26)); it ships in `1.12.4`.
-**Removal condition:** `minClientVersion` at or above `1.12.4`; then delete the field and its test.
-
 ### 2026-12-24 - a recurring event is served as its next session to a client that did not ask for sessions
 
 **What:** a series is one event row with a rule ([calendar-recurrence](frontend/modules/calendar-recurrence.md)). `GET calendar/feed` and `GET associations/:id/events` expand it into one row per session only when the request says `?occurrences=1`; without it they serve the FIRST live session of the window as an ordinary event of that id (`next` mode, `calendar-series-read.ts`). **What an old app does:** it never asks, so it sees a recurring event as a single event on its next date, with no duplicate id (a keyed list refuses duplicates) and no field it must understand; it cannot see the other sessions and has no "Repeat" block. **What it does when it edits one:** it resubmits every field it read, so its `startsAt` is the NEXT session, not the series start. A PATCH on a stored series that carries no `recurrence` therefore changes the TEXT only: its dates and the rule are left alone and logged (`applyCalendarEventUpdate`, test "an old client PATCH on a series"); a new client always sends `recurrence` on a stored series. The month sheets of an old editor and `GET calendar/events/:eventId` without `?occurrence` also serve `next`. The `.ics` export is a standard RRULE and needs nothing from the app. **Removal:** when `minClientVersion` is at or above the first stable carrying the "Repeat" block (`1.12.4`, floor rule above), `?occurrences=1` becomes the default, the `next` mode and the `seriesModeOf` opt-in are deleted from the two routes and `calendar-series-read.ts`, and the spec of that mode with them.
 
 ### 2026-12-24 - the full push path, for a device below `wakeVersion` 2 (WP-W7)
 
-**REMOVED 2026-12-27 (owner: every push is a wake, Google and Apple see no content):** chat-delivery sends a token below its wake version NOTHING (counted in `push_delivery_daily` as `failed` / `wake-undeclared`, said once per device), the builders no longer run on the send path (a wake FETCH still answers with them), and social-service sends no `legacyTitle` / `legacyBody` ([content-free-push section 15](protocols/content-free-push-2026-12.md#15-no-full-push-exists-any-more-owner-2026-12-27)). The readings of [section 8.1](protocols/content-free-push.md#81-when-few-is-reached---the-measure-that-retires-the-full-path) are no longer a gate; `tools/read-only-sql/push-wake-floor.sql` still counts who is left unnotified. **Stays until `minClientVersion` is at or above `1.12.4`:** `GET /api/version` publishes `push.mode` as the constant `wake`, for the builds that render the privacy policy from it. **Core migration 056** drops the inert `platform_config.push_mode` column (held; rollback floor `1.12.4`).
+**REMOVED 2026-12-27 (owner: every push is a wake, Google and Apple see no content):** chat-delivery sends a token below its wake version NOTHING (counted in `push_delivery_daily` as `failed` / `wake-undeclared`, said once per device), the builders no longer run on the send path (a wake FETCH still answers with them), and social-service sends no `legacyTitle` / `legacyBody` ([content-free-push section 15](protocols/content-free-push-2026-12.md#15-no-full-push-exists-any-more-owner-2026-12-27)). The readings of [section 8.1](protocols/content-free-push.md#81-when-few-is-reached---the-measure-that-retires-the-full-path) are no longer a gate; `tools/read-only-sql/push-wake-floor.sql` still counts who is left unnotified. **`push.mode` of `GET /api/version` REMOVED 2026-12-29** (floor `1.12.4`, the first build that does not read it). **Core migration 056** drops the inert `platform_config.push_mode` column (held; rollback floor `1.12.4`).
 
 ### 2026-12-24 - a cursus entry with no `campus` key (WP-D1b)
 

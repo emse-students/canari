@@ -276,7 +276,7 @@ class NotificationService: UNNotificationServiceExtension {
     content: UNMutableNotificationContent
   ) {
     guard let key = Self.nonEmpty(Self.string(userInfo["contentKey"])) else {
-      NseLog.log.notice("[CanariNSE] server push with no contentKey - keeping its own wording")
+      NseLog.log.notice("[CanariNSE] server push with no contentKey - keeping the neutral title")
       return
     }
     let locale = loadPushContext()?.locale

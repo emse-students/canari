@@ -197,7 +197,6 @@ export function parseServerVersionInfo(data: unknown): ServerVersionInfo | null 
     maintenance?: unknown;
     calls?: unknown;
     mail?: unknown;
-    push?: unknown;
     lives?: unknown;
     presencePost?: unknown;
     publishQueue?: unknown;

@@ -128,16 +128,10 @@ export class ChannelsController {
     return this.service.createWorkspace({ ...body, createdBy: xUserId.trim().toLowerCase() });
   }
 
-  /** Returns a workspace looked up by its URL slug, with viewerCanManage computed for the caller. */
-  @UseGuards(NginxAuthGuard)
-  @Get('workspaces/by-slug/:slug')
-  getWorkspaceBySlug(@Headers('x-user-id') xUserId: string, @Param('slug') slug: string) {
-    return this.service.getWorkspaceBySlug(slug, xUserId.trim().toLowerCase());
-  }
-
   /**
-   * The same answer as `workspaces/by-slug/:slug`, looked up by the community's id (sealed names,
-   * slice E2d). Declared AFTER by-slug so a slug named `detail` still reaches by-slug.
+   * A community by its id, with the channels the caller may read, its members and its roles
+   * (sealed names, slice E2d). The by-slug twin was removed once the floor passed the stable that
+   * reads by id (1.12.4, docs/wiki/legacy-compatibility.md).
    */
   @UseGuards(NginxAuthGuard)
   @Get('workspaces/:workspaceId/detail')
@@ -966,17 +960,6 @@ export class ChannelsController {
     const before =
       typeof query.before === 'string' && query.before.trim() ? query.before.trim() : undefined;
     return this.service.listMessages(channelId, xUserId.trim().toLowerCase(), limit, before);
-  }
-
-  // ═══════════════════════════════════════════════════════════════════
-  // ROLE BASE PERMISSIONS
-  // ═══════════════════════════════════════════════════════════════════
-
-  /** Fetches a role's base permissions at the workspace level. */
-  @UseGuards(NginxAuthGuard)
-  @Get('roles/:roleId/permissions')
-  getRolePermissions(@Headers('x-user-id') xUserId: string, @Param('roleId') roleId: string) {
-    return this.service.getRoleBasePermissions(roleId, xUserId.trim().toLowerCase());
   }
 
   /**
