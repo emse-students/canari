@@ -48,6 +48,13 @@ export class RevokedLeavesListsBodyDto {
   @IsOptional()
   @BoundedArray(MAX_REVOKED_LEAVES_LISTS_GROUPS)
   groupIds?: unknown;
+  /**
+   * The user the listing is for. Each group is answered only when this user is admitted to it, as
+   * the member route does (`assertCallerActsOnGroup`): a group the user holds no active device row
+   * in carries no `held`, and the client asks the member route, which refuses it.
+   */
+  @IsOptional()
+  userId?: unknown;
 }
 
 /** `POST internal/mls/distribution-groups`: the scope kind and its id. */

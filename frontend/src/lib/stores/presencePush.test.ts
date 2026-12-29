@@ -2,6 +2,7 @@
 import { get } from 'svelte/store';
 import {
   PUSH_RESYNC_TICKS,
+  detachPresencePush,
   presenceMap,
   presencePushProven,
   resetPresenceForTests,
@@ -79,6 +80,57 @@ describe('presence push frames', () => {
     expect(get(presenceMap).bob).toBe(false);
     handlePresencePushFrame({ type: 'presence.edge', userId: 'zed', online: true }, s.send);
     expect(get(presenceMap).zed).toBeUndefined();
+  });
+
+  it('an edge before push is PROVEN is ignored: the poll is the truth until a snapshot answers', async () => {
+    watchUsers(['bob']);
+    const s = socket();
+    handlePresencePushFrame(HELLO, s.send);
+    handlePresencePushFrame({ type: 'presence.edge', userId: 'bob', online: true, at: 1 }, s.send);
+    expect(get(presenceMap).bob).toBeUndefined();
+  });
+
+  it('an offline edge older than a newer online one never overwrites it (stamped by the gateway)', () => {
+    watchUsers(['bob']);
+    const s = socket();
+    handlePresencePushFrame(HELLO, s.send);
+    handlePresencePushFrame(
+      { type: 'presence.snapshot', ok: true, asked: ['bob'], users: { bob: false } },
+      s.send
+    );
+    handlePresencePushFrame(
+      { type: 'presence.edge', userId: 'bob', online: true, at: 200 },
+      s.send
+    );
+    // The offline edge was decided earlier (at 100) and arrived late.
+    handlePresencePushFrame(
+      { type: 'presence.edge', userId: 'bob', online: false, at: 100 },
+      s.send
+    );
+    expect(get(presenceMap).bob).toBe(true);
+    // A genuinely newer offline edge still applies, and an unstamped one applies as it arrives.
+    handlePresencePushFrame(
+      { type: 'presence.edge', userId: 'bob', online: false, at: 300 },
+      s.send
+    );
+    expect(get(presenceMap).bob).toBe(false);
+    handlePresencePushFrame({ type: 'presence.edge', userId: 'bob', online: true }, s.send);
+    expect(get(presenceMap).bob).toBe(true);
+  });
+
+  it('a socket that closed detaches push at once: edges are ignored and the poll answers again', async () => {
+    watchUsers(['bob']);
+    const s = socket();
+    handlePresencePushFrame(HELLO, s.send);
+    handlePresencePushFrame(
+      { type: 'presence.snapshot', ok: true, asked: ['bob'], users: { bob: true } },
+      s.send
+    );
+    expect(presencePushProven()).toBe(true);
+    detachPresencePush('the gateway socket went');
+    expect(presencePushProven()).toBe(false);
+    handlePresencePushFrame({ type: 'presence.edge', userId: 'bob', online: false, at: 9 }, s.send);
+    expect(get(presenceMap).bob).toBe(true);
   });
 
   it('a snapshot that hides an asked id drops its dot, never says offline', () => {

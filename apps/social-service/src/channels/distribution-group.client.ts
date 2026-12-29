@@ -362,14 +362,17 @@ export interface RevokedLeavesListing {
 /**
  * The revocation listing of several key groups in ONE call (`POST internal/mls/revoked-leaves-lists`),
  * keyed by group id; a group past the row bound maps to `'too-large'` (the member route's `413`) and
- * a group the answer does not name is absent from the map. Authorization is the caller's: the
- * community membership of the user the listing is for has been asserted before this is called.
+ * a group the answer does not name, or names as `notAdmitted` (`userId` holds no active device row
+ * in it: the member route's own gate), is absent from the map. `userId` is the user the listing is
+ * for; chat-delivery admits each group per user, so the community membership asserted by the caller
+ * is not the only gate.
  *
  * THROWS like every function here: a transport failure is not "nobody revoked".
  */
 export async function readRevokedLeavesLists(
   secret: string,
-  groupIds: readonly string[]
+  groupIds: readonly string[],
+  userId: string
 ): Promise<Map<string, RevokedLeavesListing | 'too-large'>> {
   const out = new Map<string, RevokedLeavesListing | 'too-large'>();
   if (groupIds.length === 0) return out;
@@ -378,12 +381,13 @@ export async function readRevokedLeavesLists(
     secret,
     'DISTRIBUTION_GROUP',
     'internal/mls/revoked-leaves-lists',
-    { method: 'POST', body: { groupIds } }
+    { method: 'POST', body: { groupIds, userId } }
   )) as { items?: unknown } | null;
   for (const raw of Array.isArray(payload?.items) ? payload.items : []) {
     const item = raw as {
       groupId?: unknown;
       tooLarge?: unknown;
+      notAdmitted?: unknown;
       revoked?: unknown;
       held?: unknown;
     };
@@ -392,6 +396,9 @@ export async function readRevokedLeavesLists(
       out.set(item.groupId, 'too-large');
       continue;
     }
+    // The user holds no active device row in this key group: no `held` is carried, the client asks
+    // the member route (which refuses it). Absent from the map, like an unnamed group.
+    if (item.notAdmitted === true) continue;
     if (!Array.isArray(item.revoked) || !Array.isArray(item.held)) {
       logger.warn(
         `[DISTRIBUTION_GROUP] revoked-leaves list of ${item.groupId} malformed - left out`

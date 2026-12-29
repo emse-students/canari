@@ -588,6 +588,13 @@ export interface CommunityBootReads {
    * group, one whose read failed), anything {@link keyGroupVersion} answers null for. Never throws.
    */
   salonKeyGroupVersion(channelId: string): Promise<KeyGroupVersion | null>;
+  /**
+   * What the bulk key-group read of THIS load carried for `workspaceId`, handed out once, or null
+   * (read live). The walk passes it into its own roster pass and nowhere else: the entry lives in
+   * this handle, never in a service-wide slot a removal or a departure pass could reach.
+   * See {@link ChannelService.startCommunityBootReads}.
+   */
+  takeKeyGroupRead(workspaceId: string, groupId: string): Promise<PrefetchedKeyGroupRead | null>;
   /** Forgets what THIS load held and no read took. Touches nothing else. */
   release(): void;
 }
@@ -604,7 +611,7 @@ interface KeyGroupReadDto {
 
 /**
  * What the bulk key-group read carried for ONE community, taken once by the roster pass that runs
- * first on that community ({@link ChannelService.takePrefetchedKeyGroupRead}).
+ * first on that community ({@link CommunityBootReads.takeKeyGroupRead}).
  */
 export interface PrefetchedKeyGroupRead {
   /** The community's roster, as `listWorkspaceMembers` would have answered. */
@@ -1001,7 +1008,6 @@ export class ChannelService {
     // request covers every community of the load. This load's plan replaces any older one.
     const plan: KeyGroupReadPlan | null =
       ids.length >= 1 ? { ids, log, started: null, entries: new Map() } : null;
-    this.keyGroupReadPlan = plan;
     let released = false;
     // READ THROUGH A CALL, not the variable: `released` flips while a handle awaits `versions`, and a
     // direct read after the early return above it is narrowed to `false` by the compiler.
@@ -1069,39 +1075,50 @@ export class ChannelService {
       release: () => {
         released = true;
         for (const id of ids) held.delete(id);
-        // Only THIS load's plan: a newer load's is never touched by an older one's release.
-        if (plan && this.keyGroupReadPlan === plan) this.keyGroupReadPlan = null;
+        // The plan belongs to this handle alone: nothing else holds it, so nothing else to clear.
+        plan?.entries.clear();
+      },
+      takeKeyGroupRead: async (workspaceId, groupId) => {
+        if (!plan || released) return null;
+        return this.takePlannedKeyGroupRead(plan, isReleased, workspaceId, groupId);
       },
     };
   }
 
-  /** The bulk key-group read of the load being walked, or null (no load, one community, released). */
-  private keyGroupReadPlan: KeyGroupReadPlan | null = null;
+  /** Set once an older server answered the bulk route 404: no later load asks it this session. */
+  private keyGroupReadsUnsupported = false;
 
   /**
-   * What the load's bulk key-group read carried for `workspaceId`, handed out ONCE, or null when the
-   * pass must read live (weak-network audit C5, lead decision 2026-12-29).
+   * What `plan` (one load's bulk key-group read) carried for `workspaceId`, handed out ONCE, or null
+   * when the pass must read live (weak-network audit C5, lead decision 2026-12-29).
    *
-   * The first call of a load sends ONE request for every community of the load
+   * Reached only through the load's {@link CommunityBootReads} handle, which the walk hands to its
+   * own roster pass: there is no service-wide slot, so a removal or departure pass can never take a
+   * stale entry. The first call sends ONE request for every community of the load
    * (`GET /api/channels/workspaces/key-group-reads`, per {@link COMMUNITY_BOOT_READS_MAX}); every
-   * pass that runs shares it. It is asked here, by the pass, and not when the load starts, so a
-   * resume whose communities all skip their pass sends none. Null for: no load in progress, a
-   * community outside the plan, a request that failed (an older server's 404 included, said once at
-   * warn - the pass then reads its own routes as it always did), a refused item, and a key group
-   * whose id is not the one this device holds (`groupId`): such an answer describes another group.
+   * walk pass shares it. It is asked here, by the pass, and not when the load starts, so a resume
+   * whose communities all skip their pass sends none. Null for: a community outside the plan, a
+   * released load, a request that failed (an older server's 404 included, said once at warn and
+   * remembered for the session - the pass then reads its own routes as it always did), a refused
+   * item, and a key group whose id is not the one this device holds (`groupId`).
    *
    * NEVER THROWS. THE CALLER DECIDES NOTHING DESTRUCTIVE FROM THE ANSWER: it was read before the
    * pass's own tree read, so it can only be older than a live read. See `rosterReconcile.ts`.
    */
-  async takePrefetchedKeyGroupRead(
+  private async takePlannedKeyGroupRead(
+    plan: KeyGroupReadPlan,
+    isReleased: () => boolean,
     workspaceId: string,
     groupId: string
   ): Promise<PrefetchedKeyGroupRead | null> {
-    const plan = this.keyGroupReadPlan;
-    if (!plan || !plan.ids.includes(workspaceId)) return null;
+    if (!plan.ids.includes(workspaceId)) return null;
+    if (this.keyGroupReadsUnsupported) {
+      Log.d('KEY_GROUP_READS', `${workspaceId}: the server has no bulk route - read live`);
+      return null;
+    }
     plan.started ??= this.readKeyGroupReads(plan);
     await plan.started;
-    if (this.keyGroupReadPlan !== plan) return null;
+    if (isReleased()) return null;
     const item = plan.entries.get(workspaceId);
     // Handed out once: a second pass on the community is a new question for the routes.
     plan.entries.delete(workspaceId);
@@ -1138,9 +1155,13 @@ export class ChannelService {
         };
         for (const item of body.items ?? []) plan.entries.set(item.workspaceId, item);
       } catch (e) {
+        // A 404 is an older server answering: remembered, so it costs one round trip a session and
+        // not one per load. Any other failure (a dropped link) is asked again by the next load.
+        if (e instanceof ChannelApiError && e.status === 404) this.keyGroupReadsUnsupported = true;
         plan.log(
-          `[KEY_GROUP_READS] warn: the key-group reads of ${chunk.length} communities could not be read - each pass reads its own routes: ${String(e)}`
+          `[KEY_GROUP_READS] warn: the key-group reads of ${chunk.length} communities could not be read - each pass reads its own routes${this.keyGroupReadsUnsupported ? ' (the server has no such route; not asked again this session)' : ''}: ${String(e)}`
         );
+        if (this.keyGroupReadsUnsupported) return;
       }
     }
   }

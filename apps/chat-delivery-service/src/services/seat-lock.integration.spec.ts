@@ -654,7 +654,8 @@ maybe('the seat lock orders claims, evictions, routes and queued rows (PostgreSQ
         ds.getRepository(GroupInvite),
         ds.getRepository(GroupMembershipInterval),
         redis as unknown as Redis,
-        service
+        service,
+        ds.getRepository(RevokedDeviceGroup)
       );
     };
     const evictionRowsOf = async (who: { userId: string }): Promise<number> => {

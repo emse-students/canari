@@ -261,6 +261,7 @@ describe('a group ends - one policy, three routes', () => {
         { provide: getRepositoryToken(OneTimeKeyPackage), useValue: anyRepo() },
         { provide: getRepositoryToken(PinVerifier), useValue: anyRepo() },
         { provide: getRepositoryToken(RevokedDevice), useValue: anyRepo() },
+        { provide: getRepositoryToken(RevokedDeviceGroup), useValue: anyRepo() },
         { provide: getRepositoryToken(GroupInvite), useValue: anyRepo() },
         { provide: getRepositoryToken(GroupMembershipInterval), useValue: anyRepo() },
         { provide: 'REDIS_CLIENT', useValue: redis },

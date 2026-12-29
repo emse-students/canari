@@ -7,9 +7,14 @@
 //!   answers with a [`HELLO_FRAME`] naming it - the "bit" a client waits for before it trusts push;
 //! - the EDGE: a USER (not a device) went from no online device to one, or back
 //!   ([`publish_online_edge`], [`publish_offline_edge_if_none`]), published on [`EDGE_CHANNEL`] so
-//!   every gateway process hears it;
+//!   every gateway process hears it. Each edge carries `at`, a Redis-clock stamp taken so that the
+//!   greater `at` is always the later fact (see [`edge_clock`]): a client ignores an edge older than
+//!   the last it applied, so a late offline edge can never overwrite a newer online one;
 //! - the WATCH SET: per connection, the users it asked about that its viewer may see - the SAME
 //!   audience the poll answers ([`handle_watch`] asks `PresenceAudience::visible_to`);
+//! - the AUDIENCE RE-CHECK: the gateway itself re-asks `visible_to` for every stored watch every
+//!   [`WATCH_RECHECK_SECS`] ([`recheck_watches`]) and drops the ids that are no longer visible, so a
+//!   removed or banned viewer stops receiving edges without any client frame;
 //! - the fan-out: [`deliver_edge`] hands an edge to every local watcher of that user.
 //!
 //! A TTL expiry (a crashed process) is no edge here, so the client still re-sends its watch every
@@ -19,6 +24,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use tokio::sync::mpsc;
 
+use crate::audience::PresenceAudience;
 use crate::presence::MAX_PRESENCE_USERS;
 use crate::state::AppState;
 
@@ -37,9 +43,15 @@ pub const EDGE_FRAME: &str = "presence.edge";
 /// The Redis channel every gateway process publishes its edges on and subscribes to.
 pub const EDGE_CHANNEL: &str = "presence:edges";
 
-/// One connection's watch: where to send, and whom it may be told about.
+/// How often the gateway re-asks the audience of every stored watch, whatever the client does. The
+/// cadence of the client's own resync, so a watch outlives an audience change by one minute at most.
+pub const WATCH_RECHECK_SECS: u64 = 60;
+
+/// One connection's watch: where to send, whose watch it is, and whom it may be told about.
 pub struct Watch {
     tx: mpsc::Sender<String>,
+    /// The viewer the audience is asked for at every re-check.
+    viewer: String,
     users: HashSet<String>,
 }
 
@@ -51,9 +63,14 @@ pub fn hello_frame() -> String {
     serde_json::json!({ "type": HELLO_FRAME, "capabilities": [CAPABILITY] }).to_string()
 }
 
-/// The frame a watcher receives for one edge.
-pub fn edge_frame(user_id: &str, online: bool) -> String {
-    serde_json::json!({ "type": EDGE_FRAME, "userId": user_id, "online": online }).to_string()
+/// The frame a watcher receives for one edge. `at` (absent only for an edge from a gateway older
+/// than the stamp) lets the client ignore an edge older than the last it applied.
+pub fn edge_frame(user_id: &str, online: bool, at: Option<i64>) -> String {
+    let mut frame = serde_json::json!({ "type": EDGE_FRAME, "userId": user_id, "online": online });
+    if let Some(at) = at {
+        frame["at"] = at.into();
+    }
+    frame.to_string()
 }
 
 /// The snapshot frame: `asked` echoes the ids this answer is about, `users` holds only those the
@@ -65,34 +82,50 @@ pub fn snapshot_frame(ok: bool, asked: &[String], users: &HashMap<String, bool>)
 }
 
 /// The pub/sub payload of an edge.
-fn edge_payload(user_id: &str, online: bool) -> String {
-    serde_json::json!({ "userId": user_id, "online": online }).to_string()
+fn edge_payload(user_id: &str, online: bool, at: i64) -> String {
+    serde_json::json!({ "userId": user_id, "online": online, "at": at }).to_string()
+}
+
+/// One edge as read off the channel.
+#[derive(Debug, PartialEq)]
+pub struct Edge {
+    pub user: String,
+    pub online: bool,
+    /// The Redis-clock stamp ([`edge_clock`]); `None` from a gateway older than the stamp.
+    pub at: Option<i64>,
 }
 
 /// Reads an edge payload; `None` (logged by the caller) for anything malformed.
-pub fn parse_edge(payload: &str) -> Option<(String, bool)> {
+pub fn parse_edge(payload: &str) -> Option<Edge> {
     let json: serde_json::Value = serde_json::from_str(payload).ok()?;
     let user = json.get("userId")?.as_str()?.to_lowercase();
     let online = json.get("online")?.as_bool()?;
     if user.is_empty() {
         return None;
     }
-    Some((user, online))
+    let at = json.get("at").and_then(|v| v.as_i64());
+    Some(Edge { user, online, at })
 }
 
 /// Sets `conn_id`'s watch set: replaces it, or (`add`) unites it with `users` - a client cuts a long
 /// watchlist into frames under the 4 KiB inbound limit and sends the first as a replace, the rest as
-/// adds. The caller has already reduced `users` to the visible ones.
+/// adds. The caller has already reduced `users` to the visible ones of `viewer`.
+///
+/// Returns what the connection watched BEFORE (`None`: no watch at all), so a watch whose snapshot
+/// then fails can be put back with [`restore_watch`] and a failed frame stores nothing.
 pub fn set_watch(
     watches: &WatchMap,
     conn_id: u64,
+    viewer: &str,
     tx: mpsc::Sender<String>,
     users: HashSet<String>,
     add: bool,
-) {
+) -> Option<HashSet<String>> {
     let mut map = watches.lock().unwrap();
+    let previous = map.get(&conn_id).map(|w| w.users.clone());
     let entry = map.entry(conn_id).or_insert_with(|| Watch {
         tx: tx.clone(),
+        viewer: viewer.to_string(),
         users: HashSet::new(),
     });
     if !add {
@@ -105,6 +138,94 @@ pub fn set_watch(
         entry.users.len(),
         add
     );
+    previous
+}
+
+/// Puts back what [`set_watch`] returned: the watch a failed frame must not have changed.
+pub fn restore_watch(watches: &WatchMap, conn_id: u64, previous: Option<HashSet<String>>) {
+    let mut map = watches.lock().unwrap();
+    match previous {
+        Some(users) => {
+            if let Some(entry) = map.get_mut(&conn_id) {
+                entry.users = users;
+            }
+        }
+        None => {
+            map.remove(&conn_id);
+        }
+    }
+    tracing::debug!(
+        "[presence-push] conn {} watch restored after a failed frame",
+        conn_id
+    );
+}
+
+/// Re-asks the audience of every stored watch and drops the ids its viewer may no longer see.
+/// Returns how many (connection, user) pairs were dropped.
+///
+/// THE SERVER ENFORCES THE AUDIENCE ITSELF: [`handle_watch`] checks it only when a frame arrives, so
+/// a viewer removed from a community or banned, whose client stops re-watching, would otherwise be
+/// told every edge of the people they can no longer see for the life of the socket. Called every
+/// [`WATCH_RECHECK_SECS`] by [`spawn_watch_recheck`]; one question per viewer, covering all that
+/// viewer's connections. A viewer whose audience cannot be established this round keeps the watch
+/// (said at warn, asked again next round): an outage of the audience services must not silence push
+/// for everyone, and the client's own resync is still the other check.
+pub async fn recheck_watches(watches: &WatchMap, audience: &PresenceAudience) -> usize {
+    let mut by_viewer: HashMap<String, HashSet<String>> = HashMap::new();
+    for w in watches.lock().unwrap().values() {
+        by_viewer
+            .entry(w.viewer.clone())
+            .or_default()
+            .extend(w.users.iter().cloned());
+    }
+    tracing::debug!(
+        "[presence-push] re-checking the audience of {} viewer(s)",
+        by_viewer.len()
+    );
+    let mut dropped = 0;
+    for (viewer, watched) in by_viewer {
+        let ids: Vec<String> = watched.into_iter().collect();
+        let visible = match audience.visible_to(&viewer, &ids).await {
+            Ok(v) => v,
+            Err(e) => {
+                tracing::warn!(
+                    "[presence-push] audience of {} could not be re-checked: {} - watch kept until the next round",
+                    viewer,
+                    e
+                );
+                continue;
+            }
+        };
+        let mut map = watches.lock().unwrap();
+        for w in map.values_mut().filter(|w| w.viewer == viewer) {
+            let before = w.users.len();
+            w.users.retain(|id| visible.contains(id));
+            dropped += before - w.users.len();
+        }
+    }
+    if dropped > 0 {
+        // INFO: a viewer lost the right to see someone and the gateway acted on it - the one trace
+        // of an audience shrinking under a live socket.
+        tracing::info!(
+            "[presence-push] audience re-check dropped {} watched user(s) the viewer may no longer see",
+            dropped
+        );
+    }
+    dropped
+}
+
+/// Spawns the loop that runs [`recheck_watches`] every [`WATCH_RECHECK_SECS`], for the life of the
+/// process.
+pub fn spawn_watch_recheck(state: Arc<AppState>) {
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(tokio::time::Duration::from_secs(WATCH_RECHECK_SECS));
+        // The first tick fires at once; nothing is stored yet, so skip it.
+        tick.tick().await;
+        loop {
+            tick.tick().await;
+            recheck_watches(&state.presence_watches, &state.presence_audience).await;
+        }
+    });
 }
 
 /// Forgets a connection's watch (its session ended).
@@ -118,8 +239,8 @@ pub fn forget_watch(watches: &WatchMap, conn_id: u64) {
 ///
 /// A full or closed channel loses the frame for THAT socket and says so: the next watch it sends
 /// (a minute at most) answers a snapshot, so a lost edge costs staleness, never a wrong state.
-pub fn deliver_edge(watches: &WatchMap, user_id: &str, online: bool) -> usize {
-    let frame = edge_frame(user_id, online);
+pub fn deliver_edge(watches: &WatchMap, user_id: &str, online: bool, at: Option<i64>) -> usize {
+    let frame = edge_frame(user_id, online, at);
     let targets: Vec<(u64, mpsc::Sender<String>)> = watches
         .lock()
         .unwrap()
@@ -191,22 +312,63 @@ pub fn is_offline_edge(still_online: bool) -> bool {
     !still_online
 }
 
-/// Publishes one edge. A failure is logged and costs staleness only (the client's minute watch).
+/// The stamp of an edge: the Redis server's clock in microseconds, so every gateway process reads
+/// the same clock and a greater stamp is a later reading.
+///
+/// THE ORDER OF THE TWO EDGES OF ONE USER IS DECIDED AT THE CAUSE, not healed afterwards. An online
+/// edge takes its stamp AFTER its presence write, an offline edge BEFORE its `SCAN`: so an offline
+/// edge decided on an empty `SCAN` and published late, after the user came back, carries a stamp
+/// lower than the online edge that overtook it, and the client drops it. `None` (Redis refused the
+/// clock) means the edge is not published, said at warn: the watchers' next watch resyncs.
+pub async fn edge_clock(con: &mut redis::aio::MultiplexedConnection) -> Option<i64> {
+    match redis::cmd("TIME").query_async::<(i64, i64)>(con).await {
+        Ok((secs, micros)) => Some(secs * 1_000_000 + micros),
+        Err(e) => {
+            tracing::warn!(
+                "[presence-push] could not read the Redis clock: {} - no edge, watchers resync on their next watch",
+                e
+            );
+            None
+        }
+    }
+}
+
+/// After a device's presence write: publishes the ONLINE edge when it was the user's first device
+/// (`was_online` is what the caller read BEFORE the write). The stamp is taken here, after the write.
+pub async fn publish_online_edge(
+    con: &mut redis::aio::MultiplexedConnection,
+    user_id: &str,
+    was_online: bool,
+) {
+    if !is_online_edge(was_online) {
+        return;
+    }
+    if let Some(at) = edge_clock(con).await {
+        publish_edge(con, user_id, true, at).await;
+    }
+}
+
+/// Publishes one edge stamped `at`. A failure is logged and costs staleness only (the client's
+/// minute watch).
 pub async fn publish_edge(
     con: &mut redis::aio::MultiplexedConnection,
     user_id: &str,
     online: bool,
+    at: i64,
 ) {
     match redis::cmd("PUBLISH")
         .arg(EDGE_CHANNEL)
-        .arg(edge_payload(user_id, online))
+        .arg(edge_payload(user_id, online, at))
         .query_async::<i64>(con)
         .await
     {
-        Ok(_) => tracing::info!(
-            "[presence-push] edge published: {} online={}",
+        // DEBUG: one line per presence change of every user is the gateway's busiest INFO line, and
+        // a delivery that went wrong is already a warn on the receiving side.
+        Ok(_) => tracing::debug!(
+            "[presence-push] edge published: {} online={} at={}",
             user_id,
-            online
+            online,
+            at
         ),
         Err(e) => tracing::warn!(
             "[presence-push] edge of {} (online={}) not published: {} - watchers resync on their next watch",
@@ -231,8 +393,12 @@ pub async fn publish_offline_edge_if_none(
         );
         return;
     };
+    // The stamp BEFORE the SCAN (see `edge_clock`).
+    let Some(at) = edge_clock(con).await else {
+        return;
+    };
     match user_is_online(con, user).await {
-        Ok(still) if is_offline_edge(still) => publish_edge(con, user, false).await,
+        Ok(still) if is_offline_edge(still) => publish_edge(con, user, false, at).await,
         Ok(_) => tracing::debug!(
             "[presence-push] {} still has a device online - no edge",
             user
@@ -271,7 +437,8 @@ pub async fn handle_watch(
         })
         .unwrap_or_default();
     let add = json.get("add").and_then(|v| v.as_bool()).unwrap_or(false);
-    let asked_for_reply: Vec<String> = Vec::new();
+    // A refused or failed watch answers a snapshot that is about nobody.
+    let no_ids: Vec<String> = Vec::new();
     tracing::debug!(
         "[presence-push] {} watches {} user(s) (add={})",
         viewer,
@@ -285,7 +452,7 @@ pub async fn handle_watch(
             asked.len(),
             MAX_PRESENCE_USERS
         );
-        let _ = tx.try_send(snapshot_frame(false, &asked_for_reply, &HashMap::new()));
+        let _ = tx.try_send(snapshot_frame(false, &no_ids, &HashMap::new()));
         return;
     }
     let visible = match state.presence_audience.visible_to(viewer, &asked).await {
@@ -296,35 +463,38 @@ pub async fn handle_watch(
                 viewer,
                 e
             );
-            let _ = tx.try_send(snapshot_frame(false, &asked_for_reply, &HashMap::new()));
+            let _ = tx.try_send(snapshot_frame(false, &no_ids, &HashMap::new()));
             return;
         }
     };
+    // The snapshot echoes what was ASKED (an asked id absent from `users` is hidden); only the
+    // visible ids are watched and read.
     let asked_ids = asked.clone();
-    let readable: Vec<String> = asked
+    let visible_ids: Vec<String> = asked
         .into_iter()
         .filter(|id| visible.contains(id))
         .collect();
-    let readable_ids = asked_ids;
     let mut con = match state.redis_client.get_multiplexed_async_connection().await {
         Ok(c) => c,
         Err(e) => {
             tracing::warn!("[presence-push] Redis unavailable for {}: {}", viewer, e);
-            let _ = tx.try_send(snapshot_frame(false, &asked_for_reply, &HashMap::new()));
+            let _ = tx.try_send(snapshot_frame(false, &no_ids, &HashMap::new()));
             return;
         }
     };
-    // THE WATCH IS STORED BEFORE THE SNAPSHOT IS READ: an edge landing between the two reaches the
-    // watcher (and may repeat what the snapshot says), instead of falling in the gap.
-    set_watch(
+    // THE WATCH IS SET BEFORE THE SNAPSHOT IS READ: an edge landing between the two reaches the
+    // watcher (and may repeat what the snapshot says), instead of falling in the gap. If the read
+    // then fails, the previous watch is PUT BACK: a frame answered ok:false stores nothing.
+    let previous = set_watch(
         &state.presence_watches,
         conn_id,
+        viewer,
         tx.clone(),
-        readable.iter().cloned().collect(),
+        visible_ids.iter().cloned().collect(),
         add,
     );
     let mut users = HashMap::new();
-    for id in readable {
+    for id in visible_ids {
         match user_is_online(&mut con, &id).await {
             Ok(online) => {
                 users.insert(id, online);
@@ -335,13 +505,14 @@ pub async fn handle_watch(
                     id,
                     e
                 );
-                let _ = tx.try_send(snapshot_frame(false, &asked_for_reply, &HashMap::new()));
+                restore_watch(&state.presence_watches, conn_id, previous);
+                let _ = tx.try_send(snapshot_frame(false, &no_ids, &HashMap::new()));
                 return;
             }
         }
     }
     if tx
-        .try_send(snapshot_frame(true, &readable_ids, &users))
+        .try_send(snapshot_frame(true, &asked_ids, &users))
         .is_err()
     {
         tracing::warn!(
@@ -362,6 +533,7 @@ mod tests {
         set_watch(
             &map,
             1,
+            "alice",
             tx1,
             ["bob".to_string()].into_iter().collect(),
             false,
@@ -369,6 +541,7 @@ mod tests {
         set_watch(
             &map,
             2,
+            "dave",
             tx2,
             ["carol".to_string()].into_iter().collect(),
             false,
@@ -379,11 +552,12 @@ mod tests {
     #[test]
     fn an_edge_reaches_only_the_connections_watching_that_user() {
         let (map, mut rx1, mut rx2) = watchers();
-        assert_eq!(deliver_edge(&map, "bob", true), 1);
+        assert_eq!(deliver_edge(&map, "bob", true, Some(5)), 1);
         let frame: serde_json::Value = serde_json::from_str(&rx1.try_recv().unwrap()).unwrap();
         assert_eq!(frame["type"], EDGE_FRAME);
         assert_eq!(frame["userId"], "bob");
         assert_eq!(frame["online"], true);
+        assert_eq!(frame["at"], 5);
         assert!(
             rx2.try_recv().is_err(),
             "carol's watcher must hear nothing about bob"
@@ -394,7 +568,7 @@ mod tests {
     fn a_forgotten_connection_hears_no_edge() {
         let (map, mut rx1, _rx2) = watchers();
         forget_watch(&map, 1);
-        assert_eq!(deliver_edge(&map, "bob", false), 0);
+        assert_eq!(deliver_edge(&map, "bob", false, Some(5)), 0);
         assert!(rx1.try_recv().is_err());
     }
 
@@ -406,11 +580,12 @@ mod tests {
         set_watch(
             &map,
             1,
+            "alice",
             tx,
             ["bob".to_string()].into_iter().collect(),
             false,
         );
-        assert_eq!(deliver_edge(&map, "bob", true), 0);
+        assert_eq!(deliver_edge(&map, "bob", true, Some(5)), 0);
     }
 
     #[test]
@@ -427,9 +602,23 @@ mod tests {
     #[test]
     fn the_payload_round_trips_and_malformed_ones_are_refused() {
         assert_eq!(
-            parse_edge(&edge_payload("Bob", true)),
-            Some(("bob".into(), true))
+            parse_edge(&edge_payload("Bob", true, 42)),
+            Some(Edge {
+                user: "bob".into(),
+                online: true,
+                at: Some(42)
+            })
         );
+        // An edge from a gateway older than the stamp still parses, with no stamp.
+        assert_eq!(
+            parse_edge(r#"{"userId":"bob","online":false}"#),
+            Some(Edge {
+                user: "bob".into(),
+                online: false,
+                at: None
+            })
+        );
+        assert!(!edge_frame("bob", true, None).contains("\"at\""));
         assert_eq!(parse_edge("not json"), None);
         assert_eq!(parse_edge(r#"{"userId":"","online":true}"#), None);
         assert_eq!(parse_edge(r#"{"userId":"bob"}"#), None);
@@ -513,11 +702,167 @@ mod tests {
         let map: WatchMap = Arc::new(Mutex::new(HashMap::new()));
         let (tx, _rx) = mpsc::channel(4);
         let set = |ids: &[&str]| ids.iter().map(|s| s.to_string()).collect::<HashSet<_>>();
-        set_watch(&map, 1, tx.clone(), set(&["a", "b"]), false);
-        set_watch(&map, 1, tx.clone(), set(&["c"]), true);
+        set_watch(&map, 1, "v", tx.clone(), set(&["a", "b"]), false);
+        set_watch(&map, 1, "v", tx.clone(), set(&["c"]), true);
         assert_eq!(map.lock().unwrap()[&1].users, set(&["a", "b", "c"]));
-        set_watch(&map, 1, tx, set(&["d"]), false);
+        set_watch(&map, 1, "v", tx, set(&["d"]), false);
         assert_eq!(map.lock().unwrap()[&1].users, set(&["d"]));
+    }
+
+    #[test]
+    fn a_restored_watch_is_exactly_what_it_was_before_the_failed_frame() {
+        let map: WatchMap = Arc::new(Mutex::new(HashMap::new()));
+        let (tx, _rx) = mpsc::channel(4);
+        let set = |ids: &[&str]| ids.iter().map(|s| s.to_string()).collect::<HashSet<_>>();
+        let first = set_watch(&map, 1, "v", tx.clone(), set(&["a"]), false);
+        assert_eq!(first, None);
+        let before = set_watch(&map, 1, "v", tx, set(&["b"]), false);
+        assert_eq!(before, Some(set(&["a"])));
+        restore_watch(&map, 1, before);
+        assert_eq!(map.lock().unwrap()[&1].users, set(&["a"]));
+        restore_watch(&map, 1, first);
+        assert!(
+            map.lock().unwrap().is_empty(),
+            "no previous watch: none left"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_watch_whose_audience_shrank_is_dropped_by_the_server_with_no_client_frame() {
+        use crate::audience::PresenceAudience;
+        use crate::audience::tests_support::{FakeServices, spawn_fake_services};
+        let audience_with = |friends: &'static [&'static str]| async move {
+            let base = spawn_fake_services(FakeServices::new(SECRET, friends, &[])).await;
+            PresenceAudience::new(base.clone(), base, SECRET.to_string())
+        };
+        let map: WatchMap = Arc::new(Mutex::new(HashMap::new()));
+        let (tx, mut rx) = mpsc::channel(4);
+        let set = |ids: &[&str]| ids.iter().map(|s| s.to_string()).collect::<HashSet<_>>();
+        set_watch(&map, 1, "alice", tx, set(&["bob", "carol"]), false);
+
+        // Still shared with both: nothing is dropped, and the edge flows.
+        let both = audience_with(&["bob", "carol"]).await;
+        assert_eq!(recheck_watches(&map, &both).await, 0);
+        assert_eq!(deliver_edge(&map, "bob", true, Some(1)), 1);
+        rx.try_recv().unwrap();
+
+        // alice and bob no longer share anything: no frame arrived from alice's client.
+        let only_carol = audience_with(&["carol"]).await;
+        assert_eq!(recheck_watches(&map, &only_carol).await, 1);
+        assert_eq!(map.lock().unwrap()[&1].users, set(&["carol"]));
+        assert_eq!(deliver_edge(&map, "bob", false, Some(2)), 0);
+        assert!(
+            rx.try_recv().is_err(),
+            "a hidden user's edge must not reach alice"
+        );
+        assert_eq!(deliver_edge(&map, "carol", true, Some(3)), 1);
+    }
+
+    #[tokio::test]
+    async fn a_recheck_that_cannot_establish_the_audience_keeps_the_watch() {
+        use crate::audience::PresenceAudience;
+        let map: WatchMap = Arc::new(Mutex::new(HashMap::new()));
+        let (tx, _rx) = mpsc::channel(4);
+        set_watch(
+            &map,
+            1,
+            "alice",
+            tx,
+            ["bob".to_string()].into_iter().collect(),
+            false,
+        );
+        let unconfigured = PresenceAudience::new(String::new(), String::new(), String::new());
+        assert_eq!(recheck_watches(&map, &unconfigured).await, 0);
+        assert!(map.lock().unwrap()[&1].users.contains("bob"));
+    }
+
+    /// A Redis that accepts connections, answers the setup, and refuses the `SCAN`, so the watch gets
+    /// past the connection and fails at the `SCAN`.
+    async fn redis_failing_every_command() -> String {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut sock, _)) = listener.accept().await else {
+                    return;
+                };
+                tokio::spawn(async move {
+                    let mut buf = [0u8; 1024];
+                    while let Ok(n) = sock.read(&mut buf).await {
+                        if n == 0 {
+                            return;
+                        }
+                        // One reply per command (the connection setup pipelines a few): only
+                        // the SCAN is refused.
+                        let text = String::from_utf8_lossy(&buf[..n]).to_string();
+                        let mut reply = String::new();
+                        for part in text.split("\r\n*").filter(|p| !p.trim().is_empty()) {
+                            reply.push_str(if part.contains("SCAN") {
+                                "-ERR scan refused\r\n"
+                            } else {
+                                "+OK\r\n"
+                            });
+                        }
+                        if sock.write_all(reply.as_bytes()).await.is_err() {
+                            return;
+                        }
+                    }
+                });
+            }
+        });
+        format!("redis://{addr}/")
+    }
+
+    #[tokio::test]
+    async fn a_scan_failure_answers_ok_false_and_leaves_the_previous_watch_in_place() {
+        use crate::audience::PresenceAudience;
+        use crate::audience::tests_support::{FakeServices, spawn_fake_services};
+        let base = spawn_fake_services(FakeServices::new(SECRET, &["bob", "carol"], &[])).await;
+        let state = AppState::new(
+            redis::Client::open(redis_failing_every_command().await).unwrap(),
+            crate::state::DerivedSecrets::for_tests("test-secret"),
+            crate::access_token::AccessKeys::legacy_for_tests("test-secret"),
+            PresenceAudience::new(base.clone(), base, SECRET.to_string()),
+        );
+        let (tx, mut rx) = mpsc::channel(4);
+        let set = |ids: &[&str]| ids.iter().map(|s| s.to_string()).collect::<HashSet<_>>();
+        set_watch(
+            &state.presence_watches,
+            9,
+            "alice",
+            tx.clone(),
+            set(&["carol"]),
+            false,
+        );
+
+        handle_watch(
+            &state,
+            &tx,
+            9,
+            "alice",
+            &serde_json::json!({ "type": WATCH_FRAME, "users": ["bob"] }),
+        )
+        .await;
+
+        let snap: serde_json::Value = serde_json::from_str(&rx.try_recv().unwrap()).unwrap();
+        assert_eq!(snap["ok"], false);
+        assert_eq!(
+            state.presence_watches.lock().unwrap()[&9].users,
+            set(&["carol"]),
+            "the failed frame must not have replaced the watch"
+        );
+
+        // And with no previous watch the failed frame stores nothing at all.
+        handle_watch(
+            &state,
+            &tx,
+            10,
+            "alice",
+            &serde_json::json!({ "type": WATCH_FRAME, "users": ["bob"] }),
+        )
+        .await;
+        assert!(!state.presence_watches.lock().unwrap().contains_key(&10));
     }
 
     #[test]

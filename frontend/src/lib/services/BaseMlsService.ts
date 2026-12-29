@@ -2,6 +2,7 @@ import type { GraineSignatureEngine } from '$lib/crypto/graineV2';
 import type { HistorySealEngine } from '$lib/crypto/historySeal';
 import { DeliveryRefusal } from '$lib/mls-client/mlsDeliveryHttp';
 import { reportMlsSessionLost } from '$lib/mls-client/mlsSessionLoss';
+import { detachPresencePush } from '$lib/stores/presenceStore';
 import {
   clearEnrolmentMark,
   isEnrolmentPending,
@@ -1699,6 +1700,7 @@ export abstract class BaseMlsService implements IMlsService {
       console.log('[WS] pause landed on a socket open still in flight - that open is abandoned');
       abandon('paused');
     }
+    detachPresencePush('the gateway socket was paused');
     this.pausePlatformSocket();
   }
 
@@ -2208,7 +2210,12 @@ export abstract class BaseMlsService implements IMlsService {
   }
 
   onDisconnect(callback: () => void): void {
-    this.disconnectCallback = callback;
+    // A SOCKET THAT WENT TAKES THE PRESENCE PUSH WITH IT: presence polls again at once, rather than
+    // trusting edges of a socket that can no longer deliver them.
+    this.disconnectCallback = () => {
+      detachPresencePush('the gateway socket went');
+      callback();
+    };
   }
 
   onWelcomeRequest(

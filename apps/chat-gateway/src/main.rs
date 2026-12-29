@@ -326,6 +326,9 @@ async fn main() {
         app_state.suspendable_sockets(),
     );
 
+    // -- Presence push: the gateway re-checks every stored watch audience itself --
+    presence_push::spawn_watch_recheck(app_state.clone());
+
     // ── Anonymous census: one sample a minute, idempotent across replicas ─
     census::spawn_sampler(app_state.clone());
 

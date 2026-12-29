@@ -317,6 +317,12 @@ export interface PresencePushPort {
 let pushPort: PresencePushPort | null = null;
 /** True once a snapshot answered `ok` on the CURRENT socket: only then are edges trusted. */
 let pushProven = false;
+/**
+ * The stamp (`at`, the gateway's Redis clock) of the last edge applied per user on the CURRENT
+ * socket: an edge older than it is a late arrival of a fact already overtaken (an offline edge
+ * published after the user came back) and is ignored. Cleared with the socket.
+ */
+const lastEdgeAt = new Map<string, number>();
 let ticksSinceWatch = 0;
 let watchScheduled = false;
 let oversizeAnnounced = false;
@@ -334,6 +340,7 @@ export function attachPresencePush(port: PresencePushPort): void {
   Log.d('presence', 'the gateway pushes presence on this socket - watching over it');
   pushPort = port;
   pushProven = false;
+  lastEdgeAt.clear();
   ticksSinceWatch = 0;
   void sendWatch();
 }
@@ -344,6 +351,7 @@ export function detachPresencePush(reason: string): void {
   Log.d('presence', `push detached (${reason}) - polling again`);
   pushPort = null;
   pushProven = false;
+  lastEdgeAt.clear();
 }
 
 /**
@@ -436,9 +444,27 @@ export function applyPresenceSnapshot(snapshot: {
   );
 }
 
-/** A `presence.edge`: one watched user went online or offline. Ignored for an id nobody watches. */
-export function applyPresenceEdge(userId: string, online: boolean): void {
-  if (!pushPort || !peerIdsToPoll.has(userId)) return;
+/**
+ * A `presence.edge`: one watched user went online or offline. Trusted only once push is PROVEN on
+ * this socket (an `ok` snapshot), as {@link pushProven} says: before it the poll is the truth.
+ * Ignored for an id nobody watches, and for an edge `at` older than the last one applied to that
+ * user - the ordering is decided by the gateway's stamp, never by arrival order. An edge without a
+ * stamp (an older gateway) is applied as it arrives.
+ */
+export function applyPresenceEdge(userId: string, online: boolean, at?: number): void {
+  if (!pushPort || !pushProven) {
+    Log.d('presence', 'an edge arrived before push was proven - ignored, the poll answers');
+    return;
+  }
+  if (!peerIdsToPoll.has(userId)) return;
+  if (at !== undefined) {
+    const last = lastEdgeAt.get(userId);
+    if (last !== undefined && at < last) {
+      Log.d('presence', `a stale edge (at ${at} < ${last}) was ignored - a newer one was applied`);
+      return;
+    }
+    lastEdgeAt.set(userId, at);
+  }
   applyAnswer({ [userId]: online }, [userId]);
 }
 
@@ -463,6 +489,7 @@ export function resetPresenceForTests(): void {
   unknownRouteAnnounced = false;
   pushPort = null;
   pushProven = false;
+  lastEdgeAt.clear();
   ticksSinceWatch = 0;
   watchScheduled = false;
   oversizeAnnounced = false;

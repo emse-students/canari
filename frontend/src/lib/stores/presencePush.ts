@@ -59,7 +59,7 @@ export function handlePresencePushFrame(
       console.warn('[presence] a malformed edge was ignored');
       return;
     }
-    applyPresenceEdge(msg.userId, msg.online);
+    applyPresenceEdge(msg.userId, msg.online, typeof msg.at === 'number' ? msg.at : undefined);
     return;
   }
   console.warn(`[presence] unhandled push frame type "${type}"`);

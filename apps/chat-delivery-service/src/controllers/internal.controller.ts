@@ -10,6 +10,7 @@ import {
   Headers,
   BadRequestException,
   ForbiddenException,
+  HttpException,
   Inject,
   HttpCode,
   Logger,
@@ -35,7 +36,7 @@ import { DeviceSignatureKey } from '../entities/device-signature-key.entity';
 import { NotificationPreference } from '../entities/notification-preference.entity';
 import { UserDismissedGroup } from '../entities/user-dismissed-group.entity';
 import { DELETED_ACCOUNT } from '../utils/account-erasure-coverage';
-import { ADMITTED_SEAT } from '../utils/group-membership';
+import { ADMITTED_SEAT, assertCallerActsOnGroup } from '../utils/group-membership';
 import {
   sanitizeAccountUserId,
   sanitizeIdentityValue,
@@ -130,7 +131,9 @@ export class InternalController {
     private readonly membershipIntervalRepo: Repository<GroupMembershipInterval>,
     @Inject('REDIS_CLIENT')
     private readonly redis: Redis,
-    private readonly messagingService: MessagingService
+    private readonly messagingService: MessagingService,
+    @InjectRepository(RevokedDeviceGroup)
+    private readonly revokedDeviceGroupRepo: Repository<RevokedDeviceGroup>
   ) {}
 
   /**
@@ -545,8 +548,14 @@ export class InternalController {
    * Authorized by the internal secret alone: the caller has already asserted that the user belongs
    * to the community whose group this is, the same split as `mls/distribution-groups/...`. The
    * answer is {@link readRevokedLeavesListing}, the member route's own reader, so the two never
-   * differ. A group past the row bound is carried as `tooLarge: true` (the member route's `413`) and
-   * an unknown id as `absent: true`; neither fails the others.
+   * differ. A group past the row bound is carried as `tooLarge: true` (the member route's `413`);
+   * neither fails the others.
+   *
+   * THE GATE IS THE MEMBER ROUTE'S, PER GROUP: `body.userId` must be admitted to the group
+   * (`assertCallerActsOnGroup`, an active device row for a key group). A group it is not admitted to
+   * carries `notAdmitted: true` and NO `held` - the device roster of a group is not a community
+   * member's to read - and the client then asks the member route, which refuses it as it always did.
+   * A body without a `userId` admits nobody: it fails closed.
    */
   @Post('mls/revoked-leaves-lists')
   @HttpCode(200)
@@ -557,9 +566,14 @@ export class InternalController {
     items: Array<
       | { groupId: string; revoked: { userId: string; deviceId: string }[]; held: string[] }
       | { groupId: string; tooLarge: true }
+      | { groupId: string; notAdmitted: true }
     >;
   }> {
     this.assertInternalSecret(headerSecret);
+    const caller =
+      typeof body?.userId === 'string' && body.userId.length > 0
+        ? sanitizeQueryValue(body.userId, 'userId')
+        : null;
     const ids = Array.isArray(body?.groupIds)
       ? [...new Set(body.groupIds.filter((g): g is string => typeof g === 'string'))]
       : [];
@@ -567,15 +581,38 @@ export class InternalController {
     const items: Array<
       | { groupId: string; revoked: { userId: string; deviceId: string }[]; held: string[] }
       | { groupId: string; tooLarge: true }
+      | { groupId: string; notAdmitted: true }
     > = [];
     for (const raw of ids) {
       const groupId = sanitizeQueryValue(raw, 'groupId');
+      if (!caller) {
+        this.logger.warn(
+          `[REVOKED_LEAVES_LISTS] group=${groupId} asked with no userId - not admitted, the client asks the member route`
+        );
+        items.push({ groupId, notAdmitted: true });
+        continue;
+      }
+      try {
+        await assertCallerActsOnGroup(
+          { groups: this.groupRepo, seats: this.groupMemberRepo, devices: this.deviceGroupRepo },
+          this.logger,
+          'REVOKED_LEAVES_LISTS',
+          groupId,
+          caller
+        );
+      } catch (e) {
+        // The member route's refusal, carried on the item: one group the user is not admitted to
+        // never fails the others. The refusal logged its own line (`refuseNotAMember`).
+        if (e instanceof HttpException) {
+          items.push({ groupId, notAdmitted: true });
+          continue;
+        }
+        throw e;
+      }
       const listing = await readRevokedLeavesListing(
         {
           deviceGroupRepo: this.deviceGroupRepo,
-          // From the entity manager, not a constructor argument: one route reads it, and every
-          // spec that builds this controller would otherwise need a provider it never uses.
-          revokedDeviceGroupRepo: this.revokedDeviceRepo.manager.getRepository(RevokedDeviceGroup),
+          revokedDeviceGroupRepo: this.revokedDeviceGroupRepo,
           revokedDeviceRepo: this.revokedDeviceRepo,
         },
         groupId,

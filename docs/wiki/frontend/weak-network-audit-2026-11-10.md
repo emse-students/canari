@@ -305,13 +305,21 @@ levels, per community). It does NOT replace the join's read of the reference (it
 stays after MLS is ready, the GRP-4 order) or `key-group-versions` (a converged resume still skips the pass and so
 asks nothing). **It is asked by the first pass that runs**, never when the load starts: a resume whose
 communities all skip sends none, and one request then covers every community of the load
-(`ChannelService.takePrefetchedKeyGroupRead`, a plan set by `startCommunityBootReads`, cleared by its release).
+(`CommunityBootReads.takeKeyGroupRead`: the plan lives in the load's own handle, cleared by its release).
+**NO SERVICE-WIDE SLOT** (deep review of #5528): the walk hands the handle's reader to ITS OWN roster pass
+(`ensureCommunityDistributionGroup` -> `reconcileDistributionGroupRosterReported(..., takeBulk)`) and nowhere
+else, so a removal (`commitRemoval`) or a departure (`departureCommitter`) pass has no bulk source and always
+reads live - a member who left during the load walk is read from the live roster, never from the t0 answer. The
+roster lane never lets a caller without a source share a waiting pass that carries one. A 404 is remembered for
+the session (`keyGroupReadsUnsupported`): an old server costs one round trip, not one per load. The route is
+throttled per user (`KEY_GROUP_READS_PER_MINUTE`), and chat-delivery gates each group like the member route
+(`userId` admitted by an active device row; a group it is not admitted to carries no `held`).
 
 **A bulk answer settles only "nothing to do".** It is read before the pass's own tree read, so it can be older
 than a live read: a member admitted since would read as a stray. `reconcileOnce` therefore confirms every
 destructive outcome (a stray user or a revoked leaf) by running the pass again on the live routes, past the
 session's revocation-answer cache, and those decide exactly as before the route existed. A stale answer can only
-MISS a removal, which the next pass catches. A key group whose id is not the one this device holds, a refused
+MISS a removal, and only in the load's own walk: the departure committer's live pass catches it. A key group whose id is not the one this device holds, a refused
 item, a failed request (a 404 included) and a listing past the server's row bound all leave the pass on its own
 routes. The client parses a carried listing with the GET's own parser (`parseRevokedLeavesListing`); one that does
 not parse is warned and the GET is asked, never read as "none revoked".

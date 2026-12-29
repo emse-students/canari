@@ -2280,11 +2280,11 @@ branch of `presenceTick` only if the push is ever made the sole path, which need
 
 ## 2027-02-15 - the three per-community key-group reads, for a server without `key-group-reads` (2026-12-29)
 
-**Site:** `ChannelService.takePrefetchedKeyGroupRead` / `readKeyGroupReads` (`frontend/src/lib/services/ChannelService.ts`)
+**Site:** `ChannelService.takePlannedKeyGroupRead` / `readKeyGroupReads` (`frontend/src/lib/services/ChannelService.ts`)
 and the live branch of `reconcileOnce` (`frontend/src/lib/utils/graine/rosterReconcile.ts`).
 **What it humours:** a client carrying the bulk key-group read asks `GET /api/channels/workspaces/key-group-reads`
 once per load, at the first roster pass that actually runs; a server older than the route answers 404, the client
-logs `[KEY_GROUP_READS] warn: ... each pass reads its own routes` once per request and every pass reads
+logs `[KEY_GROUP_READS] warn: ... each pass reads its own routes` once and remembers the 404 for the session (no later load asks), and every pass reads
 `members` and `revoked-leaves` on its own routes, as it did before. A delivery service older than
 `POST internal/mls/revoked-leaves-lists` makes social-service carry `revokedLeaves: null`
 (warned in its log), so the pass asks the member route's `GET`. An older CLIENT never asks the route and needs

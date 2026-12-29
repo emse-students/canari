@@ -553,11 +553,12 @@ pub fn spawn_redis_subscriber(
                             }
                         } else if channel_name == crate::presence_push::EDGE_CHANNEL {
                             match crate::presence_push::parse_edge(&payload_str) {
-                                Some((user, online)) => {
+                                Some(edge) => {
                                     crate::presence_push::deliver_edge(
                                         &presence_watches,
-                                        &user,
-                                        online,
+                                        &edge.user,
+                                        edge.online,
+                                        edge.at,
                                     );
                                 }
                                 None => tracing::warn!(

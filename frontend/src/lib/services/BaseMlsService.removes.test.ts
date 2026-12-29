@@ -272,10 +272,12 @@ describe('BaseMlsService - a revoked device of a member who stays, on a key grou
     ]);
     await call('removeMemberDevice', 'kg-1', revoked);
 
-    expect(ctx.delivery.fetchRevokedLeaves).toHaveBeenCalledWith('kg-1', [
-      'bob:web-1',
-      'bob:lost-phone',
-    ]);
+    // No bulk listing handed down: the third argument is absent, the member route is asked.
+    expect(ctx.delivery.fetchRevokedLeaves).toHaveBeenCalledWith(
+      'kg-1',
+      ['bob:web-1', 'bob:lost-phone'],
+      undefined
+    );
     expect(transport.fetch.mock.calls[0][0]).toEqual(scope);
     expect(ctx.delivery.fetchGroupInfo).not.toHaveBeenCalled();
     expect(ctx.stageRemoveMembersByDevice).toHaveBeenCalledWith(

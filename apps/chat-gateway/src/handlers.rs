@@ -774,9 +774,8 @@ async fn handle_socket(
                     conn_key,
                     PRESENCE_TTL_SECS
                 );
-                if crate::presence_push::is_online_edge(was_online) {
-                    crate::presence_push::publish_edge(&mut con, &user_id, true).await;
-                }
+                // The edge is stamped AFTER the write above (`presence_push::edge_clock`).
+                crate::presence_push::publish_online_edge(&mut con, &user_id, was_online).await;
             }
             note_client(&mut con, &conn_key, &client, &usage).await;
 
@@ -844,7 +843,9 @@ async fn handle_socket(
     // hello is queued ahead of every other frame the send task relays; an older gateway sends none,
     // which is how the client knows to keep polling (docs/wiki/services/chat-gateway-presence.md).
     if declared.presence_push {
-        tracing::info!("[presence-push] hello sent to {}:{}", user_id, device_id);
+        // DEBUG: one line per socket connect, and the capability bit is visible to the client as
+        // the hello frame itself; a hello that could not be queued is the warn below.
+        tracing::debug!("[presence-push] hello sent to {}:{}", user_id, device_id);
         if tx.try_send(crate::presence_push::hello_frame()).is_err() {
             tracing::warn!(
                 "[presence-push] hello not queued for {} - the client polls",

@@ -3040,7 +3040,7 @@ export class ChannelService implements OnApplicationBootstrap {
       const groupIds = partial.flatMap((p) => (p.groupRef ? [p.groupRef.groupId] : []));
       let lists = new Map<string, RevokedLeavesListing | 'too-large'>();
       try {
-        lists = await readRevokedLeavesLists(this.internalSecret, groupIds);
+        lists = await readRevokedLeavesLists(this.internalSecret, groupIds, userId);
       } catch (e) {
         // A listing that could not be read is not "nobody revoked": every item of the slice carries
         // none, and the client asks the member route itself.

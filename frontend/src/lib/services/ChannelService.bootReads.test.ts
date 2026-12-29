@@ -407,8 +407,8 @@ describe('ChannelService - the bulk key-group read of a load (audit C5)', () => 
     expect(urls.filter(isBulk)).toHaveLength(0);
 
     const [a, b] = await Promise.all([
-      svc.takePrefetchedKeyGroupRead('w0', 'g-w0'),
-      svc.takePrefetchedKeyGroupRead('w1', 'g-w1'),
+      handle.takeKeyGroupRead('w0', 'g-w0'),
+      handle.takeKeyGroupRead('w1', 'g-w1'),
     ]);
 
     expect(urls.filter(isBulk)).toHaveLength(1);
@@ -426,22 +426,21 @@ describe('ChannelService - the bulk key-group read of a load (audit C5)', () => 
     const { svc, log } = serviceOnNetwork(answerAll);
     const handle = svc.startCommunityBootReads(ids, log);
 
-    expect(await svc.takePrefetchedKeyGroupRead('w0', 'g-other')).toBeNull();
+    expect(await handle.takeKeyGroupRead('w0', 'g-other')).toBeNull();
     expect(log.mock.calls.join(' ')).toContain('read live');
     // The foreign-group entry was consumed too: a second pass reads live.
-    expect(await svc.takePrefetchedKeyGroupRead('w0', 'g-w0')).toBeNull();
-    expect(await svc.takePrefetchedKeyGroupRead('w2', 'g-w2')).toBeNull();
-    expect(await svc.takePrefetchedKeyGroupRead('elsewhere', 'g')).toBeNull();
+    expect(await handle.takeKeyGroupRead('w0', 'g-w0')).toBeNull();
+    expect(await handle.takeKeyGroupRead('w2', 'g-w2')).toBeNull();
+    expect(await handle.takeKeyGroupRead('elsewhere', 'g')).toBeNull();
     handle.release();
   });
 
-  it('a pass of no load, or of a released load, takes nothing and sends nothing', async () => {
+  it('a pass of a released load takes nothing and sends nothing', async () => {
     const { svc, urls, log } = serviceOnNetwork(answerAll);
-    expect(await svc.takePrefetchedKeyGroupRead('w0', 'g-w0')).toBeNull();
     const handle = svc.startCommunityBootReads(ids, log);
     handle.release();
 
-    expect(await svc.takePrefetchedKeyGroupRead('w0', 'g-w0')).toBeNull();
+    expect(await handle.takeKeyGroupRead('w0', 'g-w0')).toBeNull();
     expect(urls.filter(isBulk)).toHaveLength(0);
   });
 
@@ -451,8 +450,8 @@ describe('ChannelService - the bulk key-group read of a load (audit C5)', () => 
     );
     const handle = svc.startCommunityBootReads(ids, log);
 
-    expect(await svc.takePrefetchedKeyGroupRead('w0', 'g-w0')).toBeNull();
-    expect(await svc.takePrefetchedKeyGroupRead('w1', 'g-w1')).toBeNull();
+    expect(await handle.takeKeyGroupRead('w0', 'g-w0')).toBeNull();
+    expect(await handle.takeKeyGroupRead('w1', 'g-w1')).toBeNull();
 
     expect(urls.filter(isBulk)).toHaveLength(1);
     expect(
@@ -461,14 +460,60 @@ describe('ChannelService - the bulk key-group read of a load (audit C5)', () => 
     handle.release();
   });
 
-  it("a newer load replaces the plan and an older load's release never touches it", async () => {
+  it("each load's handle owns its own plan: a newer load never takes the older one's answer", async () => {
     const { svc, urls, log } = serviceOnNetwork(answerAll);
     const older = svc.startCommunityBootReads(ids, log);
     const newer = svc.startCommunityBootReads(ids, log);
     older.release();
 
-    expect(await svc.takePrefetchedKeyGroupRead('w0', 'g-w0')).not.toBeNull();
+    expect(await older.takeKeyGroupRead('w0', 'g-w0')).toBeNull();
+    expect(await newer.takeKeyGroupRead('w0', 'g-w0')).not.toBeNull();
     expect(urls.filter(isBulk)).toHaveLength(1);
     newer.release();
+  });
+
+  it('keeps NO service-wide slot: a removal or departure caller holding only the service cannot take an entry', async () => {
+    const { svc, urls, log } = serviceOnNetwork(answerAll);
+    const handle = svc.startCommunityBootReads(ids, log);
+    await handle.takeKeyGroupRead('w1', 'g-w1');
+    expect(urls.filter(isBulk)).toHaveLength(1);
+
+    // The entry for w0 is fetched and waiting, yet nothing on the service can hand it out.
+    expect((svc as unknown as Record<string, unknown>).takePrefetchedKeyGroupRead).toBeUndefined();
+    expect(Object.values(svc as unknown as Record<string, unknown>)).not.toContain(
+      expect.objectContaining({ entries: expect.anything() })
+    );
+    handle.release();
+  });
+
+  it('remembers an older server for the session: a later load never asks the bulk route again', async () => {
+    const { svc, urls, log } = serviceOnNetwork((url) =>
+      isBulk(url) ? new Response('', { status: 404 }) : Response.json({ items: [] })
+    );
+    const first = svc.startCommunityBootReads(ids, log);
+    expect(await first.takeKeyGroupRead('w0', 'g-w0')).toBeNull();
+    first.release();
+    const second = svc.startCommunityBootReads(ids, log);
+    expect(await second.takeKeyGroupRead('w0', 'g-w0')).toBeNull();
+    second.release();
+
+    expect(urls.filter(isBulk)).toHaveLength(1);
+  });
+
+  it('a dropped link is NOT remembered: the next load asks again', async () => {
+    let calls = 0;
+    const { svc, urls, log } = serviceOnNetwork((url) => {
+      if (!isBulk(url)) return Response.json({ items: [] });
+      calls += 1;
+      return calls === 1 ? new Response('', { status: 503 }) : reads(url);
+    });
+    const first = svc.startCommunityBootReads(ids, log);
+    expect(await first.takeKeyGroupRead('w0', 'g-w0')).toBeNull();
+    first.release();
+    const second = svc.startCommunityBootReads(ids, log);
+    expect(await second.takeKeyGroupRead('w0', 'g-w0')).not.toBeNull();
+    second.release();
+
+    expect(urls.filter(isBulk)).toHaveLength(2);
   });
 });

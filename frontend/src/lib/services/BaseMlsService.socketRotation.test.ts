@@ -32,6 +32,12 @@ vi.mock('$lib/stores/auth', async (importOriginal) => ({
   getToken,
 }));
 
+import {
+  applyPresenceSnapshot,
+  attachPresencePush,
+  presencePushProven,
+  watchUsers,
+} from '$lib/stores/presenceStore';
 import { WebMlsService } from './WebMlsService';
 import { readAbandonedDeviceIds, recordAbandonedDevice } from '$lib/mls-client/abandonedDevices';
 import { DeviceRevokedError } from '$lib/mls-client/mlsDeliveryApi';
@@ -216,6 +222,34 @@ describe('the gateway socket across a device identity rotation', () => {
     await expect(settled).rejects.toThrow(/WebSocket connection failed/);
     await flush();
     expect(reconnect).toHaveBeenCalled();
+  });
+
+  it('a lost or paused gateway socket detaches presence push at once, whoever registered the handler', async () => {
+    const { svc, internals, reconnect } = makeService();
+    svc.onDisconnect(reconnect);
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    await openUnderOldId(svc);
+    attachPresencePush({ send: () => true });
+    expect(presencePushProven()).toBe(false);
+    watchUsers(['bob']);
+    applyPresenceSnapshot({ ok: true, asked: ['bob'], users: { bob: true } });
+    expect(presencePushProven()).toBe(true);
+
+    // The disconnect seam (a failed reopen reports a lost socket through it).
+    await internals.rotateDeviceIdentity('key', 'saved state lost');
+    await flush();
+    FakeSocket.all[1].onerror?.(new Event('error'));
+    await svc.gatewaySocketSettled().catch(() => {});
+    await flush();
+    expect(reconnect).toHaveBeenCalled();
+    expect(presencePushProven()).toBe(false);
+
+    // A pause.
+    attachPresencePush({ send: () => true });
+    applyPresenceSnapshot({ ok: true, asked: ['bob'], users: { bob: true } });
+    expect(presencePushProven()).toBe(true);
+    svc.pauseSocket();
+    expect(presencePushProven()).toBe(false);
   });
 
   it('surfaces a refused token refresh as ITSELF, never as an unauthenticated open', async () => {

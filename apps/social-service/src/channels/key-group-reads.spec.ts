@@ -92,7 +92,7 @@ describe('ChannelService.listKeyGroupReads', () => {
       groupRef: null,
       refusal: { status: 404, code: 'WORKSPACE_HAS_NO_DISTRIBUTION_GROUP' },
     });
-    expect(lists).toHaveBeenCalledWith(expect.anything(), ['g-ok']);
+    expect(lists).toHaveBeenCalledWith(expect.anything(), ['g-ok'], USER);
     expect(error).not.toHaveBeenCalled();
     expect(warn).toHaveBeenCalledTimes(1);
   });

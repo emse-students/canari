@@ -139,23 +139,30 @@ built beside the poll, never in place of it. Charter: principle 3 (attention), 7
 | The bit, from the gateway | `{"type":"gateway.hello","capabilities":["presence-push-1"]}`, queued at admission, only to a socket that declared | `handlers.rs` |
 | Client watch | `{"type":"presence.watch","users":[...],"add"?:true}`: no `add` replaces the set, `add` unites; at most 80 ids per frame (the inbound frame limit is 4 KiB), at most 999 per answer | `presence_push.rs` `handle_watch` |
 | Gateway answer | `{"type":"presence.snapshot","ok":bool,"asked":[...],"users":{id:bool}}`; an asked id absent from `users` is hidden, never offline; `ok:false` = audience or Redis unavailable | same |
-| Edge | `{"type":"presence.edge","userId":"...","online":bool}` to each local watcher of that user | `deliver_edge` |
-| Cross-process bus | Redis channel `presence:edges`, payload `{userId,online}`; every gateway process subscribes | `subscribers.rs` |
+| Edge | `{"type":"presence.edge","userId":"...","online":bool,"at":int}` to each local watcher of that user | `deliver_edge` |
+| Cross-process bus | Redis channel `presence:edges`, payload `{userId,online,at}`; every gateway process subscribes | `subscribers.rs` |
 
 **An edge is a USER's, not a device's.** The online edge is published at connect when no
 `user:online:{user}:*` key existed before this device wrote its own (read before the write); the offline
 edge is published from `leave_session` (every path that retires a session) when no such key is left after
 the leave script. A device leaving while another stays is no edge. Both reads are one `SCAN`
 (`user_is_online`, shared with the poll). **Not an edge:** a key that expires (a crashed process) and a
-refresh after an expiry; the watch re-send below heals both. **A known overlap:** device A leaving while
-device B connects can publish offline after B's connect read A's key as present (so B published nothing); the
-next watch (at most a minute) corrects it. It is a witness of last resort, named here so nobody reads the
-push as exact.
+refresh after an expiry; the watch re-send below heals both. **Edge order is decided at the cause:** each
+edge carries `at`, Redis `TIME` in microseconds, taken AFTER the presence write for an online edge and BEFORE
+the `SCAN` for an offline one (`edge_clock`). An offline edge decided on an empty `SCAN` and published late,
+after the user came back, so carries a stamp below the online edge that overtook it, and the client ignores an
+edge older than the last it applied to that user (`presenceStore.applyPresenceEdge`; an unstamped edge from an
+older gateway is applied as it arrives). Edges are trusted only once push is proven on the socket, and a socket
+that closed or paused detaches push at once (`BaseMlsService`), so presence polls again immediately.
 
 **The same audience as the poll.** A watch asks `PresenceAudience::visible_to` (the poll's own call) and
-stores only the visible ids; the watch is stored BEFORE the snapshot is read, so an edge between the two is
-delivered and may repeat the snapshot. An audience that changes later (someone leaves a community) is
-re-checked by the next watch.
+stores only the visible ids; the watch is set BEFORE the snapshot is read, so an edge between the two is
+delivered and may repeat the snapshot, and it is PUT BACK to its previous value if that read fails (an
+`ok:false` frame stores nothing). **The server enforces the audience itself:** every 60 s
+(`WATCH_RECHECK_SECS`, the client's resync cadence) `recheck_watches` re-asks `visible_to` once per viewer for
+every stored watch and drops the ids no longer visible, with no client frame involved, so a removed or banned
+viewer stops receiving edges within a minute. A viewer whose audience cannot be established that round keeps
+the watch (warned, asked again next round): an audience-service outage must not silence push for everyone.
 
 **The client keeps polling until the gateway proves it pushes.** The hello attaches the socket; the FIRST
 `ok` snapshot proves it; until then the 10 s HTTP poll runs. Proven, the interval sends the watch again every
