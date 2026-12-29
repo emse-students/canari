@@ -248,6 +248,45 @@ describe('startNewConversation names its refusal', () => {
     expect(d.mlsService.deleteGroupOnServer).toHaveBeenCalledWith('g-dm');
   });
 
+  /**
+   * DECISION 2 of the conversation-kind marker: a creation that meets a peer device whose KeyPackage
+   * lacks the capability refuses with a TYPED error and never makes an unmarked group in its place.
+   */
+  it('answers `peer-needs-update` when a peer device cannot join the marked conversation', async () => {
+    const d = dmDeps();
+    d.mlsService.addMembersBulk = vi.fn(async () => ({
+      addedDeviceIds: [],
+      skipped: [{ deviceId: 'peer-dev', reason: 'conversation-kind-unsupported' }],
+      welcome: undefined as never,
+    })) as never;
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+
+    const outcome = await startNewConversation('peer', d.args as never);
+
+    expect(outcome).toEqual({ ok: false, reason: 'peer-needs-update' });
+    // Logged at warning level, nothing delivered, and the group is dropped on both estates.
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('[ADD][KIND]'));
+    expect(d.mlsService.sendWelcome).not.toHaveBeenCalled();
+    expect(d.mlsService.deleteGroupOnServer).toHaveBeenCalledWith('g-dm');
+    // Exactly one group was created: no unmarked one in its place.
+    expect(d.mlsService.createRemoteGroup).toHaveBeenCalledTimes(1);
+    warn.mockRestore();
+  });
+
+  it('does not refuse when only ANOTHER reason skipped the peer device', async () => {
+    const d = dmDeps();
+    d.mlsService.addMembersBulk = vi.fn(async () => ({
+      addedDeviceIds: ['peer-dev'],
+      skipped: [{ deviceId: 'my-old-phone', reason: 'conversation-kind-unsupported' }],
+      welcome: new Uint8Array([1]),
+    })) as never;
+
+    const outcome = await startNewConversation('peer', d.args as never);
+
+    // An OWN device that cannot join is logged by the shared skip report, not a reason to refuse.
+    expect(outcome).toEqual({ ok: true, key: 'g-dm' });
+  });
+
   it('answers with the key of the conversation it opened', async () => {
     const d = dmDeps();
 
@@ -268,6 +307,7 @@ describe('every refusal has a sentence', () => {
     'blocked',
     'block-check-unavailable',
     'peer-has-no-device',
+    'peer-needs-update',
     'follower-tab',
     'creation-failed',
   ];
@@ -275,7 +315,7 @@ describe('every refusal has a sentence', () => {
   it('renders a distinct, non-empty line for each', () => {
     const lines = ALL.map(conversationRefusalMessage);
 
-    expect(lines).toHaveLength(6);
+    expect(lines).toHaveLength(7);
     for (const line of lines) expect(line.trim().length).toBeGreaterThan(0);
     // Two refusals sharing a sentence would tell the member the same thing about different causes.
     expect(new Set(lines).size).toBe(ALL.length);

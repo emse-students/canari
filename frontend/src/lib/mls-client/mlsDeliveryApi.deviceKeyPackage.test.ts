@@ -57,7 +57,7 @@ describe('asking for one device KeyPackage', () => {
     expect(String(fetchFn.mock.calls[1][0])).toMatch(/\/u1\/d1\/key-package$/);
   });
 
-  it.each(['revoked', 'unregistered', 'expired'] as const)(
+  it.each(['revoked', 'unregistered', 'expired', 'kind_unsupported'] as const)(
     'carries the server’s `%s` out of the 404 body',
     async (reason) => {
       const fetchFn = vi.fn().mockResolvedValue(json({ statusCode: 404, reason }, 404));
@@ -172,5 +172,11 @@ describe('refusalRetiresInvitation', () => {
     expect(refusalRetiresInvitation('unregistered')).toBe(true);
     expect(refusalRetiresInvitation('expired')).toBe(true);
     expect(refusalRetiresInvitation('unrecognized')).toBe(false);
+  });
+
+  /** A package held back for the kind capability is not final: the device republishes, so nothing retires. */
+  it('keeps the invitation on `kind_unsupported`, which is known but retires nothing', () => {
+    expect(refusalRetiresInvitation('kind_unsupported')).toBe(false);
+    expect(refusalIsTemporary('kind_unsupported')).toBe(false);
   });
 });

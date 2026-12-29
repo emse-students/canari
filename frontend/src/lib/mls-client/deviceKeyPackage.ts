@@ -29,7 +29,15 @@ export type DeviceKeyPackage = {
  * 404 naming no reason at all is not the delivery service answering and is `unanswered`, not a
  * refusal.
  */
-export type DeviceKeyPackageRefusal = 'revoked' | 'unregistered' | 'expired' | 'unrecognized';
+export type DeviceKeyPackageRefusal =
+  | 'revoked'
+  | 'unregistered'
+  | 'expired'
+  // The server holds the device's package back because it lacks the conversation-kind capability
+  // (`KEY_PACKAGE_KIND_FILTER`). Not final (the device republishes after updating) and retires
+  // nothing: it is not in `RETIRING_REFUSALS`.
+  | 'kind_unsupported'
+  | 'unrecognized';
 
 /**
  * The refusals that retire a pending invitation - an ALLOWLIST, because retiring is destructive.

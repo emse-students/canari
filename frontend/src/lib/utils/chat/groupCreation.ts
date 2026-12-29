@@ -1,5 +1,5 @@
 import { Log } from '$lib/utils/Log';
-import { directKind } from '$lib/mls-client/conversationKind';
+import { ConversationKindUnsupportedError, directKind } from '$lib/mls-client/conversationKind';
 import { swallowed } from '$lib/utils/swallowed';
 import type { DelegationRefusal } from '$lib/utils/chat/tabCommitDelegation';
 import type { IMlsService } from '$lib/mlsService';
@@ -111,6 +111,12 @@ export type ConversationRefusal =
   /** The peer has never signed in, so there is no KeyPackage to add and no group to build. */
   | 'peer-has-no-device'
   /**
+   * A device of the peer runs a build that cannot join a conversation that says what it is (its
+   * KeyPackage lacks the conversation-kind capability). Nothing was written; the creation is offered
+   * again once they update, and no unmarked conversation is made in its place.
+   */
+  | 'peer-needs-update'
+  /**
    * This tab cannot have the creation done: the tab that runs the device's MLS state is signed in to
    * another account, or this engine cannot hand it over (`tabCommitDelegation.ts`, `not-delegable`),
    * or this tab lost the lead between reading its role and committing (`FollowerTabCommitError`).
@@ -144,6 +150,7 @@ export type ConversationRefusal =
  * The refusal a creation's failure is reported as - read from the error's TYPE, never its text.
  */
 function creationRefusal(e: unknown): ConversationRefusal {
+  if (e instanceof ConversationKindUnsupportedError) return 'peer-needs-update';
   return e instanceof FollowerTabCommitError ? 'follower-tab' : 'creation-failed';
 }
 
@@ -1699,6 +1706,26 @@ async function performDirectAdd(
     const bulk = raced;
     log(`[ADD] ${bulk.addedDeviceIds.length} device(s), welcome=${!!bulk.welcome}`);
     warnSkippedKeyPackages(bulk.skipped, groupId, '[ADD]', log);
+
+    // A MARKED CONVERSATION NEVER LOSES ITS PEER'S DEVICE TO A SKIP, AND NEVER BECOMES UNMARKED TO FIT
+    // IT: when a device of the peer was left out for lacking the conversation-kind capability, the
+    // creation refuses with a typed error (decision 2 of the marker design) and the caller's catch
+    // drops the group on both estates. Only reachable once the gate is open (no group is marked
+    // before), and the server's filter normally keeps such a package from being served at all.
+    const unsupported = bulk.skipped
+      .filter(
+        (s) => s.reason === 'conversation-kind-unsupported' && contactDeviceIds.has(s.deviceId)
+      )
+      .map((s) => s.deviceId);
+    if (unsupported.length > 0) {
+      log(
+        `[ADD] REFUSED: ${unsupported.length} device(s) of ${contact} cannot join a marked conversation (KeyPackage lacks the capability) - not creating an unmarked one in its place`
+      );
+      console.warn(
+        `[ADD][KIND] ${unsupported.length} peer device(s) lack the conversation-kind capability on ${groupId}`
+      );
+      throw new ConversationKindUnsupportedError(groupId, unsupported);
+    }
 
     // registerMember is user-level (upsert GroupMember): one call per userId is enough.
     // Calling once per device generates N-1 redundant transactions for a multi-device user.

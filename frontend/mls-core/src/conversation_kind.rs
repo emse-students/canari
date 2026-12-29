@@ -474,6 +474,7 @@ impl crate::MlsManager {
 mod tests {
     use super::*;
     use crate::MlsManager;
+    use crate::SkippedKeyPackageReason;
     use openmls::prelude::*;
     use tls_codec::Deserialize as _;
 
@@ -1197,6 +1198,54 @@ mod tests {
             .unwrap();
         let old = bob.build_key_package_with(false, false).unwrap().public;
         assert!(alice.add_members_bulk(gid, &[&old[..]]).is_err());
+    }
+
+    /// A marked group leaves an old-style package out with a TYPED reason and still adds the current
+    /// ones in the same commit (openmls would refuse the whole Add otherwise); no group is made
+    /// unmarked to fit it.
+    #[test]
+    fn a_marked_group_skips_an_old_style_package_with_a_typed_reason() {
+        let mut alice = device("alice");
+        let bob_old = device("bob-old");
+        let carol = device("carol-new");
+        let gid = "g-typed-skip";
+        alice
+            .create_group_gated(gid.to_string(), true, Some(&direct("alice", "carol-new")))
+            .unwrap();
+        let old = bob_old.build_key_package_with(false, false).unwrap().public;
+        let new = carol.generate_key_package().unwrap();
+        let (_, _, added, skipped) = alice
+            .add_members_bulk(gid, &[&old[..], &new[..]])
+            .expect("the current package is still added");
+        assert_eq!(added, vec![1]);
+        assert_eq!(skipped.len(), 1);
+        assert_eq!(skipped[0].index, 0);
+        assert_eq!(
+            skipped[0].reason,
+            SkippedKeyPackageReason::ConversationKindUnsupported
+        );
+        assert_eq!(skipped[0].reason.as_str(), "conversation-kind-unsupported");
+        assert_eq!(
+            kind_of(&alice, gid),
+            ConversationKindReading::Marked(direct("alice", "carol-new"))
+        );
+    }
+
+    /// INERT WHILE SHUT: an unmarked group (every group while the gate is shut) judges nobody on the
+    /// capability, so the old-style package is added and nothing is skipped.
+    #[test]
+    fn an_unmarked_group_never_skips_on_the_conversation_kind() {
+        let mut alice = device("alice");
+        let bob_old = device("bob-old");
+        let gid = "g-shut";
+        alice
+            .create_group_gated(gid.to_string(), false, Some(&direct("alice", "bob-old")))
+            .unwrap();
+        assert_eq!(kind_of(&alice, gid), ConversationKindReading::Absent);
+        let old = bob_old.build_key_package_with(false, false).unwrap().public;
+        let (_, _, added, skipped) = alice.add_members_bulk(gid, &[&old[..]]).expect("added");
+        assert_eq!(added, vec![0]);
+        assert!(skipped.is_empty());
     }
 
     /// Absence is LEGACY, not "group": an unmarked group reads `Absent`, an unknown group errors, and

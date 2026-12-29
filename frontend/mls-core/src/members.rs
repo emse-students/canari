@@ -717,6 +717,15 @@ impl MlsManager {
         // Each carries its typed reason, classified HERE - the only place the openmls error exists.
         let mut skipped: Vec<SkippedKeyPackage> = Vec::new();
         let mut any_already_member = false;
+        // A MARKED GROUP (its signed context carries the conversation kind) admits only leaves that
+        // list the type: openmls refuses the WHOLE Add otherwise, and an untyped refusal would drop
+        // the commit for every other device in it. Read once; an unmarked group (every group while
+        // `CONVERSATION_KIND_MARKER_OPEN` is shut) is never judged on it.
+        let group_is_marked = !matches!(
+            crate::conversation_kind::read_conversation_kind(group.extensions()),
+            crate::conversation_kind::ConversationKindReading::Absent
+        );
+        log::debug!("stage_add: group_is_marked={group_is_marked}"); // log-safe: a boolean
         for (idx, kp_bytes) in key_packages_bytes.iter().enumerate() {
             let kp = match KeyPackageIn::tls_deserialize(&mut &kp_bytes[..]) {
                 Ok(kp_in) => match kp_in.validate(self.provider.crypto(), ProtocolVersion::Mls10) {
@@ -757,6 +766,22 @@ impl MlsManager {
                 skipped.push(SkippedKeyPackage {
                     index: idx as u32,
                     reason,
+                });
+                continue;
+            }
+
+            if group_is_marked
+                && !crate::conversation_kind::capabilities_list_kind(kp.leaf_node().capabilities())
+            {
+                // A typed skip, never a silent one and never an unmarked group in its place: the
+                // caller reads the reason (a DM creation refuses, an invitation names the device).
+                log::warn!(
+                    "Skipping KeyPackage at index {idx}: it does not list the conversation-kind \
+                     capability and the group is marked"
+                ); // log-safe: an index, no identity
+                skipped.push(SkippedKeyPackage {
+                    index: idx as u32,
+                    reason: SkippedKeyPackageReason::ConversationKindUnsupported,
                 });
                 continue;
             }

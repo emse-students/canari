@@ -310,6 +310,9 @@ services:
       # The key-group shared-payload WRITER (migration 034). A literal of env-manifest.tsv: false
       # until a release AFTER the one shipping its readers. Neither true nor false: no boot.
       QUEUED_PAYLOAD_SHARED_WRITES: ${QUEUED_PAYLOAD_SHARED_WRITES:-false}
+      # The key-package kind FILTER (decision 2 of the conversation-kind marker). A literal of
+      # env-manifest.tsv: false until the client gate opens. Neither true nor false: no boot.
+      KEY_PACKAGE_KIND_FILTER: ${KEY_PACKAGE_KIND_FILTER:-false}
       TURN_URL: ${TURN_URL:-}
       TURN_USERNAME: ${TURN_USERNAME:-}
       TURN_CREDENTIAL: ${TURN_CREDENTIAL:-}

@@ -615,6 +615,12 @@ pub enum SkippedKeyPackageReason {
     /// The package names the right device, under a signature key this device has NOT pinned for it
     /// (`crate::device_trust`). Nothing today can prove such a change legitimate, so it is refused.
     SignatureKeyChanged,
+    /// The group is MARKED (its signed context carries the conversation kind, 0xF1CA) and the
+    /// package's leaf capabilities do not list that type: openmls would refuse the whole Add, so the
+    /// package is left out and TYPED instead (`conversation_kind.rs`). A device that is not yet on
+    /// the build advertising the capability; it is added once it republishes. Never reached while
+    /// `CONVERSATION_KIND_MARKER_OPEN` is shut, because no group is marked.
+    ConversationKindUnsupported,
 }
 
 impl SkippedKeyPackageReason {
@@ -631,6 +637,7 @@ impl SkippedKeyPackageReason {
             Self::Internal => "internal",
             Self::IdentityMismatch => "identity-mismatch",
             Self::SignatureKeyChanged => "signature-key-changed",
+            Self::ConversationKindUnsupported => "conversation-kind-unsupported",
         }
     }
 

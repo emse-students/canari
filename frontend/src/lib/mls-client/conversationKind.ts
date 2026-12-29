@@ -18,6 +18,26 @@ export function isKindRewriteError(e: unknown): boolean {
   return String(e).includes(KIND_REWRITE_TOKEN);
 }
 
+/**
+ * A MARKED conversation (its signed context names its kind) could not take a device in because the
+ * device's KeyPackage does not list the capability (`SkippedKeyPackageReason` wire name
+ * `conversation-kind-unsupported`). The TYPED refusal of decision 2 of
+ * `docs/wiki/backlog.d/dm-marker-signed-in-the-group-context.md`: a creation that meets one ends here,
+ * logged at warning level, and NEVER becomes an unmarked group in its place. Classified from the
+ * engine's skip reason at the throw, never from a message.
+ */
+export class ConversationKindUnsupportedError extends Error {
+  constructor(
+    readonly groupId: string,
+    readonly deviceIds: readonly string[]
+  ) {
+    super(
+      `${deviceIds.length} device(s) of the conversation's peer cannot join the marked conversation ${groupId.slice(0, 8)}: their KeyPackage lacks the conversation-kind capability`
+    );
+    this.name = 'ConversationKindUnsupportedError';
+  }
+}
+
 export type ConversationKindSpec = { kind: 'group' } | { kind: 'direct'; users: [string, string] };
 
 /**
