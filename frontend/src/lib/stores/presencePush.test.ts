@@ -256,3 +256,17 @@ describe('presence push frames', () => {
     unwatchUsers(['bob']);
   });
 });
+
+describe('a server-supplied id is data, never a property write', () => {
+  it('keeps a "__proto__" id out of the prototype and an unknown frame type log-safe', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    handlePresencePushFrame({ type: 'weird\nforged line' }, () => true);
+    expect(warn.mock.calls[0]?.[0]).not.toMatch(/\n/);
+    warn.mockRestore();
+    handlePresencePushFrame(
+      { type: 'presence.edge', userId: '__proto__', online: true },
+      () => true
+    );
+    expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+  });
+});

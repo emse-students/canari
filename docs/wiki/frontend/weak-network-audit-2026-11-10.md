@@ -292,44 +292,14 @@ Also fixed in `requestGate.ts`: a needless spread (`unicorn/no-useless-spread`) 
 
 ### 3.10 BUILT (2026-12-29) - C5: the key-group reads of a cold boot are one request
 
-(Decision, lead, reversible, [2026-12-29](../decisions/2026-12-29/slow-links-c5-bulk-key-group-read.md).)
-`GET /api/channels/workspaces/key-group-reads?ids=` answers, per community, `{ groupRef, members,
-revokedLeaves, revokedLeavesTooLarge, refusal }`: the key group's id and epochs (never its GroupInfo, which
-is the capability to external-join), the roster exactly as `workspaces/:id/members` serves it, and the
-revocation listing exactly as `GET mls/groups/:id/revoked-leaves` serves it (social-service asks chat-delivery's
-internal `POST mls/revoked-leaves-lists` once per slice; one reader, `readRevokedLeavesListing`, sits behind the
-member route and the internal one). Each item is its own verdict, as in `boot-reads`.
-
-**What it replaces, and what it does not.** A roster pass read `members` then `revoked-leaves` (two serial
-levels, per community). It does NOT replace the join's read of the reference (it carries this device's seat and
-stays after MLS is ready, the GRP-4 order) or `key-group-versions` (a converged resume still skips the pass and so
-asks nothing). **It is asked by the first pass that runs**, never when the load starts: a resume whose
-communities all skip sends none, and one request then covers every community of the load
-(`CommunityBootReads.takeKeyGroupRead`: the plan lives in the load's own handle, cleared by its release).
-**NO SERVICE-WIDE SLOT** (deep review of #5528): the walk hands the handle's reader to ITS OWN roster pass
-(`ensureCommunityDistributionGroup` -> `reconcileDistributionGroupRosterReported(..., takeBulk)`) and nowhere
-else, so a removal (`commitRemoval`) or a departure (`departureCommitter`) pass has no bulk source and always
-reads live - a member who left during the load walk is read from the live roster, never from the t0 answer. The
-roster lane never lets a caller without a source share a waiting pass that carries one. A 404 is remembered for
-the session (`keyGroupReadsUnsupported`): an old server costs one round trip, not one per load. The route is
-throttled per user (`KEY_GROUP_READS_PER_MINUTE`), and chat-delivery gates each group like the member route
-(`userId` admitted by an active device row; a group it is not admitted to carries no `held`).
-
-**A bulk answer settles only "nothing to do".** It is read before the pass's own tree read, so it can be older
-than a live read: a member admitted since would read as a stray. `reconcileOnce` therefore confirms every
-destructive outcome (a stray user or a revoked leaf) by running the pass again on the live routes, past the
-session's revocation-answer cache, and those decide exactly as before the route existed. A stale answer can only
-MISS a removal, and only in the load's own walk: the departure committer's live pass catches it. A key group whose id is not the one this device holds, a refused
-item, a failed request (a 404 included) and a listing past the server's row bound all leave the pass on its own
-routes. The client parses a carried listing with the GET's own parser (`parseRevokedLeavesListing`); one that does
-not parse is warned and the GET is asked, never read as "none revoked".
-
-Legacy: [legacy-compatibility](../legacy-compatibility.md#2027-02-15---the-three-per-community-key-group-reads-for-a-server-without-key-group-reads-2026-12-29).
-Tests: `key-group-reads.spec.ts` and `internal.controller.revoked-leaves-lists.spec.ts` (server; the listing equals the
-member route's), `ChannelService.bootReads.test.ts` (one request on demand, once per entry, null on every refusal),
-`rosterReconcile.test.ts` (confirmation on the live routes, with the mutation that removes it failing two tests),
-`mlsDeliveryApi.revokedLeaves.test.ts`. **C4** is closed, not built: it would save 2 RTT per boot inside MLS
-key-package code, and the examination of 2026-12-27 found it does not fit (the count is needed before the mint).
+(Decision, lead, reversible, [2026-12-29](../decisions/2026-12-29/slow-links-c5-bulk-key-group-read.md): the
+mechanism, what it replaces and what it does not, the stale-answer rule, the shim and the tests are there.)
+`GET /api/channels/workspaces/key-group-reads?ids=` answers per community the key group's id and epochs, the roster
+and the revocation listing, each item its own verdict. It is asked by the first roster pass that runs (one request
+for every community of the load), and it settles only "nothing to do": every destructive outcome is confirmed on the
+live routes. Legacy: [legacy-compatibility](../legacy-compatibility.md#2027-02-15---the-per-community-key-group-reads-for-a-server-without-key-group-reads-2026-12-29).
+**C4** is closed, not built: it would save 2 RTT per boot inside MLS key-package code, and the examination of
+2026-12-27 found it does not fit (the count is needed before the mint).
 
 ## 4. The lead's field evidence (owner's Android `1.6.9` log, production nginx), read against the code
 

@@ -155,6 +155,10 @@ edge older than the last it applied to that user (`presenceStore.applyPresenceEd
 older gateway is applied as it arrives). Edges are trusted only once push is proven on the socket, and a socket
 that closed or paused detaches push at once (`BaseMlsService`), so presence polls again immediately.
 
+**Where frames land (2026-12-29).** The service runs in a worker (`mlsHost.sharedworker.ts`), whose import graph must never reach a rune store, so the
+socket code talks to `presenceSink.ts` (no page imports) and `presenceStore.ts` registers itself there when the PAGE loads it. In a context with no registered store a
+push frame is dropped with a debug line and the poll keeps answering; forwarding a worker's frames to the page is not built.
+
 **The same audience as the poll.** A watch asks `PresenceAudience::visible_to` (the poll's own call) and
 stores only the visible ids; the watch is set BEFORE the snapshot is read, so an edge between the two is
 delivered and may repeat the snapshot, and it is PUT BACK to its previous value if that read fails (an

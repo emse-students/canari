@@ -1,11 +1,7 @@
 import { PRESENCE_PUSH_CAPABILITY } from '$lib/mls-client/frameDelivery';
 import { Log } from '$lib/utils/Log';
-import {
-  applyPresenceEdge,
-  applyPresenceSnapshot,
-  attachPresencePush,
-  detachPresencePush,
-} from './presenceStore';
+import { sanitizeForLog } from '$lib/utils/logSanitize';
+import { detachPresencePush, presenceSink } from './presenceSink';
 
 /**
  * The gateway's presence push frames, routed to {@link presenceStore} (2026-12-29,
@@ -30,6 +26,8 @@ export function handlePresencePushFrame(
   send: (frame: string) => boolean | Promise<boolean>
 ): void {
   const type = typeof msg.type === 'string' ? msg.type : '';
+  const sink = presenceSink();
+  if (!sink) return;
   if (type === 'gateway.hello') {
     const caps = Array.isArray(msg.capabilities) ? msg.capabilities : [];
     if (!caps.includes(PRESENCE_PUSH_CAPABILITY)) {
@@ -37,7 +35,7 @@ export function handlePresencePushFrame(
       detachPresencePush('the hello did not name the capability');
       return;
     }
-    attachPresencePush({ send });
+    sink.attach({ send });
     return;
   }
   if (type === 'presence.snapshot') {
@@ -47,7 +45,7 @@ export function handlePresencePushFrame(
       console.warn('[presence] a malformed snapshot was ignored');
       return;
     }
-    applyPresenceSnapshot({
+    sink.applySnapshot({
       ok: msg.ok,
       asked: Array.isArray(asked) ? asked.filter((v): v is string => typeof v === 'string') : [],
       users: users as Record<string, boolean>,
@@ -59,8 +57,8 @@ export function handlePresencePushFrame(
       console.warn('[presence] a malformed edge was ignored');
       return;
     }
-    applyPresenceEdge(msg.userId, msg.online, typeof msg.at === 'number' ? msg.at : undefined);
+    sink.applyEdge(msg.userId, msg.online, typeof msg.at === 'number' ? msg.at : undefined);
     return;
   }
-  console.warn(`[presence] unhandled push frame type "${type}"`);
+  console.warn(`[presence] unhandled push frame type "${sanitizeForLog(type)}"`);
 }

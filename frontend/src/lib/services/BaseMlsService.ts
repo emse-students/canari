@@ -2,7 +2,7 @@ import type { GraineSignatureEngine } from '$lib/crypto/graineV2';
 import type { HistorySealEngine } from '$lib/crypto/historySeal';
 import { DeliveryRefusal } from '$lib/mls-client/mlsDeliveryHttp';
 import { reportMlsSessionLost } from '$lib/mls-client/mlsSessionLoss';
-import { detachPresencePush } from '$lib/stores/presenceStore';
+import { detachPresencePush } from '$lib/stores/presenceSink';
 import {
   clearEnrolmentMark,
   isEnrolmentPending,

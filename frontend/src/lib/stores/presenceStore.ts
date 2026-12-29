@@ -3,6 +3,7 @@ import { serverPresencePost } from '$lib/stores/appVersionCheck.svelte';
 import { apiFetch } from '$lib/utils/apiFetch';
 import { gatewayUrl } from '$lib/utils/apiUrl';
 import { createPausableInterval } from '$lib/utils/backgroundPausableInterval';
+import { registerPresenceSink } from './presenceSink';
 import { Log } from '$lib/utils/Log';
 import { isTransportFailure } from '$lib/utils/transportFailure';
 import { isSessionEnded } from '$lib/utils/tokenVerdict';
@@ -281,9 +282,12 @@ function applyAnswer(data: Record<string, boolean>, asked: readonly string[]): v
     hidden = asked.filter((k) => !(k in data) && k in prev);
     const hasChange = hidden.length > 0 || Object.keys(data).some((k) => prev[k] !== data[k]);
     if (!hasChange) return prev;
-    const next = { ...prev, ...data };
-    for (const k of hidden) delete next[k];
-    return next;
+    // Built with fromEntries (define semantics), never by writing a server-supplied id as a
+    // property key: an id like "__proto__" must stay data (CodeQL js/remote-property-injection).
+    const hiddenIds = new Set(hidden);
+    return Object.fromEntries(
+      Object.entries({ ...prev, ...data }).filter(([k]) => !hiddenIds.has(k))
+    );
   });
   if (hidden.length > 0) Log.d('presence', `${hidden.length} watched user(s) no longer visible`);
   if (cameOnline.length > 0) notifyCameOnline(cameOnline);
@@ -306,10 +310,10 @@ export const PUSH_RESYNC_TICKS = 6;
  * The most ids one `presence.watch` frame carries: the gateway refuses an inbound frame over 4 KiB
  * and ends the socket, and an id is ~40 bytes with its quotes and comma.
  */
-export const PRESENCE_IDS_PER_WATCH_FRAME = 80;
+const PRESENCE_IDS_PER_WATCH_FRAME = 80;
 
 /** What the store needs of the socket that said it pushes. */
-export interface PresencePushPort {
+interface PresencePushPort {
   /** Sends one frame; `false` (or a rejection) when the socket cannot carry it. */
   send(frame: string): boolean | Promise<boolean>;
 }
@@ -503,3 +507,12 @@ export function resetPresenceForTests(): void {
     _destroyInterval = null;
   }
 }
+
+// The page's store is the receiver of the gateway's push frames (see presenceSink.ts: the service
+// runs in a worker that must not import this module).
+registerPresenceSink({
+  attach: attachPresencePush,
+  detach: detachPresencePush,
+  applySnapshot: applyPresenceSnapshot,
+  applyEdge: applyPresenceEdge,
+});

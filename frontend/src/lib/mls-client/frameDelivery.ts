@@ -121,7 +121,7 @@ export const JOIN_ASK_CAPABILITY = 'join-ask-1';
 export const PRESENCE_PUSH_CAPABILITY = 'presence-push-1';
 
 /** Every capability this build declares on its socket, comma-separated as `caps=` carries them. */
-export const SOCKET_CAPABILITIES = [
+const SOCKET_CAPABILITIES = [
   ADDRESSED_HISTORY_CAPABILITY,
   JOIN_ASK_CAPABILITY,
   PRESENCE_PUSH_CAPABILITY,

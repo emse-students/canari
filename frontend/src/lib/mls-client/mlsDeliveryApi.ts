@@ -4512,7 +4512,7 @@ export interface RevokedLeavesListingWire {
  * the same bytes differently. THROWS on a body that is not a listing, or a `revoked` entry that
  * names no device (skipping it would read as "not revoked").
  */
-export function parseRevokedLeavesListing(
+function parseRevokedLeavesListing(
   groupId: string,
   data: RevokedLeavesListingWire
 ): { revoked: Set<string>; held: Set<string> } {

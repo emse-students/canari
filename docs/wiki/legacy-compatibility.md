@@ -2264,33 +2264,10 @@ a reading of that line on a given estate names the skew.
 
 **Removal.** Delete the `catch` of `getAssociationPageBySlug` and its test `associationPage.legacy404.test.ts`.
 
-## No date yet - the 10 s presence poll for a gateway without presence push (2026-12-29)
+## No date yet - the 10 s presence poll without presence push (2026-12-29)
 
-**What it humours:** a gateway that predates `presence-push-1` ignores the capability, sends no
-`gateway.hello`, and understands no `presence.watch`. A client that declared it simply never sees the hello,
-so `presenceStore` keeps its 10 s `POST /api/presence` poll, exactly as before (an older CLIENT never declares it,
-so the gateway sends it nothing). Nothing is logged per poll; the store says once per socket that push attached.
+A gateway without `presence-push-1` sends no hello: the poll stays. **Retired when** both gateways serve it. [Detail](services/chat-gateway-presence.md).
 
-**Retired when** every estate's gateway serves the hello (read: a socket's `caps=presence-push-1` answered by
-`gateway.hello` on production and dev) and one stable has shipped with the client.
+## 2027-02-15 - the per-community key-group reads, for a server without `key-group-reads` (2026-12-29)
 
-**Removal.** Keep the poll as the fallback it is (it also answers `ok:false` snapshots and a watchlist over 999
-ids); what goes is only the idea that its absence is a legacy: delete this section and the "polling until proven"
-branch of `presenceTick` only if the push is ever made the sole path, which needs the TTL-expiry edge first.
-
-## 2027-02-15 - the three per-community key-group reads, for a server without `key-group-reads` (2026-12-29)
-
-**Site:** `ChannelService.takePlannedKeyGroupRead` / `readKeyGroupReads` (`frontend/src/lib/services/ChannelService.ts`)
-and the live branch of `reconcileOnce` (`frontend/src/lib/utils/graine/rosterReconcile.ts`).
-**What it humours:** a client carrying the bulk key-group read asks `GET /api/channels/workspaces/key-group-reads`
-once per load, at the first roster pass that actually runs; a server older than the route answers 404, the client
-logs `[KEY_GROUP_READS] warn: ... each pass reads its own routes` once and remembers the 404 for the session (no later load asks), and every pass reads
-`members` and `revoked-leaves` on its own routes, as it did before. A delivery service older than
-`POST internal/mls/revoked-leaves-lists` makes social-service carry `revokedLeaves: null`
-(warned in its log), so the pass asks the member route's `GET`. An older CLIENT never asks the route and needs
-nothing ([weak-network-audit 3.10](frontend/weak-network-audit-2026-11-10.md#310-built-2026-12-29---c5-the-key-group-reads-of-a-cold-boot-are-one-request)).
-**Retired when** one stable has shipped with the route and both estates serve it (`GET .../key-group-reads?ids=x`
-answers 200 or a per-item refusal on production and dev); the date above is the earliest day to look.
-**Removal.** Delete the 404 wording of the warn (the branch itself stays: it is the failed-request path every
-client needs) and this entry. The live-confirmation branch of `reconcileOnce` is NOT a shim: it is the rule that no
-removal is decided from a bulk answer, and it stays.
+An older server (404) makes each pass read its own routes. **Retired when** one stable shipped with the route; drop this entry, never the live confirmation in `reconcileOnce`. [Detail](decisions/2026-12-29/slow-links-c5-bulk-key-group-read.md#the-shim-in-full).
