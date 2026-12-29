@@ -1,7 +1,7 @@
 <script lang="ts">
   import InfoTip from '$lib/components/ui/InfoTip.svelte';
   import { onDestroy } from 'svelte';
-  import { LogOut, RefreshCw, ShieldAlert } from '@lucide/svelte';
+  import { Info, LogOut, RefreshCw, ShieldAlert } from '@lucide/svelte';
   import PageContainer from '$lib/components/layout/PageContainer.svelte';
   import PageHeader from '$lib/components/layout/PageHeader.svelte';
   import Button from '$lib/components/ui/Button.svelte';
@@ -129,6 +129,16 @@
       >
         <ShieldAlert size={18} class="text-red-err mt-0.5 shrink-0" />
         <p class="text-text-main">{m.vss_forked()}</p>
+      </div>
+    {/if}
+
+    {#if dossier.tailCut}
+      <div
+        class="border-cn-border bg-cn-surface text-text-muted mb-4 flex items-start gap-3 rounded-2xl border px-4 py-3 text-sm"
+        role="status"
+      >
+        <Info size={18} class="mt-0.5 shrink-0" />
+        <p>{m.vss_tail_cut()}</p>
       </div>
     {/if}
 

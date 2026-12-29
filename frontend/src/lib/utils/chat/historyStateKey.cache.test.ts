@@ -16,6 +16,7 @@ import {
   historyStateKey,
   invalidateHistoryStateKey,
   invalidateAllHistoryStateKeys,
+  cachedHistoryStateKeyWithInputs,
 } from './historyStateKey';
 
 const GROUP = 'g1';
@@ -143,5 +144,50 @@ describe('invalidation', () => {
 
   it('is harmless on a conversation that was never cached', () => {
     expect(() => invalidateHistoryStateKey('never-seen')).not.toThrow();
+  });
+});
+
+describe('the inputs a state key was folded from (named on a mismatch, 1.8.3 log)', () => {
+  it('counts what the key folds in, and nothing that identifies a message', async () => {
+    const rows = [
+      msg('m1'),
+      msg('m2', { isDeleted: true }),
+      msg('m3', { isEdited: true, editedAt: T + 5 }),
+      msg('m4', {
+        reactions: [
+          { userId: 'a', emoji: 'x', at: 1 },
+          { userId: 'b', emoji: 'y', at: 2, removed: true },
+        ],
+      } as Partial<StoredMessage>),
+      msg('m1'),
+    ];
+    const got = await cachedHistoryStateKeyWithInputs(GROUP, 0, loader(rows));
+    expect(got?.inputs).toBe('n=4 deleted=1 edited=1 reacted=1 (standing 1, removed 1) windows=0');
+    expect(got?.inputs).not.toContain('m1');
+  });
+
+  it('differs between two stores whose keys differ by a mutation the diff never compares', async () => {
+    const plain = await cachedHistoryStateKeyWithInputs(GROUP, 0, loader([msg('m1'), msg('m2')]));
+    invalidateHistoryStateKey(GROUP);
+    const marked = await cachedHistoryStateKeyWithInputs(
+      GROUP,
+      0,
+      loader([msg('m1'), msg('m2', { isDeleted: true })])
+    );
+    expect(marked?.inputs).not.toBe(plain?.inputs);
+    expect(marked?.key).not.toBe(plain?.key);
+  });
+
+  it('returns the inputs of the window the key was asked for, never another cached one', async () => {
+    const rows = [msg('old', { timestamp: T - 1000 }), msg('new', { timestamp: T })];
+    const wide = await cachedHistoryStateKeyWithInputs(GROUP, 0, loader(rows));
+    const narrow = await cachedHistoryStateKeyWithInputs(GROUP, T, loader(rows));
+    expect(wide?.inputs).toContain('n=2');
+    expect(narrow?.inputs).toContain('n=1');
+    expect(narrow?.key).toBe(await historyStateKey(rows, T));
+  });
+
+  it('is null for an unreadable store', async () => {
+    expect(await cachedHistoryStateKeyWithInputs('never-seen', 0, loader(null))).toBeNull();
   });
 });

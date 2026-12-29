@@ -172,8 +172,8 @@ What each former reader became:
 | The dev seed (`tools/dev-seed`) | Writes neither the table nor the column any more |
 | The public API, search, the exports, the portail | Never read it - nothing to change |
 
-The table and the column stay in the schema until a later migration drops them, once a stable that no
-longer reads them is the oldest one served ([backlog](backlog.d/held-migrations-and-dead-schema.md#p3---drop-association_categories-and-associationscategoryid-left-in-the-schema-by-migration-147)).
+The table and the column are dropped by held social-service migration `264` (with `association_logo_url_rewrites`): nothing reads them
+and `prod-released` maps neither ([backlog](backlog.d/held-migrations-and-dead-schema.md)).
 
 ### 2. Poster project (persisted layout)
 

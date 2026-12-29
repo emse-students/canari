@@ -1965,7 +1965,12 @@ export class MlsDeliveryApi {
       if (typeof raw !== 'string' || raw.length === 0) {
         return { kind: 'unanswered', detail: 'a 404 with no reason in it' };
       }
-      if (raw === 'revoked' || raw === 'unregistered' || raw === 'expired') {
+      if (
+        raw === 'revoked' ||
+        raw === 'unregistered' ||
+        raw === 'expired' ||
+        raw === 'lacks_conversation_kind'
+      ) {
         return { kind: 'none', reason: raw };
       }
       const shown = sanitizeForLog(raw.slice(0, 40));

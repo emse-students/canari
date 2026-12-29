@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { Download, Eye, FileText, Scale, Send } from '@lucide/svelte';
+  import { Download, Eye, FileText, Lock, Scale, Send } from '@lucide/svelte';
   import Button from '$lib/components/ui/Button.svelte';
   import {
     getClientAppVersion,
@@ -158,6 +158,16 @@
       >
         <Scale size={16} />
         {m.settings_principles_label()}
+      </Button>
+      <!-- A calm entry to the plain-language encryption guide (owner, 2026-11-19): a link, never a prompt. -->
+      <Button
+        variant="secondary"
+        href="/settings/chiffrement"
+        aria-label={m.settings_encryption_guide_aria()}
+        data-encryption-guide-link
+      >
+        <Lock size={16} />
+        {m.settings_encryption_guide_label()}
       </Button>
       <!-- A calm second entry: what the server can and cannot read. Never a banner or a prompt. -->
       <Button
