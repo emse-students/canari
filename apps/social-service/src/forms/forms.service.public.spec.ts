@@ -209,14 +209,12 @@ describe('FormsService - public forms', () => {
           'maxSeatsPerAnswer',
           'opensAt',
           'paymentsPaused',
-          'pricing',
-          'productGridPrices',
           'title',
           'windowState',
         ].sort()
       );
-      expect(form).toMatchObject({ basePrice: 1200, allowCashPayment: true, pricing: null });
-      // A guest has no cursus: one slice, the same one the legacy fields carry.
+      expect(form).toMatchObject({ basePrice: 1200, allowCashPayment: true });
+      // A guest has no cursus: one slice.
       expect(form.cursusSlices).toEqual([{ pricing: null, productGridPrices: {} }]);
     });
 
@@ -269,8 +267,11 @@ describe('FormsService - public forms', () => {
           },
         }),
       });
-      const { pricing } = await service.getPublic('f1');
-      expect(pricing).toMatchObject({ cells: { veg: 1000, _others: 1500 }, appliedLabels: [] });
+      const { cursusSlices } = await service.getPublic('f1');
+      expect(cursusSlices[0].pricing).toMatchObject({
+        cells: { veg: 1000, _others: 1500 },
+        appliedLabels: [],
+      });
     });
 
     it('reports a form that is not public as absent', async () => {

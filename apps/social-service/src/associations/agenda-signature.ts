@@ -13,32 +13,19 @@ import { associationRefusal } from '../common/association-refusal-codes';
  * `agenda_subscriptions` (migration 173), and the feed it opens is the holder's own signed-in agenda,
  * re-read at every poll. Deleting the row revokes the link; the account erasure deletes it too.
  *
- * THE LEGACY SELECTION LINK (D40 amended 2026-10-06, a dated shim - docs/wiki/legacy-compatibility.md):
- * `sig`, an HMAC of the canonical selection (campus, formation, association), names no one. It is
- * still verified so saved links keep resolving, but it serves only what every reader who could hold
- * it sees: a PAIR as before, any other shape an EMPTY calendar (`legacyAgendaLinkShape`).
- * Rotating the key ends every link of every kind at once.
+ * THE SELECTION LINK (`sig`, an HMAC of a campus / formation / association selection) is GONE
+ * (owner, 2026-12-29: no build the floor admits builds one): an anonymous read of a selection is a
+ * 403 `AGENDA_SIGNATURE_REQUIRED`, whatever it carries. Rotating the key ends every link of every
+ * kind at once.
  */
 
 /** 403 code: the selection names a campus / formation / association and carries no `sig`. */
 export const AGENDA_SIGNATURE_REQUIRED = 'AGENDA_SIGNATURE_REQUIRED';
-/** 403 code: `sig` is not the signature of THIS selection (tampered, or made for another one). */
-export const AGENDA_SIGNATURE_INVALID = 'AGENDA_SIGNATURE_INVALID';
 /** 403 code: the signed-in reader asked to sign a selection outside their own spaces. */
 export const AGENDA_SELECTION_FORBIDDEN = 'AGENDA_SELECTION_FORBIDDEN';
 
-/** What a signature covers. `from`/`to` are deliberately NOT part of it: the window is free. */
-export interface SignedSelection extends SpaceSelection {
-  associationId: string | null;
-}
-
 const MIN_KEY_LENGTH = 32;
 const logger = new Logger('AgendaSignature');
-
-/** One unambiguous string per selection; the format version leaves room to change it later. */
-export function canonicalAgendaSelection(sel: SignedSelection): string {
-  return `v1|campus=${sel.campus ?? '-'}|formation=${sel.formation ?? '-'}|association=${sel.associationId ?? '-'}`;
-}
 
 /** The key, or a 503: an unset key is a deployment fault, never "no signature needed". */
 function signingKey(): string {
@@ -48,6 +35,19 @@ function signingKey(): string {
     throw new ServiceUnavailableException(associationRefusal('AGENDA_SIGNING_NOT_CONFIGURED'));
   }
   return key;
+}
+
+/**
+ * The 403 of an anonymous read of a selection: the selection link (`sig`) no longer exists, so no
+ * request of that kind is served, signed or not.
+ */
+export function refuseAnonymousSelection(): never {
+  logger.warn('[AGENDA_SIG] refused an anonymous selection read (the sig link is gone)');
+  throw new ForbiddenException({
+    statusCode: 403,
+    code: AGENDA_SIGNATURE_REQUIRED,
+    message: 'This agenda selection needs a subscription link: subscribe again from the Canari app',
+  });
 }
 
 /**
@@ -76,33 +76,6 @@ export function agendaKeySignatureMatches(
   const got = Buffer.from(received?.trim() ?? '');
   const expected = Buffer.from(signWithAgendaKey(canonical));
   return got.length === expected.length && crypto.timingSafeEqual(expected, got);
-}
-
-/** Base64url HMAC-SHA256 of the canonical selection. */
-export function signAgendaSelection(sel: SignedSelection): string {
-  return signWithAgendaKey(canonicalAgendaSelection(sel));
-}
-
-/** Constant-time check; 403 `AGENDA_SIGNATURE_REQUIRED` when absent, `..._INVALID` when wrong. */
-export function assertAgendaSignature(sel: SignedSelection, sig: string | undefined): void {
-  const received = sig?.trim();
-  if (!received) {
-    throw new ForbiddenException({
-      statusCode: 403,
-      code: AGENDA_SIGNATURE_REQUIRED,
-      message: 'This agenda selection needs a signed link: subscribe again from the Canari app',
-    });
-  }
-  const expected = Buffer.from(signAgendaSelection(sel));
-  const got = Buffer.from(received);
-  if (got.length !== expected.length || !crypto.timingSafeEqual(expected, got)) {
-    logger.warn(`[AGENDA_SIG] refused a signature for ${canonicalAgendaSelection(sel)}`);
-    throw new ForbiddenException({
-      statusCode: 403,
-      code: AGENDA_SIGNATURE_INVALID,
-      message: 'The signature does not match this agenda selection',
-    });
-  }
 }
 
 /**
@@ -136,24 +109,6 @@ export function withEventIcsSig<T extends { id: string; status?: string }>(
   return rows.map((row) =>
     row.status === 'validated' ? { ...row, icsSig: signEventIcs(row.id) } : row
   );
-}
-
-/** The fields of a served event that name an ACCOUNT: who proposed it, who judged it. */
-const EVENT_ACCOUNT_FIELDS = ['createdBy', 'validatedBy', 'rejectedBy'] as const;
-
-/**
- * `rows` as a read that names NO HOLDER is answered (a verified legacy `sig` link on the JSON feed):
- * every field naming an account is `null`. A link is not a person, so its answer says what happens
- * and where, never which account proposed or validated it - that is for a signed-in reader, who
- * meets those accounts in the app anyway. The keys stay, so a consumer reading the row keeps its
- * shape.
- */
-export function withoutAccountIds<T extends object>(rows: T[]): T[] {
-  return rows.map((row) => {
-    const served = { ...row } as Record<string, unknown>;
-    for (const field of EVENT_ACCOUNT_FIELDS) if (field in served) served[field] = null;
-    return served as T;
-  });
 }
 
 /** `withEventIcsSig` for one event a route answers on its own (a post's or a form's linked event). */
@@ -205,13 +160,7 @@ export function verifiedAgendaSubscriptionId(token: string | undefined): string 
 export const AGENDA_SUBSCRIPTION_REFUSED_TAG = '[AGENDA_SUBSCRIPTION_REFUSED]';
 
 /**
- * The LOG tag of a legacy `sig` link seen: ONE line per distinct link per process per UTC day
- * ({@link DailySightings}), the count its removal waits on.
- */
-export const AGENDA_LEGACY_LINK_TAG = '[AGENDA_LEGACY_LINK]';
-
-/**
- * A link's name in the logs: the first 8 hex characters of SHA-256 of a `sig` or a subscription row id.
+ * A link's name in the logs: the first 8 hex characters of SHA-256 of a subscription row id.
  * It cannot be turned back into the link, and two lines about one link carry the same name.
  */
 export function logDigest(value: string): string {
@@ -220,8 +169,7 @@ export function logDigest(value: string): string {
 
 /**
  * WHICH LINKS THIS PROCESS HAS ALREADY REPORTED TODAY. A calendar app polls its link about a hundred
- * times a day, so a line per poll is noise: a legacy `sig` link (its removal waits on how many distinct
- * links are still polled) and a refused subscription token are each logged once per UTC day and per
+ * times a day, so a line per poll is noise: a refused subscription token is logged once per UTC day and per
  * process. Only keys a verified signature vouches for are offered, so the set is bounded by the links
  * ever made; it is forgotten when the day changes. N replicas log a link up to N times a day: count
  * distinct names, never lines. It decides nothing but whether to write a log line.
@@ -243,22 +191,6 @@ export class DailySightings {
 }
 
 /**
- * What a legacy selection link names: a space (`pair`, with or without an association) - the one
- * shape every holder of which was in that space, so the one that still serves events - or a
- * `campus` alone (the staff link), a `formation` alone (signed before the 2026-10-07 tightening) or
- * an `association` alone, which serve an empty calendar (owner's review, 2026-11-14).
- */
-export type LegacyAgendaLinkShape = 'pair' | 'campus' | 'formation' | 'association';
-
-/** The shape of a legacy selection (see {@link LegacyAgendaLinkShape}). */
-export function legacyAgendaLinkShape(sel: SpaceSelection): LegacyAgendaLinkShape {
-  if (sel.campus !== null && sel.formation !== null) return 'pair';
-  if (sel.campus !== null) return 'campus';
-  if (sel.formation !== null) return 'formation';
-  return 'association';
-}
-
-/**
  * HOW A SUBSCRIPTION ROW NARROWS ITS HOLDER'S AGENDA (owner, 2026-11-15: a staff account's
  * subscription shows exactly what its in-app agenda shows). A link serves its holder's own agenda;
  * a row naming a space (a campus AND a formation) or an association keeps the events of that
@@ -272,7 +204,7 @@ export function subscriptionNarrowing(row: {
   associationId: string | null;
 }): SpaceSelection {
   const selection = { campus: row.campus, formation: row.formation } as SpaceSelection;
-  if (row.associationId === null && legacyAgendaLinkShape(selection) === 'campus') {
+  if (row.associationId === null && selection.campus !== null && selection.formation === null) {
     return { campus: null, formation: null };
   }
   return selection;

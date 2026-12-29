@@ -33,7 +33,7 @@ import type { FollowsService } from '../follows/follows.service';
 import type { AssociationsService } from '../associations/associations.service';
 import type { PostNotificationsService } from './post-notifications.service';
 import type { PostMediaRetentionService } from './post-media-retention.service';
-import { resolveListFeed, type ListPostsFeed, type ListPostsParams } from './list-feed';
+import { type ListPostsFeed, type ListPostsParams } from './list-feed';
 
 const URL = process.env.SOCIAL_IT_DATABASE_URL;
 const maybe = URL ? describe : describe.skip;
@@ -341,10 +341,5 @@ maybe('the CanaReels viewer list against PostgreSQL (feed=reels)', () => {
       paged.push(...(await rows('reels', 'sc', { limit: 3, offset })));
     }
     expect(paged).toEqual(whole);
-  });
-
-  it("an installed client's request (kind=reel, no feed) is served the viewer's list", async () => {
-    const { feed } = resolveListFeed(undefined, 'reel');
-    expect(await rows(feed, 'of')).toEqual(await rows('reels', 'of'));
   });
 });

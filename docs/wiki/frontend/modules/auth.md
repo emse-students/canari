@@ -992,7 +992,7 @@ writes (read as "registered" by `pin-status`). Three changes close it at the cau
 - `pin-check` takes `intent`: `create` (sent only by a first setup that asked the PIN twice,
   `globalSession.pinIntent`) registers; `unlock` on an account with no PIN answers `not-set`, which
   the client types `pin_not_set` and turns into the first-setup gate. A body with no intent (an older
-  app) still registers - a dated shim ([legacy-compatibility](../../legacy-compatibility.md#a-pin-check-with-no-intent-still-registers-unconfirmed-2026-11-20)).
+  app) still registers - a dated shim ([legacy-compatibility](../../legacy-compatibility.md#the-sweep-of-2026-12-29-nothing-written-for-an-app-older-than-1124-stays-owner-2026-12-29)).
   The registration is one conditional write PINNED TO THE ROW THAT WAS READ
   (`UPDATE ... WHERE id = <read row> AND verifier = ''`, or an `INSERT ... ON CONFLICT DO NOTHING`
   that returned a row): two devices creating at once get one `registered` and the other is compared;
@@ -1547,7 +1547,7 @@ is now an ATTEMPT the client names, and the server keeps its fate (`pin_reset_at
 - A basis staged with no PIN on the server (`noServerPinBasis`, a device restart) is never fenced:
   no attempt was ever sent.
 - A server older than the fence answers the fence `404` (`unfenced`, only when the service itself
-  answers it): the salt alone decides, as before, accused at ERROR ([legacy](../../legacy-compatibility.md#a-pin-reset-with-no-attempt-resets-unconditionally-2026-12-02)).
+  answers it): the salt alone decides, as before, accused at ERROR ([legacy](../../legacy-compatibility.md#the-sweep-of-2026-12-29-nothing-written-for-an-app-older-than-1124-stays-owner-2026-12-29)).
 
 What the server learns is unchanged: a hash prefix of a salt it served, and a random nonce. Nothing
 about the PIN. Proven by `pin-reset-attempt.integration.spec.ts` (PostgreSQL: applied, superseded,

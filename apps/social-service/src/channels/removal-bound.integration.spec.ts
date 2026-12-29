@@ -852,94 +852,6 @@ maybe('a removal against PostgreSQL', () => {
       );
     });
 
-    it('the same sequence from a client that sends no base: W5 is granted, W4 is kept', async () => {
-      await member('w4-old', BASE_ROLE);
-      await member('w5-old', BASE_ROLE);
-      const id = await keyedSalon(['salons', 'owner']);
-      const panelA = await service.getChannelAccess(id, 'salons');
-      await service.updateChannelAccess(id, 'owner', true, ['salons', 'owner', 'w4-old']);
-      (global.fetch as unknown as jest.Mock).mockClear();
-
-      await service.updateChannelAccess(id, 'salons', true, [...panelA.allowedUsers, 'w5-old']);
-
-      expect(new Set(await allowedOn(id))).toEqual(
-        new Set(['salons', 'owner', 'w4-old', 'w5-old'])
-      );
-      expect(evictionsOf('w4-old')).toHaveLength(0);
-      expect(await departuresOf('w4-old')).toBe(0);
-
-      takeLogged(
-        'warn',
-        /^\[CHANNEL_ACCESS\] baseless rewrite \(client older than the access revision\) - 1 name\(s\) of its list ignored, granted=1 channel=[0-9a-f-]{36} by=salons revision=1$/
-      );
-    });
-
-    /**
-     * NO BASE, AND A STALE VISIBILITY (review ADV1). A's old panel read the salon private; B made it
-     * public; A saves a write policy, which that panel sends with the visibility and list it read.
-     * Taken as meant, it made the salon private again - a group minted, the community cut.
-     */
-    it('refuses an old panel that would make private again a salon made public since', async () => {
-      const id = await keyedSalon(['owner2', 'owner']);
-      const stale = await service.getChannelAccess(id, 'owner');
-      await service.updateChannelAccess(id, 'owner2', false, [], undefined, stale.accessRevision);
-      const outcome = await started(
-        service.updateChannelAccess(id, 'owner', stale.isPrivate, stale.allowedUsers, 'admins')
-      ).outcome;
-      expect(outcome).toBe(CHANNEL_ACCESS_CHANGED);
-      const row = await ds.getRepository(Channel).findOneByOrFail({ id });
-      expect(row).toMatchObject({ isPrivate: false, allowedUsers: [], writePolicy: 'everyone' });
-
-      takeLogged(
-        'warn',
-        /^\[CHANNEL_ACCESS\] refused - the salon changed since it was read channel=[0-9a-f-]{36} by=owner base=none current=1$/
-      );
-    });
-
-    /** The mirror (review ADV2): an old panel that read public would make B's private salon public. */
-    it('refuses an old panel that would make public a salon made private since', async () => {
-      const channels = ds.getRepository(Channel);
-      const { id } = await channels.save(
-        channels.create({ workspaceId: WS, name: `public-${salonSeq++}`, isPrivate: false })
-      );
-      const stale = await service.getChannelAccess(id, 'owner');
-      await service.updateChannelAccess(id, 'owner2', true, [], undefined, stale.accessRevision);
-      const outcome = await started(
-        service.updateChannelAccess(id, 'owner', stale.isPrivate, stale.allowedUsers, 'admins')
-      ).outcome;
-      expect(outcome).toBe(CHANNEL_ACCESS_CHANGED);
-      expect(await channels.findOneByOrFail({ id })).toMatchObject({
-        isPrivate: true,
-        allowedUsers: ['owner2'],
-        writePolicy: 'everyone',
-      });
-
-      takeLogged(
-        'warn',
-        /^\[CHANNEL_ACCESS\] refused - the salon changed since it was read channel=[0-9a-f-]{36} by=owner base=none current=1$/
-      );
-    });
-
-    /**
-     * NO BASE, AND A NAME REVOKED SINCE (review ADV3). The old panel's Add sends the list it read plus
-     * its pick, LAST; a name in that list may have been revoked through the per-member route since,
-     * and granting the whole list put it back - with its key distribution.
-     */
-    it("grants an old panel's pick alone, never a name revoked since its read", async () => {
-      await member('revoked-y', BASE_ROLE);
-      await member('picked-z', BASE_ROLE);
-      const id = await keyedSalon(['owner2', 'owner', 'revoked-y']);
-      const stale = await service.getChannelAccess(id, 'owner');
-      await service.removeMemberFromChannel(id, 'revoked-y', 'owner');
-      await service.updateChannelAccess(id, 'owner', true, [...stale.allowedUsers, 'picked-z']);
-      expect(await allowedOn(id)).toEqual(['owner2', 'owner', 'picked-z']);
-
-      takeLogged(
-        'warn',
-        /^\[CHANNEL_ACCESS\] baseless rewrite \(client older than the access revision\) - 1 name\(s\) of its list ignored, granted=1 channel=[0-9a-f-]{36} by=owner revision=1$/
-      );
-    });
-
     /**
      * THE PER-MEMBER ANSWER IS THE LOCKED ROW, WHOLE (review F3). The removal read the salon private;
      * before its row lock, another admin made it public. The strip then changes nothing (no bump),
@@ -1029,23 +941,6 @@ maybe('a removal against PostgreSQL', () => {
       // The same admin's next edit, at the revision the save answered, needs no reload.
       await service.updateChannelAccess(id, 'salons', true, saved.allowedUsers, 'everyone', 1);
       expect(await revisionOf(id)).toBe(2);
-    });
-
-    it('drops nobody on a baseless rewrite, and still saves its grant', async () => {
-      await member('old-grant', BASE_ROLE);
-      await member('old-new', BASE_ROLE);
-      const id = await salon(['salons', 'owner', 'old-grant']);
-      // An old panel that read the list before 'old-grant' was added, now granting 'old-new'.
-      await service.updateChannelAccess(id, 'salons', true, ['salons', 'owner', 'old-new']);
-      expect(new Set(await allowedOn(id))).toEqual(
-        new Set(['salons', 'owner', 'old-grant', 'old-new'])
-      );
-      expect(await revisionOf(id)).toBe(1);
-
-      takeLogged(
-        'warn',
-        /^\[CHANNEL_ACCESS\] baseless rewrite \(client older than the access revision\) - 1 name\(s\) of its list ignored, granted=1 channel=[0-9a-f-]{36} by=salons revision=0$/
-      );
     });
 
     it('removes one member through the per-member route, and raises the revision', async () => {

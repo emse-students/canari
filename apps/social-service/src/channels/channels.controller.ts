@@ -719,7 +719,7 @@ export class ChannelsController {
       throw new HttpException(channelAreaRefusal('WRITE_POLICY_INVALID'), HttpStatus.BAD_REQUEST);
     }
     const base = body.baseAccessRevision;
-    if (base !== undefined && !(Number.isSafeInteger(base) && base >= 0)) {
+    if (base === undefined || !(Number.isSafeInteger(base) && base >= 0)) {
       throw new HttpException(
         channelAreaRefusal('BASE_ACCESS_REVISION_INVALID'),
         HttpStatus.BAD_REQUEST

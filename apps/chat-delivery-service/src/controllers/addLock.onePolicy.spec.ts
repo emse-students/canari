@@ -77,7 +77,7 @@ const DOORS: Door[] = [
     take: ({ locks }) => locks.acquireAddLock({ groupId: GROUP, deviceId: DEVICE }, USER),
     drop: ({ locks }, token, extra) =>
       locks.releaseAddLock(
-        { groupId: GROUP, deviceId: DEVICE, ...(token ? { token } : {}), ...extra },
+        { groupId: GROUP, deviceId: DEVICE, ...(token === undefined ? {} : { token }), ...extra },
         USER
       ),
   },
@@ -95,7 +95,7 @@ const DOORS: Door[] = [
         userId: USER,
         deviceId: DEVICE,
         groupId: GROUP,
-        ...(token ? { token } : {}),
+        ...(token === undefined ? {} : { token }),
         ...extra,
       }),
   },
@@ -202,20 +202,15 @@ describe('the MLS add-lock - one policy, both doors', () => {
       expect(rest).toEqual([]);
     });
 
-    it('a release with NO token takes the legacy owner-only path', async () => {
-      await drop(controllers);
-
-      const [script, , key, owner, prefix] = redis.eval.mock.calls[0];
-      expect(script).toContain('string.sub');
-      expect(key).toBe(addLockKey(GROUP));
-      expect(owner).toBe(addLockOwner(USER, DEVICE));
-      expect(prefix).toBe(addLockOwner(USER, DEVICE) + '#');
+    it('a release with NO token is a 400 and touches nothing (2026-12-29)', async () => {
+      await expect(drop(controllers)).rejects.toThrow();
+      expect(redis.eval).not.toHaveBeenCalled();
     });
 
     it('reports a release it did not perform as not released', async () => {
       redis.eval.mockResolvedValue(0);
 
-      await expect(drop(controllers)).resolves.toEqual({ released: false });
+      await expect(drop(controllers, 'tok-1')).resolves.toEqual({ released: false });
     });
 
     it.each([
@@ -264,7 +259,7 @@ describe('the MLS add-lock - one policy, both doors', () => {
     });
 
     it('releases without asking the membership - the release can only drop its own lock', async () => {
-      await drop(controllers);
+      await drop(controllers, 'tok-1');
 
       expect(messaging.assertCallerActsOnGroup).not.toHaveBeenCalled();
     });
@@ -302,10 +297,8 @@ describe('the MLS add-lock - one policy, both doors', () => {
     const logger = { log: jest.fn() } as never;
     let held: string | null;
     const store = {
-      eval: jest.fn(async (_script: string, _n: number, _key: string, a1: string, a2?: string) => {
-        const legacy = a2 !== undefined;
-        const match = legacy ? held === a1 || (held?.startsWith(a2) ?? false) : held === a1;
-        if (!match) return 0;
+      eval: jest.fn(async (_script: string, _n: number, _key: string, a1: string) => {
+        if (held !== a1) return 0;
         held = null;
         return 1;
       }),
@@ -322,18 +315,6 @@ describe('the MLS add-lock - one policy, both doors', () => {
       held = addLockValue(OWNER, 'live');
       await expect(releaseAddLock(store, logger, holder, 'jwt', 'live')).resolves.toBe(true);
       expect(held).toBeNull();
-    });
-
-    it('a LEGACY client (no token) still releases a token lock of its own device, and a bare owner', async () => {
-      held = addLockValue(OWNER, 'live');
-      await expect(releaseAddLock(store, logger, holder, 'jwt')).resolves.toBe(true);
-      held = OWNER;
-      await expect(releaseAddLock(store, logger, holder, 'jwt')).resolves.toBe(true);
-    });
-
-    it('the legacy release never frees ANOTHER device lock', async () => {
-      held = addLockValue(addLockOwner(USER, 'd2'), 'theirs');
-      await expect(releaseAddLock(store, logger, holder, 'jwt')).resolves.toBe(false);
     });
   });
 
