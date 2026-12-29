@@ -91,8 +91,8 @@ const ALLOWED: Record<string, string> = {
  */
 const ROLE_READS_OWED: Record<string, [number, string]> = {
   'src/lib/components/layout/ChatBackgroundService.svelte': [
-    3,
-    'notepad migration on a follower; the call ring and the slow-link hint read the session flag',
+    4,
+    'notepad migration on a follower; the anonymous answer copy drain (leader only: a post into "Mes notes", no commit); the call ring and the slow-link hint read the session flag',
   ],
   'src/lib/composables/session/promoteOfflineSession.ts': [1, 'offline promotion: leader only'],
   'src/lib/composables/session/sessionAuth.ts': [1, 'socket restore: leader only'],
