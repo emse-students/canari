@@ -1,7 +1,7 @@
 # Decision (lead, 2026-12-29, reversible): a sweep's expiry is stamped by a database trigger
 
 Charter principles 1 (your messages are yours), 2 (the essential is never lost) and 7 (simplicity),
-[principes](../principes.md). Follows the owner's rule of 2026-11-14 that every retention duration is an
+[principes](../../principes.md). Follows the owner's rule of 2026-11-14 that every retention duration is an
 admin setting, rendered by the privacy policy, and that **a lowered duration applies to new content only**
 ([retention-settings](../retention-settings.md)).
 
