@@ -62,7 +62,7 @@
 <LegalDocument
   title={m.legal_privacy_title()}
   subtitle={m.legal_privacy_subtitle()}
-  updated="28/12/2026"
+  updated="29/12/2026"
   {sections}
 >
   <!-- 1 -->
@@ -791,6 +791,12 @@
           directs ; pour un commentaire ou une ligne de chat, le journal ne garde pas son auteur
           mais la publication ou le direct où il se trouvait, que seul leur auteur ne lit pas. Il
           est supprimé au bout de 90 jours, et votre nom en sort à la suppression de votre compte.
+          Dans une communauté, quand un modérateur efface le pseudo d'un membre ou supprime un
+          message qui n'est pas le sien, l'acte est inscrit dans un journal propre à cette
+          communauté : l'acte, qui l'a fait, la personne ou le message visés (jamais un nom, un
+          motif ni le texte du message). Seuls les modérateurs actuels de la communauté le lisent,
+          pas l'administration de la plateforme ; il est supprimé au bout de 90 jours, même si la
+          communauté est supprimée avant, et votre nom en sort à la suppression de votre compte.
           Quand un modérateur ou l'administration masque ou supprime votre publication, votre
           commentaire ou votre rediffusion, ou restreint votre compte, une notification de l'app
           vous dit quel lieu (l'administration de Canari, un BDE ou une institution) est à l'origine
