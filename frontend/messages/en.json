@@ -9395,6 +9395,7 @@
   "vss_follow_open": "Open",
   "vss_follow_close": "Close the report",
   "vss_forked": "This scheme changed unexpectedly. To be safe, do not write here any more and tell a referent another way.",
+  "vss_tail_cut": "The messages shown are no longer quite the ones you saw before. Some may be missing. If that worries you, let a referent know another way.",
   "vss_report_title": "What you filed",
   "vss_report_anonymous": "Filed anonymously.",
   "vss_report_signed": "Sent with your Canari account.",
