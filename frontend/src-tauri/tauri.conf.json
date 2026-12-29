@@ -58,7 +58,7 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDZGMDYzNEJDNTA0Rjc0QjcKUldTM2RFOVF2RFFHYi9HbHNvVFFpK1FFUDM5UmkvMkE5QzNDM2FBTVIrZkRyVUxwYXhnUWlWMEsK",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDhCNzU5MDgxMzhDODkzMTQKUldRVWs4ZzRnWkIxaTNXR2xiZG5kOWZ1UzBia0J1cU5KbUhzU0RZZUFQOGp2UjZCYkRET1hHQzAK",
       "endpoints": [
         "https://github.com/emse-students/canari/releases/latest/download/latest.json"
       ],
