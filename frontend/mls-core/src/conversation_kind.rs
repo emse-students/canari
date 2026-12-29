@@ -473,7 +473,7 @@ impl crate::MlsManager {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::MlsManager;
+    use crate::{MlsManager, SkippedKeyPackage, SkippedKeyPackageReason};
     use openmls::prelude::*;
     use tls_codec::Deserialize as _;
 
@@ -1197,6 +1197,62 @@ mod tests {
             .unwrap();
         let old = bob.build_key_package_with(false, false).unwrap().public;
         assert!(alice.add_members_bulk(gid, &[&old[..]]).is_err());
+    }
+
+    /// THE TYPED REFUSAL: in a batch, the legacy package is skipped as `LacksConversationKind` (not an
+    /// untyped openmls failure of the whole Add) and the current one is still added and joins.
+    #[test]
+    fn a_marked_group_skips_a_legacy_package_with_its_own_reason_and_adds_the_rest() {
+        let mut alice = device("alice");
+        let bob = device("bob-old");
+        let mut carol = device("carol-new");
+        let gid = "g-typed-skip";
+        alice
+            .create_group_gated(gid.to_string(), true, Some(&direct("alice", "carol-new")))
+            .unwrap();
+        let old = bob.build_key_package_with(false, false).unwrap().public;
+        let old_last_resort = bob.build_key_package_with(true, false).unwrap().public;
+        let new = carol.generate_key_package().unwrap();
+        let (_, welcome, added, skipped) = alice
+            .add_members_bulk(gid, &[&old[..], &new[..], &old_last_resort[..]])
+            .expect("the current package is still added");
+        assert_eq!(added, vec![1]);
+        assert_eq!(
+            skipped,
+            vec![
+                SkippedKeyPackage {
+                    index: 0,
+                    reason: SkippedKeyPackageReason::LacksConversationKind
+                },
+                SkippedKeyPackage {
+                    index: 2,
+                    reason: SkippedKeyPackageReason::LacksConversationKind
+                },
+            ]
+        );
+        assert_eq!(
+            SkippedKeyPackageReason::LacksConversationKind.as_str(),
+            "lacks-conversation-kind"
+        );
+        alice.merge_pending_commit_for(gid).unwrap();
+        let tree = alice.export_ratchet_tree_for(gid).unwrap();
+        carol
+            .process_welcome(&welcome.expect("welcome"), Some(&tree))
+            .expect("the listed package joins the marked group");
+    }
+
+    /// An UNMARKED group (legacy, or a key group) takes a legacy package as before: the skip is
+    /// judged on the signed context, never on the package alone.
+    #[test]
+    fn an_unmarked_group_still_admits_a_legacy_package() {
+        let mut alice = device("alice");
+        let bob = device("bob-old");
+        let gid = "g-unmarked-legacy";
+        alice.create_group(gid.to_string()).unwrap();
+        let old = bob.build_key_package_with(false, false).unwrap().public;
+        let (_, _, added, skipped) = alice.add_members_bulk(gid, &[&old[..]]).unwrap();
+        assert_eq!(added, vec![0]);
+        assert!(skipped.is_empty());
     }
 
     /// Absence is LEGACY, not "group": an unmarked group reads `Absent`, an unknown group errors, and

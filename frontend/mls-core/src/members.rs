@@ -2,6 +2,7 @@ use openmls::messages::group_info::GroupInfo;
 use openmls::prelude::*;
 use tls_codec::{Deserialize as TlsDeserialize, Serialize as TlsSerialize};
 
+use crate::conversation_kind::{capabilities_list_kind, marker_bytes};
 use crate::device_trust::{
     DeviceTrust, LeafTrust, canonical_identity, canonical_user_id, canonical_user_of,
     identity_names, is_well_formed_identity, key_fingerprint, leaf_keys,
@@ -757,6 +758,23 @@ impl MlsManager {
                 skipped.push(SkippedKeyPackage {
                     index: idx as u32,
                     reason,
+                });
+                continue;
+            }
+
+            // A MARKED GROUP ADMITS ONLY A LEAF THAT LISTS THE MARKER'S TYPE: openmls would refuse the
+            // whole Add with an untyped error, so the package is skipped here with its own reason and
+            // the remaining devices are still added. Judged on the signed context (absent = a legacy
+            // group, which takes any package).
+            if marker_bytes(group.extensions()).is_some()
+                && !capabilities_list_kind(kp.leaf_node().capabilities())
+            {
+                log::warn!(
+                    "Skipping KeyPackage at index {idx}: it does not list the conversation-kind type and the group is marked"
+                ); // log-safe: an index, never content
+                skipped.push(SkippedKeyPackage {
+                    index: idx as u32,
+                    reason: SkippedKeyPackageReason::LacksConversationKind,
                 });
                 continue;
             }

@@ -96,3 +96,38 @@ describe('awaitOwnKeyPackagePublished while the first publication runs', () => {
     expect(fetchDeviceKeyPackage).toHaveBeenCalledWith('u', 'd', { peek: true });
   });
 });
+
+// ONE READ PER SETTLED ROUND, NOT ONE PER GROUP (measured about 131 peeks per connection): the
+// server's statement holds until a round - the only thing that purges and republishes - settles.
+describe('awaitOwnKeyPackagePublished remembers a published answer until a round settles', () => {
+  it('reads once for a burst of joins, then again only after a round settled', async () => {
+    const { ctx, fetchDeviceKeyPackage } = makeCtx(true);
+    for (let i = 0; i < 5; i++) await expect(wait(ctx)).resolves.toBe('published');
+    expect(fetchDeviceKeyPackage).toHaveBeenCalledTimes(1);
+
+    ctx.keyPackageRoundsSettled = 1;
+    await expect(wait(ctx)).resolves.toBe('published');
+    await expect(wait(ctx)).resolves.toBe('published');
+    expect(fetchDeviceKeyPackage).toHaveBeenCalledTimes(2);
+  });
+
+  it('never answers from the memo while a round runs: it may be mid-purge', async () => {
+    const { ctx, fetchDeviceKeyPackage } = makeCtx(true);
+    await wait(ctx);
+    ctx.keyPackageRoundsActive = 1;
+    await expect(wait(ctx)).resolves.toBe('published');
+    expect(fetchDeviceKeyPackage).toHaveBeenCalledTimes(2);
+    // ...and an answer that overlapped a running round is not remembered.
+    ctx.keyPackageRoundsActive = 0;
+    await wait(ctx);
+    expect(fetchDeviceKeyPackage).toHaveBeenCalledTimes(3);
+  });
+
+  it('remembers nothing for an answer that is not published', async () => {
+    const { ctx, fetchDeviceKeyPackage } = makeCtx(true);
+    fetchDeviceKeyPackage.mockResolvedValue({ kind: 'none', reason: 'unregistered' });
+    Object.assign(ctx, { generateKeyPackage: vi.fn(async () => {}) });
+    await wait(ctx).catch(() => undefined);
+    expect(ctx.ownPublishedAtSettle).toBeNull();
+  });
+});
