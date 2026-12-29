@@ -12,7 +12,6 @@ import {
 } from '$lib/crypto/deviceRecoveryCode';
 import { fromHex, saveMlsState, hasMlsState, exportMlsStateAsHex } from '$lib/utils/hex';
 import type { IStorage } from '$lib/db';
-import { lastHistoryStateKeyInputs } from '$lib/utils/chat/historyStateKey';
 import type { IMlsService } from '$lib/mlsService';
 import type { OneDeviceAddResult } from '$lib/mls-client/IMlsService';
 import type { Conversation } from '$lib/types';
@@ -20,7 +19,7 @@ import { isChannelConversationId } from '$lib/utils/chat/channelCrypto';
 import {
   sendHistoryDigestRequest,
   sendHistoryRangeBundle,
-  historyStateKeyFor,
+  historyStateKeyWithInputsFor,
   persistMlsStateAfterMutation,
   purgeLocalConversationRecord,
   isGroupActiveOnServer,
@@ -2512,8 +2511,9 @@ export async function handleHistoryRequest(params: {
   if (probe.kind === 'state') {
     // OUR key over THE ASKER'S window. Computing it over our own would compare two different
     // questions and never match, which is why `since` is stated by the asker and obeyed here.
-    const ourKey = await historyStateKeyFor(groupId, probe.since, deps, probe.unentitled);
-    if (ourKey === null) {
+    const ours = await historyStateKeyWithInputsFor(groupId, probe.since, deps, probe.unentitled);
+    const ourKey = ours?.key ?? null;
+    if (ours === null || ourKey === null) {
       // A read that FAILED proves nothing about the group. Staying silent lets the requester ask
       // another member on its next edge.
       log(`[HISTORY_REQ] ${short}... store unreadable - staying silent so another member answers`);
@@ -2571,7 +2571,7 @@ export async function handleHistoryRequest(params: {
       groupId,
       { from: selfIdentity, to: requesterIdentity },
       deps,
-      `ours ${ourKey} vs theirs ${probe.key}; ours over ${lastHistoryStateKeyInputs(groupId) ?? 'inputs unknown'}`
+      `ours ${ourKey} vs theirs ${probe.key}; ours over ${ours.inputs}`
     );
     return;
   }

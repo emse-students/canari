@@ -162,24 +162,39 @@ function xorInto(acc: Uint8Array, digest: Uint8Array): void {
  * two conversations identical when they are not, and the messages in the difference are lost
  * silently. One in 10^19 against the handful of comparisons a device makes per connect.
  */
+/**
+ * THE ONE SELECTION a state key and its logged inputs are both made from: each id once, inside the
+ * window, outside the spans the asker was not entitled to. Shared so the counts a log line states
+ * cannot drift from the key they sit beside.
+ *
+ * A store should not hold the same id twice, but a key that trusts that is a key which can differ
+ * from a peer's for a reason neither device is able to see. A message in a span the ASKER was not
+ * entitled to is not part of what the two must agree on: the answerer withholds it by policy, so
+ * counting it makes the keys differ for ever (`withholdReason`, over the SAME windows, the asker's).
+ */
+function* messagesCounted(
+  messages: readonly StoredMessage[],
+  since: number,
+  unentitled: readonly ExclusionWindow[]
+): Generator<StoredMessage> {
+  const seen = new Set<string>();
+  for (const m of messages) {
+    const id = m.id?.trim();
+    if (!id || seen.has(id)) continue;
+    if (!isWithinHistoryRange(Number(m.timestamp), since)) continue;
+    if (withholdReason(m, unentitled) !== null) continue;
+    seen.add(id);
+    yield m;
+  }
+}
+
 export async function historyStateKey(
   messages: readonly StoredMessage[],
   since: number = 0,
   unentitled: readonly ExclusionWindow[] = []
 ): Promise<string> {
   const acc = new Uint8Array(STATE_KEY_HEX_CHARS / 2);
-  const seen = new Set<string>();
-  for (const m of messages) {
-    const id = m.id?.trim();
-    // A store should not hold the same id twice, but a key that trusts that is a key which can
-    // differ from a peer's for a reason neither device is able to see.
-    if (!id || seen.has(id)) continue;
-    if (!isWithinHistoryRange(Number(m.timestamp), since)) continue;
-    // A message in a span the ASKER was not entitled to is not part of what the two must agree on:
-    // the answerer withholds it by policy, so counting it makes the keys differ for ever. Both sides
-    // apply the one placement rule (`withholdReason`) over the SAME windows, the asker's.
-    if (withholdReason(m, unentitled) !== null) continue;
-    seen.add(id);
+  for (const m of messagesCounted(messages, since, unentitled)) {
     const digest = await crypto.subtle.digest(
       'SHA-256',
       new TextEncoder().encode(canonicalMessageState(m))
@@ -239,13 +254,7 @@ export function summarizeStateKeyInputs(
   let withReactions = 0;
   let standing = 0;
   let removed = 0;
-  const seen = new Set<string>();
-  for (const m of messages) {
-    const id = m.id?.trim();
-    if (!id || seen.has(id)) continue;
-    if (!isWithinHistoryRange(Number(m.timestamp), since)) continue;
-    if (withholdReason(m, unentitled) !== null) continue;
-    seen.add(id);
+  for (const m of messagesCounted(messages, since, unentitled)) {
     counted++;
     if (m.isDeleted) deleted++;
     if (m.isEdited) edited++;
@@ -257,14 +266,6 @@ export function summarizeStateKeyInputs(
     }
   }
   return `n=${counted} deleted=${deleted} edited=${edited} reacted=${withReactions} (standing ${standing}, removed ${removed}) windows=${unentitled.length}`;
-}
-
-/**
- * The inputs of the key last computed for `groupId`, or `null` when none is cached. Read by the
- * two log lines of a mismatch ({@link summarizeStateKeyInputs} says why).
- */
-export function lastHistoryStateKeyInputs(groupId: string): string | null {
-  return cache.get(groupId)?.inputs ?? null;
 }
 
 /**
@@ -284,21 +285,35 @@ export async function cachedHistoryStateKey(
   loadMessages: () => Promise<readonly StoredMessage[] | null>,
   unentitled: readonly ExclusionWindow[] = []
 ): Promise<string | null> {
+  return (
+    (await cachedHistoryStateKeyWithInputs(groupId, since, loadMessages, unentitled))?.key ?? null
+  );
+}
+
+/**
+ * {@link cachedHistoryStateKey} that also returns the counts the SAME key was folded from
+ * ({@link summarizeStateKeyInputs}), taken from the same cache entry, so a log line can never state
+ * the inputs of another window, another set of windows, or a store since invalidated.
+ */
+export async function cachedHistoryStateKeyWithInputs(
+  groupId: string,
+  since: number,
+  loadMessages: () => Promise<readonly StoredMessage[] | null>,
+  unentitled: readonly ExclusionWindow[] = []
+): Promise<{ key: string; inputs: string } | null> {
   // The windows are part of the identity like `since`: a key over other windows answers another question.
   const windows = windowsSignature(unentitled);
   const hit = cache.get(groupId);
-  if (hit && hit.since === since && hit.windows === windows) return hit.key;
+  if (hit && hit.since === since && hit.windows === windows) {
+    return { key: hit.key, inputs: hit.inputs };
+  }
 
   const messages = await loadMessages();
   if (messages === null) return null;
   const key = await historyStateKey(messages, since, unentitled);
-  cache.set(groupId, {
-    since,
-    windows,
-    key,
-    inputs: summarizeStateKeyInputs(messages, since, unentitled),
-  });
-  return key;
+  const inputs = summarizeStateKeyInputs(messages, since, unentitled);
+  cache.set(groupId, { since, windows, key, inputs });
+  return { key, inputs };
 }
 
 /**

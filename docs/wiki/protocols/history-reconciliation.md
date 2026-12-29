@@ -3605,7 +3605,7 @@ This is a hypothesis, not a finding.
 
 Built: `summarizeStateKeyInputs` (`historyStateKey.ts`) counts what a key was folded from (messages,
 deleted, edited, reacted, standing and removed reactions, unentitled windows; counts only, never an id or
-a text), cached beside the key. The responder's `Keys differ` line states both keys and its own inputs;
+a text), cached beside the key and returned WITH it (`cachedHistoryStateKeyWithInputs`), over the one selection the key itself folds (so counts and key cannot drift). The responder's `Keys differ` line states both keys and its own inputs;
 the asker's `[HISTORY_STATE] Sent` line states its own. Putting the two lines side by side names the
 differing input.
 

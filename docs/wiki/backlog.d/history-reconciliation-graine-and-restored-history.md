@@ -37,6 +37,9 @@ hypothesis is written up ([history-reconciliation](../protocols/history-reconcil
 the diff carrying mutation state (narrowing the key would stop repairing deletions). The 162-frame burst is
 unexplained.
 
+Waiting for that dev log, so not decided: the key-versus-diff choice above, and the join epoch kept in the group state
+(`messaging.rs:339`, WARN to INFO for a frame older than the joiner's own Welcome; native and WASM, with Rust tests).
+
 ### P2 - inbound drains and checkpoints stall while the web tab is hidden, and notifications come late
 
 Owner web log `1.8.3` (Firefox): drains of a HIDDEN leading tab took 50-100 s, checkpoints 27-116 s, the
@@ -129,5 +132,5 @@ is absent from the digest and from a bundle.
   signed system frame and redraws the text locally (`visibleNoticeContent`). Decide whether the unverified
   mark shows on system rows (`ChatMessageGroups.svelte`). Do not lower the log level; split the count into
   notices and messages.
-- **The rig's own probe lines (needs a rig run to list the unexpected lines first)** (JOIN_*, WELCOME_REQ, DISCOVERY, 409/400/403 probes, DEVICE_KEY, refresh
+- **The rig's own probe lines** (JOIN_*, WELCOME_REQ, DISCOVERY, 409/400/403 probes, DEVICE_KEY, refresh
   lines of a minted device) are not declared as expected by the ADM and DEV rows: one harness allowlist PR.

@@ -17,11 +17,7 @@ import { dropGroupState } from './dropGroupState';
 import { forgetGroupReconciliation } from './historyReconcile';
 import { clearGroupNotReady } from './notReadyRegistry';
 import { historyRangeStart, isWithinHistoryRange } from './historyWindow';
-import {
-  cachedHistoryStateKey,
-  encodeUnentitledWindows,
-  lastHistoryStateKeyInputs,
-} from './historyStateKey';
+import { cachedHistoryStateKeyWithInputs, encodeUnentitledWindows } from './historyStateKey';
 import type { ExclusionWindow } from '$lib/mls-client/mlsDeliveryApi';
 import { sendVisibleNotice, type OwnNotice, type SentNotice } from './visibleNotices';
 import { serverTimeSeen } from './serverClock';
@@ -1909,14 +1905,13 @@ export async function readHistoryMessages(
  * check whether it agrees. That is what makes the common case free - two devices that agree exchange
  * one small frame and neither opens its store.
  */
-export async function historyStateKeyFor(
+export async function historyStateKeyWithInputsFor(
   groupId: string,
   since: number,
   deps: HistoryStoreDeps,
-  /** The spans the ASKER was not entitled to: excluded from the key on both sides. */
   unentitled: readonly ExclusionWindow[] = []
-): Promise<string | null> {
-  return cachedHistoryStateKey(
+): Promise<{ key: string; inputs: string } | null> {
+  return cachedHistoryStateKeyWithInputs(
     groupId,
     since,
     () => readHistoryMessages(groupId, deps, since),
@@ -1962,11 +1957,12 @@ export async function sendHistoryStateKey(
   );
   const stated = windows === null ? null : encodeUnentitledWindows(windows);
   const unentitled = stated === null || windows === null ? [] : windows;
-  const key = await historyStateKeyFor(groupId, since, deps, unentitled);
-  if (key === null) {
+  const keyed = await historyStateKeyWithInputsFor(groupId, since, deps, unentitled);
+  if (keyed === null) {
     log(`[HISTORY_STATE] Cannot describe ${groupId.slice(0, 8)}… - no readable store`);
     return false;
   }
+  const { key, inputs } = keyed;
 
   // `incomplete` only when true: the ordinary probe keeps its exact shape on the wire.
   const bytes = encodeAppMessage(
@@ -1984,7 +1980,7 @@ export async function sendHistoryStateKey(
   try {
     await mlsService.sendMessage(groupId, bytes, undefined, DELIVERY.transport);
     log(
-      `[HISTORY_STATE] Sent for ${groupId.slice(0, 8)}… - ${key}, from ${new Date(since).toISOString()} (${lastHistoryStateKeyInputs(groupId) ?? 'inputs unknown'})`
+      `[HISTORY_STATE] Sent for ${groupId.slice(0, 8)}… - ${key}, from ${new Date(since).toISOString()} (${inputs})`
     );
     return true;
   } catch (e) {
