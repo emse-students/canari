@@ -1,9 +1,15 @@
 import { ServiceUnavailableException } from '@nestjs/common';
 import {
+  AVATAR_CALL_TIMEOUT_MS,
+  AVATAR_PIN_REAP_AFTER_MS,
+  AVATAR_WRITER_MAX_LIFETIME_MS,
+  AVATAR_WRITE_START_BUDGET_MS,
+  AVATAR_WRITE_STATEMENT_TIMEOUT_MS,
   pinGroupAvatar,
   queueAvatarRelease,
   reapAvatarPins,
   releaseAvatarPin,
+  writeGroupImageBounded,
 } from './group-avatar-media';
 
 const OLD = 'old-avatar-id';
@@ -128,6 +134,66 @@ describe('group avatar media', () => {
         abandoned: 0,
         failed: 1,
       });
+    });
+  });
+
+  describe('the pin lifetime is a proof, not a guess', () => {
+    it('every call this service makes is bounded by the timeout the lifetime is derived from', async () => {
+      const spy = jest.spyOn(AbortSignal, 'timeout');
+      global.fetch = jest.fn().mockResolvedValue({
+        ok: true,
+        json: async () => ({ pinned: ['m1'], released: ['m1'], pins: [] }),
+      }) as never;
+      await pinGroupAvatar('u1', 'm1', 'token-0001');
+      await releaseAvatarPin('m1', 'token-0001');
+      await queueAvatarRelease('old', 'new');
+      await reapAvatarPins(async () => new Set());
+      const used = spy.mock.calls.map(([ms]) => ms);
+      spy.mockRestore();
+      expect(used.length).toBeGreaterThanOrEqual(4);
+      // A timeout raised past the constant makes the derived lifetime a lie: fail here instead.
+      expect(Math.max(...used)).toBeLessThanOrEqual(AVATAR_CALL_TIMEOUT_MS);
+    });
+
+    it('the reaper threshold exceeds the longest a writer can live', () => {
+      expect(AVATAR_WRITER_MAX_LIFETIME_MS).toBe(
+        AVATAR_WRITE_START_BUDGET_MS + AVATAR_WRITE_STATEMENT_TIMEOUT_MS + AVATAR_CALL_TIMEOUT_MS
+      );
+      expect(AVATAR_PIN_REAP_AFTER_MS).toBeGreaterThanOrEqual(AVATAR_WRITER_MAX_LIFETIME_MS);
+      // The pin call itself must fit inside the start budget.
+      expect(AVATAR_CALL_TIMEOUT_MS).toBeLessThan(AVATAR_WRITE_START_BUDGET_MS);
+    });
+  });
+
+  describe('writeGroupImageBounded', () => {
+    const manager = () => {
+      const calls: string[] = [];
+      const tx = {
+        query: jest.fn(async (sql: string) => void calls.push(sql)),
+        update: jest.fn(async () => void calls.push('update')),
+      };
+      return {
+        calls,
+        tx,
+        manager: { transaction: async (cb: (t: unknown) => unknown) => cb(tx) } as never,
+      };
+    };
+
+    it('sets the statement timeout, then writes', async () => {
+      const m = manager();
+      await writeGroupImageBounded(m.manager, 'g1', 'm1', Date.now());
+      expect(m.calls).toEqual([
+        `SET LOCAL statement_timeout = ${AVATAR_WRITE_STATEMENT_TIMEOUT_MS}`,
+        'update',
+      ]);
+    });
+
+    it('refuses to start a write later than the budget after the pin, writing nothing', async () => {
+      const m = manager();
+      await expect(
+        writeGroupImageBounded(m.manager, 'g1', 'm1', Date.now() - AVATAR_WRITE_START_BUDGET_MS - 1)
+      ).rejects.toBeInstanceOf(ServiceUnavailableException);
+      expect(m.tx.update).not.toHaveBeenCalled();
     });
   });
 });

@@ -134,4 +134,19 @@ describe('citation pins', () => {
       { mediaId: IMG, token: 'old-token-1', at: expect.any(Number) },
     ]);
   });
+
+  it('an account erasure wins over a pin: the tombstone carries none, the writer reads "not held"', async () => {
+    const { service, items, deletedBlobs } = serviceWith({ [IMG]: publicImage() });
+    await service.pinPublicAssets([IMG], USER, HOLDER, TOKEN);
+    (service as unknown as { survivesAccountDeletion: () => boolean }).survivesAccountDeletion =
+      () => false;
+    await service.removeAllOwnedBy(USER);
+    expect(deletedBlobs).toEqual([IMG]);
+    expect(items[IMG].citationPins).toBeUndefined();
+    expect(await service.releaseCitationPins([IMG], TOKEN)).toEqual([]);
+    expect(await service.pinPublicAssets([IMG], USER, HOLDER, 'a-later-token')).toEqual({
+      pinned: [],
+      refused: [IMG],
+    });
+  });
 });

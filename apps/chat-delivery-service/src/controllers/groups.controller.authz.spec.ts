@@ -15,6 +15,11 @@ jest.mock('../utils/group-avatar-media', () => ({
   pinGroupAvatar: jest.fn(async () => true),
   releaseAvatarPin: jest.fn(async () => true),
   queueAvatarRelease: jest.fn(async () => 'queued'),
+  // The bounded write itself is specified in group-avatar-media.spec.ts; here it lands on update().
+  writeGroupImageBounded: jest.fn(
+    async (manager: { writeThrough: (...a: unknown[]) => unknown }, groupId: string, id: string) =>
+      manager.writeThrough({ id: groupId }, { imageMediaId: id })
+  ),
 }));
 
 /**
@@ -74,7 +79,11 @@ function makeTables() {
       return tables.groups.find(match<GroupRow>(where)) ?? null;
     }),
     update: jest.fn().mockResolvedValue({ affected: 1 }),
-    manager: { transaction: jest.fn(), getRepository: jest.fn() },
+    manager: {
+      transaction: jest.fn(),
+      getRepository: jest.fn(),
+      writeThrough: (...a: unknown[]) => (groupRepo.update as jest.Mock)(...a),
+    },
   };
   const seatRepo = {
     findOne: jest.fn(async ({ where }: { where: Record<string, unknown> }) => {

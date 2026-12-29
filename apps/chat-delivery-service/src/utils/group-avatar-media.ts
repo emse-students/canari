@@ -1,4 +1,6 @@
 import { Logger, ServiceUnavailableException } from '@nestjs/common';
+import type { EntityManager } from 'typeorm';
+import { Group } from '../entities/group.entity';
 import { mediaUrl, socialUrl } from '../internal/service-urls';
 
 const logger = new Logger('GroupAvatar');
@@ -14,8 +16,55 @@ const headers = () => ({
 /** The holder name this service pins under in media-service. */
 export const AVATAR_PIN_HOLDER = 'group-avatar';
 
-/** A pin older than this is NOMINATED to the reaper (ms); each request is bounded by seconds. */
-export const AVATAR_PIN_REAP_AFTER_MS = 15 * 60_000;
+/** The timeout of every call this service makes to media-service or social-service (ms). */
+export const AVATAR_CALL_TIMEOUT_MS = 5_000;
+
+/**
+ * The write of the group row must START within this long of the pin request starting (ms); a write
+ * that would start later is refused before it runs ({@link writeGroupImageBounded}).
+ */
+export const AVATAR_WRITE_START_BUDGET_MS = 10_000;
+
+/** The write's own statement timeout (ms), set in its transaction. */
+export const AVATAR_WRITE_STATEMENT_TIMEOUT_MS = 5_000;
+
+/**
+ * THE LONGEST A WRITER CAN HOLD A PIN, derived from the bounds above and never from a guess: the
+ * pin call and the wait for a connection both fall inside the start budget, the write is bounded by
+ * its statement timeout, and the release by its call timeout. A pin older than this belongs to a
+ * request that is dead (a crash, a restart), which is the ONLY thing the reaper may release.
+ */
+export const AVATAR_WRITER_MAX_LIFETIME_MS =
+  AVATAR_WRITE_START_BUDGET_MS + AVATAR_WRITE_STATEMENT_TIMEOUT_MS + AVATAR_CALL_TIMEOUT_MS;
+
+/** A pin older than this is eligible for the reaper (ms): it exceeds the writer's lifetime. */
+export const AVATAR_PIN_REAP_AFTER_MS = AVATAR_WRITER_MAX_LIFETIME_MS;
+
+/**
+ * Writes the group's picture inside the pin's proven lifetime: refused before it runs when the pin
+ * request started more than {@link AVATAR_WRITE_START_BUDGET_MS} ago (the wait for a connection
+ * counts), and bounded by a statement timeout once it runs. So a write can only land while its pin
+ * is still guaranteed to stand ({@link AVATAR_WRITER_MAX_LIFETIME_MS}).
+ */
+export async function writeGroupImageBounded(
+  manager: EntityManager,
+  groupId: string,
+  mediaId: string,
+  pinStartedAt: number
+): Promise<void> {
+  logger.log(`[GROUP_AVATAR] writing ${mediaId} on group ${groupId}`);
+  await manager.transaction(async (tx) => {
+    const age = Date.now() - pinStartedAt;
+    if (age > AVATAR_WRITE_START_BUDGET_MS) {
+      logger.warn(
+        `[GROUP_AVATAR] the write of ${mediaId} would start ${age} ms after its pin, refused`
+      );
+      throw new ServiceUnavailableException('The image change took too long, try again');
+    }
+    await tx.query(`SET LOCAL statement_timeout = ${AVATAR_WRITE_STATEMENT_TIMEOUT_MS}`);
+    await tx.update(Group, { id: groupId }, { imageMediaId: mediaId });
+  });
+}
 
 /** How often the reaper runs (ms). */
 export const AVATAR_PIN_REAP_EVERY_MS = 15 * 60_000;
@@ -30,7 +79,7 @@ async function pinRoute(
       method: 'POST',
       headers: headers(),
       body: JSON.stringify({ holder: AVATAR_PIN_HOLDER, ...body }),
-      signal: AbortSignal.timeout(5_000),
+      signal: AbortSignal.timeout(AVATAR_CALL_TIMEOUT_MS),
     });
     if (!res.ok) throw new Error(`media-service answered ${res.status}`);
     return (await res.json()) as { pinned?: unknown; released?: unknown; pins?: unknown };
@@ -81,12 +130,12 @@ export async function releaseAvatarPin(mediaId: string, token: string): Promise<
 
 /**
  * THE REAPER of abandoned pins: a request that died between pin and release (a crash, a restart)
- * leaves a pin that would keep the picture from ever being reclaimed. It lists the pins older than
- * {@link AVATAR_PIN_REAP_AFTER_MS} and decides each from the GROUP ROWS, the durable state: an id a
- * group names is `committed` (the write landed, the reference protects it), an id no group names is
- * `abandoned` (the write never landed; the daily reclaim finds the image). The age only nominates -
- * and a live request wrongly reaped notices at its own release (it reads FALSE) and takes its write
- * back, so a wrong guess costs one retry, never a dangling reference.
+ * leaves a pin that would keep the picture from ever being reclaimed. It lists only the pins older
+ * than {@link AVATAR_PIN_REAP_AFTER_MS}, which exceeds {@link AVATAR_WRITER_MAX_LIFETIME_MS}: the
+ * writer is PROVEN dead by its own bounded timeouts, so releasing never races a live request. The
+ * group rows then say how the dead request ended: an id a group names is `committed` (the write
+ * landed, the reference protects it), an id no group names is `abandoned` (the write never landed;
+ * the daily reclaim finds the image).
  *
  * `citedIds` answers which of the ids some group row names. Never throws: a failure is logged.
  */
@@ -153,7 +202,7 @@ export async function queueAvatarRelease(
       method: 'POST',
       headers: headers(),
       body: JSON.stringify({ mediaIds: [oldMediaId], reason: 'group picture replaced' }),
-      signal: AbortSignal.timeout(5_000),
+      signal: AbortSignal.timeout(AVATAR_CALL_TIMEOUT_MS),
     });
     if (!res.ok) throw new Error(`social-service answered ${res.status}`);
     return 'queued';

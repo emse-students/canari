@@ -2459,11 +2459,17 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
     const cutoff = Date.now() - olderThanMs;
     return this.meta.section(() => {
       const out: Array<{ mediaId: string; token: string; at: number }> = [];
-      for (const [mediaId, entry] of Object.entries(this.meta.items)) {
-        if (entry.purgedAt) continue;
-        for (const pin of entry.citationPins ?? []) {
-          if (pin.holder === holder && pin.at <= cutoff)
+      // Walks the keys and reads each entry in place: no copy of the index is made under the lock
+      // (a per-process side set would miss the pins another replica wrote), and the walk stops at
+      // `limit`.
+      const items = this.meta.items;
+      for (const mediaId in items) {
+        const entry = items[mediaId];
+        if (!entry.citationPins || entry.purgedAt) continue;
+        for (const pin of entry.citationPins) {
+          if (pin.holder === holder && pin.at <= cutoff) {
             out.push({ mediaId, token: pin.token, at: pin.at });
+          }
         }
         if (out.length >= limit) break;
       }

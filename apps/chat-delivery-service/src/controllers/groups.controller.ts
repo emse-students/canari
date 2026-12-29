@@ -33,7 +33,12 @@ import { GroupMember } from '../entities/group-member.entity';
 import { MlsGroupInfo } from '../entities/mls-group-info.entity';
 import { HeaderAuthGuard } from '../guards/header-auth.guard';
 import { tombstoneGroups, tombstoneGroupsIf, totalGroupOwnedRows } from '../utils/group-purge';
-import { pinGroupAvatar, queueAvatarRelease, releaseAvatarPin } from '../utils/group-avatar-media';
+import {
+  pinGroupAvatar,
+  queueAvatarRelease,
+  releaseAvatarPin,
+  writeGroupImageBounded,
+} from '../utils/group-avatar-media';
 import {
   assertCallerActsOnGroup,
   isKeyDistributionGroup,
@@ -672,6 +677,7 @@ export class GroupsController {
     // written the row and released it. Nothing is healed afterwards: the gap does not exist.
     const isNewImage = mediaId !== null && mediaId !== previous?.imageMediaId;
     const pinToken = isNewImage ? crypto.randomUUID() : null;
+    const pinStartedAt = Date.now();
     if (isNewImage) {
       if (!headerUserId || !(await pinGroupAvatar(headerUserId, mediaId, pinToken!))) {
         this.logger.warn(
@@ -681,17 +687,22 @@ export class GroupsController {
       }
     }
     try {
-      await this.groupRepo.update({ id: safeGroupId }, { imageMediaId: mediaId });
+      if (isNewImage) {
+        await writeGroupImageBounded(this.groupRepo.manager, safeGroupId, mediaId, pinStartedAt);
+      } else {
+        await this.groupRepo.update({ id: safeGroupId }, { imageMediaId: mediaId });
+      }
     } catch (err) {
       if (isNewImage) await this.releasePinQuietly(mediaId, pinToken!);
       throw err;
     }
     this.logger.log(`[SET_GROUP_IMAGE] group=${safeGroupId} mediaId=${mediaId ?? 'null'}`);
     if (isNewImage) {
-      // The row now names the id, so the pin is released. A pin that is no longer held was taken by
-      // the reaper as abandoned (this call stalled past its bound): the object may be gone, so the
-      // write is taken back. A release that cannot be made takes it back too (the 503 the client
-      // retries); the pin it leaves is cleared by the reaper.
+      // The row now names the id, so the pin is released. The reaper only takes a pin older than
+      // this call can possibly live, so a pin that is not held means a DEFECT (a bound broke): the
+      // object may be gone, so the write is taken back and the line accuses. A release that cannot
+      // be made takes it back too (the 503 the client retries); the pin it leaves is cleared by the
+      // reaper once it is provably dead.
       let held = false;
       try {
         held = await releaseAvatarPin(mediaId, pinToken!);
@@ -700,8 +711,8 @@ export class GroupsController {
         throw err;
       }
       if (!held) {
-        this.logger.warn(
-          `[SET_GROUP_IMAGE] group=${safeGroupId} the pin of ${mediaId} was reaped before the write was released, the change is taken back`
+        this.logger.error(
+          `[SET_GROUP_IMAGE] DEFECT group=${safeGroupId} the pin of ${mediaId} was gone before its writer released it (a timeout bound broke), the change is taken back`
         );
         await this.revertGroupImage(safeGroupId, mediaId, previous?.imageMediaId ?? null);
         throw new ForbiddenException('That image is not yours to use');
