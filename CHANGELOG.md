@@ -50,7 +50,7 @@ When the app's outbox adopts a quick reply the native handler re-posted as pendi
 
 ### Changed - the call-answer and checkpoint-skip platform switches are removed
 
-Both were `on` in production since 2026-12-14, so a phone now always answers a call under the keypad and always defers its MLS checkpoint, with no `/admin/platform` row; `/api/version` keeps publishing the constant `on` for older apps, A native build now defers the checkpoint from its first drain (before, an offline cold start or the window before the first `/api/version` answer checkpointed every drain), and a held call answer opens with no server round trip. The two columns stay until a held drop ([entry](docs/wiki/backlog.d/drop-answer-unlock-checkpoint-skip-columns.md), [legacy](docs/wiki/legacy-compatibility.md#the-call-answer-and-checkpoint-skip-fields-of-apiversion-published-as-constants-2026-12-26)).
+Both were `on` in production since 2026-12-14, so a phone now always answers a call under the keypad and always defers its MLS checkpoint, with no `/admin/platform` row; `/api/version` keeps publishing the constant `on` for older apps, A native build now defers the checkpoint from its first drain (before, an offline cold start or the window before the first `/api/version` answer checkpointed every drain), and a held call answer opens with no server round trip. The two columns stay until a held drop ([entry](docs/wiki/backlog.d/drop-answer-unlock-checkpoint-skip-columns.md), [legacy](docs/wiki/legacy-compatibility.md#entries-1124-retires-the-floor-raise-of-both-estates-2026-12-29)).
 
 ### Changed - an association's page loads in one request instead of two serial ones
 
@@ -226,7 +226,7 @@ The community id is kept in a durable per-account record and settled only once t
 
 ### Changed - the group calls platform switch is removed
 
-It was `mesh` in production since 2026-12-14, so a group conversation now always calls peer to peer (4 in audio, 3 in video) with no `/admin/platform` row; `/api/version` keeps publishing `calls.groupMode: 'mesh'` for older apps. The column stays until a held drop ([entry](docs/wiki/backlog.d/drop-group-calls-mode-column.md), [legacy](docs/wiki/legacy-compatibility.md#the-group-calls-field-of-apiversion-published-as-a-constant-2026-12-27)).
+It was `mesh` in production since 2026-12-14, so a group conversation now always calls peer to peer (4 in audio, 3 in video) with no `/admin/platform` row; `/api/version` keeps publishing `calls.groupMode: 'mesh'` for older apps. The column stays until a held drop ([entry](docs/wiki/backlog.d/drop-group-calls-mode-column.md), [legacy](docs/wiki/legacy-compatibility.md#entries-1124-retires-the-floor-raise-of-both-estates-2026-12-29)).
 
 ### Fixed - migrations 248 and 053 are polished before any estate applies them
 
@@ -1266,7 +1266,7 @@ A join that drew a salon on this device re-reads the community's opened records 
 
 ### Changed - a rename of a sealed name reaches a peer when its record is written
 
-The server can publish an ids-only `workspace.state.written` event once a sealed state record is confirmed, to the people it is served to, and a device re-reads its opened names on it (one coalesced read, so a burst is never a storm). It ships OFF (`SEALED_STATE_EVENT_ENABLED`) until the floor reaches the build that routes it, so an older app prints nothing. A rename's own event came before its record, so a peer used to see it only at the next listing ([slice E2](docs/wiki/protocols/sealed-names-slice-e2.md), [legacy-compatibility](docs/wiki/legacy-compatibility.md#workspacestatewritten-is-gated-behind-a-server-switch-2026-12-22)).
+The server can publish an ids-only `workspace.state.written` event once a sealed state record is confirmed, to the people it is served to, and a device re-reads its opened names on it (one coalesced read, so a burst is never a storm). It ships OFF (`SEALED_STATE_EVENT_ENABLED`) until the floor reaches the build that routes it, so an older app prints nothing. A rename's own event came before its record, so a peer used to see it only at the next listing ([slice E2](docs/wiki/protocols/sealed-names-slice-e2.md), [legacy-compatibility](docs/wiki/legacy-compatibility.md#workspacestatewritten-is-published-to-everyone-switch-removed-2026-12-29)).
 
 ### Fixed - the Calendrier lesson card stays inside the window
 
