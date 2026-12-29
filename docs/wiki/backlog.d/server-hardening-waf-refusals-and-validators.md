@@ -16,8 +16,8 @@ four apps now has a typed body except the one below. **Done 2026-12-27:** the fo
 bounded until they are gone); the `over` entry `SpaceSettingsDto`, whose recorded worst case is only a safety ceiling (the packed
 route bounds it tighter; its question list is `FormItemDto`, whose ceilings were shrunk with the form
 definition's, so its recorded count dropped with them, but the number of questions per space was not
-measured). **`CreateFormDto` is shrunk (2026-12-29):** items 76, options 40, rows 20, four times the
-production maxima (19 / 10 / 5 over all 44 forms), still an `over` entry because even that worst case
+measured). **`CreateFormDto` is tightened (2026-12-29):** items 110 and rows 55 just above the product rules (the
+editor keeps its typed 400), options 40, four times the production maximum of 10 (maxima 19 / 10 / 5 over all 44 forms), still an `over` entry because even that worst case
 is far above 1000 leaves (it travels the packed envelope), so its line stays with the lower count.
 Each fix deletes its baseline line, and the guard fails if a line is left
 behind. Mechanism and rule: [request-body-ceiling](../infrastructure/request-body-ceiling.md).

@@ -70,12 +70,15 @@ describe('form definition body ceilings', () => {
     );
   });
 
-  it('every ceiling keeps a measured margin over the largest production form (2026-12-29: 19 / 10 / 5)', () => {
-    expect(FORM_ITEMS_BODY_MAX).toBeGreaterThanOrEqual(4 * 19);
+  it('questions and rows keep the service its typed refusal for the first form over the product rule', () => {
+    expect(FORM_ITEMS_BODY_MAX).toBeGreaterThan(FORM_MAX_QUESTIONS);
+    expect(FORM_ITEM_ROWS_BODY_MAX).toBeGreaterThan(GRID_MAX_ROWS);
+    expect(
+      failed(CreateFormDto, form({ items: many(FORM_MAX_QUESTIONS + 1, () => item()) }))
+    ).toEqual([]);
+  });
+
+  it('options keep a measured margin over the largest production question (2026-12-29: 10)', () => {
     expect(FORM_ITEM_OPTIONS_BODY_MAX).toBeGreaterThanOrEqual(4 * 10);
-    expect(FORM_ITEM_ROWS_BODY_MAX).toBeGreaterThanOrEqual(4 * 5);
-    // The product rules stay above nothing: they are the service's, behind these.
-    expect(FORM_ITEMS_BODY_MAX).toBeLessThanOrEqual(FORM_MAX_QUESTIONS);
-    expect(FORM_ITEM_ROWS_BODY_MAX).toBeLessThanOrEqual(GRID_MAX_ROWS);
   });
 });
