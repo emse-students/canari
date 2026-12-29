@@ -16,6 +16,7 @@ import { readGroupUserRoster } from './groupLifecycle';
 import { isGroupInCreation } from './groupsInCreation';
 import { Log } from '$lib/utils/Log';
 import { selfTreeState } from './selfThreadTree';
+import { clearUnresolvedPasses, noteUnresolvedPass } from './unresolvedRetries';
 import {
   GROUP_NAME_SKIP_TEXT,
   nameStatementDue,
@@ -767,9 +768,29 @@ const groupIdShort = (groupId: string) => `${groupId.slice(0, 8)}...`;
 /**
  * Ensure a conversation row exists for `group`, creating the placeholder if it does not.
  *
+ * EVERY PASS IS COUNTED WHERE ITS OUTCOME IS KNOWN (R-E9): a `peer-unresolved` answer adds one to the
+ * group's durable count ({@link noteUnresolvedPass}) and any other outcome ends it. One wrapper rather
+ * than one call per return, so a caller added tomorrow (discovery and the recovery seam both call this)
+ * is counted the same way; a THROW is no outcome and counts nothing. Nothing here ends the retry: the
+ * count is evidence, reported at its rungs.
+ *
  * @returns Whether the device can now route for this group - see {@link EnsureConversationOutcome}.
  */
 export async function ensureConversationForServerGroup(
+  group: ServerGroupRow,
+  deps: EnsureConversationDeps
+): Promise<EnsureConversationOutcome> {
+  const outcome = await drawConversationForServerGroup(group, deps);
+  if (outcome === 'peer-unresolved') {
+    noteUnresolvedPass(deps.userId, group.groupId, 'peer-unresolved');
+  } else {
+    clearUnresolvedPasses(deps.userId, group.groupId, 'peer-unresolved');
+  }
+  return outcome;
+}
+
+/** The pass {@link ensureConversationForServerGroup} counts. */
+async function drawConversationForServerGroup(
   group: ServerGroupRow,
   deps: EnsureConversationDeps
 ): Promise<EnsureConversationOutcome> {

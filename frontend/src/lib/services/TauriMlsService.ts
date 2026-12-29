@@ -31,6 +31,7 @@ import {
   isMlsManagerAbsent,
   isMlsReloadUnreadable,
   isMlsStateNotWritten,
+  isMlsStateStale,
   MlsReloadFailedError,
   MlsSessionVacantError,
   type MlsInitOptions,
@@ -85,6 +86,7 @@ import { swallowed } from '$lib/utils/swallowed';
 import {
   isCheckpointDeferredByHandOff,
   MlsCheckpointNotWrittenError,
+  MlsStateStaleError,
   toBase64,
   toHex,
   type MlsStateWriteLatch,
@@ -285,7 +287,62 @@ export class TauriMlsService extends BaseMlsService {
       const mark = (): void => markPersisterDirtyForStructuralChange(command);
       void run.then(mark, mark);
     }
-    return run;
+    // A STALE REFUSAL IS CLASSIFIED AT THE THROW, FOR EVERY COMMAND THAT CAN WRITE `mls.bin` (the
+    // checkpoint, the key-package mint and forget): one place, so no call site reads the code or forgets
+    // the re-read. Every other rejection passes untouched.
+    return run.catch((e: unknown) => {
+      throw this.classifyStaleRefusal(command, e);
+    });
+  }
+
+  /** The re-read a stale refusal started and that has not answered yet ({@link rereadAfterStaleRefusal}). */
+  private staleReread: Promise<void> | null = null;
+
+  /**
+   * Turns a native `MLS_STATE_STALE` rejection into {@link MlsStateStaleError} and starts the re-read
+   * that is the ONLY answer to it; any other rejection is returned as it came.
+   *
+   * THE REFUSAL MEANS A BACKGROUND ENGINE WROTE `mls.bin` UNDER THE LIVE MANAGER, which the hand-off
+   * gate keeps rare. Nothing was written and the change a mint carried was taken back natively, so the
+   * state is as it was and the file is the newer one. Sending the same checkpoint again is refused
+   * again; the resume reload is what reads the file, grades it against the live manager (installs it
+   * when the live manager holds nothing the file lacks, keeps the live state and reports what a persist
+   * erases when it does) and adopts its generation, after which the persister's dirty state is written.
+   */
+  private classifyStaleRefusal(command: NativeMlsCommand, e: unknown): unknown {
+    if (!isMlsStateStale(e)) return e;
+    console.error(
+      `[MLS][Tauri] ${command} was REFUSED by the mls.bin compare-and-swap (another writer replaced the file since this state read it); nothing was written - re-reading the file`
+    );
+    this.rereadAfterStaleRefusal();
+    return new MlsStateStaleError(e);
+  }
+
+  /**
+   * Re-reads `mls.bin` after a stale refusal: ONE re-read at a time (concurrent refusals share it), run
+   * after the refused checkpoint's own turn has ended, never inside it. The reload is the resume's:
+   * its `live-ahead` branch persists the live state through {@link persistCheckpoint}, which would queue
+   * behind the turn this call is made from if it were awaited here.
+   *
+   * A failure is logged and not retried by a timer: the next refusal starts the next re-read, and a
+   * refusal is only ever the answer to a write someone asked for.
+   */
+  private rereadAfterStaleRefusal(): void {
+    if (this.staleReread) {
+      console.log('[MLS][Tauri] a re-read after a stale refusal is already running - sharing it');
+      return;
+    }
+    this.staleReread = Promise.resolve()
+      .then(() => this.reloadStateFromDisk())
+      .catch((e: unknown) => {
+        console.error(
+          '[MLS][Tauri] the re-read after a stale checkpoint refusal failed - the next refusal re-reads again:',
+          e
+        );
+      })
+      .finally(() => {
+        this.staleReread = null;
+      });
   }
 
   /** Tracks a native invoke so `saveState` can wait for Rust before persisting mls.bin. */
@@ -1869,7 +1926,9 @@ export class TauriMlsService extends BaseMlsService {
       // seal or write is a state that could not be written - the native mint took back what it minted
       // (`mint_and_checkpoint`). A refusal before it keeps its own type and line: rows not stored yet
       // (`MlsCheckpointNotWrittenError('rows')`, transient), no manager, no key, a mint that failed.
-      throw isMlsStateNotWritten(e) ? new KeyPackageRoundNotWrittenError(e) : e;
+      throw isMlsStateNotWritten(e) || e instanceof MlsStateStaleError
+        ? new KeyPackageRoundNotWrittenError(e)
+        : e;
     }
     const fallback = dated(nativeBatch.fallback);
     const poolPackages = nativeBatch.pool_packages.map(dated);

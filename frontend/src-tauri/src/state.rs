@@ -62,9 +62,18 @@ pub(crate) const MLS_RELOAD_UNREADABLE: &str = "MLS_RELOAD_UNREADABLE";
 /// failed) keeps its own string. Same convention as [`MLS_MANAGER_ABSENT`].
 pub(crate) const MLS_STATE_NOT_WRITTEN: &str = "MLS_STATE_NOT_WRITTEN";
 
-/// The error string of a [`MLS_STATE_NOT_WRITTEN`] failure, and the plain one of every other.
+/// The leading code of a checkpoint REFUSED by the write's compare-and-swap: `mls.bin` was replaced by
+/// another writer since this process's live manager last read or wrote it, so nothing was written and
+/// the change (a mint's bundles) was taken back. The app reads it as `MlsStateStaleError`
+/// (`isMlsStateStale`) and answers by RE-READING the file, never by sending the same write again.
+/// Same convention as [`MLS_MANAGER_ABSENT`].
+pub(crate) const MLS_STATE_STALE: &str = "MLS_STATE_STALE";
+
+/// The error string of a [`MLS_STATE_NOT_WRITTEN`] failure, a [`MLS_STATE_STALE`] one, and the plain
+/// one of every other.
 pub(crate) fn checkpoint_failure_error(failure: crate::concurrency::CheckpointFailure) -> String {
     match failure {
+        crate::concurrency::CheckpointFailure::Stale(stale) => stale.to_error_string(),
         crate::concurrency::CheckpointFailure::NotWritten(e) => {
             format!("{MLS_STATE_NOT_WRITTEN}: {e}")
         }

@@ -302,17 +302,29 @@ fn reload_into(
     }
     // Read the file UNDER the write lock too (never read while a JNI engine writes). Released
     // before the decrypt; the manager lock above is what now spans the whole operation.
-    let bytes = {
+    //
+    // THE GENERATION IS READ IN THE SAME HOLD AS THE BYTES: it is the token the live manager will
+    // descend from once it has graded this file (installed it, or kept itself over it), and the
+    // foreground checkpoint's compare-and-swap refuses a write over any other
+    // ([`crate::concurrency::write_foreground_checkpoint_held`]). A background write landing after
+    // this read moves the slot past it, and the next checkpoint is refused instead of erasing it.
+    let (bytes, read_generation) = {
         let _guard = mls_bin_write_lock()
             .lock()
             .map_err(|_| "mls_bin write lock poisoned".to_string())?;
+        let generation = crate::concurrency::slot_generation_held();
         match std::fs::read(path) {
-            Ok(b) => Some(b),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Ok(b) => (Some(b), generation),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (None, generation),
             Err(e) => return Err(format!("read mls.bin: {e}")),
         }
     };
     let Some(bytes) = bytes else {
+        // No file: there is nothing to have missed, and the live state's first write creates it.
+        crate::concurrency::foreground_adopts_slot_generation(
+            read_generation,
+            "the resume reload found no mls.bin",
+        );
         log::debug!("[RESUME] mls.bin absent - nothing to reload (C2)");
         return Ok(ReloadOutcome::NothingOnDisk);
     };
@@ -335,6 +347,12 @@ fn reload_into(
             if let Some(dir) = path.parent() {
                 report_background_stages(dir, current);
             }
+            // The file was read and graded, and the live state is kept over it: the next checkpoint
+            // may replace it, knowing what it erases (reported above).
+            crate::concurrency::foreground_adopts_slot_generation(
+                read_generation,
+                "the resume reload graded mls.bin and kept the live state over it (epoch regression)",
+            );
             return Ok(ReloadOutcome::EpochRegression);
         }
         // THE GUARD ABOVE GRADES ON GROUP EPOCHS, AND KEY MATERIAL IS NOT A GROUP EPOCH.
@@ -400,6 +418,10 @@ fn reload_into(
         candidate.adopt_app_ledgers(current);
     }
     *live = Some(candidate);
+    crate::concurrency::foreground_adopts_slot_generation(
+        read_generation,
+        "the resume reload installed mls.bin",
+    );
     crate::concurrency::set_live_ahead_of_file(false, "the resume reload installed the file");
     log::debug!("[RESUME] foreground manager reloaded from mls.bin (C2)");
     Ok(ReloadOutcome::Reloaded)
@@ -649,9 +671,27 @@ fn report_what_keeping_the_live_state_loses(
             );
             return None;
         };
+        let generation = crate::concurrency::slot_generation_held();
         match std::fs::read(path) {
-            Ok(b) => b,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
+            Ok(b) => {
+                // THE FILE HAS NOW BEEN READ: the live state that is persisted over it is persisted
+                // knowing what it erases, which is all a compare-and-swap can ask of a state that
+                // cannot be merged into the file's (a per-group reconcile is a heal, refused by
+                // WP-CHECKPOINT-CAS). A read that FAILED adopts nothing: the checkpoint is then
+                // refused and the next reload reads again.
+                crate::concurrency::foreground_adopts_slot_generation(
+                    generation,
+                    "the refused resume reload read mls.bin (live-ahead)",
+                );
+                b
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                crate::concurrency::foreground_adopts_slot_generation(
+                    generation,
+                    "the refused resume reload found no mls.bin (live-ahead)",
+                );
+                return None;
+            }
             Err(e) => {
                 log::error!(
                     "[RESUME] mls.bin unreadable ({e}) - what the persist erases is not reported"
@@ -1922,7 +1962,7 @@ mod tests {
                 crate::concurrency::checkpoint_live_manager(&live, &key, |sealed| {
                     in_write_tx.send(()).unwrap();
                     release_rx.recv().unwrap();
-                    crate::concurrency::write_slot_mls_bin(&path, sealed)
+                    crate::concurrency::write_slot_mls_bin(&path, sealed).map_err(Into::into)
                 })
             })
         };
@@ -2594,5 +2634,154 @@ mod tests {
             assert!(remove_user_database(&dir, bad, false).is_err(), "{bad:?}");
         }
         assert!(remove_user_database(&dir, &"a".repeat(256), false).is_err());
+    }
+
+    // ---- the foreground checkpoint's compare-and-swap, as the resume reload adopts its token ----
+
+    /// ANOTHER WRITER OF THE SLOT (a background engine), through the one door every writer uses: it
+    /// moves the slot's generation, which a bare `std::fs::write` (the `persist` helper above) does not.
+    fn another_writer_persists(manager: &MlsManager, path: &Path) {
+        let key = mls_core::crypto::decode_base64_to_32_bytes(DEV_KEY_B64).unwrap();
+        let sealed = manager.save_encrypted_with_key(&key).unwrap();
+        let _guard = mls_bin_write_lock().lock().unwrap();
+        write_slot_mls_bin(path, &sealed).unwrap();
+    }
+
+    /// The page's own checkpoint of `manager`, as `write_mls_state_blob` writes it.
+    fn page_checkpoint(
+        manager: &MlsManager,
+        path: &Path,
+    ) -> Result<(), crate::concurrency::SlotWriteError> {
+        let key = mls_core::crypto::decode_base64_to_32_bytes(DEV_KEY_B64).unwrap();
+        let sealed = manager.save_encrypted_with_key(&key).unwrap();
+        let _guard = mls_bin_write_lock().lock().unwrap();
+        crate::concurrency::write_foreground_checkpoint_held(path, &sealed)
+    }
+
+    fn is_stale<T: std::fmt::Debug>(r: Result<T, crate::concurrency::SlotWriteError>) -> bool {
+        matches!(r, Err(crate::concurrency::SlotWriteError::Stale(_)))
+    }
+
+    /// A RELOAD ADOPTS THE GENERATION IT READ. A write by another writer after it is refused at the
+    /// page's next checkpoint, the file keeps what the engine wrote, and only the next reload lets the
+    /// page write again - two writers with interleaved generations, through the real reload.
+    #[test]
+    fn a_reload_adopts_the_generation_it_read_and_a_later_engine_write_refuses_the_checkpoint() {
+        let dir = temp_dir("cas-reload");
+        let path = dir.join("mls.bin");
+        let mut manager = MlsManager::load_or_create("u-cas-reload", "d1", None).unwrap();
+        manager.create_group("g-cas-reload".to_string()).unwrap();
+
+        // The engine wrote a file the page never read.
+        another_writer_persists(&manager, &path);
+        let engine_bytes = std::fs::read(&path).unwrap();
+        assert!(
+            is_stale(page_checkpoint(&manager, &path)),
+            "the page descends from no generation of this file yet"
+        );
+        assert_eq!(
+            std::fs::read(&path).unwrap(),
+            engine_bytes,
+            "nothing was written"
+        );
+
+        let mut live = Some(manager);
+        let outcome = reload_into(&mut live, &path, "u-cas-reload", "d1", DEV_KEY_B64).unwrap();
+        assert_eq!(outcome, ReloadOutcome::Reloaded);
+        page_checkpoint(live.as_ref().unwrap(), &path).expect("the reload read this generation");
+        page_checkpoint(live.as_ref().unwrap(), &path)
+            .expect("and the page's own write is its own");
+
+        // Interleaved: the engine writes again; the page is refused again, then reads, then writes.
+        another_writer_persists(live.as_ref().unwrap(), &path);
+        assert!(is_stale(page_checkpoint(live.as_ref().unwrap(), &path)));
+        let outcome = reload_into(&mut live, &path, "u-cas-reload", "d1", DEV_KEY_B64).unwrap();
+        assert_eq!(outcome, ReloadOutcome::Reloaded);
+        page_checkpoint(live.as_ref().unwrap(), &path).expect("re-read, so it lands");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// THE CASE THE ENTRY NAMES: the resume reload is refused (`LiveAhead`) and the live state is
+    /// persisted over a file a background engine wrote. The persist is refused UNTIL the reload has read
+    /// that file; the refused reload reads and grades it (what it erases is reported), adopts its
+    /// generation, and the persist then lands. A SECOND engine write after that is refused again.
+    #[test]
+    fn a_live_ahead_persist_lands_only_over_a_file_the_reload_has_read() {
+        let dir = temp_dir("cas-live-ahead");
+        let path = dir.join("mls.bin");
+        let gid = "g-cas-live-ahead";
+        let mut alice = MlsManager::load_or_create("u-cla-alice", "d1", None).unwrap();
+        let mut bob = MlsManager::load_or_create("u-cla-bob", "d1", None).unwrap();
+        alice.create_group(gid.to_string()).unwrap();
+        let kp = bob.generate_key_package().unwrap();
+        let (_, welcome, _, _) = alice.add_members_bulk(gid, &[&kp]).unwrap();
+        alice.merge_pending_commit_for(gid).unwrap();
+        let tree = alice.export_ratchet_tree_for(gid).unwrap();
+        bob.process_welcome(welcome.as_deref().unwrap(), Some(&tree))
+            .unwrap();
+        // The file an engine wrote, then a frame the live manager read AFTER it.
+        another_writer_persists(&bob, &path);
+        let frame = alice.send_message(gid, b"read by the page only").unwrap();
+        bob.process_incoming_message(gid, &frame).unwrap();
+        let engine_bytes = std::fs::read(&path).unwrap();
+
+        assert!(
+            is_stale(page_checkpoint(&bob, &path)),
+            "before the reload has read the file, the persist would be a blind write"
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), engine_bytes);
+        // The export of the refused attempt cleared the flag; the real checkpoint raises it again on a
+        // failed write (`restore_ratchet_flag_after_failed_write`), and so does this test.
+        bob.restore_unsaved_ratchet_advance();
+
+        let mut live = Some(bob);
+        let outcome = reload_into(&mut live, &path, "u-cla-bob", "d1", DEV_KEY_B64).unwrap();
+        assert_eq!(outcome, ReloadOutcome::LiveAhead);
+        page_checkpoint(live.as_ref().unwrap(), &path)
+            .expect("the refused reload READ the file and graded it: the persist it obliges lands");
+        assert_ne!(std::fs::read(&path).unwrap(), engine_bytes);
+
+        another_writer_persists(live.as_ref().unwrap(), &path);
+        assert!(
+            is_stale(page_checkpoint(live.as_ref().unwrap(), &path)),
+            "an engine write after that read is refused again"
+        );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// An EPOCH REGRESSION keeps the live state over the file after reading it, so the live state's
+    /// next checkpoint lands; before that read it was refused.
+    #[test]
+    fn an_epoch_regression_reload_adopts_the_generation_it_graded() {
+        let dir = temp_dir("cas-regression");
+        let path = dir.join("mls.bin");
+        let mut live_manager = MlsManager::load_or_create("u-cas-regress", "d1", None).unwrap();
+        another_writer_persists(&live_manager, &path);
+        live_manager
+            .create_group("g-cas-regress".to_string())
+            .unwrap();
+        assert!(is_stale(page_checkpoint(&live_manager, &path)));
+
+        let mut live = Some(live_manager);
+        let outcome = reload_into(&mut live, &path, "u-cas-regress", "d1", DEV_KEY_B64).unwrap();
+        assert_eq!(outcome, ReloadOutcome::EpochRegression);
+        page_checkpoint(live.as_ref().unwrap(), &path).expect("graded, so the persist lands");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// A reload that could not READ the file adopts nothing: it errors, and the checkpoint stays
+    /// refused instead of writing over bytes nobody read.
+    #[test]
+    fn a_reload_that_cannot_open_the_file_adopts_nothing() {
+        let dir = temp_dir("cas-unreadable");
+        let path = dir.join("mls.bin");
+        let manager = MlsManager::load_or_create("u-cas-unreadable", "d1", None).unwrap();
+        another_writer_persists(&manager, &path);
+        let mut live = Some(manager);
+        let wrong_key = "BAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=";
+        let refused = reload_into(&mut live, &path, "u-cas-unreadable", "d1", wrong_key);
+        assert!(refused.is_err(), "the file does not open under another key");
+        assert!(is_stale(page_checkpoint(live.as_ref().unwrap(), &path)));
+        std::fs::remove_dir_all(&dir).ok();
     }
 }

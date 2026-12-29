@@ -23,6 +23,7 @@ import { resetHistoryReconciliation, setHistoryProbeSender } from './historyReco
 import { purgeLocalConversationRecord } from './groupActions';
 import { registerGroupFollower } from './groupFollowers';
 import { enumerateNotReadyGroups, markGroupNotReady } from './notReadyRegistry';
+import { noteUnresolvedPass, readUnresolvedPasses } from './unresolvedRetries';
 import { retireIfEvicted } from './eviction';
 import {
   hideUnopenable,
@@ -225,6 +226,36 @@ describe('requestReAdd', () => {
     expect(deps.log).toHaveBeenCalledWith(
       expect.stringContaining('membership status unreadable - skipping this round')
     );
+    error.mockRestore();
+  });
+
+  it('counts, durably, each pass a pending row does not answer (R-E11) - and never a transport failure', async () => {
+    // A retry with no exit is evidence, kept in storage so a cold start does not reset it, and only
+    // reported: nothing here ends the retry. The SERVER answered and said nothing, so the pass counts;
+    // a failed read is the network, not a dead end, and counts nothing.
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const unanswered = makeDeps();
+    unanswered.mlsService.getDeviceMemberships = vi
+      .fn()
+      .mockResolvedValue([membership('g-unanswered', 'pending')]);
+    await requestReAdd('g-unanswered', unanswered);
+    expect(readUnresolvedPasses('user-a', 'g-unanswered', 'seat-unreadable')).toBe(1);
+
+    const offline = makeDeps();
+    offline.mlsService.getDeviceMemberships = vi.fn().mockRejectedValue(new Error('offline'));
+    await requestReAdd('g-offline', offline);
+    expect(readUnresolvedPasses('user-a', 'g-offline', 'seat-unreadable')).toBe(0);
+
+    // A row that DOES answer ends the count: the retry the number described is over.
+    noteUnresolvedPass('user-a', 'g-answers', 'seat-unreadable');
+    const answers = makeDeps();
+    answers.mlsService.getDeviceMemberships = vi
+      .fn()
+      .mockResolvedValue([
+        membership('g-answers', 'pending', { welcomeQueued: false, addInFlight: true }),
+      ]);
+    await requestReAdd('g-answers', answers);
+    expect(readUnresolvedPasses('user-a', 'g-answers', 'seat-unreadable')).toBe(0);
     error.mockRestore();
   });
 
