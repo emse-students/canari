@@ -68,6 +68,7 @@ import fr.emse.canari.orientation.TurnAbandon
 import fr.emse.canari.orientation.TurnFrameGate
 import fr.emse.canari.orientation.isTurn
 import fr.emse.canari.orientation.isUnrotatedFlip
+import fr.emse.canari.orientation.turnNewDocumentScript
 import fr.emse.canari.orientation.turnSizeScript
 import fr.emse.canari.orientation.requestedOrientationFor
 import java.io.File
@@ -602,6 +603,11 @@ class MainActivity : TauriActivity() {
                 "proven" -> wakeSessionBridge.proven(c.int(0)?.toLong() ?: return false, c.id ?: return false, c.nonce ?: return false)
                 else -> return false
             }
+            "canariTurn" -> when (c.method) {
+                "size" -> pageReportedSize(c.int(0)?.toLong() ?: return false, c.num(1) ?: return false, c.num(2) ?: return false, c.num(3) ?: return false)
+                "newDocument" -> abandonTurn(TurnAbandon.NEW_DOCUMENT)
+                else -> return false
+            }
             "canariAudio" -> when (c.method) {
                 // The page's first message: it learns the ringer mode now, before any tone asks.
                 "hello" -> pushRingerMode()
@@ -709,6 +715,9 @@ class MainActivity : TauriActivity() {
         }
     }
 
+    /** Whether the page's turn reports travel over the message port (false only in the `CANARI_TURN_LEGACY` measurement build). */
+    private var turnOverPort = true
+
     /** The draw hold across a turn ([TurnFrameGate]); UI thread only. */
     private val turnFrameGate = TurnFrameGate()
 
@@ -727,10 +736,18 @@ class MainActivity : TauriActivity() {
      * stopped, the renderer unresponsive) releases at ERROR. No clock anywhere.
      */
     private fun holdDrawAcrossTurns(webView: WebView) {
-        webView.addJavascriptInterface(TurnBridge(), "canariTurn")
+        val overPort = !BuildConfig.TURN_LEGACY
         val documentStart = WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
+        if (overPort && (!documentStart || !WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER))) {
+            // No port, no size report: a held draw could never be released, so it is never held.
+            Log.e("MainActivity", "turn: this WebView has no message port, a turn is NOT held (the old frame may show)") // log-safe: fixed text
+            return
+        }
+        Log.i("MainActivity", "turn: size reports travel over ${if (overPort) "the message port" else "the legacy JavaScript interface (measurement build)"}") // log-safe: one of two fixed texts
+        turnOverPort = overPort
+        if (!overPort) webView.addJavascriptInterface(TurnBridge(), "canariTurn")
         if (documentStart) {
-            WebViewCompat.addDocumentStartJavaScript(webView, "window.canariTurn&&canariTurn.newDocument();", setOf("*"))
+            WebViewCompat.addDocumentStartJavaScript(webView, turnNewDocumentScript(overPort), setOf("*"))
         }
         val unresponsive = WebViewFeature.isFeatureSupported(WebViewFeature.WEB_VIEW_RENDERER_CLIENT_BASIC_USAGE)
         if (unresponsive) {
@@ -765,11 +782,11 @@ class MainActivity : TauriActivity() {
             if (turned) {
                 val turn = turnFrameGate.hold(width, height, System.nanoTime())
                 Log.i("MainActivity", "turn ${turn.number} laid out at ${width}x$height (rotation $rotation): draw held until the page has a frame at that size")  // log-safe: a turn counter, a box and a rotation
-                webView.evaluateJavascript(turnSizeScript(turn.number), null)
+                webView.evaluateJavascript(turnSizeScript(turn.number, turnOverPort), null)
             } else if (turnFrameGate.rebox(width, height)) {
                 val turn = turnFrameGate.held ?: return@addOnLayoutChangeListener
                 Log.i("MainActivity", "turn ${turn.number}: the box moved to ${width}x$height while held - waiting for the page at that size")  // log-safe: a turn counter and a box
-                webView.evaluateJavascript(turnSizeScript(turn.number), null)
+                webView.evaluateJavascript(turnSizeScript(turn.number, turnOverPort), null)
             }
         }
     }
@@ -787,7 +804,8 @@ class MainActivity : TauriActivity() {
     }
 
     /**
-     * `window.canariTurn`: the page's size for a held turn ([turnSizeScript]) and its new documents.
+     * LEGACY, compiled in only by `CANARI_TURN_LEGACY=1` (the measurement build the port is compared against,
+     * deleted with its backlog entry): `window.canariTurn`, the page's size for a held turn ([turnSizeScript]) and its new documents.
      * Typed parameters: the bridge coerces whatever the page passes to numbers before this code runs
      * (a non-finite one never matches a box), so a page can neither put text into a log nor log per call.
      */

@@ -1,5 +1,6 @@
 package fr.emse.canari.orientation
 
+import fr.emse.canari.bridge.BRIDGE_PORT
 import kotlin.math.abs
 
 /**
@@ -64,10 +65,24 @@ fun pageMatchesBox(
  * nothing; [pageMatchesBox] does. Run in the page's main thread, so a report means the renderer has
  * applied that size - every frame it commits afterwards is laid out at it.
  */
-fun turnSizeScript(turn: Long): String =
-    "(function(){var o=window.__canariTurnSize;if(o)removeEventListener('resize',o);" +
-        "function c(){window.canariTurn&&canariTurn.size($turn,innerWidth,innerHeight,devicePixelRatio);}" +
+fun turnSizeScript(turn: Long, overPort: Boolean = true): String {
+    val report = if (overPort) {
+        "var p=window.$BRIDGE_PORT;p&&p.postMessage(JSON.stringify({b:'canariTurn',m:'size',a:[$turn,innerWidth,innerHeight,devicePixelRatio]}));"
+    } else {
+        "window.canariTurn&&canariTurn.size($turn,innerWidth,innerHeight,devicePixelRatio);"
+    }
+    return "(function(){var o=window.__canariTurnSize;if(o)removeEventListener('resize',o);" +
+        "function c(){$report}" +
         "window.__canariTurnSize=c;addEventListener('resize',c);c();})();"
+}
+
+/** The document-start script telling the shell a new document began (the held turn's listener is gone). */
+fun turnNewDocumentScript(overPort: Boolean = true): String =
+    if (overPort) {
+        "(function(){var p=window.$BRIDGE_PORT;p&&p.postMessage(JSON.stringify({b:'canariTurn',m:'newDocument',a:[]}));})();"
+    } else {
+        "window.canariTurn&&canariTurn.newDocument();"
+    }
 
 /** The script that removes the size listener once the hold is over. */
 const val TURN_SIZE_STOP_SCRIPT: String =

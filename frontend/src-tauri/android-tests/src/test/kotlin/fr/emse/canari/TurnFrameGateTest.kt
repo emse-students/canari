@@ -6,6 +6,7 @@ import fr.emse.canari.orientation.TurnFrameGate
 import fr.emse.canari.orientation.isTurn
 import fr.emse.canari.orientation.isUnrotatedFlip
 import fr.emse.canari.orientation.pageMatchesBox
+import fr.emse.canari.orientation.turnNewDocumentScript
 import fr.emse.canari.orientation.turnSizeScript
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -137,7 +138,12 @@ class TurnFrameGateTest {
     @Test
     fun theScriptReportsTheSizeAndReplacesThePreviousListener() {
         val script = turnSizeScript(7)
-        assertTrue(script.contains("canariTurn.size(7,innerWidth,innerHeight,devicePixelRatio)"))
+        assertTrue(script.contains("canariBridge"))
+        assertTrue(script.contains("a:[7,innerWidth,innerHeight,devicePixelRatio]"))
+        assertFalse(script.contains("canariTurn.size"))
+        assertTrue(turnSizeScript(7, overPort = false).contains("canariTurn.size(7,innerWidth,innerHeight,devicePixelRatio)"))
+        assertTrue(turnNewDocumentScript().contains("m:'newDocument'"))
+        assertEquals("window.canariTurn&&canariTurn.newDocument();", turnNewDocumentScript(overPort = false))
         assertTrue(script.contains("removeEventListener('resize',o)"))
         assertTrue(script.contains("addEventListener('resize',c)"))
         assertTrue(TURN_SIZE_STOP_SCRIPT.contains("removeEventListener('resize',o)"))
