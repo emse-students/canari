@@ -4993,7 +4993,7 @@ nothing of ours there.
   the directory as `CanariTauriDataDir` does: `app_group::app_data_dir`,
   `Library/Application Support/fr.emse.canari`.
   - **The mark is there:** every entry this build's sign-out removes (`AtSignOut::Removed`, a third
-    column of the same table, mirrored in Swift: `push_secret` and `channel_names`) and `.superseded` are removed.
+    column of the same table, mirrored in Swift: `push_secret`, `group_names`, `channel_names`, `seen_posts`) and `.superseded` are removed.
   - **No mark:** nothing is touched.
   - **The directory unknown, or the mark unreadable:** nothing is touched, said at WARN. A
     destructive control acts on a KNOWN state.

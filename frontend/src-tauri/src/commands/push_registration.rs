@@ -136,12 +136,14 @@ fn end_push_registration_files_then(
             &mut failures,
         );
     }
-    // The salon names the native push title is composed from (`channel_names.json`, sealed, owner
-    // tagged) are the leaving account's too: removed HERE, by Rust, whatever the WebView managed
+    // The sealed group and salon names (`group_names.json`, `channel_names.json`: owner tagged, the
+    // native push title is composed from them) are the leaving account's too: removed HERE, by Rust, whatever the WebView managed
     // before it was killed, and without knowing the account (a sign-out names none). The WebView's
     // `forget_channel_names` is the same removal, account-checked, that runs first when it can.
     for dir in std::iter::once(data_dir).chain(extension_dir) {
         for name in [
+            crate::commands::group_names::GROUP_NAMES_FILE,
+            crate::commands::group_names::GROUP_NAMES_TMP_FILE,
             crate::commands::channel_names::CHANNEL_NAMES_FILE,
             crate::commands::channel_names::CHANNEL_NAMES_TMP_FILE,
         ] {
@@ -657,6 +659,54 @@ mod tests {
         assert!(!app.join(VOIP_TOKEN_FILE).exists());
         assert!(!group.join(EXTENSION_PUSH_SECRET_FILE).exists());
         assert_eq!(context(&group), context(&app));
+    }
+
+    /// THE TABLE IS WHAT A SIGN-OUT DOES, ENTRY BY ENTRY: every stem and prefix of
+    /// `backup_exclusion::OURS_STEMS` / `OURS_PREFIXES` gets a file in both directories, and after a
+    /// sign-out it is gone exactly when the table says `Removed`. A `Kept` that is really removed,
+    /// or the reverse, fails here.
+    #[test]
+    fn the_declared_sign_out_fate_of_every_name_is_what_happens() {
+        use crate::backup_exclusion::{AtSignOut, OURS_PREFIXES, OURS_STEMS};
+        let app = dir("table-app");
+        let group = dir("table-group");
+        let files: Vec<(String, AtSignOut)> = OURS_STEMS
+            .iter()
+            .map(|(s, _, at)| {
+                let name = if *s == "push_secret" {
+                    EXTENSION_PUSH_SECRET_FILE.to_string()
+                } else {
+                    format!("{s}.json")
+                };
+                (name, *at)
+            })
+            .chain(
+                OURS_PREFIXES
+                    .iter()
+                    .map(|(p, _, at)| (format!("{p}x.jpg"), *at)),
+            )
+            .collect();
+        for d in [&app, &group] {
+            for (name, _) in &files {
+                std::fs::write(d.join(name), "{}").unwrap();
+            }
+        }
+        end_push_registration_files(&app, Some(&group)).unwrap();
+        for (name, at) in &files {
+            // The extension's secret is the group's alone (the app's is `PENDING_PUSH_SECRET_FILE`).
+            let dirs: Vec<&std::path::PathBuf> = if name == EXTENSION_PUSH_SECRET_FILE {
+                vec![&group]
+            } else {
+                vec![&app, &group]
+            };
+            for d in dirs {
+                assert_eq!(
+                    d.join(name).exists(),
+                    *at == AtSignOut::Kept,
+                    "{name} is declared {at:?} but the sign-out does the opposite"
+                );
+            }
+        }
     }
 
     /// A sign-in landing once the strip has released the context lock keeps the extension's copy
