@@ -45,6 +45,12 @@ const fanoutMigration = readFileSync(
   'utf8'
 );
 
+/** Migration 262: the trigger that stamps every salon message's and tombstone's `expiresAt`. */
+const retentionMigration = readFileSync(
+  join(__dirname, '..', 'migrations', '262_retention_expires_at_triggers.sql'),
+  'utf8'
+);
+
 const WS = '00000000-0000-4000-8000-0000000000a8';
 const SALON = '00000000-0000-4000-8000-0000000000c8';
 const ME = 'author';
@@ -94,6 +100,17 @@ maybe('a repeated salon send against PostgreSQL (migration 090)', () => {
     await ds.synchronize();
     // The outbox table (migration 093) must exist for every send below.
     await ds.query(fanoutMigration);
+    // What migration 262 reads and touches besides the two tables of this spec: the admin's setting
+    // (core's `platform_config`, the three columns the triggers read) and `post_notifications`. The
+    // migration itself is applied for real once 090 has created the tombstones (below), so a message or a
+    // tombstone written here is stamped by the trigger exactly as on an estate.
+    await ds.query(`
+      CREATE TABLE platform_config (id int PRIMARY KEY,
+        retention_channel_message_days integer, retention_channel_tombstone_days integer,
+        retention_notification_days integer);
+      INSERT INTO platform_config VALUES (1, 365, 30, 90);
+      CREATE TABLE post_notifications (id serial PRIMARY KEY,
+        "createdAt" timestamp NOT NULL DEFAULT now());`);
     publish = jest.fn().mockResolvedValue(undefined);
     const members = ds.getRepository(ChannelMember);
     service = new ChannelService(
@@ -171,6 +188,9 @@ maybe('a repeated salon send against PostgreSQL (migration 090)', () => {
   it('migration 090 applies over the schema the entity built, twice', async () => {
     await q(migration);
     await q(migration);
+    // The tombstones now exist: 262's triggers (twice: a replay is a no-op) stamp their `expiresAt`.
+    await q(retentionMigration);
+    await q(retentionMigration);
     const index: { indexdef: string }[] = await q(
       `SELECT indexdef FROM pg_indexes
         WHERE schemaname = current_schema() AND indexname = 'UQ_channel_messages_author_client_id'`
