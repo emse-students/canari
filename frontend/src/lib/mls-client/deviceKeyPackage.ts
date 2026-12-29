@@ -29,7 +29,14 @@ export type DeviceKeyPackage = {
  * 404 naming no reason at all is not the delivery service answering and is `unanswered`, not a
  * refusal.
  */
-export type DeviceKeyPackageRefusal = 'revoked' | 'unregistered' | 'expired' | 'unrecognized';
+export type DeviceKeyPackageRefusal =
+  | 'revoked'
+  | 'unregistered'
+  | 'expired'
+  // The server's conversation-kind filter is open and the device's only package lacks the marker's
+  // type: the row exists, the device repairs it by publishing a current package, nothing retires.
+  | 'lacks_conversation_kind'
+  | 'unrecognized';
 
 /**
  * The refusals that retire a pending invitation - an ALLOWLIST, because retiring is destructive.
@@ -109,7 +116,8 @@ export type KeyPackagePublication = 'published' | 'absent' | 'revoked' | 'unknow
 export function keyPackagePublication(answer: DeviceKeyPackageAnswer): KeyPackagePublication {
   if (answer.kind === 'package') return 'published';
   if (answer.kind === 'unanswered') return 'unknown';
-  if (answer.reason === 'expired') return 'published';
+  if (answer.reason === 'expired' || answer.reason === 'lacks_conversation_kind')
+    return 'published';
   if (answer.reason === 'revoked') return 'revoked';
   return 'absent';
 }

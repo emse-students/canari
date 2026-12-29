@@ -87,6 +87,7 @@ import {
   reportDeviceTrustRefusal,
   verdictAdmits,
 } from '$lib/mls-client/deviceTrust';
+import { KeyPackageLacksConversationKindError } from '$lib/mls-client/conversationKind';
 import { MemberNotAdmittedError, type PendingInvitationRow } from '$lib/mls-client/mlsDeliveryApi';
 import {
   isRefusedDevice,
@@ -1126,6 +1127,14 @@ export async function processPendingInvitations(params: {
           if (e instanceof DeviceTrustRefusedError) {
             reportDeviceTrustRefusal('[PENDING]', groupId, e);
             await recordRefusedDevice({ userId, deviceId: myDeviceId }, e, mlsService);
+            continue;
+          }
+          // A LEGACY PACKAGE FOR A MARKED GROUP is the device's lag, not its fault: the row stays
+          // (it joins once it publishes a current package) and the refusal was already said, once.
+          if (e instanceof KeyPackageLacksConversationKindError) {
+            log(
+              `[PENDING] Add of ${inv.deviceId} to ${groupId.slice(0, 8)}... refused: its KeyPackage predates the conversation-kind type - row kept`
+            );
             continue;
           }
           // THE GATE REFUSED TO ADMIT THIS PERSON (`admit_refused`): the whole commit was refused,
@@ -2319,6 +2328,12 @@ export async function handleWelcomeRequest(params: {
     if (e instanceof DeviceTrustRefusedError) {
       reportDeviceTrustRefusal('[WELCOME_REQ]', groupId, e);
       await recordRefusedDevice({ userId, deviceId: mlsService.getDeviceId() }, e, mlsService);
+      return;
+    }
+    if (e instanceof KeyPackageLacksConversationKindError) {
+      log(
+        `[WELCOME_REQ] ${requesterDeviceId.slice(0, 12)}... refused: its KeyPackage predates the conversation-kind type - no kick, no re-add`
+      );
       return;
     }
     // THE GATE REFUSED TO ADMIT THE REQUESTER (`admit_refused`): nothing advanced, nobody got a
