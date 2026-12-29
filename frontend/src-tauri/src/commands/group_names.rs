@@ -461,7 +461,7 @@ impl HeldSet {
 
 /// An exclusive lock on `{dir}/group_names.lock`, held until dropped: every read-merge-write of the
 /// copy runs inside one ([`GROUP_NAMES_LOCK_FILE`]).
-fn lock_names(dir: &Path) -> Result<std::fs::File, String> {
+pub(crate) fn lock_names(dir: &Path) -> Result<std::fs::File, String> {
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let file = std::fs::OpenOptions::new()
         .create(true)

@@ -119,6 +119,68 @@ export async function eventSlicesOf(
   return out;
 }
 
+/** Who reads the slices: the signed-in user and whether they are a platform admin. */
+export interface SliceViewer {
+  userId?: string;
+  isGlobalAdmin?: boolean;
+}
+
+/**
+ * Hides the refusal REASON of every slice from whoever the reform page (4.3) does not name: the
+ * members of the organiser and of an accepted partner, the validators (VALIDATE_EVENTS) of the
+ * governor that decided the slice, and the platform admin. Everyone else keeps the governor's name
+ * and the verdict, with `reason: null`. No viewer = nobody is named: every reason is hidden.
+ */
+export async function redactSliceReasons(
+  db: DecisionDb,
+  slices: Map<string, EventSlice[]>,
+  viewer: SliceViewer | undefined
+): Promise<Map<string, EventSlice[]>> {
+  const withReason = [...slices.values()].some((list) => list.some((s) => s.reason !== null));
+  if (!withReason || viewer?.isGlobalAdmin === true) return slices;
+  const userId = viewer?.userId?.trim();
+  const parties = new Set<string>();
+  const held = new Set<string>();
+  if (userId) {
+    const eventIds = [...slices.keys()];
+    const partyRows = (await db.query(
+      `SELECT ev.id FROM association_calendar_events ev
+        WHERE ev.id = ANY($1::uuid[]) AND EXISTS (
+          SELECT 1 FROM association_members sr_m
+           WHERE sr_m."userId" = $2 AND (sr_m."associationId" = ev."associationId"
+             OR sr_m."associationId" IN (SELECT sr_co.association_id
+                  FROM association_calendar_event_co_owners sr_co WHERE sr_co.event_id = ev.id)))`,
+      [eventIds, userId]
+    )) as { id: string }[];
+    for (const r of partyRows) parties.add(r.id);
+    const heldRows = (await db.query(
+      `SELECT "associationId" FROM association_members
+        WHERE "userId" = $1 AND (permissions & ${AssociationPermissionFlag.VALIDATE_EVENTS}) <> 0`,
+      [userId]
+    )) as { associationId: string }[];
+    for (const r of heldRows) held.add(r.associationId);
+  }
+  const out = new Map<string, EventSlice[]>();
+  let hidden = 0;
+  for (const [eventId, list] of slices) {
+    const party = parties.has(eventId);
+    out.set(
+      eventId,
+      list.map((s) => {
+        if (s.reason === null || party || (s.governorId !== null && held.has(s.governorId))) {
+          return s;
+        }
+        hidden += 1;
+        return { ...s, reason: null };
+      })
+    );
+  }
+  logger.debug(
+    `[EVENT_SLICE] ${hidden} reason(s) hidden from ${userId ? short(userId) : 'nobody'} over ${slices.size} event(s)`
+  );
+  return out;
+}
+
 /**
  * The slices of event `eventId` that user `userId` may DECIDE: those whose governor they hold
  * `VALIDATE_EVENTS` in (the per-space standing, `bdeStandingInSpaceSql`). The platform admin is the
