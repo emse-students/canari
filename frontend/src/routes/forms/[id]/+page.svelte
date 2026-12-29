@@ -1241,9 +1241,12 @@
     submitting = true;
     try {
       const { formCheckoutCallbacks } = await import('$lib/utils/checkoutCallbacks');
+      // What is SENT is what the copy keeps: read once, before the await, never re-evaluated after it.
+      const sentAnswers = visibleAnswers(visibleItems, selections);
+      const sentForm = form;
       const res = await submitFormService(form.id, {
         ...(payerEmail ? { payerEmail } : {}),
-        answers: visibleAnswers(visibleItems, selections),
+        answers: sentAnswers,
         ...partyPayload(party),
         ...declaredPayload(askedDeclared, declared),
         // What the notice above showed as joined to this answer: the server joins only that.
@@ -1260,10 +1263,10 @@
         // The server keeps no link to this answer: the only copy is the member's own, posted into
         // "Mes notes" by the leader tab (`answerCopy.ts`). Never awaited past its own failure.
         void queueAnonymousAnswerCopy(
-          form,
-          form.items as AnswerCopyItem[],
-          visibleAnswers(visibleItems, selections),
-          !form.allowMultipleSubmissions
+          sentForm,
+          sentForm.items as AnswerCopyItem[],
+          sentAnswers,
+          !sentForm.allowMultipleSubmissions
         );
       }
       if (res.waiting) {

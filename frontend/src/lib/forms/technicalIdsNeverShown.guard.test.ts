@@ -11,6 +11,12 @@
  * on a select option, `key`, `data-*` or a component prop is an address, not a text, and is left
  * alone. A deliberate exception goes into {@link ALLOWED} with the reason: nothing is silenced by a
  * pattern.
+ *
+ * A TRIPWIRE, NOT A PROOF. It reads the syntax of the expression and nothing of its value, so it
+ * MISSES: `{@html ...}`; a bare destructured id (`{id}` after `const { id } = row`); an id copied to
+ * a local first (`const shown = row.slug` then `{shown}`); an id reaching a `<select>` or radio group
+ * through `bind:group`; and any value that is an id only at run time. It catches the direct, honest
+ * mistake; a screen review still owns the rest.
  */
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';

@@ -9,7 +9,7 @@ import {
   FORM_PAYMENT_METHODS_BODY_MAX,
   FormItemDto,
 } from './form.dto';
-import { FORM_MAX_QUESTIONS, GRID_MAX_ROWS } from '../answer-bounds';
+import { ANSWER_MAX_SELECTIONS, FORM_MAX_QUESTIONS, GRID_MAX_ROWS } from '../answer-bounds';
 import { SUPPORTED_QUESTION_TYPES } from './question-types';
 
 /**
@@ -78,7 +78,7 @@ describe('form definition body ceilings', () => {
     ).toEqual([]);
   });
 
-  it('options keep a measured margin over the largest production question (2026-12-29: 10)', () => {
-    expect(FORM_ITEM_OPTIONS_BODY_MAX).toBeGreaterThanOrEqual(4 * 10);
+  it('options keep a 50-tick multi-select able to exist', () => {
+    expect(FORM_ITEM_OPTIONS_BODY_MAX).toBeGreaterThan(ANSWER_MAX_SELECTIONS);
   });
 });

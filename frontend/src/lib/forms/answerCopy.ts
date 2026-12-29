@@ -115,7 +115,13 @@ export async function queueAnswerCopy(
 }
 
 /** How one drain pass ended, for its log line and its test. */
-export type AnswerCopyDrainOutcome = 'empty' | 'drained' | 'waiting-for-notes' | 'kept';
+export type AnswerCopyDrainOutcome =
+  | 'empty'
+  | 'drained'
+  | 'waiting-for-notes'
+  | 'kept'
+  /** The account or key the pass was bound to is no longer the session's: nothing more was handed over. */
+  | 'aborted';
 
 /** The facts and acts one drain pass needs, each from where it is known. */
 export interface AnswerCopyDrainDeps {
@@ -131,6 +137,12 @@ export interface AnswerCopyDrainDeps {
     conversationKey: string,
     messageId: string
   ): Promise<OutboxSettlement | 'not-queued' | 'gone'>;
+  /**
+   * Whether the account and device key this pass was BOUND to at its start are still the session's:
+   * read before every row and again just before a post, so no text of the old account is ever
+   * handed to a new session.
+   */
+  isCurrent(): boolean;
   log(line: string): void;
 }
 
@@ -162,6 +174,12 @@ export async function drainAnswerCopies(
   }
   let kept = 0;
   for (const row of rows) {
+    if (!deps.isCurrent()) {
+      deps.log(
+        '[FORM-ANSWER-COPY] the session changed under the pass - aborted, nothing more handed over'
+      );
+      return 'aborted';
+    }
     try {
       const held = await deps.heldAs(row.id);
       let settled: OutboxSettlement | 'not-queued' | 'gone' | null = held;
@@ -173,6 +191,10 @@ export async function drainAnswerCopies(
           );
           await deps.store.delete(row.id);
           continue;
+        }
+        if (!deps.isCurrent()) {
+          deps.log('[FORM-ANSWER-COPY] the session changed before the post - aborted');
+          return 'aborted';
         }
         settled = await deps.send(text, self.key, row.id);
       }

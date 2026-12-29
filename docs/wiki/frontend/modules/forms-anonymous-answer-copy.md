@@ -26,7 +26,10 @@ the notepad's move (`utils/chat/notepadMigration.ts`).
    its account is no longer the one signed in.
 3. **Drain, leader tab only.** `ChatBackgroundService.svelte` runs `drainAnswerCopies` once the
    conversations are drawn, whenever "Mes notes" appears on the device and whenever a copy is queued
-   (`announceAnswerCopyQueued`, this tab or another through a BroadcastChannel). A pass in flight is
+   (`announceAnswerCopyQueued`, this tab or another through a BroadcastChannel). Only a tab whose role is `leader` drains (an undecided one waits and is
+   woken by `onLeaderTabChanged`). A pass is BOUND at its start to the account and the device key, and
+   `isCurrent` is read before every row and again just before a post: when the session changed, the
+   pass ends `aborted` and hands the old account's text to nobody. A pass in flight is
    never doubled: a trigger meanwhile asks for one more pass. Per row, isolated by a `try`: ask the
    device's own store first (`heldAs`) so a replay never queues twice; else post into "Mes notes"
    (`sendTextTo`) under the derived id. The row is deleted once the chat's own encrypted outbox owns the

@@ -54,6 +54,7 @@ function drainDeps(store: AnswerCopyStore, over: Partial<AnswerCopyDrainDeps> = 
     ensureSelfConversation: vi.fn(async () => ({ key: 'self' })),
     heldAs: vi.fn(async () => null),
     send: vi.fn(async () => 'sent' as const),
+    isCurrent: () => true,
     log: vi.fn(),
     ...over,
   };
@@ -205,6 +206,26 @@ describe('drainAnswerCopies', () => {
     expect(send).toHaveBeenCalledTimes(2);
     expect(await store.list()).toHaveLength(1);
     expect(deps.log).toHaveBeenCalledWith(expect.stringContaining('not finished'));
+  });
+
+  it('aborts, handing nothing over, when the session changed before the pass reached a row', async () => {
+    const store = storeOf();
+    await queued(store);
+    const deps = drainDeps(store, { isCurrent: () => false });
+    expect(await drainAnswerCopies(deps)).toBe('aborted');
+    expect(deps.send).not.toHaveBeenCalled();
+    expect(await store.list()).toHaveLength(1);
+  });
+
+  it('aborts just before a post when the account changed while the row was being opened', async () => {
+    const store = storeOf();
+    await queued(store);
+    let calls = 0;
+    // Current at the row's start, gone by the post: the text of the old account is not handed over.
+    const deps = drainDeps(store, { isCurrent: () => ++calls < 2 });
+    expect(await drainAnswerCopies(deps)).toBe('aborted');
+    expect(deps.send).not.toHaveBeenCalled();
+    expect(await store.list()).toHaveLength(1);
   });
 
   it('drops, and logs, a row no device key will ever open', async () => {

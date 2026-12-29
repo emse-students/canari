@@ -777,22 +777,28 @@
   let answerCopyAgain = false;
   let answerCopyTick = $state(0);
   $effect(() => onAnswerCopyQueued(() => (answerCopyTick += 1)));
+  // An undecided tab that becomes the leader drains what is waiting (the role is not reactive).
+  $effect(() => onLeaderTabChanged(() => (answerCopyTick += 1)));
   $effect(() => {
     const accountId = globalSession.userId;
     if (!globalSession.isLoggedIn || !accountId || !globalConvs.conversationSourcesSettled) return;
     void selfConversationKey;
     void answerCopyTick;
     untrack(() => {
-      if (getTabLeadership() === 'follower') return;
+      // The leader only: an UNDECIDED tab does not drain (it may turn out a follower).
+      if (getTabLeadership() !== 'leader') return;
       if (answerCopyRun) {
         answerCopyAgain = true;
         return;
       }
+      // BOUND at the start: this account and this key, whatever the session becomes meanwhile.
       const deviceKeyB64 = globalSession.deviceKeyB64;
       if (!deviceKeyB64) return;
       answerCopyRun = drainAnswerCopies({
         store: answerCopyStore(accountId),
         deviceKeyB64,
+        isCurrent: () =>
+          globalSession.userId === accountId && globalSession.deviceKeyB64 === deviceKeyB64,
         ensureSelfConversation: async () => {
           const outcome = await globalConvs.openSelfConversation(convCtx(), { silent: true });
           if (!outcome.ok) return { waiting: outcome.reason };

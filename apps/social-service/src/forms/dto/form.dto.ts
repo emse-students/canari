@@ -59,13 +59,13 @@ import { ACCOUNT_FIELDS, type AccountField } from '../respondent-identity';
  * unbounded. Questions and grid rows sit JUST ABOVE the product rules the service refuses with a
  * typed code (`FORM_TOO_MANY_QUESTIONS` at {@link FORM_MAX_QUESTIONS}, `FORM_GRID_TOO_MANY_ROWS` at
  * {@link GRID_MAX_ROWS}), so the editor keeps reading its typed 400 for the first form over the rule
- * and only an absurd body meets the pipe's generic one. Options have no product rule (a list of
- * schools is one question): their ceiling is MEASURED, four times the production maximum of 10 over
- * all 44 forms (read-only, 2026-12-29; the maxima were 19 questions and 5 rows too, far under the
- * rules). `docs/wiki/infrastructure/request-body-ceiling.md`.
+ * and only an absurd body meets the pipe's generic one. Options have no product rule, but a
+ * multi-select may be ticked up to {@link ANSWER_MAX_SELECTIONS} (50) and so must be able to exist:
+ * their ceiling is 55, just above it (production, read-only over all 44 forms, 2026-12-29: at most
+ * 19 questions, 10 options per question and 5 rows). `docs/wiki/infrastructure/request-body-ceiling.md`.
  */
 export const FORM_ITEMS_BODY_MAX = 110;
-export const FORM_ITEM_OPTIONS_BODY_MAX = 4 * 10;
+export const FORM_ITEM_OPTIONS_BODY_MAX = 55;
 export const FORM_ITEM_ROWS_BODY_MAX = 55;
 /** The payment methods a form accepts: `online` and `cash` today, a few more of headroom. */
 export const FORM_PAYMENT_METHODS_BODY_MAX = 10;
