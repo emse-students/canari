@@ -70,9 +70,11 @@ import {
   evictFromDistributionGroup,
   publishDistributionGroupInfo,
   readDistributionGroup,
+  readRevokedLeavesLists,
   workspaceScope,
   type DistributionGroupRef,
   type DistributionScope,
+  type RevokedLeavesListing,
 } from './distribution-group.client';
 import { holdDepartureIfArmed } from '../dev-fault/dev-fault-hold-departure';
 import {
@@ -2957,6 +2959,101 @@ export class ChannelService implements OnApplicationBootstrap {
           })
         ))
       );
+    }
+    return { items };
+  }
+
+  /**
+   * THE KEY-GROUP READS of several communities in ONE answer: per community the key group's
+   * reference (`groupId` and the two epochs, never the GroupInfo), the roster
+   * ({@link listWorkspaceMembers}, no presence) and the group's revocation listing - the three reads
+   * a cold roster pass makes in three serial levels (`distribution-group`, `members`,
+   * `revoked-leaves`), asked here in one (weak-network audit C5, lead decision 2026-12-29).
+   *
+   * WHAT IT DOES NOT REPLACE: the join's own read of the reference (it carries this device's seat and
+   * must be read after MLS is ready, the GRP-4 order) and the version route (`listKeyGroupVersions`,
+   * which lets a converged resume skip the pass altogether). It feeds only the pass a device that
+   * holds the group still has to run, and the client takes it ONCE and re-reads live whenever the
+   * pass would decide something destructive from it.
+   *
+   * EACH ITEM IS ITS OWN VERDICT (a refusal, a community with no key group). `revokedLeaves` is null
+   * when chat-delivery could not list the group (`revokedLeavesTooLarge` says it was past the row
+   * bound); the client then asks the member route as it always did. A transport failure of the
+   * delivery listing is NOT "nobody revoked": it leaves `revokedLeaves` null and warns.
+   */
+  async listKeyGroupReads(
+    userId: string,
+    workspaceIds: readonly string[]
+  ): Promise<{ items: KeyGroupReadItem[] }> {
+    const ids = [...new Set(workspaceIds)].slice(0, COMMUNITY_BOOT_READS_MAX);
+    this.logger.log(
+      `[KEY_GROUP_READS] user=${userId.slice(0, 8)} communities=${ids.length} (asked ${workspaceIds.length})`
+    );
+    const items: KeyGroupReadItem[] = [];
+    for (let i = 0; i < ids.length; i += COMMUNITY_BOOT_READS_CONCURRENCY) {
+      const slice = ids.slice(i, i + COMMUNITY_BOOT_READS_CONCURRENCY);
+      const partial = await Promise.all(
+        slice.map(async (workspaceId): Promise<KeyGroupReadItem> => {
+          const empty = {
+            workspaceId,
+            groupRef: null,
+            members: null,
+            revokedLeaves: null,
+            revokedLeavesTooLarge: false,
+            refusal: null,
+          } satisfies KeyGroupReadItem;
+          try {
+            const [ref, members] = await Promise.all([
+              this.readMemberDistributionGroup(workspaceId, userId),
+              this.listWorkspaceMembers(workspaceId, userId),
+            ]);
+            if (!ref) {
+              // NOT LOGGED HERE: the full pass reads the route, which says it once, at error.
+              return {
+                ...empty,
+                refusal: {
+                  status: HttpStatus.NOT_FOUND,
+                  code: 'WORKSPACE_HAS_NO_DISTRIBUTION_GROUP',
+                  message: 'This community has no key distribution group.',
+                },
+              };
+            }
+            return {
+              ...empty,
+              groupRef: {
+                groupId: ref.groupId,
+                activeEpoch: ref.activeEpoch,
+                baseEpoch: ref.baseEpoch,
+              },
+              members,
+            };
+          } catch (e) {
+            const refusal = bootReadRefusal(e);
+            this.logger.warn(
+              `[KEY_GROUP_READS] workspace=${workspaceId} user=${userId.slice(0, 8)} refused=${refusal.status}` +
+                (e instanceof HttpException ? '' : ` ${e instanceof Error ? e.message : String(e)}`)
+            );
+            return { ...empty, refusal };
+          }
+        })
+      );
+      const groupIds = partial.flatMap((p) => (p.groupRef ? [p.groupRef.groupId] : []));
+      let lists = new Map<string, RevokedLeavesListing | 'too-large'>();
+      try {
+        lists = await readRevokedLeavesLists(this.internalSecret, groupIds);
+      } catch (e) {
+        // A listing that could not be read is not "nobody revoked": every item of the slice carries
+        // none, and the client asks the member route itself.
+        this.logger.warn(
+          `[KEY_GROUP_READS] user=${userId.slice(0, 8)} revocation listing of ${groupIds.length} group(s) unavailable: ${e instanceof Error ? e.message : String(e)}`
+        );
+      }
+      for (const item of partial) {
+        const listing = item.groupRef ? lists.get(item.groupRef.groupId) : undefined;
+        if (listing === 'too-large') item.revokedLeavesTooLarge = true;
+        else if (listing) item.revokedLeaves = listing;
+        items.push(item);
+      }
     }
     return { items };
   }
@@ -8572,6 +8669,19 @@ export interface KeyGroupVersionItem {
    * 1.8.0-alpha.1 reading). ADDITIVE: a client older than the field ignores it; empty on a refusal.
    */
   salons: SalonKeyGroupVersionItem[];
+}
+
+/**
+ * One community's part of {@link ChannelService.listKeyGroupReads}: the key group's reference, the
+ * roster and the revocation listing, or the refusal (every other field then null / false).
+ */
+export interface KeyGroupReadItem {
+  workspaceId: string;
+  groupRef: { groupId: string; activeEpoch: number; baseEpoch: number | null } | null;
+  members: Awaited<ReturnType<ChannelService['listWorkspaceMembers']>> | null;
+  revokedLeaves: RevokedLeavesListing | null;
+  revokedLeavesTooLarge: boolean;
+  refusal: BootReadRefusal | null;
 }
 
 /** One private salon's part of a {@link KeyGroupVersionItem}: the salon twin of its fields. */

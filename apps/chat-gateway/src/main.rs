@@ -9,6 +9,7 @@ mod mail_relay;
 mod models;
 mod origin;
 mod presence;
+mod presence_push;
 mod socket_ticket;
 mod state;
 mod subscribers;
@@ -320,6 +321,7 @@ async fn main() {
         redis_client.clone(),
         app_state.connected_users.clone(),
         app_state.session_caps.clone(),
+        app_state.presence_watches.clone(),
         core_suspensions,
         app_state.suspendable_sockets(),
     );

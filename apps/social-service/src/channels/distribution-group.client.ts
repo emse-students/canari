@@ -352,3 +352,56 @@ export async function deleteDistributionGroup(
 
   return payload?.deleted === true;
 }
+
+/** One key group's revocation listing, as chat-delivery answers it (`GET mls/groups/:id/revoked-leaves`). */
+export interface RevokedLeavesListing {
+  revoked: { userId: string; deviceId: string }[];
+  held: string[];
+}
+
+/**
+ * The revocation listing of several key groups in ONE call (`POST internal/mls/revoked-leaves-lists`),
+ * keyed by group id; a group past the row bound maps to `'too-large'` (the member route's `413`) and
+ * a group the answer does not name is absent from the map. Authorization is the caller's: the
+ * community membership of the user the listing is for has been asserted before this is called.
+ *
+ * THROWS like every function here: a transport failure is not "nobody revoked".
+ */
+export async function readRevokedLeavesLists(
+  secret: string,
+  groupIds: readonly string[]
+): Promise<Map<string, RevokedLeavesListing | 'too-large'>> {
+  const out = new Map<string, RevokedLeavesListing | 'too-large'>();
+  if (groupIds.length === 0) return out;
+  logger.debug(`[DISTRIBUTION_GROUP] revoked-leaves lists of ${groupIds.length} group(s)`);
+  const payload = (await callDelivery(
+    secret,
+    'DISTRIBUTION_GROUP',
+    'internal/mls/revoked-leaves-lists',
+    { method: 'POST', body: { groupIds } }
+  )) as { items?: unknown } | null;
+  for (const raw of Array.isArray(payload?.items) ? payload.items : []) {
+    const item = raw as {
+      groupId?: unknown;
+      tooLarge?: unknown;
+      revoked?: unknown;
+      held?: unknown;
+    };
+    if (typeof item.groupId !== 'string') continue;
+    if (item.tooLarge === true) {
+      out.set(item.groupId, 'too-large');
+      continue;
+    }
+    if (!Array.isArray(item.revoked) || !Array.isArray(item.held)) {
+      logger.warn(
+        `[DISTRIBUTION_GROUP] revoked-leaves list of ${item.groupId} malformed - left out`
+      );
+      continue;
+    }
+    out.set(item.groupId, {
+      revoked: item.revoked as RevokedLeavesListing['revoked'],
+      held: item.held.filter((h): h is string => typeof h === 'string'),
+    });
+  }
+  return out;
+}

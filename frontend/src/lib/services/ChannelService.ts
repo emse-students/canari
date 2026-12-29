@@ -592,6 +592,36 @@ export interface CommunityBootReads {
   release(): void;
 }
 
+/** One community's part of `GET /api/channels/workspaces/key-group-reads`, as the server sends it. */
+interface KeyGroupReadDto {
+  workspaceId: string;
+  groupRef: { groupId: string; activeEpoch: number; baseEpoch: number | null } | null;
+  members: ChannelMemberDto[] | null;
+  revokedLeaves: { revoked?: unknown; held?: unknown } | null;
+  revokedLeavesTooLarge?: boolean;
+  refusal: BootReadRefusalDto | null;
+}
+
+/**
+ * What the bulk key-group read carried for ONE community, taken once by the roster pass that runs
+ * first on that community ({@link ChannelService.takePrefetchedKeyGroupRead}).
+ */
+export interface PrefetchedKeyGroupRead {
+  /** The community's roster, as `listWorkspaceMembers` would have answered. */
+  members: ChannelMemberDto[];
+  /** The `GET .../revoked-leaves` answer of the group; null when it was not listed (asked live). */
+  revokedLeaves: { revoked?: unknown; held?: unknown } | null;
+}
+
+/** The load's bulk key-group read: which communities it covers, and its one request once asked. */
+interface KeyGroupReadPlan {
+  ids: string[];
+  log: (message: string) => void;
+  /** Set by the first pass that wants an entry; every later pass awaits the same promise. */
+  started: Promise<void> | null;
+  entries: Map<string, KeyGroupReadDto>;
+}
+
 /**
  * One community's key-group version (`GET /api/channels/workspaces/key-group-versions`): a digest of
  * the key-group reference and the roster a roster pass reads, and the three numbers the skip compares
@@ -966,6 +996,12 @@ export class ChannelService {
   ): CommunityBootReads {
     const held = new Map<string, CommunityBootReadDto>();
     const ids = [...new Set(workspaceIds)];
+    // THE BULK KEY-GROUP READ IS PLANNED, NOT STARTED: only a roster pass that actually runs asks it
+    // (a converged community skips its pass on an unchanged version and needs none), and then ONE
+    // request covers every community of the load. This load's plan replaces any older one.
+    const plan: KeyGroupReadPlan | null =
+      ids.length >= 1 ? { ids, log, started: null, entries: new Map() } : null;
+    this.keyGroupReadPlan = plan;
     let released = false;
     // READ THROUGH A CALL, not the variable: `released` flips while a handle awaits `versions`, and a
     // direct read after the early return above it is narrowed to `false` by the compiler.
@@ -1033,8 +1069,80 @@ export class ChannelService {
       release: () => {
         released = true;
         for (const id of ids) held.delete(id);
+        // Only THIS load's plan: a newer load's is never touched by an older one's release.
+        if (plan && this.keyGroupReadPlan === plan) this.keyGroupReadPlan = null;
       },
     };
+  }
+
+  /** The bulk key-group read of the load being walked, or null (no load, one community, released). */
+  private keyGroupReadPlan: KeyGroupReadPlan | null = null;
+
+  /**
+   * What the load's bulk key-group read carried for `workspaceId`, handed out ONCE, or null when the
+   * pass must read live (weak-network audit C5, lead decision 2026-12-29).
+   *
+   * The first call of a load sends ONE request for every community of the load
+   * (`GET /api/channels/workspaces/key-group-reads`, per {@link COMMUNITY_BOOT_READS_MAX}); every
+   * pass that runs shares it. It is asked here, by the pass, and not when the load starts, so a
+   * resume whose communities all skip their pass sends none. Null for: no load in progress, a
+   * community outside the plan, a request that failed (an older server's 404 included, said once at
+   * warn - the pass then reads its own routes as it always did), a refused item, and a key group
+   * whose id is not the one this device holds (`groupId`): such an answer describes another group.
+   *
+   * NEVER THROWS. THE CALLER DECIDES NOTHING DESTRUCTIVE FROM THE ANSWER: it was read before the
+   * pass's own tree read, so it can only be older than a live read. See `rosterReconcile.ts`.
+   */
+  async takePrefetchedKeyGroupRead(
+    workspaceId: string,
+    groupId: string
+  ): Promise<PrefetchedKeyGroupRead | null> {
+    const plan = this.keyGroupReadPlan;
+    if (!plan || !plan.ids.includes(workspaceId)) return null;
+    plan.started ??= this.readKeyGroupReads(plan);
+    await plan.started;
+    if (this.keyGroupReadPlan !== plan) return null;
+    const item = plan.entries.get(workspaceId);
+    // Handed out once: a second pass on the community is a new question for the routes.
+    plan.entries.delete(workspaceId);
+    if (!item || item.refusal || !item.members || !item.groupRef) return null;
+    if (item.groupRef.groupId !== groupId) {
+      plan.log(
+        `[KEY_GROUP_READS] ${workspaceId}: the bulk read names key group ${item.groupRef.groupId.slice(0, 8)}, this device holds ${groupId.slice(0, 8)} - read live`
+      );
+      return null;
+    }
+    return {
+      members: item.members,
+      revokedLeaves: item.revokedLeavesTooLarge ? null : item.revokedLeaves,
+    };
+  }
+
+  /**
+   * The one request(s) of a plan: every community of the load, {@link COMMUNITY_BOOT_READS_MAX} per
+   * request. NEVER THROWS: a failed request leaves its communities out and each pass reads its own
+   * routes, said once per request at warn - a route that never answers is the visible end of a
+   * server this client outran (LEGACY: docs/wiki/legacy-compatibility.md, the bulk key-group read).
+   */
+  private async readKeyGroupReads(plan: KeyGroupReadPlan): Promise<void> {
+    Log.d('KEY_GROUP_READS', `asking ${plan.ids.length} communities`);
+    for (let i = 0; i < plan.ids.length; i += COMMUNITY_BOOT_READS_MAX) {
+      const chunk = plan.ids.slice(i, i + COMMUNITY_BOOT_READS_MAX);
+      try {
+        const res = await this.fetchWithAuth(
+          `${this.baseUrl}/api/channels/workspaces/key-group-reads?ids=${chunk.map(encodeURIComponent).join(',')}`
+        );
+        await this.handleError(res);
+        const body = (await readApiJson(res, 'GET key-group reads')) as {
+          items?: KeyGroupReadDto[];
+        };
+        for (const item of body.items ?? []) plan.entries.set(item.workspaceId, item);
+      } catch (e) {
+        plan.log(
+          `[KEY_GROUP_READS] warn: the key-group reads of ${chunk.length} communities could not be read - each pass reads its own routes: ${String(e)}`
+        );
+      }
+    }
   }
 
   /**

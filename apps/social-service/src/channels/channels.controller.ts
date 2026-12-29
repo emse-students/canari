@@ -183,6 +183,19 @@ export class ChannelsController {
     return this.service.listKeyGroupVersions(xUserId.trim().toLowerCase(), parseBatchIds(ids));
   }
 
+  /**
+   * The key-group reads of several communities in one answer (`?ids=a,b,c`, at most
+   * {@link COMMUNITY_BOOT_READS_MAX}): per community the key group's reference, the roster and the
+   * revocation listing, so a cold roster pass does not read three serial routes per community
+   * (`ChannelService.listKeyGroupReads`). A client older than this route never asks it; one newer
+   * than the server meets a 404 and reads the three routes, as before.
+   */
+  @UseGuards(NginxAuthGuard)
+  @Get('workspaces/key-group-reads')
+  listKeyGroupReads(@Headers('x-user-id') xUserId: string, @Query('ids') ids?: string) {
+    return this.service.listKeyGroupReads(xUserId.trim().toLowerCase(), parseBatchIds(ids));
+  }
+
   /** Persists the order of a community's salons for every member. Needs MANAGE_CHANNEL. */
   @UseGuards(NginxAuthGuard)
   @Patch('workspaces/:workspaceId/channels/reorder')

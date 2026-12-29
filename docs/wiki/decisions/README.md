@@ -33,3 +33,4 @@ A new record is a file here, linked from the page that applies it, with no `targ
 - [2026-12-25, a community's moderation journal: current moderators read it, 90 days](2026-12-25/community-moderation-journal-readers-and-retention.md).
 - [2026-12-24, an association can file a recurring event](2026-12-24/recurring-calendar-events.md).
 - [2026-12-24, a platform admin acts inside an association only once seated](2026-12-24/a-platform-admin-acts-in-an-association-only-once-seated.md).
+- 2026-12-29, three records (lead, reversible): [the bulk key-group read](2026-12-29/slow-links-c5-bulk-key-group-read.md), [photo size kept, C4 closed, the video rendition waits](2026-12-29/slow-links-closures-photo-size-c4-video-rendition.md), [native send while away](2026-12-29/slow-links-native-send-while-away-android-first.md).

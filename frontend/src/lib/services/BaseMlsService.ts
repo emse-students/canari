@@ -74,6 +74,7 @@ import {
   whyWelcomeUndeliverable,
   type RefusedAdmit,
   type RevocationVerdict,
+  type RevokedLeavesListingWire,
   DeviceLimitReachedError,
   type WelcomeAddressability,
   ADD_LOCK_WAIT_BOUND_MS,
@@ -6981,8 +6982,12 @@ export abstract class BaseMlsService implements IMlsService {
     return this.delivery.fetchGroupRosters(groupIds);
   }
 
-  async getRevokedLeaves(groupId: string, identities: string[]): Promise<string[]> {
-    return this.delivery.fetchRevokedLeaves(groupId, identities);
+  async getRevokedLeaves(
+    groupId: string,
+    identities: string[],
+    prefetched?: RevokedLeavesListingWire
+  ): Promise<string[]> {
+    return this.delivery.fetchRevokedLeaves(groupId, identities, prefetched);
   }
 
   async getUserGroups(userId: string): Promise<UserGroupRow[]> {

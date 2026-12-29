@@ -290,6 +290,39 @@ saturated gate queues only its own kind; the slot is freed at the head). Not mea
 bandwidth share on a real 3G link is owed (a feed with sixty thumbnails, an API read timed beside it).
 Also fixed in `requestGate.ts`: a needless spread (`unicorn/no-useless-spread`) the lint printed.
 
+### 3.10 BUILT (2026-12-29) - C5: the key-group reads of a cold boot are one request
+
+(Decision, lead, reversible, [2026-12-29](../decisions/2026-12-29/slow-links-c5-bulk-key-group-read.md).)
+`GET /api/channels/workspaces/key-group-reads?ids=` answers, per community, `{ groupRef, members,
+revokedLeaves, revokedLeavesTooLarge, refusal }`: the key group's id and epochs (never its GroupInfo, which
+is the capability to external-join), the roster exactly as `workspaces/:id/members` serves it, and the
+revocation listing exactly as `GET mls/groups/:id/revoked-leaves` serves it (social-service asks chat-delivery's
+internal `POST mls/revoked-leaves-lists` once per slice; one reader, `readRevokedLeavesListing`, sits behind the
+member route and the internal one). Each item is its own verdict, as in `boot-reads`.
+
+**What it replaces, and what it does not.** A roster pass read `members` then `revoked-leaves` (two serial
+levels, per community). It does NOT replace the join's read of the reference (it carries this device's seat and
+stays after MLS is ready, the GRP-4 order) or `key-group-versions` (a converged resume still skips the pass and so
+asks nothing). **It is asked by the first pass that runs**, never when the load starts: a resume whose
+communities all skip sends none, and one request then covers every community of the load
+(`ChannelService.takePrefetchedKeyGroupRead`, a plan set by `startCommunityBootReads`, cleared by its release).
+
+**A bulk answer settles only "nothing to do".** It is read before the pass's own tree read, so it can be older
+than a live read: a member admitted since would read as a stray. `reconcileOnce` therefore confirms every
+destructive outcome (a stray user or a revoked leaf) by running the pass again on the live routes, past the
+session's revocation-answer cache, and those decide exactly as before the route existed. A stale answer can only
+MISS a removal, which the next pass catches. A key group whose id is not the one this device holds, a refused
+item, a failed request (a 404 included) and a listing past the server's row bound all leave the pass on its own
+routes. The client parses a carried listing with the GET's own parser (`parseRevokedLeavesListing`); one that does
+not parse is warned and the GET is asked, never read as "none revoked".
+
+Legacy: [legacy-compatibility](../legacy-compatibility.md#2027-02-15---the-three-per-community-key-group-reads-for-a-server-without-key-group-reads-2026-12-29).
+Tests: `key-group-reads.spec.ts` and `internal.controller.revoked-leaves-lists.spec.ts` (server; the listing equals the
+member route's), `ChannelService.bootReads.test.ts` (one request on demand, once per entry, null on every refusal),
+`rosterReconcile.test.ts` (confirmation on the live routes, with the mutation that removes it failing two tests),
+`mlsDeliveryApi.revokedLeaves.test.ts`. **C4** is closed, not built: it would save 2 RTT per boot inside MLS
+key-package code, and the examination of 2026-12-27 found it does not fit (the count is needed before the mint).
+
 ## 4. The lead's field evidence (owner's Android `1.6.9` log, production nginx), read against the code
 
 1. **Fan-out at boot** (`avatar-presence` 568, `users/batch` 271, per-community triplet ~210 each,
@@ -394,9 +427,9 @@ Also fixed in `requestGate.ts`: a needless spread (`unicorn/no-useless-spread`) 
 | 3 | Profile extras with the profile (3.5) | **built** | 3 RTT, ~1.6 s per profile |
 | 4 | `avatar-presence` joins the request in flight (3.3) | **built** | 4 requests / ~2.3 s of queued answers per boot |
 | 5 | Dismissed list beside the group list (3.4) | **built** | 1 RTT per discovery |
-| 6 | C5: one bulk read for the per-community key-group triplet | designed | 2 RTT and ~3 requests per community per boot |
+| 6 | C5: one bulk read for the per-community key-group triplet | **built 2026-12-29** (3.10) | 2 RTT and ~3 requests per community per boot |
 | 7 | R11 (first pass): an encrypted thumbnail variant for post and chat images | designed (WP-W7) | MBs per feed screen on a thin link |
-| 8 | C4: the key-package path reads its own device list once | designed | 2 RTT per boot |
+| 8 | C4: the key-package path reads its own device list once | **closed, not built** (2026-12-29: 2 RTT per boot, MLS code) | 2 RTT per boot |
 | 9 | C1, C2, C3 (bookings, Pour toi, association page) | **built** (1 RTT each, 3.8); C2's follow statuses **built 2026-12-02**; C3's slug read **built 2026-12-27** (section 3.9) | 1 RTT each |
 | 10 | History restore stops on the first transport failure mid-loop (section 4.2) | **built** (3.8) | N warn lines and N dead requests per drop |
 | 11 | `revoked-leaves` as a short server answer (section 4.3) | **built 2026-11-30** (`GET`, [legacy-compatibility](../legacy-compatibility.md)) | a tree-sized body per key group per session |

@@ -1,0 +1,66 @@
+import { PRESENCE_PUSH_CAPABILITY } from '$lib/mls-client/frameDelivery';
+import { Log } from '$lib/utils/Log';
+import {
+  applyPresenceEdge,
+  applyPresenceSnapshot,
+  attachPresencePush,
+  detachPresencePush,
+} from './presenceStore';
+
+/**
+ * The gateway's presence push frames, routed to {@link presenceStore} (2026-12-29,
+ * docs/wiki/services/chat-gateway-presence.md). Both socket clients (`WebMlsService`,
+ * `TauriMlsService`) ask this one predicate and hand the frame here BEFORE the MLS inbound gate:
+ * a presence dot decides nothing an MLS state depends on, so it is never held behind the restore.
+ */
+const PUSH_FRAMES = ['gateway.hello', 'presence.snapshot', 'presence.edge'] as const;
+
+/** Whether `type` is a presence push frame (or the hello that announces them). */
+export function isPresencePushFrame(type: string): boolean {
+  return (PUSH_FRAMES as readonly string[]).includes(type);
+}
+
+/**
+ * Applies one presence push frame. `send` writes to THIS socket; a hello that names the capability
+ * attaches it as the store's port, so a later socket's hello replaces it (and a socket that closed
+ * is detected by its refused send).
+ */
+export function handlePresencePushFrame(
+  msg: Record<string, unknown>,
+  send: (frame: string) => boolean | Promise<boolean>
+): void {
+  const type = typeof msg.type === 'string' ? msg.type : '';
+  if (type === 'gateway.hello') {
+    const caps = Array.isArray(msg.capabilities) ? msg.capabilities : [];
+    if (!caps.includes(PRESENCE_PUSH_CAPABILITY)) {
+      Log.d('presence', 'gateway hello without the presence push capability - polling');
+      detachPresencePush('the hello did not name the capability');
+      return;
+    }
+    attachPresencePush({ send });
+    return;
+  }
+  if (type === 'presence.snapshot') {
+    const users = msg.users;
+    const asked = msg.asked;
+    if (typeof msg.ok !== 'boolean' || typeof users !== 'object' || users === null) {
+      console.warn('[presence] a malformed snapshot was ignored');
+      return;
+    }
+    applyPresenceSnapshot({
+      ok: msg.ok,
+      asked: Array.isArray(asked) ? asked.filter((v): v is string => typeof v === 'string') : [],
+      users: users as Record<string, boolean>,
+    });
+    return;
+  }
+  if (type === 'presence.edge') {
+    if (typeof msg.userId !== 'string' || typeof msg.online !== 'boolean') {
+      console.warn('[presence] a malformed edge was ignored');
+      return;
+    }
+    applyPresenceEdge(msg.userId, msg.online);
+    return;
+  }
+  console.warn(`[presence] unhandled push frame type "${type}"`);
+}

@@ -391,3 +391,60 @@ describe('fetchRevokedLeaves - the real client against the server fixture', () =
     ]);
   });
 });
+
+describe('fetchRevokedLeaves - a listing the bulk key-group read already carried', () => {
+  it('sends no GET: the carried listing is intersected exactly as the GET answer would be', async () => {
+    const { api: a, calls } = api(() => json({ revoked: [], held: [] }));
+    const listing = {
+      revoked: [{ userId: 'bob', deviceId: 'phone-1' }],
+      held: ['bob:phone-1', 'alice:phone-1'],
+    };
+
+    await expect(
+      a.fetchRevokedLeaves('kg-1', ['BOB:phone-1', 'alice:phone-1'], listing)
+    ).resolves.toEqual(['BOB:phone-1']);
+
+    expect(calls).toEqual([]);
+  });
+
+  it('still asks the POST about the leaves outside the carried listing, and only them', async () => {
+    const { api: a, calls } = api(() => json({ revoked: ['erin:e-new'] }));
+
+    await expect(
+      a.fetchRevokedLeaves('kg-1', ['alice:a-1', 'erin:e-new'], {
+        revoked: [],
+        held: ['alice:a-1'],
+      })
+    ).resolves.toEqual(['erin:e-new']);
+
+    expect(calls.map((c) => c.method)).toEqual(['POST']);
+    expect(calls[0].body).toEqual({ identities: ['erin:e-new'] });
+  });
+
+  it('a carried listing that does not parse is said and the GET is asked - never "none revoked"', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const { api: a, calls } = api(() =>
+      json({ revoked: [{ userId: 'bob', deviceId: 'phone-1' }], held: ['bob:phone-1'] })
+    );
+
+    await expect(
+      a.fetchRevokedLeaves('kg-1', ['bob:phone-1'], { revoked: 'nope', held: [] })
+    ).resolves.toEqual(['bob:phone-1']);
+
+    expect(calls.map((c) => c.method)).toEqual(['GET']);
+    expect(warn.mock.calls.join(' ')).toContain('did not parse');
+    warn.mockRestore();
+  });
+
+  it('a carried listing is used even after the session learnt the server has no GET', async () => {
+    const { api: a, calls } = api((c) =>
+      c.method === 'GET' ? new Response('', { status: 404 }) : json({ revoked: [] })
+    );
+    await a.fetchRevokedLeaves('kg-1', ['bob:phone-1']);
+    calls.length = 0;
+
+    await a.fetchRevokedLeaves('kg-1', ['bob:phone-1'], { revoked: [], held: ['bob:phone-1'] });
+
+    expect(calls).toEqual([]);
+  });
+});

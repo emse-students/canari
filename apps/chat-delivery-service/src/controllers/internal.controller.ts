@@ -57,6 +57,8 @@ import { MessagingService, type ActivationOutcome } from '../services/messaging.
 import { isEntitledToDistributionGroup } from '../internal/distribution-entitlement';
 import { RETENTION_WINDOW_MS } from '../retention.constants';
 import { parsePresenceAudienceBody } from '../utils/presence-audience';
+import { readRevokedLeavesListing } from '../utils/revoked-leaves-listing';
+import { REVOKED_LEAVES_LIST_MAX } from './members.controller';
 import { describeSeat, readDeviceSeat, type DeviceSeat } from '../utils/device-seat';
 import { RouteParams } from '../common/route-params';
 import { banAndPurgeDevice } from '../utils/device-ban';
@@ -67,6 +69,7 @@ import {
   NotifyUserBodyDto,
   PresenceAudienceBodyDto,
   PublishDistributionGroupInfoBodyDto,
+  RevokedLeavesListsBodyDto,
 } from './internal-bodies.dto';
 
 /**
@@ -533,6 +536,61 @@ export class InternalController {
       );
       return { groupId: raced.id, created: false };
     }
+  }
+
+  /**
+   * The revocation listing (`GET mls/groups/:groupId/revoked-leaves`'s answer) of SEVERAL key groups
+   * in one call, for social-service's bulk key-group read (`GET channels/workspaces/key-group-reads`).
+   *
+   * Authorized by the internal secret alone: the caller has already asserted that the user belongs
+   * to the community whose group this is, the same split as `mls/distribution-groups/...`. The
+   * answer is {@link readRevokedLeavesListing}, the member route's own reader, so the two never
+   * differ. A group past the row bound is carried as `tooLarge: true` (the member route's `413`) and
+   * an unknown id as `absent: true`; neither fails the others.
+   */
+  @Post('mls/revoked-leaves-lists')
+  @HttpCode(200)
+  async revokedLeavesLists(
+    @Headers('x-internal-secret') headerSecret: string,
+    @Body() body: RevokedLeavesListsBodyDto
+  ): Promise<{
+    items: Array<
+      | { groupId: string; revoked: { userId: string; deviceId: string }[]; held: string[] }
+      | { groupId: string; tooLarge: true }
+    >;
+  }> {
+    this.assertInternalSecret(headerSecret);
+    const ids = Array.isArray(body?.groupIds)
+      ? [...new Set(body.groupIds.filter((g): g is string => typeof g === 'string'))]
+      : [];
+    this.logger.debug(`[REVOKED_LEAVES_LISTS] groups=${ids.length}`);
+    const items: Array<
+      | { groupId: string; revoked: { userId: string; deviceId: string }[]; held: string[] }
+      | { groupId: string; tooLarge: true }
+    > = [];
+    for (const raw of ids) {
+      const groupId = sanitizeQueryValue(raw, 'groupId');
+      const listing = await readRevokedLeavesListing(
+        {
+          deviceGroupRepo: this.deviceGroupRepo,
+          // From the entity manager, not a constructor argument: one route reads it, and every
+          // spec that builds this controller would otherwise need a provider it never uses.
+          revokedDeviceGroupRepo: this.revokedDeviceRepo.manager.getRepository(RevokedDeviceGroup),
+          revokedDeviceRepo: this.revokedDeviceRepo,
+        },
+        groupId,
+        REVOKED_LEAVES_LIST_MAX
+      );
+      if (!listing) {
+        this.logger.log(
+          `[REVOKED_LEAVES_LISTS] group=${groupId} rows over the bound ${REVOKED_LEAVES_LIST_MAX} - carried as tooLarge, the client asks the member route`
+        );
+        items.push({ groupId, tooLarge: true });
+        continue;
+      }
+      items.push({ groupId, ...listing });
+    }
+    return { items };
   }
 
   /**

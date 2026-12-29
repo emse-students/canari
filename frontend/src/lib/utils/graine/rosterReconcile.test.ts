@@ -43,8 +43,11 @@ let distributionGroupFor: ReturnType<typeof vi.fn>;
 let persisted: number;
 const listWorkspaceMembers = vi.fn();
 const listMembers = vi.fn();
+const takePrefetchedKeyGroupRead = vi.fn();
 
 const channelService = {
+  takePrefetchedKeyGroupRead: (workspaceId: string, groupId: string) =>
+    takePrefetchedKeyGroupRead(workspaceId, groupId),
   listWorkspaceMembers: (workspaceId: string) => listWorkspaceMembers(workspaceId),
   listMembers: (channelId: string, scope: string) => listMembers(channelId, scope),
 } as unknown as ChannelService;
@@ -61,6 +64,9 @@ beforeEach(() => {
   listWorkspaceMembers.mockResolvedValue([{ userId: 'alice' }, { userId: 'bob' }]);
   listMembers.mockReset();
   listMembers.mockResolvedValue([{ userId: 'alice' }, { userId: 'bob' }]);
+  // No bulk read by default: every pass reads its own routes, as before the bulk read existed.
+  takePrefetchedKeyGroupRead.mockReset();
+  takePrefetchedKeyGroupRead.mockResolvedValue(null);
   observeAdmissionState.mockReset();
   observeAdmissionState.mockResolvedValue(undefined);
   persisted = 0;
@@ -847,5 +853,100 @@ describe('a pass that did not converge withdraws the convergence record of its s
     await reconcileDistributionGroupRoster(channelService, salon);
     expect(convergenceTicket(workspaceScope('ws-1')).withdrawn).toBe(base);
     expect(convergenceTicket(salon).withdrawn).toBe(salonBase + 1);
+  });
+});
+
+describe("reconcileDistributionGroupRoster - the load's bulk key-group read (audit C5)", () => {
+  const listing = { revoked: [], held: ['alice:web-1', 'bob:web-1'] };
+
+  it('settles "nothing to do" from the bulk answer alone: no roster read, no GET - the listing is handed down', async () => {
+    takePrefetchedKeyGroupRead.mockResolvedValue({
+      members: [{ userId: 'alice' }, { userId: 'bob' }],
+      revokedLeaves: listing,
+    });
+    const lines: string[] = [];
+
+    await expect(
+      reconcileDistributionGroupRoster(channelService, workspaceScope('ws-1'), (m) => lines.push(m))
+    ).resolves.toEqual([]);
+
+    expect(takePrefetchedKeyGroupRead).toHaveBeenCalledExactlyOnceWith('ws-1', 'dist-group');
+    expect(listWorkspaceMembers).not.toHaveBeenCalled();
+    expect(getRevokedLeaves).toHaveBeenCalledExactlyOnceWith('dist-group', ['bob:web-1'], listing);
+    expect(removeDepartedMembers).not.toHaveBeenCalled();
+    expect(lines.join(' | ')).toContain('agrees with its roster');
+  });
+
+  it('NEVER removes from the bulk answer: a stray it names is confirmed on the live roster, which decides', async () => {
+    // The bulk roster predates carol's admission, so carol's leaf reads as a stray...
+    getGroupMemberIdentities.mockResolvedValue(['alice:web-1', 'bob:web-1', 'carol:web-1']);
+    takePrefetchedKeyGroupRead.mockResolvedValue({
+      members: [{ userId: 'alice' }, { userId: 'bob' }],
+      revokedLeaves: listing,
+    });
+    // ...and the live roster, read now, names her.
+    listWorkspaceMembers.mockResolvedValue([
+      { userId: 'alice' },
+      { userId: 'bob' },
+      { userId: 'carol' },
+    ]);
+    const lines: string[] = [];
+
+    await expect(
+      reconcileDistributionGroupRoster(channelService, workspaceScope('ws-1'), (m) => lines.push(m))
+    ).resolves.toEqual([]);
+
+    expect(removeDepartedMembers).not.toHaveBeenCalled();
+    expect(listWorkspaceMembers).toHaveBeenCalledTimes(1);
+    expect(lines.join(' | ')).toContain('confirming on the live routes');
+    // The confirming pass never takes a second bulk entry.
+    expect(takePrefetchedKeyGroupRead).toHaveBeenCalledTimes(1);
+  });
+
+  it('removes a stray the live roster confirms, after the confirming pass', async () => {
+    getGroupMemberIdentities.mockResolvedValue(['alice:web-1', 'bob:web-1', 'carol:web-1']);
+    takePrefetchedKeyGroupRead.mockResolvedValue({
+      members: [{ userId: 'alice' }, { userId: 'bob' }],
+      revokedLeaves: listing,
+    });
+    listWorkspaceMembers.mockResolvedValue([{ userId: 'alice' }, { userId: 'bob' }]);
+
+    await expect(
+      reconcileDistributionGroupRoster(channelService, workspaceScope('ws-1'))
+    ).resolves.toEqual(['carol']);
+
+    expect(removeDepartedMembers).toHaveBeenCalledExactlyOnceWith('dist-group', ['carol']);
+  });
+
+  it('a revoked leaf the bulk listing names is asked again live, past the session answer cache', async () => {
+    takePrefetchedKeyGroupRead.mockResolvedValue({
+      members: [{ userId: 'alice' }, { userId: 'bob' }],
+      revokedLeaves: { revoked: [{ userId: 'bob', deviceId: 'web-1' }], held: ['bob:web-1'] },
+    });
+    getRevokedLeaves.mockImplementation(async (_g: string, _ids: string[], pre?: unknown) =>
+      pre ? ['bob:web-1'] : []
+    );
+
+    await reconcileDistributionGroupRoster(channelService, workspaceScope('ws-1'));
+
+    // First from the bulk listing (names bob), then LIVE (no listing handed down, says nobody):
+    // the live answer decides, so nothing is removed.
+    expect(getRevokedLeaves).toHaveBeenCalledTimes(2);
+    expect(getRevokedLeaves.mock.calls[1]).toHaveLength(2);
+    expect(removeMemberDevice).not.toHaveBeenCalled();
+  });
+
+  it('a pass that got no bulk entry reads its own routes, as before', async () => {
+    await reconcileDistributionGroupRoster(channelService, workspaceScope('ws-1'));
+
+    expect(listWorkspaceMembers).toHaveBeenCalledTimes(1);
+    expect(getRevokedLeaves.mock.calls[0]).toHaveLength(2);
+  });
+
+  it('a private salon never takes a bulk entry', async () => {
+    await reconcileDistributionGroupRoster(channelService, channelScope('ws-1', 'c-1'));
+
+    expect(takePrefetchedKeyGroupRead).not.toHaveBeenCalled();
+    expect(listMembers).toHaveBeenCalledTimes(1);
   });
 });

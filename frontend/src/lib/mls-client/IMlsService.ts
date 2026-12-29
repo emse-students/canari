@@ -34,6 +34,7 @@ import type {
   SentFrame,
   WelcomeAddressability,
   RevocationVerdict,
+  RevokedLeavesListingWire,
 } from './mlsDeliveryApi';
 
 /**
@@ -2343,9 +2344,14 @@ export interface IMlsService {
    * (the group's device keys and the revoked ones among them, no tree sent), and by the chunked
    * `POST` of the same path for the leaves the `GET` does not cover only - or for the whole tree when
    * the `GET` is absent (`404`) or refuses the group as too large (`413`). Throws when the server did
-   * not answer; only an identity sent can come back.
+   * not answer; only an identity sent can come back. `prefetched` is the `GET`'s own answer for this
+   * group, already read by the bulk key-group read: used in its place, so no `GET` is sent.
    */
-  getRevokedLeaves(groupId: string, identities: string[]): Promise<string[]>;
+  getRevokedLeaves(
+    groupId: string,
+    identities: string[],
+    prefetched?: RevokedLeavesListingWire
+  ): Promise<string[]>;
   /** Returns all groups the given user belongs to according to the delivery service. */
   getUserGroups(userId: string): Promise<UserGroupRow[]>;
   /**

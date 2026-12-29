@@ -37,6 +37,19 @@ export class PresenceAudienceBodyDto {
   userIds?: unknown;
 }
 
+/**
+ * `POST internal/mls/revoked-leaves-lists`: the key groups whose revocation listing is asked, at
+ * most {@link MAX_REVOKED_LEAVES_LISTS_GROUPS} (social-service's `COMMUNITY_BOOT_READS_MAX`).
+ */
+export const MAX_REVOKED_LEAVES_LISTS_GROUPS = 50;
+
+@StrictBody()
+export class RevokedLeavesListsBodyDto {
+  @IsOptional()
+  @BoundedArray(MAX_REVOKED_LEAVES_LISTS_GROUPS)
+  groupIds?: unknown;
+}
+
 /** `POST internal/mls/distribution-groups`: the scope kind and its id. */
 @StrictBody()
 export class CreateDistributionGroupBodyDto {

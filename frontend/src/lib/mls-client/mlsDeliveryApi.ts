@@ -3578,10 +3578,34 @@ export class MlsDeliveryApi {
    * every read in it ending - a hang is a `RequestDeadlineError`, which the pass reports and ends
    * on, releasing the lane.
    */
-  async fetchRevokedLeaves(groupId: string, identities: string[]): Promise<string[]> {
+  async fetchRevokedLeaves(
+    groupId: string,
+    identities: string[],
+    prefetched?: RevokedLeavesListingWire
+  ): Promise<string[]> {
     if (identities.length === 0) return [];
-    if (this.revokedLeavesGetMissing) return this.postRevokedLeaves(groupId, identities);
-    const listed = await this.listRevokedDevices(groupId);
+    if (this.revokedLeavesGetMissing && !prefetched) {
+      return this.postRevokedLeaves(groupId, identities);
+    }
+    // A LISTING THE BULK KEY-GROUP READ ALREADY CARRIED (`workspaces/key-group-reads`) is the GET's
+    // own answer for this group, parsed by the same function: no request, the same intersection, and
+    // the leaves outside it still asked by POST. One that does not parse is a server fault, said and
+    // never taken as "none revoked": the GET is asked instead.
+    let listed: { revoked: Set<string>; held: Set<string> } | 'route-missing' | 'too-large' | null =
+      null;
+    if (prefetched) {
+      try {
+        listed = parseRevokedLeavesListing(groupId, prefetched);
+        console.debug(
+          `[MLS] revoked-leaves of ${groupId.slice(0, 8)}...: listing taken from the bulk key-group read`
+        );
+      } catch (e) {
+        console.warn(
+          `[MLS] revoked-leaves of ${groupId.slice(0, 8)}...: the bulk listing did not parse (${String(e)}) - asking the GET`
+        );
+      }
+    }
+    listed ??= await this.listRevokedDevices(groupId);
     if (listed === 'route-missing') {
       const revoked = await this.postRevokedLeaves(groupId, identities);
       // The POST ANSWERED after the GET's 404: the route, not the group, is what is missing.
@@ -3649,38 +3673,7 @@ export class MlsDeliveryApi {
         `revoked-leaves of ${groupId.slice(0, 8)}... not answered: ${res.status} body=${(await res.text()).slice(0, 200)}`
       );
     }
-    const data = (await res.json()) as { revoked?: unknown; held?: unknown };
-    if (!Array.isArray(data.revoked) || !Array.isArray(data.held)) {
-      throw new Error(`revoked-leaves of ${groupId.slice(0, 8)}... answered no list`);
-    }
-    // A `revoked` entry that names no device is NOT skipped: skipping it would read as "not revoked"
-    // for a leaf the server meant to name, so the whole answer is refused (the pass removes nobody).
-    const revoked = new Set<string>();
-    for (const entry of data.revoked as Array<{ userId?: unknown; deviceId?: unknown } | null>) {
-      const key =
-        typeof entry?.userId === 'string' && typeof entry.deviceId === 'string'
-          ? canonicalIdentity(`${entry.userId}:${entry.deviceId}`)
-          : null;
-      if (key === null) {
-        throw new Error(`revoked-leaves of ${groupId.slice(0, 8)}... answered a malformed entry`);
-      }
-      revoked.add(key);
-    }
-    // A `held` entry that names no device only sends its leaf to the POST (never a wrong answer),
-    // so it is skipped - and said, since a server that writes one is broken.
-    const held = new Set<string>();
-    let malformedHeld = 0;
-    for (const entry of data.held) {
-      const key = typeof entry === 'string' ? canonicalIdentity(entry) : null;
-      if (key === null) malformedHeld++;
-      else held.add(key);
-    }
-    if (malformedHeld > 0) {
-      console.warn(
-        `[MLS] revoked-leaves of ${groupId.slice(0, 8)}...: ${malformedHeld} malformed held entr(y/ies) skipped - those leaves are asked by POST`
-      );
-    }
-    return { revoked, held };
+    return parseRevokedLeavesListing(groupId, (await res.json()) as RevokedLeavesListingWire);
   }
 
   /**
@@ -4504,4 +4497,54 @@ export class MlsDeliveryApi {
       };
     }
   }
+}
+
+/** The body of `GET .../revoked-leaves`, as the server sends it and as the bulk key-group read carries it. */
+export interface RevokedLeavesListingWire {
+  revoked?: unknown;
+  held?: unknown;
+}
+
+/**
+ * The listing {@link MlsDeliveryApi.fetchRevokedLeaves} intersects with a tree: `revoked` (the
+ * revoked devices among the group's rows) and `held` (the device keys those rows cover), both as
+ * canonical identities. ONE PARSER for the `GET` and for the bulk read, so the two can never read
+ * the same bytes differently. THROWS on a body that is not a listing, or a `revoked` entry that
+ * names no device (skipping it would read as "not revoked").
+ */
+export function parseRevokedLeavesListing(
+  groupId: string,
+  data: RevokedLeavesListingWire
+): { revoked: Set<string>; held: Set<string> } {
+  if (!Array.isArray(data.revoked) || !Array.isArray(data.held)) {
+    throw new Error(`revoked-leaves of ${groupId.slice(0, 8)}... answered no list`);
+  }
+  // A `revoked` entry that names no device is NOT skipped: skipping it would read as "not revoked"
+  // for a leaf the server meant to name, so the whole answer is refused (the pass removes nobody).
+  const revoked = new Set<string>();
+  for (const entry of data.revoked as Array<{ userId?: unknown; deviceId?: unknown } | null>) {
+    const key =
+      typeof entry?.userId === 'string' && typeof entry.deviceId === 'string'
+        ? canonicalIdentity(`${entry.userId}:${entry.deviceId}`)
+        : null;
+    if (key === null) {
+      throw new Error(`revoked-leaves of ${groupId.slice(0, 8)}... answered a malformed entry`);
+    }
+    revoked.add(key);
+  }
+  // A `held` entry that names no device only sends its leaf to the POST (never a wrong answer),
+  // so it is skipped - and said, since a server that writes one is broken.
+  const held = new Set<string>();
+  let malformedHeld = 0;
+  for (const entry of data.held) {
+    const key = typeof entry === 'string' ? canonicalIdentity(entry) : null;
+    if (key === null) malformedHeld++;
+    else held.add(key);
+  }
+  if (malformedHeld > 0) {
+    console.warn(
+      `[MLS] revoked-leaves of ${groupId.slice(0, 8)}...: ${malformedHeld} malformed held entr(y/ies) skipped - those leaves are asked by POST`
+    );
+  }
+  return { revoked, held };
 }
