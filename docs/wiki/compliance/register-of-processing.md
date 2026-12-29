@@ -6,7 +6,7 @@ Items marked **OPEN** are gaps or unverified facts; each is in
 and in the [DPO dossier](dso-dossier.md). The public face of the Canari rows is the privacy policy
 (`frontend/src/routes/legal/privacy/+page.svelte`, <https://canari.emse.fr/legal/privacy>): **a change
 to one is a change to the other.** The rows are split over several pages (a page stays under 3000
-words); row ids (C1..C46, M1..) never change, so a code comment or a migration citing "C31" is found
+words); row ids (C1..C47, M1..) never change, so a code comment or a migration citing "C31" is found
 through the map below.
 
 Plain-language page (French): [tes données personnelles](../../user-guide/vos-donnees-personnelles.md). Related: [dpia-migallery-faces](dpia-migallery-faces.md), [breach-procedure](breach-procedure.md),
@@ -40,7 +40,7 @@ every row: processing, purpose, data, basis, retention, source.
 | C8 associations, forms, payments, C9 legacy cotisations, C17 bookings, C23 Lydia cashiers, C24 Lydia refunds, C45 creation requests | [associations and payments](register-canari-associations-payments.md) |
 | C19 live broadcasts, C20 their moderation, C21 calls | [live and calls](register-canari-live-and-calls.md) |
 | C28 Minesweeper, C31 usage dashboard, C33 school mailbox, C40 diagnostic log, C41 CanaQuiz, C43 MiGallery notice | [mail and services](register-canari-mail-and-services.md) |
-| C12 reports and blocks, C15 dev estate, C37-C39 and C44 journals and suspension, C42 VSS scheme | [moderation and journals](register-canari-moderation-and-journals.md) |
+| C12 reports and blocks, C15 dev estate, C37-C39, C44 and C47 journals and suspension, C42 VSS scheme | [moderation and journals](register-canari-moderation-and-journals.md) |
 
 **Account deletion** (`DELETE /api/users/me`, Settings > Supprimer mon compte) is immediate and fans out
 to every service through core-service's durable erasure queue, retried until each service answers 2xx;
