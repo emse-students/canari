@@ -26,7 +26,7 @@ newcomer can read, and a chain that does not grow for ever). Principle 2 wins ev
    shown to have recorded every one of them, with a read-only proof
    ([the entry](../../backlog.d/held-migrations-and-dead-schema.md#p3---delete-the-migration-files-each-baseline-replaces-once-production-and-dev-are-proven-past-them)).
 5. **Dead objects found on the way are listed, never dropped here**
-   ([the entry](../../backlog.d/held-migrations-and-dead-schema.md#built-2026-12-29---three-held-migrations-awaiting-their-approval-lines)).
+   ([the entry](../../backlog.d/held-migrations-and-dead-schema.md#built-2026-12-29---two-held-migrations-awaiting-their-approval-lines)).
 
 ## The cut is the latest stable, not the latest alpha
 
