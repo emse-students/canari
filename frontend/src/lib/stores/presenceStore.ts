@@ -438,6 +438,10 @@ export function applyPresenceSnapshot(snapshot: {
   }
   if (!pushProven) Log.d('presence', 'push proven by the first snapshot');
   pushProven = true;
+  // A SNAPSHOT IS A NEWER READING THAN ANY STAMP KEPT: the gateway's Redis clock may have stepped
+  // back (a failover), and an edge stamped below the kept one would then be ignored for good. The
+  // ordering only has to hold between two edges that arrive after the same snapshot.
+  lastEdgeAt.clear();
   applyAnswer(
     snapshot.users,
     snapshot.asked.filter((id) => peerIdsToPoll.has(id))

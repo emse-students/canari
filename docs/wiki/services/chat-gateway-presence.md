@@ -161,8 +161,12 @@ delivered and may repeat the snapshot, and it is PUT BACK to its previous value 
 `ok:false` frame stores nothing). **The server enforces the audience itself:** every 60 s
 (`WATCH_RECHECK_SECS`, the client's resync cadence) `recheck_watches` re-asks `visible_to` once per viewer for
 every stored watch and drops the ids no longer visible, with no client frame involved, so a removed or banned
-viewer stops receiving edges within a minute. A viewer whose audience cannot be established that round keeps
-the watch (warned, asked again next round): an audience-service outage must not silence push for everyone.
+viewer stops receiving edges within a minute. The question is cut in chunks of 999 (the audience services
+refuse more), the stored set is capped at 999 (a watch frame that would pass it is refused, `ok:false`, nothing
+stored), and only the ids snapshotted at the start of a round are judged. **It fails closed per viewer**
+(charter principle 1): a viewer whose audience cannot be established has their watched ids dropped, so their
+next resync answers `ok:false` and the client falls back to HTTP, which answers 503 during an outage. The loop
+is supervised (a panic is logged and it restarts) and the map lock is never unwrapped.
 
 **The client keeps polling until the gateway proves it pushes.** The hello attaches the socket; the FIRST
 `ok` snapshot proves it; until then the 10 s HTTP poll runs. Proven, the interval sends the watch again every

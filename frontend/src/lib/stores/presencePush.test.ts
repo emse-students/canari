@@ -118,6 +118,28 @@ describe('presence push frames', () => {
     expect(get(presenceMap).bob).toBe(true);
   });
 
+  it('a snapshot resets the edge ordering: a stamp below the kept one applies after it (clock stepped back)', () => {
+    watchUsers(['bob']);
+    const s = socket();
+    handlePresencePushFrame(HELLO, s.send);
+    const snap = (online: boolean) =>
+      handlePresencePushFrame(
+        { type: 'presence.snapshot', ok: true, asked: ['bob'], users: { bob: online } },
+        s.send
+      );
+    snap(true);
+    handlePresencePushFrame(
+      { type: 'presence.edge', userId: 'bob', online: true, at: 900 },
+      s.send
+    );
+    snap(true);
+    handlePresencePushFrame(
+      { type: 'presence.edge', userId: 'bob', online: false, at: 10 },
+      s.send
+    );
+    expect(get(presenceMap).bob).toBe(false);
+  });
+
   it('a socket that closed detaches push at once: edges are ignored and the poll answers again', async () => {
     watchUsers(['bob']);
     const s = socket();

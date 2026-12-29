@@ -53,6 +53,8 @@ pub struct Watch {
     /// The viewer the audience is asked for at every re-check.
     viewer: String,
     users: HashSet<String>,
+    /// Bumped whenever the audience re-check drops ids from this watch ([`restore_watch`] reads it).
+    generation: u64,
 }
 
 /// Per connection (`conn_id`): its watch set. Dropped with the session (`AppState::remove_session`).
@@ -107,12 +109,35 @@ pub fn parse_edge(payload: &str) -> Option<Edge> {
     Some(Edge { user, online, at })
 }
 
+/// Locks the watch map. A poisoned lock (a panic while it was held) is recovered, never unwrapped:
+/// the map is plain data, and an `unwrap` here would panic every later socket and the re-check loop.
+fn lock(watches: &WatchMap) -> std::sync::MutexGuard<'_, HashMap<u64, Watch>> {
+    watches.lock().unwrap_or_else(|poisoned| {
+        tracing::error!("[presence-push] the watch map lock was poisoned - recovered");
+        poisoned.into_inner()
+    })
+}
+
+/// A watch the cap refuses: the union would pass [`MAX_PRESENCE_USERS`], which no audience question
+/// may carry. Nothing was stored.
+#[derive(Debug, PartialEq)]
+pub struct WatchTooLarge;
+
+/// What [`set_watch`] changed, so a frame whose snapshot then fails can be undone by [`restore_watch`].
+pub struct WatchUndo {
+    previous: Option<HashSet<String>>,
+    generation: u64,
+}
+
 /// Sets `conn_id`'s watch set: replaces it, or (`add`) unites it with `users` - a client cuts a long
 /// watchlist into frames under the 4 KiB inbound limit and sends the first as a replace, the rest as
 /// adds. The caller has already reduced `users` to the visible ones of `viewer`.
 ///
-/// Returns what the connection watched BEFORE (`None`: no watch at all), so a watch whose snapshot
-/// then fails can be put back with [`restore_watch`] and a failed frame stores nothing.
+/// THE STORED SET IS CAPPED at [`MAX_PRESENCE_USERS`]: a union that would cross it is REFUSED and
+/// nothing is stored (the caller answers `ok:false`), so a set can never grow past what the audience
+/// services accept in one question.
+///
+/// Returns the undo of this change ([`restore_watch`]), so a failed frame stores nothing.
 pub fn set_watch(
     watches: &WatchMap,
     conn_id: u64,
@@ -120,13 +145,31 @@ pub fn set_watch(
     tx: mpsc::Sender<String>,
     users: HashSet<String>,
     add: bool,
-) -> Option<HashSet<String>> {
-    let mut map = watches.lock().unwrap();
-    let previous = map.get(&conn_id).map(|w| w.users.clone());
+) -> Result<WatchUndo, WatchTooLarge> {
+    let mut map = lock(watches);
+    let current = map.get(&conn_id);
+    let merged = if add {
+        current
+            .map(|w| w.users.union(&users).count())
+            .unwrap_or(users.len())
+    } else {
+        users.len()
+    };
+    if merged > MAX_PRESENCE_USERS {
+        tracing::warn!(
+            "[presence-push] conn {} watch of {} users would pass the cap {} - refused, nothing stored",
+            conn_id,
+            merged,
+            MAX_PRESENCE_USERS
+        );
+        return Err(WatchTooLarge);
+    }
+    let previous = current.map(|w| w.users.clone());
     let entry = map.entry(conn_id).or_insert_with(|| Watch {
         tx: tx.clone(),
         viewer: viewer.to_string(),
         users: HashSet::new(),
+        generation: 0,
     });
     if !add {
         entry.users.clear();
@@ -138,21 +181,33 @@ pub fn set_watch(
         entry.users.len(),
         add
     );
-    previous
+    Ok(WatchUndo {
+        previous,
+        generation: entry.generation,
+    })
 }
 
-/// Puts back what [`set_watch`] returned: the watch a failed frame must not have changed.
-pub fn restore_watch(watches: &WatchMap, conn_id: u64, previous: Option<HashSet<String>>) {
-    let mut map = watches.lock().unwrap();
-    match previous {
-        Some(users) => {
-            if let Some(entry) = map.get_mut(&conn_id) {
-                entry.users = users;
-            }
+/// Puts back what [`set_watch`] changed: the watch a failed frame must not have changed.
+///
+/// If the audience re-check dropped ids from this watch since (its `generation` moved), the previous
+/// set can no longer be trusted whole, so the watch is dropped instead: the client's next resync
+/// rebuilds it through the audience check.
+pub fn restore_watch(watches: &WatchMap, conn_id: u64, undo: WatchUndo) {
+    let mut map = lock(watches);
+    match (undo.previous, map.get_mut(&conn_id)) {
+        (Some(users), Some(entry)) if entry.generation == undo.generation => entry.users = users,
+        (Some(_), Some(_)) => {
+            map.remove(&conn_id);
+            tracing::debug!(
+                "[presence-push] conn {} watch dropped instead of restored: the audience re-check ran meanwhile",
+                conn_id
+            );
+            return;
         }
-        None => {
+        (None, _) => {
             map.remove(&conn_id);
         }
+        (Some(_), None) => {}
     }
     tracing::debug!(
         "[presence-push] conn {} watch restored after a failed frame",
@@ -160,19 +215,37 @@ pub fn restore_watch(watches: &WatchMap, conn_id: u64, previous: Option<HashSet<
     );
 }
 
+/// One viewer's re-check outcome: who, the ids asked, and the visible ones or why not.
+type ViewerAnswer = (
+    String,
+    HashSet<String>,
+    Result<HashSet<String>, crate::audience::AudienceError>,
+);
+
+/// The most viewers asked about at once in one re-check round.
+const RECHECK_CONCURRENCY: usize = 8;
+
 /// Re-asks the audience of every stored watch and drops the ids its viewer may no longer see.
 /// Returns how many (connection, user) pairs were dropped.
 ///
 /// THE SERVER ENFORCES THE AUDIENCE ITSELF: [`handle_watch`] checks it only when a frame arrives, so
 /// a viewer removed from a community or banned, whose client stops re-watching, would otherwise be
 /// told every edge of the people they can no longer see for the life of the socket. Called every
-/// [`WATCH_RECHECK_SECS`] by [`spawn_watch_recheck`]; one question per viewer, covering all that
-/// viewer's connections. A viewer whose audience cannot be established this round keeps the watch
-/// (said at warn, asked again next round): an outage of the audience services must not silence push
-/// for everyone, and the client's own resync is still the other check.
+/// [`WATCH_RECHECK_SECS`] by [`spawn_watch_recheck`]; one question per viewer (cut in chunks of
+/// [`MAX_PRESENCE_USERS`], the most the audience services accept), covering all that viewer's
+/// connections, up to [`RECHECK_CONCURRENCY`] viewers at a time.
+///
+/// ONLY THE IDS SNAPSHOTTED AT THE START ARE JUDGED: an id a watch frame added while the question
+/// was in flight was audience-checked when it arrived and is kept.
+///
+/// FAILS CLOSED PER VIEWER (charter principle 1, lead decision 2026-12-29): a viewer whose audience
+/// cannot be established this round has their snapshotted ids dropped, so their next resync answers
+/// `ok:false` and the client falls back to HTTP, which answers 503 during an outage rather than
+/// leaking. One warn per round carries the count.
 pub async fn recheck_watches(watches: &WatchMap, audience: &PresenceAudience) -> usize {
+    use futures::stream::{self, StreamExt};
     let mut by_viewer: HashMap<String, HashSet<String>> = HashMap::new();
-    for w in watches.lock().unwrap().values() {
+    for w in lock(watches).values() {
         by_viewer
             .entry(w.viewer.clone())
             .or_default()
@@ -182,30 +255,57 @@ pub async fn recheck_watches(watches: &WatchMap, audience: &PresenceAudience) ->
         "[presence-push] re-checking the audience of {} viewer(s)",
         by_viewer.len()
     );
+    let answers: Vec<ViewerAnswer> = stream::iter(by_viewer)
+        .map(|(viewer, snapshot)| async move {
+            let ids: Vec<String> = snapshot.iter().cloned().collect();
+            let mut visible = HashSet::new();
+            for chunk in ids.chunks(MAX_PRESENCE_USERS) {
+                match audience.visible_to(&viewer, chunk).await {
+                    Ok(v) => visible.extend(v),
+                    Err(e) => return (viewer, snapshot, Err(e)),
+                }
+            }
+            (viewer, snapshot, Ok(visible))
+        })
+        .buffer_unordered(RECHECK_CONCURRENCY)
+        .collect()
+        .await;
     let mut dropped = 0;
-    for (viewer, watched) in by_viewer {
-        let ids: Vec<String> = watched.into_iter().collect();
-        let visible = match audience.visible_to(&viewer, &ids).await {
+    let mut failed = 0;
+    let mut first_error = String::new();
+    for (viewer, snapshot, result) in answers {
+        let visible = match result {
             Ok(v) => v,
             Err(e) => {
-                tracing::warn!(
-                    "[presence-push] audience of {} could not be re-checked: {} - watch kept until the next round",
-                    viewer,
-                    e
-                );
-                continue;
+                failed += 1;
+                if first_error.is_empty() {
+                    first_error = e.to_string();
+                }
+                HashSet::new()
             }
         };
-        let mut map = watches.lock().unwrap();
+        let mut map = lock(watches);
         for w in map.values_mut().filter(|w| w.viewer == viewer) {
             let before = w.users.len();
-            w.users.retain(|id| visible.contains(id));
-            dropped += before - w.users.len();
+            w.users
+                .retain(|id| !snapshot.contains(id) || visible.contains(id));
+            let removed = before - w.users.len();
+            if removed > 0 {
+                w.generation += 1;
+                dropped += removed;
+            }
         }
     }
+    if failed > 0 {
+        tracing::warn!(
+            "[presence-push] the audience of {} viewer(s) could not be re-checked (first: {}) - their watches were dropped, they resync over HTTP",
+            failed,
+            first_error
+        );
+    }
     if dropped > 0 {
-        // INFO: a viewer lost the right to see someone and the gateway acted on it - the one trace
-        // of an audience shrinking under a live socket.
+        // INFO: a viewer lost the right to see someone (or the audience could not be shown) and the
+        // gateway acted on it - the one trace of a watch shrinking under a live socket.
         tracing::info!(
             "[presence-push] audience re-check dropped {} watched user(s) the viewer may no longer see",
             dropped
@@ -215,22 +315,42 @@ pub async fn recheck_watches(watches: &WatchMap, audience: &PresenceAudience) ->
 }
 
 /// Spawns the loop that runs [`recheck_watches`] every [`WATCH_RECHECK_SECS`], for the life of the
-/// process.
+/// process. SUPERVISED: a round that panics is logged at error and the loop restarts, so the audience
+/// enforcement never ends silently.
 pub fn spawn_watch_recheck(state: Arc<AppState>) {
     tokio::spawn(async move {
-        let mut tick = tokio::time::interval(tokio::time::Duration::from_secs(WATCH_RECHECK_SECS));
-        // The first tick fires at once; nothing is stored yet, so skip it.
-        tick.tick().await;
         loop {
-            tick.tick().await;
-            recheck_watches(&state.presence_watches, &state.presence_audience).await;
+            let round_state = state.clone();
+            let task = tokio::spawn(async move {
+                let mut tick =
+                    tokio::time::interval(tokio::time::Duration::from_secs(WATCH_RECHECK_SECS));
+                // A slow round delays the next one instead of firing a burst to catch up.
+                tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+                // The first tick fires at once; nothing is stored yet, so skip it.
+                tick.tick().await;
+                loop {
+                    tick.tick().await;
+                    recheck_watches(
+                        &round_state.presence_watches,
+                        &round_state.presence_audience,
+                    )
+                    .await;
+                }
+            });
+            match task.await {
+                Err(e) => tracing::error!(
+                    "[presence-push] the audience re-check loop died: {} - restarting",
+                    e
+                ),
+                Ok(()) => return,
+            }
         }
     });
 }
 
 /// Forgets a connection's watch (its session ended).
 pub fn forget_watch(watches: &WatchMap, conn_id: u64) {
-    if watches.lock().unwrap().remove(&conn_id).is_some() {
+    if lock(watches).remove(&conn_id).is_some() {
         tracing::debug!("[presence-push] conn {} watch dropped", conn_id);
     }
 }
@@ -241,9 +361,7 @@ pub fn forget_watch(watches: &WatchMap, conn_id: u64) {
 /// (a minute at most) answers a snapshot, so a lost edge costs staleness, never a wrong state.
 pub fn deliver_edge(watches: &WatchMap, user_id: &str, online: bool, at: Option<i64>) -> usize {
     let frame = edge_frame(user_id, online, at);
-    let targets: Vec<(u64, mpsc::Sender<String>)> = watches
-        .lock()
-        .unwrap()
+    let targets: Vec<(u64, mpsc::Sender<String>)> = lock(watches)
         .iter()
         .filter(|(_, w)| w.users.contains(user_id))
         .map(|(id, w)| (*id, w.tx.clone()))
@@ -485,14 +603,20 @@ pub async fn handle_watch(
     // THE WATCH IS SET BEFORE THE SNAPSHOT IS READ: an edge landing between the two reaches the
     // watcher (and may repeat what the snapshot says), instead of falling in the gap. If the read
     // then fails, the previous watch is PUT BACK: a frame answered ok:false stores nothing.
-    let previous = set_watch(
+    let undo = match set_watch(
         &state.presence_watches,
         conn_id,
         viewer,
         tx.clone(),
         visible_ids.iter().cloned().collect(),
         add,
-    );
+    ) {
+        Ok(undo) => undo,
+        Err(WatchTooLarge) => {
+            let _ = tx.try_send(snapshot_frame(false, &no_ids, &HashMap::new()));
+            return;
+        }
+    };
     let mut users = HashMap::new();
     for id in visible_ids {
         match user_is_online(&mut con, &id).await {
@@ -505,7 +629,7 @@ pub async fn handle_watch(
                     id,
                     e
                 );
-                restore_watch(&state.presence_watches, conn_id, previous);
+                restore_watch(&state.presence_watches, conn_id, undo);
                 let _ = tx.try_send(snapshot_frame(false, &no_ids, &HashMap::new()));
                 return;
             }
@@ -530,7 +654,7 @@ mod tests {
         let map: WatchMap = Arc::new(Mutex::new(HashMap::new()));
         let (tx1, rx1) = mpsc::channel(4);
         let (tx2, rx2) = mpsc::channel(4);
-        set_watch(
+        let _ = set_watch(
             &map,
             1,
             "alice",
@@ -538,7 +662,7 @@ mod tests {
             ["bob".to_string()].into_iter().collect(),
             false,
         );
-        set_watch(
+        let _ = set_watch(
             &map,
             2,
             "dave",
@@ -577,7 +701,7 @@ mod tests {
         let map: WatchMap = Arc::new(Mutex::new(HashMap::new()));
         let (tx, _rx) = mpsc::channel(1);
         tx.try_send("queued".into()).unwrap();
-        set_watch(
+        let _ = set_watch(
             &map,
             1,
             "alice",
@@ -702,10 +826,10 @@ mod tests {
         let map: WatchMap = Arc::new(Mutex::new(HashMap::new()));
         let (tx, _rx) = mpsc::channel(4);
         let set = |ids: &[&str]| ids.iter().map(|s| s.to_string()).collect::<HashSet<_>>();
-        set_watch(&map, 1, "v", tx.clone(), set(&["a", "b"]), false);
-        set_watch(&map, 1, "v", tx.clone(), set(&["c"]), true);
+        let _ = set_watch(&map, 1, "v", tx.clone(), set(&["a", "b"]), false);
+        let _ = set_watch(&map, 1, "v", tx.clone(), set(&["c"]), true);
         assert_eq!(map.lock().unwrap()[&1].users, set(&["a", "b", "c"]));
-        set_watch(&map, 1, "v", tx, set(&["d"]), false);
+        let _ = set_watch(&map, 1, "v", tx, set(&["d"]), false);
         assert_eq!(map.lock().unwrap()[&1].users, set(&["d"]));
     }
 
@@ -714,10 +838,8 @@ mod tests {
         let map: WatchMap = Arc::new(Mutex::new(HashMap::new()));
         let (tx, _rx) = mpsc::channel(4);
         let set = |ids: &[&str]| ids.iter().map(|s| s.to_string()).collect::<HashSet<_>>();
-        let first = set_watch(&map, 1, "v", tx.clone(), set(&["a"]), false);
-        assert_eq!(first, None);
-        let before = set_watch(&map, 1, "v", tx, set(&["b"]), false);
-        assert_eq!(before, Some(set(&["a"])));
+        let first = set_watch(&map, 1, "v", tx.clone(), set(&["a"]), false).unwrap();
+        let before = set_watch(&map, 1, "v", tx, set(&["b"]), false).unwrap();
         restore_watch(&map, 1, before);
         assert_eq!(map.lock().unwrap()[&1].users, set(&["a"]));
         restore_watch(&map, 1, first);
@@ -738,7 +860,7 @@ mod tests {
         let map: WatchMap = Arc::new(Mutex::new(HashMap::new()));
         let (tx, mut rx) = mpsc::channel(4);
         let set = |ids: &[&str]| ids.iter().map(|s| s.to_string()).collect::<HashSet<_>>();
-        set_watch(&map, 1, "alice", tx, set(&["bob", "carol"]), false);
+        let _ = set_watch(&map, 1, "alice", tx, set(&["bob", "carol"]), false);
 
         // Still shared with both: nothing is dropped, and the edge flows.
         let both = audience_with(&["bob", "carol"]).await;
@@ -759,21 +881,104 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_recheck_that_cannot_establish_the_audience_keeps_the_watch() {
+    async fn a_recheck_that_cannot_establish_the_audience_fails_closed_for_that_viewer() {
         use crate::audience::PresenceAudience;
         let map: WatchMap = Arc::new(Mutex::new(HashMap::new()));
         let (tx, _rx) = mpsc::channel(4);
-        set_watch(
+        let _ = set_watch(
             &map,
             1,
             "alice",
-            tx,
+            tx.clone(),
             ["bob".to_string()].into_iter().collect(),
             false,
         );
+        // dave only watches himself: no question is asked for him, so he is unaffected.
+        let _ = set_watch(
+            &map,
+            2,
+            "dave",
+            tx,
+            ["dave".to_string()].into_iter().collect(),
+            false,
+        );
         let unconfigured = PresenceAudience::new(String::new(), String::new(), String::new());
-        assert_eq!(recheck_watches(&map, &unconfigured).await, 0);
-        assert!(map.lock().unwrap()[&1].users.contains("bob"));
+        assert_eq!(recheck_watches(&map, &unconfigured).await, 1);
+        assert!(map.lock().unwrap()[&1].users.is_empty());
+        assert!(map.lock().unwrap()[&2].users.contains("dave"));
+    }
+
+    #[tokio::test]
+    async fn a_viewer_with_more_than_the_audience_cap_is_asked_in_chunks_not_refused() {
+        use crate::audience::PresenceAudience;
+        use crate::audience::tests_support::{FakeServices, spawn_fake_services};
+        let base = spawn_fake_services(FakeServices::new(SECRET, &["u1400"], &[])).await;
+        let audience = PresenceAudience::new(base.clone(), base, SECRET.to_string());
+        let map: WatchMap = Arc::new(Mutex::new(HashMap::new()));
+        let (tx, _rx) = mpsc::channel(4);
+        // Inserted past the cap on purpose (several connections of one viewer add up).
+        {
+            let mut m = map.lock().unwrap();
+            for conn in 0..2u64 {
+                m.insert(
+                    conn,
+                    Watch {
+                        tx: tx.clone(),
+                        viewer: "alice".into(),
+                        users: (conn * 750..conn * 750 + 750)
+                            .map(|i| format!("u{i}"))
+                            .collect(),
+                        generation: 0,
+                    },
+                );
+            }
+        }
+        let dropped = recheck_watches(&map, &audience).await;
+        assert_eq!(dropped, 1500 - 1, "every id but the visible one is dropped");
+        assert!(map.lock().unwrap()[&1].users.contains("u1400"));
+    }
+
+    #[test]
+    fn a_watch_that_would_pass_the_cap_is_refused_and_stores_nothing() {
+        let map: WatchMap = Arc::new(Mutex::new(HashMap::new()));
+        let (tx, _rx) = mpsc::channel(4);
+        let ids = |r: std::ops::Range<usize>| r.map(|i| format!("u{i}")).collect::<HashSet<_>>();
+        let _ = set_watch(&map, 1, "v", tx.clone(), ids(0..MAX_PRESENCE_USERS), false).unwrap();
+        let refused = set_watch(
+            &map,
+            1,
+            "v",
+            tx.clone(),
+            ids(MAX_PRESENCE_USERS..MAX_PRESENCE_USERS + 1),
+            true,
+        );
+        assert!(refused.is_err());
+        assert_eq!(map.lock().unwrap()[&1].users.len(), MAX_PRESENCE_USERS);
+        // A replace of the same size is fine, a union with ids already held is too.
+        assert!(set_watch(&map, 1, "v", tx, ids(0..5), true).is_ok());
+    }
+
+    #[tokio::test]
+    async fn an_id_added_while_the_recheck_was_in_flight_is_kept_and_a_restore_after_a_drop_forgets_the_watch()
+     {
+        let map: WatchMap = Arc::new(Mutex::new(HashMap::new()));
+        let (tx, _rx) = mpsc::channel(4);
+        let set = |ids: &[&str]| ids.iter().map(|s| s.to_string()).collect::<HashSet<_>>();
+        let _ = set_watch(&map, 1, "alice", tx.clone(), set(&["bob"]), false).unwrap();
+        // A frame replaces the set; the re-check (snapshot {bob}) then judges bob hidden.
+        let undo = set_watch(&map, 1, "alice", tx.clone(), set(&["carol"]), true).unwrap();
+        {
+            let mut m = map.lock().unwrap();
+            let w = m.get_mut(&1).unwrap();
+            let snapshot = set(&["bob"]);
+            let visible: HashSet<String> = HashSet::new();
+            w.users
+                .retain(|id| !snapshot.contains(id) || visible.contains(id));
+            w.generation += 1;
+            assert_eq!(w.users, set(&["carol"]), "the id added meanwhile survives");
+        }
+        restore_watch(&map, 1, undo);
+        assert!(!map.lock().unwrap().contains_key(&1));
     }
 
     /// A Redis that accepts connections, answers the setup, and refuses the `SCAN`, so the watch gets
@@ -827,7 +1032,7 @@ mod tests {
         );
         let (tx, mut rx) = mpsc::channel(4);
         let set = |ids: &[&str]| ids.iter().map(|s| s.to_string()).collect::<HashSet<_>>();
-        set_watch(
+        let _ = set_watch(
             &state.presence_watches,
             9,
             "alice",

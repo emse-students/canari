@@ -1005,7 +1005,7 @@ export class ChannelService {
     const ids = [...new Set(workspaceIds)];
     // THE BULK KEY-GROUP READ IS PLANNED, NOT STARTED: only a roster pass that actually runs asks it
     // (a converged community skips its pass on an unchanged version and needs none), and then ONE
-    // request covers every community of the load. This load's plan replaces any older one.
+    // request covers every community of the load. The plan belongs to this handle alone.
     const plan: KeyGroupReadPlan | null =
       ids.length >= 1 ? { ids, log, started: null, entries: new Map() } : null;
     let released = false;

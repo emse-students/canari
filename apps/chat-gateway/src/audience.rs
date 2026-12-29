@@ -203,6 +203,10 @@ pub mod tests_support {
                     .collect()
             })
             .unwrap_or_default();
+        // The real services refuse more than the poll cap with a 400 (`@BoundedArray`).
+        if asked.len() > crate::presence::MAX_PRESENCE_USERS {
+            return StatusCode::BAD_REQUEST.into_response();
+        }
         let user_ids: Vec<&String> = asked.iter().filter(|id| shared.contains(id)).collect();
         Json(serde_json::json!({ "userIds": user_ids })).into_response()
     }
