@@ -602,7 +602,7 @@ reassigned) is announced by the admin action that made it, with the same two not
 
 | Topic | Rule |
 | --- | --- |
-| Partly validated | the organiser's and partners' people see one line per slice ("Validé : X - En attente : Y - Refusé : Z, motif"); a reader sees the event only where validated; by link, 404 outside any validated slice and membership |
+| Partly validated | the organiser's and partners' people see one line per slice ("Validé : X - En attente : Y - Refusé : Z, motif"); a reader sees the event only where validated; by link, 404 outside any validated slice and membership. **The refusal REASON is read by exactly three groups** (built 2026-12-29, `redactSliceReasons`): the members of the organiser and of an accepted partner, the validators (`VALIDATE_EVENTS`) of the governor that decided the slice, and the platform admin. Any other viewer of the line keeps the governor's name and the verdict with `reason` null |
 | Summary `status` | kept, recomputed in the same transaction: `validated` if any decision is, `rejected` if every slice is rejected, `pending` otherwise |
 | Declining, deleting | a governor DECLINES its slice; it never deletes the event (B3) |
 | Breaks (`kind = 'break'`) | declared by a governor's validator on its own spaces: one slice |
