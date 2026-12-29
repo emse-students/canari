@@ -19,7 +19,7 @@ import { isChannelConversationId } from '$lib/utils/chat/channelCrypto';
 import {
   sendHistoryDigestRequest,
   sendHistoryRangeBundle,
-  historyStateKeyFor,
+  historyStateKeyWithInputsFor,
   persistMlsStateAfterMutation,
   purgeLocalConversationRecord,
   isGroupActiveOnServer,
@@ -2511,8 +2511,9 @@ export async function handleHistoryRequest(params: {
   if (probe.kind === 'state') {
     // OUR key over THE ASKER'S window. Computing it over our own would compare two different
     // questions and never match, which is why `since` is stated by the asker and obeyed here.
-    const ourKey = await historyStateKeyFor(groupId, probe.since, deps, probe.unentitled);
-    if (ourKey === null) {
+    const ours = await historyStateKeyWithInputsFor(groupId, probe.since, deps, probe.unentitled);
+    const ourKey = ours?.key ?? null;
+    if (ours === null || ourKey === null) {
       // A read that FAILED proves nothing about the group. Staying silent lets the requester ask
       // another member on its next edge.
       log(`[HISTORY_REQ] ${short}... store unreadable - staying silent so another member answers`);
@@ -2566,7 +2567,12 @@ export async function handleHistoryRequest(params: {
     // - one ask, one answer, per group. A third line saying the ask was made was pure duplication,
     // and on a device joining twenty-nine groups it was twenty-nine of them.
     noteDigestSolicited(groupId, requesterIdentity);
-    await sendHistoryDigestRequest(groupId, { from: selfIdentity, to: requesterIdentity }, deps);
+    await sendHistoryDigestRequest(
+      groupId,
+      { from: selfIdentity, to: requesterIdentity },
+      deps,
+      `ours ${ourKey} vs theirs ${probe.key}; ours over ${ours.inputs}`
+    );
     return;
   }
 
