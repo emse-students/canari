@@ -7,6 +7,7 @@
   import CanaCharacter from '../CanaCharacter.svelte';
   import AnswerShape from './AnswerShape.svelte';
   import Confetti from './Confetti.svelte';
+  import QuestionImage from './QuestionImage.svelte';
   import { characterFor } from '$lib/canaquiz/gameCharacters';
   import { averageText, scaleBars } from '$lib/canaquiz/scaleView';
   import { sliderBars } from '$lib/canaquiz/sliderView';
@@ -377,6 +378,7 @@
           <b>{rev ? 0 : seconds}</b>
         </div>
         <div class="pq">{question?.prompt ?? ''}</div>
+        <QuestionImage imageUrl={question?.imageUrl} alt={question?.imageAlt} large />
         <div class="cnt">
           <b>{answered}</b>{answered > 1
             ? m.canaquiz_game_answers_count()
@@ -586,6 +588,7 @@
           {/each}
         </div>
         <h2>{question?.prompt ?? ''}</h2>
+        <QuestionImage imageUrl={question?.imageUrl} alt={question?.imageAlt} large />
         <p>{question?.body ?? ''}</p>
       </div>
     </div>

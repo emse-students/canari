@@ -32,6 +32,9 @@ interface PublicQuestion {
   maxLabel?: string;
   nps?: boolean;
   body?: string | null;
+  /** The question's image (a public media route) and its text alternative. */
+  imageUrl?: string;
+  imageAlt?: string;
 }
 
 /** What a question turned out to be, shown at the reveal. */

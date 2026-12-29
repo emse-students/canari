@@ -8,6 +8,7 @@
   import Input from '$lib/components/ui/Input.svelte';
   import Confetti from './Confetti.svelte';
   import PlayStage from './PlayStage.svelte';
+  import QuestionImage from './QuestionImage.svelte';
   import { MAX_OPEN_ANSWER_LENGTH, MAX_TYPED_ANSWER_LENGTH } from '$lib/canaquiz/limits';
   import { isComplete, pickPosition, undoPick } from '$lib/canaquiz/orderPick';
   import { sliderStart } from '$lib/canaquiz/sliderView';
@@ -270,7 +271,10 @@
         <b>{m.canaquiz_game_seconds({ s: seconds })}</b>
       </div>
       <div class="pbar"><i style="width:{fraction * 100}%"></i></div>
-      {#if layout.phoneShowsText}<h2 class="qt">{question.prompt}</h2>{/if}
+      {#if layout.phoneShowsText}
+        <h2 class="qt">{question.prompt}</h2>
+        <QuestionImage imageUrl={question.imageUrl} alt={question.imageAlt} />
+      {/if}
       {#if isTyped}
         <form
           class="typed"
@@ -444,6 +448,7 @@
       <div class="mid">
         {#if layout.phoneShowsText && question}
           <h2>{question.prompt}</h2>
+          <QuestionImage imageUrl={question.imageUrl} alt={question.imageAlt} />
           {#if question.body}<p class="hint">{question.body}</p>{/if}
         {:else}
           <h2>{m.canaquiz_game_watch()}</h2>

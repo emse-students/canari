@@ -3,6 +3,7 @@ import {
   MAX_ACCEPTED_ANSWERS,
   MAX_ANSWER_TEXT_LENGTH,
   MAX_CHOICES,
+  MAX_IMAGE_ALT_LENGTH,
   MAX_ORDER_ITEMS,
   MAX_PROMPT_LENGTH,
   MAX_SCALE_LABEL_LENGTH,
@@ -94,8 +95,26 @@ export function questionReason(input: {
     }
   }
   if (!isRecord(input.config)) return 'config_invalid';
-  const config = input.config;
-  switch (kind as QuestionKind) {
+  return configReason(kind as QuestionKind, input.config) ?? imageReason(input.config);
+}
+
+/** The first rule the image of a question breaks (any kind), or null: shape and alt length only. */
+function imageReason(config: Record<string, unknown>): QuizReason | null {
+  const url = config.imageUrl;
+  if (url === undefined || url === null || url === '') return null;
+  if (typeof url !== 'string' || !IMAGE_URL_RE.test(url)) return 'image_invalid';
+  const alt =
+    config.imageAlt === undefined || config.imageAlt === null ? '' : textOf(config.imageAlt);
+  return alt === null || alt.length > MAX_IMAGE_ALT_LENGTH ? 'image_alt_too_long' : null;
+}
+
+/** The one shape an image URL may take (the server's `CANAQUIZ_IMAGE_URL_RE`). */
+export const IMAGE_URL_RE =
+  /^\/api\/media\/public\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+/** The rules of the kind's own config. */
+function configReason(kind: QuestionKind, config: Record<string, unknown>): QuizReason | null {
+  switch (kind) {
     case 'multiple_choice':
       return choicesReason(config, true);
     case 'poll':

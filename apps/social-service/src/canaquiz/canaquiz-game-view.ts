@@ -25,12 +25,22 @@ export interface PublicQuestion {
   maxLabel?: string;
   nps?: boolean;
   body?: string;
+  /** The question's image (a public media route) and its text alternative, when the author set them. */
+  imageUrl?: string;
+  imageAlt?: string;
 }
 
 /** The question without its secrets (the correct flags, the accepted typed answers). */
 export function publicQuestion(q: GameQuestion): PublicQuestion {
-  const base = { kind: q.kind, prompt: q.prompt, points: q.points, timeLimitSec: q.timeLimitSec };
   const config = q.config;
+  const base = {
+    kind: q.kind,
+    prompt: q.prompt,
+    points: q.points,
+    timeLimitSec: q.timeLimitSec,
+    ...(typeof config.imageUrl === 'string' ? { imageUrl: config.imageUrl } : {}),
+    ...(typeof config.imageAlt === 'string' ? { imageAlt: config.imageAlt } : {}),
+  };
   if (q.kind === 'multiple_choice' || q.kind === 'poll') {
     const answers = config.answers as { text: string }[];
     return { ...base, multi: config.multi === true, choices: answers.map((a) => a.text) };

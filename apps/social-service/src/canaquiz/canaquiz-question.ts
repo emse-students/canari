@@ -5,6 +5,7 @@ import {
   CANAQUIZ_MAX_ACCEPTED_ANSWERS,
   CANAQUIZ_MAX_ANSWER_TEXT_LENGTH,
   CANAQUIZ_MAX_CHOICES,
+  CANAQUIZ_MAX_IMAGE_ALT_LENGTH,
   CANAQUIZ_MAX_ORDER_ITEMS,
   CANAQUIZ_MAX_SCALE_LABEL_LENGTH,
   CANAQUIZ_MAX_SCALE_TOP,
@@ -25,6 +26,34 @@ import {
 } from './canaquiz.constants';
 
 const logger = new Logger('CanaquizQuestion');
+
+/** The one shape a question's `imageUrl` may take: the public route of a media id. */
+export const CANAQUIZ_IMAGE_URL_RE =
+  /^\/api\/media\/public\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/;
+
+/** The public URL a question stores for `mediaId`. */
+export function canaquizImageUrl(mediaId: string): string {
+  return `/api/media/public/${mediaId}`;
+}
+
+/** The media id a question's `imageUrl` names, or null when it names none. */
+export function canaquizImageId(imageUrl: unknown): string | null {
+  if (typeof imageUrl !== 'string') return null;
+  const match = CANAQUIZ_IMAGE_URL_RE.exec(imageUrl);
+  return match ? match[1] : null;
+}
+
+/** Every distinct image id a list of questions cites. */
+export function canaquizImageIds(
+  questions: ReadonlyArray<{ config: Record<string, unknown> }>
+): string[] {
+  const ids = new Set<string>();
+  for (const q of questions) {
+    const id = canaquizImageId(q.config?.imageUrl);
+    if (id) ids.add(id);
+  }
+  return [...ids];
+}
 
 /** A question as a client sends it: the kind decides what `config` must hold. */
 export interface QuestionInput {
@@ -264,7 +293,25 @@ export function validateQuestion(input: QuestionInput): ValidQuestion {
       break;
     }
   }
+  Object.assign(normalised, imageOf(config));
   return { kind: kind as CanaquizKind, prompt, points, timeLimitSec, config: normalised };
+}
+
+/**
+ * Judges the optional image of a question (any kind): `imageUrl` must be the public route of a media
+ * id, `imageAlt` an optional short text alternative. Only SHAPE is judged here; whose image it is
+ * is the save's claim (`canaquiz-images.service.ts`). Checked after the kind's own rules.
+ */
+function imageOf(config: Record<string, unknown>): { imageUrl?: string; imageAlt?: string } {
+  const url = config.imageUrl;
+  if (url === undefined || url === null || url === '') return {};
+  if (canaquizImageId(url) === null) throw questionRefusal('image_invalid');
+  const alt =
+    config.imageAlt === undefined || config.imageAlt === null ? '' : textOf(config.imageAlt);
+  if (alt === null || alt.length > CANAQUIZ_MAX_IMAGE_ALT_LENGTH) {
+    throw questionRefusal('image_alt_too_long');
+  }
+  return { imageUrl: url as string, ...(alt ? { imageAlt: alt } : {}) };
 }
 
 /**

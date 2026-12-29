@@ -836,7 +836,9 @@
           la partie (qui peut masquer un pseudonyme ou une réponse saisie, ou vous retirer de la
           partie). Un invité qui rejoint avec un code n'a pas de compte. Les données de la partie
           sont supprimées 30 jours après sa fin, ou 30 jours après sa création si la partie n'a
-          jamais été terminée.
+          jamais été terminée. Quand vous créez un quiz, vous pouvez joindre une image à une
+          question : elle est publique, montrée aux joueurs pendant la partie, et supprimée avec le
+          quiz ou avec votre compte.
         </dd>
       </div>
       <div>
@@ -1232,6 +1234,12 @@
             <td>
               30 jours après la fin de la partie (après sa création si elle n'a jamais été
               terminée), puis supprimées automatiquement
+            </td>
+          </tr>
+          <tr>
+            <td>Images jointes aux questions d'un quiz CanaQuiz</td>
+            <td>
+              Jusqu'à la suppression du quiz ou de l'image, ou celle du compte de son auteur
             </td>
           </tr>
           <tr>

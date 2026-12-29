@@ -9,10 +9,17 @@
   import Select from '$lib/components/ui/Select.svelte';
   import Textarea from '$lib/components/ui/Textarea.svelte';
   import Toggle from '$lib/components/ui/Toggle.svelte';
+  import QuestionImageField from './QuestionImageField.svelte';
   import { showToast } from '$lib/stores/toast.svelte';
   import { Log } from '$lib/utils/Log';
   import { createQuiz, updateQuiz, type QuizDetail } from '$lib/canaquiz/api';
-  import { blankQuestion, changeKind, moveItem, type QuestionDraft } from '$lib/canaquiz/draft';
+  import {
+    blankQuestion,
+    changeKind,
+    moveItem,
+    withImage,
+    type QuestionDraft,
+  } from '$lib/canaquiz/draft';
   import {
     DEFAULT_TIME_LIMIT_SEC,
     KINDS,
@@ -52,6 +59,8 @@
   let questions = $state<QuestionDraft[]>(quiz?.questions ?? []);
   let associationId = $state('');
   let saving = $state(false);
+  /** Image uploads in flight: a save waits for them, so it never stores a picture still on its way. */
+  let uploadsBusy = $state(0);
   let problem = $state<string | null>(null);
 
   type Answer = { text: string; correct?: boolean };
@@ -179,6 +188,10 @@
 
   async function save() {
     Log.d('CANAQUIZ', `save requested: ${questions.length} questions`);
+    if (uploadsBusy > 0) {
+      Log.w('CANAQUIZ', 'save held: an image is still uploading');
+      return;
+    }
     problem = firstProblem();
     if (problem) {
       Log.w('CANAQUIZ', 'save stopped by a client-side problem');
@@ -482,6 +495,14 @@
           {/if}
         {/if}
 
+        <QuestionImageField
+          quizId={quiz?.id ?? null}
+          imageUrl={String(q.config.imageUrl ?? '')}
+          imageAlt={String(q.config.imageAlt ?? '')}
+          onChange={(url, alt) => (questions[i] = withImage(q, url, alt))}
+          onBusyChange={(busy) => (uploadsBusy += busy ? 1 : -1)}
+        />
+
         {#if q.kind !== 'slide'}
           <div class="grid grid-cols-2 gap-3">
             {#if !(UNSCORED_KINDS as readonly string[]).includes(q.kind)}
@@ -524,7 +545,7 @@
   {/if}
 
   <div class="flex justify-end">
-    <Button onclick={save} disabled={saving}>
+    <Button onclick={save} disabled={saving || uploadsBusy > 0}>
       {saving ? m.canaquiz_saving() : m.canaquiz_save()}
     </Button>
   </div>

@@ -54,13 +54,22 @@ export function blankQuestion(kind: QuestionKind): QuestionDraft {
 }
 
 /**
- * Moves a question to a new kind keeping its prompt, and its timer when the kind has one: the
+ * Moves a question to a new kind keeping its prompt, its image, and its timer when the kind has one: the
  * kind-specific config starts blank, because an answer list of one kind means nothing in another.
  */
 export function changeKind(q: QuestionDraft, kind: QuestionKind): QuestionDraft {
   const next = blankQuestion(kind);
+  // The picture belongs to the question, not to its kind: it survives the switch.
+  const image =
+    typeof q.config.imageUrl === 'string' && q.config.imageUrl !== ''
+      ? {
+          imageUrl: q.config.imageUrl,
+          ...(typeof q.config.imageAlt === 'string' ? { imageAlt: q.config.imageAlt } : {}),
+        }
+      : {};
   return {
     ...next,
+    config: { ...next.config, ...image },
     prompt: q.prompt,
     timeLimitSec: kind === 'slide' ? null : q.timeLimitSec,
     points: next.points === 0 ? 0 : q.points || next.points,
@@ -76,4 +85,18 @@ export function moveItem<T>(list: readonly T[], from: number, to: number): T[] {
   const [item] = copy.splice(from, 1);
   copy.splice(to, 0, item);
   return copy;
+}
+
+/**
+ * A copy of the question with its picture set (`imageUrl` non-empty) or removed (empty): the URL and
+ * its text alternative live in the config beside the kind's own keys, so the kind switch keeps them.
+ */
+export function withImage(q: QuestionDraft, imageUrl: string, imageAlt: string): QuestionDraft {
+  const { imageUrl: _url, imageAlt: _alt, ...rest } = q.config;
+  void _url;
+  void _alt;
+  return {
+    ...q,
+    config: imageUrl ? { ...rest, imageUrl, ...(imageAlt ? { imageAlt } : {}) } : rest,
+  };
 }

@@ -380,3 +380,4 @@ replay apps/social-service/src/migrations/258_user_seen_up_to.sql SET timeout, t
 replay apps/social-service/src/migrations/259_community_nickname_revision_and_report_carry.sql SET timeout, ADD COLUMN IF NOT EXISTS
 replay apps/social-service/src/migrations/260_lydia_cashier_detached_on_erasure.sql SET timeout, DROP NOT NULL, ADD COLUMN IF NOT EXISTS
 skip apps/social-service/src/migrations/261_event_decisions_per_space_slice.sql INSERT INTO association_calendar_event_decisions is not schema-only
+replay apps/social-service/src/migrations/262_canaquiz_question_images.sql SET timeout, transaction wrapper, CREATE TABLE, CREATE INDEX
