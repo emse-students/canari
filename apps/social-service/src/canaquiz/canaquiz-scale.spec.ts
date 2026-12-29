@@ -128,7 +128,7 @@ describe('the reveal of a scale', () => {
   it('scores a loved and a hated question at the two ends', () => {
     expect(npsOf([0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 2]).score).toBe(100);
     expect(npsOf([4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]).score).toBe(-100);
-    expect(npsOf(new Array(11).fill(0)).score).toBe(0);
+    expect(npsOf(Array.from({ length: 11 }, () => 0)).score).toBe(0);
     // 2 promoters, 1 detractor, 1 passive: (2 - 1) / 4 = 25
     expect(npsOf([1, 0, 0, 0, 0, 0, 0, 1, 0, 0, 2]).score).toBe(25);
   });
