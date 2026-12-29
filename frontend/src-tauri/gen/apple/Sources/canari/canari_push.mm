@@ -1116,7 +1116,7 @@ static void CanariComposeServerNotification(NSDictionary *data, NSString **title
     *body = [NSString stringWithFormat:CanariLocalized(@"notif.event.coorganiser_accepted.body"), arg];
     return;
   }
-  NSLog(@"[CanariPush] unknown contentKey=%@ - keeping the server's own wording", key);
+  NSLog(@"[CanariPush] unknown contentKey=%@ - the title stays the app name and the body stays empty", key);
 }
 
 /** The sentence shown for a reaction. See `CanariLocalized` for where the language comes from. */

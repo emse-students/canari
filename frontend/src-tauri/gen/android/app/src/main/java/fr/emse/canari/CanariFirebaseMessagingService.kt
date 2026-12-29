@@ -9600,7 +9600,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
      * reaching that branch means the payload lost a field.
      *
      * An unknown key returns null too. Inventing a sentence for a key this build does not know
-     * would be worse than the server's own wording, which at least says something true.
+     * would be worse than showing the app name alone, which at least says something true.
      */
     private fun composeServerNotification(data: Map<String, String>): Pair<String, String>? {
         val key = data["contentKey"]
@@ -9970,7 +9970,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                 res.getString(R.string.notif_event_coorganiser_accepted_body, arg)
             )
             else -> {
-                Log.w(TAG, "unknown contentKey=$key - using the server's own wording")
+                Log.w(TAG, "unknown contentKey=$key - showing the app name alone")
                 null
             }
         }
