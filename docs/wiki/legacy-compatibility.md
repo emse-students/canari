@@ -1030,8 +1030,7 @@ its branch, their spec cases and this entry.
 ### REMOVED 2026-12-23 - `GET /api/associations/categories`, for a build older than the per-map carte zones
 
 The floor (`1.12.0`) is past the release carrying migration 147, so the controller, its anonymous-surface and
-auth-request-coverage lines are gone. The drop of the table stays a held migration
-([backlog](backlog.d/held-migrations-and-dead-schema.md#p3---drop-association_categories-and-associationscategoryid-left-in-the-schema-by-migration-147)).
+auth-request-coverage lines are gone. The table and the column are dropped by held social-service migration `264`.
 
 ### No date yet - the full roster pass for a server without key-group versions (2026-11-22)
 
@@ -1398,10 +1397,10 @@ may go one stable after this change; nothing to remove server side
 The routes (`GET me/push-mutes`, `GET|PUT|DELETE :id/push-mute`) and the four legacy methods of
 `follows/account-bells.service.ts` are gone: the floor is `1.12.0`, past the first stable carrying the
 bell control, and the route-callers gate ([route-callers](route-callers.md)) showed no client calling them.
-**Still owed, a HELD migration:** drop `association_push_mutes` together with
-`canari_push_mute_to_bell()` (dropping the table removes the trigger, not its function); until then
-`AccountBellsService.setLevel` keeps deleting a legacy row so the table stays a subset of the bells at
-`none` ([backlog](backlog.d/held-migrations-and-dead-schema.md)).
+**Stage one built (2026-12-29):** no code names `association_push_mutes` any more (`setLevel`, a new follow, the account
+erasure). **Still owed, stage two, a HELD migration in the release AFTER the one carrying stage one** (an image still naming the
+table would fail on every bell write once it is gone): drop the table together with `canari_push_mute_to_bell()`
+([backlog](backlog.d/held-migrations-and-dead-schema.md)).
 
 ### No date yet - a form reminder written by a server image older than the openings (2026-11-09)
 

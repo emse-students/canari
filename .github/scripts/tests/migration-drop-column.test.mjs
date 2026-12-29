@@ -56,13 +56,30 @@ export function entityTable(source) {
   return m ? m[1].split('.').pop() : null;
 }
 
-/** Whether an entity source maps the column `column` (property name or an explicit `name:`). */
+/**
+ * Whether the decorator arguments make the column INERT: `select`, `insert` and `update` all false.
+ * No statement of such an image names the column (TypeORM omits it from every SELECT, INSERT and
+ * UPDATE it builds), so it may be dropped while the property is still declared - the "unmapped"
+ * stage of the unmap-then-drop rule, kept declared only so the frozen baseline still matches.
+ */
+export function isInert(args) {
+  return ['select', 'insert', 'update'].every((k) => new RegExp(`\\b${k}:\\s*false\\b`).test(args));
+}
+
+/**
+ * Whether an entity source maps the column `column` (property name or an explicit `name:`) in a way
+ * that names it in statements: a declared column that is not {@link isInert}.
+ */
 export function entityMapsColumn(source, column) {
   const prop = new RegExp(
-    `@\\w*Column\\((?:[^()]|\\([^()]*\\))*\\)\\s*(?:(?:public|private|protected|readonly)\\s+)?(['"]?)${column}\\1[?!]?\\s*:`
+    `@\\w*Column\\(((?:[^()]|\\([^()]*\\))*)\\)\\s*(?:(?:public|private|protected|readonly)\\s+)?(['"]?)${column}\\2[?!]?\\s*:`,
+    'g'
   );
-  const named = new RegExp(`@\\w*Column\\([^)]*name:\\s*['"]${column}['"]`);
-  return prop.test(source) || named.test(source);
+  const named = new RegExp(`@\\w*Column\\(([^)]*name:\\s*['"]${column}['"][^)]*)\\)`, 'g');
+  for (const re of [prop, named]) {
+    for (const m of source.matchAll(re)) if (!isInert(m[1])) return true;
+  }
+  return false;
 }
 
 const git = (...args) =>
@@ -98,6 +115,10 @@ function resolveReference() {
   if (entityTable(src) === 'q' && entityMapsColumn(src, 'content') && !entityMapsColumn(src, 'b')) {
     ok('entityTable and entityMapsColumn see a mapped column and not an absent one');
   } else bad('entityTable/entityMapsColumn fixture');
+  const inert = `@Entity('q')\nexport class Q {\n  @Column({ type: 'enum', default: 'm', select: false, insert: false, update: false })\n  role?: string;\n  @Column({ select: false })\n  half?: string;\n}`;
+  if (!entityMapsColumn(inert, 'role') && entityMapsColumn(inert, 'half')) {
+    ok('an inert column (select, insert and update all false) is not mapped; a half-inert one is');
+  } else bad('isInert fixture');
 }
 
 const ref = resolveReference();

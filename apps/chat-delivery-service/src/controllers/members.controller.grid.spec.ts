@@ -67,7 +67,7 @@ const ROWS: GridRow[] = [
   {
     grid: 'groups',
     action: 'Group admin role',
-    // The gap of this row is the `[MLS]` todo below: the `role` column is no longer mapped, only its held DROP remains.
+    // No gap: the column is gone (migration 246), asserted by the entity test below.
   },
   {
     grid: 'groups',
@@ -163,7 +163,11 @@ describe('THE MLS GROUPS GRID on assertCallerMayMutateMembership', () => {
     await expect(mutate(CALLER.AP)).rejects.toBeInstanceOf(ForbiddenException);
   });
 
-  describe('the gaps the page tags, one todo per cell', () => {
-    it.todo('[MLS] groups: Group admin role - the unmapped role column is dropped');
+  it('the group-member entity maps no role column: every member is equal', () => {
+    const source = readFileSync(
+      join(__dirname, '..', 'entities', 'group-member.entity.ts'),
+      'utf8'
+    );
+    expect(source).not.toMatch(/\brole\b\??\s*:/);
   });
 });

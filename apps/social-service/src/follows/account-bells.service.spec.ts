@@ -100,19 +100,19 @@ describe('AccountBellsService refusals', () => {
     expect(repo.query).not.toHaveBeenCalled();
   });
 
-  it('stores an association id lower-case, whatever the case it came in, and clears the legacy row', async () => {
+  it('stores an association id lower-case, whatever the case it came in, and never touches the legacy mute table', async () => {
     const id = '7A1C2D9E-0000-4000-8000-00000000000A';
     assoRepo.exists.mockResolvedValue(true);
     repo.query.mockResolvedValue([{ userId: 'u1' }]);
     await service().setLevel('u1', 'association', id, 'lives');
     expect(assoRepo.exists).toHaveBeenCalledWith({ where: { id: id.toLowerCase() } });
     const calls = repo.query.mock.calls as [string, string[]][];
-    expect(calls[0][0]).toContain('DELETE FROM association_push_mutes');
-    expect(calls[0][1]).toEqual(['u1', id.toLowerCase()]);
-    expect(calls[1][1]).toEqual(['u1', 'association', id.toLowerCase(), 'lives']);
+    expect(calls).toHaveLength(1);
+    expect(calls[0][1]).toEqual(['u1', 'association', id.toLowerCase(), 'lives']);
+    expect(calls.map(([sql]) => sql).join(' ')).not.toContain('association_push_mutes');
   });
 
-  it('keeps the legacy row for none, and deletes it with the bell for all', async () => {
+  it('writes one statement for none, and one bell delete for all, none naming the legacy table', async () => {
     const id = '7a1c2d9e-0000-4000-8000-00000000000a';
     assoRepo.exists.mockResolvedValue(true);
     repo.query.mockResolvedValue([{ userId: 'u1' }]);
@@ -121,8 +121,9 @@ describe('AccountBellsService refusals', () => {
     repo.query.mockClear();
     await service().setLevel('u1', 'association', id.toUpperCase(), 'all');
     const sqls = (repo.query.mock.calls as [string, string[]][]).map(([sql]) => sql);
-    expect(sqls[0]).toContain('DELETE FROM association_push_mutes');
-    expect(sqls[1]).toContain('DELETE FROM account_bells');
+    expect(sqls).toHaveLength(1);
+    expect(sqls[0]).toContain('DELETE FROM account_bells');
+    expect(sqls[0]).not.toContain('association_push_mutes');
   });
 
   it('refuses a person the caller does not follow: the conditional upsert wrote no row', async () => {

@@ -418,26 +418,6 @@ maybe('the bell against PostgreSQL (engagement WP-3)', () => {
       expect(await bellRows()).toEqual([]);
     });
 
-    it('moving a bell off none, by any route, leaves no legacy mute row behind', async () => {
-      const legacyRows = () => q(`SELECT 1 FROM association_push_mutes`).then((r) => r.rowCount);
-      const oldImageMute = () =>
-        q(`INSERT INTO association_push_mutes ("userId", "associationId") VALUES ('ann', $1)`, [
-          BDE,
-        ]);
-      await oldImageMute();
-      await bells.setLevel('ann', 'association', BDE, 'lives');
-      expect(await legacyRows()).toBe(0);
-      expect(await bellRows()).toEqual([`ann>association:${BDE}=lives`]);
-      await oldImageMute();
-      await bells.setLevel('ann', 'association', BDE, 'all');
-      expect(await legacyRows()).toBe(0);
-      expect(await bellRows()).toEqual([]);
-      await oldImageMute();
-      await follows.followAssociation('ann', BDE);
-      expect(await legacyRows()).toBe(0);
-      expect(await bellRows()).toEqual([]);
-    });
-
     it('lists every reduction for the settings, an association by name, a person by id', async () => {
       await accepted('ann', 'bob');
       await bells.setLevel('ann', 'user', 'bob', 'lives');

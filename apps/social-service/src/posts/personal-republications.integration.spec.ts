@@ -64,7 +64,6 @@ const maybe = URL ? describe : describe.skip;
 /** The tables built only for the erasure's association lock: no erasure statement runs on them. */
 const LOCK_ONLY = new Set([
   'association_role_history',
-  'association_push_mutes',
   'account_bells',
   'association_calendar_events',
   'forms',
@@ -320,7 +319,6 @@ maybe('personal republication by consent against PostgreSQL (migration 096)', ()
     // Only what the erasure's association lock reads (`LOCK_ONLY`): no statement runs against them.
     await q(`
       CREATE TABLE association_role_history (association_id uuid, user_id varchar);
-      CREATE TABLE association_push_mutes ("associationId" uuid, "userId" varchar);
       CREATE TABLE account_bells ("userId" varchar, "targetKind" varchar, "targetId" varchar);
       CREATE TABLE association_calendar_events (id uuid, "associationId" uuid, "createdBy" varchar,
         "validatedBy" varchar, "rejectedBy" varchar);
