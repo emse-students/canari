@@ -90,6 +90,9 @@ export type StateWriteOutcome =
   | 'won-by-a-lost-response'
   | 'writer-off'
   | 'not-leader'
+  | 'leader-unreachable'
+  | 'leader-gone'
+  | 'handover-failed'
   | 'key-group-unavailable'
   | 'lost'
   | 'refused'
@@ -134,8 +137,10 @@ function defaultStateWriterDeps(): StateWriterDeps {
 /**
  * THE FOLLOWER HALF: a write asked in a follower tab is handed to the leader over the durable
  * delegation records (`tabCommitDelegation.ts`, the one cross-tab channel; no second one). The
- * request rests SEALED under the device key. A refusal (no leader, a leader gone, no Web Locks) is
- * logged and ends `not-leader`: the mirrored heal seals what no record holds. Never rejects.
+ * request rests SEALED under the device key. A refusal is logged and labelled: `leader-unreachable` (no
+ * leader, none serving, no Web Locks: nothing ran), `leader-gone` (the leader died mid-request: it may
+ * have reached the server, and its journaled intent resumes at its next boot), `handover-failed` (this
+ * side threw: nothing retries it). The mirrored heal seals what no record holds. Never rejects.
  */
 async function handStateWriteToLeader(request: StateWriteRequest): Promise<StateWriteOutcome> {
   console.debug(`[STATE] handing the ${request.scope.kind} record write to the leader tab`);
@@ -144,7 +149,7 @@ async function handStateWriteToLeader(request: StateWriteRequest): Promise<State
     const answer = await mlsGestureHost().handOver({ kind: 'write-state-record', request: sealed });
     if (answer.status === 'refused') {
       console.warn(`[STATE] the leader tab did not take the record write: ${answer.reason}`);
-      return 'not-leader';
+      return answer.reason === 'leader-gone' ? 'leader-gone' : 'leader-unreachable';
     }
     if ('unopened' in answer.value) {
       console.warn(
@@ -155,25 +160,35 @@ async function handStateWriteToLeader(request: StateWriteRequest): Promise<State
     return answer.value.outcome;
   } catch (e) {
     console.error(`[STATE] handing the record write to the leader failed: ${String(e)}`);
-    return 'retry-later';
+    return 'handover-failed';
   }
 }
 
-/** The LEADER half: runs a record write a follower handed over, exactly as its own. */
-export const stateWriteExecutors: Pick<DelegatedCommitExecutors, 'write-state-record'> = {
-  'write-state-record': async (op) => {
-    const bytes = await openHandedOver(op.request);
-    if (!bytes) {
-      console.warn(
-        "[STATE] a follower tab's record write does not open under this device key - not written"
-      );
-      return { unopened: 'device-key-changed' };
-    }
-    const request = JSON.parse(new TextDecoder().decode(bytes)) as StateWriteRequest;
-    console.debug(`[STATE] writing the ${request.scope.kind} record a follower tab handed over`);
-    return { outcome: await writeStateRecord(request) };
-  },
-};
+/**
+ * The LEADER half: runs a record write a follower handed over, exactly as its own. `deps` is the
+ * default wiring in the app; a test passes its own.
+ */
+export function createStateWriteExecutors(
+  deps?: () => StateWriterDeps
+): Pick<DelegatedCommitExecutors, 'write-state-record'> {
+  return {
+    'write-state-record': async (op) => {
+      const bytes = await openHandedOver(op.request);
+      if (!bytes) {
+        console.warn(
+          "[STATE] a follower tab's record write does not open under this device key - not written"
+        );
+        return { unopened: 'device-key-changed' };
+      }
+      const request = JSON.parse(new TextDecoder().decode(bytes)) as StateWriteRequest;
+      console.debug(`[STATE] writing the ${request.scope.kind} record a follower tab handed over`);
+      return { outcome: await writeStateRecord(request, deps?.()) };
+    },
+  };
+}
+
+/** The leader half, on the default wiring: registered by `ChatBackgroundService`. */
+export const stateWriteExecutors = createStateWriteExecutors();
 
 const chains = new Map<string, Promise<unknown>>();
 

@@ -61,10 +61,18 @@ describe('a sealed-state write asked in a follower tab', () => {
     expect(JSON.parse(op.request.cipherText)).toEqual(request);
   });
 
-  it('ends not-leader, logged, when the leader took nothing', async () => {
+  it('labels a leader that took nothing, and a leader that died, apart', async () => {
     handOver.mockResolvedValue({ status: 'refused', reason: 'leader-unavailable' });
-    expect(await writeStateRecord(request)).toBe('not-leader');
+    expect(await writeStateRecord(request)).toBe('leader-unreachable');
+    handOver.mockResolvedValue({ status: 'refused', reason: 'leader-gone' });
+    expect(await writeStateRecord(request)).toBe('leader-gone');
     expect(console.warn).toHaveBeenCalled();
+  });
+
+  it('labels its own failure honestly', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    handOver.mockRejectedValue(new Error('boom'));
+    expect(await writeStateRecord(request)).toBe('handover-failed');
   });
 
   it('is not handed over by a tab that cannot hand over (promoted in place)', async () => {
@@ -82,16 +90,5 @@ describe('the leader half', () => {
       undefined
     );
     expect(answer).toEqual({ unopened: 'device-key-changed' });
-  });
-
-  it('writes the opened request on its own state', async () => {
-    host.handsOver = false;
-    host.runsHere = false;
-    // A leader whose copy cannot lead: the write ends not-leader, proving it ran the writer.
-    const answer = await stateWriteExecutors['write-state-record'](
-      { kind: 'write-state-record', request: { iv: 'iv', cipherText: JSON.stringify(request) } },
-      undefined
-    );
-    expect(answer).toEqual({ outcome: 'not-leader' });
   });
 });

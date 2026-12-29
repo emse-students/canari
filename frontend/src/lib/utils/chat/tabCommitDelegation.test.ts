@@ -695,6 +695,15 @@ describe('a request nobody waits for is never run', () => {
       expect(queued.w.databases.ids()).toEqual([]);
     });
 
+    it('a sealed-state record write it asked for is run by the page that adopts it', async () => {
+      const { w, reloaded } = await askThenPromoteTheAsker({
+        kind: 'write-state-record',
+        request: { iv: 'iv9', cipherText: 'ct' },
+      });
+      expect(reloaded.runs).toEqual(['write-state-record:iv9']);
+      expect(w.databases.ids()).toEqual([]);
+    });
+
     it("a call's transport frame is not sent late: its call ended with the page", async () => {
       const { w, reloaded } = await askThenPromoteTheAsker({
         kind: 'emit-frame',

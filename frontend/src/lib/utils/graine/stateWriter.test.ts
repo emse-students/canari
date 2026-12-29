@@ -7,7 +7,12 @@ import { openStateRecord } from './stateRecord';
 import { stateChannelIdOf } from './stateScope';
 import { noteOpenedStateSession, notedStateCounter } from './stateSeedNotes';
 import { pendingStateIntents } from './stateIntentJournal';
-import { resumeStateWrites, writeStateRecord, type StateWriterDeps } from './stateWriter';
+import {
+  createStateWriteExecutors,
+  resumeStateWrites,
+  writeStateRecord,
+  type StateWriterDeps,
+} from './stateWriter';
 
 /**
  * The writer of a sealed state record: the order of its steps, what survives a crash, and the proof
@@ -15,6 +20,10 @@ import { resumeStateWrites, writeStateRecord, type StateWriterDeps } from './sta
  */
 
 const calls: string[] = [];
+vi.mock('$lib/mls-client/frameFromAnyTab', () => ({
+  sealForHandover: async (b: Uint8Array) => ({ iv: 'iv', cipherText: new TextDecoder().decode(b) }),
+  openHandedOver: async (s: { cipherText: string }) => new TextEncoder().encode(s.cipherText),
+}));
 vi.mock('./seedDistribution', () => ({
   readDistributionEpoch: () => ({ epoch: 3 }),
   readKeyGroupRun: async () => ({ runId: 'run1', epochFingerprint: 'fp', epoch: 3 }),
@@ -212,6 +221,20 @@ describe('writing a state record', () => {
     expect(await writeStateRecord(request, deps())).toBe('not-leader');
     expect(calls).toEqual([]);
     expect(sessions.size).toBe(0);
+  });
+
+  it("the leader half of a follower's handover runs the write to its PUT", async () => {
+    const executors = createStateWriteExecutors(deps);
+    const answer = await executors['write-state-record'](
+      {
+        kind: 'write-state-record',
+        request: { iv: 'iv', cipherText: JSON.stringify(request) },
+      },
+      undefined
+    );
+    expect(answer).toEqual({ outcome: 'confirmed' });
+    expect(putBodies).toHaveLength(1);
+    expect(calls).toContain('confirm');
   });
 
   it('lets nothing leave when the journal cannot be written', async () => {
