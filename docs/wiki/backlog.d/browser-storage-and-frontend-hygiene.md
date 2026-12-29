@@ -45,4 +45,6 @@ Built: `isClosedConnectionThrow` (`db/idbConnection.ts`) now also names an `Unkn
 
 ### P3 - Envoyer mon journal a l'equipe: read one log sent from a phone, as an admin
 
-Built (Settings > About, `POST /api/users/me/app-log`, `/admin/app-logs`, 30-day sweep; [app-log-submission](../app-log-submission.md)). Reading: on the bench phone, send a log, read it as an admin, confirm no message text appears in it.
+Built (Settings > About, `POST /api/users/me/app-log`, `/admin/app-logs`, 30-day sweep; [app-log-submission](../app-log-submission.md)). Sent from the Mi 9T (`1.12.5-alpha.2`, bench account Alpha) on 2026-12-29 at 06:25 (phone local time, UTC+1): the confirmation named
+what leaves and that message contents never do, "Envoyer" gave the toast "Merci, ton journal a ete envoye a l'equipe". What is left:
+read that log as an admin at `/admin/app-logs` (the reading agent does not read it) and confirm no message text appears in it.
