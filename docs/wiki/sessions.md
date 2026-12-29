@@ -1187,6 +1187,13 @@ URL, as `?t=<avatar token>`, decided owner 2026-11-02.
   reads the day too, and does not send a token older than yesterday (a session that has not
   refreshed for a day): it loads the face unsigned until the next refresh rather than earning a 403
   and initials.
+- **A face refused while unsigned is retried once, on the adoption of a token** (client half of
+  phase 2, `userAvatarCache.ts`). A `403` on a request built with no token (cold start, or a token
+  older than yesterday) is not an answer about the face: the load parks on `nextAvatarTokenChange()`
+  and, when `setAvatarToken` adopts a token, asks again ONCE, signed. Never a clock; one retry per
+  adoption (the retry is flagged and never parks again; the waiter list is emptied at each change);
+  a session that never adopts a token keeps the initials and asks nobody; a sign-out wakes it with no
+  retry. A signed `403` is a refused token and is not retried, only warned. The token is never persisted.
 - **Its cost is a cold face once a day, from phase 1 on.** The token is a pure function of (session,
   UTC day) - every refresh of the day answers the same one - but it differs per viewer and per day,
   so each viewer's first load of each face each day misses the edge and the browser cache. The Mi 9T

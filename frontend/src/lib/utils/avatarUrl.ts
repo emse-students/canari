@@ -32,6 +32,35 @@ export function setAvatarToken(token: string | null | undefined): void {
   // Said on a CHANGE only - the token is stable for a day, so a refresh normally hands back the same.
   Log.d('AvatarUrl', next ? 'avatar token adopted' : 'avatar token cleared - avatar URLs unsigned');
   avatarToken = next;
+  // THE ADOPTION EVENT, and the only thing that wakes a waiter: one wake per adoption, then the
+  // list is empty, so a waiter can never be woken twice by one change.
+  const woken = [...adoptionWaiters];
+  adoptionWaiters.clear();
+  if (woken.length > 0)
+    Log.d('AvatarUrl', `waking ${woken.length} avatar load(s) for the token change`);
+  for (const wake of woken) wake(next !== null);
+}
+
+/** Loads parked by {@link nextAvatarTokenChange}, woken by the next {@link setAvatarToken} change. */
+const adoptionWaiters = new Set<(adopted: boolean) => void>();
+
+/**
+ * Resolves at the NEXT change of the held avatar token: `true` when a token was adopted, `false`
+ * when it was cleared (sign-out). Never on a clock - a session that never changes its token never
+ * resolves it, which is the intended "keep the initials, ask nobody". Used by `userAvatarCache.ts`
+ * to retry, once, a face refused while this session held no token.
+ */
+export function nextAvatarTokenChange(): Promise<boolean> {
+  return new Promise((resolve) => void adoptionWaiters.add(resolve));
+}
+
+/** Whether `url` (built by {@link avatarUrl}) carries a token, i.e. was sent signed. */
+export function isSignedAvatarUrl(url: string): boolean {
+  try {
+    return new URL(url, 'http://localhost').searchParams.has('t');
+  } catch {
+    return false;
+  }
 }
 
 /** One UTC day, the unit of the bucket an avatar token names. */

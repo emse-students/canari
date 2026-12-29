@@ -430,6 +430,8 @@ describe('a known absence', () => {
 
   it('is not ended by a 403 - that is core-service auth, not the gallery answering', async () => {
     const [down, refused] = [nextUser(), nextUser()];
+    // SIGNED: a 403 on a signed request is a refused token, never the unsigned-retry case.
+    setAvatarToken(`sid.${Math.floor(Date.now() / 86_400_000)}.mac`);
     const fetchSpy = vi.fn(
       async (url: string) => new Response(null, { status: String(url).includes(down) ? 502 : 403 })
     );
@@ -471,6 +473,7 @@ describe('a known absence', () => {
 
   it('is never remembered for a refused token - a 403 says nothing about the photo', async () => {
     const user = nextUser();
+    setAvatarToken(`sid.${Math.floor(Date.now() / 86_400_000)}.mac`);
     const fetchSpy = vi.fn(async () => new Response(null, { status: 403 }));
     vi.stubGlobal('fetch', fetchSpy);
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
@@ -493,5 +496,118 @@ describe('a known absence', () => {
     forgetReaderCaches();
     await resolveUserAvatarDisplay(user);
     expect(fetchSpy).toHaveBeenCalledTimes(2);
+  });
+
+  describe('the unsigned 403 retry (phase 2, client half)', () => {
+    const today = () => `sid.${Math.floor(Date.now() / 86_400_000)}.mac`;
+    /** 403 for a request without `t=`, the photo for one with it. */
+    const gate = () =>
+      vi.fn(async (url: string) =>
+        String(url).includes('t=')
+          ? new Response(new Blob(['img']), { status: 200 })
+          : new Response(null, { status: 403 })
+      );
+
+    it('resolves to the photo after the adoption, retrying once and signed', async () => {
+      const user = nextUser();
+      const fetchSpy = gate();
+      vi.stubGlobal('fetch', fetchSpy);
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      let settled = false;
+      const result = resolveUserAvatarDisplay(user).then((r) => ((settled = true), r));
+      await vi.waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(1));
+      await Promise.resolve();
+      // No adoption yet: nothing is retried, nothing is resolved (no clock decides it).
+      expect(settled).toBe(false);
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+      setAvatarToken(today());
+      expect((await result).kind).toBe('blob');
+      expect(fetchSpy).toHaveBeenCalledTimes(2);
+      expect(String(fetchSpy.mock.calls[1][0])).toContain('t=');
+      // Said at warn: the primary path (a token before the first face) failed.
+      expect(warn).toHaveBeenCalled();
+      releaseUserAvatarDisplay(user);
+      warn.mockRestore();
+    });
+
+    it('retries ONCE per adoption and never loops, even when the signed retry is refused too', async () => {
+      const user = nextUser();
+      const fetchSpy = vi.fn(async () => new Response(null, { status: 403 }));
+      vi.stubGlobal('fetch', fetchSpy);
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const result = resolveUserAvatarDisplay(user);
+      await vi.waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(1));
+      setAvatarToken(today());
+      expect((await result).kind).toBe('none');
+      expect(fetchSpy).toHaveBeenCalledTimes(2);
+      // A second adoption (a new session token) does not wake the finished load.
+      setAvatarToken(`sid2.${Math.floor(Date.now() / 86_400_000)}.mac`);
+      await new Promise((r) => setTimeout(r, 0));
+      expect(fetchSpy).toHaveBeenCalledTimes(2);
+      expect(warn).toHaveBeenCalledWith(
+        `[AvatarCache] 403 for ${user.slice(0, 8)}: the avatar token was refused`
+      );
+      warn.mockRestore();
+    });
+
+    it('does not park a second time when the adopted token is itself too old to be sent', async () => {
+      const user = nextUser();
+      const fetchSpy = vi.fn(async () => new Response(null, { status: 403 }));
+      vi.stubGlobal('fetch', fetchSpy);
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const result = resolveUserAvatarDisplay(user);
+      await vi.waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(1));
+      // Adopted but older than yesterday: the retry is still unsigned and refused again.
+      setAvatarToken('sid.1.mac');
+      expect((await result).kind).toBe('none');
+      expect(fetchSpy).toHaveBeenCalledTimes(2);
+    });
+
+    it('does not retry a signed 403 (a refused token, still warned)', async () => {
+      const user = nextUser();
+      setAvatarToken(today());
+      const fetchSpy = vi.fn(async () => new Response(null, { status: 403 }));
+      vi.stubGlobal('fetch', fetchSpy);
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      expect((await resolveUserAvatarDisplay(user)).kind).toBe('none');
+      setAvatarToken(`sid2.${Math.floor(Date.now() / 86_400_000)}.mac`);
+      await new Promise((r) => setTimeout(r, 0));
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+      expect(warn).toHaveBeenCalledWith(
+        `[AvatarCache] 403 for ${user.slice(0, 8)}: the avatar token was refused`
+      );
+      warn.mockRestore();
+    });
+
+    it('keeps the initials and asks nobody when the session never adopts a token', async () => {
+      const user = nextUser();
+      const fetchSpy = gate();
+      vi.stubGlobal('fetch', fetchSpy);
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      let settled = false;
+      void resolveUserAvatarDisplay(user).then(() => (settled = true));
+      void resolveUserAvatarDisplay(user);
+      await new Promise((r) => setTimeout(r, 20));
+      expect(settled).toBe(false);
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+      // Release the parked load so it cannot leak into the next test.
+      vi.stubGlobal('fetch', async () => new Response(null, { status: 404 }));
+      setAvatarToken(today());
+      await vi.waitFor(() => expect(settled).toBe(true));
+    });
+
+    it('gives up without a retry when the stale token is cleared (sign-out) while waiting', async () => {
+      const user = nextUser();
+      // Older than yesterday: not sent, so the request goes unsigned and earns the 403.
+      setAvatarToken('sid.1.mac');
+      const fetchSpy = gate();
+      vi.stubGlobal('fetch', fetchSpy);
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const result = resolveUserAvatarDisplay(user);
+      await vi.waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(1));
+      setAvatarToken(null);
+      expect((await result).kind).toBe('none');
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+    });
   });
 });
