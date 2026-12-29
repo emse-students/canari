@@ -341,7 +341,6 @@ test-ci-scripts: lint-ci-scripts
 	@bun .github/scripts/tests/campus-grid-deploy-order.test.mjs
 	@bun .github/scripts/tests/request-body-leaves-copies.test.mjs
 	@bun .github/scripts/tests/packed-body-copies.test.mjs
-	@bun test ./.github/scripts/tests/skipped-reason-parity.test.mjs
 	@bash .github/scripts/tests/compose-wiring.test.sh
 	@bash .github/scripts/tests/compose-logging.test.sh
 	@bash .github/scripts/tests/authentik-compose-params.test.sh

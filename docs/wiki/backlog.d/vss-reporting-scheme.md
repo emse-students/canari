@@ -68,3 +68,9 @@ the owner's go, or a reason to set that row back to `false` for the cut.
 - Creating the school's scheme with the real salaried referent as root, and shipping its root fingerprint
   in an app release ([why](../protocols/vss-dossiers.md#the-referent-chain)).
 - The numbers the referents owe: the answer delay, the form's questions, the emergency resources.
+
+**Built 2026-12-29: the depositor's page notices a log served shorter or forked than it saw**
+([decision](../decisions/2026-12-29/vss-the-depositor-page-notices-a-cut-off-log.md),
+[how](../protocols/vss-dossiers-anonymous-path.md#the-depositors-page-notices-a-cut-off-log)), within one visit.
+Decided by the owner the same day: nothing is kept on the device between visits, so a cut seen only on a later
+visit is not detected. Nothing is left of this item.

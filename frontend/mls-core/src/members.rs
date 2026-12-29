@@ -2,6 +2,7 @@ use openmls::messages::group_info::GroupInfo;
 use openmls::prelude::*;
 use tls_codec::{Deserialize as TlsDeserialize, Serialize as TlsSerialize};
 
+use crate::conversation_kind::{capabilities_list_kind, marker_bytes};
 use crate::device_trust::{
     DeviceTrust, LeafTrust, canonical_identity, canonical_user_id, canonical_user_of,
     identity_names, is_well_formed_identity, key_fingerprint, leaf_keys,
@@ -717,19 +718,6 @@ impl MlsManager {
         // Each carries its typed reason, classified HERE - the only place the openmls error exists.
         let mut skipped: Vec<SkippedKeyPackage> = Vec::new();
         let mut any_already_member = false;
-        // A MARKED GROUP (its signed context carries the conversation kind) admits only leaves that
-        // list the type: openmls refuses the WHOLE Add otherwise, and an untyped refusal would drop
-        // the commit for every other device in it. Read once; an unmarked group (every group while
-        // `CONVERSATION_KIND_MARKER_OPEN` is shut) is never judged on it.
-        let group_is_marked = !matches!(
-            crate::conversation_kind::read_conversation_kind(group.extensions()),
-            crate::conversation_kind::ConversationKindReading::Absent
-        );
-        if group_is_marked {
-            log::debug!("stage_add: the group is marked, KeyPackages are judged on the capability");
-        } else {
-            log::debug!("stage_add: the group is unmarked, no capability judgement");
-        }
         for (idx, kp_bytes) in key_packages_bytes.iter().enumerate() {
             let kp = match KeyPackageIn::tls_deserialize(&mut &kp_bytes[..]) {
                 Ok(kp_in) => match kp_in.validate(self.provider.crypto(), ProtocolVersion::Mls10) {
@@ -777,36 +765,34 @@ impl MlsManager {
             let identity = credential_identity(kp.leaf_node().credential())
                 .ok()
                 .and_then(|id| canonical_identity(&id));
-            // ALREADY A MEMBER FIRST: a device in the tree is a benign dedup whatever its package
-            // lists, and must not be reported as a capability skip (nor retried as one).
-            if identity
-                .as_ref()
-                .is_some_and(|identity| known_identities.contains(identity))
+            // ALREADY SEATED COMES FIRST: a device in the tree (or earlier in this batch) must still
+            // close its invitation through `AlreadyMember`, whatever its package lists.
+            if let Some(identity) = &identity
+                && known_identities.contains(identity)
             {
                 log::warn!("Skipping KeyPackage already a member of the group");
                 any_already_member = true;
                 continue;
             }
 
-            if group_is_marked
-                && !crate::conversation_kind::capabilities_list_kind(kp.leaf_node().capabilities())
+            // A MARKED GROUP ADMITS ONLY A LEAF THAT LISTS THE MARKER'S TYPE: openmls would refuse the
+            // whole Add with an untyped error, so the package is skipped here with its own reason and
+            // the remaining devices are still added. Judged on the signed context (absent = a legacy
+            // group, which takes any package).
+            if marker_bytes(group.extensions()).is_some()
+                && !capabilities_list_kind(kp.leaf_node().capabilities())
             {
-                // A typed skip, never a silent one and never an unmarked group in its place: the
-                // caller reads the reason (a DM creation refuses, an invitation names the device).
                 log::warn!(
-                    "Skipping KeyPackage at index {idx}: it does not list the conversation-kind \
-                     capability and the group is marked"
-                ); // log-safe: an index, no identity
+                    "Skipping KeyPackage at index {idx}: it does not list the conversation-kind type and the group is marked"
+                ); // log-safe: an index, never content
                 skipped.push(SkippedKeyPackage {
                     index: idx as u32,
-                    reason: SkippedKeyPackageReason::ConversationKindUnsupported,
+                    reason: SkippedKeyPackageReason::LacksConversationKind,
                 });
                 continue;
             }
-
-            // Only a package that will really be added claims its identity within this batch.
-            if let Some(identity) = &identity {
-                known_identities.insert(identity.clone());
+            if let Some(identity) = identity {
+                known_identities.insert(identity);
             }
 
             added_indices.push(idx as u32);

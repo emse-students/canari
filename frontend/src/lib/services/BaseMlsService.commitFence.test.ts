@@ -43,7 +43,6 @@ function client() {
   const stop = new Error('test stops here: the commit was reached');
   Object.assign(svc, {
     vetKeyPackage: async () => 'pinned',
-    refuseKeyPackageLackingKind: async () => undefined,
     assertOnPublishedBranch: async () => async () => {},
     isDistributionGroup: () => false,
     messageScheduler: { stampArrival: () => 0, abandonGroupIdleWaiters: () => {} },
@@ -171,7 +170,6 @@ describe('a member running when the lock is lost can post no commit (N2, through
       // addMember vets the key package before it reaches the commit: parked there, it is a member
       // RUNNING when the lock is stolen - exactly the one that used to post its second commit.
       vetKeyPackage: () => new Promise<string>((resolve) => (vetted = () => resolve('pinned'))),
-      refuseKeyPackageLackingKind: async () => undefined,
       pauseSocket: () => {},
       destroy: () => {},
     });

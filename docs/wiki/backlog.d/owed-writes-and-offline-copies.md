@@ -16,6 +16,8 @@ forms, kept on the device (`lib/utils/localDraft.ts`) but SENT only when the mem
 save (they need the server's permission and uniqueness answers, so they keep the draft and say "needs a
 connection"). An avatar upload is a file and rides the resumable blob store.
 
+**Left, and blocked on a design question (2026-12-29):** the event CREATE. Recommended answer: the device mints the event's UUID and sends it as the row id (the primary key makes a replay one row, no new column), plus a tombstone table like `comment_client_ids` (migration 199) so that an event the organiser deleted or moderation removed answers 410 to a late replay instead of coming back; held migration (trigger on delete, as 199). Question for the owner: is a tombstone table per created event acceptable, or is "a replay after a delete may resurrect the event" tolerable? The avatar upload waits for the same decision on how a profile picture replays after an account change.
+
 ### P3 - A leave made while the link is down loses its `memberLeft` notice for good (RM-8, 2026-10-25)
 
 When a member leaves while every request fails, `leaveGroupAndBroadcast`'s notice send throws:
@@ -29,14 +31,6 @@ the owed exit carries the notice and its replay sends it before the server step,
 replay produces the notice. RM-8 names the line as expected, in that row only, until then. The
 online cousin of this is the GRP-6 entry below (a 403 race), whose fix is ordering.
 Re-read 2026-11-11: still real - `pendingGroupExits.ts` carries no notice. Re-read again 2026-12-11. **Not built in 1.12.6, and why:** the notice is an MLS application frame, so carrying it means encrypting it BEFORE the local state is dropped and sending that ciphertext later into an epoch the others may have left (or committing the leaver's state to keep it); that is an MLS design change for the deep review, not an offline-queue edit.
-
-### P3 - offline polish: a GIF or an image of a comment is not in its draft (2026-11-30)
-
-**Found** by the offline audit of 2026-11-30 ([offline](../offline.md) rows 20, 24). Small, and none
-loses what a member typed: a GIF or an image of a comment is not in the comment's draft. The new-post
-composer's media ARE (1.12.6, `posts/composerMediaStore.ts`, [offline](../offline.md)); a comment's
-need the same store keyed per post. (The forms builder's reconnect trigger is now
-`connectivity.onReconnect`, 1.12.6.)
 
 ### P3 - what the offline cold start fix still leaves open (Mi 9T, `v1.2.9-alpha.1`, 2026-10-15; re-read 2026-11-11)
 
@@ -58,5 +52,7 @@ Reading owed (prose, on the first alpha holding the post and bio writes): on the
 Reading owed (prose, on the first alpha holding the event edit): on the Mi 9T in airplane mode, edit the title of an event of an association agenda, save ("Modification conservee" shown), kill the app, reconnect, and see the server hold the new title; then do it as a member who lost the right meanwhile and see the toast naming the event.
 
 Reading owed (prose, on the first alpha holding the composer media copy): on the Mi 9T, pick two photos in the new-post composer without publishing, kill the app, reopen the composer and see the text and both photos back ("Brouillon restauré (texte, options et médias)"); then publish and kill again and see none come back.
+
+Reading owed (prose, on the first alpha holding the comment picture copy): on the Mi 9T, pick a GIF in the comment box of a post without sending, kill the app, reopen the post and see the text and the GIF chip back; then send and kill again and see none come back.
 
 Reading owed (prose, on the first alpha holding the event and role-history deletes): on the Mi 9T in airplane mode, delete an event in the agenda (it stays, labelled "suppression en attente") and a role-history entry on the profile, kill the app, reconnect, and see both gone on the server. Then repeat on an event that gets a registration from another account while the phone is offline: the delete must be refused with the "changed while you were offline" toast and the event must stay.

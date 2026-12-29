@@ -37,6 +37,9 @@ const DB_VERSION = 1;
 const MEDIA = 'media';
 const CURRENT = 'current';
 
+/** The record of ONE post's comment picture (`saveCommentPicture`), beside the composer's. */
+const commentSlot = (postId: string): string => `comment:${postId}`;
+
 /** The largest list (sum of the file sizes) copied to the device; above it only memory holds it. */
 export const COMPOSER_MEDIA_MAX_BYTES = 100 * 1024 * 1024;
 
@@ -51,6 +54,8 @@ interface StoredFile {
   name: string;
   type: string;
   lastModified: number;
+  /** A comment picture's prepared size, when it could be read (a GIF's is). */
+  dims?: { width: number; height: number };
 }
 
 const connections = new Map<string, IdbConnection>();
@@ -144,9 +149,40 @@ function signedIn(userId: string): boolean {
  * @returns what happened, for the caller's log and the tests: `saved`, `cleared`, `too-large`,
  *   `account-gone` (not the signed-in account, or erased meanwhile) or `failed` (logged).
  */
-export async function saveComposerMedia(
+export function saveComposerMedia(
   userId: string,
-  files: readonly File[]
+  files: readonly File[],
+  slot: string = CURRENT,
+  dims?: { width: number; height: number }
+): Promise<'saved' | 'cleared' | 'too-large' | 'account-gone' | 'failed'> {
+  // ONE CHAIN PER RECORD: a save reads its bytes before its transaction, so a quick "forget" could
+  // otherwise commit before an earlier "put" and be overtaken by it.
+  const chainKey = `${userId}|${slot}`;
+  // The erase generation is read NOW: a save queued behind another must still refuse after an erase.
+  const generation = generationOf(userId);
+  const run = (saveChains.get(chainKey) ?? Promise.resolve()).then(() =>
+    saveNow(userId, files, slot, generation, dims)
+  );
+  const tail = run.then(
+    () => undefined,
+    () => undefined
+  );
+  saveChains.set(chainKey, tail);
+  void tail.then(() => {
+    if (saveChains.get(chainKey) === tail) saveChains.delete(chainKey);
+  });
+  return run;
+}
+
+/** The tail of each record's save chain (see {@link saveComposerMedia}). */
+const saveChains = new Map<string, Promise<void>>();
+
+async function saveNow(
+  userId: string,
+  files: readonly File[],
+  slot: string,
+  generation: number,
+  dims?: { width: number; height: number }
 ): Promise<'saved' | 'cleared' | 'too-large' | 'account-gone' | 'failed'> {
   const tag = userId.slice(0, 8);
   if (!hasIndexedDb()) return 'failed';
@@ -156,7 +192,6 @@ export async function saveComposerMedia(
     );
     return 'account-gone';
   }
-  const generation = generationOf(userId);
   try {
     const size = files.reduce((sum, f) => sum + f.size, 0);
     if (size > COMPOSER_MEDIA_MAX_BYTES) {
@@ -164,10 +199,10 @@ export async function saveComposerMedia(
       console.warn(
         `[COMPOSER-MEDIA] ${files.length} media (${size} bytes) exceed the device copy's bound - held in memory only`
       );
-      await writeRecord(userId, generation, []);
+      await writeRecord(userId, generation, [], slot);
       return 'too-large';
     }
-    await writeRecord(userId, generation, files);
+    await writeRecord(userId, generation, files, slot, dims);
     return files.length === 0 ? 'cleared' : 'saved';
   } catch (e) {
     if (e instanceof ComposerMediaAccountGone) return 'account-gone';
@@ -183,7 +218,9 @@ export async function saveComposerMedia(
 async function writeRecord(
   userId: string,
   generation: number,
-  files: readonly File[]
+  files: readonly File[],
+  slot: string,
+  dims?: { width: number; height: number }
 ): Promise<void> {
   // The bytes are read BEFORE the transaction opens: it commits on its own at the first other wait.
   const stored: StoredFile[] = await Promise.all(
@@ -192,13 +229,15 @@ async function writeRecord(
       name: f.name,
       type: f.type,
       lastModified: f.lastModified,
+      // A plain copy: a Svelte $state proxy cannot be structured-cloned into IndexedDB.
+      ...(dims ? { dims: { width: dims.width, height: dims.height } } : {}),
     }))
   );
   // The slow part is over: the account may have left meanwhile (guardedTransaction re-checks).
   const tx = await guardedTransaction(userId, generation, 'readwrite');
   const done = idbCommitted(tx);
-  if (stored.length === 0) tx.objectStore(MEDIA).delete(CURRENT);
-  else tx.objectStore(MEDIA).put(stored, CURRENT);
+  if (stored.length === 0) tx.objectStore(MEDIA).delete(slot);
+  else tx.objectStore(MEDIA).put(stored, slot);
   await done;
 }
 
@@ -207,7 +246,19 @@ async function writeRecord(
  * when the READ FAILED (logged once) - the two are different facts, and only the first may let an
  * empty list later delete the copy.
  */
-export async function loadComposerMedia(userId: string): Promise<File[] | null> {
+export async function loadComposerMedia(
+  userId: string,
+  slot: string = CURRENT
+): Promise<File[] | null> {
+  const copy = await loadSlot(userId, slot);
+  return copy === null ? null : copy.files;
+}
+
+/** The files of one record and the size the first of them carried, or `null` when the read failed. */
+async function loadSlot(
+  userId: string,
+  slot: string
+): Promise<{ files: File[]; dims?: { width: number; height: number } } | null> {
   const tag = userId.slice(0, 8);
   if (!hasIndexedDb()) return null;
   if (!signedIn(userId)) {
@@ -216,11 +267,14 @@ export async function loadComposerMedia(userId: string): Promise<File[] | null> 
   }
   try {
     const tx = await guardedTransaction(userId, generationOf(userId), 'readonly');
-    const row = (await idbRequest(tx.objectStore(MEDIA).get(CURRENT))) as StoredFile[] | undefined;
-    if (!Array.isArray(row)) return [];
-    return row.map(
-      (s) => new File([s.bytes], s.name, { type: s.type, lastModified: s.lastModified })
-    );
+    const row = (await idbRequest(tx.objectStore(MEDIA).get(slot))) as StoredFile[] | undefined;
+    if (!Array.isArray(row)) return { files: [] };
+    return {
+      files: row.map(
+        (s) => new File([s.bytes], s.name, { type: s.type, lastModified: s.lastModified })
+      ),
+      dims: row[0]?.dims,
+    };
   } catch (e) {
     if (e instanceof ComposerMediaAccountGone) return null;
     logOnce(
@@ -230,6 +284,42 @@ export async function loadComposerMedia(userId: string): Promise<File[] | null> 
     );
     return null;
   }
+}
+
+/**
+ * Keeps the picture of the comment being written on `postId` (null forgets it): the draft's text is
+ * in `localStorage` and the picture is a file, so it rides this database, one record per post
+ * (`docs/wiki/offline.md`). Never rejects; same bound, same erase rules as the composer's media.
+ */
+export function saveCommentPicture(
+  userId: string,
+  postId: string,
+  picture: { file: File; dims?: { width: number; height: number } } | null
+): Promise<'saved' | 'cleared' | 'too-large' | 'account-gone' | 'failed'> {
+  console.log(
+    `[COMPOSER-MEDIA] comment picture of ${postId.slice(0, 8)}: ${picture ? 'save' : 'forget'}`
+  );
+  return saveComposerMedia(
+    userId,
+    picture ? [picture.file] : [],
+    commentSlot(postId),
+    picture?.dims
+  );
+}
+
+/**
+ * The picture kept for a comment on `postId`: `undefined` when none, and `null` when the READ
+ * FAILED (logged by the store) - only the first lets a later empty state delete the copy.
+ */
+export async function loadCommentPicture(
+  userId: string,
+  postId: string
+): Promise<{ file: File; dims?: { width: number; height: number } } | null | undefined> {
+  const copy = await loadSlot(userId, commentSlot(postId));
+  if (copy === null) return null;
+  const file = copy.files[0];
+  if (!file) return undefined;
+  return { file, ...(copy.dims ? { dims: copy.dims } : {}) };
 }
 
 /** Deletes the whole database of `userId` (sign-out). Never rejects. */

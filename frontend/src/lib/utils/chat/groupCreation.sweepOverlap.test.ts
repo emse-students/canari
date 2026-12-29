@@ -127,7 +127,6 @@ function groupMls(onRegistered: () => Promise<void>, onStaged: () => Promise<voi
       runUnderMlsLock: vi.fn((fn: () => Promise<unknown>) => fn()),
       // The epoch a confirmed reading carries (`readConfirmedTree`).
       getEpoch: vi.fn().mockReturnValue(0),
-      deviceKeyPackagesLackingKind: vi.fn(async () => [] as string[]),
       addMembersBulk: vi.fn(async () => {
         await onStaged();
         return { addedDeviceIds: ['dev-2'], skipped: [], notAdmitted: [], welcome: undefined };
@@ -267,7 +266,6 @@ describe('startNewConversation - the same window, on the DM path', () => {
       runUnderMlsLock: vi.fn((fn: () => Promise<unknown>) => fn()),
       // The epoch a confirmed reading carries (`readConfirmedTree`).
       getEpoch: vi.fn().mockReturnValue(0),
-      deviceKeyPackagesLackingKind: vi.fn(async () => [] as string[]),
       addMembersBulk: vi.fn(async () => ({
         addedDeviceIds: ['peer-dev'],
         skipped: [],
@@ -365,7 +363,6 @@ describe('a created group is recorded as audited on success only', () => {
       runUnderMlsLock: vi.fn((fn: () => Promise<unknown>) => fn()),
       // The epoch a confirmed reading carries (`readConfirmedTree`).
       getEpoch: vi.fn().mockReturnValue(0),
-      deviceKeyPackagesLackingKind: vi.fn(async () => [] as string[]),
       addMembersBulk: vi.fn(async () => ({
         addedDeviceIds: ['peer-dev'],
         skipped: [],

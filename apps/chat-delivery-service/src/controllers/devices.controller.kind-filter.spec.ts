@@ -15,88 +15,89 @@ import { HeaderAuthGuard } from '../guards/header-auth.guard';
 import { MessagingService } from '../services/messaging.service';
 import { DeviceSignatureKeysService } from '../services/device-signature-keys.service';
 import { stubQueryBuilder } from '../testing/queryBuilder';
-import {
-  CURRENT,
-  CURRENT_FALLBACK,
-  LEGACY,
-  LEGACY_FALLBACK,
-} from '../testing/key-package-fixtures';
+import { keyPackageListing } from '../testing/keyPackageKindFixture';
+import { ALICE_KEY_PACKAGE } from '../testing/keyPackageFixture';
 
 /**
- * DECISION 2 OF `docs/wiki/backlog.d/dm-marker-signed-in-the-group-context.md`: once the marker is
- * created, the server stops serving a package that lacks the conversation-kind capability, so an Add
- * to a marked group cannot meet one. Behind `KEY_PACKAGE_KIND_FILTER`, OFF until the client gate
- * opens: these tests pin both halves (the filter holds back, and OFF changes nothing).
+ * THE CONVERSATION-KIND FILTER (design decision 2 of the DM marker,
+ * docs/wiki/backlog.d/dm-marker-signed-in-the-group-context.md): once open, a claim never hands out a
+ * KeyPackage whose leaf lacks the marker type - a one-time row is passed over (never deleted), and a
+ * static row that lacks it is refused with the typed reason `lacks_conversation_kind` - and SHUT it
+ * serves exactly as before. A peek stays a presence answer, so the device panel still lists a device
+ * that cannot be added yet.
  */
-describe('DevicesController - the key-package kind filter', () => {
+describe('DevicesController - the conversation-kind filter on a claim', () => {
+  const LEGACY = ALICE_KEY_PACKAGE;
+  const CURRENT = keyPackageListing([0xf1ca]);
+  let rows: Array<{ id: string; keyPackage: string }>;
+  let deleted: string[];
+  let staticRow: string;
   let controller: DevicesController;
-  let staticRow: { keyPackage: string; createdAt: Date; notAfter?: Date };
-  /** The one-time rows the locked SELECT would return, oldest-expiry first. */
-  let pool: { id: string; keyPackage: string }[];
-  let manager: { delete: jest.Mock };
-  let dataSource: { transaction: jest.Mock };
-  let builder: ReturnType<typeof stubQueryBuilder>;
-  let previous: string | undefined;
-  let lockedByOthers: Set<string>;
-  let txLimits: unknown[];
+  let warn: jest.SpyInstance;
+  /** Every builder method the claim called, in order, per SELECT it issued. */
+  let selects: Array<Array<{ method: string; args: unknown[] }>>;
 
-  /** Builds the controller as the service boots under `KEY_PACKAGE_KIND_FILTER=<value>`. */
-  async function boot(value: string | undefined): Promise<void> {
-    if (value === undefined) delete process.env.KEY_PACKAGE_KIND_FILTER;
-    else process.env.KEY_PACKAGE_KIND_FILTER = value;
-    manager = { delete: jest.fn() };
-    builder = stubQueryBuilder({ getMany: pool, getOne: pool[0] ?? null });
-    // The transaction's builder locks ONE row by id: it answers the row whose id was asked for, unless
-    // that id is in `lockedByOthers` (a concurrent claimer holds it: SKIP LOCKED answers nothing).
-    dataSource = {
+  /** A pool that answers the locked SELECT with the first row not named by the `NOT IN` clause. */
+  function pool() {
+    return {
       transaction: jest.fn(async (fn: (m: unknown) => unknown) =>
         fn({
           getRepository: () => ({
             createQueryBuilder: () => {
-              let wanted: string | undefined;
-              const chain: Record<string, unknown> = {};
-              for (const m of [
-                'where',
-                'andWhere',
-                'setLock',
-                'setOnLocked',
-                'orderBy',
-                'addOrderBy',
-                'limit',
-              ]) {
-                chain[m] = (...args: unknown[]) => {
-                  const params = args[1] as { id?: string } | undefined;
-                  if (params?.id) wanted = params.id;
-                  if (m === 'limit') txLimits.push(args[0]);
-                  return chain;
-                };
-              }
-              chain.getOne = async () =>
-                wanted === undefined
-                  ? (pool[0] ?? null) // the OFF path: the first row, no id asked for
-                  : !lockedByOthers.has(wanted)
-                    ? (pool.find((r) => r.id === wanted) ?? null)
-                    : null;
-              return chain;
+              let excluded: string[] = [];
+              const recorded: Array<{ method: string; args: unknown[] }> = [];
+              selects.push(recorded);
+              const builder: Record<string, unknown> = new Proxy(
+                {},
+                {
+                  get(_t, prop: string) {
+                    if (prop === 'andWhere') {
+                      return (_sql: string, params?: { passedOver?: string[] }) => {
+                        recorded.push({ method: prop, args: [_sql, params] });
+                        if (params?.passedOver) excluded = params.passedOver;
+                        return builder;
+                      };
+                    }
+                    if (prop === 'getOne') {
+                      return async () => rows.find((r) => !excluded.includes(r.id)) ?? null;
+                    }
+                    return (...args: unknown[]) => {
+                      recorded.push({ method: prop, args });
+                      return builder;
+                    };
+                  },
+                }
+              );
+              return builder;
             },
           }),
-          delete: manager.delete,
+          delete: async (_e: unknown, id: string) => {
+            deleted.push(id);
+          },
         })
       ),
     };
+  }
+
+  async function build(open: boolean) {
     const module: TestingModule = await Test.createTestingModule({
       controllers: [DevicesController],
       providers: [
         {
           provide: getRepositoryToken(KeyPackage),
           useValue: {
-            findOne: jest.fn(async () => ({ userId: 'u1', deviceId: 'd1', ...staticRow })),
+            findOne: jest.fn(async () => ({
+              userId: 'u1',
+              deviceId: 'd1',
+              keyPackage: staticRow,
+              createdAt: new Date(),
+            })),
             find: jest.fn().mockResolvedValue([]),
           },
         },
         {
           provide: getRepositoryToken(OneTimeKeyPackage),
-          useValue: { createQueryBuilder: jest.fn(() => builder) },
+          useValue: { createQueryBuilder: jest.fn(() => stubQueryBuilder({ getCount: 0 })) },
         },
         { provide: getRepositoryToken(GroupMember), useValue: { find: jest.fn(() => []) } },
         { provide: getRepositoryToken(Group), useValue: { find: jest.fn(() => []) } },
@@ -110,7 +111,7 @@ describe('DevicesController - the key-package kind filter', () => {
           useValue: { findOne: jest.fn().mockResolvedValue(null), find: jest.fn(() => []) },
         },
         { provide: 'REDIS_CLIENT', useValue: {} },
-        { provide: DataSource, useValue: dataSource },
+        { provide: DataSource, useValue: pool() },
         { provide: MessagingService, useValue: {} },
         { provide: DeviceSignatureKeysService, useValue: { record: jest.fn() } },
       ],
@@ -119,148 +120,136 @@ describe('DevicesController - the key-package kind filter', () => {
       .useValue({ canActivate: () => true })
       .compile();
     controller = module.get(DevicesController);
-    jest.spyOn(controller['logger'], 'warn').mockImplementation(() => undefined);
-    jest.spyOn(controller['logger'], 'log').mockImplementation(() => undefined);
-    jest.spyOn(controller['logger'], 'debug').mockImplementation(() => undefined);
+    Object.assign(controller, { kindFilterOpen: open });
+    warn = jest.spyOn(controller['logger'], 'warn').mockImplementation(() => undefined);
   }
 
   beforeEach(() => {
-    previous = process.env.KEY_PACKAGE_KIND_FILTER;
-    staticRow = { keyPackage: CURRENT_FALLBACK, createdAt: new Date() };
-    pool = [];
-    lockedByOthers = new Set();
-    txLimits = [];
+    rows = [];
+    deleted = [];
+    selects = [];
+    staticRow = CURRENT;
   });
+  afterEach(() => warn?.mockRestore());
 
-  afterEach(() => {
-    if (previous === undefined) delete process.env.KEY_PACKAGE_KIND_FILTER;
-    else process.env.KEY_PACKAGE_KIND_FILTER = previous;
-  });
-
-  describe('ON', () => {
-    it('claims the first one-time package that lists the type, past the ones it holds back', async () => {
-      pool = [
-        { id: 'old-1', keyPackage: LEGACY },
-        { id: 'old-2', keyPackage: LEGACY },
-        { id: 'new-1', keyPackage: CURRENT },
-      ];
-      await boot('true');
-
-      const answer = await controller.getDeviceKeyPackage('u1', 'd1');
-
-      expect(answer.keyPackage).toBe(CURRENT);
-      // Only the served row is consumed: the held-back legacy rows are left untouched.
-      expect(manager.delete).toHaveBeenCalledTimes(1);
-      expect(manager.delete).toHaveBeenCalledWith(OneTimeKeyPackage, 'new-1');
-    });
-
-    // BLOCKER (deep review): a locked batch starved concurrent claimers. Each claim now locks ONE
-    // servable row at a time and moves on to the next when a concurrent claimer holds it.
-    it('takes the next servable row when a concurrent claimer holds the first (SKIP LOCKED)', async () => {
-      pool = [
-        { id: 'new-1', keyPackage: CURRENT },
-        { id: 'new-2', keyPackage: CURRENT },
-      ];
-      lockedByOthers = new Set(['new-1']);
-      await boot('true');
-
-      const answer = await controller.getDeviceKeyPackage('u1', 'd1');
-
-      expect(answer.keyPackage).toBe(CURRENT);
-      expect(manager.delete).toHaveBeenCalledWith(OneTimeKeyPackage, 'new-2');
-    });
-
-    it('names held-back rows instead of reporting an empty pool', async () => {
-      staticRow = { keyPackage: CURRENT_FALLBACK, createdAt: new Date() };
-      pool = [{ id: 'old-1', keyPackage: LEGACY }];
-      await boot('true');
-      const warn = jest.spyOn(controller['logger'], 'warn').mockImplementation(() => undefined);
-
-      await controller.getDeviceKeyPackage('u1', 'd1');
-
-      const lines = warn.mock.calls.map((c) => String(c[0]));
-      expect(lines.some((l) => l.includes('held back by the kind filter'))).toBe(true);
-      expect(lines.some((l) => l.includes('pool EMPTY'))).toBe(false);
-    });
-
-    it('with only legacy one-time rows, falls to the static row if that lists the type', async () => {
-      pool = [{ id: 'old-1', keyPackage: LEGACY }];
-      await boot('true');
-
-      const answer = await controller.getDeviceKeyPackage('u1', 'd1');
-
-      expect(answer.keyPackage).toBe(CURRENT_FALLBACK);
-      expect(manager.delete).not.toHaveBeenCalled();
-    });
-
-    it('refuses with its own reason when nothing it may serve is left (a legacy static row)', async () => {
-      staticRow = { keyPackage: LEGACY_FALLBACK, createdAt: new Date() };
-      pool = [{ id: 'old-1', keyPackage: LEGACY }];
-      await boot('true');
-
-      await expect(controller.getDeviceKeyPackage('u1', 'd1')).rejects.toMatchObject({
-        status: 404,
-        response: { reason: 'kind_unsupported' },
-      });
-      expect(manager.delete).not.toHaveBeenCalled();
-    });
-
-    it('holds back an unreadable package too, never reading it as one that lists the type', async () => {
-      staticRow = { keyPackage: 'AAEA', createdAt: new Date() };
-      await boot('true');
-
-      await expect(controller.getDeviceKeyPackage('u1', 'd1')).rejects.toMatchObject({
-        response: { reason: 'kind_unsupported' },
-      });
-    });
-
-    it('a peek agrees with the claim: refused for a legacy static row and no servable one-time row', async () => {
-      staticRow = { keyPackage: LEGACY_FALLBACK, createdAt: new Date() };
-      await boot('true');
-
-      await expect(controller.getDeviceKeyPackage('u1', 'd1', '1')).rejects.toMatchObject({
-        response: { reason: 'kind_unsupported' },
-      });
-    });
-
-    it('a peek is published when a servable one-time row is left, though the static row is legacy', async () => {
-      staticRow = { keyPackage: LEGACY_FALLBACK, createdAt: new Date() };
-      pool = [{ id: 'new-1', keyPackage: CURRENT }];
-      await boot('true');
-
-      const answer = await controller.getDeviceKeyPackage('u1', 'd1', '1');
-
-      expect(answer.keyPackage).toBe(LEGACY_FALLBACK); // a presence answer, no claim
-      expect(manager.delete).not.toHaveBeenCalled();
-    });
-  });
-
-  describe('OFF (the shipped state)', () => {
-    it.each([undefined, 'false'])(
-      'serves a legacy package exactly as before (%s)',
-      async (value) => {
-        pool = [{ id: 'old-1', keyPackage: LEGACY }];
-        await boot(value);
-
-        const answer = await controller.getDeviceKeyPackage('u1', 'd1');
-
-        expect(answer.keyPackage).toBe(LEGACY);
-        expect(manager.delete).toHaveBeenCalledWith(OneTimeKeyPackage, 'old-1');
-      }
+  // THE SHUT PATH IS THE OLD ONE, query included: the claim's contract (lock, skip locked rows,
+  // nearest expiry first, one row) must not drift while the filter is added around it.
+  it('SHUT: the claim SELECT is one locked row, nearest expiry first, with no exclusion clause', async () => {
+    rows = [{ id: 'r1', keyPackage: CURRENT }];
+    await build(false);
+    await controller.getDeviceKeyPackage('u1', 'd1');
+    expect(selects).toHaveLength(1);
+    const calls = selects[0];
+    const args = (m: string) => calls.filter((c) => c.method === m).map((c) => c.args);
+    expect(args('setLock')).toEqual([['pessimistic_write']]);
+    expect(args('setOnLocked')).toEqual([['skip_locked']]);
+    expect(args('orderBy')).toEqual([['otkp."notAfter"', 'ASC', 'NULLS LAST']]);
+    expect(args('addOrderBy')).toEqual([['otkp.createdAt', 'ASC']]);
+    expect(args('limit')).toEqual([[1]]);
+    expect(calls.some((c) => c.method === 'andWhere' && String(c.args[0]).includes('NOT IN'))).toBe(
+      false
     );
-
-    it('serves a legacy static row and never asks for a batch', async () => {
-      staticRow = { keyPackage: LEGACY_FALLBACK, createdAt: new Date() };
-      await boot(undefined);
-
-      const answer = await controller.getDeviceKeyPackage('u1', 'd1');
-
-      expect(answer.keyPackage).toBe(LEGACY_FALLBACK);
-      expect(txLimits).toEqual([1]);
-    });
   });
 
-  it('does not boot on a switch it cannot read', async () => {
-    await expect(boot('maybe')).rejects.toThrow(/KEY_PACKAGE_KIND_FILTER/);
+  it('OPEN: a retry after a legacy row excludes it and keeps the same lock, order and limit', async () => {
+    rows = [
+      { id: 'r1', keyPackage: LEGACY },
+      { id: 'r2', keyPackage: CURRENT },
+    ];
+    await build(true);
+    await controller.getDeviceKeyPackage('u1', 'd1');
+    expect(selects).toHaveLength(2);
+    for (const calls of selects) {
+      expect(calls.filter((c) => c.method === 'setLock').map((c) => c.args)).toEqual([
+        ['pessimistic_write'],
+      ]);
+      expect(calls.filter((c) => c.method === 'limit').map((c) => c.args)).toEqual([[1]]);
+    }
+    expect(
+      selects[1].find((c) => c.method === 'andWhere' && String(c.args[0]).includes('NOT IN'))
+        ?.args[1]
+    ).toEqual({ passedOver: ['r1'] });
+  });
+
+  it('OPEN: a pool of legacy rows is not reported as EMPTY, and the line says what the static row does', async () => {
+    rows = [{ id: 'r1', keyPackage: LEGACY }];
+    staticRow = LEGACY;
+    await build(true);
+    await expect(controller.getDeviceKeyPackage('u1', 'd1')).rejects.toBeDefined();
+    const lines = warn.mock.calls.map((c) => String(c[0]));
+    expect(lines.some((l) => l.includes('one-time pool EMPTY'))).toBe(false);
+    expect(lines.some((l) => l.includes('passed over 1') && l.includes('refused'))).toBe(true);
+  });
+
+  it('SHUT: serves a legacy one-time package exactly as before, and deletes it', async () => {
+    rows = [{ id: 'r1', keyPackage: LEGACY }];
+    await build(false);
+    const out = await controller.getDeviceKeyPackage('u1', 'd1');
+    expect(out.keyPackage).toBe(LEGACY);
+    expect(deleted).toEqual(['r1']);
+  });
+
+  it('OPEN: passes over legacy rows, serves the first current one, and deletes only that one', async () => {
+    rows = [
+      { id: 'r1', keyPackage: LEGACY },
+      { id: 'r2', keyPackage: LEGACY },
+      { id: 'r3', keyPackage: CURRENT },
+    ];
+    await build(true);
+    const out = await controller.getDeviceKeyPackage('u1', 'd1');
+    expect(out.keyPackage).toBe(CURRENT);
+    expect(deleted).toEqual(['r3']);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('passed over 2 one-time package'));
+  });
+
+  it('OPEN: a pool of legacy rows only falls to the static row, which is served when it lists the type', async () => {
+    rows = [{ id: 'r1', keyPackage: LEGACY }];
+    await build(true);
+    const out = await controller.getDeviceKeyPackage('u1', 'd1');
+    expect(out.keyPackage).toBe(CURRENT);
+    expect(deleted).toEqual([]);
+  });
+
+  it('OPEN: a legacy static row with nothing servable left is a typed 404 `lacks_conversation_kind`', async () => {
+    rows = [{ id: 'r1', keyPackage: LEGACY }];
+    staticRow = LEGACY;
+    await build(true);
+    await expect(controller.getDeviceKeyPackage('u1', 'd1')).rejects.toMatchObject({
+      response: { statusCode: 404, reason: 'lacks_conversation_kind' },
+    });
+    expect(deleted).toEqual([]);
+  });
+
+  it('SHUT: the same legacy static row is served', async () => {
+    staticRow = LEGACY;
+    await build(false);
+    const out = await controller.getDeviceKeyPackage('u1', 'd1');
+    expect(out.keyPackage).toBe(LEGACY);
+  });
+
+  it('OPEN: an unreadable package is served (the adder types that refusal) and the line says so', async () => {
+    rows = [{ id: 'r1', keyPackage: 'NOT-A-PACKAGE' }];
+    await build(true);
+    const out = await controller.getDeviceKeyPackage('u1', 'd1');
+    expect(out.keyPackage).toBe('NOT-A-PACKAGE');
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('could not be read'));
+  });
+
+  it('OPEN: a peek stays a presence answer - a device that cannot be added yet is still listed', async () => {
+    staticRow = LEGACY;
+    await build(true);
+    const out = await controller.getDeviceKeyPackage('u1', 'd1', '1');
+    expect(out.keyPackage).toBe(LEGACY);
+  });
+
+  it('OPEN: says a legacy static refusal once, then at each power of ten', async () => {
+    staticRow = LEGACY;
+    await build(true);
+    for (let i = 0; i < 12; i++) {
+      await expect(controller.getDeviceKeyPackage('u1', 'd1')).rejects.toBeDefined();
+    }
+    const lines = warn.mock.calls.map((c) => String(c[0])).filter((l) => l.includes('static row'));
+    expect(lines).toHaveLength(2);
+    expect(lines[1]).toContain('refusal #10');
   });
 });

@@ -18,26 +18,6 @@ export function isKindRewriteError(e: unknown): boolean {
   return String(e).includes(KIND_REWRITE_TOKEN);
 }
 
-/**
- * A MARKED conversation (its signed context names its kind) could not take a device in because the
- * device's KeyPackage does not list the capability (`SkippedKeyPackageReason` wire name
- * `conversation-kind-unsupported`). The TYPED refusal of decision 2 of
- * `docs/wiki/backlog.d/dm-marker-signed-in-the-group-context.md`: a creation that meets one ends here,
- * logged at warning level, and NEVER becomes an unmarked group in its place. Classified from the
- * engine's skip reason at the throw, never from a message.
- */
-export class ConversationKindUnsupportedError extends Error {
-  constructor(
-    readonly groupId: string,
-    readonly deviceIds: readonly string[]
-  ) {
-    super(
-      `${deviceIds.length} device(s) of the conversation's peer cannot join the marked conversation ${groupId.slice(0, 8)}: their KeyPackage lacks the conversation-kind capability`
-    );
-    this.name = 'ConversationKindUnsupportedError';
-  }
-}
-
 export type ConversationKindSpec = { kind: 'group' } | { kind: 'direct'; users: [string, string] };
 
 /**
@@ -127,4 +107,25 @@ export function applyConversationKind(
   return shape.lone === undefined
     ? { state: 'incomplete' }
     : { state: 'incomplete', lone: shape.lone };
+}
+
+/**
+ * Thrown by `addMember`, `replaceMember` and `addMembersBulk` when a MARKED conversation is asked to
+ * admit a device whose KeyPackage does not list the marker's extension type (a package minted before
+ * phase 1, or by a build without it; docs/wiki/backlog.d/dm-marker-signed-in-the-group-context.md).
+ * openmls would refuse that Add with an untyped error, so it is refused BEFORE anything is staged and
+ * typed here: a caller reads the cause from the class, never from a message, and no unmarked group
+ * is ever created in its place. The device is not at fault and nothing retires it: it joins once it
+ * publishes a current package.
+ */
+export class KeyPackageLacksConversationKindError extends Error {
+  constructor(
+    readonly userId: string,
+    readonly deviceId: string
+  ) {
+    super(
+      `KeyPackage for ${userId}:${deviceId} does not list the conversation-kind type and the group is marked`
+    );
+    this.name = 'KeyPackageLacksConversationKindError';
+  }
 }

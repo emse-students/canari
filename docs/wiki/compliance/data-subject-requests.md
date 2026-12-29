@@ -53,12 +53,14 @@ WHERE "lastName" ILIKE :'last' AND "firstName" ILIKE :'first';`
 | Messaging (metadata only; content is ciphertext) | `dm_group_members`, `dm_group_membership_intervals`, `dm_device_group_memberships`, `dm_user_dismissed_groups` (`userId`); `queued_message` (`senderId`, `recipientId`); group names via `dm_groups` joined on the person's memberships; the groups the person created via `dm_groups` (`createdBy`) |
 | Communities | `channel_members` (`userId`), `channel_messages` (`authorId`; content is ciphertext) |
 | Feed | `posts` (`authorId`; comments and reactions are JSON inside `posts` - search `comments`/`reactions` for the id), `post_notifications` (`recipientId`, `actorId`), `post_republications` |
-| Associations | `association_members`, `association_role_history`, `association_push_mutes`, `account_bells` (`userId`, and `targetId` for a bell on a person), `user_tags`, `document_reviewer_grants` (`userId`); `association_follows`, `user_follows` (`followerUserId`, `followedUserId`); `association_calendar_events` (`createdBy`) |
+| Associations | `association_members`, `association_role_history`, `account_bells` (`userId`, and `targetId` for a bell on a person), `user_tags`, `document_reviewer_grants` (`userId`); `association_follows`, `user_follows` (`followerUserId`, `followedUserId`); `association_calendar_events` (`createdBy`) |
 | Forms and payments | `submissions`, `form_respondents`, `form_reminders`, `opening_reminders`, `purchase_records`, `webhook_deliveries`, `product_checkouts` (`userId`); `purchase_record_closings` (`closedByUserId`); `form_files` (`uploaderId`); `forms` (`ownerId`) |
 | Moderation | `content_reports` (`reporterId`, `reportedUserId`), `user_blocks` (`blockerId`, `blockedId`), `user_moderation` (`userId`), `moderation_journal` (`actorId`, `placeAuthorId`, and `targetId` where `targetKind` is `user` or `game_score`: the acts the person took and the acts on them, 90 days) |
 | Legacy | `legacy_cotisations` (`claimedByUserId`, or the match key (last name, first name, promo) for a person with no account) |
 | Games | `minesweeper_scores`, `minesweeper_challenges`, `minesweeper_bans`, `minesweeper_medal_prefs`, `minesweeper_loss_summaries` (`userId`) |
 | Media index | media-service metadata, by `ownerId` (`GET /api/mls/admin/storage` for totals; the blobs are ciphertext) |
+
+Legacy `association_push_mutes` rows (an association id and an account id, no content) of accounts erased before the stage-two drop are kept until that drop, targeted `1.12.6`.
 
 Check the column names against the entity before running: the entity files are under
 `apps/*/src/**/entities/`, and an unnamed `@Entity()` takes the snake_case of its class

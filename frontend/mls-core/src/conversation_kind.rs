@@ -473,8 +473,7 @@ impl crate::MlsManager {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::MlsManager;
-    use crate::SkippedKeyPackageReason;
+    use crate::{MlsError, MlsManager, SkippedKeyPackage, SkippedKeyPackageReason};
     use openmls::prelude::*;
     use tls_codec::Deserialize as _;
 
@@ -1200,113 +1199,82 @@ mod tests {
         assert!(alice.add_members_bulk(gid, &[&old[..]]).is_err());
     }
 
-    /// A marked group leaves an old-style package out with a TYPED reason and still adds the current
-    /// ones in the same commit (openmls would refuse the whole Add otherwise); no group is made
-    /// unmarked to fit it.
+    /// THE TYPED REFUSAL: in a batch, the legacy package is skipped as `LacksConversationKind` (not an
+    /// untyped openmls failure of the whole Add) and the current one is still added and joins.
     #[test]
-    fn a_marked_group_skips_an_old_style_package_with_a_typed_reason() {
+    fn a_marked_group_skips_a_legacy_package_with_its_own_reason_and_adds_the_rest() {
         let mut alice = device("alice");
-        let bob_old = device("bob-old");
-        let carol = device("carol-new");
+        let bob = device("bob-old");
+        let mut carol = device("carol-new");
         let gid = "g-typed-skip";
         alice
             .create_group_gated(gid.to_string(), true, Some(&direct("alice", "carol-new")))
             .unwrap();
-        let old = bob_old.build_key_package_with(false, false).unwrap().public;
+        let old = bob.build_key_package_with(false, false).unwrap().public;
+        let old_last_resort = bob.build_key_package_with(true, false).unwrap().public;
         let new = carol.generate_key_package().unwrap();
-        let (_, _, added, skipped) = alice
-            .add_members_bulk(gid, &[&old[..], &new[..]])
+        let (_, welcome, added, skipped) = alice
+            .add_members_bulk(gid, &[&old[..], &new[..], &old_last_resort[..]])
             .expect("the current package is still added");
         assert_eq!(added, vec![1]);
-        assert_eq!(skipped.len(), 1);
-        assert_eq!(skipped[0].index, 0);
         assert_eq!(
-            skipped[0].reason,
-            SkippedKeyPackageReason::ConversationKindUnsupported
+            skipped,
+            vec![
+                SkippedKeyPackage {
+                    index: 0,
+                    reason: SkippedKeyPackageReason::LacksConversationKind
+                },
+                SkippedKeyPackage {
+                    index: 2,
+                    reason: SkippedKeyPackageReason::LacksConversationKind
+                },
+            ]
         );
-        assert_eq!(skipped[0].reason.as_str(), "conversation-kind-unsupported");
         assert_eq!(
-            kind_of(&alice, gid),
-            ConversationKindReading::Marked(direct("alice", "carol-new"))
-        );
-    }
-
-    /// The commit that skipped a legacy package still welcomes the others: two current devices are
-    /// added next to one skipped, and a joiner processes the Welcome and reads the marker.
-    #[test]
-    fn two_added_and_one_skipped_still_welcome_a_joiner() {
-        let mut alice = device("alice");
-        let bob_old = device("bob-old");
-        let mut carol = device("carol-new");
-        let mut dave = device("dave-new");
-        let gid = "g-two-one";
-        let kind = direct("alice", "carol-new");
-        alice
-            .create_group_gated(gid.to_string(), true, Some(&kind))
-            .unwrap();
-        let old = bob_old.build_key_package_with(false, false).unwrap().public;
-        let c = carol.generate_key_package().unwrap();
-        let d = dave.generate_key_package().unwrap();
-        let (_, welcome, added, skipped) = alice
-            .add_members_bulk(gid, &[&c[..], &old[..], &d[..]])
-            .expect("the two current packages are added");
-        assert_eq!(added, vec![0, 2]);
-        assert_eq!(skipped.len(), 1);
-        assert_eq!(skipped[0].index, 1);
-        assert_eq!(
-            skipped[0].reason,
-            SkippedKeyPackageReason::ConversationKindUnsupported
+            SkippedKeyPackageReason::LacksConversationKind.as_str(),
+            "lacks-conversation-kind"
         );
         alice.merge_pending_commit_for(gid).unwrap();
         let tree = alice.export_ratchet_tree_for(gid).unwrap();
-        let welcome = welcome.expect("welcome");
         carol
-            .process_welcome(&welcome, Some(&tree))
-            .expect("carol joins");
-        dave.process_welcome(&welcome, Some(&tree))
-            .expect("dave joins");
-        assert_eq!(kind_of(&carol, gid), ConversationKindReading::Marked(kind));
-        assert_eq!(carol.get_epoch(gid).unwrap(), alice.get_epoch(gid).unwrap());
+            .process_welcome(&welcome.expect("welcome"), Some(&tree))
+            .expect("the listed package joins the marked group");
     }
 
-    /// A device ALREADY in the tree is a dedup, not a capability skip, whatever its package lists:
-    /// re-adding it (alone) reports AlreadyMember and no typed skip.
+    /// An UNMARKED group (legacy, or a key group) takes a legacy package as before: the skip is
+    /// judged on the signed context, never on the package alone.
     #[test]
-    fn an_already_member_is_not_reported_as_a_capability_skip() {
+    fn an_unmarked_group_still_admits_a_legacy_package() {
         let mut alice = device("alice");
-        let mut carol = device("carol-new");
-        let gid = "g-dedup";
-        alice
-            .create_group_gated(gid.to_string(), true, Some(&direct("alice", "carol-new")))
-            .unwrap();
-        let kp = carol.generate_key_package().unwrap();
-        let (_, welcome, _, _) = alice.add_members_bulk(gid, &[&kp[..]]).unwrap();
-        alice.merge_pending_commit_for(gid).unwrap();
-        let tree = alice.export_ratchet_tree_for(gid).unwrap();
-        carol
-            .process_welcome(&welcome.unwrap(), Some(&tree))
-            .unwrap();
-        // The same identity again, now under a legacy-style package: it is a member first.
-        let legacy = carol.build_key_package_with(false, false).unwrap().public;
-        let err = alice.add_members_bulk(gid, &[&legacy[..]]).unwrap_err();
-        assert!(matches!(err, MlsError::AlreadyMember(_)), "{err:?}");
-    }
-
-    /// INERT WHILE SHUT: an unmarked group (every group while the gate is shut) judges nobody on the
-    /// capability, so the old-style package is added and nothing is skipped.
-    #[test]
-    fn an_unmarked_group_never_skips_on_the_conversation_kind() {
-        let mut alice = device("alice");
-        let bob_old = device("bob-old");
-        let gid = "g-shut";
-        alice
-            .create_group_gated(gid.to_string(), false, Some(&direct("alice", "bob-old")))
-            .unwrap();
-        assert_eq!(kind_of(&alice, gid), ConversationKindReading::Absent);
-        let old = bob_old.build_key_package_with(false, false).unwrap().public;
-        let (_, _, added, skipped) = alice.add_members_bulk(gid, &[&old[..]]).expect("added");
+        let bob = device("bob-old");
+        let gid = "g-unmarked-legacy";
+        alice.create_group(gid.to_string()).unwrap();
+        let old = bob.build_key_package_with(false, false).unwrap().public;
+        let (_, _, added, skipped) = alice.add_members_bulk(gid, &[&old[..]]).unwrap();
         assert_eq!(added, vec![0]);
         assert!(skipped.is_empty());
+    }
+
+    /// A device already SEATED in a marked group closes its invitation through `AlreadyMember`
+    /// even when the package it is offered again is a legacy one: seated is judged first.
+    #[test]
+    fn a_seated_device_with_a_legacy_package_is_already_a_member_not_a_typed_skip() {
+        let mut alice = device("alice");
+        let bob = device("bob-new");
+        let gid = "g-seated-legacy";
+        alice
+            .create_group_gated(gid.to_string(), true, Some(&direct("alice", "bob-new")))
+            .unwrap();
+        let current = bob.generate_key_package().unwrap();
+        alice
+            .add_members_bulk(gid, &[&current[..]])
+            .expect("seat bob");
+        alice.merge_pending_commit_for(gid).unwrap();
+        let legacy = bob.build_key_package_with(false, false).unwrap().public;
+        let err = alice
+            .add_members_bulk(gid, &[&legacy[..]])
+            .expect_err("nothing to add");
+        assert!(matches!(err, MlsError::AlreadyMember(_)), "got {err:?}");
     }
 
     /// Absence is LEGACY, not "group": an unmarked group reads `Absent`, an unknown group errors, and

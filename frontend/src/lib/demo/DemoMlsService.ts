@@ -82,7 +82,6 @@ const ANSWERS: Record<string, ((...args: unknown[]) => unknown) | undefined> = {
   isGroupActive: async () => true,
   getGroupMemberIdentities: async () => [],
   getConversationKind: async () => ({ state: 'absent' as const }),
-  deviceKeyPackagesLackingKind: async () => [],
   releaseHeldKind: async () => {},
   getGroupUserMembers: async (groupId) =>
     demoParticipants(String(groupId)).map((userId) => ({ userId, deviceState: 'active' as const })),

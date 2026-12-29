@@ -1969,7 +1969,7 @@ export class MlsDeliveryApi {
         raw === 'revoked' ||
         raw === 'unregistered' ||
         raw === 'expired' ||
-        raw === 'kind_unsupported'
+        raw === 'lacks_conversation_kind'
       ) {
         return { kind: 'none', reason: raw };
       }

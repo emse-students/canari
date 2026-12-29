@@ -1,6 +1,10 @@
 // @vitest-environment happy-dom
 import { MlsDeliveryApi, type MlsDeliveryFetch } from './mlsDeliveryApi';
-import { refusalIsTemporary, refusalRetiresInvitation } from './deviceKeyPackage';
+import {
+  keyPackagePublication,
+  refusalIsTemporary,
+  refusalRetiresInvitation,
+} from './deviceKeyPackage';
 import { testServiceEnvironment } from '$lib/mls-client/mlsServiceEnvironment.testkit';
 
 /**
@@ -57,7 +61,7 @@ describe('asking for one device KeyPackage', () => {
     expect(String(fetchFn.mock.calls[1][0])).toMatch(/\/u1\/d1\/key-package$/);
   });
 
-  it.each(['revoked', 'unregistered', 'expired', 'kind_unsupported'] as const)(
+  it.each(['revoked', 'unregistered', 'expired', 'lacks_conversation_kind'] as const)(
     'carries the server’s `%s` out of the 404 body',
     async (reason) => {
       const fetchFn = vi.fn().mockResolvedValue(json({ statusCode: 404, reason }, 404));
@@ -162,6 +166,7 @@ describe('refusalIsTemporary', () => {
     expect(refusalIsTemporary('revoked')).toBe(false);
     expect(refusalIsTemporary('unregistered')).toBe(false);
     expect(refusalIsTemporary('unrecognized')).toBe(false);
+    expect(refusalIsTemporary('lacks_conversation_kind')).toBe(false);
   });
 });
 
@@ -172,11 +177,17 @@ describe('refusalRetiresInvitation', () => {
     expect(refusalRetiresInvitation('unregistered')).toBe(true);
     expect(refusalRetiresInvitation('expired')).toBe(true);
     expect(refusalRetiresInvitation('unrecognized')).toBe(false);
+    // A legacy package for a marked group is the device's lag: the row stays until it publishes.
+    expect(refusalRetiresInvitation('lacks_conversation_kind')).toBe(false);
   });
+});
 
-  /** A package held back for the kind capability is not final: the device republishes, so nothing retires. */
-  it('keeps the invitation on `kind_unsupported`, which is known but retires nothing', () => {
-    expect(refusalRetiresInvitation('kind_unsupported')).toBe(false);
-    expect(refusalIsTemporary('kind_unsupported')).toBe(false);
+describe('keyPackagePublication - a legacy-only device is published, only not addable yet', () => {
+  it('reads `lacks_conversation_kind` as a row that exists, like an elapsed one', () => {
+    expect(keyPackagePublication({ kind: 'none', reason: 'lacks_conversation_kind' })).toBe(
+      'published'
+    );
+    expect(keyPackagePublication({ kind: 'none', reason: 'expired' })).toBe('published');
+    expect(keyPackagePublication({ kind: 'none', reason: 'unregistered' })).toBe('absent');
   });
 });

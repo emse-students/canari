@@ -16,10 +16,8 @@ export type SkippedKeyPackageReason =
   | 'identity-mismatch'
   // The right device, under a signature key this device never pinned for it (`deviceTrust.ts`).
   | 'signature-key-changed'
-  // The group carries the signed conversation kind and this package does not list the capability
-  // (`conversationKind.ts`, `ConversationKindUnsupportedError`): the device is not yet on a build
-  // that does, and is added once it republishes.
-  | 'conversation-kind-unsupported';
+  // A marked group (`conversationKind.ts`) and a package whose leaf does not list the marker's type.
+  | 'lacks-conversation-kind';
 
 /** One KeyPackage refused by the WASM/native layer: its position in the input and the typed reason. */
 export interface SkippedKeyPackage {

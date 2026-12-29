@@ -31,7 +31,8 @@ const revoked = (userId: string, deviceId: string): RefusedAdmit => ({
 function service(notAdmitted: RefusedAdmit[], addedDeviceIds: string[] = []) {
   const c: Record<string, unknown> = {
     vetKeyPackage: vi.fn(async () => ({ kind: 'admit' })),
-    refuseKeyPackageLackingKind: async () => undefined,
+    // The marked-group package guard is tested in BaseMlsService.deviceTrust.test.ts.
+    refuseLegacyPackages: vi.fn(async () => {}),
     handOverDeviceEvents: vi.fn(async () => {}),
     runCommitTransaction: vi.fn(async () => ({
       welcome: WELCOME,

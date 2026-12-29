@@ -61,6 +61,11 @@ import { banAndPurgeDevice } from '../utils/device-ban';
 import { parseSessionId } from '../utils/session-id';
 import { RepeatCounter } from '../utils/log-repeat';
 import {
+  KEY_PACKAGE_KIND_FILTER_OPEN,
+  kindFilterServes,
+  keyPackageKindVerdict,
+} from '../utils/key-package-kind';
+import {
   DeviceSessionsNotEndedError,
   SessionBindingUnknownError,
   endDeviceSessions,
@@ -69,11 +74,6 @@ import {
 import type { RevocationReason } from '../entities/revoked-device.entity';
 import { RefusalCode } from '../utils/refusal-codes';
 import { takeEnrolmentLock, upsertDeviceKeyPackage } from '../utils/device-key-package';
-import {
-  KEY_PACKAGE_KIND_FILTER_ENV,
-  mayServeKeyPackage,
-  readKeyPackageKindFilter,
-} from '../utils/key-package-kind';
 import { RouteParams } from '../common/route-params';
 import {
   PruneDevicePrekeysBodyDto,
@@ -81,6 +81,13 @@ import {
   RegisterPrekeysBodyDto,
   UpdateDeviceMetadataBodyDto,
 } from './devices-bodies.dto';
+
+/**
+ * How many legacy one-time packages one claim passes over (conversation-kind filter open) before it
+ * gives up on the pool. A pool is at most 200 rows; this bounds the transaction, not the policy: past
+ * it the claim falls through to the static row, whose own verdict is read the same way.
+ */
+const MAX_LEGACY_PACKAGES_PASSED_OVER = 50;
 
 /**
  * Why a device cannot be handed a KeyPackage right now - and whether that is for ever.
@@ -91,7 +98,17 @@ import {
  * through to a fresh mint), and `registerDevice` then re-creates the pending membership for every
  * group its owner is already in.
  */
-export type KeyPackageRefusal = 'revoked' | 'unregistered' | 'expired' | 'kind_unsupported';
+export type KeyPackageRefusal =
+  | 'revoked'
+  | 'unregistered'
+  | 'expired'
+  /**
+   * The conversation-kind filter is open (`KEY_PACKAGE_KIND_FILTER_OPEN`) and the only package left
+   * to serve lacks the marker type, so no marked group can admit it. Said in the 404 body like the
+   * others; a client that does not know the reason reads `unrecognized` and KEEPS the invitation, so
+   * nothing retires on it. Temporary: the device publishes a current package once it updates.
+   */
+  | 'lacks_conversation_kind';
 
 /** Either a package to serve, or {@link KeyPackageRefusal} saying why there is none. */
 export type KeyPackageResolution = { keyPackage: string } | { refusal: KeyPackageRefusal };
@@ -103,19 +120,13 @@ export class DevicesController {
   private readonly logger = new Logger(DevicesController.name);
   /** Serves of each device's current empty-pool episode, see {@link getDeviceKeyPackage}'s claim. */
   private readonly emptyPoolEpisodes = new RepeatCounter();
-  /** Serves of each device's current "only held-back rows are left" episode (kind filter ON). */
-  private readonly heldBackEpisodes = new RepeatCounter();
+  /** Legacy one-time packages a claim passed over, per device, said at each power of ten. */
+  private readonly legacyPackageSkips = new RepeatCounter();
   /**
-   * Whether a package lacking the conversation-kind capability is held back
-   * (`readKeyPackageKindFilter`). OFF in production until the client gate opens: ON, an old package
-   * is never handed to an adder, so a marked group's Add cannot meet one.
+   * The conversation-kind filter (`KEY_PACKAGE_KIND_FILTER_OPEN`, shut today). An instance field only
+   * so a test can open it; production reads the constant and nothing else sets it.
    */
-  private readonly kindFilterOn = readKeyPackageKindFilter(
-    process.env[KEY_PACKAGE_KIND_FILTER_ENV],
-    this.logger
-  );
-  /** How many one-time rows a claim reads to find one the filter serves ({@link servableOneTimePackages}). */
-  private static readonly KIND_FILTER_CLAIM_BATCH = 50;
+  protected readonly kindFilterOpen: boolean = KEY_PACKAGE_KIND_FILTER_OPEN;
 
   constructor(
     @InjectRepository(KeyPackage)
@@ -239,6 +250,14 @@ export class DevicesController {
    * AND no usable one-time package is left (it COUNTS them, it never takes one). Its package is the
    * static row, a presence answer - elapsed in that one case, so no caller may build a Welcome on
    * it; an adder claims.
+   *
+   * **WITH THE KIND FILTER OPEN (`KEY_PACKAGE_KIND_FILTER_OPEN`) THE PEEK AND THE CLAIM DIFFER ON
+   * PURPOSE.** A claim never hands out a package lacking the marker type (it passes legacy one-time
+   * rows over and refuses a legacy static row with `lacks_conversation_kind`); a peek does not
+   * judge the type and still answers `published` for a device whose only packages are legacy. A peek
+   * is a PRESENCE answer: the device panel must still list, and let its owner revoke, a device that
+   * cannot be added to a marked group yet, and the commit gate reads presence only. Addability is
+   * the claim's question.
    */
   private async resolveKeyPackagePayloadForDevice(
     userId: string,
@@ -261,21 +280,6 @@ export class DevicesController {
       // peek must list it too - left out, the device panel could neither show nor revoke it, and the
       // client's pre-claim marker was written without it. Only the elapsed case pays the count.
       const deadline = lastResortDeadline(device);
-      if (this.kindFilterOn) {
-        // JUDGED AS THE CLAIM JUDGES IT: the static row must list the type, or a one-time package
-        // that does must be left. Said as its own refusal, never as `expired`.
-        const staticServed =
-          !deadline && this.servesUnderFilter(device.keyPackage, userId, deviceId);
-        const oneTimeServed = staticServed
-          ? 0
-          : (await this.servableOneTimePackages(userId, deviceId)).servable.length;
-        this.logger.debug(
-          `[KP] peek ${userId}/${deviceId} under the kind filter - static served=${staticServed}, ` +
-            `servable one-time=${oneTimeServed}`
-        );
-        if (staticServed || oneTimeServed > 0) return { keyPackage: device.keyPackage };
-        return { refusal: deadline ? 'expired' : 'kind_unsupported' };
-      }
       const usable = deadline ? await this.countUsableOneTimePackages(userId, deviceId) : 0;
       const published = !deadline || usable > 0;
       this.logger.debug(
@@ -286,70 +290,63 @@ export class DevicesController {
       return published ? { keyPackage: device.keyPackage } : { refusal: 'expired' };
     }
 
-    // THE KIND FILTER READS WITHOUT A LOCK, THEN LOCKS ONE ROW AT A TIME. A locked batch
-    // (`LIMIT 50 ... FOR UPDATE SKIP LOCKED`) would hold fifty rows until commit while deleting one, so
-    // N concurrent claimers of one device (`registerDevice` re-creates N pending memberships at once)
-    // would see zero rows and be served the static row with a false "pool EMPTY". Here the servable ids
-    // are picked first, and each claimer locks the first one nobody else holds.
-    const filtered = this.kindFilterOn
-      ? await this.servableOneTimePackages(userId, deviceId)
-      : null;
+    /** Legacy packages this claim passed over (filter open only). */
+    let legacyPassedOver = 0;
     const otkp = await this.dataSource.transaction(async (manager) => {
-      if (filtered) {
-        for (const candidate of filtered.servable) {
-          const taken = await manager
-            .getRepository(OneTimeKeyPackage)
-            .createQueryBuilder('otkp')
-            .where('otkp.id = :id', { id: candidate.id })
-            .andWhere(usableOneTimePackage('otkp'))
-            .setLock('pessimistic_write')
-            .setOnLocked('skip_locked')
-            .getOne();
-          if (taken) {
-            await manager.delete(OneTimeKeyPackage, taken.id);
-            return taken;
-          }
-          this.logger.debug(
-            `[KP] servable one-time row of ${userId}/${deviceId} is taken by a concurrent claim - trying the next`
-          );
+      const passedOver: string[] = [];
+      legacyPassedOver = 0;
+      for (;;) {
+        const query = manager
+          .getRepository(OneTimeKeyPackage)
+          .createQueryBuilder('otkp')
+          .where('otkp.userId = :userId AND otkp.deviceId = :deviceId', {
+            userId,
+            deviceId,
+          })
+          // AN ELAPSED PACKAGE IS NOT A PACKAGE, and serving one used to cost the row as well as the
+          // join: the DELETE below runs whether or not the peer can use what it was handed, so 171
+          // aged rows in front of a valid one meant the valid one was reached on the 171st attempt.
+          // AND THERE IS NO "UNKNOWN" ARM LEFT, which is what this used to have: it read
+          // `notAfter IS NULL OR notAfter > now()`, on the ground that a NULL was a pre-024 row and
+          // meant "not known to be expired". Migration 024 backfilled those, and 577 fresh NULLs were
+          // back within two days - clients below 0.18.10 published bare base64 with no date (a shape
+          // refused since `minClientVersion` 1.2.7; the NULLs they wrote remain). The bound below is
+          // the same arithmetic the backfill proved exact for THIS table, whose rows are inserted once
+          // and never updated, so every row now answers the question whether or not a client spoke.
+          .andWhere(usableOneTimePackage('otkp'))
+          // NEAREST TO EXPIRY FIRST, which is only correct now that the line above excludes the
+          // elapsed ones: of the packages that can still be used, spending the shortest-lived first
+          // is what stops it elapsing unused. `createdAt ASC` said the same thing by proxy and said it
+          // wrong, because it could not tell "oldest" from "already dead".
+          .orderBy('otkp."notAfter"', 'ASC', 'NULLS LAST')
+          .addOrderBy('otkp.createdAt', 'ASC')
+          .limit(1)
+          // typeorm 1.0 removed 'pessimistic_partial_write' mode: express
+          // FOR UPDATE SKIP LOCKED via setLock('pessimistic_write') + setOnLocked.
+          .setLock('pessimistic_write')
+          .setOnLocked('skip_locked');
+        if (passedOver.length > 0) {
+          query.andWhere('otkp.id NOT IN (:...passedOver)', { passedOver });
         }
-        return null;
+        const found = await query.getOne();
+        if (!found) return null;
+        // THE CONVERSATION-KIND FILTER (shut today, `KEY_PACKAGE_KIND_FILTER_OPEN`): a marked group
+        // cannot admit a package whose leaf lacks the marker type, so one is PASSED OVER - never
+        // deleted (the server's copy is the device's pool, expiring on its own) and never served.
+        // Bounded: a pool of nothing but legacy packages falls through to the static row's own judge.
+        if (kindFilterServes(found.keyPackage, this.kindFilterOpen)) {
+          if (this.kindFilterOpen && keyPackageKindVerdict(found.keyPackage) === 'unreadable') {
+            this.logger.warn(
+              `[KP] one-time package of ${userId}/${deviceId} could not be read for the kind filter - served as is`
+            );
+          }
+          await manager.delete(OneTimeKeyPackage, found.id);
+          return found;
+        }
+        passedOver.push(found.id);
+        legacyPassedOver = passedOver.length;
+        if (passedOver.length >= MAX_LEGACY_PACKAGES_PASSED_OVER) return null;
       }
-      const query = manager
-        .getRepository(OneTimeKeyPackage)
-        .createQueryBuilder('otkp')
-        .where('otkp.userId = :userId AND otkp.deviceId = :deviceId', {
-          userId,
-          deviceId,
-        })
-        // AN ELAPSED PACKAGE IS NOT A PACKAGE, and serving one used to cost the row as well as the
-        // join: the DELETE below runs whether or not the peer can use what it was handed, so 171
-        // aged rows in front of a valid one meant the valid one was reached on the 171st attempt.
-        // AND THERE IS NO "UNKNOWN" ARM LEFT, which is what this used to have: it read
-        // `notAfter IS NULL OR notAfter > now()`, on the ground that a NULL was a pre-024 row and
-        // meant "not known to be expired". Migration 024 backfilled those, and 577 fresh NULLs were
-        // back within two days - clients below 0.18.10 published bare base64 with no date (a shape
-        // refused since `minClientVersion` 1.2.7; the NULLs they wrote remain). The bound below is
-        // the same arithmetic the backfill proved exact for THIS table, whose rows are inserted once
-        // and never updated, so every row now answers the question whether or not a client spoke.
-        .andWhere(usableOneTimePackage('otkp'))
-        // NEAREST TO EXPIRY FIRST, which is only correct now that the line above excludes the
-        // elapsed ones: of the packages that can still be used, spending the shortest-lived first
-        // is what stops it elapsing unused. `createdAt ASC` said the same thing by proxy and said it
-        // wrong, because it could not tell "oldest" from "already dead".
-        .orderBy('otkp."notAfter"', 'ASC', 'NULLS LAST')
-        .addOrderBy('otkp.createdAt', 'ASC')
-        .limit(1)
-        // typeorm 1.0 removed 'pessimistic_partial_write' mode: express
-        // FOR UPDATE SKIP LOCKED via setLock('pessimistic_write') + setOnLocked.
-        .setLock('pessimistic_write')
-        .setOnLocked('skip_locked');
-      const found = await query.getOne();
-      if (found) {
-        await manager.delete(OneTimeKeyPackage, found.id);
-        return found;
-      }
-      return null;
     });
 
     // A CLAIM THAT LEAVES THE POOL LOW TELLS ITS DEVICE, which refills now rather than at its next
@@ -358,6 +355,18 @@ export class DevicesController {
     // delay the claim; `signalIfPoolLow` catches and logs its own failures. A device that misses it
     // refills on connecting.
     void this.signalIfPoolLow(userId, deviceId, device.deviceAppVersion);
+
+    // A DEVICE WHOSE POOL HOLDS LEGACY PACKAGES IS A FACT TOO (filter open only): it should have
+    // turned its pool over (`remintLegacyOneTimePool`) long before the floor. Said once, then at each
+    // power of ten, with the device named; the rate says whether the floor was lifted too early.
+    if (legacyPassedOver > 0) {
+      const passes = this.legacyPackageSkips.hit(`${userId}/${deviceId}`);
+      if (passes !== null) {
+        this.logger.warn(
+          `[KP] ${userId}/${deviceId}: a claim passed over ${legacyPassedOver} one-time package(s) lacking the conversation-kind type (claim #${passes} of this device); the static row is ${kindFilterServes(device.keyPackage, this.kindFilterOpen) ? 'served if still valid' : 'refused (lacks_conversation_kind)'}`
+        );
+      }
+    }
 
     // AN EMPTY POOL IS A FACT SOMEBODY SHOULD KNOW, not just a branch. It means this device is
     // being added faster than it reconnects to replenish, or that its client stopped replenishing
@@ -370,15 +379,13 @@ export class DevicesController {
     // time the device runs dry it is reported afresh. No clock decides it: the count does, and the
     // count a line carries is the serves of THIS episode, so a device that stays empty still shows.
     const episode = `${userId}/${deviceId}`;
-    if (!otkp && filtered && filtered.heldBack > 0) {
-      // NOT AN EMPTY POOL: rows are left and the filter holds them back (they lack the capability).
-      // Named as such, rate-limited like the empty episode, so the line says what is true.
-      const serves = this.heldBackEpisodes.hit(episode);
-      const line =
-        `[KP] ${filtered.heldBack} one-time package(s) of ${episode} lack the conversation-kind ` +
-        `capability and are held back by the kind filter - serving the static row if it lists it`;
-      if (serves !== null) this.logger.warn(`${line} (serve #${serves} of this episode)`);
-      else this.logger.debug(`${line} - repeat serve not printed`);
+    if (!otkp && legacyPassedOver > 0) {
+      // NOT AN EMPTY POOL: it holds packages, all of them legacy, and the line above (said once per
+      // device) already told what the claim did. Counting it as an empty episode would accuse the
+      // wrong cause.
+      this.logger.debug(
+        `[KP] ${episode}: pool holds only legacy packages (${legacyPassedOver} passed over) - the static row decides`
+      );
     } else if (!otkp) {
       const serves = this.emptyPoolEpisodes.hit(episode);
       if (serves !== null) {
@@ -394,7 +401,6 @@ export class DevicesController {
     } else if (this.emptyPoolEpisodes.end(episode)) {
       this.logger.log(`[KP] one-time pool of ${episode} serves again - empty episode over`);
     }
-    if (otkp) this.heldBackEpisodes.end(episode);
     if (otkp) return { keyPackage: otkp.keyPackage };
 
     // AND A REFUSAL IS AN ANSWER, WHERE A DEAD PACKAGE IS NOT. Serving a last-resort row the server
@@ -421,14 +427,17 @@ export class DevicesController {
       );
       return { refusal: 'expired' };
     }
-    // THE STATIC ROW IS HELD BACK TOO, when the filter is on and it lacks the capability: serving it
-    // would hand an adder a package a marked group refuses. A refusal is an answer (a 404 naming
-    // `kind_unsupported`), and the device republishes a current one on its next connection.
-    if (this.kindFilterOn && !this.servesUnderFilter(device.keyPackage, userId, deviceId)) {
-      this.logger.warn(
-        `[KP] static row of ${userId}/${deviceId} lacks the conversation-kind capability - refusing (kind filter on)`
-      );
-      return { refusal: 'kind_unsupported' };
+    // THE STATIC ROW IS NOT HANDED OUT EITHER when it lacks the marker type (filter open): a marked
+    // group would refuse it, and the adder is better told so by a typed 404 than by openmls. TYPED
+    // AT THE THROW, as every refusal here; the device repairs itself by publishing a current package.
+    if (!kindFilterServes(device.keyPackage, this.kindFilterOpen)) {
+      const said = this.legacyPackageSkips.hit(`static:${userId}/${deviceId}`);
+      if (said !== null) {
+        this.logger.warn(
+          `[KP] static row of ${userId}/${deviceId} lacks the conversation-kind type and no servable one-time package is left - refusing (lacks_conversation_kind, refusal #${said})`
+        );
+      }
+      return { refusal: 'lacks_conversation_kind' };
     }
     return { keyPackage: device.keyPackage };
   }
@@ -840,13 +849,13 @@ export class DevicesController {
       peek === '1' ? 'peek' : 'claim'
     );
     if ('refusal' in resolved) {
-      // The resolver refuses in exactly three cases and the docblock above names all of them. None
+      // The resolver refuses in exactly four cases (the fourth only while the kind filter is open) and the docblock above names them. None
       // is a malformed request - see the sibling refusal in `updateDeviceMetadata` for why "absent"
-      // gets its own code here - and all three are a 404 on purpose: a 404 is the answer a caller
+      // gets its own code here - and all four are a 404 on purpose: a 404 is the answer a caller
       // can act on, where serving a package every joiner is entitled to refuse is an invitation
       // that retries for ever.
       //
-      // WHICH OF THE THREE TRAVELS IN THE BODY, because the caller does different things with them
+      // WHICH OF THEM TRAVELS IN THE BODY, because the caller does different things with them
       // and could not tell them apart. `expired` in particular is temporary and says so: the
       // inviter used to log it as "deregistered" and delete the pending membership on it.
       //
@@ -1009,10 +1018,7 @@ export class DevicesController {
   ): Promise<void> {
     if (!routesKeyPackagesLow(deviceAppVersion)) return;
     try {
-      // UNDER THE FILTER ONLY WHAT IT SERVES IS A PACKAGE: a pool of held-back rows is an empty one.
-      const usable = this.kindFilterOn
-        ? (await this.servableOneTimePackages(userId, deviceId)).servable.length
-        : await this.countUsableOneTimePackages(userId, deviceId);
+      const usable = await this.countUsableOneTimePackages(userId, deviceId);
       if (!poolIsLow(usable)) return;
       await this.messagingService.notifyKeyPackagesLow(userId, deviceId, usable);
     } catch (e) {
@@ -1021,38 +1027,6 @@ export class DevicesController {
         e
       );
     }
-  }
-
-  /**
-   * Whether the kind filter lets `keyPackage` be served, logging the ones it holds back at debug
-   * (the claim and the roster ask at every sweep; the census counts the population).
-   */
-  private servesUnderFilter(keyPackage: string, userId: string, deviceId: string): boolean {
-    const verdict = mayServeKeyPackage(keyPackage, this.kindFilterOn);
-    if (verdict === 'serve') return true;
-    this.logger.debug(
-      `[KP] held back for ${userId}/${deviceId}: the package ${
-        verdict === 'lacks' ? 'lacks the conversation-kind capability' : 'is unreadable here'
-      }`
-    );
-    return false;
-  }
-
-  /**
-   * The usable one-time rows of a device, split by the kind filter: `servable` in claim order and
-   * `heldBack`, how many it keeps back. A bounded READ, never a lock and never a claim.
-   */
-  private async servableOneTimePackages(userId: string, deviceId: string) {
-    const rows = await this.oneTimeKeyPackageRepo
-      .createQueryBuilder('otkp')
-      .where('otkp.userId = :userId AND otkp.deviceId = :deviceId', { userId, deviceId })
-      .andWhere(usableOneTimePackage('otkp'))
-      .orderBy('otkp."notAfter"', 'ASC', 'NULLS LAST')
-      .addOrderBy('otkp.createdAt', 'ASC')
-      .limit(DevicesController.KIND_FILTER_CLAIM_BATCH)
-      .getMany();
-    const servable = rows.filter((row) => this.servesUnderFilter(row.keyPackage, userId, deviceId));
-    return { servable, heldBack: rows.length - servable.length };
   }
 
   /** How many of a device's one-time packages are still usable ({@link usableOneTimePackage}). Reads, never claims. */

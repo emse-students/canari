@@ -1,5 +1,5 @@
 import { Log } from '$lib/utils/Log';
-import { ConversationKindUnsupportedError, directKind } from '$lib/mls-client/conversationKind';
+import { KeyPackageLacksConversationKindError, directKind } from '$lib/mls-client/conversationKind';
 import { swallowed } from '$lib/utils/swallowed';
 import type { DelegationRefusal } from '$lib/utils/chat/tabCommitDelegation';
 import type { IMlsService } from '$lib/mlsService';
@@ -111,9 +111,9 @@ export type ConversationRefusal =
   /** The peer has never signed in, so there is no KeyPackage to add and no group to build. */
   | 'peer-has-no-device'
   /**
-   * A device of the peer runs a build that cannot join a conversation that says what it is (its
-   * KeyPackage lacks the conversation-kind capability). Nothing was written; the creation is offered
-   * again once they update, and no unmarked conversation is made in its place.
+   * Every device of the peer runs a build that cannot join a conversation that says what it is (no
+   * KeyPackage lists the conversation-kind capability): `addMembersBulk` refused before staging, so
+   * nothing was written, and no unmarked conversation is made in its place.
    */
   | 'peer-needs-update'
   /**
@@ -150,7 +150,7 @@ export type ConversationRefusal =
  * The refusal a creation's failure is reported as - read from the error's TYPE, never its text.
  */
 function creationRefusal(e: unknown): ConversationRefusal {
-  if (e instanceof ConversationKindUnsupportedError) return 'peer-needs-update';
+  if (e instanceof KeyPackageLacksConversationKindError) return 'peer-needs-update';
   return e instanceof FollowerTabCommitError ? 'follower-tab' : 'creation-failed';
 }
 
@@ -1680,22 +1680,6 @@ async function performDirectAdd(
   deps: Pick<GroupCreationDeps, 'mlsService' | 'userId' | 'deviceKeyB64' | 'log'>
 ): Promise<void> {
   const { mlsService, userId, deviceKeyB64, log } = deps;
-
-  // A MARKED CONVERSATION REFUSES BEFORE ANYTHING IS SUBMITTED: when a device of the peer cannot join
-  // it (its KeyPackage lacks the conversation-kind capability) the creation ends with the typed error
-  // and the caller's catch drops the group, so no commit, Welcome or roster row reaches the server
-  // (decision 2 of the marker design). Only reachable once the gate is open: no group is marked before.
-  const peerDevices = allDevices.filter((d) => contactDeviceIds.has(d.deviceId));
-  const lacking = await mlsService.deviceKeyPackagesLackingKind(groupId, peerDevices);
-  if (lacking.length > 0) {
-    log(
-      `[ADD] REFUSED before staging: ${lacking.length} device(s) of ${contact} cannot join a marked conversation (KeyPackage lacks the capability) - not creating an unmarked one in its place`
-    );
-    console.warn(
-      `[ADD][KIND] ${lacking.length} peer device(s) lack the conversation-kind capability on ${groupId}`
-    );
-    throw new ConversationKindUnsupportedError(groupId, lacking);
-  }
 
   const lockAcquired = await mlsService.acquireAddLock(groupId).catch(() => false);
   try {

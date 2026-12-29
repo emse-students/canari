@@ -26,6 +26,7 @@ vi.mock('$lib/users/blocks', () => ({ isBlockedWith: vi.fn(async () => false) })
 import { isBlockedWith } from '$lib/users/blocks';
 import { createNewGroup, startNewConversation, type ConversationRefusal } from './groupCreation';
 import { conversationRefusalMessage } from './conversationRefusalMessage';
+import { KeyPackageLacksConversationKindError } from '$lib/mls-client/conversationKind';
 import { FollowerTabCommitError } from '$lib/mls-client/commitSubmission';
 import { CommitRefusedError } from '$lib/mls-client/CommitRefusedError';
 
@@ -90,7 +91,6 @@ function dmDeps() {
     })),
     sendWelcome: vi.fn(async () => {}),
     deleteGroupOnServer: vi.fn(async () => {}),
-    deviceKeyPackagesLackingKind: vi.fn(async () => [] as string[]),
   };
   return {
     local,
@@ -250,29 +250,24 @@ describe('startNewConversation names its refusal', () => {
   });
 
   /**
-   * DECISION 2 of the conversation-kind marker: a creation that meets a peer device whose KeyPackage
-   * lacks the capability refuses with a TYPED error BEFORE anything is staged, and never makes an
-   * unmarked group in its place.
+   * DECISION 2 of the conversation-kind marker: when the engine refuses the Add because no peer
+   * KeyPackage lists the capability (`KeyPackageLacksConversationKindError`, raised before anything
+   * is staged), the creation answers `peer-needs-update` and never makes an unmarked group.
    */
-  it('answers `peer-needs-update` before staging when a peer device cannot join the marked conversation', async () => {
+  it('answers `peer-needs-update` when the Add is refused for a legacy peer package', async () => {
     const d = dmDeps();
-    d.mlsService.deviceKeyPackagesLackingKind = vi.fn(async () => ['peer-dev']);
+    d.mlsService.addMembersBulk = vi.fn(async () => {
+      throw new KeyPackageLacksConversationKindError('peer', 'peer-dev');
+    }) as never;
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
 
     const outcome = await startNewConversation('peer', d.args as never);
 
     expect(outcome).toEqual({ ok: false, reason: 'peer-needs-update' });
-    // Logged at warning level; NOTHING staged or delivered; the group is dropped on both estates.
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining('[ADD][KIND]'));
-    expect(d.mlsService.addMembersBulk).not.toHaveBeenCalled();
     expect(d.mlsService.sendWelcome).not.toHaveBeenCalled();
     expect(d.mlsService.deleteGroupOnServer).toHaveBeenCalledWith('g-dm');
     // Exactly one group was created: no unmarked one in its place.
     expect(d.mlsService.createRemoteGroup).toHaveBeenCalledTimes(1);
-    // Only the PEER's devices are asked about: an own old device is not a reason to refuse.
-    expect(d.mlsService.deviceKeyPackagesLackingKind).toHaveBeenCalledWith('g-dm', [
-      expect.objectContaining({ deviceId: 'peer-dev' }),
-    ]);
     warn.mockRestore();
   });
 

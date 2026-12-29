@@ -53,11 +53,6 @@ const RAW_TABLES = [
   'lydia_business_key_status',
   'lydia_account_events',
   'lydia_check_runs',
-  // The global association categories, read by no code since migration 147 (per-map carte zones)
-  // and kept only until their drop: a label, a slug, an order - no account, nothing to erase.
-  // Removed from this list BY the drop migration
-  // (docs/wiki/backlog.d/held-migrations-and-dead-schema.md).
-  'association_categories',
   // Migration 188's ledger of the Alumni duplicates already told: a MiConnect uuid and two dates, no
   // account. Core's erasure deletes the FLAG; the ledger row follows at the NEXT announce (its sweep),
   // not in the erasure itself - and a flag that comes back has a new incarnation (`flaggedAt`), so
@@ -85,8 +80,6 @@ const RAW_TABLES = [
   'channel_message_client_tombstones',
   // Migration 203's unread-mention entries: the named reader, until they have read the message.
   'channel_unread_mentions',
-  // Migration 106's audit copy of the logo URLs it rewrote: association ids and URLs, no account.
-  'association_logo_url_rewrites',
   // Migration 118's Lydia cashiers: the person, who added them, a sealed phone.
   'lydia_cashiers',
   // Migration 125's delegation acceptances: two association ids, who accepted, when.
@@ -99,7 +92,8 @@ const RAW_TABLES = [
   'comment_client_ids',
   'queued_edit_ids',
   // Migration 080's per-association mute: its entity went with engagement WP-3, which copied the
-  // rows into `account_bells` (migration 143); the table stays until its held drop.
+  // rows into `account_bells` (migration 143). No code reads, writes or erases it any more (stage one of its
+  // drop: a statement naming it would fail on the image after the drop); the held drop destroys the rows.
   'association_push_mutes',
   // Migration 127's per-space pins (WP-PIN): who pinned.
   'post_space_pins',

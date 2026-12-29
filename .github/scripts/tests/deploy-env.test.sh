@@ -493,14 +493,6 @@ else
     fail "QUEUED_PAYLOAD_SHARED_WRITES is not false"
   fi
 
-  # The key-package kind FILTER ships OFF (legacy-compatibility.md): turning it on is a deliberate
-  # edit of this expectation, in the same commit as the client gate.
-  if grep -q '^KEY_PACKAGE_KIND_FILTER=false$' "$out"; then
-    pass "KEY_PACKAGE_KIND_FILTER is the literal false - inert until the client gate opens"
-  else
-    fail "KEY_PACKAGE_KIND_FILTER is not false"
-  fi
-
   # DEPLOY_BUILD must never be written in production: /api/version reports `build`, and production's
   # version already names its content because it is built from a tag.
   if grep -qE '^DEPLOY_BUILD=.+' "$out"; then
