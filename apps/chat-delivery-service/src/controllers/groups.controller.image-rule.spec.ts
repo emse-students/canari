@@ -72,10 +72,9 @@ describe('setGroupImage through the real ownership and claim helpers', () => {
 
   it('the uploader may set it: pin, write, release with the same token', async () => {
     await groups.setGroupImage(GROUP, { mediaId: IMAGE }, OWNER);
-    expect(calls.map((c) => `${c.url.replace(/^.*internal\//, '')}:${c.body.action}`)).toEqual([
-      'citation-pin:pin',
-      'citation-pin:release',
-    ]);
+    expect(
+      calls.map((c) => `${c.url.replace(/^.*internal\//, '')}:${String(c.body.action)}`)
+    ).toEqual(['citation-pin:pin', 'citation-pin:release']);
     expect(calls[0].body).toMatchObject({ mediaIds: [IMAGE], ownerId: OWNER });
     expect(calls[1].body.token).toBe(calls[0].body.token);
     expect(update).toHaveBeenCalledWith(expect.anything(), { id: GROUP }, { imageMediaId: IMAGE });
