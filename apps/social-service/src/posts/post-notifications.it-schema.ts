@@ -33,6 +33,11 @@ export async function createPostNotificationsTable(
   for (const file of POST_NOTIFICATIONS_MIGRATIONS) {
     await q(readFileSync(join(__dirname, '..', 'migrations', file), 'utf8'));
   }
+  // The entity maps `expiresAt` (migration 262), so every SELECT through it names the column. Migration
+  // 262 itself cannot run here (it also alters tables these specs do not build, and creates the stamping
+  // trigger, which reads `platform_config`); the column is added the way 262 adds it, nullable, and the
+  // trigger is proven against a real schema by `262_retention_expires_at.integration.spec.ts`.
+  await q(`ALTER TABLE post_notifications ADD COLUMN IF NOT EXISTS "expiresAt" TIMESTAMPTZ NULL`);
   // A gated bell row (`BELL_ROW_GATE`) is written only for a reader whose category is on.
   await createNotificationPreferenceTable(q);
 }

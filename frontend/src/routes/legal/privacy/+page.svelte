@@ -218,16 +218,16 @@
           qu'il ne peut pas lire, en plus de la copie en clair que les versions plus anciennes de
           l'application lisent encore, supprimée à terme. Les membres d'une communauté et les
           accusés de lecture affichés dans un salon restent connus du serveur. Quand un message de
-          salon est supprimé, le serveur garde son auteur et son identifiant aléatoire pendant 30
-          jours, pour ne pas le republier si l'application renvoie un envoi interrompu. Le pseudo
-          qu'un modérateur donne à un membre dans une communauté est connu du serveur, avec qui l'a
-          défini et quand ; il peut être signalé, il disparaît quand le membre quitte la communauté
-          ou supprime son compte, et le nom de celui qui l'a défini est effacé à la suppression de
-          son compte. Quand un salon est réglé sur « Mentions », le serveur garde, pour chaque
-          message qui nomme un membre, l'identifiant du message, celui du membre nommé et l'heure,
-          uniquement pour compter ce qui le nomme ; cette ligne est effacée dès que le membre a lu
-          le message, quand le message est supprimé, quand le membre quitte la communauté ou
-          supprime son compte.
+          salon est supprimé, le serveur garde son auteur et son identifiant aléatoire pendant
+          {durationLabel(retention.days.channelTombstoneDays)}, pour ne pas le republier si
+          l'application renvoie un envoi interrompu. Le pseudo qu'un modérateur donne à un membre
+          dans une communauté est connu du serveur, avec qui l'a défini et quand ; il peut être
+          signalé, il disparaît quand le membre quitte la communauté ou supprime son compte, et le
+          nom de celui qui l'a défini est effacé à la suppression de son compte. Quand un salon est
+          réglé sur « Mentions », le serveur garde, pour chaque message qui nomme un membre,
+          l'identifiant du message, celui du membre nommé et l'heure, uniquement pour compter ce qui
+          le nomme ; cette ligne est effacée dès que le membre a lu le message, quand le message est
+          supprimé, quand le membre quitte la communauté ou supprime son compte.
         </dd>
       </div>
       <div>
@@ -651,16 +651,17 @@
           notification nomme la personne qui l'a faite, le lieu et le créneau, y compris sur l'écran
           verrouillé de l'organisateur. Désactiver ce réglage n'arrête que les nouvelles
           notifications : celles déjà reçues restent dans l'application jusqu'à leur suppression au
-          bout de 90 jours. Sur un espace accessible par son seul lien, la notification sur l'écran
-          verrouillé ne nomme ni l'espace ni l'organisateur. Dans l'application, la notification
-          nomme le lieu (l'espace et la ressource, qui peut porter le nom d'une personne ; rien sur
-          un espace accessible par son seul lien) et le début du créneau. Ces notifications,
-          message, lieu et début du créneau compris, sont supprimées au bout de 90 jours, comme
-          toute notification dans l'application, y compris lorsque l'espace a été supprimé
-          entre-temps. Quand vous demandez un lien d'abonnement à l'agenda, Canari enregistre votre
-          identifiant et l'agenda choisi (campus, formation ou association) jusqu'à ce que vous
-          révoquiez vos liens, que l'association soit supprimée ou que votre compte le soit ;
-          quiconque détient ce lien voit ce que vous voyez de cet agenda, et rien de plus.
+          bout de {durationLabel(retention.days.notificationDays)}. Sur un espace accessible par son
+          seul lien, la notification sur l'écran verrouillé ne nomme ni l'espace ni l'organisateur.
+          Dans l'application, la notification nomme le lieu (l'espace et la ressource, qui peut
+          porter le nom d'une personne ; rien sur un espace accessible par son seul lien) et le
+          début du créneau. Ces notifications, message, lieu et début du créneau compris, sont
+          supprimées au bout de {durationLabel(retention.days.notificationDays)}, comme toute
+          notification dans l'application, y compris lorsque l'espace a été supprimé entre-temps.
+          Quand vous demandez un lien d'abonnement à l'agenda, Canari enregistre votre identifiant
+          et l'agenda choisi (campus, formation ou association) jusqu'à ce que vous révoquiez vos
+          liens, que l'association soit supprimée ou que votre compte le soit ; quiconque détient ce
+          lien voit ce que vous voyez de cet agenda, et rien de plus.
         </dd>
       </div>
       <div>
@@ -1277,13 +1278,16 @@
           </tr>
           <tr>
             <td>Messages de salon (chiffrés)</td>
-            <td>365 jours, sauf messages épinglés ; ou jusqu'à leur suppression</td>
+            <td>
+              {durationLabel(retention.days.channelMessageDays)}, sauf messages épinglés ; ou
+              jusqu'à leur suppression
+            </td>
           </tr>
           <tr>
             <td>Trace d'un message de salon supprimé (auteur, identifiant aléatoire)</td>
             <td>
-              30 jours après la suppression du message ; avant, avec le salon ou le compte de
-              l'auteur
+              {durationLabel(retention.days.channelTombstoneDays)} après la suppression du message ; avant,
+              avec le salon ou le compte de l'auteur
             </td>
           </tr>
           <tr>
@@ -1493,7 +1497,7 @@
           </tr>
           <tr>
             <td>Notifications dans l'application</td>
-            <td>90 jours</td>
+            <td>{durationLabel(retention.days.notificationDays)}</td>
           </tr>
           <tr>
             <td>Réglage de la cloche d'un compte (« Lives seulement » ou « Rien »)</td>
