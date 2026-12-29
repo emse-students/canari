@@ -16,6 +16,7 @@ import fr.emse.canari.push.AlertedMessage
 import fr.emse.canari.push.ConversationRef
 import fr.emse.canari.push.HeldFrame
 import fr.emse.canari.push.HeldFrames
+import fr.emse.canari.push.PostRetry
 import fr.emse.canari.push.HeldStore
 import fr.emse.canari.push.DrawnWakes
 import fr.emse.canari.push.WakeReplayPasses
@@ -83,13 +84,16 @@ class HeldFrameWorker(context: Context, workerParams: WorkerParameters) :
          * Holds [frame] and enqueues its conversation's replay. Written BEFORE the enqueue, under one
          * lock, so the job that runs always finds it - and refused while the app is in front, asked
          * under that same lock, so a push and the move to the front cannot interleave ([takenOverByApp]).
+         *
+         * @return whether the frame IS held: false when refused or the store could not be written (a
+         *   caller keeping a decrypted line for the replay must then drop it, [PostRetry.holdOrRelease])
          */
-        fun hold(context: Context, frame: HeldFrame) {
-            synchronized(HeldStore.LOCK) {
+        fun hold(context: Context, frame: HeldFrame): Boolean {
+            return synchronized(HeldStore.LOCK) {
                 val admission = HeldFrames.admission(MainActivity.isInForeground, frame)
                 if (admission == HeldFrames.Admission.REFUSED) {
                     Log.d(TAG, "hold: the app is in front, its drain reads the frame -> not held group=${ConversationRef.of(frame.groupId)}")
-                    return
+                    return@synchronized false
                 }
                 if (admission == HeldFrames.Admission.HELD_FOR_EVENT) {
                     Log.d(TAG, "hold: a kept admission -> held, replayed by the next event (a push, the network, the app leaving the front, a new process); no job")
@@ -104,10 +108,11 @@ class HeldFrameWorker(context: Context, workerParams: WorkerParameters) :
                 }
                 if (!writeStore(context, held)) {
                     Log.e(TAG, "hold: the store could not be written -> the generic line stays until the app opens group=${ConversationRef.of(frame.groupId)}")
-                    return
+                    return@synchronized false
                 }
                 if (admission == HeldFrames.Admission.HELD_AND_ENQUEUED) enqueue(context, frame.groupId)
                 Log.iRecorded(TAG, "hold: frame held for a replay group=${ConversationRef.of(frame.groupId)} held=${held.count { it.groupId == frame.groupId }}")
+                true
             }
         }
 

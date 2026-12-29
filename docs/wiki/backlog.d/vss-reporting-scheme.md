@@ -37,11 +37,8 @@ referent. The owner's answers of 2026-12-19 are recorded:
   writes none. So the promise "no address kept for an anonymous deposit" is true of Canari's services
   and not yet of the host.
 
-**After `1.12.1` deploys on production**: one anonymous `GET https://canari.emse.fr/api/public/vss/dispositifs`
-answers `200` (an empty list), which proves the host's proxy passes `Host` through as the guard expects
-(its virtual hosts set `proxy_set_header Host $host`, read 2026-12-19). It cannot be a `Reading owed`
-entry: gate 9 would refuse the very stable that makes it readable. The dev half was read on `1.12.1-alpha.1` (2026-12-19): `200` on dev.canari-emse.fr, `404` on dev's loopback
-with `Host: canari-emse.fr` and with `Host: canari.emse.fr`.
+The dev half was read on `1.12.1-alpha.1` (2026-12-19): `200` on dev.canari-emse.fr, `404` on dev's loopback
+with `Host: canari-emse.fr` and with `Host: canari.emse.fr`. The production half passed 2026-12-28 (`200`, an empty list).
 
 **Owed before the first REAL scheme opens** (none blocks the switch-on with no scheme, since nobody can
 deposit before a scheme exists):
@@ -60,9 +57,7 @@ The switch is already MERGED: `VSS_ENABLED` is `literal:true` on both estates in
 routes, with no scheme. Nothing below blocks the DEPLOY by a gate; each line is a condition to meet before
 the owner's go, or a reason to set that row back to `false` for the cut.
 
-**Readings:** none owed against the version in the plan (gate 9 would refuse the stable). The one
-production check cannot be a `Reading owed` entry (see above): after `1.12.1` deployed,
-`GET https://canari.emse.fr/api/public/vss/dispositifs` must answer `200` with an empty list.
+**Readings:** none owed (the production check passed 2026-12-28).
 
 **The first real scheme (owner, 2026-12-23): the ordered runbook, the fingerprint screen on the root's Team page and `tools/vss-pin` are built ([vss-first-scheme](../vss-first-scheme.md), [decision](../decisions/2026-12-23/vss-the-first-real-scheme.md)); what stays is the hands below.**
 
