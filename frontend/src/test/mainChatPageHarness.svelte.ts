@@ -1,0 +1,272 @@
+/**
+ * A MOUNTED `MainChatPage`, for the tests that must exercise how the page WIRES its collaborators
+ * (what it hands a composable, what it calls on the selection) rather than read its source.
+ *
+ * The page's dependencies are mocked at their module seams, once, here:
+ * - the chat singleton (`globalChatSingleton.svelte`) is replaced by {@link ChatPageFakes}: reactive
+ *   `$state` fakes holding the fields a test drives, every call recorded in `calls`;
+ * - the page's children (sidebar, thread, panels, dialogs) are the empty stub: they draw nothing, so
+ *   their own dependencies need no mock;
+ * - the services the page reaches at initialisation are inert.
+ *
+ * A test file imports this module FIRST, then calls {@link mountMainChatPage}; the page itself is
+ * imported dynamically so every `vi.mock` below is registered before its graph loads. Anything the
+ * fakes do not hold reads as `undefined`: add the field to {@link makeChatPageFakes} when a new test
+ * needs it, with the behaviour that test is about.
+ *
+ * Reference: docs/wiki/frontend/testing-mounted-pages.md.
+ */
+import { flushSync, mount, unmount } from 'svelte';
+import { SvelteMap } from 'svelte/reactivity';
+import { vi } from 'vitest';
+import type { SelectionCause } from '$lib/utils/chat/selectionCause';
+
+vi.mock('$lib/stores/globalChatSingleton.svelte', async () => {
+  const { chatPageFakes } = await import('./mainChatPageHarness.svelte');
+  return {
+    get globalSession() {
+      return chatPageFakes().session;
+    },
+    get globalConvs() {
+      return chatPageFakes().convs;
+    },
+    get globalMessaging() {
+      return chatPageFakes().messaging;
+    },
+    get globalChannels() {
+      return chatPageFakes().channels;
+    },
+    get globalNotifs() {
+      return chatPageFakes().notifs;
+    },
+    appendLog: vi.fn(),
+  };
+});
+for (const child of [
+  'sidebar/Sidebar',
+  'chat/ChannelMembersList',
+  'chat/ChatGroupPanel',
+  'chat/ChannelSettingsPanel',
+  'chat/ConversationMediaPanel',
+  'chat/ConversationSidePanel',
+  'chat/ChatArea',
+  'chat/MessagingSyncOverlay',
+  'chat/ForwardMessageModal',
+  'chat/HistoryGrantDialog',
+]) {
+  vi.doMock(`$lib/components/${child}.svelte`, () => import('./stubs/EmptyStub.svelte'));
+}
+
+/** One call a fake received, in order. */
+export interface RecordedCall {
+  target: 'convs' | 'channels' | 'messaging' | 'session' | 'notifs';
+  method: string;
+  args: unknown[];
+}
+
+/** The fakes the mocked chat singleton hands the page. */
+export interface ChatPageFakes {
+  session: Record<string, unknown>;
+  convs: Record<string, unknown>;
+  messaging: Record<string, unknown>;
+  channels: Record<string, unknown>;
+  notifs: Record<string, unknown>;
+  /** Every method call the page made on a fake, in order. */
+  calls: RecordedCall[];
+  /** The conversation map the page reads (`convs.conversations`), seeded by the test. */
+  conversations: SvelteMap<string, { id: string }>;
+  /** The selections the page made, with the cause it named. */
+  selections: Array<[string, SelectionCause]>;
+}
+
+let current: ChatPageFakes | null = null;
+
+/** The fakes of the page being mounted; throws when no harness is active. */
+export function chatPageFakes(): ChatPageFakes {
+  if (!current) throw new Error('mainChatPageHarness: no page is mounted');
+  return current;
+}
+
+/**
+ * The methods the page calls on each singleton while it initialises or is driven. Each is a
+ * recorded no-op answering `undefined` unless the fake defines it; a plain field the fakes do not
+ * hold reads `undefined`. Add a name here when the page starts calling a new one.
+ */
+const NOOP_METHODS: Record<RecordedCall['target'], string[]> = {
+  convs: [
+    'beginConversationSource',
+    'closeSidePanel',
+    'discardLandingPreview',
+    'endConversationSource',
+    'forgetUnconfirmedSalonDraws',
+    'invalidateChannelHistoryCache',
+    'invalidateRestores',
+    'loadAndRestoreConversations',
+    'loadGroupMembers',
+    'startHistoryOfferReads',
+    'toggleSidePanel',
+  ],
+  channels: ['markAllCommunitiesRead', 'markCommunityRead'],
+  messaging: ['bulkIngestObserver', 'draftFor'],
+  session: ['attemptReconnect', 'ensureMls'],
+  notifs: ['dismissConversationReactions', 'playReadTone'],
+};
+
+/** Wraps a fake so the {@link NOOP_METHODS} of its singleton exist and record their calls. */
+function recordingFake(
+  target: RecordedCall['target'],
+  base: Record<string, unknown>,
+  calls: RecordedCall[]
+): Record<string, unknown> {
+  for (const method of NOOP_METHODS[target]) {
+    if (method in base) continue;
+    Object.defineProperty(base, method, {
+      value: (...args: unknown[]) => void calls.push({ target, method, args }),
+    });
+  }
+  return base;
+}
+
+/** What a test may set when it starts the harness. */
+export interface MainChatPageOptions {
+  /** The session is live (default true). */
+  loggedIn?: boolean;
+  /** The signed-in user id (default `me`). */
+  userId?: string;
+  /** Conversations already in the map, as `[key, row]`. */
+  conversations?: Array<[string, { id: string }]>;
+  /** Whether the conversation sources have settled (default false). */
+  settled?: boolean;
+}
+
+/** Builds the fakes; reactive where the page reads them in an effect. */
+export function makeChatPageFakes(options: MainChatPageOptions = {}): ChatPageFakes {
+  const calls: RecordedCall[] = [];
+  const selections: Array<[string, SelectionCause]> = [];
+  const conversations = new SvelteMap<string, { id: string }>(options.conversations ?? []);
+  const state = $state({
+    loggedIn: options.loggedIn ?? true,
+    settled: options.settled ?? false,
+    selected: null as string | null,
+    channelSelected: null as string | null,
+  });
+  const session = recordingFake(
+    'session',
+    {
+      get isLoggedIn() {
+        return state.loggedIn;
+      },
+      get userId() {
+        return options.userId ?? 'me';
+      },
+      isWsConnected: false,
+      isMessagingInitializing: false,
+    },
+    calls
+  );
+  const convs = recordingFake(
+    'convs',
+    {
+      conversations,
+      get conversationSourcesSettled() {
+        return state.settled;
+      },
+      get selectedContact() {
+        return state.selected;
+      },
+      get currentConvo() {
+        return state.selected ? (conversations.get(state.selected) ?? null) : null;
+      },
+      landingPreviewKey: null,
+      selectConversation(key: string, from: SelectionCause) {
+        calls.push({ target: 'convs', method: 'selectConversation', args: [key, from] });
+        selections.push([key, from]);
+        state.selected = key;
+      },
+      async loadHistoryForConversation(...args: unknown[]) {
+        calls.push({ target: 'convs', method: 'loadHistoryForConversation', args });
+      },
+      async startNewConversation(...args: unknown[]) {
+        calls.push({ target: 'convs', method: 'startNewConversation', args });
+        return { ok: true, key: null };
+      },
+    },
+    calls
+  );
+  const channels = recordingFake(
+    'channels',
+    {
+      channelWorkspaces: [],
+      workspacesOwner: null,
+      get selectedChannelConversationId() {
+        return state.channelSelected;
+      },
+      set selectedChannelConversationId(key: string | null) {
+        calls.push({ target: 'channels', method: 'selectedChannelConversationId=', args: [key] });
+        state.channelSelected = key;
+      },
+    },
+    calls
+  );
+  return {
+    session,
+    convs,
+    messaging: recordingFake(
+      'messaging',
+      {
+        // The unsent ledger holds nothing from a previous page life.
+        async resumeUnsentSends(...args: unknown[]) {
+          calls.push({ target: 'messaging', method: 'resumeUnsentSends', args });
+          return [];
+        },
+      },
+      calls
+    ),
+    channels,
+    notifs: recordingFake('notifs', {}, calls),
+    calls,
+    conversations,
+    selections,
+    ...({ state } as object),
+  } as ChatPageFakes;
+}
+
+/** A mounted page and the handles a test drives it with. */
+export interface MountedChatPage {
+  fakes: ChatPageFakes;
+  /** Seeds a conversation row, as the catch-up does. */
+  seedConversation(key: string): void;
+  /** Flushes effects, then the microtasks an async landing needs. */
+  settle(): Promise<void>;
+  /** Unmounts the page. */
+  unmount(): void;
+}
+
+/**
+ * Mounts the real `MainChatPage` on the mocked singleton. The caller's file must run under
+ * `// @vitest-environment happy-dom` and import this module before anything of the app.
+ */
+export async function mountMainChatPage(
+  options: MainChatPageOptions = {}
+): Promise<MountedChatPage> {
+  const fakes = makeChatPageFakes(options);
+  current = fakes;
+  const { default: MainChatPage } = await import('$lib/components/MainChatPage.svelte');
+  const target = document.body.appendChild(document.createElement('div'));
+  const instance = mount(MainChatPage, { target, props: { routeMode: 'chat' } });
+  flushSync();
+  return {
+    fakes,
+    seedConversation: (key) => fakes.conversations.set(key, { id: key }),
+    settle: async () => {
+      flushSync();
+      await Promise.resolve();
+      await Promise.resolve();
+    },
+    unmount: () => {
+      unmount(instance);
+      target.remove();
+      current = null;
+    },
+  };
+}
