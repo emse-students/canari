@@ -16,7 +16,7 @@ export type PlayerAnswer =
   | { value: boolean } // true_false
   | { text: string } // typed_answer, word_cloud, open_answer
   | { order: number[] } // ordering: display positions, first rank first
-  | { value: number }; // slider: a whole number in [min, max] (true_false carries a boolean `value`)
+  | { value: number }; // slider, scale: a whole number in [min, max] (true_false carries a boolean `value`)
 
 /** Whether a question is scored (a poll and a slide are not), and so can build or break a streak. */
 export function isScoredKind(kind: string): boolean {
@@ -160,6 +160,19 @@ export function judgeAnswer(
       const distance = Math.abs(v - (config.correct as number));
       if (distance > margin) return { answer: { value: v }, correct: false, accuracy: 0 };
       return { answer: { value: v }, correct: true, accuracy: 1 - distance / (margin + 1) };
+    }
+    case 'scale': {
+      // One whole number on the scale; an opinion, so never scored.
+      const v = input.value;
+      if (
+        typeof v !== 'number' ||
+        !Number.isInteger(v) ||
+        v < (config.min as number) ||
+        v > (config.max as number)
+      ) {
+        return null;
+      }
+      return { answer: { value: v }, correct: null };
     }
     default:
       return null;

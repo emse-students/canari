@@ -55,6 +55,18 @@
     { "name": "an open answer", "question": { "kind": "open_answer", "prompt": "What did you think?", "points": 0, "timeLimitSec": null, "config": {} }, "reason": null },
     { "name": "an open answer is worth nothing", "question": { "kind": "open_answer", "prompt": "Q", "points": 1000, "timeLimitSec": null, "config": {} }, "reason": "points_invalid" },
     { "name": "an open answer with no config", "question": { "kind": "open_answer", "prompt": "Q", "points": 0, "timeLimitSec": null, "config": null }, "reason": "config_invalid" },
+    { "name": "a 1 to 5 agreement scale", "question": { "kind": "scale", "prompt": "Q", "points": 0, "timeLimitSec": null, "config": {"min": 1, "max": 5, "minLabel": "No", "maxLabel": "Yes", "nps": false} }, "reason": null },
+    { "name": "a 0 to 10 scale with no labels", "question": { "kind": "scale", "prompt": "Q", "points": 0, "timeLimitSec": null, "config": {"min": 0, "max": 10} }, "reason": null },
+    { "name": "an NPS scale", "question": { "kind": "scale", "prompt": "Q", "points": 0, "timeLimitSec": null, "config": {"min": 0, "max": 10, "nps": true} }, "reason": null },
+    { "name": "an NPS scale must be 0 to 10", "question": { "kind": "scale", "prompt": "Q", "points": 0, "timeLimitSec": null, "config": {"min": 1, "max": 5, "nps": true} }, "reason": "scale_range" },
+    { "name": "a scale starting at 2", "question": { "kind": "scale", "prompt": "Q", "points": 0, "timeLimitSec": null, "config": {"min": 2, "max": 5} }, "reason": "scale_range" },
+    { "name": "a scale of two points", "question": { "kind": "scale", "prompt": "Q", "points": 0, "timeLimitSec": null, "config": {"min": 1, "max": 2} }, "reason": "scale_range" },
+    { "name": "a scale above 10", "question": { "kind": "scale", "prompt": "Q", "points": 0, "timeLimitSec": null, "config": {"min": 0, "max": 11} }, "reason": "scale_range" },
+    { "name": "a scale with a fractional bound", "question": { "kind": "scale", "prompt": "Q", "points": 0, "timeLimitSec": null, "config": {"min": 0.5, "max": 5} }, "reason": "config_invalid" },
+    { "name": "a scale with a label too long", "question": { "kind": "scale", "prompt": "Q", "points": 0, "timeLimitSec": null, "config": {"min": 1, "max": 5, "minLabel": "<x*31>"} }, "reason": "scale_label" },
+    { "name": "a scale with a label that is not text", "question": { "kind": "scale", "prompt": "Q", "points": 0, "timeLimitSec": null, "config": {"min": 1, "max": 5, "maxLabel": 7} }, "reason": "scale_label" },
+    { "name": "a scale is worth nothing", "question": { "kind": "scale", "prompt": "Q", "points": 1000, "timeLimitSec": null, "config": {"min": 1, "max": 5} }, "reason": "points_invalid" },
+    { "name": "a scale with no config", "question": { "kind": "scale", "prompt": "Q", "points": 0, "timeLimitSec": null, "config": null }, "reason": "config_invalid" },
     { "name": "no config at all", "question": { "kind": "true_false", "prompt": "Q", "points": 1000, "timeLimitSec": null, "config": null }, "reason": "config_invalid" }
   ]
 }

@@ -20,6 +20,10 @@ export interface PublicQuestion {
   /** Slider: the bounds a player picks within (never the right value or the margin). */
   min?: number;
   max?: number;
+  /** Scale: the words under the lowest and the highest value (empty when the author wrote none), and the NPS variant. */
+  minLabel?: string;
+  maxLabel?: string;
+  nps?: boolean;
   body?: string;
 }
 
@@ -37,6 +41,16 @@ export function publicQuestion(q: GameQuestion): PublicQuestion {
   }
   if (q.kind === 'slider') {
     return { ...base, min: config.min as number, max: config.max as number };
+  }
+  if (q.kind === 'scale') {
+    return {
+      ...base,
+      min: config.min as number,
+      max: config.max as number,
+      minLabel: String(config.minLabel ?? ''),
+      maxLabel: String(config.maxLabel ?? ''),
+      nps: config.nps === true,
+    };
   }
   if (q.kind === 'slide') return { ...base, body: String(config.body ?? '') };
   return base;
@@ -73,6 +87,10 @@ export interface RevealView {
   typed?: { text: string; count: number; correct: boolean }[];
   /** Host only, present only when above 0: how many typed answers the host hid (their text is in no list). */
   typedHidden?: number;
+  /** Scale: the mean of the answers to one decimal (absent when nobody answered). */
+  average?: number;
+  /** Scale, NPS variant: the three groups of the net promoter score and the score itself (-100 to 100). */
+  nps?: { promoters: number; passives: number; detractors: number; score: number };
   /** Slider: the margin around `correct[0]` that earned points. */
   margin?: number;
 }
@@ -94,6 +112,43 @@ export function sliderCounts(min: number, max: number, values: readonly number[]
     counts[Math.floor(((v - min) * bars) / span)] += 1;
   }
   return counts;
+}
+
+/** One bar per value of a scale, from its lowest value, and the mean of the answers. */
+export function scaleSummary(
+  min: number,
+  max: number,
+  values: readonly number[]
+): { counts: number[]; average?: number } {
+  const counts = Array.from({ length: max - min + 1 }, () => 0);
+  let sum = 0;
+  let n = 0;
+  for (const v of values) {
+    if (!Number.isInteger(v) || v < min || v > max) continue;
+    counts[v - min] += 1;
+    sum += v;
+    n += 1;
+  }
+  return n > 0 ? { counts, average: Math.round((sum / n) * 10) / 10 } : { counts };
+}
+
+/**
+ * The net promoter score of a 0 to 10 scale: promoters answered 9 or 10, detractors 0 to 6, passives
+ * 7 or 8; the score is promoters minus detractors as a rounded percentage of everyone who answered.
+ * `counts` has one entry per value from 0.
+ */
+export function npsOf(counts: readonly number[]): NonNullable<RevealView['nps']> {
+  const sum = (from: number, to: number) => counts.slice(from, to + 1).reduce((a, b) => a + b, 0);
+  const promoters = sum(9, 10);
+  const passives = sum(7, 8);
+  const detractors = sum(0, 6);
+  const n = promoters + passives + detractors;
+  return {
+    promoters,
+    passives,
+    detractors,
+    score: n > 0 ? Math.round(((promoters - detractors) * 100) / n) : 0,
+  };
 }
 
 /** Groups typed answers by spelling (trimmed, case kept as typed), most given first, capped. */
@@ -168,6 +223,18 @@ export function buildReveal(
     );
     correct = [q.config.correct as number];
   }
+  let average: number | undefined;
+  let nps: RevealView['nps'];
+  if (q.kind === 'scale') {
+    const summary = scaleSummary(
+      q.config.min as number,
+      q.config.max as number,
+      answers.map((a) => a.answer.value as number)
+    );
+    counts = summary.counts;
+    average = summary.average;
+    if (q.config.nps === true) nps = npsOf(counts);
+  }
   return {
     index,
     kind: q.kind,
@@ -176,6 +243,8 @@ export function buildReveal(
     counts,
     answered: answers.length,
     correctCount: answers.filter((a) => a.correct === true).length,
+    ...(average !== undefined ? { average } : {}),
+    ...(nps ? { nps } : {}),
     ...(q.kind === 'slider' ? { margin: q.config.margin as number } : {}),
     ...(forHost && freeText
       ? {
