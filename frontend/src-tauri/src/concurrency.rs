@@ -1274,8 +1274,23 @@ pub(crate) fn foreground_adopts_over_unread_writes(
     let previous = foreground_adopts_slot_generation(generation, why);
     if let Some(line) = unread_writes_report(previous, generation, why, groups) {
         log::error!("{line}");
+        #[cfg(test)]
+        LAST_UNREAD_REPORT.with(|c| *c.borrow_mut() = Some(line));
     }
     previous
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The last ERROR line [`foreground_adopts_over_unread_writes`] said on this test thread, so a
+    /// wiring test can assert that a call site reaches it (reverting the call to a plain adoption fails it).
+    static LAST_UNREAD_REPORT: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Takes (and clears) the line [`foreground_adopts_over_unread_writes`] last said on this thread.
+#[cfg(test)]
+pub(crate) fn take_unread_report_for_test() -> Option<String> {
+    LAST_UNREAD_REPORT.with(|c| c.borrow_mut().take())
 }
 
 /// Adopts the slot's CURRENT generation for the caller that wrote or read it in the hold it is in.

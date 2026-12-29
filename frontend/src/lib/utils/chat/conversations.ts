@@ -344,15 +344,16 @@ export async function resolveDirectPeerId(
 
 /**
  * What {@link resolveDirectPeer} found, and whether the server ANSWERED for it: a `null` peer with
- * `answered: true` is a roster that names no other member (or the definite 403 "no seat"); with
- * `answered: false` the roster read itself failed (a transport failure, a 5xx), which says nothing
- * about the group and must never be counted as one more pass of a peer that stays unresolved.
+ * `answered: true` is a roster that names no other member, or any status code below 500 (the 403
+ * "no seat", a 404, a 401: a status is an ANSWER, and a refusal that persists must escalate); with
+ * `answered: false` the roster read failed at the transport or with a 5xx, which says nothing about
+ * the group and must never be counted as one more pass of a peer that stays unresolved.
  */
 export type DirectPeerResolution = { peer: string | null; answered: boolean };
 
 /**
  * {@link resolveDirectPeerId} with the typed answer: the roster read is classified AT THE READ by
- * [`readGroupUserRoster`] (members / not-a-member / unreadable), never from a message.
+ * [`readGroupUserRoster`] (members / not-a-member / refused / unreadable), never from a message.
  */
 export async function resolveDirectPeer(
   mlsService: Pick<IMlsService, 'getGroupUserMembers'>,
@@ -373,8 +374,10 @@ export async function resolveDirectPeer(
     );
     return { peer: null, answered: false };
   }
-  if (roster.kind === 'not-a-member') {
-    say(`[DM_PEER] ${groupId.slice(0, 8)}... roster refuses this account - no peer`);
+  if (roster.kind === 'not-a-member' || roster.kind === 'refused') {
+    say(
+      `[DM_PEER] ${groupId.slice(0, 8)}... roster refused this account - no peer, and the server answered`
+    );
     return { peer: null, answered: true };
   }
   const peer = roster.members.map((m) => m.userId.toLowerCase()).find((u) => u !== self) ?? null;

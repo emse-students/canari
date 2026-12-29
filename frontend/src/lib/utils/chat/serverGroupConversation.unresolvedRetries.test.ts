@@ -10,18 +10,19 @@ import type { Conversation } from '$lib/types';
 import type { IMlsService } from '$lib/mlsService';
 import { ensureConversationForServerGroup } from './serverGroupConversation';
 import { readUnresolvedPasses } from './unresolvedRetries';
+import { ApiRefusalError } from '$lib/utils/apiRefusalError';
 
 /**
  * R-E9: discovery meets a direct conversation whose peer neither the name nor the roster gives, and
  * skips it "to retry next sync" - for ever. Every pass is counted in durable storage where the outcome
  * is known (`ensureConversationForServerGroup`), whoever calls it.
  */
-function mls(members: string[], reject = false): IMlsService {
+function mls(members: string[], reject: boolean | Error = false): IMlsService {
   return {
     getDeviceId: vi.fn(() => 'dev-1'),
     getLocalGroups: vi.fn(() => []),
     getGroupUserMembers: vi.fn(async () => {
-      if (reject) throw new Error('network down');
+      if (reject) throw reject instanceof Error ? reject : new Error('network down');
       return members.map((userId) => ({ userId }));
     }),
     notifyConversationAvailable: vi.fn(),
@@ -79,6 +80,28 @@ describe('ensureConversationForServerGroup counts the passes that end peer-unres
     // The server answers again with a roster naming no one else: that is a pass again.
     await ensureConversationForServerGroup(GROUP, deps(lonely));
     expect(readUnresolvedPasses('me', GROUP.groupId, 'peer-unresolved')).toBe(2);
+  });
+
+  it('counts a refusal the server ANSWERED (404, 401, another 403) and not a 5xx', async () => {
+    for (const [status, code] of [
+      [404, null],
+      [401, null],
+      [403, 'SOMETHING_ELSE'],
+    ] as const) {
+      localStorage.clear();
+      const refused = mls([], new ApiRefusalError(status, code, 'refused'));
+      for (let pass = 1; pass <= 3; pass += 1) {
+        await ensureConversationForServerGroup(GROUP, deps(refused));
+        expect(
+          readUnresolvedPasses('me', GROUP.groupId, 'peer-unresolved'),
+          `a persistent ${status} is a pass the server answered, so it escalates`
+        ).toBe(pass);
+      }
+    }
+    localStorage.clear();
+    const serverError = mls([], new ApiRefusalError(503, null, 'unavailable'));
+    await ensureConversationForServerGroup(GROUP, deps(serverError));
+    expect(readUnresolvedPasses('me', GROUP.groupId, 'peer-unresolved')).toBe(0);
   });
 
   it('counts per group, so one stuck group does not move another', async () => {

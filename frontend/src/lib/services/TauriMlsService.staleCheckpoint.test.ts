@@ -133,7 +133,7 @@ describe('TauriMlsService - a checkpoint refused by the mls.bin compare-and-swap
       if (cmd === 'sauvegarder_mls_et_persister') throw STALE;
       return cmd === 'obtenir_epoch' ? 3 : ['g1'];
     });
-    Object.defineProperty(svc, 'isHandedOff', { get: () => true });
+    Object.defineProperty(svc, 'isHandedOffAwaitingReload', { get: () => true });
 
     const refused = await svc.persistState('k').catch((e: unknown) => e);
     expect(refused).toBeInstanceOf(MlsStateStaleError);

@@ -997,12 +997,12 @@ async function drawConversationForServerGroup(
       if (roster.kind === 'unreadable') signals.rosterUnanswered = true;
       const mine = canonicalUserId(userId);
       if (
-        roster.kind === 'unreadable' ||
+        roster.kind !== 'members' ||
         roster.members.length === 0 ||
         roster.members.some((m) => canonicalUserId(m.userId) !== mine)
       ) {
         log(
-          `[DISCOVERY] ${groupIdShort(groupId)} is labelled self by the server and not confirmed here (not_held, roster ${roster.kind === 'unreadable' ? 'unread' : 'empty or not this account alone'}) - no row yet`
+          `[DISCOVERY] ${groupIdShort(groupId)} is labelled self by the server and not confirmed here (not_held, roster ${roster.kind === 'unreadable' ? 'unread' : roster.kind === 'refused' ? 'refused' : 'empty or not this account alone'}) - no row yet`
         );
         return 'peer-unresolved';
       }

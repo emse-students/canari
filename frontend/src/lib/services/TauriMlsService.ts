@@ -331,14 +331,16 @@ export class TauriMlsService extends BaseMlsService {
     // A STALE REFUSAL WHILE THE STATE IS HANDED OFF NEVER ENDS THE HAND-OFF: the reload answers the
     // hand-off and releases it, and only the resume's own reload may do that - not a refusal that
     // arrived from a path the hand-off does not gate. Said, and the resume reload reads the file.
-    if (this.isHandedOff) {
+    if (this.isHandedOffAwaitingReload) {
       console.error(
         '[MLS][Tauri] a checkpoint was refused by the compare-and-swap while the state is handed off - not re-reading from here, the resume reload reads the file and ends the hand-off'
       );
       return;
     }
     if (this.staleReread) {
-      console.log('[MLS][Tauri] a re-read after a stale refusal is already running - sharing it');
+      console.log(
+        '[MLS][Tauri] a re-read after a stale refusal is already running - this refusal gets no second one; if the file moved after that read, the next refusal re-reads again'
+      );
       return;
     }
     this.staleReread = Promise.resolve()
@@ -1490,6 +1492,14 @@ export class TauriMlsService extends BaseMlsService {
             if (e instanceof MlsCheckpointNotWrittenError && e.step === 'rows') {
               console.info(
                 '[MLS][Tauri] The live state after a skipped reload is not written yet: its rows come first (said above)'
+              );
+              return;
+            }
+            // A STALE REFUSAL WAS SAID ONCE ALREADY, at ERROR, where it was classified
+            // (`classifyStaleRefusal`) and natively: one line per event.
+            if (e instanceof MlsStateStaleError) {
+              console.info(
+                '[MLS][Tauri] The live state after a skipped reload was refused as stale (said above): the re-read of that refusal answers it'
               );
               return;
             }

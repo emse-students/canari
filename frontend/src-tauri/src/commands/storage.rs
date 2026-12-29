@@ -290,13 +290,16 @@ fn reload_into(
             "[RESUME] reload REFUSED - the live manager holds a ratchet advance (a send or a decrypted frame) that no checkpoint has captured; installing mls.bin would put the secret tree BACK. The caller must persist the live state."
         );
         if let Some(current) = live.as_ref() {
+            // A file that does not open under the session key is TYPED back (`MLS_RELOAD_UNREADABLE`),
+            // exactly as the epoch-regression path types it below: no retry changes the key, so the
+            // WebView reopens the session at the PIN gate instead of refusing and reloading for ever.
             report_what_keeping_the_live_state_loses(
                 current,
                 path,
                 user_id,
                 device_id,
                 device_key_b64,
-            );
+            )?;
         }
         return Ok(ReloadOutcome::LiveAhead);
     }
@@ -656,47 +659,51 @@ pub(crate) fn report_what_a_live_persist_erases(
 /// Welcome's stages; other background writers - a Welcome received in the background joining a new
 /// group (`process_welcome_background_with_key`) - write `mls.bin` with no stage noted (that join is
 /// noted only for the app's register ask, `BACKGROUND_JOINS_FILE`), and the persist erases them just
-/// the same. Returns the counts of [`report_what_a_live_persist_erases`],
-/// `None` when the file could not be read or opened.
+/// the same. Returns the counts of [`report_what_a_live_persist_erases`], `None` when there is no
+/// file or it could not be read (said, and the checkpoint stays refused until a reload reads it), and
+/// `Err(MLS_RELOAD_UNREADABLE: ...)` when the key does not decode or the file does not open under it:
+/// no retry changes that, so the caller types it back to the WebView like the epoch-regression path.
 fn report_what_keeping_the_live_state_loses(
     current: &MlsManager,
     path: &std::path::Path,
     user_id: &str,
     device_id: &str,
     device_key_b64: &str,
-) -> Option<(usize, usize)> {
+) -> Result<Option<(usize, usize)>, String> {
     let (bytes, generation) = {
         let Ok(_guard) = mls_bin_write_lock().lock() else {
             log::error!(
                 "[RESUME] mls_bin write lock poisoned - what the persist erases is not reported"
             );
-            return None;
+            return Ok(None);
         };
         let generation = crate::concurrency::slot_generation_held();
         match std::fs::read(path) {
             Ok(b) => (b, generation),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                // No file: there is nothing to have missed.
-                crate::concurrency::foreground_adopts_over_unread_writes(
+                // NO FILE: nothing on disk to erase, whatever the generation (the same answer as the
+                // reload's `NothingOnDisk`, which adopts plainly too), and the live state's first
+                // write creates it.
+                crate::concurrency::foreground_adopts_slot_generation(
                     generation,
                     "the refused resume reload found no mls.bin (live-ahead)",
-                    &current.get_known_groups(),
                 );
-                return None;
+                return Ok(None);
             }
             Err(e) => {
                 log::error!(
                     "[RESUME] mls.bin unreadable ({e}) - what the persist erases is not reported"
                 );
-                return None;
+                return Ok(None);
             }
         }
     };
+    let unreadable = crate::state::MLS_RELOAD_UNREADABLE;
     let candidate = mls_core::crypto::decode_base64_to_32_bytes(device_key_b64)
-        .map_err(|e| e.to_string())
+        .map_err(|e| format!("{unreadable}: invalid device_key_b64: {e}"))
         .and_then(|key| {
             MlsManager::load_with_key(user_id, device_id, Some(bytes), &key)
-                .map_err(|e| e.to_string())
+                .map_err(|e| format!("{unreadable}: reload mls.bin: {e}"))
         });
     let erased = match candidate {
         Ok(candidate) => {
@@ -715,15 +722,15 @@ fn report_what_keeping_the_live_state_loses(
         }
         Err(e) => {
             log::error!(
-                "[RESUME] mls.bin does not open ({e}) - what the persist erases is not reported, and the file stays unread (the checkpoint is refused until a reload opens it)"
+                "[RESUME] mls.bin does not open under the session key ({e}) - nothing is adopted, and the failure is typed back so the session reopens at the PIN gate"
             );
-            None
+            return Err(e);
         }
     };
     if let Some(dir) = path.parent() {
         report_background_stages(dir, current);
     }
-    erased
+    Ok(erased)
 }
 
 /// Removes `mls.bin`, its owner record ([`MLS_STATE_OWNER_FILE`] - an owner left beside no state would
@@ -1708,7 +1715,7 @@ mod tests {
 
         assert_eq!(
             erased,
-            Some((0, 1)),
+            Ok(Some((0, 1))),
             "the group the file holds beyond the live state is reported"
         );
         std::fs::remove_dir_all(&dir).ok();
@@ -2775,12 +2782,108 @@ mod tests {
             "d1",
             wrong_key,
         );
-        assert!(erased.is_none(), "the file does not open under another key");
+        let refused = erased.expect_err("the file does not open under another key");
+        assert!(
+            refused.starts_with(crate::state::MLS_RELOAD_UNREADABLE),
+            "typed back to the WebView, never a silent loop: {refused}"
+        );
         bob.restore_unsaved_ratchet_advance();
         assert!(
             is_stale(page_checkpoint(&bob, &path)),
             "unopened bytes were not read: the persist is still a blind write"
         );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// THE WIRING OF THE ERROR: both reload branches that KEEP the live state over a file (epoch
+    /// regression, live-ahead) go through `foreground_adopts_over_unread_writes`, so an engine write the
+    /// live manager never read is said. Reverting either call site to a plain adoption leaves nothing
+    /// said and fails here; a reload that read the generation it already descended from says nothing.
+    #[test]
+    fn both_branches_that_keep_the_live_state_say_the_writes_they_never_read() {
+        // Epoch regression after an engine write the live manager never read.
+        let dir = temp_dir("cas-wiring-regression");
+        let path = dir.join("mls.bin");
+        let mut live_manager = MlsManager::load_or_create("u-cas-wire-r", "d1", None).unwrap();
+        crate::concurrency::foreground_adopts_current_slot("test: the manager read the slot");
+        another_writer_persists(&live_manager, &path);
+        live_manager
+            .create_group("g-cas-wire-regress".to_string())
+            .unwrap();
+        let _ = crate::concurrency::take_unread_report_for_test();
+        let mut live = Some(live_manager);
+        let outcome = reload_into(&mut live, &path, "u-cas-wire-r", "d1", DEV_KEY_B64).unwrap();
+        assert_eq!(outcome, ReloadOutcome::EpochRegression);
+        let said = crate::concurrency::take_unread_report_for_test()
+            .expect("the epoch-regression adoption said the write it never read");
+        assert!(said.contains("over 1 write(s)"), "{said}");
+        assert!(said.contains("epoch regression"), "{said}");
+        std::fs::remove_dir_all(&dir).ok();
+
+        // Live-ahead after an engine write the live manager never read.
+        let dir = temp_dir("cas-wiring-live-ahead");
+        let path = dir.join("mls.bin");
+        let (mut alice, bob, gid) = crate::concurrency::test_support::joined_pair("cas-wire-la");
+        crate::concurrency::foreground_adopts_current_slot("test: the manager read the slot");
+        another_writer_persists(&bob, &path);
+        let frame = alice.send_message(&gid, b"read by the page only").unwrap();
+        let mut bob = bob;
+        bob.process_incoming_message(&gid, &frame).unwrap();
+        let _ = crate::concurrency::take_unread_report_for_test();
+        let mut live = Some(bob);
+        let outcome = reload_into(&mut live, &path, "cas-wire-la-bob", "d1", DEV_KEY_B64).unwrap();
+        assert_eq!(outcome, ReloadOutcome::LiveAhead);
+        let said = crate::concurrency::take_unread_report_for_test()
+            .expect("the live-ahead adoption said the write it never read");
+        assert!(said.contains("over 1 write(s)"), "{said}");
+        assert!(said.contains("live-ahead"), "{said}");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// A LIVE-AHEAD RELOAD OVER A FILE THAT DOES NOT OPEN UNDER THE SESSION KEY is typed back
+    /// (`MLS_RELOAD_UNREADABLE`), as the epoch-regression path types it: refusing and reloading for
+    /// ever was the alternative. Nothing is adopted.
+    #[test]
+    fn a_live_ahead_reload_over_an_unopenable_file_is_typed_unreadable() {
+        let dir = temp_dir("cas-live-ahead-typed");
+        let path = dir.join("mls.bin");
+        let (mut alice, bob, gid) = crate::concurrency::test_support::joined_pair("cas-la-typed");
+        another_writer_persists(&bob, &path);
+        let frame = alice.send_message(&gid, b"read by the page only").unwrap();
+        let mut bob = bob;
+        bob.process_incoming_message(&gid, &frame).unwrap();
+        let mut live = Some(bob);
+        let wrong_key = "BAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=";
+        let refused = reload_into(&mut live, &path, "cas-la-typed-bob", "d1", wrong_key)
+            .expect_err("typed, so the session reopens at the PIN gate");
+        assert!(
+            refused.starts_with(crate::state::MLS_RELOAD_UNREADABLE),
+            "{refused}"
+        );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// A MISSING FILE IS ONE ANSWER ON BOTH PATHS: the plain reload (`NothingOnDisk`) and the refused
+    /// reload's report both adopt the generation without an ERROR, because nothing is on disk to erase.
+    #[test]
+    fn a_missing_file_is_adopted_the_same_way_by_both_reload_paths() {
+        let dir = temp_dir("cas-missing");
+        let path = dir.join("mls.bin");
+        let manager = MlsManager::load_or_create("u-cas-missing", "d1", None).unwrap();
+        let _ = crate::concurrency::take_unread_report_for_test();
+        let erased = report_what_keeping_the_live_state_loses(
+            &manager,
+            &path,
+            "u-cas-missing",
+            "d1",
+            DEV_KEY_B64,
+        );
+        assert_eq!(erased, Ok(None));
+        assert!(crate::concurrency::take_unread_report_for_test().is_none());
+        let mut live = Some(manager);
+        let outcome = reload_into(&mut live, &path, "u-cas-missing", "d1", DEV_KEY_B64).unwrap();
+        assert_eq!(outcome, ReloadOutcome::NothingOnDisk);
+        assert!(crate::concurrency::take_unread_report_for_test().is_none());
         std::fs::remove_dir_all(&dir).ok();
     }
 
