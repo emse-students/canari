@@ -16,6 +16,13 @@
 -- message names the setting. Core creates the row at boot, so on an estate that runs the services
 -- together this never fires; it is the loud answer for the one that does not.
 --
+-- TIME ZONES. "createdAt" of channel_messages and post_notifications is `timestamp WITHOUT time zone`, written
+-- as UTC; "expiresAt" is timestamptz. A bare `createdAt + interval` cast to timestamptz would read the
+-- DEPLOY'S psql session zone and shift every expiry, and `timestamptz + days` adds calendar days in the
+-- session zone (a DST hour). So the arithmetic is done on the UTC wall clock and converted back with
+-- AT TIME ZONE 'UTC': the same instant under any session TimeZone. The tombstone's "deletedAt" is
+-- timestamptz and is brought to the UTC wall clock first for the same reason.
+--
 -- ADDITIVE AND SCHEMA-ONLY (so the local replay may run it): nullable columns, three indexes,
 -- three plpgsql functions, three triggers. No row is read or rewritten here; the existing rows are
 -- backfilled by migration 263 (held), which then makes the columns NOT NULL. Between the two, a
@@ -60,7 +67,7 @@ BEGIN
   IF days IS NULL OR days < 1 THEN
     RAISE EXCEPTION 'retention: platform_config.retention_channel_message_days is missing or unusable (%), refusing a salon message that would never expire', days;
   END IF;
-  NEW."expiresAt" := COALESCE(NEW."createdAt", now()) + make_interval(days => days);
+  NEW."expiresAt" := (COALESCE(NEW."createdAt", now() AT TIME ZONE 'UTC') + make_interval(days => days)) AT TIME ZONE 'UTC';
   RETURN NEW;
 END
 $fn$;
@@ -74,7 +81,7 @@ BEGIN
   IF days IS NULL OR days < 1 THEN
     RAISE EXCEPTION 'retention: platform_config.retention_channel_tombstone_days is missing or unusable (%), refusing a tombstone that would never expire', days;
   END IF;
-  NEW."expiresAt" := COALESCE(NEW."deletedAt", now()) + make_interval(days => days);
+  NEW."expiresAt" := (COALESCE(NEW."deletedAt" AT TIME ZONE 'UTC', now() AT TIME ZONE 'UTC') + make_interval(days => days)) AT TIME ZONE 'UTC';
   RETURN NEW;
 END
 $fn$;
@@ -88,7 +95,7 @@ BEGIN
   IF days IS NULL OR days < 1 THEN
     RAISE EXCEPTION 'retention: platform_config.retention_notification_days is missing or unusable (%), refusing a notification that would never expire', days;
   END IF;
-  NEW."expiresAt" := COALESCE(NEW."createdAt", now()) + make_interval(days => days);
+  NEW."expiresAt" := (COALESCE(NEW."createdAt", now() AT TIME ZONE 'UTC') + make_interval(days => days)) AT TIME ZONE 'UTC';
   RETURN NEW;
 END
 $fn$;

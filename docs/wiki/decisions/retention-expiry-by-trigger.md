@@ -49,6 +49,19 @@ rows the table still holds.
 The privacy policy renders all three from `/api/version` (`retention.channelMessageDays`,
 `channelTombstoneDays`, `notificationDays`), through the same `durationLabel` as the other four.
 
+## Two consequences, stated
+
+- **Under the stamp model, raising a window no longer extends rows already stored.** A raised duration is
+  for new rows only (the owner's rule, now structural): a message stamped at 365 days still goes at 365 even
+  if the setting is later raised to 730.
+- **A missing `platform_config` row 1 rolls back the PARENT write, not just the stamped row.** The trigger
+  raises inside the statement's transaction, so a moderation act, a post or a comment that also writes a
+  notification fails whole and stores nothing (a retry is safe). Core creates the row at boot, so this is the
+  loud answer for an estate where it did not.
+- **Time zones.** The two `"createdAt"` columns are `timestamp without time zone` (UTC wall clock), the
+  `expiresAt` column is `timestamptz`; the triggers and the backfill add the days on the UTC wall clock and
+  convert with `AT TIME ZONE 'UTC'`, so no session `TimeZone` (the deploy's psql included) shifts an expiry.
+
 ## What is proven, and where
 
 `apps/social-service/src/migrations/262_retention_expires_at.integration.spec.ts` (real PostgreSQL, run and

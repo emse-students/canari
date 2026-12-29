@@ -42,10 +42,15 @@ maybe('migrations 262 and 263: expiresAt is stamped by a trigger, against Postgr
     return [res.rows, res.rowCount ?? 0];
   };
 
+  /** The stamped instant in ms since the epoch, read without any session time zone. */
   const expiry = async (table: string, id: string): Promise<number> =>
-    Date.parse(
-      (await client.query(`SELECT "expiresAt"::text AS e FROM ${table} WHERE id = $1`, [id]))
-        .rows[0].e
+    Number(
+      (
+        await client.query(
+          `SELECT (extract(epoch FROM "expiresAt") * 1000)::bigint AS e FROM ${table} WHERE id = $1`,
+          [id]
+        )
+      ).rows[0].e
     );
 
   const setDays = (channel: number, tomb: number, notif: number) =>
@@ -72,17 +77,20 @@ maybe('migrations 262 and 263: expiresAt is stamped by a trigger, against Postgr
     await client.connect();
     await client.query(`CREATE SCHEMA ${schema}`);
     await client.query(`SET search_path TO ${schema}`);
+    await client.query(`SET TimeZone = 'UTC'`);
     await client.query(
       `CREATE TABLE platform_config (id int PRIMARY KEY,
          retention_channel_message_days integer, retention_channel_tombstone_days integer,
          retention_notification_days integer);
        INSERT INTO platform_config VALUES (1, 365, 30, 90);
+       -- The REAL column types (baseline.sql): "createdAt" is timestamp WITHOUT time zone on the salon
+       -- messages and the notifications, "deletedAt" is timestamptz on the tombstones.
        CREATE TABLE channel_messages (id text PRIMARY KEY,
-         "createdAt" timestamptz NOT NULL DEFAULT now(), pinned boolean NOT NULL DEFAULT false);
+         "createdAt" timestamp without time zone NOT NULL DEFAULT now(), pinned boolean NOT NULL DEFAULT false);
        CREATE TABLE channel_message_client_tombstones (id text PRIMARY KEY,
          "deletedAt" timestamptz NOT NULL DEFAULT now());
        CREATE TABLE post_notifications (id text PRIMARY KEY,
-         "createdAt" timestamptz NOT NULL DEFAULT now());`
+         "createdAt" timestamp without time zone NOT NULL DEFAULT now());`
     );
     // Rows that predate the triggers: what the backfill must stamp with the OLD constants.
     await client.query(
@@ -113,6 +121,8 @@ maybe('migrations 262 and 263: expiresAt is stamped by a trigger, against Postgr
   });
 
   it('an insert is stamped from the setting in force at that insert, per table', async () => {
+    // Under a session zone with a DST change inside the 400 days: the stamp must be the UTC instant.
+    await client.query(`SET TimeZone = 'Europe/Paris'`);
     await setDays(400, 20, 60);
     await insertMessage('m-400');
     await client.query(
@@ -123,6 +133,7 @@ maybe('migrations 262 and 263: expiresAt is stamped by a trigger, against Postgr
     expect(await expiry('channel_messages', 'm-400')).toBe(plus(CREATED, 400));
     expect(await expiry('channel_message_client_tombstones', 't-20')).toBe(plus(CREATED, 20));
     expect(await expiry('post_notifications', 'n-60')).toBe(plus(CREATED, 60));
+    await client.query(`SET TimeZone = 'UTC'`);
   });
 
   it('changing the setting later moves NO stored row: a lowered or raised duration is for new rows', async () => {
@@ -172,7 +183,10 @@ maybe('migrations 262 and 263: expiresAt is stamped by a trigger, against Postgr
 
   it('migration 263 backfills with the OLD constants (never the current setting), then NOT NULL; a replay is a no-op', async () => {
     await setDays(999, 999, 999);
+    // The deploy's psql session zone must shift nothing: createdAt is a UTC wall clock.
+    await client.query(`SET TimeZone = 'Europe/Paris'`);
     await client.query(BACKFILL);
+    await client.query(`SET TimeZone = 'UTC'`);
 
     expect(await expiry('channel_messages', 'legacy-msg')).toBe(plus(CREATED, 365));
     expect(await expiry('channel_message_client_tombstones', 'legacy-tomb')).toBe(

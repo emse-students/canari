@@ -157,6 +157,13 @@ const ALLOWED = [
 
 /** @returns {{kind: 'schema'|'other', reason: string}} */
 export function classify(sql) {
+  // A trigger function is only DEFINED by its CREATE, but it RUNS on every later write, so it is replay-safe
+  // only when its body cannot change data other than the row it stamps. A dollar-quoted body naming a data-
+  // changing or dynamic statement is never replayed, whatever the statement around it looks like.
+  for (const m of sql.matchAll(/\$([A-Za-z_0-9]*)\$([\s\S]*?)\$\1\$/g)) {
+    const hit = m[2].match(/\b(DELETE|UPDATE|INSERT|TRUNCATE|EXECUTE|DROP)\b/i);
+    if (hit) return { kind: 'other', reason: `a function body names ${hit[1].toUpperCase()}, not schema-only` };
+  }
   const list = statements(sql);
   if (list === null) return { kind: 'other', reason: 'unreadable (an E-string, a backslash, or an unterminated quote or dollar quote)' };
   if (list.length === 0) return { kind: 'other', reason: 'no statement' };
