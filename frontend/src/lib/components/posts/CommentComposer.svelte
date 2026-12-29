@@ -25,6 +25,8 @@
   import { COMMENT_MAX_LENGTH } from '$lib/posts/api';
   import type { PreparedPicture } from '$lib/posts/commentPicture';
   import { ANONYMOUS_POST_IDENTITY } from '$lib/posts/postComposerDraft';
+  import { loadCommentPicture, saveCommentPicture } from '$lib/posts/composerMediaStore';
+  import { getSavedUserId } from '$lib/stores/user';
   import {
     clearPostCommentDraft,
     loadPostCommentDraft,
@@ -290,10 +292,49 @@
       if (draft.parentId) onRestoreReply?.(draft.parentId);
     }
     draftReady = true;
+    void restorePicture();
 
     return () => {
       gifAbort?.abort();
     };
+  });
+
+  /** The device copy of the picture was read: only then may an empty state delete it. */
+  let pictureRead = $state(false);
+
+  /**
+   * Brings back the picture kept for this post (GIF or image) when the box has none: a killed app
+   * or a reload cost the member the text never, and now not the picture either. A picture picked
+   * while the read was running wins (an older copy never overwrites a newer pick).
+   */
+  async function restorePicture() {
+    const userId = getSavedUserId();
+    if (!userId) return;
+    const copy = await loadCommentPicture(userId, postId);
+    if (copy === null) {
+      Log.d('CommentComposer', 'picture copy unreadable - left untouched');
+      return;
+    }
+    if (copy && !pendingPicture) {
+      Log.d(
+        'CommentComposer',
+        `picture restored on ${postId.slice(0, 8)} (${copy.file.size} bytes)`
+      );
+      pendingPicture = copy;
+      pendingPreviewUrl = URL.createObjectURL(copy.file);
+    } else if (copy) {
+      Log.d('CommentComposer', 'picture copy ignored: the member picked another meanwhile');
+    }
+    pictureRead = true;
+  }
+
+  /** The attached picture follows the text's rule: kept on the device, forgotten when gone. */
+  $effect(() => {
+    const picture = pendingPicture;
+    if (!pictureRead) return;
+    const userId = getSavedUserId();
+    if (!userId) return;
+    void saveCommentPicture(userId, postId, picture);
   });
 
   /** Every change is kept; an empty box forgets the draft (the module clears on empty text). */
