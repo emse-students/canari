@@ -104,6 +104,8 @@ function mls(overrides: Record<string, unknown> = {}) {
     releaseAddLock: vi.fn(async () => {}),
     // The tree the Add reads first (`addDevicesRebuildingOnRace`): nobody invited holds a leaf yet.
     getConversationKind: async () => ({ state: 'absent' as const }),
+    // A direct Add asks which peer packages lack the kind capability before staging anything.
+    deviceKeyPackagesLackingKind: vi.fn(async () => [] as string[]),
     getGroupMemberIdentities: vi.fn(async () => [] as string[]),
     // The Add reads its tree under the MLS lock (`readConfirmedTree`).
     runUnderMlsLock: vi.fn((fn: () => Promise<unknown>) => fn()),

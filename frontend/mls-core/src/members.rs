@@ -725,7 +725,11 @@ impl MlsManager {
             crate::conversation_kind::read_conversation_kind(group.extensions()),
             crate::conversation_kind::ConversationKindReading::Absent
         );
-        log::debug!("stage_add: group_is_marked={group_is_marked}"); // log-safe: a boolean
+        if group_is_marked {
+            log::debug!("stage_add: the group is marked, KeyPackages are judged on the capability");
+        } else {
+            log::debug!("stage_add: the group is unmarked, no capability judgement");
+        }
         for (idx, kp_bytes) in key_packages_bytes.iter().enumerate() {
             let kp = match KeyPackageIn::tls_deserialize(&mut &kp_bytes[..]) {
                 Ok(kp_in) => match kp_in.validate(self.provider.crypto(), ProtocolVersion::Mls10) {

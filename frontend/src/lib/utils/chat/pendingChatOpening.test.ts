@@ -65,6 +65,8 @@ function chatPage(signedIn = ME) {
     acquireAddLock: vi.fn(async () => true),
     acquireAddLockAnswer: vi.fn(async () => 'taken'),
     releaseAddLock: vi.fn(async () => {}),
+    // A direct Add asks which peer packages lack the kind capability before staging anything.
+    deviceKeyPackagesLackingKind: vi.fn(async () => [] as string[]),
     getGroupMemberIdentities: vi.fn(async () => [] as string[]),
     runUnderMlsLock: vi.fn((fn: () => Promise<unknown>) => fn()),
     // The epoch a confirmed reading carries (`readConfirmedTree`).
