@@ -91,7 +91,7 @@ questions the first draft of this page left open, the same day.
 10. **Encrypted groups (MLS): ALL MEMBERS ARE EQUAL.** *"A quoi sert un role d'admin dans les groupes ?
     Les communautes oui, les groupes, tout le monde est a egalite non ?"* The unread `role` column of
     `dm_group_members` and its misleading comment go; removing a member stays open to every member.
-    The entity maps it inert (never selected, inserted or updated); [a held migration drops the column](backlog.d/held-migrations-and-dead-schema.md#p3---dm_group_membersrole-promises-group-admins-that-do-not-exist-a-held-migration).
+    The entity no longer maps it; the column and its enum type are dropped one release later (rollback floor: the first release without the mapping).
 11. **The writer of an association's post is visible to its moderators** (the platform admin, the
     BDE in scope), as an association comment's already is; **the raw `authorId` of `/posts/hidden` is
     closed.** Built 2026-11-17: one rule serves it everywhere, `/posts/hidden` included (P8); the
@@ -389,13 +389,13 @@ delete `SS/channels/channel.service.ts` with `SS/channels/moderation-grant.ts`, 
 | Read | no | no | yes, on their device | no |
 | Add someone | no, explicitly | no | yes | no |
 | Remove someone | no | no | yes, anyone (decision 10) | no |
-| Group admin role | - | - | **none, all members equal** (today: an unread `role` column says otherwise) [MLS] | - |
+| Group admin role | - | - | **none, all members equal** (the unread `role` column is unmapped, its drop follows a release later) | - |
 | Report a message | does not exist | - | - | - |
 | Block (refuses an add, a call, a 1-to-1) | - | - | yes | - |
 
 `assertCallerMayMutateMembership` (`CD/controllers/members.controller.ts`, "A PLATFORM GLOBAL ADMIN IS
-NOT EXEMPT"). The `role` column is mapped inert by `CD/entities/group-member.entity.ts` (the writer in
-`CD/utils/group-membership.ts` is gone too); only the column itself remains, for the held DROP.
+NOT EXEMPT"). `CD/entities/group-member.entity.ts` maps no `role` column and `CD/utils/group-membership.ts` writes none;
+the column and its enum type are dropped one release later (rollback floor: the first release without the mapping).
 
 ### Reports - which queue, and what follows
 
@@ -455,7 +455,7 @@ moderation read (`allowHidden` passes it, `SS/posts/post-openable.ts`). Unchange
 | `NOTICE` | built 2026-12-06, the bio erasure's included | [the notice](moderation-and-blocking.md#the-notice-of-a-moderation-act-decision-14-built-2026-12-06), [the bio's](moderation-and-blocking.md#the-person-is-told-of-an-erased-bio-decision-16-built-2026-12-06) | `1.9.0` |
 | `BIO` | built, recorded and told; no peer reads the row | [the reading, closed 2026-12-12](decisions/2026-12-12/readings-the-owner-counts-as-done.md), [journal](moderation-and-blocking.md#the-moderation-journal-decision-13) | `1.8.4` |
 | `SUSPEND` | built 2026-12-22: the platform admin suspends, in Canari only | [the suspension](services/account-suspension.md) | `1.10.2` |
-| `MLS` | an unread `role` column promises group admins | [drop the column (held migration)](backlog.d/held-migrations-and-dead-schema.md#p3---dm_group_membersrole-promises-group-admins-that-do-not-exist-a-held-migration) | `1.9.0` |
+| `MLS` | built: no entity maps the `role` column; its drop is a held migration one release later | [backlog](backlog.d/held-migrations-and-dead-schema.md) | `1.12.6` |
 
 The P1 entries and the grid spec they are proven by go first, in `1.8.0` (the plan's order: P1 first);
 the rest are the newest entries of the backlog and take `1.9.0` under the owner's order of 2026-11-11

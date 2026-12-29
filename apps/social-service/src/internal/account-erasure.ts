@@ -74,9 +74,13 @@ export const ACCOUNT_ERASURE_COVERAGE: Record<string, ErasureDisposition> = {
   'post_told.recipientId': { action: 'delete' },
   'user_follow_notices.followedUserId': { action: 'delete' },
   'association_follows.followerUserId': { action: 'delete' },
-  // The old per-association mute (migration 080), read by nothing since migration 143 copied it
-  // into `account_bells` - deleted until its held drop.
-  'association_push_mutes.userId': { action: 'delete' },
+  // The old per-association mute (migration 080): read, written and erased by NO code since stage one of
+  // its drop (a statement naming it would fail on the image after the held drop). The rows of an account
+  // erased in between stay until that drop destroys the table; they name an association and an id, no content.
+  'association_push_mutes.userId': {
+    action: 'kept',
+    reason: 'legacy mute table nothing reads or writes; the held drop destroys every row',
+  },
   // The reader's bells (migration 142), and every reader's bell ON this person: the second names
   // the erased account as a `user` target, and would otherwise outlive it.
   'account_bells.userId': { action: 'delete' },
@@ -873,7 +877,6 @@ export const ERASURE_ROW_STATEMENTS: readonly ErasureStatement[] = [
     label: 'association_follows',
     sql: `DELETE FROM association_follows WHERE "followerUserId" = $1`,
   },
-  { label: 'push_mutes', sql: `DELETE FROM association_push_mutes WHERE "userId" = $1` },
   // Every bell naming the account, as reader or as target. No `"targetKind" = 'user'` term: the
   // other kind's target is an association uuid, never an account id, and the term would leave a row
   // whose kind the erasure cannot vouch for.
@@ -1389,7 +1392,6 @@ export const ERASURE_ASSOCIATION_LOCK_SQL = `SELECT a.id FROM associations a
     SELECT id::text FROM associations WHERE "createdBy" = $1
     UNION SELECT "associationId"::text FROM association_members WHERE "userId" = $1
     UNION SELECT association_id::text FROM association_role_history WHERE user_id = $1
-    UNION SELECT "associationId"::text FROM association_push_mutes WHERE "userId" = $1
     UNION SELECT "targetId" FROM account_bells WHERE "userId" = $1 AND "targetKind" = 'association'
     UNION SELECT "associationId"::text FROM association_calendar_events
            WHERE "createdBy" = $1 OR "validatedBy" = $1 OR "rejectedBy" = $1

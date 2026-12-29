@@ -23,3 +23,6 @@ approval line is merged BEFORE the release that carries the drop, which must not
    (production read 2026-12-27).
 4. In the migration's pull request: the CHECK predicate of `tools/dev-seed/seed.test.ts` removed, an integration step in `ci.yml` (model:
    `live-replays-mode-drop-migration.integration.spec.ts`), and this entry deleted.
+
+**Re-checked 2026-12-29:** `prod-released` is still `v1.12.4`, which maps the column (`platform-config.entity.ts`), so
+`migration-drop-column.test.mjs` would fail a drop today. Nothing here is buildable before the stable carrying stage one.

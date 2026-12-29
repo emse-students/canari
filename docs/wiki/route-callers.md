@@ -107,7 +107,7 @@ deleted in the pull request that added this gate, with its service code, its tes
 | `POST /api/channels/roles`                                                                    | the client stopped offering it 2026-08-20                                      | `ChannelService.createRole` went; the grant bound stays pinned through `setRoleBasePermission` and the assignment specs       |
 | `POST /api/media/internal/promote-public`                                                     | a one-off repair of group avatars (2026-10-02)                                 | the repair is done                                                                                                            |
 | `GET /api/forms/:id/submission`                                                               | builds before `1.8.0`                                                          | `getSubmission` went; the legacy row is closed                                                                                |
-| `GET /api/associations/categories`                                                            | builds older than the per-map carte zones                                      | dropping `association_categories` is a held migration, planned in `held-migrations-and-dead-schema`                           |
+| `GET /api/associations/categories`                                                            | builds older than the per-map carte zones                                      | dropped with held social migration `264`  |
 
 `PUT /api/associations/:id/lydia-business-key` is **not served** on `main` (the paste routes left with
 #4256): the Lydia admin-token chantier adds its own route and its own caller, and the gate holds it to one.
