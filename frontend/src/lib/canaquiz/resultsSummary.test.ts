@@ -12,6 +12,8 @@ const labels: SummaryLabels = {
   correct: (n) => `${n} correct`,
   typedHidden: (n) => `${n} typed hidden`,
   sliderRight: (v, margin) => `right ${v} +-${margin}`,
+  scaleAverage: (a) => `average ${a}`,
+  nps: (n) => `nps ${n.score}`,
   points: (n) => `${n} pts`,
   hiddenName: 'Hidden name',
 };
@@ -50,6 +52,43 @@ describe('summaryLines', () => {
     expect(text).toContain('Q1 - Capital?');
     expect(text).toContain('Paris (1)');
     expect(text).toContain('2 typed hidden');
+  });
+
+  it('prints a scale as its mean, its net promoter score and one line per value', () => {
+    const scale = {
+      questions: [
+        {
+          index: 0,
+          question: {
+            kind: 'scale',
+            prompt: 'Recommend?',
+            points: 0,
+            timeLimitSec: 20,
+            min: 0,
+            max: 2,
+          },
+          reveal: {
+            index: 0,
+            kind: 'scale',
+            scored: false,
+            correct: null,
+            counts: [1, 0, 2],
+            answered: 3,
+            correctCount: 0,
+            average: 1.3,
+            nps: { promoters: 2, passives: 0, detractors: 1, score: 33 },
+          },
+        },
+      ],
+      ranking: [],
+      othersCount: 0,
+      hiddenPlayers: 0,
+      playerCount: 3,
+    } as unknown as GameResults;
+    const lines = summaryLines(scale, labels).map((l) => l.text);
+    expect(lines).toEqual(
+      expect.arrayContaining(['average 1.3', 'nps 33', '0: 1', '1: 0', '2: 2'])
+    );
   });
 
   it('prints an ordering as the right order, each rank with how many placed it right', () => {

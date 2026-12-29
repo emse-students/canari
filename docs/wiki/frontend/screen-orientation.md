@@ -218,6 +218,7 @@ screen recording; the script reads which side of the screen is lit):
 | first cut: visual-state callback posted at the resize | 8 | 2 | 340 ms, 600 ms |
 | second cut: the page's SHAPE, then the frame | 16 | 0 | - (the old picture held 304-371 ms, then the turn) |
 | this mechanism: the page's SIZE, then the frame, rotation required | 16 | 0 | - (the old picture held 268-368 ms, then the turn) |
+| `1.12.5-alpha.2`, forced over adb, JavaScript bridge `canariTurn` | 20 | 0 | - (the page at the new size after a median 288.5 ms, 267-328; its frame ready after a median 422.5 ms, 365-474; read 2026-12-29, the baseline a port must not lengthen) |
 
 **The cause, on both engines: the web view's content is its last frame until the web process
 commits one at the new size.** Android logged the window ready 43-53 ms after the configuration

@@ -64,6 +64,7 @@ check(!/ANDROID_KEY|APPLE_|CERTIFICATE|SIGNING_IDENTITY/.test(code), 'it reads n
 const tauriSecrets = [...new Set(code.match(/secrets\.TAURI_[A-Z_]+/g) || [])].sort().join(',');
 check(tauriSecrets === 'secrets.TAURI_SIGNING_PRIVATE_KEY,secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD', 'the only Tauri secrets are the updater key and its password', `it reads Tauri secrets '${tauriSecrets}'`);
 check(/desktop-updater-preflight\.sh/.test(code), 'the updater key pair is asserted before the build', 'the build runs without asserting the updater key pair');
+check(/SIGNER_CMD: bun --cwd frontend tauri signer sign/.test(code) && /TAURI_SIGNING_PRIVATE_KEY_PASSWORD/.test(code.split('Build the desktop bundles')[0]), 'the preflight test-signs with the key AND its password', 'the preflight no longer test-signs: a wrong password only shows after the build');
 check(/--config src-tauri\/tauri\.updater\.conf\.json/.test(code), 'the desktop build turns the updater artefacts on', 'the desktop build does not create updater artefacts');
 check(/bundles: dmg,app/.test(code), 'macOS builds the app bundle (the updater archive needs it)', 'macOS lost the app bundle: no updater archive');
 check(!/ref: main$/m.test(code), 'it never checks out main by name', 'it checks out main by name');

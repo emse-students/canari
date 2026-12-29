@@ -25,6 +25,9 @@ const CONFIG: PlatformConfig = {
   retentionLiveReplayDays: 3,
   retentionChatReelDays: 30,
   retentionIdleFileDays: 90,
+  retentionChannelMessageDays: 365,
+  retentionChannelTombstoneDays: 30,
+  retentionNotificationDays: 90,
 };
 
 describe('changedOwnedFields', () => {

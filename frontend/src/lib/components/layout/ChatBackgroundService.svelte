@@ -17,6 +17,8 @@
     readNotepadForMove,
     runNotepadMigration,
   } from '$lib/utils/chat/notepadMigration';
+  import { answerCopyStore } from '$lib/forms/answerCopyStore';
+  import { drainAnswerCopies, onAnswerCopyQueued } from '$lib/forms/answerCopy';
   import { findSelfConversation } from '$lib/utils/chat/conversations';
   import { getTabLeadership } from '$lib/mls-client/tabLeader';
   /**
@@ -762,6 +764,60 @@
         })
         .finally(() => {
           notepadRun = null;
+        });
+    });
+  });
+
+  // AN ANONYMOUS FORM'S ANSWER COPY REACHES "MES NOTES" (`forms/answerCopy.ts`): the copies the fill
+  // page sealed into the device outbox are posted from the leader tab only, once the conversations
+  // are drawn, whenever "Mes notes" appears here and whenever a copy is queued (this tab or another:
+  // `onAnswerCopyQueued`). A pass in flight is never doubled: a trigger meanwhile asks for one more
+  // pass after it, so a copy queued during a pass is not missed.
+  let answerCopyRun: Promise<unknown> | null = null;
+  let answerCopyAgain = false;
+  let answerCopyTick = $state(0);
+  $effect(() => onAnswerCopyQueued(() => (answerCopyTick += 1)));
+  // An undecided tab that becomes the leader drains what is waiting (the role is not reactive).
+  $effect(() => onLeaderTabChanged(() => (answerCopyTick += 1)));
+  $effect(() => {
+    const accountId = globalSession.userId;
+    if (!globalSession.isLoggedIn || !accountId || !globalConvs.conversationSourcesSettled) return;
+    void selfConversationKey;
+    void answerCopyTick;
+    untrack(() => {
+      // The leader only: an UNDECIDED tab does not drain (it may turn out a follower).
+      if (getTabLeadership() !== 'leader') return;
+      if (answerCopyRun) {
+        answerCopyAgain = true;
+        return;
+      }
+      // BOUND at the start: this account and this key, whatever the session becomes meanwhile.
+      const deviceKeyB64 = globalSession.deviceKeyB64;
+      if (!deviceKeyB64) return;
+      answerCopyRun = drainAnswerCopies({
+        store: answerCopyStore(accountId),
+        deviceKeyB64,
+        isCurrent: () =>
+          globalSession.userId === accountId && globalSession.deviceKeyB64 === deviceKeyB64,
+        ensureSelfConversation: async () => {
+          const outcome = await globalConvs.openSelfConversation(convCtx(), { silent: true });
+          if (!outcome.ok) return { waiting: outcome.reason };
+          return outcome.key ? { key: outcome.key } : { waiting: 'no conversation key answered' };
+        },
+        heldAs: (messageId) => globalMessaging.heldAs(messageId, msgCtx()),
+        send: async (text, key, messageId) =>
+          (await globalMessaging.sendTextTo(text, key, msgCtx(), messageId)).outcome,
+        log: appendLog,
+      })
+        .then((outcome) => {
+          if (outcome !== 'empty') appendLog(`[FORM-ANSWER-COPY] pass ended: ${outcome}`);
+        })
+        .finally(() => {
+          answerCopyRun = null;
+          if (answerCopyAgain) {
+            answerCopyAgain = false;
+            answerCopyTick += 1;
+          }
         });
     });
   });

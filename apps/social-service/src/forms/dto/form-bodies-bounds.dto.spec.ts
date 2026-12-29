@@ -9,7 +9,7 @@ import {
   FORM_PAYMENT_METHODS_BODY_MAX,
   FormItemDto,
 } from './form.dto';
-import { FORM_MAX_QUESTIONS, GRID_MAX_ROWS } from '../answer-bounds';
+import { ANSWER_MAX_SELECTIONS, FORM_MAX_QUESTIONS, GRID_MAX_ROWS } from '../answer-bounds';
 import { SUPPORTED_QUESTION_TYPES } from './question-types';
 
 /**
@@ -70,11 +70,15 @@ describe('form definition body ceilings', () => {
     );
   });
 
-  it('every ceiling leaves the service its typed refusal for the first form over the product rule', () => {
+  it('questions and rows keep the service its typed refusal for the first form over the product rule', () => {
     expect(FORM_ITEMS_BODY_MAX).toBeGreaterThan(FORM_MAX_QUESTIONS);
     expect(FORM_ITEM_ROWS_BODY_MAX).toBeGreaterThan(GRID_MAX_ROWS);
     expect(
       failed(CreateFormDto, form({ items: many(FORM_MAX_QUESTIONS + 1, () => item()) }))
     ).toEqual([]);
+  });
+
+  it('options keep a 50-tick multi-select able to exist', () => {
+    expect(FORM_ITEM_OPTIONS_BODY_MAX).toBeGreaterThan(ANSWER_MAX_SELECTIONS);
   });
 });
