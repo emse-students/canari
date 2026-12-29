@@ -114,7 +114,7 @@ describe('ChannelService.listKeyGroupReads', () => {
       revokedLeaves: null,
       revokedLeavesTooLarge: false,
     });
-    expect(String(warn.mock.calls.at(-1)?.[0])).toContain('revocation listing');
+    expect(String(warn.mock.calls[warn.mock.calls.length - 1][0])).toContain('revocation listing');
   });
 
   it('reads a repeated id once and answers no more than the bound', async () => {
