@@ -2165,7 +2165,7 @@ async function clearAuthUnderway(
   // during the sign-out announces nothing (`notifySessionExpired` is gated on a saved user). The one
   // path that could put the identity BACK - `_doRefresh` restoring it from a token's `sub` - is shut
   // by `_signOutGeneration` above: no refresh is sent now, and none in flight applies its answer.
-  clearUserLocally({ keepOwedMail: options.keepOwedMail });
+  const nameCopiesForgotten = clearUserLocally({ keepOwedMail: options.keepOwedMail });
   _accessToken = null;
   setAvatarToken(null);
   noteSessionAnswered(null);
@@ -2198,6 +2198,10 @@ async function clearAuthUnderway(
   void endMailOnSignOut('signed out', leavingUserId, undefined, {
     keepOwedMail: options.keepOwedMail,
   });
+  // The native name copies' removal (salon names included) is part of the sign-out: awaited, never
+  // rejecting, its failures said by `clearUserLocally`. Rust's own sign-out removes the salon copy
+  // whatever this does (`end_push_registration`).
+  await nameCopiesForgotten;
   if (!options.revokeServerSession) {
     alog('clear✓ local only - the shared cookie and credential are left to the tab that owns them');
     return;

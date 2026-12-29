@@ -294,7 +294,7 @@ pub(crate) enum Holding {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum AtSignOut {
     /// Bound to the account that signed out, and removed with it: the extension's push credential
-    /// (`end_push_registration_files`).
+    /// and the sealed salon names (both by `end_push_registration_files`).
     Removed,
     /// Kept by a sign-out: the device's identity and caches, and data held nowhere else that the
     /// same account needs again at its next sign-in (the seed mirror is the iPhone's ONLY copy of
@@ -314,7 +314,7 @@ pub(crate) const OURS_STEMS: [(&str, Holding, AtSignOut); 19] = [
     ("display_names", Holding::Mirror, AtSignOut::Kept),
     ("conversation_nicknames", Holding::Mirror, AtSignOut::Kept),
     ("group_names", Holding::Mirror, AtSignOut::Kept),
-    ("channel_names", Holding::Mirror, AtSignOut::Kept),
+    ("channel_names", Holding::Mirror, AtSignOut::Removed),
     ("seen_posts", Holding::Mirror, AtSignOut::Kept),
     ("share_epoch", Holding::Mirror, AtSignOut::Kept),
     ("app_in_foreground", Holding::Mirror, AtSignOut::Kept),
@@ -1639,14 +1639,18 @@ mod tests {
     }
 
     #[test]
-    fn only_the_push_credential_is_removed_by_a_sign_out() {
+    fn only_the_push_credential_and_the_salon_names_are_removed_by_a_sign_out() {
         let removed: Vec<&str> = OURS_STEMS
             .iter()
             .chain(OURS_PREFIXES.iter())
             .filter(|(_, _, at)| *at == AtSignOut::Removed)
             .map(|(name, _, _)| *name)
             .collect();
-        assert_eq!(removed, vec!["push_secret"]);
+        assert_eq!(removed, vec!["push_secret", "channel_names"]);
+        assert_eq!(
+            at_sign_out(OsStr::new("channel_names.json")),
+            Some(AtSignOut::Removed)
+        );
         assert_eq!(
             at_sign_out(OsStr::new("push_secret.txt")),
             Some(AtSignOut::Removed)

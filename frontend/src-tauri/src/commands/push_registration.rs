@@ -136,6 +136,18 @@ fn end_push_registration_files_then(
             &mut failures,
         );
     }
+    // The salon names the native push title is composed from (`channel_names.json`, sealed, owner
+    // tagged) are the leaving account's too: removed HERE, by Rust, whatever the WebView managed
+    // before it was killed, and without knowing the account (a sign-out names none). The WebView's
+    // `forget_channel_names` is the same removal, account-checked, that runs first when it can.
+    for dir in std::iter::once(data_dir).chain(extension_dir) {
+        for name in [
+            crate::commands::channel_names::CHANNEL_NAMES_FILE,
+            crate::commands::channel_names::CHANNEL_NAMES_TMP_FILE,
+        ] {
+            crate::commands::storage::remove_entry(&dir.join(name), &mut removed, &mut failures);
+        }
+    }
     if let Some(dir) = extension_dir {
         // The extension's secret. NOT its context: the strip above made that copy the stripped
         // file, inside the context lock - removing it here, after the lock, deleted the copy of a
@@ -615,9 +627,24 @@ mod tests {
         std::fs::write(app.join(seen), "{}").unwrap();
         std::fs::write(group.join(seen), "{}").unwrap();
 
+        // And the sealed salon names, the scratch file of a write cut short included.
+        let names = crate::commands::channel_names::CHANNEL_NAMES_FILE;
+        let names_tmp = crate::commands::channel_names::CHANNEL_NAMES_TMP_FILE;
+        for d in [&app, &group] {
+            std::fs::write(d.join(names), "{}").unwrap();
+            std::fs::write(d.join(names_tmp), "{}").unwrap();
+        }
+
         end_push_registration_files(&app, Some(&group)).unwrap();
         assert!(!app.join(seen).exists());
         assert!(!group.join(seen).exists());
+        for d in [&app, &group] {
+            assert!(
+                !d.join(names).exists(),
+                "channel_names.json outlived the sign-out"
+            );
+            assert!(!d.join(names_tmp).exists());
+        }
 
         assert!(app.join(SIGNED_OUT_FILE).exists());
         assert!(app.join(DELETION_OWED_FILE).exists());

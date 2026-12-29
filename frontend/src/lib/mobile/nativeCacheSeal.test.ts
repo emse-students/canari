@@ -391,7 +391,7 @@ describe('iOS: every App Group resolver answers the store, never the container r
     );
     expect(rustStems.length).toBe(19);
     expect(rustStems).toContain('channel_keys=mirror=kept');
-    expect(rustStems).toContain('channel_names=mirror=kept');
+    expect(rustStems).toContain('channel_names=mirror=removed');
     expect(rustStems).toContain('graine_seeds=solecopy=kept');
     expect(rustStems).toContain('push_secret=mirror=removed');
     expect(rustPrefixes).toEqual(['assologo_=mirror=kept', 'avatar_=mirror=kept']);
