@@ -250,6 +250,14 @@ export class DevicesController {
    * AND no usable one-time package is left (it COUNTS them, it never takes one). Its package is the
    * static row, a presence answer - elapsed in that one case, so no caller may build a Welcome on
    * it; an adder claims.
+   *
+   * **WITH THE KIND FILTER OPEN (`KEY_PACKAGE_KIND_FILTER_OPEN`) THE PEEK AND THE CLAIM DIFFER ON
+   * PURPOSE.** A claim never hands out a package lacking the marker type (it passes legacy one-time
+   * rows over and refuses a legacy static row with `lacks_conversation_kind`); a peek does not
+   * judge the type and still answers `published` for a device whose only packages are legacy. A peek
+   * is a PRESENCE answer: the device panel must still list, and let its owner revoke, a device that
+   * cannot be added to a marked group yet, and the commit gate reads presence only. Addability is
+   * the claim's question.
    */
   private async resolveKeyPackagePayloadForDevice(
     userId: string,
@@ -355,7 +363,7 @@ export class DevicesController {
       const passes = this.legacyPackageSkips.hit(`${userId}/${deviceId}`);
       if (passes !== null) {
         this.logger.warn(
-          `[KP] ${userId}/${deviceId}: a claim passed over ${legacyPassedOver} one-time package(s) lacking the conversation-kind type (claim #${passes} of this device)`
+          `[KP] ${userId}/${deviceId}: a claim passed over ${legacyPassedOver} one-time package(s) lacking the conversation-kind type (claim #${passes} of this device); the static row is ${kindFilterServes(device.keyPackage, this.kindFilterOpen) ? 'served if still valid' : 'refused (lacks_conversation_kind)'}`
         );
       }
     }
@@ -371,7 +379,14 @@ export class DevicesController {
     // time the device runs dry it is reported afresh. No clock decides it: the count does, and the
     // count a line carries is the serves of THIS episode, so a device that stays empty still shows.
     const episode = `${userId}/${deviceId}`;
-    if (!otkp) {
+    if (!otkp && legacyPassedOver > 0) {
+      // NOT AN EMPTY POOL: it holds packages, all of them legacy, and the line above (said once per
+      // device) already told what the claim did. Counting it as an empty episode would accuse the
+      // wrong cause.
+      this.logger.debug(
+        `[KP] ${episode}: pool holds only legacy packages (${legacyPassedOver} passed over) - the static row decides`
+      );
+    } else if (!otkp) {
       const serves = this.emptyPoolEpisodes.hit(episode);
       if (serves !== null) {
         this.logger.warn(

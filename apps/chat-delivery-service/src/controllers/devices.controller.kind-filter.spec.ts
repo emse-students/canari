@@ -34,6 +34,8 @@ describe('DevicesController - the conversation-kind filter on a claim', () => {
   let staticRow: string;
   let controller: DevicesController;
   let warn: jest.SpyInstance;
+  /** Every builder method the claim called, in order, per SELECT it issued. */
+  let selects: Array<Array<{ method: string; args: unknown[] }>>;
 
   /** A pool that answers the locked SELECT with the first row not named by the `NOT IN` clause. */
   function pool() {
@@ -43,12 +45,15 @@ describe('DevicesController - the conversation-kind filter on a claim', () => {
           getRepository: () => ({
             createQueryBuilder: () => {
               let excluded: string[] = [];
+              const recorded: Array<{ method: string; args: unknown[] }> = [];
+              selects.push(recorded);
               const builder: Record<string, unknown> = new Proxy(
                 {},
                 {
                   get(_t, prop: string) {
                     if (prop === 'andWhere') {
                       return (_sql: string, params?: { passedOver?: string[] }) => {
+                        recorded.push({ method: prop, args: [_sql, params] });
                         if (params?.passedOver) excluded = params.passedOver;
                         return builder;
                       };
@@ -56,7 +61,10 @@ describe('DevicesController - the conversation-kind filter on a claim', () => {
                     if (prop === 'getOne') {
                       return async () => rows.find((r) => !excluded.includes(r.id)) ?? null;
                     }
-                    return () => builder;
+                    return (...args: unknown[]) => {
+                      recorded.push({ method: prop, args });
+                      return builder;
+                    };
                   },
                 }
               );
@@ -119,9 +127,59 @@ describe('DevicesController - the conversation-kind filter on a claim', () => {
   beforeEach(() => {
     rows = [];
     deleted = [];
+    selects = [];
     staticRow = CURRENT;
   });
   afterEach(() => warn?.mockRestore());
+
+  // THE SHUT PATH IS THE OLD ONE, query included: the claim's contract (lock, skip locked rows,
+  // nearest expiry first, one row) must not drift while the filter is added around it.
+  it('SHUT: the claim SELECT is one locked row, nearest expiry first, with no exclusion clause', async () => {
+    rows = [{ id: 'r1', keyPackage: CURRENT }];
+    await build(false);
+    await controller.getDeviceKeyPackage('u1', 'd1');
+    expect(selects).toHaveLength(1);
+    const calls = selects[0];
+    const args = (m: string) => calls.filter((c) => c.method === m).map((c) => c.args);
+    expect(args('setLock')).toEqual([['pessimistic_write']]);
+    expect(args('setOnLocked')).toEqual([['skip_locked']]);
+    expect(args('orderBy')).toEqual([['otkp."notAfter"', 'ASC', 'NULLS LAST']]);
+    expect(args('addOrderBy')).toEqual([['otkp.createdAt', 'ASC']]);
+    expect(args('limit')).toEqual([[1]]);
+    expect(calls.some((c) => c.method === 'andWhere' && String(c.args[0]).includes('NOT IN'))).toBe(
+      false
+    );
+  });
+
+  it('OPEN: a retry after a legacy row excludes it and keeps the same lock, order and limit', async () => {
+    rows = [
+      { id: 'r1', keyPackage: LEGACY },
+      { id: 'r2', keyPackage: CURRENT },
+    ];
+    await build(true);
+    await controller.getDeviceKeyPackage('u1', 'd1');
+    expect(selects).toHaveLength(2);
+    for (const calls of selects) {
+      expect(calls.filter((c) => c.method === 'setLock').map((c) => c.args)).toEqual([
+        ['pessimistic_write'],
+      ]);
+      expect(calls.filter((c) => c.method === 'limit').map((c) => c.args)).toEqual([[1]]);
+    }
+    expect(
+      selects[1].find((c) => c.method === 'andWhere' && String(c.args[0]).includes('NOT IN'))
+        ?.args[1]
+    ).toEqual({ passedOver: ['r1'] });
+  });
+
+  it('OPEN: a pool of legacy rows is not reported as EMPTY, and the line says what the static row does', async () => {
+    rows = [{ id: 'r1', keyPackage: LEGACY }];
+    staticRow = LEGACY;
+    await build(true);
+    await expect(controller.getDeviceKeyPackage('u1', 'd1')).rejects.toBeDefined();
+    const lines = warn.mock.calls.map((c) => String(c[0]));
+    expect(lines.some((l) => l.includes('one-time pool EMPTY'))).toBe(false);
+    expect(lines.some((l) => l.includes('passed over 1') && l.includes('refused'))).toBe(true);
+  });
 
   it('SHUT: serves a legacy one-time package exactly as before, and deletes it', async () => {
     rows = [{ id: 'r1', keyPackage: LEGACY }];

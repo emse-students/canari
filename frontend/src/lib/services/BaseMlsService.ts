@@ -285,7 +285,12 @@ import type {
   ConversationKindReading,
   ConversationKindSpec,
 } from '$lib/mls-client/conversationKind';
-import { deviceIdOfLeaf, treeIsOnlyUser, userIdOfLeaf } from '$lib/mls-client/leafIdentity';
+import {
+  deviceIdOfLeaf,
+  treeHoldsDevice,
+  treeIsOnlyUser,
+  userIdOfLeaf,
+} from '$lib/mls-client/leafIdentity';
 import {
   KEPT_FRAME_FAILURES_ACCUSED,
   UnhandleableFrameError,
@@ -12045,10 +12050,10 @@ export abstract class BaseMlsService implements IMlsService {
    */
   private async refuseLegacyPackages(
     groupId: string,
-    devices: ReadonlyArray<{ keyPackage: Uint8Array; userId: string; deviceId: string }>,
+    offered: ReadonlyArray<{ keyPackage: Uint8Array; userId: string; deviceId: string }>,
     mode: 'any' | 'every'
   ): Promise<void> {
-    if (devices.length === 0) return;
+    if (offered.length === 0) return;
     let marked: boolean;
     try {
       marked = (await this.getConversationKind(groupId)).state !== 'absent';
@@ -12059,6 +12064,18 @@ export abstract class BaseMlsService implements IMlsService {
       return;
     }
     if (!marked) return;
+    // A DEVICE ALREADY SEATED IS JUDGED FIRST, as the engine does: it must still close its
+    // invitation through `AlreadyMember`, whatever package it is offered again.
+    let seated: string[] = [];
+    try {
+      seated = await this.getGroupMemberIdentities(groupId);
+    } catch (e) {
+      console.warn(
+        `[MLS] ${groupId.slice(0, 8)}...: tree unreadable before an Add, seated devices are left to the engine: ${String(e).slice(0, 120)}`
+      );
+    }
+    const devices = offered.filter((d) => !treeHoldsDevice(seated, d.userId, d.deviceId));
+    if (devices.length === 0) return;
     const lacking: Array<{ userId: string; deviceId: string }> = [];
     for (const d of devices) {
       try {

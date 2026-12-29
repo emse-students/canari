@@ -473,7 +473,7 @@ impl crate::MlsManager {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{MlsManager, SkippedKeyPackage, SkippedKeyPackageReason};
+    use crate::{MlsError, MlsManager, SkippedKeyPackage, SkippedKeyPackageReason};
     use openmls::prelude::*;
     use tls_codec::Deserialize as _;
 
@@ -1253,6 +1253,28 @@ mod tests {
         let (_, _, added, skipped) = alice.add_members_bulk(gid, &[&old[..]]).unwrap();
         assert_eq!(added, vec![0]);
         assert!(skipped.is_empty());
+    }
+
+    /// A device already SEATED in a marked group closes its invitation through `AlreadyMember`
+    /// even when the package it is offered again is a legacy one: seated is judged first.
+    #[test]
+    fn a_seated_device_with_a_legacy_package_is_already_a_member_not_a_typed_skip() {
+        let mut alice = device("alice");
+        let mut bob = device("bob-new");
+        let gid = "g-seated-legacy";
+        alice
+            .create_group_gated(gid.to_string(), true, Some(&direct("alice", "bob-new")))
+            .unwrap();
+        let current = bob.generate_key_package().unwrap();
+        alice
+            .add_members_bulk(gid, &[&current[..]])
+            .expect("seat bob");
+        alice.merge_pending_commit_for(gid).unwrap();
+        let legacy = bob.build_key_package_with(false, false).unwrap().public;
+        let err = alice
+            .add_members_bulk(gid, &[&legacy[..]])
+            .expect_err("nothing to add");
+        assert!(matches!(err, MlsError::AlreadyMember(_)), "got {err:?}");
     }
 
     /// Absence is LEGACY, not "group": an unmarked group reads `Absent`, an unknown group errors, and

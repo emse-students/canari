@@ -762,6 +762,19 @@ impl MlsManager {
                 continue;
             }
 
+            let identity = credential_identity(kp.leaf_node().credential())
+                .ok()
+                .and_then(|id| canonical_identity(&id));
+            // ALREADY SEATED COMES FIRST: a device in the tree (or earlier in this batch) must still
+            // close its invitation through `AlreadyMember`, whatever its package lists.
+            if let Some(identity) = &identity {
+                if known_identities.contains(identity) {
+                    log::warn!("Skipping KeyPackage already a member of the group");
+                    any_already_member = true;
+                    continue;
+                }
+            }
+
             // A MARKED GROUP ADMITS ONLY A LEAF THAT LISTS THE MARKER'S TYPE: openmls would refuse the
             // whole Add with an untyped error, so the package is skipped here with its own reason and
             // the remaining devices are still added. Judged on the signed context (absent = a legacy
@@ -778,17 +791,8 @@ impl MlsManager {
                 });
                 continue;
             }
-
-            let identity = credential_identity(kp.leaf_node().credential())
-                .ok()
-                .and_then(|id| canonical_identity(&id));
-            if let Some(identity) = &identity {
-                if known_identities.contains(identity) {
-                    log::warn!("Skipping KeyPackage already a member of the group");
-                    any_already_member = true;
-                    continue;
-                }
-                known_identities.insert(identity.clone());
+            if let Some(identity) = identity {
+                known_identities.insert(identity);
             }
 
             added_indices.push(idx as u32);

@@ -53,6 +53,7 @@ function makeCtx(
     refuseLegacyPackages: (proto as unknown as { refuseLegacyPackages: unknown })
       .refuseLegacyPackages,
     getConversationKind: vi.fn(async () => kind),
+    getGroupMemberIdentities: vi.fn(async () => [] as string[]),
     keyPackageListsConversationKind: vi.fn(async (kp: Uint8Array) => listsKind(kp)),
     vetKeyPackageNative: vi.fn(async () => verdict),
     stageAddMembers: vi.fn(async () => staged),
@@ -222,6 +223,7 @@ describe('BaseMlsService.replaceMember - one commit, vetted first', () => {
       refuseLegacyPackages: (proto as unknown as { refuseLegacyPackages: unknown })
         .refuseLegacyPackages,
       getConversationKind: vi.fn(async () => ({ state: 'absent' }) as ConversationKindReading),
+      getGroupMemberIdentities: vi.fn(async () => [] as string[]),
       keyPackageListsConversationKind: vi.fn(async () => true),
       vetKeyPackageNative: vi.fn(async () => verdict),
       stageReplaceDevice: vi.fn(async () => staged),
@@ -363,6 +365,31 @@ describe('BaseMlsService - a legacy KeyPackage is refused by a marked conversati
     await proto.addMember.call(ctx, 'g1', device);
     expect(ctx.stageAddMembers).toHaveBeenCalledTimes(1);
     expect(w).toHaveBeenCalled();
+    w.mockRestore();
+  });
+});
+
+describe('BaseMlsService - a device already seated in a marked conversation is never refused for its package', () => {
+  it('addMember reaches the engine (AlreadyMember) for a seated device with a legacy package', async () => {
+    const ctx = makeCtx('pinned', { state: 'direct', users: ['alice', 'bob'] }, () => false);
+    ctx.getGroupMemberIdentities = vi.fn(async () => ['bob:web-1']);
+    await proto.addMember.call(ctx, 'g1', {
+      ...device,
+      userId: 'Bob',
+      keyPackage: new Uint8Array([0]),
+    });
+    expect(ctx.stageAddMembers).toHaveBeenCalledTimes(1);
+  });
+
+  it('an unreadable tree leaves a seated device to the engine, with a warning, and judges the rest', async () => {
+    const w = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const ctx = makeCtx('pinned', { state: 'direct', users: ['alice', 'bob'] }, () => false);
+    ctx.getGroupMemberIdentities = vi.fn(async () => {
+      throw new Error('not held');
+    });
+    await expect(
+      proto.addMember.call(ctx, 'g1', { ...device, keyPackage: new Uint8Array([0]) })
+    ).rejects.toBeInstanceOf(KeyPackageLacksConversationKindError);
     w.mockRestore();
   });
 });
