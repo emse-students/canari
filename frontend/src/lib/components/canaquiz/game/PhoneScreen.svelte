@@ -92,6 +92,16 @@
   const isOrdering = $derived(question?.kind === 'ordering');
   const orderItems = $derived(question?.items ?? []);
   const isSlider = $derived(question?.kind === 'slider');
+  const isScale = $derived(question?.kind === 'scale');
+  /** Scale: every value the player may tap, from the lowest to the highest. */
+  const scaleValues = $derived(
+    isScale
+      ? Array.from(
+          { length: (question?.max ?? 0) - (question?.min ?? 0) + 1 },
+          (_, i) => (question?.min ?? 0) + i
+        )
+      : []
+  );
   /** Slider: where the thumb is; back to the middle when the question changes. */
   let sliderValue = $state(0);
   $effect(() => {
@@ -205,6 +215,11 @@
     send({ value: sliderValue });
   }
 
+  function tapScale(value: number): void {
+    Log.d('CANAQUIZ', 'phone sends a scale value');
+    send({ value });
+  }
+
   function undoOrder(): void {
     Log.d('CANAQUIZ', 'phone undoes the last order pick');
     picked = undoPick(picked);
@@ -303,6 +318,25 @@
             {m.canaquiz_game_send()}
           </Button>
         </div>
+      {:else if isScale}
+        <div class="scale" role="group" aria-label={m.canaquiz_game_scale_group()}>
+          <div class="sc-row">
+            {#each scaleValues as v (v)}
+              <Button
+                variant="bare"
+                class="sc-tap"
+                disabled={busy}
+                aria-label={m.canaquiz_game_scale_label({ value: v })}
+                onclick={() => tapScale(v)}
+              >
+                {v}
+              </Button>
+            {/each}
+          </div>
+          <div class="sb">
+            <span>{question?.minLabel ?? ''}</span><span>{question?.maxLabel ?? ''}</span>
+          </div>
+        </div>
       {:else if isOrdering}
         <p class="hint">{m.canaquiz_game_order_hint()}</p>
         <div class="tiles">
@@ -378,6 +412,8 @@
           <p class="hint">
             {#if game.reveal?.kind === 'word_cloud'}
               {me?.answered ? m.canaquiz_game_cloud_sent() : m.canaquiz_game_poll_none()}
+            {:else if game.reveal?.kind === 'scale'}
+              {me?.answered ? m.canaquiz_game_scale_sent() : m.canaquiz_game_poll_none()}
             {:else if game.reveal?.kind === 'open_answer'}
               {me?.answered ? m.canaquiz_game_open_sent() : m.canaquiz_game_poll_none()}
             {:else}
@@ -674,6 +710,28 @@
     display: flex;
     justify-content: space-between;
     color: var(--text-muted);
+  }
+  .scale {
+    display: flex;
+    flex-direction: column;
+    gap: 0.8rem;
+    margin-top: 1.4rem;
+  }
+  .sc-row {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(3rem, 1fr));
+    gap: 0.5rem;
+  }
+  .sc-row :global(.sc-tap) {
+    height: 3.4rem;
+    border: 0;
+    border-radius: var(--radius-2xl);
+    background: var(--cn-yellow);
+    color: var(--cq-on-accent);
+    font-family: var(--font-display);
+    font-size: 1.4rem;
+    font-weight: 800;
+    cursor: pointer;
   }
   .typed small {
     color: var(--text-muted);

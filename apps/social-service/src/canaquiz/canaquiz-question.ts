@@ -6,6 +6,8 @@ import {
   CANAQUIZ_MAX_ANSWER_TEXT_LENGTH,
   CANAQUIZ_MAX_CHOICES,
   CANAQUIZ_MAX_ORDER_ITEMS,
+  CANAQUIZ_MAX_SCALE_LABEL_LENGTH,
+  CANAQUIZ_MAX_SCALE_TOP,
   CANAQUIZ_MAX_SLIDER_SPAN,
   CANAQUIZ_MAX_PROMPT_LENGTH,
   CANAQUIZ_MAX_QUESTIONS,
@@ -14,6 +16,7 @@ import {
   CANAQUIZ_MAX_TYPED_ANSWER_LENGTH,
   CANAQUIZ_MIN_CHOICES,
   CANAQUIZ_MIN_ORDER_ITEMS,
+  CANAQUIZ_MIN_SCALE_SPAN,
   CANAQUIZ_MIN_TIME_LIMIT_SEC,
   CANAQUIZ_POINTS_STEPS,
   CANAQUIZ_SCORED_KINDS,
@@ -222,6 +225,29 @@ export function validateQuestion(input: QuestionInput): ValidQuestion {
         throw questionRefusal('slider_margin');
       }
       normalised = { min: lo, max: hi, correct, margin };
+      break;
+    }
+    case 'scale': {
+      // A scale runs from 0 or 1 up to at most 10; an NPS scale is exactly 0 to 10. The labels
+      // under the two ends are optional.
+      const { min, max } = config;
+      if (!Number.isInteger(min) || !Number.isInteger(max)) throw questionRefusal('config_invalid');
+      const lo = min as number;
+      const hi = max as number;
+      const nps = config.nps === true;
+      if (
+        (lo !== 0 && lo !== 1) ||
+        hi - lo < CANAQUIZ_MIN_SCALE_SPAN ||
+        hi > CANAQUIZ_MAX_SCALE_TOP ||
+        (nps && (lo !== 0 || hi !== 10))
+      ) {
+        throw questionRefusal('scale_range');
+      }
+      const labels = [config.minLabel ?? '', config.maxLabel ?? ''].map((l) => textOf(l));
+      if (labels.some((l) => l === null || l.length > CANAQUIZ_MAX_SCALE_LABEL_LENGTH)) {
+        throw questionRefusal('scale_label');
+      }
+      normalised = { min: lo, max: hi, minLabel: labels[0], maxLabel: labels[1], nps };
       break;
     }
     case 'open_answer':

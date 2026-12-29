@@ -5,6 +5,8 @@ import {
   MAX_CHOICES,
   MAX_ORDER_ITEMS,
   MAX_PROMPT_LENGTH,
+  MAX_SCALE_LABEL_LENGTH,
+  MAX_SCALE_TOP,
   MAX_SLIDER_SPAN,
   MAX_SLIDE_BODY_LENGTH,
   MAX_TIME_LIMIT_SEC,
@@ -16,6 +18,7 @@ import {
   SCORED_KINDS,
   type QuestionKind,
   type QuizReason,
+  MIN_SCALE_SPAN,
 } from './limits';
 
 /**
@@ -135,6 +138,24 @@ export function questionReason(input: {
       if (hi <= lo || hi - lo > MAX_SLIDER_SPAN) return 'slider_range';
       if ((correct as number) < lo || (correct as number) > hi) return 'slider_correct';
       return (margin as number) < 0 || (margin as number) > hi - lo ? 'slider_margin' : null;
+    }
+    case 'scale': {
+      const { min, max } = config;
+      if (!Number.isInteger(min) || !Number.isInteger(max)) return 'config_invalid';
+      const lo = min as number;
+      const hi = max as number;
+      if (
+        (lo !== 0 && lo !== 1) ||
+        hi - lo < MIN_SCALE_SPAN ||
+        hi > MAX_SCALE_TOP ||
+        (config.nps === true && (lo !== 0 || hi !== 10))
+      ) {
+        return 'scale_range';
+      }
+      const labels = [config.minLabel ?? '', config.maxLabel ?? ''].map(textOf);
+      return labels.some((l) => l === null || l.length > MAX_SCALE_LABEL_LENGTH)
+        ? 'scale_label'
+        : null;
     }
     case 'open_answer':
     case 'word_cloud':
