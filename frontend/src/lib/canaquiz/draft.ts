@@ -39,6 +39,12 @@ export function blankQuestion(kind: QuestionKind): QuestionDraft {
       return { ...base, config: { items: ['', '', ''] } };
     case 'slider':
       return { ...base, config: { min: 0, max: 100, correct: 50, margin: 5 } };
+    case 'scale':
+      return {
+        ...base,
+        points: 0,
+        config: { min: 1, max: 5, minLabel: '', maxLabel: '', nps: false },
+      };
     case 'open_answer':
     case 'word_cloud':
       return { ...base, points: 0, config: {} };

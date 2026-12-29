@@ -16,6 +16,13 @@ Goal: tap a message notification, be in the conversation, reply, killed or backg
 
 **Check:** the cold-start tap on the Mi 9T (`am start` of `fr.emse.canari://chat/<groupId>` on a killed app) and the iPhone, timings from the `[TAP #n]` lines and `[WORKSPACE-LOAD] community listing waits`, against the last alpha.
 
+**Read 2026-12-29, Mi 9T, `1.12.5-alpha.2` (three cold taps: `am force-stop`, then `am start` of the chat deep link, signed in, no PIN gate in the way):**
+`am start -W` TotalTime 291 ms (one tap); from `[UNLOCK_FACTS]` the conversation is drawn from the device copy after 1.24, 1.08 and 1.21 s
+(`[LANDING_PREVIEW]`, 60 messages, store open 241-353 ms) and `[TAP #1] selected` follows after 2.15, 2.01 and 2.11 s (1.63-1.75 s after
+`[TAP #1] deep-link`). Killed 2.7 s was the figure of 2026-10-11. NOT taken: a `login-start` line does not exist in the in-app log of this
+build, so the unlock reads cannot be laid against it, and the iPhone and the PIN-gate case were not run. The ranking of F6-F8 still waits
+on a thread-mount instrument (CDP), which adb and logcat alone cannot give.
+
 ### P2 - the leading tab's history replay takes 17-112 s after a load (owner web log `1.8.3`, 2026-11-28)
 
 Phase 2 of the restore (`restoreConversations`, `utils/chat/conversations.ts`) runs between `[RESTORE] ... seeded - history follows` and `[RESTORE] unread census`: 17-112 s on 189 conversations. The census line now carries the on-screen and hidden time, and `[RESTORE] replay breakdown` splits it (barrier, decrypt-session open, fetch, decrypt and writes, three slowest conversations; [cold-start](../frontend/cold-start.md#one-owner-asks-for-every-person-the-list-names-and-the-replay-says-where-its-time-goes-2026-12-16)).
