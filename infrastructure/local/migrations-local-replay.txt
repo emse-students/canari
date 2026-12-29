@@ -76,7 +76,6 @@ skip apps/chat-delivery-service/src/migrations/242_queued_message_queue_epoch_in
 replay apps/chat-delivery-service/src/migrations/243_key_package_composed_titles_version.sql SET timeout, ADD COLUMN IF NOT EXISTS
 skip apps/chat-delivery-service/src/migrations/244_drop_queued_message_content.sql ALTER TABLE queued_message is not schema-only
 skip apps/chat-delivery-service/src/migrations/245_drop_push_token_wake_capable.sql ALTER TABLE push_token is not schema-only
-skip apps/chat-delivery-service/src/migrations/246_drop_dm_group_members_role.sql ALTER TABLE dm_group_members is not schema-only
 skip apps/chat-delivery-service/src/migrations/247_drop_queued_message_recipient_device_index.sql DO $$ is not schema-only
 replay apps/core-service/src/migrations/001_user_notes.sql ADD COLUMN IF NOT EXISTS
 replay apps/core-service/src/migrations/002_user_notes_encrypted.sql ADD COLUMN IF NOT EXISTS

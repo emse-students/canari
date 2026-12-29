@@ -14,7 +14,7 @@
 --
 -- ROLLBACK NOTE. The index comes back with
 --   CREATE INDEX IF NOT EXISTS "IDX_e6b70a54dd380c36f627fac768" ON queued_message ("recipientId", "deviceId");
--- (use CONCURRENTLY, outside a transaction, on a table this hot).
+-- (on a table this hot, run by hand, outside a transaction, as CREATE INDEX CONCURRENTLY).
 --
 -- LOCKS. DROP INDEX takes ACCESS EXCLUSIVE on `queued_message` for an instant, which every send and pull
 -- queues behind if a long transaction holds the table, so the migration gives up after 5 s. A guard

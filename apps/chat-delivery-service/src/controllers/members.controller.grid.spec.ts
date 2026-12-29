@@ -67,7 +67,7 @@ const ROWS: GridRow[] = [
   {
     grid: 'groups',
     action: 'Group admin role',
-    // No gap: the column is gone (migration 246), asserted by the entity test below.
+    // No gap: the entity maps no `role` column (its drop is a held migration a release later), asserted below.
   },
   {
     grid: 'groups',
@@ -168,6 +168,9 @@ describe('THE MLS GROUPS GRID on assertCallerMayMutateMembership', () => {
       join(__dirname, '..', 'entities', 'group-member.entity.ts'),
       'utf8'
     );
-    expect(source).not.toMatch(/\brole\b\??\s*:/);
+    // A mapped column is a decorator followed by the property; a doc comment naming `role:` is not.
+    expect(source).not.toMatch(
+      /@\w*Column\((?:[^()]|\([^()]*\))*\)\s*(?:readonly\s+)?role\b[?!]?\s*:/
+    );
   });
 });

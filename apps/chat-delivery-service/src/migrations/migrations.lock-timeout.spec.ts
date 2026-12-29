@@ -111,8 +111,6 @@ describe.each([
   ['243_key_package_composed_titles_version.sql', /^\s*ALTER\s+TABLE\s+"?key_package"?/im],
   // `push_token` a last time: the legacy wake boolean's drop.
   ['245_drop_push_token_wake_capable.sql', /^\s*ALTER\s+TABLE\s+"?push_token"?/im],
-  // `dm_group_members` authorises every send's sender: the drop of its unread role column.
-  ['246_drop_dm_group_members_role.sql', /^\s*ALTER\s+TABLE\s+"?dm_group_members"?/im],
 ])('a migration that locks another hot table: %s', (file, alters) => {
   it('sets a lock_timeout before it alters the table', () => {
     const sql = read(file);

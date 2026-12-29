@@ -68,17 +68,32 @@ recorded, no baseline row: it runs the replaced files from disk, and is already 
 `BASELINE_UNUSED_IN_PRODUCTION`) has nothing to run once they are deleted, so it must become a typed
 refusal everywhere, with its test and a mutation proof like the other states.
 
-### Built 2026-12-29 - three held migrations, awaiting their approval lines
+### Built 2026-12-29 - two held migrations, awaiting their approval lines
 
-Chat-delivery `246` drops
-`dm_group_members.role` and its enum type (the entity maps no `role`, asserted by `members.controller.grid.spec.ts`;
-`migration-drop-column.test.mjs` now accepts an INERT mapping - `select`, `insert` and `update` all false - as unmapped,
-which is what `prod-released` carries); chat-delivery `247` drops the redundant
+The group-member entity no longer maps
+`dm_group_members.role` (asserted by `members.controller.grid.spec.ts`); its drop waits for the next section. `migration-drop-column.test.mjs`
+accepts an INERT mapping as unmapped only when `select`, `insert` and `update` are all false AND no `default`,
+`generated`, `asExpression` or date/version decorator is present (those still land in `INSERT ... RETURNING`). Chat-delivery `247` drops the redundant
 `queued_message ("recipientId", "deviceId")` index (a prefix of `IDX_queued_message_pull_keyset`, guarded: it refuses when
 the keyset index is missing or invalid); social `264` drops `associations."categoryId"`, `association_categories` and
 `association_logo_url_rewrites` (the categories route went on 2026-12-23, `prod-released` maps neither). Each header
 carries its COUNT BEFORE, its rollback floor and rollback note; each has an integration spec run by the CI job of its service.
 The baselines needed no regeneration: they equal the chain with the new files on top (`baseline.test.mjs`).
+
+### P3 - drop `dm_group_members.role` and `dm_group_members_role_enum`: a held chat-delivery migration, the release AFTER the one that ships the unmapping
+
+Unmapped in `1.12.5` (the entity names no `role`). v1.12.4 mapped it with `select/insert/update: false` but ALSO `default: 'member'`,
+and TypeORM returns every defaulted column from an insert (`INSERT ... RETURNING "id","awaitingAdmission","role"`), so a drop in
+the same release breaks every group-member insert of the old image during the rolling switch and of any rollback to `v1.12.4`.
+**Rollback floor = the first release without the mapping** (`1.12.5`): the drop is built once `prod-released` is a stable carrying
+the unmapping. Nothing reads the column (every row holds `member`; owner, 2026-11-15: all members of an encrypted group are equal).
+
+**Left:** a chat-delivery migration `NNN_drop_dm_group_members_role.sql`: `-- canari:hold-for-owner`, `SET lock_timeout = '5s'`,
+`ALTER TABLE dm_group_members DROP COLUMN IF EXISTS role` then `DROP TYPE IF EXISTS dm_group_members_role_enum` (no CASCADE), a header
+with the COUNT BEFORE (`SELECT role, count(*) FROM dm_group_members GROUP BY role`), the rollback floor and note
+(`CREATE TYPE ... AS ENUM ('admin','member')`, `ADD COLUMN IF NOT EXISTS role ... NOT NULL DEFAULT 'member'`), an integration spec, an entry in
+`migrations.lock-timeout.spec.ts`, `bun infrastructure/local/migration-class.mjs --write`, the `p2-deploy-refuses-a-tag-older-than-the-rollback-floor`
+list, and this section deleted. `target: 1.12.6` (the same stable cycle as the push-mute drop).
 
 ### P3 - drop `lydia_enrolled_businesses."enrolledAt"`, the one dead object left (the owner's verdict)
 
