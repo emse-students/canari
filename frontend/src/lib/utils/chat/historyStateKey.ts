@@ -214,8 +214,58 @@ export function parseHistoryStateKey(raw: unknown): string | null {
 // those drop everything. See `IStorage`, where the rule is stated for the next method added.
 // ---------------------------------------------------------------------------
 
-/** The last key computed for a conversation, and the window it was computed over. */
-const cache = new Map<string, { since: number; windows: string; key: string }>();
+/** The last key computed for a conversation, the window it was computed over, and its inputs. */
+const cache = new Map<string, { since: number; windows: string; key: string; inputs: string }>();
+
+/**
+ * The counts a state key was folded from, as one log fragment: how many messages counted, and how
+ * many of them are deleted, edited, or carry reactions (and how many reactions stand or were taken
+ * back).
+ *
+ * WHY IT EXISTS (owner web log 1.8.3: `Keys differ` 96 times, 62 of them ending in "identical
+ * stores"). The key folds in the MUTATION state of every message while the digest diff compares ids,
+ * so two stores can differ for ever without the diff finding anything. Each side logs these counts
+ * on the exchange, and putting the two lines side by side names the input that differs without
+ * guessing. Counts only: never an id, a text or a user (the log leaves the device).
+ */
+export function summarizeStateKeyInputs(
+  messages: readonly StoredMessage[],
+  since: number = 0,
+  unentitled: readonly ExclusionWindow[] = []
+): string {
+  let counted = 0;
+  let deleted = 0;
+  let edited = 0;
+  let withReactions = 0;
+  let standing = 0;
+  let removed = 0;
+  const seen = new Set<string>();
+  for (const m of messages) {
+    const id = m.id?.trim();
+    if (!id || seen.has(id)) continue;
+    if (!isWithinHistoryRange(Number(m.timestamp), since)) continue;
+    if (withholdReason(m, unentitled) !== null) continue;
+    seen.add(id);
+    counted++;
+    if (m.isDeleted) deleted++;
+    if (m.isEdited) edited++;
+    const reactions = m.reactions ?? [];
+    if (reactions.length > 0) withReactions++;
+    for (const r of reactions) {
+      if (r.removed) removed++;
+      else standing++;
+    }
+  }
+  return `n=${counted} deleted=${deleted} edited=${edited} reacted=${withReactions} (standing ${standing}, removed ${removed}) windows=${unentitled.length}`;
+}
+
+/**
+ * The inputs of the key last computed for `groupId`, or `null` when none is cached. Read by the
+ * two log lines of a mismatch ({@link summarizeStateKeyInputs} says why).
+ */
+export function lastHistoryStateKeyInputs(groupId: string): string | null {
+  return cache.get(groupId)?.inputs ?? null;
+}
 
 /**
  * The state key for `groupId`, reading the store only when there is nothing usable cached.
@@ -242,7 +292,12 @@ export async function cachedHistoryStateKey(
   const messages = await loadMessages();
   if (messages === null) return null;
   const key = await historyStateKey(messages, since, unentitled);
-  cache.set(groupId, { since, windows, key });
+  cache.set(groupId, {
+    since,
+    windows,
+    key,
+    inputs: summarizeStateKeyInputs(messages, since, unentitled),
+  });
   return key;
 }
 

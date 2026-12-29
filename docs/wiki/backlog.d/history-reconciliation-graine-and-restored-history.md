@@ -24,12 +24,6 @@ Owner, 2026-11-19: a seal is lifted ONLY once seals are counted and honest users
 - Past the departed bound (`MAX_RECORDED_DEPARTURES`, 8192 per device) a conversation is sealed and the
   notice of a withheld device that returns is lost; history stays closed.
 
-### The MLS guide link in Settings
-
-Owed: a "Comprendre le chiffrement" link in Settings ([decisions](../decisions/owner-decisions-of-2026-11-19.md)).
-No in-app page exists (only [chiffrement-et-historique](../../user-guide/chiffrement-et-historique.md), French);
-render it in French and English through Paraglide, following `settings/principes`.
-
 ### P2 - the history digest differs while the stores are identical, and 162 history requests arrive in two minutes
 
 Owner web log `1.8.3`: `[HISTORY_STATE] Keys differ for <group> - asked <device> to describe`
@@ -37,10 +31,11 @@ Owner web log `1.8.3`: `[HISTORY_STATE] Keys differ for <group> - asked <device>
 stores)`; and 162 `history_request` frames in two minutes. A state key that differs for identical stores is
 a digest over something the diff does not compare, and each costs a describe round trip.
 
-**Owed:** log one pair of keys with their inputs to name the differing input, make the key a function of
-exactly what the diff compares, say what drove the burst. See
-[history-reconciliation](../protocols/history-reconciliation.md). Check: the `Keys differ` line is not
-followed by an identical-stores result in a dev log of an idle account.
+**Built 2026-12-29:** both sides log the inputs of their key (counts) on the exchange, and the mutation-state
+hypothesis is written up ([history-reconciliation](../protocols/history-reconciliation.md#a-keys-differ-line-now-carries-the-inputs-of-both-keys-2026-12-29)).
+**Owed:** the dev reading of an idle account naming the differing count; then the owner's choice, recommended
+the diff carrying mutation state (narrowing the key would stop repairing deletions). The 162-frame burst is
+unexplained.
 
 ### P2 - inbound drains and checkpoints stall while the web tab is hidden, and notifications come late
 
@@ -134,5 +129,5 @@ is absent from the digest and from a bundle.
   signed system frame and redraws the text locally (`visibleNoticeContent`). Decide whether the unverified
   mark shows on system rows (`ChatMessageGroups.svelte`). Do not lower the log level; split the count into
   notices and messages.
-- **The rig's own probe lines** (JOIN_*, WELCOME_REQ, DISCOVERY, 409/400/403 probes, DEVICE_KEY, refresh
+- **The rig's own probe lines (needs a rig run to list the unexpected lines first)** (JOIN_*, WELCOME_REQ, DISCOVERY, 409/400/403 probes, DEVICE_KEY, refresh
   lines of a minted device) are not declared as expected by the ADM and DEV rows: one harness allowlist PR.

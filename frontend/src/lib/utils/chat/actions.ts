@@ -12,6 +12,7 @@ import {
 } from '$lib/crypto/deviceRecoveryCode';
 import { fromHex, saveMlsState, hasMlsState, exportMlsStateAsHex } from '$lib/utils/hex';
 import type { IStorage } from '$lib/db';
+import { lastHistoryStateKeyInputs } from '$lib/utils/chat/historyStateKey';
 import type { IMlsService } from '$lib/mlsService';
 import type { OneDeviceAddResult } from '$lib/mls-client/IMlsService';
 import type { Conversation } from '$lib/types';
@@ -2566,7 +2567,12 @@ export async function handleHistoryRequest(params: {
     // - one ask, one answer, per group. A third line saying the ask was made was pure duplication,
     // and on a device joining twenty-nine groups it was twenty-nine of them.
     noteDigestSolicited(groupId, requesterIdentity);
-    await sendHistoryDigestRequest(groupId, { from: selfIdentity, to: requesterIdentity }, deps);
+    await sendHistoryDigestRequest(
+      groupId,
+      { from: selfIdentity, to: requesterIdentity },
+      deps,
+      `ours ${ourKey} vs theirs ${probe.key}; ours over ${lastHistoryStateKeyInputs(groupId) ?? 'inputs unknown'}`
+    );
     return;
   }
 

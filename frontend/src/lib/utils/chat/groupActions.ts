@@ -17,7 +17,11 @@ import { dropGroupState } from './dropGroupState';
 import { forgetGroupReconciliation } from './historyReconcile';
 import { clearGroupNotReady } from './notReadyRegistry';
 import { historyRangeStart, isWithinHistoryRange } from './historyWindow';
-import { cachedHistoryStateKey, encodeUnentitledWindows } from './historyStateKey';
+import {
+  cachedHistoryStateKey,
+  encodeUnentitledWindows,
+  lastHistoryStateKeyInputs,
+} from './historyStateKey';
 import type { ExclusionWindow } from '$lib/mls-client/mlsDeliveryApi';
 import { sendVisibleNotice, type OwnNotice, type SentNotice } from './visibleNotices';
 import { serverTimeSeen } from './serverClock';
@@ -1980,7 +1984,7 @@ export async function sendHistoryStateKey(
   try {
     await mlsService.sendMessage(groupId, bytes, undefined, DELIVERY.transport);
     log(
-      `[HISTORY_STATE] Sent for ${groupId.slice(0, 8)}… - ${key}, from ${new Date(since).toISOString()}`
+      `[HISTORY_STATE] Sent for ${groupId.slice(0, 8)}… - ${key}, from ${new Date(since).toISOString()} (${lastHistoryStateKeyInputs(groupId) ?? 'inputs unknown'})`
     );
     return true;
   } catch (e) {
@@ -2052,7 +2056,9 @@ export async function sendHistoryProbe(
 export async function sendHistoryDigestRequest(
   groupId: string,
   request: { from: string; to: string },
-  { mlsService, log }: HistorySendDeps
+  { mlsService, log }: HistorySendDeps,
+  /** Both keys and our inputs, so the line names what differs (see `summarizeStateKeyInputs`). */
+  detail?: string
 ): Promise<void> {
   if (followerTabSendsNoHistoryFrame('digest request', groupId, log)) return;
   const bytes = encodeAppMessage(
@@ -2061,7 +2067,7 @@ export async function sendHistoryDigestRequest(
   try {
     await mlsService.sendMessage(groupId, bytes, undefined, DELIVERY.transport);
     log(
-      `[HISTORY_STATE] Keys differ for ${groupId.slice(0, 8)}… - asked ${request.to} to describe`
+      `[HISTORY_STATE] Keys differ for ${groupId.slice(0, 8)}… - asked ${request.to} to describe${detail ? ` (${detail})` : ''}`
     );
   } catch (e) {
     log(

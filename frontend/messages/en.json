@@ -5277,6 +5277,8 @@
   "settings_principles_aria": "Read our principles (in French)",
   "settings_server_sees_label": "Ce que voit le serveur",
   "settings_server_sees_aria": "Read what the server sees (in French)",
+  "settings_encryption_guide_label": "Comprendre le chiffrement",
+  "settings_encryption_guide_aria": "Read the encryption guide (in French)",
   "platform_gate_version_prefix": "This version of Canari (",
   "platform_gate_version_middle": ") is no longer supported. Install at least version",
   "platform_gate_version_suffix": "to continue.",

@@ -16,6 +16,7 @@ import {
   historyStateKey,
   invalidateHistoryStateKey,
   invalidateAllHistoryStateKeys,
+  lastHistoryStateKeyInputs,
 } from './historyStateKey';
 
 const GROUP = 'g1';
@@ -143,5 +144,38 @@ describe('invalidation', () => {
 
   it('is harmless on a conversation that was never cached', () => {
     expect(() => invalidateHistoryStateKey('never-seen')).not.toThrow();
+  });
+});
+
+describe('the inputs a state key was folded from (named on a mismatch, 1.8.3 log)', () => {
+  it('counts what the key folds in, and nothing that identifies a message', async () => {
+    const rows = [
+      msg('m1'),
+      msg('m2', { isDeleted: true }),
+      msg('m3', { isEdited: true, editedAt: T + 5 }),
+      msg('m4', {
+        reactions: [
+          { userId: 'a', emoji: 'x', at: 1 },
+          { userId: 'b', emoji: 'y', at: 2, removed: true },
+        ],
+      } as Partial<StoredMessage>),
+      msg('m1'),
+    ];
+    await cachedHistoryStateKey(GROUP, 0, loader(rows));
+    const inputs = lastHistoryStateKeyInputs(GROUP);
+    expect(inputs).toBe('n=4 deleted=1 edited=1 reacted=1 (standing 1, removed 1) windows=0');
+    expect(inputs).not.toContain('m1');
+  });
+
+  it('differs between two stores whose keys differ by a mutation the diff never compares', async () => {
+    await cachedHistoryStateKey(GROUP, 0, loader([msg('m1'), msg('m2')]));
+    const plain = lastHistoryStateKeyInputs(GROUP);
+    invalidateHistoryStateKey(GROUP);
+    await cachedHistoryStateKey(GROUP, 0, loader([msg('m1'), msg('m2', { isDeleted: true })]));
+    expect(lastHistoryStateKeyInputs(GROUP)).not.toBe(plain);
+  });
+
+  it('is null when nothing was cached', () => {
+    expect(lastHistoryStateKeyInputs('never-seen')).toBeNull();
   });
 });
