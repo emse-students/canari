@@ -38,9 +38,17 @@ test is about, never a catch-all: an unfaked field reading `undefined` is how a 
 A wiring test is only worth having if removing the wiring fails it. The pending-opening test was
 checked by deleting the `followPendingChatOpening({...})` call from `MainChatPage.svelte` (the
 first two cases fail: nothing is selected) and by wiring `isLoggedIn: () => false` (the same two
-fail; the signed-out case passes either way, it guards the reverse).
+fail; the signed-out case passes either way, it guards the reverse). Renaming the `lateDraftWriter`
+fake fails the salon case with the page's own `TypeError`, which is how the seam-collector was proven.
 
 ## Limits
+
+`NOOP_METHODS` (`loadAndRestoreConversations`, `ensureMls`, `attemptReconnect`,
+`startHistoryOfferReads`, ...) are SILENT no-ops: a test that passes says nothing about what those
+do, only that the page survives their answering `undefined`. An error the page raises and nobody
+catches (an effect calling a seam the fakes lack) is collected, and `unmount()` throws it, so the
+test that met it fails. A fake whose answer the page iterates or calls (`resumeUnsentSends`,
+`lateDraftWriter`) is defined with a real return value, not a no-op.
 
 The harness needs the generated `src/lib/proto/canari.js` and `src/lib/wasm/` (the page's import
 graph reaches them): run `bun run generate` first, as CI does. It mocks the singleton, so it says

@@ -215,6 +215,11 @@ export function makeChatPageFakes(options: MainChatPageOptions = {}): ChatPageFa
       'messaging',
       {
         // The unsent ledger holds nothing from a previous page life.
+        // A late writer answers the function that restores a text; here it only records the call.
+        lateDraftWriter(...args: unknown[]) {
+          calls.push({ target: 'messaging', method: 'lateDraftWriter', args });
+          return (..._text: unknown[]) => {};
+        },
         async resumeUnsentSends(...args: unknown[]) {
           calls.push({ target: 'messaging', method: 'resumeUnsentSends', args });
           return [];
@@ -227,7 +232,6 @@ export function makeChatPageFakes(options: MainChatPageOptions = {}): ChatPageFa
     calls,
     conversations,
     selections,
-    ...({ state } as object),
   } as ChatPageFakes;
 }
 
@@ -238,8 +242,24 @@ export interface MountedChatPage {
   seedConversation(key: string): void;
   /** Flushes effects, then the microtasks an async landing needs. */
   settle(): Promise<void>;
-  /** Unmounts the page. */
+  /**
+   * Unmounts the page and THROWS when the page raised an error nobody caught while it was mounted
+   * (an effect calling a seam the fakes lack): a missing fake fails the test that met it.
+   */
   unmount(): void;
+}
+
+/**
+ * Loads the page's module graph (the cold part, ~10 s to a minute under load) ahead of the first
+ * case: call it from a `beforeAll` with its own generous timeout.
+ */
+export async function preloadMainChatPage(): Promise<void> {
+  current = makeChatPageFakes();
+  try {
+    await import('$lib/components/MainChatPage.svelte');
+  } finally {
+    current = null;
+  }
 }
 
 /**
@@ -251,6 +271,10 @@ export async function mountMainChatPage(
 ): Promise<MountedChatPage> {
   const fakes = makeChatPageFakes(options);
   current = fakes;
+  const unhandled: unknown[] = [];
+  const onUnhandled = (error: unknown) => void unhandled.push(error);
+  process.on('unhandledRejection', onUnhandled);
+  process.on('uncaughtException', onUnhandled);
   const { default: MainChatPage } = await import('$lib/components/MainChatPage.svelte');
   const target = document.body.appendChild(document.createElement('div'));
   const instance = mount(MainChatPage, { target, props: { routeMode: 'chat' } });
@@ -262,11 +286,20 @@ export async function mountMainChatPage(
       flushSync();
       await Promise.resolve();
       await Promise.resolve();
+      // One macrotask turn: Node reports an unhandled rejection only after the microtasks drain.
+      await new Promise<void>((done) => setImmediate(done));
     },
     unmount: () => {
       unmount(instance);
       target.remove();
       current = null;
+      process.off('unhandledRejection', onUnhandled);
+      process.off('uncaughtException', onUnhandled);
+      if (unhandled.length > 0) {
+        throw new Error(
+          `MainChatPage raised ${unhandled.length} unhandled error(s): ${unhandled.map(String).join(' | ')}`
+        );
+      }
     },
   };
 }
