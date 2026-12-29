@@ -55,10 +55,14 @@ describe('the native Reduce Transparency option and the backdrop', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const { attachNativeReducedTransparency, backdropState } = await fresh();
     detaches.push(attachNativeReducedTransparency(window));
+    send({ enabled: false });
+    expect(backdropState.active).toBe(true);
+    send({ enabled: 'no' });
+    expect(backdropState.active).toBe(true);
     send({ enabled: true });
     send({ enabled: 'no' });
     expect(backdropState.active).toBe(false);
-    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledTimes(2);
     warn.mockRestore();
   });
 
@@ -79,7 +83,6 @@ describe('the native Reduce Transparency option and the backdrop', () => {
           addEventListener: (_: string, l: (e: { matches: boolean }) => void) => listeners.push(l),
         }) as unknown as MediaQueryList
     );
-    window.matchMedia = globalThis.matchMedia;
     const { attachBackdropQueries, backdropState } = await fresh();
     attachBackdropQueries();
     expect(backdropState.active).toBe(false);

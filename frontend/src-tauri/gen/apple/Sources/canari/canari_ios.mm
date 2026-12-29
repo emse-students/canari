@@ -1973,8 +1973,7 @@ static void CanariPublishReduceTransparency(void) {
   static int published = -1;
   WKWebView *webView = CanariFindWebView();
   if (webView == nil) {
-    NSLog(@"[CanariIOS] reduce transparency not published: no WebView yet");
-    return;
+    return;  // the page load publishes it
   }
   BOOL enabled = UIAccessibilityIsReduceTransparencyEnabled();
   NSString *flag = enabled ? @"true" : @"false";
