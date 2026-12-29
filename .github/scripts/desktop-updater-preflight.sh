@@ -34,7 +34,8 @@ fi
 # TAURI_SIGNING_PRIVATE_KEY and TAURI_SIGNING_PRIVATE_KEY_PASSWORD from the environment itself.
 if [ "$fail" -eq 0 ]; then
   if [ -z "${SIGNER_CMD:-}" ]; then
-    echo "::warning::SIGNER_CMD is unset: the private key was NOT test-signed, a wrong password would only show at the end of the build"
+    echo "::error::SIGNER_CMD is unset: the private key cannot be test-signed, and a wrong password would only show at the end of the build. The workflow step must pass it (the Tauri CLI's signer sign)"
+    fail=1
   else
     probe=$(mktemp)
     echo "desktop-updater-preflight: test-signing a throwaway file with the updater key"

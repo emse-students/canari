@@ -58,7 +58,12 @@ else fail 'an unsigned AppImage was accepted'; fi
 # --- the key-pair preflight ---------------------------------------------------------------------
 PUB=$(printf 'untrusted comment: minisign public key: ABCD\nRWQabcdef\n' | base64 -w0 2>/dev/null || printf 'untrusted comment: minisign public key: ABCD\nRWQabcdef\n' | base64)
 conf() { printf '{"plugins":{"updater":{"pubkey":"%s"}}}' "$1" > "$TMP/conf.json"; }
-pre() { TAURI_SIGNING_PRIVATE_KEY="$1" bash "$PREFLIGHT" "$TMP/conf.json" >"$TMP/out" 2>&1; RC=$?; }
+# Two stand-in signers: one refuses (wrong password), one signs. Every check below uses the signing one
+# unless it says otherwise, since a preflight with no signer at all is itself a refusal.
+printf '#!/usr/bin/env bash\necho "Wrong password for that key" >&2\nexit 1\n' > "$TMP/bad-signer"
+# shellcheck disable=SC2016  # the signer script must expand $1 itself
+printf '#!/usr/bin/env bash\ntouch "$1.sig"\n' > "$TMP/good-signer"
+pre() { TAURI_SIGNING_PRIVATE_KEY="$1" SIGNER_CMD="${SIGNER_CMD-bash $TMP/good-signer}" bash "$PREFLIGHT" "$TMP/conf.json" >"$TMP/out" 2>&1; RC=$?; }
 
 conf "$PUB"; pre 'secret'
 if [ "$RC" = 0 ]; then pass 'a private key and a minisign public key pass'; else fail 'a complete pair was refused'; fi
@@ -76,9 +81,6 @@ if [ "$RC" != 0 ] && grep -q 'not a minisign public key' "$TMP/out"; then pass '
 else fail 'garbage was accepted as the public key'; fi
 
 # The key must DECRYPT: a signer that refuses (wrong password) fails the leg; one that signs passes.
-printf '#!/usr/bin/env bash\necho "Wrong password for that key" >&2\nexit 1\n' > "$TMP/bad-signer"
-# shellcheck disable=SC2016  # the signer script must expand $1 itself
-printf '#!/usr/bin/env bash\ntouch "$1.sig"\n' > "$TMP/good-signer"
 conf "$PUB"
 SIGNER_CMD="bash $TMP/bad-signer" pre 'secret'
 if [ "$RC" != 0 ] && grep -q 'could not sign a test file' "$TMP/out" && grep -q 'Wrong password' "$TMP/out"; then pass 'a key that cannot sign (wrong password) fails before the build'
@@ -86,6 +88,9 @@ else fail 'a key that cannot sign was accepted'; fi
 SIGNER_CMD="bash $TMP/good-signer" pre 'secret'
 if [ "$RC" = 0 ] && grep -q 'updater key pair wired: ok' "$TMP/out"; then pass 'a key that signs passes'
 else fail 'a key that signs was refused'; fi
+SIGNER_CMD='' pre 'secret'
+if [ "$RC" != 0 ] && grep -q 'SIGNER_CMD is unset' "$TMP/out"; then pass 'a preflight given no signer refuses instead of skipping the test-sign'
+else fail 'a preflight with no signer passed without test-signing'; fi
 
 printf '%d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]
