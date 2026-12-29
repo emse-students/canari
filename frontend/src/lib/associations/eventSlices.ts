@@ -3,6 +3,8 @@ import { Log } from '$lib/utils/Log';
 
 /** One governor's decision on an event (reform 4.3); `governorName` is null for the platform admin's slice. */
 export interface EventSliceLine {
+  /** The governor's id (null: the platform admin's slice); the stable key of a line. */
+  governorId: string | null;
   governorName: string | null;
   verdict: 'validated' | 'rejected' | 'pending';
   reason: string | null;

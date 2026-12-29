@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { groupSlices, isPartlyValidated, type EventSliceLine } from './eventSlices';
 
 const line = (verdict: EventSliceLine['verdict'], name: string | null = 'BDE'): EventSliceLine => ({
+  governorId: name,
   governorName: name,
   verdict,
   reason: verdict === 'rejected' ? 'no' : null,
@@ -34,5 +35,9 @@ describe('isPartlyValidated', () => {
       isPartlyValidated({ status: 'pending', slices: [line('validated'), line('pending')] })
     ).toBe(false);
     expect(isPartlyValidated({ status: 'validated' })).toBe(false);
+    // No slice validated: nothing is published, so it is not "partly" published.
+    expect(
+      isPartlyValidated({ status: 'validated', slices: [line('pending'), line('rejected')] })
+    ).toBe(false);
   });
 });

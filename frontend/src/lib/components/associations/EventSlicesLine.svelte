@@ -20,7 +20,7 @@
     {#if grouped.pending.length > 0}
       <span> - {m.asso_calendar_slice_pending()}{grouped.pending.map(nameOf).join(', ')}</span>
     {/if}
-    {#each grouped.rejected as s (s.governorName ?? 'platform')}
+    {#each grouped.rejected as s (s.governorId ?? 'platform')}
       <span>
         - {m.asso_calendar_slice_rejected()}{nameOf(s)}{s.reason?.trim() ? ` (${s.reason})` : ''}
       </span>
