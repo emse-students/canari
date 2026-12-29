@@ -13,6 +13,9 @@ export interface SummaryLabels {
   typedHidden: (count: number) => string;
   /** A slider's right value and the margin that earned points. */
   sliderRight: (value: number, margin: number) => string;
+  /** A scale's mean answer, and the net promoter score of its recommendation variant. */
+  scaleAverage: (average: number) => string;
+  nps: (nps: { promoters: number; passives: number; detractors: number; score: number }) => string;
   points: (points: number) => string;
   /** Shown for a player whose pseudonym the host hid (a ranked row with no name). */
   hiddenName: string;
@@ -51,6 +54,12 @@ export function summaryLines(results: GameResults, labels: SummaryLabels): Summa
     } else if (r.kind === 'slider') {
       const right = (r.correct as number[] | null)?.[0];
       if (right !== undefined) lines.push({ text: labels.sliderRight(right, r.margin ?? 0) });
+    } else if (r.kind === 'scale') {
+      if (r.average !== undefined) lines.push({ text: labels.scaleAverage(r.average) });
+      if (r.nps) lines.push({ text: labels.nps(r.nps) });
+      // One line per value, so the PDF holds the spread the screen shows.
+      const first = q.question.min ?? 0;
+      (r.counts ?? []).forEach((count, i) => lines.push({ text: `${first + i}: ${count}` }));
     } else if (r.kind === 'ordering') {
       // The right order, each rank with how many players put the right item there.
       const items = q.question.items ?? [];
