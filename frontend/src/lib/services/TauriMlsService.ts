@@ -328,6 +328,15 @@ export class TauriMlsService extends BaseMlsService {
    * refusal is only ever the answer to a write someone asked for.
    */
   private rereadAfterStaleRefusal(): void {
+    // A STALE REFUSAL WHILE THE STATE IS HANDED OFF NEVER ENDS THE HAND-OFF: the reload answers the
+    // hand-off and releases it, and only the resume's own reload may do that - not a refusal that
+    // arrived from a path the hand-off does not gate. Said, and the resume reload reads the file.
+    if (this.isHandedOff) {
+      console.error(
+        '[MLS][Tauri] a checkpoint was refused by the compare-and-swap while the state is handed off - not re-reading from here, the resume reload reads the file and ends the hand-off'
+      );
+      return;
+    }
     if (this.staleReread) {
       console.log('[MLS][Tauri] a re-read after a stale refusal is already running - sharing it');
       return;

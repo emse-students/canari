@@ -20,9 +20,9 @@ function mls(members: string[], reject = false): IMlsService {
   return {
     getDeviceId: vi.fn(() => 'dev-1'),
     getLocalGroups: vi.fn(() => []),
-    getUserGroupMembers: vi.fn(async () => {
+    getGroupUserMembers: vi.fn(async () => {
       if (reject) throw new Error('network down');
-      return members;
+      return members.map((userId) => ({ userId }));
     }),
     notifyConversationAvailable: vi.fn(),
   } as unknown as IMlsService;
@@ -60,6 +60,25 @@ describe('ensureConversationForServerGroup counts the passes that end peer-unres
     );
     expect(outcome).toBe('exit-owed');
     expect(readUnresolvedPasses('me', GROUP.groupId, 'peer-unresolved')).toBe(0);
+  });
+
+  it('does not count a pass whose roster read the server never answered, and keeps the count it had', async () => {
+    const lonely = mls(['me']);
+    await ensureConversationForServerGroup(GROUP, deps(lonely));
+    expect(readUnresolvedPasses('me', GROUP.groupId, 'peer-unresolved')).toBe(1);
+
+    const down = mls([], true);
+    for (let pass = 0; pass < 5; pass += 1) {
+      expect(await ensureConversationForServerGroup(GROUP, deps(down))).toBe('peer-unresolved');
+    }
+    expect(
+      readUnresolvedPasses('me', GROUP.groupId, 'peer-unresolved'),
+      'five transport failures add nothing and end nothing'
+    ).toBe(1);
+
+    // The server answers again with a roster naming no one else: that is a pass again.
+    await ensureConversationForServerGroup(GROUP, deps(lonely));
+    expect(readUnresolvedPasses('me', GROUP.groupId, 'peer-unresolved')).toBe(2);
   });
 
   it('counts per group, so one stuck group does not move another', async () => {

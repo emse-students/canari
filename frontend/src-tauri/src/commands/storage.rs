@@ -349,9 +349,10 @@ fn reload_into(
             }
             // The file was read and graded, and the live state is kept over it: the next checkpoint
             // may replace it, knowing what it erases (reported above).
-            crate::concurrency::foreground_adopts_slot_generation(
+            crate::concurrency::foreground_adopts_over_unread_writes(
                 read_generation,
                 "the resume reload graded mls.bin and kept the live state over it (epoch regression)",
+                &current.get_known_groups(),
             );
             return Ok(ReloadOutcome::EpochRegression);
         }
@@ -664,7 +665,7 @@ fn report_what_keeping_the_live_state_loses(
     device_id: &str,
     device_key_b64: &str,
 ) -> Option<(usize, usize)> {
-    let bytes = {
+    let (bytes, generation) = {
         let Ok(_guard) = mls_bin_write_lock().lock() else {
             log::error!(
                 "[RESUME] mls_bin write lock poisoned - what the persist erases is not reported"
@@ -673,22 +674,13 @@ fn report_what_keeping_the_live_state_loses(
         };
         let generation = crate::concurrency::slot_generation_held();
         match std::fs::read(path) {
-            Ok(b) => {
-                // THE FILE HAS NOW BEEN READ: the live state that is persisted over it is persisted
-                // knowing what it erases, which is all a compare-and-swap can ask of a state that
-                // cannot be merged into the file's (a per-group reconcile is a heal, refused by
-                // WP-CHECKPOINT-CAS). A read that FAILED adopts nothing: the checkpoint is then
-                // refused and the next reload reads again.
-                crate::concurrency::foreground_adopts_slot_generation(
-                    generation,
-                    "the refused resume reload read mls.bin (live-ahead)",
-                );
-                b
-            }
+            Ok(b) => (b, generation),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                crate::concurrency::foreground_adopts_slot_generation(
+                // No file: there is nothing to have missed.
+                crate::concurrency::foreground_adopts_over_unread_writes(
                     generation,
                     "the refused resume reload found no mls.bin (live-ahead)",
+                    &current.get_known_groups(),
                 );
                 return None;
             }
@@ -707,10 +699,23 @@ fn report_what_keeping_the_live_state_loses(
                 .map_err(|e| e.to_string())
         });
     let erased = match candidate {
-        Ok(candidate) => Some(report_what_a_live_persist_erases(current, &candidate)),
+        Ok(candidate) => {
+            // THE FILE HAS NOW BEEN READ AND OPENED: the live state that is persisted over it is
+            // persisted knowing what it erases, which is all a compare-and-swap can ask of a state
+            // that cannot be merged into the file's (a per-group reconcile is a heal, refused by
+            // WP-CHECKPOINT-CAS). A read or a decrypt that FAILED adopts nothing: the checkpoint is
+            // then refused and the next reload reads again. The generation is the one read WITH the
+            // bytes, and a file that moved since the manager last read it is said at ERROR.
+            crate::concurrency::foreground_adopts_over_unread_writes(
+                generation,
+                "the refused resume reload read and opened mls.bin (live-ahead)",
+                &current.get_known_groups(),
+            );
+            Some(report_what_a_live_persist_erases(current, &candidate))
+        }
         Err(e) => {
             log::error!(
-                "[RESUME] mls.bin does not open ({e}) - what the persist erases is not reported"
+                "[RESUME] mls.bin does not open ({e}) - what the persist erases is not reported, and the file stays unread (the checkpoint is refused until a reload opens it)"
             );
             None
         }
@@ -2745,6 +2750,36 @@ mod tests {
         assert!(
             is_stale(page_checkpoint(live.as_ref().unwrap(), &path)),
             "an engine write after that read is refused again"
+        );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// A DECRYPT THAT FAILS ADOPTS NOTHING (the wiki's "a read that failed adopts nothing" holds for the
+    /// refused reload's report too): the live-ahead report reads bytes that do not open under the key,
+    /// so the generation stays unread and the checkpoint stays refused. Fails if the adoption happens
+    /// before the bytes are opened.
+    #[test]
+    fn a_live_ahead_report_over_bytes_that_do_not_open_adopts_nothing() {
+        let dir = temp_dir("cas-live-ahead-undecryptable");
+        let path = dir.join("mls.bin");
+        let (mut alice, bob, gid) = crate::concurrency::test_support::joined_pair("cas-undecrypt");
+        another_writer_persists(&bob, &path);
+        let frame = alice.send_message(&gid, b"read by the page only").unwrap();
+        let mut bob = bob;
+        bob.process_incoming_message(&gid, &frame).unwrap();
+        let wrong_key = "BAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=";
+        let erased = report_what_keeping_the_live_state_loses(
+            &bob,
+            &path,
+            "cas-undecrypt-bob",
+            "d1",
+            wrong_key,
+        );
+        assert!(erased.is_none(), "the file does not open under another key");
+        bob.restore_unsaved_ratchet_advance();
+        assert!(
+            is_stale(page_checkpoint(&bob, &path)),
+            "unopened bytes were not read: the persist is still a blind write"
         );
         std::fs::remove_dir_all(&dir).ok();
     }

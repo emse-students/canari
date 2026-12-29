@@ -4,7 +4,7 @@ import {
   buildConversationRow,
   findDirectConversationByPeer,
   isGroupHeldAsDirect,
-  resolveDirectPeerId,
+  resolveDirectPeer,
   retaggedAsSelf,
   retypedAsGroup,
   selfConversationIdentity,
@@ -780,7 +780,16 @@ export async function ensureConversationForServerGroup(
   group: ServerGroupRow,
   deps: EnsureConversationDeps
 ): Promise<EnsureConversationOutcome> {
-  const outcome = await drawConversationForServerGroup(group, deps);
+  const signals: PassSignals = { rosterUnanswered: false };
+  const outcome = await drawConversationForServerGroup(group, deps, signals);
+  if (outcome === 'peer-unresolved' && signals.rosterUnanswered) {
+    // THE SERVER DID NOT ANSWER: a transport failure on the roster read says nothing about the group, so
+    // the pass is neither counted nor does it end an earlier count - it is no outcome of the retry.
+    deps.log(
+      `[DISCOVERY] ${groupIdShort(group.groupId)} peer unresolved because the roster read was not answered - not counted`
+    );
+    return outcome;
+  }
   if (outcome === 'peer-unresolved') {
     noteUnresolvedPass(deps.userId, group.groupId, 'peer-unresolved');
   } else {
@@ -789,10 +798,17 @@ export async function ensureConversationForServerGroup(
   return outcome;
 }
 
+/** Facts a pass reports beside its outcome (see {@link ensureConversationForServerGroup}). */
+interface PassSignals {
+  /** The roster read that would have named the peer failed: the pass proves nothing. */
+  rosterUnanswered: boolean;
+}
+
 /** The pass {@link ensureConversationForServerGroup} counts. */
 async function drawConversationForServerGroup(
   group: ServerGroupRow,
-  deps: EnsureConversationDeps
+  deps: EnsureConversationDeps,
+  signals: PassSignals
 ): Promise<EnsureConversationOutcome> {
   const { mlsService, userId, conversations, saveConversation, owedExits, log } = deps;
   const groupId = group.groupId;
@@ -978,6 +994,7 @@ async function drawConversationForServerGroup(
     if (state === 'not_held') {
       const roster = await readGroupUserRoster(mlsService, groupId, log);
       if (roster.kind === 'not-a-member') return 'not-a-member';
+      if (roster.kind === 'unreadable') signals.rosterUnanswered = true;
       const mine = canonicalUserId(userId);
       if (
         roster.kind === 'unreadable' ||
@@ -1029,9 +1046,12 @@ async function drawConversationForServerGroup(
   // When it is unusable, fall back to the server roster. A DM whose peer cannot be resolved yet
   // (transport error, or roster transiently self-only mid re-add) is skipped, not shown as self.
   let drawnAsGroup = group.isGroup;
-  let directPeer = group.isGroup
-    ? null
-    : await resolveDirectPeerId(mlsService, groupId, group.name || '', userId, log);
+  let directPeer: string | null = null;
+  if (!group.isGroup) {
+    const resolution = await resolveDirectPeer(mlsService, groupId, group.name || '', userId, log);
+    directPeer = resolution.peer;
+    if (!resolution.answered) signals.rosterUnanswered = true;
+  }
   // A GROUP THIS DEVICE HOLDS IS DRAWN FROM ITS OWN TREE, NOT FROM THE SERVER'S NAME (review of
   // #5363): a foreign group named `me::alice` joined in the background must not be drawn as the DM
   // with Alice, or a later real Welcome would re-key that row. `foreign` draws a group; `confirmed`

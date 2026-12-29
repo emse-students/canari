@@ -24,6 +24,9 @@ interface ServiceInternals {
   _deviceKeyB64: string;
   persistState(deviceKeyB64: string): Promise<number>;
   settleUnresolvedCommits(): Promise<void>;
+  holdForHandOff(why: string): Promise<void>;
+  isHandedOff: boolean;
+  checkpointOwedStamp(): number | null;
 }
 
 function makeService(): ServiceInternals {
@@ -95,6 +98,47 @@ describe('TauriMlsService - a checkpoint refused by the mls.bin compare-and-swap
     await svc.persistState('k').catch(() => {});
     await settle();
     expect(commands().filter((c) => c === 'recharger_mls_au_resume')).toHaveLength(2);
+  });
+
+  it('live-ahead -> persistCheckpoint -> stale again: one shared re-read, no loop', async () => {
+    const svc = makeService();
+    // The file moved again under the live state: every checkpoint is refused, and the re-read answers
+    // live-ahead (the live manager holds an advance the file lacks), which persists the live state
+    // through the checkpoint - refused again, which asks for the re-read the running one is.
+    let reloads = 0;
+    invoke.mockImplementation(async (cmd: string) => {
+      if (cmd === 'sauvegarder_mls_et_persister') throw STALE;
+      if (cmd === 'recharger_mls_au_resume') {
+        reloads += 1;
+        return 'live-ahead';
+      }
+      return cmd === 'obtenir_epoch' ? 3 : ['g1'];
+    });
+
+    await svc.persistState('k').catch(() => {});
+    await settle();
+    await settle();
+
+    expect(reloads, 'the refusal inside the re-read shares it: no second reload, no loop').toBe(1);
+    const writes = commands().filter((c) => c === 'sauvegarder_mls_et_persister').length;
+    expect(
+      writes,
+      'the original write and the live-ahead persist, never retried again'
+    ).toBeLessThanOrEqual(2);
+  });
+
+  it('never ends a hand-off from a stale refusal: no re-read while handed off', async () => {
+    const svc = makeService();
+    invoke.mockImplementation(async (cmd: string) => {
+      if (cmd === 'sauvegarder_mls_et_persister') throw STALE;
+      return cmd === 'obtenir_epoch' ? 3 : ['g1'];
+    });
+    Object.defineProperty(svc, 'isHandedOff', { get: () => true });
+
+    const refused = await svc.persistState('k').catch((e: unknown) => e);
+    expect(refused).toBeInstanceOf(MlsStateStaleError);
+    await settle();
+    expect(commands()).not.toContain('recharger_mls_au_resume');
   });
 
   it('leaves every other failed write alone: no typed refusal, no re-read', async () => {

@@ -1224,13 +1224,58 @@ pub(crate) fn slot_generation_held() -> u64 {
 /// callers are the few places that read the bytes themselves: the sign-in's claimed read, the resume
 /// reload (installing the file, or grading it before the live state is persisted over it), and the
 /// foreground write that just made the new generation.
-pub(crate) fn foreground_adopts_slot_generation(generation: u64, why: &str) {
+pub(crate) fn foreground_adopts_slot_generation(generation: u64, why: &str) -> u64 {
     let previous = slot_token::adopt(generation);
     if previous != generation {
         log::debug!(
             "[MLS] the live manager now descends from mls.bin generation {generation} (was {previous}): {why}"
         );
     }
+    previous
+}
+
+/// The ERROR line owed when the live state is KEPT over a file that moved since the live manager last
+/// read it: `None` when the generation read is the one the manager already descended from (nothing
+/// unread), otherwise the sentence naming how many writes of another writer the persist will erase and
+/// the groups the live manager holds (prefixes, at most eight). Pure, so a test asserts the text.
+pub(crate) fn unread_writes_report(
+    previous: u64,
+    generation: u64,
+    why: &str,
+    groups: &[String],
+) -> Option<String> {
+    if previous == generation {
+        return None;
+    }
+    let count = generation.abs_diff(previous);
+    let mut shown: Vec<String> = groups
+        .iter()
+        .take(8)
+        .map(|g| g.chars().take(8).collect())
+        .collect();
+    if groups.len() > shown.len() {
+        shown.push(format!("+{} more", groups.len() - shown.len()));
+    }
+    Some(format!(
+        "[MLS] persisting the live state over {count} write(s) by another writer it never read ({why}); groups held {shown:?}. A same-epoch ratchet advance on both sides cannot be merged: what the other writer sent or decrypted since is erased, and a send re-issuing one of its generations is dropped by peers as secret reuse."
+    ))
+}
+
+/// [`foreground_adopts_slot_generation`] for the two places that KEEP THE LIVE STATE over a file they
+/// have just read and graded (an epoch regression, a live-ahead refusal): the informed overwrite is
+/// allowed, but when the file moved since the manager last read it ([`unread_writes_report`]) the
+/// persist erases another writer's work, so it is said at ERROR - the discriminator a debug line
+/// threw away. `groups` are the group ids the live manager holds. Returns the previous generation.
+pub(crate) fn foreground_adopts_over_unread_writes(
+    generation: u64,
+    why: &str,
+    groups: &[String],
+) -> u64 {
+    let previous = foreground_adopts_slot_generation(generation, why);
+    if let Some(line) = unread_writes_report(previous, generation, why, groups) {
+        log::error!("{line}");
+    }
+    previous
 }
 
 /// Adopts the slot's CURRENT generation for the caller that wrote or read it in the hold it is in.
@@ -2213,6 +2258,85 @@ mod tests {
             Err(SlotWriteError::Stale(_))
         ));
         forget_live_manager_for_test();
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// THE SUPPLIED-BYTES SIGN-IN ADOPTS THE CURRENT GENERATION, and that is its honest limit: the bytes
+    /// were read earlier by the caller, so a write between that read and this call is not seen. A write
+    /// AFTER it is, and refuses the first checkpoint. Fails if the supplied-state door adopts nothing
+    /// (the first checkpoint would then always be refused after a sign-in with supplied bytes).
+    #[test]
+    fn the_supplied_bytes_sign_in_adopts_the_current_generation() {
+        let _s = serialise();
+        forget_live_manager_for_test();
+        mark_foreground_inactive();
+        let dir = cas_dir("supplied");
+        let slot = dir.join("mls.bin");
+        write_slot_mls_bin(&slot, b"state the caller read").unwrap();
+        assert!(
+            matches!(
+                page_writes(&slot, b"before any claim"),
+                Err(SlotWriteError::Stale(_))
+            ),
+            "precondition: the manager descends from nothing of this slot"
+        );
+        let claim = {
+            let _guard = mls_bin_write_lock().lock().unwrap();
+            claim_foreground_session_held()
+        };
+        foreground_claims_supplied_state(claim).unwrap();
+        page_writes(&slot, b"first checkpoint").expect("adopted at the claim");
+        {
+            let _guard = mls_bin_write_lock().lock().unwrap();
+            write_slot_mls_bin(&slot, b"an engine write after the claim").unwrap();
+        }
+        assert!(matches!(
+            page_writes(&slot, b"second checkpoint"),
+            Err(SlotWriteError::Stale(_))
+        ));
+        forget_live_manager_for_test();
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// THE DISCRIMINATOR OF THE INFORMED OVERWRITE: keeping the live state over a file that moved since
+    /// the manager last read it is reported with how many writes it erases; keeping it over the
+    /// generation it already descends from is not. Fails if the report is dropped or always on.
+    #[test]
+    fn keeping_the_live_state_over_unread_writes_is_reported_with_their_count() {
+        let _s = serialise();
+        let groups = vec!["0123456789abcdef".to_string(), "g2".to_string()];
+        assert_eq!(unread_writes_report(4, 4, "why", &groups), None);
+        let line = unread_writes_report(4, 7, "the refused reload", &groups).expect("moved");
+        assert!(
+            line.contains("over 3 write(s) by another writer it never read"),
+            "{line}"
+        );
+        assert!(
+            line.contains("01234567") && !line.contains("89abcdef"),
+            "{line}"
+        );
+        assert!(line.contains("\"g2\""), "{line}");
+        let many: Vec<String> = (0..11).map(|i| format!("group-{i:03}")).collect();
+        let line = unread_writes_report(0, 1, "why", &many).unwrap();
+        assert!(line.contains("+3 more"), "{line}");
+
+        // Through the adoption itself: an engine write the page never read makes the previous
+        // generation differ from the one read; a second adoption of the same one does not.
+        forget_live_manager_for_test();
+        let dir = cas_dir("unread");
+        let slot = dir.join("mls.bin");
+        write_slot_mls_bin(&slot, b"loaded").unwrap();
+        page_rereads();
+        engine_writes(&slot, b"loaded", b"e1").unwrap();
+        engine_writes(&slot, b"e1", b"e2").unwrap();
+        let read = {
+            let _guard = mls_bin_write_lock().lock().unwrap();
+            slot_generation_held()
+        };
+        let previous = foreground_adopts_over_unread_writes(read, "test", &groups);
+        assert_eq!(read - previous, 2, "two writes the manager never read");
+        let again = foreground_adopts_over_unread_writes(read, "test", &groups);
+        assert_eq!(again, read, "already descended from it: nothing unread");
         std::fs::remove_dir_all(&dir).ok();
     }
 

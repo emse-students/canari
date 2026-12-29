@@ -8,12 +8,17 @@ After a refused resume reload (`EpochRegression`, `LiveAhead`) the live state is
 
 ## The token
 
-Two counters, both per process, both read and compared only under `mls_bin_write_lock` (the lock every writer of the slot takes):
+Two counters, both per process, both written under `mls_bin_write_lock` (the lock every writer of the slot takes); the adoptions at the resume reload run under the manager lock and `foreground_checkpoint_lock` (the ordering lock) that the reload's caller holds, which is what orders them against a foreground checkpoint:
 
 - the **slot generation**: bumped by `write_slot_mls_bin` after each atomic write. That function is the one door every writer uses (a background engine, the legacy re-seal, `save_mls_state`, the foreground checkpoint), so the count is complete. The compiler already guarantees it: the atomic write is private to `slot_file`.
 - the **seen generation**: the generation the LIVE manager descends from.
 
 A foreground checkpoint (`write_foreground_checkpoint_held`) writes only while `seen == current`; after it lands it adopts the generation it made. Anything else is refused, typed `SlotWriteError::Stale(StaleSlot { seen, current })`, and says at ERROR how many writes the live manager never read.
+
+**What this PREVENTS and what it only DETECTS** (read before trusting it):
+
+- PREVENTED: a checkpoint that carries no ratchet advance (a prekey mint, a forget, a structural change) over a file another writer wrote and the live manager never read. It is refused, nothing is written, the re-read installs the newer file.
+- ONLY DETECTED: a same-epoch ratchet advance on BOTH sides (the engine sent or decrypted on a group, and so did the page). A refused checkpoint that carries a send or a decrypt raises the ratchet flag again, so the re-read answers `live-ahead`, the live state is kept, and the persist that follows lands over the engine's write. The two advances cannot be merged. What the token adds is the discriminator: both adoptions that keep the live state (`foreground_adopts_over_unread_writes`) say at ERROR `persisting the live state over K write(s) by another writer it never read`, with the group prefixes the live manager holds. The cause is upstream - a path the hand-off gate does not gate let an engine advance a ratchet while the page was alive - and its fix belongs to that gate.
 
 **Where `seen` is set, and only there** (a manager that adopts a generation it did not read disarms the check):
 
@@ -22,8 +27,8 @@ A foreground checkpoint (`write_foreground_checkpoint_held`) writes only while `
 | the sign-in's claimed read (`foreground_load_mls_bin_claimed`) | the generation is read in the same hold as the bytes; a write between that read and the first checkpoint refuses it |
 | a sign-in handed its bytes (`foreground_claims_supplied_state`) | the honest limit: the bytes were read earlier by the caller, so a write between that read and the call is not seen. The selection marked the process warm first, so no engine writes meanwhile |
 | the legacy re-seal inside the sign-in | the sign-in wrote that generation itself |
-| the resume reload (`reload_into`) | it installs the file, or keeps the live state over it, having read AND graded it in the same hold as the generation |
-| a refused reload's report (`report_what_keeping_the_live_state_loses`) | it reads the file the live state is about to be persisted over; a read that FAILED adopts nothing |
+| the resume reload (`reload_into`) | it installs the file, or keeps the live state over it, having read AND graded it in the same hold as the generation. The adoptions at the epoch-regression and live-ahead branches are the ones that keep the live state, so they say how many writes were never read |
+| a refused reload's report (`report_what_keeping_the_live_state_loses`) | it reads the file the live state is about to be persisted over; a read that FAILED, or bytes that do not OPEN under the key, adopt nothing |
 | the foreground checkpoint itself | it wrote the new generation |
 
 Why a counter and not a digest: the foreground's question is "has anyone written since I last read or wrote", which a counter answers without reading and hashing an 8 MB file at every checkpoint. Why not durable: every writer is in this process (the engines are JNI and in-process calls), and a new process starts with no live manager, whose load records what it read.
@@ -43,11 +48,11 @@ When BOTH sides advanced the same epoch (the live manager holds an unsaved ratch
 1. refuse the persist for good, leaving the live advance in memory only (a restart then loses it, and the file never moves again: the device is stuck);
 2. read the file, report what the persist erases, and let it land.
 
-Option 2 is taken, because it is deterministic and keeps the device available. What changed is that the overwrite is now INFORMED and never silent or accidental: it lands only over a generation the reload has read and reported, at ERROR with the group prefixes. A fork that needs a real decision (which advance wins) needs a per-group generation readout in `mls-core`, which does not exist; it is not a gate this page can lift.
+Option 2 is taken, because it is deterministic and keeps the device available. What changed is that the overwrite is now INFORMED and never silent: it lands only over a generation the reload has read and opened, and when that generation is not the one the live manager descended from it is said at ERROR with the number of unread writes and the group prefixes. It is NOT prevented: the engine's same-epoch advance is still erased, and a next send of this device may re-issue a generation the engine used (peers drop it as secret reuse). The follow-up that would prevent it is in the entry (a per-group sender-generation readout in `mls-core`, then burning the live ratchet past the file's generation before persisting). A fork that needs a real decision (which advance wins) needs a per-group generation readout in `mls-core`, which does not exist; it is not a gate this page can lift.
 
 ## Tests
 
-`concurrency.rs`: `a_foreground_checkpoint_never_overwrites_what_an_engine_wrote_since_the_page_read_the_file` (two writers, interleaved generations, three writes counted), `the_sign_in_reads_the_generation_it_descends_from`, `a_refused_checkpoint_is_typed_undone_and_leaves_the_manager_ahead`. `commands/storage.rs`: `a_reload_adopts_the_generation_it_read_and_a_later_engine_write_refuses_the_checkpoint`, `a_live_ahead_persist_lands_only_over_a_file_the_reload_has_read`, `an_epoch_regression_reload_adopts_the_generation_it_graded`, `a_reload_that_cannot_open_the_file_adopts_nothing`. App: `TauriMlsService.staleCheckpoint.test.ts`. Each fails with the comparison removed (mutation, run 2026-12-29: 7 of 7 Rust tests). Under `cfg(test)` the counters are per test thread, because the unit tests run in parallel threads of one process and many write a slot of their own.
+`concurrency.rs`: `a_foreground_checkpoint_never_overwrites_what_an_engine_wrote_since_the_page_read_the_file` (two writers, interleaved generations, three writes counted), `the_sign_in_reads_the_generation_it_descends_from`, `a_refused_checkpoint_is_typed_undone_and_leaves_the_manager_ahead`. `commands/storage.rs`: `a_reload_adopts_the_generation_it_read_and_a_later_engine_write_refuses_the_checkpoint`, `a_live_ahead_persist_lands_only_over_a_file_the_reload_has_read`, `an_epoch_regression_reload_adopts_the_generation_it_graded`, `a_reload_that_cannot_open_the_file_adopts_nothing`, `a_live_ahead_report_over_bytes_that_do_not_open_adopts_nothing`; `concurrency.rs` also `the_supplied_bytes_sign_in_adopts_the_current_generation` and `keeping_the_live_state_over_unread_writes_is_reported_with_their_count` (the ERROR text and count). App: `TauriMlsService.staleCheckpoint.test.ts`. Each fails with the comparison removed (mutation, run 2026-12-29: 7 of 7 Rust tests). Under `cfg(test)` the counters are per test thread, because the unit tests run in parallel threads of one process and many write a slot of their own.
 
 ## Reading owed
 
