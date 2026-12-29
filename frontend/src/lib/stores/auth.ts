@@ -2198,12 +2198,9 @@ async function clearAuthUnderway(
   void endMailOnSignOut('signed out', leavingUserId, undefined, {
     keepOwedMail: options.keepOwedMail,
   });
-  // The native name copies' removal (salon names included) is part of the sign-out: awaited, never
-  // rejecting, its failures said by `clearUserLocally`. Rust's own sign-out removes the salon copy
-  // whatever this does (`end_push_registration`).
-  await nameCopiesForgotten;
   if (!options.revokeServerSession) {
     alog('clear✓ local only - the shared cookie and credential are left to the tab that owns them');
+    await nameCopiesForgotten;
     return;
   }
   // THE SCHOOL ADDRESS GOES WITH THE ACCOUNT: the next account on this device must not see it
@@ -2306,6 +2303,12 @@ async function clearAuthUnderway(
   await flushAndroidCookies('logout');
   // And the copy we carry ourselves, which no `Set-Cookie` can clear: erased ONLY once the SERVER answered.
   if (parked && outcome.kind === 'answered') await settleParked(parked);
+  // THE LAST STEP, never before the revocation: the native name copies' removal (salon names
+  // included) is part of the sign-out - awaited, never rejecting, its failures said by
+  // `clearUserLocally` - but a native call stuck behind its gate must not keep the session from
+  // being revoked. Rust's own sign-out removes the copies whatever this does
+  // (`end_push_registration`).
+  await nameCopiesForgotten;
 }
 
 /**

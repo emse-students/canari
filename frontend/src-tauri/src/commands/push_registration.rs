@@ -68,6 +68,45 @@ const VOIP_TOKEN_FILE: &str = "voip_token.txt";
 #[cfg_attr(not(any(target_os = "android", target_os = "ios")), allow(dead_code))]
 const DEVICE_CONTEXT_KEYS: [&str; 3] = ["userId", "deviceId", "locale"];
 
+/// The stems of `backup_exclusion::OURS_STEMS` a sign-out removes by name, besides the push secret
+/// (its own files above): `Removed` in the table, held equal by a test that walks the whole table.
+/// Every entry the stem covers goes (`<stem>` and `<stem>.<anything>`), the `.lock` mutex excepted:
+/// it holds no data and is what serialises the removal against a writer.
+#[cfg_attr(
+    not(any(target_os = "android", target_os = "ios", test)),
+    allow(dead_code)
+)]
+const REMOVED_STEMS: [&str; 3] = ["group_names", "channel_names", "seen_posts"];
+
+/// Removes from `dir` every entry a [`REMOVED_STEMS`] stem covers.
+#[cfg_attr(
+    not(any(target_os = "android", target_os = "ios", test)),
+    allow(dead_code)
+)]
+fn remove_declared_removed_names(dir: &std::path::Path, removed: &mut usize, failures: &mut usize) {
+    log::debug!("[PushEnd] removing the names a sign-out removes");
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) => {
+            log::error!("[PushEnd] a directory was not listed: {:?}", e.kind());
+            *failures += 1;
+            return;
+        }
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let covered = REMOVED_STEMS.iter().any(|s| {
+            name == *s
+                || name
+                    .strip_prefix(s)
+                    .is_some_and(|rest| rest.starts_with('.'))
+        });
+        if covered && !name.ends_with(".lock") {
+            crate::commands::storage::remove_entry(&entry.path(), removed, failures);
+        }
+    }
+}
+
 /// Writes both marks and strips this account's push material from `data_dir` (and from
 /// `extension_dir`, the iOS App Group container, `None` elsewhere).
 ///
@@ -137,18 +176,22 @@ fn end_push_registration_files_then(
         );
     }
     // The sealed group and salon names (`group_names.json`, `channel_names.json`: owner tagged, the
-    // native push title is composed from them) are the leaving account's too: removed HERE, by Rust, whatever the WebView managed
-    // before it was killed, and without knowing the account (a sign-out names none). The WebView's
-    // `forget_channel_names` is the same removal, account-checked, that runs first when it can.
+    // native push title is composed from them) are the leaving account's too: removed HERE, by
+    // Rust, whatever the WebView managed before it was killed, and without knowing the account (a
+    // sign-out names none). The WebView's `forget_*_names` is the same removal, account-checked,
+    // that runs first when it can. Under `group_names`' own lock, so a name learned from a push
+    // cannot recreate the file just after it went.
     for dir in std::iter::once(data_dir).chain(extension_dir) {
-        for name in [
-            crate::commands::group_names::GROUP_NAMES_FILE,
-            crate::commands::group_names::GROUP_NAMES_TMP_FILE,
-            crate::commands::channel_names::CHANNEL_NAMES_FILE,
-            crate::commands::channel_names::CHANNEL_NAMES_TMP_FILE,
-        ] {
-            crate::commands::storage::remove_entry(&dir.join(name), &mut removed, &mut failures);
-        }
+        let _lock = match crate::commands::group_names::lock_names(dir) {
+            Ok(lock) => Some(lock),
+            Err(e) => {
+                log::error!(
+                    "[PushEnd] the group names lock was not taken, removing without it: {e}"
+                );
+                None
+            }
+        };
+        remove_declared_removed_names(dir, &mut removed, &mut failures);
     }
     if let Some(dir) = extension_dir {
         // The extension's secret. NOT its context: the strip above made that copy the stripped
@@ -580,8 +623,8 @@ mod tests {
     use super::{
         clear_signed_out_mark, end_push_registration_files, end_push_registration_files_then,
         notification_erase_owed_in, settle_notification_erase_in, sign_out_cause_label,
-        DELETION_OWED_FILE, FCM_TOKEN_FILE, NOTIFICATION_ERASE_OWED_FILE, SIGNED_OUT_FILE,
-        VOIP_TOKEN_FILE,
+        DELETION_OWED_FILE, FCM_TOKEN_FILE, NOTIFICATION_ERASE_OWED_FILE, REMOVED_STEMS,
+        SIGNED_OUT_FILE, VOIP_TOKEN_FILE,
     };
 
     /// A known cause prints as itself; anything else prints `unknown`, never the caller's text.
@@ -661,40 +704,62 @@ mod tests {
         assert_eq!(context(&group), context(&app));
     }
 
-    /// THE TABLE IS WHAT A SIGN-OUT DOES, ENTRY BY ENTRY: every stem and prefix of
-    /// `backup_exclusion::OURS_STEMS` / `OURS_PREFIXES` gets a file in both directories, and after a
-    /// sign-out it is gone exactly when the table says `Removed`. A `Kept` that is really removed,
-    /// or the reverse, fails here.
+    /// THE TABLE IS WHAT A SIGN-OUT DOES, ENTRY BY ENTRY AND VARIANT BY VARIANT: every stem and
+    /// prefix of `backup_exclusion::OURS_STEMS` / `OURS_PREFIXES` gets one file per name it covers
+    /// (`.json`, `.json.tmp`, `.bin`, `.bin.tmp`, `.ndjson`, `.1.ndjson`, `.lock`) in both
+    /// directories, and after a sign-out each is gone exactly when the table says `Removed`. A `Kept`
+    /// that is really removed, or the reverse, fails here. The one exception is a `.lock` file of a
+    /// removed stem: the mutex the removal runs under, which holds no data. The push secret is the
+    /// group directory's single `push_secret.txt`.
     #[test]
     fn the_declared_sign_out_fate_of_every_name_is_what_happens() {
         use crate::backup_exclusion::{AtSignOut, OURS_PREFIXES, OURS_STEMS};
+        const VARIANTS: [&str; 7] = [
+            ".json",
+            ".json.tmp",
+            ".bin",
+            ".bin.tmp",
+            ".ndjson",
+            ".1.ndjson",
+            ".lock",
+        ];
         let app = dir("table-app");
         let group = dir("table-group");
-        let files: Vec<(String, AtSignOut)> = OURS_STEMS
-            .iter()
-            .map(|(s, _, at)| {
-                let name = if *s == "push_secret" {
-                    EXTENSION_PUSH_SECRET_FILE.to_string()
-                } else {
-                    format!("{s}.json")
-                };
-                (name, *at)
-            })
-            .chain(
-                OURS_PREFIXES
-                    .iter()
-                    .map(|(p, _, at)| (format!("{p}x.jpg"), *at)),
-            )
-            .collect();
-        for d in [&app, &group] {
-            for (name, _) in &files {
-                std::fs::write(d.join(name), "{}").unwrap();
+        // (file name, kept after a sign-out, only in the group directory)
+        let mut files: Vec<(String, bool, bool)> = Vec::new();
+        for (stem, _, at) in OURS_STEMS.iter() {
+            if *stem == "push_secret" {
+                files.push((
+                    EXTENSION_PUSH_SECRET_FILE.to_string(),
+                    *at == AtSignOut::Kept,
+                    true,
+                ));
+                continue;
+            }
+            for v in VARIANTS {
+                // The context's scratch name is the strip's own: the atomic rewrite renames over it,
+                // so it never outlives the strip whatever the declaration says.
+                if *stem == "push_context" && v == ".json.tmp" {
+                    continue;
+                }
+                let kept = *at == AtSignOut::Kept || v == ".lock";
+                files.push((format!("{stem}{v}"), kept, false));
             }
         }
+        for (p, _, at) in OURS_PREFIXES.iter() {
+            files.push((format!("{p}x.jpg"), *at == AtSignOut::Kept, false));
+        }
+        for d in [&app, &group] {
+            for (name, _, group_only) in &files {
+                if !group_only {
+                    std::fs::write(d.join(name), "{}").unwrap();
+                }
+            }
+        }
+        std::fs::write(group.join(EXTENSION_PUSH_SECRET_FILE), "{}").unwrap();
         end_push_registration_files(&app, Some(&group)).unwrap();
-        for (name, at) in &files {
-            // The extension's secret is the group's alone (the app's is `PENDING_PUSH_SECRET_FILE`).
-            let dirs: Vec<&std::path::PathBuf> = if name == EXTENSION_PUSH_SECRET_FILE {
+        for (name, kept, group_only) in &files {
+            let dirs: Vec<&std::path::PathBuf> = if *group_only {
                 vec![&group]
             } else {
                 vec![&app, &group]
@@ -702,11 +767,21 @@ mod tests {
             for d in dirs {
                 assert_eq!(
                     d.join(name).exists(),
-                    *at == AtSignOut::Kept,
-                    "{name} is declared {at:?} but the sign-out does the opposite"
+                    *kept,
+                    "{name}: the table and the sign-out disagree"
                 );
             }
         }
+        // The stems this module removes by name ARE the table's `Removed` ones.
+        let mut declared: Vec<&str> = OURS_STEMS
+            .iter()
+            .filter(|(s, _, at)| *at == AtSignOut::Removed && *s != "push_secret")
+            .map(|(s, _, _)| *s)
+            .collect();
+        declared.sort_unstable();
+        let mut coded = REMOVED_STEMS.to_vec();
+        coded.sort_unstable();
+        assert_eq!(declared, coded);
     }
 
     /// A sign-in landing once the strip has released the context lock keeps the extension's copy
