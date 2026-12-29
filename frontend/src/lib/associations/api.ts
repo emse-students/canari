@@ -6,6 +6,7 @@ import {
   PartnershipCodesPartialError,
 } from '$lib/associations/partnershipCodes';
 import { Log } from '$lib/utils/Log';
+import { onePerEvent } from '$lib/calendar/eventKey';
 import type { EventSliceLine } from '$lib/associations/eventSlices';
 import { getToken } from '$lib/stores/auth';
 import { coreUrl, mediaUrl, socialUrl, withTrueImageName } from '$lib/utils/apiUrl';
@@ -647,7 +648,14 @@ export async function listLinkableValidatedCalendarEvents(
   const now = new Date();
   const from = new Date(now.getFullYear(), now.getMonth() - 12, 1).toISOString();
   const to = new Date(now.getFullYear(), now.getMonth() + 24, 0, 23, 59, 59, 999).toISOString();
-  const events = await listAssociationCalendarEvents(associationId, { from, to });
+  // `occurrences` read, then ONE row per series: a post links to an EVENT (the id), never a session,
+  // and the explicit mode keeps this working when the server stops defaulting to `next`.
+  const sessions = await listAssociationCalendarEvents(associationId, {
+    from,
+    to,
+    occurrences: true,
+  });
+  const events = onePerEvent(sessions);
   // A post is published in the association's name, so it never links a neutral event - the server
   // refuses one (`CALENDAR_NEUTRAL_LINKED_POST`), and offering it would be offering a refusal.
   return events.filter((ev) => ev.presentation !== 'neutral');
@@ -1054,21 +1062,24 @@ export async function listMembers(associationId: string): Promise<AssociationMem
  */
 export async function listAssociationCalendarEvents(
   associationId: string,
-  opts?: {
+  opts: {
     from?: string;
     to?: string;
     includePending?: boolean;
     includeRejected?: boolean;
-    /** One row per SESSION of a recurring event instead of one per event (key them by `eventKey`). */
-    occurrences?: boolean;
+    /**
+     * REQUIRED, never defaulted: one row per SESSION of a recurring event (key them by `eventKey`).
+     * Every caller names its mode so the server's default can change without breaking one.
+     */
+    occurrences: boolean;
   }
 ): Promise<AssociationCalendarFeedEvent[]> {
   const q = new URLSearchParams();
-  if (opts?.occurrences) q.set('occurrences', '1');
-  if (opts?.from) q.set('from', opts.from);
-  if (opts?.to) q.set('to', opts.to);
-  if (opts?.includePending) q.set('includePending', 'true');
-  if (opts?.includeRejected) q.set('includeRejected', 'true');
+  if (opts.occurrences) q.set('occurrences', '1');
+  if (opts.from) q.set('from', opts.from);
+  if (opts.to) q.set('to', opts.to);
+  if (opts.includePending) q.set('includePending', 'true');
+  if (opts.includeRejected) q.set('includeRejected', 'true');
   const qs = q.toString();
   return request<AssociationCalendarFeedEvent[]>(
     `/api/associations/${encodeURIComponent(associationId)}/events${qs ? `?${qs}` : ''}`
@@ -1085,8 +1096,11 @@ export async function listAggregatedCalendarFeed(opts: {
   formation?: Formation | null;
   /** Opt-in: includes pending events (honoured only for proposers/BDE/admin). Never passed for the PDF export. */
   includePending?: boolean;
-  /** One row per SESSION of a recurring event instead of one per event (key them by `eventKey`). */
-  occurrences?: boolean;
+  /**
+   * REQUIRED, never defaulted: one row per SESSION of a recurring event (key them by `eventKey`).
+   * Every caller names its mode so the server's default can change without breaking one.
+   */
+  occurrences: boolean;
 }): Promise<AssociationCalendarFeedEvent[]> {
   const q = new URLSearchParams();
   if (opts.occurrences) q.set('occurrences', '1');
