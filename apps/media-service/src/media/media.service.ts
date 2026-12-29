@@ -821,6 +821,19 @@ export interface MediaMetaEntry {
    * cleared the token (the delete is refused). A tombstone never carries it.
    */
   deleteReservation?: string;
+  /**
+   * CITATION PINS (owner entry `media-retention-reclaim-and-legacy`, item c): a writer that is
+   * about to store this id in a row of its own reserves it BEFORE the write
+   * ({@link MediaService.pinPublicAssets}), so a delete can never be reserved or applied in the gap
+   * between "uploaded" and "referenced". It is the mirror of {@link deleteReservation}: that one
+   * says "a delete is owed", this one says "a write is in flight", and while any pin stands
+   * {@link MediaService.reserveAssetDeletes} refuses to reserve and {@link MediaService.removePublicAssets}
+   * refuses to delete. A pin is released by its writer once the row is committed (the reference then
+   * protects the object: every drain rescans references), or by the writer's own reaper, which
+   * decides from the writer's rows and not from `at` alone ({@link MediaService.listCitationPins}).
+   * A tombstone never carries it.
+   */
+  citationPins?: Array<{ holder: string; token: string; at: number }>;
 }
 
 /**
@@ -2053,6 +2066,10 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
         if (options.token !== undefined && entry.deleteReservation !== options.token) {
           return 'reservation-lost' as const;
         }
+        // A writer is about to store the id in a row: no delete, with or without a token.
+        if (entry.citationPins && entry.citationPins.length > 0) {
+          return 'reservation-lost' as const;
+        }
         this.meta.putItem(mediaId, {
           ...tombstoneOf(entry, Date.now(), 'manual_delete'),
           deletePending: true,
@@ -2108,12 +2125,13 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
     mediaIds: string[],
     token: string,
     options: { includeVault?: boolean } = {}
-  ): Promise<{ reserved: string[]; gone: string[]; refused: string[] }> {
+  ): Promise<{ reserved: string[]; gone: string[]; refused: string[]; pinned: string[] }> {
     this.logger.log(`delete reservation asked for ${mediaIds.length} id(s)`);
     return this.meta.section(() => {
       const reserved: string[] = [];
       const gone: string[] = [];
       const refused: string[] = [];
+      const pinned: string[] = [];
       for (const mediaId of new Set(mediaIds)) {
         const entry = UUID_REGEX.test(mediaId) ? this.meta.items[mediaId] : undefined;
         if (entry?.purgedAt) {
@@ -2126,12 +2144,16 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
           )
         ) {
           refused.push(mediaId);
+        } else if (entry.citationPins && entry.citationPins.length > 0) {
+          // A writer holds a pin: the object is about to be cited, so no delete is reserved.
+          this.logger.warn(`media ${mediaId}: delete reservation refused - a writer pinned it`);
+          pinned.push(mediaId);
         } else {
           this.meta.putItem(mediaId, { ...entry, deleteReservation: token });
           reserved.push(mediaId);
         }
       }
-      return { reserved, gone, refused };
+      return { reserved, gone, refused, pinned };
     });
   }
 
@@ -2349,6 +2371,103 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
         }
       }
       return { owned, refused };
+    });
+  }
+
+  /**
+   * PINS public images for a writer about to store them (the FIRST half of the avatar protocol:
+   * pin, write the row, release). Same ownership rule as {@link ownedPublicBy} (a public image its
+   * uploader names), plus the pin; a standing delete reservation is cleared in the same section, so
+   * whichever of a reservation and a pin ran first decides: a reservation that ran first and a
+   * delete that already tombstoned the id make the pin refuse (`refused`), a pin that ran first
+   * makes the later reservation refuse. No clock is involved.
+   *
+   * @returns the ids pinned for `token` and the ids refused.
+   */
+  pinPublicAssets(
+    mediaIds: string[],
+    uploaderId: string,
+    holder: string,
+    token: string
+  ): Promise<{ pinned: string[]; refused: string[] }> {
+    this.logger.log(`pinPublicAssets: ${mediaIds.length} id(s) for ${holder}`);
+    return this.meta.section(() => {
+      const pinned: string[] = [];
+      const refused: string[] = [];
+      for (const mediaId of new Set(mediaIds)) {
+        const entry = UUID_REGEX.test(mediaId) ? this.meta.items[mediaId] : undefined;
+        if (
+          !entry ||
+          entry.purgedAt ||
+          !this.isPublicAssetEntry(entry) ||
+          !entry.publicUploadedBy ||
+          entry.publicUploadedBy !== uploaderId
+        ) {
+          refused.push(mediaId);
+          continue;
+        }
+        const next: MediaMetaEntry = { ...entry };
+        delete next.deleteReservation;
+        const others = (entry.citationPins ?? []).filter((p) => p.token !== token);
+        next.citationPins = [...others, { holder, token, at: Date.now() }];
+        this.meta.putItem(mediaId, next);
+        if (entry.deleteReservation !== undefined) {
+          this.logger.warn(`media ${mediaId}: pinned - its reserved delete is cancelled`);
+        }
+        pinned.push(mediaId);
+      }
+      return { pinned, refused };
+    });
+  }
+
+  /**
+   * Drops the pins `token` holds. The caller learns which pins it really held: a writer whose pin
+   * is gone (its reaper took it as abandoned) must take its write back, because from then on the
+   * object may have been deleted.
+   *
+   * @returns the ids whose pin of `token` was removed.
+   */
+  releaseCitationPins(mediaIds: string[], token: string): Promise<string[]> {
+    this.logger.log(`releaseCitationPins: ${mediaIds.length} id(s)`);
+    return this.meta.section(() => {
+      const released: string[] = [];
+      for (const mediaId of new Set(mediaIds)) {
+        const entry = UUID_REGEX.test(mediaId) ? this.meta.items[mediaId] : undefined;
+        const mine = entry?.citationPins?.filter((p) => p.token === token) ?? [];
+        if (!entry || mine.length === 0) continue;
+        const next: MediaMetaEntry = { ...entry };
+        const rest = (entry.citationPins ?? []).filter((p) => p.token !== token);
+        if (rest.length > 0) next.citationPins = rest;
+        else delete next.citationPins;
+        this.meta.putItem(mediaId, next);
+        released.push(mediaId);
+      }
+      return released;
+    });
+  }
+
+  /**
+   * The pins of `holder` set before `olderThanMs` ago, for the holder's reaper (read-only). The age
+   * only NOMINATES a pin; the holder decides from its own rows whether the write committed.
+   */
+  listCitationPins(
+    holder: string,
+    olderThanMs: number,
+    limit: number
+  ): Promise<Array<{ mediaId: string; token: string; at: number }>> {
+    this.logger.log(`listCitationPins ${holder} older than ${olderThanMs} ms, limit ${limit}`);
+    const cutoff = Date.now() - olderThanMs;
+    return this.meta.section(() => {
+      const out: Array<{ mediaId: string; token: string; at: number }> = [];
+      for (const [mediaId, entry] of Object.entries(this.meta.items)) {
+        if (entry.purgedAt) continue;
+        for (const pin of entry.citationPins ?? []) {
+          if (pin.holder === holder && pin.at <= cutoff)
+            out.push({ mediaId, token: pin.token, at: pin.at });
+        }
+        if (out.length >= limit) break;
+      }
+      return out.slice(0, limit);
     });
   }
 

@@ -33,7 +33,7 @@ import { GroupMember } from '../entities/group-member.entity';
 import { MlsGroupInfo } from '../entities/mls-group-info.entity';
 import { HeaderAuthGuard } from '../guards/header-auth.guard';
 import { tombstoneGroups, tombstoneGroupsIf, totalGroupOwnedRows } from '../utils/group-purge';
-import { queueAvatarRelease, uploadedByCaller } from '../utils/group-avatar-media';
+import { pinGroupAvatar, queueAvatarRelease, releaseAvatarPin } from '../utils/group-avatar-media';
 import {
   assertCallerActsOnGroup,
   isKeyDistributionGroup,
@@ -666,33 +666,42 @@ export class GroupsController {
     });
     // A picture is only ever a picture THE CALLER uploaded (or the one this group already shows):
     // an id is not a secret, and a group that stores someone else's image would later release it.
+    //
+    // RESERVE BEFORE THE WRITE: the pin is both that ownership check and a durable claim in
+    // media-service's index, so no delete is reserved or applied for the id until this call has
+    // written the row and released it. Nothing is healed afterwards: the gap does not exist.
     const isNewImage = mediaId !== null && mediaId !== previous?.imageMediaId;
+    const pinToken = isNewImage ? crypto.randomUUID() : null;
     if (isNewImage) {
-      if (!headerUserId || !(await uploadedByCaller(headerUserId, mediaId))) {
+      if (!headerUserId || !(await pinGroupAvatar(headerUserId, mediaId, pinToken!))) {
         this.logger.warn(
           `[SET_GROUP_IMAGE] group=${safeGroupId} refused: ${mediaId} was not uploaded by the caller`
         );
         throw new ForbiddenException('That image is not yours to use');
       }
     }
-    await this.groupRepo.update({ id: safeGroupId }, { imageMediaId: mediaId });
+    try {
+      await this.groupRepo.update({ id: safeGroupId }, { imageMediaId: mediaId });
+    } catch (err) {
+      if (isNewImage) await this.releasePinQuietly(mediaId, pinToken!);
+      throw err;
+    }
     this.logger.log(`[SET_GROUP_IMAGE] group=${safeGroupId} mediaId=${mediaId ?? 'null'}`);
     if (isNewImage) {
-      // This service holds no lock the delete queue shares, so the order is WRITE, then CITE: the
-      // second citation clears any delete reservation taken between the first question and the
-      // write, or is refused because the object is gone - and then the write is taken back, so a
-      // group never keeps naming a picture that no longer exists. A citation that cannot be made
-      // takes the write back too (the 503 the client retries).
-      let cited = false;
+      // The row now names the id, so the pin is released. A pin that is no longer held was taken by
+      // the reaper as abandoned (this call stalled past its bound): the object may be gone, so the
+      // write is taken back. A release that cannot be made takes it back too (the 503 the client
+      // retries); the pin it leaves is cleared by the reaper.
+      let held = false;
       try {
-        cited = !!headerUserId && (await uploadedByCaller(headerUserId, mediaId));
+        held = await releaseAvatarPin(mediaId, pinToken!);
       } catch (err) {
         await this.revertGroupImage(safeGroupId, mediaId, previous?.imageMediaId ?? null);
         throw err;
       }
-      if (!cited) {
+      if (!held) {
         this.logger.warn(
-          `[SET_GROUP_IMAGE] group=${safeGroupId} ${mediaId} vanished before the write was cited, the change is taken back`
+          `[SET_GROUP_IMAGE] group=${safeGroupId} the pin of ${mediaId} was reaped before the write was released, the change is taken back`
         );
         await this.revertGroupImage(safeGroupId, mediaId, previous?.imageMediaId ?? null);
         throw new ForbiddenException('That image is not yours to use');
@@ -702,6 +711,19 @@ export class GroupsController {
     // service never deletes: the queue's drain reads every reference and decides.
     await queueAvatarRelease(previous?.imageMediaId, mediaId);
     return { status: 'updated', imageMediaId: mediaId };
+  }
+
+  /** Releases a pin on a path that already fails: a failure of the release is logged, not thrown. */
+  private async releasePinQuietly(mediaId: string, token: string): Promise<void> {
+    try {
+      await releaseAvatarPin(mediaId, token);
+    } catch (err) {
+      this.logger.error(
+        `[SET_GROUP_IMAGE] the pin of ${mediaId} could not be released, the reaper clears it: ${
+          err instanceof Error ? err.message : String(err)
+        }`
+      );
+    }
   }
 
   /** Takes a group picture write back, only while the row still names the id this call wrote. */
