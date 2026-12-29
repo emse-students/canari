@@ -22,11 +22,13 @@ from the name. Decisions kept for reference: no maximum top-up, no Cercle balanc
 route on the Cercle's host), product names shown to people are never the technical ones, and **a technical
 id is never shown, typed or edited by a person**. The Lydia card page is Lydia's.
 
-**Left, found by no reading:** (1) one reading of the whole shop (`/shop`, the association page,
+**Left, found by no reading:** one reading of the whole shop (`/shop`, the association page,
 `ProductPurchaseButton`) on a phone with the tokens and the payment apps as the visual reference - none is
-recorded in [device-verification](../device-verification.md); (2) the sweep of every screen for a
-technical id shown or typed, never run as a sweep (the association page title was its first target); the
-follow-ups of the keypad and the money formatter shipped.
+recorded in [device-verification](../device-verification.md). **The sweep for a technical id shown or typed
+is a guard since 2026-12-29** (`technicalIdsNeverShown.guard.test.ts`: it fails when a shop, association or
+form screen renders a slug, `variantKey` or raw id as text, as a `title`, `alt`, `placeholder` or `aria-label`,
+or into a `bind:value`; mutation-proved; it found none to fix); the follow-ups of the keypad and the money
+formatter shipped.
 Mechanism: [payments](../frontend/modules/payments.md).
 
 ### P2 - Lydia's payer page inside the app, not in the system browser (owner's question, 2026-11-13)
@@ -113,18 +115,11 @@ every server check and rewritten by the client, so one line has one spelling for
 check; the unconfirmed-cashier wording says "remove it, then add it again" instead of a retry that does
 not exist.
 
-### P3 - an anonymous form's answer, copied to its sender through the conversation with oneself
+### Reading owed - an anonymous form's answer copy in "Mes notes" (built 2026-12-29)
 
-_Not built in the 2026-12-17 pass: it needs a durable, encrypted device-side outbox drained by the leader tab into "Mes notes" (the notepad's move, `notepadMigration.ts`, is the model: a message id derived from the account and the answer, `heldAs` before `sendTextTo`, done only once SENT), plus a read-back of that message by id on the fill page. That is verifiable only on a device or dev, so it is left whole._
-
-
-_2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and the P1 entries only (owner, 2026-12-10)._
-
-_2026-12-09: moved to 1.10.1 (was 1.9.1; 1.10.0 holds in-flight work only)._
-
-An anonymous form's answer is shown back to nobody: the server keeps no link between the account and
-the answer (principle 1), and the owner refused a device-only copy on 2026-11-21 ("Attendre la
-discussion"): the copy is to travel to the member's own devices through the planned MLS conversation
-with oneself, end-to-end encrypted. Until then the fill page says "Vous avez déjà répondu"
-([forms](../frontend/modules/forms.md#a-respondent-sees-their-own-answer-owner-2026-11-21)). Unblocked: the conversation with oneself ("Mes notes") shipped in 1.8.2; this is still not built (`ownAnswers.ts` and [forms](../frontend/modules/forms.md#a-respondent-sees-their-own-answer-owner-2026-11-21) say planned). The submit is to post the answer there, and the fill page to read
-it back. A guest on a public form has no account and no conversation: out of scope.
+Built: the sealed device outbox, the leader tab's post into "Mes notes" under a derived id, the
+read-back on the fill page ([anonymous answer copy](../frontend/modules/forms-anonymous-answer-copy.md)).
+**Left: the dev reading on two devices of one account, the lead's, on the next pre-release**, procedure
+in [that page](../frontend/modules/forms-anonymous-answer-copy.md#the-reading-owed-dev-next-pre-release)
+(answer on A, the message in "Mes notes" on A and B, the copy under "already answered", an offline or
+notes-less send, a sign-out leaving nothing). Delete this section when it is taken.

@@ -1864,15 +1864,12 @@ name nobody. No new route, no migration, no version flag. A check that carries n
 at warn (`ownAnswersOf`); the page reads it as no answer of the caller's. The `GET :id/submission` fallback and its client reader were
 retired with the 1.12.0 floor ([legacy-compatibility](../../legacy-compatibility.md#entries-1120-retires-the-floor-raise-of-both-estates-2026-12-21)).
 
-**Anonymous forms: no copy of the answer on the device - owner decision, 2026-11-21.** A device
-copy written at submit (an account-scoped IndexedDB erased at sign-out) was built first and REMOVED
-before review: the owner chose to wait for the planned MLS conversation with oneself ("Attendre la
-discussion"), through which the answer will travel to the member's own devices, end-to-end encrypted,
-instead of living in one browser's storage. So today an anonymous answer, once sent, is shown back to
-nobody: the page says "already answered" from the registry's yes (`hasSubmitted`, a boolean that
-names no answer and no time), and the register and the privacy policy are unchanged (nothing new is
-kept anywhere). **The follow-up** is the backlog entry
-[the anonymous answer copy through the conversation with oneself](../../backlog.d/forms-payments-and-shop.md#p3---an-anonymous-forms-answer-copied-to-its-sender-through-the-conversation-with-oneself).
+**Anonymous forms: the copy travels through "Mes notes" (owner, 2026-11-21; built 2026-12-29).** The
+server serves no answer of an anonymous form (`myAnswers` is `[]`): it keeps no link between the account
+and the answer (principle 1), and the owner refused a copy living in one browser's storage. The page
+seals a copy into a device outbox at submit, the leader tab posts it into the member's own conversation
+with themselves, and the fill page reads it back: [an anonymous answer's copy](forms-anonymous-answer-copy.md).
+With no copy found the page still says "already answered" from the registry's yes (`hasSubmitted`).
 
 **What an older app shows.** Nothing changes for it: it never asks `answers=1`, and `GET
 :id/submission` and `GET :id/my-answers` answer as before - a pending-cash single answer and an
