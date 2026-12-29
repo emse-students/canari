@@ -149,10 +149,39 @@ function signedIn(userId: string): boolean {
  * @returns what happened, for the caller's log and the tests: `saved`, `cleared`, `too-large`,
  *   `account-gone` (not the signed-in account, or erased meanwhile) or `failed` (logged).
  */
-export async function saveComposerMedia(
+export function saveComposerMedia(
   userId: string,
   files: readonly File[],
   slot: string = CURRENT,
+  dims?: { width: number; height: number }
+): Promise<'saved' | 'cleared' | 'too-large' | 'account-gone' | 'failed'> {
+  // ONE CHAIN PER RECORD: a save reads its bytes before its transaction, so a quick "forget" could
+  // otherwise commit before an earlier "put" and be overtaken by it.
+  const chainKey = `${userId}|${slot}`;
+  // The erase generation is read NOW: a save queued behind another must still refuse after an erase.
+  const generation = generationOf(userId);
+  const run = (saveChains.get(chainKey) ?? Promise.resolve()).then(() =>
+    saveNow(userId, files, slot, generation, dims)
+  );
+  const tail = run.then(
+    () => undefined,
+    () => undefined
+  );
+  saveChains.set(chainKey, tail);
+  void tail.then(() => {
+    if (saveChains.get(chainKey) === tail) saveChains.delete(chainKey);
+  });
+  return run;
+}
+
+/** The tail of each record's save chain (see {@link saveComposerMedia}). */
+const saveChains = new Map<string, Promise<void>>();
+
+async function saveNow(
+  userId: string,
+  files: readonly File[],
+  slot: string,
+  generation: number,
   dims?: { width: number; height: number }
 ): Promise<'saved' | 'cleared' | 'too-large' | 'account-gone' | 'failed'> {
   const tag = userId.slice(0, 8);
@@ -163,7 +192,6 @@ export async function saveComposerMedia(
     );
     return 'account-gone';
   }
-  const generation = generationOf(userId);
   try {
     const size = files.reduce((sum, f) => sum + f.size, 0);
     if (size > COMPOSER_MEDIA_MAX_BYTES) {
@@ -201,7 +229,8 @@ async function writeRecord(
       name: f.name,
       type: f.type,
       lastModified: f.lastModified,
-      ...(dims ? { dims } : {}),
+      // A plain copy: a Svelte $state proxy cannot be structured-cloned into IndexedDB.
+      ...(dims ? { dims: { width: dims.width, height: dims.height } } : {}),
     }))
   );
   // The slow part is over: the account may have left meanwhile (guardedTransaction re-checks).

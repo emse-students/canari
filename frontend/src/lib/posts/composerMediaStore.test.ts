@@ -165,3 +165,13 @@ describe('comment picture device copy', () => {
     expect(await loadCommentPicture(user, 'post-1')).toBeUndefined();
   });
 });
+
+describe('saves of one record', () => {
+  it('are applied in the order they were made, so a quick forget is not overtaken by a put', async () => {
+    const big = new File([new Uint8Array(2_000_000)], 'big.jpg', { type: 'image/jpeg' });
+    const first = saveCommentPicture(user, 'post-9', { file: big });
+    const second = saveCommentPicture(user, 'post-9', null);
+    await Promise.all([first, second]);
+    expect(await loadCommentPicture(user, 'post-9')).toBeUndefined();
+  });
+});
