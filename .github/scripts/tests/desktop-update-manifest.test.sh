@@ -77,6 +77,7 @@ else fail 'garbage was accepted as the public key'; fi
 
 # The key must DECRYPT: a signer that refuses (wrong password) fails the leg; one that signs passes.
 printf '#!/usr/bin/env bash\necho "Wrong password for that key" >&2\nexit 1\n' > "$TMP/bad-signer"
+# shellcheck disable=SC2016  # the signer script must expand $1 itself
 printf '#!/usr/bin/env bash\ntouch "$1.sig"\n' > "$TMP/good-signer"
 conf "$PUB"
 SIGNER_CMD="bash $TMP/bad-signer" pre 'secret'
