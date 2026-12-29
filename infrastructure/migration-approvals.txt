@@ -210,3 +210,10 @@ apps/chat-delivery-service/src/migrations/247_drop_queued_message_recipient_devi
 # by the lead under the 2026-11-03 delegation, after an adversarial Opus review, 2026-12-29. It runs on dev through
 # the next pre-release, with its backup, before any stable ships it. Any edit holds it again.
 apps/social-service/src/migrations/264_drop_dead_association_objects.sql 9a340a92dd7bbdbcd41a54725a0aa4adb5ef48d0773f9e8e14197ab3492b8a48
+
+# 263: backfill of "expiresAt" from the old sweep constants (365 / 30 / 90 days, on the UTC wall clock),
+# then NOT NULL. Approved by the lead under the owner's 2026-11-03 delegation, after an adversarial Opus
+# review (2026-12-29: no blocker, "263 approvable: yes") whose one substantive nit - the session time zone -
+# was fixed and re-read in this file. It runs on dev through the next pre-release, with its backup, before
+# any stable ships it. Any edit holds it again.
+apps/social-service/src/migrations/263_retention_expires_at_backfill.sql fc8d12bc7927c35a05f5cddc653cce137df808f23696b4c70b65ec408a5de803

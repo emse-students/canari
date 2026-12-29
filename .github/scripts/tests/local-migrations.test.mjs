@@ -57,6 +57,12 @@ const mustSkip = {
   'a TRUNCATE': 'TRUNCATE users;',
   'a table filled by SELECT': 'CREATE TABLE IF NOT EXISTS t AS SELECT * FROM users;',
   'a CREATE TABLE next to an INSERT': 'CREATE TABLE IF NOT EXISTS t (a int); INSERT INTO t VALUES (1);',
+  'a function that is not a trigger (arbitrary SQL body kept)': 'CREATE OR REPLACE FUNCTION wipe() RETURNS void LANGUAGE sql AS $$ DELETE FROM users $$;',
+  'a trigger function whose body deletes': 'CREATE OR REPLACE FUNCTION f() RETURNS trigger LANGUAGE plpgsql AS $f$ BEGIN DELETE FROM users; RETURN NEW; END $f$;',
+  'a trigger function whose body updates': 'CREATE OR REPLACE FUNCTION f() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN UPDATE users SET a = 1; RETURN NEW; END $$;',
+  'a trigger function whose body runs dynamic SQL': 'CREATE OR REPLACE FUNCTION f() RETURNS trigger LANGUAGE plpgsql AS $f$ BEGIN EXECUTE format(\'x\'); RETURN NEW; END $f$;',
+  'a trigger with an UPDATE event': 'CREATE TRIGGER t BEFORE UPDATE ON users FOR EACH ROW EXECUTE FUNCTION f();',
+  'a DROP TRIGGER without IF EXISTS': 'DROP TRIGGER t ON users;',
   'a column type change': 'ALTER TABLE t ADD COLUMN IF NOT EXISTS a int, ALTER COLUMN b TYPE text;',
   'a RENAME': 'ALTER TABLE t RENAME TO u;',
   'a constraint dropped, then a column': 'ALTER TABLE t DROP CONSTRAINT IF EXISTS c, DROP COLUMN a;',
@@ -88,6 +94,7 @@ const mustSkip = {
 };
 for (const [name, sql] of Object.entries(mustSkip)) check(classify(sql).kind === 'other', `${name} is skipped`);
 const mustReplay = {
+  'a trigger function, its drop-and-create trigger (migration 262)': "CREATE OR REPLACE FUNCTION stamp() RETURNS trigger LANGUAGE plpgsql AS $f$ BEGIN RETURN NEW; END $f$; DROP TRIGGER IF EXISTS trg ON t; CREATE TRIGGER trg BEFORE INSERT ON t FOR EACH ROW EXECUTE FUNCTION stamp();",
   'a table, an index and a column': 'CREATE TABLE IF NOT EXISTS t (a int); CREATE UNIQUE INDEX IF NOT EXISTS i ON t (a); ALTER TABLE t ADD COLUMN IF NOT EXISTS b int NOT NULL DEFAULT 0;',
   'a wrapped table': 'BEGIN; CREATE TABLE IF NOT EXISTS t (a int); COMMIT;',
   'a statement with no final semicolon': 'CREATE INDEX IF NOT EXISTS i ON t (a)',

@@ -10,7 +10,7 @@ promises.
 
 ## What is a setting today, and how it works
 
-Four durations are `platform_config` columns (core migration `025_platform_config_retention.sql`),
+Four durations (and, since 2026-12-29, three more: below) are `platform_config` columns (core migration `025_platform_config_retention.sql`),
 moved by a global admin at `/admin/platform` ("Durées de conservation"):
 
 | Setting (admin route key) | Column | Default (= the value before) | Bounds | Applies to | Stamped by |
@@ -43,6 +43,16 @@ sweep reads the setting.
   make it a `500`), and a change is logged at WARN with the actor (`retentionReelDays 365 -> 180 days
   by=...`). `GET /api/version` publishes the four as `retention: { reelDays, liveReplayDays,
   chatReelDays, idleFileDays }`.
+
+### Three more settings, stamped by a database trigger (2026-12-29)
+
+`retentionChannelMessageDays` (365, raise-only), `retentionChannelTombstoneDays` (30) and
+`retentionNotificationDays` (90) are `platform_config` columns (core migration 057) that NO service
+reads: a trigger of social-service (migration 262) stamps `"expiresAt"` on `channel_messages`,
+`channel_message_client_tombstones` and `post_notifications` at the insert, and the sweeps delete by
+`"expiresAt"` only. The design, the failure mode (a row with no usable setting fails the insert), the
+backfill and the proof are in [the decision](decisions/retention-expiry-by-trigger.md). The same three
+keys are published in `/api/version`'s `retention` and rendered by the privacy policy.
 
 ### Media-service holds the durations it stamps
 
@@ -217,9 +227,9 @@ on the item at creation; "sweep" = the job computes "now minus N" each run.
 | 4 | Live moderation cuts | 90 d | `LIVE_CUT_RETENTION_MS` | sweep | yes |
 | 5 | Reported live chat lines | until handled, 90 d max | `LIVE_CHAT_REPORT_MAX_KEEP_MS` | sweep | yes |
 | 6 | Live arrival keys (Redis) | 6 h | `LIVE_ARRIVALS_TTL_MS` | TTL | register |
-| 7 | Salon messages (pinned exempt) | 365 d | `CHANNEL_MESSAGE_RETENTION_DAYS` (social `channels/channel-retention.scheduler.ts`) | sweep | yes |
-| 8 | Deleted salon message traces | 30 d | `CHANNEL_MESSAGE_TOMBSTONE_RETENTION_DAYS` | sweep | yes |
-| 9 | In-app notifications | 90 d | `GC_NOTIFICATION_DAYS` (social `forms/forms-reminder.scheduler.ts`) | sweep | yes |
+| 7 | Salon messages (pinned exempt) | 365 d | **SETTING since 2026-12-29** (`retentionChannelMessageDays`, trigger-stamped) | stamp | yes |
+| 8 | Deleted salon message traces | 30 d | **SETTING since 2026-12-29** (`retentionChannelTombstoneDays`) | stamp | yes |
+| 9 | In-app notifications | 90 d | **SETTING since 2026-12-29** (`retentionNotificationDays`) | stamp | yes |
 | 10 | Opening reminders | 30 d after opening | `GC_REMINDER_DAYS` | sweep | yes |
 | 11 | Expired member tags | `expiresAt` + 30 d | `GC_USER_TAG_GRACE_DAYS` | stamp + grace | no |
 | 12 | Delivered webhook deliveries | 30 d | `GC_WEBHOOK_DELIVERY_DAYS` | sweep | register |

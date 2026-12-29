@@ -26,9 +26,15 @@ The mechanisms shipped dark ([media-service](../services/media-reclaim-and-erasu
 
 ### P2 - the retention durations a sweep applies are not yet admin settings
 
-Owner, 2026-11-14: every retention duration becomes a platform admin setting, the privacy policy rendering the values in force, a lowered duration applying to new content only. Four are built ([retention-settings](../retention-settings.md)): feed CanaReels, live replays, CanaReels sent in a conversation, files sent in a conversation, each STAMPED on the item at creation.
+Owner, 2026-11-14: every retention duration becomes a platform admin setting, the privacy policy rendering the values in force, a lowered duration applying to new content only. Seven are built ([retention-settings](../retention-settings.md)): four stamped by their service at creation, and three of social-service (salon messages, salon message traces, in-app notifications) stamped by a database trigger ([decision](../decisions/retention-expiry-by-trigger.md), lead, 2026-12-29; held migration 263 awaits its approval line and a deep review).
 
-Left: every duration a SWEEP applies ("now minus N"): salon messages (365 d) and traces (30 d), in-app notifications (90 d), handled reports (90 d), queued MLS messages and the group history stream (90 d), push tokens (90 d), the MLS commit log (365 d), and the rest of [the inventory](../retention-settings.md#every-retention-duration-in-the-code-inventory-of-2026-11-14). Each needs its expiry stamped at creation first (a column per table or a field per entry), then a `platform_config` column, an admin row and its rendering in the privacy policy. Constants by decision ([decisions](../decisions/owner-decisions-of-2026-11-19.md)): TTLs of seconds to hours, organiser-chosen per-form and per-space durations, backups.
+Left, one pull request each, the same mechanism (an `expiresAt` column, a `BEFORE INSERT` trigger reading a `platform_config` column, a backfill with the old constant, the sweep reading only `expiresAt`):
+
+- **chat-delivery**: queued MLS messages and the group history stream (90 d), the MLS commit log (365 d), stale devices and push tokens (90 d), and the rest of its rows of [the inventory](../retention-settings.md#every-retention-duration-in-the-code-inventory-of-2026-11-14).
+- **The media tombstones** (media-service index, 90 d after purge).
+- **The remaining social sweeps**: opening reminders (30 d), handled reports (90 d), live moderation cuts (90 d), booking rows (1 y). Handled reports and cuts are measured from the HANDLING, not the insert: an `UPDATE` trigger on the status change, **decided (lead, reversible, 2026-12-29): an `UPDATE` trigger on the FIRST status change out of `pending`, reusing the same stamping function** (`BEFORE UPDATE OF status`, only when `OLD.status = 'pending'` and `NEW.status` differs, stamping `expiresAt` from the handling instant plus the setting; the column stays NULL while pending, so the sweep never takes a pending row). The next worker builds it AFTER #5522's deep review and records the decision in [the decision page](../decisions/retention-expiry-by-trigger.md) as "lead, reversible" in that same PR.
+
+Constants by decision ([decisions](../decisions/owner-decisions-of-2026-11-19.md)): TTLs of seconds to hours, organiser-chosen per-form and per-space durations, backups.
 
 ### P3 - after the legacy index import was dropped (2026-12-26): the orphan volumes and the non-root data volume
 

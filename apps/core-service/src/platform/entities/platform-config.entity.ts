@@ -153,6 +153,22 @@ export class PlatformConfig {
   retentionIdleFileDays!: number;
 
   /**
+   * Salon messages (migration 057), from their creation. Unlike the four above these three are read by
+   * NO service: social-service's database trigger stamps `expiresAt` from the column at the INSERT
+   * (docs/wiki/decisions/retention-expiry-by-trigger.md). Never below 365: the client's seed floor.
+   */
+  @Column({ name: 'retention_channel_message_days', type: 'int', default: 365 })
+  retentionChannelMessageDays!: number;
+
+  /** See {@link retentionChannelMessageDays}: a deleted salon message's client-id trace, from its deletion. */
+  @Column({ name: 'retention_channel_tombstone_days', type: 'int', default: 30 })
+  retentionChannelTombstoneDays!: number;
+
+  /** See {@link retentionChannelMessageDays}: an in-app notification, from its creation. */
+  @Column({ name: 'retention_notification_days', type: 'int', default: 90 })
+  retentionNotificationDays!: number;
+
+  /**
    * The largest file an upload may carry, in MB, measured on the ciphertext (migration 049; owner,
    * 2026-12-14). A CEILING, not a target. Read per request by media-service through social-service's
    * relay, and published to clients by `GET /api/media/limits`.

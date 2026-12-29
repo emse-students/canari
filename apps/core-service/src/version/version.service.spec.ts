@@ -28,6 +28,9 @@ describe('VersionService', () => {
       retentionLiveReplayDays: 3,
       retentionChatReelDays: 14,
       retentionIdleFileDays: 90,
+      retentionChannelMessageDays: 365,
+      retentionChannelTombstoneDays: 30,
+      retentionNotificationDays: 90,
       mediaMaxMb: 200,
     }),
   } as unknown as PlatformService;
@@ -94,6 +97,9 @@ describe('VersionService', () => {
       liveReplayDays: 3,
       chatReelDays: 14,
       idleFileDays: 90,
+      channelMessageDays: 365,
+      channelTombstoneDays: 30,
+      notificationDays: 90,
     });
   });
 

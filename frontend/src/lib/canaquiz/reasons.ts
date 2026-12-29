@@ -27,6 +27,8 @@ export const REASON_MESSAGES: Record<QuizReason, () => string> = {
   slider_range: () => m.canaquiz_reason_slider_range(),
   slider_correct: () => m.canaquiz_reason_slider_correct(),
   slider_margin: () => m.canaquiz_reason_slider_margin(),
+  scale_range: () => m.canaquiz_reason_scale_range(),
+  scale_label: () => m.canaquiz_reason_scale_label(),
   slide_body: () => m.canaquiz_reason_slide_body(),
   config_invalid: () => m.canaquiz_reason_config_invalid(),
   title_required: () => m.canaquiz_reason_title_required(),

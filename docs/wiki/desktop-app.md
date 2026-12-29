@@ -68,7 +68,9 @@ updater nobody can verify.
   `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` (levels in
   [MIGRATION](../../infrastructure/MIGRATION.md)). The PUBLIC half is `plugins.updater.pubkey` in
   `tauri.conf.json`, committed, which every client verifies a download against. `desktop-updater-preflight.sh`
-  asserts both before the build runs (an empty or non-minisign public key fails too).
+  asserts both before the build runs (an empty or non-minisign public key fails too), then **test-signs a
+  throwaway file** so a wrong `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` fails in seconds: the first build
+  (1.12.5-alpha.2) died at signing, after 8 minutes of compiling per leg, with "Wrong password for that key".
 - **Signed artefacts.** `src-tauri/tauri.updater.conf.json` (`createUpdaterArtifacts`) is merged into the
   desktop build only, so the phones never read it. The updater file of each OS is the AppImage, the NSIS
   setup, and on macOS the `.app.tar.gz` (made only when the `app` bundle is a target, hence
