@@ -295,6 +295,10 @@ function recordingExecutors() {
       runs.push(`note-missing-seeds:${seeds.map((s) => s.sessionId).join(',')}`);
       return 'noted';
     },
+    'write-state-record': async ({ request }) => {
+      runs.push(`write-state-record:${request.iv}`);
+      return { outcome: 'confirmed' };
+    },
   };
   return { runs, executors };
 }
@@ -328,6 +332,11 @@ describe('a follower tab hands its commits to the leader tab', () => {
     ],
     [{ kind: 'remove', groupId: 'g1', memberId: 'bob' } as const, 'remove:g1:bob', 'committed'],
     [{ kind: 'enter-community-key-group', workspaceId: 'w1' } as const, 'key-group:w1', 'entered'],
+    [
+      { kind: 'write-state-record', request: { iv: 'iv1', cipherText: 'ct' } } as const,
+      'write-state-record:iv1',
+      { outcome: 'confirmed' },
+    ],
     [
       { kind: 'enter-salon-group', workspaceId: 'w1', channelId: 's1', isPrivate: true } as const,
       'salon:s1',

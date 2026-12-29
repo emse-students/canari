@@ -258,6 +258,7 @@
   import { frameHandoverExecutors } from '$lib/mls-client/frameFromAnyTab';
   import { salonSealExecutors } from '$lib/utils/graine/channelSeal';
   import { forgetSeedsHandedToLeader, seedRepairExecutors } from '$lib/utils/graine/repair';
+  import { stateWriteExecutors } from '$lib/utils/graine/stateWriter';
   import { onLeaderTabChanged } from '$lib/mls-client/tabLeader';
   import { flushActiveMlsStateEncrypted } from '$lib/mls-client/mlsStatePersisterRegistry';
   import { Log } from '$lib/utils/Log';
@@ -3086,6 +3087,7 @@
       ...frameHandoverExecutors(() => globalSession.ensureMls()),
       ...salonSealExecutors,
       ...seedRepairExecutors,
+      ...stateWriteExecutors,
     });
     // A missing seed handed to a leader lived in its memory: a new leader is handed it again.
     const stopForgettingHandedSeeds = onLeaderTabChanged(forgetSeedsHandedToLeader);

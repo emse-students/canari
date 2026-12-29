@@ -30,6 +30,8 @@ import type { IStorage, StoredGraineSession } from '$lib/db/types';
 import type { IMlsService } from '$lib/mls-client/IMlsService';
 import { workspaceScope, type DistributionScope } from '$lib/mls-client/distributionScope';
 import { mlsGestureHost } from '$lib/mls-client/mlsGestureHost';
+import { openHandedOver, sealForHandover } from '$lib/mls-client/frameFromAnyTab';
+import type { DelegatedCommitExecutors } from '$lib/utils/chat/tabCommitDelegation';
 import {
   ChannelApiError,
   StateRecordRefusal,
@@ -105,6 +107,12 @@ export interface StateWriterDeps {
     confirmStateRecord: typeof channelService.confirmStateRecord;
   };
   isLeader: () => boolean;
+  /**
+   * Hands the request to the leader tab and answers how its write ended. Absent where this tab
+   * cannot hand over (the leader itself, a leader promoted in place before its reload): the write
+   * then ends `not-leader`.
+   */
+  handOver?: (request: StateWriteRequest) => Promise<StateWriteOutcome>;
   now: () => number;
 }
 
@@ -118,9 +126,54 @@ function defaultStateWriterDeps(): StateWriterDeps {
     deviceKey: rt.deviceKey,
     api: channelService,
     isLeader: () => mlsGestureHost().runsHere(),
+    handOver: mlsGestureHost().handsOver() ? handStateWriteToLeader : undefined,
     now: () => Date.now(),
   };
 }
+
+/**
+ * THE FOLLOWER HALF: a write asked in a follower tab is handed to the leader over the durable
+ * delegation records (`tabCommitDelegation.ts`, the one cross-tab channel; no second one). The
+ * request rests SEALED under the device key. A refusal (no leader, a leader gone, no Web Locks) is
+ * logged and ends `not-leader`: the mirrored heal seals what no record holds. Never rejects.
+ */
+async function handStateWriteToLeader(request: StateWriteRequest): Promise<StateWriteOutcome> {
+  console.debug(`[STATE] handing the ${request.scope.kind} record write to the leader tab`);
+  try {
+    const sealed = await sealForHandover(new TextEncoder().encode(JSON.stringify(request)));
+    const answer = await mlsGestureHost().handOver({ kind: 'write-state-record', request: sealed });
+    if (answer.status === 'refused') {
+      console.warn(`[STATE] the leader tab did not take the record write: ${answer.reason}`);
+      return 'not-leader';
+    }
+    if ('unopened' in answer.value) {
+      console.warn(
+        '[STATE] the leader tab could not open the record write: the device key changed'
+      );
+      return 'refused';
+    }
+    return answer.value.outcome;
+  } catch (e) {
+    console.error(`[STATE] handing the record write to the leader failed: ${String(e)}`);
+    return 'retry-later';
+  }
+}
+
+/** The LEADER half: runs a record write a follower handed over, exactly as its own. */
+export const stateWriteExecutors: Pick<DelegatedCommitExecutors, 'write-state-record'> = {
+  'write-state-record': async (op) => {
+    const bytes = await openHandedOver(op.request);
+    if (!bytes) {
+      console.warn(
+        "[STATE] a follower tab's record write does not open under this device key - not written"
+      );
+      return { unopened: 'device-key-changed' };
+    }
+    const request = JSON.parse(new TextDecoder().decode(bytes)) as StateWriteRequest;
+    console.debug(`[STATE] writing the ${request.scope.kind} record a follower tab handed over`);
+    return { outcome: await writeStateRecord(request) };
+  },
+};
 
 const chains = new Map<string, Promise<unknown>>();
 
@@ -175,6 +228,10 @@ export function writeStateRecord(
           `[STATE] ACCUSATION: a write decided for another account than the current one: refused, nothing is sealed`
         );
         return 'refused';
+      }
+      if (!d.isLeader() && d.handOver) {
+        console.info('[STATE] this tab is a follower: the record write goes to the leader tab');
+        return await d.handOver(request);
       }
       const first = await writeOne(request, d, 0);
       if (!isTombstoneStale(first)) return first;
