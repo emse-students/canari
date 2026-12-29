@@ -40,6 +40,6 @@ build", which is exact.
 | 2026-12-23 | **Built and merged (#5225)**: the owner creates the first real scheme, runbook and pin tool, "notified of new activity" on by default, plain-language screens; security model unchanged (phone only stays) | [decision](../decisions/2026-12-23/vss-the-first-real-scheme.md), [vss-first-scheme](../vss-first-scheme.md) |
 | 2026-12-23 | **Design merged (#5224), slices 0 to 3 and 5 built (1.12.3), the gesture and the web opening not**: referents on a PC, a web device that reads and works and never governs, entry type 12, four accepted risks | [decision](../decisions/2026-12-23/vss-referents-on-a-pc.md), [vss-referent-pc](../protocols/vss-referent-pc.md) |
 | 2026-12-23 | This audit page written | [the model](../vss-security-model.md) |
-| 2026-12-29 | The depositor's page notices a log served shorter or forked than it saw; no new key, no signed format touched. The memory across visits waits on an owner question | [anonymous path](../protocols/vss-dossiers-anonymous-path.md#the-depositors-page-notices-a-cut-off-log) |
+| 2026-12-29 | The depositor's page notices a log served shorter or forked than it saw; no new key, no signed format touched. Nothing is kept between visits (owner) | [anonymous path](../protocols/vss-dossiers-anonymous-path.md#the-depositors-page-notices-a-cut-off-log) |
 2026-12-29: #5224 and #5225 are both merged; their rows above are corrected. The phone-only sentence stays until
 slice 4 of #5224 (the web opening) is built.

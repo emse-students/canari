@@ -71,9 +71,6 @@ the owner's go, or a reason to set that row back to `false` for the cut.
 
 **Built 2026-12-29: the depositor's page notices a log served shorter or forked than it saw**
 ([decision](../decisions/2026-12-29/vss-the-depositor-page-notices-a-cut-off-log.md),
-[how](../protocols/vss-dossiers-anonymous-path.md#the-depositors-page-notices-a-cut-off-log)), within a visit.
-**Blocked on an owner question: the memory ACROSS visits.** It is a record on the device, which the decision of
-2026-12-19 refused. Recommended: one opaque record per dossier (hash of the dossier id, count, hash of the last
-entry, never the code) and a "forget on this device" action, with that decision amended; the alternative is to
-keep nothing and detect within a visit only. The wiring is small: `OwnDossier` seeds its `#entries` count and head
-from the store before the first read.
+[how](../protocols/vss-dossiers-anonymous-path.md#the-depositors-page-notices-a-cut-off-log)), within one visit.
+Decided by the owner the same day: nothing is kept on the device between visits, so a cut seen only on a later
+visit is not detected. Nothing is left of this item.

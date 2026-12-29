@@ -76,7 +76,7 @@ the server, with or without an account: the app is safer, and the page says so.
 ## The depositor's page notices a cut-off log
 
 Owner, 2026-12-29 ([decision](../decisions/2026-12-29/vss-the-depositor-page-notices-a-cut-off-log.md)):
-the depositor's side remembers the last entry it saw and warns, discreetly, when the server serves fewer.
+within one visit, the page remembers the last entry it saw and warns, discreetly, when the server serves fewer.
 No key, no signed format and no route changes: a log is only appended to, so the entries stay chained and
 signed, and a hidden tail leaves nothing to verify. What the page can check is its own memory.
 
@@ -88,10 +88,8 @@ signed, and a hidden tail leaves nothing to verify. What the page can check is i
 - **What follows**: the page keeps what it saw, applies nothing of the contradicting read, sets `tailCut`
   (sticky until the page closes) and logs at warning level. The depositor sees one muted notice
   (`vss_tail_cut`), no technical word, nothing to do: they may let a referent know another way.
-- **Not built, one owner question**: the memory ACROSS visits, which a hidden tail on a later visit needs. The
-  decision of 2026-12-19 keeps nothing of a report on the device ([decision](../decisions/2026-12-19/vss-the-tracking-code-is-never-kept-on-the-phone.md)),
-  and a stored count and head is a trace that a report exists. Asked of the owner; until answered the
-  detection covers a visit only.
+- **The limit, decided (owner, 2026-12-29)**: nothing is kept on the device between visits (decision of
+  2026-12-19), so a tail hidden from a depositor who returns later is not detected.
 
 ## The texts that are sealed or signed
 

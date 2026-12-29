@@ -4,7 +4,7 @@
 [vss-reporting](../vss-reporting.md). This page is the only copy of HOW a dossier is sealed, who can
 open it, and what the server still learns. v3 answers three deep reviews, the last one of the code.
 
-**Not built yet**: any real pin, and the depositor's memory of the last entry seen ACROSS visits (within a visit it is built: [anonymous path](vss-dossiers-anonymous-path.md#the-depositors-page-notices-a-cut-off-log)). The files of a report: [vss-attachments](vss-attachments.md); the referents' notes: [vss-notes](vss-notes.md).
+**Not built yet**: any real pin. The depositor's page notices a cut-off log within one visit (across visits nothing is kept, by decision: [anonymous path](vss-dossiers-anonymous-path.md#the-depositors-page-notices-a-cut-off-log)). The files of a report: [vss-attachments](vss-attachments.md); the referents' notes: [vss-notes](vss-notes.md).
 
 **The adversaries**: a server under somebody else's control, which reads and rewrites every row,
 answers what it likes and sees every request; a malicious or departed referent; a thief with a
