@@ -243,7 +243,7 @@ const cache = new Map<string, { since: number; windows: string; key: string; inp
  * on the exchange, and putting the two lines side by side names the input that differs without
  * guessing. Counts only: never an id, a text or a user (the log leaves the device).
  */
-export function summarizeStateKeyInputs(
+function summarizeStateKeyInputs(
   messages: readonly StoredMessage[],
   since: number = 0,
   unentitled: readonly ExclusionWindow[] = []
