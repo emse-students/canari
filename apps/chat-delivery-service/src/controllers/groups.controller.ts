@@ -677,7 +677,7 @@ export class GroupsController {
     // written the row and released it. Nothing is healed afterwards: the gap does not exist.
     const isNewImage = mediaId !== null && mediaId !== previous?.imageMediaId;
     const pinToken = isNewImage ? crypto.randomUUID() : null;
-    const pinStartedAt = Date.now();
+    const pinStartedAt = performance.now();
     if (isNewImage) {
       if (!headerUserId || !(await pinGroupAvatar(headerUserId, mediaId, pinToken!))) {
         this.logger.warn(
@@ -698,23 +698,31 @@ export class GroupsController {
     }
     this.logger.log(`[SET_GROUP_IMAGE] group=${safeGroupId} mediaId=${mediaId ?? 'null'}`);
     if (isNewImage) {
-      // The row now names the id, so the pin is released. The reaper only takes a pin older than
-      // this call can possibly live, so a pin that is not held means a DEFECT (a bound broke): the
-      // object may be gone, so the write is taken back and the line accuses. A release that cannot
-      // be made takes it back too (the 503 the client retries); the pin it leaves is cleared by the
-      // reaper once it is provably dead.
-      let held = false;
+      // The row now names the id, so the pin is released. A pin that is not held means the object
+      // may be gone, so the write is taken back: a TOMBSTONE is the designed case (the uploader was
+      // erased mid-request, logged at info), a lost pin on a live object means a timeout bound
+      // broke (logged at error). A release that cannot be made takes the write back too (the 503
+      // the client retries); the pin it leaves is cleared by the reaper once it is long dead. A
+      // revert that fails is logged and never replaces the error being thrown.
+      const previousId = previous?.imageMediaId ?? null;
+      let outcome: 'held' | 'tombstoned' | 'lost';
       try {
-        held = await releaseAvatarPin(mediaId, pinToken!);
+        outcome = await releaseAvatarPin(mediaId, pinToken!);
       } catch (err) {
-        await this.revertGroupImage(safeGroupId, mediaId, previous?.imageMediaId ?? null);
+        await this.revertQuietly(safeGroupId, mediaId, previousId);
         throw err;
       }
-      if (!held) {
-        this.logger.error(
-          `[SET_GROUP_IMAGE] DEFECT group=${safeGroupId} the pin of ${mediaId} was gone before its writer released it (a timeout bound broke), the change is taken back`
-        );
-        await this.revertGroupImage(safeGroupId, mediaId, previous?.imageMediaId ?? null);
+      if (outcome !== 'held') {
+        if (outcome === 'tombstoned') {
+          this.logger.log(
+            `[SET_GROUP_IMAGE] group=${safeGroupId} ${mediaId} was deleted before the write was released (an erasure), the change is taken back`
+          );
+        } else {
+          this.logger.error(
+            `[SET_GROUP_IMAGE] DEFECT group=${safeGroupId} the pin of ${mediaId} was gone from a live object before its writer released it (a timeout bound broke), the change is taken back`
+          );
+        }
+        await this.revertQuietly(safeGroupId, mediaId, previousId);
         throw new ForbiddenException('That image is not yours to use');
       }
     }
@@ -731,6 +739,23 @@ export class GroupsController {
     } catch (err) {
       this.logger.error(
         `[SET_GROUP_IMAGE] the pin of ${mediaId} could not be released, the reaper clears it: ${
+          err instanceof Error ? err.message : String(err)
+        }`
+      );
+    }
+  }
+
+  /** {@link revertGroupImage} on a path that already fails: its own failure is logged, not thrown. */
+  private async revertQuietly(
+    groupId: string,
+    written: string,
+    previous: string | null
+  ): Promise<void> {
+    try {
+      await this.revertGroupImage(groupId, written, previous);
+    } catch (err) {
+      this.logger.error(
+        `[SET_GROUP_IMAGE] group=${groupId} the revert of ${written} FAILED, the row still names it: ${
           err instanceof Error ? err.message : String(err)
         }`
       );

@@ -95,21 +95,23 @@ object survives and a failed delete is retried.
   that tombstoned first makes the pin refuse, a pin first makes the reservation refuse. Nothing is healed after
   the fact (the old cite, write, cite again, revert is gone). A release answering "not held" means the reaper
   took the pin, so the write is taken back (403).
-- **Abandoned pins, released only once provably dead.** A request that dies between pin and release leaves a pin.
-  The writer's lifetime is BOUNDED by construction (`group-avatar-media.ts`): the row write must start within
-  10 s of the pin request (checked inside its transaction, so the wait for a connection counts), runs under a 5 s
-  statement timeout, and the release has a 5 s call timeout, so `AVATAR_WRITER_MAX_LIFETIME_MS` is their sum
-  (20 s). The reaper (chat-delivery, every 15 min, `reapAvatarPins`) lists only pins older than that, so it
-  releases a request that is proven dead and never races a live one; the group rows then only say how the dead
-  request ended (committed: a group names the id; abandoned: none does, and the daily reclaim finds the image).
-  A release that reads "not held" can therefore only mean a broken bound: the writer takes its write back and
-  logs `DEFECT` at error. A spec fails if a timeout grows past the derived lifetime. Tests:
-  `media.service.citation-pin.spec.ts` (the races), `group-avatar-media.spec.ts`,
-  `groups.controller.authz.spec.ts`, `citation-consumers.spec.ts`.
+- **Abandoned pins: bounded writer, margin, revert as the backstop.** A request that dies between pin and
+  release leaves a pin. The writer's lifetime is bounded by construction (`group-avatar-media.ts`): BEGIN and
+  the pin call fall inside a 10 s start budget (checked inside the write's transaction with `performance.now()`,
+  so the wait for a connection counts), each of the three statements (`SET LOCAL`, the `UPDATE`, the `COMMIT`)
+  is under a 5 s statement timeout, and the release has a 5 s call timeout: `AVATAR_WRITER_MAX_LIFETIME_MS`
+  (30 s) is their sum. The reaper (chat-delivery, every 15 min, `reapAvatarPins`) lists only pins older than
+  that plus a 10 s margin (`AVATAR_PIN_REAP_MARGIN_MS`), so in design it releases a dead request and never a
+  live one; the group rows then say how the dead request ended (committed: a group names the id; abandoned:
+  none does, and the daily reclaim finds the image). It is a bound, not a proof: if a live writer is ever
+  reaped, its own release reads "lost" and it takes its write back, which is the backstop. A spec fails if a
+  call timeout grows past the constant. Tests: `media.service.citation-pin.spec.ts` (the races),
+  `group-avatar-media.spec.ts`, `groups.controller.authz.spec.ts`, `groups.controller.image-rule.spec.ts`.
 - **Account erasure wins over a pin.** `removeAllOwnedBy` deletes the erased uploader's public images pinned or
-  not: erasure is a duty, a pin only protects against the reclaim. It is safe because the tombstone carries no
-  pin, so the writer's release reads "not held" and takes its write back; an id already tombstoned refuses a new
-  pin (`media.service.citation-pin.spec.ts`).
+  not: erasure is a duty, a pin only protects against the reclaim. The tombstone carries no pin, and the release
+  names the reason: `tombstoned` (the designed case, the writer reverts, 403, logged at info) versus `lost` (the
+  pin vanished from a live object: a bound broke, the writer reverts and logs `DEFECT` at error). An id already
+  tombstoned refuses a new pin.
 - **Allowlist.** `removePublicAssets` deletes only an entry with `publicAsset === true`, or class `association`
   when the row carries `includeVault`; anything else is `refused`.
 - **Group avatars.** chat-delivery never deletes: it hands the replaced id to social-service's

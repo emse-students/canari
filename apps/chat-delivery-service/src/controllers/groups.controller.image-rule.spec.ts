@@ -1,6 +1,6 @@
 /// <reference types="jest" />
 
-import { ForbiddenException } from '@nestjs/common';
+import { ForbiddenException, ServiceUnavailableException } from '@nestjs/common';
 import { GroupsController } from './groups.controller';
 
 /**
@@ -20,16 +20,21 @@ describe('setGroupImage through the real ownership and claim helpers', () => {
   const realFetch = global.fetch;
   let calls: Array<{ url: string; body: Record<string, unknown> }>;
   let update: jest.Mock;
+  let txUpdate: jest.Mock;
+  let errorLog: jest.SpyInstance;
+  let releaseBody: () => { ok: boolean; status: number; json: () => Promise<unknown> };
   let groups: GroupsController;
 
   beforeEach(() => {
     process.env.INTERNAL_SECRET = 'rule-secret';
     calls = [];
+    releaseBody = () => ({ ok: true, status: 200, json: async () => ({ released: [IMAGE] }) });
     global.fetch = jest.fn(async (url: string, init: { body: string }) => {
       const body = JSON.parse(init.body) as Record<string, unknown>;
       calls.push({ url: String(url), body });
       // media-service: only OWNER uploaded IMAGE.
       const mine = body.ownerId === OWNER && (body.mediaIds as string[]).includes(IMAGE);
+      if (body.action === 'release') return releaseBody();
       return {
         ok: true,
         status: 200,
@@ -47,7 +52,8 @@ describe('setGroupImage through the real ownership and claim helpers', () => {
       manager: { transaction: async (cb: (t: unknown) => unknown) => cb(tx) },
     };
     update.mockImplementation(async () => ({ affected: 1 }));
-    tx.update = jest.fn(async (...args: unknown[]) => update(...args)) as never;
+    txUpdate = jest.fn(async (...args: unknown[]) => update(...args));
+    tx.update = txUpdate as never;
     const seatRepo = {
       findOne: jest.fn(async () => ({ id: 's', groupId: GROUP, awaitingAdmission: false })),
       count: jest.fn(async () => 1),
@@ -63,6 +69,7 @@ describe('setGroupImage through the real ownership and claim helpers', () => {
     );
     jest.spyOn(groups['logger'], 'log').mockImplementation(() => undefined);
     jest.spyOn(groups['logger'], 'warn').mockImplementation(() => undefined);
+    errorLog = jest.spyOn(groups['logger'], 'error').mockImplementation(() => undefined);
   });
 
   afterEach(() => {
@@ -85,5 +92,59 @@ describe('setGroupImage through the real ownership and claim helpers', () => {
       ForbiddenException
     );
     expect(update).not.toHaveBeenCalled();
+  });
+
+  const revertCall = [{ id: GROUP, imageMediaId: IMAGE }, { imageMediaId: null }];
+
+  it('a pin that is not held is taken back: the row is reverted and the answer is a 403', async () => {
+    releaseBody = () => ({ ok: true, status: 200, json: async () => ({ released: [] }) });
+    await expect(groups.setGroupImage(GROUP, { mediaId: IMAGE }, OWNER)).rejects.toBeInstanceOf(
+      ForbiddenException
+    );
+    expect(update).toHaveBeenLastCalledWith(...revertCall);
+    expect(errorLog).toHaveBeenCalledWith(expect.stringContaining('DEFECT'));
+  });
+
+  it('an object tombstoned meanwhile (an erasure) reverts the same way and logs no defect', async () => {
+    releaseBody = () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({ released: [], tombstoned: [IMAGE] }),
+    });
+    await expect(groups.setGroupImage(GROUP, { mediaId: IMAGE }, OWNER)).rejects.toBeInstanceOf(
+      ForbiddenException
+    );
+    expect(update).toHaveBeenLastCalledWith(...revertCall);
+    expect(errorLog).not.toHaveBeenCalled();
+  });
+
+  it('a release that cannot be made reverts the row and rethrows the 503', async () => {
+    releaseBody = () => ({ ok: false, status: 500, json: async () => ({}) });
+    await expect(groups.setGroupImage(GROUP, { mediaId: IMAGE }, OWNER)).rejects.toBeInstanceOf(
+      ServiceUnavailableException
+    );
+    expect(update).toHaveBeenLastCalledWith(...revertCall);
+  });
+
+  it('a revert that itself fails is logged and the ORIGINAL error is the one thrown', async () => {
+    releaseBody = () => ({ ok: false, status: 500, json: async () => ({}) });
+    update.mockImplementation(async (where: Record<string, unknown>) => {
+      if ('imageMediaId' in where) throw new Error('revert db down');
+      return { affected: 1 };
+    });
+    await expect(groups.setGroupImage(GROUP, { mediaId: IMAGE }, OWNER)).rejects.toBeInstanceOf(
+      ServiceUnavailableException
+    );
+    expect(errorLog).toHaveBeenCalledWith(expect.stringContaining('revert'));
+  });
+
+  it('a failed row write releases the pin, and a failed release does not hide the write error', async () => {
+    txUpdate.mockRejectedValueOnce(new Error('write db down'));
+    releaseBody = () => ({ ok: false, status: 500, json: async () => ({}) });
+    await expect(groups.setGroupImage(GROUP, { mediaId: IMAGE }, OWNER)).rejects.toThrow(
+      'write db down'
+    );
+    expect(calls.map((c) => String(c.body.action))).toEqual(['pin', 'release']);
+    expect(errorLog).toHaveBeenCalledWith(expect.stringContaining('could not be released'));
   });
 });

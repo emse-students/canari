@@ -29,16 +29,29 @@ export const AVATAR_WRITE_START_BUDGET_MS = 10_000;
 export const AVATAR_WRITE_STATEMENT_TIMEOUT_MS = 5_000;
 
 /**
- * THE LONGEST A WRITER CAN HOLD A PIN, derived from the bounds above and never from a guess: the
- * pin call and the wait for a connection both fall inside the start budget, the write is bounded by
- * its statement timeout, and the release by its call timeout. A pin older than this belongs to a
- * request that is dead (a crash, a restart), which is the ONLY thing the reaper may release.
+ * The statements of the bounded write that each may take up to the statement timeout: `SET LOCAL`,
+ * the `UPDATE` and the `COMMIT` (BEGIN and the wait for a connection fall inside the start budget).
+ */
+export const AVATAR_WRITE_STATEMENTS = 3;
+
+/**
+ * THE LONGEST A WRITER IS DESIGNED TO HOLD A PIN, derived from the bounds above and never from a
+ * guess: the pin call and BEGIN fall inside the start budget, each of the write's statements is
+ * bounded by the statement timeout, and the release by its call timeout.
  */
 export const AVATAR_WRITER_MAX_LIFETIME_MS =
-  AVATAR_WRITE_START_BUDGET_MS + AVATAR_WRITE_STATEMENT_TIMEOUT_MS + AVATAR_CALL_TIMEOUT_MS;
+  AVATAR_WRITE_START_BUDGET_MS +
+  AVATAR_WRITE_STATEMENTS * AVATAR_WRITE_STATEMENT_TIMEOUT_MS +
+  AVATAR_CALL_TIMEOUT_MS;
 
-/** A pin older than this is eligible for the reaper (ms): it exceeds the writer's lifetime. */
-export const AVATAR_PIN_REAP_AFTER_MS = AVATAR_WRITER_MAX_LIFETIME_MS;
+/** Slack added on top of the lifetime before the reaper may act (clock and scheduling noise). */
+export const AVATAR_PIN_REAP_MARGIN_MS = 10_000;
+
+/**
+ * A pin older than this is eligible for the reaper (ms): lifetime plus margin. The bounds make a
+ * live writer outliving it a defect, and the writer's own revert on a lost pin is the backstop.
+ */
+export const AVATAR_PIN_REAP_AFTER_MS = AVATAR_WRITER_MAX_LIFETIME_MS + AVATAR_PIN_REAP_MARGIN_MS;
 
 /**
  * Writes the group's picture inside the pin's proven lifetime: refused before it runs when the pin
@@ -50,11 +63,11 @@ export async function writeGroupImageBounded(
   manager: EntityManager,
   groupId: string,
   mediaId: string,
-  pinStartedAt: number
+  pinStartedAt: number // a performance.now() reading
 ): Promise<void> {
   logger.log(`[GROUP_AVATAR] writing ${mediaId} on group ${groupId}`);
   await manager.transaction(async (tx) => {
-    const age = Date.now() - pinStartedAt;
+    const age = performance.now() - pinStartedAt;
     if (age > AVATAR_WRITE_START_BUDGET_MS) {
       logger.warn(
         `[GROUP_AVATAR] the write of ${mediaId} would start ${age} ms after its pin, refused`
@@ -73,7 +86,7 @@ export const AVATAR_PIN_REAP_EVERY_MS = 15 * 60_000;
 async function pinRoute(
   body: Record<string, unknown>,
   what: string
-): Promise<{ pinned?: unknown; released?: unknown; pins?: unknown }> {
+): Promise<{ pinned?: unknown; released?: unknown; tombstoned?: unknown; pins?: unknown }> {
   try {
     const res = await fetch(mediaUrl('media/internal/citation-pin'), {
       method: 'POST',
@@ -82,7 +95,12 @@ async function pinRoute(
       signal: AbortSignal.timeout(AVATAR_CALL_TIMEOUT_MS),
     });
     if (!res.ok) throw new Error(`media-service answered ${res.status}`);
-    return (await res.json()) as { pinned?: unknown; released?: unknown; pins?: unknown };
+    return (await res.json()) as {
+      pinned?: unknown;
+      released?: unknown;
+      tombstoned?: unknown;
+      pins?: unknown;
+    };
   } catch (err) {
     logger.error(
       `[GROUP_AVATAR] ${what} could not be done: ${err instanceof Error ? err.message : String(err)}`
@@ -114,25 +132,30 @@ export async function pinGroupAvatar(
 
 /**
  * Releases this call's pin once the group row is committed (the reference protects the object from
- * then on: every drain rescans the groups) or the write failed. FALSE means the pin was no longer
- * held - the reaper took it as abandoned - so the object may be gone and the caller must take its
- * write back. A release that cannot be made is the 503 (the caller takes the write back too, and
- * the reaper clears the pin).
+ * then on: every drain rescans the groups) or the write failed. `held` is the normal answer.
+ * `tombstoned` means the object was deleted meanwhile (an account erasure of the uploader is the
+ * designed case), `lost` means the pin vanished with the object still live, which only a broken
+ * bound explains; both make the caller take its write back. A release that cannot be made is the
+ * 503 (the caller takes the write back too, and the reaper clears the pin).
  */
-export async function releaseAvatarPin(mediaId: string, token: string): Promise<boolean> {
+export async function releaseAvatarPin(
+  mediaId: string,
+  token: string
+): Promise<'held' | 'tombstoned' | 'lost'> {
   logger.log(`[GROUP_AVATAR] releasing the pin of ${mediaId}`);
   const out = await pinRoute(
     { action: 'release', mediaIds: [mediaId], token },
     `the release of the pin of ${mediaId}`
   );
-  return Array.isArray(out.released) && out.released.includes(mediaId);
+  if (Array.isArray(out.released) && out.released.includes(mediaId)) return 'held';
+  return Array.isArray(out.tombstoned) && out.tombstoned.includes(mediaId) ? 'tombstoned' : 'lost';
 }
 
 /**
  * THE REAPER of abandoned pins: a request that died between pin and release (a crash, a restart)
  * leaves a pin that would keep the picture from ever being reclaimed. It lists only the pins older
- * than {@link AVATAR_PIN_REAP_AFTER_MS}, which exceeds {@link AVATAR_WRITER_MAX_LIFETIME_MS}: the
- * writer is PROVEN dead by its own bounded timeouts, so releasing never races a live request. The
+ * than {@link AVATAR_PIN_REAP_AFTER_MS}, which exceeds {@link AVATAR_WRITER_MAX_LIFETIME_MS} by a
+ * margin: the writer is dead by its own bounded timeouts, and a live one wrongly reaped reverts. The
  * group rows then say how the dead request ended: an id a group names is `committed` (the write
  * landed, the reference protects it), an id no group names is `abandoned` (the write never landed;
  * the daily reclaim finds the image).

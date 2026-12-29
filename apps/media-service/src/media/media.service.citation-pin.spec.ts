@@ -92,7 +92,7 @@ describe('citation pins', () => {
   it('after the writer released its pin, the drain may reserve and delete again', async () => {
     const { service, deletedBlobs } = serviceWith({ [IMG]: publicImage() });
     await service.pinPublicAssets([IMG], USER, HOLDER, TOKEN);
-    expect(await service.releaseCitationPins([IMG], TOKEN)).toEqual([IMG]);
+    expect((await service.releaseCitationPins([IMG], TOKEN)).released).toEqual([IMG]);
     expect((await service.reserveAssetDeletes([IMG], 'drain-token-2')).reserved).toEqual([IMG]);
     await service.removePublicAssets([IMG], { token: 'drain-token-2' });
     expect(deletedBlobs).toEqual([IMG]);
@@ -101,11 +101,14 @@ describe('citation pins', () => {
   it('release answers only the pins it really held, and another token releases nothing', async () => {
     const { service, items } = serviceWith({ [IMG]: publicImage() });
     await service.pinPublicAssets([IMG], USER, HOLDER, TOKEN);
-    expect(await service.releaseCitationPins([IMG], 'not-the-writer')).toEqual([]);
+    expect((await service.releaseCitationPins([IMG], 'not-the-writer')).released).toEqual([]);
     expect(items[IMG].citationPins).toHaveLength(1);
-    expect(await service.releaseCitationPins([IMG], TOKEN)).toEqual([IMG]);
+    expect((await service.releaseCitationPins([IMG], TOKEN)).released).toEqual([IMG]);
     // A second release (the reaper already took it) is the "pin lost" answer.
-    expect(await service.releaseCitationPins([IMG], TOKEN)).toEqual([]);
+    expect(await service.releaseCitationPins([IMG], TOKEN)).toEqual({
+      released: [],
+      tombstoned: [],
+    });
     expect(items[IMG].citationPins).toBeUndefined();
   });
 
@@ -143,7 +146,11 @@ describe('citation pins', () => {
     await service.removeAllOwnedBy(USER);
     expect(deletedBlobs).toEqual([IMG]);
     expect(items[IMG].citationPins).toBeUndefined();
-    expect(await service.releaseCitationPins([IMG], TOKEN)).toEqual([]);
+    // The designed reason is named: the object is a tombstone, not a broken bound.
+    expect(await service.releaseCitationPins([IMG], TOKEN)).toEqual({
+      released: [],
+      tombstoned: [IMG],
+    });
     expect(await service.pinPublicAssets([IMG], USER, HOLDER, 'a-later-token')).toEqual({
       pinned: [],
       refused: [IMG],

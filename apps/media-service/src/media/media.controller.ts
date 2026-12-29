@@ -924,6 +924,7 @@ export class MediaController {
     pinned: string[];
     refused: string[];
     released: string[];
+    tombstoned: string[];
     pins: Array<{ mediaId: string; token: string; at: number }>;
   }> {
     assertInternalSecret(internalSecret);
@@ -931,7 +932,7 @@ export class MediaController {
     if (typeof holder !== 'string' || !/^[a-z][a-z0-9-]{2,31}$/.test(holder)) {
       throw new BadRequestException('holder must be 3-32 characters of [a-z0-9-]');
     }
-    const empty = { pinned: [], refused: [], released: [], pins: [] };
+    const empty = { pinned: [], refused: [], released: [], tombstoned: [], pins: [] };
     if (body?.action === 'list') {
       const olderThanMs = Number(body?.olderThanMs);
       const limit = Number(body?.limit ?? 200);
@@ -948,9 +949,9 @@ export class MediaController {
     const ids = this.boundedIds(body?.mediaIds, 'mediaIds');
     const token = this.reservationToken(body?.token, true);
     if (body?.action === 'release') {
-      const released = await this.mediaService.releaseCitationPins(ids, token);
-      this.logger.log(`Citation pins released: ${released.length} of ${ids.length}`);
-      return { ...empty, released };
+      const out = await this.mediaService.releaseCitationPins(ids, token);
+      this.logger.log(`Citation pins released: ${out.released.length} of ${ids.length}`);
+      return { ...empty, ...out };
     }
     if (body?.action !== 'pin') {
       throw new BadRequestException('action must be pin, release or list');

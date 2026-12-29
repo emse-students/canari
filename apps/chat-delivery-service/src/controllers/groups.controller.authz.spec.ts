@@ -13,7 +13,7 @@ import * as avatarMedia from '../utils/group-avatar-media';
 
 jest.mock('../utils/group-avatar-media', () => ({
   pinGroupAvatar: jest.fn(async () => true),
-  releaseAvatarPin: jest.fn(async () => true),
+  releaseAvatarPin: jest.fn(async () => 'held'),
   queueAvatarRelease: jest.fn(async () => 'queued'),
   // The bounded write itself is specified in group-avatar-media.spec.ts; here it lands on update().
   writeGroupImageBounded: jest.fn(
@@ -489,7 +489,7 @@ describe('the group routes enforce membership', () => {
     (avatarMedia.releaseAvatarPin as jest.Mock).mockImplementationOnce(
       async (_id: string, token: string) => {
         order.push(token === pinToken ? 'release-same-token' : 'release-other-token');
-        return true;
+        return 'held';
       }
     );
     t.groupRepo.update.mockImplementationOnce(async () => {
@@ -501,7 +501,7 @@ describe('the group routes enforce membership', () => {
   });
 
   it('a pin that was reaped before the release takes the write back and answers 403', async () => {
-    (avatarMedia.releaseAvatarPin as jest.Mock).mockResolvedValueOnce(false);
+    (avatarMedia.releaseAvatarPin as jest.Mock).mockResolvedValueOnce('lost');
     await expect(
       groups.setGroupImage(GROUP, { mediaId: 'media-3' }, MEMBER)
     ).rejects.toBeInstanceOf(ForbiddenException);

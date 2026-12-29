@@ -2425,14 +2425,21 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
    * is gone (its reaper took it as abandoned) must take its write back, because from then on the
    * object may have been deleted.
    *
-   * @returns the ids whose pin of `token` was removed.
+   * @returns the ids whose pin of `token` was removed (`released`), and the requested ids whose
+   * entry is a tombstone (`tombstoned`: a delete or an account erasure took the object, which is
+   * the designed reason a pin is gone; any other missing pin is a bound that broke).
    */
-  releaseCitationPins(mediaIds: string[], token: string): Promise<string[]> {
+  releaseCitationPins(
+    mediaIds: string[],
+    token: string
+  ): Promise<{ released: string[]; tombstoned: string[] }> {
     this.logger.log(`releaseCitationPins: ${mediaIds.length} id(s)`);
     return this.meta.section(() => {
       const released: string[] = [];
+      const tombstoned: string[] = [];
       for (const mediaId of new Set(mediaIds)) {
         const entry = UUID_REGEX.test(mediaId) ? this.meta.items[mediaId] : undefined;
+        if (entry?.purgedAt) tombstoned.push(mediaId);
         const mine = entry?.citationPins?.filter((p) => p.token === token) ?? [];
         if (!entry || mine.length === 0) continue;
         const next: MediaMetaEntry = { ...entry };
@@ -2442,7 +2449,7 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
         this.meta.putItem(mediaId, next);
         released.push(mediaId);
       }
-      return released;
+      return { released, tombstoned };
     });
   }
 

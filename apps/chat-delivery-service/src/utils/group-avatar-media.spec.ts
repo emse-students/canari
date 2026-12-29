@@ -2,6 +2,8 @@ import { ServiceUnavailableException } from '@nestjs/common';
 import {
   AVATAR_CALL_TIMEOUT_MS,
   AVATAR_PIN_REAP_AFTER_MS,
+  AVATAR_PIN_REAP_MARGIN_MS,
+  AVATAR_WRITE_STATEMENTS,
   AVATAR_WRITER_MAX_LIFETIME_MS,
   AVATAR_WRITE_START_BUDGET_MS,
   AVATAR_WRITE_STATEMENT_TIMEOUT_MS,
@@ -81,17 +83,22 @@ describe('group avatar media', () => {
       );
     });
 
-    it('a release says whether the pin was really held', async () => {
+    it('a release says whether the pin was held, the object tombstoned, or the pin lost', async () => {
       global.fetch = jest.fn().mockResolvedValue({
         ok: true,
         json: async () => ({ released: ['m1'] }),
       }) as never;
-      expect(await releaseAvatarPin('m1', 'token-0001')).toBe(true);
+      expect(await releaseAvatarPin('m1', 'token-0001')).toBe('held');
       global.fetch = jest.fn().mockResolvedValue({
         ok: true,
-        json: async () => ({ released: [] }),
+        json: async () => ({ released: [], tombstoned: ['m1'] }),
       }) as never;
-      expect(await releaseAvatarPin('m1', 'token-0001')).toBe(false);
+      expect(await releaseAvatarPin('m1', 'token-0001')).toBe('tombstoned');
+      global.fetch = jest.fn().mockResolvedValue({
+        ok: true,
+        json: async () => ({ released: [], tombstoned: [] }),
+      }) as never;
+      expect(await releaseAvatarPin('m1', 'token-0001')).toBe('lost');
     });
   });
 
@@ -155,11 +162,16 @@ describe('group avatar media', () => {
       expect(Math.max(...used)).toBeLessThanOrEqual(AVATAR_CALL_TIMEOUT_MS);
     });
 
-    it('the reaper threshold exceeds the longest a writer can live', () => {
+    it('the reaper threshold exceeds the designed writer lifetime by the margin', () => {
       expect(AVATAR_WRITER_MAX_LIFETIME_MS).toBe(
-        AVATAR_WRITE_START_BUDGET_MS + AVATAR_WRITE_STATEMENT_TIMEOUT_MS + AVATAR_CALL_TIMEOUT_MS
+        AVATAR_WRITE_START_BUDGET_MS +
+          AVATAR_WRITE_STATEMENTS * AVATAR_WRITE_STATEMENT_TIMEOUT_MS +
+          AVATAR_CALL_TIMEOUT_MS
       );
-      expect(AVATAR_PIN_REAP_AFTER_MS).toBeGreaterThanOrEqual(AVATAR_WRITER_MAX_LIFETIME_MS);
+      expect(AVATAR_PIN_REAP_AFTER_MS).toBe(
+        AVATAR_WRITER_MAX_LIFETIME_MS + AVATAR_PIN_REAP_MARGIN_MS
+      );
+      expect(AVATAR_PIN_REAP_MARGIN_MS).toBeGreaterThan(0);
       // The pin call itself must fit inside the start budget.
       expect(AVATAR_CALL_TIMEOUT_MS).toBeLessThan(AVATAR_WRITE_START_BUDGET_MS);
     });
@@ -181,7 +193,7 @@ describe('group avatar media', () => {
 
     it('sets the statement timeout, then writes', async () => {
       const m = manager();
-      await writeGroupImageBounded(m.manager, 'g1', 'm1', Date.now());
+      await writeGroupImageBounded(m.manager, 'g1', 'm1', performance.now());
       expect(m.calls).toEqual([
         `SET LOCAL statement_timeout = ${AVATAR_WRITE_STATEMENT_TIMEOUT_MS}`,
         'update',
@@ -191,7 +203,12 @@ describe('group avatar media', () => {
     it('refuses to start a write later than the budget after the pin, writing nothing', async () => {
       const m = manager();
       await expect(
-        writeGroupImageBounded(m.manager, 'g1', 'm1', Date.now() - AVATAR_WRITE_START_BUDGET_MS - 1)
+        writeGroupImageBounded(
+          m.manager,
+          'g1',
+          'm1',
+          performance.now() - AVATAR_WRITE_START_BUDGET_MS - 1
+        )
       ).rejects.toBeInstanceOf(ServiceUnavailableException);
       expect(m.tx.update).not.toHaveBeenCalled();
     });
