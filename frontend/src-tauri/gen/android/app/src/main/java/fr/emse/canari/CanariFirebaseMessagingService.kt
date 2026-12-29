@@ -6122,8 +6122,8 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         if (outcome !is PushDecrypt.Message || silent || queuedMessageId.isNullOrEmpty()) {
             return LiveShown(presentFrame(data, silent, outcome), heldForReplay = false)
         }
-        val note: (PostRetry.Level, String) -> Unit = { level, text ->
-            val line = "presentLive: group=${ConversationRef.of(groupId)} $text"
+        val note: (PostRetry.Level, String) -> Unit = { level, what ->
+            val line = "presentLive: group=${ConversationRef.of(groupId)} $what"
             when (level) {
                 PostRetry.Level.DEBUG -> Log.d(TAG, line)
                 PostRetry.Level.WARN -> Log.w(TAG, line)
@@ -6630,8 +6630,8 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                     key = retryKey, line = outcome, retention = postRetention,
                     isFault = { isSystemServerFault(it) },
                     post = { guardedPost { made -> presentFrame(data, silent = false, outcome = it, replacing = replacing, postMade = made) } },
-                    note = { level, text ->
-                        val line = "replayDecryptOnLane: $text"
+                    note = { level, what ->
+                        val line = "replayDecryptOnLane: $what"
                         when (level) {
                             PostRetry.Level.DEBUG -> Log.d(TAG, line)
                             PostRetry.Level.WARN -> Log.w(TAG, line)
