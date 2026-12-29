@@ -454,6 +454,25 @@ describe('Événements', () => {
     expect(open).toHaveBeenCalledWith(expect.objectContaining({ id: 'soon' }));
   });
 
+  it('gives a recurring event ONE hit: its first coming session', async () => {
+    const session = (key: string, startsAt: string) => ({
+      ...ev('series', 'Yoga', startsAt),
+      occurrenceKey: key,
+    });
+    const p = eventsProvider({
+      agenda: async () => [
+        session('t1', '2026-10-01T20:00:00Z'),
+        session('t3', '2026-12-08T20:00:00Z'),
+        session('t2', '2026-12-01T20:00:00Z'),
+      ],
+      now: () => now,
+      open: () => {},
+    });
+    const hits = (await p.search({ query: 'yoga', limit: 5 })).hits;
+    expect(hits.map((h) => h.key)).toEqual(['series']);
+    expect(hits[0].subtitle).toContain('2026');
+  });
+
   it('finds an event by its association too', async () => {
     const p = eventsProvider({
       agenda: async () => [ev('x', 'Gala', '2026-12-01T20:00:00Z')],
