@@ -2165,7 +2165,7 @@ async function clearAuthUnderway(
   // during the sign-out announces nothing (`notifySessionExpired` is gated on a saved user). The one
   // path that could put the identity BACK - `_doRefresh` restoring it from a token's `sub` - is shut
   // by `_signOutGeneration` above: no refresh is sent now, and none in flight applies its answer.
-  clearUserLocally({ keepOwedMail: options.keepOwedMail });
+  const nameCopiesForgotten = clearUserLocally({ keepOwedMail: options.keepOwedMail });
   _accessToken = null;
   setAvatarToken(null);
   noteSessionAnswered(null);
@@ -2200,6 +2200,7 @@ async function clearAuthUnderway(
   });
   if (!options.revokeServerSession) {
     alog('clear✓ local only - the shared cookie and credential are left to the tab that owns them');
+    await nameCopiesForgotten;
     return;
   }
   // THE SCHOOL ADDRESS GOES WITH THE ACCOUNT: the next account on this device must not see it
@@ -2302,6 +2303,12 @@ async function clearAuthUnderway(
   await flushAndroidCookies('logout');
   // And the copy we carry ourselves, which no `Set-Cookie` can clear: erased ONLY once the SERVER answered.
   if (parked && outcome.kind === 'answered') await settleParked(parked);
+  // THE LAST STEP, never before the revocation: the native name copies' removal (salon names
+  // included) is part of the sign-out - awaited, never rejecting, its failures said by
+  // `clearUserLocally` - but a native call stuck behind its gate must not keep the session from
+  // being revoked. Rust's own sign-out removes the copies whatever this does
+  // (`end_push_registration`).
+  await nameCopiesForgotten;
 }
 
 /**
