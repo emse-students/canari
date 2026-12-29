@@ -6,6 +6,7 @@ import { composerMediaDbName } from '$lib/posts/composerMediaStore';
 import { publishQueueDbName } from '$lib/posts/publishQueue/publishQueueStore';
 import { forgetTabCommitAccount, tabCommitDbName } from '$lib/utils/chat/tabCommitStore';
 import { formDraftCopiesDbName } from '$lib/forms/draftCopies';
+import { answerCopiesDbName } from '$lib/forms/answerCopyStore';
 import { vssPcDbName } from '$lib/vss/referent/pcDbName';
 import { clearDeviceKey } from '$lib/utils/deviceKeyVault';
 import { deleteIndexedDbByName } from '$lib/utils/indexedDbDelete';
@@ -55,6 +56,9 @@ export function accountIndexedDbNames(userId: string): string[] {
     // A form's edits no save has landed yet (the editor's device copy): its content and the
     // account that typed it go together.
     formDraftCopiesDbName(userId),
+    // An anonymous form's answer copy still waiting for "Mes notes": sealed, but it is the
+    // member's own answer, so it goes with the account.
+    answerCopiesDbName(userId),
     // The new-post composer's picked media, copied for a kill or a reload: the member's files.
     composerMediaDbName(userId),
     // A referent's PC device, wrapped under a passkey: noise without it, but it names a device of a

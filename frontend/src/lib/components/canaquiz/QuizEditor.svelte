@@ -76,6 +76,8 @@
         return m.canaquiz_kind_word_cloud();
       case 'open_answer':
         return m.canaquiz_kind_open_answer();
+      case 'scale':
+        return m.canaquiz_kind_scale();
       case 'slide':
         return m.canaquiz_kind_slide();
     }
@@ -140,6 +142,12 @@
     raw: string
   ) {
     q.config = { ...q.config, [key]: raw.trim() === '' ? Number.NaN : Number(raw) };
+  }
+
+  /** A scale's labels and bounds; the net promoter variant pins the bounds to 0 and 10. */
+  function setScale(q: QuestionDraft, patch: Record<string, unknown>) {
+    const next = { ...q.config, ...patch };
+    q.config = next.nps === true ? { ...next, min: 0, max: 10 } : next;
   }
 
   function itemsOf(q: QuestionDraft): string[] {
@@ -381,6 +389,52 @@
               {m.canaquiz_item_add()}
             </Button>
           {/if}
+        {:else if q.kind === 'scale'}
+          <p class="text-text-muted text-sm">{m.canaquiz_scale_editor_hint()}</p>
+          <Toggle
+            checked={q.config.nps === true}
+            onchange={(on: boolean) => setScale(q, { nps: on })}
+            label={m.canaquiz_scale_nps()}
+          />
+          {#if q.config.nps !== true}
+            <div class="grid grid-cols-2 gap-2">
+              <Select
+                value={String(q.config.min ?? 1)}
+                onValueChange={(v: string) => setScale(q, { min: Number(v) })}
+                label={m.canaquiz_scale_min()}
+                options={[
+                  { value: '0', label: '0' },
+                  { value: '1', label: '1' },
+                ]}
+              />
+              <Input
+                type="number"
+                label={m.canaquiz_scale_max()}
+                value={String(q.config.max ?? '')}
+                oninput={(e: Event) =>
+                  setScale(q, {
+                    max:
+                      (e.currentTarget as HTMLInputElement).value.trim() === ''
+                        ? Number.NaN
+                        : Number((e.currentTarget as HTMLInputElement).value),
+                  })}
+              />
+            </div>
+          {/if}
+          <div class="grid grid-cols-2 gap-2">
+            <Input
+              label={m.canaquiz_scale_min_label()}
+              value={String(q.config.minLabel ?? '')}
+              oninput={(e: Event) =>
+                setScale(q, { minLabel: (e.currentTarget as HTMLInputElement).value })}
+            />
+            <Input
+              label={m.canaquiz_scale_max_label()}
+              value={String(q.config.maxLabel ?? '')}
+              oninput={(e: Event) =>
+                setScale(q, { maxLabel: (e.currentTarget as HTMLInputElement).value })}
+            />
+          </div>
         {:else if q.kind === 'open_answer'}
           <p class="text-text-muted text-sm">{m.canaquiz_open_editor_hint()}</p>
         {:else if q.kind === 'word_cloud'}

@@ -6,6 +6,7 @@ import {
   PartnershipCodesPartialError,
 } from '$lib/associations/partnershipCodes';
 import { Log } from '$lib/utils/Log';
+import type { EventSliceLine } from '$lib/associations/eventSlices';
 import { getToken } from '$lib/stores/auth';
 import { coreUrl, mediaUrl, socialUrl, withTrueImageName } from '$lib/utils/apiUrl';
 import { imageSrcOrNull } from '$lib/utils/imageSrc';
@@ -491,6 +492,11 @@ export interface AssociationCalendarEvent {
   rejectedBy: string | null;
   /** Optional message from the BDE explaining the rejection. */
   rejectionReason: string | null;
+  /**
+   * One line per space slice (reform 4.3), served only to the people who propose the event; absent
+   * for an ordinary reader or from a server older than WP-E.
+   */
+  slices?: EventSliceLine[];
   /** Same-association form (optional). */
   linkedFormId: string | null;
   /** The organiser's "Inscription" (owner, 2026-12-24); absent from an older server = none. */

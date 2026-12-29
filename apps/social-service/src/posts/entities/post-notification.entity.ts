@@ -9,6 +9,8 @@ import { Entity, Column, PrimaryGeneratedColumn, CreateDateColumn, Index } from 
 // so it leaves the migration's DESC index as it is; on a schema synchronize builds itself the index
 // is ASC, which PostgreSQL scans BACKWARD for `ORDER BY "createdAt" DESC` - the same plan.
 @Index('IDX_post_notifications_recipient_created', ['recipientId', 'createdAt'])
+// The sweep deletes by "expiresAt" (migration 262).
+@Index('IDX_post_notifications_expires_at', ['expiresAt'])
 export class PostNotification {
   @PrimaryGeneratedColumn('uuid')
   id: string;
@@ -69,4 +71,13 @@ export class PostNotification {
 
   @CreateDateColumn()
   createdAt: Date;
+
+  /**
+   * When the sweep deletes this notification (migration 262): STAMPED BY A DATABASE TRIGGER at the insert from
+   * the admin's retention setting, so a changed duration moves no stored row. Never written by the app
+   * (`insert: false`), and nullable here only so a `synchronize`d dev schema, which has no trigger,
+   * still accepts a row; the migrations make it NOT NULL (263).
+   */
+  @Column({ type: 'timestamptz', nullable: true, insert: false, update: false })
+  expiresAt: Date | null;
 }

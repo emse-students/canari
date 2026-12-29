@@ -174,6 +174,22 @@ describe('the sign-out deadline', () => {
     warn.mockRestore();
   });
 
+  it('revokes the server session even when the native name copies never settle', async () => {
+    // A native store call stuck behind its gate must not keep the session alive: the wait for the
+    // copies' removal is the LAST step of the sign-out, after the revocation.
+    clearUserLocally.mockReturnValueOnce(new Promise<void>(() => {}));
+    fetchMock.mockResolvedValue(
+      new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      })
+    );
+    void clearAuth('chosen');
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(String(fetchMock.mock.calls[0][0])).toContain('/api/auth/logout');
+  });
+
   it('says the server did not revoke when it answers a 5xx', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     fetchMock.mockResolvedValue(new Response('', { status: 503 }));

@@ -42,7 +42,3 @@ SvelteKit 3 is in (`^3.5.3` in `frontend/package.json`). What the audit of #2613
 ### P3 - WebKit's `UnknownError` "Connection to Indexed Database server lost": the throw is classified, the request path is not (review of #4488, 2026-12-06)
 
 Built: `isClosedConnectionThrow` (`db/idbConnection.ts`) now also names an `UnknownError` carrying that text, raised by `db.transaction()`, and it leaves as the typed `IdbConnectionClosedError` (the next call reopens once); no consumer reads the text. Still open: the same `UnknownError` can also surface on a REQUEST or on a transaction's `error` after it began, which `begin` never sees; the stores' own request wrappers do not classify it. NEVER seen in a log of ours. **Signal that reopens it:** a failure line from an `IndexedDbStorage` method on iOS Safari or the home-screen web app whose cause is that `UnknownError`, after a long suspension (bench iPhone, web app in the background overnight, then a send).
-
-### P3 - Envoyer mon journal a l'equipe: read one log sent from a phone, as an admin
-
-Built (Settings > About, `POST /api/users/me/app-log`, `/admin/app-logs`, 30-day sweep; [app-log-submission](../app-log-submission.md)). Reading: on the bench phone, send a log, read it as an admin, confirm no message text appears in it.

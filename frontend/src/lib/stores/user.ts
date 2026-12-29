@@ -130,8 +130,45 @@ export function saveUserLocally(user: { id: string; displayName?: string; admin?
   setCurrentUserId(user.id);
 }
 
-/** Removes all persisted user data from localStorage and resets reactive state to logged-out. */
-export function clearUserLocally(options: { keepOwedMail?: boolean } = {}): void {
+/** Why a device copy of the leaving account's names was not removed by the WebView's call. */
+export type NameMirrorForgetFailure = 'forgetFailed';
+
+/**
+ * Removes the leaving account's native name copies (group names, salon names, mail faces) and
+ * resolves when all three settled - it NEVER rejects: a refusal is said at WARN with a typed reason,
+ * never with a name. The salon copy is also removed by Rust's own sign-out (`end_push_registration`),
+ * the guarantee that does not depend on this call surviving.
+ */
+async function forgetNativeNameMirrors(leaving: string | null): Promise<void> {
+  console.debug(`[USER] forgetNativeNameMirrors for a signed-in account: ${leaving !== null}`);
+  if (!leaving) return;
+  const reason: NameMirrorForgetFailure = 'forgetFailed';
+  const one = async (what: string, forget: (id: string) => Promise<void>): Promise<void> => {
+    try {
+      await forget(leaving);
+    } catch (e) {
+      console.warn(
+        `[USER] sign-out: the native ${what} copy was not removed (${reason}): ${String(e).slice(0, 120)}`
+      );
+    }
+  };
+  await Promise.all([
+    // The device's copy of its group names (sealed names, slice B) leaves with the account.
+    one('group names', forgetGroupNameMirror),
+    // And the salon names it keeps for a salon push title (sealed community state, E2c).
+    one('salon names', forgetChannelNameMirror),
+    // And the sealed map of which mail senders are members (Android's new-mail notice).
+    one('mail faces', forgetMailFacesMirror),
+  ]);
+}
+
+/**
+ * Removes all persisted user data from localStorage and resets reactive state to logged-out.
+ *
+ * Returns the promise of the native copies' removal: the sign-out AWAITS it (`auth.ts`) while every
+ * other caller may ignore it - it never rejects.
+ */
+export function clearUserLocally(options: { keepOwedMail?: boolean } = {}): Promise<void> {
   localStorage.removeItem(USER_STORAGE_KEY);
   localStorage.removeItem(LEGACY_USER_EMAIL_KEY);
   localStorage.removeItem(USER_DISPLAY_NAME_KEY);
@@ -166,18 +203,15 @@ export function clearUserLocally(options: { keepOwedMail?: boolean } = {}): void
   if (leaving) {
     forgetConversationNicknames(leaving);
     forgetConversationPins(leaving);
-    // The device's copy of its group names (sealed names, slice B) leaves with the account.
-    void forgetGroupNameMirror(leaving);
-    // And the salon names it keeps for a salon push title (sealed community state, E2c).
-    void forgetChannelNameMirror(leaving);
-    // And the sealed map of which mail senders are members (Android's new-mail notice).
-    void forgetMailFacesMirror(leaving);
   }
+  // The native name copies: group names, salon names (a salon push title), mail faces.
+  const mirrorsForgotten = forgetNativeNameMirrors(leaving);
   // And the words it last searched (`search/recentSearches.ts`): a search is the member's own. By
   // prefix, like the notification copies above, so a sign-out that never saw the bound account
   // (behind the PIN gate, during a sign-in) still leaves none on a shared install.
   eraseRecentSearches();
   setCurrentUserId(null);
+  return mirrorsForgotten;
 }
 
 /**

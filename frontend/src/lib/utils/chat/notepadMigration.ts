@@ -5,6 +5,7 @@ import type { OutboxSettlement } from '$lib/utils/chat/outbox';
 import { m } from '$lib/paraglide/messages';
 import { ACCOUNT_KEY } from '$lib/utils/accountLocalKeys';
 import { sha256HexOfText } from '$lib/utils/sha256Hex';
+import { derivedMessageId } from '$lib/utils/chat/derivedMessageId';
 
 /**
  * THE PERSONAL NOTEPAD MOVES INTO "MES NOTES" (owner, 2026-11-22, item 12; `1.8.2`, decided
@@ -82,9 +83,7 @@ export { sha256HexOfText } from '$lib/utils/sha256Hex';
  * every replay, shaped as a UUID (version 8, "custom", RFC 9562) so it travels where a minted id does.
  */
 export async function notepadMessageId(userId: string, digest: string): Promise<string> {
-  const hex = await sha256HexOfText(`canari-notepad-move:${userId}:${digest}`);
-  const variant = ((parseInt(hex[16], 16) & 0x3) | 0x8).toString(16);
-  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-8${hex.slice(13, 16)}-${variant}${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
+  return derivedMessageId(`canari-notepad-move:${userId}:${digest}`);
 }
 
 /** The message posted: a heading saying where it came from, then the notepad as it was. */

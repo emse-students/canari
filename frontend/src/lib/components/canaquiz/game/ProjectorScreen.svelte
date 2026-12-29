@@ -8,7 +8,9 @@
   import AnswerShape from './AnswerShape.svelte';
   import Confetti from './Confetti.svelte';
   import { characterFor } from '$lib/canaquiz/gameCharacters';
+  import { averageText, scaleBars } from '$lib/canaquiz/scaleView';
   import { sliderBars } from '$lib/canaquiz/sliderView';
+  import { getLocale } from '$lib/paraglide/runtime';
   import { cloudWords } from '$lib/canaquiz/wordCloud';
   import type { GameState, RankedPlayer } from '$lib/canaquiz/gameTypes';
   import {
@@ -209,6 +211,11 @@
   );
   const isOrdering = $derived(question?.kind === 'ordering');
   const isSlider = $derived(question?.kind === 'slider');
+  const isScale = $derived(question?.kind === 'scale');
+  /** Scale reveal: one bar per value, from the lowest. */
+  const scaleRows = $derived(
+    isScale ? scaleBars(game.reveal?.counts ?? [], question?.min ?? 0) : []
+  );
   /** Slider reveal: the answers as bars across the range, the ones inside the margin marked. */
   const sliderRows = $derived(
     isSlider && game.reveal && Array.isArray(game.reveal.correct)
@@ -452,6 +459,39 @@
           <div class="hint">{m.canaquiz_game_hint_cloud()}</div>
         {:else}
           <div class="hint big">{m.canaquiz_game_cloud_wait()}</div>
+        {/if}
+      {:else if isScale}
+        {#if rev}
+          <div class="sliderbars scalebars">
+            {#each scaleRows as bar (bar.value)}
+              <i style="height:{Math.max(bar.pct, 4)}%" title={String(bar.count)}>
+                <b>{bar.count}</b>
+              </i>
+            {/each}
+          </div>
+          <div class="scalevals">
+            {#each scaleRows as bar (bar.value)}<span>{bar.value}</span>{/each}
+          </div>
+          <div class="scaleends">
+            <span>{question?.minLabel ?? ''}</span><span>{question?.maxLabel ?? ''}</span>
+          </div>
+          {#if game.reveal?.average !== undefined}
+            <div class="hint big">
+              {m.canaquiz_game_scale_average({
+                average: averageText(game.reveal.average, getLocale()),
+              })}
+            </div>
+          {/if}
+          {#if game.reveal?.nps}
+            <div class="hint">
+              {m.canaquiz_game_nps_score({ score: game.reveal.nps.score })}
+              · {m.canaquiz_game_nps_groups(game.reveal.nps)}
+            </div>
+          {/if}
+        {:else}
+          <div class="hint big">
+            {m.canaquiz_game_scale_wait({ min: question?.min ?? 0, max: question?.max ?? 0 })}
+          </div>
         {/if}
       {:else if isSlider}
         {#if rev}
@@ -834,6 +874,39 @@
   .sliderbars i.good {
     background: var(--cq-ok);
     opacity: 1;
+  }
+  .scalebars {
+    padding-top: 4cqw;
+  }
+  .scalebars i {
+    position: relative;
+    background: var(--cq-white);
+    opacity: 0.85;
+  }
+  .scalebars i b {
+    position: absolute;
+    top: -3cqw;
+    left: 0;
+    right: 0;
+    text-align: center;
+    font-size: 2cqw;
+    color: var(--cq-white);
+  }
+  .scalevals,
+  .scaleends {
+    display: flex;
+    gap: 1cqw;
+    padding: 0 2cqw;
+    font-size: 2cqw;
+    font-weight: 700;
+  }
+  .scalevals span {
+    flex: 1;
+    text-align: center;
+  }
+  .scaleends {
+    justify-content: space-between;
+    opacity: 0.85;
   }
   .typedl {
     display: flex;
