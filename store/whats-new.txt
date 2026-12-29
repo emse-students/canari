@@ -3,4 +3,4 @@ Nouveau :
 - CanaQuiz : des questions à réponse libre
 - Les réactions rejoignent la notification de la conversation
 - Les posts à plusieurs photos partent plus vite
-- Une notification refusée par le téléphone est réessayée, sans rien garder dessus
+- Les notifications arrivent plus sûrement
