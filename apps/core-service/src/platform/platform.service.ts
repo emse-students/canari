@@ -555,5 +555,8 @@ function toPublic(row: PlatformConfig): PlatformConfigPublic {
     retentionLiveReplayDays: row.retentionLiveReplayDays,
     retentionChatReelDays: row.retentionChatReelDays,
     retentionIdleFileDays: row.retentionIdleFileDays,
+    retentionChannelMessageDays: row.retentionChannelMessageDays,
+    retentionChannelTombstoneDays: row.retentionChannelTombstoneDays,
+    retentionNotificationDays: row.retentionNotificationDays,
   };
 }

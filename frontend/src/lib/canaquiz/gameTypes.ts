@@ -11,6 +11,7 @@ type QuestionKind =
   | 'poll'
   | 'word_cloud'
   | 'open_answer'
+  | 'scale'
   | 'slide';
 
 /** A question as a player may see it: never the answer key. */
@@ -26,6 +27,10 @@ interface PublicQuestion {
   /** Slider: the bounds the thumb moves within. */
   min?: number;
   max?: number;
+  /** Scale: the words under the two ends (empty when none) and the net promoter variant. */
+  minLabel?: string;
+  maxLabel?: string;
+  nps?: boolean;
   body?: string | null;
 }
 
@@ -43,6 +48,10 @@ interface RevealView {
   typed?: Array<{ text: string; count: number; correct: boolean }>;
   /** Host only: how many typed answers the host hid (their text is in no list). */
   typedHidden?: number;
+  /** Scale: the mean of the answers; `counts` has one bar per value from the lowest. */
+  average?: number;
+  /** Scale, net promoter variant: the three groups and the score (-100 to 100). */
+  nps?: { promoters: number; passives: number; detractors: number; score: number };
   /** Slider: the margin around `correct[0]` that earned points; `counts` is a histogram across the range. */
   margin?: number;
 }

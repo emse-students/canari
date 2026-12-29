@@ -5,7 +5,11 @@ import { Repository } from 'typeorm';
 import { ChannelMessage } from './entities/channel-message.entity';
 
 /**
- * How long a community message is kept. The user's decision of 2026-08-18.
+ * How long a community message is kept BY DEFAULT, and the lowest an admin may set it. The user's
+ * decision of 2026-08-18. Since migration 262 the window is `platform_config.retention_channel_message_days`
+ * (default and minimum 365), stamped onto each message's "expiresAt" by a database trigger at the
+ * insert; the sweep reads only "expiresAt", never this constant. The constant stays as the client
+ * floor's twin (below).
  *
  * A YEAR is the whole window, and it is one number rather than two: the seeds that open these
  * messages are dropped by the SAME boundary, but not by a second clock - the device asks which of
@@ -34,6 +38,8 @@ export const CHANNEL_MESSAGE_RETENTION_DAYS = 365;
  * author that would otherwise outlive the deleted message for as long as the salon did.
  */
 export const CHANNEL_MESSAGE_TOMBSTONE_RETENTION_DAYS = 30;
+// The tombstone window is `platform_config.retention_channel_tombstone_days` since migration 262, stamped
+// onto "expiresAt" at the insert; this constant is the setting's default, kept for the wording above.
 
 /**
  * Deletes community messages past the retention window.
@@ -65,8 +71,7 @@ export class ChannelRetentionScheduler {
       const deleted = await this.purgeOnce();
       if (deleted > 0) {
         this.logger.log(
-          `[GC] channel_messages: ${deleted} deleted (older than ` +
-            `${CHANNEL_MESSAGE_RETENTION_DAYS} days, pinned exempt)`
+          `[GC] channel_messages: ${deleted} deleted (past their expiresAt, pinned exempt)`
         );
       }
     } catch (e) {
@@ -85,8 +90,7 @@ export class ChannelRetentionScheduler {
       const deleted = await this.purgeTombstonesOnce(new Date());
       if (deleted > 0) {
         this.logger.log(
-          `[GC] channel_message_client_tombstones: ${deleted} deleted (older than ` +
-            `${CHANNEL_MESSAGE_TOMBSTONE_RETENTION_DAYS} days)`
+          `[GC] channel_message_client_tombstones: ${deleted} deleted (past their expiresAt)`
         );
       } else {
         this.logger.debug('[GC] channel_message_client_tombstones: none past the window');
@@ -98,8 +102,8 @@ export class ChannelRetentionScheduler {
   }
 
   /**
-   * Deletes the client-id tombstones older than {@link CHANNEL_MESSAGE_TOMBSTONE_RETENTION_DAYS}
-   * at `now`. Idempotent: a second run at the same instant finds nothing. `now` is a parameter so a
+   * Deletes the client-id tombstones past their "expiresAt" at `now` (stamped at the insert by a
+   * trigger from the admin's setting; no duration is read here). Idempotent: a second run at the same instant finds nothing. `now` is a parameter so a
    * test fixes the instant instead of reading a wall clock.
    *
    * @returns how many rows went
@@ -107,8 +111,8 @@ export class ChannelRetentionScheduler {
   async purgeTombstonesOnce(now: Date): Promise<number> {
     const [, rowCount]: [unknown, number] = await this.messageRepo.manager.query(
       `DELETE FROM channel_message_client_tombstones
-        WHERE "deletedAt" < $1::timestamptz - make_interval(days => $2)`,
-      [now.toISOString(), CHANNEL_MESSAGE_TOMBSTONE_RETENTION_DAYS]
+        WHERE "expiresAt" < $1::timestamptz`,
+      [now.toISOString()]
     );
     return rowCount ?? 0;
   }
@@ -124,9 +128,8 @@ export class ChannelRetentionScheduler {
     // `[GC]` line below could never be written (measured against a real PostgreSQL 2026-10-02).
     const [, rowCount]: [unknown, number] = await this.messageRepo.manager.query(
       `DELETE FROM channel_messages
-        WHERE "createdAt" < NOW() - make_interval(days => $1)
-          AND pinned = false`,
-      [CHANNEL_MESSAGE_RETENTION_DAYS]
+        WHERE "expiresAt" < NOW()
+          AND pinned = false`
     );
     return rowCount ?? 0;
   }

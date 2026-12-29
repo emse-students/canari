@@ -63,6 +63,8 @@
   import { showToast } from '$lib/stores/toast.svelte';
   import { tapEventDelete } from '$lib/associations/eventDeleteWritesOwed';
   import { m } from '$lib/paraglide/messages';
+  import EventSlicesLine from './EventSlicesLine.svelte';
+  import { isPartlyValidated } from '$lib/associations/eventSlices';
   import { eventKey, onePerEvent } from '$lib/calendar/eventKey';
 
   interface Props {
@@ -237,6 +239,13 @@
   // threw `each_key_duplicate` and crashed the page (prod, 2026-09-14).
   const feedEvents = $derived(
     agenda.events.filter((e) => (e.status ?? 'validated') !== 'rejected')
+  );
+
+  // A validated event that one campus has not published yet (or refused): shown with its slice line.
+  const partlyValidatedEvents = $derived(
+    onePerEvent(agenda.events.filter((e) => isPartlyValidated(e))).sort(
+      (a, b) => new Date(a.startsAt).getTime() - new Date(b.startsAt).getTime()
+    )
   );
 
   const sortedPendingEvents = $derived(
@@ -550,6 +559,7 @@
               </span>
             </p>
             <p class="text-text-muted mt-0.5 text-xs">{formatEventDateTimeRange(ev)}</p>
+            <EventSlicesLine slices={ev.slices} />
           </div>
           <div class="flex shrink-0 items-center gap-1">
             <Button
@@ -587,6 +597,21 @@
     </div>
   {/if}
 
+  {#if canEdit && !agenda.loading && partlyValidatedEvents.length > 0}
+    <div class="space-y-3">
+      <h3 class="text-amber-warn-text text-sm font-bold">
+        {m.asso_calendar_partly_section_title({ count: partlyValidatedEvents.length })}
+      </h3>
+      {#each partlyValidatedEvents as ev (ev.id)}
+        <div class="border-amber-warn/30 bg-amber-warn/10 rounded-2xl border px-4 py-3">
+          <p class="text-text-main font-bold">{ev.title}</p>
+          <p class="text-text-muted mt-0.5 text-xs">{formatEventDateTimeRange(ev)}</p>
+          <EventSlicesLine slices={ev.slices} />
+        </div>
+      {/each}
+    </div>
+  {/if}
+
   {#if canEdit && !agenda.loading && sortedRejectedEvents.length > 0}
     <div class="space-y-3">
       <h3 class="text-red-err text-sm font-bold">
@@ -604,6 +629,7 @@
               </span>
             </p>
             <p class="text-text-muted mt-0.5 text-xs">{formatEventDateTimeRange(ev)}</p>
+            <EventSlicesLine slices={ev.slices} />
             {#if ev.rejectionReason?.trim()}
               <p class="text-red-err mt-1 text-xs">
                 {m.asso_calendar_rejection_reason_prefix()}{ev.rejectionReason}

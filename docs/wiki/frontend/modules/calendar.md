@@ -59,7 +59,7 @@ the breakpoints stated once in `utils/viewport.ts` (`AGENDA_COLUMN_MIN_WIDTH` = 
 | Shape | Width | What is drawn |
 | --- | --- | --- |
 | `phone` | below 768 | list first since 2026-12-21, see the next section: `AgendaPhone` (week strip, the days to come from today), the month poster as a sheet, the event in `CalendarEventDetailModal` (a bottom sheet there), a round "+" for creators |
-| `drawer` | 768 to 1239 | `MonthCalendarGridRich` (scrolls sideways under 7 x 124px), the list and the detail in `AgendaDrawer` |
+| `drawer` | 768 to 1239 | `MonthCalendarGridRich` (takes any width: seven `minmax(0, 1fr)` columns, never scrolls sideways), the list and the detail in `AgendaDrawer` |
 | `column` | 1240 and up | the grid and ONE column: `AgendaUpcoming`, replaced by `AgendaDetailPane` ("<- A venir") when an event is open |
 
 - **One detail body.** `CalendarEventDetailBody` is the modal's content, shared by the modal (an association's tab,

@@ -5,11 +5,11 @@
   },
   "over": {
     "CreateFormDto": {
-      "leaves": 223851,
-      "reason": "the form definition (create, update): its arrays carry safety ceilings (FORM_ITEMS_BODY_MAX, FORM_ITEM_OPTIONS_BODY_MAX, FORM_ITEM_ROWS_BODY_MAX) far above any real form, and a body over the budget travels the packed envelope, whose own caps are tighter (packed-routes.ts DEFINITION_MAX_LEAVES, 27100); the product rules (100 questions, 50 grid rows) refuse earlier with typed codes"
+      "leaves": 38441,
+      "reason": "the form definition (create, update): its arrays carry ceilings just above the product rules (FORM_ITEMS_BODY_MAX 110, FORM_ITEM_ROWS_BODY_MAX 55) and options at 55, just above a 50-tick multi-select (FORM_ITEM_OPTIONS_BODY_MAX), so it is still over 1000 leaves at its worst case, and a body over the budget travels the packed envelope, whose own caps are tighter (packed-routes.ts DEFINITION_MAX_LEAVES, 27100); the product rules (100 questions, 50 grid rows) still refuse first with typed codes"
     },
     "SpaceSettingsDto": {
-      "leaves": 55979,
+      "leaves": 17479,
       "reason": "PATCH bookings/spaces/:id with its question list (at most MAX_SPACE_ITEMS questions of FormItemDto's ceilings): a body over the budget travels the packed envelope, capped at SPACE_UPDATE_MAX_LEAVES in packed-routes.ts"
     }
   },

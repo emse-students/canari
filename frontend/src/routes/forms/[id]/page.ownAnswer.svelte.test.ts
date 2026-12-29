@@ -8,7 +8,8 @@
  * question marked; a form taking several answers lists them, each opened to read and closed again;
  * an anonymous form already answered says "already answered" (the registry's yes, nothing of the
  * answer) instead of an empty form, and an unanswered one stays fillable; nothing of the answer is
- * kept on the device (owner, 2026-11-21); an estate older than `myAnswers` keeps the page's old read.
+ * kept in the clear on the device: the copy of the answer is sealed into the outbox for "Mes notes"
+ * and read back by id (`answerCopy.ts`); an estate older than `myAnswers` keeps the page's old read.
  */
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import { flushSync, mount, tick, unmount } from 'svelte';
@@ -19,6 +20,22 @@ const state = vi.hoisted(() => ({
   form: {} as Record<string, unknown>,
   check: {} as Record<string, unknown>,
   submitted: [] as Record<string, unknown>[],
+  /** What the answer-copy read-back finds in "Mes notes" (null: none). */
+  copy: null as string | null,
+  /** The copies the page queued: `[form id, answers, single-answer form]`. */
+  queued: [] as [string, Record<string, unknown>, boolean][],
+}));
+vi.mock('$lib/forms/answerCopyRuntime', () => ({
+  readOwnAnonymousAnswerCopy: () => Promise.resolve(state.copy),
+  queueAnonymousAnswerCopy: (
+    form: { id: string },
+    _items: unknown,
+    answers: Record<string, unknown>,
+    single: boolean
+  ) => {
+    state.queued.push([form.id, answers, single]);
+    return Promise.resolve();
+  },
 }));
 
 vi.mock('$app/state', () => ({
@@ -117,6 +134,8 @@ const mounted: (() => void)[] = [];
 beforeEach(() => {
   vi.spyOn(console, 'debug').mockImplementation(() => {});
   state.submitted = [];
+  state.copy = null;
+  state.queued = [];
 });
 afterEach(async () => {
   while (mounted.length) mounted.pop()!();
@@ -237,6 +256,44 @@ describe('an anonymous form', () => {
     expect(block?.textContent).toContain(m.form_view_already_answered_title());
     expect(block?.textContent).toContain(m.form_view_already_answered_anonymous_note());
     expect(textInput()).toBeNull();
+  });
+
+  it('already answered, with the copy kept in "Mes notes": draws it back with its own note', async () => {
+    state.form = formOf({ anonymous: true });
+    state.check = checkOf({ hasSubmitted: true, paymentStatus: 'free', myAnswers: [] });
+    state.copy = 'Ta reponse\n\nAvis: Envoye';
+    await render();
+    const block = byTestId('form-already-answered');
+    expect(block?.textContent).toContain(m.form_view_already_answered_anonymous_copy_note());
+    expect(block?.textContent).not.toContain(m.form_view_already_answered_anonymous_note());
+    expect(byTestId('form-anonymous-copy')?.textContent).toContain('Avis: Envoye');
+  });
+
+  it('sending queues the copy for "Mes notes" - once, as a single-answer form', async () => {
+    state.form = formOf({ anonymous: true });
+    state.check = checkOf({ myAnswers: [] });
+    await render();
+    const input = textInput()!;
+    input.value = 'Envoye';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    await settle();
+    buttonNamed(m.form_view_submit())!.click();
+    await settle();
+    expect(state.queued).toEqual([['f1', { q1: 'Envoye' }, true]]);
+  });
+
+  it('a NAMED form queues no copy: the server already gives its answer back', async () => {
+    state.form = formOf({ anonymous: false });
+    state.check = checkOf({ myAnswers: [] });
+    await render();
+    const input = textInput()!;
+    input.value = 'Envoye';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    await settle();
+    buttonNamed(m.form_view_submit())!.click();
+    await settle();
+    expect(state.submitted).toHaveLength(1);
+    expect(state.queued).toEqual([]);
   });
 
   it('not answered yet: the form is fillable, and sending keeps nothing of the answer here', async () => {

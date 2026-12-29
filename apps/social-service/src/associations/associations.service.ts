@@ -344,6 +344,8 @@ import {
   eventGovernors,
   eventSlices,
   eventSlicesOf,
+  redactSliceReasons,
+  type SliceViewer,
   governorsHeldBy,
   recomputeEventSummary,
   reopenChangedEventsOfAssociation,
@@ -3684,7 +3686,10 @@ export class AssociationsService {
     // The slice lines are for the people who PROPOSE (reform 4.3), never for an ordinary reader.
     const slicesById =
       opts?.includePending === true
-        ? await this.slicesOf(rows.map((r) => r.id))
+        ? await this.slicesOf(
+            rows.map((r) => r.id),
+            opts.viewer
+          )
         : new Map<string, EventSlice[]>();
     const serialized = rows.map((e) => {
       const owner = ownerById.get(e.associationId);
@@ -4851,7 +4856,8 @@ export class AssociationsService {
       .getRawMany();
 
     const slicesById = await this.slicesOf(
-      rows.map((r: Record<string, unknown>) => r.id as string)
+      rows.map((r: Record<string, unknown>) => r.id as string),
+      { userId, isGlobalAdmin: opts?.isGlobalAdmin === true }
     );
     const movesByEvent = await this.loadSeriesExceptions(
       rows.filter((r: Record<string, unknown>) => r.recurrence).map((r) => r.id as string)
@@ -6559,8 +6565,15 @@ ${rejectionReason}`
   }
 
   /** The slices (reform 4.3) of each of `eventIds`, keyed by event: ONE statement for all of them. */
-  private async slicesOf(eventIds: string[]): Promise<Map<string, EventSlice[]>> {
-    return eventSlicesOf(this.calendarRepo.manager, eventIds);
+  private async slicesOf(
+    eventIds: string[],
+    viewer: SliceViewer | undefined
+  ): Promise<Map<string, EventSlice[]>> {
+    return redactSliceReasons(
+      this.calendarRepo.manager,
+      await eventSlicesOf(this.calendarRepo.manager, eventIds),
+      viewer
+    );
   }
 
   /**
@@ -6705,7 +6718,10 @@ ${rejectionReason}`
     );
     return {
       ...this.serializeCalendarEvent(saved),
-      slices: await this.slicesOf([saved.id]).then((m) => m.get(saved.id)),
+      slices: await this.slicesOf([saved.id], {
+        userId,
+        isGlobalAdmin: opts?.isGlobalAdmin === true,
+      }).then((m) => m.get(saved.id)),
     };
   }
 
@@ -6748,7 +6764,10 @@ ${rejectionReason}`
     );
     return {
       ...this.serializeCalendarEvent(saved),
-      slices: await this.slicesOf([saved.id]).then((m) => m.get(saved.id)),
+      slices: await this.slicesOf([saved.id], {
+        userId,
+        isGlobalAdmin: opts?.isGlobalAdmin === true,
+      }).then((m) => m.get(saved.id)),
     };
   }
 
