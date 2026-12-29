@@ -103,6 +103,24 @@ export class UpdatePlatformConfigDto {
   @Max(bounds('retentionIdleFileDays').maxDays)
   retentionIdleFileDays?: number;
 
+  @IsOptional()
+  @IsInt()
+  @Min(bounds('retentionChannelMessageDays').minDays)
+  @Max(bounds('retentionChannelMessageDays').maxDays)
+  retentionChannelMessageDays?: number;
+
+  @IsOptional()
+  @IsInt()
+  @Min(bounds('retentionChannelTombstoneDays').minDays)
+  @Max(bounds('retentionChannelTombstoneDays').maxDays)
+  retentionChannelTombstoneDays?: number;
+
+  @IsOptional()
+  @IsInt()
+  @Min(bounds('retentionNotificationDays').minDays)
+  @Max(bounds('retentionNotificationDays').maxDays)
+  retentionNotificationDays?: number;
+
   /**
    * The largest upload in MB (migration 049), within its column's CHECK so a value Postgres would
    * refuse as a 500 is a 400 here. A ceiling, not a target.
