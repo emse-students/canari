@@ -100,7 +100,12 @@ describe('the delete reservation protocol', () => {
       [GONE]: { createdAt: 1, lastAccessAt: 1, purgedAt: 5, purgeReason: 'manual_delete' },
     });
     const out = await service.reserveAssetDeletes([PUBLIC, PRIVATE, GONE, UNKNOWN], TOKEN);
-    expect(out).toEqual({ reserved: [PUBLIC], gone: [GONE], refused: [PRIVATE, UNKNOWN] });
+    expect(out).toEqual({
+      reserved: [PUBLIC],
+      gone: [GONE],
+      refused: [PRIVATE, UNKNOWN],
+      pinned: [],
+    });
     expect(items[PUBLIC].deleteReservation).toBe(TOKEN);
     expect(items[PRIVATE].deleteReservation).toBeUndefined();
   });
