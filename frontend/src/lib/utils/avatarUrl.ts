@@ -28,17 +28,28 @@ let avatarToken: string | null = null;
  */
 export function setAvatarToken(token: string | null | undefined): void {
   const next = typeof token === 'string' && token.length > 0 ? token : null;
-  if (next === avatarToken) return;
+  // A SIGN-OUT ALWAYS WAKES THE WAITERS (with `none`), even with no token held: the early return
+  // below would otherwise leave a parked load pending across the end of its session.
+  if (next === avatarToken) {
+    if (next === null) wakeWaiters(false);
+    return;
+  }
   // Said on a CHANGE only - the token is stable for a day, so a refresh normally hands back the same.
   Log.d('AvatarUrl', next ? 'avatar token adopted' : 'avatar token cleared - avatar URLs unsigned');
   avatarToken = next;
-  // THE ADOPTION EVENT, and the only thing that wakes a waiter: one wake per adoption, then the
-  // list is empty, so a waiter can never be woken twice by one change.
+  wakeWaiters(next !== null);
+}
+
+/**
+ * THE ADOPTION EVENT (or a sign-out), the only thing that wakes a waiter: one wake per event, then
+ * the list is empty, so a waiter can never be woken twice by one change.
+ */
+function wakeWaiters(adopted: boolean): void {
   const woken = [...adoptionWaiters];
   adoptionWaiters.clear();
   if (woken.length > 0)
-    Log.d('AvatarUrl', `waking ${woken.length} avatar load(s) for the token change`);
-  for (const wake of woken) wake(next !== null);
+    Log.d('AvatarUrl', `waking ${woken.length} avatar load(s): adopted=${adopted}`);
+  for (const wake of woken) wake(adopted);
 }
 
 /** Loads parked by {@link nextAvatarTokenChange}, woken by the next {@link setAvatarToken} change. */

@@ -563,6 +563,35 @@ describe('a known absence', () => {
       expect(fetchSpy).toHaveBeenCalledTimes(2);
     });
 
+    it('says ONE accusing warn per episode for many faces, and names an unsigned retry', async () => {
+      const fetchSpy = vi.fn(async () => new Response(null, { status: 403 }));
+      vi.stubGlobal('fetch', fetchSpy);
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const users = Array.from({ length: 5 }, () => nextUser());
+      const results = users.map((u) => resolveUserAvatarDisplay(u));
+      await vi.waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(5));
+      expect(warn).toHaveBeenCalledTimes(1);
+      setAvatarToken('sid.1.mac'); // adopted but too old: the retries are unsigned
+      for (const r of await Promise.all(results)) expect(r.kind).toBe('none');
+      expect(warn).toHaveBeenCalledTimes(1 + 5);
+      expect(warn).toHaveBeenLastCalledWith(
+        expect.stringContaining('an unsigned retry was refused')
+      );
+      warn.mockRestore();
+    });
+
+    it('wakes a parked load with none on a sign-out even when no token is held', async () => {
+      const user = nextUser();
+      const fetchSpy = gate();
+      vi.stubGlobal('fetch', fetchSpy);
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const result = resolveUserAvatarDisplay(user);
+      await vi.waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(1));
+      setAvatarToken(null); // already null: still a sign-out
+      expect((await result).kind).toBe('none');
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+    });
+
     it('does not retry a signed 403 (a refused token, still warned)', async () => {
       const user = nextUser();
       setAvatarToken(today());
