@@ -63,7 +63,7 @@
   let uploadsBusy = $state(0);
   let problem = $state<string | null>(null);
 
-  type Answer = { text: string; correct?: boolean };
+  type Answer = { text: string; correct?: boolean; imageUrl?: string };
 
   const kindOptions = KINDS.map((k) => ({ value: k, label: kindLabel(k) }));
 
@@ -129,6 +129,18 @@
     setAnswers(
       q,
       list.filter((_, k) => k !== j)
+    );
+  }
+
+  /** Sets (non-empty URL) or removes (empty) the one picture of answer `j`; its text stays its alternative. */
+  function setAnswerImage(q: QuestionDraft, j: number, imageUrl: string) {
+    setAnswers(
+      q,
+      answersOf(q).map((a, k) => {
+        if (k !== j) return a;
+        const { imageUrl: _old, ...rest } = a;
+        return imageUrl ? { ...rest, imageUrl } : rest;
+      })
     );
   }
 
@@ -311,29 +323,40 @@
             hint={m.canaquiz_multi_hint()}
           />
           {#each answersOf(q) as a, j (j)}
-            <div class="flex items-center gap-2">
-              {#if q.kind === 'multiple_choice'}
-                <input
-                  type="checkbox"
-                  checked={a.correct === true}
-                  aria-label={m.canaquiz_answer_correct({ n: j + 1 })}
-                  onchange={(e) => setCorrect(q, j, e.currentTarget.checked)}
+            <div class="flex flex-col gap-2">
+              <div class="flex items-center gap-2">
+                {#if q.kind === 'multiple_choice'}
+                  <input
+                    type="checkbox"
+                    checked={a.correct === true}
+                    aria-label={m.canaquiz_answer_correct({ n: j + 1 })}
+                    onchange={(e) => setCorrect(q, j, e.currentTarget.checked)}
+                  />
+                {/if}
+                <Input
+                  bind:value={a.text}
+                  placeholder={m.canaquiz_answer_placeholder({ n: j + 1 })}
                 />
-              {/if}
-              <Input
-                bind:value={a.text}
-                placeholder={m.canaquiz_answer_placeholder({ n: j + 1 })}
+                <Button
+                  variant="ghost"
+                  icon
+                  size="compact"
+                  aria-label={m.canaquiz_answer_remove({ n: j + 1 })}
+                  disabled={answersOf(q).length <= MIN_CHOICES}
+                  onclick={() => removeAnswer(q, j)}
+                >
+                  <Trash2 size={16} />
+                </Button>
+              </div>
+              <QuestionImageField
+                quizId={quiz?.id ?? null}
+                imageUrl={a.imageUrl ?? ''}
+                withAlt={false}
+                compact
+                previewAlt={a.text}
+                onChange={(url) => setAnswerImage(q, j, url)}
+                onBusyChange={(busy) => (uploadsBusy += busy ? 1 : -1)}
               />
-              <Button
-                variant="ghost"
-                icon
-                size="compact"
-                aria-label={m.canaquiz_answer_remove({ n: j + 1 })}
-                disabled={answersOf(q).length <= MIN_CHOICES}
-                onclick={() => removeAnswer(q, j)}
-              >
-                <Trash2 size={16} />
-              </Button>
             </div>
           {/each}
           {#if answersOf(q).length < MAX_CHOICES}

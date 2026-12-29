@@ -68,4 +68,17 @@ describe('QuestionImageField', () => {
     remove.click();
     expect(onChange).toHaveBeenCalledWith('', '');
   });
+
+  it("serves an answer's picture without an alternative field: the answer text is its alternative", () => {
+    draw({
+      quizId: 'q-1',
+      imageUrl: URL,
+      withAlt: false,
+      compact: true,
+      previewAlt: 'Library',
+      onChange: vi.fn(),
+    });
+    expect(document.querySelector('input[type="text"], input:not([type="file"])')).toBeNull();
+    expect(document.querySelector('img')?.getAttribute('alt')).toBe('Library');
+  });
 });

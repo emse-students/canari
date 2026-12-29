@@ -27,5 +27,3 @@ composer: each reads as a hint beside typed text). The poll composer and the rep
 3. The moderation mute dialog on the phone (the web half passed): a moderator seat on the Mi 9T. Likewise the poll composer and the
    republish dialog as phone pages: the poll composer lives in a community channel and the republish dialog on a published
    association post, neither opened in the phone session.
-4. A defect seen on the way, not fixed: at 1280 px (light) the month grid of `/calendar` is wider than its column, so the Sunday column
-   is cut off and a horizontal scrollbar shows under the grid; at 1384 px it fits.

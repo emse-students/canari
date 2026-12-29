@@ -36,6 +36,20 @@ const question = (id?: string) => ({
   config: { correct: true, ...(id ? { imageUrl: url(id), imageAlt: 'alt' } : {}) },
 });
 
+const choiceQuestion = (id: string) => ({
+  kind: 'multiple_choice',
+  prompt: 'Q',
+  points: 1000,
+  timeLimitSec: null,
+  config: {
+    multi: false,
+    answers: [
+      { text: 'Yes', correct: true, imageUrl: url(id) },
+      { text: 'No', correct: false },
+    ],
+  },
+});
+
 maybe('CanaQuiz question images against PostgreSQL (migration 265)', () => {
   const schema = `canaquiz_img_${Math.random().toString(36).slice(2, 10)}`;
   let admin: Client;
@@ -198,5 +212,48 @@ maybe('CanaQuiz question images against PostgreSQL (migration 265)', () => {
     expect(game.questions[1].config.imageUrl).toBe(url(B));
     expect(await row(A)).toHaveLength(0);
     expect(await row(B)).toHaveLength(1);
+  });
+
+  it('treats the picture of an answer like a question picture: claimed, kept by a game, released, reconciled', async () => {
+    await record(A, null, 'alice');
+    await record(B, null, 'alice', 48);
+    const made = await service.create('alice', { title: 'T', questions: [choiceQuestion(A)] });
+    expect((await row(A))[0].quizId).toBe(made.id);
+    // B is cited by nothing: only the answer-aware reconciliation spares A and releases B.
+    expect(await images.reconcileOnce()).toBe(1);
+    expect(deletes).toEqual([[B]]);
+    await ds.query(
+      `INSERT INTO quiz_games ("quizId", "hostId", "code", "status", "questions")
+       VALUES ($1, 'alice', 'ABC123', 'question', $2::jsonb)`,
+      [made.id, JSON.stringify([choiceQuestion(A)])]
+    );
+    await service.remove(made.id, 'alice', false);
+    expect(await row(A)).toHaveLength(1); // the running game still shows it
+    await ds.query(`UPDATE quiz_games SET status = 'finished'`);
+    await images.releaseUncited([A], 'test');
+    expect(deletes).toEqual([[B], [A]]);
+  });
+
+  it("strips an erased uploader's answer pictures from questions and frozen games", async () => {
+    await record(A, null, 'alice');
+    const made = await service.create('alice', { title: 'T', questions: [choiceQuestion(A)] });
+    await ds.query(
+      `INSERT INTO quiz_games ("quizId", "hostId", "code", "status", "questions")
+       VALUES ($1, 'alice', 'ABC123', 'lobby', $2::jsonb)`,
+      [made.id, JSON.stringify([choiceQuestion(A)])]
+    );
+    for (const statement of ERASURE_STATEMENTS.filter((s) =>
+      s.label.startsWith('quiz_question_images')
+    )) {
+      await ds.query(statement.sql, erasureParams(statement, 'alice'));
+    }
+    const mine = await service.get(made.id, 'alice', false);
+    expect(mine.questions?.[0].config.answers).toEqual([
+      { text: 'Yes', correct: true },
+      { text: 'No', correct: false },
+    ]);
+    const [game] = await ds.query('SELECT questions FROM quiz_games');
+    expect(game.questions[0].config.answers[0]).toEqual({ text: 'Yes', correct: true });
+    expect(await row(A)).toHaveLength(0);
   });
 });

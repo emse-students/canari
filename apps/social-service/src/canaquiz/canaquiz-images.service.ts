@@ -44,12 +44,19 @@ async function isCited(m: Pick<EntityManager, 'query'>, mediaId: string): Promis
   const url = canaquizImageUrl(mediaId);
   const rows = (await m.query(
     `SELECT 1 FROM quiz_questions q JOIN quizzes z ON z.id = q."quizId"
-      WHERE z."deletedAt" IS NULL AND q.config ->> 'imageUrl' = $1
+      WHERE z."deletedAt" IS NULL
+        AND (q.config ->> 'imageUrl' = $1 OR q.config @> $3::jsonb)
      UNION ALL
      SELECT 1 FROM quiz_games g
-      WHERE g.status <> 'finished' AND g.questions @> $2::jsonb
+      WHERE g.status <> 'finished' AND (g.questions @> $2::jsonb OR g.questions @> $4::jsonb)
      LIMIT 1`,
-    [url, JSON.stringify([{ config: { imageUrl: url } }])]
+    [
+      url,
+      JSON.stringify([{ config: { imageUrl: url } }]),
+      // An answer's picture (jsonb containment matches any element of the answers array).
+      JSON.stringify({ answers: [{ imageUrl: url }] }),
+      JSON.stringify([{ config: { answers: [{ imageUrl: url }] } }]),
+    ]
   )) as unknown[];
   return rows.length > 0;
 }
@@ -277,13 +284,18 @@ export class CanaquizImagesService {
           AND NOT EXISTS (
             SELECT 1 FROM quiz_questions q JOIN quizzes z ON z.id = q."quizId"
              WHERE z."deletedAt" IS NULL
-               AND q.config ->> 'imageUrl' = '/api/media/public/' || i."mediaId"::text
+               AND (q.config ->> 'imageUrl' = '/api/media/public/' || i."mediaId"::text
+                    OR q.config @> jsonb_build_object('answers', jsonb_build_array(
+                         jsonb_build_object('imageUrl', '/api/media/public/' || i."mediaId"::text))))
           )
           AND NOT EXISTS (
             SELECT 1 FROM quiz_games g
              WHERE g.status <> 'finished'
-               AND g.questions @> jsonb_build_array(jsonb_build_object('config',
-                     jsonb_build_object('imageUrl', '/api/media/public/' || i."mediaId"::text)))
+               AND (g.questions @> jsonb_build_array(jsonb_build_object('config',
+                      jsonb_build_object('imageUrl', '/api/media/public/' || i."mediaId"::text)))
+                    OR g.questions @> jsonb_build_array(jsonb_build_object('config',
+                      jsonb_build_object('answers', jsonb_build_array(
+                        jsonb_build_object('imageUrl', '/api/media/public/' || i."mediaId"::text))))))
           )`,
       [CANAQUIZ_UNCITED_IMAGE_GRACE_HOURS]
     )) as Array<{ mediaId: string }>;

@@ -48,6 +48,11 @@ function choicesReason(config: Record<string, unknown>, withCorrect: boolean): Q
   for (const a of answers) {
     const text = isRecord(a) ? textOf(a.text) : null;
     if (!text || text.length > MAX_ANSWER_TEXT_LENGTH) return 'choice_text';
+    // An answer carries at most one image, its text being the alternative (owner, 2026-12-29).
+    const url = isRecord(a) ? a.imageUrl : undefined;
+    if (url !== undefined && url !== null && (typeof url !== 'string' || !IMAGE_URL_RE.test(url))) {
+      return 'image_invalid';
+    }
   }
   if (withCorrect) {
     const correct = answers.filter((a) => isRecord(a) && a.correct === true).length;
@@ -109,7 +114,7 @@ function imageReason(config: Record<string, unknown>): QuizReason | null {
 }
 
 /** The one shape an image URL may take (the server's `CANAQUIZ_IMAGE_URL_RE`). */
-export const IMAGE_URL_RE =
+const IMAGE_URL_RE =
   /^\/api\/media\/public\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 /** The rules of the kind's own config. */

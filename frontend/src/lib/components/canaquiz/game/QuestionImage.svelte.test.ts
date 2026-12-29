@@ -87,3 +87,40 @@ describe('the question image in a live game', () => {
     expect(img()).not.toBeNull();
   });
 });
+
+describe('the image of an answer choice in a live game', () => {
+  const choiceImgs = () => [
+    ...document.querySelectorAll<HTMLImageElement>('[data-testid="canaquiz-choice-image"]'),
+  ];
+  const withChoices = (g: GameState): GameState =>
+    ({
+      ...g,
+      question: {
+        ...g.question!,
+        kind: 'multiple_choice',
+        multi: false,
+        choices: ['Library', 'Gym'],
+        choiceImages: [IMG, null],
+      },
+    }) as GameState;
+
+  it("shows it on the projected screen, with the answer's own text as its alternative", () => {
+    projector(withChoices(fixture('question') as GameState));
+    expect(choiceImgs()).toHaveLength(1);
+    expect(choiceImgs()[0].getAttribute('src')).toContain(IMG);
+    expect(choiceImgs()[0].getAttribute('alt')).toBe('Library');
+  });
+
+  it('shows it on the phone of a phones-only game, not on a controls-only phone', () => {
+    phone(withChoices({ ...fixture('question'), mode: 'phones' } as GameState));
+    expect(choiceImgs()).toHaveLength(1);
+    document.body.innerHTML = '';
+    phone(withChoices({ ...fixture('question'), mode: 'projector' } as GameState));
+    expect(choiceImgs()).toHaveLength(0);
+  });
+
+  it('draws nothing when no answer has a picture', () => {
+    projector(fixture('question') as GameState);
+    expect(choiceImgs()).toHaveLength(0);
+  });
+});

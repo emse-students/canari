@@ -13,6 +13,7 @@
   import { sliderBars } from '$lib/canaquiz/sliderView';
   import { getLocale } from '$lib/paraglide/runtime';
   import { cloudWords } from '$lib/canaquiz/wordCloud';
+  import ChoiceImage from './ChoiceImage.svelte';
   import type { GameState, RankedPlayer } from '$lib/canaquiz/gameTypes';
   import {
     ANSWER_SHAPES,
@@ -555,6 +556,7 @@
                 ></span>
               {/if}
               <AnswerShape index={i} />
+              <ChoiceImage imageUrl={question?.choiceImages?.[i]} alt={choice} large />
               <span>{choice}</span>
               {#if rev}
                 <span class="nb">

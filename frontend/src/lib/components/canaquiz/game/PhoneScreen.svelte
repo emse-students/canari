@@ -12,6 +12,7 @@
   import { MAX_OPEN_ANSWER_LENGTH, MAX_TYPED_ANSWER_LENGTH } from '$lib/canaquiz/limits';
   import { isComplete, pickPosition, undoPick } from '$lib/canaquiz/orderPick';
   import { sliderStart } from '$lib/canaquiz/sliderView';
+  import ChoiceImage from './ChoiceImage.svelte';
   import type { CanaquizCharacter } from '$lib/canaquiz/character';
   import type { AnswerBody, GameState } from '$lib/canaquiz/gameTypes';
   import {
@@ -377,6 +378,9 @@
               onclick={() => tap(i)}
             >
               <AnswerShape index={i} class="ph-tsh" />
+              {#if !isTrueFalse && layout.phoneShowsText}
+                <ChoiceImage imageUrl={question?.choiceImages?.[i]} alt={choices[i]} />
+              {/if}
               {#if layout.phoneShowsText || tileCount === 2}
                 <span class="tx">
                   {isTrueFalse

@@ -81,3 +81,22 @@ describe('uploadQuizImage', () => {
     expect(saveFailureMessage(err)).toBe(m.canaquiz_error_image_not_yours());
   });
 });
+
+describe('an answer image in the draft', () => {
+  it('is judged by the same shape rule as a question image, and keeps its text mandatory', () => {
+    const mc = (imageUrl: string | undefined, text = 'Paris') => ({
+      ...blankQuestion('multiple_choice'),
+      prompt: 'Q',
+      config: {
+        multi: false,
+        answers: [
+          { text, correct: true, ...(imageUrl ? { imageUrl } : {}) },
+          { text: 'Lyon', correct: false },
+        ],
+      },
+    });
+    expect(questionReason(mc(URL))).toBeNull();
+    expect(questionReason(mc('https://example.org/a.png'))).toBe('image_invalid');
+    expect(questionReason(mc(URL, ''))).toBe('choice_text');
+  });
+});

@@ -105,6 +105,20 @@ describe('CanaquizImagesService.claimForSave', () => {
     ).rejects.toBeInstanceOf(BadRequestException);
   });
 
+  it("claims the picture of an answer like a question's, and refuses another quiz's", async () => {
+    const answerCite = (id: string) => ({
+      config: { answers: [{ text: 'A' }, { text: 'B', imageUrl: `/api/media/public/${id}` }] },
+    });
+    const own = build([{ mediaId: A, quizId: null, uploaderId: 'author' }]);
+    expect(await own.service.claimForSave(own.m as never, [answerCite(A)], 'q1', 'author')).toEqual(
+      [A]
+    );
+    const foreign = build([{ mediaId: A, quizId: 'other-quiz', uploaderId: 'author' }]);
+    await expect(
+      foreign.service.claimForSave(foreign.m as never, [answerCite(A)], 'q1', 'author')
+    ).rejects.toMatchObject({ response: { code: CANAQUIZ_IMAGE_NOT_YOURS } });
+  });
+
   it('touches nothing when no question has an image', async () => {
     const { service, m } = build();
     expect(await service.claimForSave(m as never, [{ config: {} }], 'q1', 'author')).toEqual([]);

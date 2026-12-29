@@ -15,6 +15,8 @@ export interface PublicQuestion {
   timeLimitSec: number | null;
   multi?: boolean;
   choices?: string[];
+  /** Parallel to `choices`: the public image route of each answer, or null. Absent when no answer has one. */
+  choiceImages?: (string | null)[];
   /** Ordering: the items in the SHUFFLED order they are shown in; a player answers with positions in this list. */
   items?: string[];
   /** Slider: the bounds a player picks within (never the right value or the margin). */
@@ -42,8 +44,16 @@ export function publicQuestion(q: GameQuestion): PublicQuestion {
     ...(typeof config.imageAlt === 'string' ? { imageAlt: config.imageAlt } : {}),
   };
   if (q.kind === 'multiple_choice' || q.kind === 'poll') {
-    const answers = config.answers as { text: string }[];
-    return { ...base, multi: config.multi === true, choices: answers.map((a) => a.text) };
+    const answers = config.answers as { text: string; imageUrl?: string }[];
+    // `choiceImages` runs parallel to `choices` (null: no picture) and is sent only when one has a
+    // picture. Never the `correct` flag: that stays secret until the reveal.
+    const choiceImages = answers.map((a) => (typeof a.imageUrl === 'string' ? a.imageUrl : null));
+    return {
+      ...base,
+      multi: config.multi === true,
+      choices: answers.map((a) => a.text),
+      ...(choiceImages.some((u) => u !== null) ? { choiceImages } : {}),
+    };
   }
   if (q.kind === 'ordering') {
     const items = config.items as string[];

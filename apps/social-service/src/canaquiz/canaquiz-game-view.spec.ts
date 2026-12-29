@@ -82,3 +82,31 @@ describe('the image of a question reaches the players', () => {
     expect(q).not.toHaveProperty('imageAlt');
   });
 });
+
+describe('the image of an answer reaches the players', () => {
+  const base = { kind: 'multiple_choice', prompt: 'Q', points: 1000, timeLimitSec: 20 } as const;
+
+  it('sends the pictures parallel to the choices, and never the correct flag', () => {
+    const q = publicQuestion({
+      ...base,
+      config: {
+        multi: false,
+        answers: [
+          { text: 'Paris', correct: true, imageUrl: '/api/media/public/abc' },
+          { text: 'Lyon', correct: false },
+        ],
+      },
+    } as GameQuestion);
+    expect(q.choices).toEqual(['Paris', 'Lyon']);
+    expect(q.choiceImages).toEqual(['/api/media/public/abc', null]);
+    expect(JSON.stringify(q)).not.toContain('correct');
+  });
+
+  it('carries no choiceImages when no answer has a picture', () => {
+    const q = publicQuestion({
+      ...base,
+      config: { multi: false, answers: [{ text: 'A', correct: true }, { text: 'B' }] },
+    } as GameQuestion);
+    expect(q).not.toHaveProperty('choiceImages');
+  });
+});
