@@ -1,8 +1,6 @@
-version: 1.12.4
+version: 1.12.5
 Nouveau :
-- « Je participe » aux événements, avec un rappel au choix
-- Événements qui se répètent, séance par séance
-- Formulaires : plusieurs places, tarif lève-tôt, paiement en deux fois
-- Démineur : toutes les parties classées comptent, avec records et séries
-- Les modérateurs lisent le journal de leur communauté
-- Une réponse rapide depuis la notification ne reste plus « pas envoyée »
+- CanaQuiz : des questions à réponse libre
+- Les réactions rejoignent la notification de la conversation
+- Les posts à plusieurs photos partent plus vite
+- Une notification refusée par le téléphone est réessayée, sans rien garder dessus
