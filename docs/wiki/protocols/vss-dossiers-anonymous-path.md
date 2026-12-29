@@ -69,9 +69,27 @@ log), and an anonymous report makes the phone ask both about its own account, wh
 number only: a server watching LIVE sees who asks and about whom, so the depositor who signs is named
 to the referents, and to such a server. A live request has a
 network address, which Canari does not keep and the network in front of it may. A server watching live
-could match an anonymous request with the same phone's other traffic. It can withhold: a hole inside a log is detected, a missing tail
-is not, so each side is shown the last entry the other had seen. And a depositor's WEB page is served by
+could match an anonymous request with the same phone's other traffic. It can withhold: a hole inside a log is detected, and a missing tail is
+noticed by the depositor's page, within a visit ([below](#the-depositors-page-notices-a-cut-off-log)). And a depositor's WEB page is served by
 the server, with or without an account: the app is safer, and the page says so.
+
+## The depositor's page notices a cut-off log
+
+Owner, 2026-12-29 ([decision](../decisions/2026-12-29/vss-the-depositor-page-notices-a-cut-off-log.md)):
+within one visit, the page remembers the last entry it saw and warns, discreetly, when the server serves fewer.
+No key, no signed format and no route changes: a log is only appended to, so the entries stay chained and
+signed, and a hidden tail leaves nothing to verify. What the page can check is its own memory.
+
+- **What it remembers**: the entries it already read (`OwnDossier.#entries`), in the page's memory.
+- **How**: every read starts at the LAST entry held, not after it (`tailStart`), and the server's announced
+  `length` is kept (`readLog`). `judgeTail` (`frontend/src/lib/vss/tailWatch.ts`) answers `shorter` (the
+  length is below what was held, or the entry is not served) or `forked` (another entry where the last held
+  one was). A page that held nothing is never flagged.
+- **What follows**: the page keeps what it saw, applies nothing of the contradicting read, sets `tailCut`
+  (sticky until the page closes) and logs at warning level. The depositor sees one muted notice
+  (`vss_tail_cut`), no technical word, nothing to do: they may let a referent know another way.
+- **The limit, decided (owner, 2026-12-29)**: nothing is kept on the device between visits (decision of
+  2026-12-19), so a tail hidden from a depositor who returns later is not detected.
 
 ## The texts that are sealed or signed
 

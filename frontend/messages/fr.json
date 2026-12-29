@@ -9398,6 +9398,7 @@
   "vss_follow_open": "Ouvrir",
   "vss_follow_close": "Fermer le témoignage",
   "vss_forked": "Ce dispositif a changé de façon inattendue. Par sécurité, n'écrivez plus ici et prévenez un référent autrement.",
+  "vss_tail_cut": "Les échanges affichés ne sont plus tout à fait ceux que vous aviez vus. Il se peut que des messages manquent. Si cela vous inquiète, prévenez un référent par un autre moyen.",
   "vss_report_title": "Ce que vous avez déposé",
   "vss_report_anonymous": "Déposé anonymement.",
   "vss_report_signed": "Envoyé avec votre compte Canari.",
