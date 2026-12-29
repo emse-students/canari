@@ -767,12 +767,12 @@ impl MlsManager {
                 .and_then(|id| canonical_identity(&id));
             // ALREADY SEATED COMES FIRST: a device in the tree (or earlier in this batch) must still
             // close its invitation through `AlreadyMember`, whatever its package lists.
-            if let Some(identity) = &identity {
-                if known_identities.contains(identity) {
-                    log::warn!("Skipping KeyPackage already a member of the group");
-                    any_already_member = true;
-                    continue;
-                }
+            if let Some(identity) = &identity
+                && known_identities.contains(identity)
+            {
+                log::warn!("Skipping KeyPackage already a member of the group");
+                any_already_member = true;
+                continue;
             }
 
             // A MARKED GROUP ADMITS ONLY A LEAF THAT LISTS THE MARKER'S TYPE: openmls would refuse the

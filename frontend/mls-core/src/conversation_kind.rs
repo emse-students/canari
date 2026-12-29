@@ -1260,7 +1260,7 @@ mod tests {
     #[test]
     fn a_seated_device_with_a_legacy_package_is_already_a_member_not_a_typed_skip() {
         let mut alice = device("alice");
-        let mut bob = device("bob-new");
+        let bob = device("bob-new");
         let gid = "g-seated-legacy";
         alice
             .create_group_gated(gid.to_string(), true, Some(&direct("alice", "bob-new")))
