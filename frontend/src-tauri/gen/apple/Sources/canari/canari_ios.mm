@@ -1989,7 +1989,11 @@ static void CanariPublishReduceTransparency(void) {
             }];
   if ((int)enabled != published) {
     published = (int)enabled;
-    NSLog(@"[CanariIOS] Reduce Transparency published to the page: %d", (int)enabled);
+    if (enabled) {
+      NSLog(@"[CanariIOS] Reduce Transparency published to the page: enabled");
+    } else {
+      NSLog(@"[CanariIOS] Reduce Transparency published to the page: disabled");
+    }
   }
 }
 
