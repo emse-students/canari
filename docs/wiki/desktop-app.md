@@ -125,7 +125,7 @@ signing is a mistake); all present signs.
 
 - **macOS** (every build, alpha included): Tauri signs with a Developer ID Application certificate and notarizes and staples the
   app. The script hands Tauri its own variable names (`APPLE_CERTIFICATE`, `APPLE_SIGNING_IDENTITY`, `APPLE_API_ISSUER`,
-  `APPLE_API_KEY`, `APPLE_API_KEY_PATH`) only when the set is complete. The certificate secrets are NEW and named `MACOS_DEVID_*`,
+  `APPLE_API_KEY`, `APPLE_API_KEY_PATH`) only when the certificate trio (`MACOS_DEVID_*`, the opt-in trigger) is complete; the App Store Connect key is then required too. The certificate secrets are NEW and named `MACOS_DEVID_*`,
   because the iOS build's `APPLE_CERTIFICATE_BASE64` and `APPLE_SIGNING_IDENTITY` hold an Apple DISTRIBUTION certificate, a
   different kind. Notarization reuses the iOS build's App Store Connect key (`APP_STORE_CONNECT_KEY_ID`, `_ISSUER_ID`,
   `_API_KEY_P8`), written to a file in `RUNNER_TEMP` for Tauri.
@@ -134,7 +134,7 @@ signing is a mistake); all present signs.
   the file's bytes, so the build's `.sig` no longer matches and `tauri signer sign` redoes it. `release-signing` needs an approver
   on SignPath's side per request, so an alpha is never sent and the step waits up to two hours; the cost is that the shared
   `release` concurrency group is held that long (the other estate jobs do not wait on `desktop`).
-- **Linux** has no signing; the `SHA256SUMS_*.txt` files remain.
+- **Linux** has no signing; the `SHA256SUMS_*.txt` files remain. They list the versioned files only: the version-less aliases of a stable (`Canari_<os>.<ext>`, [the web line](#the-web-apps-line)) are byte copies made later, in the attach job, and are not listed - compare against the versioned name.
 
 ## The web app's line
 

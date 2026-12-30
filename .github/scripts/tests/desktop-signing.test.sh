@@ -39,11 +39,31 @@ if [ "$RC" = 0 ] && grep -q '^APPLE_CERTIFICATE=Y2VydA==$' "$TMP/env" && grep -q
   pass 'macOS with every secret: Tauri variables exported, notarization key decoded to a file'
 else fail 'macOS with every secret did not export the Tauri variables'; fi
 
-EXTRA=("${MAC_ALL[@]:0:5}")
+EXTRA=("${MAC_ALL[@]:0:2}")
 run macos
-if [ "$RC" != 0 ] && grep -q '::error' "$TMP/out" && grep -q 'APP_STORE_CONNECT_API_KEY_P8' "$TMP/out" && [ ! -s "$TMP/env" ]; then
-  pass 'macOS half-wired: an error naming the missing secret, nothing exported'
-else fail 'a half-wired macOS signing was accepted'; fi
+if [ "$RC" != 0 ] && grep -q '::error' "$TMP/out" && grep -q 'MACOS_DEVID_SIGNING_IDENTITY' "$TMP/out" && [ ! -s "$TMP/env" ]; then
+  pass 'macOS half-wired certificate: an error naming the missing secret, nothing exported'
+else fail 'a half-wired macOS certificate was accepted'; fi
+
+EXTRA=("${MAC_ALL[@]:0:3}")
+run macos
+if [ "$RC" != 0 ] && grep -q 'APP_STORE_CONNECT' "$TMP/out" && [ ! -s "$TMP/env" ]; then
+  pass 'macOS certificate without the notarization key: an error, nothing exported'
+else fail 'a certificate without a notarization key was accepted'; fi
+
+# THE iOS BUILD'S SECRETS ALREADY EXIST: alone they must not make macOS signing "half-wired" (the review's blocker).
+EXTRA=("${MAC_ALL[@]:3:3}")
+run macos
+if [ "$RC" = 0 ] && grep -q '::warning' "$TMP/out" && [ ! -s "$TMP/env" ]; then
+  pass 'only the App Store Connect secrets set: a warning, exit 0, nothing exported'
+else fail 'the iOS secrets alone broke an unsigned macOS build'; fi
+
+EXTRA=("MACOS_DEVID_CERTIFICATE_BASE64=Y2Vy
+dA==" "${MAC_ALL[@]:1:5}")
+run macos
+if [ "$RC" = 0 ] && [ "$(grep -c '^APPLE_CERTIFICATE=' "$TMP/env")" = 1 ] && grep -q '^APPLE_CERTIFICATE=Y2VydA==$' "$TMP/env"; then
+  pass 'a line-wrapped base64 certificate is joined before it reaches GITHUB_ENV'
+else fail 'a wrapped certificate broke the env file'; fi
 
 EXTRA=()
 run windows false

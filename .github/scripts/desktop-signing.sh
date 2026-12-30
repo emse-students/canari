@@ -50,19 +50,26 @@ verdict() { # <label> <names...>
 
 case "$mode" in
   macos)
-    names=(MACOS_DEVID_CERTIFICATE_BASE64 MACOS_DEVID_CERTIFICATE_PASSWORD MACOS_DEVID_SIGNING_IDENTITY
-      APP_STORE_CONNECT_KEY_ID APP_STORE_CONNECT_ISSUER_ID APP_STORE_CONNECT_API_KEY_P8)
+    # THE THREE MACOS_DEVID_* SECRETS ARE THE OPT-IN TRIGGER. The App Store Connect secrets exist
+    # already (the iOS build uses them), so they say nothing about whether macOS signing was asked for:
+    # they are required only once the certificate trio is complete.
     rc=0
-    verdict 'macOS' "${names[@]}" || rc=$?
+    verdict 'macOS' MACOS_DEVID_CERTIFICATE_BASE64 MACOS_DEVID_CERTIFICATE_PASSWORD MACOS_DEVID_SIGNING_IDENTITY || rc=$?
     if [ "$rc" = 10 ]; then exit 0; fi
     [ "$rc" = 0 ] || exit 1
+    rc=0
+    verdict 'macOS notarization' APP_STORE_CONNECT_KEY_ID APP_STORE_CONNECT_ISSUER_ID APP_STORE_CONNECT_API_KEY_P8 || rc=$?
+    if [ "$rc" != 0 ]; then
+      echo "::error title=macOS notarization key missing::the Developer ID certificate is set, so the App Store Connect key must be too: notarization cannot run without it"
+      exit 1
+    fi
     : "${GITHUB_ENV:?GITHUB_ENV is not set}"
     key_dir="${RUNNER_TEMP:-$(mktemp -d)}"
     key_path="$key_dir/AuthKey_${APP_STORE_CONNECT_KEY_ID}.p8"
     printf '%s' "$APP_STORE_CONNECT_API_KEY_P8" | base64 --decode > "$key_path"
     chmod 600 "$key_path"
     {
-      echo "APPLE_CERTIFICATE=$MACOS_DEVID_CERTIFICATE_BASE64"
+      echo "APPLE_CERTIFICATE=$(printf '%s' "$MACOS_DEVID_CERTIFICATE_BASE64" | tr -d '\r\n')"
       echo "APPLE_CERTIFICATE_PASSWORD=$MACOS_DEVID_CERTIFICATE_PASSWORD"
       echo "APPLE_SIGNING_IDENTITY=$MACOS_DEVID_SIGNING_IDENTITY"
       echo "APPLE_API_ISSUER=$APP_STORE_CONNECT_ISSUER_ID"

@@ -194,6 +194,16 @@ jobs:
           APP_STORE_CONNECT_API_KEY_P8: ${{ secrets.APP_STORE_CONNECT_API_KEY_P8 }}
         run: bash .github/scripts/desktop-signing.sh macos
 
+      # Windows: decided BEFORE the build so a missing SignPath secret warns at the start of the run, not after 8 minutes of compiling.
+      - name: Decide Windows signing
+        id: signpath
+        if: matrix.os == 'windows'
+        env:
+          SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
+          SIGNPATH_ORGANIZATION_ID: ${{ secrets.SIGNPATH_ORGANIZATION_ID }}
+          IS_PRERELEASE: ${{ format('{0}', inputs.prerelease) }}
+        run: bash .github/scripts/desktop-signing.sh windows "$IS_PRERELEASE"
+
       # NAMED BUNDLES, never `all`: a bundler that cannot run on this OS (rpm, msi, a pre-release
       # version string) would fail a build whose other formats are fine. `tauri.updater.conf.json`
       # turns the updater artefacts (and their signatures) on for this build only: the phones' builds
@@ -213,15 +223,6 @@ jobs:
       # WINDOWS: A STABLE'S NSIS SETUP IS SIGNED BY SIGNPATH FOUNDATION WHEN ITS SECRETS EXIST (and the
       # warning names them when they do not). The Authenticode signature changes the file's bytes, so
       # the updater signature made by the build no longer matches: it is made AGAIN on the signed file.
-      - name: Decide Windows signing
-        id: signpath
-        if: matrix.os == 'windows'
-        env:
-          SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
-          SIGNPATH_ORGANIZATION_ID: ${{ secrets.SIGNPATH_ORGANIZATION_ID }}
-          IS_PRERELEASE: ${{ format('{0}', inputs.prerelease) }}
-        run: bash .github/scripts/desktop-signing.sh windows "$IS_PRERELEASE"
-
       - name: Stage the unsigned Windows setup
         id: stage-setup
         if: matrix.os == 'windows' && steps.signpath.outputs.enabled == 'true'
