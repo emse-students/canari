@@ -1,4 +1,4 @@
-import { ServiceUnavailableException } from '@nestjs/common';
+import { ConflictException, ServiceUnavailableException } from '@nestjs/common';
 import {
   AVATAR_CALL_TIMEOUT_MS,
   AVATAR_PIN_REAP_AFTER_MS,
@@ -12,6 +12,7 @@ import {
   reapAvatarPins,
   releaseAvatarPin,
   writeGroupImageBounded,
+  writeGroupImagePlain,
 } from './group-avatar-media';
 
 const OLD = 'old-avatar-id';
@@ -174,6 +175,46 @@ describe('group avatar media', () => {
       expect(AVATAR_PIN_REAP_MARGIN_MS).toBeGreaterThan(0);
       // The pin call itself must fit inside the start budget.
       expect(AVATAR_CALL_TIMEOUT_MS).toBeLessThan(AVATAR_WRITE_START_BUDGET_MS);
+    });
+  });
+
+  describe('writeGroupImagePlain: the old-client write that names no new object', () => {
+    /** A manager whose locked read answers `held` (the row's picture) and records every write. */
+    const lockedManager = (held: Record<string, unknown> | null) => {
+      const writes: Array<Record<string, unknown>> = [];
+      const tx = {
+        query: jest.fn(async () => (held ? [held] : [])),
+        update: jest.fn(async (_e: unknown, _w: unknown, set: Record<string, unknown>) => {
+          writes.push(set);
+        }),
+      };
+      return {
+        writes,
+        manager: { transaction: async (cb: (t: unknown) => unknown) => cb(tx) } as never,
+      };
+    };
+
+    it('refuses with a 409 when the row no longer names the id the statement names, writing nothing', async () => {
+      const m = lockedManager({ imageMediaId: 'someone-elses', imageSealed: true, imageAt: '5' });
+      await expect(writeGroupImagePlain(m.manager, 'g1', 'wanted')).rejects.toBeInstanceOf(
+        ConflictException
+      );
+      expect(m.writes).toEqual([]);
+    });
+
+    it('keeps the kind of the id it already holds, and answers what the row held', async () => {
+      const m = lockedManager({ imageMediaId: 'same', imageSealed: true, imageAt: '7' });
+      const previous = await writeGroupImagePlain(m.manager, 'g1', 'same');
+      expect(previous).toEqual({ id: 'same', sealed: true, at: 7 });
+      expect(m.writes).toEqual([{ imageMediaId: 'same', imageSealed: true }]);
+    });
+
+    it('a removal clears the kind and dates itself now', async () => {
+      const m = lockedManager({ imageMediaId: 'gone', imageSealed: true, imageAt: '7' });
+      await writeGroupImagePlain(m.manager, 'g1', null);
+      expect(m.writes).toHaveLength(1);
+      expect(m.writes[0]).toMatchObject({ imageMediaId: null, imageSealed: false });
+      expect(Number(m.writes[0].imageAt)).toBeGreaterThan(7);
     });
   });
 

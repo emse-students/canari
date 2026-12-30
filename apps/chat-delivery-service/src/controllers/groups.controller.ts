@@ -756,18 +756,22 @@ export class GroupsController {
       if (isNewImage) await this.releasePinQuietly(mediaId, pinToken!);
       throw err;
     }
-    // The picture really replaced (the locked read) wins over the stale first read.
+    // The picture really replaced (the locked read) wins over the stale first read; a row GONE at
+    // lock time (`null`) leaves nothing replaced, so nothing is released from the stale read.
     const held: {
       imageMediaId?: string | null;
       imageSealed?: boolean;
       imageAt?: string | null;
-    } | null = replaced
-      ? {
-          imageMediaId: replaced.id,
-          imageSealed: replaced.sealed,
-          imageAt: replaced.at === null ? null : String(replaced.at),
-        }
-      : (previous ?? null);
+    } | null =
+      replaced === undefined
+        ? (previous ?? null)
+        : replaced
+          ? {
+              imageMediaId: replaced.id,
+              imageSealed: replaced.sealed,
+              imageAt: replaced.at === null ? null : String(replaced.at),
+            }
+          : null;
     this.logger.log(`[SET_GROUP_IMAGE] group=${safeGroupId} mediaId=${mediaId ?? 'null'}`);
     if (isNewImage) {
       // The row now names the id, so the pin is released. A pin that is not held means the object

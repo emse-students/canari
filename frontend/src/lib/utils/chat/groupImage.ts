@@ -219,9 +219,9 @@ export function restatementNeedsServerWord(convo: Conversation, next: DatedGroup
 /**
  * The statement the server's row holds for `groupId`, read from the member-only group list (one
  * call, made only when a restatement would be taken by the order). `null` when the row holds no dated
- * statement or the list does not name the group (an older server): the device then keeps its row.
- * `'failed'` when the list could not be read, so the caller can leave the register owed and ask
- * again instead of ending it.
+ * statement (an older server's list carries no date either): the device then keeps its row.
+ * `'failed'` when the list could not be read OR does not name the group, so the caller can leave the
+ * register owed and ask again instead of ending it.
  */
 export async function serverPictureStatementOf(
   mlsService: Pick<IMlsService, 'getUserGroups'>,
@@ -231,7 +231,15 @@ export async function serverPictureStatementOf(
   try {
     const rows = await mlsService.getUserGroups(userId);
     const row = rows.find((g) => g.groupId === groupId);
-    if (!row || typeof row.imageAt !== 'number') {
+    if (!row) {
+      // A member's own list that does not name the group is a list we cannot check against (a stale
+      // read, a seat moving): the restatement is NOT taken and the register stays owed.
+      console.error(
+        `[GROUP_IMAGE] the member list does not name ${groupId.slice(0, 8)}…, the restatement is not taken and the register stays owed`
+      );
+      return 'failed';
+    }
+    if (typeof row.imageAt !== 'number') {
       console.debug(
         `[GROUP_IMAGE] the server holds no dated picture statement for ${groupId.slice(0, 8)}…`
       );

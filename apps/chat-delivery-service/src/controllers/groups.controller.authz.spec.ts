@@ -23,7 +23,6 @@ jest.mock('../utils/group-avatar-media', () => ({
       id: string
     ) => {
       await manager.writeThrough({ id: groupId }, { imageMediaId: id });
-      return null;
     }
   ),
   writeGroupImagePlain: jest.fn(
@@ -33,7 +32,6 @@ jest.mock('../utils/group-avatar-media', () => ({
       id: string | null
     ) => {
       await manager.writeThrough({ id: groupId }, { imageMediaId: id });
-      return null;
     }
   ),
 }));

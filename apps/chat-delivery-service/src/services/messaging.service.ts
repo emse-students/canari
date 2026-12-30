@@ -154,6 +154,8 @@ import {
   type FirstCopy,
   type SentFrameKey,
 } from '../utils/sent-frame-receipt';
+import { NAMED_SEND_MAX_CONCURRENT, NAMED_SEND_QUEUE_TIMEOUT_MS } from '../utils/db-pool';
+import { NamedSendBusyError, NamedSendGate } from '../utils/named-send-gate';
 import { type AnsweredAsk, announceJoinAskSettled } from '../utils/join-ask-announce';
 import { addInFlightOf, readPendingMembershipFacts } from '../utils/pending-membership-facts';
 import {
@@ -1338,6 +1340,9 @@ export class SeatLockBusy extends ConflictException {
   }
 }
 
+/** The places for named sends (a third of the pool, `NAMED_SEND_MAX_CONCURRENT`), shared by the process. */
+const NAMED_SEND_GATE = new NamedSendGate(NAMED_SEND_MAX_CONCURRENT, NAMED_SEND_QUEUE_TIMEOUT_MS);
+
 @Injectable()
 export class MessagingService {
   private readonly logger = new Logger(MessagingService.name);
@@ -2391,6 +2396,33 @@ export class MessagingService {
     // SETTLEMENT, so a repeat knows from the lock - never from a clock - whether the send that wrote
     // an unsettled receipt is still running (it cannot take the lock) or gone (it can: a dead
     // process's session, and its locks, ended with it). See `takeSentFrameLock`.
+    // AT MOST A THIRD OF THE POOL'S WORTH OF NAMED SENDS AT ONCE: each holds a connection for the lock
+    // and needs another for its work, so an unbounded burst (an outbox flush after a restart) held the
+    // pool whole and every route hung. A send that waits too long is refused, 503: the sender retries.
+    let leaveGate: () => void;
+    try {
+      leaveGate = await NAMED_SEND_GATE.enter();
+    } catch (e) {
+      if (!(e instanceof NamedSendBusyError)) throw e;
+      this.logger.warn(
+        `[SEND] SEND_BUSY group=${named.groupId} msg=${named.messageId.slice(0, 8)} - no place for a named send after ${e.waitedMs} ms: refused, the sender retries`
+      );
+      throw new ServiceUnavailableException({ error: 'send_busy' });
+    }
+    try {
+      return await this.sendNamed(body, authUserIdRaw, parting, named);
+    } finally {
+      leaveGate();
+    }
+  }
+
+  /** The body of a named {@link sendMessage}, run inside a place of the gate. */
+  private async sendNamed(
+    body: SendMessageBody,
+    authUserIdRaw: string | undefined,
+    parting: ReadonlyArray<{ userId: string; deviceId: string }>,
+    named: SentFrameIdentity
+  ): Promise<SendMessageResult> {
     const lock = await takeSentFrameLock(
       this.queuedMessageRepo.manager.connection,
       named.groupId,

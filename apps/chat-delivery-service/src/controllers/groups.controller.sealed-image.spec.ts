@@ -47,6 +47,8 @@ describe('setGroupImage with a dated picture statement', () => {
   let othersNaming: string[];
   /** The calls made to the pin route, and what runs while the old-client pin is in flight. */
   let pinCalls: string[];
+  /** When true the locking SELECT of an old-client write finds no row (deleted meanwhile). */
+  let goneAtLock: boolean;
   let onPin: () => void;
 
   /** A fake manager: the SELECT ... FOR UPDATE and the UPDATE of writeDatedGroupImage on `row`. */
@@ -81,7 +83,7 @@ describe('setGroupImage with a dated picture statement', () => {
           query: async (sql: string, params: unknown[] = []) => {
             await Promise.resolve();
             if (sql.startsWith('SET LOCAL')) return [];
-            if (sql.startsWith('SELECT')) return [{ ...row }];
+            if (sql.startsWith('SELECT')) return goneAtLock ? [] : [{ ...row }];
             if (sql.startsWith('UPDATE')) {
               row = {
                 imageMediaId: params[1] as string | null,
@@ -105,6 +107,7 @@ describe('setGroupImage with a dated picture statement', () => {
     lock = Promise.resolve();
     othersNaming = [];
     pinCalls = [];
+    goneAtLock = false;
     onPin = () => undefined;
     row = { imageMediaId: null, imageSealed: false, imageAt: null };
     retentionAnswer = () => ({ ok: true, status: 200, json: async () => ({ changed: 1 }) });
@@ -332,6 +335,15 @@ describe('setGroupImage with a dated picture statement', () => {
     // The sealed picture the row really held goes back to the idle clock; the public one of the
     // first read (already gone from the row) is not queued for deletion.
     expect(ephemeralOf()).toEqual([A]);
+    expect(calls.some((c) => c.url.includes('queue-delete'))).toBe(false);
+  });
+
+  // THE ROW GONE AT LOCK TIME: nothing was replaced, so nothing is released from the stale read.
+  it('an old-client removal of a row that is gone at the lock releases nothing', async () => {
+    row = { imageMediaId: OLD, imageSealed: true, imageAt: T1 };
+    goneAtLock = true;
+    await groups.setGroupImage(GROUP, { mediaId: null }, OWNER);
+    expect(ephemeralOf()).toEqual([]);
     expect(calls.some((c) => c.url.includes('queue-delete'))).toBe(false);
   });
 

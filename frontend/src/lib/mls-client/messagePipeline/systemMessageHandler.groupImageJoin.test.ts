@@ -49,9 +49,7 @@ function makeCtx(held: Record<string, unknown> = {}, served: Served = null) {
     mlsService: {
       getDeviceId: () => 'device-me',
       getGroupMemberIdentities: vi.fn(async () => ['me:device-me', 'inviter:inviter-device']),
-      getUserGroups: vi.fn(async () =>
-        served ? [{ groupId: 'g1', isGroup: true, ...served }] : []
-      ),
+      getUserGroups: vi.fn(async () => [{ groupId: 'g1', isGroup: true, ...served }]),
     },
     storage: null,
     userId: 'me',
@@ -170,6 +168,17 @@ describe('history_bundle restates the dated group picture (groupImage.ts)', () =
     expect(ctx.conversations.get('g1')).toMatchObject({ imageMediaId: 'pic-1', imageAt: 900_000 });
   });
 
+  // A list that does not name the group is a list we cannot check against: not "no statement".
+  it('a member list that does not name the group takes nothing and keeps the register owed', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const ctx = makeCtx({});
+    (ctx.mlsService as unknown as { getUserGroups: unknown }).getUserGroups = vi.fn(async () => []);
+    await push(ctx, { mediaId: 'pic-1', at: 900_000, image: IMAGE });
+    expect(ctx.conversations.get('g1').imageMediaId).toBeUndefined();
+    expect(error.mock.calls.map((c) => String(c[0])).join('\n')).toContain('does not name');
+    error.mockRestore();
+  });
+
   it('with no statement on the server (or none readable) the dated row is kept', async () => {
     const ctx = makeCtx({ imageMediaId: 'old', imageRef: IMAGE, imageAt: 800_000 }, null);
     await push(ctx, { mediaId: 'new', at: 900_000, image: IMAGE });
@@ -213,9 +222,7 @@ describe('the register answer restates the dated group picture', () => {
       getDeviceId: () => 'device-me',
       historySealEngine: () => engine,
       getGroupMemberIdentities: vi.fn(async () => ['me:device-me', 'ann:a1']),
-      getUserGroups: vi.fn(async () =>
-        served ? [{ groupId: 'g1', isGroup: true, ...served }] : []
-      ),
+      getUserGroups: vi.fn(async () => [{ groupId: 'g1', isGroup: true, ...served }]),
     } as never;
     await handleSystemEvent(
       'history_bundle',
