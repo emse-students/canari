@@ -3302,12 +3302,12 @@ describe('useChannelWorkspaces - renaming a community (owner, 2026-12-30)', () =
     sealCommunityState.mockReset();
   });
 
-  it('seals the name, the slug and the revision the SERVER answered, then shows the name', async () => {
+  it('seals the name the administrator TYPED with the slug and revision the SERVER answered, then shows the name', async () => {
     const api = await loadedStore();
     renameWorkspace.mockResolvedValue({
       success: true,
       workspaceId: 'ws1',
-      name: 'Nouveau',
+      name: 'Nouveau (echo)',
       slug: 'promo',
       plainRev: 3,
     });
@@ -3316,8 +3316,9 @@ describe('useChannelWorkspaces - renaming a community (owner, 2026-12-30)', () =
 
     // MUTATION: sealing at revision 0 (the creation's) leaves the record behind the plaintext at once.
     expect(renameWorkspace).toHaveBeenCalledWith('ws1', 'Nouveau');
+    // MUTATION: sealing `renamed.name` (the echo) seals "Nouveau (echo)", a name nobody typed.
     expect(sealCommunityState).toHaveBeenCalledWith('ws1', 'Nouveau', 'promo', 3);
-    expect(api.channelWorkspaces[0].name).toBe('Nouveau');
+    expect(api.channelWorkspaces[0].name).toBe('Nouveau (echo)');
   });
 
   it('a refusal rejects, seals nothing and leaves the name as it was', async () => {

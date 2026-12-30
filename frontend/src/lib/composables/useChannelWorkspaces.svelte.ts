@@ -3196,12 +3196,13 @@ export function useChannelWorkspaces() {
       const owner = channelWorkspaces.find((ws) =>
         ws.channels.some((ch) => ch.id === channelConversationId)
       );
-      // Sealed against the revision, and with the name, THIS rename produced (the server's answer).
+      // Sealed against the revision THIS rename produced (the server's answer), with the name the
+      // administrator typed (as creation does), never the one the server echoed back.
       if (owner?.workspaceDbId && typeof renamed?.plainRev === 'number') {
         sealSalonState(
           owner.workspaceDbId,
           rawChannelId(channelConversationId),
-          renamed.name,
+          trimmed,
           renamed.plainRev
         );
       } else {
@@ -3249,7 +3250,7 @@ export function useChannelWorkspaces() {
   /**
    * Renames a community (its administrators; owner, 2026-12-30), then seals the new name. The server
    * moves the name and the community's plaintext revision in ONE statement and answers both, with
-   * the slug (which stays): the sealed record is written against THAT answer, beside the plaintext
+   * the slug (which stays): the sealed record is written against THAT revision and slug, with the typed name, beside the plaintext
    * (the gesture's rule, `stateGestures.ts`). REJECTS with the API error so the form can say why; the
    * sidebar entry changes only once the server accepted the name.
    */
@@ -3261,7 +3262,8 @@ export function useChannelWorkspaces() {
     // Heard before the next await, so a listing already in flight cannot put the old name back.
     ledger.fieldHeard(workspaceDbId, 'name');
     if (typeof renamed?.plainRev === 'number' && typeof renamed.slug === 'string') {
-      sealCommunityState(workspaceDbId, renamed.name, renamed.slug, renamed.plainRev);
+      // The name the administrator typed is sealed (as creation does), not the one the server echoed.
+      sealCommunityState(workspaceDbId, trimmed, renamed.slug, renamed.plainRev);
     } else {
       console.info(
         '[STATE] a community rename answered no revision or slug: no sealed record is written for it'

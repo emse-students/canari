@@ -251,6 +251,26 @@ export async function readOpenedState(
   return state;
 }
 
+/**
+ * The `basedOnPlainRev` the SIGNED body of a scope's record carries, from what this device opened,
+ * or null when that record was not opened (absent, seed missing, refused). The served column is the
+ * server's word and can be lowered; this one is the writer's, so a decision about a record that must
+ * not be steerable by the server reads it (owner, 2026-12-30). Pure.
+ */
+export function signedRevisionOf(
+  opened: OpenedCommunityState | null,
+  scope: NameStateScope
+): number | null {
+  if (!opened) return null;
+  const value =
+    scope.kind === 'community'
+      ? opened.community?.basedOnPlainRev
+      : scope.kind === 'roles'
+        ? opened.roles?.basedOnPlainRev
+        : opened.salons.get(scope.channelId.toLowerCase())?.basedOnPlainRev;
+  return typeof value === 'number' ? value : null;
+}
+
 /** The behind-plaintext verdicts already said, by revision pair: a line per fact, not per listing. */
 const saidBehind = new Set<string>();
 

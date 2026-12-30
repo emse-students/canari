@@ -5,6 +5,7 @@
    * `Modal variant="form"` makes it a full-screen page on a phone and a centred dialog elsewhere.
    * The slug and the invite links do not change; only the name members see.
    */
+  import { untrack } from 'svelte';
   import Modal from '$lib/components/shared/Modal.svelte';
   import Button from '$lib/components/ui/Button.svelte';
   import Input from '$lib/components/ui/Input.svelte';
@@ -29,10 +30,11 @@
   let saving = $state(false);
   let error = $state('');
 
-  // Each opening starts from the name shown now, with no stale error.
+  // Each OPENING starts from the name shown now, with no stale error. `currentName` is read untracked:
+  // a rename heard from another administrator while the form is open must not wipe what is typed.
   $effect(() => {
     if (open) {
-      draft = currentName;
+      draft = untrack(() => currentName);
       error = '';
       saving = false;
     }

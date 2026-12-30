@@ -30,6 +30,8 @@ The reader-side choice between an `authored` and a `mirrored` record is settled 
 
 The server refuses the plaintext community and channel names and slug and stops serving them, behind the version floor that carries E2 (the [floor rule](../protocols/sealed-names.md) as for slice C). Needs E2 shipped one stable earlier.
 
+**Exit condition, explicit (owner, 2026-12-30):** E3 is done only when the heal-from-plaintext path (`stateHeal.ts` sealing what `GET workspaces/:id/detail` served) AND the plaintext `name` of `PATCH workspaces/:id/name` and of the `workspace.updated` broadcast are removed: while they exist, the heal's source can be steered by the server ([accepted until E3](../protocols/sealed-names-mirrored-heal.md#what-is-not-covered-and-stays-owed)).
+
 ### P1 - sealed community state, slice E4: the held migration nulling the names and the slug, and the slug's index
 
 

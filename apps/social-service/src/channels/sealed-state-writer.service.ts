@@ -149,7 +149,9 @@ export class SealedStateWriterService {
     // below refuses it against what the statement's snapshot sees, and the guard of the DO UPDATE
     // refuses it against a PENDING authored row inserted and committed while this one waited on the
     // unique index (READ COMMITTED: the NOT EXISTS cannot see an uncommitted insert, the conflict
-    // re-reads the row once it commits).
+    // re-reads the row once it commits). A pending row also never goes BACKWARDS in plaintext
+    // revision: two administrators renaming at once, the one that sealed the older revision cannot
+    // replace the pending row of the newer one.
     const authoredHolding = `SELECT 1 FROM sealed_state_records WHERE ${shape.scope} AND "originHint" = 'authored' AND ("status" = 'pending' OR ("status" = 'current' AND "basedOnPlainRev" >= ${plainRevSql(body.kind)}))`;
     const rows: { id: string }[] = await this.records.manager.query(
       `INSERT INTO sealed_state_records
@@ -167,6 +169,7 @@ export class SealedStateWriterService {
          "ciphertext" = EXCLUDED."ciphertext", "signature" = EXCLUDED."signature",
          "minterErasedAt" = NULL, "updatedAt" = now()
        WHERE NOT (EXCLUDED."originHint" = 'mirrored' AND sealed_state_records."originHint" = 'authored')
+         AND EXCLUDED."basedOnPlainRev" >= sealed_state_records."basedOnPlainRev"
        RETURNING "id"`,
       [
         workspaceId,

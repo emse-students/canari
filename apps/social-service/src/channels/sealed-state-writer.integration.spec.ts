@@ -23,6 +23,7 @@ import { ChannelRole } from './entities/channel-role.entity';
 import { SealedStateRecord } from './entities/sealed-state-record.entity';
 import { Workspace } from './entities/workspace.entity';
 import { WorkspaceInvite } from './entities/workspace-invite.entity';
+import { ChannelService } from './channel.service';
 import { deleteCommunitySealedStateRecords } from './sealed-state-deletion';
 import {
   SEALED_STATE_MAX_COUNTER_STEP,
@@ -59,6 +60,7 @@ maybe('the sealed state writer against PostgreSQL', () => {
   let admin: Client;
   let ds: DataSource;
   let writer: SealedStateWriterService;
+  let channels: ChannelService;
   const q = (sql: string, params: unknown[] = []) => ds.query(sql, params);
   const publish = jest.fn().mockResolvedValue(true);
 
@@ -127,6 +129,16 @@ maybe('the sealed state writer against PostgreSQL', () => {
     writer = new SealedStateWriterService(ds.getRepository(SealedStateRecord), {
       publishChannelEvent: publish,
     } as never);
+    // The real rename statement against the real tables; only the broadcast is a stub.
+    channels = new ChannelService(
+      ds.getRepository(Workspace),
+      ds.getRepository(Channel),
+      ds.getRepository(ChannelRole),
+      ds.getRepository(ChannelMember),
+      ds.getRepository(ChannelMessage),
+      ds.getRepository(WorkspaceInvite),
+      { publishChannelEvent: publish } as never
+    );
   });
 
   afterAll(async () => {
@@ -503,7 +515,9 @@ maybe('the sealed state writer against PostgreSQL', () => {
 
       it('the confirm re-checks: a mirrored pending over an authored current that caught up is refused', async () => {
         // The plaintext was behind at the PUT; an authored write since sealed the new revision.
-        // MUTATION: dropping the revision comparison in the confirm promotes the mirrored row.
+        // MUTATION: removing the mirrored-over-authored check of the confirm, or comparing with `>`
+        // instead of `>=` (the authored row caught up to revision 1, equal to the plaintext), promotes
+        // the mirrored row over it.
         await put({ sessionId: 'a1', basedOnPlainRev: 0 });
         await confirm('a1');
         await bump(`UPDATE channel_workspaces SET "plainRevState" = 1 WHERE id = $1`, [ws]);
@@ -731,6 +745,29 @@ maybe('the sealed state writer against PostgreSQL', () => {
         counter: 1,
         sessionId: 'second',
       });
+      warned(1);
+    });
+
+    it('never goes BACKWARDS in plaintext revision: the older of two racing renames cannot replace the newer pending row', async () => {
+      // Two administrators rename at once: the plaintext is at revision 2, the one that sealed
+      // revision 2 PUT first, the one that sealed revision 1 arrives second on the same counter.
+      // MUTATION: dropping `EXCLUDED."basedOnPlainRev" >= ...` from the DO UPDATE guard lets the older
+      // revision overwrite the newer pending row.
+      await q(`UPDATE channel_workspaces SET "plainRevState" = 2 WHERE id = $1`, [ws]);
+      await writer.put(ws, 'adm', body({ counter: 1, sessionId: 'newer', basedOnPlainRev: 2 }));
+      expect(
+        await outcome(
+          writer.put(ws, 'adm', body({ counter: 1, sessionId: 'older', basedOnPlainRev: 1 }))
+        )
+      ).toMatchObject({ status: 409 });
+      expect(await rows()).toEqual([
+        expect.objectContaining({ sessionId: 'newer', status: 'pending' }),
+      ]);
+      // The same revision, or a higher one, still replaces it.
+      await writer.put(ws, 'adm', body({ counter: 1, sessionId: 'same', basedOnPlainRev: 2 }));
+      expect(await rows()).toEqual([
+        expect.objectContaining({ sessionId: 'same', status: 'pending' }),
+      ]);
       warned(1);
     });
 
@@ -1125,6 +1162,24 @@ maybe('the sealed state writer against PostgreSQL', () => {
         roles: 0,
         salons: {},
       });
+    });
+  });
+
+  describe('the community rename statement', () => {
+    it('answers the revision it PRODUCED (the post-increment value), read atomically with the write', async () => {
+      // MUTATION: returning the pre-update row (or a separate read after) answers 4 here.
+      await q(`UPDATE channel_workspaces SET "plainRevState" = 4 WHERE id = $1`, [ws]);
+      expect(await channels.renameWorkspace(ws, 'adm', '  Nouveau  ')).toMatchObject({
+        name: 'Nouveau',
+        slug: 'w1',
+        plainRev: 5,
+      });
+      expect(await channels.renameWorkspace(ws, 'adm', 'Encore')).toMatchObject({ plainRev: 6 });
+      expect(
+        await q(`SELECT name, "plainRevState"::int AS rev FROM channel_workspaces WHERE id = $1`, [
+          ws,
+        ])
+      ).toEqual([{ name: 'Encore', rev: 6 }]);
     });
   });
 

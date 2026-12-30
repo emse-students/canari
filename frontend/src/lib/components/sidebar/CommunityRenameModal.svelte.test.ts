@@ -78,3 +78,23 @@ it('a refusal stays inside the form, which stays open', async () => {
   );
   expect(onClose).not.toHaveBeenCalled();
 });
+
+it('keeps what is typed when the shown name changes while the form is open', () => {
+  // MUTATION: reading `currentName` tracked in the opening effect wipes the draft on a heard rename.
+  const props = $state({
+    open: true,
+    currentName: 'BDE',
+    onSave: vi.fn(async () => {}),
+    onClose: vi.fn(),
+  });
+  const c = mount(CommunityRenameModal, { target: document.body, props });
+  mounted.push(() => unmount(c));
+  flushSync();
+  const input = document.querySelector<HTMLInputElement>('input')!;
+  input.value = 'Ma saisie';
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+  flushSync();
+  props.currentName = 'Entendu';
+  flushSync();
+  expect(document.querySelector<HTMLInputElement>('input')!.value).toBe('Ma saisie');
+});

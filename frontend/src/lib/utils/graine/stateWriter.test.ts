@@ -70,6 +70,8 @@ let deleteFails: boolean;
 let onDistribute: (() => void) | null;
 /** An erased tombstone's counter: a PUT at or below it is refused as stale, with the floor named. */
 let tombstoneFloor: number | null;
+/** The revision the held community record SIGNED; null = the served column's value (honest server). */
+let signedRev: number | null | 'unopened';
 
 function deps(): StateWriterDeps {
   return {
@@ -118,6 +120,20 @@ function deps(): StateWriterDeps {
       },
     },
     isLeader: () => leader,
+    readOpened: async () => {
+      const held = answer.records.find((r) => r.kind === 'community');
+      if (!held || signedRev === 'unopened') return null;
+      return {
+        community: {
+          name: 'x',
+          slug: 'x',
+          basedOnPlainRev: signedRev ?? Number(held.basedOnPlainRev),
+        },
+        roles: null,
+        salons: new Map(),
+        plainRevs: answer.plainRevs,
+      };
+    },
     now: () => 1_800_000_000_000,
   };
 }
@@ -133,6 +149,7 @@ beforeEach(async () => {
   deleteFails = false;
   onDistribute = null;
   tombstoneFloor = null;
+  signedRev = null;
   answer = {
     writerEnabled: true,
     records: [],
@@ -314,6 +331,29 @@ describe('a mirrored write (the heal)', () => {
       counter: 4,
       basedOnPlainRev: 4,
     });
+  });
+
+  it('trusts the SIGNED revision, not a served column a server lowered (owner, 2026-12-30)', async () => {
+    // MUTATION: deciding from the served column (3 < 4) re-seals a record that signed revision 4.
+    answer.records = [
+      { kind: 'community', counter: 3, sessionId: 'x', basedOnPlainRev: 3 } as never,
+    ];
+    signedRev = 4;
+    expect(await writeStateRecord({ ...request, origin: 'mirrored' }, deps())).toBe(
+      'already-sealed'
+    );
+    expect(calls).toEqual([]);
+  });
+
+  it('leaves a held record it could not open alone', async () => {
+    answer.records = [
+      { kind: 'community', counter: 3, sessionId: 'x', basedOnPlainRev: 1 } as never,
+    ];
+    signedRev = 'unopened';
+    expect(await writeStateRecord({ ...request, origin: 'mirrored' }, deps())).toBe(
+      'already-sealed'
+    );
+    expect(calls).toEqual([]);
   });
 
   it('an authored write still goes over a held record (only the heal defers)', async () => {

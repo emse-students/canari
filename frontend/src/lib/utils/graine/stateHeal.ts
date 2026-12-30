@@ -35,6 +35,7 @@ import {
   type WorkspaceDetailDto,
 } from '$lib/services/ChannelService';
 import { isGraineReady, requireGraineRuntime } from './runtime';
+import { readOpenedState, signedRevisionOf, type OpenedCommunityState } from './stateReader';
 import { pendingStateIntents } from './stateIntentJournal';
 import { stateChannelIdOf, type NameStateScope } from './stateScope';
 import {
@@ -51,6 +52,11 @@ export interface StateHealDeps {
     getWorkspaceDetailById(workspaceId: string): Promise<WorkspaceDetailDto>;
   };
   write: (request: StateWriteRequest) => Promise<StateWriteOutcome>;
+  /**
+   * The records this device OPENED (signature checked): "behind the plaintext" is decided from the
+   * `basedOnPlainRev` they SIGNED, never from the unsigned column the server serves.
+   */
+  readOpened: (workspaceId: string) => Promise<OpenedCommunityState | null>;
   isLeader: () => boolean;
   /** The signed-in account, or null when none: read again before each write (an account switch ends the run). */
   currentUser: () => string | null;
@@ -60,6 +66,7 @@ function defaultStateHealDeps(): StateHealDeps {
   return {
     api: channelService,
     write: (request) => writeStateRecord(request),
+    readOpened: (workspaceId) => readOpenedState(workspaceId),
     isLeader: () => mlsGestureHost().runsHere(),
     currentUser: () => (isGraineReady() ? requireGraineRuntime('read the account').userId : null),
   };
@@ -92,17 +99,23 @@ const recordOf = (answer: StateRecordsAnswer, scope: NameStateScope) =>
   );
 
 /**
- * Whether the heal may seal a scope: it has NO record, or its record is BEHIND the plaintext (its
- * `basedOnPlainRev` is under the scope's current revision: an old client or a stale tab renamed the
- * plaintext after it; owner, 2026-12-30). A record current against the plaintext is never touched,
- * and a record whose revision the answer cannot compare is left alone. The server decides the same
- * thing in its insert and again at the confirm.
+ * Whether the heal may seal a scope: it has NO record, or its record is BEHIND the plaintext: the
+ * `basedOnPlainRev` the record SIGNED (read from the opened body, never from the unsigned column the
+ * server serves, which a server could lower to trigger a re-seal) is under the scope's current
+ * revision (an old client or a stale tab renamed the plaintext after it; owner, 2026-12-30). A record
+ * current against the plaintext is never touched, and a record this device did not open (so whose
+ * signed revision it cannot compare) is left alone. The server decides again in its insert and at
+ * the confirm.
  */
-function needsHeal(answer: StateRecordsAnswer, scope: NameStateScope): boolean {
-  const held = recordOf(answer, scope);
-  if (!held) return true;
+function needsHeal(
+  answer: StateRecordsAnswer,
+  opened: OpenedCommunityState | null,
+  scope: NameStateScope
+): boolean {
+  if (!recordOf(answer, scope)) return true;
   const rev = revisionOf(answer, scope);
-  return rev !== null && Number(held.basedOnPlainRev) < rev;
+  const signed = signedRevisionOf(opened, scope);
+  return rev !== null && signed !== null && signed < rev;
 }
 
 /**
@@ -112,7 +125,8 @@ function needsHeal(answer: StateRecordsAnswer, scope: NameStateScope): boolean {
  */
 export function healCandidateScopes(
   workspaceId: string,
-  answer: StateRecordsAnswer
+  answer: StateRecordsAnswer,
+  opened: OpenedCommunityState | null
 ): NameStateScope[] {
   const id = workspaceId.toLowerCase();
   const scopes: NameStateScope[] = [
@@ -123,7 +137,7 @@ export function healCandidateScopes(
       .sort()
       .map((channelId): NameStateScope => ({ kind: 'salon', channelId })),
   ];
-  return scopes.filter((scope) => needsHeal(answer, scope));
+  return scopes.filter((scope) => needsHeal(answer, opened, scope));
 }
 
 /** The plaintext revision the answer reports for a scope, or null when it reports none. */
@@ -214,7 +228,8 @@ async function healOnce(workspaceId: string, deps: StateHealDeps): Promise<State
     console.info('[STATE_HEAL] the server writer switch is off: nothing is sealed');
     return { ...EMPTY_REPORT, stoppedBecause: 'writer-off' };
   }
-  const missing = healCandidateScopes(workspaceId, before);
+  const opened = await deps.readOpened(workspaceId);
+  const missing = healCandidateScopes(workspaceId, before, opened);
   console.info(
     `[STATE_HEAL] ${workspaceId.slice(0, 8)}: ${missing.length} scope(s) without a record or behind the plaintext`
   );
@@ -235,7 +250,11 @@ async function healOnce(workspaceId: string, deps: StateHealDeps): Promise<State
       report.skipped++;
       continue;
     }
-    if (revisionOf(after, scope) !== rev || !needsHeal(after, scope)) {
+    if (
+      revisionOf(after, scope) !== rev ||
+      recordOf(after, scope)?.sessionId !== recordOf(before, scope)?.sessionId ||
+      !needsHeal(after, opened, scope)
+    ) {
       console.info(`[STATE_HEAL] ${label}: it moved while being read, left for a later run`);
       report.skipped++;
       continue;

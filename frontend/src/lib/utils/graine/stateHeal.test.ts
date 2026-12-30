@@ -61,6 +61,30 @@ let written: StateWriteRequest[];
 let outcomes: (StateWriteOutcome | (() => Promise<StateWriteOutcome>))[];
 let inFlight: number;
 let maxInFlight: number;
+/** Signed revisions by record kind or salon id; a scope absent here signed what its served column says. */
+let signed: Record<string, number>;
+
+/** What this device opened: each served row's signed revision (the column unless `signed` overrides). */
+function openedOf(a: StateRecordsAnswer) {
+  const rev = (key: string, col: unknown) => signed[key] ?? Number(col);
+  const c = a.records.find((r) => r.kind === 'community');
+  const ro = a.records.find((r) => r.kind === 'roles');
+  return {
+    community: c
+      ? { name: 'x', slug: 'x', basedOnPlainRev: rev('community', c.basedOnPlainRev) }
+      : null,
+    roles: ro ? { labels: {}, basedOnPlainRev: rev('roles', ro.basedOnPlainRev) } : null,
+    salons: new Map(
+      a.records
+        .filter((r) => r.kind === 'salon' && r.channelId)
+        .map((r) => [
+          r.channelId!.toLowerCase(),
+          { name: 'x', basedOnPlainRev: rev(r.channelId!.toLowerCase(), r.basedOnPlainRev) },
+        ])
+    ),
+    plainRevs: a.plainRevs,
+  };
+}
 
 function deps(): StateHealDeps {
   return {
@@ -82,6 +106,7 @@ function deps(): StateHealDeps {
         inFlight--;
       }
     },
+    readOpened: async () => openedOf(answer),
     isLeader: () => leader,
     currentUser: () => user,
   };
@@ -98,6 +123,7 @@ beforeEach(() => {
   outcomes = [];
   inFlight = 0;
   maxInFlight = 0;
+  signed = {};
   answer = {
     writerEnabled: true,
     records: [],
@@ -119,7 +145,7 @@ beforeEach(() => {
 
 describe('which scopes are missing', () => {
   it('lists the community, the roles and every salon without a current record, in a fixed order', () => {
-    expect(healCandidateScopes(WS, answer)).toEqual([
+    expect(healCandidateScopes(WS, answer, openedOf(answer))).toEqual([
       { kind: 'community', workspaceId: WS },
       { kind: 'roles', workspaceId: WS },
       { kind: 'salon', channelId: S1 },
@@ -129,7 +155,7 @@ describe('which scopes are missing', () => {
 
   it('leaves out what already has a record, whoever wrote it', () => {
     answer.records = [row('community'), row('salon', S1)];
-    expect(healCandidateScopes(WS, answer)).toEqual([
+    expect(healCandidateScopes(WS, answer, openedOf(answer))).toEqual([
       { kind: 'roles', workspaceId: WS },
       { kind: 'salon', channelId: S2 },
     ]);
@@ -144,15 +170,27 @@ describe('which scopes are missing', () => {
       row('salon', S2, 5),
     ];
     // community 1 < 2 behind; roles 1 = 1 current; S1 2 < 3 behind; S2 5 = 5 current.
-    expect(healCandidateScopes(WS, answer)).toEqual([
+    expect(healCandidateScopes(WS, answer, openedOf(answer))).toEqual([
       { kind: 'community', workspaceId: WS },
       { kind: 'salon', channelId: S1 },
     ]);
   });
 
+  it('decides from the SIGNED revision: a served column lowered by the server heals nothing', () => {
+    // MUTATION: reading the served column (1 < 2) lists a community whose signed revision is current.
+    answer.records = [row('community', null, 1), row('roles'), row('salon', S1), row('salon', S2)];
+    signed = { community: 2 };
+    expect(healCandidateScopes(WS, answer, openedOf(answer))).toEqual([]);
+  });
+
+  it('leaves a record this device could not open alone', () => {
+    answer.records = [row('community', null, 1), row('roles'), row('salon', S1), row('salon', S2)];
+    expect(healCandidateScopes(WS, answer, null)).toEqual([]);
+  });
+
   it('a fully sealed community has nothing missing', () => {
     answer.records = [row('community'), row('roles'), row('salon', S1), row('salon', S2)];
-    expect(healCandidateScopes(WS, answer)).toEqual([]);
+    expect(healCandidateScopes(WS, answer, openedOf(answer))).toEqual([]);
   });
 });
 
@@ -231,7 +269,14 @@ describe('the heal', () => {
 
   it('skips a stale scope that an authored write brought current while the plaintext was read', async () => {
     answer.records = [row('community', null, 1), row('roles'), row('salon', S1), row('salon', S2)];
-    afterAnswer = { ...answer, records: [row('community', null, 2), ...answer.records.slice(1)] };
+    // An authored write seals under a NEW session, so the record the second read serves is another one.
+    afterAnswer = {
+      ...answer,
+      records: [
+        { ...(row('community', null, 2) as object), sessionId: 's-community-2' } as never,
+        ...answer.records.slice(1),
+      ],
+    };
     const report = await healCommunityState(WS, deps());
     expect(written).toEqual([]);
     expect(report).toEqual({ missing: 1, sealed: 0, skipped: 1, stoppedBecause: null });
