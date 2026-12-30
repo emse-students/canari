@@ -75,6 +75,14 @@ import {
   type NameStatementOutcome,
   type OwnNameStatement,
 } from './groupName';
+import {
+  GROUP_IMAGE_REFUSAL_TEXT,
+  groupImageFramePayload,
+  readGroupImageFrame,
+  restatedGroupImage,
+  type DatedGroupImage,
+  type GroupImageRef,
+} from './groupImage';
 import { conversationRowWritesSettled } from './conversationRowWrites';
 import { announceGroupRemoved } from './groupFollowers';
 import { mlsGestureHost } from '$lib/mls-client/mlsGestureHost';
@@ -614,40 +622,64 @@ export function nameAnswerSender(
     });
 }
 
+/** An encrypted group picture the device has uploaded: its id and the key material that opens it. */
+export type SealedGroupPicture = { mediaId: string; ref: GroupImageRef };
+
 /**
- * Sets the group avatar on the server, then broadcasts a "groupImageChanged" system message to all
- * members so their UIs update, and writes this device's own notice under the frame's id. Pass
- * mediaId=null to remove the photo.
+ * Sets the group picture: tells the server the id (an encrypted attachment this device uploaded,
+ * which the server never opens), then broadcasts a `groupImageChanged` frame carrying the id AND the
+ * key material inside the MLS content, and writes this device's own notice under the frame's id.
+ * Pass `picture: null` to remove the photo.
+ *
+ * THE FRAME IS THE ONLY CARRIER OF THE KEY, so unlike the public picture it replaced (whose members
+ * could read the id from the server's list) a frame that is not delivered is a picture nobody else
+ * can open: the failure is THROWN, so the person is told and picks it again. The server row it
+ * leaves is an id no member can use, replaced by the next attempt.
+ *
+ * @returns the statement dating the picture on THIS device (the server's acceptance of the frame,
+ *   bounded like every member's), or `null` when the answer named no time - the row is then left
+ *   undated, as the group name is, and the caller still shows it.
  */
 export async function setGroupImageAndBroadcast(params: {
   mlsService: IMlsService;
   groupId: string;
-  mediaId: string | null;
+  picture: SealedGroupPicture | null;
   userId: string;
   deviceKeyB64: string;
   /** Where this device writes its own copy of the notice. */
   ownNotice: Omit<OwnNotice, 'actor'>;
-}) {
-  const { mlsService, groupId, mediaId, userId, deviceKeyB64, ownNotice } = params;
-  await mlsService.setGroupImage(groupId, mediaId);
-
-  // Broadcast the photo change - best-effort: the change is already committed to
-  // the server; if the MLS message fails, peers will still see the new photo when
-  // they next fetch group metadata via getUserGroups.
+}): Promise<DatedGroupImage | null> {
+  const { mlsService, groupId, picture, userId, deviceKeyB64, ownNotice } = params;
+  const short = groupId.slice(0, 8);
+  console.debug(
+    `[GROUP_IMAGE] ${picture ? 'setting' : 'removing'} the picture of ${short}… (${picture ? 'sealed' : 'none'})`
+  );
+  await mlsService.setGroupImage(groupId, picture?.mediaId ?? null, { sealed: picture !== null });
+  const payload = groupImageFramePayload(picture);
+  let sent: SentNotice;
   try {
-    await sendVisibleNotice(
-      mlsService,
-      groupId,
-      'groupImageChanged',
-      { imageMediaId: mediaId },
-      { ...ownNotice, actor: userId }
-    );
-  } catch (e) {
-    console.warn(
-      `[GROUP] groupImageChanged notice for ${groupId.slice(0, 8)}… NOT delivered - the photo stands, the members read it from the group metadata: ${String(e).slice(0, 120)}`
-    );
+    sent = await sendVisibleNotice(mlsService, groupId, 'groupImageChanged', payload, {
+      ...ownNotice,
+      actor: userId,
+    });
+  } finally {
+    // Whatever the send did to the ratchet is checkpointed, delivered or not.
+    await persistMlsStateAfterMutation(mlsService, userId, deviceKeyB64);
   }
-  await persistMlsStateAfterMutation(mlsService, userId, deviceKeyB64);
+  if (sent.receivedAt === null) {
+    console.error(
+      `[GROUP_IMAGE] the picture frame of ${short}… was delivered but the server answered no receive time - this device keeps it undated, as the members' bound would refuse a guess`
+    );
+    return null;
+  }
+  const own = readGroupImageFrame(payload, sent.receivedAt, sent.sentAt);
+  if ('refused' in own) {
+    console.error(
+      `[GROUP_IMAGE] own picture frame of ${short}… refused by the receivers' own check - ${GROUP_IMAGE_REFUSAL_TEXT[own.refused]}: no member dates the picture by it, so neither does this device`
+    );
+    return null;
+  }
+  return own.kept;
 }
 
 /**
@@ -1276,6 +1308,9 @@ function bundleContent(
     // `groupRenamed` frame was never sent it (`groupName.ts`). An older reader ignores the field
     // and keeps reading the server's list.
     ...(join && state?.groupName ? { groupName: state.groupName } : {}),
+    // The group's dated picture rides the join push the same way, key material included: it is the
+    // only route by which a member admitted after the last picture frame learns an encrypted one.
+    ...(join && state?.groupImage ? { groupImage: state.groupImage } : {}),
   };
 }
 
@@ -1363,6 +1398,12 @@ type ConversationHistoryState = {
    * newcomer by the join push. Absent while no frame has dated it.
    */
   groupName?: DatedGroupName;
+  /**
+   * The group's picture as an MLS frame dated it on this device (`Conversation.imageAt`), with the key
+   * material of an encrypted one, restated to a newcomer by the join push (`groupImage.ts`). Absent
+   * while no frame has dated it.
+   */
+  groupImage?: ReturnType<typeof restatedGroupImage>;
 };
 
 /**
@@ -1387,6 +1428,7 @@ async function storedConversationState(
     const nicknames = nicknameEntries(groupId);
     // On the row, beside the name it dates - only a group row ever carries one.
     const groupName = row ? restatedGroupName(row) : undefined;
+    const groupImage = row ? restatedGroupImage(row) : undefined;
     return {
       readWatermarks: row?.readWatermarks,
       serverReadWatermarks: row?.serverReadWatermarks,
@@ -1394,6 +1436,7 @@ async function storedConversationState(
       ...(pins.length > 0 ? { pins } : {}),
       ...(nicknames.length > 0 ? { nicknames } : {}),
       ...(groupName ? { groupName } : {}),
+      ...(groupImage ? { groupImage } : {}),
     };
   } catch (e) {
     // The empty state is deliberate (see the docstring) but it must not be SILENT: an unreadable row

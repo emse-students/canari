@@ -6953,8 +6953,12 @@ export abstract class BaseMlsService implements IMlsService {
     }
   }
 
-  async setGroupImage(groupId: string, mediaId: string | null): Promise<void> {
-    return this.delivery.setGroupImage(groupId, mediaId);
+  async setGroupImage(
+    groupId: string,
+    mediaId: string | null,
+    options?: { sealed?: boolean }
+  ): Promise<void> {
+    return this.delivery.setGroupImage(groupId, mediaId, options);
   }
 
   async deleteGroupOnServer(

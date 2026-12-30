@@ -197,7 +197,13 @@
     noteSalonCommunities,
   } from '$lib/utils/users/conversationNicknames.svelte';
   import { resolveCallPeers } from '$lib/utils/chat/callPeers';
-  import { heldGroupPictures, publishGroupPictures } from '$lib/sharing/groupPicturesNative';
+  import {
+    cacheSealedGroupPictures,
+    heldGroupPictures,
+    publishGroupPictures,
+    sealedGroupPictures,
+  } from '$lib/sharing/groupPicturesNative';
+  import { forgetGroupImageRefs, syncGroupImageRefs } from '$lib/utils/chat/groupImageRefs.svelte';
   import {
     heldGroupNames,
     heldGroupStandings,
@@ -920,7 +926,33 @@
     const key = groupPicturesKey;
     if (!key) return;
     const pictures = JSON.parse(key) as Record<string, string>;
-    untrack(() => void publishGroupPictures(pictures));
+    untrack(
+      () =>
+        // The bytes of an ENCRYPTED picture first, so the first push after the statement finds it.
+        void cacheSealedGroupPictures(sealedGroupPictures(globalConvs.conversations)).then(() =>
+          publishGroupPictures(pictures)
+        )
+    );
+  });
+  // THE KEY OF AN ENCRYPTED GROUP PICTURE LIVES ON THE ROW, and the avatars read it from a registry
+  // (`groupImageRefs.svelte.ts`): the registry is restated from the rows whenever one of them
+  // changes, so a picture restored at boot, or stated by another tab, is readable. A TEXT key, so a
+  // message that changes no picture never re-runs the effect.
+  const groupImageRefsKey = $derived(
+    globalSession.isLoggedIn && globalSession.userId
+      ? JSON.stringify(
+          [...globalConvs.conversations.values()]
+            .filter((c) => c.imageRef && c.imageMediaId)
+            .map((c) => [c.imageMediaId, c.imageRef])
+        )
+      : ''
+  );
+  $effect(() => {
+    if (!groupImageRefsKey) {
+      untrack(() => forgetGroupImageRefs());
+      return;
+    }
+    untrack(() => syncGroupImageRefs(globalConvs.conversations.values()));
   });
   let pinLoading = $state(false);
   /** The PIN typed on the gate, bound to `PinModal` so a refusal can empty it (`refusePinAttempt`). */

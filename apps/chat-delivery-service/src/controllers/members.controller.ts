@@ -84,6 +84,7 @@ import { GroupMembershipInterval } from '../entities/group-membership-interval.e
 import { RefusalCode, refusalBody } from '../utils/refusal-codes';
 import { RouteParams } from '../common/route-params';
 import { servedConversationName } from '../utils/sealed-group-name';
+import { servedGroupImageMediaId } from '../utils/served-group-image';
 import { IsString, Matches } from 'class-validator';
 import { acknowledgeEndedFeed, readEndedFeed, type EndedFeed } from '../utils/group-endings';
 
@@ -537,7 +538,7 @@ export class MembersController {
       // Admit, Welcome or welcome request reaches a device that has not stated the capability, and a
       // delete without `?kind=self` is refused (`utils/self-conversation.ts`).
       kind: g.kind,
-      imageMediaId: g.imageMediaId ?? null,
+      imageMediaId: servedGroupImageMediaId(g),
       deletedAt: g.deletedAt ?? null,
       createdAt: g.createdAt ?? null,
       // THE NEWEST VISIBLE FRAME'S RECEIVE TIME (migration 057): what orders the conversation list

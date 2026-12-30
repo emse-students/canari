@@ -1774,6 +1774,10 @@ export async function discoverMissingGroups(params: {
     if (!g.isGroup) continue;
     const convo = conversations.get(g.groupId);
     if (!convo) continue;
+    // A PICTURE A FRAME STATED IS NOT THE LIST'S TO CORRECT: the server names no encrypted picture, so
+    // its list says null for a group whose members hold one, and would wipe it on every sweep. Only a
+    // row no frame dated, and holding no encrypted picture of its own, follows the list (`groupImage.ts`).
+    if (convo.imageAt !== undefined || convo.imageRef) continue;
     const nextImage = g.imageMediaId ?? null;
     if ((convo.imageMediaId ?? null) !== nextImage) {
       conversations.set(g.groupId, { ...convo, imageMediaId: nextImage });

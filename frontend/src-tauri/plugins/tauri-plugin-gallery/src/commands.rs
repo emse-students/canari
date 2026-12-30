@@ -736,6 +736,33 @@ pub(crate) async fn publish_group_pictures<R: Runtime>(
     }
 }
 
+/// Hands the notification path the DECRYPTED picture of an encrypted group (owner, 2026-12-30): the
+/// push path posts with the app closed and holds no key, so the page, which does, writes the bytes
+/// into the same file cache a public picture is fetched into, under the same media id. Android only
+/// keeps it; iOS draws no group image in its notifications and answers without keeping it.
+#[command]
+pub(crate) async fn cache_group_picture<R: Runtime>(
+    app: AppHandle<R>,
+    media_id: String,
+    data: String,
+) -> crate::Result<u32> {
+    log::debug!(
+        "[gallery] cache_group_picture: {} base64 chars",
+        data.len()
+    );
+    #[cfg(mobile)]
+    {
+        app.gallery()
+            .cache_group_picture(media_id, data)
+            .map(|o| o.held)
+    }
+    #[cfg(not(mobile))]
+    {
+        let _ = (app, media_id, data);
+        Err(crate::Error::Unsupported)
+    }
+}
+
 /// The camera permission as the OS holds it, answered without asking the member (Android only; the
 /// WebView cannot tell a refused permission from a busy camera).
 #[command]

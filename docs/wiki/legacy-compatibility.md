@@ -83,6 +83,10 @@ measured backfill.
 | The `X-Canari-Client-Version` floor of `/api/lives`, the `join-ask-1` gate, the send ledger's no-epoch parse, the plaintext native cache reader, the device-notice marker, the `klipy_cid` drop | floor (older state on a device) | **KEPT**: they touch MLS state, native code, the lives rig or data at rest on a device, which a floor does not retire; each stays regardless, as the `1.6.6` pass already ruled |
 | A group invite link with no name in its fragment, the carte directory line with no roster, a `notepad` row, live segments, the historical Lydia account, the old-format salon rows | step 3 of sealed names, a roster backfill, a drain count, rows | **KEPT**: conditions beyond the floor, or a shape at rest |
 
+### A group picture set by a client older than the sealed pictures stays public (2026-12-30, removal at the floor carrying the reader)
+
+A group picture is encrypted from `1.12.6` ([sealed group pictures](protocols/sealed-group-pictures.md)). Floor `1.12.4` clients cannot open one, so a group whose picture predates the change, or was set by an older client (`imageSealed` false), keeps being served on the public route with the public pin, and an older client's public write is still accepted. **Removal:** once `minClientVersion` passes the release carrying the reader, delete the public setter branch (`setGroupImage` without `sealed`), keep serving existing public pictures until each group re-sets its picture, and drop the `imageSealed` column only after no public picture remains. Not to be done early.
+
 ### The feed address forwards a search link to `/search` (2026-12-08)
 
 **Shim:** `frontend/src/routes/posts/+page.ts` `load` forwards `/posts?q=<words>` (the URL the SEO

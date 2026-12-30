@@ -388,6 +388,48 @@ describe('discoverMissingGroups orphan cleanup', () => {
     expect(said.join('\n')).not.toContain('Les ROOTz');
   });
 
+  it('never wipes an ENCRYPTED picture a frame stated: the server names none, so its list says null', async () => {
+    // The group picture is sealed (groupImage.ts): the list carries no id for it, and used to be the
+    // authority on the picture - a sweep would have erased it on every connection.
+    const REF = { key: 'a'.repeat(64), iv: 'b'.repeat(24), mimeType: 'image/jpeg', size: 10 };
+    const conversations = new Map<string, Conversation>([
+      [
+        'g1',
+        {
+          id: 'g1',
+          contactName: 'g1',
+          name: 'Les ROOTz',
+          messages: [],
+          lifecycle: 'active',
+          mlsStateHex: null,
+          conversationType: 'group',
+          imageMediaId: 'sealed-1',
+          imageRef: REF,
+          imageAt: 1_700_000_000_000,
+        },
+      ],
+    ]);
+    const saveConversation = vi.fn().mockResolvedValue(undefined);
+
+    await discoverMissingGroups({
+      mlsService: makeMls({
+        getUserGroups: vi
+          .fn()
+          .mockResolvedValue([{ groupId: 'g1', name: '', isGroup: true, imageMediaId: null }]),
+        getLocalGroups: vi.fn().mockReturnValue(['g1']),
+      }),
+      userId: 'user-a',
+      deviceKeyB64: '1234',
+      addMessageToChat: vi.fn().mockResolvedValue(undefined),
+      conversations,
+      deleteConversation: vi.fn().mockResolvedValue(undefined),
+      saveConversation,
+      log: vi.fn(),
+    });
+
+    expect(conversations.get('g1')).toMatchObject({ imageMediaId: 'sealed-1', imageRef: REF });
+  });
+
   // CONTROL: a name that already agrees with the server must move nothing and say nothing. Without
   // this, widening the repair to every active group (rather than only the missing ones) could log
   // once per group per sweep - noise that would train its reader to skip the line above.

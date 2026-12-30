@@ -53,6 +53,14 @@ export class Group {
   imageMediaId?: string | null;
 
   /**
+   * True when {@link imageMediaId} names an ENCRYPTED attachment (the key travels in an MLS frame,
+   * never here); false for a public image an older client set, which stays served until the client
+   * floor carries the reader (migration 248, `docs/wiki/protocols/sealed-group-pictures.md`).
+   */
+  @Column({ type: 'boolean', default: false })
+  imageSealed?: boolean;
+
+  /**
    * The account that created this group - the authenticated `x-user-id` of `POST mls/groups` in
    * canonical form, never a body field. The creation bootstrap enrols the group's recorded creator
    * (`createdBy`) and nobody else; a group with no recorded creator is bootstrapped by nobody

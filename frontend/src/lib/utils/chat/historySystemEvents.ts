@@ -26,6 +26,8 @@ import {
   reportOutrankedStatement,
   reportRenameRefusal,
 } from '$lib/utils/chat/groupName';
+import { applyGroupImageFrame, GROUP_IMAGE_REFUSAL_TEXT } from '$lib/utils/chat/groupImage';
+import { rememberGroupImageRef } from '$lib/utils/chat/groupImageRefs.svelte';
 import { boundedByVerifiedSentAt, withVettedBundleServerTimes } from '$lib/utils/chat/messageTime';
 import { applyReaction } from '$lib/utils/chat/messageReactions';
 import { editSupersedes } from '$lib/utils/chat/editPrecedence';
@@ -382,9 +384,29 @@ export async function applyReplaySystemEvent(ctx: ReplaySystemEventCtx): Promise
     } else if (parsed.system.event === 'memberRemoved' && data.targetUser) {
       systemContent = visibleNoticeContentKnown('memberRemoved', data, senderNorm);
     } else if (parsed.system.event === 'groupImageChanged') {
-      // The notice only, which the replay never drew while the live path always did - so a device
-      // that met this frame only in the archive held one row fewer than every other member. The
-      // photo itself is the group metadata's, read fresh from the server, never from an old frame.
+      // The live handler's rule (`groupImage.ts`): the picture is dated by the archive row's server
+      // time and applied only when newer than the one held, so a page of old statements replayed after
+      // a live one walks nothing back - and a device that met an ENCRYPTED picture only here still
+      // learns its key. The notice is drawn either way, as live.
+      const convo = getConversation(contactName);
+      const outcome = convo
+        ? applyGroupImageFrame(
+            convo,
+            data,
+            parseServerTimestampMs(msg.timestamp),
+            appMessageSentAtMs(parsed.sentAt)
+          )
+        : null;
+      if (outcome && 'row' in outcome) {
+        setConversation(contactName, outcome.row);
+        if (outcome.row.imageMediaId && outcome.row.imageRef) {
+          rememberGroupImageRef(outcome.row.imageMediaId, outcome.row.imageRef);
+        }
+      } else if (outcome && 'refused' in outcome) {
+        console.error(
+          `[GROUP_IMAGE] REFUSED a replayed photo statement in ${conversationId.slice(0, 8)}…: ${GROUP_IMAGE_REFUSAL_TEXT[outcome.refused]}`
+        );
+      }
       systemContent = visibleNoticeContentKnown('groupImageChanged', data, senderNorm);
     } else if (parsed.system.event === 'memberLeft' && data.userId) {
       // The same cross-check the live handler makes, for the same reason and with the same verdict:

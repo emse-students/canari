@@ -34,9 +34,12 @@ import { MlsGroupInfo } from '../entities/mls-group-info.entity';
 import { HeaderAuthGuard } from '../guards/header-auth.guard';
 import { tombstoneGroups, tombstoneGroupsIf, totalGroupOwnedRows } from '../utils/group-purge';
 import {
+  keepSealedImage,
+  ownsSealedImage,
   pinGroupAvatar,
   queueAvatarRelease,
   releaseAvatarPin,
+  releaseSealedImage,
   writeGroupImageBounded,
 } from '../utils/group-avatar-media';
 import {
@@ -56,6 +59,7 @@ import {
 } from '../utils/sanitize';
 import { MessagingService } from '../services/messaging.service';
 import { creationStatesAGroupName, servedConversationName } from '../utils/sealed-group-name';
+import { servedGroupImageMediaId } from '../utils/served-group-image';
 import { RouteParams } from '../common/route-params';
 import { CreateGroupBodyDto, SetGroupImageBodyDto } from './groups-bodies.dto';
 
@@ -86,7 +90,15 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
  */
 function visibleGroupRow(g: Group, baseEpoch: number | null) {
   const { createdBy: _createdBy, ...visible } = g;
-  return { ...visible, name: servedConversationName(g), groupId: g.id, baseEpoch };
+  return {
+    ...visible,
+    // A SEALED picture is named to nobody: its id is useless without the key a member holds, and an
+    // older client would draw it as a public image and fail (`servedGroupImageMediaId`).
+    imageMediaId: servedGroupImageMediaId(g),
+    name: servedConversationName(g),
+    groupId: g.id,
+    baseEpoch,
+  };
 }
 
 /**
@@ -665,10 +677,15 @@ export class GroupsController {
     if (mediaId !== null && !/^[a-zA-Z0-9_-]{1,128}$/.test(mediaId)) {
       throw new BadRequestException('Invalid mediaId format');
     }
+    // A removal is one act whatever the picture was; only a SET says which kind it is.
+    const sealed = mediaId !== null && body?.sealed === true;
     const previous = await this.groupRepo.findOne({
-      select: { id: true, imageMediaId: true },
+      select: { id: true, imageMediaId: true, imageSealed: true },
       where: { id: safeGroupId },
     });
+    if (sealed) {
+      return this.setSealedGroupImage(safeGroupId, mediaId, previous ?? null, headerUserId);
+    }
     // A picture is only ever a picture THE CALLER uploaded (or the one this group already shows):
     // an id is not a secret, and a group that stores someone else's image would later release it.
     //
@@ -690,7 +707,10 @@ export class GroupsController {
       if (isNewImage) {
         await writeGroupImageBounded(this.groupRepo.manager, safeGroupId, mediaId, pinStartedAt);
       } else {
-        await this.groupRepo.update({ id: safeGroupId }, { imageMediaId: mediaId });
+        await this.groupRepo.update(
+          { id: safeGroupId },
+          { imageMediaId: mediaId, imageSealed: false }
+        );
       }
     } catch (err) {
       if (isNewImage) await this.releasePinQuietly(mediaId, pinToken!);
@@ -709,7 +729,7 @@ export class GroupsController {
       try {
         outcome = await releaseAvatarPin(mediaId, pinToken!);
       } catch (err) {
-        await this.revertQuietly(safeGroupId, mediaId, previousId);
+        await this.revertQuietly(safeGroupId, mediaId, previousId, previous?.imageSealed === true);
         throw err;
       }
       if (outcome !== 'held') {
@@ -722,13 +742,56 @@ export class GroupsController {
             `[SET_GROUP_IMAGE] DEFECT group=${safeGroupId} the pin of ${mediaId} was gone from a live object before its writer released it (a timeout bound broke), the change is taken back`
           );
         }
-        await this.revertQuietly(safeGroupId, mediaId, previousId);
+        await this.revertQuietly(safeGroupId, mediaId, previousId, previous?.imageSealed === true);
         throw new ForbiddenException('That image is not yours to use');
       }
     }
-    // The replaced (or removed) avatar goes to the delete QUEUE, after the change committed. This
-    // service never deletes: the queue's drain reads every reference and decides.
-    await queueAvatarRelease(previous?.imageMediaId, mediaId);
+    await this.releasePrevious(previous ?? null, mediaId);
+    return { status: 'updated', imageMediaId: mediaId };
+  }
+
+  /**
+   * The replaced (or removed) picture goes to its OWN release, after the change committed: a public
+   * one to social-service's delete QUEUE (this service never deletes: the queue's drain reads every
+   * reference and decides), a sealed one back to the idle clock ({@link releaseSealedImage}).
+   */
+  private async releasePrevious(
+    previous: { imageMediaId?: string | null; imageSealed?: boolean } | null,
+    next: string | null
+  ): Promise<void> {
+    if (previous?.imageSealed === true) {
+      await releaseSealedImage(previous.imageMediaId, next);
+    } else {
+      await queueAvatarRelease(previous?.imageMediaId, next);
+    }
+  }
+
+  /**
+   * SETS A SEALED PICTURE (2026-12-30): an encrypted attachment the caller uploaded, its key held by
+   * the members alone. The server checks the caller uploaded it, classes it `archive` BEFORE the row
+   * (so no idle sweep takes a picture a group shows), then writes the row; it never sees a key.
+   * Nothing is pinned: a private object is not touched by the public delete queue, and an upload no
+   * row ever names is on the idle clock until it is classed.
+   */
+  private async setSealedGroupImage(
+    groupId: string,
+    mediaId: string,
+    previous: { imageMediaId?: string | null; imageSealed?: boolean } | null,
+    userId: string | undefined
+  ) {
+    this.logger.log(`[SET_GROUP_IMAGE] group=${groupId} sealed mediaId=${mediaId}`);
+    const unchanged = previous?.imageSealed === true && previous.imageMediaId === mediaId;
+    if (!unchanged) {
+      if (!userId || !(await ownsSealedImage(userId, mediaId))) {
+        this.logger.warn(
+          `[SET_GROUP_IMAGE] group=${groupId} refused: ${mediaId} was not uploaded by the caller`
+        );
+        throw new ForbiddenException('That image is not yours to use');
+      }
+      await keepSealedImage(mediaId);
+    }
+    await this.groupRepo.update({ id: groupId }, { imageMediaId: mediaId, imageSealed: true });
+    await this.releasePrevious(previous, mediaId);
     return { status: 'updated', imageMediaId: mediaId };
   }
 
@@ -749,10 +812,11 @@ export class GroupsController {
   private async revertQuietly(
     groupId: string,
     written: string,
-    previous: string | null
+    previous: string | null,
+    previousSealed: boolean
   ): Promise<void> {
     try {
-      await this.revertGroupImage(groupId, written, previous);
+      await this.revertGroupImage(groupId, written, previous, previousSealed);
     } catch (err) {
       this.logger.error(
         `[SET_GROUP_IMAGE] group=${groupId} the revert of ${written} FAILED, the row still names it: ${
@@ -766,11 +830,12 @@ export class GroupsController {
   private async revertGroupImage(
     groupId: string,
     written: string,
-    previous: string | null
+    previous: string | null,
+    previousSealed: boolean
   ): Promise<void> {
     const res = await this.groupRepo.update(
       { id: groupId, imageMediaId: written },
-      { imageMediaId: previous }
+      { imageMediaId: previous, imageSealed: previousSealed }
     );
     this.logger.warn(
       `[SET_GROUP_IMAGE] group=${groupId} reverted ${written} -> ${previous ?? 'null'} (rows=${res?.affected ?? '?'})`

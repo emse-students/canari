@@ -3303,11 +3303,17 @@ export class MlsDeliveryApi {
    * Sets or clears (mediaId=null) the group's avatar on the server. Throws on non-2xx, and
    * `NotFromApiError` on a 2xx that is not the API's (`{ status: 'updated', imageMediaId }`).
    */
-  async setGroupImage(groupId: string, mediaId: string | null): Promise<void> {
+  async setGroupImage(
+    groupId: string,
+    mediaId: string | null,
+    options?: { sealed?: boolean }
+  ): Promise<void> {
     const res = await this.f(`${this.historyUrl}/api/mls/groups/${groupId}/image`, {
       method: 'PATCH',
       headers: await this.auth({ 'Content-Type': 'application/json' }),
-      body: JSON.stringify({ mediaId }),
+      body: JSON.stringify(
+        options?.sealed && mediaId !== null ? { mediaId, sealed: true } : { mediaId }
+      ),
     });
     if (!res.ok) throw await refusalFromResponse(res, 'setGroupImage failed');
     assertAnsweredByApi(res, `PATCH /api/mls/groups/image (group ${groupId.slice(0, 8)})`);

@@ -11,7 +11,12 @@
 
 <script lang="ts">
   import { Users } from '@lucide/svelte';
-  import { publicMediaSrc } from '$lib/utils/apiUrl';
+  import { mediaUrl, publicMediaSrc } from '$lib/utils/apiUrl';
+  import {
+    acquireDecryptedMediaBlobUrl,
+    releaseDecryptedMediaBlobUrl,
+  } from '$lib/utils/mediaBlobCache';
+  import { groupImageRefOf, mediaRefOfGroupImage } from '$lib/utils/chat/groupImageRefs.svelte';
   import { getInitials } from '$lib/utils/avatar';
   import AvatarPlaceholder from '$lib/components/shared/AvatarPlaceholder.svelte';
   import { m } from '$lib/paraglide/messages';
@@ -23,7 +28,11 @@
   interface Props {
     /** Stable id of the conversation, group or community: seeds the placeholder colour, never the name. */
     id: string;
-    /** Media-service ID of the avatar image. When absent, falls back to icon/initials. */
+    /**
+     * Media-service ID of the avatar image. When absent, falls back to icon/initials. An id whose key
+     * material the session holds (`groupImageRefs`) is an ENCRYPTED picture, opened through the
+     * attachment path; any other is a public one an older client set.
+     */
     imageMediaId?: string | null;
     /** Display name used for initials fallback. */
     name?: string;
@@ -58,7 +67,43 @@
    */
   let near = $state(false);
 
-  const imageSrc = $derived(imageMediaId ? publicMediaSrc(imageMediaId) : null);
+  /** The key material of an encrypted picture, once the frame that stated it was read. Reactive. */
+  const sealedRef = $derived(imageMediaId ? groupImageRefOf(imageMediaId) : undefined);
+  /** The decrypted blob URL of an encrypted picture, once it is open. */
+  let sealedSrc = $state<string | null>(null);
+  const imageSrc = $derived(
+    imageMediaId ? (sealedRef ? sealedSrc : publicMediaSrc(imageMediaId)) : null
+  );
+
+  // An encrypted picture is opened once the avatar is near the screen, through the shared attachment
+  // path (cached ciphertext, one decrypt per object, a blob URL held while this avatar shows it).
+  $effect(() => {
+    if (!imageMediaId || !sealedRef || !near) return;
+    const ref = mediaRefOfGroupImage(imageMediaId, sealedRef);
+    const controller = new AbortController();
+    let held = false;
+    void acquireDecryptedMediaBlobUrl(ref, mediaUrl(), controller.signal, 'background')
+      .then((url) => {
+        if (controller.signal.aborted) {
+          releaseDecryptedMediaBlobUrl(ref);
+          return;
+        }
+        held = true;
+        sealedSrc = url;
+      })
+      .catch((e: unknown) => {
+        if (controller.signal.aborted) return;
+        console.warn(
+          `[group-avatar] the encrypted picture ${imageMediaId.slice(0, 8)} could not be opened: ${String(e).slice(0, 120)}`
+        );
+        loadFailed = true;
+      });
+    return () => {
+      controller.abort();
+      sealedSrc = null;
+      if (held) releaseDecryptedMediaBlobUrl(ref);
+    };
+  });
 
   const sizeClasses = $derived(
     fill
@@ -96,6 +141,7 @@
 
   $effect(() => {
     void imageMediaId;
+    void sealedRef;
     loadFailed = false;
   });
 </script>
@@ -116,7 +162,7 @@
     class="relative block shrink-0 {sizeClasses}"
     data-unnamed-group-faces
     title={name}
-    use:nearViewportWhen={imageSrc ? () => (near = true) : undefined}
+    use:nearViewportWhen={imageMediaId ? () => (near = true) : undefined}
   >
     {#each faceIds as faceId, i (faceId)}
       <span
@@ -136,7 +182,7 @@
       {initials}
       class="{shapeClasses} shrink-0 shadow-sm {sizeClasses}"
       title={name}
-      onnear={imageSrc ? () => (near = true) : undefined}
+      onnear={imageMediaId ? () => (near = true) : undefined}
     />
   {:else}
     <AvatarPlaceholder

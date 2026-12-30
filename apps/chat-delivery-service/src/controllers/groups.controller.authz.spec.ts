@@ -79,6 +79,7 @@ function makeTables() {
       return tables.groups.find(match<GroupRow>(where)) ?? null;
     }),
     update: jest.fn().mockResolvedValue({ affected: 1 }),
+    find: jest.fn().mockResolvedValue([]),
     manager: {
       transaction: jest.fn(),
       getRepository: jest.fn(),
@@ -187,7 +188,7 @@ describe('the group routes enforce membership', () => {
   describe.each(ROUTES)('$name', ({ handler, call, wrote }) => {
     it('is carried out for an admitted member', async () => {
       // The delete's sweep is measured by `groupEnds.onePolicy.spec.ts`; here it only has to run.
-      t.groupRepo.manager.transaction.mockResolvedValue({});
+      t.groupRepo.manager.transaction.mockResolvedValue({ counts: {}, sealedImages: [] });
 
       await expect(call(groups, MEMBER)).resolves.toBeDefined();
       expect(wrote()).toBe(true);
@@ -435,7 +436,7 @@ describe('the group routes enforce membership', () => {
     });
 
     it('its member stating ?kind=self ends it', async () => {
-      t.groupRepo.manager.transaction.mockResolvedValue({});
+      t.groupRepo.manager.transaction.mockResolvedValue({ counts: {}, sealedImages: [] });
       await expect(groups.deleteGroup(GROUP, MEMBER, 'self')).resolves.toEqual({
         status: 'deleted',
       });
@@ -467,7 +468,7 @@ describe('the group routes enforce membership', () => {
   it('refuses a photo the caller did not upload: no write, nothing queued', async () => {
     (avatarMedia.queueAvatarRelease as jest.Mock).mockClear();
     (avatarMedia.pinGroupAvatar as jest.Mock).mockResolvedValueOnce(false);
-    t.groupRepo.manager.transaction.mockResolvedValue({});
+    t.groupRepo.manager.transaction.mockResolvedValue({ counts: {}, sealedImages: [] });
 
     await expect(
       groups.setGroupImage(GROUP, { mediaId: 'media-9' }, MEMBER)
@@ -507,7 +508,7 @@ describe('the group routes enforce membership', () => {
     ).rejects.toBeInstanceOf(ForbiddenException);
     expect(t.groupRepo.update).toHaveBeenLastCalledWith(
       { id: GROUP, imageMediaId: 'media-3' },
-      { imageMediaId: null }
+      { imageMediaId: null, imageSealed: false }
     );
   });
 
@@ -520,7 +521,7 @@ describe('the group routes enforce membership', () => {
     );
     expect(t.groupRepo.update).toHaveBeenLastCalledWith(
       { id: GROUP, imageMediaId: 'media-4' },
-      { imageMediaId: null }
+      { imageMediaId: null, imageSealed: false }
     );
   });
 
@@ -534,7 +535,7 @@ describe('the group routes enforce membership', () => {
   });
 
   it('a group that is no key-distribution group keeps "any admitted member" for both routes', async () => {
-    t.groupRepo.manager.transaction.mockResolvedValue({});
+    t.groupRepo.manager.transaction.mockResolvedValue({ counts: {}, sealedImages: [] });
 
     await expect(groups.setGroupImage(GROUP, { mediaId: null }, MEMBER)).resolves.toBeDefined();
     await expect(groups.deleteGroup(GROUP, MEMBER)).resolves.toBeDefined();

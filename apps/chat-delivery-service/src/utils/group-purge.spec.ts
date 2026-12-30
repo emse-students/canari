@@ -252,10 +252,15 @@ describe('the sealed-before-admission skip keys and the group sweep', () => {
 });
 
 describe('tombstoneGroups and the group avatar', () => {
-  it('clears the avatar column of an ended group, so the delete queue finds it uncited', async () => {
+  /** A transaction whose group repository holds `sealed` as the ended groups' encrypted pictures. */
+  function harness(sealed: Array<{ id: string; imageMediaId: string }>) {
     const updates: Array<Record<string, unknown>> = [];
     const tx = {
-      query: jest.fn().mockResolvedValue([]),
+      query: jest.fn(async (sql: string) =>
+        sql.includes('"imageSealed" = true')
+          ? sealed.map((g) => ({ imageMediaId: g.imageMediaId }))
+          : []
+      ),
       getRepository: (entity: unknown) => ({
         update: jest.fn(async (_where: unknown, patch: Record<string, unknown>) => {
           if (entity === Group) updates.push(patch);
@@ -271,9 +276,34 @@ describe('tombstoneGroups and the group avatar', () => {
       scan: jest.fn().mockResolvedValue(['0', []]),
       del: jest.fn(),
     } as unknown as Redis;
+    return { updates, manager, redis };
+  }
+
+  it('clears the avatar column of an ended group, so the delete queue finds it uncited', async () => {
+    const { updates, manager, redis } = harness([]);
     await tombstoneGroups(manager, redis, ['g1']);
     expect(updates).toHaveLength(1);
     expect(updates[0]).toHaveProperty('imageMediaId', null);
+    expect(updates[0]).toHaveProperty('imageSealed', false);
     expect(updates[0].deletedAt).toBeInstanceOf(Date);
+  });
+
+  it('releases the ENCRYPTED picture of an ended group to the idle clock, after the commit', async () => {
+    const realFetch = global.fetch;
+    process.env.INTERNAL_SECRET = 'purge-secret';
+    const calls: Array<{ url: string; body: Record<string, unknown> }> = [];
+    global.fetch = jest.fn(async (url: string, init: { body: string }) => {
+      calls.push({ url: String(url), body: JSON.parse(init.body) });
+      return { ok: true, status: 200, json: async () => ({ changed: 1 }) };
+    }) as never;
+    try {
+      const { manager, redis } = harness([{ id: 'g1', imageMediaId: 'sealed-pic' }]);
+      await tombstoneGroups(manager, redis, ['g1']);
+      expect(calls).toHaveLength(1);
+      expect(calls[0].url).toContain('media/internal/retention-class');
+      expect(calls[0].body).toEqual({ mediaIds: ['sealed-pic'], retentionClass: 'ephemeral' });
+    } finally {
+      global.fetch = realFetch;
+    }
   });
 });

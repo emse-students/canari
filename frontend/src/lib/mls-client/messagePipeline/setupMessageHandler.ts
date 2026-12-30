@@ -2671,7 +2671,13 @@ const MEMBER_NOTICE_EVENTS: ReadonlySet<string> = new Set([
 
 /** The row of a group re-typed as a DM: what only a group has (avatar, admission wait) is left behind. */
 function withoutGroupOnlyFields(row: Conversation): Conversation {
-  const { imageMediaId: _image, awaitingAdmission: _awaiting, ...kept } = row;
+  const {
+    imageMediaId: _image,
+    imageRef: _imageRef,
+    imageAt: _imageAt,
+    awaitingAdmission: _awaiting,
+    ...kept
+  } = row;
   return kept;
 }
 

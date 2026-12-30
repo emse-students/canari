@@ -105,6 +105,22 @@ object GroupPictures {
         }
     }
 
+    /**
+     * Keeps the DECRYPTED picture of an encrypted group in the icon cache, under [mediaId], where
+     * [ShortcutIcons.Source.cached] finds it exactly as a fetched public picture (owner, 2026-12-30:
+     * the page holds the key, the push path never does). Returns whether it was kept (said when not).
+     */
+    fun store(context: Context, mediaId: String, bytes: ByteArray): Boolean {
+        if (mediaId.isEmpty() || bytes.isEmpty()) {
+            Log.w(TAG, "store: refused an empty picture or id (${bytes.size} bytes)")
+            return false
+        }
+        val icons = ShortcutIcons.requireSource("groupPicturesStore") ?: return false
+        val kept = icons.store(context, ShortcutIcons.Avatar(ShortcutIcons.AVATAR_MEDIA, mediaId), bytes)
+        Log.d(TAG, "store: ${bytes.size} bytes, kept=$kept")
+        return kept
+    }
+
     /** Forgets every group picture - at sign-out. */
     @Synchronized
     fun clear(context: Context) {

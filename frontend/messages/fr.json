@@ -5174,6 +5174,7 @@
   "community_join_btn": "Rejoindre la communauté",
   "group_join_page_title": "Rejoindre un groupe",
   "group_rename_failed": "Le groupe n'a pas pu être renommé. Réessaie.",
+  "group_image_failed": "La photo du groupe n'a pas pu être changée. Réessaie.",
   "group_rename_failed_clock": "Le groupe n'a pas pu être renommé : l'heure de cet appareil semble fausse. Vérifie la date et l'heure, puis réessaie.",
   "group_rename_pending": "Le nouveau nom est en route : la connexion ne l'a pas confirmé, il sera renvoyé à la prochaine connexion.",
   "group_join_error_fallback": "Impossible de rejoindre le groupe",

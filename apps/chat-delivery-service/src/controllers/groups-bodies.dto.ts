@@ -29,4 +29,8 @@ export class CreateGroupBodyDto {
 export class SetGroupImageBodyDto {
   @IsOptional()
   mediaId?: string | null;
+
+  /** True when `mediaId` is an encrypted attachment of the caller (the sealed picture, 2026-12-30). */
+  @IsOptional()
+  sealed?: boolean;
 }

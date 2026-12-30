@@ -1,0 +1,113 @@
+// @vitest-environment happy-dom
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { ReactionsByConversation } from '$lib/utils/chat/reactionsByConversation';
+
+vi.mock('$lib/stores/userState.svelte', () => ({ currentUserId: () => 'me' }));
+vi.mock('$lib/users/blocks', () => ({ isBlockedWith: vi.fn(async () => false) }));
+
+import { handleSystemEvent } from './systemMessageHandler';
+import { digestIdentity } from '$lib/utils/chat/historyDigestRendezvous';
+import { forgetHistoryAsks, noteJoinSolicited } from '$lib/utils/chat/historyAddressing';
+import { groupImageRefOf, forgetGroupImageRefs } from '$lib/utils/chat/groupImageRefs.svelte';
+
+/**
+ * THE INVITER'S JOIN PUSH CARRIES THE GROUP'S ENCRYPTED PICTURE (owner, 2026-12-30): the server names
+ * no sealed picture, so a member admitted after the last picture frame learns it, key included, ONLY
+ * from the members - bounded by the push and taken only onto a row no frame has dated, as the name is.
+ */
+const IMAGE = { key: 'e'.repeat(64), iv: 'f'.repeat(24), mimeType: 'image/jpeg', size: 1024 };
+const TO_ME = digestIdentity('me', 'device-me');
+const JOIN_PUSH = {
+  senderNorm: 'inviter',
+  deliveryMeta: {
+    channel: 'live',
+    addressed: true,
+    senderDeviceId: 'inviter-device',
+    queuedCreatedAt: 1_000_000,
+  },
+};
+
+function makeCtx(held: Record<string, unknown> = {}) {
+  const conversations = new Map<string, any>();
+  conversations.set('g1', {
+    id: 'g1',
+    unreadCount: 0,
+    readWatermarks: {},
+    messages: [],
+    name: 'Groupe',
+    conversationType: 'group',
+    ...held,
+  });
+  return {
+    mlsService: {
+      getDeviceId: () => 'device-me',
+      getGroupMemberIdentities: vi.fn(async () => ['me:device-me', 'inviter:inviter-device']),
+    },
+    storage: null,
+    userId: 'me',
+    deviceKey: () => 'device-key',
+    conversations,
+    messageReactions: new ReactionsByConversation(),
+    addMessageToChat: vi.fn(),
+    batchAddMessages: vi.fn(),
+    deleteConversation: vi.fn(),
+    saveConversation: vi.fn().mockResolvedValue(undefined),
+    getSelectedContact: () => null,
+    setSelectedContact: vi.fn(),
+    onReadStateAdvanced: vi.fn(),
+    log: vi.fn(),
+    convo: conversations.get('g1'),
+    convoKey: 'g1',
+    persistMlsStateNow: vi.fn(),
+    ...JOIN_PUSH,
+  };
+}
+
+const push = (ctx: ReturnType<typeof makeCtx>, groupImage: unknown) =>
+  handleSystemEvent(
+    'history_bundle',
+    { messages: [], to: TO_ME, join: true, last: true, groupImage },
+    ctx as any
+  );
+
+describe('history_bundle restates the dated group picture (groupImage.ts)', () => {
+  beforeEach(() => {
+    forgetHistoryAsks();
+    forgetGroupImageRefs();
+    noteJoinSolicited('g1', 'inviter', 1);
+  });
+
+  it("the inviter's join push gives a newcomer the picture AND its key", async () => {
+    const ctx = makeCtx();
+    await push(ctx, { mediaId: 'pic-1', at: 900_000, image: IMAGE });
+    expect(ctx.conversations.get('g1')).toMatchObject({
+      imageMediaId: 'pic-1',
+      imageRef: IMAGE,
+      imageAt: 900_000,
+    });
+    expect(groupImageRefOf('pic-1')).toEqual(IMAGE);
+  });
+
+  it('a date later than the push carrying it is refused at ERROR', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const ctx = makeCtx();
+    await push(ctx, { mediaId: 'pic-1', at: 2_000_000, image: IMAGE });
+    expect(ctx.conversations.get('g1').imageMediaId).toBeUndefined();
+    expect(error.mock.calls.map((c) => String(c[0])).join('\n')).toContain('[GROUP_IMAGE] REFUSED');
+    error.mockRestore();
+  });
+
+  it('never beats a picture a frame already dated here: an inviter cannot change it for the newcomer', async () => {
+    const ctx = makeCtx({ imageMediaId: 'mine', imageRef: IMAGE, imageAt: 800_000 });
+    await push(ctx, { mediaId: 'forged', at: 999_999, image: IMAGE });
+    expect(ctx.conversations.get('g1')).toMatchObject({ imageMediaId: 'mine', imageAt: 800_000 });
+  });
+
+  it('malformed key material in a push is refused, not read as a public id', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const ctx = makeCtx();
+    await push(ctx, { mediaId: 'pic-1', at: 900_000, image: { key: 'x' } });
+    expect(ctx.conversations.get('g1').imageMediaId).toBeUndefined();
+    error.mockRestore();
+  });
+});

@@ -1,0 +1,105 @@
+// @vitest-environment happy-dom
+import { describe, expect, it, vi } from 'vitest';
+
+vi.mock('$lib/utils/users/displayName', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$lib/utils/users/displayName')>()),
+  resolveDisplayNames: async () => (id: string) => id,
+}));
+
+import { createMlsServiceStub } from '$lib/mls-client/test/fixtures/mlsServiceStub';
+import { decodeAppMessage } from '$lib/proto/codec';
+import { setGroupImageAndBroadcast } from './groupActions';
+import { readGroupImageFrame } from './groupImage';
+
+/**
+ * SETTING A GROUP PICTURE (owner, 2026-12-30): an ENCRYPTED attachment. The server learns the id and
+ * that it is sealed; the members learn the id AND the key from one MLS frame, the only carrier of the
+ * key - so a frame that is not delivered is thrown, never swallowed.
+ */
+const GROUP = 'g-pic';
+const PICTURE = {
+  mediaId: 'media-1',
+  ref: { key: '1'.repeat(64), iv: '2'.repeat(24), mimeType: 'image/jpeg', size: 900 },
+};
+const ownNotice = () => ({ contactName: GROUP, addMessageToChat: vi.fn(async () => {}) });
+
+function answering(mls: ReturnType<typeof createMlsServiceStub>, receivedAt: number | null) {
+  vi.mocked(mls.sendMessage).mockImplementation(
+    async () => ({ sealed: new Uint8Array(), receivedAt }) as never
+  );
+  return mls;
+}
+
+function sentPayload(mls: ReturnType<typeof createMlsServiceStub>) {
+  const frame = decodeAppMessage(vi.mocked(mls.sendMessage).mock.calls[0][1] as Uint8Array);
+  return JSON.parse(frame!.system!.data || '{}');
+}
+
+describe('setGroupImageAndBroadcast', () => {
+  it('tells the server the picture is sealed, then sends id AND key inside the frame', async () => {
+    const mls = answering(createMlsServiceStub(), Date.now() + 10);
+    const dated = await setGroupImageAndBroadcast({
+      mlsService: mls,
+      groupId: GROUP,
+      picture: PICTURE,
+      userId: 'alice',
+      deviceKeyB64: 'k',
+      ownNotice: ownNotice(),
+    });
+    expect(mls.setGroupImage).toHaveBeenCalledWith(GROUP, 'media-1', { sealed: true });
+    expect(sentPayload(mls)).toEqual({ imageMediaId: 'media-1', image: PICTURE.ref });
+    // The acting device dates its own row by the bound every receiver applies.
+    expect(dated).toMatchObject({ mediaId: 'media-1', ref: PICTURE.ref });
+    const frame = decodeAppMessage(vi.mocked(mls.sendMessage).mock.calls[0][1] as Uint8Array);
+    const again = readGroupImageFrame(sentPayload(mls), dated!.at, Number(frame!.sentAt));
+    expect('kept' in again).toBe(true);
+  });
+
+  it('a removal tells the server no picture and sends a null id with no key', async () => {
+    const mls = answering(createMlsServiceStub(), Date.now() + 10);
+    const dated = await setGroupImageAndBroadcast({
+      mlsService: mls,
+      groupId: GROUP,
+      picture: null,
+      userId: 'alice',
+      deviceKeyB64: 'k',
+      ownNotice: ownNotice(),
+    });
+    expect(mls.setGroupImage).toHaveBeenCalledWith(GROUP, null, { sealed: false });
+    expect(sentPayload(mls)).toEqual({ imageMediaId: null });
+    expect(dated?.mediaId).toBeNull();
+  });
+
+  it('THROWS when the frame is not delivered: the key has no other route to the members', async () => {
+    const mls = createMlsServiceStub();
+    vi.mocked(mls.sendMessage).mockRejectedValue(new Error('offline'));
+    await expect(
+      setGroupImageAndBroadcast({
+        mlsService: mls,
+        groupId: GROUP,
+        picture: PICTURE,
+        userId: 'alice',
+        deviceKeyB64: 'k',
+        ownNotice: ownNotice(),
+      })
+    ).rejects.toThrow('offline');
+    // The ratchet the failed send touched is checkpointed all the same.
+    expect(mls.persistCheckpoint).toHaveBeenCalled();
+  });
+
+  it('leaves the row undated, and says so at ERROR, when the answer names no server time', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const mls = answering(createMlsServiceStub(), null);
+    const dated = await setGroupImageAndBroadcast({
+      mlsService: mls,
+      groupId: GROUP,
+      picture: PICTURE,
+      userId: 'alice',
+      deviceKeyB64: 'k',
+      ownNotice: ownNotice(),
+    });
+    expect(dated).toBeNull();
+    expect(error.mock.calls.map((c) => String(c[0])).join('\n')).toContain('no receive time');
+    error.mockRestore();
+  });
+});

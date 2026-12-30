@@ -4262,6 +4262,23 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
 
             override fun fetch(context: Context, avatar: ShortcutIcons.Avatar): Bitmap? = load(context, avatar)
 
+            // The page decrypted an encrypted group picture: the same file a fetched one lands in.
+            override fun store(context: Context, avatar: ShortcutIcons.Avatar, bytes: ByteArray): Boolean {
+                if (avatar.kind != ShortcutIcons.AVATAR_MEDIA) {
+                    Log.e(TAG, "shortcutIconSource.store: only a media picture is stored (kind length ${avatar.kind.length})")
+                    return false
+                }
+                val file = context.mediaCacheFile(safeMediaId(avatar.id))
+                return try {
+                    file.writeBytes(bytes)
+                    absentMarkerFile(file).delete()
+                    true
+                } catch (e: Exception) {
+                    Log.e(TAG, "shortcutIconSource.store: the picture was not written: ${e.javaClass.simpleName}")
+                    false
+                }
+            }
+
             // At the size a fetched picture has, so the disc and a photo sit alike on the icon canvas.
             override fun initials(context: Context, label: String): Bitmap =
                 generateInitialsBitmap(label, context.notificationIconSizePx())

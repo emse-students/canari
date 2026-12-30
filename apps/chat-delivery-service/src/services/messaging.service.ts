@@ -242,6 +242,7 @@ import {
   RETENTION_WINDOW_MS,
 } from '../retention.constants';
 import { assertCommitListCeiling } from '../commit-ceiling';
+import { servedGroupImageMediaId } from '../utils/served-group-image';
 import {
   PULL_CURSOR_INSTANT_SQL,
   PULL_CURSOR_START,
@@ -7203,9 +7204,9 @@ export class MessagingService {
     try {
       const row = await this.groupRepo.findOne({
         where: { id: groupId },
-        select: { id: true, imageMediaId: true },
+        select: { id: true, imageMediaId: true, imageSealed: true },
       });
-      const id = row?.imageMediaId;
+      const id = row ? servedGroupImageMediaId(row) : null;
       return typeof id === 'string' && id.length > 0 ? id : null;
     } catch (e) {
       this.logger.warn(

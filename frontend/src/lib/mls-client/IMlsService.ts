@@ -2194,8 +2194,16 @@ export interface IMlsService {
   /** Notifies the server that this device is leaving a group unrecoverably.
    *  Deletes the DeviceGroupMembership and removes the device from Redis routing. */
   forceLeaveGroup(groupId: string): Promise<void>;
-  /** Sets (or clears, with mediaId=null) the group's avatar on the delivery service. */
-  setGroupImage(groupId: string, mediaId: string | null): Promise<void>;
+  /**
+   * Sets (or clears, with mediaId=null) the group's avatar on the delivery service. `sealed` says
+   * `mediaId` is an ENCRYPTED attachment of the caller (the key travels only in the MLS frame), not a
+   * public image: the server then serves its id to nobody.
+   */
+  setGroupImage(
+    groupId: string,
+    mediaId: string | null,
+    options?: { sealed?: boolean }
+  ): Promise<void>;
   /**
    * Deletes a group and all its messages from the delivery service. Resolves only on the delivery
    * service's own JSON 2xx; every other answer throws, a 404 included (the route never sends one).

@@ -2039,7 +2039,7 @@
           writePolicy={selectedChannelWritePolicy}
           sendError={convs.sendError}
           onGroupRename={(name) => void convs.handleRenameGroup(name, convCtx())}
-          onGroupSetImage={(mediaId) => void convs.handleSetGroupImage(mediaId, convCtx())}
+          onGroupSetImage={(picture) => void convs.handleSetGroupImage(picture, convCtx())}
           onGroupDelete={() => void convs.handleDeleteGroup(convCtx())}
           onDeleteSelfConversation={() => void convs.handleDeleteSelfConversation(convCtx())}
           onGroupDeleteLocally={() => void convs.handleDeleteGroupLocally(convCtx())}
@@ -2180,7 +2180,7 @@
             pendingInvites={convs.pendingGroupInvites}
             onClose={convs.closeSidePanel}
             onRename={(name) => void convs.handleRenameGroup(name, convCtx())}
-            onSetImage={(mediaId) => void convs.handleSetGroupImage(mediaId, convCtx())}
+            onSetImage={(picture) => void convs.handleSetGroupImage(picture, convCtx())}
             onRemoveMember={(memberId) => void convs.handleRemoveMember(memberId, convCtx())}
             onGroupDelete={() => void convs.handleDeleteGroup(convCtx())}
             onGroupLeave={() => void convs.handleLeaveGroup(convCtx())}

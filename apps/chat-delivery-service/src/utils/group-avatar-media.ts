@@ -75,7 +75,7 @@ export async function writeGroupImageBounded(
       throw new ServiceUnavailableException('The image change took too long, try again');
     }
     await tx.query(`SET LOCAL statement_timeout = ${AVATAR_WRITE_STATEMENT_TIMEOUT_MS}`);
-    await tx.update(Group, { id: groupId }, { imageMediaId: mediaId });
+    await tx.update(Group, { id: groupId }, { imageMediaId: mediaId, imageSealed: false });
   });
 }
 
@@ -235,6 +235,87 @@ export async function queueAvatarRelease(
         err instanceof Error ? err.message : String(err)
       }`
     );
+    return 'failed';
+  }
+}
+
+/** One JSON call to a media-service internal route, refused as a 503 the client retries. */
+async function mediaInternalCall(
+  path: string,
+  body: Record<string, unknown>,
+  what: string
+): Promise<Record<string, unknown>> {
+  try {
+    const res = await fetch(mediaUrl(path), {
+      method: 'POST',
+      headers: headers(),
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(AVATAR_CALL_TIMEOUT_MS),
+    });
+    if (!res.ok) throw new Error(`media-service answered ${res.status}`);
+    return (await res.json()) as Record<string, unknown>;
+  } catch (err) {
+    logger.error(
+      `[GROUP_AVATAR] ${what} could not be done: ${err instanceof Error ? err.message : String(err)}`
+    );
+    throw new ServiceUnavailableException('The image could not be checked, try again');
+  }
+}
+
+/**
+ * SEALED PICTURE, step 1: true only when `userId` uploaded the encrypted object `mediaId` (a citation
+ * call, as the public pin is). A group only ever names a picture its member put there: an id is not a
+ * secret, and a group that names someone else's object would later release it.
+ */
+export async function ownsSealedImage(userId: string, mediaId: string): Promise<boolean> {
+  logger.log(`[GROUP_AVATAR] checking the sealed picture ${mediaId} is ${userId.slice(0, 8)}...'s`);
+  const out = await mediaInternalCall(
+    'media/internal/owned',
+    { mediaIds: [mediaId], ownerId: userId },
+    `the ownership check of ${mediaId}`
+  );
+  return Array.isArray(out.owned) && out.owned.includes(mediaId);
+}
+
+/**
+ * SEALED PICTURE, step 2 (BEFORE the row is written): classes the object `archive`, so the idle sweep
+ * never takes a picture a group shows. Written first because a failure after the row would leave a
+ * picture that vanishes after its idle window; the opposite failure leaves an archived object no row
+ * cites, which {@link releaseSealedImage} or the next replace releases.
+ */
+export async function keepSealedImage(mediaId: string): Promise<void> {
+  logger.log(`[GROUP_AVATAR] keeping the sealed picture ${mediaId} (archive)`);
+  await mediaInternalCall(
+    'media/internal/retention-class',
+    { mediaIds: [mediaId], retentionClass: 'archive' },
+    `the archive class of ${mediaId}`
+  );
+}
+
+/**
+ * Hands a sealed picture no group shows any more back to the idle clock (`ephemeral`): the object is
+ * encrypted and private, so the public delete queue never applies; the idle sweep takes it once no
+ * device has held it for the retention window. Best-effort and logged: the row change has committed.
+ */
+export async function releaseSealedImage(
+  oldMediaId: string | null | undefined,
+  newMediaId: string | null
+): Promise<'released' | 'failed' | 'skipped'> {
+  if (!oldMediaId || oldMediaId === newMediaId || !MEDIA_ID_SHAPE.test(oldMediaId)) {
+    return 'skipped';
+  }
+  logger.log(
+    `[GROUP_AVATAR] releasing the replaced sealed picture ${oldMediaId} to the idle clock`
+  );
+  try {
+    await mediaInternalCall(
+      'media/internal/retention-class',
+      { mediaIds: [oldMediaId], retentionClass: 'ephemeral' },
+      `the release of ${oldMediaId}`
+    );
+    return 'released';
+  } catch {
+    // mediaInternalCall logged at error; the object stays archived, listed by the next classification pass.
     return 'failed';
   }
 }
