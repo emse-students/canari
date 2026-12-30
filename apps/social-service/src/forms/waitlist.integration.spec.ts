@@ -286,6 +286,7 @@ maybe('the waiting list of a limited form, against PostgreSQL (migration 183)', 
     const form = await repo.save(
       repo.create({
         ownerId: OWNER,
+        respondentFields: [], // these cases are about seats and money, not the account join
         title: 'Soiree SG',
         basePrice: 0,
         currency: 'eur',

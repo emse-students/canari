@@ -96,7 +96,8 @@ const DEFERRED = /^deferred: (\d{4}-\d{2}-\d{2}) (hardware-absent|access-missing
  * pull requests raising it in parallel each see their own count only: the second to merge leaves main
  * red, and the fix is one more raise (2026-12-19, #5057 and #5061).
  */
-export const READING_CEILING = 5;
+// Raised 5 -> 6 for the iOS Reduce Transparency reading (reading-owed-ios-reduce-transparency.md).
+export const READING_CEILING = 6;
 
 const VERSION = /^\d+\.\d+\.\d+$/;
 const GROUPS = [

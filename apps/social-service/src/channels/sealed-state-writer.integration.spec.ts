@@ -11,7 +11,7 @@
 import * as crypto from 'crypto';
 import { readFileSync } from 'fs';
 import { join } from 'path';
-import { HttpException, Logger } from '@nestjs/common';
+import { ForbiddenException, HttpException, Logger } from '@nestjs/common';
 import { Client } from 'pg';
 import { DataSource } from 'typeorm';
 import { ERASURE_ROW_STATEMENTS } from '../internal/account-erasure';
@@ -23,6 +23,7 @@ import { ChannelRole } from './entities/channel-role.entity';
 import { SealedStateRecord } from './entities/sealed-state-record.entity';
 import { Workspace } from './entities/workspace.entity';
 import { WorkspaceInvite } from './entities/workspace-invite.entity';
+import { ChannelService } from './channel.service';
 import { deleteCommunitySealedStateRecords } from './sealed-state-deletion';
 import {
   SEALED_STATE_MAX_COUNTER_STEP,
@@ -59,6 +60,7 @@ maybe('the sealed state writer against PostgreSQL', () => {
   let admin: Client;
   let ds: DataSource;
   let writer: SealedStateWriterService;
+  let channels: ChannelService;
   const q = (sql: string, params: unknown[] = []) => ds.query(sql, params);
   const publish = jest.fn().mockResolvedValue(true);
 
@@ -127,6 +129,16 @@ maybe('the sealed state writer against PostgreSQL', () => {
     writer = new SealedStateWriterService(ds.getRepository(SealedStateRecord), {
       publishChannelEvent: publish,
     } as never);
+    // The real rename statement against the real tables; only the broadcast is a stub.
+    channels = new ChannelService(
+      ds.getRepository(Workspace),
+      ds.getRepository(Channel),
+      ds.getRepository(ChannelRole),
+      ds.getRepository(ChannelMember),
+      ds.getRepository(ChannelMessage),
+      ds.getRepository(WorkspaceInvite),
+      { publishChannelEvent: publish } as never
+    );
   });
 
   afterAll(async () => {
@@ -406,6 +418,127 @@ maybe('the sealed state writer against PostgreSQL', () => {
       warned(1);
     });
 
+    describe('an authored record BEHIND the plaintext may be re-sealed as mirrored (owner, 2026-12-30)', () => {
+      const bump = (sql: string, params: unknown[] = []) => q(sql, params);
+
+      it('accepts a mirrored PUT over a current authored record whose basedOnPlainRev is behind, and the confirm promotes it', async () => {
+        // An old client renamed the plaintext after the authored record: revision 1 against 0.
+        // MUTATION: restoring the old `authored current always holds` clause refuses this PUT.
+        await put({ sessionId: 'a1', basedOnPlainRev: 0 });
+        await confirm('a1');
+        await bump(`UPDATE channel_workspaces SET "plainRevState" = 1 WHERE id = $1`, [ws]);
+        expect(
+          await outcome(
+            put({ counter: 2, originHint: 'mirrored', sessionId: 'm1', basedOnPlainRev: 1 })
+          )
+        ).toMatchObject({ status: 200 });
+        await confirm('m1');
+        expect(await rows("status = 'current'")).toMatchObject([{ sessionId: 'm1' }]);
+        expect(
+          await q(`SELECT "originHint" FROM sealed_state_records WHERE "sessionId" = 'm1'`)
+        ).toEqual([{ originHint: 'mirrored' }]);
+      });
+
+      it('still refuses it when the authored record is CURRENT against the plaintext (equal revisions)', async () => {
+        // MUTATION: comparing with `>` instead of `>=` lets a current authored record be replaced.
+        await bump(`UPDATE channel_workspaces SET "plainRevState" = 3 WHERE id = $1`, [ws]);
+        await put({ sessionId: 'a1', basedOnPlainRev: 3 });
+        await confirm('a1');
+        expect(
+          await outcome(
+            put({ counter: 2, originHint: 'mirrored', sessionId: 'm1', basedOnPlainRev: 3 })
+          )
+        ).toMatchObject({ status: 409, code: 'sealed_state_mirrored_over_authored' });
+        expect(await rows()).toMatchObject([{ sessionId: 'a1', status: 'current' }]);
+        warned(1);
+      });
+
+      it('still refuses it over a PENDING authored record, even when the plaintext is ahead', async () => {
+        await bump(`UPDATE channel_workspaces SET "plainRevState" = 2 WHERE id = $1`, [ws]);
+        await put({ sessionId: 'a1', basedOnPlainRev: 0 });
+        expect(
+          await outcome(put({ originHint: 'mirrored', sessionId: 'm1', basedOnPlainRev: 2 }))
+        ).toMatchObject({ status: 409, code: 'sealed_state_mirrored_over_authored' });
+        warned(1);
+      });
+
+      it('reads the revision of the SCOPE: a salon behind its own revision, a roles record against plainRevRoles', async () => {
+        await writer.put(ws, 'adm', salonBody(publicSalon, { sessionId: 'a1' }));
+        await confirm('a1', publicSalon);
+        // Another salon moving never frees this one.
+        await bump(`UPDATE channels SET "plainRev" = 1 WHERE id = $1`, [privateSalon]);
+        expect(
+          await outcome(
+            writer.put(
+              ws,
+              'adm',
+              salonBody(publicSalon, { counter: 2, originHint: 'mirrored', sessionId: 'm0' })
+            )
+          )
+        ).toMatchObject({ status: 409, code: 'sealed_state_mirrored_over_authored' });
+        await bump(`UPDATE channels SET "plainRev" = 1 WHERE id = $1`, [publicSalon]);
+        expect(
+          await outcome(
+            writer.put(
+              ws,
+              'adm',
+              salonBody(publicSalon, {
+                counter: 2,
+                originHint: 'mirrored',
+                sessionId: 'm1',
+                basedOnPlainRev: 1,
+              })
+            )
+          )
+        ).toMatchObject({ status: 200 });
+        // The community's revision moving does not free the roles record.
+        await put({ kind: 'roles', sessionId: 'r1' });
+        await writer.confirm(ws, 'adm', { kind: 'roles', sessionId: 'r1' });
+        await bump(`UPDATE channel_workspaces SET "plainRevState" = 5 WHERE id = $1`, [ws]);
+        expect(
+          await outcome(put({ kind: 'roles', counter: 2, originHint: 'mirrored', sessionId: 'r2' }))
+        ).toMatchObject({ status: 409, code: 'sealed_state_mirrored_over_authored' });
+        await bump(`UPDATE channel_workspaces SET "plainRevRoles" = 1 WHERE id = $1`, [ws]);
+        expect(
+          await outcome(
+            put({
+              kind: 'roles',
+              counter: 2,
+              originHint: 'mirrored',
+              sessionId: 'r3',
+              basedOnPlainRev: 1,
+            })
+          )
+        ).toMatchObject({ status: 200 });
+        warned(2);
+      });
+
+      it('the confirm re-checks: a mirrored pending over an authored current that caught up is refused', async () => {
+        // The plaintext was behind at the PUT; an authored write since sealed the new revision.
+        // MUTATION: removing the mirrored-over-authored check of the confirm, or comparing with `>`
+        // instead of `>=` (the authored row caught up to revision 1, equal to the plaintext), promotes
+        // the mirrored row over it.
+        await put({ sessionId: 'a1', basedOnPlainRev: 0 });
+        await confirm('a1');
+        await bump(`UPDATE channel_workspaces SET "plainRevState" = 1 WHERE id = $1`, [ws]);
+        await put({ counter: 2, originHint: 'mirrored', sessionId: 'm1', basedOnPlainRev: 1 });
+        await put({ counter: 2, sessionId: 'a2', basedOnPlainRev: 1 });
+        await confirm('a2');
+        await q(
+          `INSERT INTO sealed_state_records ("kind", "workspaceId", "counter", "sessionId", "minterUserId",
+             "basedOnPlainRev", "originHint", "nonce", "ciphertext", "signature", "status", "updatedAt")
+           VALUES ('community', $1, 9, 'm9', 'adm', 1, 'mirrored', $2, $3, $4, 'pending', now())`,
+          [ws, Buffer.alloc(12, 1), Buffer.alloc(40, 1), Buffer.alloc(64, 1)]
+        );
+        expect(await outcome(confirm('m9'))).toMatchObject({
+          status: 409,
+          code: 'sealed_state_mirrored_over_authored',
+        });
+        expect(await rows("status = 'current'")).toMatchObject([{ sessionId: 'a2' }]);
+        warned(1);
+      });
+    });
+
     it('two heals of one empty scope: the second finds the record in place, exactly one row stays current', async () => {
       await put({ originHint: 'mirrored', sessionId: 'm1' });
       await confirm('m1');
@@ -612,6 +745,29 @@ maybe('the sealed state writer against PostgreSQL', () => {
         counter: 1,
         sessionId: 'second',
       });
+      warned(1);
+    });
+
+    it('never goes BACKWARDS in plaintext revision: the older of two racing renames cannot replace the newer pending row', async () => {
+      // Two administrators rename at once: the plaintext is at revision 2, the one that sealed
+      // revision 2 PUT first, the one that sealed revision 1 arrives second on the same counter.
+      // MUTATION: dropping `EXCLUDED."basedOnPlainRev" >= ...` from the DO UPDATE guard lets the older
+      // revision overwrite the newer pending row.
+      await q(`UPDATE channel_workspaces SET "plainRevState" = 2 WHERE id = $1`, [ws]);
+      await writer.put(ws, 'adm', body({ counter: 1, sessionId: 'newer', basedOnPlainRev: 2 }));
+      expect(
+        await outcome(
+          writer.put(ws, 'adm', body({ counter: 1, sessionId: 'older', basedOnPlainRev: 1 }))
+        )
+      ).toMatchObject({ status: 409, code: 'sealed_state_superseded_pending' });
+      expect(await rows()).toEqual([
+        expect.objectContaining({ sessionId: 'newer', status: 'pending' }),
+      ]);
+      // The same revision, or a higher one, still replaces it.
+      await writer.put(ws, 'adm', body({ counter: 1, sessionId: 'same', basedOnPlainRev: 2 }));
+      expect(await rows()).toEqual([
+        expect.objectContaining({ sessionId: 'same', status: 'pending' }),
+      ]);
       warned(1);
     });
 
@@ -1009,6 +1165,24 @@ maybe('the sealed state writer against PostgreSQL', () => {
     });
   });
 
+  describe('the community rename statement', () => {
+    it('answers the revision it PRODUCED (the post-increment value), read atomically with the write', async () => {
+      // MUTATION: returning the pre-update row (or a separate read after) answers 4 here.
+      await q(`UPDATE channel_workspaces SET "plainRevState" = 4 WHERE id = $1`, [ws]);
+      expect(await channels.renameWorkspace(ws, 'adm', '  Nouveau  ')).toMatchObject({
+        name: 'Nouveau',
+        slug: 'w1',
+        plainRev: 5,
+      });
+      expect(await channels.renameWorkspace(ws, 'adm', 'Encore')).toMatchObject({ plainRev: 6 });
+      expect(
+        await q(`SELECT name, "plainRevState"::int AS rev FROM channel_workspaces WHERE id = $1`, [
+          ws,
+        ])
+      ).toEqual([{ name: 'Encore', rev: 6 }]);
+    });
+  });
+
   describe("the caller's own pending rows (myPending)", () => {
     it("lists the caller's own pending rows only, with no ciphertext, and nothing of anyone else's", async () => {
       // MUTATION: dropping the minterUserId filter lists another member's unconfirmed write.
@@ -1058,16 +1232,26 @@ maybe('the sealed state writer against PostgreSQL', () => {
       await writer.put(ws, 'adm', body({ counter: 1, sessionId: 'old' }));
       await writer.confirm(ws, 'adm', { kind: 'community', sessionId: 'old' });
       await writer.put(ws, 'adm', body({ counter: 2, sessionId: 'new' }));
-      const snap = await writer.readSnapshot(ws, 'adm', async (em) => {
-        const records = await reader.listForUser(ws, 'adm', em);
-        // Between the first read and the others, from ANOTHER connection: the pending row is promoted.
-        await writer.confirm(ws, 'adm', { kind: 'community', sessionId: 'new' });
-        return records;
-      });
+      const snap = await writer.readSnapshot(
+        ws,
+        'adm',
+        async (em) => {
+          const records = await reader.listForUser(ws, 'adm', em);
+          // Between the first read and the others, from ANOTHER connection: the pending row is promoted.
+          await writer.confirm(ws, 'adm', { kind: 'community', sessionId: 'new' });
+          return records;
+        },
+        (em) => reader.listErasedForUser(ws, 'adm', em)
+      );
       expect(snap.records.map((r) => r.sessionId)).toEqual(['old']);
       expect(snap.myPending.map((r) => r.sessionId)).toEqual(['new']);
       // The next read sees the committed world: the new record, nothing pending.
-      const after = await writer.readSnapshot(ws, 'adm', (em) => reader.listForUser(ws, 'adm', em));
+      const after = await writer.readSnapshot(
+        ws,
+        'adm',
+        (em) => reader.listForUser(ws, 'adm', em),
+        (em) => reader.listErasedForUser(ws, 'adm', em)
+      );
       expect(after.records.map((r) => r.sessionId)).toEqual(['new']);
       expect(after.myPending).toEqual([]);
     });
@@ -1188,6 +1372,36 @@ maybe('the sealed state writer against PostgreSQL', () => {
       );
       expect(await reader.listForUser(ws, 'adm')).toEqual([]);
       expect(await reader.liveStateSessions('adm', [''])).toEqual([]);
+    });
+
+    it('an erased scope is served as a TOMBSTONE (kind and counter, no body), and not once a record is current again', async () => {
+      // MUTATION: serving nothing for an erased scope leaves a device unable to tell it from a hidden row.
+      await insertAged({ erasedDaysAgo: 31, kind: 'community', counter: 5 });
+      await writer.sweepOnce();
+      const { SealedStateService } = await import('./sealed-state.service');
+      const reader = new SealedStateService(
+        ds.getRepository(SealedStateRecord),
+        ds.getRepository(ChannelMember),
+        ds.getRepository(Channel),
+        ds.getRepository(ChannelRole)
+      );
+      expect(await reader.listErasedForUser(ws, 'adm')).toEqual([
+        { kind: 'community', channelId: null, counter: 5 },
+      ]);
+      // A non-member is served nothing of a community whose erased rows exist: refused, as the list is.
+      await q(
+        `INSERT INTO sealed_state_records ("kind", "workspaceId", "counter", "sessionId", "minterUserId", "originHint",
+           "nonce", "ciphertext", "signature", "status", "updatedAt")
+         VALUES ('community', $1, 9, '', '', 'authored', '\\x', '\\x', '\\x', 'erased', now())`,
+        [otherWs]
+      );
+      await expect(reader.listErasedForUser(otherWs, 'adm')).rejects.toBeInstanceOf(
+        ForbiddenException
+      );
+      warned(1);
+      await writer.put(ws, 'adm', body({ counter: 6, sessionId: 'again' }));
+      await writer.confirm(ws, 'adm', { kind: 'community', sessionId: 'again' });
+      expect(await reader.listErasedForUser(ws, 'adm')).toEqual([]);
     });
 
     it('a pending row of an erased minter goes with it (it was never served), logged with its id', async () => {

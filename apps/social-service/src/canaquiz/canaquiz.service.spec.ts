@@ -44,14 +44,21 @@ function build(
     getRepository: (e: { name: string }) => (e.name === 'Quiz' ? quizRepo : qRepo),
   };
   const ds = { transaction: (fn: (m: unknown) => unknown) => fn(manager) };
+  const images = {
+    claimForSave: jest.fn().mockResolvedValue([]),
+    bindToQuiz: jest.fn().mockResolvedValue(undefined),
+    releaseUncited: jest.fn().mockResolvedValue(undefined),
+    upload: jest.fn().mockResolvedValue({ imageUrl: '/api/media/public/x' }),
+  };
   const assoc = { mayAct, associationsWhereUserHasFlag: jest.fn().mockResolvedValue([]) };
   const service = new CanaquizService(
     quizRepo as never,
     qRepo as never,
     ds as never,
-    assoc as never
+    assoc as never,
+    images as never
   );
-  return { service, mayAct, quizRepo, qRepo, execute, assoc };
+  return { service, mayAct, quizRepo, qRepo, execute, assoc, images };
 }
 
 const codeOf = async (p: Promise<unknown>) => {
@@ -177,5 +184,99 @@ describe('CanaquizService authority (the forms authority, reused)', () => {
     expect(mayAct).toHaveBeenCalledWith('owner', ASSO, expect.any(Number), {
       withoutGoverningBde: true,
     });
+  });
+});
+
+describe('CanaquizService question images (owner, 2026-12-29)', () => {
+  const IMG = '0b6a6d3e-1c2f-4a55-9a1e-3f4d5c6b7a89';
+  const withImage = {
+    ...ok,
+    config: { correct: true, imageUrl: `/api/media/public/${IMG}`, imageAlt: ' a map ' },
+  };
+  const file = { buffer: Buffer.from('x'), mimetype: 'image/png' };
+
+  it("claims a create's images as the caller's own unbound uploads, then binds them to the new quiz", async () => {
+    const { service, images } = build();
+    images.claimForSave.mockResolvedValue([IMG]);
+    await service.create('u1', { title: 'Quiz', questions: [withImage] });
+    expect(images.claimForSave).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.any(Array),
+      null,
+      'u1'
+    );
+    expect(images.bindToQuiz).toHaveBeenCalledWith(expect.anything(), [IMG], 'new');
+  });
+
+  it('stores the image and its trimmed alternative in the question config', async () => {
+    const { service, qRepo } = build();
+    await service.create('u1', { title: 'Quiz', questions: [withImage] });
+    expect(qRepo.insert).toHaveBeenCalledWith([
+      expect.objectContaining({
+        config: { correct: true, imageUrl: `/api/media/public/${IMG}`, imageAlt: 'a map' },
+      }),
+    ]);
+  });
+
+  it('refuses a save whose image the images service does not let this quiz claim', async () => {
+    const { service, images } = build({ mayAct: true });
+    images.claimForSave.mockRejectedValue(
+      new ForbiddenException({ code: 'CANAQUIZ_IMAGE_NOT_YOURS' })
+    );
+    await expect(
+      service.update('q1', 'owner', { title: 'Quiz', revision: 1, questions: [withImage] })
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    expect(images.releaseUncited).not.toHaveBeenCalled();
+  });
+
+  it('releases only the images an edit dropped, once the save committed', async () => {
+    const OTHER = '1c7b7e4f-2d3a-4b66-8b2f-4a5e6d7c8b9a';
+    const { service, qRepo, images } = build();
+    qRepo.find.mockResolvedValue([
+      { config: { imageUrl: `/api/media/public/${IMG}` } },
+      { config: { imageUrl: `/api/media/public/${OTHER}` } },
+    ]);
+    await service.update('q1', 'owner', { title: 'Quiz', revision: 1, questions: [withImage] });
+    expect(images.claimForSave).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.any(Array),
+      'q1',
+      'owner'
+    );
+    expect(images.releaseUncited).toHaveBeenCalledWith([OTHER], 'quiz edit');
+  });
+
+  it("releases a retired quiz's images with it", async () => {
+    const { service, qRepo, images } = build();
+    qRepo.find.mockResolvedValue([{ config: { imageUrl: `/api/media/public/${IMG}` } }]);
+    await service.remove('q1', 'owner', false);
+    expect(images.releaseUncited).toHaveBeenCalledWith([IMG], 'quiz retired');
+  });
+
+  it('lets only someone who may rewrite the quiz upload for it', async () => {
+    const { service, images } = build();
+    // A player (any other member) is answered as for a quiz they do not manage.
+    await expect(
+      service.uploadImage('q1', file, 'player', false, 'Bearer t')
+    ).rejects.toBeInstanceOf(NotFoundException);
+    expect(images.upload).not.toHaveBeenCalled();
+    await service.uploadImage('q1', file, 'owner', false, 'Bearer t');
+    expect(images.upload).toHaveBeenCalledWith('q1', file, 'owner', 'Bearer t');
+  });
+
+  it('refuses a platform admin who only regulates the quiz', async () => {
+    const { service, images } = build({
+      quiz: { id: 'q1', ownerId: 'owner', associationId: ASSO, revision: 1 },
+    });
+    expect(await codeOf(service.uploadImage('q1', file, 'admin', true, 'Bearer t'))).toMatchObject({
+      code: CANAQUIZ_REWRITE_OWNER_ONLY,
+    });
+    expect(images.upload).not.toHaveBeenCalled();
+  });
+
+  it('lets a member upload for a quiz not created yet, as unbound', async () => {
+    const { service, images } = build();
+    await service.uploadImage(null, file, 'u1', false, 'Bearer t');
+    expect(images.upload).toHaveBeenCalledWith(null, file, 'u1', 'Bearer t');
   });
 });

@@ -754,7 +754,7 @@ took the group to 5, W1's return logged `refused - cleared`, healed, and W5 neve
   that acquisition or nothing: never a lock taken since, by this page or by the Android background
   service, which also names its token since this change. A release with no token is the legacy
   owner-only one
-  ([legacy-compatibility](../legacy-compatibility.md#no-date-yet---the-add-lock-released-by-owner-alone-with-no-token-2026-10-25)).
+  ([legacy-compatibility](../legacy-compatibility.md#the-sweep-of-2026-12-29-nothing-written-for-an-app-older-than-1124-stays-owner-2026-12-29)).
 - **The owed release says so on the server line.** Two cases print `released=false by=token`: a slow
   Add whose TTL ran out under it, and a revived page's owed release of a lock that already expired.
   Only the client knows which one it is, so the owed release (the one through `claimAddLockMarker`)

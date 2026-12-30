@@ -196,7 +196,6 @@ export const MLS_HOST_MEMBERS: MlsHostMemberKinds = {
   getGroupRosterAtGeneration: 'async',
   getGroupExclusions: 'async',
   getGroupWithheld: 'async',
-  getAddressedAnswersSupported: 'async',
   getGroupRosters: 'async',
   getRevokedLeaves: 'async',
   getUserGroups: 'async',

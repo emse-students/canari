@@ -16,7 +16,6 @@ export const DEMO_VERSION = {
   mail: 'off',
   publishQueue: false,
   queuedWrites: false,
-  presencePost: true,
 };
 
 /** The signed-in student's own profile. */

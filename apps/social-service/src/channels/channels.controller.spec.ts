@@ -136,12 +136,21 @@ describe('ChannelsController - the sealed state routes (sealed-names, slice E1a)
     const sealedState = {
       liveStateSessions: jest.fn().mockResolvedValue(['s-state', 'both']),
       listForUser: jest.fn().mockResolvedValue([{ id: 'r1' }]),
+      listErasedForUser: jest
+        .fn()
+        .mockResolvedValue([{ kind: 'roles', channelId: null, counter: 7 }]),
     };
     const sealedStateWriter = {
       // The one-snapshot read: it runs the records callback on its manager, then answers all three.
       readSnapshot: jest.fn(
-        async (_ws: string, _user: string, list: (em: unknown) => Promise<unknown>) => ({
+        async (
+          _ws: string,
+          _user: string,
+          list: (em: unknown) => Promise<unknown>,
+          erased: (em: unknown) => Promise<unknown>
+        ) => ({
           records: await list('em'),
+          erasedScopes: await erased('em'),
           plainRevs: { community: 2, roles: 1, salons: { c1: 3 } },
           myPending: [{ kind: 'community', channelId: null, counter: 4, sessionId: 'p' }],
         })
@@ -178,13 +187,20 @@ describe('ChannelsController - the sealed state routes (sealed-names, slice E1a)
     await expect(controller.listStateRecords(' U1 ', 'ws1')).resolves.toEqual({
       writerEnabled: false,
       records: [{ id: 'r1' }],
+      erasedScopes: [{ kind: 'roles', channelId: null, counter: 7 }],
       plainRevs: { community: 2, roles: 1, salons: { c1: 3 } },
       myPending: [{ kind: 'community', channelId: null, counter: 4, sessionId: 'p' }],
     });
 
     // The three reads are ONE call, and the records are listed on the snapshot's manager.
-    expect(sealedStateWriter.readSnapshot).toHaveBeenCalledWith('ws1', 'u1', expect.any(Function));
+    expect(sealedStateWriter.readSnapshot).toHaveBeenCalledWith(
+      'ws1',
+      'u1',
+      expect.any(Function),
+      expect.any(Function)
+    );
     expect(sealedState.listForUser).toHaveBeenCalledWith('ws1', 'u1', 'em');
+    expect(sealedState.listErasedForUser).toHaveBeenCalledWith('ws1', 'u1', 'em');
   });
 
   it('says writerEnabled only when the deploy switch is exactly true', async () => {

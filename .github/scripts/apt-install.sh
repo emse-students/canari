@@ -12,33 +12,12 @@
 # mirrors are azure.archive.ubuntu.com and security.ubuntu.com; when either does not resolve
 # (three times on 2026-11-11) a plain `apt-get install` exits 100. Retries cover a blip; a mirror
 # that stays dark is replaced by archive.ubuntu.com, which is reached through a different name.
-# See docs/wiki/cicd.md#apt-on-a-hosted-runner-reads-ubuntus-archive-only.
+# Every CI job runs on a GitHub-hosted runner since 2026-12-24 (no self-hosted test runner exists), so
+# there is one branch and no apt policy for a foreign box.
 #
 # APT_SOURCES_DIR (default /etc/apt/sources.list.d) and APT_INSTALL_SOURCES_ONLY=1 (print each
 # source's verdict, move nothing, install nothing) exist for the self-test, apt-install.test.sh.
 set -euo pipefail
-
-# A SELF-HOSTED RUNNER IS NOT AN UBUNTU HOSTED IMAGE (the estate's own box runs Debian): its apt
-# sources are the box's business, so none is set aside, none is rewritten and `update` is not run.
-# The packages are checked with dpkg; any missing one is installed with a plain non-interactive
-# `sudo`, and when that is refused the job FAILS naming the packages, so the box gets provisioned
-# rather than the job quietly degrading. See docs/wiki/cicd.md (the self-hosted runner section).
-if [ "${RUNNER_ENVIRONMENT:-github-hosted}" != "github-hosted" ]; then
-  missing=()
-  for pkg in "$@"; do
-    dpkg -s "$pkg" >/dev/null 2>&1 || missing+=("$pkg")
-  done
-  if [ "${#missing[@]}" -eq 0 ]; then
-    echo "apt-install: self-hosted runner already has: $*"
-    exit 0
-  fi
-  echo "apt-install: self-hosted runner lacks: ${missing[*]}; trying a plain non-interactive sudo install"
-  if sudo -n apt-get install -y "${missing[@]}"; then
-    exit 0
-  fi
-  echo "::error::the self-hosted runner lacks ${missing[*]} and cannot install them; provision them on the box"
-  exit 1
-fi
 
 opts=(-o Acquire::Retries=5 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30)
 sources_dir="${APT_SOURCES_DIR:-/etc/apt/sources.list.d}"
