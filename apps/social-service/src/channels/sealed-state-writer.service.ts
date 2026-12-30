@@ -82,6 +82,19 @@ export interface PlainRevs {
 }
 
 /**
+ * The SQL of the plaintext revision a PUT compares an authored record against (a scalar subquery on
+ * the same parameters as the insert: `$1` the community, `$2` the salon). A scope that is gone reads
+ * 0, which no record is behind.
+ */
+function plainRevSql(kind: SealedStateKind): string {
+  if (kind === 'salon') {
+    return `COALESCE((SELECT "plainRev" FROM channels WHERE "id" = $2::uuid), 0)`;
+  }
+  const column = kind === 'community' ? 'plainRevState' : 'plainRevRoles';
+  return `COALESCE((SELECT "${column}" FROM channel_workspaces WHERE "id" = $1::uuid), 0)`;
+}
+
+/**
  * The write path of the sealed community state (sealed-names, slice E1b): the PUT of a `pending`
  * record, and the confirm that promotes it. See `docs/wiki/protocols/sealed-names-slice-e1-protocol.md`,
  * section 5.
@@ -127,13 +140,17 @@ export class SealedStateWriterService {
     // THE FLOOR is the highest counter ever served for the record: the current row's, or the
     // tombstone an erasure left (never reset to 0 by the sweep).
     const current = `(SELECT MAX("counter") FROM sealed_state_records WHERE ${shape.scope} AND "status" IN ('current', 'erased'))`;
-    // A `mirrored` record (the heal's: the server's plaintext re-sealed by a holder) NEVER takes the
-    // place of an `authored` one, current or pending, by REFUSAL: it would bring an older name back
-    // at E3. Decided in the SAME statement, twice: the NOT EXISTS below refuses it against what the
-    // statement's snapshot sees, and the guard of the DO UPDATE refuses it against a row an
-    // authored PUT inserted and committed while this one waited on the unique index (READ COMMITTED:
-    // the NOT EXISTS cannot see an uncommitted insert, the conflict re-reads the row once it commits).
-    const authoredHolding = `SELECT 1 FROM sealed_state_records WHERE ${shape.scope} AND "status" IN ('current', 'pending') AND "originHint" = 'authored'`;
+    // A `mirrored` record (the heal's: the server's plaintext re-sealed by a holder) never takes the
+    // place of an `authored` one that is CURRENT against the plaintext, or PENDING (a deliberate
+    // write in flight): it would bring an older name back at E3. An authored CURRENT record whose
+    // `basedOnPlainRev` is BEHIND the scope's plaintext revision (an old client or a stale tab
+    // renamed the plaintext after it) no longer says what the community is called, and may be
+    // re-sealed by the heal (owner, 2026-12-30). Decided in the SAME statement, twice: the NOT EXISTS
+    // below refuses it against what the statement's snapshot sees, and the guard of the DO UPDATE
+    // refuses it against a PENDING authored row inserted and committed while this one waited on the
+    // unique index (READ COMMITTED: the NOT EXISTS cannot see an uncommitted insert, the conflict
+    // re-reads the row once it commits).
+    const authoredHolding = `SELECT 1 FROM sealed_state_records WHERE ${shape.scope} AND "originHint" = 'authored' AND ("status" = 'pending' OR ("status" = 'current' AND "basedOnPlainRev" >= ${plainRevSql(body.kind)}))`;
     const rows: { id: string }[] = await this.records.manager.query(
       `INSERT INTO sealed_state_records
          ("kind", "workspaceId", "channelId", "counter", "sessionId", "minterUserId",
@@ -274,8 +291,13 @@ export class SealedStateWriterService {
         await em.getRepository(SealedStateRecord).delete({ id: pending.id });
         return { staleAgainst: floor, pendingCounter: Number(pending.counter) };
       }
-      if (pending.originHint === 'mirrored' && current?.originHint === 'authored') {
-        // Defence in depth: the PUT refuses it, and an authored record promoted since must win.
+      if (
+        pending.originHint === 'mirrored' &&
+        current?.originHint === 'authored' &&
+        Number(current.basedOnPlainRev) >= plainRev
+      ) {
+        // Defence in depth: the PUT refuses it, and an authored record promoted since (or one the
+        // plaintext has not passed) must win. An authored record BEHIND the plaintext may be replaced.
         this.logger.warn(
           `[STATE] confirm REFUSED mirrored over authored workspace=${workspaceId.slice(0, 8)} kind=${kind}`
         );
@@ -644,10 +666,11 @@ export class SealedStateWriterService {
   }
 
   /**
-   * Whether an `authored` record, current or pending, holds the scope a PUT names, read AFTER the
-   * statement returned no row: it classifies that refusal (mirrored over authored, against a stale or
-   * jumping counter) and decides nothing, so the log never claims more than this read saw. An
-   * authored row that vanished in between falls through to the counter answer.
+   * Whether an `authored` record HOLDS the scope a PUT names (pending, or current and not behind the
+   * plaintext revision), read AFTER the statement returned no row: it classifies that refusal
+   * (mirrored over authored, against a stale or jumping counter) and decides nothing, so the log
+   * never claims more than this read saw. An authored row that vanished in between falls through to
+   * the counter answer.
    */
   private async authoredHolds(
     workspaceId: string,
@@ -666,7 +689,17 @@ export class SealedStateWriterService {
               status,
             },
     });
-    return rows.length > 0;
+    if (rows.length === 0) return false;
+    if (rows.some((r) => r.status === 'pending')) return true;
+    // Classification only: read without the share lock, which needs the confirm's transaction.
+    const plainRev = await this.plainRevOf(
+      this.records.manager,
+      workspaceId,
+      body.kind,
+      body.channelId,
+      false
+    );
+    return rows.some((r) => Number(r.basedOnPlainRev) >= (plainRev ?? 0));
   }
 
   /** The record's counter floor: the highest counter of its current row or its erased tombstone, or 0. */
@@ -689,23 +722,26 @@ export class SealedStateWriterService {
    * The plaintext revision of a kind, or null when its community or salon is gone. Read under
    * SELECT ... FOR SHARE (the caller is inside the confirm transaction): a plaintext write that
    * bumps the revision waits for the confirm to commit or lands first, so the comparison with
-   * `basedOnPlainRev` is never made against a row a writer is half way through.
+   * `basedOnPlainRev` is never made against a row a writer is half way through. `lock` is false only
+   * for a read that decides nothing (the log's classification of a refused PUT, outside any transaction).
    */
   private async plainRevOf(
     em: EntityManager,
     workspaceId: string,
     kind: SealedStateKind,
-    channelId: string | null
+    channelId: string | null,
+    lock = true
   ): Promise<number | null> {
+    const lockOption = lock ? { lock: { mode: 'pessimistic_read' as const } } : {};
     if (kind === 'salon') {
       const salon = await em
         .getRepository(Channel)
-        .findOne({ where: { id: channelId! }, lock: { mode: 'pessimistic_read' } });
+        .findOne({ where: { id: channelId! }, ...lockOption });
       return salon ? Number(salon.plainRev ?? 0) : null;
     }
     const ws = await em
       .getRepository(Workspace)
-      .findOne({ where: { id: workspaceId }, lock: { mode: 'pessimistic_read' } });
+      .findOne({ where: { id: workspaceId }, ...lockOption });
     if (!ws) return null;
     return Number(kind === 'community' ? ws.plainRevState : ws.plainRevRoles);
   }

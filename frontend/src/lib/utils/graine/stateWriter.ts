@@ -316,13 +316,19 @@ async function writeOne(
     return 'writer-off';
   }
   const current = currentRowOf(answer, scope);
-  if (origin === 'mirrored' && current) {
-    // THE HEAL SEALS WHAT HAS NO RECORD: one held already (by a rename, or by another admin's heal
-    // a moment ago) is never replaced by the server's plaintext.
+  if (origin === 'mirrored' && current && current.basedOnPlainRev >= basedOnPlainRev) {
+    // THE HEAL SEALS WHAT HAS NO RECORD, OR A RECORD BEHIND THE PLAINTEXT (owner, 2026-12-30): one
+    // held already and current against it (by a rename, or by another admin's heal a moment ago) is
+    // never replaced by the server's plaintext. The server decides the same thing in its insert.
     console.info(
-      `[STATE] ${stateChannelId.slice(0, 20)}: a record is already held (counter ${current.counter}), the mirrored write is skipped`
+      `[STATE] ${stateChannelId.slice(0, 20)}: a record is already held (counter ${current.counter}, revision ${current.basedOnPlainRev}), the mirrored write is skipped`
     );
     return 'already-sealed';
+  }
+  if (origin === 'mirrored' && current) {
+    console.info(
+      `[STATE] ${stateChannelId.slice(0, 20)}: the held record (revision ${current.basedOnPlainRev}) is behind the plaintext (${basedOnPlainRev}), sealed again as mirrored`
+    );
   }
   const counter =
     Math.max(

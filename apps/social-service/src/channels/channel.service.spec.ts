@@ -536,6 +536,81 @@ describe('ChannelService security hardening', () => {
     expect(workspaceRepo.update).not.toHaveBeenCalled();
   });
 
+  // ── Community rename (owner, 2026-12-30) ──────────────────────────────────
+
+  function renameBuilder(raw: unknown[]) {
+    const builder: Record<string, jest.Mock> = {};
+    for (const fn of ['update', 'set', 'where', 'returning']) {
+      builder[fn] = jest.fn(() => builder);
+    }
+    builder.execute = jest.fn(() => Promise.resolve({ raw }));
+    return builder;
+  }
+
+  it('renameWorkspace bumps the revision in the same statement, answers what it wrote and tells the members', async () => {
+    const { service, workspaceRepo, memberRepo, roleRepo, redis } = makeService();
+    workspaceRepo.findOne.mockResolvedValue({ id: 'ws1' });
+    memberRepo.findOne.mockResolvedValue({ workspaceId: 'ws1', userId: 'u1', roleIds: ['r1'] });
+    roleRepo.find.mockResolvedValue([{ id: 'r1', permissions: ['workspace.manage'] }]);
+    memberRepo.find.mockResolvedValue([{ userId: 'u1' }, { userId: 'u2' }]);
+    const builder = renameBuilder([{ name: 'Nouveau', slug: 'ancien', plainRevState: '4' }]);
+    (workspaceRepo as unknown as { createQueryBuilder: unknown }).createQueryBuilder = jest.fn(
+      () => builder
+    );
+
+    const result = await service.renameWorkspace('ws1', 'u1', '  Nouveau  ');
+
+    // MUTATION: a plain `update({ name })` leaves the revision where it was, and the old record stays "current".
+    const set = builder.set.mock.calls[0][0] as { name: string; plainRevState: () => string };
+    expect(set.name).toBe('Nouveau');
+    expect(set.plainRevState()).toBe('"plainRevState" + 1');
+    expect(result).toEqual({
+      success: true,
+      workspaceId: 'ws1',
+      name: 'Nouveau',
+      slug: 'ancien',
+      plainRev: 4,
+    });
+    expect(redis.publishChannelEvent).toHaveBeenCalledWith(
+      'workspace.updated',
+      { workspaceId: 'ws1', name: 'Nouveau' },
+      expect.arrayContaining(['u1', 'u2'])
+    );
+  });
+
+  it('renameWorkspace refuses a member without MANAGE_WORKSPACE, and a name that is not valid, writing nothing', async () => {
+    const { service, workspaceRepo, memberRepo, roleRepo } = makeService();
+    workspaceRepo.findOne.mockResolvedValue({ id: 'ws1' });
+    memberRepo.findOne.mockResolvedValue({ workspaceId: 'ws1', userId: 'u1', roleIds: ['r1'] });
+    roleRepo.find.mockResolvedValue([{ id: 'r1', permissions: ['channel.manage'] }]);
+    const builder = renameBuilder([]);
+    (workspaceRepo as unknown as { createQueryBuilder: unknown }).createQueryBuilder = jest.fn(
+      () => builder
+    );
+
+    await expect(service.renameWorkspace('ws1', 'u1', 'Nouveau')).rejects.toBeInstanceOf(
+      ForbiddenException
+    );
+    await expect(service.renameWorkspace('ws1', 'u1', '   ')).rejects.toBeInstanceOf(
+      BadRequestException
+    );
+    expect(builder.execute).not.toHaveBeenCalled();
+  });
+
+  it('renameWorkspace answers 404 when the community vanished between the check and the write', async () => {
+    const { service, workspaceRepo, memberRepo, roleRepo } = makeService();
+    workspaceRepo.findOne.mockResolvedValue({ id: 'ws1' });
+    memberRepo.findOne.mockResolvedValue({ workspaceId: 'ws1', userId: 'u1', roleIds: ['r1'] });
+    roleRepo.find.mockResolvedValue([{ id: 'r1', permissions: ['workspace.manage'] }]);
+    (workspaceRepo as unknown as { createQueryBuilder: unknown }).createQueryBuilder = jest.fn(() =>
+      renameBuilder([])
+    );
+
+    await expect(service.renameWorkspace('ws1', 'u1', 'Nouveau')).rejects.toBeInstanceOf(
+      NotFoundException
+    );
+  });
+
   // ── Member removal broadcasts ─────────────────────────────────────────────
   // Both events fan out to every remaining member as well as the target, so the payload is the
   // only thing a client can use to tell whose access changed and whether anything was lost.

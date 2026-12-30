@@ -15,8 +15,9 @@
  *  - LEADER TAB ONLY: a seal mints and distributes with the leader's MLS state, and parallel tabs
  *    would multiply the queue rows of every seed (about 100 KB per record on a 199-seat group).
  *  - SEQUENTIAL: one record at a time, the next only after the previous ended.
- *  - ONLY WHAT THE LIST ANSWER REPORTS MISSING: a scope with a current record is never touched, so a
- *    community with no record gets exactly one per scope, however often the step is run.
+ *  - ONLY WHAT THE LIST ANSWER REPORTS MISSING OR BEHIND: a scope with no record, or whose record
+ *    is behind the plaintext revision (an old client renamed after it). A record current against the
+ *    plaintext is never touched, so a community gets exactly one per scope, however often the step is run.
  *  - EACH RECORD IS SEALED AGAINST THE REVISION THE PLAINTEXT HAD WHEN IT WAS READ: the plaintext
  *    read is bracketed by two reads of the revisions, and a scope whose revision moved between them
  *    (or that got a record meanwhile) is skipped, so a name is never sealed under a revision that
@@ -83,18 +84,33 @@ const EMPTY_REPORT: StateHealReport = {
   stoppedBecause: null,
 };
 
-const holdsRecord = (answer: StateRecordsAnswer, scope: NameStateScope): boolean =>
-  answer.records.some((r) =>
+const recordOf = (answer: StateRecordsAnswer, scope: NameStateScope) =>
+  answer.records.find((r) =>
     scope.kind === 'salon'
       ? r.kind === 'salon' && r.channelId?.toLowerCase() === scope.channelId
       : r.kind === scope.kind
   );
 
 /**
- * The scopes the list answer reports WITHOUT a current record, in a fixed order (the community, the
- * roles, then each salon by id): what the heal may seal, and nothing else. Pure.
+ * Whether the heal may seal a scope: it has NO record, or its record is BEHIND the plaintext (its
+ * `basedOnPlainRev` is under the scope's current revision: an old client or a stale tab renamed the
+ * plaintext after it; owner, 2026-12-30). A record current against the plaintext is never touched,
+ * and a record whose revision the answer cannot compare is left alone. The server decides the same
+ * thing in its insert and again at the confirm.
  */
-export function missingStateScopes(
+function needsHeal(answer: StateRecordsAnswer, scope: NameStateScope): boolean {
+  const held = recordOf(answer, scope);
+  if (!held) return true;
+  const rev = revisionOf(answer, scope);
+  return rev !== null && Number(held.basedOnPlainRev) < rev;
+}
+
+/**
+ * The scopes the heal may seal, in a fixed order (the community, the roles, then each salon by id):
+ * those the list answer reports WITHOUT a record, or with a record behind the plaintext, and nothing
+ * else. Pure.
+ */
+export function healCandidateScopes(
   workspaceId: string,
   answer: StateRecordsAnswer
 ): NameStateScope[] {
@@ -107,7 +123,7 @@ export function missingStateScopes(
       .sort()
       .map((channelId): NameStateScope => ({ kind: 'salon', channelId })),
   ];
-  return scopes.filter((scope) => !holdsRecord(answer, scope));
+  return scopes.filter((scope) => needsHeal(answer, scope));
 }
 
 /** The plaintext revision the answer reports for a scope, or null when it reports none. */
@@ -154,7 +170,7 @@ function plaintextOf(
 const flights = new Map<string, Promise<StateHealReport>>();
 
 /**
- * Seals, as `mirrored`, every scope of the community the list answer reports without a record.
+ * Seals, as `mirrored`, every scope of the community the list answer reports without a record or behind the plaintext.
  * SINGLE-FLIGHT per community (a second call joins the running one). Resolves with what happened,
  * never rejects: every branch is logged.
  */
@@ -198,9 +214,9 @@ async function healOnce(workspaceId: string, deps: StateHealDeps): Promise<State
     console.info('[STATE_HEAL] the server writer switch is off: nothing is sealed');
     return { ...EMPTY_REPORT, stoppedBecause: 'writer-off' };
   }
-  const missing = missingStateScopes(workspaceId, before);
+  const missing = healCandidateScopes(workspaceId, before);
   console.info(
-    `[STATE_HEAL] ${workspaceId.slice(0, 8)}: ${missing.length} scope(s) without a record`
+    `[STATE_HEAL] ${workspaceId.slice(0, 8)}: ${missing.length} scope(s) without a record or behind the plaintext`
   );
   const report: StateHealReport = { ...EMPTY_REPORT, missing: missing.length };
   if (missing.length === 0) return report;
@@ -219,7 +235,7 @@ async function healOnce(workspaceId: string, deps: StateHealDeps): Promise<State
       report.skipped++;
       continue;
     }
-    if (revisionOf(after, scope) !== rev || holdsRecord(after, scope)) {
+    if (revisionOf(after, scope) !== rev || !needsHeal(after, scope)) {
       console.info(`[STATE_HEAL] ${label}: it moved while being read, left for a later run`);
       report.skipped++;
       continue;

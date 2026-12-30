@@ -406,6 +406,125 @@ maybe('the sealed state writer against PostgreSQL', () => {
       warned(1);
     });
 
+    describe('an authored record BEHIND the plaintext may be re-sealed as mirrored (owner, 2026-12-30)', () => {
+      const bump = (sql: string, params: unknown[] = []) => q(sql, params);
+
+      it('accepts a mirrored PUT over a current authored record whose basedOnPlainRev is behind, and the confirm promotes it', async () => {
+        // An old client renamed the plaintext after the authored record: revision 1 against 0.
+        // MUTATION: restoring the old `authored current always holds` clause refuses this PUT.
+        await put({ sessionId: 'a1', basedOnPlainRev: 0 });
+        await confirm('a1');
+        await bump(`UPDATE channel_workspaces SET "plainRevState" = 1 WHERE id = $1`, [ws]);
+        expect(
+          await outcome(
+            put({ counter: 2, originHint: 'mirrored', sessionId: 'm1', basedOnPlainRev: 1 })
+          )
+        ).toMatchObject({ status: 200 });
+        await confirm('m1');
+        expect(await rows("status = 'current'")).toMatchObject([{ sessionId: 'm1' }]);
+        expect(
+          await q(`SELECT "originHint" FROM sealed_state_records WHERE "sessionId" = 'm1'`)
+        ).toEqual([{ originHint: 'mirrored' }]);
+      });
+
+      it('still refuses it when the authored record is CURRENT against the plaintext (equal revisions)', async () => {
+        // MUTATION: comparing with `>` instead of `>=` lets a current authored record be replaced.
+        await bump(`UPDATE channel_workspaces SET "plainRevState" = 3 WHERE id = $1`, [ws]);
+        await put({ sessionId: 'a1', basedOnPlainRev: 3 });
+        await confirm('a1');
+        expect(
+          await outcome(
+            put({ counter: 2, originHint: 'mirrored', sessionId: 'm1', basedOnPlainRev: 3 })
+          )
+        ).toMatchObject({ status: 409, code: 'sealed_state_mirrored_over_authored' });
+        expect(await rows()).toMatchObject([{ sessionId: 'a1', status: 'current' }]);
+        warned(1);
+      });
+
+      it('still refuses it over a PENDING authored record, even when the plaintext is ahead', async () => {
+        await bump(`UPDATE channel_workspaces SET "plainRevState" = 2 WHERE id = $1`, [ws]);
+        await put({ sessionId: 'a1', basedOnPlainRev: 0 });
+        expect(
+          await outcome(put({ originHint: 'mirrored', sessionId: 'm1', basedOnPlainRev: 2 }))
+        ).toMatchObject({ status: 409, code: 'sealed_state_mirrored_over_authored' });
+        warned(1);
+      });
+
+      it('reads the revision of the SCOPE: a salon behind its own revision, a roles record against plainRevRoles', async () => {
+        await writer.put(ws, 'adm', salonBody(publicSalon, { sessionId: 'a1' }));
+        await confirm('a1', publicSalon);
+        // Another salon moving never frees this one.
+        await bump(`UPDATE channels SET "plainRev" = 1 WHERE id = $1`, [privateSalon]);
+        expect(
+          await outcome(
+            writer.put(
+              ws,
+              'adm',
+              salonBody(publicSalon, { counter: 2, originHint: 'mirrored', sessionId: 'm0' })
+            )
+          )
+        ).toMatchObject({ status: 409, code: 'sealed_state_mirrored_over_authored' });
+        await bump(`UPDATE channels SET "plainRev" = 1 WHERE id = $1`, [publicSalon]);
+        expect(
+          await outcome(
+            writer.put(
+              ws,
+              'adm',
+              salonBody(publicSalon, {
+                counter: 2,
+                originHint: 'mirrored',
+                sessionId: 'm1',
+                basedOnPlainRev: 1,
+              })
+            )
+          )
+        ).toMatchObject({ status: 200 });
+        // The community's revision moving does not free the roles record.
+        await put({ kind: 'roles', sessionId: 'r1' });
+        await writer.confirm(ws, 'adm', { kind: 'roles', sessionId: 'r1' });
+        await bump(`UPDATE channel_workspaces SET "plainRevState" = 5 WHERE id = $1`, [ws]);
+        expect(
+          await outcome(put({ kind: 'roles', counter: 2, originHint: 'mirrored', sessionId: 'r2' }))
+        ).toMatchObject({ status: 409, code: 'sealed_state_mirrored_over_authored' });
+        await bump(`UPDATE channel_workspaces SET "plainRevRoles" = 1 WHERE id = $1`, [ws]);
+        expect(
+          await outcome(
+            put({
+              kind: 'roles',
+              counter: 2,
+              originHint: 'mirrored',
+              sessionId: 'r3',
+              basedOnPlainRev: 1,
+            })
+          )
+        ).toMatchObject({ status: 200 });
+        warned(2);
+      });
+
+      it('the confirm re-checks: a mirrored pending over an authored current that caught up is refused', async () => {
+        // The plaintext was behind at the PUT; an authored write since sealed the new revision.
+        // MUTATION: dropping the revision comparison in the confirm promotes the mirrored row.
+        await put({ sessionId: 'a1', basedOnPlainRev: 0 });
+        await confirm('a1');
+        await bump(`UPDATE channel_workspaces SET "plainRevState" = 1 WHERE id = $1`, [ws]);
+        await put({ counter: 2, originHint: 'mirrored', sessionId: 'm1', basedOnPlainRev: 1 });
+        await put({ counter: 2, sessionId: 'a2', basedOnPlainRev: 1 });
+        await confirm('a2');
+        await q(
+          `INSERT INTO sealed_state_records ("kind", "workspaceId", "counter", "sessionId", "minterUserId",
+             "basedOnPlainRev", "originHint", "nonce", "ciphertext", "signature", "status", "updatedAt")
+           VALUES ('community', $1, 9, 'm9', 'adm', 1, 'mirrored', $2, $3, $4, 'pending', now())`,
+          [ws, Buffer.alloc(12, 1), Buffer.alloc(40, 1), Buffer.alloc(64, 1)]
+        );
+        expect(await outcome(confirm('m9'))).toMatchObject({
+          status: 409,
+          code: 'sealed_state_mirrored_over_authored',
+        });
+        expect(await rows("status = 'current'")).toMatchObject([{ sessionId: 'a2' }]);
+        warned(1);
+      });
+    });
+
     it('two heals of one empty scope: the second finds the record in place, exactly one row stays current', async () => {
       await put({ originHint: 'mirrored', sessionId: 'm1' });
       await confirm('m1');

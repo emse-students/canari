@@ -1175,6 +1175,29 @@ export class ChannelService {
     await this.handleError(res);
   }
 
+  /**
+   * Renames a community (its administrators; the slug stays). The answer carries the name, the slug
+   * and the community's plaintext revision THIS write produced: the sealed record is written
+   * against them (sealed-names, slice E1b).
+   */
+  async renameWorkspace(
+    workspaceId: string,
+    name: string
+  ): Promise<{
+    success: boolean;
+    workspaceId: string;
+    name: string;
+    slug: string;
+    plainRev: number;
+  }> {
+    const res = await this.fetchWithAuth(
+      `${this.baseUrl}/api/channels/workspaces/${encodeURIComponent(workspaceId)}/name`,
+      { method: 'PATCH', body: JSON.stringify({ name }) }
+    );
+    await this.handleError(res);
+    return res.json();
+  }
+
   async renameChannel(
     channelId: string,
     newName: string

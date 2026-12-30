@@ -285,9 +285,11 @@ describe('a mirrored write (the heal)', () => {
     expect(opened.origin).toBe('mirrored');
   });
 
-  it('is skipped, nothing sent, when the server already holds a record of that scope', async () => {
+  it('is skipped, nothing sent, when the server already holds a record current against the plaintext', async () => {
     // MUTATION: without the check a mirrored write replaces the record that is there.
-    answer.records = [{ kind: 'community', counter: 3, sessionId: 'x' } as never];
+    answer.records = [
+      { kind: 'community', counter: 3, sessionId: 'x', basedOnPlainRev: 4 } as never,
+    ];
     expect(await writeStateRecord({ ...request, origin: 'mirrored' }, deps())).toBe(
       'already-sealed'
     );
@@ -295,8 +297,29 @@ describe('a mirrored write (the heal)', () => {
     expect(sessions.size).toBe(0);
   });
 
+  it('is written, above the held counter, when the held record is BEHIND the plaintext (owner, 2026-12-30)', async () => {
+    // MUTATION: a skip on ANY held record (the old rule) answers already-sealed and sends nothing.
+    answer.records = [
+      {
+        kind: 'community',
+        counter: 3,
+        sessionId: 'x',
+        basedOnPlainRev: 3,
+        originHint: 'authored',
+      } as never,
+    ];
+    expect(await writeStateRecord({ ...request, origin: 'mirrored' }, deps())).toBe('confirmed');
+    expect(putBodies[0]).toMatchObject({
+      originHint: 'mirrored',
+      counter: 4,
+      basedOnPlainRev: 4,
+    });
+  });
+
   it('an authored write still goes over a held record (only the heal defers)', async () => {
-    answer.records = [{ kind: 'community', counter: 3, sessionId: 'x' } as never];
+    answer.records = [
+      { kind: 'community', counter: 3, sessionId: 'x', basedOnPlainRev: 4 } as never,
+    ];
     expect(await writeStateRecord(request, deps())).toBe('confirmed');
     expect(putBodies[0]).toMatchObject({ originHint: 'authored', counter: 4 });
   });

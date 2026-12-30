@@ -32,6 +32,7 @@ import {
   type GetChannelMessagesQuery,
   PublishDistributionGroupInfoDto,
   RenameChannelDto,
+  RenameWorkspaceDto,
   ReorderChannelsDto,
   ReorderWorkspacesDto,
   SendChannelMessageDto,
@@ -680,6 +681,17 @@ export class ChannelsController {
       xUserId.trim().toLowerCase(),
       presence === '1'
     );
+  }
+
+  /** Renames a community (its administrators); the slug stays. */
+  @UseGuards(NginxAuthGuard)
+  @Patch('workspaces/:workspaceId/name')
+  async renameWorkspace(
+    @Headers('x-user-id') xUserId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Body() body: RenameWorkspaceDto
+  ) {
+    return await this.service.renameWorkspace(workspaceId, xUserId.trim().toLowerCase(), body.name);
   }
 
   /** Sets what this community lets a newcomer read (`shared` or `joined`). */

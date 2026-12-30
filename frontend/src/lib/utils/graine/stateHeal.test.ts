@@ -5,7 +5,7 @@ import {
   drainAutoHeals,
   queueAutoHeal,
   healCommunityState,
-  missingStateScopes,
+  healCandidateScopes,
   type StateHealDeps,
 } from './stateHeal';
 import type { StateWriteOutcome, StateWriteRequest } from './stateWriter';
@@ -39,8 +39,16 @@ vi.mock('./stateIntentJournal', () => ({
 const WS = '0b9f6a53-1c2d-4e7f-8a90-123456789abc';
 const S1 = '11111111-1c2d-4e7f-8a90-123456789abc';
 const S2 = '22222222-1c2d-4e7f-8a90-123456789abc';
-const row = (kind: string, channelId: string | null = null) =>
-  ({ kind, channelId, workspaceId: WS, counter: 1, sessionId: `s-${kind}` }) as never;
+/** A held record; `based` defaults to a revision no scope's plaintext has passed (a current record). */
+const row = (kind: string, channelId: string | null = null, based = 99) =>
+  ({
+    kind,
+    channelId,
+    workspaceId: WS,
+    counter: 1,
+    sessionId: `s-${kind}`,
+    basedOnPlainRev: based,
+  }) as never;
 
 let answer: StateRecordsAnswer;
 /** What the second read of the revisions answers (defaults to the first, unchanged). */
@@ -111,7 +119,7 @@ beforeEach(() => {
 
 describe('which scopes are missing', () => {
   it('lists the community, the roles and every salon without a current record, in a fixed order', () => {
-    expect(missingStateScopes(WS, answer)).toEqual([
+    expect(healCandidateScopes(WS, answer)).toEqual([
       { kind: 'community', workspaceId: WS },
       { kind: 'roles', workspaceId: WS },
       { kind: 'salon', channelId: S1 },
@@ -121,15 +129,30 @@ describe('which scopes are missing', () => {
 
   it('leaves out what already has a record, whoever wrote it', () => {
     answer.records = [row('community'), row('salon', S1)];
-    expect(missingStateScopes(WS, answer)).toEqual([
+    expect(healCandidateScopes(WS, answer)).toEqual([
       { kind: 'roles', workspaceId: WS },
       { kind: 'salon', channelId: S2 },
     ]);
   });
 
+  it('lists a scope whose record is BEHIND the plaintext revision, and only that (owner, 2026-12-30)', () => {
+    // MUTATION: the old rule (any record excludes the scope) leaves the stale community out.
+    answer.records = [
+      row('community', null, 1),
+      row('roles', null, 1),
+      row('salon', S1, 2),
+      row('salon', S2, 5),
+    ];
+    // community 1 < 2 behind; roles 1 = 1 current; S1 2 < 3 behind; S2 5 = 5 current.
+    expect(healCandidateScopes(WS, answer)).toEqual([
+      { kind: 'community', workspaceId: WS },
+      { kind: 'salon', channelId: S1 },
+    ]);
+  });
+
   it('a fully sealed community has nothing missing', () => {
     answer.records = [row('community'), row('roles'), row('salon', S1), row('salon', S2)];
-    expect(missingStateScopes(WS, answer)).toEqual([]);
+    expect(healCandidateScopes(WS, answer)).toEqual([]);
   });
 });
 
@@ -192,6 +215,26 @@ describe('the heal', () => {
       stoppedBecause: null,
     });
     expect(written).toEqual([]);
+  });
+
+  it('re-seals a record behind the plaintext as mirrored, against the revision read', async () => {
+    answer.records = [row('community', null, 1), row('roles'), row('salon', S1), row('salon', S2)];
+    const report = await healCommunityState(WS, deps());
+    expect(report).toEqual({ missing: 1, sealed: 1, skipped: 0, stoppedBecause: null });
+    expect(written).toHaveLength(1);
+    expect(written[0]).toMatchObject({
+      origin: 'mirrored',
+      basedOnPlainRev: 2,
+      content: { kind: 'community', name: 'BDE', slug: 'bde' },
+    });
+  });
+
+  it('skips a stale scope that an authored write brought current while the plaintext was read', async () => {
+    answer.records = [row('community', null, 1), row('roles'), row('salon', S1), row('salon', S2)];
+    afterAnswer = { ...answer, records: [row('community', null, 2), ...answer.records.slice(1)] };
+    const report = await healCommunityState(WS, deps());
+    expect(written).toEqual([]);
+    expect(report).toEqual({ missing: 1, sealed: 0, skipped: 1, stoppedBecause: null });
   });
 
   it('never touches a scope that already holds a record', async () => {

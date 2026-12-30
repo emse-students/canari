@@ -673,6 +673,8 @@
       ) => channels.inviteMemberToChannel(channelId, memberId, roleName, channelsCtx()),
       onUpdateWorkspaceImage: (workspaceDbId: string, mediaId: string) =>
         void channels.updateCurrentWorkspaceImage(workspaceDbId, mediaId, channelsCtx()),
+      onRenameWorkspace: (workspaceDbId: string, name: string) =>
+        channels.renameCurrentWorkspace(workspaceDbId, name),
       onReorderCommunities: (newOrder: typeof channels.channelWorkspaces) =>
         void channels.reorderWorkspaces(newOrder, channelsCtx()),
       // Absent before the session: the rail's hold menu is not offered over a preview (F1).
