@@ -1,7 +1,7 @@
 /// <reference types="jest" />
 
 import { STALE_REFUSAL_TAKE_LUA } from '../utils/stale-add-renotify';
-import { ForbiddenException, Logger } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Logger } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { ThrottlerGuard } from '@nestjs/throttler';
@@ -203,7 +203,7 @@ describe('the MLS add-lock - one policy, both doors', () => {
     });
 
     it('a release with NO token is a 400 and touches nothing (2026-12-29)', async () => {
-      await expect(drop(controllers)).rejects.toThrow();
+      await expect(drop(controllers)).rejects.toBeInstanceOf(BadRequestException);
       expect(redis.eval).not.toHaveBeenCalled();
     });
 

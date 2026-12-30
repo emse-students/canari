@@ -100,6 +100,12 @@ import { isAccessTokenType } from './access-token-type';
  *   nothing finer can be stated truthfully. What it does state: the sign-in was a PKCE one.
  * - `OIDC_TOKEN_EXCHANGE_FAILED`: any other status. Not a judgement on the code.
  */
+/**
+ * The typed 400 of a callback that carries no PKCE verifier (mandatory since 2026-12-29, before MiConnect
+ * is asked anything). Distinct from `OIDC_PKCE_REFUSED`, which is MiConnect's own refusal.
+ */
+export const OIDC_CODE_VERIFIER_REQUIRED = 'OIDC_CODE_VERIFIER_REQUIRED';
+
 export type OidcTokenRefusalCode = 'OIDC_PKCE_REFUSED' | 'OIDC_TOKEN_EXCHANGE_FAILED';
 
 /**
@@ -752,7 +758,11 @@ export class AuthController {
       this.logger.warn(
         `OIDC callback without a PKCE verifier refused (origin=${req.get('origin') ?? 'none'})`
       );
-      throw new BadRequestException('code_verifier is required');
+      throw new BadRequestException({
+        statusCode: 400,
+        code: OIDC_CODE_VERIFIER_REQUIRED,
+        message: 'code_verifier is required',
+      });
     }
 
     if (!this.authentikBaseUrl || !this.authentikClientId || !this.authentikClientSecret) {

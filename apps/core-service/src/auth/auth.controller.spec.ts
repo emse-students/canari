@@ -1580,8 +1580,8 @@ describe('AuthController sessions', () => {
     it('refuses a sign-in with no verifier (400) before MiConnect is asked anything (2026-12-29)', async () => {
       authentikAnswers('h.idtoken.s');
       const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
-      await expect(
-        callbackController().oidcCallback(
+      const err = await callbackController()
+        .oidcCallback(
           {
             code: 'c',
             redirect_uri: 'https://canari.example/auth/callback',
@@ -1589,7 +1589,11 @@ describe('AuthController sessions', () => {
           makeReq({ origin: 'https://canari.example' }),
           makeRes().res
         )
-      ).rejects.toBeInstanceOf(BadRequestException);
+        .catch((e) => e);
+      expect(err).toBeInstanceOf(BadRequestException);
+      expect((err as BadRequestException).getResponse()).toMatchObject({
+        code: 'OIDC_CODE_VERIFIER_REQUIRED',
+      });
       expect(fetchSpy).not.toHaveBeenCalled();
       expect(warn).toHaveBeenCalledWith(expect.stringContaining('without a PKCE verifier'));
       warn.mockRestore();

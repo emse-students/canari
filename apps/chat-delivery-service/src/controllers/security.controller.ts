@@ -210,7 +210,7 @@ export class SecurityController {
    * (a device id minted by an abandoned setup, the placeholder row `pin-salt` writes) stored the first
    * PIN typed into it, never confirmed. `intent: 'create'` is sent by a client whose gate asked the
    * PIN twice; `intent: 'unlock'` is answered `not-set` and the client draws its first-setup gate. A
-   * body with NO intent is read as `unlock` (every build the floor admits sends one): it never
+   * body with NO intent is a typed 400 (every build the floor admits sends one): it never
    * registers.
    *
    * AND THE REGISTRATION IS ONE CONDITIONAL WRITE, pinned to the row that was read:
@@ -257,10 +257,14 @@ export class SecurityController {
       return { status: 'stale-salt', resetRequired: false };
     }
 
-    // A body with no intent is an unlock: it can never register a PIN (2026-12-29).
-    const intent = body.intent ?? 'unlock';
+    // Every build the floor admits sends an intent (2026-12-29): a missing one is a typed 400, never
+    // a guessed unlock.
+    const intent = body.intent;
     if (intent !== 'create' && intent !== 'unlock') {
-      throw new BadRequestException('intent invalid');
+      this.logger.warn(
+        `[PIN_VERIFIER] pin-check refused: intent ${intent === undefined ? 'missing' : 'invalid'}`
+      );
+      throw new BadRequestException(intent === undefined ? 'intent required' : 'intent invalid');
     }
 
     if (doc?.verifier === LEGACY_UNSALTED_VERIFIER) {

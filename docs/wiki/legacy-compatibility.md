@@ -1648,8 +1648,8 @@ knowing it (user decision, D40: no per-user URL, no fallback to "everything").
 ## Nothing to remove - an UNSIGNED calendar subscription now gets a 403 (2026-10-06)
 
 **A second BREAK in two days, and again no shim.** `feed.ics` and the anonymous `calendar/feed` now
-REFUSE a `campus` / `formation` / `associationId` selection that carries no valid `sig`: a 403 with code
-`AGENDA_SIGNATURE_REQUIRED` (absent) or `AGENDA_SIGNATURE_INVALID` (wrong), `associations/agenda-signature.ts`.
+REFUSE a `campus` / `formation` / `associationId` selection that carries no subscription token: a 403 with code
+`AGENDA_SIGNATURE_REQUIRED`, `associations/agenda-signature.ts` (the `sig` link itself was removed 2026-12-29).
 The user decided it on 2026-10-06 ([D40 amended](agenda-access.md)):
 a subscription is restricted to the reader's own spaces by a signed URL, and the old ones are NOT honoured.
 
@@ -1662,7 +1662,7 @@ a subscription is restricted to the reader's own spaces by a signed URL, and the
   modal builds unsigned links until it updates: they are refused.
 - **Why nothing is removed later:** the signature IS the rule. Rotating `AGENDA_SIGNING_KEY` repeats this
   break on purpose and needs no code. Since 2026-11-14 a holder also revokes their own links alone, and
-  the `sig` link itself is a dated shim (the diary entry above).
+  the `sig` selection link was removed in the sweep of 2026-12-29.
 
 ## Nothing to remove - an UNSIGNED single-event calendar link now gets a 403 (2026-11-02)
 

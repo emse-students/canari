@@ -35,7 +35,7 @@ that secret. What authentik refuses is measured by `infrastructure/authentik/tes
   capability: both estates forward the verifier and the floor is past the first release that did
   not. A verifier left by a sign-in that never returned is overwritten by the next one. core-service
   is never rolled back below the release that forwards the verifier; the condition that later makes
-  PKCE required lives in [legacy-compatibility](../../legacy-compatibility.md).
+  PKCE is required since 2026-12-29: a callback with no verifier is the typed 400 `OIDC_CODE_VERIFIER_REQUIRED`, before MiConnect is asked anything ([legacy-compatibility](../../legacy-compatibility.md#the-sweep-of-2026-12-29-nothing-written-for-an-app-older-than-1124-stays-owner-2026-12-29)).
 - **Where the verifier lives.** On the web, `sessionStorage`: the redirect to MiConnect and back stays
   in one tab, and the secret dies with it rather than staying readable by every tab of the origin. In
   the apps, the `oidc-state.json` plugin store, with the state, because the WebView's navigation can
@@ -992,7 +992,7 @@ writes (read as "registered" by `pin-status`). Three changes close it at the cau
 - `pin-check` takes `intent`: `create` (sent only by a first setup that asked the PIN twice,
   `globalSession.pinIntent`) registers; `unlock` on an account with no PIN answers `not-set`, which
   the client types `pin_not_set` and turns into the first-setup gate. A body with no intent (an older
-  app) still registers - a dated shim ([legacy-compatibility](../../legacy-compatibility.md#the-sweep-of-2026-12-29-nothing-written-for-an-app-older-than-1124-stays-owner-2026-12-29)).
+  app) is a typed 400 since 2026-12-29 ([legacy-compatibility](../../legacy-compatibility.md#the-sweep-of-2026-12-29-nothing-written-for-an-app-older-than-1124-stays-owner-2026-12-29)).
   The registration is one conditional write PINNED TO THE ROW THAT WAS READ
   (`UPDATE ... WHERE id = <read row> AND verifier = ''`, or an `INSERT ... ON CONFLICT DO NOTHING`
   that returned a row): two devices creating at once get one `registered` and the other is compared;

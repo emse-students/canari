@@ -169,12 +169,12 @@ describe('SecurityController - checkPinVerifier', () => {
     ).rejects.toThrow('intent invalid');
   });
 
-  it('a body with no intent is an UNLOCK: it never registers a PIN, and the account answers not-set (2026-12-29)', async () => {
+  it('a body with no intent is a typed 400 and registers nothing (2026-12-29)', async () => {
     pinVerifierRepo.findOne.mockResolvedValue({ id: 'p', userId: 'u1', verifier: '', salt: 's' });
 
     await expect(
       controller.checkPinVerifier({ userId: 'u1', verifier: 'a'.repeat(64) }, 'u1')
-    ).resolves.toEqual({ status: 'not-set', resetRequired: false });
+    ).rejects.toThrow('intent required');
     expect(pinVerifierRepo.update).not.toHaveBeenCalled();
   });
 
@@ -375,7 +375,10 @@ describe('SecurityController - checkPinVerifier', () => {
       verifier,
     });
 
-    const result = await controller.checkPinVerifier({ userId: 'u1', verifier }, 'u1');
+    const result = await controller.checkPinVerifier(
+      { userId: 'u1', verifier, intent: 'unlock' },
+      'u1'
+    );
 
     expect(result).toEqual({ status: 'ok', resetRequired: false });
   });
@@ -394,7 +397,7 @@ describe('SecurityController - checkPinVerifier', () => {
     });
 
     const result = await controller.checkPinVerifier(
-      { userId: 'u1', verifier: 'b'.repeat(64) },
+      { userId: 'u1', verifier: 'b'.repeat(64), intent: 'unlock' },
       'u1'
     );
 
@@ -449,7 +452,7 @@ describe('SecurityController - checkPinVerifier', () => {
     });
 
     const result = await controller.checkPinVerifier(
-      { userId: 'u1', verifier, salt: 'the-salt' },
+      { userId: 'u1', verifier, salt: 'the-salt', intent: 'unlock' },
       'u1'
     );
 

@@ -42,7 +42,7 @@ function signingKey(): string {
  * request of that kind is served, signed or not.
  */
 export function refuseAnonymousSelection(): never {
-  logger.warn('[AGENDA_SIG] refused an anonymous selection read (the sig link is gone)');
+  logger.debug('[AGENDA_SIG] refused an anonymous selection read (the sig link is gone)');
   throw new ForbiddenException({
     statusCode: 403,
     code: AGENDA_SIGNATURE_REQUIRED,
