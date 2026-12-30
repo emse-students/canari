@@ -53,6 +53,8 @@ export const SEALED_STATE_COUNTER_JUMP = 'sealed_state_counter_jump';
 export const SEALED_STATE_NOT_PENDING = 'sealed_state_not_pending';
 export const SEALED_STATE_PLAIN_MOVED = 'sealed_state_plain_moved';
 export const SEALED_STATE_BAD_REQUEST = 'sealed_state_bad_request';
+/** A PUT refused because a pending row at a NEWER plaintext revision holds the scope (two renames raced). */
+export const SEALED_STATE_SUPERSEDED_PENDING = 'sealed_state_superseded_pending';
 /** A `mirrored` record refused because an `authored` one (current or pending) holds the scope. */
 export const SEALED_STATE_MIRRORED_OVER_AUTHORED = 'sealed_state_mirrored_over_authored';
 
@@ -194,6 +196,16 @@ export class SealedStateWriterService {
           statusCode: 409,
           code: SEALED_STATE_MIRRORED_OVER_AUTHORED,
           message: 'An authored record holds this scope: a mirrored one never replaces it.',
+        });
+      }
+      if (await this.newerPendingHolds(workspaceId, body)) {
+        this.logger.warn(
+          `[STATE] put SUPERSEDED by a newer pending revision workspace=${workspaceId.slice(0, 8)} kind=${body.kind} based=${body.basedOnPlainRev}`
+        );
+        throw new ConflictException({
+          statusCode: 409,
+          code: SEALED_STATE_SUPERSEDED_PENDING,
+          message: 'A pending record sealed against a newer plaintext revision holds this scope.',
         });
       }
       const currentCounter = await this.floorCounter(
@@ -666,6 +678,24 @@ export class SealedStateWriterService {
         )
       );
     }
+  }
+
+  /**
+   * Whether a `pending` row of the scope was sealed against a plaintext revision NEWER than the PUT's
+   * (two renames raced and this one is the older), read AFTER the statement returned no row: it
+   * classifies the refusal so the log and the client do not blame the counter.
+   */
+  private async newerPendingHolds(
+    workspaceId: string,
+    body: { kind: SealedStateKind; channelId: string | null; basedOnPlainRev: number }
+  ): Promise<boolean> {
+    const rows = await this.records.find({
+      where:
+        body.kind === 'salon'
+          ? { channelId: body.channelId!, kind: body.kind, status: 'pending' }
+          : { workspaceId, kind: body.kind, channelId: IsNull(), status: 'pending' },
+    });
+    return rows.some((r) => Number(r.basedOnPlainRev) > body.basedOnPlainRev);
   }
 
   /**

@@ -70,6 +70,8 @@ let deleteFails: boolean;
 let onDistribute: (() => void) | null;
 /** An erased tombstone's counter: a PUT at or below it is refused as stale, with the floor named. */
 let tombstoneFloor: number | null;
+/** A refusal the next PUT answers with, once (a typed 409 of the server). */
+let putRefusal: StateRecordRefusal | null;
 /** The revision the held community record SIGNED; null = the served column's value (honest server). */
 let signedRev: number | null | 'unopened';
 
@@ -97,6 +99,7 @@ function deps(): StateWriterDeps {
       getStateRecords: async () => answer,
       putStateRecord: async (_ws, body) => {
         calls.push('put');
+        if (putRefusal) throw putRefusal;
         if (tombstoneFloor !== null && body.counter <= tombstoneFloor) {
           throw new StateRecordRefusal(
             409,
@@ -150,6 +153,7 @@ beforeEach(async () => {
   onDistribute = null;
   tombstoneFloor = null;
   signedRev = null;
+  putRefusal = null;
   answer = {
     writerEnabled: true,
     records: [],
@@ -345,6 +349,20 @@ describe('a mirrored write (the heal)', () => {
     expect(calls).toEqual([]);
   });
 
+  it('refuses to seal over a row the server OMITTED while this device noted one (accused)', async () => {
+    // MUTATION: without the noted-counter check the omitted row is re-sealed as mirrored.
+    answer.records = [];
+    noteOpenedStateSession('carol', request.workspaceId, stateChannelIdOf(scope), {
+      counter: 3,
+      sessionId: 'x',
+    });
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    expect(await writeStateRecord({ ...request, origin: 'mirrored' }, deps())).toBe('refused');
+    expect(calls).toEqual([]);
+    expect(error).toHaveBeenCalledWith(expect.stringContaining('ACCUSATION'));
+    error.mockRestore();
+  });
+
   it('leaves a held record it could not open alone', async () => {
     answer.records = [
       { kind: 'community', counter: 3, sessionId: 'x', basedOnPlainRev: 1 } as never,
@@ -362,6 +380,22 @@ describe('a mirrored write (the heal)', () => {
     ];
     expect(await writeStateRecord(request, deps())).toBe('confirmed');
     expect(putBodies[0]).toMatchObject({ originHint: 'authored', counter: 4 });
+  });
+});
+
+describe('the older of two racing renames', () => {
+  it('ends lost at INFO, with no warning, when a newer pending revision holds the scope', async () => {
+    // MUTATION: without the typed code the refusal is thrown and the write ends at warn level.
+    putRefusal = new StateRecordRefusal(409, 'sealed_state_superseded_pending', '{}', null, null);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {});
+    expect(await writeStateRecord(request, deps())).toBe('lost');
+    expect(warn).not.toHaveBeenCalled();
+    expect(info).toHaveBeenCalledWith(
+      expect.stringContaining('a newer rename holds the pending row')
+    );
+    warn.mockRestore();
+    info.mockRestore();
   });
 });
 

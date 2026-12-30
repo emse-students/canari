@@ -63,6 +63,8 @@ let inFlight: number;
 let maxInFlight: number;
 /** Signed revisions by record kind or salon id; a scope absent here signed what its served column says. */
 let signed: Record<string, number>;
+/** Scope kinds this device noted a record of before. */
+let noted: Set<string>;
 
 /** What this device opened: each served row's signed revision (the column unless `signed` overrides). */
 function openedOf(a: StateRecordsAnswer) {
@@ -106,7 +108,8 @@ function deps(): StateHealDeps {
         inFlight--;
       }
     },
-    readOpened: async () => openedOf(answer),
+    readOpened: async (_ws, served) => openedOf(served),
+    hasNoted: (_user, _ws, scope) => noted.has(scope.kind),
     isLeader: () => leader,
     currentUser: () => user,
   };
@@ -124,6 +127,7 @@ beforeEach(() => {
   inFlight = 0;
   maxInFlight = 0;
   signed = {};
+  noted = new Set();
   answer = {
     writerEnabled: true,
     records: [],
@@ -280,6 +284,18 @@ describe('the heal', () => {
     const report = await healCommunityState(WS, deps());
     expect(written).toEqual([]);
     expect(report).toEqual({ missing: 1, sealed: 0, skipped: 1, stoppedBecause: null });
+  });
+
+  it('leaves alone a scope whose row the server OMITTED while this device noted one (accused)', async () => {
+    // MUTATION: without the noted-counter check the omitted community row is re-sealed as mirrored.
+    answer.records = [row('roles'), row('salon', S1), row('salon', S2)];
+    noted = new Set(['community']);
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const report = await healCommunityState(WS, deps());
+    expect(written).toEqual([]);
+    expect(report.missing).toBe(0);
+    expect(error).toHaveBeenCalledWith(expect.stringContaining('ACCUSATION'));
+    error.mockRestore();
   });
 
   it('never touches a scope that already holds a record', async () => {

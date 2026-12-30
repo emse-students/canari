@@ -37,6 +37,7 @@ import {
   StateRecordRefusal,
   STATE_COUNTER_STALE,
   STATE_NOT_PENDING,
+  STATE_SUPERSEDED_PENDING,
   STATE_PLAIN_MOVED,
   channelService,
   type StateRecordKind,
@@ -49,7 +50,7 @@ import { forgetGraineMirroredSessions } from './graineMirror';
 import { requireGraineRuntime, cacheGraineSession, isGraineReady } from './runtime';
 import { distributeGraineSeed, readDistributionEpoch, readKeyGroupRun } from './seedDistribution';
 import { sealStateRecord, type StateRecordBody } from './stateRecord';
-import { readOpenedState, signedRevisionOf, type OpenedCommunityState } from './stateReader';
+import { openedFromAnswer, signedRevisionOf, type OpenedCommunityState } from './stateReader';
 import {
   clearSessionDrop,
   endStateIntent,
@@ -62,7 +63,7 @@ import {
   type StateWriteIntent,
 } from './stateIntentJournal';
 import { stateChannelIdOf, stateScopeOf, type NameStateScope, type StateScope } from './stateScope';
-import { noteOpenedStateSession, notedStateCounter } from './stateSeedNotes';
+import { noteOpenedStateSession, notedStateCounter, notedStateNote } from './stateSeedNotes';
 
 /** What a caller asks for: the record and its new content. `authored` unless the heal says `mirrored`. */
 export interface StateWriteRequest {
@@ -115,7 +116,10 @@ export interface StateWriterDeps {
    * The records this device opened (signature checked): a mirrored write decides "behind the
    * plaintext" from the revision the held record SIGNED, never from the unsigned served column.
    */
-  readOpened: (workspaceId: string) => Promise<OpenedCommunityState | null>;
+  readOpened: (
+    workspaceId: string,
+    answer: StateRecordsAnswer
+  ) => Promise<OpenedCommunityState | null>;
   /**
    * Hands the request to the leader tab and answers how its write ended. Absent where this tab
    * cannot hand over (the leader itself, a leader promoted in place before its reload): the write
@@ -135,7 +139,7 @@ function defaultStateWriterDeps(): StateWriterDeps {
     deviceKey: rt.deviceKey,
     api: channelService,
     isLeader: () => mlsGestureHost().runsHere(),
-    readOpened: (workspaceId) => readOpenedState(workspaceId),
+    readOpened: (workspaceId, answer) => openedFromAnswer(workspaceId, answer),
     handOver: mlsGestureHost().handsOver() ? handStateWriteToLeader : undefined,
     now: () => Date.now(),
   };
@@ -196,6 +200,9 @@ export function createStateWriteExecutors(
 
 /** The leader half, on the default wiring: registered by `ChatBackgroundService`. */
 export const stateWriteExecutors = createStateWriteExecutors();
+
+/** Omitted rows already accused this app session, by `userId|workspaceId|record`. */
+const accusedOmissions = new Set<string>();
 
 const chains = new Map<string, Promise<unknown>>();
 
@@ -323,13 +330,29 @@ async function writeOne(
     return 'writer-off';
   }
   const current = currentRowOf(answer, scope);
+  if (
+    origin === 'mirrored' &&
+    !current &&
+    notedStateNote(deps.userId, workspaceId, stateChannelId)
+  ) {
+    // THE SERVER OMITTED A ROW THIS DEVICE ONCE OPENED: sealing the plaintext now would put the
+    // server's chosen word over a record it hides. Accused once per session and scope.
+    const key = `${deps.userId}|${workspaceId}|${stateChannelId}`;
+    if (!accusedOmissions.has(key)) {
+      accusedOmissions.add(key);
+      console.error(
+        `[STATE] ACCUSATION: ${stateChannelId.slice(0, 20)}: no record is served but this device opened one before, the mirrored write is refused`
+      );
+    }
+    return 'refused';
+  }
   if (origin === 'mirrored' && current) {
     // THE HEAL SEALS WHAT HAS NO RECORD, OR A RECORD BEHIND THE PLAINTEXT (owner, 2026-12-30): one
     // held already and current against it (by a rename, or by another admin's heal a moment ago) is
     // never replaced by the server's plaintext. "Behind" is read from the revision the held record
     // SIGNED, never from the unsigned column, which a server could lower; a record this device could
     // not open is left alone. The server decides again in its insert.
-    const signed = signedRevisionOf(await deps.readOpened(workspaceId), scope);
+    const signed = signedRevisionOf(await deps.readOpened(workspaceId, answer), scope);
     if (signed === null || signed >= basedOnPlainRev) {
       console.info(
         `[STATE] ${stateChannelId.slice(0, 20)}: a record is already held (counter ${current.counter}, signed revision ${signed ?? 'unopened'}), the mirrored write is skipped`
@@ -447,8 +470,12 @@ async function resumeIntent(
     );
     return 'lost';
   }
-  const end = async (outcome: StateWriteOutcome, why: string): Promise<StateWriteOutcome> => {
-    console.warn(
+  const end = async (
+    outcome: StateWriteOutcome,
+    why: string,
+    level: 'warn' | 'info' = 'warn'
+  ): Promise<StateWriteOutcome> => {
+    console[level](
       `[STATE] write ${stateChannelId.slice(0, 20)} counter ${intent.counter} ended: ${why}`
     );
     // The drop is NAMED before the intent ends: a drop that fails leaves a name the next resume drains.
@@ -472,6 +499,11 @@ async function resumeIntent(
           signature: intent.signature,
         });
       } catch (e) {
+        if (refusalCode(e) === STATE_SUPERSEDED_PENDING) {
+          // The other administrator's rename sealed a NEWER plaintext revision: this write is the
+          // older one of a race, an expected ending, not a fault.
+          return await end('lost', 'a newer rename holds the pending row', 'info');
+        }
         if (refusalCode(e) === STATE_COUNTER_STALE) {
           // Our own earlier confirm may have landed (a lost response): the row says whose it is.
           const answer = await deps.api.getStateRecords(workspaceId);

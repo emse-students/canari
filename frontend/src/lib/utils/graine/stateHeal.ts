@@ -35,7 +35,8 @@ import {
   type WorkspaceDetailDto,
 } from '$lib/services/ChannelService';
 import { isGraineReady, requireGraineRuntime } from './runtime';
-import { readOpenedState, signedRevisionOf, type OpenedCommunityState } from './stateReader';
+import { openedFromAnswer, signedRevisionOf, type OpenedCommunityState } from './stateReader';
+import { notedStateNote } from './stateSeedNotes';
 import { pendingStateIntents } from './stateIntentJournal';
 import { stateChannelIdOf, type NameStateScope } from './stateScope';
 import {
@@ -54,9 +55,15 @@ export interface StateHealDeps {
   write: (request: StateWriteRequest) => Promise<StateWriteOutcome>;
   /**
    * The records this device OPENED (signature checked): "behind the plaintext" is decided from the
-   * `basedOnPlainRev` they SIGNED, never from the unsigned column the server serves.
+   * `basedOnPlainRev` they SIGNED, never from the unsigned column the server serves. Opened out of
+   * the SAME answer the heal decides on (no second fetch).
    */
-  readOpened: (workspaceId: string) => Promise<OpenedCommunityState | null>;
+  readOpened: (
+    workspaceId: string,
+    answer: StateRecordsAnswer
+  ) => Promise<OpenedCommunityState | null>;
+  /** Whether this account noted a record of the scope before (it opened one): an omitted row is then an accusation. */
+  hasNoted: (userId: string, workspaceId: string, scope: NameStateScope) => boolean;
   isLeader: () => boolean;
   /** The signed-in account, or null when none: read again before each write (an account switch ends the run). */
   currentUser: () => string | null;
@@ -66,7 +73,9 @@ function defaultStateHealDeps(): StateHealDeps {
   return {
     api: channelService,
     write: (request) => writeStateRecord(request),
-    readOpened: (workspaceId) => readOpenedState(workspaceId),
+    readOpened: (workspaceId, answer) => openedFromAnswer(workspaceId, answer),
+    hasNoted: (userId, workspaceId, scope) =>
+      notedStateNote(userId, workspaceId, stateChannelIdOf(scope)) !== null,
     isLeader: () => mlsGestureHost().runsHere(),
     currentUser: () => (isGraineReady() ? requireGraineRuntime('read the account').userId : null),
   };
@@ -126,7 +135,8 @@ function needsHeal(
 export function healCandidateScopes(
   workspaceId: string,
   answer: StateRecordsAnswer,
-  opened: OpenedCommunityState | null
+  opened: OpenedCommunityState | null,
+  noted: (scope: NameStateScope) => boolean = () => false
 ): NameStateScope[] {
   const id = workspaceId.toLowerCase();
   const scopes: NameStateScope[] = [
@@ -137,7 +147,28 @@ export function healCandidateScopes(
       .sort()
       .map((channelId): NameStateScope => ({ kind: 'salon', channelId })),
   ];
-  return scopes.filter((scope) => needsHeal(answer, opened, scope));
+  return scopes.filter((scope) => {
+    if (!needsHeal(answer, opened, scope)) return false;
+    if (!recordOf(answer, scope) && noted(scope)) {
+      // THE SERVER OMITTED A ROW THIS DEVICE ONCE OPENED: sealing the plaintext now would put the
+      // server's chosen word over a record it hides. Skipped, accused once per session and scope.
+      accuseOmittedRow(id, scope);
+      return false;
+    }
+    return true;
+  });
+}
+
+const accused = new Set<string>();
+
+/** Accuses an omitted row once per app session and scope (a listing repeats it, the log must not). */
+function accuseOmittedRow(workspaceId: string, scope: NameStateScope): void {
+  const key = `${workspaceId}|${stateChannelIdOf(scope)}`;
+  if (accused.has(key)) return;
+  accused.add(key);
+  console.error(
+    `[STATE_HEAL] ACCUSATION: ${stateChannelIdOf(scope).slice(0, 24)} of ${workspaceId.slice(0, 8)}: no record is served but this device opened one before, left alone`
+  );
 }
 
 /** The plaintext revision the answer reports for a scope, or null when it reports none. */
@@ -228,8 +259,10 @@ async function healOnce(workspaceId: string, deps: StateHealDeps): Promise<State
     console.info('[STATE_HEAL] the server writer switch is off: nothing is sealed');
     return { ...EMPTY_REPORT, stoppedBecause: 'writer-off' };
   }
-  const opened = await deps.readOpened(workspaceId);
-  const missing = healCandidateScopes(workspaceId, before, opened);
+  const opened = await deps.readOpened(workspaceId, before);
+  const missing = healCandidateScopes(workspaceId, before, opened, (scope) =>
+    deps.hasNoted(user, workspaceId, scope)
+  );
   console.info(
     `[STATE_HEAL] ${workspaceId.slice(0, 8)}: ${missing.length} scope(s) without a record or behind the plaintext`
   );

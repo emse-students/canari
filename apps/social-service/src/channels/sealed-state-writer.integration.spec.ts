@@ -759,7 +759,7 @@ maybe('the sealed state writer against PostgreSQL', () => {
         await outcome(
           writer.put(ws, 'adm', body({ counter: 1, sessionId: 'older', basedOnPlainRev: 1 }))
         )
-      ).toMatchObject({ status: 409 });
+      ).toMatchObject({ status: 409, code: 'sealed_state_superseded_pending' });
       expect(await rows()).toEqual([
         expect.objectContaining({ sessionId: 'newer', status: 'pending' }),
       ]);

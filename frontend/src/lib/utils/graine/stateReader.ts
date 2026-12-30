@@ -214,6 +214,30 @@ export async function readOpenedState(
     );
     return null;
   }
+  return await openAnswer(d, workspaceId, answer);
+}
+
+/**
+ * Opens the rows of an answer the CALLER already holds (and decides on): no second fetch, so what a
+ * decision reads is exactly the rows it was made from. Null without a Graine runtime (and no `deps`).
+ */
+export async function openedFromAnswer(
+  workspaceId: string,
+  answer: StateRecordsAnswer,
+  deps?: StateReaderDeps
+): Promise<OpenedCommunityState | null> {
+  if (!deps && !isGraineReady()) {
+    console.debug('[STATE] no Graine runtime yet: no record is opened');
+    return null;
+  }
+  return await openAnswer(deps ?? defaultStateReaderDeps(), workspaceId, answer);
+}
+
+async function openAnswer(
+  d: StateReaderDeps,
+  workspaceId: string,
+  answer: StateRecordsAnswer
+): Promise<OpenedCommunityState> {
   pruneStateAsks(workspaceId, new Set(answer.records.map((r) => r.sessionId)));
   const state: OpenedCommunityState = {
     community: null,

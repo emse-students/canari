@@ -492,6 +492,8 @@ export interface StateRecordPutBody {
 /** The server's typed refusals of a state record write, by `code`. */
 export const STATE_COUNTER_STALE = 'sealed_state_counter_stale';
 export const STATE_NOT_PENDING = 'sealed_state_not_pending';
+/** The PUT lost the race of two renames: a pending row at a NEWER plaintext revision holds the scope. */
+export const STATE_SUPERSEDED_PENDING = 'sealed_state_superseded_pending';
 export const STATE_PLAIN_MOVED = 'sealed_state_plain_moved';
 
 export class ChannelApiError extends ApiRefusalError {
