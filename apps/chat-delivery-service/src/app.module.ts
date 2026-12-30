@@ -60,7 +60,7 @@ import { GroupLastMessage } from './entities/group-last-message.entity';
 import { ReportAccusation } from './entities/report-accusation.entity';
 import Redis from 'ioredis';
 import { typeormSynchronize } from './typeorm-synchronize';
-import { dbPoolExtra } from './utils/db-pool';
+import { typeOrmPoolOptions } from './utils/db-pool';
 import { ROUTE_PARAMS_GUARD } from './common/route-params';
 
 const RedisProvider: Provider = {
@@ -141,9 +141,9 @@ class RedisShutdown implements OnModuleDestroy {
       ],
       synchronize: typeormSynchronize(),
       // The session zone is pinned: see `PG_SESSION_OPTIONS`.
-      // The pool is explicit and its acquire is bounded (`dbPoolExtra`): a full pool refuses after a
-      // while instead of hanging every route behind it.
-      extra: dbPoolExtra(),
+      // The pool is explicit, its acquire is bounded and a timeout is typed where it happens and
+      // answers 503 (`typeOrmPoolOptions`).
+      ...typeOrmPoolOptions(),
     }),
     TypeOrmModule.forFeature([
       QueuedMessage,

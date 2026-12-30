@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   applyGroupImageFrame,
   boundedRestatedGroupImage,
@@ -10,6 +10,7 @@ import {
   restatedGroupImage,
   withDatedGroupImage,
   restatementNeedsServerWord,
+  serverPictureStatementOf,
   withRestatedGroupImage,
   type GroupImageRef,
 } from './groupImage';
@@ -259,5 +260,41 @@ describe('applyGroupImageFrame and the stored forms', () => {
     expect(groupImageFields('pic', REF, T)).toEqual({ imageAt: T, imageRef: REF });
     expect(groupImageFields(null, REF, T)).toEqual({ imageAt: T });
     expect(groupImageFields('pic', undefined, 0)).toEqual({});
+  });
+});
+
+describe('serverPictureStatementOf', () => {
+  afterEach(() => vi.restoreAllMocks());
+  const listing = (rows: unknown[]) => ({ getUserGroups: async () => rows as never });
+
+  it('a seat still awaiting admission is an EXPECTED case: warn, nothing taken, no error line', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const out = await serverPictureStatementOf(
+      listing([{ groupId: 'g1', awaitingAdmission: true, imageAt: T, imageStatementId: 'm1' }]),
+      'u1',
+      'g1'
+    );
+    expect(out).toBe('failed');
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(error).not.toHaveBeenCalled();
+  });
+
+  it('an ACTIVE seat the list does not name stays an error', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const out = await serverPictureStatementOf(listing([{ groupId: 'other' }]), 'u1', 'g1');
+    expect(out).toBe('failed');
+    expect(error).toHaveBeenCalledTimes(1);
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it('an admitted seat yields the dated statement', async () => {
+    const out = await serverPictureStatementOf(
+      listing([{ groupId: 'g1', awaitingAdmission: false, imageAt: T, imageStatementId: 'm1' }]),
+      'u1',
+      'g1'
+    );
+    expect(out).toEqual({ mediaId: 'm1', at: T });
   });
 });

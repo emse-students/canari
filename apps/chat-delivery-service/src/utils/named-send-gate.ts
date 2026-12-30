@@ -25,6 +25,11 @@ export class NamedSendGate {
     private readonly queueTimeoutMs: number
   ) {}
 
+  /** How many places are taken right now (a test, and a log, read it). */
+  get inUse(): number {
+    return this.running;
+  }
+
   /** Takes a place; resolves with the function giving it back (call it exactly once, in a `finally`). */
   async enter(): Promise<() => void> {
     if (this.running < this.max) {

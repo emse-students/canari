@@ -220,7 +220,8 @@ export function restatementNeedsServerWord(convo: Conversation, next: DatedGroup
  * The statement the server's row holds for `groupId`, read from the member-only group list (one
  * call, made only when a restatement would be taken by the order). `null` when the row holds no dated
  * statement (an older server's list carries no date either): the device then keeps its row.
- * `'failed'` when the list could not be read OR does not name the group, so the caller can leave the
+ * `'failed'` when the list could not be read, does not name the group, OR names it as a seat still
+ * awaiting admission (the expected case, logged at warn), so the caller can leave the
  * register owed and ask again instead of ending it.
  */
 export async function serverPictureStatementOf(
@@ -231,9 +232,18 @@ export async function serverPictureStatementOf(
   try {
     const rows = await mlsService.getUserGroups(userId);
     const row = rows.find((g) => g.groupId === groupId);
+    if (row?.awaitingAdmission === true) {
+      // EXPECTED, not a fault: the list names the group but the person's seat still waits for a
+      // member's Add, so no statement of it is ours to check yet. Nothing is taken; the register
+      // stays owed and the next pass, after the admission, reads it.
+      console.warn(
+        `[GROUP_IMAGE] the seat in ${groupId.slice(0, 8)}… awaits admission, the restatement is not taken and the register stays owed`
+      );
+      return 'failed';
+    }
     if (!row) {
-      // A member's own list that does not name the group is a list we cannot check against (a stale
-      // read, a seat moving): the restatement is NOT taken and the register stays owed.
+      // An ACTIVE seat's own list that does not name the group is a list we cannot check against (a
+      // stale read, a seat moving): the restatement is NOT taken and the register stays owed.
       console.error(
         `[GROUP_IMAGE] the member list does not name ${groupId.slice(0, 8)}…, the restatement is not taken and the register stays owed`
       );

@@ -1341,7 +1341,10 @@ export class SeatLockBusy extends ConflictException {
 }
 
 /** The places for named sends (a third of the pool, `NAMED_SEND_MAX_CONCURRENT`), shared by the process. */
-const NAMED_SEND_GATE = new NamedSendGate(NAMED_SEND_MAX_CONCURRENT, NAMED_SEND_QUEUE_TIMEOUT_MS);
+export const NAMED_SEND_GATE = new NamedSendGate(
+  NAMED_SEND_MAX_CONCURRENT,
+  NAMED_SEND_QUEUE_TIMEOUT_MS
+);
 
 @Injectable()
 export class MessagingService {
