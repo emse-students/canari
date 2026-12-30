@@ -50,12 +50,6 @@ import {
 } from './notification-preferences-bodies.dto';
 
 /**
- * The id builds 1.12.0 to 1.12.2 send in `enabled`, from when the referents' push was opt-in. Dropped,
- * never refused, and logged (docs/wiki/legacy-compatibility.md, "The referents' push left the opt-in set").
- */
-const LEGACY_OPT_IN_REFERENT_ACTIVITY = 'referent_activity';
-
-/**
  * The account's notification categories - what a client reads to draw the settings and to gate its
  * OWN local notifications, and what it writes when the user flips a switch. The server applies the
  * same set before sending a push (`MessagingService`), so this is the one source of truth.
@@ -189,16 +183,7 @@ export class NotificationPreferencesController {
     }
     let pushEnabled: NotificationCategory[] | undefined;
     if (body.enabled !== undefined) {
-      // A build of 1.12.0 to 1.12.2 still names `referent_activity` here (it was opt-in then): it is
-      // ON by default now, so that id is dropped, never refused - the save would otherwise fail.
-      const named: unknown[] = Array.isArray(body.enabled) ? body.enabled : [null];
-      const asked = named.filter((c) => c !== LEGACY_OPT_IN_REFERENT_ACTIVITY);
-      if (asked.length !== named.length) {
-        // A signal, not a path: it fades as the floor passes the build that still sends it.
-        this.logger.warn(
-          `[NOTIF_PREF] legacy opt-in id ${LEGACY_OPT_IN_REFERENT_ACTIVITY} dropped from enabled user=${cutUserId(userId)} client=${clientVersion ?? 'none'}`
-        );
-      }
+      const asked: unknown[] = Array.isArray(body.enabled) ? body.enabled : [null];
       pushEnabled = [...new Set(asked.filter(isNotificationCategory).filter(isOptInCategory))];
       if (pushEnabled.length !== new Set(asked).size) {
         throw new BadRequestException(

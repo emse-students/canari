@@ -183,6 +183,8 @@
           ? await listMonthSheetEvents(askedSpaces, range)
           : await listAggregatedCalendarFeed({
               ...range,
+              // A sheet draws EVERY session of a series, as the spaces branch above does.
+              occurrences: true,
               associationId: filterAssociationId || undefined,
               campus: filterAssociationId ? undefined : selection.campus || undefined,
               formation: filterAssociationId ? undefined : selection.formation || undefined,

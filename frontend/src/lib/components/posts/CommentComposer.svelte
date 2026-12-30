@@ -25,6 +25,8 @@
   import { COMMENT_MAX_LENGTH } from '$lib/posts/api';
   import type { PreparedPicture } from '$lib/posts/commentPicture';
   import { ANONYMOUS_POST_IDENTITY } from '$lib/posts/postComposerDraft';
+  import { loadCommentPicture, saveCommentPicture } from '$lib/posts/composerMediaStore';
+  import { getSavedUserId } from '$lib/stores/user';
   import {
     clearPostCommentDraft,
     loadPostCommentDraft,
@@ -290,10 +292,67 @@
       if (draft.parentId) onRestoreReply?.(draft.parentId);
     }
     draftReady = true;
+    void restorePicture();
 
     return () => {
       gifAbort?.abort();
+      // Unmounted: no object URL outlives the box, and a restore still reading must not make one.
+      destroyed = true;
+      if (pendingPreviewUrl) URL.revokeObjectURL(pendingPreviewUrl);
     };
+  });
+
+  /** The device copy of the picture was read: only then may an empty state delete it. */
+  let pictureRead = $state(false);
+  /** The box was unmounted: a restore that resolves now makes nothing. */
+  let destroyed = false;
+  /** A send started since mount: an older device copy must never put its picture back. */
+  let sentSinceMount = false;
+  /** A send is on its way: the copy is kept until its outcome says the picture went. */
+  let sendInFlight = $state(false);
+
+  /**
+   * Brings back the picture kept for this post (GIF or image) when the box has none: a killed app
+   * or a reload cost the member the text never, and now not the picture either. A picture picked
+   * while the read was running wins (an older copy never overwrites a newer pick).
+   */
+  async function restorePicture() {
+    const userId = getSavedUserId();
+    if (!userId) return;
+    const copy = await loadCommentPicture(userId, postId);
+    if (copy === null) {
+      Log.d('CommentComposer', 'picture copy unreadable - left untouched');
+      return;
+    }
+    if (destroyed) {
+      Log.d('CommentComposer', 'picture copy ignored: the box was closed meanwhile');
+      return;
+    }
+    if (sentSinceMount) {
+      Log.d('CommentComposer', 'picture copy ignored: a comment was sent meanwhile');
+      pictureRead = true;
+      return;
+    }
+    if (copy && !pendingPicture) {
+      Log.d(
+        'CommentComposer',
+        `picture restored on ${postId.slice(0, 8)} (${copy.file.size} bytes)`
+      );
+      pendingPicture = copy;
+      pendingPreviewUrl = URL.createObjectURL(copy.file);
+    } else if (copy) {
+      Log.d('CommentComposer', 'picture copy ignored: the member picked another meanwhile');
+    }
+    pictureRead = true;
+  }
+
+  /** The attached picture follows the text's rule: kept on the device, forgotten when gone. */
+  $effect(() => {
+    const picture = pendingPicture;
+    if (!pictureRead || sendInFlight) return;
+    const userId = getSavedUserId();
+    if (!userId) return;
+    void saveCommentPicture(userId, postId, picture);
   });
 
   /** Every change is kept; an empty box forgets the draft (the module clears on empty text). */
@@ -361,13 +420,26 @@
     }
     const used = identityValue;
     const picture = pendingPicture ?? undefined;
+    sentSinceMount = true;
+    sendInFlight = true;
     clearPendingMedia();
-    const outcome = await onSubmit({
-      parentId: replyTo?.id,
-      replyToId: replyTo && replyTo.answeredId !== replyTo.id ? replyTo.answeredId : undefined,
-      picture,
-      identity,
-    });
+    let outcome: CommentOutcome;
+    try {
+      outcome = await onSubmit({
+        parentId: replyTo?.id,
+        replyToId: replyTo && replyTo.answeredId !== replyTo.id ? replyTo.answeredId : undefined,
+        picture,
+        identity,
+      });
+    } finally {
+      sendInFlight = false;
+    }
+    // The copy goes ONLY once the picture went (sent or queued): a failed send re-stages it below
+    // and the effect keeps the copy; the effect itself skipped the empty state while in flight.
+    if (picture && (outcome === 'sent' || outcome === 'queued')) {
+      const userId = getSavedUserId();
+      if (userId) void saveCommentPicture(userId, postId, null);
+    }
     // A comment that did not go keeps its picture: the file is still here, never uploaded.
     if (picture && !pendingPicture && outcome !== 'sent' && outcome !== 'queued') {
       pendingPicture = picture;

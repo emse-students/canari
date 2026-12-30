@@ -51,6 +51,24 @@ export class SetRetentionClassBodyDto extends MediaIdsBodyDto {
   onlyIfUnclassified?: unknown;
 }
 
+/** `{ action, mediaIds, ownerId, holder, token, olderThanMs, limit }`: the citation pin route. */
+export class CitationPinBodyDto extends OwnedMediaIdsBodyDto {
+  @IsOptional()
+  action?: unknown;
+
+  @IsOptional()
+  holder?: unknown;
+
+  @IsOptional()
+  token?: unknown;
+
+  @IsOptional()
+  olderThanMs?: unknown;
+
+  @IsOptional()
+  limit?: unknown;
+}
+
 /** `{ mediaIds, includeVault, token }`: the public asset delete. */
 export class RemovePublicAssetsBodyDto extends MediaIdsBodyDto {
   @IsOptional()

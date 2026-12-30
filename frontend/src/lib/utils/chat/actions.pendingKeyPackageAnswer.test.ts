@@ -126,6 +126,17 @@ describe('a pending invitation acts on WHICH answer it got', () => {
     expect(lines).toContain('invitation kept, next sweep retries');
   });
 
+  // The kind filter's typed 404 for a device that has not reconnected since the capability shipped:
+  // a lag, named as such, never retired, never reported as a reason this build cannot judge.
+  it('keeps it on `lacks_conversation_kind` and says the device must reconnect', async () => {
+    const { mlsService, lines } = await sweep({ kind: 'none', reason: 'lacks_conversation_kind' });
+
+    expect(mlsService.deleteDeviceMembership).not.toHaveBeenCalled();
+    expect(lines).toContain('predates the conversation kind');
+    expect(lines).toContain('invitation kept');
+    expect(lines).not.toContain('cannot judge');
+  });
+
   it.each(['revoked', 'unregistered'] as const)(
     'retires it on `%s` and promises nothing about a return',
     async (reason) => {

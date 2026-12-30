@@ -1,9 +1,0 @@
-## P3 - Remove the `PUT comments` shim and `readers: []` once the floor passes the retiring stable
-
-target: 1.12.6
-
-The server stopped withholding comments and people from a grant-only reader on 2026-12-23 and answers the retired admin route `PUT /api/associations/read-grants/comments` with a no-op `204` ([legacy-compatibility](../legacy-compatibility.md)). Once the floor build passes the stable carrying that retirement: delete the shim (`read-grants.controller.ts` `setComments`, `SetReadGrantCommentsDto`) and `readers: []` from `GET /read-grants`, with their specs, then this file and the legacy-compatibility row. Server only; no client change.
-
-_2026-12-24, checked for 1.12.4 and NOT removable yet: both estates read `minClientVersion` `1.12.0` (`GET /api/version`, production serving `1.12.2`), and the retirement shipped in a stable after the floor (`1.12.2` at the earliest), so the admin sheet of every build between the floor and that stable still calls the shim and would meet a 404. The removal is the pull request of the day the floor is raised past the stable carrying the retirement (re-read `GET /api/version` on both estates first); it stays on 1.12.4 only if both stores serve the retiring stable by then, otherwise the lead retargets it._
-
-_Corrected the same day: the entry used to list the client branches for removal too. They are NOT dead and stay for good: `canSeeComments === false` is still set by `withholdCommentsAndPeople` for a reader's own moderation-hidden post (served read-only), and the live chat is withheld ALWAYS from a grant-only viewer (`liveChatWithheldFromViewerSql`, the lead decision of 2026-12-23: `chatWithheld` on the open, `withheld: true` on each poll), so `LiveViewer.svelte`, `liveChat.ts` and `PostCard.commentsWithheld.svelte.test.ts` have a live server behind them._

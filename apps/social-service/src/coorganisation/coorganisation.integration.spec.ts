@@ -196,7 +196,6 @@ maybe('event co-organisation against PostgreSQL (migrations 071-074)', () => {
       CREATE TABLE booking_blocks ("resourceId" uuid, "createdById" varchar);
       CREATE TABLE booking_files ("spaceId" uuid, "uploaderId" varchar);
       CREATE TABLE association_role_history (association_id uuid, user_id varchar);
-      CREATE TABLE association_push_mutes ("associationId" uuid, "userId" varchar);
       CREATE TABLE form_respondents ("formId" uuid, "userId" varchar);
     `);
     // The Lydia cashier rows as production has them: the association delete and the erasure read
@@ -658,7 +657,6 @@ maybe('event co-organisation against PostgreSQL (migrations 071-074)', () => {
         'booking_blocks',
         'booking_files',
         'association_role_history',
-        'association_push_mutes',
         'form_respondents',
       ]);
       const present = new Set(

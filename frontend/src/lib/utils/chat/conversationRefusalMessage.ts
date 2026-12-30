@@ -30,6 +30,7 @@ const SENTENCES: Record<ConversationRefusal, () => string> = {
   blocked: () => m.chat_modal_error_blocked(),
   'block-check-unavailable': () => m.chat_modal_error_block_check_unavailable(),
   'peer-has-no-device': () => m.chat_modal_error_peer_has_no_device(),
+  'peer-needs-update': () => m.chat_modal_error_peer_needs_update(),
   'follower-tab': () => m.chat_error_follower_tab(),
   'leader-gone': () => m.chat_error_main_tab_gone(),
   'leader-unavailable': () => m.chat_error_main_tab_unavailable(),
