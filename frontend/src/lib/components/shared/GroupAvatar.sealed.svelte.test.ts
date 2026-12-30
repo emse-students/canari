@@ -20,7 +20,11 @@ vi.mock('$lib/utils/mediaBlobCache', () => ({
 }));
 
 import GroupAvatar from './GroupAvatar.svelte';
-import { forgetGroupImageRefs, rememberGroupImageRef } from '$lib/utils/chat/groupImageRefs.svelte';
+import {
+  forgetGroupImageRefs,
+  rememberGroupImageRef,
+  syncGroupImageRefs,
+} from '$lib/utils/chat/groupImageRefs.svelte';
 
 const REF = { key: 'a'.repeat(64), iv: 'b'.repeat(24), mimeType: 'image/jpeg', size: 3 };
 let component: ReturnType<typeof mount> | null = null;
@@ -60,7 +64,7 @@ afterEach(() => {
 describe('GroupAvatar - an encrypted picture', () => {
   it('draws the decrypted blob and never the public route', async () => {
     acquire.mockResolvedValue('blob:decrypted');
-    rememberGroupImageRef('m1', REF);
+    rememberGroupImageRef('g1', 'm1', REF);
     component = mount(GroupAvatar, {
       target: document.body,
       props: { id: 'g1', imageMediaId: 'm1', name: 'Les Canaris' },
@@ -76,7 +80,7 @@ describe('GroupAvatar - an encrypted picture', () => {
   it('falls back to the initials when it cannot be opened, with no broken image', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     acquire.mockRejectedValue(new Error('tag mismatch'));
-    rememberGroupImageRef('m1', REF);
+    rememberGroupImageRef('g1', 'm1', REF);
     component = mount(GroupAvatar, {
       target: document.body,
       props: { id: 'g1', imageMediaId: 'm1', name: 'Les Canaris' },
@@ -87,7 +91,18 @@ describe('GroupAvatar - an encrypted picture', () => {
     warn.mockRestore();
   });
 
+  it('requests NOTHING on the public route before the rows were read into the registry', async () => {
+    forgetGroupImageRefs();
+    component = mount(GroupAvatar, {
+      target: document.body,
+      props: { id: 'g1', imageMediaId: 'm9', name: 'Les Canaris' },
+    });
+    await settle();
+    expect(document.querySelector('img')).toBeNull();
+  });
+
   it('a picture with no key is a public one and is requested by id', async () => {
+    syncGroupImageRefs([]);
     component = mount(GroupAvatar, {
       target: document.body,
       props: { id: 'g1', imageMediaId: 'm9', name: 'Les Canaris' },

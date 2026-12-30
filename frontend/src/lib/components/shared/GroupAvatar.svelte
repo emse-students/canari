@@ -16,7 +16,11 @@
     acquireDecryptedMediaBlobUrl,
     releaseDecryptedMediaBlobUrl,
   } from '$lib/utils/mediaBlobCache';
-  import { groupImageRefOf, mediaRefOfGroupImage } from '$lib/utils/chat/groupImageRefs.svelte';
+  import {
+    groupImageRefOf,
+    groupImageRefsReady,
+    mediaRefOfGroupImage,
+  } from '$lib/utils/chat/groupImageRefs.svelte';
   import { getInitials } from '$lib/utils/avatar';
   import AvatarPlaceholder from '$lib/components/shared/AvatarPlaceholder.svelte';
   import { m } from '$lib/paraglide/messages';
@@ -68,11 +72,17 @@
   let near = $state(false);
 
   /** The key material of an encrypted picture, once the frame that stated it was read. Reactive. */
-  const sealedRef = $derived(imageMediaId ? groupImageRefOf(imageMediaId) : undefined);
+  const sealedRef = $derived(imageMediaId ? groupImageRefOf(id, imageMediaId) : undefined);
   /** The decrypted blob URL of an encrypted picture, once it is open. */
   let sealedSrc = $state<string | null>(null);
   const imageSrc = $derived(
-    imageMediaId ? (sealedRef ? sealedSrc : publicMediaSrc(imageMediaId)) : null
+    imageMediaId
+      ? sealedRef
+        ? sealedSrc
+        : groupImageRefsReady()
+          ? publicMediaSrc(imageMediaId)
+          : null
+      : null
   );
 
   // An encrypted picture is opened once the avatar is near the screen, through the shared attachment

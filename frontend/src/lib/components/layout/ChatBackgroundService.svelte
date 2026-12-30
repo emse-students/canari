@@ -943,7 +943,7 @@
       ? JSON.stringify(
           [...globalConvs.conversations.values()]
             .filter((c) => c.imageRef && c.imageMediaId)
-            .map((c) => [c.imageMediaId, c.imageRef])
+            .map((c) => [c.id, c.imageMediaId, c.imageRef])
         )
       : ''
   );

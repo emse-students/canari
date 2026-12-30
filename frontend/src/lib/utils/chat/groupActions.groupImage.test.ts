@@ -37,7 +37,8 @@ function sentPayload(mls: ReturnType<typeof createMlsServiceStub>) {
 
 describe('setGroupImageAndBroadcast', () => {
   it('tells the server the picture is sealed, then sends id AND key inside the frame', async () => {
-    const mls = answering(createMlsServiceStub(), Date.now() + 10);
+    const receivedAt = Date.now() + 10;
+    const mls = answering(createMlsServiceStub(), receivedAt);
     const dated = await setGroupImageAndBroadcast({
       mlsService: mls,
       groupId: GROUP,
@@ -46,7 +47,14 @@ describe('setGroupImageAndBroadcast', () => {
       deviceKeyB64: 'k',
       ownNotice: ownNotice(),
     });
-    expect(mls.setGroupImage).toHaveBeenCalledWith(GROUP, 'media-1', { sealed: true });
+    // The row follows the frame: the PATCH states the frame's own server time.
+    expect(mls.setGroupImage).toHaveBeenCalledWith(GROUP, 'media-1', {
+      sealed: true,
+      at: receivedAt,
+    });
+    expect(vi.mocked(mls.sendMessage).mock.invocationCallOrder[0]).toBeLessThan(
+      vi.mocked(mls.setGroupImage).mock.invocationCallOrder[0]
+    );
     expect(sentPayload(mls)).toEqual({ imageMediaId: 'media-1', image: PICTURE.ref });
     // The acting device dates its own row by the bound every receiver applies.
     expect(dated).toMatchObject({ mediaId: 'media-1', ref: PICTURE.ref });
@@ -56,7 +64,8 @@ describe('setGroupImageAndBroadcast', () => {
   });
 
   it('a removal tells the server no picture and sends a null id with no key', async () => {
-    const mls = answering(createMlsServiceStub(), Date.now() + 10);
+    const receivedAt = Date.now() + 10;
+    const mls = answering(createMlsServiceStub(), receivedAt);
     const dated = await setGroupImageAndBroadcast({
       mlsService: mls,
       groupId: GROUP,
@@ -65,7 +74,7 @@ describe('setGroupImageAndBroadcast', () => {
       deviceKeyB64: 'k',
       ownNotice: ownNotice(),
     });
-    expect(mls.setGroupImage).toHaveBeenCalledWith(GROUP, null, { sealed: false });
+    expect(mls.setGroupImage).toHaveBeenCalledWith(GROUP, null, { sealed: false, at: receivedAt });
     expect(sentPayload(mls)).toEqual({ imageMediaId: null });
     expect(dated?.mediaId).toBeNull();
   });
@@ -85,9 +94,30 @@ describe('setGroupImageAndBroadcast', () => {
     ).rejects.toThrow('offline');
     // The ratchet the failed send touched is checkpointed all the same.
     expect(mls.persistCheckpoint).toHaveBeenCalled();
+    // THE ROW FOLLOWS THE FRAME: a frame that failed leaves the server row (and the picture the
+    // members still show) untouched, the divergence the review named.
+    expect(mls.setGroupImage).not.toHaveBeenCalled();
   });
 
-  it('leaves the row undated, and says so at ERROR, when the answer names no server time', async () => {
+  it('a row write that fails after the delivered frame is retried once, logged at ERROR, never thrown', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const mls = answering(createMlsServiceStub(), Date.now() + 10);
+    vi.mocked(mls.setGroupImage).mockRejectedValue(new Error('503'));
+    const dated = await setGroupImageAndBroadcast({
+      mlsService: mls,
+      groupId: GROUP,
+      picture: PICTURE,
+      userId: 'alice',
+      deviceKeyB64: 'k',
+      ownNotice: ownNotice(),
+    });
+    expect(mls.setGroupImage).toHaveBeenCalledTimes(2);
+    expect(dated).toMatchObject({ mediaId: 'media-1' });
+    expect(error.mock.calls.filter((c) => String(c[0]).includes('was not stated')).length).toBe(2);
+    error.mockRestore();
+  });
+
+  it('leaves the local row undated, and says so at ERROR, when the answer names no server time', async () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
     const mls = answering(createMlsServiceStub(), null);
     const dated = await setGroupImageAndBroadcast({

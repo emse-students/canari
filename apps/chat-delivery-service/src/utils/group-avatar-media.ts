@@ -75,7 +75,11 @@ export async function writeGroupImageBounded(
       throw new ServiceUnavailableException('The image change took too long, try again');
     }
     await tx.query(`SET LOCAL statement_timeout = ${AVATAR_WRITE_STATEMENT_TIMEOUT_MS}`);
-    await tx.update(Group, { id: groupId }, { imageMediaId: mediaId, imageSealed: false });
+    await tx.update(
+      Group,
+      { id: groupId },
+      { imageMediaId: mediaId, imageSealed: false, imageAt: null }
+    );
   });
 }
 
@@ -318,4 +322,82 @@ export async function releaseSealedImage(
     // mediaInternalCall logged at error; the object stays archived, listed by the next classification pass.
     return 'failed';
   }
+}
+
+/** What a dated picture statement is judged against: the row's picture and its date. */
+export interface PictureStatement {
+  id: string | null;
+  at: number | null;
+}
+
+/**
+ * THE ORDER OF PICTURE STATEMENTS, the one the devices apply (`groupImage.ts` on the client): the
+ * later server time wins, a tie goes to the larger id, and a removal (no id) is the smallest. A row
+ * with no date (a picture an older client set) is older than any dated statement.
+ */
+export function pictureStatementSupersedes(
+  held: PictureStatement,
+  next: PictureStatement
+): boolean {
+  if (held.at === null) return true;
+  const at = next.at ?? 0;
+  if (at !== held.at) return at > held.at;
+  return (next.id ?? '') > (held.id ?? '');
+}
+
+/** The answer of {@link writeDatedGroupImage}: whether the row took it, and what it held before. */
+export interface DatedImageWrite {
+  applied: boolean;
+  previous: { id: string | null; sealed: boolean; at: number | null } | null;
+}
+
+/**
+ * THE ROW FOLLOWS THE FRAME, never the other way round. The client sends the group frame first and
+ * states its server time `at` here; the row takes the statement only when it is NEWER than the one it
+ * holds ({@link pictureStatementSupersedes}), read and written under the row lock. Devices order the
+ * same statements by the same rule, so the picture a member shows and the picture the row names are
+ * the same object whatever the interleaving of two setters, and a frame that never arrived leaves
+ * the row untouched (it is written after the delivery, not before).
+ */
+export async function writeDatedGroupImage(
+  manager: EntityManager,
+  groupId: string,
+  mediaId: string | null,
+  sealed: boolean,
+  at: number
+): Promise<DatedImageWrite> {
+  logger.log(
+    `[GROUP_AVATAR] dated statement on group ${groupId}: ${mediaId ?? 'removal'} at ${at}`
+  );
+  return manager.transaction(async (tx) => {
+    const rows = (await tx.query(
+      'SELECT "imageMediaId", "imageSealed", "imageAt" FROM "dm_groups" WHERE "id" = $1 FOR UPDATE',
+      [groupId]
+    )) as Array<{
+      imageMediaId: string | null;
+      imageSealed: boolean;
+      imageAt: string | number | null;
+    }>;
+    const row = rows?.[0];
+    if (!row) {
+      logger.warn(`[GROUP_AVATAR] group ${groupId} has no row, the statement is dropped`);
+      return { applied: false, previous: null };
+    }
+    const previous = {
+      id: row.imageMediaId ?? null,
+      sealed: row.imageSealed === true,
+      at: row.imageAt === null || row.imageAt === undefined ? null : Number(row.imageAt),
+    };
+    if (!pictureStatementSupersedes(previous, { id: mediaId, at })) {
+      logger.log(
+        `[GROUP_AVATAR] group ${groupId}: the statement is older than the row's, kept out`
+      );
+      return { applied: false, previous };
+    }
+    await tx.query(
+      'UPDATE "dm_groups" SET "imageMediaId" = $2, "imageSealed" = $3, "imageAt" = $4 WHERE "id" = $1',
+      [groupId, mediaId, mediaId !== null && sealed, at]
+    );
+    return { applied: true, previous };
+  });
 }

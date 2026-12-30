@@ -33,4 +33,12 @@ export class SetGroupImageBodyDto {
   /** True when `mediaId` is an encrypted attachment of the caller (the sealed picture, 2026-12-30). */
   @IsOptional()
   sealed?: boolean;
+
+  /**
+   * Server time (ms) of the group frame that carries this statement, the `receivedAt` its send was
+   * answered with. Present on every statement of a client that sends the frame FIRST (sealed sets and
+   * removals); the row then follows the devices' order (last writer wins, `writeDatedGroupImage`).
+   */
+  @IsOptional()
+  at?: number;
 }

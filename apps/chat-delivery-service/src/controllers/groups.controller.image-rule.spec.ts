@@ -90,6 +90,7 @@ describe('setGroupImage through the real ownership and claim helpers', () => {
       {
         imageMediaId: IMAGE,
         imageSealed: false,
+        imageAt: null,
       }
     );
   });
@@ -103,7 +104,7 @@ describe('setGroupImage through the real ownership and claim helpers', () => {
 
   const revertCall = [
     { id: GROUP, imageMediaId: IMAGE },
-    { imageMediaId: null, imageSealed: false },
+    { imageMediaId: null, imageSealed: false, imageAt: null },
   ];
 
   it('a pin that is not held is taken back: the row is reverted and the answer is a 403', async () => {

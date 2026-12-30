@@ -1659,7 +1659,7 @@ export async function handleSystemEvent(
     if ('row' in outcome) {
       conversations.set(convoKey, outcome.row);
       if (outcome.row.imageMediaId && outcome.row.imageRef) {
-        rememberGroupImageRef(outcome.row.imageMediaId, outcome.row.imageRef);
+        rememberGroupImageRef(convoKey, outcome.row.imageMediaId, outcome.row.imageRef);
       }
       if (storage) await saveConversation(convoKey);
       log(
@@ -2324,7 +2324,7 @@ export async function handleSystemEvent(
           if (taken && 'row' in taken) {
             conversations.set(convoKey, taken.row);
             if (taken.row.imageMediaId && taken.row.imageRef) {
-              rememberGroupImageRef(taken.row.imageMediaId, taken.row.imageRef);
+              rememberGroupImageRef(convoKey, taken.row.imageMediaId, taken.row.imageRef);
             }
             await saveConversation?.(convoKey).catch((e: unknown) => {
               log(

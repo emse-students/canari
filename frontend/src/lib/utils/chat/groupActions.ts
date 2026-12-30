@@ -654,7 +654,11 @@ export async function setGroupImageAndBroadcast(params: {
   console.debug(
     `[GROUP_IMAGE] ${picture ? 'setting' : 'removing'} the picture of ${short}… (${picture ? 'sealed' : 'none'})`
   );
-  await mlsService.setGroupImage(groupId, picture?.mediaId ?? null, { sealed: picture !== null });
+  // THE FRAME GOES FIRST, THE ROW FOLLOWS IT (reviewed 2026-12-30): the server row is written only
+  // once the frame is delivered, dated by the frame's own server time, and only when newer than the
+  // statement it holds - the rule every device orders by - so the row and the members' picture can
+  // never name different objects, and a frame that fails leaves the row (and the picture the
+  // members still show) untouched.
   const payload = groupImageFramePayload(picture);
   let sent: SentNotice;
   try {
@@ -668,10 +672,16 @@ export async function setGroupImageAndBroadcast(params: {
   }
   if (sent.receivedAt === null) {
     console.error(
-      `[GROUP_IMAGE] the picture frame of ${short}… was delivered but the server answered no receive time - this device keeps it undated, as the members' bound would refuse a guess`
+      `[GROUP_IMAGE] the picture frame of ${short}… was delivered but the server answered no receive time - this device keeps it undated, as the members' bound would refuse a guess, and the row is dated by the signed send time`
     );
-    return null;
   }
+  await stateGroupImageOnServer({
+    mlsService,
+    groupId,
+    picture,
+    at: sent.receivedAt ?? sent.sentAt,
+  });
+  if (sent.receivedAt === null) return null;
   const own = readGroupImageFrame(payload, sent.receivedAt, sent.sentAt);
   if ('refused' in own) {
     console.error(
@@ -680,6 +690,35 @@ export async function setGroupImageAndBroadcast(params: {
     return null;
   }
   return own.kept;
+}
+
+/**
+ * Writes the group row's picture AFTER its frame was delivered ({@link setGroupImageAndBroadcast}).
+ * Tried twice; a failure is logged at error and swallowed, never thrown: the members already show
+ * the picture, and a toast saying "failed" would be false. What a miss leaves is an object the row
+ * does not name (kept, never lost): the next statement replaces the row's older one.
+ */
+async function stateGroupImageOnServer(params: {
+  mlsService: IMlsService;
+  groupId: string;
+  picture: SealedGroupPicture | null;
+  at: number;
+}): Promise<void> {
+  const { mlsService, groupId, picture, at } = params;
+  const short = groupId.slice(0, 8);
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    try {
+      await mlsService.setGroupImage(groupId, picture?.mediaId ?? null, {
+        sealed: picture !== null,
+        at,
+      });
+      return;
+    } catch (e) {
+      console.error(
+        `[GROUP_IMAGE] the row of ${short}… was not stated after its frame (attempt ${attempt} of 2): ${String(e).slice(0, 120)}`
+      );
+    }
+  }
 }
 
 /**
@@ -1304,13 +1343,14 @@ function bundleContent(
     ...((join || register === true) && state?.nicknames?.length
       ? { nicknames: state.nicknames }
       : {}),
-    // The group's dated name rides the join push only: a member admitted after the last
+    // The group's dated name rides the join push AND the register answer (the consumer reads both): a member admitted after the last
     // `groupRenamed` frame was never sent it (`groupName.ts`). An older reader ignores the field
     // and keeps reading the server's list.
-    ...(join && state?.groupName ? { groupName: state.groupName } : {}),
-    // The group's dated picture rides the join push the same way, key material included: it is the
-    // only route by which a member admitted after the last picture frame learns an encrypted one.
-    ...(join && state?.groupImage ? { groupImage: state.groupImage } : {}),
+    ...((join || register === true) && state?.groupName ? { groupName: state.groupName } : {}),
+    // The group's dated picture rides the join push AND the register answer, key material included:
+    // the only routes by which a member that missed the last picture frame (admitted after it, or
+    // offline past the queue's retention) learns an encrypted one - the server names none.
+    ...((join || register === true) && state?.groupImage ? { groupImage: state.groupImage } : {}),
   };
 }
 
@@ -2699,10 +2739,20 @@ export async function sendRegisterAnswer(
     !withheld && !sealedHere && !registerNeverTaken(userIdOfLeaf(seal.answerer), groupId);
   const nicknames = holds ? nicknameEntries(groupId) : [];
   const register: RegisterAnswer = withheld ? 'withheld' : holds ? true : 'none';
+  // The group's dated picture, restated like the nicknames: an asker that missed the picture frame
+  // takes it from this answer when it is newer than the one it holds (`withRestatedGroupImage`).
+  const stored =
+    holds && deps.storage ? await storedConversationState(groupId, deps.storage) : undefined;
+  const groupImage = stored?.groupImage;
+  const groupName = stored?.groupName;
   let bytes: Uint8Array;
   try {
     bytes = await sealedBundleFrame(groupId, [], to, mlsService, {
-      state: nicknames.length > 0 ? { nicknames } : {},
+      state: {
+        ...(nicknames.length > 0 ? { nicknames } : {}),
+        ...(groupImage ? { groupImage } : {}),
+        ...(groupName ? { groupName } : {}),
+      },
       answer: { requestId, seal, register },
       last: false,
     });

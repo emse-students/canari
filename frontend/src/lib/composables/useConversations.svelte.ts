@@ -3829,7 +3829,7 @@ export function useConversations() {
         imageRef: picture.ref,
         ...(dated ? { imageAt: dated.at } : {}),
       });
-      rememberGroupImageRef(picture.mediaId, picture.ref);
+      rememberGroupImageRef(key, picture.mediaId, picture.ref);
       await saveConversation(key, ctx);
       ctx.log(`Photo de groupe mise a jour (media=${picture.mediaId}, chiffree)`);
     } catch (e) {

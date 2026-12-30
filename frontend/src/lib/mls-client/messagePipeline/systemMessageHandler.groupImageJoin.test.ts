@@ -9,6 +9,10 @@ import { handleSystemEvent } from './systemMessageHandler';
 import { digestIdentity } from '$lib/utils/chat/historyDigestRendezvous';
 import { forgetHistoryAsks, noteJoinSolicited } from '$lib/utils/chat/historyAddressing';
 import { groupImageRefOf, forgetGroupImageRefs } from '$lib/utils/chat/groupImageRefs.svelte';
+import { historySealAad, mintHistoryAnswerKey, sealHistoryContent } from '$lib/crypto/historySeal';
+import { fakeHistorySealEngine } from '$lib/mls-client/test/fixtures/fakeHistorySealEngine';
+import { noteHistoryAsk } from '$lib/utils/chat/historyAddressing';
+import { noteRegisterOwed } from '$lib/utils/chat/registerOwed';
 
 /**
  * THE INVITER'S JOIN PUSH CARRIES THE GROUP'S ENCRYPTED PICTURE (owner, 2026-12-30): the server names
@@ -85,7 +89,7 @@ describe('history_bundle restates the dated group picture (groupImage.ts)', () =
       imageRef: IMAGE,
       imageAt: 900_000,
     });
-    expect(groupImageRefOf('pic-1')).toEqual(IMAGE);
+    expect(groupImageRefOf('g1', 'pic-1')).toEqual(IMAGE);
   });
 
   it('a date later than the push carrying it is refused at ERROR', async () => {
@@ -97,10 +101,27 @@ describe('history_bundle restates the dated group picture (groupImage.ts)', () =
     error.mockRestore();
   });
 
-  it('never beats a picture a frame already dated here: an inviter cannot change it for the newcomer', async () => {
-    const ctx = makeCtx({ imageMediaId: 'mine', imageRef: IMAGE, imageAt: 800_000 });
-    await push(ctx, { mediaId: 'forged', at: 999_999, image: IMAGE });
-    expect(ctx.conversations.get('g1')).toMatchObject({ imageMediaId: 'mine', imageAt: 800_000 });
+  // THE RE-ADMITTED DEVICE: offline past the queue's retention it missed the latest picture frame,
+  // holds an OLDER dated picture, and the server names no encrypted one - the members' restatement
+  // carrying a NEWER date is the only route, and it follows the frame's own order.
+  it('a restatement with a NEWER date replaces an older dated picture (re-admission)', async () => {
+    const ctx = makeCtx({ imageMediaId: 'old', imageRef: IMAGE, imageAt: 800_000 });
+    await push(ctx, { mediaId: 'new', at: 900_000, image: { ...IMAGE, key: 'd'.repeat(64) } });
+    expect(ctx.conversations.get('g1')).toMatchObject({ imageMediaId: 'new', imageAt: 900_000 });
+    expect(groupImageRefOf('g1', 'new')?.key).toBe('d'.repeat(64));
+  });
+
+  it('a restated REMOVAL newer than the row takes the picture away', async () => {
+    const ctx = makeCtx({ imageMediaId: 'old', imageRef: IMAGE, imageAt: 800_000 });
+    await push(ctx, { mediaId: null, at: 900_000 });
+    expect(ctx.conversations.get('g1').imageMediaId).toBeNull();
+    expect(ctx.conversations.get('g1').imageRef).toBeUndefined();
+  });
+
+  it('never beats a LATER picture a frame already dated here', async () => {
+    const ctx = makeCtx({ imageMediaId: 'mine', imageRef: IMAGE, imageAt: 950_000 });
+    await push(ctx, { mediaId: 'older', at: 900_000, image: IMAGE });
+    expect(ctx.conversations.get('g1')).toMatchObject({ imageMediaId: 'mine', imageAt: 950_000 });
   });
 
   it('malformed key material in a push is refused, not read as a public id', async () => {
@@ -109,5 +130,75 @@ describe('history_bundle restates the dated group picture (groupImage.ts)', () =
     await push(ctx, { mediaId: 'pic-1', at: 900_000, image: { key: 'x' } });
     expect(ctx.conversations.get('g1').imageMediaId).toBeUndefined();
     error.mockRestore();
+  });
+});
+
+/**
+ * THE ANSWER TO OUR REGISTER ASK CARRIES THE PICTURE TOO: a device that missed the frame and whose
+ * join push never came asks for its register and takes the dated picture from the sealed answer.
+ */
+describe('the register answer restates the dated group picture', () => {
+  const REQ = 'req-0000000b';
+  const engine = fakeHistorySealEngine();
+  const RESPONDER = {
+    senderNorm: 'ann',
+    deliveryMeta: {
+      channel: 'live',
+      addressed: true,
+      senderDeviceId: 'a1',
+      queuedCreatedAt: 1_000_000,
+    },
+  };
+
+  async function answer(held: Record<string, unknown>, groupImage: unknown) {
+    forgetHistoryAsks();
+    noteRegisterOwed('me', 'g1');
+    const key = await mintHistoryAnswerKey(engine);
+    noteHistoryAsk('g1', REQ, { kind: 'digest', since: 0, askedAt: 1, register: true }, key.secret);
+    const ctx = makeCtx(held);
+    Object.assign(ctx, RESPONDER);
+    ctx.mlsService = {
+      getDeviceId: () => 'device-me',
+      historySealEngine: () => engine,
+      getGroupMemberIdentities: vi.fn(async () => ['me:device-me', 'ann:a1']),
+    } as never;
+    await handleSystemEvent(
+      'history_bundle',
+      {
+        to: TO_ME,
+        requestId: REQ,
+        sealed: await sealHistoryContent(
+          engine,
+          key.answerKey,
+          historySealAad('g1', REQ, TO_ME, digestIdentity('ann', 'a1')),
+          { messages: [], register: true, groupImage }
+        ),
+      },
+      ctx as any
+    );
+    return ctx;
+  }
+
+  beforeEach(() => {
+    forgetGroupImageRefs();
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+  });
+
+  it('gives a device with no picture the dated one, key included', async () => {
+    const ctx = await answer({}, { mediaId: 'pic-1', at: 900_000, image: IMAGE });
+    expect(ctx.conversations.get('g1')).toMatchObject({
+      imageMediaId: 'pic-1',
+      imageRef: IMAGE,
+      imageAt: 900_000,
+    });
+    expect(groupImageRefOf('g1', 'pic-1')).toEqual(IMAGE);
+  });
+
+  it('gives a device holding an OLDER dated picture the newer one', async () => {
+    const ctx = await answer(
+      { imageMediaId: 'old', imageRef: IMAGE, imageAt: 800_000 },
+      { mediaId: 'pic-2', at: 900_000, image: IMAGE }
+    );
+    expect(ctx.conversations.get('g1')).toMatchObject({ imageMediaId: 'pic-2', imageAt: 900_000 });
   });
 });

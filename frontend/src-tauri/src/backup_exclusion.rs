@@ -332,11 +332,15 @@ pub(crate) const OURS_STEMS: [(&str, Holding, AtSignOut); 19] = [
 ];
 
 /// The names our builds write at the App Group root by PREFIX: the extension's avatar and logo
-/// caches (`avatar_<sanitised id>.jpg`, `assologo_<id>.jpg`), fetched again on a miss. Mirrored by
+/// caches (`avatar_<sanitised id>.jpg`, `assologo_<id>.jpg`), fetched again on a miss, and - on
+/// Android only, in the data directory - the DECRYPTED copy of an encrypted group picture
+/// (`sealedgroup_<id>.jpg`, 2026-12-30), the account's own picture in clear, so a sign-out REMOVES it
+/// (the public caches are kept: nothing of an account is in them). Mirrored by
 /// `ShareCapture.rootPrefixes`.
-pub(crate) const OURS_PREFIXES: [(&str, Holding, AtSignOut); 2] = [
+pub(crate) const OURS_PREFIXES: [(&str, Holding, AtSignOut); 3] = [
     ("avatar_", Holding::Mirror, AtSignOut::Kept),
     ("assologo_", Holding::Mirror, AtSignOut::Kept),
+    ("sealedgroup_", Holding::Mirror, AtSignOut::Removed),
 ];
 
 /// The one quarantine generation inside the store: what a conflict displaced from a
@@ -1648,7 +1652,21 @@ mod tests {
             .collect();
         assert_eq!(
             removed,
-            vec!["push_secret", "group_names", "channel_names", "seen_posts"]
+            vec![
+                "push_secret",
+                "group_names",
+                "channel_names",
+                "seen_posts",
+                "sealedgroup_"
+            ]
+        );
+        assert_eq!(
+            at_sign_out(OsStr::new("sealedgroup_abc.jpg")),
+            Some(AtSignOut::Removed)
+        );
+        assert_eq!(
+            at_sign_out(OsStr::new("assologo_abc.jpg")),
+            Some(AtSignOut::Kept)
         );
         assert_eq!(
             at_sign_out(OsStr::new("channel_names.json")),

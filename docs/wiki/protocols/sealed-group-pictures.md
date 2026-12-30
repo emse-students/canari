@@ -8,7 +8,22 @@ Owner decision of 2026-12-30: a group picture is encrypted like a conversation a
 - **The key travels in the MLS frame.** The frame is the ONLY carrier of the key. It is the existing `groupImageChanged` visible-notice event with one more field, `image: {key, iv, mimeType, size, width?, height?}` next to `mediaId`. Removal is the same frame with no `mediaId`.
 - **Event name reused, deliberately (decision taken, reversible).** The brief named a new `groupImage` frame. A new event name would print "evenement de groupe (groupImage)" in the push text of an older native build (`format_system_event_text`, the `UnknownEvent` arm), whereas `groupImageChanged` already has its text there. A client that reads `image` opens the picture; an older one treats the id as a public id, draws a broken image that falls back to initials, and its list sync nulls it. Renaming the event is cheap if the owner prefers.
 - **The server.** `dm_groups."imageSealed"` (migration 248, additive) says the id names a sealed object. A sealed id is NEVER served: not in the group list, not in the members user-groups list, not in the push `membership-active` answer, and the invite card stays generic. The setter (`PATCH` with `sealed: true`) checks ownership (`internal/owned`), keeps the object in retention class `archive` BEFORE writing the row (reserve before write), and takes no public pin. A replaced or removed sealed picture, and a group tombstone, release the object to class `ephemeral` (the reclaim keeps working on ids, see [media-reclaim-and-erasure](../services/media-reclaim-and-erasure.md)).
-- **Delivery failure is loud.** Since the frame carries the key, `setGroupImageAndBroadcast` throws when the frame is not delivered, and the screen toasts `group_image_failed`. A frame that never arrives leaves the picture unreadable to the others until it is set again.
+- **Delivery failure is loud.** Since the frame carries the key, `setGroupImageAndBroadcast` throws when the frame is not delivered, and the screen toasts `group_image_failed`. Nothing is written on the server then, so the members keep the picture they show.
+- **Account deletion (owner, 2026-12-30: "elle part avec le compte").** The picture is the uploader's attachment: when that account is erased its object goes, and the group falls back to its initials. Same rule as any attachment, recorded in the register row C3.
+
+## The row follows the frame (review of 2026-12-30)
+
+The first design wrote the server row BEFORE the frame and released the replaced picture at once. Devices order frames by queue time, the server saw PATCHes in arrival order, so two setters could leave the row naming one picture and the members showing another (and the picture still shown released to the idle sweep), and a failed frame left the row naming an id no member could open. The fix is architectural, not a heal:
+
+- The client sends the frame FIRST. Only once it is delivered does it `PATCH` the row, stating `at`, the server time its send was answered with (the same date every device takes).
+- The server takes the statement only when it is NEWER than the one the row holds (column `imageAt`), read and written under the row lock, by THE SAME RULE the devices apply (later time wins, a tie goes to the larger id, a removal is the smallest; a row with no date, a picture an older client set, loses to any dated statement). The row and the members' picture follow one order, so they name the same object in every interleaving.
+- A statement older than the row's is answered `stale`: no device keeps that picture, so the server releases THIS call's own object. The replaced picture is released only by the statement that won.
+- A frame that fails writes no row. A row write that fails after the frame (two attempts) is logged at error and never thrown: the members already show the picture, and what is left is an archived object the row does not name (the safe direction: kept, never lost). A release that fails is logged at error with its id; no job re-lists it yet (backlog: a durable release-owed table).
+- A `PATCH` that names the id the row already holds keeps the row's `imageSealed`: it never turns an encrypted picture into a public one the serving paths would hand out.
+
+## A device that missed the latest frame
+
+The server names no encrypted picture, so a device offline past the queue's retention learns it only from the members. The inviter's join push AND the register answer carry `groupImage` (id, date, key material), bounded by the push's server time, and a restatement takes the row by the SAME order as a frame: a NEWER date wins over an older dated row (a re-admitted device converges), an older or equal one never beats a frame the device read. The server list still corrects the row, dated or not, but only with a NAMED id (a public picture the server row holds now); its null never wipes an encrypted one.
 
 ## Ordering: the rules of a group rename
 
@@ -23,7 +38,12 @@ The logic is `groupImage.ts`, a pure module with its own tests, modelled on `gro
 ## What each place draws
 
 - **Avatars** (`GroupAvatar.svelte`) read a memory registry (`groupImageRefs.svelte.ts`, media id to key material), filled by the frame handler, the sender and the join push, and restated from the stored rows by `ChatBackgroundService`; emptied at sign-out. With a key the avatar opens the picture through the shared attachment cache; without one it requests the public route.
-- **Android notification header circle.** The push path has no key, so the page decrypts and hands the bytes to the native icon cache (`cache_group_picture`, same file as a fetched public picture) BEFORE stating the group to media id map. The cache keeps its 24 h clock and the page restates each launch. iOS draws no group image in a notification. The native commands are compiled in CI only: the reading is owed on a phone.
+- **Android notification header circle.** The push path has no key, so the page decrypts and hands the bytes to the native icon cache (`cache_group_picture`) BEFORE stating the group to media id map. The bytes live in `files/sealedgroup_<id>.jpg`, a prefix of their own: unlike the public icon caches (`avatar_`, `assologo_`, kept at sign-out) it is `AtSignOut::Removed` in `backup_exclusion.rs`, and `GroupPictures.clear` deletes it too. A picture that leaves the stated set (replaced, removed, a group left) has its file deleted by `GroupPictures.replace`. A decrypted copy has no 24 h clock (the page is its only source, a sign-out its end). iOS draws no group image in a notification. The native commands are compiled in CI only: the reading is owed on a phone.
+- **The key registry is keyed by group AND media id**, so a frame in one group naming another group's media id overwrites nothing of it; an avatar requests a public picture only once the rows were read into the registry, never an encrypted id on the public route.
+
+## Left for a follow-up
+
+`conversations.image_ref` is stored in the clear in the local row (as the name and watermarks are), while attachment keys sit inside the encrypted message payload. Encrypting it needs the device key at every conversation save and read (it is not on that storage API): its own change, backlog `sealed-group-picture-key-at-rest`.
 
 ## Old clients
 

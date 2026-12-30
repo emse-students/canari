@@ -84,7 +84,7 @@ describe('a received groupImageChanged frame', () => {
       imageAt: T,
     });
     expect(phone.saveConversation).toHaveBeenCalledWith('g1');
-    expect(groupImageRefOf('pic-1')).toEqual(IMAGE);
+    expect(groupImageRefOf('g1', 'pic-1')).toEqual(IMAGE);
   });
 
   it('an OLDER picture read after a newer one does not put the older picture back', async () => {
@@ -132,7 +132,7 @@ describe('a received groupImageChanged frame', () => {
     const phone = device();
     await phone.frame({ imageMediaId: 'pic', image: { key: 'nope' } }, T);
     expect(phone.conversations.get('g1').imageMediaId).toBeUndefined();
-    expect(groupImageRefOf('pic')).toBeUndefined();
+    expect(groupImageRefOf('g1', 'pic')).toBeUndefined();
   });
 
   it('inside a DM names its true cause and changes nothing', async () => {

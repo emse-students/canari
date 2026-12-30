@@ -508,7 +508,7 @@ describe('the group routes enforce membership', () => {
     ).rejects.toBeInstanceOf(ForbiddenException);
     expect(t.groupRepo.update).toHaveBeenLastCalledWith(
       { id: GROUP, imageMediaId: 'media-3' },
-      { imageMediaId: null, imageSealed: false }
+      { imageMediaId: null, imageSealed: false, imageAt: null }
     );
   });
 
@@ -521,7 +521,7 @@ describe('the group routes enforce membership', () => {
     );
     expect(t.groupRepo.update).toHaveBeenLastCalledWith(
       { id: GROUP, imageMediaId: 'media-4' },
-      { imageMediaId: null, imageSealed: false }
+      { imageMediaId: null, imageSealed: false, imageAt: null }
     );
   });
 

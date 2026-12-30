@@ -1774,13 +1774,16 @@ export async function discoverMissingGroups(params: {
     if (!g.isGroup) continue;
     const convo = conversations.get(g.groupId);
     if (!convo) continue;
-    // A PICTURE A FRAME STATED IS NOT THE LIST'S TO CORRECT: the server names no encrypted picture, so
-    // its list says null for a group whose members hold one, and would wipe it on every sweep. Only a
-    // row no frame dated, and holding no encrypted picture of its own, follows the list (`groupImage.ts`).
-    if (convo.imageAt !== undefined || convo.imageRef) continue;
+    // A PICTURE A FRAME STATED IS NOT THE LIST'S NULL TO WIPE: the server names no encrypted picture,
+    // so its list says null for a group whose members hold one, and would erase it on every sweep. But
+    // a NAMED id is a public picture the server row holds NOW (a sealed one is never served, a dated
+    // statement that outranks a public write replaces it), so it corrects the row, dated or not: a
+    // device that missed an older client's picture frame converges here (`groupImage.ts`).
     const nextImage = g.imageMediaId ?? null;
+    if ((convo.imageAt !== undefined || convo.imageRef) && nextImage === null) continue;
     if ((convo.imageMediaId ?? null) !== nextImage) {
-      conversations.set(g.groupId, { ...convo, imageMediaId: nextImage });
+      const { imageRef: _sealed, imageAt: _at, ...rest } = convo;
+      conversations.set(g.groupId, { ...rest, imageMediaId: nextImage });
       // Persisted, so the next start draws it from the local row rather than waiting for this list.
       if (saveConversation) {
         await saveConversation(g.groupId).catch((e) =>

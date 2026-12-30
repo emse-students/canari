@@ -4188,6 +4188,14 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         private fun Context.mediaCacheFile(safeId: String): File = File(filesDir, "assologo_$safeId.jpg")
 
         /**
+         * Cache file of a DECRYPTED encrypted group picture (owner, 2026-12-30), by its [safeMediaId].
+         * Its OWN prefix, never `assologo_`: a sign-out KEEPS the public caches (fetched again on a
+         * miss, nothing of the account) but must REMOVE these, the account's own pictures in clear
+         * (`backup_exclusion.rs`: `sealedgroup_` is `AtSignOut::Removed`).
+         */
+        private fun Context.sealedCacheFile(safeId: String): File = File(filesDir, "sealedgroup_$safeId.jpg")
+
+        /**
          * What the cache says about [cacheFile], WITHOUT the network and without a log line: a fresh
          * picture ([ShortcutIcons.Cached.Hit]), a fresh remembered absence ([absentMarkerFile],
          * [ShortcutIcons.Cached.Absent]) or nothing ([ShortcutIcons.Cached.Miss]). THE ONE place the
@@ -4197,10 +4205,12 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
          * The image is asked BEFORE the absence, so a photo that arrived since (a 200 deletes the
          * marker, but a foreground write may not have) always wins over an older "none".
          */
-        private fun Context.cachedIconState(cacheFile: File): ShortcutIcons.Cached {
+        private fun Context.cachedIconState(cacheFile: File, expires: Boolean = true): ShortcutIcons.Cached {
             val target = notificationIconSizePx()
             val now = System.currentTimeMillis()
-            if (cacheFile.exists() && (now - cacheFile.lastModified()) < AVATAR_CACHE_MAX_AGE_MS) {
+            // A decrypted group picture does not age out: its bytes come from the page, which holds the
+            // key, never from the network, and a sign-out removes them. A fetched icon keeps its 24 h.
+            if (cacheFile.exists() && (!expires || (now - cacheFile.lastModified()) < AVATAR_CACHE_MAX_AGE_MS)) {
                 decodeSampled(target, quiet = true) { BitmapFactory.decodeFile(cacheFile.absolutePath, it) }?.let { bmp ->
                     return ShortcutIcons.Cached.Hit(circleCrop(bmp, target))
                 }
@@ -4243,7 +4253,12 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
 
             override fun cached(context: Context, avatar: ShortcutIcons.Avatar): ShortcutIcons.Cached = when (avatar.kind) {
                 ShortcutIcons.AVATAR_USER -> context.cachedIconState(context.avatarCacheFile(avatar.id))
-                ShortcutIcons.AVATAR_MEDIA -> context.cachedIconState(context.mediaCacheFile(safeMediaId(avatar.id)))
+                ShortcutIcons.AVATAR_MEDIA -> {
+                    // The decrypted copy of an encrypted group picture first, then the public cache.
+                    val sealedFile = context.sealedCacheFile(safeMediaId(avatar.id))
+                    if (sealedFile.exists()) context.cachedIconState(sealedFile, expires = false)
+                    else context.cachedIconState(context.mediaCacheFile(safeMediaId(avatar.id)))
+                }
                 else -> ShortcutIcons.Cached.Miss
             }
 
@@ -4262,20 +4277,26 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
 
             override fun fetch(context: Context, avatar: ShortcutIcons.Avatar): Bitmap? = load(context, avatar)
 
-            // The page decrypted an encrypted group picture: the same file a fetched one lands in.
+            // The page decrypted an encrypted group picture: kept under its own prefix, removed at sign-out.
             override fun store(context: Context, avatar: ShortcutIcons.Avatar, bytes: ByteArray): Boolean {
                 if (avatar.kind != ShortcutIcons.AVATAR_MEDIA) {
                     Log.e(TAG, "shortcutIconSource.store: only a media picture is stored (kind length ${avatar.kind.length})")
                     return false
                 }
-                val file = context.mediaCacheFile(safeMediaId(avatar.id))
+                val file = context.sealedCacheFile(safeMediaId(avatar.id))
                 return try {
                     file.writeBytes(bytes)
-                    absentMarkerFile(file).delete()
                     true
                 } catch (e: Exception) {
                     Log.e(TAG, "shortcutIconSource.store: the picture was not written: ${e.javaClass.simpleName}")
                     false
+                }
+            }
+
+            override fun discardSealed(context: Context, avatar: ShortcutIcons.Avatar) {
+                val file = context.sealedCacheFile(safeMediaId(avatar.id))
+                if (file.exists() && !file.delete()) {
+                    Log.w(TAG, "shortcutIconSource.discardSealed: a replaced group picture was not deleted")
                 }
             }
 

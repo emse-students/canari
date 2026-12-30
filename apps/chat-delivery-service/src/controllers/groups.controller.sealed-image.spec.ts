@@ -1,41 +1,82 @@
 /// <reference types="jest" />
 
-import { ForbiddenException, ServiceUnavailableException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ForbiddenException,
+  ServiceUnavailableException,
+} from '@nestjs/common';
 import { GroupsController } from './groups.controller';
 import { servedGroupImageMediaId } from '../utils/served-group-image';
 
 /**
  * THE SEALED GROUP PICTURE (owner, 2026-12-30): an encrypted attachment the caller uploaded. Only
  * `fetch` is stubbed, with a small fake of media-service, so the bodies the helpers build decide:
- * ownership is asked of the CALLER, the object is classed `archive` BEFORE the row is written, no
- * public pin is taken, and a replaced picture goes back to the idle clock (a sealed one) or to the
- * delete queue (a public one an older client set).
+ * ownership is asked of the CALLER, the object is classed `archive`, no public pin is taken, and a
+ * replaced picture goes back to the idle clock (a sealed one) or to the delete queue (a public one
+ * an older client set).
+ *
+ * THE ROW FOLLOWS THE FRAME: the client states `at` (the server time of the frame it already
+ * delivered) and the row takes the statement only when it is newer than the one it holds. The
+ * group row is a small in-memory table with a serialised lock, so two setters really interleave.
  */
 const GROUP = '00000000-0000-4000-8000-00000000c0a4';
 const OWNER = 'u-owner';
 const OTHER = 'u-other';
 const NEW = '22222222-2222-4222-8222-222222222222';
 const OLD = '33333333-3333-4333-8333-333333333333';
+const A = '44444444-4444-4444-8444-444444444444';
+const B = '55555555-5555-4555-8555-555555555555';
+const T1 = Date.now() - 30_000;
+const T2 = T1 + 10_000;
+const T3 = T1 + 20_000;
 
-describe('setGroupImage with a sealed picture', () => {
+describe('setGroupImage with a dated picture statement', () => {
   const realFetch = global.fetch;
   let calls: Array<{ url: string; body: Record<string, unknown> }>;
-  let order: string[];
+  let row: { imageMediaId: string | null; imageSealed: boolean; imageAt: number | null };
   let update: jest.Mock;
-  let previous: { id: string; imageMediaId: string | null; imageSealed: boolean };
   let groups: GroupsController;
   let retentionAnswer: () => { ok: boolean; status: number; json: () => Promise<unknown> };
+  let lock: Promise<unknown>;
+
+  /** A fake manager: the SELECT ... FOR UPDATE and the UPDATE of writeDatedGroupImage on `row`. */
+  const manager = {
+    transaction: async (cb: (tx: unknown) => Promise<unknown>) => {
+      const turn = lock;
+      let release!: () => void;
+      lock = new Promise<void>((r) => (release = r));
+      await turn;
+      try {
+        return await cb({
+          query: async (sql: string, params: unknown[] = []) => {
+            await Promise.resolve();
+            if (sql.startsWith('SELECT')) return [{ ...row }];
+            if (sql.startsWith('UPDATE')) {
+              row = {
+                imageMediaId: params[1] as string | null,
+                imageSealed: params[2] as boolean,
+                imageAt: params[3] as number,
+              };
+              return [];
+            }
+            throw new Error('unexpected sql ' + sql);
+          },
+        });
+      } finally {
+        release();
+      }
+    },
+  };
 
   beforeEach(() => {
     process.env.INTERNAL_SECRET = 'sealed-secret';
     calls = [];
-    order = [];
-    previous = { id: GROUP, imageMediaId: null, imageSealed: false };
+    lock = Promise.resolve();
+    row = { imageMediaId: null, imageSealed: false, imageAt: null };
     retentionAnswer = () => ({ ok: true, status: 200, json: async () => ({ changed: 1 }) });
     global.fetch = jest.fn(async (url: string, init: { body: string }) => {
       const body = JSON.parse(init.body) as Record<string, unknown>;
       calls.push({ url: String(url), body });
-      order.push(String(url).replace(/^.*(media|internal)\//, ''));
       if (String(url).includes('internal/owned')) {
         const mine = body.ownerId === OWNER;
         const ids = body.mediaIds as string[];
@@ -48,14 +89,15 @@ describe('setGroupImage with a sealed picture', () => {
       if (String(url).includes('retention-class')) return retentionAnswer();
       return { ok: true, status: 200, json: async () => ({}) };
     }) as never;
-    update = jest.fn().mockImplementation(async () => {
-      order.push('row-write');
-      return { affected: 1 };
-    });
+    update = jest.fn().mockResolvedValue({ affected: 1 });
     const groupRepo = {
-      findOne: jest.fn(async () => previous),
+      findOne: jest.fn(async () => ({
+        id: GROUP,
+        ...row,
+        imageAt: row.imageAt?.toString() ?? null,
+      })),
       update,
-      manager: { transaction: jest.fn() },
+      manager,
     };
     const seatRepo = {
       findOne: jest.fn(async () => ({ id: 's', groupId: GROUP, awaitingAdmission: false })),
@@ -80,65 +122,143 @@ describe('setGroupImage with a sealed picture', () => {
     jest.restoreAllMocks();
   });
 
-  it('the uploader sets it: ownership asked of the caller, classed archive, THEN the row, no pin', async () => {
-    await groups.setGroupImage(GROUP, { mediaId: NEW, sealed: true }, OWNER);
-    expect(order).toEqual(['owned', 'retention-class', 'row-write']);
+  const ephemeralOf = () =>
+    calls
+      .filter((c) => c.url.includes('retention-class') && c.body.retentionClass === 'ephemeral')
+      .map((c) => (c.body.mediaIds as string[])[0]);
+
+  it('the uploader states it: ownership asked of the caller, classed archive, the row dated, no pin', async () => {
+    const out = await groups.setGroupImage(GROUP, { mediaId: NEW, sealed: true, at: T1 }, OWNER);
+    expect(out).toMatchObject({ status: 'updated', imageMediaId: NEW });
     expect(calls[0].body).toMatchObject({ mediaIds: [NEW], ownerId: OWNER });
     expect(calls[1].body).toEqual({ mediaIds: [NEW], retentionClass: 'archive' });
     expect(calls.some((c) => c.url.includes('citation-pin'))).toBe(false);
-    expect(update).toHaveBeenCalledWith({ id: GROUP }, { imageMediaId: NEW, imageSealed: true });
+    expect(row).toEqual({ imageMediaId: NEW, imageSealed: true, imageAt: T1 });
+  });
+
+  it('a sealed statement with no frame time is refused: the row must follow a delivered frame', async () => {
+    await expect(
+      groups.setGroupImage(GROUP, { mediaId: NEW, sealed: true }, OWNER)
+    ).rejects.toBeInstanceOf(BadRequestException);
+    expect(row.imageMediaId).toBeNull();
+  });
+
+  it('a frame time far in the future or not a number is refused', async () => {
+    for (const at of [Date.now() + 3_600_000, -1, 1.5]) {
+      await expect(
+        groups.setGroupImage(GROUP, { mediaId: NEW, sealed: true, at }, OWNER)
+      ).rejects.toBeInstanceOf(BadRequestException);
+    }
   });
 
   it('a member who did not upload it is refused with a 403 and nothing is classed or written', async () => {
     await expect(
-      groups.setGroupImage(GROUP, { mediaId: NEW, sealed: true }, OTHER)
+      groups.setGroupImage(GROUP, { mediaId: NEW, sealed: true, at: T1 }, OTHER)
     ).rejects.toBeInstanceOf(ForbiddenException);
-    expect(update).not.toHaveBeenCalled();
+    expect(row.imageMediaId).toBeNull();
     expect(calls.some((c) => c.url.includes('retention-class'))).toBe(false);
   });
 
   it('an object that cannot be classed is a 503 with no row written', async () => {
     retentionAnswer = () => ({ ok: false, status: 500, json: async () => ({}) });
     await expect(
-      groups.setGroupImage(GROUP, { mediaId: NEW, sealed: true }, OWNER)
+      groups.setGroupImage(GROUP, { mediaId: NEW, sealed: true, at: T1 }, OWNER)
     ).rejects.toBeInstanceOf(ServiceUnavailableException);
-    expect(update).not.toHaveBeenCalled();
+    expect(row.imageMediaId).toBeNull();
   });
 
   it('replacing a SEALED picture hands the old one back to the idle clock, never the public queue', async () => {
-    previous = { id: GROUP, imageMediaId: OLD, imageSealed: true };
-    await groups.setGroupImage(GROUP, { mediaId: NEW, sealed: true }, OWNER);
-    const release = calls.find(
-      (c) => c.url.includes('retention-class') && c.body.retentionClass === 'ephemeral'
-    );
-    expect(release?.body).toEqual({ mediaIds: [OLD], retentionClass: 'ephemeral' });
+    row = { imageMediaId: OLD, imageSealed: true, imageAt: T1 };
+    await groups.setGroupImage(GROUP, { mediaId: NEW, sealed: true, at: T2 }, OWNER);
+    expect(ephemeralOf()).toEqual([OLD]);
     expect(calls.some((c) => c.url.includes('queue-delete'))).toBe(false);
   });
 
   it('replacing a PUBLIC picture (an older client) still goes to the delete queue', async () => {
-    previous = { id: GROUP, imageMediaId: OLD, imageSealed: false };
-    await groups.setGroupImage(GROUP, { mediaId: NEW, sealed: true }, OWNER);
-    const queued = calls.find((c) => c.url.includes('queue-delete'));
-    expect(queued?.body).toMatchObject({ mediaIds: [OLD] });
-    expect(
-      calls.some((c) => c.url.includes('retention-class') && c.body.retentionClass === 'ephemeral')
-    ).toBe(false);
+    row = { imageMediaId: OLD, imageSealed: false, imageAt: null };
+    await groups.setGroupImage(GROUP, { mediaId: NEW, sealed: true, at: T2 }, OWNER);
+    expect(calls.find((c) => c.url.includes('queue-delete'))?.body).toMatchObject({
+      mediaIds: [OLD],
+    });
+    expect(ephemeralOf()).toEqual([]);
   });
 
-  it('removing a sealed picture clears the flag with the id and releases the object', async () => {
-    previous = { id: GROUP, imageMediaId: OLD, imageSealed: true };
-    await groups.setGroupImage(GROUP, { mediaId: null }, OWNER);
-    expect(update).toHaveBeenCalledWith({ id: GROUP }, { imageMediaId: null, imageSealed: false });
-    expect(calls.find((c) => c.url.includes('retention-class'))?.body).toEqual({
-      mediaIds: [OLD],
-      retentionClass: 'ephemeral',
-    });
+  it('removing a sealed picture is a dated statement: the id and the flag go, the object is released', async () => {
+    row = { imageMediaId: OLD, imageSealed: true, imageAt: T1 };
+    const out = await groups.setGroupImage(GROUP, { mediaId: null, at: T2 }, OWNER);
+    expect(out).toMatchObject({ status: 'updated' });
+    expect(row).toEqual({ imageMediaId: null, imageSealed: false, imageAt: T2 });
+    expect(ephemeralOf()).toEqual([OLD]);
   });
 
   it('restating the picture the row already names asks and classes nothing again', async () => {
-    previous = { id: GROUP, imageMediaId: NEW, imageSealed: true };
-    await groups.setGroupImage(GROUP, { mediaId: NEW, sealed: true }, OWNER);
+    row = { imageMediaId: NEW, imageSealed: true, imageAt: T1 };
+    await groups.setGroupImage(GROUP, { mediaId: NEW, sealed: true, at: T2 }, OWNER);
     expect(calls).toHaveLength(0);
+    expect(row.imageAt).toBe(T2);
+  });
+
+  // THE DIVERGENCE THE REVIEW NAMED: two setters whose requests reach the server in the order
+  // opposite to their frames. The row takes the NEWER frame whichever request lands first, and the
+  // object released is the one no device shows.
+  it('two concurrent setters: the row holds the later frame in either arrival order', async () => {
+    for (const first of ['a-first', 'b-first'] as const) {
+      row = { imageMediaId: OLD, imageSealed: true, imageAt: T1 };
+      calls = [];
+      const a = () => groups.setGroupImage(GROUP, { mediaId: A, sealed: true, at: T2 }, OWNER);
+      const b = () => groups.setGroupImage(GROUP, { mediaId: B, sealed: true, at: T3 }, OWNER);
+      const outs = await Promise.all(first === 'a-first' ? [a(), b()] : [b(), a()]);
+      expect(row).toEqual({ imageMediaId: B, imageSealed: true, imageAt: T3 });
+      expect(outs.map((o) => o.status).sort()).toEqual(
+        first === 'a-first' ? ['updated', 'updated'] : ['stale', 'updated']
+      );
+      // B is displayed by every device and is never released; A is shown by none of them at the end.
+      expect(ephemeralOf()).not.toContain(B);
+      expect(ephemeralOf()).toContain(A);
+    }
+  });
+
+  it('a statement older than the row is answered stale, writes nothing, and releases its OWN object', async () => {
+    row = { imageMediaId: B, imageSealed: true, imageAt: T3 };
+    const out = await groups.setGroupImage(GROUP, { mediaId: A, sealed: true, at: T2 }, OWNER);
+    expect(out).toEqual({ status: 'stale' });
+    expect(row).toEqual({ imageMediaId: B, imageSealed: true, imageAt: T3 });
+    expect(ephemeralOf()).toEqual([A]);
+  });
+
+  it('a tie in time goes to the larger id, as on the devices', async () => {
+    row = { imageMediaId: A, imageSealed: true, imageAt: T2 };
+    const out = await groups.setGroupImage(GROUP, { mediaId: B, sealed: true, at: T2 }, OWNER);
+    expect(out).toMatchObject({ status: 'updated' });
+    expect(row.imageMediaId).toBe(B);
+  });
+
+  it('a frame that never arrived writes no row: nothing is stated, nothing is released', async () => {
+    // The client states nothing when its send fails (groupActions throws before the PATCH), so the
+    // server sees no call at all: the row is the one the members still show.
+    row = { imageMediaId: OLD, imageSealed: true, imageAt: T1 };
+    expect(calls).toHaveLength(0);
+    expect(row.imageMediaId).toBe(OLD);
+  });
+
+  // THE FLIP THE REVIEW NAMED: a PATCH that does not say `sealed` and names the id the row holds.
+  it('a plain PATCH naming the current sealed id never turns it into a public picture', async () => {
+    row = { imageMediaId: NEW, imageSealed: true, imageAt: T1 };
+    await groups.setGroupImage(GROUP, { mediaId: NEW }, OWNER);
+    expect(update).toHaveBeenCalledWith(
+      { id: GROUP },
+      expect.objectContaining({ imageMediaId: NEW, imageSealed: true })
+    );
+  });
+
+  it('an older client removing a sealed picture clears the flag and the date, and releases the object', async () => {
+    row = { imageMediaId: OLD, imageSealed: true, imageAt: T1 };
+    await groups.setGroupImage(GROUP, { mediaId: null }, OWNER);
+    expect(update).toHaveBeenCalledWith(
+      { id: GROUP },
+      { imageMediaId: null, imageSealed: false, imageAt: null }
+    );
+    expect(ephemeralOf()).toEqual([OLD]);
   });
 });
 

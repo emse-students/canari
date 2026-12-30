@@ -2197,12 +2197,14 @@ export interface IMlsService {
   /**
    * Sets (or clears, with mediaId=null) the group's avatar on the delivery service. `sealed` says
    * `mediaId` is an ENCRYPTED attachment of the caller (the key travels only in the MLS frame), not a
-   * public image: the server then serves its id to nobody.
+   * public image: the server then serves its id to nobody. `at` is the server time of the group
+   * frame that already carries this statement: the row follows the frame (the server takes the
+   * statement only if it is newer than the one it holds, the rule devices order by).
    */
   setGroupImage(
     groupId: string,
     mediaId: string | null,
-    options?: { sealed?: boolean }
+    options?: { sealed?: boolean; at?: number }
   ): Promise<void>;
   /**
    * Deletes a group and all its messages from the delivery service. Resolves only on the delivery

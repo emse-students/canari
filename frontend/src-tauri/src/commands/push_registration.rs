@@ -78,7 +78,16 @@ const DEVICE_CONTEXT_KEYS: [&str; 3] = ["userId", "deviceId", "locale"];
 )]
 const REMOVED_STEMS: [&str; 3] = ["group_names", "channel_names", "seen_posts"];
 
-/// Removes from `dir` every entry a [`REMOVED_STEMS`] stem covers.
+/// The prefixes of `backup_exclusion::OURS_PREFIXES` a sign-out removes: the decrypted copy of an
+/// encrypted group picture (`sealedgroup_<id>.jpg`), the account's own picture in clear. The public
+/// icon caches (`avatar_`, `assologo_`) are kept. Held equal to the table by the test that walks it.
+#[cfg_attr(
+    not(any(target_os = "android", target_os = "ios", test)),
+    allow(dead_code)
+)]
+const REMOVED_PREFIXES: [&str; 1] = ["sealedgroup_"];
+
+/// Removes from `dir` every entry a [`REMOVED_STEMS`] stem or a [`REMOVED_PREFIXES`] prefix covers.
 #[cfg_attr(
     not(any(target_os = "android", target_os = "ios", test)),
     allow(dead_code)
@@ -100,7 +109,7 @@ fn remove_declared_removed_names(dir: &std::path::Path, removed: &mut usize, fai
                 || name
                     .strip_prefix(s)
                     .is_some_and(|rest| rest.starts_with('.'))
-        });
+        }) || REMOVED_PREFIXES.iter().any(|p| name.starts_with(p));
         if covered && !name.ends_with(".lock") {
             crate::commands::storage::remove_entry(&entry.path(), removed, failures);
         }
@@ -623,8 +632,8 @@ mod tests {
     use super::{
         clear_signed_out_mark, end_push_registration_files, end_push_registration_files_then,
         notification_erase_owed_in, settle_notification_erase_in, sign_out_cause_label,
-        DELETION_OWED_FILE, FCM_TOKEN_FILE, NOTIFICATION_ERASE_OWED_FILE, REMOVED_STEMS,
-        SIGNED_OUT_FILE, VOIP_TOKEN_FILE,
+        DELETION_OWED_FILE, FCM_TOKEN_FILE, NOTIFICATION_ERASE_OWED_FILE, REMOVED_PREFIXES,
+        REMOVED_STEMS, SIGNED_OUT_FILE, VOIP_TOKEN_FILE,
     };
 
     /// A known cause prints as itself; anything else prints `unknown`, never the caller's text.
@@ -782,6 +791,14 @@ mod tests {
         let mut coded = REMOVED_STEMS.to_vec();
         coded.sort_unstable();
         assert_eq!(declared, coded);
+        // And the prefixes it removes ARE the table's `Removed` ones: a decrypted group picture
+        // never survives a sign-out, an icon cache always does.
+        let declared_prefixes: Vec<&str> = OURS_PREFIXES
+            .iter()
+            .filter(|(_, _, at)| *at == AtSignOut::Removed)
+            .map(|(p, _, _)| *p)
+            .collect();
+        assert_eq!(declared_prefixes, REMOVED_PREFIXES.to_vec());
     }
 
     /// A sign-in landing once the strip has released the context lock keeps the extension's copy

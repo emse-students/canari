@@ -5,9 +5,14 @@ import { Log } from '$lib/utils/Log';
 import type { GroupImageRef } from './groupImage';
 
 /**
- * THE KEY MATERIAL OF EVERY ENCRYPTED GROUP PICTURE THIS SESSION HOLDS, by media id - so an avatar,
- * drawn in a dozen places from nothing but an `imageMediaId`, can open it without each place being
- * handed the key (owner, 2026-12-30: group pictures are encrypted like conversation attachments).
+ * THE KEY MATERIAL OF EVERY ENCRYPTED GROUP PICTURE THIS SESSION HOLDS, by GROUP and media id - so an
+ * avatar, drawn in a dozen places from nothing but a conversation id and an `imageMediaId`, can open
+ * it without each place being handed the key (owner, 2026-12-30: group pictures are encrypted like
+ * conversation attachments).
+ *
+ * KEYED BY THE GROUP TOO, never by the media id alone: a frame is believed only for ITS OWN group, so
+ * a member of one group who names the media id of another group's picture with a key of their own
+ * overwrites nothing of it (reviewed 2026-12-30).
  *
  * It mirrors the conversation rows' `imageRef` (the durable copy, persisted with the row) and is
  * filled from them ({@link syncGroupImageRefs}) and by the frame handler the instant a frame is read.
@@ -16,15 +21,29 @@ import type { GroupImageRef } from './groupImage';
  */
 const refs = new SvelteMap<string, GroupImageRef>();
 
-/** Remembers the key material of the picture `mediaId`. */
-export function rememberGroupImageRef(mediaId: string, ref: GroupImageRef): void {
+/** Whether the registry has been filled from the rows once this session: until then an avatar cannot tell a public picture from an encrypted one. */
+let ready = $state(false);
+
+const keyOf = (groupId: string, mediaId: string) => `${groupId}\u0000${mediaId}`;
+
+/** Remembers the key material of the picture `mediaId` of group `groupId`. */
+export function rememberGroupImageRef(groupId: string, mediaId: string, ref: GroupImageRef): void {
   Log.d('GroupImageRefs', 'remembered a group picture key');
-  refs.set(mediaId, ref);
+  refs.set(keyOf(groupId, mediaId), ref);
 }
 
-/** The key material of `mediaId`, or undefined for a public picture or one not yet read. Reactive. */
-export function groupImageRefOf(mediaId: string): GroupImageRef | undefined {
-  return refs.get(mediaId);
+/** The key material of `mediaId` in `groupId`, or undefined for a public picture or one not yet read. Reactive. */
+export function groupImageRefOf(groupId: string, mediaId: string): GroupImageRef | undefined {
+  return refs.get(keyOf(groupId, mediaId));
+}
+
+/**
+ * Whether the rows have been read into the registry this session. Reactive. An avatar requests a
+ * PUBLIC picture only once this is true, so an encrypted id is never asked of the public route (a 404
+ * per avatar per launch) in the window before the first sync.
+ */
+export function groupImageRefsReady(): boolean {
+  return ready;
 }
 
 /**
@@ -33,25 +52,29 @@ export function groupImageRefOf(mediaId: string): GroupImageRef | undefined {
  * map), so the registry never outlives the rows it mirrors.
  */
 export function syncGroupImageRefs(
-  rows: Iterable<Pick<Conversation, 'imageMediaId' | 'imageRef'>>
+  rows: Iterable<Pick<Conversation, 'id' | 'imageMediaId' | 'imageRef'>>
 ) {
   const wanted: Record<string, GroupImageRef> = Object.create(null);
   for (const row of rows) {
-    if (row.imageMediaId && row.imageRef) wanted[row.imageMediaId] = row.imageRef;
+    if (row.id && row.imageMediaId && row.imageRef) {
+      wanted[keyOf(row.id, row.imageMediaId)] = row.imageRef;
+    }
   }
-  for (const id of refs.keys()) {
-    if (!(id in wanted)) refs.delete(id);
+  for (const key of refs.keys()) {
+    if (!(key in wanted)) refs.delete(key);
   }
-  for (const [id, ref] of Object.entries(wanted)) {
-    const held = refs.get(id);
-    if (!held || held.key !== ref.key) refs.set(id, ref);
+  for (const [key, ref] of Object.entries(wanted)) {
+    const held = refs.get(key);
+    if (!held || held.key !== ref.key) refs.set(key, ref);
   }
+  ready = true;
 }
 
 /** Empties the registry (sign-out, account erasure). */
 export function forgetGroupImageRefs(): void {
   Log.d('GroupImageRefs', `forgot ${refs.size} group picture key(s)`);
   refs.clear();
+  ready = false;
 }
 
 /** The attachment reference that opens `mediaId` through the shared decrypt path (`mediaBlobCache`). */

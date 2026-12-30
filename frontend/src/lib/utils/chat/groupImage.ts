@@ -66,12 +66,11 @@ export const GROUP_IMAGE_REFUSAL_TEXT: Record<GroupImageRefusal, string> = {
 export type GroupImageRead = { kept: DatedGroupImage } | { refused: GroupImageRefusal };
 
 /** Why a dated picture was not written onto a row. Neither is a failure. */
-export type GroupImageSkip = 'not-a-group' | 'not-newer' | 'already-dated';
+export type GroupImageSkip = 'not-a-group' | 'not-newer';
 
 export const GROUP_IMAGE_SKIP_TEXT: Record<GroupImageSkip, string> = {
   'not-a-group': 'a direct chat or a channel carries no group picture',
   'not-newer': 'the row already holds a later picture statement',
-  'already-dated': 'a frame this device read already dated the picture',
 };
 
 /** A media id as the server stores one (`setGroupImage` accepts the same shape). */
@@ -169,12 +168,18 @@ export function withDatedGroupImage(
   };
 }
 
-/** The same for the picture a JOIN PUSH restates: taken only onto a row no frame has dated. */
+/**
+ * The same for the picture a JOIN PUSH or a REGISTER ANSWER restates, by THE SAME ORDER: a
+ * restatement carrying a NEWER date than the row's wins, an older or equal one is left alone. It used
+ * to be taken only onto an undated row, which left a device that missed the latest frame (offline
+ * past the queue's retention, then re-admitted) on the older picture for good, the server naming no
+ * encrypted one. A relay cannot do worse than a member sending the frame itself: its date is bounded
+ * by the push's server time (`boundedRestatedGroupImage`) and the statement is the member's own.
+ */
 export function withRestatedGroupImage(
   convo: Conversation,
   next: DatedGroupImage
 ): { row: Conversation } | { skipped: GroupImageSkip } {
-  if (convo.imageAt !== undefined) return { skipped: 'already-dated' };
   return withDatedGroupImage(convo, next);
 }
 

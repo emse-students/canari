@@ -3306,14 +3306,16 @@ export class MlsDeliveryApi {
   async setGroupImage(
     groupId: string,
     mediaId: string | null,
-    options?: { sealed?: boolean }
+    options?: { sealed?: boolean; at?: number }
   ): Promise<void> {
     const res = await this.f(`${this.historyUrl}/api/mls/groups/${groupId}/image`, {
       method: 'PATCH',
       headers: await this.auth({ 'Content-Type': 'application/json' }),
-      body: JSON.stringify(
-        options?.sealed && mediaId !== null ? { mediaId, sealed: true } : { mediaId }
-      ),
+      body: JSON.stringify({
+        mediaId,
+        ...(options?.sealed && mediaId !== null ? { sealed: true } : {}),
+        ...(options?.at !== undefined ? { at: options.at } : {}),
+      }),
     });
     if (!res.ok) throw await refusalFromResponse(res, 'setGroupImage failed');
     assertAnsweredByApi(res, `PATCH /api/mls/groups/image (group ${groupId.slice(0, 8)})`);

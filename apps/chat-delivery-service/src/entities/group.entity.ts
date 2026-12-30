@@ -61,6 +61,15 @@ export class Group {
   imageSealed?: boolean;
 
   /**
+   * Server time (ms) dating the picture statement the row names: the queue time of the group frame
+   * that carries it. Written only after that frame is delivered and only by a NEWER statement
+   * (`writeDatedGroupImage`), the rule devices order by, so the row and the members' picture never
+   * name different objects. Null for a picture an older client set. `bigint` reads as a string.
+   */
+  @Column({ type: 'bigint', nullable: true })
+  imageAt?: string | null;
+
+  /**
    * The account that created this group - the authenticated `x-user-id` of `POST mls/groups` in
    * canonical form, never a body field. The creation bootstrap enrols the group's recorded creator
    * (`createdBy`) and nobody else; a group with no recorded creator is bootstrapped by nobody

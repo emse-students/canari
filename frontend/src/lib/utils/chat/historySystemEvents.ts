@@ -400,7 +400,7 @@ export async function applyReplaySystemEvent(ctx: ReplaySystemEventCtx): Promise
       if (outcome && 'row' in outcome) {
         setConversation(contactName, outcome.row);
         if (outcome.row.imageMediaId && outcome.row.imageRef) {
-          rememberGroupImageRef(outcome.row.imageMediaId, outcome.row.imageRef);
+          rememberGroupImageRef(contactName, outcome.row.imageMediaId, outcome.row.imageRef);
         }
       } else if (outcome && 'refused' in outcome) {
         console.error(

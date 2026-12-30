@@ -13,6 +13,7 @@ vi.mock('$lib/utils/apiUrl', () => ({
 }));
 
 import GroupAvatar from './GroupAvatar.svelte';
+import { syncGroupImageRefs } from '$lib/utils/chat/groupImageRefs.svelte';
 
 let component: ReturnType<typeof mount> | null = null;
 
@@ -36,6 +37,8 @@ describe('GroupAvatar picture', () => {
         unobserve() {}
       }
     );
+    // The rows were read: no encrypted picture is held, so this one is a public picture.
+    syncGroupImageRefs([]);
     component = mount(GroupAvatar, {
       target: document.body,
       props: { id: 'g1', imageMediaId: 'm1', name: 'Les Canaris' },

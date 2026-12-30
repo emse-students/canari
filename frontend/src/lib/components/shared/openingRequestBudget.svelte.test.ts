@@ -5,7 +5,7 @@
  * holds; only the tiles near the screen may ask. The ceiling is {@link SCREEN_OF_IMAGES_CEILING} (three people may open the same
  * screen behind one address and stay under the ~100 the host tolerates).
  */
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushSync, mount, tick, unmount } from 'svelte';
 import { distinctDynamicSegments, SCREEN_OF_IMAGES_CEILING } from '$lib/utils/crawlBudget';
 
@@ -23,6 +23,7 @@ vi.mock('$lib/stores/user', () => ({ currentUserId: () => 'me' }));
 
 import AssociationAvatar from './AssociationAvatar.svelte';
 import GroupAvatar from './GroupAvatar.svelte';
+import { syncGroupImageRefs } from '$lib/utils/chat/groupImageRefs.svelte';
 import OrganiserFaces from '../calendar/OrganiserFaces.svelte';
 
 /** The tiles in the first screen (and 400 px beyond): the only ones a real observer reports near. */
@@ -65,6 +66,11 @@ async function scrollFirstScreenIntoRange() {
   await tick();
   await tick();
 }
+
+beforeEach(() => {
+  // The rows were read into the key registry: a picture without a key is a public one.
+  syncGroupImageRefs([]);
+});
 
 afterEach(() => {
   while (handles.length) unmount(handles.pop()!);

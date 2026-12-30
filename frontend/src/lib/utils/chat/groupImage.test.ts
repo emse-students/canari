@@ -177,12 +177,23 @@ describe('the join push restatement', () => {
     });
   });
 
-  it('is taken only onto a row no frame has dated: a relay never beats a frame read here', () => {
+  it('a restatement follows the SAME order as a frame: a newer date wins over an older dated row', () => {
     const next = { mediaId: 'pic', ref: REF, at: T };
-    expect(withRestatedGroupImage(group({ imageMediaId: 'x', imageAt: T - 5 }), next)).toEqual({
-      skipped: 'already-dated',
-    });
+    // THE RE-ADMITTED DEVICE (offline past the queue's retention): it holds an older dated picture
+    // and the newer statement can reach it only from a member's restatement.
+    const taken = withRestatedGroupImage(group({ imageMediaId: 'x', imageAt: T - 5 }), next);
+    expect('row' in taken && taken.row).toMatchObject({ imageMediaId: 'pic', imageAt: T });
     expect('row' in withRestatedGroupImage(group({ imageMediaId: 'srv' }), next)).toBe(true);
+  });
+
+  it('an older or equal restatement never beats a frame this device read', () => {
+    const next = { mediaId: 'pic', ref: REF, at: T };
+    expect(withRestatedGroupImage(group({ imageMediaId: 'x', imageAt: T + 5 }), next)).toEqual({
+      skipped: 'not-newer',
+    });
+    expect(withRestatedGroupImage(group({ imageMediaId: 'zzz', imageAt: T }), next)).toEqual({
+      skipped: 'not-newer',
+    });
   });
 });
 
