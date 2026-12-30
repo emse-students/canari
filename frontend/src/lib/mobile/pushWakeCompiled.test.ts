@@ -91,6 +91,25 @@ describe('the wake-up push the registration promises', () => {
     expect(body).toContain('frame.pushServerAt');
   });
 
+  it('a reactionNotice hint draws a reaction only for a frame that decrypts as one (no fake line, no text past Messages-off)', () => {
+    const android = read(ANDROID);
+    expect(android).toContain(
+      'outcome !is PushDecrypt.NothingToRender && outcome !is PushDecrypt.Yielded'
+    );
+    expect(android).toContain(
+      'if (failedToDecrypt) return presentReactionFrame(data, silent, outcome, null)'
+    );
+    expect(android).toContain('reactionNotice hint on a frame that is not a reaction');
+    const fn = android.slice(android.indexOf('private fun presentReactionFrame('));
+    const once = fn.slice(0, fn.indexOf('private fun presentFrame('));
+    expect(once.match(/loadPushContext\(this\)/g)?.length).toBe(1);
+    const nse = read(NSE);
+    expect(nse).toContain('let other = decrypted, other.type != "reaction"');
+    expect(nse).toContain(
+      'reactionNotice hint on a frame that is not a reaction - delivered blank'
+    );
+  });
+
   it('the native outbox drains carry the reaction hint to POST /mls/push/send (no reaction rings nobody from the background)', () => {
     const android = read(ANDROID);
     expect(android).toContain('notifyUserId = o.optString("notifyUserId")');

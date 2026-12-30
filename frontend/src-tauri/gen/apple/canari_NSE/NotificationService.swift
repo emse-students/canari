@@ -1650,6 +1650,15 @@ class NotificationService: UNNotificationServiceExtension {
     // the plain sentence is drawn, because the author learns somebody reacted (the essential is never
     // lost) where the generic "new message" line would say a message arrived, which is false. Android
     // twin: `presentReactionFrame`.
+    // A DECRYPTED FRAME THAT IS NOT A REACTION draws nothing, whatever the hint says: the hint is the
+    // sender's clear claim, and honouring it would let a member make this phone draw a text past the
+    // Messages switch. The alert cannot be dropped from an extension, so it is delivered blank.
+    if Self.string(userInfo["reactionNotice"]) == "true", let other = decrypted, other.type != "reaction" {
+      NseLog.log.notice("[CanariNSE] reactionNotice hint on a frame that is not a reaction - delivered blank")
+      trace?.outcome = "reaction-blank"
+      applyCallControlContent(content: content, callId: "", ended: false)
+      return
+    }
     if decrypted?.type == "reaction"
       || (decrypted == nil && Self.string(userInfo["reactionNotice"]) == "true")
     {

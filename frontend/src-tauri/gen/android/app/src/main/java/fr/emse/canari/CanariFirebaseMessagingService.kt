@@ -6302,7 +6302,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
      * WHEN THE FRAME COULD NOT BE DECRYPTED (the fetch said `reactionNotice`) the plain sentence is drawn,
      * with no emoji: the author learns somebody reacted (the essential is never lost), where the generic
      * "new message" line would say a message arrived, which is false; the app's drain reads the frame and
-     * its live trigger then draws the real one onto the same line. A foreground yield draws nothing: the
+     * its live trigger then draws the real one, as a second line (the plain one carries the server time). A foreground yield draws nothing: the
      * foreground holds the frame.
      *
      * @return the instant of the reaction, 0 when nothing was drawn
@@ -6324,7 +6324,8 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
             Log.w(TAG, "presentReactionFrame: no groupId - nothing to attach it to, dropped")
             return 0L
         }
-        val myUserId = MlsContextLoader.loadPushContext(this)?.userId
+        val pushCtx = MlsContextLoader.loadPushContext(this)
+        val myUserId = pushCtx?.userId
         val target = decrypted?.reactionTargetAuthor.orEmpty()
         if (target.isNotEmpty() && myUserId == null) {
             // NOT "another author": the push context could not be read, so the frame's claim cannot be
@@ -6341,8 +6342,11 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         if (decrypted == null && outcome is PushDecrypt.Refused && !frame.queuedMessageId.isNullOrEmpty()) {
             enqueueRefusedFrameWorker()
         }
-        // THE LINE'S INSTANT: the reaction's own when decrypted, else the frame's server time - never 0,
-        // which would stamp the plain line and the real one (a later replay or the WebView trigger) as two.
+        // THE LINE'S INSTANT: the reaction's own when decrypted, else the frame's server time (never 0, which
+        // would stamp every undecryptable frame as one). TWO LINES CAN APPEAR: the plain line carries the
+        // server time and the real one (the app's drain, then the WebView trigger) the reaction's own
+        // instant, so they do not merge. A frame stopped by the network or the lock is NOT held for a
+        // replay as a message is: the plain line already tells the author, and the app's drain reads it.
         val at = decrypted?.reactionAt ?: frame.pushServerAt
         val groupName = if (frame.isGroup == true) heldGroupName(groupId, "[REACTION_GROUP]") ?: "" else ""
         Log.d(TAG, "presentReactionFrame: group=${ConversationRef.of(groupId)} decrypted=${decrypted != null} actor=${frame.senderId.take(8)}")
@@ -6351,7 +6355,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
             at, groupName = groupName, declaredGroup = frame.isGroup,
         )
         // Woken by this incoming frame: send the pending outgoing messages, as every drawn push does.
-        MlsContextLoader.loadPushContext(this)?.let { drainCtx ->
+        pushCtx?.let { drainCtx ->
             maybeNotifyPendingSync(drainOutboxBackground(this, this, drainCtx))
         }
         return at
@@ -6420,8 +6424,19 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         // line, never cached (`writeFcmCache` is for messages: a reaction has no row to cache) and never
         // counted unread. The server's fetch says `reactionNotice` so that a frame that FAILED to decrypt
         // is still known for what it is.
-        if (decrypted?.type == "reaction" || (decrypted == null && data["reactionNotice"] == "true")) {
+        if (decrypted?.type == "reaction") {
             return presentReactionFrame(data, silent, outcome, decrypted)
+        }
+        if (data["reactionNotice"] == "true") {
+            // THE HINT IS A SENDER'S CLEAR CLAIM, NEVER WHAT DRAWS: only a frame that REALLY failed to
+            // decrypt takes the plain line (nothing else says what it was). A frame that decrypted into
+            // anything but a reaction - a text, or one with nothing to render - draws NOTHING here, or a
+            // member could make this phone draw a fake "X reacted" or a text past the Messages switch.
+            val failedToDecrypt = decrypted == null &&
+                outcome !is PushDecrypt.NothingToRender && outcome !is PushDecrypt.Yielded
+            if (failedToDecrypt) return presentReactionFrame(data, silent, outcome, null)
+            Log.w(TAG, "reactionNotice hint on a frame that is not a reaction (decrypted=${decrypted != null}) -> nothing drawn group=${ConversationRef.of(groupId)}") // log-safe: a boolean and a hashed conversation reference
+            return 0L
         }
 
         if (decrypted == null && silent) {

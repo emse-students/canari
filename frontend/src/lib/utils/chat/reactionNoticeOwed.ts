@@ -9,6 +9,7 @@
  * already reads as one line. Taking the reaction back forgets the notice that was not sent yet.
  */
 import { notifyReaction } from '$lib/utils/chat/reactionNotify';
+import { ApiRefusalError } from '$lib/utils/apiRefusalError';
 import {
   forgetOwedWrite,
   oweAndSend,
@@ -39,7 +40,23 @@ export async function deliverReactionNotice(entry: OwedWrite): Promise<void> {
   // holds it); it is never sent - the server does not read it.
   const { emoji: _keyOnly, ...wire } = entry.payload as ReactionNoticePayload;
   console.log(`[REACTION-NOTICE] push for ${wire.messageId.slice(0, 8)} (${entry.key.length} key)`);
-  await notifyReaction(wire);
+  try {
+    await notifyReaction(wire);
+  } catch (e) {
+    // A SERVER OLDER THAN `frameRings` refuses the key it does not know (a strict body: a rollback, or
+    // a deploy still rolling). Sent again ONCE without it - the legacy shape that serves every device of
+    // the author - so a rollback window rings the author instead of dropping the owed write as a
+    // refused push. Any other failure is the base's to classify, unchanged.
+    if (wire.frameRings && e instanceof ApiRefusalError && e.status === 400) {
+      console.warn(
+        `[REACTION-NOTICE] ${wire.messageId.slice(0, 8)} refused with frameRings (an older server) - sent again without it`
+      );
+      const { frameRings: _stated, ...legacy } = wire;
+      await notifyReaction(legacy);
+      return;
+    }
+    throw e;
+  }
 }
 
 /** Owes the push of a reaction to its author and attempts it at once. */
