@@ -240,7 +240,7 @@ export const ACCOUNT_ERASURE_COVERAGE: Record<string, ErasureDisposition> = {
   // theirs; the setter's id is replaced, so "set by" names nobody. The TARGET's erasure removes the
   // membership row above, nickname included.
   'channel_members.nicknameSetBy': { action: 'anonymise' },
-  // The sealed nickname record's minter (migration 265): the record is about its TARGET and stays
+  // The sealed nickname record's minter (migration 266): the record is about its TARGET and stays
   // with the target's membership (it cascades with it); the minter's id is replaced, and the reader
   // then relies on the session's endorsement alone.
   'sealed_nickname_records.minterUserId': { action: 'anonymise' },

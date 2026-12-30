@@ -1,5 +1,5 @@
 /**
- * THE SEALED NICKNAME WRITER AGAINST A REAL POSTGRESQL (sealed-names, nicknames N2; migration 265).
+ * THE SEALED NICKNAME WRITER AGAINST A REAL POSTGRESQL (sealed-names, nicknames N2; migration 266).
  *
  * What a mock cannot see: the ONE conditional upsert (counter bounds, a pending row replaced, the
  * unique index behind `ON CONFLICT`), the confirm's transaction and its re-checks (the grant, the
@@ -33,7 +33,7 @@ const URL = process.env.SOCIAL_IT_DATABASE_URL;
 const maybe = URL ? describe : describe.skip;
 
 const migration = readFileSync(
-  join(__dirname, '..', 'migrations', '265_sealed_nickname_records.sql'),
+  join(__dirname, '..', 'migrations', '266_sealed_nickname_records.sql'),
   'utf8'
 );
 

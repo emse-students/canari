@@ -9,6 +9,7 @@ import {
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { EntityManager, Repository } from 'typeorm';
+import { describeError, sanitizeLog } from '../common/log.utils';
 import { isBlockedBetween } from '../common/user-blocks';
 import { NOT_A_COMMUNITY_MEMBER, communityRefusal } from './community-refusals';
 import {
@@ -28,6 +29,9 @@ import { SealedNicknameRecord } from './entities/sealed-nickname-record.entity';
 import { memberCanModerate } from './moderation-grant';
 
 /** The most a writer may raise a record's counter in one write: a bound on burning the uint32 range. */
+/** PostgreSQL SQLSTATE of a foreign-key violation: the member row vanished under the INSERT. */
+const PG_FOREIGN_KEY_VIOLATION = '23503';
+
 export const SEALED_NICKNAME_MAX_COUNTER_STEP = 1000;
 
 /** A `pending` row nobody confirmed within this many days is abandoned and swept. */
@@ -101,7 +105,7 @@ export class SealedNicknameWriterService {
   async put(workspaceId: string, userId: string, dto: PutSealedNicknameRecordDto) {
     const caller = userId.trim().toLowerCase();
     this.logger.debug(
-      `[NICKNAME-STATE] put workspace=${workspaceId.slice(0, 8)} member=${String(dto?.memberId).slice(0, 8)} counter=${dto?.counter} user=${caller.slice(0, 8)}`
+      `[NICKNAME-STATE] put workspace=${sanitizeLog(workspaceId.slice(0, 8))} member=${sanitizeLog(String(dto?.memberId).slice(0, 8))} counter=${sanitizeLog(String(dto?.counter))} user=${sanitizeLog(caller.slice(0, 8))}`
     );
     this.requireSwitch('put');
     const body = this.parsePut(dto);
@@ -114,33 +118,53 @@ export class SealedNicknameWriterService {
     );
 
     const current = `(SELECT MAX("counter") FROM sealed_nickname_records WHERE "memberId" = $2::uuid AND "status" = 'current')`;
-    const rows: { id: string }[] = await this.records.manager.query(
-      `INSERT INTO sealed_nickname_records
-         ("workspaceId", "memberId", "counter", "sessionId", "minterUserId", "basedOnPlainRev",
-          "isReset", "nonce", "ciphertext", "signature", "status", "updatedAt")
-       SELECT $1::uuid, $2::uuid, $3::bigint, $4::text, $5::text, $6::bigint, $7::boolean,
-              $8::bytea, $9::bytea, $10::bytea, 'pending', now()
-        WHERE $3::bigint > COALESCE(${current}, 0)
-          AND $3::bigint <= COALESCE(${current}, 0) + ${SEALED_NICKNAME_MAX_COUNTER_STEP}
-       ON CONFLICT ("memberId", "status")
-       DO UPDATE SET "counter" = EXCLUDED."counter", "sessionId" = EXCLUDED."sessionId",
-         "minterUserId" = EXCLUDED."minterUserId", "basedOnPlainRev" = EXCLUDED."basedOnPlainRev",
-         "isReset" = EXCLUDED."isReset", "nonce" = EXCLUDED."nonce",
-         "ciphertext" = EXCLUDED."ciphertext", "signature" = EXCLUDED."signature", "updatedAt" = now()
-       RETURNING "id"`,
-      [
-        workspaceId,
-        body.memberId,
-        body.counter,
-        body.sessionId,
-        caller,
-        body.basedOnPlainRev,
-        body.isReset,
-        body.nonce,
-        body.ciphertext,
-        body.signature,
-      ]
-    );
+    let rows: { id: string }[];
+    try {
+      rows = await this.records.manager.query(
+        `INSERT INTO sealed_nickname_records
+           ("workspaceId", "memberId", "counter", "sessionId", "minterUserId", "basedOnPlainRev",
+            "isReset", "nonce", "ciphertext", "signature", "status", "updatedAt")
+         SELECT $1::uuid, $2::uuid, $3::bigint, $4::text, $5::text, $6::bigint, $7::boolean,
+                $8::bytea, $9::bytea, $10::bytea, 'pending', now()
+          WHERE $3::bigint > COALESCE(${current}, 0)
+            AND $3::bigint <= COALESCE(${current}, 0) + ${SEALED_NICKNAME_MAX_COUNTER_STEP}
+         ON CONFLICT ("memberId", "status")
+         DO UPDATE SET "counter" = EXCLUDED."counter", "sessionId" = EXCLUDED."sessionId",
+           "minterUserId" = EXCLUDED."minterUserId", "basedOnPlainRev" = EXCLUDED."basedOnPlainRev",
+           "isReset" = EXCLUDED."isReset", "nonce" = EXCLUDED."nonce",
+           "ciphertext" = EXCLUDED."ciphertext", "signature" = EXCLUDED."signature", "updatedAt" = now()
+         RETURNING "id"`,
+        [
+          workspaceId,
+          body.memberId,
+          body.counter,
+          body.sessionId,
+          caller,
+          body.basedOnPlainRev,
+          body.isReset,
+          body.nonce,
+          body.ciphertext,
+          body.signature,
+        ]
+      );
+    } catch (err) {
+      const code =
+        (err as { driverError?: { code?: string } })?.driverError?.code ??
+        (err as { code?: string })?.code;
+      if (code === PG_FOREIGN_KEY_VIOLATION) {
+        // The member row was deleted between requireWriter and this INSERT (a departure or an erasure).
+        this.logger.warn(
+          `[NICKNAME-STATE] put REFUSED target left during the write workspace=${workspaceId.slice(0, 8)} member=${body.memberId.slice(0, 8)}`
+        );
+        throw new NotFoundException({
+          statusCode: 404,
+          code: NICKNAME_TARGET_NOT_MEMBER,
+          message: 'Not a member of this community',
+        });
+      }
+      this.logger.error(`[NICKNAME-STATE] put insert failed: ${describeError(err)}`);
+      throw err;
+    }
     if (rows.length === 0) {
       const floor = await this.floorCounter(this.records.manager, body.memberId);
       const jump = body.counter > floor;

@@ -14,7 +14,7 @@ import { ChannelMember } from './channel-member.entity';
 export type SealedNicknameStatus = 'current' | 'pending';
 
 /**
- * One sealed community nickname record (migration 265; sealed-names, nicknames N2): a member's
+ * One sealed community nickname record (migration 266; sealed-names, nicknames N2): a member's
  * nickname sealed by a device as a Graine one-message session, text `state1:nickname:<workspace>:<member>`.
  * The server holds ciphertext and the CLEAR columns a decision is taken on - never the seed, never the
  * text. One record per member row, in its own table (see the migration for why); deleted with the

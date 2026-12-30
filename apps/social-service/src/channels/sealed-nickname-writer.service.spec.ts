@@ -87,6 +87,29 @@ describe('SealedNicknameWriterService - what is refused before the database is t
   });
 });
 
+describe('SealedNicknameWriterService.put racing a member deletion', () => {
+  it('answers the typed 404 when the INSERT hits a foreign-key violation', async () => {
+    // MUTATION: dropping the 23503 catch turns the race into an untyped 500.
+    process.env.SEALED_NICKNAME_WRITER_ENABLED = 'true';
+    const query = jest.fn().mockRejectedValue({ driverError: { code: '23503' } });
+    const { service } = makeService(query);
+    jest.spyOn(service as never, 'requireWriter').mockResolvedValue(undefined as never);
+    const err = await service.put('w', 'u', OK as never).catch((e: HttpException) => e);
+    expect((err as HttpException).getStatus()).toBe(404);
+    expect(((err as HttpException).getResponse() as { code: string }).code).toBe(
+      'NICKNAME_TARGET_NOT_MEMBER'
+    );
+  });
+
+  it('rethrows any other database failure untouched', async () => {
+    process.env.SEALED_NICKNAME_WRITER_ENABLED = 'true';
+    const boom = new Error('boom');
+    const { service } = makeService(jest.fn().mockRejectedValue(boom));
+    jest.spyOn(service as never, 'requireWriter').mockResolvedValue(undefined as never);
+    await expect(service.put('w', 'u', OK as never)).rejects.toBe(boom);
+  });
+});
+
 describe('SealedNicknameWriterService.sweepOnce', () => {
   it('counts what the DELETE returned and deletes only pending rows', async () => {
     const query = jest.fn(async () => [[{ id: 'aaaaaaaa-1' }, { id: 'bbbbbbbb-2' }], 2]);

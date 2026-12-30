@@ -1,4 +1,4 @@
--- Migration 265: the table of sealed community nickname records (sealed-names, the nicknames' step
+-- Migration 266: the table of sealed community nickname records (sealed-names, the nicknames' step
 -- N2; docs/wiki/protocols/sealed-nicknames.md, "The writers as built").
 --
 -- ADDITIVE ONLY: one new table and its indexes. Nothing is read, rewritten or dropped, and nothing
