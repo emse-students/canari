@@ -93,7 +93,7 @@ export async function readSentFrameReceipt(
 
 /**
  * The server time (ms) of the frame `messageId` that `senderId` sent into `groupId` (any of their
- * devices), or `null` when the server holds no such receipt. The proof a dated statement made NEXT
+ * devices, the EARLIEST: the members keep the first copy of a resent frame), or `null` when the server holds no such receipt. The proof a dated statement made NEXT
  * to a frame (the group picture) rests on: the date is the server's own, read from the frame the
  * caller really sent, never a number the caller names.
  */
@@ -104,7 +104,7 @@ export async function readOwnFrameReceivedAt(
   messageId: string
 ): Promise<number | null> {
   const [row] = (await m.query(
-    `SELECT "receivedAt" FROM dm_sent_frame_receipt WHERE "groupId" = $1 AND "senderId" = $2 AND "messageId" = $3 ORDER BY "receivedAt" DESC LIMIT 1`,
+    `SELECT "receivedAt" FROM dm_sent_frame_receipt WHERE "groupId" = $1 AND "senderId" = $2 AND "messageId" = $3 ORDER BY "receivedAt" ASC LIMIT 1`,
     [groupId, senderId, messageId]
   )) as { receivedAt: Date | string }[];
   return row ? new Date(row.receivedAt).getTime() : null;

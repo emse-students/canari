@@ -17,8 +17,24 @@ jest.mock('../utils/group-avatar-media', () => ({
   queueAvatarRelease: jest.fn(async () => 'queued'),
   // The bounded write itself is specified in group-avatar-media.spec.ts; here it lands on update().
   writeGroupImageBounded: jest.fn(
-    async (manager: { writeThrough: (...a: unknown[]) => unknown }, groupId: string, id: string) =>
-      manager.writeThrough({ id: groupId }, { imageMediaId: id })
+    async (
+      manager: { writeThrough: (...a: unknown[]) => unknown },
+      groupId: string,
+      id: string
+    ) => {
+      await manager.writeThrough({ id: groupId }, { imageMediaId: id });
+      return null;
+    }
+  ),
+  writeGroupImagePlain: jest.fn(
+    async (
+      manager: { writeThrough: (...a: unknown[]) => unknown },
+      groupId: string,
+      id: string | null
+    ) => {
+      await manager.writeThrough({ id: groupId }, { imageMediaId: id });
+      return null;
+    }
   ),
 }));
 

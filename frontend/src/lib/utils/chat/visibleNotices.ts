@@ -232,7 +232,11 @@ export async function sendVisibleNotice(
   const noOwnRow = event === 'memberLeft' || event === 'groupDeleted' || !own;
   const text = noOwnRow ? null : await visibleNoticeContent(event, payload, own.actor);
   // From whichever tab acts: a follower's gesture hands its notice to the leader (`frameFromAnyTab`).
-  const sent = await sendFrameFromThisTab(mlsService, groupId, encodeAppMessage(frame));
+  // The frame's own id rides the send (and the hand-over to the leader tab): the server keeps a
+  // receipt of it, which is what dates a group picture statement made next to this frame.
+  const sent = await sendFrameFromThisTab(mlsService, groupId, encodeAppMessage(frame), {
+    messageId: frame.messageId,
+  });
   if (noOwnRow)
     return { receivedAt: sent.receivedAt, sentAt: frame.sentAt, messageId: frame.messageId };
   if (text === null) {

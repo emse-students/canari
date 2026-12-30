@@ -2324,12 +2324,17 @@ export async function handleSystemEvent(
         } else {
           const held = conversations.get(convoKey);
           let server: ServerPictureStatement | null = null;
+          let readable = true;
           if (held && restatementNeedsServerWord(held, restated.kept)) {
             const asked = await serverPictureStatementOf(mlsService, userId, convoKey);
-            if (asked === 'failed') stateTaken = false;
-            else server = asked;
+            if (asked === 'failed') {
+              // Nothing is taken on an unchecked word, and the register stays owed to be asked again.
+              stateTaken = false;
+              readable = false;
+            } else server = asked;
           }
-          const taken = held ? withRestatedGroupImage(held, restated.kept, server) : null;
+          const taken =
+            held && readable ? withRestatedGroupImage(held, restated.kept, server) : null;
           if (taken && 'row' in taken) {
             conversations.set(convoKey, taken.row);
             if (taken.row.imageMediaId && taken.row.imageRef) {

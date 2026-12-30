@@ -657,8 +657,8 @@ export async function setGroupImageAndBroadcast(params: {
   );
   // THE FRAME GOES FIRST, THE ROW FOLLOWS IT (reviewed 2026-12-30): the server row is written only
   // once the frame is delivered, dated by the frame's own server time, and only when newer than the
-  // statement it holds - the rule every device orders by - so the row and the members' picture can
-  // never name different objects, and a frame that fails leaves the row (and the picture the
+  // statement it holds - the rule every device orders by - so, for an honest client, the row and the
+  // members' picture never name different objects, and a frame that fails leaves the row (and the picture the
   // members still show) untouched.
   const payload = groupImageFramePayload(picture);
   let sent: SentNotice;

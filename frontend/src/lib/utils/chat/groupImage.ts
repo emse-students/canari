@@ -179,36 +179,46 @@ export function withDatedGroupImage(
 export type ServerPictureStatement = { mediaId: string | null; at: number };
 
 /**
- * The picture a JOIN PUSH or a REGISTER ANSWER restates. Two cases, by what the row holds:
+ * The picture a JOIN PUSH or a REGISTER ANSWER restates, checked against the SERVER's own statement
+ * (`server`, read from the member-only list) WHENEVER one is dated, whatever the row holds:
  *
- * - AN UNDATED ROW (nothing a frame ever dated): taken by the ordinary order, as a name's restatement
- *   is - the sender is a member and no frame of this device's is outranked.
- * - A DATED ROW: taken only when the restatement IS the statement the server holds (same date AND
- *   same id) and is newer than the row's. Any member can answer a register with their own upload
- *   dated just below the push time, which the ordinary order would take over the row with no frame
- *   and no notice, on that device alone. The server's row is written only by a statement made next to
- *   a frame its author really sent (`dm_sent_frame_receipt`), so equality with it is what a relay
- *   cannot forge. A device that cannot learn the server's statement (`server` null) keeps its row.
+ * - THE SERVER HOLDS A DATED STATEMENT: the restatement is taken only when it IS that statement (same
+ *   date AND same id) and is newer than the row's. Any member can answer a register with their own
+ *   upload dated just below the push time; the plain order would take it over a dated row, and over
+ *   an UNDATED one too (a newcomer's row, or one the list sync stripped) - planting a forged date
+ *   that then blocks the honest restatements. The server's row is written only next to a frame its
+ *   author really sent (`dm_sent_frame_receipt`), so equality with it is what a relay cannot forge.
+ * - THE SERVER HOLDS NONE: nothing to check against. An UNDATED row takes the restatement by the
+ *   ordinary order (a picture whose statement the server never dated); a DATED row keeps itself.
  *
- * That still lets a device that missed the latest frame (offline past the queue's retention, then
- * re-admitted) converge, which an undated-only rule did not.
+ * A device that missed the latest frame (offline past the queue's retention, then re-admitted) still
+ * converges, which an undated-only rule did not.
  */
 export function withRestatedGroupImage(
   convo: Conversation,
   next: DatedGroupImage,
   server: ServerPictureStatement | null
 ): { row: Conversation } | { skipped: GroupImageSkip } {
-  if (convo.imageAt !== undefined && next.at > convo.imageAt) {
-    if (!server || server.at !== next.at || server.mediaId !== next.mediaId) {
+  if (groupImageSupersedes(next, convo)) {
+    if (server) {
+      if (server.at !== next.at || server.mediaId !== next.mediaId) {
+        return { skipped: 'not-the-servers' };
+      }
+    } else if (convo.imageAt !== undefined) {
       return { skipped: 'not-the-servers' };
     }
   }
   return withDatedGroupImage(convo, next);
 }
 
+/** Whether a restatement over `convo` would be taken by the order, so the server must be asked. */
+export function restatementNeedsServerWord(convo: Conversation, next: DatedGroupImage): boolean {
+  return (convo.conversationType ?? 'group') === 'group' && groupImageSupersedes(next, convo);
+}
+
 /**
  * The statement the server's row holds for `groupId`, read from the member-only group list (one
- * call, made only when a restatement would replace a dated row). `null` when the row holds no dated
+ * call, made only when a restatement would be taken by the order). `null` when the row holds no dated
  * statement or the list does not name the group (an older server): the device then keeps its row.
  * `'failed'` when the list could not be read, so the caller can leave the register owed and ask
  * again instead of ending it.
@@ -234,11 +244,6 @@ export async function serverPictureStatementOf(
     );
     return 'failed';
   }
-}
-
-/** Whether a restatement over `convo` needs the server's word (see {@link withRestatedGroupImage}). */
-export function restatementNeedsServerWord(convo: Conversation, next: DatedGroupImage): boolean {
-  return convo.imageAt !== undefined && next.at > convo.imageAt;
 }
 
 /** Applies one received frame: read, date and write, in one call (the live and the replay path). */

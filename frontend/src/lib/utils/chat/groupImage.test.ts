@@ -201,7 +201,24 @@ describe('the join push restatement', () => {
       expect(withRestatedGroupImage(dated, next, server)).toEqual({ skipped: 'not-the-servers' });
     }
     expect(restatementNeedsServerWord(dated, next)).toBe(true);
-    expect(restatementNeedsServerWord(group({ imageMediaId: 'srv' }), next)).toBe(false);
+    // An undated row needs it too (below); only a restatement the order would not take needs none.
+    expect(restatementNeedsServerWord(group({ imageMediaId: 'x', imageAt: T + 5 }), next)).toBe(
+      false
+    );
+  });
+
+  // THE UNDATED ROW THE REVIEW NAMED: a newcomer's row (or one the list sync stripped) has no date, and
+  // the plain order took ANY restatement dated before the push - a forged date then blocked the honest ones.
+  it('over an UNDATED row too, a restatement is checked against a dated server statement', () => {
+    const next = { mediaId: 'pic', ref: REF, at: T };
+    const undated = group({ imageMediaId: 'srv' });
+    expect(restatementNeedsServerWord(undated, next)).toBe(true);
+    expect(withRestatedGroupImage(undated, next, { mediaId: 'other', at: T - 1 })).toEqual({
+      skipped: 'not-the-servers',
+    });
+    expect('row' in withRestatedGroupImage(undated, next, { mediaId: 'pic', at: T })).toBe(true);
+    // The server holding none (a picture no statement ever dated): nothing to check against.
+    expect('row' in withRestatedGroupImage(undated, next, null)).toBe(true);
   });
 
   it('an older or equal restatement never beats a frame this device read', () => {

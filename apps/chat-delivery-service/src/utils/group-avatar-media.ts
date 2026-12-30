@@ -1,4 +1,4 @@
-import { Logger, ServiceUnavailableException } from '@nestjs/common';
+import { ConflictException, Logger, ServiceUnavailableException } from '@nestjs/common';
 import type { EntityManager } from 'typeorm';
 import { Group } from '../entities/group.entity';
 import { mediaUrl, socialUrl } from '../internal/service-urls';
@@ -30,9 +30,9 @@ export const AVATAR_WRITE_STATEMENT_TIMEOUT_MS = 5_000;
 
 /**
  * The statements of the bounded write that each may take up to the statement timeout: `SET LOCAL`,
- * the `UPDATE` and the `COMMIT` (BEGIN and the wait for a connection fall inside the start budget).
+ * the locking `SELECT`, the `UPDATE` and the `COMMIT` (BEGIN and the wait for a connection fall inside the start budget).
  */
-export const AVATAR_WRITE_STATEMENTS = 3;
+export const AVATAR_WRITE_STATEMENTS = 4;
 
 /**
  * THE LONGEST A WRITER IS DESIGNED TO HOLD A PIN, derived from the bounds above and never from a
@@ -64,9 +64,9 @@ export async function writeGroupImageBounded(
   groupId: string,
   mediaId: string,
   pinStartedAt: number // a performance.now() reading
-): Promise<void> {
+): Promise<LockedPicture | null> {
   logger.log(`[GROUP_AVATAR] writing ${mediaId} on group ${groupId}`);
-  await manager.transaction(async (tx) => {
+  return manager.transaction(async (tx) => {
     const age = performance.now() - pinStartedAt;
     if (age > AVATAR_WRITE_START_BUDGET_MS) {
       logger.warn(
@@ -75,6 +75,7 @@ export async function writeGroupImageBounded(
       throw new ServiceUnavailableException('The image change took too long, try again');
     }
     await tx.query(`SET LOCAL statement_timeout = ${AVATAR_WRITE_STATEMENT_TIMEOUT_MS}`);
+    const previous = await lockPicture(tx, groupId);
     await tx.update(
       Group,
       { id: groupId },
@@ -83,6 +84,80 @@ export async function writeGroupImageBounded(
       // yields to the ones after), and a dated statement can never be outranked by an undated row.
       { imageMediaId: mediaId, imageSealed: false, imageAt: String(Date.now()) }
     );
+    return previous;
+  });
+}
+
+/** The picture a group row held at the instant a write took its lock. */
+export interface LockedPicture {
+  id: string | null;
+  sealed: boolean;
+  at: number | null;
+}
+
+/**
+ * Reads the row's picture UNDER THE ROW LOCK (`FOR UPDATE`), in the write's own transaction: the
+ * unlocked read a handler makes first is stale by the time a pin call and a write later, and the
+ * picture to release (or to put back) is the one the row ACTUALLY held when this write replaced it.
+ * `null` when the row is not there (or the driver answered no rows).
+ */
+async function lockPicture(
+  tx: Pick<EntityManager, 'query'>,
+  groupId: string
+): Promise<LockedPicture | null> {
+  const rows = (await tx.query(
+    'SELECT "imageMediaId", "imageSealed", "imageAt" FROM "dm_groups" WHERE "id" = $1 FOR UPDATE',
+    [groupId]
+  )) as Array<{
+    imageMediaId: string | null;
+    imageSealed: boolean;
+    imageAt: string | number | null;
+  }> | null;
+  const row = Array.isArray(rows) ? rows[0] : undefined;
+  if (!row) {
+    logger.warn(`[GROUP_AVATAR] group ${groupId} has no row to lock`);
+    return null;
+  }
+  return {
+    id: row.imageMediaId ?? null,
+    sealed: row.imageSealed === true,
+    at: row.imageAt === null || row.imageAt === undefined ? null : Number(row.imageAt),
+  };
+}
+
+/**
+ * The write of an old-client statement that names NO new object (the same id again, or a removal),
+ * under the row lock: returns the picture the row held when it was replaced, so the release (and a
+ * revert) act on the true previous one. The same id keeps the kind it has (never turning an encrypted
+ * picture public); a removal clears the kind and is dated now. A row whose picture is no longer the
+ * id this statement names (a change landed meanwhile) is a conflict, never a write.
+ */
+export async function writeGroupImagePlain(
+  manager: EntityManager,
+  groupId: string,
+  mediaId: string | null
+): Promise<LockedPicture | null> {
+  logger.log(`[GROUP_AVATAR] plain write of ${mediaId ?? 'a removal'} on group ${groupId}`);
+  return manager.transaction(async (tx) => {
+    const previous = await lockPicture(tx, groupId);
+    if (mediaId !== null && previous && previous.id !== mediaId) {
+      logger.warn(
+        `[GROUP_AVATAR] group ${groupId}: the row no longer names ${mediaId}, nothing written`
+      );
+      throw new ConflictException('The picture changed meanwhile, try again');
+    }
+    await tx.update(
+      Group,
+      { id: groupId },
+      {
+        imageMediaId: mediaId,
+        imageSealed: mediaId !== null && previous?.sealed === true,
+        // A removal by an older client is a statement like any other: dated now, so the list says
+        // when the picture went and a device holding a newer-dated one is told apart.
+        ...(mediaId === null ? { imageAt: String(Date.now()) } : {}),
+      }
+    );
+    return previous;
   });
 }
 

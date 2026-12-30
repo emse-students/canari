@@ -1370,6 +1370,9 @@ export type MlsDeliveryApiOptions = {
  * All HTTP traffic to chat-delivery (`/api/mls/*`) shared by Web (WASM) and Tauri (native MLS).
  * Platform services keep WebSocket + crypto; they delegate delivery REST here.
  */
+/** The shape of a frame id the server accepts (`readSentMessageId`). */
+const SENT_MESSAGE_ID = /^[A-Za-z0-9_-]{1,128}$/;
+
 export class MlsDeliveryApi {
   readonly historyUrl: string;
   userId = 'unknown';
@@ -3019,9 +3022,19 @@ export class MlsDeliveryApi {
   async postApplicationMessage(
     groupId: string,
     protoBase64: string,
-    delivery: FrameDelivery = DELIVERY.visible
+    delivery: FrameDelivery = DELIVERY.visible,
+    messageId?: string
   ): Promise<number | null> {
     const headers = await this.auth({ 'Content-Type': 'application/json' });
+    // THE ID THE SENDER NAMES THE FRAME BY, so the server keeps a receipt of it (`dm_sent_frame_receipt`):
+    // a resend of the id is stored once, and a group picture statement is dated by the receipt of its
+    // frame. Only an id of the shape the server accepts is named (anything else would be a 400).
+    const named = messageId && SENT_MESSAGE_ID.test(messageId) ? messageId : undefined;
+    if (messageId && !named) {
+      console.warn(
+        `[DELIVERY] a frame id of ${messageId.length} chars is not the shape the server names a receipt by - sent unnamed`
+      );
+    }
     let res: Response;
     try {
       // UNDER A DEADLINE (WP-OFF-5, class `write`): a POST that never answers used to hold the whole
@@ -3040,6 +3053,7 @@ export class MlsDeliveryApi {
             senderDeviceId: this.deviceId,
             groupId,
             proto: protoBase64,
+            ...(named ? { messageId: named } : {}),
             silent: delivery.silent,
             durable: delivery.durable,
             // Only when addressed: an absent field is "the whole group", which every older server

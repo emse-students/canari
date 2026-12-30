@@ -42,6 +42,8 @@ import {
   releaseSealedImage,
   writeDatedGroupImage,
   writeGroupImageBounded,
+  writeGroupImagePlain,
+  type LockedPicture,
 } from '../utils/group-avatar-media';
 import {
   assertCallerActsOnGroup,
@@ -739,28 +741,33 @@ export class GroupsController {
         throw new ForbiddenException('That image is not yours to use');
       }
     }
+    // WHAT THE ROW HELD WHEN THIS WRITE REPLACED IT, read under the row lock in the write's own
+    // transaction: the read at the top is stale by now (a pin call and a write later), and the release
+    // and the revert below must act on the picture really replaced, never on that one.
+    let replaced: LockedPicture | null | undefined;
     try {
-      if (isNewImage) {
-        await writeGroupImageBounded(this.groupRepo.manager, safeGroupId, mediaId, pinStartedAt);
-      } else {
-        // The SAME id again keeps the kind it has (a PATCH that does not say `sealed` must never
-        // turn an encrypted picture into a public one the serving paths would then hand out); only
-        // a removal clears it, and with it the date.
-        await this.groupRepo.update(
-          { id: safeGroupId },
-          {
-            imageMediaId: mediaId,
-            imageSealed: mediaId !== null && previous?.imageSealed === true,
-            // A removal by an older client is a statement like any other: dated now, so the
-            // list says when the picture went and a device holding a newer-dated one is told apart.
-            ...(mediaId === null ? { imageAt: String(Date.now()) } : {}),
-          }
-        );
-      }
+      replaced = isNewImage
+        ? await writeGroupImageBounded(this.groupRepo.manager, safeGroupId, mediaId, pinStartedAt)
+        : // The SAME id again keeps the kind it has (a PATCH that does not say `sealed` must never
+          // turn an encrypted picture into a public one the serving paths would then hand out);
+          // only a removal clears it, and with it the date.
+          await writeGroupImagePlain(this.groupRepo.manager, safeGroupId, mediaId);
     } catch (err) {
       if (isNewImage) await this.releasePinQuietly(mediaId, pinToken!);
       throw err;
     }
+    // The picture really replaced (the locked read) wins over the stale first read.
+    const held: {
+      imageMediaId?: string | null;
+      imageSealed?: boolean;
+      imageAt?: string | null;
+    } | null = replaced
+      ? {
+          imageMediaId: replaced.id,
+          imageSealed: replaced.sealed,
+          imageAt: replaced.at === null ? null : String(replaced.at),
+        }
+      : (previous ?? null);
     this.logger.log(`[SET_GROUP_IMAGE] group=${safeGroupId} mediaId=${mediaId ?? 'null'}`);
     if (isNewImage) {
       // The row now names the id, so the pin is released. A pin that is not held means the object
@@ -769,7 +776,7 @@ export class GroupsController {
       // broke (logged at error). A release that cannot be made takes the write back too (the 503
       // the client retries); the pin it leaves is cleared by the reaper once it is long dead. A
       // revert that fails is logged and never replaces the error being thrown.
-      const previousId = previous?.imageMediaId ?? null;
+      const previousId = held?.imageMediaId ?? null;
       let outcome: 'held' | 'tombstoned' | 'lost';
       try {
         outcome = await releaseAvatarPin(mediaId, pinToken!);
@@ -778,8 +785,8 @@ export class GroupsController {
           safeGroupId,
           mediaId,
           previousId,
-          previous?.imageSealed === true,
-          previous?.imageAt ?? null
+          held?.imageSealed === true,
+          held?.imageAt ?? null
         );
         throw err;
       }
@@ -797,13 +804,13 @@ export class GroupsController {
           safeGroupId,
           mediaId,
           previousId,
-          previous?.imageSealed === true,
-          previous?.imageAt ?? null
+          held?.imageSealed === true,
+          held?.imageAt ?? null
         );
         throw new ForbiddenException('That image is not yours to use');
       }
     }
-    await this.releasePrevious(safeGroupId, previous ?? null, mediaId);
+    await this.releasePrevious(safeGroupId, held, mediaId);
     return { status: 'updated', imageMediaId: mediaId };
   }
 
@@ -863,9 +870,12 @@ export class GroupsController {
    * group frame FIRST. `at` is the server's own receive time of that frame (its receipt, read by the
    * caller's `frame` id, never a number the caller names); the row follows the frame
    * ({@link writeDatedGroupImage}): it is written only now that the frame is delivered, and only when
-   * this statement is newer than the one it holds, the rule every device orders by. So the row and
-   * the picture the members show name the same object whatever two concurrent setters interleave, a
-   * frame that never arrived leaves the row alone, and the picture released is always one that no
+   * this statement is newer than the one it holds, the rule every device orders by. So, FOR HONEST
+   * CLIENTS, the row and the picture the members show name the same object whatever two concurrent
+   * setters interleave (a member who names a frame of theirs that carries no picture dates a row
+   * statement by it and can make the row and the members differ: the server cannot read frames, and
+   * the harm stays that one member's own picture and its release), a frame that never arrived leaves
+   * the row alone, and the picture released is always one that no
    * device still shows: the replaced one when this statement wins, THIS call's own when it loses.
    * The server checks the caller uploaded the object and classes it `archive`; it never sees a key.
    * A release that fails leaves the object archived (the safe direction), logged at error with its

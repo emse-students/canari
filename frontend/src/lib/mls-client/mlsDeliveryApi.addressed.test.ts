@@ -9,7 +9,10 @@ import { testServiceEnvironment } from '$lib/mls-client/mlsServiceEnvironment.te
  * "the whole group".
  */
 describe('postApplicationMessage and the frame it addresses', () => {
-  function bodyOf(delivery: Parameters<MlsDeliveryApi['postApplicationMessage']>[2]) {
+  function bodyOf(
+    delivery: Parameters<MlsDeliveryApi['postApplicationMessage']>[2],
+    messageId?: string
+  ) {
     const fetchImpl = vi
       .fn()
       .mockResolvedValue(
@@ -22,7 +25,7 @@ describe('postApplicationMessage and the frame it addresses', () => {
       fetchImpl: fetchImpl as unknown as typeof fetch,
     });
     return api
-      .postApplicationMessage('g1', 'AAAA', delivery)
+      .postApplicationMessage('g1', 'AAAA', delivery, messageId)
       .then(() => JSON.parse(String(fetchImpl.mock.calls[0][1].body)) as Record<string, unknown>);
   }
 
@@ -32,6 +35,18 @@ describe('postApplicationMessage and the frame it addresses', () => {
     expect(body.recipientDevices).toEqual(['bob:bob-phone']);
     expect(body.durable).toBe(true);
     expect(body.silent).toBe(true);
+  });
+
+  // THE RECEIPT A GROUP PICTURE STATEMENT IS DATED BY: the server writes one only for a send naming
+  // its frame, so the id has to be ON THE WIRE (the review found no client ever sent it).
+  it('names the frame on the wire so the server keeps a receipt of it', async () => {
+    const body = await bodyOf(DELIVERY.visible, 'frame-id_1');
+    expect(body.messageId).toBe('frame-id_1');
+  });
+
+  it('names nothing when no id is given, or when the id is not the shape the server accepts', async () => {
+    expect(await bodyOf(DELIVERY.visible)).not.toHaveProperty('messageId');
+    expect(await bodyOf(DELIVERY.visible, 'has a space')).not.toHaveProperty('messageId');
   });
 
   it('sends no `recipientDevices` at all for a frame meant for the whole group', async () => {

@@ -156,6 +156,20 @@ describe('history_bundle restates the dated group picture (groupImage.ts)', () =
     expect(ctx.conversations.get('g1').imageMediaId).toBe('old');
   });
 
+  // THE NEWCOMER: its row is undated, so the plain order would take ANY restatement below the push.
+  it('a restatement the server does not hold never lands on an UNDATED row either', async () => {
+    const ctx = makeCtx({}, { imageAt: 850_000, imageStatementId: 'real' });
+    await push(ctx, { mediaId: 'hostile', at: 999_999, image: IMAGE });
+    expect(ctx.conversations.get('g1').imageMediaId).toBeUndefined();
+    expect(ctx.conversations.get('g1').imageAt).toBeUndefined();
+  });
+
+  it("the server's own statement lands on an undated row", async () => {
+    const ctx = makeCtx({}, { imageAt: 900_000, imageStatementId: 'pic-1' });
+    await push(ctx, { mediaId: 'pic-1', at: 900_000, image: IMAGE });
+    expect(ctx.conversations.get('g1')).toMatchObject({ imageMediaId: 'pic-1', imageAt: 900_000 });
+  });
+
   it('with no statement on the server (or none readable) the dated row is kept', async () => {
     const ctx = makeCtx({ imageMediaId: 'old', imageRef: IMAGE, imageAt: 800_000 }, null);
     await push(ctx, { mediaId: 'new', at: 900_000, image: IMAGE });

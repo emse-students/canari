@@ -45,6 +45,9 @@ describe('setGroupImage with a dated picture statement', () => {
   let lock: Promise<unknown>;
   /** Ids another group row still names (the release must leave them archived). */
   let othersNaming: string[];
+  /** The calls made to the pin route, and what runs while the old-client pin is in flight. */
+  let pinCalls: string[];
+  let onPin: () => void;
 
   /** A fake manager: the SELECT ... FOR UPDATE and the UPDATE of writeDatedGroupImage on `row`. */
   const manager = {
@@ -66,8 +69,18 @@ describe('setGroupImage with a dated picture statement', () => {
       await turn;
       try {
         return await cb({
+          update: async (_entity: unknown, where: unknown, set: Record<string, unknown>) => {
+            await Promise.resolve();
+            row = {
+              imageMediaId: (set.imageMediaId as string | null) ?? null,
+              imageSealed: set.imageSealed as boolean,
+              imageAt: set.imageAt === undefined ? row.imageAt : Number(set.imageAt),
+            };
+            update(where, set);
+          },
           query: async (sql: string, params: unknown[] = []) => {
             await Promise.resolve();
+            if (sql.startsWith('SET LOCAL')) return [];
             if (sql.startsWith('SELECT')) return [{ ...row }];
             if (sql.startsWith('UPDATE')) {
               row = {
@@ -91,6 +104,8 @@ describe('setGroupImage with a dated picture statement', () => {
     calls = [];
     lock = Promise.resolve();
     othersNaming = [];
+    pinCalls = [];
+    onPin = () => undefined;
     row = { imageMediaId: null, imageSealed: false, imageAt: null };
     retentionAnswer = () => ({ ok: true, status: 200, json: async () => ({ changed: 1 }) });
     global.fetch = jest.fn(async (url: string, init: { body: string }) => {
@@ -103,6 +118,19 @@ describe('setGroupImage with a dated picture statement', () => {
           ok: true,
           status: 200,
           json: async () => ({ owned: mine ? ids : [], refused: mine ? [] : ids }),
+        };
+      }
+      if (String(url).includes('citation-pin')) {
+        const ids = body.mediaIds as string[];
+        pinCalls.push(String(body.action));
+        if (body.action === 'pin') onPin();
+        return {
+          ok: true,
+          status: 200,
+          json: async () =>
+            body.action === 'release'
+              ? { released: ids }
+              : { pinned: body.ownerId === OWNER ? ids : [], refused: [] },
         };
       }
       if (String(url).includes('retention-class')) return retentionAnswer();
@@ -287,6 +315,24 @@ describe('setGroupImage with a dated picture statement', () => {
     othersNaming = [A];
     await groups.setGroupImage(GROUP, { mediaId: A, sealed: true, frame: F2 }, OWNER);
     expect(ephemeralOf()).toEqual([]);
+  });
+
+  // THE STALE READ THE REVIEW NAMED: the old-client path read the row, then made a network pin call,
+  // then wrote. What it released afterwards was the picture of the FIRST read; the picture really
+  // replaced is the one the write read under the row lock.
+  it('an old-client set releases the picture the row held at the WRITE, not at the first read', async () => {
+    row = { imageMediaId: OLD, imageSealed: false, imageAt: null };
+    onPin = () => {
+      // A concurrent statement lands while the pin call is in flight: a sealed picture now.
+      row = { imageMediaId: A, imageSealed: true, imageAt: T2 };
+    };
+    await groups.setGroupImage(GROUP, { mediaId: NEW }, OWNER);
+    expect(pinCalls).toEqual(['pin', 'release']);
+    expect(row).toMatchObject({ imageMediaId: NEW, imageSealed: false });
+    // The sealed picture the row really held goes back to the idle clock; the public one of the
+    // first read (already gone from the row) is not queued for deletion.
+    expect(ephemeralOf()).toEqual([A]);
+    expect(calls.some((c) => c.url.includes('queue-delete'))).toBe(false);
   });
 
   it('a tie in time goes to the larger id, as on the devices', async () => {

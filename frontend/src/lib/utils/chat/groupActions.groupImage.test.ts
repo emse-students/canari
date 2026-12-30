@@ -60,6 +60,9 @@ describe('setGroupImageAndBroadcast', () => {
       frame: sentMessageId(mls),
     });
     expect(vi.mocked(mls.setGroupImage).mock.calls[0][2]).not.toHaveProperty('at');
+    // THE ID THE PATCH NAMES IS THE ID THE SEND CARRIED (the receipt the server dates the row by is
+    // keyed by the send's id): the send is handed the frame's own id as its third argument.
+    expect(vi.mocked(mls.sendMessage).mock.calls[0][2]).toBe(sentMessageId(mls));
     expect(vi.mocked(mls.sendMessage).mock.invocationCallOrder[0]).toBeLessThan(
       vi.mocked(mls.setGroupImage).mock.invocationCallOrder[0]
     );

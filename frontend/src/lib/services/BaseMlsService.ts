@@ -12444,7 +12444,7 @@ export abstract class BaseMlsService implements IMlsService {
   async sendMessage(
     groupId: string,
     messageBytes: Uint8Array,
-    _messageId?: string,
+    messageId?: string,
     frameDelivery: FrameDelivery = DELIVERY.visible
   ): Promise<SentFrame> {
     // A FOLLOWER TAB NEVER EMITS (`refusesCommitsHere`, the fact that refuses its commits and its
@@ -12487,7 +12487,7 @@ export abstract class BaseMlsService implements IMlsService {
     const emit = () =>
       runAsEpochSend(
         groupId,
-        () => this.emitFrame(groupId, messageBytes, frameDelivery),
+        () => this.emitFrame(groupId, messageBytes, frameDelivery, messageId),
         this.catchUpPassage
       );
     let sent: SentFrame;
@@ -12564,7 +12564,8 @@ export abstract class BaseMlsService implements IMlsService {
   private async emitFrame(
     groupId: string,
     messageBytes: Uint8Array,
-    frameDelivery: FrameDelivery
+    frameDelivery: FrameDelivery,
+    messageId?: string
   ): Promise<SentFrame> {
     // THE WINDOW THE CATCH-UP GATE COUNTS ends here: it began as this frame passed the gate and
     // registered (`catchUpPassage`), and it closes at the counted advance. Only the burn and the
@@ -12607,7 +12608,12 @@ export abstract class BaseMlsService implements IMlsService {
     // on the phone - to buy a guarantee that is already held, so the trade is refused.
     scheduleOutboundMlsPersist();
     const proto = toBase64(encryptedBytes);
-    const receivedAt = await this.delivery.postApplicationMessage(groupId, proto, frameDelivery);
+    const receivedAt = await this.delivery.postApplicationMessage(
+      groupId,
+      proto,
+      frameDelivery,
+      messageId
+    );
     return { sealed: encryptedBytes, authorProof, receivedAt };
   }
   abstract processIncomingMessage(

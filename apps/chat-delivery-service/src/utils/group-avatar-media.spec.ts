@@ -191,11 +191,12 @@ describe('group avatar media', () => {
       };
     };
 
-    it('sets the statement timeout, then writes', async () => {
+    it('sets the statement timeout, reads the row under its lock, then writes', async () => {
       const m = manager();
       await writeGroupImageBounded(m.manager, 'g1', 'm1', performance.now());
       expect(m.calls).toEqual([
         `SET LOCAL statement_timeout = ${AVATAR_WRITE_STATEMENT_TIMEOUT_MS}`,
+        expect.stringContaining('FOR UPDATE'),
         'update',
       ]);
     });
