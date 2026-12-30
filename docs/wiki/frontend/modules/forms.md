@@ -1551,11 +1551,11 @@ pickers filtering by them - promo and formation judged on ONE cursus entry toget
 The export writes "Promo", "Formation", "Statut", "Campus" in the client's words
 (`ExportLabels.identity`); a store build older than the account fields sends none and gets the
 columns in the default French words, logged `[LEGACY]`, never a refusal
-([legacy-compatibility](../../legacy-compatibility.md#removal-once-minclientversion-passes-the-release-carrying-the-account-fields---an-export-asked-without-identity-words-2026-11-16)).
+([legacy-compatibility](../../legacy-compatibility.md#the-sweep-of-2026-12-29-nothing-written-for-an-app-older-than-1124-stays-owner-2026-12-29)).
 An answer from a build older than `1.7.0` to a form that asks declared fields (it cannot draw them, and
 names its build on a submit through `X-Canari-Client-Version`) is taken without them and marked
 `notDeclared`, read "Non déclaré" by the organiser
-([legacy-compatibility](../../legacy-compatibility.md#removal-once-minclientversion-passes-170---an-answer-from-a-build-that-cannot-draw-the-declared-questions-2026-11-16)). Account
+([legacy-compatibility](../../legacy-compatibility.md#the-sweep-of-2026-12-29-nothing-written-for-an-app-older-than-1124-stays-owner-2026-12-29)). Account
 erasure clears a member's snapshot with the rest of the answer (`account-erasure.ts`).
 
 **Reversible choices taken without the owner (2026-11-16), each a one-line change:**
@@ -1576,7 +1576,7 @@ erasure clears a member's snapshot with the rest of the answer (`account-erasure
 **Rollout.** Migration 174 is additive (two columns, a constant default, no UPDATE - not held). An
 unpublished revision open when it runs is told once that the form changed since it ("Publier quand
 même"), as with 166: the fingerprint covers every column. An older editor's save is humoured
-([legacy-compatibility](../../legacy-compatibility.md#removal-once-minclientversion-passes-the-release-carrying-the-account-fields---a-form-editor-that-sends-guestfields-alone-2026-11-16)).
+([legacy-compatibility](../../legacy-compatibility.md#the-sweep-of-2026-12-29-nothing-written-for-an-app-older-than-1124-stays-owner-2026-12-29)).
 
 Tests: `forms.service.respondent-identity.spec.ts` (the rule; the member snapshot read from the
 account, a declared field from a member refused, nothing read when nothing is joined, a default form submitting with core-service down (names and campus from the shared table, core reached only for a cursus or a status); an anonymous
@@ -1641,7 +1641,7 @@ would be a separate decision.
    **When a draft's anonymity changes in a save that sends no `respondentFields`, none is stored** (`[]`): a
    named draft's cursus must not become a join on an anonymous form nobody ticked.
 4. **An older build is never joined** (`predatesAnonymousCursusJoin`, floor `1.7.3`,
-   [legacy-compatibility](../../legacy-compatibility.md#removal-once-minclientversion-passes-173---an-anonymous-form-that-reads-the-cursus-from-the-account-seen-by-a-build-that-cannot-announce-it-2026-11-21)):
+   [legacy-compatibility](../../legacy-compatibility.md#the-sweep-of-2026-12-29-nothing-written-for-an-app-older-than-1124-stays-owner-2026-12-29)):
    it cannot tell the member, so it is asked the cursus as before, and its editor's save turns the
    join into "asked" (the safe direction, never a silent leak). The fail-closed rule is the named
    form's: core-service down is a 503, an unknown account is joined empty and accused.
@@ -1657,7 +1657,7 @@ would be a separate decision.
    again. Without it an organiser ticking a box on a live form would join a member who never saw the
    notice. A build announcing nothing (older than `1.7.3`): on an anonymous form it is never joined; on a
    NAMED form it is joined as before, logged `[LEGACY]`
-   ([legacy-compatibility](../../legacy-compatibility.md#removal-once-minclientversion-passes-173---an-anonymous-form-that-reads-the-cursus-from-the-account-seen-by-a-build-that-cannot-announce-it-2026-11-21)).
+   ([legacy-compatibility](../../legacy-compatibility.md#the-sweep-of-2026-12-29-nothing-written-for-an-app-older-than-1124-stays-owner-2026-12-29)).
 7. **The Source of a cursus is never mixed silently** (review, 2026-11-21). Once any answer of an
    ANONYMOUS form carries a cursus read from the account, the responses list and the XLSX export add a
    **"Source"** column after "Formation" (`showsCursusSource`, `cursusSourceOf`), per row, "compte" or

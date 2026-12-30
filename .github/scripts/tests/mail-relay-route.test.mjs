@@ -70,7 +70,7 @@ for (const [hop, bound] of [
   );
 }
 
-// THE UPSTREAM NAME IS RESOLVED AT REQUEST TIME ON BOTH HOPS (backlog p2-mail-relay-dns-fails-at-boot):
+// THE UPSTREAM NAME IS RESOLVED AT REQUEST TIME ON BOTH HOPS (mail-relay-dns-guard changelog entry):
 // nginx names the gateway through a VARIABLE under the server's `resolver` (never an `upstream`
 // block, resolved once at start), and the gateway looks the school host up inside every dial, never
 // storing an address. A name resolved once at start is exactly the shape that would pin a stale or

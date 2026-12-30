@@ -140,6 +140,7 @@ class PageBridgeTest {
         "string" -> ArgType.STRING
         "int" -> ArgType.INT
         "bool" -> ArgType.BOOL
+        "number" -> ArgType.NUMBER
         else -> throw AssertionError("unknown argument type $name")
     }
 
@@ -147,12 +148,14 @@ class PageBridgeTest {
         ArgType.STRING -> "\"x\""
         ArgType.INT -> "7"
         ArgType.BOOL -> "true"
+        ArgType.NUMBER -> "7.5"
     }
 
     private fun wrong(t: ArgType): String = when (t) {
         ArgType.STRING -> "1"
         ArgType.INT -> "\"x\""
         ArgType.BOOL -> "\"true\""
+        ArgType.NUMBER -> "null"
     }
 
     private fun message(bridge: String, method: String, args: List<String>, ask: Boolean) =

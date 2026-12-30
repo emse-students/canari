@@ -8,7 +8,7 @@ import { Column, CreateDateColumn, Entity, Index, PrimaryColumn } from 'typeorm'
 @Entity('quiz_question_images')
 export class QuizQuestionImage {
   /** The media service's object id. */
-  @PrimaryColumn('uuid')
+  @PrimaryColumn('uuid', { primaryKeyConstraintName: 'quiz_question_images_pkey' })
   mediaId: string;
 
   /** The quiz whose questions may cite it; null until the create page's first save binds it. */

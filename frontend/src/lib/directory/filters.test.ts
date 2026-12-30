@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
+  DIRECTORY_FIRST_PROMO_YEAR,
+  directoryPromoYears,
   effectiveName,
   emptyFilters,
   filterIssues,
@@ -80,5 +82,21 @@ describe('effectiveName', () => {
     expect(effectiveName('a')).toBe('');
     expect(effectiveName(' a ')).toBe('');
     expect(effectiveName('')).toBe('');
+  });
+});
+
+describe('directoryPromoYears', () => {
+  // Fixed dates, never the wall clock. A promo is an ENTRY year: none lies ahead of the current one.
+  it('starts at the current year, not five ahead (December 2026 -> 2026)', () => {
+    const years = directoryPromoYears(new Date('2026-12-30T12:00:00Z'));
+    expect(years[0]).toBe(2026);
+    expect(years).not.toContain(2027);
+    expect(years.at(-1)).toBe(DIRECTORY_FIRST_PROMO_YEAR);
+  });
+
+  it('is newest first and without a gap', () => {
+    const years = directoryPromoYears(new Date('2027-09-15T12:00:00Z'));
+    expect(years.slice(0, 3)).toEqual([2027, 2026, 2025]);
+    expect(years).toHaveLength(2027 - DIRECTORY_FIRST_PROMO_YEAR + 1);
   });
 });
