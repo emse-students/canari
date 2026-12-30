@@ -87,6 +87,16 @@ describe('the SQL', () => {
     expect(sql.indexOf('RAISE EXCEPTION')).toBeLessThan(sql.indexOf('INSERT INTO'));
   });
 
+  test('it refuses, before any insert, a database that is not a seeded dev one', () => {
+    const guard = sql.indexOf('not a seeded dev database');
+    expect(guard).toBeGreaterThan(sql.indexOf('BEGIN;'));
+    expect(guard).toBeLessThan(sql.indexOf('INSERT INTO'));
+    expect(guard).toBeLessThan(sql.indexOf('no users row'));
+    expect(sql).toContain(
+      `FROM associations WHERE id = '${uuid('association:bde')}' AND name = 'BDE Fictif'`
+    );
+  });
+
   test('a subject that could close a literal is refused', () => {
     for (const bad of ["x'; DROP TABLE users; --", '', 'a b', 'x'.repeat(256)]) {
       expect(() => buildBenchRows(bad)).toThrow();

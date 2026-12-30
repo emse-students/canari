@@ -27,7 +27,7 @@ bun tools/dev-seed/bench.ts <subject> | docker exec -i "$DEV_PG" \
   sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d auth_db'
 ```
 
-It raises, inside one transaction, when the `users` row of the subject is absent. A second run keeps the seat and moves the event's
+The operator picks `DEV_PG` by the compose label (project `canari-dev`); the script names no host. Inside one transaction it raises first when the seeded `BDE Fictif` row is absent (so a non-dev database fails before any insert), then when the `users` row of the subject is absent. A second run keeps the seat and moves the event's
 window to tomorrow. A subject is refused unless it is 1-255 characters of `[A-Za-z0-9_.:@-]`.
 
 **Checked by** `tools/dev-seed/bench.test.ts`: columns and required columns from the entities, the flag bits from the enum, the weekday
