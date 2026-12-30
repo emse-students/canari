@@ -9,8 +9,11 @@ import { resolveMediaSize, type MediaSize } from '$lib/utils/mediaFrame';
  * and a post of TWO TO TEN pictures and videos, a `carousel` page whose media are swiped left and
  * right, as on Instagram. A video outside a reel (not filmed with the Canari camera) is drawn as a
  * `reel` page, and it never expires: only a row of kind `reel` has an `expiresAt`. A file or an
- * audio among the media, a poll or a form keep the post OUT - a page draws pictures and videos and
- * a caption, and a poll or a form drawn there could not be answered. A linked calendar event keeps
+ * poll or a form keep the post OUT - a page draws pictures and videos and a caption, and a poll or a
+ * form drawn there could not be answered. A FILE OR AN AUDIO AMONG THE MEDIA no longer does (owner,
+ * 2026-12-30, "Medias en plein ecran, fichiers en pastilles"): the page draws the pictures and videos
+ * and one chip per file under the caption (`ReelFileChips`); at least one picture or video, at most
+ * ten attachments in all, files counted. A linked calendar event keeps
  * it out too: the card draws the event's card, and a page would silently drop it. A LINK IN THE
  * TEXT does not (owner, 2026-11-06): the caption draws it tappable, through the post's own
  * renderer (`PostMarkdown`); only its preview card is not drawn. A post of text alone is out:
@@ -37,16 +40,35 @@ function mediaOf(post: Partial<Pick<PostEntity, 'media' | 'images'>>): PostMedia
 /** How one media of a page is drawn: a picture, or a video with its player. */
 export type FullScreenMediaKind = 'photo' | 'video';
 
-/** A picture or a video, else `null` (a file, an audio): the only media a page draws. */
+/** A picture or a video, else `null` (a file, an audio): the only media a page draws full screen. */
 export function fullScreenMediaKindOf(ref: PostMediaRef): FullScreenMediaKind | null {
   const type = resolveMediaType(ref);
   return type === 'image' ? 'photo' : type === 'video' ? 'video' : null;
 }
 
 /**
+ * The pictures and videos of a post, in its order: what the page draws full screen. The files and
+ * audio among its attachments are {@link fullScreenFilesOf}'s.
+ */
+function visualMediaOf(post: Partial<Pick<PostEntity, 'media' | 'images'>>): PostMediaRef[] {
+  return mediaOf(post).filter((ref) => fullScreenMediaKindOf(ref) !== null);
+}
+
+/**
+ * The attachments a page draws as chips under its caption: every one that is not a picture or a
+ * video (a file, an audio), in the post's order - the card zone's own `files` (`planPostAttachments`).
+ */
+export function fullScreenFilesOf(
+  post: Partial<Pick<PostEntity, 'media' | 'images'>>
+): PostMediaRef[] {
+  return mediaOf(post).filter((ref) => fullScreenMediaKindOf(ref) === null);
+}
+
+/**
  * The page a post is drawn as in the CanaReels viewer, or `null` when it has none: a reel, and a post
  * with exactly one video, is a `reel` page; exactly one picture, a `photo` page; two to ten pictures
- * and videos, a `carousel` page. Never with a poll, a form or a linked event; a link in the text is
+ * and videos, a `carousel` page. Files and audio among the attachments are chips (they count in the
+ * cap, not in the page's kind); a post of files alone has no page. Never with a poll, a form or a linked event; a link in the text is
  * drawn in the caption.
  */
 export function fullScreenPageOf(
@@ -58,10 +80,10 @@ export function fullScreenPageOf(
 ): FullScreenPage | null {
   if (isReplay(post)) return 'replay';
   if (isReel(post)) return 'reel';
-  const media = mediaOf(post);
-  if (media.length === 0 || media.length > maxMedia) return null;
+  if (mediaOf(post).length > maxMedia) return null;
+  const media = visualMediaOf(post);
+  if (media.length === 0) return null;
   const kinds = media.map(fullScreenMediaKindOf);
-  if (kinds.some((k) => k === null)) return null;
   if ((post.polls?.length ?? 0) > 0 || (post.forms?.length ?? 0) > 0 || post.attachedFormId) {
     return null;
   }
@@ -93,7 +115,7 @@ export function viewerPageOf(post: ViewerPostFields): FullScreenPage | null {
  */
 export function viewerPostOf<T extends ViewerPostFields>(post: T): T | null {
   if (viewerPageOf(post) !== null) return post;
-  const media = mediaOf(post).filter((ref) => fullScreenMediaKindOf(ref) !== null);
+  const media = visualMediaOf(post);
   if (media.length === 0) return null;
   return {
     ...post,
@@ -110,14 +132,14 @@ export function viewerPostOf<T extends ViewerPostFields>(post: T): T | null {
 export function fullScreenMediaOf(
   post: Partial<Pick<PostEntity, 'media' | 'images'>>
 ): PostMediaRef | undefined {
-  return mediaOf(post)[0];
+  return visualMediaOf(post)[0];
 }
 
-/** Every media of a page, in the post's order: one for a reel or a photo page, 2..10 for a carousel. */
+/** Every picture and video of a page, in the post's order: one for a reel or a photo page, 2..10 for a carousel. */
 export function fullScreenMediaListOf(
   post: Partial<Pick<PostEntity, 'media' | 'images'>>
 ): PostMediaRef[] {
-  return mediaOf(post);
+  return visualMediaOf(post);
 }
 
 /**
@@ -147,6 +169,6 @@ export function visibleMediaOf(
   mediaIndex: number
 ): PostMediaRef | undefined {
   if (!post) return undefined;
-  const list = mediaOf(post);
+  const list = visualMediaOf(post);
   return list[Math.min(Math.max(mediaIndex, 0), Math.max(list.length - 1, 0))];
 }

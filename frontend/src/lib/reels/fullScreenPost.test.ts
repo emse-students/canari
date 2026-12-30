@@ -10,6 +10,7 @@ import {
   fullScreenMediaKindOf,
   fullScreenMediaListOf,
   fullScreenMediaOf,
+  fullScreenFilesOf,
   isLandscapeVideo,
   visibleMediaOf,
   fullScreenPageOf,
@@ -19,6 +20,8 @@ import {
 
 const picture = { type: 'image', mediaId: 'p', mimeType: 'image/webp' } as PostMediaRef;
 const video = { type: 'video', mediaId: 'v', mimeType: 'video/mp4' } as PostMediaRef;
+const fileRef = { type: 'file', mediaId: 'f', mimeType: 'text/html' } as PostMediaRef;
+const audioRef = { type: 'audio', mediaId: 'a', mimeType: 'audio/ogg' } as PostMediaRef;
 
 function post(fields: Partial<PostEntity>): PostEntity {
   return { kind: 'post', media: [], polls: [], ...fields } as PostEntity;
@@ -85,19 +88,6 @@ describe('fullScreenPageOf', () => {
   it.each([
     ['eleven media', { media: Array.from({ length: CAROUSEL_MAX_MEDIA + 1 }, () => picture) }],
     [
-      'a carousel with a file',
-      {
-        media: [
-          picture,
-          { type: 'file', mediaId: 'f', mimeType: 'application/pdf' } as PostMediaRef,
-        ],
-      },
-    ],
-    [
-      'a carousel with an audio',
-      { media: [picture, { type: 'audio', mediaId: 'a', mimeType: 'audio/ogg' } as PostMediaRef] },
-    ],
-    [
       'a carousel with a poll',
       { media: [picture, video], polls: [{ id: 'q' }] as PostEntity['polls'] },
     ],
@@ -114,6 +104,23 @@ describe('fullScreenPageOf', () => {
       'a file',
       { media: [{ type: 'file', mediaId: 'f', mimeType: 'application/pdf' } as PostMediaRef] },
     ],
+    [
+      'files and audio alone',
+      {
+        media: [
+          { type: 'file', mediaId: 'f', mimeType: 'text/html' } as PostMediaRef,
+          { type: 'audio', mediaId: 'a', mimeType: 'audio/ogg' } as PostMediaRef,
+        ],
+      },
+    ],
+    [
+      'a picture and files past the cap in total',
+      { media: [picture, ...Array.from({ length: CAROUSEL_MAX_MEDIA }, () => fileRef)] },
+    ],
+    [
+      'a video, a file and a poll',
+      { media: [video, fileRef], polls: [{ id: 'q' }] as PostEntity['polls'] },
+    ],
     ['text alone', { media: [] }],
     ['a picture with a poll', { media: [picture], polls: [{ id: 'q' }] as PostEntity['polls'] }],
     ['a picture with a form', { media: [picture], forms: [{ id: 'f' }] as PostEntity['forms'] }],
@@ -121,6 +128,37 @@ describe('fullScreenPageOf', () => {
     ['a picture with a linked event', { media: [picture], linkedCalendarEventId: 'ev-1' }],
   ])('keeps %s out', (_label, fields) => {
     expect(fullScreenPageOf(post(fields as Partial<PostEntity>))).toBeNull();
+  });
+});
+
+describe('files among the media (owner, 2026-12-30: full-screen media, files as chips)', () => {
+  it('draws a video and a file as a reel page, the file a chip', () => {
+    const p = post({ media: [video, fileRef], markdown: 'stats' });
+    expect(fullScreenPageOf(p)).toBe('reel');
+    expect(fullScreenMediaOf(p)).toBe(video);
+    expect(fullScreenMediaListOf(p)).toEqual([video]);
+    expect(fullScreenFilesOf(p)).toEqual([fileRef]);
+  });
+
+  it('draws a picture and an audio as a photo page', () => {
+    expect(fullScreenPageOf(post({ media: [audioRef, picture] }))).toBe('photo');
+  });
+
+  it('draws two visuals and a file as a carousel of the two, files out of the order', () => {
+    const p = post({ media: [picture, fileRef, video] });
+    expect(fullScreenPageOf(p)).toBe('carousel');
+    expect(fullScreenMediaListOf(p)).toEqual([picture, video]);
+    expect(visibleMediaOf(p, 1)).toBe(video);
+    expect(fullScreenFilesOf(p)).toEqual([fileRef]);
+  });
+
+  it('counts the files in the cap: ten attachments in all', () => {
+    const ten = [picture, ...Array.from({ length: CAROUSEL_MAX_MEDIA - 1 }, () => fileRef)];
+    expect(fullScreenPageOf(post({ media: ten }))).toBe('photo');
+  });
+
+  it('has no chips for a post of pictures and videos', () => {
+    expect(fullScreenFilesOf(post({ media: [picture, video] }))).toEqual([]);
   });
 });
 
@@ -201,6 +239,11 @@ describe('viewerPostOf - one viewer for every post (owner, 2026-11-26)', () => {
 
   it('hands a post the page rule accepts back as the very same object', () => {
     const p = post({ media: [picture, video] });
+    expect(viewerPostOf(p)).toBe(p);
+  });
+
+  it('hands a post of a video and a file back as the very same object', () => {
+    const p = post({ media: [video, file] });
     expect(viewerPostOf(p)).toBe(p);
   });
 

@@ -95,8 +95,16 @@ that can draw them. Every `listPosts` and `searchPosts` order ends in `posts.id 
 neither repeat nor skip.
 
 `multiMedia=true` (with `kind=reel`) adds the full-screen posts, by `FULL_SCREEN_POST_SQL`: 1 to 10
-attachments (`CAROUSEL_MAX_MEDIA`), each a picture or a video (by `type`, or by `image/`/`video/` MIME
-for a legacy row), no poll, form, attached form or linked event; a link in the text is allowed. A JSON
+attachments in all (`CAROUSEL_MAX_MEDIA`, files counted), AT LEAST ONE a picture or a video (by `type`,
+or by `image/`/`video/` MIME for a legacy row), no poll, form, attached form or linked event; a link in
+the text is allowed. **Files and audio among the attachments are drawn as chips under the caption (owner,
+2026-12-30, "Medias en plein ecran, fichiers en pastilles", charter principle 7: the essential is never
+lost): a video plus an HTML file is a CanaReel.** The page shows only the pictures and videos
+(`fullScreenMediaListOf`, in the post's order, a carousel when there are several) and
+`ReelFileChips` draws one `PostMedia` row per file (`fullScreenFilesOf`), the card zone's own, so a tap
+opens it as on the card, encrypted media included; an audio is a chip too, as on the card. The client
+predicate `reels/fullScreenPost.ts` mirrors the SQL; both are pinned by
+`full-screen-post-sql.integration.spec.ts` and `fullScreenPost.test.ts`. A JSON
 `null` or scalar column counts as empty through a `CASE` on `jsonb_typeof`. The older switches
 (`singlePhotos`, `singleMedia`, `withLinks`) are no longer DTO fields. A video post never expires: only
 `reel` and `replay` rows have `expiresAt`.
