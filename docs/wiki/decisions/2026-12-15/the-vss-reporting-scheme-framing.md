@@ -4,7 +4,7 @@ Decided by the owner on 2026-12-15, every answer the recommended option unless s
 Charter principles 1 (your messages are yours), 4 (independence) and 6 (kindness),
 [principes](../../../principes.md). The design that applies them is
 [vss-reporting](../../vss-reporting.md); the work is
-[vss-reporting-scheme](../../backlog.d/vss-reporting-scheme.md).
+[vss-reporting-scheme](../../backlog.md#owed-to-the-user---decisions-rotations-and-one-off-clicks).
 
 - **Anonymity is chosen at each deposit**: anonymous (no account-dossier link anywhere, follow-up
   code) or identified.
