@@ -363,6 +363,20 @@ describe('a mirrored write (the heal)', () => {
     error.mockRestore();
   });
 
+  it('seals a scope the server serves as an erased TOMBSTONE, even when this device noted a record', async () => {
+    // MUTATION: ignoring the tombstone refuses (and accuses) an honestly erased scope for ever.
+    answer.records = [];
+    answer.erasedScopes = [{ kind: 'community', channelId: null, counter: 3 }];
+    noteOpenedStateSession('carol', request.workspaceId, stateChannelIdOf(scope), {
+      counter: 3,
+      sessionId: 'x',
+    });
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    expect(await writeStateRecord({ ...request, origin: 'mirrored' }, deps())).toBe('confirmed');
+    expect(error).not.toHaveBeenCalled();
+    error.mockRestore();
+  });
+
   it('leaves a held record it could not open alone', async () => {
     answer.records = [
       { kind: 'community', counter: 3, sessionId: 'x', basedOnPlainRev: 1 } as never,

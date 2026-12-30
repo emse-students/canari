@@ -467,6 +467,12 @@ export interface StateRecordsAnswer {
   writerEnabled: boolean;
   records: StateRecordRowDto[];
   plainRevs: { community: number; roles: number; salons: Record<string, number> };
+  /**
+   * Scopes whose record was erased with its minter and that hold none since (counter only, no
+   * body): an honestly empty scope, which the heal may seal, as opposed to a row the server hides.
+   * Absent on an older server; an older client never reads it.
+   */
+  erasedScopes?: { kind: StateRecordKind; channelId: string | null; counter: number }[];
   /** The caller's OWN pending rows (no ciphertext): what a resumed write checks it still has a row for. */
   myPending?: {
     kind: StateRecordKind;

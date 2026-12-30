@@ -1024,12 +1024,20 @@ export class ChannelsController {
   ) {
     const user = xUserId.trim().toLowerCase();
     // ONE snapshot: a confirm committing between separate reads gave an old current row and no pending row.
-    const { records, plainRevs, myPending } = await this.sealedStateWriter.readSnapshot(
-      workspaceId,
-      user,
-      (em) => this.sealedState.listForUser(workspaceId, user, em)
-    );
-    return { writerEnabled: isSealedStateWriterEnabled(), records, plainRevs, myPending };
+    const { records, erasedScopes, plainRevs, myPending } =
+      await this.sealedStateWriter.readSnapshot(
+        workspaceId,
+        user,
+        (em) => this.sealedState.listForUser(workspaceId, user, em),
+        (em) => this.sealedState.listErasedForUser(workspaceId, user, em)
+      );
+    return {
+      writerEnabled: isSealedStateWriterEnabled(),
+      records,
+      erasedScopes,
+      plainRevs,
+      myPending,
+    };
   }
 
   /**

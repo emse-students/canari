@@ -298,6 +298,19 @@ describe('the heal', () => {
     error.mockRestore();
   });
 
+  it('heals a scope the server serves as an erased TOMBSTONE even when this device noted a record', async () => {
+    // MUTATION: ignoring the tombstone turns an honestly erased scope into an accusation, never healed.
+    answer.records = [row('roles'), row('salon', S1), row('salon', S2)];
+    answer.erasedScopes = [{ kind: 'community', channelId: null, counter: 6 }];
+    noted = new Set(['community']);
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const report = await healCommunityState(WS, deps());
+    expect(report.sealed).toBe(1);
+    expect(written).toHaveLength(1);
+    expect(error).not.toHaveBeenCalled();
+    error.mockRestore();
+  });
+
   it('never touches a scope that already holds a record', async () => {
     // MUTATION: walking every scope instead of the missing ones re-seals the authored record.
     answer.records = [row('community'), row('salon', S1)];

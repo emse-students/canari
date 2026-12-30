@@ -9,6 +9,13 @@ import { ChannelMember } from './entities/channel-member.entity';
 import { SealedStateRecord, type SealedStateKind } from './entities/sealed-state-record.entity';
 
 /** One record as it is served: ciphertext and the clear columns, never a seed or a plaintext. */
+/** A scope whose record was erased with its minter: its counter floor only, no body (a tombstone). */
+export interface SealedStateTombstoneView {
+  kind: SealedStateKind;
+  channelId: string | null;
+  counter: number;
+}
+
 export interface SealedStateRecordView {
   id: string;
   kind: SealedStateKind;
@@ -81,6 +88,34 @@ export class SealedStateService {
       `[STATE] list workspace=${workspaceId.slice(0, 8)}: ${readable.length} of ${rows.length} record(s) readable`
     );
     return readable.map(toView);
+  }
+
+  /**
+   * The scopes of the community whose record was ERASED with its minter and that hold no current
+   * record since: counter only, for the salons and the community the caller may read. It tells a
+   * device an empty scope is honestly empty (the heal may seal it) and not a row the server hides.
+   * Reads on `em` when given, so it joins the snapshot of the records.
+   */
+  async listErasedForUser(
+    workspaceId: string,
+    userId: string,
+    em?: EntityManager
+  ): Promise<SealedStateTombstoneView[]> {
+    const caller = userId.trim().toLowerCase();
+    const repo = em ? em.getRepository(SealedStateRecord) : this.records;
+    const rows = await repo.find({ where: { workspaceId, status: In(['erased', 'current']) } });
+    const scopeKey = (r: SealedStateRecord) => `${r.kind}|${r.channelId ?? ''}`;
+    const held = new Set(rows.filter((r) => r.status === 'current').map(scopeKey));
+    const erased = rows.filter((r) => r.status === 'erased' && !held.has(scopeKey(r)));
+    const readable = await this.readableOnly(erased, caller, em);
+    this.logger.debug(
+      `[STATE] erased scopes workspace=${workspaceId.slice(0, 8)}: ${readable.length} served`
+    );
+    return readable.map((r) => ({
+      kind: r.kind,
+      channelId: r.channelId,
+      counter: Number(r.counter),
+    }));
   }
 
   /**

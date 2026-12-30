@@ -16,7 +16,7 @@ import {
   permissionMissingRefusal,
 } from './community-refusals';
 import { channelIsListedFor, rolesGrantManageWorkspace } from './channel.service';
-import type { SealedStateRecordView } from './sealed-state.service';
+import type { SealedStateRecordView, SealedStateTombstoneView } from './sealed-state.service';
 import type {
   ConfirmSealedStateRecordDto,
   PutSealedStateRecordDto,
@@ -432,9 +432,11 @@ export class SealedStateWriterService {
   async readSnapshot(
     workspaceId: string,
     userId: string,
-    listRecords: (em: EntityManager) => Promise<SealedStateRecordView[]>
+    listRecords: (em: EntityManager) => Promise<SealedStateRecordView[]>,
+    listErased: (em: EntityManager) => Promise<SealedStateTombstoneView[]>
   ): Promise<{
     records: SealedStateRecordView[];
+    erasedScopes: SealedStateTombstoneView[];
     myPending: Awaited<ReturnType<SealedStateWriterService['myPendingFor']>>;
     plainRevs: PlainRevs;
   }> {
@@ -442,9 +444,10 @@ export class SealedStateWriterService {
     return this.records.manager.transaction('REPEATABLE READ', async (em) => {
       // The records first: the snapshot is taken by this first statement.
       const records = await listRecords(em);
+      const erasedScopes = await listErased(em);
       const myPending = await this.myPendingFor(workspaceId, userId, em);
       const plainRevs = await this.plainRevsFor(workspaceId, userId, em);
-      return { records, myPending, plainRevs };
+      return { records, erasedScopes, myPending, plainRevs };
     });
   }
 

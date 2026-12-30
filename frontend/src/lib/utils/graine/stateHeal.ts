@@ -35,7 +35,12 @@ import {
   type WorkspaceDetailDto,
 } from '$lib/services/ChannelService';
 import { isGraineReady, requireGraineRuntime } from './runtime';
-import { openedFromAnswer, signedRevisionOf, type OpenedCommunityState } from './stateReader';
+import {
+  openedFromAnswer,
+  signedRevisionOf,
+  tombstoneOf,
+  type OpenedCommunityState,
+} from './stateReader';
 import { notedStateNote } from './stateSeedNotes';
 import { pendingStateIntents } from './stateIntentJournal';
 import { stateChannelIdOf, type NameStateScope } from './stateScope';
@@ -149,9 +154,10 @@ export function healCandidateScopes(
   ];
   return scopes.filter((scope) => {
     if (!needsHeal(answer, opened, scope)) return false;
-    if (!recordOf(answer, scope) && noted(scope)) {
-      // THE SERVER OMITTED A ROW THIS DEVICE ONCE OPENED: sealing the plaintext now would put the
-      // server's chosen word over a record it hides. Skipped, accused once per session and scope.
+    if (!recordOf(answer, scope) && !tombstoneOf(answer, scope) && noted(scope)) {
+      // NOTHING IS SERVED, NOT EVEN A TOMBSTONE, FOR A SCOPE THIS DEVICE ONCE OPENED: sealing the
+      // plaintext now would put the server's chosen word over a record it hides. Skipped, accused
+      // once per session and scope. A served tombstone is an honestly erased scope and heals.
       accuseOmittedRow(id, scope);
       return false;
     }

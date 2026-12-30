@@ -275,6 +275,14 @@ async function openAnswer(
   return state;
 }
 
+/** Whether the answer serves a tombstone (an erased record, counter only) for the scope. */
+export const tombstoneOf = (answer: StateRecordsAnswer, scope: NameStateScope): boolean =>
+  (answer.erasedScopes ?? []).some((t) =>
+    scope.kind === 'salon'
+      ? t.kind === 'salon' && t.channelId?.toLowerCase() === scope.channelId
+      : t.kind === scope.kind
+  );
+
 /**
  * The `basedOnPlainRev` the SIGNED body of a scope's record carries, from what this device opened,
  * or null when that record was not opened (absent, seed missing, refused). The served column is the

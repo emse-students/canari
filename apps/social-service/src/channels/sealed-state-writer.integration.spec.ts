@@ -1232,16 +1232,26 @@ maybe('the sealed state writer against PostgreSQL', () => {
       await writer.put(ws, 'adm', body({ counter: 1, sessionId: 'old' }));
       await writer.confirm(ws, 'adm', { kind: 'community', sessionId: 'old' });
       await writer.put(ws, 'adm', body({ counter: 2, sessionId: 'new' }));
-      const snap = await writer.readSnapshot(ws, 'adm', async (em) => {
-        const records = await reader.listForUser(ws, 'adm', em);
-        // Between the first read and the others, from ANOTHER connection: the pending row is promoted.
-        await writer.confirm(ws, 'adm', { kind: 'community', sessionId: 'new' });
-        return records;
-      });
+      const snap = await writer.readSnapshot(
+        ws,
+        'adm',
+        async (em) => {
+          const records = await reader.listForUser(ws, 'adm', em);
+          // Between the first read and the others, from ANOTHER connection: the pending row is promoted.
+          await writer.confirm(ws, 'adm', { kind: 'community', sessionId: 'new' });
+          return records;
+        },
+        (em) => reader.listErasedForUser(ws, 'adm', em)
+      );
       expect(snap.records.map((r) => r.sessionId)).toEqual(['old']);
       expect(snap.myPending.map((r) => r.sessionId)).toEqual(['new']);
       // The next read sees the committed world: the new record, nothing pending.
-      const after = await writer.readSnapshot(ws, 'adm', (em) => reader.listForUser(ws, 'adm', em));
+      const after = await writer.readSnapshot(
+        ws,
+        'adm',
+        (em) => reader.listForUser(ws, 'adm', em),
+        (em) => reader.listErasedForUser(ws, 'adm', em)
+      );
       expect(after.records.map((r) => r.sessionId)).toEqual(['new']);
       expect(after.myPending).toEqual([]);
     });
@@ -1362,6 +1372,27 @@ maybe('the sealed state writer against PostgreSQL', () => {
       );
       expect(await reader.listForUser(ws, 'adm')).toEqual([]);
       expect(await reader.liveStateSessions('adm', [''])).toEqual([]);
+    });
+
+    it('an erased scope is served as a TOMBSTONE (kind and counter, no body), and not once a record is current again', async () => {
+      // MUTATION: serving nothing for an erased scope leaves a device unable to tell it from a hidden row.
+      await insertAged({ erasedDaysAgo: 31, kind: 'community', counter: 5 });
+      await writer.sweepOnce();
+      const { SealedStateService } = await import('./sealed-state.service');
+      const reader = new SealedStateService(
+        ds.getRepository(SealedStateRecord),
+        ds.getRepository(ChannelMember),
+        ds.getRepository(Channel),
+        ds.getRepository(ChannelRole)
+      );
+      expect(await reader.listErasedForUser(ws, 'adm')).toEqual([
+        { kind: 'community', channelId: null, counter: 5 },
+      ]);
+      // A member of another community is served nothing of it.
+      expect(await reader.listErasedForUser(otherWs, 'adm')).toEqual([]);
+      await writer.put(ws, 'adm', body({ counter: 6, sessionId: 'again' }));
+      await writer.confirm(ws, 'adm', { kind: 'community', sessionId: 'again' });
+      expect(await reader.listErasedForUser(ws, 'adm')).toEqual([]);
     });
 
     it('a pending row of an erased minter goes with it (it was never served), logged with its id', async () => {

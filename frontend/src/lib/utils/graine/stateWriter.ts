@@ -50,7 +50,12 @@ import { forgetGraineMirroredSessions } from './graineMirror';
 import { requireGraineRuntime, cacheGraineSession, isGraineReady } from './runtime';
 import { distributeGraineSeed, readDistributionEpoch, readKeyGroupRun } from './seedDistribution';
 import { sealStateRecord, type StateRecordBody } from './stateRecord';
-import { openedFromAnswer, signedRevisionOf, type OpenedCommunityState } from './stateReader';
+import {
+  openedFromAnswer,
+  signedRevisionOf,
+  tombstoneOf,
+  type OpenedCommunityState,
+} from './stateReader';
 import {
   clearSessionDrop,
   endStateIntent,
@@ -333,6 +338,7 @@ async function writeOne(
   if (
     origin === 'mirrored' &&
     !current &&
+    !tombstoneOf(answer, scope) &&
     notedStateNote(deps.userId, workspaceId, stateChannelId)
   ) {
     // THE SERVER OMITTED A ROW THIS DEVICE ONCE OPENED: sealing the plaintext now would put the
