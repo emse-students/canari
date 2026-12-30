@@ -1,0 +1,69 @@
+#!/usr/bin/env bash
+# =================================================================================================
+# THE DESKTOP SIGNING DECISION - `desktop-signing.sh`. Opt-in by secret, never a silent fallback:
+# none = a warning naming each secret, partial = an error, complete = the leg signs. Each case runs
+# the real script with an isolated environment.
+# =================================================================================================
+set -uo pipefail
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SCRIPT="$HERE/../desktop-signing.sh"
+TMP="$(mktemp -d)"
+trap 'rm -rf "$TMP"' EXIT
+
+PASS=0
+FAIL=0
+pass() { PASS=$((PASS + 1)); printf '  ok    %s\n' "$1"; }
+fail() { FAIL=$((FAIL + 1)); printf '  FAIL  %s\n' "$1"; }
+
+MAC_ALL=(MACOS_DEVID_CERTIFICATE_BASE64=Y2VydA== MACOS_DEVID_CERTIFICATE_PASSWORD=pw MACOS_DEVID_SIGNING_IDENTITY="Developer ID Application: X (ABCDE12345)"
+  APP_STORE_CONNECT_KEY_ID=KEYID12345 APP_STORE_CONNECT_ISSUER_ID=issuer APP_STORE_CONNECT_API_KEY_P8=a2V5)
+
+run() { # <args...> ; env additions come from the array EXTRA
+  : > "$TMP/env"; : > "$TMP/outputs"
+  env -i PATH="$PATH" GITHUB_ENV="$TMP/env" GITHUB_OUTPUT="$TMP/outputs" RUNNER_TEMP="$TMP" "${EXTRA[@]}" \
+    bash "$SCRIPT" "$@" >"$TMP/out" 2>&1
+  RC=$?
+}
+
+EXTRA=()
+run macos
+if [ "$RC" = 0 ] && grep -q '::warning' "$TMP/out" && grep -q 'MACOS_DEVID_CERTIFICATE_BASE64' "$TMP/out" && [ ! -s "$TMP/env" ]; then
+  pass 'macOS with no secret: a warning naming them, nothing exported, the build goes on'
+else fail 'macOS with no secret was silent or exported something'; fi
+
+EXTRA=("${MAC_ALL[@]}")
+run macos
+if [ "$RC" = 0 ] && grep -q '^APPLE_CERTIFICATE=Y2VydA==$' "$TMP/env" && grep -q '^APPLE_API_KEY=KEYID12345$' "$TMP/env" \
+  && grep -q '^APPLE_API_ISSUER=issuer$' "$TMP/env" && [ "$(cat "$TMP/AuthKey_KEYID12345.p8")" = key ]; then
+  pass 'macOS with every secret: Tauri variables exported, notarization key decoded to a file'
+else fail 'macOS with every secret did not export the Tauri variables'; fi
+
+EXTRA=("${MAC_ALL[@]:0:5}")
+run macos
+if [ "$RC" != 0 ] && grep -q '::error' "$TMP/out" && grep -q 'APP_STORE_CONNECT_API_KEY_P8' "$TMP/out" && [ ! -s "$TMP/env" ]; then
+  pass 'macOS half-wired: an error naming the missing secret, nothing exported'
+else fail 'a half-wired macOS signing was accepted'; fi
+
+EXTRA=()
+run windows false
+if [ "$RC" = 0 ] && grep -q '::warning' "$TMP/out" && grep -q 'SIGNPATH_API_TOKEN' "$TMP/out" && grep -q 'enabled=false' "$TMP/outputs"; then
+  pass 'a stable with no SignPath secret: a warning naming them, signing off'
+else fail 'a stable without SignPath secrets was silent'; fi
+
+EXTRA=(SIGNPATH_API_TOKEN=t SIGNPATH_ORGANIZATION_ID=o)
+run windows false
+if [ "$RC" = 0 ] && grep -q 'enabled=true' "$TMP/outputs"; then pass 'a stable with both SignPath secrets signs'
+else fail 'a stable with both SignPath secrets did not sign'; fi
+
+run windows true
+if [ "$RC" = 0 ] && grep -q 'enabled=false' "$TMP/outputs"; then pass 'a pre-release is never sent to SignPath, secrets or not'
+else fail 'a pre-release was sent to SignPath'; fi
+
+EXTRA=(SIGNPATH_API_TOKEN=t)
+run windows false
+if [ "$RC" != 0 ] && grep -q '::error' "$TMP/out" && grep -q 'SIGNPATH_ORGANIZATION_ID' "$TMP/out"; then pass 'SignPath half-wired: an error naming the missing secret'
+else fail 'a half-wired SignPath signing was accepted'; fi
+
+printf '%d passed, %d failed\n' "$PASS" "$FAIL"
+[ "$FAIL" -eq 0 ]

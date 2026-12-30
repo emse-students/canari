@@ -90,9 +90,9 @@ environment secret read by a job that does not declare that environment, fails `
 | `APNS_VOIP_KEY_ID` | production | serve-prod :: deploy-to-server |
 | `APNS_VOIP_KEY_P8` | production | serve-prod :: deploy-to-server |
 | `APNS_VOIP_TEAM_ID` | production | serve-prod :: deploy-to-server |
-| `APP_STORE_CONNECT_API_KEY_P8` | repo | ios :: build-ios, scheduled :: stores |
+| `APP_STORE_CONNECT_API_KEY_P8` | repo | desktop :: build-desktop, ios :: build-ios, scheduled :: stores |
 | `APP_STORE_CONNECT_EXPORT_COMPLIANCE_CODE` | repo | ios :: build-ios |
-| `APP_STORE_CONNECT_ISSUER_ID` | repo | ios :: build-ios, scheduled :: stores |
+| `APP_STORE_CONNECT_ISSUER_ID` | repo | desktop :: build-desktop, ios :: build-ios, scheduled :: stores |
 | `ACCESS_TOKEN_LEGACY_HS256_UNTIL` | production | serve-prod :: deploy-to-server |
 | `ACCESS_TOKEN_PUBLIC_KEY` | production | serve-prod :: deploy-to-server |
 | `ACCESS_TOKEN_SIGNING_KEY` | production | serve-prod :: deploy-to-server |
@@ -100,7 +100,7 @@ environment secret read by a job that does not declare that environment, fails `
 | `USAGE_KEY_SECRET` | production | serve-prod :: deploy-to-server |
 | `MEDIA_ERASED_OWNER_SECRET` | production | serve-prod :: deploy-to-server |
 | `CANAQUIZ_GUEST_TOKEN_SECRET` | production | serve-prod :: deploy-to-server |
-| `APP_STORE_CONNECT_KEY_ID` | repo | ios :: build-ios, scheduled :: stores |
+| `APP_STORE_CONNECT_KEY_ID` | repo | desktop :: build-desktop, ios :: build-ios, scheduled :: stores |
 | `APPLE_CERTIFICATE_BASE64` | repo | ios :: build-ios |
 | `APPLE_CERTIFICATE_PASSWORD` | repo | ios :: build-ios |
 | `APPLE_PROVISIONING_PROFILE` | repo | ios :: build-ios |
@@ -220,6 +220,11 @@ environment secret read by a job that does not declare that environment, fails `
 | `SCHOOL_MAIL_DIGEST_KEY` | production | serve-prod :: deploy-to-server |
 | `SERVICE_ACCOUNT_USER_ID` | production | serve-prod :: deploy-to-server |
 | `SKY_API_KEY` | production | serve-prod :: deploy-to-server |
+| `MACOS_DEVID_CERTIFICATE_BASE64` | repo | desktop :: build-desktop |
+| `MACOS_DEVID_CERTIFICATE_PASSWORD` | repo | desktop :: build-desktop |
+| `MACOS_DEVID_SIGNING_IDENTITY` | repo | desktop :: build-desktop |
+| `SIGNPATH_API_TOKEN` | repo | desktop :: build-desktop |
+| `SIGNPATH_ORGANIZATION_ID` | repo | desktop :: build-desktop |
 | `TAURI_SIGNING_PRIVATE_KEY` | repo | desktop :: build-desktop |
 | `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | repo | desktop :: build-desktop |
 | `TIMETABLE_KEY_ENCRYPTION_SECRET` | production | serve-prod :: deploy-to-server |
@@ -338,6 +343,13 @@ rather than only as far as TestFlight:
 | `APP_STORE_CONNECT_KEY_ID` | the key's 10-character id | `altool` cannot find the `.p8` it auto-discovers by this name, and no JWT can be minted |
 | `APP_STORE_CONNECT_ISSUER_ID` | the team's issuer UUID | every API call answers 401 |
 | `APP_STORE_CONNECT_API_KEY_P8` | the `.p8` private key, base64-encoded | the only genuinely secret one of the three |
+
+**DESKTOP SIGNING SECRETS (2026-12-30, all optional: a missing one is a warning in `desktop.yml`, never a silent fallback;
+[desktop-app](../docs/wiki/desktop-app.md#signing), step by step in
+[what the lead and the owner do by hand](../docs/wiki/desktop-app.md#what-the-lead-and-the-owner-do-by-hand)).**
+`MACOS_DEVID_CERTIFICATE_BASE64` (a Developer ID Application `.p12`, base64), `MACOS_DEVID_CERTIFICATE_PASSWORD`,
+`MACOS_DEVID_SIGNING_IDENTITY`; the macOS notarization reuses the three `APP_STORE_CONNECT_*` secrets above.
+`SIGNPATH_API_TOKEN` and `SIGNPATH_ORGANIZATION_ID` sign a stable's Windows setup through SignPath Foundation.
 
 **THE KEY'S ROLE IS NOT MEASURED AND THE FIRST STABLE RELEASE IS WHAT MEASURES IT.** Uploading a
 build needs only Developer rights, which is all the key has ever been asked for; Apple documents

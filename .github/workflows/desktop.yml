@@ -1,11 +1,14 @@
 name: Desktop app (Windows, macOS, Linux)
 
 # CALLED BY `release.yml`, AND BY NOTHING ELSE - a library, never a fifth visible workflow
-# (docs/wiki/cicd.md). The owner's decision of 2026-11-27: the desktop apps are distributed UNSIGNED
-# (no code-signing certificate, no store), so there is no store to reach and no platform signing
-# secret; what this builds is attached to the GitHub release and that is all. The ONE key it holds is
-# the Tauri UPDATER key (`TAURI_SIGNING_PRIVATE_KEY`): it signs the update files the in-app updater
-# verifies, it is not a code-signing certificate. docs/wiki/desktop-app.md#updates
+# (docs/wiki/cicd.md). The desktop apps ship through GitHub releases, no store. The owner's decision
+# of 2026-11-27 was UNSIGNED; on 2026-12-30 he asked for signing where it costs nothing, OPT-IN BY
+# SECRET and never a silent fallback (`desktop-signing.sh`: a missing secret is a warning that names
+# it): macOS signed with a Developer ID Application certificate and notarized through the App Store
+# Connect API key the iOS build already holds, Windows signed by SignPath Foundation (stables only).
+# docs/wiki/desktop-app.md#signing. The Tauri UPDATER key (`TAURI_SIGNING_PRIVATE_KEY`) is another
+# thing: it signs the update files the in-app updater verifies, it is not a code-signing certificate.
+# docs/wiki/desktop-app.md#updates
 #
 # IT BUILDS AND UPLOADS ARTEFACTS, NOTHING ELSE: no job here can write to a release (`contents: read`).
 # ATTACHING is `release.yml`'s `desktop-attach` job, which waits for the estate the build points at
@@ -85,7 +88,7 @@ jobs:
             bundles: nsis
             args: ''
             optional: false
-          # Unsigned and un-notarized (owner, 2026-11-27). Both architectures in one universal bundle.
+          # Both architectures in one universal bundle. Signed and notarized when the macOS secrets exist.
           - name: macOS
             runner: macos-15
             os: macos
@@ -177,6 +180,20 @@ jobs:
           SIGNER_CMD: bun --cwd frontend tauri signer sign
         run: bash .github/scripts/desktop-updater-preflight.sh frontend/src-tauri/tauri.conf.json
 
+      # macOS: SIGN AND NOTARIZE WHEN THE SECRETS EXIST, SAY SO LOUDLY WHEN THEY DO NOT. The script exports
+      # Tauri's own variable names through GITHUB_ENV only when the set is complete (the notarization
+      # key is the iOS build's App Store Connect API key); none = a warning naming each missing secret.
+      - name: Decide macOS signing and notarization
+        if: matrix.os == 'macos'
+        env:
+          MACOS_DEVID_CERTIFICATE_BASE64: ${{ secrets.MACOS_DEVID_CERTIFICATE_BASE64 }}
+          MACOS_DEVID_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_DEVID_CERTIFICATE_PASSWORD }}
+          MACOS_DEVID_SIGNING_IDENTITY: ${{ secrets.MACOS_DEVID_SIGNING_IDENTITY }}
+          APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          APP_STORE_CONNECT_API_KEY_P8: ${{ secrets.APP_STORE_CONNECT_API_KEY_P8 }}
+        run: bash .github/scripts/desktop-signing.sh macos
+
       # NAMED BUNDLES, never `all`: a bundler that cannot run on this OS (rpm, msi, a pre-release
       # version string) would fail a build whose other formats are fine. `tauri.updater.conf.json`
       # turns the updater artefacts (and their signatures) on for this build only: the phones' builds
@@ -192,6 +209,68 @@ jobs:
           # EXTRA_ARGS is empty or one trusted matrix flag pair: unquoted on purpose, to split.
           # shellcheck disable=SC2086
           bun tauri build --bundles "$BUNDLES" --config src-tauri/tauri.updater.conf.json $EXTRA_ARGS
+
+      # WINDOWS: A STABLE'S NSIS SETUP IS SIGNED BY SIGNPATH FOUNDATION WHEN ITS SECRETS EXIST (and the
+      # warning names them when they do not). The Authenticode signature changes the file's bytes, so
+      # the updater signature made by the build no longer matches: it is made AGAIN on the signed file.
+      - name: Decide Windows signing
+        id: signpath
+        if: matrix.os == 'windows'
+        env:
+          SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
+          SIGNPATH_ORGANIZATION_ID: ${{ secrets.SIGNPATH_ORGANIZATION_ID }}
+          IS_PRERELEASE: ${{ format('{0}', inputs.prerelease) }}
+        run: bash .github/scripts/desktop-signing.sh windows "$IS_PRERELEASE"
+
+      - name: Stage the unsigned Windows setup
+        id: stage-setup
+        if: matrix.os == 'windows' && steps.signpath.outputs.enabled == 'true'
+        run: |
+          set -euo pipefail
+          setup=$(ls frontend/src-tauri/target/release/bundle/nsis/*-setup.exe | sed -n 1p)
+          echo "staging $setup"
+          mkdir -p signpath-in
+          cp "$setup" signpath-in/
+          echo "setup=$setup" >> "$GITHUB_OUTPUT"
+
+      - name: Upload the unsigned setup for SignPath
+        id: upload-unsigned
+        if: matrix.os == 'windows' && steps.signpath.outputs.enabled == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: signpath-unsigned-windows # not `desktop-*`: the attach job downloads that pattern
+          path: signpath-in/*
+          if-no-files-found: error
+
+      # `release-signing` needs an approver on SignPath's side, so the wait is long on purpose.
+      - name: Sign the Windows setup (SignPath Foundation)
+        if: matrix.os == 'windows' && steps.signpath.outputs.enabled == 'true'
+        uses: signpath/github-action-submit-signing-request@f6fab66967157cd0cb21458b70a4dcf0d0c273eb # v3.3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ secrets.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: canari
+          signing-policy-slug: release-signing
+          artifact-configuration-slug: windows-setup
+          github-artifact-id: ${{ steps.upload-unsigned.outputs.artifact-id }}
+          wait-for-completion-timeout-in-seconds: 7200
+          output-artifact-directory: signpath-out
+
+      - name: Put the signed setup back and sign it again for the updater
+        if: matrix.os == 'windows' && steps.signpath.outputs.enabled == 'true'
+        env:
+          SETUP: ${{ steps.stage-setup.outputs.setup }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        working-directory: frontend
+        run: |
+          set -euo pipefail
+          signed=$(ls ../signpath-out/*-setup.exe | sed -n 1p)
+          echo "signed setup: $signed -> ../$SETUP"
+          cp "$signed" "../$SETUP"
+          rm -f "../$SETUP.sig"
+          bun tauri signer sign "../$SETUP"
+          test -f "../$SETUP.sig" || { echo "::error::no updater signature after signing the signed setup"; exit 1; }
 
       # THE FILE NAME NAMES THE PLATFORM, because three platforms attach to ONE release and Tauri's own
       # names (`Canari_1.12.4_amd64.deb`, `Canari_1.12.4_x64-setup.exe`) do not say which is which for a

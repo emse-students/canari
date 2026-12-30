@@ -1,10 +1,11 @@
-# The desktop app (Windows, Linux, macOS), distributed unsigned
+# The desktop app (Windows, Linux, macOS), through GitHub releases
 
-Owner, 2026-11-27: build it after the reliability tiers, on all three desktop platforms, **unsigned** (no
-code-signing certificate, no Microsoft Store). The owner accepts SmartScreen on every Windows install
-and Gatekeeper's refusal on macOS until the user allows the app in the system settings (notarizing with
-the existing Apple account is the reversible way out). macOS "ne presse pas du tout" (same day): Windows
-and Linux are the first scope. Entry: [backlog](backlog.d/a-desktop-app-for-windows-macos-and-linux.md).
+Owner, 2026-11-27: build it after the reliability tiers, on all three desktop platforms, first **unsigned** (no
+code-signing certificate, no Microsoft Store). **2026-12-30: signing where it costs nothing** - macOS notarized with
+the existing Apple account, Windows signed through SignPath Foundation, a discreet download line on the web
+([decisions](decisions/2026-12-30/desktop-install-and-signing.md)); everything below on signing is opt-in by secret.
+macOS "ne presse pas du tout" (2026-11-27): Windows and Linux are the first scope. Entries:
+[backlog](backlog.d/a-desktop-app-for-windows-macos-and-linux.md), [the web line](backlog.d/the-web-apps-desktop-line.md).
 
 ## What exists
 
@@ -95,6 +96,80 @@ updater nobody can verify.
   signed update installing: that is a reading, below.
 
 **The window between a stable and its manifest.** A stable is `latest` on GitHub the moment it is created, but `latest.json` is attached only by `desktop-attach-stable`, after `serve-prod` (both stores took the version). Until then `releases/latest/download/latest.json` answers 404: each client logs a warn and checks again 6 h later, so updates pause for that window and nothing breaks. A check or download that fails (a bad signature included) is logged at warn on every 6-hour pass; there is no counter yet.
+
+## The window origin
+
+**The desktop window loads from Tauri's own origin** (`http://tauri.localhost` on Windows, `tauri://localhost` on macOS and Linux),
+the origins every server already knows ([sessions](sessions.md#the-credential-a-client-carries-itself): on `tauri://localhost` the
+refresh credential travels in a header). It used to be served by `tauri-plugin-localhost` on `http://localhost:1421`: that plugin
+came with the April 2026 desktop prototype (commit `a5800e705a`) so that the OIDC redirect stayed `http://` for WebKitGTK, which
+blocks redirects to a `tauri://` URL. Nothing else depends on it, but that origin was never in any CORS list, the refresh transport
+or the Authentik clients, so **`v1.12.5-alpha.3` opened on "cannot reach Canari from this network"** (a preflight with
+`Origin: http://localhost:1421` answers 404, with `http://tauri.localhost` 204). Adding `localhost:1421` to the lists was refused: a
+`http://localhost` origin is shared with any local software and the refresh cookie would be third-party.
+
+`.github/scripts/tests/desktop-origin.test.mjs` fails if the localhost plugin or an external window URL returns, or if a server
+list loses a desktop origin or the dev MiConnect provider loses the desktop callback. **The sign-in needed its own fix**: the
+callback `<origin>/auth/callback` was registered for no desktop origin, so the dev provider now lists `http://tauri.localhost` and
+`tauri://localhost` (login and logout). **Production's provider does not yet** (the owner-sensitive MiConnect client; the lead adds the
+same four entries with the desktop line). **Read on a real machine, not proven by CI**: the Windows sign-in end to end; on Linux, that
+the redirect back to `tauri://localhost/auth/callback` is not blocked by WebKitGTK (the reason the plugin existed; if it is, Linux
+needs the system browser and a deep link instead); and the app's CSP, which a tauri-served window now enforces (it did not on a
+remote localhost page).
+
+## Signing
+
+**Opt-in by secret, never silent** (`.github/scripts/desktop-signing.sh`, test `desktop-signing.test.sh`): no secret of a
+group is a `::warning::` naming each one and the build goes on unsigned; some but not all is an `::error::` (a half-wired
+signing is a mistake); all present signs.
+
+- **macOS** (every build, alpha included): Tauri signs with a Developer ID Application certificate and notarizes and staples the
+  app. The script hands Tauri its own variable names (`APPLE_CERTIFICATE`, `APPLE_SIGNING_IDENTITY`, `APPLE_API_ISSUER`,
+  `APPLE_API_KEY`, `APPLE_API_KEY_PATH`) only when the set is complete. The certificate secrets are NEW and named `MACOS_DEVID_*`,
+  because the iOS build's `APPLE_CERTIFICATE_BASE64` and `APPLE_SIGNING_IDENTITY` hold an Apple DISTRIBUTION certificate, a
+  different kind. Notarization reuses the iOS build's App Store Connect key (`APP_STORE_CONNECT_KEY_ID`, `_ISSUER_ID`,
+  `_API_KEY_P8`), written to a file in `RUNNER_TEMP` for Tauri.
+- **Windows** (stables only): the NSIS setup is uploaded to SignPath Foundation (`signpath/github-action-submit-signing-request`,
+  pinned to a commit), signed under policy `release-signing`, put back, and **signed again for the updater**: Authenticode changes
+  the file's bytes, so the build's `.sig` no longer matches and `tauri signer sign` redoes it. `release-signing` needs an approver
+  on SignPath's side per request, so an alpha is never sent and the step waits up to two hours; the cost is that the shared
+  `release` concurrency group is held that long (the other estate jobs do not wait on `desktop`).
+- **Linux** has no signing; the `SHA256SUMS_*.txt` files remain.
+
+## The web app's line
+
+On the WEB app only (wide screen, computer; not Tauri, not a phone), the Menu has a row "Appli pour Windows, Mac et Linux" (group
+Compte, `dashboardSections.ts`) leading to Settings > About, which shows what the app is, on Windows one sentence about the
+SmartScreen warning ("Informations complementaires" then "Executer quand meme"), and the download button. The OS comes from the
+user agent (`desktop/desktopInstaller.ts`; an Android phone says "Linux", an iPad says "Macintosh", both are refused). **The
+link is a version-less alias on the newest stable** (`.../releases/latest/download/Canari_windows.setup.exe`, `Canari_macos.dmg`,
+`Canari_linux.AppImage`), added by `desktop-stable-aliases.sh` in the stable's attach job only. **Held OFF** by
+`DESKTOP_APP_PROMO_COMPILED = false` until the updater reading passes; the first stable cut after this merged is the first to
+carry the aliases. CI proves the OS detection, every gate of the offer and the row's place (`desktopInstaller.test.ts`,
+`dashboardSections.test.ts`) and the alias script; it does not prove a real download.
+
+## What the lead and the owner do by hand
+
+Nothing below is done by the repository; no secret is ever created or printed by an agent.
+
+**macOS (the lead, with the Apple account in the developer portal).**
+1. Create a CSR: `openssl req -new -newkey rsa:2048 -nodes -keyout devid.key -out devid.csr -subj "/CN=Canari Developer ID"`.
+2. Create the certificate "Developer ID Application" from it. Apple restricts Developer ID certificates to the **Account Holder**:
+   if the lead's login is not the Account Holder, the owner does this step in developer.apple.com > Certificates. (The App Store
+   Connect API has a certificate endpoint, but whether OUR key's role may mint this type is not measured; the portal is the sure way.)
+3. Download the `.cer`, build a `.p12` (`openssl pkcs12 -export -inkey devid.key -in devid.pem -out devid.p12`, the `.cer` first
+   converted with `openssl x509 -inform der`), with a password you invent.
+4. Set repository secrets: `MACOS_DEVID_CERTIFICATE_BASE64` (`base64 -w0 devid.p12`), `MACOS_DEVID_CERTIFICATE_PASSWORD`,
+   `MACOS_DEVID_SIGNING_IDENTITY` (the full name, "Developer ID Application: <name> (<team id>)").
+5. Check the existing App Store Connect key may notarize (its role must be Developer or higher; a team key, not an individual key).
+6. Dispatch `desktop.yml` by hand; the macOS leg's log says "will be signed and notarized", then read the dmg on a Mac
+   (Gatekeeper must open it with no override) and delete `devid.key`, the CSR and the `.p12` from the machine.
+
+**Windows (the owner).** Apply to SignPath Foundation with the prepared dossier (kept outside the repository, never sent by an
+agent); read their conditions first. When accepted: create project `canari`, signing policy `release-signing` (an approver: the
+owner or the lead) and artifact configuration `windows-setup` (a ZIP holding the one `*-setup.exe`), connect the GitHub
+repository as trusted build system, then set the repository secrets `SIGNPATH_API_TOKEN` and `SIGNPATH_ORGANIZATION_ID`. The
+first stable after that sends its setup; approve the request on SignPath, then read the installer's publisher on Windows.
 
 ## Owed, and why it is not built
 
