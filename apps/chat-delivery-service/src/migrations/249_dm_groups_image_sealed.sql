@@ -1,4 +1,4 @@
--- Migration 248: `dm_groups."imageSealed"` - the group picture is an ENCRYPTED attachment (owner, 2026-12-30).
+-- Migration 249: `dm_groups."imageSealed"` - the group picture is an ENCRYPTED attachment (owner, 2026-12-30).
 --
 -- A group picture used to be a PUBLIC media object any visitor could fetch by id. It is now encrypted by
 -- the device like a conversation attachment: the key travels only inside an MLS frame, and the server

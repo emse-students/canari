@@ -55,7 +55,7 @@ export class Group {
   /**
    * True when {@link imageMediaId} names an ENCRYPTED attachment (the key travels in an MLS frame,
    * never here); false for a public image an older client set, which stays served until the client
-   * floor carries the reader (migration 248, `docs/wiki/protocols/sealed-group-pictures.md`).
+   * floor carries the reader (migration 249, `docs/wiki/protocols/sealed-group-pictures.md`).
    */
   @Column({ type: 'boolean', default: false })
   imageSealed?: boolean;
