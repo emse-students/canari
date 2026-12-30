@@ -1,6 +1,7 @@
 ## P2 - UI homogeneity: desktop shell and the dark-mode placeholder strength (what is left)
 
 target: 1.12.5
+deferred: 2026-12-29 access-missing: no school mailbox on any bench account, so the mail screen never mounts on dev (item 1).
 
 _Consolidated by chantier (owner decision, 14 December 2026). The settings master-detail, the muted-text, contrast and tu guards, the one back arrow, the one empty state, the native "tu" strings and the forms files' muted text are shipped (2026-12-24: the allowlist of faded elements is down to two decorative ones). What follows is only what is left; the decisions are in
 [the batch page](../decisions/2026-12-17/ui-layout-batch.md)._
@@ -20,12 +21,15 @@ composer: each reads as a hint beside typed text). The poll composer and the rep
 
 **Still owed:**
 
-1. Mail compose and search, web and phone: the bench account has no school mail address on dev, so the mail screen never mounts. Needs an
-   account that has one.
-2. The occurrence editor, web and phone: the dev seed holds no recurring event the account can edit (the button needs a series
-   session); making one means a pending event for validation.
-3. The moderation mute dialog on the phone (the web half passed): a moderator seat on the Mi 9T. Likewise the poll composer and the
-   republish dialog as phone pages: the poll composer lives in a community channel and the republish dialog on a published
-   association post, neither opened in the phone session.
-4. A defect seen on the way, not fixed: at 1280 px (light) the month grid of `/calendar` is wider than its column, so the Sunday column
-   is cut off and a horizontal scrollbar shows under the grid; at 1384 px it fits.
+1. Mail compose and search, web and phone: the bench account has no school mail address on dev, so the mail screen never mounts.
+   Needs an account that has one (deferred above).
+2. The occurrence editor, web and phone. Seat the bench account first (below), then open the BDE's weekly event "Séance hebdomadaire
+   fictive (banc d'essai)" in `/calendar` and edit one session.
+3. The moderation mute dialog on the phone (the web half passed): after seating, `/admin/moderation` or a person's moderation tab, on
+   a person of the BDE's space (Bruno, Chloe or Ines Fictif). The republish dialog as a phone page: republish the `Fanfare Fictive`
+   post "Répétition générale" as the BDE. The poll composer as a phone page needs a community channel, which is MLS and so cannot
+   be seeded: create a community and a channel through the app, then open the composer.
+
+**Seating the bench account** (once per reset, after the account has signed in on dev; the subject is the one the admin grant uses,
+[dev-bench-seats](../infrastructure/dev-bench-seats.md)):
+`bun tools/dev-seed/bench.ts <subject> | docker exec -i "$DEV_PG" sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d auth_db'`.

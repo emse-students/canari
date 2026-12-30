@@ -226,24 +226,6 @@ function readOwnWindowsOnce(
  * 2. `requestReAdd` replaces every escalation (no Poison Pill, no counters).
  * 3. Recovery state (cooldowns) is in-memory only - reset on every session.
  */
-/** The device-wide freeze list a dev build of #2815 wrote; read by nothing since #2817. */
-const LEGACY_ADMISSION_FREEZE_KEY = 'canari_admission_frozen';
-
-/**
- * Removes {@link LEGACY_ADMISSION_FREEZE_KEY} once per session. It deafens nothing any more, but a
- * dead key is a question for the next reader of a dev device's storage, so it goes rather than
- * lingering. The mls-core half - a persisted `closed` classification - is dropped at load.
- */
-function forgetLegacyAdmissionFreeze(log: (msg: string) => void): void {
-  try {
-    if (localStorage.getItem(LEGACY_ADMISSION_FREEZE_KEY) === null) return;
-    localStorage.removeItem(LEGACY_ADMISSION_FREEZE_KEY);
-    log('[ADMISSION] a freeze list left by an earlier build was removed - nothing read it');
-  } catch (e) {
-    log(`[ADMISSION] the freeze list left by an earlier build could not be removed: ${String(e)}`);
-  }
-}
-
 export function setupMessageHandler(handlerDeps: MessageHandlerDeps): void {
   // THE CATCH-UP'S BATCHED STORE WRITES (`catchupWrites.ts`): registered here, BEFORE the UI render
   // buffer's observer (sessionAuth), so on a close and on a hold they land first. One handed in
@@ -273,8 +255,6 @@ export function setupMessageHandler(handlerDeps: MessageHandlerDeps): void {
   // durable records are bound, so an admission an earlier page recorded still solicits its push and
   // an answer to an ask an earlier page made is told from a forgery (`historyAddressing.ts`).
   startHistoryAskSession(deps.userId, () => mlsService.getDeviceId());
-  // And what a dev build of #2815 left behind (review of #2817): nothing reads it any more.
-  forgetLegacyAdmissionFreeze(log);
 
   // WP-CHECKPOINT-SKIP: always on native mobile (the server switch was removed 2026-12-26), 0 off
   // native mobile; read at every drain end, and the persister logs each change. Pinned by setupMessageHandler.checkpointSkip.test.ts.

@@ -4547,7 +4547,7 @@ follows the approval of its LAST commit, and a maintainer merges it with GitHub'
   added test rewriting a shared snapshot); a list of "safe" paths can never be complete, and a human who
   reads the diff is the only complete check.
 - **For the maintainer: approving means having read the tests and the scripts too**, because they run in
-  CI and later on our machines (the self-hosted runner tests `main` after the merge, and `scripts/`,
+  CI and later on our machines (`main` is tested after the merge, and `scripts/`,
   `tools/` and workflows run with the owner's reach). A fork's workflow changes need the owner's hand, as
   the owner's files always did.
 - **Withdrawing an approval on a fork**: dismiss the review (or request changes), THEN remove and add
@@ -4616,6 +4616,8 @@ is the tool that reads all four and records that it does not yet assert it.
 **What is gone.** `ci-runner.sh` (the router), `ci-box-load.sh` (the queue reader), `box-cleanup.sh` and their self-tests; the `runner` output of `changes`, the `runner` input of `code-analysis.yml`, the cleanup step of every routed job. Every job of `ci.yml` and `code-analysis.yml` now says `runs-on: ubuntu-24.04` literally.
 
 **What guards it.** `.github/scripts/tests/no-self-hosted-ci.test.mjs`: no job of `ci.yml`, `code-analysis.yml` or any other `workflow_call` library may name `canari-pve`, read `vars.CANARI_SELF_HOSTED` or run on a self-hosted label. The ONLY self-hosted runs-on left are the estate's deploy and monitor jobs (`serve-dev.yml`, `serve-prod.yml`, `scheduled.yml`), on the bare `self-hosted` label, a different machine and a different purpose ([Self-hosted runner](#self-hosted-runner)).
+
+**Leftovers removed (2026-12-29).** `apt-install.sh` lost its self-hosted branch (and its self-test cases), `build-mls-wasm` its apt fallback for a runner without clang, and three comments naming a self-hosted CI box were reworded. Every remaining `self-hosted` is the deploy and monitor runner.
 
 **Not reopened without a measurement.** A test box is worth having only if it SAVES wall-clock time against hosted on the same day's queue; the earlier numbers (2026-12-17, routed jobs starting in 2-135 s) held only while the boxes were idle.
 

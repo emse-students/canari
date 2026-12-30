@@ -173,13 +173,13 @@ describe('cursusSlicesOf', () => {
       { pricing: null, productGridPrices: {} },
       { pricing: grid, productGridPrices: {} },
     ];
-    expect(cursusSlicesOf({ cursusSlices: slices, pricing: null })).toBe(slices);
+    expect(cursusSlicesOf({ cursusSlices: slices })).toBe(slices);
   });
 
-  it('[LEGACY] reads a server older than D32 as its one slice, and says so', () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    expect(cursusSlicesOf({ pricing: grid })).toEqual([{ pricing: grid, productGridPrices: {} }]);
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining('older than D32'));
-    warn.mockRestore();
+  it('reads one empty slice when the server answered none', () => {
+    expect(cursusSlicesOf({})).toEqual([{ pricing: null, productGridPrices: {} }]);
+    expect(cursusSlicesOf({ cursusSlices: [] })).toEqual([
+      { pricing: null, productGridPrices: {} },
+    ]);
   });
 });

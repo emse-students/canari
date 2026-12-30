@@ -1,5 +1,5 @@
 import { BadRequestException } from '@nestjs/common';
-import { assertAgendaSignature } from './agenda-signature';
+import { refuseAnonymousSelection } from './agenda-signature';
 import { hasCampus, hasFormation, type Grid } from '../grid/grid';
 import type { SpaceCampus, SpaceFormation } from '../spaces/space.entity';
 import { associationRefusal } from '../common/association-refusal-codes';
@@ -84,18 +84,15 @@ export function parseSpaceSelection(
 export const AGENDA_SELECTION_REQUIRED = 'AGENDA_SELECTION_REQUIRED';
 
 /**
- * WITHOUT A SESSION, THE AGENDA IS READ ONLY THROUGH A SIGNED LINK (D40, amended 2026-10-06 and
- * 2026-11-02). An ANONYMOUS read must name a campus / formation / association (`campus`,
- * `formation`, `associationId`) AND carry the `sig` the server signed for that selection - a
- * capability a member hands out. No selection is a 400 `AGENDA_SELECTION_REQUIRED` - no fallback to
- * "everything"; an unsigned or wrongly signed selection is a 403 (`agenda-signature.ts`). One
- * event's `.ics` has its own signed link, checked by its route (`eventIcsSignatureMatches`). A
- * signed-in reader is already narrowed to their own spaces and is not checked here.
+ * WITHOUT A SESSION, THE AGENDA IS READ ONLY THROUGH A SUBSCRIPTION TOKEN OR ONE EVENT'S SIGNED
+ * `.ics` LINK, both checked by their routes. An ANONYMOUS read of a selection has no link left
+ * (the `sig` selection link was removed 2026-12-29): no selection is a 400
+ * `AGENDA_SELECTION_REQUIRED`, any selection a 403 `AGENDA_SIGNATURE_REQUIRED`. A signed-in reader
+ * is already narrowed to their own spaces and is not checked here.
  */
 export function assertAgendaAccess(args: {
   selection: SpaceSelection;
   associationId?: string;
-  sig?: string;
   signedIn: boolean;
 }): void {
   if (args.signedIn) return;
@@ -108,7 +105,7 @@ export function assertAgendaAccess(args: {
         'The public agenda needs a selection: pass campus and/or formation (or associationId)',
     });
   }
-  assertAgendaSignature({ ...args.selection, associationId }, args.sig);
+  refuseAnonymousSelection();
 }
 
 /** The code of the 400 a subscription token gets when its request names anything else. */

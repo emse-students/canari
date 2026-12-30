@@ -283,15 +283,8 @@ describe('history is withheld from an unverified device', () => {
   afterEach(() => bindHistoryWithheld([], null));
   const stillThere = async () => true;
 
-  function serveTo(
-    to: string,
-    server: 'addressed' | 'broadcast' = 'addressed',
-    tree: string[] = ['user-b:another-device', REQUESTER]
-  ) {
+  function serveTo(to: string, tree: string[] = ['user-b:another-device', REQUESTER]) {
     const mlsService = createMlsServiceStub();
-    if (server === 'broadcast') {
-      vi.mocked(mlsService.getAddressedAnswersSupported).mockResolvedValue(false);
-    }
     vi.mocked(mlsService.getGroupMemberIdentities).mockResolvedValue(tree);
     const log = vi.fn();
     return {
@@ -364,24 +357,6 @@ describe('history is withheld from an unverified device', () => {
     });
 
     expect(mlsService.sendMessage).not.toHaveBeenCalled();
-  });
-
-  // An answer to an ask is sealed AND addressed, or not sent (the `1.7.0` floor retired the
-  // unsealed answer): a server that would broadcast it gets nothing, withheld device or not - so no
-  // broadcast ever reaches a withheld leaf from this path.
-  it.each([
-    ['a device there is withheld', GROUP],
-    ['nothing there is withheld', 'another-group'],
-  ])('answers nothing from a server that would broadcast - %s', async (_, withheldIn) => {
-    vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
-    await withholdHistoryFrom(withheldIn, 'user-b:another-device', 'fp-1', stillThere);
-    const { mlsService, done } = serveTo(REQUESTER, 'broadcast');
-    await done;
-
-    expect(mlsService.sendMessage).not.toHaveBeenCalled();
-    expect(error.mock.calls.join(' ')).toContain('answering nothing rather than unsealed');
-    vi.restoreAllMocks();
   });
 
   it('pushes not even the state-only frame of a full bundle to a withheld device', async () => {
