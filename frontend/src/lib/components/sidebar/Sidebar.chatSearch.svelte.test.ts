@@ -54,6 +54,13 @@ vi.mock('$lib/stores/globalChatSingleton.svelte', async () => ({
   globalChannels: (await import('./globalChannelsStub')).globalChannelsStub(),
   globalNotifs: {},
 }));
+// The presence poll asks /api/presence at once now that nothing waits on /api/version (legacy sweep):
+// these cases are about the list, not the network, so the poll is a no-op like in the chat tests.
+vi.mock('$lib/stores/presenceStore', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$lib/stores/presenceStore')>()),
+  watchUsers: () => {},
+  unwatchUsers: () => {},
+}));
 vi.mock('$lib/components/shared/Avatar.svelte', () => ({ default: () => {} }));
 
 import { flushSync, mount, unmount } from 'svelte';

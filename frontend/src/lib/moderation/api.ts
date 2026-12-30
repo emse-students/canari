@@ -371,8 +371,6 @@ export interface ModerationJournalRow {
   actorName: string | null;
   targetUserId: string | null;
   targetUserName: string | null;
-  /** The stored reason string - LEGACY: builds before 1.9.0 draw it as text ([legacy-compatibility](docs/wiki/legacy-compatibility.md)). */
-  reason: string | null;
   /** The reason as the server split it: a reason-list code and the moderator's words. */
   reasonParts: { code: string | null; note: string | null } | null;
   createdAt: string;

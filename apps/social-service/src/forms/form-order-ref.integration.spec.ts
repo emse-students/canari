@@ -152,6 +152,7 @@ maybe('one Lydia order_ref per request of a form answer, against PostgreSQL', ()
     const form = await repo.save(
       repo.create({
         ownerId: 'owner',
+        respondentFields: [], // these cases are about seats and money, not the account join
         title: 'Gala',
         basePrice: 1200,
         currency: 'eur',

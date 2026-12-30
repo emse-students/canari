@@ -69,9 +69,7 @@ import {
   AGENDA_SELECTION_FORBIDDEN,
   agendaSubscriptionToken,
   assertAgendaSigningKey,
-  legacyAgendaLinkShape,
   selectionWithinSpaces,
-  signAgendaSelection,
 } from './agenda-signature';
 import { Association } from './entities/association.entity';
 import { isForeignKeyViolation } from '../common/pg-errors';
@@ -4968,32 +4966,6 @@ export class AssociationsService {
         message: 'You can only subscribe to the agenda of your own campus and formations',
       });
     }
-  }
-
-  /**
-   * LEGACY (docs/wiki/legacy-compatibility.md): signs a selection for the store builds that still
-   * build `sig` links - a PAIR only (a campus AND a formation, with or without an association), the
-   * one shape a `sig` still serves anything for (`AssociationsController.legacySelectionRead`). Any
-   * other shape is the typed 403 `AGENDA_SELECTION_FORBIDDEN` the old modal already shows: minting a
-   * link that would serve nothing, silently, is worse than a refusal.
-   */
-  async signAgendaFeedSelection(
-    userId: string,
-    selection: SpaceSelection,
-    associationId: string | null
-  ): Promise<{ sig: string }> {
-    if (selection.campus === null || selection.formation === null) {
-      this.logger.warn(
-        `[AGENDA_SIG] refused a legacy signature for ${userId.slice(0, 8)}: not a pair (shape=${legacyAgendaLinkShape(selection)})`
-      );
-      throw new ForbiddenException({
-        statusCode: 403,
-        code: AGENDA_SELECTION_FORBIDDEN,
-        message: 'Update the app to subscribe to this agenda',
-      });
-    }
-    await this.assertAgendaSelectionAllowed(userId, selection, associationId);
-    return { sig: signAgendaSelection({ ...selection, associationId }) };
   }
 
   /**

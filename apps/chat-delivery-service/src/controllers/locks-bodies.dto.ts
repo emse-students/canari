@@ -17,8 +17,7 @@ export class AcquireAddLockBodyDto {
 }
 
 /**
- * `DELETE mls/add-lock`: group, device, the acquisition `token` (absent from a client that predates
- * it) and `owed: true` for a release owed from an earlier acquisition.
+ * `DELETE mls/add-lock`: group, device, the acquisition `token` (required) and `owed: true` for a release owed from an earlier acquisition.
  */
 @StrictBody()
 export class ReleaseAddLockBodyDto {

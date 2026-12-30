@@ -109,18 +109,15 @@ import {
   type SpaceSelection,
 } from './directory-query';
 import {
-  AGENDA_LEGACY_LINK_TAG,
   AGENDA_SUBSCRIPTION_REFUSED_TAG,
   EVENT_ICS_REFUSED_TAG,
   eventIcsSignatureMatches,
-  legacyAgendaLinkShape,
   DailySightings,
   logDigest,
   verifiedAgendaSubscriptionId,
   subscriptionNarrowing,
   withEventIcsSig,
   withOneEventIcsSig,
-  withoutAccountIds,
 } from './agenda-signature';
 import type { AgendaSubscriptionRow } from './associations.service';
 import { associationRefusal } from '../common/association-refusal-codes';
@@ -165,8 +162,6 @@ export const INSTITUTION_DELETE_ADMIN_ONLY = 'INSTITUTION_DELETE_ADMIN_ONLY';
 @Controller('associations')
 export class AssociationsController {
   private readonly logger = new Logger(AssociationsController.name);
-  /** The legacy agenda links already logged today by this process (`legacySelectionRead`). */
-  private readonly legacySightings = new DailySightings();
   /** The refused subscription tokens already logged today by this process (`subscriptionHolder`). */
   private readonly refusedSightings = new DailySightings();
 
@@ -442,8 +437,7 @@ export class AssociationsController {
    *
    * A subscription TOKEN is not read here (2026-11-14): only `feed.ics` takes one, so a token on this
    * route is a 400 `AGENDA_TOKEN_NOT_ALONE` and never a holder's agenda in JSON (which would carry
-   * account ids and per-event links that outlive a revocation). An anonymous read with a legacy
-   * `sig` follows `legacySelectionRead`.
+   * account ids and per-event links that outlive a revocation).
    */
   @Get('calendar/feed')
   async aggregatedCalendarFeed(
@@ -455,7 +449,6 @@ export class AssociationsController {
     @Headers('x-global-admin') ga?: string,
     @Query('campus') campus?: string,
     @Query('formation') formation?: string,
-    @Query('sig') sig?: string,
     @Query('token') token?: string,
     @Query('occurrences') occurrences?: string
   ) {
@@ -469,8 +462,7 @@ export class AssociationsController {
     }
     const selection = parseSpaceSelection({ campus, formation }, await this.grid.read());
     const signedIn = Boolean(userId?.trim());
-    assertAgendaAccess({ selection, associationId, sig, signedIn });
-    if (!signedIn && !this.legacySelectionRead(selection, sig)) return [];
+    assertAgendaAccess({ selection, associationId, signedIn });
     // includePending is opt-in (the PDF export does not set it -> validated events only).
     // Honoured only for users allowed to propose (any asso), BDE admins, or global admins.
     const include =
@@ -484,8 +476,7 @@ export class AssociationsController {
         occurrences: seriesModeOf(occurrences),
       })
     );
-    // A read with no holder (a legacy `sig` link) is answered the events and no account.
-    return signedIn ? events : withoutAccountIds(events);
+    return events;
   }
 
   /** Whether this reader's agenda may carry pending events: a proposer, a BDE admin, a global admin. */
@@ -563,26 +554,6 @@ export class AssociationsController {
   }
 
   /**
-   * A VERIFIED LEGACY `sig` READ (docs/wiki/legacy-compatibility.md): whether it serves anything. A
-   * `sig` names no holder, so it serves what EVERY reader who could hold it sees. A PAIR (campus AND
-   * formation, with or without an association) was signed only for readers of that space: served as
-   * before. Any other shape - a campus alone (signed for staff, who reach nothing through audience
-   * rules), a formation alone, an association alone (signed for anyone) - has a holder who sees
-   * nothing: it answers an EMPTY calendar, the link still resolving (owner's review, 2026-11-14).
-   * Each distinct link is logged ONCE per process per UTC day (`DailySightings`).
-   */
-  private legacySelectionRead(selection: SpaceSelection, sig: string | undefined): boolean {
-    const shape = legacyAgendaLinkShape(selection);
-    const link = logDigest(sig ?? '');
-    if (
-      this.legacySightings.firstToday(`${link}|${shape}`, new Date().toISOString().slice(0, 10))
-    ) {
-      this.logger.log(`${AGENDA_LEGACY_LINK_TAG} shape=${shape} link=${link}`);
-    }
-    return shape === 'pair';
-  }
-
-  /**
    * Returns the iCalendar document for the aggregated feed.
    * Suitable for "subscribe by URL" in Apple/Google Calendar - `from`/`to` are optional and
    * default to a rolling window (see `AssociationsService.defaultCalendarFeedRange`), since a
@@ -603,9 +574,8 @@ export class AssociationsController {
    * wrongly signed: a BODYLESS 403, logged `[AGENDA_SUBSCRIPTION_REFUSED]`. It is alone in its request:
    * with `sig`, a selection or an `eventId` it is a 400.
    *
-   * A `sig` selection link is the LEGACY shim (docs/wiki/legacy-compatibility.md,
-   * `legacySelectionRead`): a pair is served as before, any other shape an EMPTY calendar. It has no
-   * promo cutoff: it names no holder to cut at.
+   * An anonymous selection with no token and no `eventId` is refused (`assertAgendaAccess`): the
+   * `sig` selection link was removed 2026-12-29.
    */
   @Get('calendar/feed.ics')
   async aggregatedCalendarFeedIcs(
@@ -651,11 +621,7 @@ export class AssociationsController {
       }
     } else {
       // `.ics` is always anonymous: a calendar app sends no identity.
-      assertAgendaAccess({ selection, associationId, sig, signedIn: false });
-      if (!this.legacySelectionRead(selection, sig)) {
-        icsHeaders('public, max-age=120');
-        return buildAggregatedCalendarIcs([], { frontendBaseUrl });
-      }
+      assertAgendaAccess({ selection, associationId, signedIn: false });
     }
     const all = await this.service.listAggregatedCalendarFeed(from, to, associationId, {
       selection,
@@ -670,22 +636,6 @@ export class AssociationsController {
     const body = buildAggregatedCalendarIcs(rows, { frontendBaseUrl });
     icsHeaders('public, max-age=120');
     return body;
-  }
-
-  /**
-   * LEGACY (docs/wiki/legacy-compatibility.md): the signature a pre-2026-11-14 store build puts in its
-   * subscription URL (D40 amended 2026-10-06). Signed-in readers only, same bound and same 400 as
-   * `calendar/subscription`, and since 2026-11-14 a PAIR only (`signAgendaFeedSelection`). Removed
-   * with the `sig` branch of the feeds.
-   */
-  @UseGuards(NginxAuthGuard)
-  @Post('calendar/feed-signature')
-  async signCalendarFeedSelection(
-    @Headers('x-user-id') userId: string,
-    @Body() body: CalendarFeedSelectionBodyDto
-  ) {
-    const { selection, associationId } = await this.subscriptionSelection(body);
-    return this.service.signAgendaFeedSelection(userId, selection, associationId);
   }
 
   /**

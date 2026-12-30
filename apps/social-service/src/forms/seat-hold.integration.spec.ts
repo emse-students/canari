@@ -194,6 +194,7 @@ maybe('a capped form seat hold, against PostgreSQL (migration 186)', () => {
     const form = await repo.save(
       repo.create({
         ownerId: OWNER,
+        respondentFields: [], // these cases are about seats and money, not the account join
         title: 'Soiree SG',
         basePrice: 0,
         currency: 'eur',

@@ -13,7 +13,7 @@ import { testServiceEnvironment } from '$lib/mls-client/mlsServiceEnvironment.te
  *
  * It asks `GET` (the group's device keys and the revoked ones among them, intersected with the tree
  * HERE, so no tree travels) and the `POST` about the leaves outside those keys only; the whole tree
- * goes by `POST` to a server with no `GET` (`404`) or for a group it refuses to list (`413`)
+ * goes by `POST` for a group it refuses to list (`413`)
  * (weak-network audit 4.3). The server-side twin of the equivalence is
  * `members.controller.revoked-leaves.spec.ts`.
  */
@@ -251,46 +251,27 @@ describe('fetchRevokedLeaves - the GET', () => {
   });
 });
 
-describe('fetchRevokedLeaves - a server with no GET (legacy shim)', () => {
-  const oldServer = (call: Call) =>
-    call.method === 'GET'
-      ? new Response('', { status: 404 })
-      : json({ revoked: ['bob:phone-1', 'mallory:x', 7] });
+describe('fetchRevokedLeaves - the GET is the only first read', () => {
+  it('a 404 (no longer a server to humour) throws and sends no POST', async () => {
+    const { api: a, calls } = api(() => new Response('', { status: 404 }));
 
-  it('falls back to the POST, keeps only identities it sent, and does not ask the GET again', async () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-    try {
-      const { api: a, calls } = api(oldServer);
+    await expect(a.fetchRevokedLeaves('kg-1', ['bob:x'])).rejects.toThrow('404');
 
-      await expect(a.fetchRevokedLeaves('kg-1', ['bob:phone-1', 'bob:web-2'])).resolves.toEqual([
-        'bob:phone-1',
-      ]);
-      await a.fetchRevokedLeaves('kg-2', ['bob:phone-1']);
-
-      expect(calls.map((c) => c.method)).toEqual(['GET', 'POST', 'POST']);
-      expect(warn).toHaveBeenCalledTimes(1);
-      expect(String(warn.mock.calls[0][0])).toContain('[LEGACY]');
-    } finally {
-      warn.mockRestore();
-    }
+    expect(calls.map((c) => c.method)).toEqual(['GET']);
   });
 
-  it('chunks the POST at the server cap rather than learning it by being refused', async () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-    try {
-      const ids = Array.from({ length: REVOKED_LEAVES_MAX_IDENTITIES + 1 }, (_, i) => `u:${i}`);
-      const { api: a, calls } = api((c) =>
-        c.method === 'GET' ? new Response('', { status: 404 }) : json({ revoked: [] })
-      );
+  it('chunks the POST of a group too large to list at the server cap', async () => {
+    const ids = Array.from({ length: REVOKED_LEAVES_MAX_IDENTITIES + 1 }, (_, i) => `u:${i}`);
+    const { api: a, calls } = api((c) =>
+      c.method === 'GET' ? new Response('', { status: 413 }) : json({ revoked: [] })
+    );
 
-      await a.fetchRevokedLeaves('kg-1', ids);
+    await a.fetchRevokedLeaves('kg-1', ids);
 
-      expect(
-        calls.filter((c) => c.method === 'POST').map((c) => c.body?.identities.length)
-      ).toEqual([REVOKED_LEAVES_MAX_IDENTITIES, 1]);
-    } finally {
-      warn.mockRestore();
-    }
+    expect(calls.filter((c) => c.method === 'POST').map((c) => c.body?.identities.length)).toEqual([
+      REVOKED_LEAVES_MAX_IDENTITIES,
+      1,
+    ]);
   });
 
   it('a 403 (the guard: NOT_A_MEMBER) throws, sends no POST and leaves the GET in use', async () => {
@@ -299,7 +280,7 @@ describe('fetchRevokedLeaves - a server with no GET (legacy shim)', () => {
     await expect(a.fetchRevokedLeaves('kg-1', ['bob:x'])).rejects.toThrow('403');
     await expect(a.fetchRevokedLeaves('kg-2', ['bob:x'])).rejects.toThrow('403');
 
-    // Never a POST, and the flag stays unset: the second group asked the GET again.
+    // Never a POST: the second group asked the GET again.
     expect(calls.map((c) => c.method)).toEqual(['GET', 'GET']);
   });
 });

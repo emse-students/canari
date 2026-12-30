@@ -74,6 +74,7 @@
   } from '$lib/directory/viewPreference';
   import {
     activeFilterCount,
+    directoryPromoYears,
     emptyFilters,
     filterIssues,
     hasCriteria,
@@ -87,9 +88,6 @@
   /** What "load on until the letter shows up" asks per page: the most the server answers. */
   const JUMP_PAGE_SIZE = 50;
   const SUGGESTION_SIZE = 12;
-  /** The promo menu: the next classes down to 1980, newest first. */
-  const PROMO_FIRST_YEAR = 1980;
-  const PROMO_YEARS_AHEAD = 5;
 
   /**
    * What the last SUBMITTED search used; the chips and "load more" follow it. The search field
@@ -138,10 +136,10 @@
   ]);
   const promoOptions = $derived<PickerOption[]>([
     { value: '', label: m.directory_filter_any() },
-    ...Array.from(
-      { length: new Date().getFullYear() + PROMO_YEARS_AHEAD - PROMO_FIRST_YEAR + 1 },
-      (_, i) => String(new Date().getFullYear() + PROMO_YEARS_AHEAD - i)
-    ).map((year) => ({ value: year, label: m.directory_user_promo({ year: Number(year) }) })),
+    ...directoryPromoYears().map((year) => ({
+      value: String(year),
+      label: m.directory_user_promo({ year }),
+    })),
   ]);
   const formationOptions = $derived<PickerOption[]>([
     { value: '', label: m.directory_filter_any() },
