@@ -6,7 +6,7 @@ The switch was removed on 2026-12-27 ([admin-platform-redesign](../frontend/admi
 in production (set 2026-12-14, never changed, four stables since), so a group call is always open on the mesh. Nothing reads or
 writes the column. It stays in the database, UNMAPPED by the entity since stage one (`platform-config-group-calls-unmapped.spec.ts`, no longer seeded): a drop
 shipped while an image still maps it would answer 500 on every `platform_config` statement (`migration-drop-column.test.mjs`). `GET /api/version` keeps publishing `calls.groupMode` as the constant `mesh`
-([legacy-compatibility](../legacy-compatibility.md#the-group-calls-field-of-apiversion-published-as-a-constant-2026-12-27)).
+([legacy-compatibility](../legacy-compatibility.md#entries-1124-retires-the-floor-raise-of-both-estates-2026-12-29)).
 
 **Condition:** stage one (the unmapping, BUILT 2026-12-28) ships in a stable first: `v1.12.4` still maps the column, so the next stable
 carries it. The drop is built only once that stable is `prod-released` (`migration-drop-column.test.mjs` is red before), and its held
@@ -23,3 +23,6 @@ approval line is merged BEFORE the release that carries the drop, which must not
    (production read 2026-12-27).
 4. In the migration's pull request: the CHECK predicate of `tools/dev-seed/seed.test.ts` removed, an integration step in `ci.yml` (model:
    `live-replays-mode-drop-migration.integration.spec.ts`), and this entry deleted.
+
+**Re-checked 2026-12-29:** `prod-released` is still `v1.12.4`, which maps the column (`platform-config.entity.ts`), so
+`migration-drop-column.test.mjs` would fail a drop today. Nothing here is buildable before the stable carrying stage one.

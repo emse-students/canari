@@ -8,7 +8,7 @@ import {
   knownAvatarVersion,
 } from '$lib/utils/avatarPresence';
 import { registerPerReaderCache } from '$lib/utils/sharedCache';
-import { avatarUrl } from '$lib/utils/avatarUrl';
+import { avatarUrl, isSignedAvatarUrl, nextAvatarTokenChange } from '$lib/utils/avatarUrl';
 
 /**
  * The Cache Storage bucket this module used to write, kept ONLY so it can be deleted.
@@ -151,13 +151,16 @@ export type AvatarDisplay =
   /** The server answered, and there is no image to show. Draw initials, ask nobody. */
   | { readonly kind: 'none' };
 
+/** True from the first unsigned 403 until the next adoption or sign-out: the one-warn-per-episode latch. */
+let unsignedEpisodeWarned = false;
+
 /**
  * Reads one avatar from the network, or from the HTTP cache when it is still fresh.
  *
  * Refcounting is deliberately NOT done here: this promise is shared between every caller that
  * asked for the same face while it was in flight, and each of them retains the result separately.
  */
-async function loadAvatar(userId: string): Promise<AvatarDisplay> {
+async function loadAvatar(userId: string, isRetry = false): Promise<AvatarDisplay> {
   // BUILT AT THE REQUEST, from the ONE helper: the URL carries the avatar token held right now, so a
   // token adopted while this face sat warm is the one the next load sends.
   const url = avatarUrl(userId, Date.now(), knownAvatarVersion(userId));
@@ -192,6 +195,38 @@ async function loadAvatar(userId: string): Promise<AvatarDisplay> {
         warnedUsers.add(userId);
         unavailableUsers.add(userId);
         return { kind: 'none' };
+      } else if (fetched.status === 403 && !isRetry && !isSignedAvatarUrl(url)) {
+        // NOT AN ANSWER ABOUT THE FACE: the request carried no token (cold start, or a token older
+        // than yesterday), and phase 2 refuses that. RETRY EXACTLY ONCE, ON THE EVENT THAT ADOPTS A
+        // TOKEN - never on a clock. TERMINATION: the retry is `isRetry`, which never retries again,
+        // and each adoption wakes a waiter once; a session that never adopts one keeps the
+        // initials and asks nobody (the promise stays pending, the in-flight map dedupes mounts).
+        // Said at warn: the primary path (a token before the first face) failed.
+        // ONE accusing warn per EPISODE (first unsigned 403 until the next adoption or sign-out),
+        // not per face: a list of 50 faces in the window would otherwise say 100 lines.
+        if (!unsignedEpisodeWarned) {
+          unsignedEpisodeWarned = true;
+          console.warn(
+            `[AvatarCache] 403 for ${who} while unsigned: faces wait for a token, then retry once each`
+          );
+        }
+        if (isSignedAvatarUrl(avatarUrl(userId))) {
+          Log.d('AvatarCache', `token adopted meanwhile: retrying ${who} once, signed`);
+          return loadAvatar(userId, true);
+        }
+        Log.d('AvatarCache', `403 for ${who} while unsigned: parked until a token is adopted`);
+        if (await nextAvatarTokenChange()) {
+          unsignedEpisodeWarned = false;
+          Log.d('AvatarCache', `token adopted: retrying ${who} once, signed`);
+          return loadAvatar(userId, true);
+        }
+        unsignedEpisodeWarned = false;
+        Log.d('AvatarCache', `token cleared while ${who} waited: no retry`);
+        return { kind: 'none' };
+      } else if (fetched.status === 403 && isRetry && !isSignedAvatarUrl(url)) {
+        // The retry was itself unsigned (the adopted token is too old to be sent): not a refused
+        // token, and never retried again.
+        console.warn(`[AvatarCache] 403 for ${who}: an unsigned retry was refused`);
       } else if (fetched.status === 403) {
         // A REFUSED TOKEN, not an answer about the photo: the server holds this session's avatar
         // token to be wrong or its session ended. Not remembered - the next load carries whatever

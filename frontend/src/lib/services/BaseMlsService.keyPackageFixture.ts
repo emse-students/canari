@@ -15,6 +15,7 @@ export const keyPackageWaitFields = () => ({
   keyPackageRoundInFlight: null as Promise<unknown> | null,
   keyPackageRoundsActive: 0,
   keyPackageRoundsSettled: 0,
+  ownPublishedAtSettle: null as number | null,
   lastKeyPackageRoundFailure: null as { settled: number; error: unknown } | null,
   deviceLimitRefusal: null as unknown,
   keyPackageRoundWaiters: [] as Array<(tornDown: boolean) => void>,

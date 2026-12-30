@@ -3594,3 +3594,31 @@ deleted because each records why an alternative was rejected, which is the part 
   later entry cancels - two mechanisms, both permanent, for a window that closes on its own.
   Re-open it only if the log's retention is ever extended far enough for "until eviction" to stop
   being an answer.
+
+## A `Keys differ` line now carries the inputs of both keys (2026-12-29)
+
+Owner web log `1.8.3`: `Keys differ` 96 times, 62 of them ending in `(identical stores)`. The reading of
+the code: the state key folds in the MUTATION state of each message (deleted, edit time, reactions), the
+digest diff compares ids (and prefixes of them), so two stores that differ only by a mutation read as
+different to the key and identical to the diff, and the mutation is never repaired by that exchange.
+This is a hypothesis, not a finding.
+
+Built: `summarizeStateKeyInputs` (`historyStateKey.ts`) counts what a key was folded from (messages,
+deleted, edited, reacted, standing and removed reactions, unentitled windows; counts only, never an id or
+a text), cached beside the key and returned WITH it (`cachedHistoryStateKeyWithInputs`), over the one selection the key itself folds (so counts and key cannot drift). The responder's `Keys differ` line states both keys and its own inputs;
+the asker's `[HISTORY_STATE] Sent` line states its own. Putting the two lines side by side names the
+differing input.
+
+**Not built, and why:** making the key a function of what the diff compares would stop repairing
+deletions and edits that ids alone do not show (the key was widened on purpose, see its doc comment).
+The choice is between carrying the mutation state in the digest diff (repairs them, costs a protocol
+change) and narrowing the key (silently loses them). Recommended: the diff, once a dev log shows which
+count differs. Check: the `Keys differ` line of an idle account is followed by an identical-stores result
+only when the two input lists are equal.
+
+## Settings links to the encryption guide (2026-12-29)
+
+Settings > About carries "Comprendre le chiffrement" (`/settings/chiffrement`), which renders
+`docs/user-guide/chiffrement-et-historique.md` the way the charter and "Ce que voit le serveur" are
+rendered: imported raw, French only (a translation would be a second text to keep in step), only the
+label and title through Paraglide. The guide still says nothing of history seals (owner, 2026-11-19).

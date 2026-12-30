@@ -12,8 +12,8 @@ image, worker, wrong-language redo) and [voice-transcription-native](../frontend
 and checked for the Android target, the Kotlin rules have a JVM suite, the web wiring is tested; the
 Kotlin class and the Swift file are compiled only by CI's Android and iOS builds.
 
-**Build for the readings:** an alpha built with `VOICE_TRANSCRIPTION_COMPILED = true`
-(`frontend/src/lib/features.ts`), because the action ships DARK. Dev answers 200 for each of the 8
+**The switch is ON from `1.12.5-alpha.3` (lead, 2026-12-30)**: `VOICE_TRANSCRIPTION_COMPILED = true`
+(`frontend/src/lib/features.ts`) so the alpha carries the action and the readings are taken on it; if one fails the lead flips it back before the stable. Dev answers 200 for each of the 8
 manifest files under `/transcription/v2/` (read 2026-12-23, HEAD).
 
 **Readings owed (the lead takes them the day the alpha is installed)**
@@ -29,5 +29,5 @@ manifest files under `/transcription/v2/` (read 2026-12-23, HEAD).
    transcribe in airplane mode; a language with no offline model refuses with the same sentence instead
    of working online. A recogniser that stops at the first pause is a slice, not a failure.
 
-**Then:** flip `VOICE_TRANSCRIPTION_COMPILED` to `true` (the lead's, one line) and delete this entry.
+**Then:** if the readings pass, delete this entry; if one fails, flip `VOICE_TRANSCRIPTION_COMPILED` back to `false` before the stable.
 The `triggerModelDownload` offer for an uninstalled pack is a later slice, decided after reading 3.

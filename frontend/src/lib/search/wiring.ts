@@ -217,7 +217,7 @@ export function wireUniversalSearch(opts: {
       agenda: (() => {
         let read: (() => Promise<AssociationCalendarFeedEvent[]>) | null = null;
         return (window: { from: string; to: string }) => {
-          read ??= once(() => listAggregatedCalendarFeed(window));
+          read ??= once(() => listAggregatedCalendarFeed({ ...window, occurrences: true }));
           return read();
         };
       })(),

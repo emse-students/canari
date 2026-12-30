@@ -304,7 +304,7 @@ maybe('role display names against PostgreSQL', () => {
       mod1: 'moderator',
       m1: 'member',
     });
-    const listed = await service.getWorkspaceBySlug(`w-${ws.slice(0, 8)}`, 'a1');
+    const listed = await service.getWorkspaceDetailById(ws, 'a1');
     expect(listed.roles.map((r) => r.name).sort((a, b) => a.localeCompare(b))).toEqual(
       ['Administrateur', 'Membre', 'Modérateur'].sort((a, b) => a.localeCompare(b))
     );
@@ -312,7 +312,7 @@ maybe('role display names against PostgreSQL', () => {
     expect(listed.roles.find((r) => r.id === ids.moderator)?.displayLabel).toBe('Bureau');
     // Standing is the permissions' alone.
     expect(listed.workspace.viewerCanManage).toBe(true);
-    const asMember = await service.getWorkspaceBySlug(`w-${ws.slice(0, 8)}`, 'm1');
+    const asMember = await service.getWorkspaceDetailById(ws, 'm1');
     expect(asMember.workspace.viewerCanManage).toBe(false);
   });
 

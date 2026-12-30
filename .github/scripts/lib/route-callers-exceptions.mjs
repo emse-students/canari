@@ -177,27 +177,11 @@ export const EXCEPTIONS = [
     reason: 'signs the subscription URL a store build older than the token link still asks for',
   },
   {
-    route: 'PUT /api/associations/read-grants/comments',
-    category: 'legacy-shim',
-    removal:
-      'the floor passes the stable that carries the retirement (docs/wiki/backlog.d/withheld-client-branches-removal.md)',
-    reason:
-      'answers 204 and ignores the retired "voit les commentaires" switch for admin sheets of builds before 2026-12-23',
-  },
-  {
     route: 'GET /api/posts/my-scheduled',
     category: 'legacy-shim',
     removal:
       'floor past the release carrying scheduled-to-edit AND a week with no [LEGACY] line on production (docs/wiki/legacy-compatibility.md)',
     reason: 'builds before the new editors strip read it',
-  },
-  {
-    route: 'GET /api/channels/workspaces/by-slug/:slug',
-    category: 'legacy-shim',
-    removal:
-      'floor past the stable carrying "a community is read by its id" (#5222, 2026-12-23; docs/wiki/legacy-compatibility.md, the community-by-slug entry)',
-    reason:
-      'builds up to the release before #5222 open a community by slug; the client now asks by id',
   },
   // --- built ahead of the screen that will call it (VSS referents on a PC, slice 4) ---
   ...[

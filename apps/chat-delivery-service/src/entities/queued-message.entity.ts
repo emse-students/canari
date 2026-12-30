@@ -16,7 +16,6 @@ import { QueuedPayload } from './queued-payload.entity';
  * WebSocket or retrieved via the polling endpoint.
  */
 @Entity('queued_message')
-@Index(['recipientId', 'deviceId'])
 // The pull's keyset: serves the filter `(createdAt, id) > (:t, :id)` and the order together (migration 225).
 @Index('IDX_queued_message_pull_keyset', ['recipientId', 'deviceId', 'createdAt', 'id'])
 // The commit gate's queue-epoch read: one group's frames of one device, in order (migration 242).

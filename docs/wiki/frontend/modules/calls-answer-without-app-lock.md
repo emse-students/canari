@@ -34,7 +34,7 @@ something the person holding the phone may answer.
   per-answer `/api/version` confirmation are gone, and so is `callAnswerUnlockModesAgree.test.ts`. The column is
   a dead column until its held drop ([backlog](../../backlog.d/drop-answer-unlock-checkpoint-skip-columns.md)).
   `/api/version` still publishes `callAnswerUnlock: { mode: 'on' }` as a constant for the clients that read it
-  ([legacy-compatibility](../../legacy-compatibility.md#the-call-answer-and-checkpoint-skip-fields-of-apiversion-published-as-constants-2026-12-26)).
+  ([legacy-compatibility](../../legacy-compatibility.md#entries-1124-retires-the-floor-raise-of-both-estates-2026-12-29)).
   A held answer therefore opens with no server round trip (nothing to confirm).
   An old key `canari.callAnswerUnlock.hint` may linger in a device's local storage; nothing reads it.
 - **Who may open the call-only session** - `decideCallAnswerUnlock` (`stores/callAnswerUnlock.svelte.ts`),

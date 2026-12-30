@@ -33,7 +33,12 @@ import { GroupMember } from '../entities/group-member.entity';
 import { MlsGroupInfo } from '../entities/mls-group-info.entity';
 import { HeaderAuthGuard } from '../guards/header-auth.guard';
 import { tombstoneGroups, tombstoneGroupsIf, totalGroupOwnedRows } from '../utils/group-purge';
-import { queueAvatarRelease, uploadedByCaller } from '../utils/group-avatar-media';
+import {
+  pinGroupAvatar,
+  queueAvatarRelease,
+  releaseAvatarPin,
+  writeGroupImageBounded,
+} from '../utils/group-avatar-media';
 import {
   assertCallerActsOnGroup,
   isKeyDistributionGroup,
@@ -666,35 +671,58 @@ export class GroupsController {
     });
     // A picture is only ever a picture THE CALLER uploaded (or the one this group already shows):
     // an id is not a secret, and a group that stores someone else's image would later release it.
+    //
+    // RESERVE BEFORE THE WRITE: the pin is both that ownership check and a durable claim in
+    // media-service's index, so no delete is reserved or applied for the id until this call has
+    // written the row and released it. Nothing is healed afterwards: the gap does not exist.
     const isNewImage = mediaId !== null && mediaId !== previous?.imageMediaId;
+    const pinToken = isNewImage ? crypto.randomUUID() : null;
+    const pinStartedAt = performance.now();
     if (isNewImage) {
-      if (!headerUserId || !(await uploadedByCaller(headerUserId, mediaId))) {
+      if (!headerUserId || !(await pinGroupAvatar(headerUserId, mediaId, pinToken!))) {
         this.logger.warn(
           `[SET_GROUP_IMAGE] group=${safeGroupId} refused: ${mediaId} was not uploaded by the caller`
         );
         throw new ForbiddenException('That image is not yours to use');
       }
     }
-    await this.groupRepo.update({ id: safeGroupId }, { imageMediaId: mediaId });
+    try {
+      if (isNewImage) {
+        await writeGroupImageBounded(this.groupRepo.manager, safeGroupId, mediaId, pinStartedAt);
+      } else {
+        await this.groupRepo.update({ id: safeGroupId }, { imageMediaId: mediaId });
+      }
+    } catch (err) {
+      if (isNewImage) await this.releasePinQuietly(mediaId, pinToken!);
+      throw err;
+    }
     this.logger.log(`[SET_GROUP_IMAGE] group=${safeGroupId} mediaId=${mediaId ?? 'null'}`);
     if (isNewImage) {
-      // This service holds no lock the delete queue shares, so the order is WRITE, then CITE: the
-      // second citation clears any delete reservation taken between the first question and the
-      // write, or is refused because the object is gone - and then the write is taken back, so a
-      // group never keeps naming a picture that no longer exists. A citation that cannot be made
-      // takes the write back too (the 503 the client retries).
-      let cited = false;
+      // The row now names the id, so the pin is released. A pin that is not held means the object
+      // may be gone, so the write is taken back: a TOMBSTONE is the designed case (the uploader was
+      // erased mid-request, logged at info), a lost pin on a live object means a timeout bound
+      // broke (logged at error). A release that cannot be made takes the write back too (the 503
+      // the client retries); the pin it leaves is cleared by the reaper once it is long dead. A
+      // revert that fails is logged and never replaces the error being thrown.
+      const previousId = previous?.imageMediaId ?? null;
+      let outcome: 'held' | 'tombstoned' | 'lost';
       try {
-        cited = !!headerUserId && (await uploadedByCaller(headerUserId, mediaId));
+        outcome = await releaseAvatarPin(mediaId, pinToken!);
       } catch (err) {
-        await this.revertGroupImage(safeGroupId, mediaId, previous?.imageMediaId ?? null);
+        await this.revertQuietly(safeGroupId, mediaId, previousId);
         throw err;
       }
-      if (!cited) {
-        this.logger.warn(
-          `[SET_GROUP_IMAGE] group=${safeGroupId} ${mediaId} vanished before the write was cited, the change is taken back`
-        );
-        await this.revertGroupImage(safeGroupId, mediaId, previous?.imageMediaId ?? null);
+      if (outcome !== 'held') {
+        if (outcome === 'tombstoned') {
+          this.logger.log(
+            `[SET_GROUP_IMAGE] group=${safeGroupId} ${mediaId} was deleted before the write was released (an erasure), the change is taken back`
+          );
+        } else {
+          this.logger.error(
+            `[SET_GROUP_IMAGE] DEFECT group=${safeGroupId} the pin of ${mediaId} was gone from a live object before its writer released it (a timeout bound broke), the change is taken back`
+          );
+        }
+        await this.revertQuietly(safeGroupId, mediaId, previousId);
         throw new ForbiddenException('That image is not yours to use');
       }
     }
@@ -702,6 +730,36 @@ export class GroupsController {
     // service never deletes: the queue's drain reads every reference and decides.
     await queueAvatarRelease(previous?.imageMediaId, mediaId);
     return { status: 'updated', imageMediaId: mediaId };
+  }
+
+  /** Releases a pin on a path that already fails: a failure of the release is logged, not thrown. */
+  private async releasePinQuietly(mediaId: string, token: string): Promise<void> {
+    try {
+      await releaseAvatarPin(mediaId, token);
+    } catch (err) {
+      this.logger.error(
+        `[SET_GROUP_IMAGE] the pin of ${mediaId} could not be released, the reaper clears it: ${
+          err instanceof Error ? err.message : String(err)
+        }`
+      );
+    }
+  }
+
+  /** {@link revertGroupImage} on a path that already fails: its own failure is logged, not thrown. */
+  private async revertQuietly(
+    groupId: string,
+    written: string,
+    previous: string | null
+  ): Promise<void> {
+    try {
+      await this.revertGroupImage(groupId, written, previous);
+    } catch (err) {
+      this.logger.error(
+        `[SET_GROUP_IMAGE] group=${groupId} the revert of ${written} FAILED, the row still names it: ${
+          err instanceof Error ? err.message : String(err)
+        }`
+      );
+    }
   }
 
   /** Takes a group picture write back, only while the row still names the id this call wrote. */

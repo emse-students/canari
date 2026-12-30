@@ -33,3 +33,4 @@ A new record is a file here, linked from the page that applies it, with no `targ
 - [2026-12-25, a community's moderation journal: current moderators read it, 90 days](2026-12-25/community-moderation-journal-readers-and-retention.md).
 - [2026-12-24, an association can file a recurring event](2026-12-24/recurring-calendar-events.md).
 - [2026-12-24, a platform admin acts inside an association only once seated](2026-12-24/a-platform-admin-acts-in-an-association-only-once-seated.md).
+- 2026-12-29, four records: [the floor is raised to 1.12.4](2026-12-29/the-floor-is-raised-to-1-12-4.md), [the association push-mute erasure window](2026-12-29/association-push-mutes-erasure-window-is-accepted.md), [CanaQuiz question images](2026-12-29/canaquiz-question-images-are-a-public-media-of-the-author.md), [VSS cut-off history detection](2026-12-29/vss-the-depositor-detects-a-cut-off-dossier-history.md).
