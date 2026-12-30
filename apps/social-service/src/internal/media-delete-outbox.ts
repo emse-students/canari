@@ -490,7 +490,12 @@ export class MediaDeleteOutbox {
       const ids = group.map((r) => r.mediaId.toLowerCase());
       try {
         const { data } = await firstValueFrom(
-          this.http.post<{ reserved?: string[]; gone?: string[]; refused?: string[] }>(
+          this.http.post<{
+            reserved?: string[];
+            gone?: string[];
+            refused?: string[];
+            pinned?: string[];
+          }>(
             mediaUrl('media/internal/public-asset-reservation'),
             { action: 'reserve', mediaIds: ids, includeVault: vault, token },
             { headers: internalHeaders(), timeout: MEDIA_HTTP_TIMEOUT_MS }
@@ -499,6 +504,7 @@ export class MediaDeleteOutbox {
         const gone = new Set(data?.gone ?? []);
         const refused = new Set(data?.refused ?? []);
         const got = new Set(data?.reserved ?? []);
+        const pinned = new Set(data?.pinned ?? []);
         for (const row of group) {
           const id = row.mediaId.toLowerCase();
           if (got.has(id)) {
@@ -515,6 +521,11 @@ export class MediaDeleteOutbox {
               `[MEDIA_OUTBOX] ${id} (${row.reason}) refused by media-service (no entry, or not an image or vault document) - row dropped`
             );
             await tx.query(`DELETE FROM media_delete_outbox WHERE "mediaId" = $1`, [id]);
+          } else if (pinned.has(id)) {
+            // A writer is about to cite it (a group picture write in flight): not deleted now, and
+            // retried with the row's backoff - the pin is released once its row committed.
+            this.logger.log(`[MEDIA_OUTBOX] ${id} (${row.reason}) is pinned by a writer - retried`);
+            await this.recordFailure(tx, row, summary, 'pinned by a writer, retried');
           } else {
             await this.recordFailure(tx, row, summary, 'the reservation answer did not name it');
           }

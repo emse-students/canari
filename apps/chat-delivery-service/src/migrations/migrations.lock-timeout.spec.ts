@@ -26,6 +26,7 @@ describe('a migration that locks queued_message', () => {
     '035_queued_message_addressed.sql',
     '058_queued_message_delivery_ran.sql',
     '244_drop_queued_message_content.sql',
+    '247_drop_queued_message_recipient_device_index.sql',
   ])('%s sets a lock_timeout before it locks the table', (name) => {
     const sql = read(name);
     const timeout = sql.search(/^\s*SET\s+lock_timeout\s*=\s*'\d+s'\s*;/im);

@@ -21,6 +21,11 @@ vi.mock('$lib/profile/api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('$lib/profile/api')>()),
   searchDirectory: directory,
 }));
+const feed = vi.hoisted(() => vi.fn(async (_opts: unknown) => [] as unknown[]));
+vi.mock('$lib/associations/api', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$lib/associations/api')>()),
+  listAggregatedCalendarFeed: feed,
+}));
 vi.mock('$lib/users/blocks', () => ({ listBlockedUsers: blocks }));
 vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
 vi.mock('$app/paths', () => ({ resolve: (p: string) => p }));
@@ -78,6 +83,17 @@ describe('wireUniversalSearch reads the account when a section asks', () => {
     session.userId = 'u-2';
     await provider.search({ query: 'camille', limit: 3 });
     expect(readStored.mock.calls.every(([uid]) => uid === 'u-1')).toBe(true);
+    wiring.close();
+  });
+});
+
+describe('wireUniversalSearch events read', () => {
+  it('asks the agenda for SESSIONS, naming its mode (the server default is going away)', async () => {
+    const { wireUniversalSearch } = await import('./wiring');
+    const wiring = wireUniversalSearch({ onStoreChanged: () => {}, onOpenEvent: () => {} });
+    const events = wiring.providers.find((p) => p.section === 'events')!;
+    await events.search({ query: 'gala', limit: 3 });
+    expect(feed).toHaveBeenCalledWith(expect.objectContaining({ occurrences: true }));
     wiring.close();
   });
 });

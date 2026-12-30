@@ -19,7 +19,7 @@ import { refusalBody } from '../common/refusal-body';
 import { dropFeedPagesOfReader } from './follow-feed-cache';
 import { FOLLOW_ACCEPTED, FOLLOW_PENDING, type FollowStatus } from './follow-status';
 import type { FollowNoticeKind } from './entities/user-follow-notice.entity';
-import { resetBellOnNewFollowSql, resetLegacyMuteOnNewFollowSql } from './account-bells.service';
+import { resetBellOnNewFollowSql } from './account-bells.service';
 
 /** How a follows log line names an account: its first 8 characters, never a whole account id. */
 export const short = (id: string): string => id.slice(0, 8);
@@ -163,8 +163,7 @@ export class FollowsService {
          VALUES (gen_random_uuid(), $1, $2)
          ON CONFLICT DO NOTHING
          RETURNING "followerUserId" AS reader, "associationId" AS target
-       ), reset AS (${resetBellOnNewFollowSql('followed', 'association')} RETURNING b."userId"),
-       legacy AS (${resetLegacyMuteOnNewFollowSql('followed')})
+       ), reset AS (${resetBellOnNewFollowSql('followed', 'association')} RETURNING b."userId")
        SELECT (SELECT count(*) FROM followed)::int AS created,
               (SELECT count(*) FROM reset)::int AS reset`,
       [followerUserId, associationId]

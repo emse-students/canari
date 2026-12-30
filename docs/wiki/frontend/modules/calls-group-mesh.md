@@ -57,7 +57,7 @@ derives the same N keys; each device encrypts with its own and holds one receive
   was `mesh` in production from 2026-12-14 and was removed after four stables: a conversation of more than two admitted
   members is a group call on the mesh (`resolveGroupCallPath`, `utils/group-call-version.ts` for the caps and versions),
   `calls_mode = off` still closes every call first. `GET /api/version` publishes `calls.groupMode` as the constant `mesh`
-  for older clients ([legacy](../../legacy-compatibility.md#the-group-calls-field-of-apiversion-published-as-a-constant-2026-12-27)),
+  for older clients ([legacy](../../legacy-compatibility.md#entries-1124-retires-the-floor-raise-of-both-estates-2026-12-29)),
   `403 GROUP_CALLS_DISABLED` is no longer raised (the code stays in the refusal contract for old servers), and the dead column
   waits for [its held drop](../../backlog.d/drop-group-calls-mode-column.md).
 - **The seat cap is signed into the room token.** `initiate` takes `video`; a group call's binding holds

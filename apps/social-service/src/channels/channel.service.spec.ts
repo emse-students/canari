@@ -2795,8 +2795,8 @@ describe('ChannelService security hardening', () => {
     expect(Object.values(seen.params)).not.toContain('__proto__');
   });
 
-  /** Wires the repos so `getWorkspaceBySlug('team')` resolves against one workspace. */
-  function arrangeWorkspaceBySlug(
+  /** Wires the repos so `getWorkspaceDetailById('ws1')` resolves against one workspace. */
+  function arrangeWorkspaceDetail(
     repos: ReturnType<typeof makeService>,
     members: Array<{ userId: string; roleIds?: string[] }>,
     channels: Array<Partial<Channel>>
@@ -2807,9 +2807,9 @@ describe('ChannelService security hardening', () => {
     repos.channelRepo.find.mockResolvedValue(channels);
   }
 
-  it('getWorkspaceBySlug never returns a channel masterSecret', async () => {
+  it('getWorkspaceDetailById never returns a channel masterSecret', async () => {
     const repos = makeService();
-    arrangeWorkspaceBySlug(
+    arrangeWorkspaceDetail(
       repos,
       [{ userId: 'u1', roleIds: [] }],
       [
@@ -2823,7 +2823,7 @@ describe('ChannelService security hardening', () => {
       ]
     );
 
-    const result = await repos.service.getWorkspaceBySlug('team', 'u1');
+    const result = await repos.service.getWorkspaceDetailById('ws1', 'u1');
 
     // The projection is field by field, never the entity. `allowedUsers` is the private-channel
     // roster and stands here for every column the contract does not name: spreading the row is what
@@ -2846,24 +2846,18 @@ describe('ChannelService security hardening', () => {
     ]);
   });
 
-  it('getWorkspaceDetailById answers exactly what the slug read answers (slice E2d)', async () => {
+  it('getWorkspaceDetailById reads the workspace by its id, never by a slug (slice E2d)', async () => {
     const repos = makeService();
-    arrangeWorkspaceBySlug(
-      repos,
-      [{ userId: 'u1', roleIds: [] }],
-      [{ id: 'ch1', workspaceId: 'ws1', name: 'general', isPrivate: false, allowedUsers: ['u1'] }]
-    );
+    arrangeWorkspaceDetail(repos, [{ userId: 'u1', roleIds: [] }], []);
 
-    const bySlug = await repos.service.getWorkspaceBySlug('team', 'u1');
-    const byId = await repos.service.getWorkspaceDetailById('ws1', 'u1');
+    await repos.service.getWorkspaceDetailById('ws1', 'u1');
 
-    expect(byId).toEqual(bySlug);
     expect(repos.workspaceRepo.findOne).toHaveBeenLastCalledWith({ where: { id: 'ws1' } });
   });
 
-  it('getWorkspaceDetailById refuses a non-member and an unknown id like the slug read', async () => {
+  it('getWorkspaceDetailById refuses a non-member and an unknown id', async () => {
     const repos = makeService();
-    arrangeWorkspaceBySlug(repos, [{ userId: 'u1', roleIds: [] }], []);
+    arrangeWorkspaceDetail(repos, [{ userId: 'u1', roleIds: [] }], []);
     await expect(repos.service.getWorkspaceDetailById('ws1', 'intruder')).rejects.toBeInstanceOf(
       ForbiddenException
     );
@@ -2874,19 +2868,19 @@ describe('ChannelService security hardening', () => {
     );
   });
 
-  it('getWorkspaceBySlug refuses a caller who is not a member', async () => {
+  it('getWorkspaceDetailById refuses a caller who is not a member', async () => {
     const repos = makeService();
-    arrangeWorkspaceBySlug(repos, [{ userId: 'u1' }], []);
+    arrangeWorkspaceDetail(repos, [{ userId: 'u1' }], []);
 
-    // A slug is public knowledge - every invite preview hands one out.
-    await expect(repos.service.getWorkspaceBySlug('team', 'intruder')).rejects.toBeInstanceOf(
+    // An id is public knowledge - every invite preview hands one out.
+    await expect(repos.service.getWorkspaceDetailById('ws1', 'intruder')).rejects.toBeInstanceOf(
       ForbiddenException
     );
   });
 
-  it('getWorkspaceBySlug hides a private channel the member may not read', async () => {
+  it('getWorkspaceDetailById hides a private channel the member may not read', async () => {
     const repos = makeService();
-    arrangeWorkspaceBySlug(
+    arrangeWorkspaceDetail(
       repos,
       [{ userId: 'u1', roleIds: [] }],
       [
@@ -2903,7 +2897,7 @@ describe('ChannelService security hardening', () => {
     // canAccessChannel falls back to the MANAGE_WORKSPACE check for a private channel.
     repos.memberRepo.findOne.mockResolvedValue({ workspaceId: 'ws1', userId: 'u1', roleIds: [] });
 
-    const result = await repos.service.getWorkspaceBySlug('team', 'u1');
+    const result = await repos.service.getWorkspaceDetailById('ws1', 'u1');
 
     expect(result.channels.map((c) => c.name)).toEqual(['general']);
   });

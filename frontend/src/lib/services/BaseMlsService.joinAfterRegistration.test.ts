@@ -640,6 +640,9 @@ describe('a round that HANGS, an empty biometric key, a bounded re-read, and the
     // A published fact clears it: the next failure is news again.
     ctx.server.answer = PUBLISHED;
     await externalJoin(ctx, 'g');
+    // THE PUBLISHED ANSWER IS REMEMBERED UNTIL A KEY PACKAGE ROUND SETTLES (no re-read per join), so
+    // it takes a settled round to make the next read - and the next failure - happen at all.
+    ctx.keyPackageRoundsSettled += 1;
     ctx.server.answer = { kind: 'unanswered', detail: 'HTTP 502' };
     await externalJoin(ctx, 'g');
     expect(warn.mock.calls.flat().filter((m) => String(m).includes('not attempted:'))).toHaveLength(

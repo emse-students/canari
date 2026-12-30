@@ -4,6 +4,8 @@ vi.mock('$lib/services/TauriMlsService', () => ({ TauriMlsService: class {} }));
 vi.mock('$lib/services/WebMlsService', () => ({ WebMlsService: class {} }));
 
 import { BaseMlsService } from './BaseMlsService';
+import { KeyPackageLacksConversationKindError } from '$lib/mls-client/conversationKind';
+import type { ConversationKindReading } from '$lib/mls-client/conversationKind';
 import {
   DeviceTrustRefusedError,
   type DevicePin,
@@ -34,7 +36,11 @@ const proto = BaseMlsService.prototype as unknown as Proto;
 /** The intent the transaction hands its stage, which the platform records with the commit. */
 const INTENT = new Uint8Array([7]);
 
-function makeCtx(verdict: KeyPackageVerdict) {
+function makeCtx(
+  verdict: KeyPackageVerdict,
+  kind: ConversationKindReading = { state: 'absent' },
+  listsKind: (kp: Uint8Array) => boolean = () => true
+) {
   const staged = {
     commit: new Uint8Array([1]),
     welcome: new Uint8Array([2]),
@@ -44,6 +50,11 @@ function makeCtx(verdict: KeyPackageVerdict) {
   };
   return {
     vetKeyPackage: proto.vetKeyPackage,
+    refuseLegacyPackages: (proto as unknown as { refuseLegacyPackages: unknown })
+      .refuseLegacyPackages,
+    getConversationKind: vi.fn(async () => kind),
+    getGroupMemberIdentities: vi.fn(async () => [] as string[]),
+    keyPackageListsConversationKind: vi.fn(async (kp: Uint8Array) => listsKind(kp)),
     vetKeyPackageNative: vi.fn(async () => verdict),
     stageAddMembers: vi.fn(async () => staged),
     exportRatchetTree: vi.fn(async () => new Uint8Array([4])),
@@ -209,6 +220,11 @@ describe('BaseMlsService.replaceMember - one commit, vetted first', () => {
     const staged = { commit: new Uint8Array([1]), welcome: new Uint8Array([2]), groupInfo: null };
     return {
       vetKeyPackage: proto.vetKeyPackage,
+      refuseLegacyPackages: (proto as unknown as { refuseLegacyPackages: unknown })
+        .refuseLegacyPackages,
+      getConversationKind: vi.fn(async () => ({ state: 'absent' }) as ConversationKindReading),
+      getGroupMemberIdentities: vi.fn(async () => [] as string[]),
+      keyPackageListsConversationKind: vi.fn(async () => true),
       vetKeyPackageNative: vi.fn(async () => verdict),
       stageReplaceDevice: vi.fn(async () => staged),
       handOverDeviceEvents: vi.fn(async () => {}),
@@ -256,5 +272,124 @@ describe('BaseMlsService.replaceMember - one commit, vetted first', () => {
     // As every own Add: the device events this commit recorded go to the notices.
     expect(ctx.handOverDeviceEvents).toHaveBeenCalledWith('own add');
     info.mockRestore();
+  });
+});
+
+// THE TYPED REFUSAL OF A LEGACY KEYPACKAGE (backlog entry dm-marker-signed-in-the-group-context):
+// a MARKED conversation never admits a package lacking the marker's type, refused before anything is
+// staged and typed - and no unmarked group is made in its place. An unmarked group admits anything.
+describe('BaseMlsService - a legacy KeyPackage is refused by a marked conversation, typed', () => {
+  const direct: ConversationKindReading = { state: 'direct', users: ['alice', 'bob'] };
+  const legacy = new Uint8Array([0]);
+  const current = new Uint8Array([9]);
+  const lists = (kp: Uint8Array) => kp[0] === 9;
+  const warn = () => vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+  it('addMember refuses a legacy package for a marked group, staging nothing', async () => {
+    const w = warn();
+    const ctx = makeCtx('pinned', direct, lists);
+    const outcome = proto.addMember.call(ctx, 'g1', { ...device, keyPackage: legacy });
+    await expect(outcome).rejects.toBeInstanceOf(KeyPackageLacksConversationKindError);
+    await expect(outcome).rejects.toMatchObject({ userId: 'Bob', deviceId: 'web-1' });
+    expect(ctx.runCommitTransaction).not.toHaveBeenCalled();
+    expect(ctx.stageAddMembers).not.toHaveBeenCalled();
+    expect(w).toHaveBeenCalled();
+    w.mockRestore();
+  });
+
+  it('addMember admits a current package into a marked group', async () => {
+    const ctx = makeCtx('pinned', direct, lists);
+    await proto.addMember.call(ctx, 'g1', { ...device, keyPackage: current });
+    expect(ctx.stageAddMembers).toHaveBeenCalledTimes(1);
+  });
+
+  it('a legacy package is admitted by an UNMARKED group (absence is legacy, never "group")', async () => {
+    const ctx = makeCtx('pinned', { state: 'absent' }, lists);
+    await proto.addMember.call(ctx, 'g1', { ...device, keyPackage: legacy });
+    expect(ctx.stageAddMembers).toHaveBeenCalledTimes(1);
+    expect(ctx.keyPackageListsConversationKind).not.toHaveBeenCalled();
+  });
+
+  it('an unreadable marker is left to the engine, which judges the same rule', async () => {
+    const ctx = makeCtx('pinned', { state: 'unreadable' }, lists);
+    await expect(
+      proto.addMember.call(ctx, 'g1', { ...device, keyPackage: legacy })
+    ).rejects.toBeInstanceOf(KeyPackageLacksConversationKindError);
+  });
+
+  it('addMembersBulk refuses only when EVERY package lacks the type; a mix reaches the engine', async () => {
+    const w = warn();
+    const other = { keyPackage: current, userId: 'carol', deviceId: 'ios-2' };
+    const stale = { keyPackage: legacy, userId: 'Bob', deviceId: 'web-1' };
+
+    const all = makeCtx('pinned', direct, lists);
+    await expect(proto.addMembersBulk.call(all, 'g1', [stale, stale])).rejects.toBeInstanceOf(
+      KeyPackageLacksConversationKindError
+    );
+    expect(all.stageAddMembers).not.toHaveBeenCalled();
+
+    const mixed = makeCtx('pinned', direct, lists);
+    await proto.addMembersBulk.call(mixed, 'g1', [stale, other]);
+    expect(mixed.stageAddMembers).toHaveBeenCalledTimes(1);
+    w.mockRestore();
+  });
+
+  it('replaceMember refuses a legacy package for a marked group before the transaction', async () => {
+    const w = warn();
+    const replace = (
+      BaseMlsService.prototype as unknown as {
+        replaceMember: (
+          g: string,
+          d: { keyPackage: Uint8Array; userId: string; deviceId: string }
+        ) => Promise<unknown>;
+      }
+    ).replaceMember;
+    const runCommitTransaction = vi.fn();
+    const ctx = {
+      ...makeCtx('pinned', direct, lists),
+      runCommitTransaction,
+    };
+    await expect(replace.call(ctx, 'g1', { ...device, keyPackage: legacy })).rejects.toBeInstanceOf(
+      KeyPackageLacksConversationKindError
+    );
+    expect(runCommitTransaction).not.toHaveBeenCalled();
+    w.mockRestore();
+  });
+
+  it('an unreadable package counts as current: no refusal from the guard', async () => {
+    const w = warn();
+    const ctx = makeCtx('pinned', direct, lists);
+    ctx.keyPackageListsConversationKind = vi.fn(async () => {
+      throw new Error('boom');
+    });
+    await proto.addMember.call(ctx, 'g1', device);
+    expect(ctx.stageAddMembers).toHaveBeenCalledTimes(1);
+    expect(w).toHaveBeenCalled();
+    w.mockRestore();
+  });
+});
+
+describe('BaseMlsService - a device already seated in a marked conversation is never refused for its package', () => {
+  it('addMember reaches the engine (AlreadyMember) for a seated device with a legacy package', async () => {
+    const ctx = makeCtx('pinned', { state: 'direct', users: ['alice', 'bob'] }, () => false);
+    ctx.getGroupMemberIdentities = vi.fn(async () => ['bob:web-1']);
+    await proto.addMember.call(ctx, 'g1', {
+      ...device,
+      userId: 'Bob',
+      keyPackage: new Uint8Array([0]),
+    });
+    expect(ctx.stageAddMembers).toHaveBeenCalledTimes(1);
+  });
+
+  it('an unreadable tree leaves a seated device to the engine, with a warning, and judges the rest', async () => {
+    const w = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const ctx = makeCtx('pinned', { state: 'direct', users: ['alice', 'bob'] }, () => false);
+    ctx.getGroupMemberIdentities = vi.fn(async () => {
+      throw new Error('not held');
+    });
+    await expect(
+      proto.addMember.call(ctx, 'g1', { ...device, keyPackage: new Uint8Array([0]) })
+    ).rejects.toBeInstanceOf(KeyPackageLacksConversationKindError);
+    w.mockRestore();
   });
 });

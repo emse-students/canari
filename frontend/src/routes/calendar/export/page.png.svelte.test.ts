@@ -9,6 +9,8 @@ import { describe, it, expect, afterEach, vi } from 'vitest';
 import { flushSync, mount, tick, unmount } from 'svelte';
 import { m } from '$lib/paraglide/messages';
 
+const feed = vi.hoisted(() => vi.fn((_opts: unknown) => Promise.resolve([] as unknown[])));
+const profile = vi.hoisted(() => ({ value: null as unknown }));
 const exportCalendarMonth = vi.hoisted(() => vi.fn(() => Promise.resolve()));
 
 vi.mock('$app/state', () => ({
@@ -17,12 +19,17 @@ vi.mock('$app/state', () => ({
 vi.mock('$lib/stores/user', () => ({
   isGlobalAdmin: () => true,
   isAssociationSuperAdmin: () => false,
-  fetchMyProfile: () => Promise.resolve(null),
+  fetchMyProfile: () => Promise.resolve(profile.value),
 }));
 vi.mock('$lib/associations/api', async (orig) => ({
   ...(await orig<typeof import('$lib/associations/api')>()),
-  listAggregatedCalendarFeed: () => Promise.resolve([]),
+  listAggregatedCalendarFeed: feed,
   ensureAssociationSuperAdmin: () => Promise.resolve(true),
+}));
+vi.mock('$lib/calendar/agendaSelection', async (orig) => ({
+  ...(await orig<typeof import('$lib/calendar/agendaSelection')>()),
+  defaultAgendaSelection: (reader: unknown) =>
+    reader ? { campus: 'any-campus', formation: '' } : { campus: '', formation: '' },
 }));
 vi.mock('$lib/utils/calendarExport', async (orig) => ({
   ...(await orig<typeof import('$lib/utils/calendarExport')>()),
@@ -36,6 +43,8 @@ afterEach(() => {
   mounted.splice(0).forEach((f) => f());
   document.body.innerHTML = '';
   exportCalendarMonth.mockClear();
+  feed.mockClear();
+  profile.value = null;
 });
 
 async function render() {
@@ -60,6 +69,15 @@ describe('the agenda export offers a PNG next to the PDF', { timeout: 30_000 }, 
     expect(png?.getAttribute('aria-label')).toBe(m.calendar_export_download_png_btn());
     expect(png?.getAttribute('aria-label')).toContain(m.calendar_export_format_png());
     expect(png?.parentElement).toBe(pdf?.parentElement);
+  });
+
+  it('reads the month feed as SESSIONS, naming its mode', async () => {
+    profile.value = {};
+    await render();
+    expect(feed).toHaveBeenCalled();
+    expect(
+      feed.mock.calls.every(([o]) => (o as { occurrences?: boolean }).occurrences === true)
+    ).toBe(true);
   });
 
   it('calls the one export with the same month and options, the format alone differing', async () => {

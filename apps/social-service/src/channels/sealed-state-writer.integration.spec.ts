@@ -132,7 +132,6 @@ maybe('the sealed state writer against PostgreSQL', () => {
   afterAll(async () => {
     jest.restoreAllMocks();
     delete process.env.SEALED_STATE_WRITER_ENABLED;
-    delete process.env.SEALED_STATE_EVENT_ENABLED;
     if (ds?.isInitialized) await ds.destroy();
     if (!admin) return;
     await admin.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`);
@@ -141,7 +140,6 @@ maybe('the sealed state writer against PostgreSQL', () => {
 
   beforeEach(async () => {
     process.env.SEALED_STATE_WRITER_ENABLED = 'true';
-    process.env.SEALED_STATE_EVENT_ENABLED = 'true';
     publish.mockClear();
     await q(`DELETE FROM sealed_state_records`);
     await q(`DELETE FROM channel_members`);
@@ -192,7 +190,6 @@ maybe('the sealed state writer against PostgreSQL', () => {
 
   it('is off by default: the PUT and the confirm answer 503 sealed_state_writer_off', async () => {
     delete process.env.SEALED_STATE_WRITER_ENABLED;
-    delete process.env.SEALED_STATE_EVENT_ENABLED;
     expect(await outcome(writer.put(ws, 'adm', body()))).toMatchObject({
       status: 503,
       code: 'sealed_state_writer_off',
@@ -484,14 +481,6 @@ maybe('the sealed state writer against PostgreSQL', () => {
       expect(
         [...publish.mock.calls[0][2]].sort((a: string, b: string) => a.localeCompare(b))
       ).toEqual(['adm', 'insider']);
-    });
-
-    it('announces nothing while the event switch is off', async () => {
-      // MUTATION: dropping the switch check publishes to apps that cannot route the frame.
-      delete process.env.SEALED_STATE_EVENT_ENABLED;
-      await writer.put(ws, 'adm', body({ counter: 1, sessionId: 'sA' }));
-      await writer.confirm(ws, 'adm', { kind: 'community', sessionId: 'sA' });
-      expect(publish).not.toHaveBeenCalled();
     });
 
     it('a stale or not-pending confirm publishes nothing', async () => {
