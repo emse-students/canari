@@ -137,12 +137,12 @@ Caches are per prefix (`TtlCache<string[]>(5000)`, shared by every caller since 
 the TTL is Google's `negativeCacheDuration` for a clean answer (30 min when absent), the shortest match
 `cacheDuration` for a listed one, and the short failure TTL for an unavailable Google. Failure modes are those
 of the old route: no key, a network error, a timeout or a 5xx is an empty list (fail open, WARN), a 401/403 is
-`refused` (ERROR, counted for the daily report), a 400 is ERROR and uncounted. Prefixes are never logged.
+`refused` (ERROR, counted for the daily report), a 400 is `refused` too (below). Prefixes are never logged.
 Nginx logs a POST with no query string, so nothing of a prefix reaches an access log. The warning dialog and
 its confirmation are unchanged. The route is behind `HeaderAuthGuard` and a per-user throttle (60 a minute),
 and only an ANSWER is cached per prefix: a 429, a 5xx, a refusal or a missing key is not "clean". A Google 400
 is counted as a refusal (`refused`, ERROR, in the daily `[SAFE_BROWSING] refusals=N`), because the prefixes
-are validated before the call, so a 400 can only mean our request shape is wrong.
+are validated before the call, so a 400 can only mean our request shape is wrong. **A refusal opens a 60-second window** (`noteFullHashRefusal`, `safe-browsing.ts`): the first logs the ERROR, and for the rest of the window every call answers `refused` WITHOUT calling Google or logging again, still counted in `refusalsSinceReport`, so a dead key costs one call and one line a minute per replica, not one per tap of every user. This is a RATE BOUND on a failing dependency, never a correctness clock: a wrong window means one more refused call, and the answer stays "no hashes" (fail open). The throttle and its limit are pinned by `throttle-keys.spec.ts`.
 
 **What this does and does not hide.** The service and Google receive no address, but a set of prefixes lets a
 holder of CANDIDATE addresses confirm that one of them was opened (hash it, compare). A hostile service can

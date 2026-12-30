@@ -12,6 +12,7 @@ import { PUSH_SECRET_USER, PushSecretGuard } from '../guards/push-secret.guard';
 import { PushSecretThrottlerGuard } from '../guards/push-secret-throttler.guard';
 import { PushController } from './push.controller';
 import { MessagingController } from './messaging.controller';
+import { SecurityController } from './security.controller';
 
 /**
  * NO ROUTE OF THIS SERVICE IS COUNTED ON THE STOCK `ThrottlerGuard` (weak-network audit, 2026-11-10).
@@ -108,6 +109,19 @@ describe('throttle keys', () => {
     [MessagingController, 'reportIntegrityFinding'],
   ] as const)('%p.%s counts per proven user, after the session guard', (controller, method) => {
     expect(guardsOf(controller, method)).toEqual([HeaderAuthGuard, UserThrottlerGuard]);
+  });
+
+  it('the link-safety hashes route is session-guarded and capped at 60 a minute per user', () => {
+    expect(guardsOf(SecurityController, 'getLinkSafetyHashes')).toEqual([
+      HeaderAuthGuard,
+      UserThrottlerGuard,
+    ]);
+    const handler = Object.getOwnPropertyDescriptor(
+      SecurityController.prototype,
+      'getLinkSafetyHashes'
+    )?.value as object;
+    expect(Reflect.getMetadata('THROTTLER:LIMITdefault', handler)).toBe(60);
+    expect(Reflect.getMetadata('THROTTLER:TTLdefault', handler)).toBe(60_000);
   });
 
   it.each([

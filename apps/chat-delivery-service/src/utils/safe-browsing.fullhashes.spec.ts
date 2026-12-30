@@ -1,5 +1,9 @@
 import { Logger } from '@nestjs/common';
-import { lookupFullHashes, takeSafeBrowsingRefusalCount } from './safe-browsing';
+import {
+  lookupFullHashes,
+  resetFullHashRefusalWindow,
+  takeSafeBrowsingRefusalCount,
+} from './safe-browsing';
 
 const FULL = 'ab'.repeat(32);
 const FULL_B64 = Buffer.from(FULL, 'hex').toString('base64');
@@ -12,6 +16,7 @@ describe('lookupFullHashes (partial-hash link safety)', () => {
   const originalKey = process.env.GOOGLE_SAFE_BROWSING_API_KEY;
 
   beforeEach(() => {
+    resetFullHashRefusalWindow();
     takeSafeBrowsingRefusalCount();
     jest.spyOn(Logger.prototype, 'debug').mockImplementation();
   });
@@ -106,6 +111,23 @@ describe('lookupFullHashes (partial-hash link safety)', () => {
     expect(String(errorSpy.mock.calls[0][0])).toContain('INVALID_ARGUMENT');
     // The daily report names it (`takeSafeBrowsingRefusalCount`), not a log nobody reads.
     expect(takeSafeBrowsingRefusalCount()).toBe(1);
+  });
+
+  it('a refusal silences Google and the repeat ERROR for a window, still counting', async () => {
+    process.env.GOOGLE_SAFE_BROWSING_API_KEY = 'test-key';
+    const errorSpy = jest.spyOn(Logger.prototype, 'error').mockImplementation();
+    const fetchSpy = jest
+      .spyOn(global, 'fetch')
+      .mockResolvedValue(fakeResponse(false, 403, { error: { status: 'PERMISSION_DENIED' } }));
+    for (let i = 0; i < 3; i += 1) {
+      expect((await lookupFullHashes(['abababab'])).kind).toBe('refused');
+    }
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(errorSpy).toHaveBeenCalledTimes(1);
+    expect(takeSafeBrowsingRefusalCount()).toBe(3);
+    resetFullHashRefusalWindow();
+    await lookupFullHashes(['abababab']);
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
   });
 
   it('fails open on a 5xx and on a network error, each logged', async () => {

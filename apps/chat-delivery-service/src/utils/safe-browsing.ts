@@ -57,6 +57,28 @@ interface ThreatMatchesResponse {
 
 let refusalsSinceReport = 0;
 
+/** How long one refusal on the full-hash route silences Google calls and the repeat ERROR line. */
+const FULL_HASH_REFUSAL_WINDOW_MS = 60 * 1000;
+/** End of the current refusal window on the full-hash route, 0 when none is open. */
+let fullHashRefusedUntil = 0;
+
+/** Test hook: closes the full-hash refusal window so one test cannot silence the next. */
+export function resetFullHashRefusalWindow(): void {
+  fullHashRefusedUntil = 0;
+}
+
+/**
+ * Records a refusal of the full-hash route and opens the window: the first one logs ERROR with
+ * Google's own words, the rest of the window only counts. A RATE BOUND on a failing dependency
+ * (every tap of every user would otherwise call a dead key and log a line each), never a
+ * correctness clock: a wrong window means one more refused call, and the answer stays "no hashes".
+ */
+function noteFullHashRefusal(message: string): void {
+  refusalsSinceReport += 1;
+  fullHashRefusedUntil = Date.now() + FULL_HASH_REFUSAL_WINDOW_MS;
+  logger.error(message);
+}
+
 /**
  * Returns the number of configuration refusals since the last call and resets it. The daily report
  * reads it, so a dead check is found the day it dies rather than by reading logs.
@@ -210,6 +232,12 @@ function durationMs(text: string | undefined, fallbackMs: number): number {
  */
 export async function lookupFullHashes(prefixesHex: string[]): Promise<FullHashesVerdict> {
   logger.debug(`[SAFE_BROWSING] full-hash lookup of ${prefixesHex.length} prefix(es)`);
+  if (Date.now() < fullHashRefusedUntil) {
+    // Inside a refusal window: no call to Google, no second ERROR, but still counted for the daily report.
+    refusalsSinceReport += 1;
+    logger.debug('[SAFE_BROWSING] full-hash lookup skipped: inside a refusal window');
+    return { hashes: [], cacheTtlMs: FAILURE_TTL_MS, kind: 'refused' };
+  }
   const apiKey = process.env.GOOGLE_SAFE_BROWSING_API_KEY?.trim();
   if (!apiKey) {
     return { hashes: [], cacheTtlMs: FAILURE_TTL_MS, kind: 'unconfigured' };
@@ -243,8 +271,7 @@ export async function lookupFullHashes(prefixesHex: string[]): Promise<FullHashe
 
     if (CONFIGURATION_REFUSAL_STATUSES.has(res.status)) {
       const google = await readGoogleError(res);
-      refusalsSinceReport += 1;
-      logger.error(
+      noteFullHashRefusal(
         `[SAFE_BROWSING] configuration refused: http=${res.status} status=${google.status} message=${google.message}`
       );
       return { hashes: [], cacheTtlMs: REFUSAL_TTL_MS, kind: 'refused' };
@@ -257,8 +284,7 @@ export async function lookupFullHashes(prefixesHex: string[]): Promise<FullHashe
       // it fails open, so it is counted for the daily report like a configuration refusal. Not cached
       // for an hour: the shape may be fixed by the next deploy.
       const google = await readGoogleError(res);
-      refusalsSinceReport += 1;
-      logger.error(
+      noteFullHashRefusal(
         `[SAFE_BROWSING] full-hash request rejected (our shape is wrong): http=400 status=${google.status} message=${google.message}`
       );
       return { hashes: [], cacheTtlMs: FAILURE_TTL_MS, kind: 'refused' };
