@@ -217,3 +217,10 @@ apps/social-service/src/migrations/264_drop_dead_association_objects.sql 9a340a9
 # was fixed and re-read in this file. It runs on dev through the next pre-release, with its backup, before
 # any stable ships it. Any edit holds it again.
 apps/social-service/src/migrations/263_retention_expires_at_backfill.sql fc8d12bc7927c35a05f5cddc653cce137df808f23696b4c70b65ec408a5de803
+# 265: event_client_ids (the offline event create's durable idempotence claim). A new table and two
+# triggers, no backfill, no row rewritten, lock_timeout set before the first lock; held only by its
+# marker. Approved by the lead under the owner's 2026-11-03 delegation, after an adversarial review
+# (2026-12-30: migration clean on a populated table; the review's nits were fixed in the service code,
+# not in this file). It runs on dev through the next pre-release, with its backup, before any stable
+# ships it. Any edit holds it again.
+apps/social-service/src/migrations/265_event_client_ids.sql 29f29c4256bb17e7fff4e2d04b234557b5b336d9b567fa20d3d570e50c6c5b43
