@@ -21,6 +21,12 @@ import { dismissToast, toastStore } from '$lib/stores/toast.svelte';
 import { m } from '$lib/paraglide/messages';
 import { rotationFailureCount } from '$lib/mls-client/identityRotationFailures';
 import { pageServiceEnvironment } from '$lib/mls-client/pageServiceEnvironment';
+import {
+  STATE_LEDGER,
+  hydrateStateLedgers,
+  resetStateLedgersForTests,
+  takeStagedStateLedgers,
+} from '$lib/mls-client/stateLedgers';
 
 /**
  * Guards the recovery from a server-side revocation.
@@ -147,6 +153,42 @@ describe('BaseMlsService.generateKeyPackage on a revoked device', () => {
     expect(ctx.persistCheckpoint).toHaveBeenCalledWith({ endsDocumentOnRefusal: true });
     expect(ctx.deleteDevice).toHaveBeenCalledWith('u', 'd-revoked', 'retired');
     expect(impl).toHaveBeenCalledTimes(2);
+  });
+
+  /**
+   * THE ACK-OWED IDS BELONG TO THE ABANDONED DEVICE'S QUEUE: another device id never receives those
+   * frames, so a rotation that carried them into the new identity's state would ack ids that are not
+   * its own (a no-op at best, a wrong ack at worst). The seen marks describe frames the ACCOUNT has
+   * read and are carried; the in-memory owed sets are dropped with the ledger.
+   */
+  it('a rotation does not carry ack-owed into the new identity state, and carries the seen marks', async () => {
+    resetStateLedgersForTests();
+    hydrateStateLedgers('u', {
+      [STATE_LEDGER.ackOwed]: JSON.stringify(['q1', 'q2']),
+      [STATE_LEDGER.seen('g')]: JSON.stringify(['fp-read']),
+    });
+    const impl = vi
+      .fn()
+      .mockRejectedValueOnce(new DeviceRevokedError('d-revoked'))
+      .mockResolvedValueOnce(new Uint8Array([9]));
+    const handed: Array<Record<string, string | null> | undefined> = [];
+    const ctx = makeCtx({
+      generateKeyPackageImpl: impl,
+      appliedAwaitingAck: new Map([['q3', 1]]),
+      ackOwedFromState: new Set(['q1', 'q2']),
+      persistCheckpoint: vi.fn().mockImplementation(async () => {
+        handed.push(takeStagedStateLedgers('u'));
+      }),
+    });
+
+    await generateKeyPackage(ctx);
+
+    expect(handed).toHaveLength(1);
+    expect(handed[0]).not.toHaveProperty(STATE_LEDGER.ackOwed);
+    expect(handed[0]).toHaveProperty(STATE_LEDGER.seen('g'));
+    expect(ctx.appliedAwaitingAck.size).toBe(0);
+    expect(ctx.ackOwedFromState.size).toBe(0);
+    resetStateLedgersForTests();
   });
 
   it('retries exactly once - a second refusal is a server bug, not a rotation loop', async () => {
