@@ -473,12 +473,13 @@ Two shims keep a build below `1.12.6` working while the privacy change of 2026-1
    Google's Lookup API. A `1.12.6` client calls `POST /api/mls/link-safety/hashes` and never this route.
    **Removal condition:** `minClientVersion` at or past `1.12.6`, read from `GET /api/version` on both estates;
    then delete the route, `checkSafeBrowsing`, `safeBrowsingCache`, their specs and the access-log redaction case.
-2. A text or reply with NO `link_preview` field draws its card by asking `GET /api/mls/link-preview` itself
-   (`LinkPreviewCard`, `sealed` absent). It also serves the feed's public posts, which are not end-to-end,
-   so only the CHAT use ends. **Removal condition:** the floor at `1.12.6` stops NEW messages without the
-   field, but a stored message from before keeps the card for as long as it exists: the chat use is kept
-   until the owner decides how old a message must be to lose its card (a date, not a floor - the sealed
-   preview cannot be made for a message already sent).
+2. A text or reply with NO `link_preview` field (a message from before, or from a build below `1.12.6`) draws
+   its card by asking `GET /api/mls/link-preview` itself (`LinkPreviewCard`, `sealed` absent). **Removal
+   condition (lead, under the owner's 2026-12-29 "remove everything old"): `minClientVersion` past `1.12.6`**,
+   planned with the `1.12.7` stable (2027-01-16); no date-based rule. Then a chat message with no preview field
+   draws the BARE HOST card with no fetch: `MessageBubble` passes `{ url }` when the envelope carries no field,
+   and the chat reader branch of `LinkPreviewCard` goes. The route itself stays (the sender's compose-time fetch
+   and the feed's public posts call it), so no route-callers exception is needed for it.
 
 ### The WebSocket query token (2026-12-26, refused once the floor covers tickets)
 

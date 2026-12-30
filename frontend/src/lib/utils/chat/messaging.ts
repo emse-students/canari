@@ -1,7 +1,7 @@
 import type { IMlsService } from '$lib/mlsService';
 import type { ChatMessage, Conversation } from '$lib/types';
 import type { OutboxEntry } from '$lib/db';
-import { resolveSenderLinkPreview } from '$lib/linkPreview/senderLinkPreview';
+import { sealedPreviewForSend } from '$lib/linkPreview/senderLinkPreview';
 import {
   cancelOutboxMessage,
   enqueueOutboxMessage,
@@ -1247,6 +1247,11 @@ export async function sendChatMessage(
 ): Promise<{ success: boolean; error?: string; echoed?: boolean; messageId?: string }> {
   const { userId, conversation, addMessageToChat } = deps;
 
+  // THE PREVIEW IS READ HERE, SYNCHRONOUSLY, before any await: the composer may clear the draft the
+  // moment it hands the text over. What the compose-time fetch finished is sealed; anything else is the
+  // bare "none made" marker. The send never waits for the network for a card.
+  const linkPreview = sealedPreviewForSend(text, deps.log);
+
   deps.log(
     `[SEND] sendChatMessage: contact=${JSON.stringify(contactName)} groupId="${conversation.id}" lifecycle=${conversation.lifecycle} chars=${text.length} reply=${!!replyingTo}`
   );
@@ -1268,11 +1273,6 @@ export async function sendChatMessage(
 
   // Reply preview (from the quoted message envelope), shared by the proto and the local echo.
   const replyToData = replyingTo ? quoteReference(replyingTo) : undefined;
-
-  // THE PREVIEW OF THE FIRST LINK IS MADE HERE, ONCE, and sealed into the message: no reader asks a
-  // server for it (owner, 2026-12-30). Bounded (`PREVIEW_BUDGET_MS`) and never fatal - a message whose
-  // card could not be made still goes, with the "none made" marker.
-  const linkPreview = await resolveSenderLinkPreview(text, deps.log);
 
   // Channels: the text is SHOWN at once, as a local echo the server's answer settles, and it is
   // queued durably in the unsent ledger, so neither a refusal nor a kill can make it vanish.

@@ -144,13 +144,17 @@ its confirmation are unchanged.
 ### Sender-side previews (owner, 2026-12-30)
 
 The Signal model: `GET /mls/link-preview` used to be called by EVERY reader of a message, so the service
-learned who looked at which link. Now `sendChatMessage` calls `resolveSenderLinkPreview`
-(`frontend/src/lib/linkPreview/senderLinkPreview.ts`) before queueing a text or reply with an external link
-(not a GIF, not an in-app link): one relay call for the page, one through the image relay for the cover,
+learned who looked at which link. Now the SENDER's device makes it while the person types: `ChatComposer` tells
+`notifyComposeText` (`frontend/src/lib/linkPreview/senderLinkPreview.ts`) about every change, which after a
+`COMPOSE_DEBOUNCE_MS` rest fetches the draft's first external link (the latest link wins, a superseded fetch is
+aborted; not a GIF, not an in-app link): one relay call for the page, one through the image relay for the cover,
 which is re-encoded to 640 px (`compressImage`, metadata cleaned) and uploaded as an ordinary encrypted
 `ephemeral` attachment. Title, description, site name and the cover's `MediaRef` (key included) travel in
 `TextMsg.link_preview` / `ReplyMsg.link_preview` (field 3, `LinkPreviewMsg`), inside the MLS or community
-payload. The wait is bounded by `PREVIEW_BUDGET_MS` (6 s) and is never fatal.
+payload. THE SEND NEVER WAITS FOR IT: `sendChatMessage` reads `sealedPreviewForSend` synchronously before its first
+await - a finished preview is sealed, anything else (pending, failed, a forward or a quick reply that had no
+compose box) is the bare `{ url }` marker. The fetch is bounded by `PREVIEW_BUDGET_MS` (6 s). A draft never sent
+leaves an `ephemeral` blob for the idle sweep.
 
 Three states are told apart on the wire: a preview (the card is drawn from the message, offline, with no
 request, not even a favicon); `url` alone (the sender could not make one: the bare host card, still no

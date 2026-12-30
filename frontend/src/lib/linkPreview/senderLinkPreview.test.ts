@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const apiFetchMock = vi.fn();
 vi.mock('$lib/utils/apiFetch', () => ({ apiFetch: (...a: unknown[]) => apiFetchMock(...a) }));
@@ -19,41 +19,64 @@ vi.mock('$lib/media', () => ({
   compressImage: (...a: unknown[]) => compressImage(...a),
 }));
 
-import { isPreviewable, resolveSenderLinkPreview } from './senderLinkPreview';
+import {
+  COMPOSE_DEBOUNCE_MS,
+  isPreviewable,
+  notifyComposeText,
+  resetComposePreviews,
+  sealedPreviewForSend,
+} from './senderLinkPreview';
 
 const log = vi.fn();
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+const settle = async () => {
+  for (let i = 0; i < 5; i += 1) await new Promise((r) => setImmediate(r));
+};
+
+/** Types `text`, lets it rest and lets the fetch finish. */
+async function compose(text: string) {
+  notifyComposeText(text, log);
+  vi.advanceTimersByTime(COMPOSE_DEBOUNCE_MS);
+  await settle();
+}
 
 beforeEach(() => {
   vi.clearAllMocks();
   vi.unstubAllGlobals();
+  resetComposePreviews();
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
 });
 
-describe('resolveSenderLinkPreview', () => {
-  it('makes nothing for a text with no link, and asks nobody', async () => {
-    expect(await resolveSenderLinkPreview('hello there', log)).toBeUndefined();
+afterEach(() => {
+  resetComposePreviews();
+  vi.useRealTimers();
+});
+
+describe('sealedPreviewForSend', () => {
+  it('has nothing for a text with no link, and asks nobody', async () => {
+    await compose('hello there');
+    expect(sealedPreviewForSend('hello there', log)).toBeUndefined();
     expect(apiFetchMock).not.toHaveBeenCalled();
   });
 
-  it('makes nothing for a GIF', async () => {
-    expect(
-      await resolveSenderLinkPreview('https://media.tenor.com/x/cat.gif', log)
-    ).toBeUndefined();
+  it('has nothing for a GIF', async () => {
+    await compose('https://media.tenor.com/x/cat.gif');
+    expect(sealedPreviewForSend('https://media.tenor.com/x/cat.gif', log)).toBeUndefined();
     expect(apiFetchMock).not.toHaveBeenCalled();
     expect(isPreviewable('https://media.tenor.com/x/cat.gif')).toBe(false);
   });
 
-  it('asks the relay once for the first link and seals the answer', async () => {
+  it('is the bare marker when no fetch was ever started', () => {
+    expect(sealedPreviewForSend('see https://example.com/a', log)).toEqual({
+      url: 'https://example.com/a',
+    });
+  });
+
+  it('seals the answer of the first link, asked once', async () => {
     apiFetchMock.mockResolvedValue(json({ title: 'T', description: 'D', siteName: 'S' }));
-    const preview = await resolveSenderLinkPreview(
-      'see https://example.com/a and https://b.example',
-      log
-    );
+    await compose('see https://example.com/a and https://b.example');
     expect(apiFetchMock).toHaveBeenCalledTimes(1);
-    expect(String(apiFetchMock.mock.calls[0][0])).toContain(
-      encodeURIComponent('https://example.com/a')
-    );
-    expect(preview).toEqual({
+    expect(sealedPreviewForSend('see https://example.com/a and https://b.example', log)).toEqual({
       url: 'https://example.com/a',
       title: 'T',
       description: 'D',
@@ -79,7 +102,7 @@ describe('resolveSenderLinkPreview', () => {
     };
     encryptAndUpload.mockResolvedValue(ref);
 
-    const preview = await resolveSenderLinkPreview('https://example.com/a', log);
+    await compose('https://example.com/a');
 
     expect(encryptAndUpload).toHaveBeenCalledWith(
       cover,
@@ -87,7 +110,7 @@ describe('resolveSenderLinkPreview', () => {
       { width: 640, height: 335 },
       'ephemeral'
     );
-    expect(preview?.image).toBe(ref);
+    expect(sealedPreviewForSend('https://example.com/a', log)?.image).toBe(ref);
   });
 
   it('goes without the cover when sealing it fails, and says so', async () => {
@@ -96,23 +119,34 @@ describe('resolveSenderLinkPreview', () => {
       'fetch',
       vi.fn(async () => new Response('', { status: 502 }))
     );
-    const preview = await resolveSenderLinkPreview('https://example.com/a', log);
-    expect(preview).toEqual({ url: 'https://example.com/a', title: 'T' });
+    await compose('https://example.com/a');
+    expect(sealedPreviewForSend('https://example.com/a', log)).toEqual({
+      url: 'https://example.com/a',
+      title: 'T',
+    });
     expect(log).toHaveBeenCalledWith(expect.stringContaining('cover refused'));
   });
 
-  it('answers the bare marker when the relay cannot read the page', async () => {
-    apiFetchMock.mockResolvedValue(json({}, 400));
-    expect(await resolveSenderLinkPreview('https://example.com/a', log)).toEqual({
+  it('is the bare marker when the relay cannot read the page, and when the network fails', async () => {
+    apiFetchMock.mockResolvedValueOnce(json({}, 400));
+    await compose('https://example.com/a');
+    expect(sealedPreviewForSend('https://example.com/a', log)).toEqual({
       url: 'https://example.com/a',
     });
     expect(log).toHaveBeenCalledWith(expect.stringContaining('none made'));
+
+    apiFetchMock.mockRejectedValue(new TypeError('Failed to fetch'));
+    await compose('https://example.com/b');
+    expect(sealedPreviewForSend('https://example.com/b', log)).toEqual({
+      url: 'https://example.com/b',
+    });
   });
 
-  it('never throws: a network failure is the bare marker', async () => {
-    apiFetchMock.mockRejectedValue(new TypeError('Failed to fetch'));
-    expect(await resolveSenderLinkPreview('https://example.com/a', log)).toEqual({
-      url: 'https://example.com/a',
+  it('never uses a preview made for another link', async () => {
+    apiFetchMock.mockResolvedValue(json({ title: 'A' }));
+    await compose('https://example.com/a');
+    expect(sealedPreviewForSend('https://example.com/other', log)).toEqual({
+      url: 'https://example.com/other',
     });
   });
 });

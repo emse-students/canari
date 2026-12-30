@@ -131,7 +131,7 @@
     if (!isNear) return;
     let cancelled = false;
 
-    // A SEALED PREVIEW IS READ, NOT FETCHED: the sender's device made it once (`resolveSenderLinkPreview`).
+    // A SEALED PREVIEW IS READ, NOT FETCHED: the sender's device made it once (`makePreview`, started at compose time).
     if (sealed && !isInAppHref(targetUrl)) {
       canariPreview = null;
       externalPreview = {

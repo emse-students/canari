@@ -1,5 +1,7 @@
 <script lang="ts">
   import { usesGlassChrome } from '$lib/mobile/glassChrome';
+  import { notifyComposeText } from '$lib/linkPreview/senderLinkPreview';
+  import { appendLog } from '$lib/utils/sessionLog';
   import { nativeGlassPiece } from '$lib/mobile/nativeGlassPiece.svelte';
   import EmojiText from '$lib/components/shared/EmojiText.svelte';
   import {
@@ -608,6 +610,8 @@
 
   function handleMessageChange(value: string) {
     onMessageChange(value);
+    // The preview of the draft's first link is fetched now, while the person types, so the send finds it ready.
+    notifyComposeText(value, appendLog);
     // Typing re-folds the edge controls, every time - see `controlsForcedOpen`. This is the single
     // funnel for a text change (`MentionComposerInput` fires it only when the text really moved,
     // and never mid-IME-composition), so it is the one place the rule has to hold.

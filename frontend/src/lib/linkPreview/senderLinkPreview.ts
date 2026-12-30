@@ -2,8 +2,6 @@ import { apiFetch } from '$lib/utils/apiFetch';
 import { deliveryUrl } from '$lib/utils/apiUrl';
 import { extractFirstUrl, isGifUrl } from '$lib/utils/chat/messageDisplay';
 import { isInAppHref } from '$lib/utils/publicAppUrl';
-import { compressImage, MediaService } from '$lib/media';
-import { getToken } from '$lib/stores/auth';
 import { proxiedPreviewImageUrl } from '$lib/utils/previewImageProxy';
 import { ensurePreviewTicket } from '$lib/utils/previewTicket.svelte';
 import type { LinkPreviewRef } from './linkPreviewRef';
@@ -19,8 +17,13 @@ import type { LinkPreviewRef } from './linkPreviewRef';
  * fetches nothing and draws the card offline.
  *
  * A preview the sender could not make is `{ url }` alone - "none made" - and never absent: absent
- * means an old message, whose reader still fetches. The wait is BOUNDED: a slow site must not hold
- * a message back, and a message with a card that never came is still a message.
+ * means an old message, whose reader still fetches.
+ *
+ * THE SEND NEVER WAITS FOR THE NETWORK (the Signal way). The fetch starts at COMPOSE time, debounced
+ * on the first external link of the draft (`notifyComposeText`); the latest link wins and a superseded
+ * fetch is aborted. At send, `sealedPreviewForSend` takes whatever is ready, synchronously: a finished
+ * preview is sealed, anything else - still pending, failed, never started (a forward, a notification
+ * quick reply) - is the bare `{ url }` marker.
  */
 
 /** The whole resolution (page, then cover) may take this long before the message goes without one. */
@@ -58,6 +61,12 @@ async function sealedCover(
   log: (line: string) => void
 ): Promise<LinkPreviewRef['image']> {
   try {
+    // Loaded here, not at the top: the composer imports this module for every keystroke, and the media
+    // and session stacks are paid only by a draft that actually carries a link with a cover.
+    const [{ compressImage, MediaService }, { getToken }] = await Promise.all([
+      import('$lib/media'),
+      import('$lib/stores/auth'),
+    ]);
     await ensurePreviewTicket();
     const relayed = proxiedPreviewImageUrl(imageUrl);
     if (!relayed) {
@@ -102,27 +111,40 @@ function hostOf(url: string): string {
   }
 }
 
-/**
- * The preview of `text`'s first link, to seal into the message, or `undefined` when there is nothing
- * to preview (no link, a GIF, an in-app link) - in which case the message carries no field at all.
- * For a link whose page the relay could not read, `{ url }` alone: "none made".
- */
-export async function resolveSenderLinkPreview(
-  text: string,
-  log: (line: string) => void
-): Promise<LinkPreviewRef | undefined> {
-  const url = extractFirstUrl(text);
-  if (!url || !isPreviewable(url)) return undefined;
-  log(`[LINK_PREVIEW_SEND] resolving the preview of ${hostOf(url)}`);
+/** How long a typed link rests before its preview is fetched, so a half-typed address asks nobody. */
+export const COMPOSE_DEBOUNCE_MS = 600;
 
-  const abort = new AbortController();
-  const timer = setTimeout(() => abort.abort(), PREVIEW_BUDGET_MS);
+/** Finished previews kept for a send that follows the clearing of the composer. */
+const READY_KEPT = 5;
+
+interface ComposeEntry {
+  state: 'pending' | 'ready';
+  ref?: LinkPreviewRef;
+  abort: AbortController;
+}
+
+const entries = new Map<string, ComposeEntry>();
+let wantedUrl: string | null = null;
+let debounce: ReturnType<typeof setTimeout> | null = null;
+
+/** The first link of `text` a preview is made of, or null. */
+function previewableLink(text: string): string | null {
+  const url = extractFirstUrl(text);
+  return url && isPreviewable(url) ? url : null;
+}
+
+/** Makes the preview of one link: the relay for the page, then the sealed cover. Never throws. */
+async function makePreview(
+  url: string,
+  signal: AbortSignal,
+  log: (line: string) => void
+): Promise<LinkPreviewRef> {
+  log(`[LINK_PREVIEW_SEND] resolving the preview of ${hostOf(url)}`);
+  const budget = setTimeout(() => entryAbort(url), PREVIEW_BUDGET_MS);
   try {
     const res = await apiFetch(
       `${deliveryUrl()}/api/mls/link-preview?url=${encodeURIComponent(url)}`,
-      {
-        signal: abort.signal,
-      }
+      { signal }
     );
     if (!res.ok) {
       log(
@@ -131,7 +153,7 @@ export async function resolveSenderLinkPreview(
       return { url };
     }
     const page = (await res.json()) as RelayedPreview;
-    const image = page.image ? await sealedCover(page.image, abort.signal, log) : undefined;
+    const image = page.image ? await sealedCover(page.image, signal, log) : undefined;
     return {
       url,
       ...(page.title ? { title: page.title } : {}),
@@ -143,6 +165,85 @@ export async function resolveSenderLinkPreview(
     log(`[LINK_PREVIEW_SEND] preview not made (${String(error).slice(0, 120)}) - none made`);
     return { url };
   } finally {
-    clearTimeout(timer);
+    clearTimeout(budget);
   }
+}
+
+function entryAbort(url: string): void {
+  entries.get(url)?.abort.abort();
+}
+
+/** Keeps the newest finished previews only; a pending one is never evicted here. */
+function trimReady(): void {
+  const ready = [...entries].filter(([, e]) => e.state === 'ready');
+  for (const [url] of ready.slice(0, Math.max(0, ready.length - READY_KEPT))) entries.delete(url);
+}
+
+function startFetch(url: string, log: (line: string) => void): void {
+  const entry: ComposeEntry = { state: 'pending', abort: new AbortController() };
+  entries.set(url, entry);
+  void makePreview(url, entry.abort.signal, log).then((ref) => {
+    if (entry.abort.signal.aborted || entries.get(url) !== entry) {
+      // Superseded or timed out: nothing is kept, the send will use the bare marker.
+      if (entries.get(url) === entry) entries.delete(url);
+      return;
+    }
+    entry.state = 'ready';
+    entry.ref = ref;
+    trimReady();
+  });
+}
+
+/**
+ * Told by the composer on every change of the draft. Starts the preview of the draft's first external
+ * link after a rest of `COMPOSE_DEBOUNCE_MS`; the latest link wins, so a pending fetch for another
+ * link is aborted at once. A draft with no link (or an emptied composer) just cancels what is pending.
+ */
+export function notifyComposeText(text: string, log: (line: string) => void): void {
+  const url = previewableLink(text);
+  if (url === wantedUrl) return;
+  wantedUrl = url;
+  if (debounce) clearTimeout(debounce);
+  debounce = null;
+  for (const [other, entry] of entries) {
+    if (other !== url && entry.state === 'pending') {
+      log(`[LINK_PREVIEW_SEND] superseded, fetch of ${hostOf(other)} cancelled`);
+      entry.abort.abort();
+      entries.delete(other);
+    }
+  }
+  if (!url || entries.has(url)) return;
+  debounce = setTimeout(() => {
+    debounce = null;
+    if (wantedUrl === url && !entries.has(url)) startFetch(url, log);
+  }, COMPOSE_DEBOUNCE_MS);
+}
+
+/**
+ * The preview to seal into `text`, read SYNCHRONOUSLY - the send never awaits the network for it.
+ * No external link: `undefined` (the message carries no field at all). A finished preview of that
+ * link: it. Anything else - pending, failed, never started: the bare `{ url }` marker, "none made".
+ */
+export function sealedPreviewForSend(
+  text: string,
+  log: (line: string) => void
+): LinkPreviewRef | undefined {
+  const url = previewableLink(text);
+  if (!url) return undefined;
+  const entry = entries.get(url);
+  if (entry?.state === 'ready' && entry.ref) {
+    log(`[LINK_PREVIEW_SEND] sealing the ready preview of ${hostOf(url)}`);
+    return entry.ref;
+  }
+  log(`[LINK_PREVIEW_SEND] preview of ${hostOf(url)} not ready at send - bare marker`);
+  return { url };
+}
+
+/** Forgets everything (sign-out, tests). */
+export function resetComposePreviews(): void {
+  if (debounce) clearTimeout(debounce);
+  debounce = null;
+  for (const entry of entries.values()) entry.abort.abort();
+  entries.clear();
+  wantedUrl = null;
 }
