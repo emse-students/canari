@@ -4039,6 +4039,75 @@ export class ChannelService implements OnApplicationBootstrap {
   }
 
   /**
+   * Renames a community (owner, 2026-12-30: its administrators may), and tells every member. The
+   * SLUG stays: it is part of the invite links already handed out, and the sealed community record
+   * carries the current one.
+   *
+   * The name and the community's plaintext revision (`plainRevState`) move in ONE statement, and
+   * RETURNING hands the writer the name, the slug and the revision THIS write produced, read
+   * atomically with it (the same rule as {@link renameChannel}): the sealed record is written
+   * against that answer, never against a revision read afterwards, and the record of the old name
+   * falls behind the revision, so the plaintext stays the readers' authority until the new record
+   * is confirmed.
+   */
+  async renameWorkspace(workspaceId: string, actorUserId: string, newName: unknown) {
+    this.logger.debug(
+      `[WORKSPACE] rename workspace=${workspaceId.slice(0, 8)} by=${actorUserId.slice(0, 8)}`
+    );
+    const name = validateCommunityName(newName);
+    const workspace = await this.workspaceRepo.findOne({ where: { id: workspaceId } });
+    if (!workspace)
+      throw new NotFoundException(communityRefusal(WORKSPACE_NOT_FOUND, 'Workspace not found'));
+    const member = await this.memberRepo.findOne({ where: { workspaceId, userId: actorUserId } });
+    if (!member)
+      throw new ForbiddenException(
+        communityRefusal(NOT_A_COMMUNITY_MEMBER, 'Not a member of this workspace')
+      );
+    if (
+      !(await this.memberHasWorkspacePermission(
+        workspaceId,
+        actorUserId,
+        CHANNEL_PERMISSIONS.MANAGE_WORKSPACE
+      ))
+    ) {
+      throw new ForbiddenException(
+        permissionMissingRefusal(
+          CHANNEL_PERMISSIONS.MANAGE_WORKSPACE,
+          'Missing MANAGE_WORKSPACE permission'
+        )
+      );
+    }
+
+    const updated = await this.workspaceRepo
+      .createQueryBuilder()
+      .update(Workspace)
+      .set({ name, plainRevState: () => '"plainRevState" + 1' })
+      .where('id = :id', { id: workspaceId })
+      .returning('"name", "slug", "plainRevState"')
+      .execute();
+    const row = (updated.raw as { name: string; slug: string; plainRevState: string }[])[0];
+    if (!row) {
+      this.logger.warn(
+        `[WORKSPACE] rename NOT set, community gone since its read workspace=${workspaceId}`
+      );
+      throw new NotFoundException(communityRefusal(WORKSPACE_NOT_FOUND, 'Workspace not found'));
+    }
+    const plainRev = Number(row.plainRevState);
+    this.logger.log(
+      `[WORKSPACE] renamed workspace=${workspaceId} at plain revision ${plainRev} by=${actorUserId.slice(0, 8)}`
+    );
+
+    const workspaceMemberIds = await this.getWorkspaceMemberIds(workspaceId);
+    await this.redis.publishChannelEvent(
+      'workspace.updated',
+      { workspaceId, name: row.name },
+      workspaceMemberIds
+    );
+
+    return { success: true, workspaceId, name: row.name, slug: row.slug, plainRev };
+  }
+
+  /**
    * Sets what the community lets a newcomer read, and tells every member.
    *
    * **The server cannot enforce this and does not pretend to.** It holds no seed; the rule is

@@ -119,6 +119,12 @@ export class RenameChannelDto {
   name: string;
 }
 
+/** A community's new name; validated by the service (`validateCommunityName`). */
+export class RenameWorkspaceDto {
+  @IsOptional()
+  name: string;
+}
+
 /**
  * Who may post in a channel:
  * - `everyone`: any member with access (default).
