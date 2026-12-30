@@ -346,7 +346,7 @@ impl MlsManager {
                         group_epoch
                     );
                     return Err(MlsError::OpenMls(format!(
-                        "Process error: same-epoch refusal {:?} [msg_epoch={}, group_epoch={}]",
+                        "Process error: spent generation at a held epoch {:?} [msg_epoch={}, group_epoch={}]",
                         e, msg_epoch, group_epoch
                     )));
                 }

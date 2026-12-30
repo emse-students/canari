@@ -448,14 +448,15 @@ describe('a frame from an epoch whose secrets are gone', () => {
     expect(totals[0]).toContain('5 live delivery');
   });
 
-  it('marks a frame excused by a withheld window, so the archive replay does not walk it again', async () => {
+  it('does NOT mark a frame excused by a withheld window: the replay excuses it itself and the seen ledger keeps its room', async () => {
     const deps = withWindows([{ from: 0, until: 5000 }]);
     const h = handlerOf(deps);
     await h.frame(8);
 
+    expect(vi.mocked(reconcileGroup)).not.toHaveBeenCalled();
     expect(
       hasHistoryFrameBeenConsumed('user-a', groupId, frameFingerprint(new Uint8Array([8, 9, 7])))
-    ).toBe(true);
+    ).toBe(false);
   });
 
   /**

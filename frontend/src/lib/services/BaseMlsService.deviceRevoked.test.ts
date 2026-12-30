@@ -21,6 +21,7 @@ import { dismissToast, toastStore } from '$lib/stores/toast.svelte';
 import { m } from '$lib/paraglide/messages';
 import { rotationFailureCount } from '$lib/mls-client/identityRotationFailures';
 import { pageServiceEnvironment } from '$lib/mls-client/pageServiceEnvironment';
+import { stageAckOwed } from '$lib/mls-client/ackOwedLedger';
 import {
   STATE_LEDGER,
   hydrateStateLedgers,
@@ -177,15 +178,22 @@ describe('BaseMlsService.generateKeyPackage on a revoked device', () => {
       appliedAwaitingAck: new Map([['q3', 1]]),
       ackOwedFromState: new Set(['q1', 'q2']),
       persistCheckpoint: vi.fn().mockImplementation(async () => {
+        // What the rotation itself staged, BEFORE the checkpoint's own staging (a mutation that
+        // carries the ledger shows here, since the production staging below would overwrite it).
+        handed.push(takeStagedStateLedgers('u'));
+        // Then what `stageCheckpointLedgers` adds in production: the owed sets, now empty, so a
+        // value still in the view is REMOVED (`null`), never rewritten.
+        stageAckOwed('u', [...ctx.ackOwedFromState, ...ctx.appliedAwaitingAck.keys()]);
         handed.push(takeStagedStateLedgers('u'));
       }),
     });
 
     await generateKeyPackage(ctx);
 
-    expect(handed).toHaveLength(1);
+    expect(handed).toHaveLength(2);
     expect(handed[0]).not.toHaveProperty(STATE_LEDGER.ackOwed);
     expect(handed[0]).toHaveProperty(STATE_LEDGER.seen('g'));
+    expect(handed[1]?.[STATE_LEDGER.ackOwed] ?? null).toBeNull();
     expect(ctx.appliedAwaitingAck.size).toBe(0);
     expect(ctx.ackOwedFromState.size).toBe(0);
     resetStateLedgersForTests();

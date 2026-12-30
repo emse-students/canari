@@ -1,5 +1,5 @@
 /**
- * The device's own withheld windows of a group, read ONCE for the lifetime of a drain.
+ * The device's own withheld windows of a group, read once per drain (twice only after a failed read).
  *
  * A re-joined device meets one past-epoch frame per historical message, and the drain applies them
  * one by one, so a read shared only while it is in flight (the previous design) shared nothing:
@@ -10,9 +10,10 @@
  * the lifetime is the drain's own and the other edge is the event that makes the answer stale.
  *
  * Outside a drain (no bulk-ingest window open) nothing is kept: a lone live frame reads afresh, and
- * only a read still in flight is shared. A read that failed (`null`) is kept for the drain as well,
- * so a server that cannot answer is asked once, not once per frame; those frames reconcile exactly
- * as they would have after their own failed read.
+ * only a read still in flight is shared. A read that failed (`null` or a rejection) is retried ONCE
+ * on the next frame and kept from its second failure, so a server that cannot answer is asked
+ * twice per drain, not once per frame; those frames reconcile exactly as they would have after
+ * their own failed read.
  */
 
 /** The shape a reader answers: the windows by member, or `null` when they could not be read. */
@@ -103,26 +104,23 @@ export function readOwnWindowsMemo<T>(
     // frame and a reconcile for want of an answer the server may give a moment later. The next
     // frame asks once more; a second failure is kept for the drain, so a server that is down is
     // asked twice, not once per frame. The read says its own failure (`cannotRead`).
-    void fresh.then(
-      (windows) => {
-        if (windows !== null) return;
-        const n = (failures.get(key) ?? 0) + 1;
-        failures.set(key, n);
-        if (n < 2 && kept.get(key) === fresh) {
-          kept.delete(key);
-          log(
-            `[MLS] ${groupId.slice(0, 8)}... own windows unreadable - the next frame asks once more`
-          );
-        } else {
-          log(
-            `[MLS] ${groupId.slice(0, 8)}... own windows unreadable twice - kept as unreadable for this drain`
-          );
-        }
-      },
-      () => {
-        if (kept.get(key) === fresh) kept.delete(key);
+    const failed = (): void => {
+      const n = (failures.get(key) ?? 0) + 1;
+      failures.set(key, n);
+      if (n < 2 && kept.get(key) === fresh) {
+        kept.delete(key);
+        log(
+          `[MLS] ${groupId.slice(0, 8)}... own windows unreadable - the next frame asks once more`
+        );
+      } else {
+        log(
+          `[MLS] ${groupId.slice(0, 8)}... own windows unreadable twice - kept as unreadable for this drain`
+        );
       }
-    );
+    };
+    void fresh.then((windows) => {
+      if (windows === null) failed();
+    }, failed);
   }
   return fresh;
 }

@@ -1538,15 +1538,6 @@ async function handleKnownGroup({
       `[MLS] Duplicate delivery for ${convoKey.slice(0, 8)}… - silent ACK (${reason}, already read by ${readBy}, frame ${fingerprint})`
     );
   };
-  /**
-   * A frame QUEUED INSIDE ONE OF THIS DEVICE'S OWN WITHHELD WINDOWS can never be read here and is no
-   * loss: marked, so the archive replay does not walk it again, fail on it and report it. ONLY this
-   * arm is marked: a genuine loss owes a reconcile that exists in memory alone, and its durable mark
-   * would stop the replay - the one thing that re-raises it in a later session - from ever seeing it.
-   */
-  const markNeverReadable = (): void => {
-    markHistoryFrameConsumed(userId, groupId, fingerprint, 'a frame excused by a withheld window');
-  };
 
   /**
    * A frame MLS will never decrypt here, whatever we do locally - and the two situations that
@@ -2155,7 +2146,10 @@ async function handleKnownGroup({
           log(
             `[MLS] Frame ${deliveryMeta?.queuedMessageId ?? 'without a queue id'} of ${convoKey.slice(0, 8)}… was queued at ${queuedAt}, inside this device's own withheld window - past epoch, not a loss, no reconciliation`
           );
-          markNeverReadable();
+          // NOT MARKED DURABLY (neither is a genuine loss): a durable fingerprint per excused frame
+          // would take the seen ledger's bounded room (5000 per group, one shared byte budget) and
+          // evict consumed marks of other frames, which later reads as a false loss. The archive
+          // replay excuses these frames itself, with one cached window read per walk.
           return true;
         }
       }

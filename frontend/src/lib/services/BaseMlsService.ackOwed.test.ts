@@ -214,10 +214,15 @@ describe('the ack-owed ledger', () => {
     );
     const value = encodeAckOwed(ids).value!;
     const bytes = 5 + 'ack-owed'.length + 5 + value.length;
-    expect(bytes).toBeLessThanOrEqual(ACK_OWED_MAX_BYTES);
-    expect(SEEN_LEDGERS_BYTE_BUDGET + ACK_OWED_MAX_BYTES + 64 * 1024).toBeLessThanOrEqual(
-      APP_LEDGERS_BYTE_BUDGET
-    );
+    // LITERALS, so a constant changed in one place cannot move the expectation with it:
+    // 1500 ids of 38 bytes (quotes included) + 1499 commas + 2 brackets = 58501, plus the two
+    // 5 byte headers and the 8 byte key.
+    expect(bytes).toBe(58_519);
+    expect(ACK_OWED_MAX_BYTES).toBe(61_440);
+    expect(SEEN_LEDGERS_BYTE_BUDGET).toBe(921_600);
+    expect(APP_LEDGERS_BYTE_BUDGET).toBe(1_048_576);
+    // 921 600 + 61 440 + 65 536 (the send ledger's counts and the format key) = 1 048 576.
+    expect(921_600 + 61_440 + 65_536).toBe(1_048_576);
   });
 
   it('records at most MAX_ACK_OWED_IDS and says what it left out', () => {

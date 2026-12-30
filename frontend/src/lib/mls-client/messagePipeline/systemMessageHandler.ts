@@ -2209,8 +2209,13 @@ export async function handleSystemEvent(
             deliveryMeta?.queuedCreatedAt
           );
           if (stamped.dropped + server.dropped > 0) {
-            console.error(
-              `[HISTORY_BUNDLE] ${stamped.dropped + server.dropped} own read mark(s) relayed by our sibling device in ${convoKey.slice(0, 8)}… lie after the bundle's own server time - dropped`
+            // EXPECTED INPUT, NOT A DEFECT: a sibling whose clock runs ahead of the server's stamps
+            // read marks the server has not reached yet, and the next read_watermark carries them
+            // again. `queuedCreatedAt` is missing only when the server row's own time did not parse
+            // (never from a healthy queue row, every pull and live frame carries it): then the bound
+            // is 0 and every own mark is refused, which the line says by its `none`.
+            log(
+              `[HISTORY_BUNDLE] ${stamped.dropped + server.dropped} own read mark(s) relayed by our sibling device in ${convoKey.slice(0, 8)}… lie after the bundle's own server time (${deliveryMeta?.queuedCreatedAt ?? 'none'}) - not taken (stamped dropped ${stamped.dropped}, server dropped ${server.dropped})`
             );
           }
           const mergedStamped = mergeReadWatermarks(own.readWatermarks, stamped.kept ?? undefined);
