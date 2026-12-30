@@ -133,6 +133,11 @@ export function raiseReconcile(
   // reopening were done by the trigger that parked it, and nothing can leave until the session
   // installs its sender, whose discharge (`retryDeferredReconciliations`) is the one ask.
   if (awaitsProbeSender(groupId)) {
+    // THE FRAME IS STILL THE PROOF: the deferral may have been set by a caller that opened none
+    // (recovery, the sweep), and discharging it then would probe with `incomplete: false` - a false
+    // proof of completeness. Idempotent, and a new loss reopens the walk exactly as an evaluated one.
+    openUnrepairedProof(groupId);
+    reopenWalkOnNewLoss(groupId, log);
     absorbedWhileNoSender.set(groupId, (absorbedWhileNoSender.get(groupId) ?? 0) + 1);
     return Promise.resolve(false);
   }

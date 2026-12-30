@@ -10,16 +10,22 @@ vi.mock('$lib/utils/chat/historySeenLedger', () => ({
 }));
 
 import { BaseMlsService } from './BaseMlsService';
+import { SEEN_LEDGERS_BYTE_BUDGET } from '$lib/utils/chat/seenLedgerBounds';
 import {
   hydrateStateLedgers,
   readStateLedger,
+  restageStateLedgers,
   resetStateLedgersForTests,
+  takeStagedStateLedgers,
+  APP_LEDGERS_BYTE_BUDGET,
   STATE_LEDGER,
   type StateLedgerChanges,
 } from '$lib/mls-client/stateLedgers';
 import {
+  ACK_OWED_MAX_BYTES,
   decodeAckOwed,
   encodeAckOwed,
+  resetAckOwedWarning,
   MAX_ACK_OWED_IDS,
   stageAckOwed,
 } from '$lib/mls-client/ackOwedLedger';
@@ -170,7 +176,52 @@ describe('the ack-owed ledger', () => {
     expect(checkpointLedgers(svc)).toBeUndefined();
   });
 
+  it('a failed or refused checkpoint restages the ledger for the next one', () => {
+    const svc = makeService();
+    Object.assign(svc, { userId: U });
+    inner(svc).appliedAwaitingAck.set('q1', 1);
+    const handed = checkpointLedgers(svc)!;
+    expect(handed[STATE_LEDGER.ackOwed]).toBe(JSON.stringify(['q1']));
+
+    // The write failed: what `checkpointBody` does with the ledgers it was handed.
+    restageStateLedgers(U, handed);
+
+    expect(takeStagedStateLedgers(U)?.[STATE_LEDGER.ackOwed]).toBe(JSON.stringify(['q1']));
+  });
+
+  it('keeps the NEWEST ids when capping, because acks go oldest first', () => {
+    const many = Array.from({ length: MAX_ACK_OWED_IDS + 3 }, (_, i) => `q${i}`);
+    const kept = JSON.parse(encodeAckOwed(many).value!) as string[];
+    expect(kept[0]).toBe('q3');
+    expect(kept[kept.length - 1]).toBe(`q${MAX_ACK_OWED_IDS + 2}`);
+  });
+
+  it('says the room warning ONCE per session, not per checkpoint', () => {
+    resetAckOwedWarning();
+    const many = Array.from({ length: MAX_ACK_OWED_IDS + 3 }, (_, i) => `q${i}`);
+    stageAckOwed(U, many);
+    stageAckOwed(U, [...many, 'more']);
+    expect(
+      vi.mocked(console.warn).mock.calls.filter((c) => String(c[0]).includes('not recorded'))
+    ).toHaveLength(1);
+  });
+
+  it('fits the state budget at its fullest: seen ledgers at their budget + the ack-owed ledger at its cap + the send ledger room', () => {
+    // 1 500 uuid ids, as CBOR stores key and value (a 5 byte header each, 39 bytes per id).
+    const ids = Array.from(
+      { length: MAX_ACK_OWED_IDS },
+      (_, i) => `${String(i).padStart(8, '0')}-aaaa-4bbb-8ccc-dddddddddddd`
+    );
+    const value = encodeAckOwed(ids).value!;
+    const bytes = 5 + 'ack-owed'.length + 5 + value.length;
+    expect(bytes).toBeLessThanOrEqual(ACK_OWED_MAX_BYTES);
+    expect(SEEN_LEDGERS_BYTE_BUDGET + ACK_OWED_MAX_BYTES + 64 * 1024).toBeLessThanOrEqual(
+      APP_LEDGERS_BYTE_BUDGET
+    );
+  });
+
   it('records at most MAX_ACK_OWED_IDS and says what it left out', () => {
+    resetAckOwedWarning();
     const many = Array.from({ length: MAX_ACK_OWED_IDS + 7 }, (_, i) => `q${i}`);
     const encoded = encodeAckOwed(many);
     expect(encoded.kept).toBe(MAX_ACK_OWED_IDS);

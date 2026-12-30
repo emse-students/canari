@@ -448,7 +448,7 @@ describe('a frame from an epoch whose secrets are gone', () => {
     expect(totals[0]).toContain('5 live delivery');
   });
 
-  it('records a frame found unreadable, so the archive replay does not walk it again', async () => {
+  it('marks a frame excused by a withheld window, so the archive replay does not walk it again', async () => {
     const deps = withWindows([{ from: 0, until: 5000 }]);
     const h = handlerOf(deps);
     await h.frame(8);
@@ -456,6 +456,35 @@ describe('a frame from an epoch whose secrets are gone', () => {
     expect(
       hasHistoryFrameBeenConsumed('user-a', groupId, frameFingerprint(new Uint8Array([8, 9, 7])))
     ).toBe(true);
+  });
+
+  /**
+   * A GENUINE LOSS IS NEVER MARKED DURABLY: its reconcile request lives in memory only, so the archive
+   * replay re-walking the frame in a later session is what raises it again if this session's request
+   * died (nobody elected, the app closed). A mark would destroy request and evidence together.
+   */
+  it('does NOT mark a genuinely lost frame: a later session still sees it and raises the reconcile', async () => {
+    const deps = withWindows([{ from: 0, until: 5000 }]);
+    const h = handlerOf(deps);
+    await h.frame(8, 6000);
+
+    expect(vi.mocked(reconcileGroup)).toHaveBeenCalled();
+    expect(
+      hasHistoryFrameBeenConsumed('user-a', groupId, frameFingerprint(new Uint8Array([8, 9, 7])))
+    ).toBe(false);
+  });
+
+  it('does not keep a FAILED windows read for the drain at first: the next frame asks once more, a second failure is kept', async () => {
+    const deps = withWindows([{ from: 0, until: 5000 }]);
+    const withheld = withheldOf(deps);
+    withheld.mockRejectedValue(new Error('server down'));
+    const h = handlerOf(deps);
+    h.startDrain();
+
+    for (let n = 0; n < 5; n++) await h.frame(n * 2);
+
+    // First failure retried on the next frame, second failure kept: 2 requests for 5 frames.
+    expect(withheld).toHaveBeenCalledTimes(2);
   });
 
   it('still reconciles for a frame queued after every window', async () => {

@@ -101,7 +101,7 @@ import {
   sendRatchetKey,
   stagePersisted,
 } from '$lib/mls-client/sendRatchetLedger';
-import { decodeAckOwed, stageAckOwed } from '$lib/mls-client/ackOwedLedger';
+import { decodeAckOwed, resetAckOwedWarning, stageAckOwed } from '$lib/mls-client/ackOwedLedger';
 import {
   closeStateLedgers,
   hydrateStateLedgers,
@@ -2514,6 +2514,10 @@ export abstract class BaseMlsService implements IMlsService {
    * between that write and the ack loses nothing. And the opened state's: the ids the state
    * on disk said were owed when it loaded, kept until the first pull's flush acknowledged them.
    */
+  // NOT CLEARED ON A TAURI RESUME RELOAD (`reload_into` installs a file): that install is guarded
+  // against rewinding this device (`reload_is_monotonic`, `has_unsaved_ratchet_advance`), so the file
+  // holds every frame these ids stand for, and the next checkpoint re-stages them from memory. A
+  // reload that cannot be proven monotonic is refused and installs nothing.
   private readonly appliedAwaitingAck = new Map<string, number>();
   private ackOwedFromState = new Set<string>();
 
@@ -6157,7 +6161,10 @@ export abstract class BaseMlsService implements IMlsService {
     // describe frames this account has read: carried into it, as `localStorage` carried them across
     // a rotation before they moved into the state. Not the send counts - they describe the ratchets
     // of the device being abandoned (reset below). A rotation inside the load has no view yet.
-    restageWholeStateLedgerView(this.userId, [STATE_LEDGER.sendPersisted]);
+    // The ack-owed ids are the abandoned device's queue: another device id never receives them.
+    restageWholeStateLedgerView(this.userId, [STATE_LEDGER.sendPersisted, STATE_LEDGER.ackOwed]);
+    this.appliedAwaitingAck.clear();
+    this.ackOwedFromState.clear();
     try {
       // ENDS THE DOCUMENT ON REFUSAL, inside the transaction that refuses it: a flight of this
       // document already past its start check must find the latch set at its own put.
@@ -7271,6 +7278,7 @@ export abstract class BaseMlsService implements IMlsService {
     await adoptLegacyLedgers(this.userId);
     // THE ROWS THIS STATE ALREADY HOLDS, whose ack the last session may not have finished.
     this.appliedAwaitingAck.clear();
+    resetAckOwedWarning();
     this.ackOwedFromState = new Set(
       decodeAckOwed(readStateLedger(this.userId, STATE_LEDGER.ackOwed), (m) => console.warn(m))
     );

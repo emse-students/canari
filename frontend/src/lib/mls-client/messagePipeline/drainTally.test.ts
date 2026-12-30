@@ -21,6 +21,15 @@ describe('drainTally', () => {
     expect(absorbDuringDrain('duplicate-delivery', 'g1', 'live delivery')).toBe(false);
   });
 
+  it('keeps the first fingerprints so a duplicate can still be paired with a LOST line', () => {
+    const reports: TallyReport[] = [];
+    openTallyDrain();
+    for (let n = 0; n < 9; n++) absorbDuringDrain('duplicate-delivery', 'g1', 'a', `fp${n}`);
+    closeTallyDrain((r) => reports.push(r));
+    expect(reports[0].samples).toEqual(['fp0', 'fp1', 'fp2', 'fp3', 'fp4']);
+    expect(describeDrainTally(reports[0])).toContain('first frames fp0, fp1');
+  });
+
   it('counts per kind and key and reports each once, at the LAST close of nested windows', () => {
     const reports: TallyReport[] = [];
     openTallyDrain();

@@ -14,6 +14,7 @@
 interface Tally {
   total: number;
   details: Map<string, number>;
+  samples: string[];
 }
 
 /** What the closing flush hands the reporter for one kind-and-key. */
@@ -23,7 +24,12 @@ export interface TallyReport {
   total: number;
   /** The breakdown, most frequent first. */
   details: Array<[string, number]>;
+  /** The first few identifiers (frame fingerprints), so a duplicate can be paired with a LOST line. */
+  samples: string[];
 }
+
+/** Identifiers kept per kind and key. */
+const MAX_SAMPLES = 5;
 
 const tallies = new Map<string, Map<string, Tally>>();
 let openWindows = 0;
@@ -44,7 +50,12 @@ export function isTallyDrainOpen(): boolean {
  * @returns true when absorbed (the caller says nothing now), false when no window is open (the
  *   caller says its own line)
  */
-export function absorbDuringDrain(kind: string, key: string, detail: string): boolean {
+export function absorbDuringDrain(
+  kind: string,
+  key: string,
+  detail: string,
+  sample?: string
+): boolean {
   if (openWindows === 0) return false;
   let byKey = tallies.get(kind);
   if (!byKey) {
@@ -53,10 +64,11 @@ export function absorbDuringDrain(kind: string, key: string, detail: string): bo
   }
   let tally = byKey.get(key);
   if (!tally) {
-    tally = { total: 0, details: new Map() };
+    tally = { total: 0, details: new Map(), samples: [] };
     byKey.set(key, tally);
   }
   tally.total++;
+  if (sample !== undefined && tally.samples.length < MAX_SAMPLES) tally.samples.push(sample);
   tally.details.set(detail, (tally.details.get(detail) ?? 0) + 1);
   return true;
 }
@@ -77,6 +89,7 @@ export function closeTallyDrain(report: (r: TallyReport) => void): void {
         key,
         total: tally.total,
         details: [...tally.details.entries()].sort((a, b) => b[1] - a[1]),
+        samples: tally.samples,
       });
     }
   }
@@ -96,7 +109,7 @@ export function describeDrainTally(r: TallyReport): string {
   const split = r.details.map(([detail, n]) => `${n} ${detail}`).join(', ');
   const who = `${r.key.slice(0, 8)}…`;
   if (r.kind === 'duplicate-delivery') {
-    return `[MLS] ${r.total} duplicate deliveries for ${who} acknowledged silently during this drain (already read by: ${split})`;
+    return `[MLS] ${r.total} duplicate deliveries for ${who} acknowledged silently during this drain (already read by: ${split}${r.samples.length > 0 ? `; first frames ${r.samples.join(', ')}` : ''})`;
   }
   if (r.kind === 'read-save-held') {
     return `[READ] ${r.total} save(s) of ${who} held for the window's close, written once now`;

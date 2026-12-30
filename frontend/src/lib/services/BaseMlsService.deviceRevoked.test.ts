@@ -47,6 +47,8 @@ function makeCtx(overrides: Record<string, unknown> = {}) {
     endDocumentAfterRefusedRotation: vi.fn(),
     // The burns owed to epochs ahead of the state: a rotation drops them with the ledger.
     owedSendBurns: new Map(),
+    appliedAwaitingAck: new Map<string, number>(),
+    ackOwedFromState: new Set<string>(),
     unprovenSendRatchets: new Set(),
     owedBurnInFlight: new Map(),
     sendRatchetsNotDurable: BaseMlsService.prototype['sendRatchetsNotDurable'],

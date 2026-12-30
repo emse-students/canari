@@ -19,6 +19,8 @@
 type Windows<T> = T | null;
 
 const kept = new Map<string, Promise<unknown>>();
+/** Failed reads per key in this drain: one retry on the next frame, then the failure is kept. */
+const failures = new Map<string, number>();
 let openWindows = 0;
 
 const keyOf = (groupId: string, userId: string): string => `${groupId}|${userId}`;
@@ -37,6 +39,7 @@ export function closeOwnWindowsDrain(): void {
     console.debug(`[WITHHELD] drain over - ${kept.size} kept own-windows read(s) dropped`);
   }
   kept.clear();
+  failures.clear();
 }
 
 /** A membership event of `groupId`: what was read for it is stale, so the next frame reads afresh. */
@@ -46,6 +49,7 @@ export function forgetOwnWindows(groupId: string): void {
   for (const key of kept.keys()) {
     if (!key.startsWith(prefix)) continue;
     kept.delete(key);
+    failures.delete(key);
     dropped++;
   }
   if (dropped > 0) {
@@ -58,6 +62,7 @@ export function forgetOwnWindows(groupId: string): void {
 /** Back to a state where nothing is kept and no window is open. */
 export function resetOwnWindowsMemo(): void {
   kept.clear();
+  failures.clear();
   openWindows = 0;
 }
 
@@ -94,6 +99,30 @@ export function readOwnWindowsMemo<T>(
     );
   } else {
     log(`[MLS] ${groupId.slice(0, 8)}... own windows read once for this drain`);
+    // A FAILED READ IS NOT KEPT AT FIRST: every entitled frame of the group would turn into a LOST
+    // frame and a reconcile for want of an answer the server may give a moment later. The next
+    // frame asks once more; a second failure is kept for the drain, so a server that is down is
+    // asked twice, not once per frame. The read says its own failure (`cannotRead`).
+    void fresh.then(
+      (windows) => {
+        if (windows !== null) return;
+        const n = (failures.get(key) ?? 0) + 1;
+        failures.set(key, n);
+        if (n < 2 && kept.get(key) === fresh) {
+          kept.delete(key);
+          log(
+            `[MLS] ${groupId.slice(0, 8)}... own windows unreadable - the next frame asks once more`
+          );
+        } else {
+          log(
+            `[MLS] ${groupId.slice(0, 8)}... own windows unreadable twice - kept as unreadable for this drain`
+          );
+        }
+      },
+      () => {
+        if (kept.get(key) === fresh) kept.delete(key);
+      }
+    );
   }
   return fresh;
 }

@@ -53,6 +53,8 @@ function makeCtx(overrides: Record<string, unknown> = {}) {
     deleteDevice: vi.fn().mockResolvedValue(undefined),
     endDocumentAfterRefusedRotation: vi.fn(),
     owedSendBurns: new Map(),
+    appliedAwaitingAck: new Map<string, number>(),
+    ackOwedFromState: new Set<string>(),
     unprovenSendRatchets: new Set(),
     owedBurnInFlight: new Map(),
     sendRatchetsNotDurable: WebMlsService.prototype['sendRatchetsNotDurable'],

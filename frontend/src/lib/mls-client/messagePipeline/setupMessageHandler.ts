@@ -1516,24 +1516,6 @@ async function handleKnownGroup({
   const fingerprint = frameFingerprint(content);
 
   /**
-   * A frame MLS will never decrypt here, whatever we do locally - and the two situations that
-   * produce one are opposites: the same frame delivered twice (benign, drop it), or a frame this
-   * device has never read (a real message, lost). The frame's own bytes tell them apart, and
-   * nothing else can: neither cause is visible in the error.
-   *
-   * Two errors arrive here and they are unreadable at opposite ends. `SecretReuseError` is a
-   * generation already spent, so the sender's ratchet went backwards (WP-LOSS-1, WP-MULTITAB-1).
-   * A past-epoch application frame is an epoch whose secrets are gone, which is what a re-joined
-   * group has for everything sent before the join. The DIAGNOSIS differs, the policy does not.
-   *
-   * TWO LEDGERS ARE CONSULTED BECAUSE THIS DEVICE CONSUMES GENERATIONS FROM TWO PLACES, and asking
-   * only one of them is what WP-FALSELOSS-2 was. The in-memory ring answers for frames delivered
-   * live in THIS session; the durable set answers for everything else - the archive replay, which
-   * decrypts the same rows and used to leave no trace live delivery could read, and any earlier
-   * session. Neither subsumes the other: the ring holds 200 frames per group and dies with the page,
-   * the durable set is capped at 5 000 and survives it.
-   */
-  /**
    * WHICH PATH ALREADY READ THIS FRAME, or null when none did: both ledgers, the in-memory ring
    * (this session's live frames) and the durable set (the replay, any earlier session). A frame
    * already read is a duplicate WHATEVER the withheld windows say, so a past-epoch frame asks this
@@ -1551,21 +1533,39 @@ async function handleKnownGroup({
    * group is said once when the window closes (`drainTally.ts`), outside one each is its own line.
    */
   const sayDuplicate = (reason: string, readBy: string): void => {
-    if (absorbDuringDrain('duplicate-delivery', groupId, readBy)) return;
+    if (absorbDuringDrain('duplicate-delivery', groupId, readBy, fingerprint)) return;
     log(
       `[MLS] Duplicate delivery for ${convoKey.slice(0, 8)}… - silent ACK (${reason}, already read by ${readBy}, frame ${fingerprint})`
     );
   };
   /**
-   * A frame that can NEVER be read here (a spent generation of other bytes, an epoch whose secrets
-   * are gone, or a span this device was not a member of) is marked, so the archive replay does not
-   * walk it again, fail on it again and report it again. The direction is the safe one: nothing
-   * about this frame is recoverable locally, and a loss is repaired by the id-addressed reconcile,
-   * never by walking this row.
+   * A frame QUEUED INSIDE ONE OF THIS DEVICE'S OWN WITHHELD WINDOWS can never be read here and is no
+   * loss: marked, so the archive replay does not walk it again, fail on it and report it. ONLY this
+   * arm is marked: a genuine loss owes a reconcile that exists in memory alone, and its durable mark
+   * would stop the replay - the one thing that re-raises it in a later session - from ever seeing it.
    */
   const markNeverReadable = (): void => {
-    markHistoryFrameConsumed(userId, groupId, fingerprint, 'a frame found unreadable');
+    markHistoryFrameConsumed(userId, groupId, fingerprint, 'a frame excused by a withheld window');
   };
+
+  /**
+   * A frame MLS will never decrypt here, whatever we do locally - and the two situations that
+   * produce one are opposites: the same frame delivered twice (benign, drop it), or a frame this
+   * device has never read (a real message, lost). The frame's own bytes tell them apart, and
+   * nothing else can: neither cause is visible in the error.
+   *
+   * Two errors arrive here and they are unreadable at opposite ends. `SecretReuseError` is a
+   * generation already spent, so the sender's ratchet went backwards (WP-LOSS-1, WP-MULTITAB-1).
+   * A past-epoch application frame is an epoch whose secrets are gone, which is what a re-joined
+   * group has for everything sent before the join. The DIAGNOSIS differs, the policy does not.
+   *
+   * TWO LEDGERS ARE CONSULTED BECAUSE THIS DEVICE CONSUMES GENERATIONS FROM TWO PLACES, and asking
+   * only one of them is what WP-FALSELOSS-2 was. The in-memory ring answers for frames delivered
+   * live in THIS session; the durable set answers for everything else - the archive replay, which
+   * decrypts the same rows and used to leave no trace live delivery could read, and any earlier
+   * session. Neither subsumes the other: the ring holds 200 frames per group and dies with the page,
+   * the durable set is capped at 5 000 and survives it.
+   */
   const handleUnreadableFrame = (reason: string, diagnosis: string): void => {
     // A COPY OF A FRAME WHOSE DISPATCH THREW is not a duplicate: its generation is spent, its effect
     // never landed (`retractFrameConsumed`). Asked first, and read once - one failure, one repair.
@@ -1626,7 +1626,10 @@ async function handleKnownGroup({
       );
     }
     void raiseReconcile(mlsService, groupId, log);
-    markNeverReadable();
+    // NOT MARKED DURABLY: the reconcile request lives in memory only (`unrepaired`, `deferred`), so
+    // the archive replay re-walking this frame in a later session is what raises it again if this
+    // session's request died (nobody elected, the app closed). A durable mark here would destroy the
+    // request and its evidence together.
   };
 
   /**

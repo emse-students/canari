@@ -17,10 +17,20 @@ import { readStateLedger, stageStateLedger, STATE_LEDGER } from './stateLedgers'
 /**
  * The most ids one checkpoint carries. A queue id is a 36 character uuid, so this is about 58 kB of
  * the 64 kB the seen-ledger budget keeps free for the ledgers it does not bound
- * (`seenLedgerBounds.ts`). Past it the rest are NOT recorded and say so: the server redelivers those
+ * (`seenLedgerBounds.ts`). Past it the OLDEST are NOT recorded and it says so once per session: the server redelivers those
  * rows exactly as it did before this ledger existed, and the seen ledger still heals them.
  */
 export const MAX_ACK_OWED_IDS = 1500;
+
+/**
+ * The most bytes the ledger takes inside the state: key and value as CBOR stores them. A uuid id costs
+ * 36 characters, two quotes and a comma (39 bytes), so 1 500 of them are 58.5 kB, plus the brackets
+ * and two string headers: under this 60 kB. It is SUBTRACTED from the seen ledgers' budget
+ * (`seenLedgerBounds.ts`), so seen ledgers at their full budget + this + the send ledger's counts
+ * and the format key (the 64 kB the budget keeps for them, about 50 bytes per group: 1 300 groups)
+ * stay within `APP_LEDGERS_BYTE_BUDGET`.
+ */
+export const ACK_OWED_MAX_BYTES = 60 * 1024;
 
 /** What {@link encodeAckOwed} hands the checkpoint. */
 export interface EncodedAckOwed {
@@ -36,7 +46,9 @@ export interface EncodedAckOwed {
 export function encodeAckOwed(ids: readonly string[]): EncodedAckOwed {
   const unique = [...new Set(ids)];
   if (unique.length === 0) return { value: null, kept: 0, dropped: 0 };
-  const kept = unique.slice(0, MAX_ACK_OWED_IDS);
+  // THE NEWEST ARE KEPT: acks go out oldest first (chunks of `ACK_CHUNK_IDS`), so after a tab closed
+  // mid-ack it is the newest ids that are still owed; the oldest were most likely acknowledged.
+  const kept = unique.slice(-MAX_ACK_OWED_IDS);
   return { value: JSON.stringify(kept), kept: kept.length, dropped: unique.length - kept.length };
 }
 
@@ -61,9 +73,17 @@ export function decodeAckOwed(raw: string | undefined, log: (msg: string) => voi
  * carries exactly that value (a checkpoint with no news writes nothing more). Says what it recorded,
  * and what it could not for want of room.
  */
+let droppedSaid = false;
+
+/** A new session of the ledger: the room warning may be said again. */
+export function resetAckOwedWarning(): void {
+  droppedSaid = false;
+}
+
 export function stageAckOwed(userId: string, owed: readonly string[]): void {
   const encoded = encodeAckOwed(owed);
-  if (encoded.dropped > 0) {
+  if (encoded.dropped > 0 && !droppedSaid) {
+    droppedSaid = true;
     console.warn(
       `[ACK] ${encoded.dropped} owed id(s) not recorded in the checkpoint (bound ${MAX_ACK_OWED_IDS}) - the server redelivers those rows if this tab closes before their ack, and the seen ledger heals them`
     );

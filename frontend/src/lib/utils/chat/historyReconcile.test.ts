@@ -1588,6 +1588,22 @@ describe('raiseReconcile - a burst of unreadable frames is ONE evaluation', () =
  * the discharge runs.
  */
 describe('raiseReconcile - a group parked for want of a probe sender', () => {
+  it('opens the proof for a group parked by a caller that opened none, so the discharge probes as incomplete', async () => {
+    setHistoryProbeSender(null);
+    const mls = service();
+    // A recovery or the sweep parks the group with NO frame behind it.
+    await reconcileGroup(mls, GROUP, log);
+    expect(holdsUnrepairedProof(GROUP)).toBe(false);
+
+    await raiseReconcile(mls, GROUP, log);
+    await raiseReconcile(mls, GROUP, log);
+    expect(holdsUnrepairedProof(GROUP)).toBe(true);
+
+    setHistoryProbeSender(probe);
+    await retryDeferredReconciliations(mls, [GROUP], log);
+    expect(probe).toHaveBeenCalledWith(GROUP, { incomplete: true });
+  });
+
   it('evaluates ONCE for 100 SEQUENTIAL lost frames, then asks ONCE when the sender arrives', async () => {
     setHistoryProbeSender(null);
     const mls = service();
