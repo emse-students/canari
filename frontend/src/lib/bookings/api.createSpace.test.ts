@@ -1,7 +1,7 @@
 /**
  * `createSpace` writes the space in ONE small call and the column's hours in a second, so the
  * creation body never nears the edge WAF's 1000-leaf budget (docs/wiki/legacy-compatibility.md,
- * "The first hours inside the space creation"). A failed second call leaves a usable space and says so.
+ * "The sweep of 2026-12-29"). A failed second call leaves a usable space and says so.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 

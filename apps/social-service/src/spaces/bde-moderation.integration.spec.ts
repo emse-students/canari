@@ -2431,7 +2431,6 @@ maybe('BDE moderation scope against PostgreSQL', () => {
         actorName: 'gaMod',
         targetUserId: 'gaStudent',
         targetUserName: 'gaStudent',
-        reason: 'spam',
         reasonParts: { code: 'spam', note: null },
       });
       const hide = rows.find((r) => r.act === 'post_hidden' && r.actorId === 'seMod')!;
@@ -2439,8 +2438,6 @@ maybe('BDE moderation scope against PostgreSQL', () => {
       expect(hide).toMatchObject({
         targetUserId: null,
         targetUserName: null,
-        // The stored string stays beside the split: builds that draw it as text still read it.
-        reason: 'harassment: said more',
         reasonParts: { code: 'harassment', note: 'said more' },
       });
       const unmask = rows.find((r) => r.act === 'post_unmasked')!;

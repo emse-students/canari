@@ -169,16 +169,6 @@ describe('the "forgot PIN" reset', () => {
     expect(order).toEqual(['stage', 'hand over']);
   });
 
-  it('NO ANSWER from an OLDER server (no fence): the salt alone decides, and the gap is said', async () => {
-    const failure = new Error('Server-side PIN reset answered 502.');
-    const { s, order } = steps();
-    s.fence = vi.fn(async () => 'unfenced' as const);
-    s.askServer = vi.fn(async () => Promise.reject(failure));
-    await expect(runPinReset(s)).rejects.toBe(failure);
-    expect(order).toEqual(['stage', 'rollback']);
-    expect(logged(s)).toContain('ERROR: the server does not fence');
-  });
-
   it.each([
     ['no PIN any more', null],
     ['another salt', 'b'.repeat(64)],
@@ -436,23 +426,24 @@ describe('the attempt fence and the reset answer, on the wire', () => {
     expect(JSON.parse(String(init.body))).toEqual({ userId: 'u1', attempt: BASIS });
   });
 
-  it('a 404 is an older server with no fence; any other failure is no answer', async () => {
+  it('a 404 is no answer (never a fate), and neither is any other failure', async () => {
     const missing = vi.fn(
       async () =>
         new Response(JSON.stringify({ statusCode: 404, message: 'Cannot POST' }), { status: 404 })
     );
-    expect(await fencePinResetAttempt('u1', BASIS, server(missing))).toBe('unfenced');
-    // A proxy's 404 page is not the service saying it has no fence.
+    await expect(fencePinResetAttempt('u1', BASIS, server(missing))).rejects.toThrow('404');
     const edge = vi.fn(async () => new Response('<html>404</html>', { status: 404 }));
     await expect(fencePinResetAttempt('u1', BASIS, server(edge))).rejects.toThrow('404');
     const down = vi.fn(async () => new Response('', { status: 503 }));
     await expect(fencePinResetAttempt('u1', BASIS, server(down))).rejects.toThrow('503');
   });
 
-  it('reads the reset outcome; none from an older server is applied; a 4xx refuses; a 5xx is no answer', async () => {
+  it('reads the reset outcome; none is an unknown answer; a 4xx refuses; a 5xx is no answer', async () => {
     const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
     expect(await pinResetAnswerOf(json({ ok: true, outcome: 'superseded' }))).toBe('superseded');
-    expect(await pinResetAnswerOf(json({ ok: true, devicesPurged: 1 }))).toBe('applied');
+    await expect(pinResetAnswerOf(json({ ok: true, devicesPurged: 1 }))).rejects.toThrow(
+      'unknown outcome'
+    );
     await expect(pinResetAnswerOf(json({}, 403))).rejects.toBeInstanceOf(PinResetRefusedError);
     await expect(pinResetAnswerOf(json({}, 500))).rejects.not.toBeInstanceOf(PinResetRefusedError);
   });

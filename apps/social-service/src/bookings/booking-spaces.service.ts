@@ -379,9 +379,6 @@ export class BookingSpacesService {
     });
     this.applySettings(space, dto);
     await this.assertSettingsValid(space);
-    // Parsed before the transaction, so a malformed line refuses the creation as a 400 and nothing
-    // is written.
-    const hours = dto.availability ? this.parseAvailability(dto.availability) : null;
     // The id is chosen here so the poster can be claimed FOR this space, inside the transaction that
     // stores it: a refused claim refuses the creation, and a rollback leaves the claim to the release.
     space.id = randomUUID();
@@ -405,12 +402,12 @@ export class BookingSpacesService {
           claimed = true;
         }
         const created = await m.save(BookingSpace, space);
-        const column = await this.writeDefaultColumn(m, created, hours);
+        const column = await this.writeDefaultColumn(m, created);
         await announceSpaceOpening(m, created, actor.userId);
         return { id: created.id, resourceId: column };
       });
       this.logger.log(
-        `[BOOKINGS] space created id=${saved.id.slice(0, 8)} column=${saved.resourceId.slice(0, 8)} hours=${hours?.lines.length ?? 0}`
+        `[BOOKINGS] space created id=${saved.id.slice(0, 8)} column=${saved.resourceId.slice(0, 8)}`
       );
       return saved;
     } catch (err) {
@@ -427,36 +424,18 @@ export class BookingSpacesService {
   }
 
   /**
-   * THE SPACE'S ONE DEFAULT COLUMN (D44): a resource named after the space, at position 0, with the
-   * hours the creation carried, if any. The data model is unchanged - a space still books through
-   * its resources - so a space that is created bookable needs one; the screens hide the columns
-   * level while there is exactly one. Written inside the creation's transaction: a refused write
-   * leaves no space without its column.
+   * THE SPACE'S ONE DEFAULT COLUMN (D44): a resource named after the space, at position 0, closed
+   * until `PUT resources/:id/availability` sets its hours. The data model is unchanged - a space still
+   * books through its resources - so a space that is created bookable needs one; the screens hide the
+   * columns level while there is exactly one. Written inside the creation's transaction: a refused
+   * write leaves no space without its column.
    */
-  private async writeDefaultColumn(
-    m: EntityManager,
-    space: BookingSpace,
-    hours: { lines: AvailabilityLine[]; exceptions: AvailabilityException[] } | null
-  ): Promise<string> {
+  private async writeDefaultColumn(m: EntityManager, space: BookingSpace): Promise<string> {
     const column = await m.save(
       BookingResource,
       m.create(BookingResource, { spaceId: space.id, name: space.name, position: 0 })
     );
-    if (hours?.lines.length) {
-      await m.insert(
-        BookingAvailabilityRule,
-        hours.lines.map((l) => ({ ...l, resourceId: column.id }))
-      );
-    }
-    if (hours?.exceptions.length) {
-      await m.insert(
-        BookingAvailabilityException,
-        hours.exceptions.map((e) => ({ ...e, resourceId: column.id }))
-      );
-    }
-    this.logger.debug(
-      `[BOOKINGS] default column written space=${space.id.slice(0, 8)} lines=${hours?.lines.length ?? 0} closures=${hours?.exceptions.length ?? 0}`
-    );
+    this.logger.debug(`[BOOKINGS] default column written space=${space.id.slice(0, 8)}`);
     return column.id;
   }
 

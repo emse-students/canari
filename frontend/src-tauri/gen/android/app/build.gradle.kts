@@ -26,6 +26,9 @@ android {
         versionName = tauriProperties.getProperty("tauri.android.versionName", "1.0")
         // Empty in release: the mail bridge listens to the app's own origin only (`mailBridgeOrigins`).
         buildConfigField("String", "MAIL_DEV_HOST", "\"\"")
+        // MEASUREMENT BUILD ONLY (`CANARI_TURN_LEGACY=1`): the turn's size reports go through the old
+        // `canariTurn` JavaScript interface, to compare its medians with the message port's on one device.
+        buildConfigField("boolean", "TURN_LEGACY", if (providers.environmentVariable("CANARI_TURN_LEGACY").orNull == "1") "true" else "false")
     }
 
     signingConfigs {
