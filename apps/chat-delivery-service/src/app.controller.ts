@@ -54,6 +54,7 @@ import { checkDatabaseClockAgreement } from './utils/clock-agreement';
 import { reportOrphanDevices } from './utils/orphan-devices';
 import { reportPushCoverage } from './utils/push-coverage';
 import { deleteStalePushTokens } from './utils/push-envelope';
+import { AVATAR_PIN_REAP_EVERY_MS, reapAvatarPins } from './utils/group-avatar-media';
 import { deleteSentFrameReceiptsBefore } from './utils/sent-frame-receipt';
 import { deleteUninvitedEntriesPastRetention } from './utils/uninvited-entries';
 import { takeSafeBrowsingRefusalCount } from './utils/safe-browsing';
@@ -84,6 +85,7 @@ export class AppController implements OnModuleInit, OnModuleDestroy {
   private pruneUninvitedEntriesInterval: ReturnType<typeof setInterval>;
   private prunePinResetAttemptsInterval: ReturnType<typeof setInterval>;
   private reclaimExpiredKeyPackagesInterval: ReturnType<typeof setInterval>;
+  private reapAvatarPinsInterval: ReturnType<typeof setInterval>;
   private reportQueueDepthInterval: ReturnType<typeof setInterval>;
   private reportStrandedMembershipsInterval: ReturnType<typeof setInterval>;
   private reportStaleBasesInterval: ReturnType<typeof setInterval>;
@@ -257,6 +259,12 @@ export class AppController implements OnModuleInit, OnModuleDestroy {
         this.logger.error('[CRON] prunePinResetAttempts failed', e)
       );
     }, 24 * ONE_HOUR);
+
+    // Release the group-picture pins a request left behind (a crash between pin and release), each
+    // decided from the group rows - see reapAvatarPins.
+    this.reapAvatarPinsInterval = setInterval(() => {
+      void this.reapAvatarPins().catch((e) => this.logger.error('[CRON] reapAvatarPins failed', e));
+    }, AVATAR_PIN_REAP_EVERY_MS);
 
     // Reclaim one-time key packages past their own MLS lifetime, and REPORT the last-resort rows
     // past theirs - see reclaimExpiredKeyPackages for why one is deleted and the other cannot be.
@@ -450,6 +458,7 @@ export class AppController implements OnModuleInit, OnModuleDestroy {
     clearInterval(this.pruneUninvitedEntriesInterval);
     clearInterval(this.prunePinResetAttemptsInterval);
     clearInterval(this.reclaimExpiredKeyPackagesInterval);
+    clearInterval(this.reapAvatarPinsInterval);
     clearInterval(this.reportQueueDepthInterval);
     clearInterval(this.reportStrandedMembershipsInterval);
     clearInterval(this.reportStaleBasesInterval);
@@ -1814,6 +1823,26 @@ export class AppController implements OnModuleInit, OnModuleDestroy {
    * SEE the condition at all: on 2026-09-16, 4 rows were aged and 2 accounts had a join stuck on
    * one, found by a hand query nobody would have thought to run.
    */
+  /**
+   * Releases the avatar pins media-service still holds for requests that are gone, deciding each
+   * from the group rows ({@link reapAvatarPins}). Every 15 minutes: a pin costs nothing but a
+   * delayed reclaim, and the age only nominates it.
+   */
+  private async reapAvatarPins() {
+    const summary = await reapAvatarPins(async (ids) => {
+      const rows = await this.groupRepo.find({
+        select: { id: true, imageMediaId: true },
+        where: { imageMediaId: In(ids) },
+      });
+      return new Set(rows.map((r) => r.imageMediaId as string));
+    });
+    if (summary.committed + summary.abandoned + summary.failed > 0) {
+      this.logger.log(
+        `[CRON] reapAvatarPins: ${summary.committed} committed, ${summary.abandoned} abandoned, ${summary.failed} failed`
+      );
+    }
+  }
+
   private async reclaimExpiredKeyPackages() {
     const reclaimed = await this.oneTimeKeyPackageRepo
       .createQueryBuilder()

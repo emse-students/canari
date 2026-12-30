@@ -8,9 +8,9 @@ Built ([re-upload](../services/media-retention.md#re-upload-after-a-retention-pu
 
 ### P2 - Media deletes: the pre-flip checklist, what is left before `MEDIA_DELETE_OUTBOX_APPLY`
 
-Runbook: [Switching on the reconciler and the classification pass](../runbooks/media-reclaim-switch-on.md). `MEDIA_ORPHAN_RECLAIM_APPLY` and `MEDIA_CLASSIFY_APPLY` are unblocked. Two items still gate ONLY `MEDIA_DELETE_OUTBOX_APPLY` and `MEDIA_RECLAIM_APPLY`:
+Runbook: [Switching on the reconciler and the classification pass](../runbooks/media-reclaim-switch-on.md). `MEDIA_ORPHAN_RECLAIM_APPLY` and `MEDIA_CLASSIFY_APPLY` are unblocked. One item still gates ONLY `MEDIA_DELETE_OUTBOX_APPLY` and `MEDIA_RECLAIM_APPLY`:
 
-- **(c) `setGroupImage` in `apps/chat-delivery-service/src/controllers/groups.controller.ts`**: cite, write, re-cite, revert is a designed heal; reserve through media-service BEFORE the write. NOT built: it needs a new pin protocol between media-service and the delete drain (a design question, not a code slice), parked for the lead.
+- (c) `setGroupImage` is built (2026-12-29): a citation pin BEFORE the write, reaped from the group rows ([protocol](../services/media-reclaim-and-erasure.md#reclaiming-public-images-and-vault-documents-deletes-are-reliable)); its dev reading is the outbox drain read below.
 - **(e) Per-table scan cost**: the generic reference scan casts every non-`bytea` column to text and runs one query per table (sequential scan, unmeasured, can run minutes). Measure on production's first dry run (the pass logs per-table timings) or scan once per batch.
 
 Documented residual of (g): the reconciler registers an object no entry names as ownerless, unclassified and private; an account erasure cannot reach it, only the idle sweep once a class is decided.
@@ -19,7 +19,7 @@ Documented residual of (g): the reconciler registers an object no entry names as
 
 The mechanisms shipped dark ([media-service](../services/media-reclaim-and-erasure.md#reclaiming-public-images-and-vault-documents-deletes-are-reliable)). Left, all the lead's to take the day the pre-release is on dev:
 
-- Read one outbox drain on dev (a delete that fails, then recovers) and the `[MEDIA_RECLAIM]` and orphan report lines: the counts must look like garbage, never like the index.
+- Read one outbox drain on dev (a delete that fails, then recovers; a group picture set while a drain runs: the row logs `pinned by a writer, retried`) and the `[MEDIA_RECLAIM]` and orphan report lines: the counts must look like garbage, never like the index.
 - Read one dry-run drain page: the queue is paged by a cursor, so repeated runs cover every queued row.
 - Flip `MEDIA_RECLAIM_APPLY`, `MEDIA_DELETE_OUTBOX_APPLY` and `MEDIA_ORPHAN_RECLAIM_APPLY` on dev, then on production once a stable carries them.
 - Run the classification pass with `scope: "all"` and `apply:false`, read the per-class bytes, then apply as a separate step (honoured once `MEDIA_CLASSIFY_APPLY=1`).
