@@ -118,6 +118,10 @@ one gesture). Two levels:
   comment or edit carried, the post it names, the writer's account id and, once gone, the date; no
   text; an id stays unique across posts and a resend after deletion, moderation or withdrawal is
   refused. A trigger deletes the rows naming a post when it is deleted by any path.
+- `event_client_ids` (migration 265): the id an association event created offline carried, the owner
+  association, the writer's account id (emptied by the account's erasure), a creation date and, once
+  the event is deleted, the date; no text; a resend after the deletion is refused. A trigger stamps the
+  date when the event row goes by any path, and another deletes the rows when the association is deleted.
 
 **Retention.**
 

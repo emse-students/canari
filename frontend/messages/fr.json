@@ -10189,6 +10189,9 @@
   "event_edit_not_applied": "Ta modification de l'événement « {title} » n'a pas pu être appliquée.",
   "event_edit_stale": "Ta modification de l'événement « {title} » n'a pas été appliquée : l'événement a changé entre-temps.",
   "event_edit_gone": "Ta modification de l'événement « {title} » n'a pas été appliquée : l'événement n'existe plus.",
+  "event_create_owed": "Événement conservé : il sera envoyé dès le retour du réseau.",
+  "event_create_not_applied": "Ton événement « {title} » n'a pas pu être créé.",
+  "event_create_gone": "Ton événement « {title} » n'a pas été créé : il a été supprimé ou refusé entre-temps.",
   "calendar_error_event_edit_stale": "Cet événement a changé depuis que tu l'as ouvert. Ferme ce formulaire et rouvre l'événement.",
   "calendar_error_event_gone": "Cet événement n'existe plus."
 }

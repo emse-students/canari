@@ -203,6 +203,9 @@ export const ACCOUNT_ERASURE_COVERAGE: Record<string, ErasureDisposition> = {
   // left nobody can send it again (a replay needs the same writer).
   'comment_client_ids.userId': { action: 'anonymise' },
   'queued_edit_ids.userId': { action: 'anonymise' },
+  // Migration 265: the writer of a client-created event's claim, EMPTIED for the same reason (the row
+  // keeps the id unique and, once the event is deleted, retired).
+  'event_client_ids.userId': { action: 'anonymise' },
   // Migration 244: the journal of a Lydia account keeps its facts and loses WHO did them with the account.
   'lydia_account_events.actor': { action: 'anonymise' },
   // The admin who last replaced a credential or a Business key: the platform record stays, the id goes.
@@ -853,6 +856,12 @@ export const ERASURE_ROW_STATEMENTS: readonly ErasureStatement[] = [
            WHERE "userId" = $1 AND "removedAt" IS NULL AND role <> 'responsable'`,
   },
   { label: 'lydia_cashiers', sql: `DELETE FROM lydia_cashiers WHERE "userId" = $1` },
+  // Migration 265's claim of an owed event create: emptied, the row stays (id unique, retired once
+  // the event is deleted). No post lock is involved, unlike the comment claims below.
+  {
+    label: 'event_client_ids',
+    sql: `UPDATE event_client_ids SET "userId" = NULL WHERE "userId" = $1`,
+  },
   {
     label: 'lydia_cashiers_added_by',
     sql: `UPDATE lydia_cashiers SET "addedByUserId" = $2 WHERE "addedByUserId" = $1`,

@@ -577,6 +577,11 @@ export interface AssociationLinkCandidates {
 }
 
 export interface CreateAssociationCalendarEventPayload {
+  /**
+   * The event's id, minted by the device (an OWED create): the server writes the row under it, so a
+   * resend is one event. Absent on a direct create: the server mints it.
+   */
+  id?: string;
   title: string;
   description?: string;
   startsAt: string;
