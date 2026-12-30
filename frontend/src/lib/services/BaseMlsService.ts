@@ -7008,10 +7008,6 @@ export abstract class BaseMlsService implements IMlsService {
     return this.delivery.getGroupExclusions(groupId, forUserId);
   }
 
-  async getAddressedAnswersSupported(groupId: string, forUserId?: string): Promise<boolean> {
-    return this.delivery.getAddressedAnswersSupported(groupId, forUserId);
-  }
-
   async primeGroupRows(groupIds: string[]): Promise<void> {
     await this.delivery.primeGroupRows(groupIds);
   }

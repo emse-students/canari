@@ -59,6 +59,69 @@ was removed in the pull request of that day with its test, and deploys only to a
 | The `next` mode of a recurring event for a client that did not ask for sessions (`seriesModeOf`, `calendar-series-read.ts`, the two feed routes, the month sheets) | floor `1.12.4` | **DUE, NOT YET BUILT**: the floor half is met; the removal changes the default of two routes and their integration specs, so it is its own pull request ([entry below](#2026-12-24---a-recurring-event-is-served-as-its-next-session-to-a-client-that-did-not-ask-for-sessions)) |
 | Rows whose condition names a measured silence (`[LEGACY]` lines for a week), a date still ahead, or a census (the form-export words, the anonymous cursus join, `packedMoves`, the group-name push, the access-token HS256 arm, `my-scheduled`, the WebSocket query token, `KEY_PACKAGE_KIND_FILTER`, `CONVERSATION_KIND_MARKER_OPEN`, the pin register) | floor AND a reading or a date | **KEPT**: the floor half is met for those whose first stable is at most `1.12.4`; the other half is not read (no production log access from a pull request) |
 
+### The sweep of 2026-12-29: nothing written for an app older than `1.12.4` stays (owner, 2026-12-29)
+
+Owner, 2026-12-29: *"Tu peux supprimer tout ce qui est vieux, quitte a laisser sur le cote tous ceux qui ont des version anciennes de l'app, qui ne sont plus supportees de toute facon"*
+([decision](decisions/2026-12-29/owner-drops-unsupported-app-paths.md)). Both stores serve `1.12.4` and the floor reads `1.12.4`, so
+a written gate (a week of silence, a date, "no date yet") no longer holds a shim whose only reader is an older app.
+Four classes: **A** code for a client older than `1.12.4` (removed, each proved against `git show v1.12.4:<path>`),
+**B** code a `1.12.4` client still uses (kept; goes at floor `1.12.5`), **C** legacy data at rest (kept; principle 2 of the
+[charter](../principes.md)), **D** behaviour that is not a compatibility shim (kept).
+
+**A, removed in the sweep (code and tests):** the moderation journal string `reason`; the `sig` agenda link (`feed-signature`, the
+`sig` branch of both feeds: an old saved subscription now gets the 403 a link without a signature always got); the PIN check with no
+`intent` (read as `unlock`) and the PIN reset with no `attempt` (a `400`), plus the client's `unfenced` fate; an OIDC callback with no
+PKCE verifier (a `400`); the add-lock release with no token (a `400`); the Minesweeper `moves` array (`packedMoves` is required) and
+`challengeRoundTripMs`; `POST bookings/spaces` carrying `availability`; the form `guestFields`-alone merge, `predatesDeclaredFields`,
+`predatesAnonymousCursusJoin` (a member submit announcing nothing to a joining form is `FORM_RESPONDENT_FIELDS_CHANGED`), the four export
+word fallbacks (a missing word is `EXPORT_LABEL_MISSING`), the D32 single pricing slice (`pricing` and `productGridPrices` of the check
+and the public form; the client's `cursusSlicesOf` fallback); a salon access rewrite with no `baseAccessRevision` (`400
+BASE_ACCESS_REVISION_INVALID`); `GET /api/posts/my-scheduled`; `kind=reel` read on `feed=all`; the client fallbacks for a server older
+than the client (`getPostsByIds` null branch, the revoked-leaves `404`, the profile batch without `deleted`, the presence `GET` and the
+`presencePost` read, the exclusions answered without `withheld` or `addressedAnswers` and the broadcast history modes they fed, the
+association page's `404` catch); the `canari_post_feed_kind` drop and `forgetLegacyAdmissionFreeze` (one-shot key removals already run by `1.12.4`).
+
+**A, due and NOT built here** (each its own pull request, with the reason): the server's `GET /api/presence?users=` (`get_presence`,
+`LegacyGetTally`, `PresenceQuery`, the route's `get(...)`, the nginx `/api/presence?query-redacted` rule and its test; Rust, compiled
+by CI only); `registerMember` after an accepted Add and the separate `POST mls/welcome` (MLS Add path); the self group "Mes notes"
+capability gate (`selfConversationVersion`, MLS commit path, with a held column drop); the `feed=followed` arm (about twenty specs use it as a
+generic feed); a form create with no `draft` defaulting to published (eight payment-readiness tests change meaning); the client's tokenless
+add-lock release and no-verifier PKCE branch (reachable only against an older server); the poster editor's `layoutText` fallback.
+
+**B, kept until floor `1.12.5` (the `1.12.4` call site):** `presencePost`, `publishQueue` and `queuedWrites` of `GET /api/version`
+(`v1.12.4:frontend/src/lib/stores/presenceStore.ts` calls `serverPresencePost()`; `appVersionCheck.svelte.ts` exposes
+`serverPublishQueue` and the queued-writes gate, read by `publishQueue.svelte.ts`); the server's `revoked-leaves` `GET`, the `withheld` and
+`addressedAnswers` fields of the exclusions route, `POST /api/posts/by-ids` and the `deleted` field of the profile batch (the `1.12.4`
+client reads each); `GET /api/mls/history/:groupId` as a bare array (`MlsDeliveryApi.fetchHistory` reads `X-History-Head`; the object
+form never shipped).
+
+**C, data at rest, nothing removed; the read-only counts that would prove it gone:**
+
+```sql
+SELECT count(*) FROM lydia_account_bridges WHERE state = 'historical';
+SELECT salt IS NULL AS unsalted, verifier = 'legacy-unsalted' AS marked, count(*) FROM pin_verifier GROUP BY 1, 2;
+SELECT count(*) FROM users WHERE COALESCE(NULLIF("notesCiphertext",''), NULLIF(notes,'')) IS NOT NULL;
+SELECT count(*) FROM minesweeper_challenges WHERE "generatorVersion" = 1;
+SELECT count(*) FROM minesweeper_replays WHERE "packedMoves" IS NULL AND moves IS NOT NULL;
+SELECT count(*) FROM submissions WHERE "respondentIdentity" ? 'notDeclared';
+SELECT count(*) FROM queued_message WHERE content IS NOT NULL;
+SELECT count(*) FROM channel_roles WHERE permissions ~ '(MANAGE_WORKSPACE|MANAGE_CHANNELS|MANAGE_ROLES|MODERATE_MESSAGES|INVITE_USERS|SEND_MESSAGES)';
+SELECT count(*) FROM forms WHERE items::text LIKE '%"dependsOn": "%';
+```
+
+The carte line-only count and the `cursusViewsOf` drift count of their entries below are the other two. On devices (no server
+count exists; the evidence is a device log line): the pin register key `canari_pins_<conversation>`, the send ledger with no epoch,
+KILL-2's `localStorage` ledger migration, the Graine v1 reader, a restored message with no author signature, the plaintext native cache,
+the `legacy bare leaves` credential, `klipy_cid` (named by the privacy policy), the sentAt-clock read marks and the downgrade shapes.
+Garage live segments: the boot line `drained=N` of media-service.
+
+**D, left:** the access-token HS256 window (its own plan), the refresh cookie on `tauri://localhost`, the shared MiGallery key, the edge
+rotation branch, `FURTHER_DEVICE_SELF_JOIN_OPEN`, `classifyRevokedDeviceRefusal` (the safe default is a security stance), the `/posts?q=`
+forward (indexed links, not apps), the public carte read naming no space (another repo's deploy), the Minesweeper `426`.
+
+**Drops owed, none written:** `key_package."selfConversationVersion"` (after the "Mes notes" gate), the three notepad columns of `users`
+(after the count above reads 0), the table `lydia_account_bridges` (same).
+
 ### Entries `1.8.3` retires (the floor raise of both estates, 2026-11-29)
 
 **A removal stops carrying what an older build sends, so it deploys only to an estate whose floor
@@ -76,9 +139,6 @@ measured backfill.
 | `PRODUCT_GRID_COLUMN_SET_DIVERGED` for a form editor that cannot word it | floor `1.8.0` | **CLOSED**: nothing in the code was a shim (the refusal is the contract's own); the entry and the older-editor wording of the forms page are deleted |
 | An older build heads an anonymous answer's week "Date & heure" | floor `1.8.0` | **CLOSED**: a tolerated degradation with no branch; entry deleted |
 | An answerer on `1.7.3` or older answering one ask twice (#4061) | floor `1.7.3` | **CLOSED**: no shim was kept; the asker's `answered-already` refusal stays as the right answer, and a line of it is now a defect ([history-answer-addressing](protocols/history-answer-addressing.md#the-rules-as-built)) |
-| The anonymous-form cursus join (`predatesAnonymousCursusJoin`, `ANONYMOUS_CURSUS_JOIN_MIN_CLIENT_VERSION`, `assertJoinAnnounced`'s `[LEGACY]` branch) | floor `1.7.3` | **KEPT**: also waits on a week of `[LEGACY]` silence on production, which only a log read can prove, and the floor was raised today |
-| The pre-`1.7.0` declared-questions branch (`predatesDeclaredFields`), `guestFields` alone, an export without identity or comment words, `GET /api/posts/my-scheduled` | the account fields, the declared questions, the choice comment, `scheduled-to-edit` | **KEPT**: each also waits on a week of `[LEGACY]` silence |
-| A PIN check with no intent registers; a PIN from before salts re-registers | floor `1.7.2` + silence of two lines; counts at zero or 2027-02-20 | **KEPT**: a measured silence and a date |
 | `PUT associations/:id/lydia-business-key` answering `410` (with the `GET` status), and an explicit slug on association creation | floor only | **REMOVED** by the follow-up of #4253 (2026-11-29): both routes, `isLydiaBusinessKeySet`, `CreateAssociationDto.slug` and the explicit-slug branch of `AssociationsService.create` are gone, with their specs; a slug is only ever derived from the name ([associations](frontend/modules/associations.md#the-slug-is-a-technical-id-derived-by-the-server-never-shown-typed-or-edited-user-2026-10-26)) |
 | The `X-Canari-Client-Version` floor of `/api/lives`, the `join-ask-1` gate, the send ledger's no-epoch parse, the plaintext native cache reader, the device-notice marker, the `klipy_cid` drop | floor (older state on a device) | **KEPT**: they touch MLS state, native code, the lives rig or data at rest on a device, which a floor does not retire; each stays regardless, as the `1.6.6` pass already ruled |
 | A group invite link with no name in its fragment, the carte directory line with no roster, a `notepad` row, live segments, the historical Lydia account, the old-format salon rows | step 3 of sealed names, a roster backfill, a drain count, rows | **KEPT**: conditions beyond the floor, or a shape at rest |
@@ -98,46 +158,6 @@ over 30 days (an indexed link is not retired by a floor). Until both hold, keep 
 ### The push-unregister route, REMOVED (2026-12-06)
 
 `DELETE /api/mls/push/unregister/:deviceId` (`unregisterPushToken`) existed for builds up to `1.8.3`, which sent it at every sign-out. Its condition was the floor alone (`1.8.4`); the floor reads `1.8.6` since 2026-12-06, so the route and its `api` table line are gone (a revocation ends the device's push rows server-side, [sessions](sessions.md)). Nothing at rest depended on it.
-
-### Removal once `minClientVersion` passes `1.9.0` - the journal's string `reason` (2026-12-06, dated 2027-01-15)
-
-- **What.** `GET /api/moderation/journal` (`readJournal`, `moderation-journal.ts`) answers each row with
-  the stored `reason` STRING and, beside it, `reasonParts: { code, note }` (built once by `splitReason`).
-  Builds before `1.9.0` draw `reason` as text (`ModerationJournalList`), so the string stays for them;
-  the `1.9.0` list draws `reasonParts` through the reason labels, as the notice does. Replacing the
-  field by the object broke every store build into "Motif : [object Object]".
-- **Removal condition.** `minClientVersion` >= `1.9.0` on both estates, and no sooner than 2027-01-15
-  (the date the stable of `1.9.x` is expected to be served by both stores). Then drop `reason` from
-  `JournalRow` and from the client type, and the assertion that carries both
-  (`bde-moderation.integration.spec.ts`, "names the actor"). Nothing at rest depends on it.
-- **Measured by.** Nothing needed; the floor is enforced by the update gate.
-
-### Request bursts, second pass: the per-role permissions route and the batch route's absence (2026-12-20)
-
-**Server shim, REMOVED 2026-12-29** (floor `1.12.4`, past `1.12.1`): `GET /api/channels/roles/:roleId/permissions`, `getRoleBasePermissions` and their specs are gone; the admin panel reads each role's `permissions` from the workspace read.
-
-**Client shim.** `getPostsByIds` answers `null` after one 404 (a server older than `POST /api/posts/by-ids`),
-and `readPostCoalesced` then reads each post with `GET /api/posts/:id`. Only a dev/production version gap
-(or a rolled-back server) reaches it. **Removal condition:** both estates serve a server carrying the route
-(production at `1.12.1` or later); then drop the `null` branch, `postsByIdsRouteMissing` and its test.
-`GET /api/posts/:id` itself stays: it is the single read everything else uses.
-
-### The revoked-leaves read by `POST` (2026-11-30)
-
-- **What.** `GET /api/mls/groups/:groupId/revoked-leaves` (`listRevokedLeaves`) answers the group's own
-  device keys (`held`) and the revoked devices among them; the client intersects it with its tree and
-  asks the `POST` about the leaves outside `held` only ([audit 4.3](frontend/weak-network-audit-2026-11-10.md)).
-  **The server's `POST` is NOT the shim and stays:** it answers those uncovered leaves (a pending row
-  cleaned up before a revocation, a Welcome never delivered, a purge that recorded nothing...) and a
-  group the `GET` refuses with `413`. The shim is the client sending the WHOLE tree to a server whose
-  `GET` answers `404` (`fetchRevokedLeaves` in `mlsDeliveryApi.ts`, one `[LEGACY]` warn per session).
-  A `404` is what proves the route is the missing part: the `GET` is skipped for the rest of the
-  session only after the `POST` that followed it ANSWERED. A `404` from an old instance during a
-  rolling deploy switches that session to the `POST` too - still correct, it costs bandwidth only.
-- **Removal condition.** Both estates serve the `GET` (read `GET .../revoked-leaves` on each, never
-  inferred), which makes the `404` branch dead on the next client release: delete it, the
-  `revokedLeavesGetMissing` flag and its spec cases.
-- **Measured by.** The `[LEGACY] revoked-leaves` warn from clients (zero once both estates serve the `GET`).
 
 ### A legacy shape at rest: a carte directory line with no roster (2026-11-14)
 
@@ -203,48 +223,6 @@ and `readPostCoalesced` then reads each post with `GET /api/posts/:id`. Only a d
   `cartesWithheld` with the WARN `internal.controller.ts` writes from it. The publish refusal stays:
   it is the rule, not a shim.
 
-### A PIN check with no intent still registers, unconfirmed (2026-11-20)
-
-- **What.** `POST /api/mls/security/pin-check` registers an account's first PIN only on
-  `intent: 'create'` (a first setup that asked the PIN twice) and answers `intent: 'unlock'` with
-  `not-set` ([auth](frontend/modules/auth.md#pin-and-device-key)). An app older than #3909 sends no
-  intent, so a body with none is answered as before: it REGISTERS on an account with no PIN, through
-  the same conditional write (`checkPinVerifier`, `security.controller.ts`). That branch is the
-  unconfirmed registration the PIN audit closed, kept open for those builds only.
-- **Measured by.** The two lines the service writes for a body with no intent, a registration AND
-  an unlock (an older app unlocks with no intent too):
-  `[PIN_VERIFIER] legacy client (no intent) registering for <user> - unconfirmed` and
-  `[PIN_VERIFIER] legacy client (no intent) unlocking for <user>`.
-- **Removal condition.** The client floor passes the first stable carrying #3909 (`1.7.2` at the
-  earliest), AND a week of silence of BOTH lines on production.
-- **Then delete.** The registration of a body with no intent: such a body is then treated as
-  `unlock` - never a `400`, so a build above the floor that somehow omits it still unlocks, and an
-  account with no PIN is answered `not-set`. The spec case `LEGACY: a client sending no intent still
-  registers` becomes "a body with no intent is an unlock", and both log lines go.
-
-### A PIN reset with no attempt resets unconditionally (2026-12-02)
-
-- **What.** `POST /api/mls/security/pin-reset` deletes the account's verifier only for the salt the
-  client's `attempt` names, once per attempt ([auth](frontend/modules/auth.md#the-attempt-fence-2026-12-02)).
-  An app older than the fence sends no attempt, so a body with none resets unconditionally, as before
-  (`resetPin`, `security.controller.ts`). The other direction: a store build ahead of its server
-  meets `POST pin-reset-fence` answered `404`, read as `unfenced` - the salt alone decides, as before.
-  A third population: a reset STAGED by a build before the fence and left unsettled journals the
-  bare salt fingerprint, which was never sent as an attempt. Its settle fences that value (always
-  `fenced`) and decides by the salt as before; a changed salt is logged as "another reset (another
-  device, or a request from before the fence)", since that old unconditional request may have been
-  this very reset.
-- **Measured by.** `[PIN_RESET] legacy client (no attempt) for <user> - reset unconditionally` on the
-  server, and `[PIN_RESET] ERROR: the server does not fence reset attempts` in a client log (a 404
-  counts only when the service itself answers it - JSON with `statusCode: 404`; a proxy's 404 is no
-  answer).
-- **Removal condition.** The client floor passes the first stable carrying the fence, AND a week of
-  silence of the server line on production. The client's `unfenced` branch goes once every estate
-  runs that stable's server (it is the store build's gap, closed by the stable's own deploy).
-- **Then delete.** The unconditional delete of a body with no attempt (answer it `400`), the
-  `unfenced` fate, its 404 branch in `fencePinResetAttempt`, and the spec cases `LEGACY: a body with
-  no attempt` and `NO ANSWER from an OLDER server`.
-
 ### A PIN from before salts re-registers on its next check (2026-11-20)
 
 - **What.** A `pin_verifier` row with `salt IS NULL` holds a verifier derived from the old
@@ -285,7 +263,6 @@ sends, so it deploys only to an estate whose floor already reads `1.7.0`.**
 | An institution post from a build older than the reach (nothing to remove) | #3314, `v1.6.10` | **CLOSED**: entry deleted |
 | An institution event from a build older than the event reach (nothing to remove) | #3460, `v1.6.12` | **CLOSED**: entry deleted |
 | The single pricing slice of a fill page (D32) | D32 | **kept**: it has a server-version half and constrains a rollback; its own pull request |
-| `guestFields` alone, an export without identity words, an answer from a build without the declared questions, `GET /api/posts/my-scheduled` | the account fields, the declared questions, `scheduled-to-edit` | **kept**: each also waits on a week of `[LEGACY]` silence, which no floor read proves |
 
 **Met by an earlier floor and still standing - not judged in this pass:** the `1.6.6` and `1.6.2`
 tables' kept rows, and the entries waiting on a count, a held migration or a later release (the `sig`
@@ -312,7 +289,6 @@ build sends, so it deploys only to an estate whose floor already reads `1.6.6`.*
 | `PUT /api/associations/read-grants/comments` answered `204` and ignored (the switch "voit les commentaires" is retired) and `readers: []` on `GET /api/associations/read-grants` | the admin sheet of builds before 2026-12-23 | **OPEN**: removed once the floor passes the stable that carries the retirement. Checked 2026-12-24: the floor reads `1.12.0` on both estates and the retirement shipped after it (`1.12.2` earliest), so a supported build still calls the shim - KEPT. The client branches (`canSeeComments === false`, live `chatWithheld`) are NOT part of this removal: a hidden own post and a grant-only live chat still use them |
 | The CanaReels modes `singlePhotos`, `singleMedia` and the link kept out without `withLinks` (`full-screen-post-sql.ts`) | #3056, #3062, #3074, `v1.6.6` | **REMOVED** (2026-11-11, five entries): one clause, `FULL_SCREEN_POST_SQL`, read by `multiMedia` alone, links allowed; the three DTO fields are gone (the whitelisting pipe strips them, so a floor client that still sends them gets the same list); the cache key keeps `+carousel-links`, the one every floor client already used. A stale web tab of a pre-`1.6.6` bundle degrades rather than breaks: a `v1.6.5` bundle receives the link posts and drops them, and a tab older than `multiMedia` gets the reels only. The floor does not reach a web tab left open, so this is the tolerated cost; `list-posts-query.dto.spec.ts` pins the strip (never a `400`) |
 | The client sending `singlePhotos`, `singleMedia` and `withLinks` beside `multiMedia` (`buildListPostsSearchParams`) | server version, not a floor | **REMOVED** in the same pull request: the client sends `multiMedia=true` alone |
-| `kind=reel` on `feed=all` read as `feed=reels` | #2990, `v1.6.3` (server) | **kept**: the client switch to `feed=reels` is not made, so the floor that retires it is the stable that will carry it, then a week of `[LEGACY]` silence |
 | The further-device self-join held shut | needs D2/D3 (`1.6.7` at the earliest) | not met |
 
 **Met by an earlier floor and still standing - not judged in this pass:** every row of the `1.6.2`
@@ -335,13 +311,11 @@ on it. The first eleven rows were already met by `1.6.0`; the last four need `1.
 | The `join-ask-1` capability gate | #2442, `v1.5.0` | - |
 | Add-lock release with no token | #2426, `v1.5.0` | - |
 | Plaintext native cache reader | #2271, `v1.5.0` | - |
-| OIDC callback with no PKCE verifier | #2317, #2326, `v1.5.0` | the `without a PKCE verifier` warning silent for a week on production, and the redirect hardening |
 | `follow-status` answers `following: true` for a pending request | #2616 (WP-F4), `v1.5.1` | - |
 | Explicit slug on association creation | #2545, `v1.5.1` | - |
 | `PUT lydia-business-key` answers `410` | #2772, `v1.5.2` | - |
 | `X-Canari-Client-Version` on `/api/lives` routes | #2812, `v1.6.0` (floor condition `1.5.4`) | - |
 | `klipy_cid` drop | `v1.2.9` | - (already met at floor `1.5.1`) |
-| Presence GET (server half) | #2661, `v1.5.1` | the `legacy GET /api/presence served` line absent from production for a week |
 | Paid-form tier codes of #2667 (wording only) | #2667, `v1.5.1` | - |
 | Device-notice marker named by the key in hex | #2871, `v1.6.1` | every build has run since and migrated its markers (data at rest: the floor alone does not retire it) |
 
@@ -433,9 +407,7 @@ REST: those rows need a count, then a migration.
 | Group removal hold (#1878) | floor >= the release carrying it | YES on production since 2026-10-29 (floor `1.2.9`) | - | - | floor met |
 | `GET mls/groups/:id` and `GET mls/group-info/:id` answer `{ found: false }` / `{ groupInfo: null }` instead of a bare `null` (an empty untyped 200), #2428 | the server deploys | not a version question: a deploy-order WINDOW | none | - | A stable ships both stores BEFORE production deploys, so for days new native clients talk to the old server. There, an empty untyped 200 reads as `error`, so a group deleted for everyone is not auto-purged on those clients until the server ships. That costs cleanup, not data. Once the server deploys, OLD clients change too: `fetchGroupInfo` returns `null` instead of throwing on an unpublished base (benign), and their `GroupInfo fetch failed` warn goes quiet ([chat](frontend/modules/chat-outbox-sending.md)) |
 | Send answered without `receivedAt` read as accepted-undated (`postApplicationMessage`, #1878) | no estate runs a chat-delivery older than #1878 | not a client version question | none | the `null` arm | kept: harmless (the copy is undated); only the API's PARSEABLE JSON reaches it since 2026-10-25 - a non-JSON 2xx is no answer ([chat](frontend/modules/chat-outbox-sending.md)) |
-| `canari_post_feed_kind` drop (`posts/retiredFeedKind.ts`, run by the feed's `load`) | every device that ran a `1.2.9-alpha.2`/`.3` has opened the feed once on a later build | not a version question (alphas only) | one device-global `localStorage` key | 1 module + 1 call | remove with the first stable after `1.2.9` ([reels](frontend/modules/reels.md#the-canareels-entry---an-icon-beside-the-tabs-that-opens-the-viewer-user-2026-10-16)) |
 | Plaintext native cache reader (`native_cache::open_file`/`open_line`, the `Plaintext` arm, and the one-pass migration) | floor >= the release carrying the at-rest seal | NO (unreleased) | `graine_seeds.json`, `fcm_message_cache*.ndjson` on devices not yet updated | 2 match arms + 3 migration functions | waits for the floor ([diary](#no-date-yet---a-plaintext-native-cache-written-by-a-build-older-than-the-at-rest-seal)) |
-| OIDC callback with no PKCE `code_verifier` (`auth.controller.ts`, `oidcCallback`) | floor >= `1.5.0` (the first stable carrying the client half; MET, floor `1.12.0` since 2026-12-21), AND the `without a PKCE verifier` warning silent for a week on production | the floor half YES; the warning is read at removal | none | 1 branch: refuse instead of warn | waits for the floor ([diary](#no-date-yet---an-oidc-callback-with-no-pkce-verifier)) |
 | `klipy_cid` drop (`utils/chat/retiredKlipyCustomerId.ts`, run at the root layout's mount) | every install older than 2026-10-16 has started once on a later build - a CLIENT FLOOR, since an install that never updates keeps the key and also keeps sending it | `minClientVersion` past the release carrying it | one device-global `localStorage` key, the per-install id older builds sent to KLIPY | 1 module + 1 call | remove with the first stable after the floor passes that release ([chat](frontend/modules/chat-gif.md)) |
 | Send-ledger entry with no epoch (`sendRatchetLedger.ts`, `parseKey`) | floor past the first stable carrying #2269 | NO (unreleased) | `mls_send_ledger_<user>` in `localStorage` on devices not yet updated | 1 parse branch + 1 debt arm | waits for the floor ([diary](#no-date-yet---a-send-ledger-entry-with-no-epoch-written-by-a-client-older-than-2026-10-23)) |
 | Plaintext live key: the `"liveKey"` column, `openLiveKey`'s plaintext arm, `LivesService.sealPlaintextKeys` (migration 110) | 0 rows with `"liveKey" IS NOT NULL` on both estates, read AFTER the first deploy carrying 110 has fully replaced the previous replica | not a version question (server only) | `lives."liveKey"` | 1 arm + 1 sweep step + a migration dropping the column, the index and `lives_key_one_form` | owed: the count below, then that migration ([lives](services/lives.md#the-live-key-at-rest)) |
@@ -443,11 +415,9 @@ REST: those rows need a count, then a migration.
 | The account-seat `awaitingAdmission` on the groups list read off `deviceMembership.awaitingAdmission` when a row lacks it (`syncAdmissionFlags`, `admissionState.ts`; #2894) | production's chat-delivery serves the top-level field (one read of `GET mls/users/:userId/groups` on production showing it) | not a client version question: a deploy-order WINDOW, a store build ahead of production | none | the `??` arm and its WARN line | remove once production serves the field; until then each pass that takes it logs `[DISCOVERY] [WARN] ... read off this device's seat` |
 | The `join-ask-1` capability gate: `group.join_ask` / `group.join_ask.settled` reach only devices every session of which declared `join-ask-1` (chat-delivery `JOIN_ASK_PUBLISH_LUA`, gateway `requiresCapability`) | floor >= the first stable carrying the ask frames (#2442), raised once BOTH stores serve it | NO (unreleased) | none - the gateway's twin hash `addressing:join-ask:*`, one field per session with a TTL | the twin hash + its script + the `requiresCapability` field + `JOIN_ASK_CAPABILITY` in three places; the presence check stays | waits for the floor: an older build routes only `channel.`/`workspace.` frames and would log each ask as reaching no handler, so until the floor the gate is what keeps that line from every older client ([mls-protocol](protocols/mls-protocol.md#who-admits-a-new-person-2026-10-23), [chat-gateway](services/chat-gateway-presence.md#presence)) |
 | A `closed` admission classification dropped at load (`drop_closed_admission_policies`, `mls-core` `state.rs`; review of #2817) | every device that ran a dev build of #2815 has loaded its state once on a later build - dev and alpha builds only, nothing shipped `closed` to a store | not a version question (dev/alphas) | `PersistedState.admission` in `mls.bin` | 1 function + 1 call + 1 test | remove 2027-02-01, or when the fix-forward re-arms the rule - whichever is first, since a re-armed rule writes `closed` again and must not have it dropped ([mls-protocol](protocols/mls-protocol.md)) |
-| `canari_admission_frozen` removed at session setup (`forgetLegacyAdmissionFreeze`, `setupMessageHandler.ts`; review of #2817) | every device that ran a dev build of #2815 has opened a session on a later build | not a version question (dev/alphas) | one device-global `localStorage` key, read by nothing | 1 function + 1 call + 1 test | remove 2027-02-01 ([mls-protocol](protocols/mls-protocol.md)) |
 | `posts.pinned`, the retired global pin: read by nothing since WP-PIN, and UNMAPPED from the entity since 2026-11-04, so no INSERT names it any more (#3023); dropped by migration 134 (#3024, held: a DROP) | 128 applied on BOTH estates (MET: dev through `v1.6.3-alpha.6`, production through `v1.6.3`, 2026-11-03 - its one flagged post carried, `INSERT 0 1`); AND **each estate the drop reaches already serving a build with the unmapping** - production (`git merge-base --is-ancestor <#3023 squash commit> prod-released`) AND dev: no pre-release carrying 134 is cut while dev runs an image without the unmapping, since dev applies it first | MET (2026-11-07): #3023 first shipped in `v1.6.4-alpha.3` (dev) and the stable `v1.6.5`; `prod-released` (`v1.6.6`) and `dev-deployed` both contain it | the column; one `true` row on production, already carried into a space pin | migration 134 `ALTER TABLE posts DROP COLUMN IF EXISTS pinned` | **not in the release that unmaps it**: migrations apply BEFORE the rolling replacement, and every image up to `v1.6.4-alpha.2` names `"pinned"` in the column list of each `INSERT INTO posts` (TypeORM lists every mapped column, `DEFAULT` for an unset one), so a drop in the same deploy fails every post created by an old container until the rollover ([durable-rules](durable-rules-release-deploy.md)). **AND A ROLLBACK FLOOR, for good once 134 ships**: a rollback to ANY image older than #3023 fails every post INSERT on that estate, so the oldest image a rollback (the emergency path included) may reach is `v1.6.4-alpha.3` on dev and `v1.6.5` on production |
 | `internal/reel-purge` with NO `reason` read as the pre-RC-14 delete (`purgeReels`, `media.service.ts`; review of #2898) | BOTH estates run the social-service carrying RC-14, which always names one | not a client version question: a deploy-order WINDOW (media-service may be replaced before social-service, or rolled back past it) | none | the `undefined` arm, its warn and the controller's absent-reason branch | remove once both estates deploy RC-14: then a missing reason is a `400`. Until then the old caller gets the old delete for a file no LIVE chat hold keeps; for a file a live chat hold keeps, the post hold is RELEASED and the answer is `refused` (the old caller drops its post row on any answer, and an older reel worker counts outcomes by name, so `released` would read as NaN), since that caller cannot say moderator from post end and the release is the safe reading - each call logs `Reel purge ... with NO reason - an older social-service` ([media-service](services/media-retention.md#reel-files-and-holds)) |
 | `X-Canari-Client-Version` floor on every `/api/lives` route (`live-client-version.ts`, `LiveEnabledGuard`; new 2026-10-31, shipped with `1.5.4`) | the global `minClientVersion` floor >= `1.5.4` AND production serves `1.5.4` on both stores - then every client that can reach a lives route sends the header | NO (lives are off in production until `1.5.4`) | none | the header constant, `liveClientVersionAllowed` and one guard branch (~40 lines), the web client's `withClientVersion` | owed at the floor: a request with NO header is REFUSED (that is what a `1.5.1`-`1.5.3` build sends, the only evidence the server has), so the rig and `tools/live-bench` send `1.5.4`; once the floor covers them the branch is dead and goes ([lives](services/lives.md)) |
-| `kind=reel` on `feed=all` (or no feed) read as `feed=reels`, the CanaReels viewer's list (`resolveListFeed`, `posts/list-feed.ts`; 2026-11-03) | (1) BOTH estates serve `feed=reels`, then the client sends it; (2) `minClientVersion` >= the first stable sending it, and the `[LEGACY]` line silent | (1) MET (#2990, `v1.6.3`, on both estates); the client still sends `feed: 'all'` (`reels/allReels.ts`), so (2) has not begun | none | 1 branch + its spec cases + 1 log | owed: the client switch, then a floor past the stable carrying it, then a week of silence ([diary](#no-date-yet---kindreel-on-feedall-read-as-the-canareels-viewer-list-2026-11-03)) |
 
 **Owed to the user, read-only, before any migration above** (production Postgres, as
 [databases](infrastructure/databases.md#reaching-it-from-a-workstation) describes):
@@ -497,17 +467,6 @@ of `loadAccessTokenKeys`/`verifyAccessJwt` (core-service), `access-keys.ts` and 
 call-service), the three `ACCESS_TOKEN_LEGACY_HS256_UNTIL` env lines, the manifest row and the workflow lines, and make
 `ACCESS_TOKEN_SIGNING_KEY` a `required` row. The specs that sign HS256 (`jest-access-token.cjs`, `jest.temp-cwd.cjs`,
 `p2p_signalling.rs`, `e2e/run.mjs`) then sign ES256 with a key they generate.
-
-### The first hours inside the space creation (2026-12-26, removal at the floor carrying the two-call creation)
-
-**What:** `POST bookings/spaces` still accepts `availability` (`LegacyCreateAvailabilityDto`: at most 200 lines
-and 50 closures, written in the creation's transaction). A current client creates the space bare and sets the
-hours with `PUT resources/:id/availability`, so the creation body flattens to at most 1000 leaves
-(`request-body-leaves.spec.ts`, the `CreateSpaceDto` debt is gone from the baseline). **Who needs it:** the creation
-wizard of every build before the first stable carrying this change; it sent the hours inside the creation, packed.
-**Removal condition:** `minClientVersion` passes that stable; then delete `LegacyCreateAvailabilityDto`, the
-`availability` property of `CreateSpaceDto`, the `hours` branch of `BookingSpacesService.create` and its tests.
-`CreateSpaceDto` also lost `items`, so the whitelist drops them in silence; no caller sends any: `wizardPayload` (`frontend/src/lib/bookings/wizard.ts`, called by `SpaceWizard.svelte` `create()`) builds only description, poster, slot mode, step or slot length, audience, name visibility and discoverability, and `EditBookingsTab.svelte` calls `createSpace(name, ownerId)` bare. `CreateSpaceFields` omits `items` at compile time so no future caller can.
 
 ### A frame an old app does not know: `calendar_personal` (2026-12-19)
 
@@ -566,42 +525,6 @@ key is deleted in MiGallery and in GitHub. The removal is minutes of code; the o
 without the format is not measurable server-side (the state is sealed), so the condition is the
 floor (`minClientVersion`) at the first stable carrying #2515, plus one release cycle. Removing it
 early costs one re-walk per account that had not migrated - never a lost message.
-
-### Removal when fewer than 10 distinct pair links are seen over 7 days, floor at the token release - the `sig` agenda link (owner, 2026-11-14)
-
-**Site:** the `sig` branch of `GET /api/associations/calendar/feed.ics` and of the anonymous
-`calendar/feed` (`assertAgendaAccess`, `assertAgendaSignature`, `legacySelectionRead` and its
-`DailySightings` in `associations.controller.ts`), `POST calendar/feed-signature` and
-`AssociationsService.signAgendaFeedSelection`, and `legacyAgendaLinkShape` / `logDigest`
-(`agenda-signature.ts`).
-**What a `sig` read is answered:** a link names no holder, so the JSON feed answers it the events
-with every field naming an account (`createdBy`, `validatedBy`, `rejectedBy`) at `null`
-(`withoutAccountIds`); the `.ics` never carried one.
-**What it humours:** a calendar subscription saved from a selection link (`?campus=..&formation=..`,
-`?campus=..`, `?associationId=..` with `&sig=`, D40 amended 2026-10-06), and a store build older than
-the token link, whose modal still asks `feed-signature` and builds such links. Since 2026-11-14 a link
-is its holder's (`?token=`, [D40 re-decided](agenda-access.md));
-a `sig` names no one, so it serves only what EVERY reader who could hold it sees: a PAIR (campus AND
-formation, with or without an association) as before - every legitimate holder was in that space -
-and ANY OTHER SHAPE (a campus alone, a formation alone, an association alone) a valid EMPTY calendar
-(200, no event): the link still resolves, the app keeps it, it shows nothing. `feed-signature` signs
-pairs only; any other shape is the typed 403 `AGENDA_SELECTION_FORBIDDEN` the old modal already shows.
-**The cost while it stands:** a second agenda link that names no holder and cannot be revoked alone
-(only a key rotation ends it).
-**Measured by:** ONE LOG line (INFO, never a WARN: it is the measurement the removal waits on, not a fault) per distinct link per process per UTC day,
-`[AGENDA_LEGACY_LINK] shape=pair|campus|formation|association link=<8 hex>` - the link is named by the
-first 8 hex characters of SHA-256 of its `sig`, which names no one and cannot be turned back into the
-link. **Count distinct `link=` values, never lines:** N replicas log one link up to N times a day, and
-a calendar app that polls a hundred times a day is still one link.
-**Removal condition:** fewer than 10 distinct `link=` values of `shape=pair` over 7 consecutive days
-(the other shapes already serve nothing, so they do not hold the shim up), AND NOT BEFORE
-`minClientVersion` is at least the store version that ships the token link (the floor rule above).
-Why 10 and not zero: a saved subscription is polled for as long as the calendar app lives, by people
-who never open Canari again, so zero may never come; under 10, ten people re-subscribing once costs
-less than keeping a second, unrevocable link kind alive. Then, in one pull request: the `sig` branch of
-both feeds (a `sig` is then the 403 it was without a signature), `feed-signature`,
-`signAgendaFeedSelection`, `legacySelectionRead`, `DailySightings`, `logDigest`, their
-specs, and this entry. The one-event link (`eventId` + its own `sig`) is NOT part of it.
 
 ### A tolerated degradation: a build older than the conversation-keyed store, reinstalled over it (2026-11-24)
 
@@ -685,135 +608,6 @@ without the cursus).
 `promo`/`formation` columns is that later chantier, not D32's pull request: delete the legacy half of `cursusViewsOf`, of
 `cursusEntryFilter` and of `FORMATIONS_SQL`, their spec cases and this entry.
 
-### Removal once `minClientVersion` passes the release carrying D32 - the single pricing slice of a fill page (2026-11-14)
-
-**Site:** `pricing` and `productGridPrices` in `FormsService.hasSubmission` (`/forms/:id/check`) and
-`FormsService.getPublic` (`apps/social-service/src/forms/forms.service.ts`), beside `cursusSlices`; and
-on the client, the branch of `cursusSlicesOf` (`frontend/src/lib/forms/fillPricing.ts`) that reads a
-server serving no `cursusSlices`.
-**What it humours:** a fill page older than D32 reads the single slice: it is served the FIRST cursus's
-(what it showed when one cursus was all anybody had), and the server still charges the cheapest, so it
-can only overstate or close what a newer page opens - never undercharge. The other way round, a page
-carrying D32 that reaches a server older than it (a rollback window) reads that server's single slice
-as its one slice, logged `[FORMS] the server serves no cursusSlices`.
-**The cost while it stands:** the first slice sent twice per answer, and one client branch.
-**Removal condition:** `minClientVersion` on both estates passes the first stable carrying D32, and no
-estate older than it is served. Then delete the two fields from both answers and their types, the
-`cursusSlicesOf` branch, its test and this entry.
-
-### Removal once `minClientVersion` passes the release carrying the account fields - a form editor that sends `guestFields` alone (2026-11-16)
-
-**Site:** `legacyGuestFieldsMerge` (`apps/social-service/src/forms/guest-identity.ts`), called by
-`FormsService.update` when an edit carries `guestFields` and no `respondentFields`, logged
-`[LEGACY] edit of ... sends guestFields without respondentFields`.
-**What it humours:** an editor older than [the respondent's account fields](frontend/modules/forms.md#the-respondents-account-fields-owner-2026-11-16)
-knows the guest's name and e-mail only, and sends them as the whole `guestFields` list on every save
-(`[]` on a form that is not public). Taken as sent, it would erase the declared asks (promo and
-formation, status, campus) the new editor ticked. Its names and e-mail are taken, the stored declared
-asks kept; `respondentFields` is absent from its body, so it keeps the stored value as any absent field.
-**The cost while it stands:** one branch on the edit path.
-**Removal condition:** `minClientVersion` on both estates passes the first stable carrying the account
-fields, and the `[LEGACY]` line is absent from production for a week. Then delete the helper, its
-branch, its test and this entry.
-
-### Removal once `minClientVersion` passes the release carrying the account fields - an export asked without identity words (2026-11-16)
-
-**Site:** `LEGACY_IDENTITY_EXPORT_LABELS` (`apps/social-service/src/forms/export-labels.ts`), used by
-`FormsService.exportSubmissions` when the form writes a promo, status or campus column and the
-request's labels carry no `identity`, logged `[LEGACY] export of ... without identity words`.
-**What it humours:** a store build older than the account fields sends the export words it knows,
-and none for those columns. Refusing it would leave an organiser on an old app with no export at all
-(lead, 2026-11-16: an old client's ordinary request is never refused); the columns are written in
-French, the words that build's own French catalogue holds (`form_respondent_*`).
-**The cost while it stands:** one constant and one branch; an English-speaking organiser on an old
-build reads those four headers in French.
-**Removal condition:** `minClientVersion` on both estates passes the first stable carrying the account
-fields, and the `[LEGACY]` line is absent from production for a week. Then make `identity` required
-in `parseExportLabels`, delete the constant, its branch, its test and this entry.
-
-### Removal once `minClientVersion` passes the release carrying the choice comment - an export asked without the comment word (2026-11-22)
-
-**Site:** `FormsService.exportSubmissions` (`apps/social-service/src/forms/forms.service.ts`), where
-`labels.comment` is absent while a question takes a comment or an answer holds one, logged
-`[LEGACY] export of ... without the comment word`.
-**What it humours:** a store build older than the choice comment sends no word for the `Question -
-Commentaire` header. Refusing it would lock that organiser out of the export (lead, 2026-11-22).
-**The cost while it stands:** one branch; the export of such a form lacks the comment columns.
-**Removal condition:** `minClientVersion` on both estates passes the first stable carrying the choice
-comment, and the `[LEGACY]` line is absent for a week. Then make `comment` required where the column
-is written, delete the branch, its test and this entry.
-
-### Removal once `minClientVersion` passes the release carrying G-EXPORT - an export asked without the payment method and reference words (2026-12-17)
-
-**Site:** `FormsService.exportSubmissions`, where `labels.method` or `labels.reference` is absent on a paid
-form, logged `[LEGACY] export of ... without the accounting words`.
-**What it humours:** a store build older than the accounting columns sends neither word. Refusing it would lock that
-organiser out of the export; the file is written without the two columns instead.
-**The cost while it stands:** one branch; such an export lacks the method and reference columns.
-**Removal condition:** `minClientVersion` on both estates passes the first stable carrying them, and the
-`[LEGACY]` line is absent for a week. Then make `method`, `reference` and `methods` required, delete the branch,
-its test and this entry.
-
-### Removal once `minClientVersion` passes `1.7.0` - an answer from a build that cannot draw the declared questions (2026-11-16)
-
-**Site:** `predatesDeclaredFields` and the `olderClient` branch of `declaredIdentityFor`
-(`apps/social-service/src/forms/respondent-identity.ts`), fed by `X-Canari-Client-Version` on both
-submit routes (`forms.controller.ts`, `public-forms.controller.ts`), logged `[LEGACY] answer to
-form=... from a build older than 1.7.0`.
-**What it humours:** a store build older than `RESPONDENT_FIELDS_MIN_CLIENT_VERSION` (`1.7.0`) cannot
-draw "Promo et formation", "Statut" or "Campus" on an ANONYMOUS form (or a guest page it embeds), and
-names no build on a submit. Its answer carrying NONE of them is taken, stored
-`{ source: 'declared', notDeclared: [...] }`, and the organiser reads "Non déclaré" in those columns of
-the responses list and the export - never a blank that looks like an answer, never a refusal. A
-build that names `1.7.0` or later is judged in full (`FORM_GUEST_IDENTITY_MISSING`), and so is any
-declared field an older build does send. The version is a FACT the client states, not inferred from
-what is missing: a current build that forgot a field is refused, not marked.
-**The cost while it stands:** one branch on the submit path; such answers stay marked for good (the
-data's meaning, not a shim - the cell keeps reading "not declared" after the removal).
-**Removal condition:** `minClientVersion` on both estates passes `1.7.0` and the `[LEGACY]` line is
-absent from production for a week. Then delete the `olderClient` branch, `predatesDeclaredFields`, the
-header plumbing of the two submit routes, their tests and this entry; keep `notDeclared` on the read
-side.
-The answers given before migration 174 carry no snapshot and read the account's name live, as every
-answer always did: that is the data's meaning, not a client shim, and has no removal date.
-
-### Removal once `minClientVersion` passes `1.7.3` - an anonymous form that reads the cursus from the account, seen by a build that cannot announce it (2026-11-21)
-
-**Site:** `predatesAnonymousCursusJoin` and the first branch of `respondentIdentityFor`
-(`apps/social-service/src/forms/forms.service.ts`, `respondent-identity.ts`), logged `[LEGACY] an anonymous
-form joining the cursus, answered by a build older than 1.7.3 (or announcing nothing): asked it instead` (no
-form id: the logs of an anonymous submit name neither the form nor the user).
-**What it humours:** a form can read an anonymous member's promo and formation from the account
-(owner, 2026-11-21). A build older than `ANONYMOUS_CURSUS_JOIN_MIN_CLIENT_VERSION` (`1.7.3`) - or naming
-none - cannot SAY so before sending (principle 1: nothing leaves the account unannounced), so the join
-is not made for it: it is asked the cursus like a guest, its answer stored `declared` (or "not
-declared" before `1.7.0`). Three more facts about such builds: an editor older than `1.7.3` opens the form with the cursus ticked
-(the server serves `respondentFields: ['cursus']`, the editor unions both lists) and a save from it
-sends `respondentFields: []`, so the join turns into "asked" - the SAFE direction, written to the
-form, never a silent loss of what leaves the account. **A pre-`1.7.0` editor is different, and the join
-STANDS:** it sends `guestFields` alone (the [LEGACY] merge above), so the stored `respondentFields` is
-kept - it can neither show nor remove the join. That is harmless to principle 1 (only a build announcing
-the join is joined) but the organiser on that build cannot turn it off; the floor raise below ends it. **It can also be REFUSED by the new rule:** if that organiser unticks
-"Promo et formation" while the stored join stays (its save sends `guestFields` without the cursus and no
-`respondentFields`), the save is refused `FORM_ANONYMOUS_CURSUS_NOT_ASKED` - a code that build cannot word,
-so it shows its generic failure. The cause is the join it cannot see; the answer is the floor raise (or
-the organiser editing from a current build).
-The fill page of an old build asks the member the cursus (the cursus stays in `guestFields` for guests),
-which the server accepts for it.
-**A second shim, the same removal (review, 2026-11-21): a submit announcing nothing.** The page
-sends `announcedFields` (the join it displayed) and the server refuses `FORM_RESPONDENT_FIELDS_CHANGED`
-when the form changed since. A build older than `1.7.3` sends none: on an ANONYMOUS form it is never
-joined (above); on a NAMED form it is joined as before, logged `[LEGACY] a submit to a form joining
-account fields announces none`, because refusing an old client's ordinary named submit would break
-forms for no reason - the notice it drew was the form's at load, which is the very gap the new build
-closes.
-**The cost while it stands:** two branches; an organiser editing from a `1.7.0`..`1.7.2` build silently
-turns the join off, and one on a pre-`1.7.0` build cannot.
-**Removal condition:** `minClientVersion` on both estates passes `1.7.3` and the `[LEGACY]` line is
-absent from production for a week. Then make `announcedFields` required on the member submit, delete the `[LEGACY]` branch of
-`assertJoinAnnounced`, the branch above, `predatesAnonymousCursusJoin`, the constant, their tests and this
-entry.
-
 ### The keyset pull cursor is the only form: the pull's `after` date form, REMOVED (2026-12-21)
 
 `MessagingService.pullMessages` no longer serves the date form (`legacyAfter`, the `date_trunc('milliseconds', ...)` comparison and the `sameInstant` tie rule are gone, and so is the `after` parameter of the service methods): a request with no `cursor` is a 400 typed `pull_cursor_required` (`cursor=start` asks a first page), and an `after` query parameter is ignored. The client's date fallback in `MlsDeliveryApi.pullPendingMessagesJson` (`afterCreatedAt`, the one-millisecond relist, `olderServerReported`) is gone too: a page with rows and no paging header ends the pull as `PendingPullIncompleteError`, never a fallback. Removal condition met: `minClientVersion` is 1.12.0 on both estates (2026-12-21), and the keyset client shipped in 1.11.2 (`e96ed2dbb4`, #4998; every client at or above the floor sends `cursor` on every page). No other caller of the route exists in the repo (the harness's GAP-3 rewrite added an `after` that the keyset server already ignored, which left the row inert since 1.11.2; it now rewrites `cursor=start` to the keyset token of the 2050th row and counts as fired only when the answer began past the oldest queued row, `gaprows.mjs` `pullMoved`). Tests: `messaging.pending-page.spec.ts` and `messaging.pull-keyset.integration.spec.ts` (a pull with no cursor is refused), `mlsDeliveryApi.pending.test.ts` (no fallback). A server rolled back below 1.11.2 would meet a client that cannot page it: no rollback goes there. Page: [chat-pull-keyset-cursor](frontend/modules/chat-pull-keyset-cursor.md).
@@ -825,16 +619,6 @@ entry.
 ### A community invite link with no name in its fragment (2026-12-22)
 
 **Shim:** the card of `/c/join/<token>` (`routes/c/join/[token]/+page.svelte`) and the in-chat card (`fetchCommunityInvitePreview`) name the community from the server's `GET invites/:token` while it answers a name (the ordinary path, silent), and from the link's fragment only when the server names none. The named form is `g=<grant>&name=<name>` (`communityInviteName.ts`); the bare grant is what every build up to `1.12.1` writes AND reads, and none of them can read an appended name (it would join with no past), so the writer shipped OFF (`COMMUNITY_INVITE_NAME_WRITER_ENABLED`) and **was FLIPPED to `true` on 2026-12-29** (floor `1.12.4`, past `1.12.2`, the first build that reads the named form). **Removed when:** one stable after the flip the server's preview and the SSR head of `/c/join` (`communityInviteSeo`) stop naming the community (E3, [sealed-names](protocols/sealed-names-slice-e2.md)); a bare link then shows "a community" until re-shared, the cost group links paid. **Kept until then:** the plaintext is still the server's.
-
-### REMOVED with sealed names slice C - a group invite link with no name in its fragment (2026-11-21, removed 2026-12-06)
-
-The card of a `/g/join/<token>` link read the server's `groupName` when the link carried no name in
-its `#fragment` (a link minted before `1.7.3`). Slice C of [sealed-names](protocols/sealed-names.md)
-removed both halves in one pull request: the preview answers no name, and `inviteCardName` reads
-the fragment alone. **Accepted:** a link minted before `1.7.3`, or for a group no frame has named,
-shows "a group" until it is re-shared. The client's `[LEGACY]` line it would have been measured by
-was a WebView debug line no estate collects, so the cost was not counted before it was paid; the
-floor (`1.8.6`, 2026-12-06) is three releases past the build that started writing the fragment.
 
 ### REMOVED with sealed names slice C - the server accepting and serving a group's name (2026-12-01, removed 2026-12-06)
 
@@ -867,19 +651,6 @@ floor refuses them. The column still holds what older builds wrote, until slice 
   rename. This build's Welcome keeps the row's name; raising the floor to it ends the cost.
 - **Measured by.** `[CREATE_GROUP] ... REFUSED a group name stated` in chat-delivery's log: zero is
   expected (a build the floor admits never sends one); any line is a forged call or a bug of ours.
-
-### Removal once `minClientVersion` passes the stable carrying `packedMoves` - the Minesweeper submit's `moves` array (2026-12-09, dated 2027-02-01)
-
-- **What.** `SubmitMinesweeperDto.moves` (`apps/social-service/src/minesweeper/dto/submit-minesweeper.dto.ts`)
-  and the `[LEGACY]` branch of `MinesweeperController.submit`. A build before 1.9.3 sends the moves as an
-  array of four-leaf objects; the shared host's WAF refuses any body above 1000 leaves, so such a build
-  already loses its long games, but a short one still arrives and must still be read. Newer builds send
-  `packedMoves`. Wire format and the ceiling: [request-body-ceiling](infrastructure/request-body-ceiling.md).
-- **Removal condition.** `minClientVersion` on both estates passes the stable carrying `packedMoves`, and
-  no sooner than 2027-02-01. Then delete the `moves` input path, the `[LEGACY]` branch, and the
-  `exemptProperties` entry of the four `request-body-leaves.baseline.json` files.
-- **Measured by.** The `[LEGACY] submit carries the moves array` line, logged at `log` (info) level so
-  production keeps it, falls silent in the social-service log.
 
 ### Removal once `minClientVersion` passes the stable carrying sealed names slice C - a group push title from a `groupName` the push carries (2026-12-06, dated 2027-01-15)
 
@@ -981,18 +752,6 @@ otherwise the call is a typed 400 (`CARTE_PUBLIC_SPACE_REQUIRED`), never a guess
 **Removal condition:** the portail-etu deploy that sends `PUBLIC_CANARI_CARTE_SPACE` is in production,
 then a week with no `[LEGACY] GET public/carte` line. Then make `space` required, delete the method,
 its branch, their spec cases and this entry.
-
-### Removal when the floor passes the release carrying `scheduled-to-edit` - `GET /api/posts/my-scheduled` (2026-11-13)
-
-- **What.** The editors' strip at the top of `/posts` reads `GET /api/posts/scheduled-to-edit`
-  (whole cards, for whoever may edit). Builds before it read `GET /api/posts/my-scheduled`, which
-  used to answer the author's own `{ id, markdown, scheduledAt, createdAt }` rows. It now answers
-  the SAME list as the new route (`getMyScheduledPostsLegacy`, one `[LEGACY]` line per call): a
-  superset of those fields, so an old strip still draws, now with the association posts its reader
-  may edit as well.
-- **Removal.** Delete the route and its controller method once `minClientVersion` passes the first
-  release carrying the new route and the `[LEGACY] GET /api/posts/my-scheduled served` line has
-  been silent on production for a week.
 
 ### REMOVED 2026-12-23 - `GET /api/associations/categories`, for a build older than the per-map carte zones
 
@@ -1458,69 +1217,15 @@ stores, and 30 days have passed: a bare entry exists only in a state an older bu
 Welcome unsent, and the first connection after the upgrade sends it and rewrites the record. After
 removal such a record fails to decode and is dropped, costing at most one invitee's self-repair.
 
-### No date yet - the add-lock released by OWNER alone, with no token (2026-10-25)
-
-**Site (server):** `releaseAddLock` in `apps/chat-delivery-service/src/utils/add-lock.ts`
-(`RELEASE_IF_OWNER_LEGACY`), reached by both doors (`DELETE mls/add-lock`, `DELETE
-mls/push/release-add-lock`) when the body carries no `token`.
-**Site (client):** `MlsDeliveryApi.acquireAddLock` / `releaseAddLock` in
-`frontend/src/lib/mls-client/mlsDeliveryApi.ts`: an acquire answered without a `token` (a server
-older than this change) is released with none.
-**Shim:** since #2426 every acquisition writes `owner#token` and answers the token, and a release
-naming it deletes that acquisition or nothing. A release with no token still deletes ANY acquisition
-of the same device (the bare `owner` an older server wrote, or a `owner#token` value). It is kept
-ONLY for builds older than #2426: web and app clients, and above all the Android background service
-of those builds (`CanariFirebaseMessagingService.kt`). Since #2426 that service also reads the token
-from the acquire answer and sends it on its release. The legacy path is exactly as blind as before: a
-late release can still free a live lock of the same device.
-**Removal condition:** `minClientVersion` is at or above the first stable carrying #2426 on both
-stores (the Android service of every allowed build then sends its token). After that a token-less
-release is refused, not legacy. On the client side, the token-less release (the web client's and the
-Android service's) goes once every estate's chat-delivery-service answers the token.
-
-### No date yet - the profile batch answered without `deleted`, by a server older than 2026-10-18
-
-**Site:** `flushProfileBatch` in `frontend/src/lib/stores/user.ts` (`legacyAnswer`).
-**Shim (2026-10-18):** `GET /api/users/batch` answers `{ users, deleted }` since #2022, and a client
-reading that shape meets an OLDER server whenever the two are not in step - a rolling deploy, a
-rollback, a store build live before production deploys. That server sends no `deleted` and answers
-an unknown id by its absence, so an answer with the field MISSING is read the old way: absence is
-`UserProfileFetchError(404)`, cached, rendered as the unknown-user label, one `console.debug` per
-chunk. Without it every absent id counted as a contract breach (`console.error`, 502, never cached)
-and `displayName.ts` warned, backed off 120 s and asked again.
-**Since 2026-11-14 the answer is `{ users, deleted, malformed }`** (a string that is not an account id
-is named in `malformed`, never `deleted`); a missing `malformed` is read as empty and needs no shim of
-its own, because only an older server omits it and such a server never classified an id.
-**Removal condition:** every estate's core-service sends `deleted` (dev and production both deployed
-past #2022, and no rollback below it planned); then the `legacyAnswer` branch goes and a missing
-field becomes the breach. A server version, not a client floor.
-
 ### No date yet - the presence ids in a URL
 
-**Two halves, two conditions** ([chat-gateway](services/chat-gateway-presence.md#the-ids-travel-in-a-body-never-in-the-url)).
-Since 2026-10-28 the presence read is `POST /api/presence` with the ids in the body; until then it was
-`GET /api/presence?users=<id>,...`, which wrote every watched id into every proxy's access log.
-
-**Server half - site:** `get_presence` and `LegacyGetTally` in `apps/chat-gateway/src/presence.rs`,
-the `get(...)` on the `/api/presence` route in `main.rs`, and the `/api/presence?query-redacted` rule
-of the access-log map (`Dockerfile.frontend`, `access-log-redaction.test.mjs`). **What it humours:**
-every install built before the POST client, which keeps calling the GET until it updates - a store
-build is not reached by a deploy. **Removal condition:** a CLIENT FLOOR AND A MEASUREMENT -
-`minClientVersion` at or above the first stable carrying the POST client, on both estates with both
-stores serving it, AND the gateway's `[presence] legacy GET /api/presence served ...` line absent from
-production for a week (the tally writes nothing for a window nobody called in, so silence is the
-zero). Then delete `get_presence`, `PresenceQuery`, the tally and its `AppState` field, the map rule
-and its test cases; a GET is then answered 405 by axum.
-
-**Client half - site:** `fetchPresence`'s `legacyGet` arm and `legacyRouteAnnounced` in
-`frontend/src/lib/stores/presenceStore.ts`, `serverPresencePost()` in `appVersionCheck.svelte.ts`,
-the `presencePost` field in `appVersion.ts` and in core-service's `version.service.ts`. **What it
-humours:** an estate whose gateway predates the POST - production for the days between a stable's
-store release and its deploy, and any estate rolled back below it. The client reads the capability
-before asking, so it never learns the route by a 405. **Removal condition:** a SERVER VERSION, not a
-client floor - every estate's gateway serves the POST (dev and production both deployed past this
-change, no rollback below it planned). Then the client always POSTs and the capability field goes from
-both sides; a client that no longer reads it is unaffected by a server that still sends it.
+Since 2026-10-28 the presence read is `POST /api/presence` with the ids in the body; `GET /api/presence?users=<id>,...` wrote every
+watched id into every proxy's access log ([chat-gateway](services/chat-gateway-presence.md#the-ids-travel-in-a-body-never-in-the-url)).
+**Client half, removed 2026-12-29** (the `1.12.4` client always POSTs once `/api/version` says `presencePost`, which stays published for it: class B,
+floor `1.12.5`). **Server half, due and not built (class A, Rust, compiled by CI only):** `get_presence`, `PresenceQuery` and `LegacyGetTally` in
+`apps/chat-gateway/src/presence.rs`, the `get(...)` of the `/api/presence` route in `main.rs`, the `legacy_presence_gets` field of `AppState`,
+the `/api/presence?query-redacted` rule of the access-log map (`Dockerfile.frontend`, `access-log-redaction.test.mjs`); a GET is then answered
+`405` by axum. No silence measurement is owed any more.
 
 ### No date yet - `registerMember` after an accepted Add, for a server older than 2026-10-25
 
@@ -1558,63 +1263,6 @@ production both deployed past the 2026-10-25 change, no rollback below it planne
 post-accept `registerMember` calls go. A server version, not a client floor. The CREATOR's own
 `registerMember` before `createGroup` is not this shim - it puts the creator on the roster before the
 group exists, and stays.
-
-### No date yet - an OIDC callback with no PKCE verifier
-
-**Site:** `oidcCallback` in `apps/core-service/src/auth/auth.controller.ts`, the branch that logs
-`OIDC callback without a PKCE verifier` and redeems the code anyway.
-**Shim (2026-10-23):** core-service forwards a `code_verifier` to MiConnect when the client sends one,
-and says so in `GET /api/version` (`oidcPkce: true`, kept for old apps only). Every client from
-`1.4.1-alpha.2` (first stable `1.5.0`) sends a `code_challenge` and the verifier
-([auth](frontend/modules/auth.md#login-flow)), so a callback with no verifier is one of: a build
-older than `1.5.0`, or a foreign authorize request that carried no challenge (a caller that is not
-the app).
-**The order the two halves ship in, and the constraint it adds:** core-service first, the client
-later. A core-service older than the capability DROPS the verifier, and MiConnect refuses a
-challenged code redeemed without one, so a client that challenged it could not sign in. The
-capability makes a new client facing an old server send no challenge at all. That is a CAPABILITY,
-not a fallback: it states what the server CAN do, read before the request, and there is no failed
-path behind it. **core-service is never rolled back below the first release whose `/api/version`
-publishes `oidcPkce: true`**: a client that read the capability before the rollback still
-challenges, and its sign-in fails against the older server until it reads `/api/version` again.
-**Client half REMOVED (2026-12-22):** `startOidcLogin` always sends the S256 challenge; `oidcPkce` is no
-longer read by the client (field, parser and tests gone). The server keeps publishing `oidcPkce: true`
-for apps older than `1.12.2`, and the callback branch below still stands.
-**Removal condition:** `minClientVersion` at or above `1.5.0` (the first stable carrying the client
-half; both estates are at `1.12.0`, so this half is MET), on both stores, AND the warning silent on production for a week. Then the
-branch becomes a 400, which is what makes PKCE REQUIRED rather than offered. It also needs the
-redirect hardening in [backlog](backlog.d/auth-refresh-sign-out-and-sessions.md#p2---the-mobile-sign-in-returns-through-a-custom-scheme-pkce-binds-the-code-not-the-app-2026-10-23)
-to close what PKCE alone does not.
-
-### No date yet - the exclusions route answered without `withheld`, by a server older than 2026-10-22
-
-**Site:** `dropOwnExcludedMessages` (the receiver), in
-`frontend/src/lib/utils/chat/historyEntitlement.ts`, on `WithheldUnsupportedError` (thrown by
-`MlsDeliveryApi.getGroupWithheld`) and on nothing else. The push's site (`entitledHistorySelection`,
-with its once-per-session accusation) was DELETED on 2026-11-17: the push carries no message since,
-so it reads no withheld set
-([history-answer-addressing](protocols/history-answer-addressing.md#what-is-not-sealed-the-inviters-join-push---so-it-carries-no-message-2026-11-17)).
-**Shim (2026-10-22):** a server that predates the field answers the exclusions route without
-`withheld`, which is an ordinary state while a store build runs ahead of production. The receiver
-then filters on its own gaps, as it did before the field existed.
-**What it costs:** nothing on the sending side any more. The receiver's line is per bundle. Every
-other failure of the read still ingests nothing.
-**Removal condition:** every estate's chat-delivery answers `withheld`; then the branch goes and the
-error is an ordinary refusal. A server version, not a client floor.
-
-### No date yet - the exclusions route answered without `addressedAnswers`, by a server older than step A
-
-**Site:** `readerHistorySelection` in `frontend/src/lib/utils/chat/historyEntitlement.ts`, on
-`addressedAnswers !== true` and on nothing else
-([history-answer-addressing](protocols/history-answer-addressing.md), rule 2).
-**Shim (2026-10-22):** a server that predates step A refuses an addressed conversation frame, so
-every history answer - the push, the diff, the scrollback - is sent as the broadcast it was before,
-filtered on the union of gaps (the push carries no message since 2026-11-17).
-**What it costs:** against such a server the answer is a broadcast, filtered on the union of gaps
-and, on the receiving side, on that receiver's own windows. It is a FALLBACK and accuses: one
-`console.error` per session.
-**Removal condition:** every estate's chat-delivery answers `addressedAnswers: true`; then the branch
-and `entitledHistorySelection` go. A server version, not a client floor.
 
 ### No date yet - a plaintext native cache, written by a build older than the at-rest seal
 
@@ -1901,61 +1549,6 @@ is strong rather than a census. An optional confirmation, not a blocker, is the 
 over the 30-day deploy-log archive ([backlog](backlog.md#owed-to-the-user---decisions-rotations-and-one-off-clicks)).
 **Done 2026-12-24:** the read side (`queued.proto ?? queued.content ?? ''` and the `LEGACY_CONTENT_ROW` warn) and the entity field are removed, after a production read of 0 rows with `content` set out of 75070. **Done:** the column drop is the held migration (dropped by chat-delivery 244 once applied) chat-delivery 244 (`244_drop_queued_message_content.sql`), merged only because the unmapping was in `prod-released` and dev served it. Rollback floor: no image older than `v1.12.3`. This entry goes once 244 has run on production.
 
-### No date yet - `kind=reel` on `feed=all` read as the CanaReels viewer list (2026-11-03)
-
-**Site:** `resolveListFeed` in
-[`apps/social-service/src/posts/list-feed.ts`](../../apps/social-service/src/posts/list-feed.ts),
-called first in `PostsController.listPosts`.
-**What it humours:** every installed client up to `1.6.x` asks the CanaReels viewer's list as
-`GET /api/posts?kind=reel&singlePhotos=true` with NO `feed` (`buildListPostsSearchParams` drops
-`feed=all`), which ran the "Mon espace" arm - filtered by spaces, so a reel the reader may see only
-as an accepted follower, or through a member repost, never reached the viewer
-([reels](frontend/modules/reels.md#the-canareels-entry---an-icon-beside-the-tabs-that-opens-the-viewer-user-2026-10-16),
-point 3). The server reads that shape as `feed=reels`, so installed apps get the fix with the server
-deploy. **Why the mapping is safe:** since `1.2.9` no tab sends `kind` - the filtered-feed mode was
-deleted (reels.md point 5; `routes/posts/+page.ts` and `buildListOptions` never set it), and the
-only `listPosts({ kind })` caller in the client is `reels/allReels.ts`. Production's floor is past
-`1.2.9`, and dev's `1.2.7`-`1.2.8` builds predate the filter, so their only `kind=reel` was the
-viewer too. A `1.2.9-alpha.2`/`.3` device still filtering its "Tout" tab would get the viewer's set
-there: reels it may see, nothing more. Since 2026-11-11 the server reads `multiMedia` alone; a
-pre-floor client asking `singlePhotos` alone now gets the reels only, and none unlocks under the
-`1.6.6` floor.
-**Why the client still sends the old shape:** a stable ships both stores BEFORE production deploys,
-and `feed=reels` is refused `400` by an older server's `@IsIn` - a native build sending it would
-lose the viewer for those days. So the client switches (`listAllReels`: `feed: 'reels'`, and
-`ListPostsOptions.feed` learns the value) in a PR merged once BOTH estates serve `feed=reels`.
-**That condition is MET** (#2990 is first in `v1.6.3`; production and dev both serve past it,
-2026-11-08) and the switch is NOT made: `listAllReels` still sends `feed: 'all'`, so floor `1.6.6`
-retires nothing here - the floor that matters is the first stable carrying the switch.
-Measured by its line at `log` level, one per legacy request: `[LEGACY] list: kind=reel on feed=all
-read as feed=reels (an installed client)`.
-**Cost while it stands:** none - one comparison per list request.
-**Removal** (once `minClientVersion` is the first stable sending `feed=reels` on both estates, and the
-`[LEGACY]` line is silent on both): delete the `all` + `reel` branch of `resolveListFeed`, its log and
-its spec cases; `kind=reel` on `all` is then "Mon espace" narrowed to reels, which no client asks.
-
-### 2027-04-25 - a salon access rewrite with no `baseAccessRevision`
-
-**Site:** `ChannelService.updateChannelAccess` (`ignoredDrops`) in
-[`apps/social-service/src/channels/channel.service.ts`](../../apps/social-service/src/channels/channel.service.ts),
-and the optional `baseAccessRevision` of `UpdateChannelAccessDto`.
-**Shim:** since 2026-10-25 the settings panel sends the access revision it edited, and a stale one is
-refused `409 CHANNEL_ACCESS_CHANGED` ([social-service](services/social-service.md#an-access-rewrite-names-the-revision-it-edited-2026-10-25)).
-An older client sends none, and its list is the one it read when the tab opened, so it proves
-nothing but the name it appended. `baselessAllowList` reads the request as the one gesture of the
-`v0.18.29` panel (every client the `1.0.3` floor admits) it can be: on a salon that stays private,
-Add grants its LAST element only and a write-policy save grants nothing, and nobody is ever dropped
-(that panel removes through the per-member `DELETE`, unchanged); a request that flips the visibility
-WITH a write policy, or goes private WITH a list, read the other visibility and is refused `409`.
-**What it does not cover:** a stale TOGGLE - a panel that read private, while another admin made the
-salon public and private again, can still flip it; the toggle carries nothing that tells.
-**Why a date and not the floor alone:** the panel ships inside the phone apps, which update when their
-store decides; six months, as for the push wording above.
-**On removal** (the date, or earlier once `minClientVersion` is a build carrying the base): make
-`baseAccessRevision` required (a `400` without it) and delete `baselessAllowList`. Its warn line,
-`baseless rewrite (client older than the access revision)`, measures the traffic first.
-**Cost of keeping it:** an old client cannot remove anyone through a PATCH - which it never did.
-
 ### 2027-02-19 - a server-composed `title` / `body` on social and form pushes
 
 **SERVER HALF REMOVED 2026-12-27** (with the full push path, [content-free-push section 15](protocols/content-free-push-2026-12.md#15-no-full-push-exists-any-more-owner-2026-12-27)): `PushContent` has no `legacyTitle` / `legacyBody`, `notifyContent` sends the neutral title `Canari` and an empty body, and a device that never declared a wake is sent nothing, so no client reads those fields from a push any more. **Left, native only:** the `?: data["title"]` arms named under "On removal" below (`composeServerNotification`'s caller, `applyServerContent`, `CanariComposeServerNotification`) are dead for every notified build; deleting them needs a native build and an Android and iPhone compile, so it stays in the backlog.
@@ -2055,8 +1648,8 @@ knowing it (user decision, D40: no per-user URL, no fallback to "everything").
 ## Nothing to remove - an UNSIGNED calendar subscription now gets a 403 (2026-10-06)
 
 **A second BREAK in two days, and again no shim.** `feed.ics` and the anonymous `calendar/feed` now
-REFUSE a `campus` / `formation` / `associationId` selection that carries no valid `sig`: a 403 with code
-`AGENDA_SIGNATURE_REQUIRED` (absent) or `AGENDA_SIGNATURE_INVALID` (wrong), `associations/agenda-signature.ts`.
+REFUSE a `campus` / `formation` / `associationId` selection that carries no subscription token: a 403 with code
+`AGENDA_SIGNATURE_REQUIRED`, `associations/agenda-signature.ts` (the `sig` link itself was removed 2026-12-29).
 The user decided it on 2026-10-06 ([D40 amended](agenda-access.md)):
 a subscription is restricted to the reader's own spaces by a signed URL, and the old ones are NOT honoured.
 
@@ -2069,7 +1662,7 @@ a subscription is restricted to the reader's own spaces by a signed URL, and the
   modal builds unsigned links until it updates: they are refused.
 - **Why nothing is removed later:** the signature IS the rule. Rotating `AGENDA_SIGNING_KEY` repeats this
   break on purpose and needs no code. Since 2026-11-14 a holder also revokes their own links alone, and
-  the `sig` link itself is a dated shim (the diary entry above).
+  the `sig` selection link was removed in the sweep of 2026-12-29.
 
 ## Nothing to remove - an UNSIGNED single-event calendar link now gets a 403 (2026-11-02)
 
@@ -2203,19 +1796,6 @@ SELECT count(*) FROM users u WHERE jsonb_typeof(u.cursus) = 'array'
 ## The separate Welcome request of a foreground Add (removal condition)
 
 **Site:** `POST mls/welcome` (`sendWelcome`, `BaseMlsService.sendWelcomeConsuming`) after an accepted foreground Add. **Why kept:** a build before the one that sends `welcome` inside `POST mls/commit` ([the foreground Add](services/chat-delivery-mls-background-welcome.md#the-foreground-add-rides-the-same-door-1126)) still stores its Welcome only that way, and the server that accepts the inline field shipped one stable BEFORE the client that sends it (an old server answers an untyped 400 to the field). A bulk Add of several devices shares one Welcome and keeps the request too. **What it does for an inline Welcome:** finds the stored row by its payload, repairs a differing tree, answers the delivery state. **Removal condition:** `minClientVersion` at or above the first stable that sends the inline Welcome (`INLINE_WELCOME_ENABLED`, [switch-on entry](backlog.d/mls-inline-welcome-client-switch-on.md)), and no earlier than 2027-02-01; the request then stays only for the bulk shape.
-
-## The association page in one read (2026-12-27)
-
-The reverse direction: a NEW client against an OLDER server. `getAssociationPageBySlug` calls
-`GET /api/associations/slug/:slug/page`, which an estate that predates it answers 404, the same shape as
-an unknown slug. There is no fallback to the four old reads; the client logs an accusing `[LEGACY] GET
-slug/:slug/page answered 404` line (`associations.page`) before the error surfaces as "not found", so
-a reading of that line on a given estate names the skew.
-
-**Retired when** one stable has shipped with the route and every estate serves it
-(`GET /api/associations/slug/<any slug>/page` answers 200 on production and dev).
-
-**Removal.** Delete the `catch` of `getAssociationPageBySlug` and its test `associationPage.legacy404.test.ts`.
 
 ## No date yet - the 10 s presence poll without presence push (2026-12-29)
 

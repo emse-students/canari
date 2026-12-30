@@ -1,4 +1,4 @@
-import { BadRequestException, Logger } from '@nestjs/common';
+import { BadRequestException } from '@nestjs/common';
 import { MinesweeperController } from './minesweeper.controller';
 import { packMoves } from './movePacking';
 import type { MinesweeperService } from './minesweeper.service';
@@ -111,7 +111,10 @@ describe('MinesweeperController submit', () => {
     const out = (await controller.submit(
       'user-1',
       'c-1',
-      { moves: [], claimedDurationMs: 0 } as unknown as SubmitMinesweeperDto,
+      {
+        packedMoves: packMoves([{ type: 'reveal', x: 1, y: 1, t: 0 }]),
+        claimedDurationMs: 0,
+      } as SubmitMinesweeperDto,
       'en-GB,en;q=0.9'
     )) as { achievements: Array<Record<string, unknown>> };
     expect(out.achievements[0]).toMatchObject({ id: 'ban', label: 'Enjoy your ban' });
@@ -122,35 +125,5 @@ describe('MinesweeperController submit', () => {
     const dto = { packedMoves: 'AA', claimedDurationMs: 1 } as SubmitMinesweeperDto;
     expect(() => controller.submit('user-1', 'c-1', dto)).toThrow(BadRequestException);
     expect(submit).not.toHaveBeenCalled();
-  });
-
-  it('leaves a plain log (builds before 1.9.3) untouched', async () => {
-    const moves = [{ type: 'reveal' as const, x: 1, y: 1, t: 0 }];
-    await controller.submit('user-1', 'c-1', {
-      moves,
-      claimedDurationMs: 0,
-    } as SubmitMinesweeperDto);
-    expect(submit.mock.calls[0][2].moves).toBe(moves);
-  });
-
-  it('measures the legacy array at info level, and a packed log not at all', async () => {
-    const log = jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
-    try {
-      await controller.submit('user-1', 'c-1', {
-        moves: [{ type: 'reveal' as const, x: 1, y: 1, t: 0 }],
-        claimedDurationMs: 0,
-      } as SubmitMinesweeperDto);
-      expect(log).toHaveBeenCalledWith(
-        expect.stringContaining('[LEGACY] submit carries the moves')
-      );
-      log.mockClear();
-      await controller.submit('user-1', 'c-1', {
-        packedMoves: packMoves([{ type: 'reveal', x: 1, y: 1, t: 0 }]),
-        claimedDurationMs: 0,
-      } as SubmitMinesweeperDto);
-      expect(log).not.toHaveBeenCalled();
-    } finally {
-      log.mockRestore();
-    }
   });
 });

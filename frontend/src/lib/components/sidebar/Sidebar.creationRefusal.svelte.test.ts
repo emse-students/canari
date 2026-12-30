@@ -27,6 +27,13 @@ vi.mock('$lib/stores/globalChatSingleton.svelte', async () => ({
 }));
 
 // The rows draw no picture here: an avatar asks the network, and this suite is about the panel.
+// The presence poll asks /api/presence at once now that nothing waits on /api/version (legacy sweep):
+// these cases are about the list, not the network, so the poll is a no-op like in the chat tests.
+vi.mock('$lib/stores/presenceStore', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$lib/stores/presenceStore')>()),
+  watchUsers: () => {},
+  unwatchUsers: () => {},
+}));
 vi.mock('$lib/components/shared/Avatar.svelte', () => ({ default: () => {} }));
 
 // Names are seeded below; a profile is never fetched in this suite.

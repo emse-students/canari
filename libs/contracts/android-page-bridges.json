@@ -1,6 +1,8 @@
 {
   "_doc": "The page-to-shell method table of the thirteen Android bridges on the message port (canariTheme, canariGestures, canariBack, canariAudio, canariOrientation, canariIme, canariPrivacyScreen, canariCamera, canariDeviceLock, canariDeepLink, canariProcessExit, canariWakes, canariCall). One contract, three readers: the shim assets/canari-bridges.js (androidBridgesTransport.test.ts), the Kotlin table bridge/PageBridgeTable.kt and its JVM test PageBridgeTest, and the text of MainActivity's dispatch (the same test). 'args' are the JSON argument types in order (string, int, bool); 'ask' is a request answered by the shell (carries an id); 'internal' is sent by the shim itself, never called by a page.",
   "port": "canariBridge",
+  "shellBridges": ["canariTurn"],
+  "shellBridgesDoc": "Bridges whose calls are posted by the scripts MainActivity runs in the page (turnSizeScript, the document-start turn script), never defined by the shim. 'number' is any finite JSON number.",
   "bridges": {
     "canariTheme": {
       "set": { "args": ["string"] },
@@ -46,6 +48,10 @@
     "canariWakes": {
       "begin": { "args": [], "ask": true },
       "proven": { "args": ["int"], "ask": true }
+    },
+    "canariTurn": {
+      "size": { "args": ["int", "number", "number", "number"] },
+      "newDocument": { "args": [] }
     },
     "canariCall": {
       "start": { "args": ["string"] },

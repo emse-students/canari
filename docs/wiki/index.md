@@ -57,7 +57,7 @@ reason, no history (the changelog and git keep that).
 
 ## Infrastructure and operations
 
-- [nginx](infrastructure/nginx.md), [docker](infrastructure/docker.md), [databases](infrastructure/databases.md), [Cloudflare edge](infrastructure/cloudflare-edge.md), [dev environment](infrastructure/dev-environment.md), [estate migration](infrastructure/estate-migration.md), [logging](infrastructure/logging.md), [host updates](infrastructure/host-updates.md)
+- [nginx](infrastructure/nginx.md), [docker](infrastructure/docker.md), [databases](infrastructure/databases.md), [Cloudflare edge](infrastructure/cloudflare-edge.md), [dev environment](infrastructure/dev-environment.md), [dev bench seats](infrastructure/dev-bench-seats.md), [estate migration](infrastructure/estate-migration.md), [logging](infrastructure/logging.md), [host updates](infrastructure/host-updates.md)
 - Identity: [Authentik](infrastructure/authentik.md), [MiConnect sign-in paths](infrastructure/miconnect-sign-in-paths.md), [identity sources](infrastructure/identity-sources.md), [CAS callback state](infrastructure/cas-callback-state.md)
 - Backups and storage: [backup](infrastructure/backup.md), [every backup and who holds its copy](infrastructure/every-backup-and-who-holds-its-copy.md), [storage and retention](infrastructure/storage-and-retention.md), [storage forecast](infrastructure/storage-forecast.md), [media reclaim runbook](runbooks/media-reclaim-switch-on.md)
 - Limits: [request body ceiling](infrastructure/request-body-ceiling.md), [host WAF body limit](infrastructure/host-waf-body-limit.md), [upstream reachability](infrastructure/upstream-reachability.md), [migration baseline](infrastructure/migration-baseline.md), [DSI log retention](infrastructure/dsi-log-retention-request.md)

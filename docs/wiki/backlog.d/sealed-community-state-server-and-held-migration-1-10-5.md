@@ -18,7 +18,7 @@ _Found 2026-12-23 (lead's measurement): production holds 22 communities and 47 s
 **What remains (before E3 and E4):**
 - **Let it run** on dev, then on production once the build carrying it is installed: it starts by itself when an administrator's device lists a community (22 communities and 47 salons on 2026-12-23), so the lead only needs administrator test accounts to see it on dev, and then waits for the real administrators to open the app. The proof below says when it is done.
 - **The measured proof before E4**, written as three read-only readings in [the page](../protocols/sealed-names-mirrored-heal.md#the-measured-proof-before-e4-the-lead-takes-it-how): every community, role set and salon has a current record (SQL counts, expected 0 missing); every current record is current against the plaintext revision (expected 0 behind); and a device OTHER than the writer opens them all (`[STATE] community <id8>: N record(s) served, M opened` with M = N). The measurement is the lead's.
-- One case the step does not heal, named on the page: a record left behind by an old client's rename (the plaintext stays the authority while newer; how it is settled before E3 is open). **Owed before E3 (reader side):** nothing in the app applies the origin to a choice between records (there is one record per scope, so it is moot today); decide it together with that divergence.
+- **Built 2026-12-30 (owner, "Réécrire seulement un nom en retard"):** a record left behind by an old client's rename is re-sealed as `mirrored` by the heal, the server accepting it over an authored record ONLY when that record's `basedOnPlainRev` is behind the plaintext revision (in the insert statement and at the confirm, [page](../protocols/sealed-names-mirrored-heal.md)). The reader keeps "the record wins only when `basedOnPlainRev` >= the plaintext revision"; with one record per scope nothing chooses between origins. The proof's second reading (0 behind) is what says the heal has run everywhere.
 - **Owed with the MLS worker host:** with the worker host on, `runsHere()` is false in every tab and the heal (like every state write) answers `not-leader`; the change routing the writers through `handOver` must carry both ([page](../protocols/sealed-names-mirrored-heal.md)).
 
 ### P1 - sealed community state, slice E3: the server stops accepting and serving the plaintext
@@ -26,9 +26,11 @@ _Found 2026-12-23 (lead's measurement): production holds 22 communities and 47 s
 
 _2026-12-14: split per step from [slice E1](../protocols/sealed-names.md#the-remaining-steps-in-order---the-slicing-2026-12-01) (owner, E3 follows E2 behind a floor)._
 
-Owed before it: the reader-side choice between an `authored` and a `mirrored` record (nothing in the app reads the origin to choose; [heal page](../protocols/sealed-names-mirrored-heal.md)).
+The reader-side choice between an `authored` and a `mirrored` record is settled (2026-12-30): one record per scope, the reader keeps its revision rule ([heal page](../protocols/sealed-names-mirrored-heal.md)).
 
 The server refuses the plaintext community and channel names and slug and stops serving them, behind the version floor that carries E2 (the [floor rule](../protocols/sealed-names.md) as for slice C). Needs E2 shipped one stable earlier.
+
+**Exit condition, explicit (owner, 2026-12-30):** E3 is done only when the heal-from-plaintext path (`stateHeal.ts` sealing what `GET workspaces/:id/detail` served) AND the plaintext `name` of `PATCH workspaces/:id/name` and of the `workspace.updated` broadcast are removed: while they exist, the heal's source can be steered by the server ([accepted until E3](../protocols/sealed-names-mirrored-heal.md#what-is-not-covered-and-stays-owed)).
 
 ### P1 - sealed community state, slice E4: the held migration nulling the names and the slug, and the slug's index
 

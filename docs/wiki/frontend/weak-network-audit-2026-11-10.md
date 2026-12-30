@@ -453,7 +453,7 @@ the follow ledger the answer under the epoch captured before the await.
 
 No fallback to the four old reads. A client calling an estate that predates the route gets a 404 shaped
 like an unknown slug, so `getAssociationPageBySlug` logs an accusing `[LEGACY]` line on a 404 before it
-surfaces as "not found"; the shim is dated in [legacy-compatibility](../legacy-compatibility.md#the-association-page-in-one-read-2026-12-27).
+surfaces as "not found"; the shim is dated in [legacy-compatibility](../legacy-compatibility.md#the-sweep-of-2026-12-29-nothing-written-for-an-app-older-than-1124-stays-owner-2026-12-29).
 The client wrappers that only the old page used (`listAssociationProducts`, `listAssociationPartnerships`,
 `readAssociationFollowed`, `getAssociationFollowStatus`) are deleted; the server routes stay for other callers.
 Tests: `associations.controller.page-by-slug.spec.ts`, `AssociationDetailView.onePageRead.svelte.test.ts` (including a follow epoch that moves during the request), `associationPage.legacy404.test.ts`.

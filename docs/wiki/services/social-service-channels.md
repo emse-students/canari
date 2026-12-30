@@ -30,6 +30,9 @@ what the SERVICE does: it stores ciphertext and checks shapes, never content.
 - `channel_workspaces.historyVisibility` (`shared` | `joined`, `PATCH .../history-visibility`,
   `workspace.manage`) is stored and broadcast as `workspace.updated`; members apply it, the server
   enforces nothing.
+- `PATCH /api/channels/workspaces/:id/name` (`workspace.manage`) renames a community: the name and
+  `plainRevState` move in one statement, the answer carries `{ name, slug, plainRev }`, the slug stays
+  ([writers](../protocols/sealed-names-slice-e1-writers.md)).
 - `POST /api/channels/graine/live-sessions` answers which of a device's sessions a stored message
   still names (or that is the session of a current sealed state record, which no message ever names: [sealed-names](../protocols/sealed-names.md)), so a device forgets the rest ([channel-encryption](../protocols/channel-encryption.md)).
 - Deleting a message drops the row and broadcasts `channel.message.deleted`

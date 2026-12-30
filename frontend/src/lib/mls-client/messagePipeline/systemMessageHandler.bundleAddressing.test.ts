@@ -7,7 +7,6 @@ import {
 } from '$lib/crypto/historySeal';
 import { fakeHistorySealEngine } from '$lib/mls-client/test/fixtures/fakeHistorySealEngine';
 import { digestIdentity } from '$lib/utils/chat/historyDigestRendezvous';
-import { WithheldUnsupportedError } from '$lib/mls-client/mlsDeliveryApi';
 import {
   forgetHistoryAsks,
   noteHistoryAsk,
@@ -234,27 +233,6 @@ describe('history_bundle ingestion - our own exclusion windows', () => {
 
     expect(ctx.batchAddMessages).not.toHaveBeenCalled();
     expect(ctx.log).toHaveBeenCalledWith(expect.stringContaining('does not count me'));
-  });
-
-  it('keeps its old rule, our own gaps, against a server that predates `withheld`', async () => {
-    const ctx = makeCtx({
-      mlsService: {
-        getDeviceId: () => MY_DEVICE,
-        getGroupWithheld: vi.fn().mockRejectedValue(new WithheldUnsupportedError(GROUP)),
-        getGroupExclusions: vi
-          .fn()
-          .mockResolvedValue(new Map([[ME, [{ from: OUT_FROM, until: BACK_AT }]]])),
-      },
-      deliveryMeta: { queuedCreatedAt: 1_000_000 },
-    });
-
-    await handleSystemEvent('history_bundle', { messages: [before, during, after] }, ctx as any);
-
-    const added = (ctx.batchAddMessages.mock.calls[0][0] as Array<{ messageId: string }>).map(
-      (m) => m.messageId
-    );
-    expect(added).toEqual(['before', 'after']);
-    expect(ctx.log).toHaveBeenCalledWith(expect.stringContaining('predates the withheld windows'));
   });
 
   it('ingests no message when our windows cannot be read, and says so', async () => {

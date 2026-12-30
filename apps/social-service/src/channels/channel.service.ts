@@ -4136,6 +4136,75 @@ export class ChannelService implements OnApplicationBootstrap {
   }
 
   /**
+   * Renames a community (owner, 2026-12-30: its administrators may), and tells every member. The
+   * SLUG stays: it is part of the invite links already handed out, and the sealed community record
+   * carries the current one.
+   *
+   * The name and the community's plaintext revision (`plainRevState`) move in ONE statement, and
+   * RETURNING hands the writer the name, the slug and the revision THIS write produced, read
+   * atomically with it (the same rule as {@link renameChannel}): the sealed record is written
+   * against that answer, never against a revision read afterwards, and the record of the old name
+   * falls behind the revision, so the plaintext stays the readers' authority until the new record
+   * is confirmed.
+   */
+  async renameWorkspace(workspaceId: string, actorUserId: string, newName: unknown) {
+    this.logger.debug(
+      `[WORKSPACE] rename workspace=${workspaceId.slice(0, 8)} by=${actorUserId.slice(0, 8)}`
+    );
+    const name = validateCommunityName(newName);
+    const workspace = await this.workspaceRepo.findOne({ where: { id: workspaceId } });
+    if (!workspace)
+      throw new NotFoundException(communityRefusal(WORKSPACE_NOT_FOUND, 'Workspace not found'));
+    const member = await this.memberRepo.findOne({ where: { workspaceId, userId: actorUserId } });
+    if (!member)
+      throw new ForbiddenException(
+        communityRefusal(NOT_A_COMMUNITY_MEMBER, 'Not a member of this workspace')
+      );
+    if (
+      !(await this.memberHasWorkspacePermission(
+        workspaceId,
+        actorUserId,
+        CHANNEL_PERMISSIONS.MANAGE_WORKSPACE
+      ))
+    ) {
+      throw new ForbiddenException(
+        permissionMissingRefusal(
+          CHANNEL_PERMISSIONS.MANAGE_WORKSPACE,
+          'Missing MANAGE_WORKSPACE permission'
+        )
+      );
+    }
+
+    const updated = await this.workspaceRepo
+      .createQueryBuilder()
+      .update(Workspace)
+      .set({ name, plainRevState: () => '"plainRevState" + 1' })
+      .where('id = :id', { id: workspaceId })
+      .returning('"name", "slug", "plainRevState"')
+      .execute();
+    const row = (updated.raw as { name: string; slug: string; plainRevState: string }[])[0];
+    if (!row) {
+      this.logger.warn(
+        `[WORKSPACE] rename NOT set, community gone since its read workspace=${workspaceId}`
+      );
+      throw new NotFoundException(communityRefusal(WORKSPACE_NOT_FOUND, 'Workspace not found'));
+    }
+    const plainRev = Number(row.plainRevState);
+    this.logger.log(
+      `[WORKSPACE] renamed workspace=${workspaceId} at plain revision ${plainRev} by=${actorUserId.slice(0, 8)}`
+    );
+
+    const workspaceMemberIds = await this.getWorkspaceMemberIds(workspaceId);
+    await this.redis.publishChannelEvent(
+      'workspace.updated',
+      { workspaceId, name: row.name },
+      workspaceMemberIds
+    );
+
+    return { success: true, workspaceId, name: row.name, slug: row.slug, plainRev };
+  }
+
+  /**
    * Sets what the community lets a newcomer read, and tells every member.
    *
    * **The server cannot enforce this and does not pretend to.** It holds no seed; the rule is
@@ -4441,9 +4510,8 @@ export class ChannelService implements OnApplicationBootstrap {
    * @param baseAccessRevision the {@link Channel.accessRevision} the caller's list was read at. A
    *   rewrite of any other revision is refused whole with `409 CHANNEL_ACCESS_CHANGED`, carrying the
    *   current access: the caller's list predates a write it never saw, and diffing it against the row
-   *   would read whoever that write granted as a removal. `undefined` is a client older than the
-   *   revision (docs/wiki/legacy-compatibility.md): {@link baselessAllowList} reads its request as
-   *   the one gesture it can be, so it drops nobody and grants at most the name it appended.
+   *   would read whoever that write granted as a removal. The route requires it; only a direct
+   *   caller (a test) may leave it out, and then the request's list is taken as read at the row.
    */
   async updateChannelAccess(
     channelId: string,
@@ -4485,10 +4553,7 @@ export class ChannelService implements OnApplicationBootstrap {
     const wasPrivate = channel.isPrivate;
     const previousAllowed = new Set(channel.allowedUsers || []);
     const requested = isPrivate ? allowedUserIds.map((u) => u.trim().toLowerCase()) : [];
-    const nextAllowed =
-      baseAccessRevision === undefined
-        ? this.baselessAllowList(channel, actorUserId, isPrivate, requested, writePolicy)
-        : requested;
+    const nextAllowed = requested;
     // MAKING A SALON PRIVATE GRANTS WHOEVER DID IT, the rule `createChannel` already applies to a
     // salon created private. The panel offers its allowlist only once the SERVER holds the salon
     // private (members are granted one at a time, at once), so the flip always arrives with an empty
@@ -4733,71 +4798,17 @@ export class ChannelService implements OnApplicationBootstrap {
       `[CHANNEL] access updated channel=${channelId} private=${channel.isPrivate} ` +
         `writePolicy=${channel.writePolicy ?? 'everyone'} audience=${audience.length} ` +
         `mayWrite=${[...decisions.values()].filter(Boolean).length} ` +
-        `revision=${channel.accessRevision} base=${baseAccessRevision ?? 'none'}`
+        `revision=${channel.accessRevision} base=${baseAccessRevision ?? 'unchecked'}`
     );
 
     return { ok: true, ...channelAccessState(channel) };
   }
 
   /**
-   * What a rewrite with NO base (a client older than the access revision, see
-   * docs/wiki/legacy-compatibility.md) may do, read from the only panel such a client can run.
-   *
-   * Every client the `1.0.3` floor admits runs the panel of 2026-09-28 (`v0.18.29`), whose three
-   * gestures are known exactly, and its list is the one it read when the tab opened - so the list is
-   * EVIDENCE OF NOTHING but the one name it appended:
-   *  - Add: `(isPrivate as read, list + pick)`, no write policy - the pick is the LAST element;
-   *  - the visibility toggle: `(!isPrivate as read, list)`, no write policy - going private, the list
-   *    of a public salon, which that panel always holds empty;
-   *  - the write policy: `(isPrivate as read, list, policy)`.
-   *
-   * So, refused `409 CHANNEL_ACCESS_CHANGED` when the request flips the visibility in a way no fresh
-   * gesture would: with a write policy (a policy save never flips), or going private with a list
-   * (the toggle sends none) - both are a panel that read the other visibility. Otherwise a salon that
-   * stays private gains at most the appended pick, and nobody is dropped: an absence from a stale
-   * list is not a removal (its trash is the per-member DELETE), and a name present in it is not a
-   * grant (it may have been revoked since).
-   */
-  private baselessAllowList(
-    channel: Channel,
-    actorUserId: string,
-    isPrivate: boolean,
-    requested: string[],
-    writePolicy: ChannelWritePolicy | undefined
-  ): string[] {
-    const previous = channel.allowedUsers || [];
-    if (
-      isPrivate !== channel.isPrivate &&
-      (writePolicy !== undefined || (isPrivate && requested.length > 0))
-    ) {
-      this.refuseStaleAccessRewrite(channel, actorUserId, 'none');
-    }
-    if (!isPrivate) return [];
-    if (!channel.isPrivate) return []; // going private, with the empty list the toggle sends
-    const pick = writePolicy === undefined ? requested[requested.length - 1] : undefined;
-    const next = pick && !previous.includes(pick) ? [...previous, pick] : [...previous];
-    const ignored =
-      requested.filter((u) => !next.includes(u)).length +
-      previous.filter((u) => !requested.includes(u)).length;
-    if (ignored > 0) {
-      this.logger.warn(
-        `[CHANNEL_ACCESS] baseless rewrite (client older than the access revision) - ${ignored} ` +
-          `name(s) of its list ignored, granted=${pick && next.length > previous.length ? 1 : 0} ` +
-          `channel=${channel.id} by=${actorUserId.slice(0, 8)} revision=${channel.accessRevision}`
-      );
-    }
-    return next;
-  }
-
-  /**
    * Refuses an access rewrite computed at `base` while the salon is at another revision: the typed
    * `409 CHANNEL_ACCESS_CHANGED`, carrying the CURRENT access so the caller can show it at once.
    */
-  private refuseStaleAccessRewrite(
-    current: Channel,
-    actorUserId: string,
-    base: number | 'none'
-  ): never {
+  private refuseStaleAccessRewrite(current: Channel, actorUserId: string, base: number): never {
     this.logger.warn(
       `[CHANNEL_ACCESS] refused - the salon changed since it was read channel=${current.id} ` +
         `by=${actorUserId.slice(0, 8)} base=${base} current=${current.accessRevision}`
