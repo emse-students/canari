@@ -21,7 +21,13 @@ import {
   CANAQUIZ_REVISION_CONFLICT,
   CANAQUIZ_REWRITE_OWNER_ONLY,
 } from './canaquiz.constants';
-import { questionRefusal, validateQuestions, type ValidQuestion } from './canaquiz-question';
+import { CanaquizImagesService } from './canaquiz-images.service';
+import {
+  canaquizImageIds,
+  questionRefusal,
+  validateQuestions,
+  type ValidQuestion,
+} from './canaquiz-question';
 import type { SaveQuizDto } from './dto/quiz.dto';
 import { QuizQuestion } from './entities/quiz-question.entity';
 import { Quiz } from './entities/quiz.entity';
@@ -63,7 +69,8 @@ export class CanaquizService {
     @InjectRepository(Quiz) private readonly quizRepo: Repository<Quiz>,
     @InjectRepository(QuizQuestion) private readonly questionRepo: Repository<QuizQuestion>,
     private readonly dataSource: DataSource,
-    private readonly associations: AssociationsService
+    private readonly associations: AssociationsService,
+    private readonly images: CanaquizImagesService
   ) {}
 
   /** `mayAct` of the associations service, in the shape the ownership rules take. */
@@ -132,7 +139,10 @@ export class CanaquizService {
           revision: 1,
         })
       );
+      // A create has no quiz id until the row is written: claim (the caller's unbound uploads only), then bind.
+      const imageIds = await this.images.claimForSave(m, questions, null, userId);
       await this.writeQuestions(m.getRepository(QuizQuestion), quiz.id, questions);
+      await this.images.bindToQuiz(m, imageIds, quiz.id);
       return quiz;
     });
     this.logger.log(
@@ -180,14 +190,22 @@ export class CanaquizService {
           message: 'The quiz was saved by someone else since this editor was opened.',
         });
       }
+      const before = await m.getRepository(QuizQuestion).find({ where: { quizId } });
+      await this.images.claimForSave(m, questions, quizId, userId);
       await m.getRepository(QuizQuestion).delete({ quizId });
       await this.writeQuestions(m.getRepository(QuizQuestion), quizId, questions);
-      return m.getRepository(Quiz).findOneOrFail({ where: { id: quizId } });
+      return { quiz: await m.getRepository(Quiz).findOneOrFail({ where: { id: quizId } }), before };
     });
-    this.logger.log(
-      `[CANAQUIZ] quiz ${quizId.slice(0, 8)} saved by user=${userId.slice(0, 8)} (revision ${next.revision}, ${questions.length} questions)`
+    // The images the save dropped are released once nothing cites them (best-effort, after the commit).
+    const kept = new Set(canaquizImageIds(questions));
+    await this.images.releaseUncited(
+      canaquizImageIds(next.before).filter((id) => !kept.has(id)),
+      'quiz edit'
     );
-    return this.toView(next, questions.length, questions);
+    this.logger.log(
+      `[CANAQUIZ] quiz ${quizId.slice(0, 8)} saved by user=${userId.slice(0, 8)} (revision ${next.quiz.revision}, ${questions.length} questions)`
+    );
+    return this.toView(next.quiz, questions.length, questions);
   }
 
   /** One quiz with its questions, for a caller who manages it. */
@@ -247,6 +265,32 @@ export class CanaquizService {
     }
     await this.quizRepo.update({ id: quizId }, { deletedAt: new Date() });
     this.logger.log(`[CANAQUIZ] quiz ${quizId.slice(0, 8)} retired by user=${userId.slice(0, 8)}`);
+    // The quiz's images go with it, once no game in progress still shows them.
+    const rows = await this.questionRepo.find({ where: { quizId } });
+    await this.images.releaseUncited(canaquizImageIds(rows), 'quiz retired');
+  }
+
+  /**
+   * Uploads the image of a question of quiz `quizId` (`null`: a quiz not created yet, the create page).
+   * Only someone who may REWRITE the quiz uploads for it - a player, a stranger, a regulator are
+   * answered as for any quiz they do not manage; a new quiz needs only a signed-in member, as a
+   * create does, and its image is citable by that caller alone.
+   */
+  async uploadImage(
+    quizId: string | null,
+    file: { buffer: Buffer; mimetype: string },
+    userId: string,
+    isGlobalAdmin: boolean,
+    authorization: string | undefined
+  ): Promise<{ imageUrl: string }> {
+    this.logger.debug(
+      `[CANAQUIZ] image upload by user=${userId.slice(0, 8)} for ${quizId ? `quiz ${quizId.slice(0, 8)}` : 'a new quiz'}`
+    );
+    if (quizId !== null) {
+      const quiz = await this.findLive(quizId);
+      await this.assertRewriter(quiz, userId, isGlobalAdmin);
+    }
+    return this.images.upload(quizId, file, userId, authorization);
   }
 
   private async findLive(quizId: string): Promise<Quiz> {
