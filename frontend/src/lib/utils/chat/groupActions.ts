@@ -1,4 +1,5 @@
 import { DELIVERY, addressedHistoryAnswer } from '$lib/mls-client/frameDelivery';
+import { refusalStatus } from '$lib/utils/apiRefusal';
 import { clearKindRewriteRefused } from './kindRewriteRefused.svelte';
 import { AddressedUnsupportedError } from '$lib/mls-client/mlsDeliveryApi';
 import { persistMlsStructuralCheckpoint } from '$lib/mls-client/mlsStatePersisterRegistry';
@@ -672,15 +673,12 @@ export async function setGroupImageAndBroadcast(params: {
   }
   if (sent.receivedAt === null) {
     console.error(
-      `[GROUP_IMAGE] the picture frame of ${short}… was delivered but the server answered no receive time - this device keeps it undated, as the members' bound would refuse a guess, and the row is dated by the signed send time`
+      `[GROUP_IMAGE] the picture frame of ${short}… was delivered but the server answered no receive time - this device keeps it undated, as the members' bound would refuse a guess; the server still dates the row by its own receipt of the frame`
     );
   }
-  await stateGroupImageOnServer({
-    mlsService,
-    groupId,
-    picture,
-    at: sent.receivedAt ?? sent.sentAt,
-  });
+  // The row is stated by naming the frame: the server dates it by its OWN receipt of that frame,
+  // never by a time this device names (not even the frame's answer: a lost answer changes nothing).
+  await stateGroupImageOnServer({ mlsService, groupId, picture, frame: sent.messageId });
   if (sent.receivedAt === null) return null;
   const own = readGroupImageFrame(payload, sent.receivedAt, sent.sentAt);
   if ('refused' in own) {
@@ -702,21 +700,28 @@ async function stateGroupImageOnServer(params: {
   mlsService: IMlsService;
   groupId: string;
   picture: SealedGroupPicture | null;
-  at: number;
+  /** The `messageId` of the delivered frame: the server dates the row by its receipt of it. */
+  frame: string;
 }): Promise<void> {
-  const { mlsService, groupId, picture, at } = params;
+  const { mlsService, groupId, picture, frame } = params;
   const short = groupId.slice(0, 8);
   for (let attempt = 1; attempt <= 2; attempt++) {
     try {
       await mlsService.setGroupImage(groupId, picture?.mediaId ?? null, {
         sealed: picture !== null,
-        at,
+        frame,
       });
       return;
     } catch (e) {
+      // A refusal (400/403: no receipt of that frame, an object that is not ours) is an ANSWER no
+      // retry changes; only a transport failure or a 5xx is worth the second try.
+      const status = refusalStatus(e);
+      const final = status !== null && status >= 400 && status < 500 && status !== 429;
       console.error(
-        `[GROUP_IMAGE] the row of ${short}… was not stated after its frame (attempt ${attempt} of 2): ${String(e).slice(0, 120)}`
+        `[GROUP_IMAGE] the row of ${short}… was not stated after its frame${final ? ` (refused ${status}, not retried)` : ` (attempt ${attempt} of 2)`}: ${String(e).slice(0, 120)}`
       );
+      if (final) return;
+      continue;
     }
   }
 }

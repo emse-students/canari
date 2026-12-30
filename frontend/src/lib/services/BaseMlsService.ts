@@ -6956,7 +6956,7 @@ export abstract class BaseMlsService implements IMlsService {
   async setGroupImage(
     groupId: string,
     mediaId: string | null,
-    options?: { sealed?: boolean; at?: number }
+    options?: { sealed?: boolean; frame?: string }
   ): Promise<void> {
     return this.delivery.setGroupImage(groupId, mediaId, options);
   }

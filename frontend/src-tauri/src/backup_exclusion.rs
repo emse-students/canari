@@ -333,7 +333,8 @@ pub(crate) const OURS_STEMS: [(&str, Holding, AtSignOut); 19] = [
 
 /// The names our builds write at the App Group root by PREFIX: the extension's avatar and logo
 /// caches (`avatar_<sanitised id>.jpg`, `assologo_<id>.jpg`), fetched again on a miss, and - on
-/// Android only, in the data directory - the DECRYPTED copy of an encrypted group picture
+/// Android only, in `Context.filesDir` (`<data dir>/files`, stripped by
+/// `push_registration::remove_declared_removed_names_in_files_dir`) - the DECRYPTED copy of an encrypted group picture
 /// (`sealedgroup_<id>.jpg`, 2026-12-30), the account's own picture in clear, so a sign-out REMOVES it
 /// (the public caches are kept: nothing of an account is in them). Mirrored by
 /// `ShareCapture.rootPrefixes`.

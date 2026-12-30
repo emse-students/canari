@@ -31,7 +31,10 @@ const JOIN_PUSH = {
   },
 };
 
-function makeCtx(held: Record<string, unknown> = {}) {
+/** What the member-only list says the server's row holds for g1 (a dated statement, or nothing). */
+type Served = { imageAt: number; imageStatementId: string | null } | null;
+
+function makeCtx(held: Record<string, unknown> = {}, served: Served = null) {
   const conversations = new Map<string, any>();
   conversations.set('g1', {
     id: 'g1',
@@ -46,6 +49,9 @@ function makeCtx(held: Record<string, unknown> = {}) {
     mlsService: {
       getDeviceId: () => 'device-me',
       getGroupMemberIdentities: vi.fn(async () => ['me:device-me', 'inviter:inviter-device']),
+      getUserGroups: vi.fn(async () =>
+        served ? [{ groupId: 'g1', isGroup: true, ...served }] : []
+      ),
     },
     storage: null,
     userId: 'me',
@@ -105,14 +111,20 @@ describe('history_bundle restates the dated group picture (groupImage.ts)', () =
   // holds an OLDER dated picture, and the server names no encrypted one - the members' restatement
   // carrying a NEWER date is the only route, and it follows the frame's own order.
   it('a restatement with a NEWER date replaces an older dated picture (re-admission)', async () => {
-    const ctx = makeCtx({ imageMediaId: 'old', imageRef: IMAGE, imageAt: 800_000 });
+    const ctx = makeCtx(
+      { imageMediaId: 'old', imageRef: IMAGE, imageAt: 800_000 },
+      { imageAt: 900_000, imageStatementId: 'new' }
+    );
     await push(ctx, { mediaId: 'new', at: 900_000, image: { ...IMAGE, key: 'd'.repeat(64) } });
     expect(ctx.conversations.get('g1')).toMatchObject({ imageMediaId: 'new', imageAt: 900_000 });
     expect(groupImageRefOf('g1', 'new')?.key).toBe('d'.repeat(64));
   });
 
   it('a restated REMOVAL newer than the row takes the picture away', async () => {
-    const ctx = makeCtx({ imageMediaId: 'old', imageRef: IMAGE, imageAt: 800_000 });
+    const ctx = makeCtx(
+      { imageMediaId: 'old', imageRef: IMAGE, imageAt: 800_000 },
+      { imageAt: 900_000, imageStatementId: null }
+    );
     await push(ctx, { mediaId: null, at: 900_000 });
     expect(ctx.conversations.get('g1').imageMediaId).toBeNull();
     expect(ctx.conversations.get('g1').imageRef).toBeUndefined();
@@ -122,6 +134,32 @@ describe('history_bundle restates the dated group picture (groupImage.ts)', () =
     const ctx = makeCtx({ imageMediaId: 'mine', imageRef: IMAGE, imageAt: 950_000 });
     await push(ctx, { mediaId: 'older', at: 900_000, image: IMAGE });
     expect(ctx.conversations.get('g1')).toMatchObject({ imageMediaId: 'mine', imageAt: 950_000 });
+  });
+
+  // THE FORGED RESTATEMENT THE REVIEW NAMED: any member can word a restatement dated just below the
+  // push time. Over a row a frame dated it is taken only when it IS the server's own statement.
+  it('a restatement the server does not hold never replaces a dated picture', async () => {
+    const ctx = makeCtx(
+      { imageMediaId: 'old', imageRef: IMAGE, imageAt: 800_000 },
+      { imageAt: 850_000, imageStatementId: 'real' }
+    );
+    await push(ctx, { mediaId: 'hostile', at: 999_999, image: IMAGE });
+    expect(ctx.conversations.get('g1')).toMatchObject({ imageMediaId: 'old', imageAt: 800_000 });
+  });
+
+  it('the right date with an id the server does not hold is refused too', async () => {
+    const ctx = makeCtx(
+      { imageMediaId: 'old', imageRef: IMAGE, imageAt: 800_000 },
+      { imageAt: 900_000, imageStatementId: 'real' }
+    );
+    await push(ctx, { mediaId: 'hostile', at: 900_000, image: IMAGE });
+    expect(ctx.conversations.get('g1').imageMediaId).toBe('old');
+  });
+
+  it('with no statement on the server (or none readable) the dated row is kept', async () => {
+    const ctx = makeCtx({ imageMediaId: 'old', imageRef: IMAGE, imageAt: 800_000 }, null);
+    await push(ctx, { mediaId: 'new', at: 900_000, image: IMAGE });
+    expect(ctx.conversations.get('g1').imageMediaId).toBe('old');
   });
 
   it('malformed key material in a push is refused, not read as a public id', async () => {
@@ -150,7 +188,7 @@ describe('the register answer restates the dated group picture', () => {
     },
   };
 
-  async function answer(held: Record<string, unknown>, groupImage: unknown) {
+  async function answer(held: Record<string, unknown>, groupImage: unknown, served: Served = null) {
     forgetHistoryAsks();
     noteRegisterOwed('me', 'g1');
     const key = await mintHistoryAnswerKey(engine);
@@ -161,6 +199,9 @@ describe('the register answer restates the dated group picture', () => {
       getDeviceId: () => 'device-me',
       historySealEngine: () => engine,
       getGroupMemberIdentities: vi.fn(async () => ['me:device-me', 'ann:a1']),
+      getUserGroups: vi.fn(async () =>
+        served ? [{ groupId: 'g1', isGroup: true, ...served }] : []
+      ),
     } as never;
     await handleSystemEvent(
       'history_bundle',
@@ -197,8 +238,56 @@ describe('the register answer restates the dated group picture', () => {
   it('gives a device holding an OLDER dated picture the newer one', async () => {
     const ctx = await answer(
       { imageMediaId: 'old', imageRef: IMAGE, imageAt: 800_000 },
-      { mediaId: 'pic-2', at: 900_000, image: IMAGE }
+      { mediaId: 'pic-2', at: 900_000, image: IMAGE },
+      { imageAt: 900_000, imageStatementId: 'pic-2' }
     );
     expect(ctx.conversations.get('g1')).toMatchObject({ imageMediaId: 'pic-2', imageAt: 900_000 });
+  });
+
+  // THE HOSTILE ANSWER: a member's own upload dated one tick below the push, over a dated row.
+  it('refuses a hostile restatement dated just below the push over a dated picture', async () => {
+    const ctx = await answer(
+      { imageMediaId: 'mine', imageRef: IMAGE, imageAt: 800_000 },
+      { mediaId: 'hostile', at: 999_999, image: IMAGE },
+      { imageAt: 800_000, imageStatementId: 'mine' }
+    );
+    expect(ctx.conversations.get('g1')).toMatchObject({ imageMediaId: 'mine', imageAt: 800_000 });
+  });
+
+  it('an unreadable server list leaves the dated row alone and the register owed', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    forgetHistoryAsks();
+    noteRegisterOwed('me', 'g1');
+    const key = await mintHistoryAnswerKey(engine);
+    noteHistoryAsk('g1', REQ, { kind: 'digest', since: 0, askedAt: 1, register: true }, key.secret);
+    const ctx = makeCtx({ imageMediaId: 'mine', imageRef: IMAGE, imageAt: 800_000 });
+    Object.assign(ctx, RESPONDER);
+    ctx.mlsService = {
+      getDeviceId: () => 'device-me',
+      historySealEngine: () => engine,
+      getGroupMemberIdentities: vi.fn(async () => ['me:device-me', 'ann:a1']),
+      getUserGroups: vi.fn(async () => {
+        throw new Error('offline');
+      }),
+    } as never;
+    await handleSystemEvent(
+      'history_bundle',
+      {
+        to: TO_ME,
+        requestId: REQ,
+        sealed: await sealHistoryContent(
+          engine,
+          key.answerKey,
+          historySealAad('g1', REQ, TO_ME, digestIdentity('ann', 'a1')),
+          {
+            messages: [],
+            register: true,
+            groupImage: { mediaId: 'new', at: 900_000, image: IMAGE },
+          }
+        ),
+      },
+      ctx as any
+    );
+    expect(ctx.conversations.get('g1').imageMediaId).toBe('mine');
   });
 });

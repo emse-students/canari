@@ -134,7 +134,10 @@ import {
   boundedRestatedGroupImage,
   GROUP_IMAGE_REFUSAL_TEXT,
   GROUP_IMAGE_SKIP_TEXT,
+  restatementNeedsServerWord,
+  serverPictureStatementOf,
   withRestatedGroupImage,
+  type ServerPictureStatement,
 } from '$lib/utils/chat/groupImage';
 import { rememberGroupImageRef } from '$lib/utils/chat/groupImageRefs.svelte';
 import {
@@ -2320,7 +2323,13 @@ export async function handleSystemEvent(
           );
         } else {
           const held = conversations.get(convoKey);
-          const taken = held ? withRestatedGroupImage(held, restated.kept) : null;
+          let server: ServerPictureStatement | null = null;
+          if (held && restatementNeedsServerWord(held, restated.kept)) {
+            const asked = await serverPictureStatementOf(mlsService, userId, convoKey);
+            if (asked === 'failed') stateTaken = false;
+            else server = asked;
+          }
+          const taken = held ? withRestatedGroupImage(held, restated.kept, server) : null;
           if (taken && 'row' in taken) {
             conversations.set(convoKey, taken.row);
             if (taken.row.imageMediaId && taken.row.imageRef) {

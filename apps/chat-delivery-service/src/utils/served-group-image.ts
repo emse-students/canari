@@ -23,3 +23,21 @@ export function servedGroupImageMediaId(g: {
   }
   return g.imageMediaId ?? null;
 }
+
+/**
+ * The date (ms, a number) of the picture statement a row names, or null when it was never dated
+ * (a picture set before the column existed). The column is a bigint the driver reads as a string.
+ * A device compares it to the date of the picture it holds, so a list that names an older public
+ * picture never replaces a newer one a group frame gave it.
+ */
+export function servedGroupImageAt(g: { imageAt?: string | number | null }): number | null {
+  if (g.imageAt === null || g.imageAt === undefined) return null;
+  const at = Number(g.imageAt);
+  if (!Number.isSafeInteger(at) || at <= 0) {
+    logger.warn(
+      `[GROUP_PICTURE] a picture date that is not a time is not served: ${String(g.imageAt)}`
+    );
+    return null;
+  }
+  return at;
+}

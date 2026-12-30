@@ -9,6 +9,7 @@ vi.mock('$lib/utils/users/displayName', async (importOriginal) => ({
 import { createMlsServiceStub } from '$lib/mls-client/test/fixtures/mlsServiceStub';
 import { decodeAppMessage } from '$lib/proto/codec';
 import { setGroupImageAndBroadcast } from './groupActions';
+import { ApiRefusalError } from '$lib/utils/apiRefusal';
 import { readGroupImageFrame } from './groupImage';
 
 /**
@@ -30,6 +31,11 @@ function answering(mls: ReturnType<typeof createMlsServiceStub>, receivedAt: num
   return mls;
 }
 
+/** The id the first frame was sent under: what the PATCH names, and the server's receipt is keyed by. */
+function sentMessageId(mls: ReturnType<typeof createMlsServiceStub>): string {
+  return decodeAppMessage(vi.mocked(mls.sendMessage).mock.calls[0][1] as Uint8Array)!.messageId;
+}
+
 function sentPayload(mls: ReturnType<typeof createMlsServiceStub>) {
   const frame = decodeAppMessage(vi.mocked(mls.sendMessage).mock.calls[0][1] as Uint8Array);
   return JSON.parse(frame!.system!.data || '{}');
@@ -47,11 +53,13 @@ describe('setGroupImageAndBroadcast', () => {
       deviceKeyB64: 'k',
       ownNotice: ownNotice(),
     });
-    // The row follows the frame: the PATCH states the frame's own server time.
+    // The row follows the frame: the PATCH NAMES the frame (never a time of its own), and the
+    // server dates the row by its receipt of it.
     expect(mls.setGroupImage).toHaveBeenCalledWith(GROUP, 'media-1', {
       sealed: true,
-      at: receivedAt,
+      frame: sentMessageId(mls),
     });
+    expect(vi.mocked(mls.setGroupImage).mock.calls[0][2]).not.toHaveProperty('at');
     expect(vi.mocked(mls.sendMessage).mock.invocationCallOrder[0]).toBeLessThan(
       vi.mocked(mls.setGroupImage).mock.invocationCallOrder[0]
     );
@@ -74,7 +82,10 @@ describe('setGroupImageAndBroadcast', () => {
       deviceKeyB64: 'k',
       ownNotice: ownNotice(),
     });
-    expect(mls.setGroupImage).toHaveBeenCalledWith(GROUP, null, { sealed: false, at: receivedAt });
+    expect(mls.setGroupImage).toHaveBeenCalledWith(GROUP, null, {
+      sealed: false,
+      frame: sentMessageId(mls),
+    });
     expect(sentPayload(mls)).toEqual({ imageMediaId: null });
     expect(dated?.mediaId).toBeNull();
   });
@@ -114,6 +125,23 @@ describe('setGroupImageAndBroadcast', () => {
     expect(mls.setGroupImage).toHaveBeenCalledTimes(2);
     expect(dated).toMatchObject({ mediaId: 'media-1' });
     expect(error.mock.calls.filter((c) => String(c[0]).includes('was not stated')).length).toBe(2);
+    error.mockRestore();
+  });
+
+  it('a refusal of the row (no receipt, not ours) is an answer: logged at ERROR, NOT retried', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const mls = answering(createMlsServiceStub(), Date.now() + 10);
+    vi.mocked(mls.setGroupImage).mockRejectedValue(new ApiRefusalError(403, null, 'refused'));
+    await setGroupImageAndBroadcast({
+      mlsService: mls,
+      groupId: GROUP,
+      picture: PICTURE,
+      userId: 'alice',
+      deviceKeyB64: 'k',
+      ownNotice: ownNotice(),
+    });
+    expect(mls.setGroupImage).toHaveBeenCalledTimes(1);
+    expect(error.mock.calls.map((c) => String(c[0])).join('\n')).toContain('not retried');
     error.mockRestore();
   });
 

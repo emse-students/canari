@@ -35,10 +35,11 @@ export class SetGroupImageBodyDto {
   sealed?: boolean;
 
   /**
-   * Server time (ms) of the group frame that carries this statement, the `receivedAt` its send was
-   * answered with. Present on every statement of a client that sends the frame FIRST (sealed sets and
-   * removals); the row then follows the devices' order (last writer wins, `writeDatedGroupImage`).
+   * The `messageId` of the group frame that carries this statement, which the caller sent FIRST.
+   * Present on every statement of a client that sends the frame first (sealed sets and removals):
+   * the server dates the statement by the receive time of ITS OWN receipt of that frame (never by a
+   * number the caller names), and the row follows the devices' order (`writeDatedGroupImage`).
    */
   @IsOptional()
-  at?: number;
+  frame?: string;
 }

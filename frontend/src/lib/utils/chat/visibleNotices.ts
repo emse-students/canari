@@ -183,8 +183,11 @@ export function receivedNoticeTime(
   };
 }
 
-/** What a sent notice frame came to: the server's acceptance time, and the `sentAt` it carried. */
-export type SentNotice = { receivedAt: number | null; sentAt: number };
+/**
+ * What a sent notice frame came to: the server's acceptance time, the `sentAt` it carried and the
+ * `messageId` it was sent under (the id the server keeps its receipt by).
+ */
+export type SentNotice = { receivedAt: number | null; sentAt: number; messageId: string };
 
 /**
  * Sends a visible notice frame and, once the delivery service has ACCEPTED it, writes the acting
@@ -230,12 +233,13 @@ export async function sendVisibleNotice(
   const text = noOwnRow ? null : await visibleNoticeContent(event, payload, own.actor);
   // From whichever tab acts: a follower's gesture hands its notice to the leader (`frameFromAnyTab`).
   const sent = await sendFrameFromThisTab(mlsService, groupId, encodeAppMessage(frame));
-  if (noOwnRow) return { receivedAt: sent.receivedAt, sentAt: frame.sentAt };
+  if (noOwnRow)
+    return { receivedAt: sent.receivedAt, sentAt: frame.sentAt, messageId: frame.messageId };
   if (text === null) {
     console.warn(
       `[NOTICE] ${event} sent in ${groupId.slice(0, 8)}… names nothing to draw - no row written here, and none on the members' devices`
     );
-    return { receivedAt: sent.receivedAt, sentAt: frame.sentAt };
+    return { receivedAt: sent.receivedAt, sentAt: frame.sentAt, messageId: frame.messageId };
   }
   // THE ACTING DEVICE'S COPY GETS THE SERVER TIME every member's copy carries, exactly as an own
   // text row gets it from its send (`patchServerTimestamp` in the outbox): MLS never hands this
@@ -259,12 +263,12 @@ export async function sendVisibleNotice(
     console.error(
       `[NOTICE] ${event} was DELIVERED in ${groupId.slice(0, 8)}… but this device's own row ${frame.messageId.slice(0, 8)} was not written - the members hold it and this device does not: ${String(e).slice(0, 120)}`
     );
-    return { receivedAt: sent.receivedAt, sentAt: frame.sentAt };
+    return { receivedAt: sent.receivedAt, sentAt: frame.sentAt, messageId: frame.messageId };
   }
   console.debug(
     `[NOTICE] ${event} written on the acting device in ${groupId.slice(0, 8)}… as ${frame.messageId.slice(0, 8)} - the id every member's device writes`
   );
-  return { receivedAt: sent.receivedAt, sentAt: frame.sentAt };
+  return { receivedAt: sent.receivedAt, sentAt: frame.sentAt, messageId: frame.messageId };
 }
 
 /**

@@ -60,7 +60,8 @@ import {
 } from '../utils/sanitize';
 import { MessagingService } from '../services/messaging.service';
 import { creationStatesAGroupName, servedConversationName } from '../utils/sealed-group-name';
-import { servedGroupImageMediaId } from '../utils/served-group-image';
+import { servedGroupImageAt, servedGroupImageMediaId } from '../utils/served-group-image';
+import { readOwnFrameReceivedAt } from '../utils/sent-frame-receipt';
 import { RouteParams } from '../common/route-params';
 import { CreateGroupBodyDto, SetGroupImageBodyDto } from './groups-bodies.dto';
 
@@ -82,8 +83,6 @@ export class GroupRowsRequest {
   groupIds!: string[];
 }
 
-/** How far ahead of the server clock a dated picture statement may claim to be (clock skew only). */
-const DATED_AT_FUTURE_MS = 5 * 60_000;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
@@ -98,6 +97,9 @@ function visibleGroupRow(g: Group, baseEpoch: number | null) {
     // A SEALED picture is named to nobody: its id is useless without the key a member holds, and an
     // older client would draw it as a public image and fail (`servedGroupImageMediaId`).
     imageMediaId: servedGroupImageMediaId(g),
+    // The date of the picture statement the row names (ms), a number: a device keeps the dated
+    // picture a frame gave it unless this is newer than its own date.
+    imageAt: servedGroupImageAt(g),
     name: servedConversationName(g),
     groupId: g.id,
     baseEpoch,
@@ -682,21 +684,35 @@ export class GroupsController {
     }
     // A removal is one act whatever the picture was; only a SET says which kind it is.
     const sealed = mediaId !== null && body?.sealed === true;
-    const at = body?.at;
+    const frame = body?.frame;
     if (
-      at !== undefined &&
-      (!Number.isSafeInteger(at) || at <= 0 || at > Date.now() + DATED_AT_FUTURE_MS)
+      frame !== undefined &&
+      (typeof frame !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(frame))
     ) {
-      throw new BadRequestException('Invalid at');
+      throw new BadRequestException('Invalid frame');
     }
-    if (sealed && at === undefined) {
-      throw new BadRequestException('A sealed picture is stated with the time of its frame (at)');
+    if (sealed && frame === undefined) {
+      throw new BadRequestException(
+        'A sealed picture is stated with the id of the frame that carries it (frame)'
+      );
     }
     const previous = await this.groupRepo.findOne({
       select: { id: true, imageMediaId: true, imageSealed: true, imageAt: true },
       where: { id: safeGroupId },
     });
-    if (at !== undefined) {
+    if (frame !== undefined) {
+      // THE DATE IS THE SERVER'S, NEVER THE CALLER'S: it is the receive time of the frame the caller
+      // really sent into this group. A statement with no such frame has no date, so it is refused:
+      // a member cannot pin the row with a made-up time and outrank every honest statement.
+      const at = headerUserId
+        ? await readOwnFrameReceivedAt(this.groupRepo.manager, safeGroupId, headerUserId, frame)
+        : null;
+      if (at === null) {
+        this.logger.warn(
+          `[SET_GROUP_IMAGE] group=${safeGroupId} refused: no frame ${frame} of the caller in this group`
+        );
+        throw new ForbiddenException('That statement names no frame of yours in this group');
+      }
       return this.setDatedGroupImage(
         safeGroupId,
         mediaId,
@@ -735,7 +751,9 @@ export class GroupsController {
           {
             imageMediaId: mediaId,
             imageSealed: mediaId !== null && previous?.imageSealed === true,
-            ...(mediaId === null ? { imageAt: null } : {}),
+            // A removal by an older client is a statement like any other: dated now, so the
+            // list says when the picture went and a device holding a newer-dated one is told apart.
+            ...(mediaId === null ? { imageAt: String(Date.now()) } : {}),
           }
         );
       }
@@ -785,7 +803,7 @@ export class GroupsController {
         throw new ForbiddenException('That image is not yours to use');
       }
     }
-    await this.releasePrevious(previous ?? null, mediaId);
+    await this.releasePrevious(safeGroupId, previous ?? null, mediaId);
     return { status: 'updated', imageMediaId: mediaId };
   }
 
@@ -795,19 +813,55 @@ export class GroupsController {
    * reference and decides), a sealed one back to the idle clock ({@link releaseSealedImage}).
    */
   private async releasePrevious(
+    groupId: string,
     previous: { imageMediaId?: string | null; imageSealed?: boolean } | null,
     next: string | null
   ): Promise<void> {
     if (previous?.imageSealed === true) {
-      await releaseSealedImage(previous.imageMediaId, next);
+      await this.releaseSealedUnlessShared(groupId, previous.imageMediaId, next);
     } else {
       await queueAvatarRelease(previous?.imageMediaId, next);
     }
   }
 
   /**
+   * Releases a sealed picture to the idle clock only when NO OTHER group row still names it: the
+   * object is the uploader's and a member may state the same upload in two groups, so one group
+   * dropping it must never put the other's picture on the sweep. A group that still names it keeps it
+   * archived (logged); a failed lookup releases nothing (the safe direction, logged at error).
+   */
+  private async releaseSealedUnlessShared(
+    groupId: string,
+    mediaId: string | null | undefined,
+    next: string | null
+  ): Promise<void> {
+    if (!mediaId || mediaId === next) return;
+    try {
+      const named = (await this.groupRepo.manager.query(
+        'SELECT 1 FROM "dm_groups" WHERE "imageMediaId" = $1 AND "id" <> $2 LIMIT 1',
+        [mediaId, groupId]
+      )) as unknown[];
+      if (named.length > 0) {
+        this.logger.log(
+          `[SET_GROUP_IMAGE] group=${groupId} ${mediaId} is still the picture of another group, it stays archived`
+        );
+        return;
+      }
+    } catch (err) {
+      this.logger.error(
+        `[SET_GROUP_IMAGE] group=${groupId} could not tell whether another group names ${mediaId}, it stays archived (release it by hand if it is orphaned): ${
+          err instanceof Error ? err.message : String(err)
+        }`
+      );
+      return;
+    }
+    await releaseSealedImage(mediaId, next);
+  }
+
+  /**
    * A DATED PICTURE STATEMENT (2026-12-30): the sealed set and the removal of a client that sends the
-   * group frame FIRST. `at` is the server time its send was answered with; the row follows the frame
+   * group frame FIRST. `at` is the server's own receive time of that frame (its receipt, read by the
+   * caller's `frame` id, never a number the caller names); the row follows the frame
    * ({@link writeDatedGroupImage}): it is written only now that the frame is delivered, and only when
    * this statement is newer than the one it holds, the rule every device orders by. So the row and
    * the picture the members show name the same object whatever two concurrent setters interleave, a
@@ -825,9 +879,6 @@ export class GroupsController {
     previous: { imageMediaId?: string | null; imageSealed?: boolean } | null,
     userId: string | undefined
   ) {
-    this.logger.log(
-      `[SET_GROUP_IMAGE] group=${groupId} dated ${sealed ? 'sealed ' : ''}mediaId=${mediaId ?? 'null'} at=${at}`
-    );
     if (mediaId !== null) {
       const unchanged = previous?.imageSealed === true && previous.imageMediaId === mediaId;
       if (!unchanged) {
@@ -848,14 +899,15 @@ export class GroupsController {
       at
     );
     if (!written.applied) {
-      // Older than the row's statement (or no row): no device keeps this picture, so it goes back.
-      this.logger.log(
-        `[SET_GROUP_IMAGE] group=${groupId} the statement at ${at} lost to a newer one`
-      );
-      if (mediaId !== null) await releaseSealedImage(mediaId, written.previous?.id ?? null);
+      // Older than the row's statement (or no row): no device keeps this picture, so it goes back
+      // (the util logged the decision).
+      if (mediaId !== null) {
+        await this.releaseSealedUnlessShared(groupId, mediaId, written.previous?.id ?? null);
+      }
       return { status: 'stale' };
     }
     await this.releasePrevious(
+      groupId,
       written.previous
         ? { imageMediaId: written.previous.id, imageSealed: written.previous.sealed }
         : null,

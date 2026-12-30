@@ -9,6 +9,7 @@ import {
   readGroupImageFrame,
   restatedGroupImage,
   withDatedGroupImage,
+  restatementNeedsServerWord,
   withRestatedGroupImage,
   type GroupImageRef,
 } from './groupImage';
@@ -181,17 +182,36 @@ describe('the join push restatement', () => {
     const next = { mediaId: 'pic', ref: REF, at: T };
     // THE RE-ADMITTED DEVICE (offline past the queue's retention): it holds an older dated picture
     // and the newer statement can reach it only from a member's restatement.
-    const taken = withRestatedGroupImage(group({ imageMediaId: 'x', imageAt: T - 5 }), next);
+    const server = { mediaId: 'pic', at: T };
+    const taken = withRestatedGroupImage(
+      group({ imageMediaId: 'x', imageAt: T - 5 }),
+      next,
+      server
+    );
     expect('row' in taken && taken.row).toMatchObject({ imageMediaId: 'pic', imageAt: T });
-    expect('row' in withRestatedGroupImage(group({ imageMediaId: 'srv' }), next)).toBe(true);
+    // An UNDATED row follows the ordinary order and needs nobody's word.
+    expect('row' in withRestatedGroupImage(group({ imageMediaId: 'srv' }), next, null)).toBe(true);
+  });
+
+  it('over a DATED row a restatement needs the server to hold that very statement', () => {
+    const next = { mediaId: 'pic', ref: REF, at: T };
+    const dated = group({ imageMediaId: 'x', imageAt: T - 5 });
+    // The forged one: a member's own upload dated just below the push, the server holding another.
+    for (const server of [null, { mediaId: 'other', at: T }, { mediaId: 'pic', at: T - 1 }]) {
+      expect(withRestatedGroupImage(dated, next, server)).toEqual({ skipped: 'not-the-servers' });
+    }
+    expect(restatementNeedsServerWord(dated, next)).toBe(true);
+    expect(restatementNeedsServerWord(group({ imageMediaId: 'srv' }), next)).toBe(false);
   });
 
   it('an older or equal restatement never beats a frame this device read', () => {
     const next = { mediaId: 'pic', ref: REF, at: T };
-    expect(withRestatedGroupImage(group({ imageMediaId: 'x', imageAt: T + 5 }), next)).toEqual({
+    expect(
+      withRestatedGroupImage(group({ imageMediaId: 'x', imageAt: T + 5 }), next, null)
+    ).toEqual({
       skipped: 'not-newer',
     });
-    expect(withRestatedGroupImage(group({ imageMediaId: 'zzz', imageAt: T }), next)).toEqual({
+    expect(withRestatedGroupImage(group({ imageMediaId: 'zzz', imageAt: T }), next, null)).toEqual({
       skipped: 'not-newer',
     });
   });

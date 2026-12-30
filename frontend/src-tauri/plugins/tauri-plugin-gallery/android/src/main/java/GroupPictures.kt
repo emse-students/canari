@@ -155,7 +155,8 @@ object GroupPictures {
     /**
      * Forgets every group picture - at sign-out - and deletes every decrypted copy on disk: the
      * account's pictures in clear never outlive its session. (Rust's sign-out removes the same files
-     * by their prefix too, `backup_exclusion.rs`, for a sign-out this process never ran.)
+     * by their prefix too, from `<data dir>/files` = [Context.getFilesDir], for a sign-out this
+     * process never ran: `push_registration.rs`.)
      */
     @Synchronized
     fun clear(context: Context) {

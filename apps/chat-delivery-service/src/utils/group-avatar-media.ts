@@ -78,7 +78,10 @@ export async function writeGroupImageBounded(
     await tx.update(
       Group,
       { id: groupId },
-      { imageMediaId: mediaId, imageSealed: false, imageAt: null }
+      // DATED BY THE SERVER'S CLOCK, the one the frames' receipts use: the list then serves a date
+      // every device compares to its own (an older client's set outranks the frames before it and
+      // yields to the ones after), and a dated statement can never be outranked by an undated row.
+      { imageMediaId: mediaId, imageSealed: false, imageAt: String(Date.now()) }
     );
   });
 }
@@ -366,9 +369,6 @@ export async function writeDatedGroupImage(
   sealed: boolean,
   at: number
 ): Promise<DatedImageWrite> {
-  logger.log(
-    `[GROUP_AVATAR] dated statement on group ${groupId}: ${mediaId ?? 'removal'} at ${at}`
-  );
   return manager.transaction(async (tx) => {
     const rows = (await tx.query(
       'SELECT "imageMediaId", "imageSealed", "imageAt" FROM "dm_groups" WHERE "id" = $1 FOR UPDATE',
@@ -390,7 +390,7 @@ export async function writeDatedGroupImage(
     };
     if (!pictureStatementSupersedes(previous, { id: mediaId, at })) {
       logger.log(
-        `[GROUP_AVATAR] group ${groupId}: the statement is older than the row's, kept out`
+        `[GROUP_AVATAR] group ${groupId}: the statement ${mediaId ?? 'removal'} at ${at} is older than the row's, kept out`
       );
       return { applied: false, previous };
     }

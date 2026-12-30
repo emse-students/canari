@@ -3306,7 +3306,7 @@ export class MlsDeliveryApi {
   async setGroupImage(
     groupId: string,
     mediaId: string | null,
-    options?: { sealed?: boolean; at?: number }
+    options?: { sealed?: boolean; frame?: string }
   ): Promise<void> {
     const res = await this.f(`${this.historyUrl}/api/mls/groups/${groupId}/image`, {
       method: 'PATCH',
@@ -3314,7 +3314,7 @@ export class MlsDeliveryApi {
       body: JSON.stringify({
         mediaId,
         ...(options?.sealed && mediaId !== null ? { sealed: true } : {}),
-        ...(options?.at !== undefined ? { at: options.at } : {}),
+        ...(options?.frame !== undefined ? { frame: options.frame } : {}),
       }),
     });
     if (!res.ok) throw await refusalFromResponse(res, 'setGroupImage failed');

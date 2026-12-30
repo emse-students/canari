@@ -21,6 +21,7 @@
  */
 
 import type { Conversation } from '$lib/types';
+import type { IMlsService } from '$lib/mls-client/IMlsService';
 import { BUNDLE_SERVER_TIME_SKEW_MS } from './messageTime';
 
 /** What a device needs to open an encrypted group picture, beside the id (a `MediaRef` without its type). */
@@ -66,11 +67,13 @@ export const GROUP_IMAGE_REFUSAL_TEXT: Record<GroupImageRefusal, string> = {
 export type GroupImageRead = { kept: DatedGroupImage } | { refused: GroupImageRefusal };
 
 /** Why a dated picture was not written onto a row. Neither is a failure. */
-export type GroupImageSkip = 'not-a-group' | 'not-newer';
+export type GroupImageSkip = 'not-a-group' | 'not-newer' | 'not-the-servers';
 
 export const GROUP_IMAGE_SKIP_TEXT: Record<GroupImageSkip, string> = {
   'not-a-group': 'a direct chat or a channel carries no group picture',
   'not-newer': 'the row already holds a later picture statement',
+  'not-the-servers':
+    'the row holds a dated picture and the restatement is not the statement the server holds (a relay can word anything below the push time)',
 };
 
 /** A media id as the server stores one (`setGroupImage` accepts the same shape). */
@@ -169,18 +172,73 @@ export function withDatedGroupImage(
 }
 
 /**
- * The same for the picture a JOIN PUSH or a REGISTER ANSWER restates, by THE SAME ORDER: a
- * restatement carrying a NEWER date than the row's wins, an older or equal one is left alone. It used
- * to be taken only onto an undated row, which left a device that missed the latest frame (offline
- * past the queue's retention, then re-admitted) on the older picture for good, the server naming no
- * encrypted one. A relay cannot do worse than a member sending the frame itself: its date is bounded
- * by the push's server time (`boundedRestatedGroupImage`) and the statement is the member's own.
+ * The picture statement the SERVER's row holds for a group: its id (sealed or public) and its date.
+ * It names no key, so it proves nothing about WHAT a picture shows - only WHICH statement is the
+ * group's current one, the same fact every member can read.
+ */
+export type ServerPictureStatement = { mediaId: string | null; at: number };
+
+/**
+ * The picture a JOIN PUSH or a REGISTER ANSWER restates. Two cases, by what the row holds:
+ *
+ * - AN UNDATED ROW (nothing a frame ever dated): taken by the ordinary order, as a name's restatement
+ *   is - the sender is a member and no frame of this device's is outranked.
+ * - A DATED ROW: taken only when the restatement IS the statement the server holds (same date AND
+ *   same id) and is newer than the row's. Any member can answer a register with their own upload
+ *   dated just below the push time, which the ordinary order would take over the row with no frame
+ *   and no notice, on that device alone. The server's row is written only by a statement made next to
+ *   a frame its author really sent (`dm_sent_frame_receipt`), so equality with it is what a relay
+ *   cannot forge. A device that cannot learn the server's statement (`server` null) keeps its row.
+ *
+ * That still lets a device that missed the latest frame (offline past the queue's retention, then
+ * re-admitted) converge, which an undated-only rule did not.
  */
 export function withRestatedGroupImage(
   convo: Conversation,
-  next: DatedGroupImage
+  next: DatedGroupImage,
+  server: ServerPictureStatement | null
 ): { row: Conversation } | { skipped: GroupImageSkip } {
+  if (convo.imageAt !== undefined && next.at > convo.imageAt) {
+    if (!server || server.at !== next.at || server.mediaId !== next.mediaId) {
+      return { skipped: 'not-the-servers' };
+    }
+  }
   return withDatedGroupImage(convo, next);
+}
+
+/**
+ * The statement the server's row holds for `groupId`, read from the member-only group list (one
+ * call, made only when a restatement would replace a dated row). `null` when the row holds no dated
+ * statement or the list does not name the group (an older server): the device then keeps its row.
+ * `'failed'` when the list could not be read, so the caller can leave the register owed and ask
+ * again instead of ending it.
+ */
+export async function serverPictureStatementOf(
+  mlsService: Pick<IMlsService, 'getUserGroups'>,
+  userId: string,
+  groupId: string
+): Promise<ServerPictureStatement | null | 'failed'> {
+  try {
+    const rows = await mlsService.getUserGroups(userId);
+    const row = rows.find((g) => g.groupId === groupId);
+    if (!row || typeof row.imageAt !== 'number') {
+      console.debug(
+        `[GROUP_IMAGE] the server holds no dated picture statement for ${groupId.slice(0, 8)}…`
+      );
+      return null;
+    }
+    return { mediaId: row.imageStatementId ?? null, at: row.imageAt };
+  } catch (e) {
+    console.error(
+      `[GROUP_IMAGE] the server's picture statement of ${groupId.slice(0, 8)}… could not be read, the restatement is not taken and the register stays owed: ${String(e).slice(0, 120)}`
+    );
+    return 'failed';
+  }
+}
+
+/** Whether a restatement over `convo` needs the server's word (see {@link withRestatedGroupImage}). */
+export function restatementNeedsServerWord(convo: Conversation, next: DatedGroupImage): boolean {
+  return convo.imageAt !== undefined && next.at > convo.imageAt;
 }
 
 /** Applies one received frame: read, date and write, in one call (the live and the replay path). */

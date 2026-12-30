@@ -895,6 +895,17 @@ export type UserGroupRow = {
   kind?: string;
   /** Media-service id of the group avatar; null when the group has no custom photo. */
   imageMediaId?: string | null;
+  /**
+   * When (server time, ms) the picture statement the group row names was made; null for a picture
+   * never dated, absent from a server that predates it. A device holding a picture a group frame
+   * dated replaces it by the list's public picture only when this is NEWER than its own date.
+   */
+  imageAt?: number | null;
+  /**
+   * The id the dated picture statement names, sealed or public (the member-only list, for a device
+   * to check a restatement against the server's own statement); null when none or removed.
+   */
+  imageStatementId?: string | null;
   deletedAt?: string | null;
   /**
    * The instant the group was created, server-side, ISO-8601.
@@ -2197,14 +2208,14 @@ export interface IMlsService {
   /**
    * Sets (or clears, with mediaId=null) the group's avatar on the delivery service. `sealed` says
    * `mediaId` is an ENCRYPTED attachment of the caller (the key travels only in the MLS frame), not a
-   * public image: the server then serves its id to nobody. `at` is the server time of the group
-   * frame that already carries this statement: the row follows the frame (the server takes the
-   * statement only if it is newer than the one it holds, the rule devices order by).
+   * public image: the server then serves its id to nobody. `frame` is the `messageId` of the group
+   * frame that already carries this statement: the server dates the statement by ITS receipt of that
+   * frame and takes it only if newer than the one the row holds (the rule devices order by).
    */
   setGroupImage(
     groupId: string,
     mediaId: string | null,
-    options?: { sealed?: boolean; at?: number }
+    options?: { sealed?: boolean; frame?: string }
   ): Promise<void>;
   /**
    * Deletes a group and all its messages from the delivery service. Resolves only on the delivery

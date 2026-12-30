@@ -430,6 +430,77 @@ describe('discoverMissingGroups orphan cleanup', () => {
     expect(conversations.get('g1')).toMatchObject({ imageMediaId: 'sealed-1', imageRef: REF });
   });
 
+  // THE WINDOW THE REVIEW NAMED: between a picture frame and its PATCH the list still serves the
+  // OLDER public picture. Taking it would replace the encrypted picture (whose key only the frame
+  // carried) and the next list, now null, would erase it: lost for good on this device.
+  describe('a row a frame dated against a public picture the list names', () => {
+    const REF = { key: 'a'.repeat(64), iv: 'b'.repeat(24), mimeType: 'image/jpeg', size: 10 };
+    const FRAME_AT = 1_700_000_000_000;
+    async function sweep(listed: { imageMediaId: string | null; imageAt?: number | null }) {
+      const conversations = new Map<string, Conversation>([
+        [
+          'g1',
+          {
+            id: 'g1',
+            contactName: 'g1',
+            name: 'Les ROOTz',
+            messages: [],
+            lifecycle: 'active',
+            mlsStateHex: null,
+            conversationType: 'group',
+            imageMediaId: 'sealed-1',
+            imageRef: REF,
+            imageAt: FRAME_AT,
+          },
+        ],
+      ]);
+      await discoverMissingGroups({
+        mlsService: makeMls({
+          getUserGroups: vi
+            .fn()
+            .mockResolvedValue([{ groupId: 'g1', name: '', isGroup: true, ...listed }]),
+          getLocalGroups: vi.fn().mockReturnValue(['g1']),
+        }),
+        userId: 'user-a',
+        deviceKeyB64: '1234',
+        addMessageToChat: vi.fn().mockResolvedValue(undefined),
+        conversations,
+        deleteConversation: vi.fn().mockResolvedValue(undefined),
+        saveConversation: vi.fn().mockResolvedValue(undefined),
+        log: vi.fn(),
+      });
+      return conversations.get('g1');
+    }
+
+    it('keeps the encrypted picture when the list names an older public one', async () => {
+      expect(await sweep({ imageMediaId: 'public-old', imageAt: FRAME_AT - 5_000 })).toMatchObject({
+        imageMediaId: 'sealed-1',
+        imageRef: REF,
+        imageAt: FRAME_AT,
+      });
+    });
+
+    it('keeps it when the list names a public picture it does not date at all', async () => {
+      expect(await sweep({ imageMediaId: 'public-old' })).toMatchObject({
+        imageMediaId: 'sealed-1',
+        imageRef: REF,
+      });
+    });
+
+    it('takes a public picture the list dates LATER (an older client set it after the frame)', async () => {
+      const row = await sweep({ imageMediaId: 'public-new', imageAt: FRAME_AT + 5_000 });
+      expect(row?.imageMediaId).toBe('public-new');
+      expect(row?.imageRef).toBeUndefined();
+    });
+
+    it('never lets a newer-dated null erase it: that is a sealed statement or a removal it holds frames for', async () => {
+      expect(await sweep({ imageMediaId: null, imageAt: FRAME_AT + 5_000 })).toMatchObject({
+        imageMediaId: 'sealed-1',
+        imageRef: REF,
+      });
+    });
+  });
+
   // CONTROL: a name that already agrees with the server must move nothing and say nothing. Without
   // this, widening the repair to every active group (rather than only the missing ones) could log
   // once per group per sweep - noise that would train its reader to skip the line above.

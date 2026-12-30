@@ -90,7 +90,7 @@ describe('setGroupImage through the real ownership and claim helpers', () => {
       {
         imageMediaId: IMAGE,
         imageSealed: false,
-        imageAt: null,
+        imageAt: expect.any(String),
       }
     );
   });
