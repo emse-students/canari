@@ -26,6 +26,7 @@ vi.mock('$lib/users/blocks', () => ({ isBlockedWith: vi.fn(async () => false) })
 import { isBlockedWith } from '$lib/users/blocks';
 import { createNewGroup, startNewConversation, type ConversationRefusal } from './groupCreation';
 import { conversationRefusalMessage } from './conversationRefusalMessage';
+import { KeyPackageLacksConversationKindError } from '$lib/mls-client/conversationKind';
 import { FollowerTabCommitError } from '$lib/mls-client/commitSubmission';
 import { CommitRefusedError } from '$lib/mls-client/CommitRefusedError';
 
@@ -248,6 +249,28 @@ describe('startNewConversation names its refusal', () => {
     expect(d.mlsService.deleteGroupOnServer).toHaveBeenCalledWith('g-dm');
   });
 
+  /**
+   * DECISION 2 of the conversation-kind marker: when the engine refuses the Add because no peer
+   * KeyPackage lists the capability (`KeyPackageLacksConversationKindError`, raised before anything
+   * is staged), the creation answers `peer-needs-update` and never makes an unmarked group.
+   */
+  it('answers `peer-needs-update` when the Add is refused for a legacy peer package', async () => {
+    const d = dmDeps();
+    d.mlsService.addMembersBulk = vi.fn(async () => {
+      throw new KeyPackageLacksConversationKindError('peer', 'peer-dev');
+    }) as never;
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+
+    const outcome = await startNewConversation('peer', d.args as never);
+
+    expect(outcome).toEqual({ ok: false, reason: 'peer-needs-update' });
+    expect(d.mlsService.sendWelcome).not.toHaveBeenCalled();
+    expect(d.mlsService.deleteGroupOnServer).toHaveBeenCalledWith('g-dm');
+    // Exactly one group was created: no unmarked one in its place.
+    expect(d.mlsService.createRemoteGroup).toHaveBeenCalledTimes(1);
+    warn.mockRestore();
+  });
+
   it('answers with the key of the conversation it opened', async () => {
     const d = dmDeps();
 
@@ -268,6 +291,7 @@ describe('every refusal has a sentence', () => {
     'blocked',
     'block-check-unavailable',
     'peer-has-no-device',
+    'peer-needs-update',
     'follower-tab',
     'creation-failed',
   ];
@@ -275,7 +299,7 @@ describe('every refusal has a sentence', () => {
   it('renders a distinct, non-empty line for each', () => {
     const lines = ALL.map(conversationRefusalMessage);
 
-    expect(lines).toHaveLength(6);
+    expect(lines).toHaveLength(7);
     for (const line of lines) expect(line.trim().length).toBeGreaterThan(0);
     // Two refusals sharing a sentence would tell the member the same thing about different causes.
     expect(new Set(lines).size).toBe(ALL.length);

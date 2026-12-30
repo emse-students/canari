@@ -12,8 +12,14 @@ import { HeaderAuthGuard } from '../guards/header-auth.guard';
 import * as avatarMedia from '../utils/group-avatar-media';
 
 jest.mock('../utils/group-avatar-media', () => ({
-  uploadedByCaller: jest.fn(async () => true),
+  pinGroupAvatar: jest.fn(async () => true),
+  releaseAvatarPin: jest.fn(async () => 'held'),
   queueAvatarRelease: jest.fn(async () => 'queued'),
+  // The bounded write itself is specified in group-avatar-media.spec.ts; here it lands on update().
+  writeGroupImageBounded: jest.fn(
+    async (manager: { writeThrough: (...a: unknown[]) => unknown }, groupId: string, id: string) =>
+      manager.writeThrough({ id: groupId }, { imageMediaId: id })
+  ),
 }));
 
 /**
@@ -73,7 +79,11 @@ function makeTables() {
       return tables.groups.find(match<GroupRow>(where)) ?? null;
     }),
     update: jest.fn().mockResolvedValue({ affected: 1 }),
-    manager: { transaction: jest.fn(), getRepository: jest.fn() },
+    manager: {
+      transaction: jest.fn(),
+      getRepository: jest.fn(),
+      writeThrough: (...a: unknown[]) => (groupRepo.update as jest.Mock)(...a),
+    },
   };
   const seatRepo = {
     findOne: jest.fn(async ({ where }: { where: Record<string, unknown> }) => {
@@ -456,7 +466,7 @@ describe('the group routes enforce membership', () => {
 
   it('refuses a photo the caller did not upload: no write, nothing queued', async () => {
     (avatarMedia.queueAvatarRelease as jest.Mock).mockClear();
-    (avatarMedia.uploadedByCaller as jest.Mock).mockResolvedValueOnce(false);
+    (avatarMedia.pinGroupAvatar as jest.Mock).mockResolvedValueOnce(false);
     t.groupRepo.manager.transaction.mockResolvedValue({});
 
     await expect(
@@ -466,23 +476,32 @@ describe('the group routes enforce membership', () => {
     expect(avatarMedia.queueAvatarRelease).not.toHaveBeenCalled();
   });
 
-  it('cites the id, writes, then cites again: the order that clears a late reservation', async () => {
+  it('RESERVES BEFORE THE WRITE: pin, write the row, release the pin, in that order', async () => {
     const order: string[] = [];
-    (avatarMedia.uploadedByCaller as jest.Mock)
-      .mockImplementationOnce(async () => (order.push('cite'), true))
-      .mockImplementationOnce(async () => (order.push('cite-again'), true));
+    let pinToken = '';
+    (avatarMedia.pinGroupAvatar as jest.Mock).mockImplementationOnce(
+      async (_user: string, _id: string, token: string) => {
+        pinToken = token;
+        order.push('pin');
+        return true;
+      }
+    );
+    (avatarMedia.releaseAvatarPin as jest.Mock).mockImplementationOnce(
+      async (_id: string, token: string) => {
+        order.push(token === pinToken ? 'release-same-token' : 'release-other-token');
+        return 'held';
+      }
+    );
     t.groupRepo.update.mockImplementationOnce(async () => {
       order.push('write');
       return { affected: 1 };
     });
     await groups.setGroupImage(GROUP, { mediaId: 'media-2' }, MEMBER);
-    expect(order).toEqual(['cite', 'write', 'cite-again']);
+    expect(order).toEqual(['pin', 'write', 'release-same-token']);
   });
 
-  it('a second citation that is refused takes the write back and answers 403', async () => {
-    (avatarMedia.uploadedByCaller as jest.Mock)
-      .mockResolvedValueOnce(true)
-      .mockResolvedValueOnce(false);
+  it('a pin that was reaped before the release takes the write back and answers 403', async () => {
+    (avatarMedia.releaseAvatarPin as jest.Mock).mockResolvedValueOnce('lost');
     await expect(
       groups.setGroupImage(GROUP, { mediaId: 'media-3' }, MEMBER)
     ).rejects.toBeInstanceOf(ForbiddenException);
@@ -492,10 +511,10 @@ describe('the group routes enforce membership', () => {
     );
   });
 
-  it('a second citation that cannot be made takes the write back and rethrows', async () => {
-    (avatarMedia.uploadedByCaller as jest.Mock)
-      .mockResolvedValueOnce(true)
-      .mockRejectedValueOnce(new Error('media unreachable'));
+  it('a release that cannot be made takes the write back and rethrows', async () => {
+    (avatarMedia.releaseAvatarPin as jest.Mock).mockRejectedValueOnce(
+      new Error('media unreachable')
+    );
     await expect(groups.setGroupImage(GROUP, { mediaId: 'media-4' }, MEMBER)).rejects.toThrow(
       'media unreachable'
     );
@@ -503,6 +522,15 @@ describe('the group routes enforce membership', () => {
       { id: GROUP, imageMediaId: 'media-4' },
       { imageMediaId: null }
     );
+  });
+
+  it('a failed row write releases the pin and rethrows (no pin is left behind)', async () => {
+    (avatarMedia.releaseAvatarPin as jest.Mock).mockClear();
+    t.groupRepo.update.mockRejectedValueOnce(new Error('db down'));
+    await expect(groups.setGroupImage(GROUP, { mediaId: 'media-5' }, MEMBER)).rejects.toThrow(
+      'db down'
+    );
+    expect(avatarMedia.releaseAvatarPin).toHaveBeenCalledTimes(1);
   });
 
   it('a group that is no key-distribution group keeps "any admitted member" for both routes', async () => {

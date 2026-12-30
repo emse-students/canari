@@ -349,6 +349,15 @@ describe('MediaDeleteOutbox.drain', () => {
     expect((await outbox.drain(true)).refused).toBe(1);
     expect(http.deletePost).not.toHaveBeenCalled();
   });
+
+  it('keeps a row whose id a writer pinned: retried later, never deleted, never dropped', async () => {
+    const reserve = jest.fn(() => of({ data: { pinned: [A] } }));
+    const { outbox, http, queries } = harness({ rows: [row(A)], reserve });
+    const out = await outbox.drain(true);
+    expect(out.failed).toBe(1);
+    expect(http.deletePost).not.toHaveBeenCalled();
+    expect(queries.some((q) => q.sql.startsWith('DELETE FROM media_delete_outbox'))).toBe(false);
+  });
 });
 
 describe('MediaDeleteOutbox.reclaimPublicImages', () => {
