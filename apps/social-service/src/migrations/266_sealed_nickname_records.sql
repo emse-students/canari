@@ -38,7 +38,7 @@ CREATE TABLE IF NOT EXISTS sealed_nickname_records (
   "signature" bytea NOT NULL,
   "status" varchar(16) NOT NULL DEFAULT 'current',
   "updatedAt" timestamp NOT NULL DEFAULT now(),
-  CONSTRAINT "PK_sealed_nickname_records" PRIMARY KEY ("id"),
+  CONSTRAINT "PK_2cbb1c2ede3dd2765fcf602bb34" PRIMARY KEY ("id"),
   CONSTRAINT "FK_sealed_nickname_member" FOREIGN KEY ("memberId")
     REFERENCES channel_members ("id") ON DELETE CASCADE,
   CONSTRAINT "CK_sealed_nickname_status" CHECK ("status" IN ('current', 'pending')),
