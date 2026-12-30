@@ -1,6 +1,8 @@
 ## Mail client: lots, eligibility readings, reactions, design benchmark and notification face
 
-target: 1.12.5
+target: 1.12.6
+
+_2026-12-30: retargeted from `1.12.5` (lead). The phone readings stay in this entry (no `Reading owed - ` file): the lead reads them on the Mi 9T once the alpha is installed. The production readings wait for the school's reopening on 2027-01-04, so none can be taken in `1.12.5`._
 
 _Consolidated by chantier (owner decision, 14 December 2026): each section below is a former entry of this area, its substance unchanged. Readings that carry the `Reading owed - ` title stay separate entries._
 

@@ -17,18 +17,19 @@ import {
  * confused with a grant (base64url has no `=`): `g=<grant>&name=<form-encoded name>`.
  *
  * READ at once (a link of either form is understood), WRITTEN only behind
- * {@link COMMUNITY_INVITE_NAME_WRITER_ENABLED}: flipped once the floor passes the build that reads
- * the named form, so no build ignorant of it is handed a link it would join without a past.
+ * {@link COMMUNITY_INVITE_NAME_WRITER_ENABLED}: flipped 2026-12-29, once the floor passed the build
+ * that reads the named form, so no build ignorant of it is handed a link it would join without a past.
  */
 
 /** The fragment key the grant is written under in the named form. */
 const INVITE_GRANT_FRAGMENT_KEY = 'g';
 
 /**
- * Whether this build writes the named form. Off until the version floor is past the build that
- * reads it (`docs/wiki/legacy-compatibility.md`, "a community invite link's named fragment").
+ * Whether this build writes the named form. ON since the version floor passed the build that
+ * reads it (`1.12.2`; floor `1.12.4`, 2026-12-29; `docs/wiki/legacy-compatibility.md`, "a community
+ * invite link's named fragment").
  */
-export const COMMUNITY_INVITE_NAME_WRITER_ENABLED = false;
+export const COMMUNITY_INVITE_NAME_WRITER_ENABLED = true;
 
 /**
  * The fragment a community link carries (no `#`): the grant alone, or the named form when the writer

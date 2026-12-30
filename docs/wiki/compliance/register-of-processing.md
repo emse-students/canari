@@ -66,6 +66,10 @@ Graine); client-side media encryption (AES-256-GCM CEK); local state encrypted u
 detection; TLS 1.2+ (measured on the host and on Cloudflare); a web application firewall on the host
 (the DSI's); no secret in the repository; the server logs group names as a byte count.
 
+### Known erasure window: the retired association push-mute rows (accepted by the owner, 2026-12-29)
+
+The legacy `association_push_mutes` rows (an account id and an association id, nothing else) are no longer written. An account erased before the table is dropped (stage two, planned for `1.12.6`) leaves its rows until that drop. The owner accepted this window on 2026-12-29 ([decision](../decisions/2026-12-29/association-push-mutes-erasure-window-is-accepted.md)); the drop closes it.
+
 ## 3. to 6. The other services
 
 MiConnect (M1-M3), MiGallery (G1-G4, controller MiTV), Sky (S1), Le Cercle and Portail-etu (L1, L2, P1)

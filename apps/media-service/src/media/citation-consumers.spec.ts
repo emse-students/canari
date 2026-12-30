@@ -17,12 +17,16 @@ import path from 'node:path';
 const APPS_DIR = path.resolve(__dirname, '../../..');
 
 /** Route fragments that are citation calls (they clear a delete reservation on an owned id). */
-const CITATION_ROUTES = ['media/internal/owned-public', 'media/internal/owned'];
+const CITATION_ROUTES = [
+  'media/internal/owned-public',
+  'media/internal/owned',
+  'media/internal/citation-pin',
+];
 
 /** Every non-spec source file that names a citation route, and why that caller may cite. */
 const CITATION_ROUTE_CALLERS: Record<string, string> = {
   'chat-delivery-service/src/utils/group-avatar-media.ts':
-    'group avatar: asks, writes the group row, asks again (a citation twice, revert on refusal)',
+    'group avatar: pins BEFORE the group row write, releases after it (a pin that is lost reverts the write)',
   'social-service/src/internal/public-media-ownership.ts':
     'citing writers: called inside the lockMediaReferences transaction, before the row is written',
   'social-service/src/internal/reel-media.ts':
@@ -32,12 +36,12 @@ const CITATION_ROUTE_CALLERS: Record<string, string> = {
 /** Callers of the wrappers above: each stores the id it asks about. */
 const WRAPPER_CALLERS: Record<string, string> = {
   'chat-delivery-service/src/controllers/groups.controller.ts':
-    'setGroupImage stores the avatar id',
+    'setGroupImage pins then stores the avatar id',
   'social-service/src/associations/associations.service.ts': 'vault document stores the media id',
   'social-service/src/posts/post-media-retention.service.ts': 'post and comment writers store ids',
   'social-service/src/internal/public-media-ownership.ts': 'citePublicMediaInTx stores the id',
 };
-const WRAPPERS = ['refusedPublicMediaOf', 'refusedMediaOf', 'uploadedByCaller'];
+const WRAPPERS = ['refusedPublicMediaOf', 'refusedMediaOf', 'pinGroupAvatar'];
 
 function sources(dir: string, out: string[] = []): string[] {
   for (const name of readdirSync(dir)) {

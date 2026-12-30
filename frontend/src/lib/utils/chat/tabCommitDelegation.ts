@@ -61,6 +61,7 @@ import type { SalonPost } from '$lib/utils/chat/channelPost';
 import type { GraineSealUnavailableReason } from '$lib/utils/graine/sealUnavailable';
 import type { SalonGateRefusal } from '$lib/utils/graine/salonSendGate';
 import type { AskReason } from '$lib/utils/graine/repair';
+import type { StateWriteOutcome } from '$lib/utils/graine/stateWriter';
 import type { BulkAdditionOutcome, ConversationOutcome } from '$lib/utils/chat/groupCreation';
 import {
   postTabCommitEvent,
@@ -127,7 +128,13 @@ export type DelegatedCommitOp =
       kind: 'note-missing-seeds';
       channelId: string;
       seeds: Array<{ sessionId: string; senderId: string; sentAt?: number; reason: AskReason }>;
-    };
+    }
+  /**
+   * One sealed community state record (`stateWriter.ts`) a follower tab was asked to write: a seal
+   * mints and distributes with the LEADER's MLS state, so the leader writes it. The request (names,
+   * labels) rests SEALED under the device key in the record, like a frame's.
+   */
+  | { kind: 'write-state-record'; request: HandedOverBytes };
 
 export type DelegatedCommitKind = DelegatedCommitOp['kind'];
 
@@ -172,6 +179,8 @@ interface DelegatedCommitResults {
     | { unopened: HandoverUnopened }
     | { unsent: HandoverUnsent };
   'note-missing-seeds': 'noted';
+  /** How the leader's write ended, or `unopened`: the device key changed since the follower sealed it. */
+  'write-state-record': { outcome: StateWriteOutcome } | { unopened: HandoverUnopened };
 }
 
 /** Why the leader could not open what a follower sealed: the device key changed in between. */
@@ -318,6 +327,7 @@ const ADOPTABLE_KINDS: ReadonlySet<DelegatedCommitKind> = new Set<DelegatedCommi
   'enter-community-key-group',
   'enter-salon-group',
   'note-missing-seeds',
+  'write-state-record',
 ]);
 
 const RUN_LOCK_PREFIX = 'canari.tab-commit.run.';
@@ -343,6 +353,8 @@ function describe(op: DelegatedCommitOp): string {
       return `frame in ${op.groupId.slice(0, 8)}... (${op.delivery})`;
     case 'seal-salon-message':
       return `salon message for ${op.channelId.slice(0, 8)}...`;
+    case 'write-state-record':
+      return 'write-state-record';
     case 'note-missing-seeds':
       return `${op.seeds.length} missing seed(s) of ${op.channelId.slice(0, 8)}...`;
   }

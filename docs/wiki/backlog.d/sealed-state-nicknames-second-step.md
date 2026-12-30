@@ -8,7 +8,7 @@ Owner, 2026-12-16 ([decision](../decisions/2026-12-16/the-sealed-state-hides-nam
 
 **Left, in the names' order ([the steps](../protocols/sealed-nicknames.md#the-order-of-the-steps-the-names-order-the-same-reasons)):**
 
-- **N2, the table and the writers, OFF:** `sealed_nickname_records` (own table, `memberId` cascade, `isReset` clear column, pending then confirm, counter floor, an erased minter anonymised), its switch `SEALED_NICKNAME_WRITER_ENABLED`, the device writers; on only once `minClientVersion` carries N1 (the first release holding this PR).
+- **N2, the table and the writers, OFF:** `sealed_nickname_records` (own table, `memberId` cascade, `isReset` clear column, pending then confirm, counter floor, an erased minter anonymised), its switch `SEALED_NICKNAME_WRITER_ENABLED`, the device writers; on only once `minClientVersion` carries N1 (the first release holding this PR, `1.12.4`: the floor reads it since 2026-12-29, so the switch may ship ON with N2).
 - **N3, the readers move to the device** (list, the `workspace.updated` event, the moderators' comparison of a carried text with the opened record); the plaintext stays written.
 - **N4 with the names' E3 and E4:** the server stops serving the plaintext nickname, then a held migration nulls it, one stable later; counts read on dev first.
 
