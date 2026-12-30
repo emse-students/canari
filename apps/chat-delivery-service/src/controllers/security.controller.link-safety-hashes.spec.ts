@@ -101,6 +101,18 @@ describe('SecurityController - getLinkSafetyHashes', () => {
     expect(out).toEqual({ hashes: [hash('33333333')] });
   });
 
+  it('does NOT cache a failed lookup as "clean": the next ask goes to Google again', async () => {
+    lookup.mockResolvedValue({ hashes: [], cacheTtlMs: 300_000, kind: 'unavailable' });
+    await controller.getLinkSafetyHashes({ prefixes: ['66666666'] }, makeRes() as never);
+    lookup.mockResolvedValue({ hashes: [hash('66666666')], cacheTtlMs: 60_000, kind: 'answered' });
+    const out = await controller.getLinkSafetyHashes(
+      { prefixes: ['66666666'] },
+      makeRes() as never
+    );
+    expect(lookup).toHaveBeenCalledTimes(2);
+    expect(out).toEqual({ hashes: [hash('66666666')] });
+  });
+
   it('answers an empty list, not an error, when Google is unavailable', async () => {
     lookup.mockResolvedValue({ hashes: [], cacheTtlMs: 300_000, kind: 'unavailable' });
     const out = await controller.getLinkSafetyHashes(

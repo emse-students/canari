@@ -134,6 +134,12 @@ describe('hashing', () => {
     );
   });
 
+  it('hashes an internationalised address as its punycode form, which is what Google lists', async () => {
+    const unicode = await hashLink('https://b\u00fccher.example/caf\u00e9');
+    const ascii = await hashLink('https://xn--bcher-kva.example/caf%C3%A9');
+    expect([...unicode.full].sort()).toEqual([...ascii.full].sort());
+  });
+
   it('keeps full hashes and sends only 4-byte prefixes', async () => {
     const { full, prefixes } = await hashLink('http://a.b.c/1/2.html?param=1');
     expect(full.size).toBe(8);

@@ -32,6 +32,7 @@ import { RevokedDevice } from '../entities/revoked-device.entity';
 import { KeyPackage } from '../entities/key-package.entity';
 import { MessagingService, type OwedRoutes } from '../services/messaging.service';
 import { HeaderAuthGuard } from '../guards/header-auth.guard';
+import { Throttle } from '@nestjs/throttler';
 import { UserThrottlerGuard } from '../guards/user-throttler.guard';
 import { sanitizeQueryValue, sanitizeOptionalQueryValue } from '../utils/sanitize';
 import {
@@ -157,6 +158,9 @@ export function pinSaltPrefix(salt: string): string {
 export function urlCacheKey(url: URL): string {
   return crypto.createHash('sha256').update(url.toString(), 'utf8').digest('hex');
 }
+
+/** A person opens a handful of links a minute; this bounds a loop, not a reader. */
+const LINK_SAFETY_HASHES_PER_MINUTE = 60;
 
 /** PIN verifier and link-preview (SSRF-protected) endpoints. */
 @RouteParams({ userId: 'opaque' })
@@ -1017,7 +1021,8 @@ export class SecurityController {
    * A POST, not a GET: a prefix is not an address, but a query string lands in access logs and a
    * body does not. Fails OPEN like the old route: an unreachable Google is an empty list.
    */
-  @UseGuards(HeaderAuthGuard)
+  @UseGuards(HeaderAuthGuard, UserThrottlerGuard)
+  @Throttle({ default: { limit: LINK_SAFETY_HASHES_PER_MINUTE, ttl: 60_000 } })
   @Post('mls/link-safety/hashes')
   async getLinkSafetyHashes(
     @Body() body: LinkSafetyHashesBodyDto,
@@ -1050,11 +1055,18 @@ export class SecurityController {
     }
 
     const verdict = await lookupFullHashes(unknown);
-    // Only an ANSWER is remembered per prefix; a failed lookup is remembered too, but for its short
-    // failure TTL, so one blip is not "this prefix is clean" for half an hour.
-    for (const prefix of unknown) {
-      const held = verdict.hashes.filter((hash) => hash.startsWith(prefix));
-      SecurityController.hashPrefixCache.set(prefix, held, verdict.cacheTtlMs);
+    // ONLY AN ANSWER IS REMEMBERED. A 429, a 5xx, a refusal or a missing key is the ABSENCE of an
+    // answer, and caching it per prefix would turn one blip into "this prefix is clean" - the very
+    // reading of an empty list. The per-user throttle above is what bounds a retry storm instead.
+    if (verdict.kind === 'answered') {
+      for (const prefix of unknown) {
+        const held = verdict.hashes.filter((hash) => hash.startsWith(prefix));
+        SecurityController.hashPrefixCache.set(prefix, held, verdict.cacheTtlMs);
+      }
+    } else {
+      this.logger.warn(
+        `[LINK_SAFETY_HASHES] no answer from Google (${verdict.kind}) - nothing cached`
+      );
     }
     const fresh = verdict.hashes.filter((hash) => FULL_HASH_HEX.test(hash));
     res.setHeader('Cache-Control', 'no-store');

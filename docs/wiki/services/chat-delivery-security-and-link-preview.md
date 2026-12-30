@@ -33,7 +33,7 @@ link safety, GIF relay). It does not build the preview card (see
 | POST | `/api/mls/security/pin-reset` | header auth + user throttle | "Forgot PIN": delete the verifier and purge the device footprint |
 | POST | `/api/mls/security/pin-reset-fence` | header auth + user throttle | Settle the fate of a reset attempt whose answer was lost |
 | GET | `/api/mls/link-preview/ticket` | header auth | Mint the image ticket and the GIF ticket |
-| GET | `/api/mls/link-preview?url=` | header auth | Page preview (cached). Asked by the SENDER's device once per message ([below](#sender-side-previews-owner-2026-12-30)); an old message's reader still asks |
+| GET | `/api/mls/link-preview?url=` | header auth | Page preview (cached). Asked by the SENDER's device while the person types a link (compose time), not by readers ([below](#sender-side-previews-owner-2026-12-30)); an old message's reader still asks |
 | GET | `/api/mls/link-preview/image?url=&t=` | ticket | Proxy a preview image or favicon |
 | POST | `/api/mls/link-safety/hashes` | header auth | `{ prefixes }` in, `{ hashes }` out: the full hashes Google holds for 4-byte prefixes ([below](#link-safety-by-partial-hash-owner-2026-12-30)) |
 | GET | `/api/mls/link-safety?url=` | header auth | `{ unsafe }` from Google Safe Browsing. LEGACY: builds below `1.12.6` only ([legacy-compatibility](../legacy-compatibility.md#the-link-safety-check-by-full-url-and-the-reader-fetched-preview-2026-12-30)) |
@@ -139,7 +139,15 @@ the TTL is Google's `negativeCacheDuration` for a clean answer (30 min when abse
 of the old route: no key, a network error, a timeout or a 5xx is an empty list (fail open, WARN), a 401/403 is
 `refused` (ERROR, counted for the daily report), a 400 is ERROR and uncounted. Prefixes are never logged.
 Nginx logs a POST with no query string, so nothing of a prefix reaches an access log. The warning dialog and
-its confirmation are unchanged.
+its confirmation are unchanged. The route is behind `HeaderAuthGuard` and a per-user throttle (60 a minute),
+and only an ANSWER is cached per prefix: a 429, a 5xx, a refusal or a missing key is not "clean". A Google 400
+is counted as a refusal (`refused`, ERROR, in the daily `[SAFE_BROWSING] refusals=N`), because the prefixes
+are validated before the call, so a 400 can only mean our request shape is wrong.
+
+**What this does and does not hide.** The service and Google receive no address, but a set of prefixes lets a
+holder of CANDIDATE addresses confirm that one of them was opened (hash it, compare). A hostile service can
+suppress a warning (answer an empty list) but can never forge a match: the device compares full hashes it
+computed itself.
 
 ### Sender-side previews (owner, 2026-12-30)
 
@@ -160,7 +168,19 @@ Three states are told apart on the wire: a preview (the card is drawn from the m
 request, not even a favicon); `url` alone (the sender could not make one: the bare host card, still no
 request); and no field at all (a message from before, or from a build below `1.12.6`: the reader's card
 asks the relay as before, [legacy](../legacy-compatibility.md#the-link-safety-check-by-full-url-and-the-reader-fetched-preview-2026-12-30)).
-An edit keeps the preview while the first link is unchanged and turns it into the bare marker when the link
+A hostile SENDER can write whatever it likes in the title, the description and the cover, but the card's host
+label comes from the URL the reader sees, never from the preview. **Size:** a sealed preview adds a title,
+a description, a site name and a cover `MediaMsg` (media id, a 32-byte key, a 12-byte IV, mime and size:
+roughly 150 to 900 bytes), so against the 256-byte padding steps of the sealed-sizes change (#5555) a link
+message with a preview lands in a larger bucket than the same text with none: an observer of sizes can tell
+"a link with a rich preview" from a bare one. Accepted, and said here rather than padded away. **A reader
+still contacts the media service** to download the encrypted cover (it learns that this account fetched an
+opaque blob, not which link). **Quick replies**: the native quick reply (`build_text_app_message`,
+`proto_fields.rs`) writes no preview field, so a link sent from a notification has none and its reader's card
+asks the relay as for an old message, until the floor retires that branch ([legacy](../legacy-compatibility.md#the-link-safety-check-by-full-url-and-the-reader-fetched-preview-2026-12-30));
+the Rust writer is a follow-up (the crate is not built in a pull request's local checks). **Reuse:** a ready
+preview is keyed by link and reused by any send of that link among the last five, in any conversation, so two
+conversations of the same sender can carry the same sealed cover. An edit keeps the preview while the first link is unchanged and turns it into the bare marker when the link
 moves, never into "absent". The preview lives in the envelope (`linkPreview`), the outbox entry and the
 salon unsent ledger, so a retry, a reload and the native mirror seal the same bytes. The card is
 `LinkPreviewCard`'s `sealed` prop; the feed's public posts pass none and keep fetching.

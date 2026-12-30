@@ -111,10 +111,20 @@ function hostOf(url: string): string {
   }
 }
 
-/** How long a typed link rests before its preview is fetched, so a half-typed address asks nobody. */
+/**
+ * How long a typed link rests before its preview is fetched. It only spares the relay a request per
+ * keystroke: a link pasted then deleted, or half-typed and left for a moment, IS sent to the relay,
+ * which is why the privacy policy says the address leaves "while you type a link, even if you do not
+ * send it".
+ */
 export const COMPOSE_DEBOUNCE_MS = 600;
 
-/** Finished previews kept for a send that follows the clearing of the composer. */
+/**
+ * Finished previews kept for a send that follows the clearing of the composer. The map is keyed by
+ * LINK, not by conversation: a ready preview is reused by any send of that link within the last few,
+ * in whatever conversation - so two conversations can carry the same sealed cover (same blob, same
+ * key), each inside its own encrypted message. Only the sender's own messages ever hold it.
+ */
 const READY_KEPT = 5;
 
 interface ComposeEntry {

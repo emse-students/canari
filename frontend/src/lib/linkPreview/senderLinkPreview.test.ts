@@ -52,6 +52,24 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+describe('resetComposePreviews (sign-out)', () => {
+  it('aborts a pending fetch and forgets a ready preview', async () => {
+    apiFetchMock.mockResolvedValueOnce(json({ title: 'T' }));
+    await compose('https://example.com/a');
+    apiFetchMock.mockReturnValue(new Promise(() => {}));
+    notifyComposeText('https://example.com/b', log);
+    vi.advanceTimersByTime(COMPOSE_DEBOUNCE_MS);
+    const signal = apiFetchMock.mock.calls[1][1].signal as AbortSignal;
+
+    resetComposePreviews();
+
+    expect(signal.aborted).toBe(true);
+    expect(sealedPreviewForSend('https://example.com/a', log)).toEqual({
+      url: 'https://example.com/a',
+    });
+  });
+});
+
 describe('sealedPreviewForSend', () => {
   it('has nothing for a text with no link, and asks nobody', async () => {
     await compose('hello there');

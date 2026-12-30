@@ -743,14 +743,17 @@
       <div>
         <dt>Liens partagés</dt>
         <dd>
-          Quand vous envoyez un message contenant un lien, votre appareil demande une seule fois à
-          notre serveur de lire la page (il voit alors cette adresse, venue de vous) et place le
-          titre, la description et l'image dans le message chiffré : les personnes qui le lisent ne
-          demandent rien à notre serveur. Les messages envoyés avant la version 1.12.6, et les liens
-          d'une publication, gardent l'ancien fonctionnement : l'adresse est envoyée à notre serveur
-          à l'affichage. Quand vous ouvrez un lien, votre appareil calcule l'empreinte de son
-          adresse et n'envoie que les quatre premiers octets de cette empreinte à Google Safe
-          Browsing (section 4) : l'adresse elle-même n'est pas envoyée.
+          Pendant que vous tapez un lien dans un message, même si vous ne l'envoyez pas (un lien
+          collé puis effacé, ou à moitié tapé après une pause, compte), votre appareil demande à
+          notre serveur de lire la page : il voit alors cette adresse, venue de vous. Si vous
+          envoyez le message, votre appareil place le titre, la description et l'image dans le
+          message chiffré : les personnes qui le lisent ne demandent rien à notre serveur à
+          l'affichage (l'image est téléchargée, chiffrée, depuis notre service de fichiers). Les
+          messages envoyés avant la version 1.12.6, et les liens d'une publication, gardent l'ancien
+          fonctionnement : l'adresse est envoyée à notre serveur à l'affichage. Quand vous ouvrez un
+          lien, votre appareil calcule l'empreinte de son adresse et n'envoie que les quatre
+          premiers octets de cette empreinte à Google Safe Browsing (section 4) : l'adresse
+          elle-même n'est pas envoyée.
         </dd>
       </div>
       <div>
@@ -1113,7 +1116,7 @@
           notre serveur que les quatre premiers octets de cette empreinte ; notre serveur les
           transmet à Google (Google LLC, États-Unis), qui répond par les empreintes complètes qu'il
           connaît pour ces débuts, et c'est votre appareil qui compare. Ni notre serveur ni Google
-          ne voient l'adresse du lien, et aucune donnée vous identifiant n'accompagne la demande.
+          ne reçoivent l'adresse du lien, et aucune donnée vous identifiant n'accompagne la demande.
           Les versions de l'application antérieures à la 1.12.6 envoient encore l'adresse complète.
         </p>
       </li>

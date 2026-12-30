@@ -30,9 +30,19 @@ const safetyCache = new Map<string, Promise<boolean>>();
  * the same distinction with a short `FAILURE_TTL_MS`, and a client cache that outlives it would
  * silently defeat it.
  */
+function hostForLog(href: string): string {
+  try {
+    return new URL(href).hostname;
+  } catch {
+    return 'unparseable';
+  }
+}
+
 function failOpen(href: string, why: string): boolean {
   safetyCache.delete(href);
-  Log.d('checkLinkSafety', `lookup failed for ${href.slice(0, 60)} (${why}) - failing open`);
+  // WARN, not debug: a failed check shows NO warning for a link that may be dangerous, so its rate is
+  // the measure of how often the protection is off. Only the host is logged, never the address.
+  Log.w('checkLinkSafety', `lookup failed for ${hostForLog(href)} (${why}) - failing open`);
   return false;
 }
 

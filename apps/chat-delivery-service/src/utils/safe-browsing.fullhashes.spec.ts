@@ -93,6 +93,21 @@ describe('lookupFullHashes (partial-hash link safety)', () => {
     expect(takeSafeBrowsingRefusalCount()).toBe(1);
   });
 
+  it('counts a 400 as a refusal: on this route it can only mean our request shape is wrong', async () => {
+    process.env.GOOGLE_SAFE_BROWSING_API_KEY = 'test-key';
+    const errorSpy = jest.spyOn(Logger.prototype, 'error').mockImplementation();
+    jest
+      .spyOn(global, 'fetch')
+      .mockResolvedValue(
+        fakeResponse(false, 400, { error: { status: 'INVALID_ARGUMENT', message: 'bad hash' } })
+      );
+    const verdict = await lookupFullHashes(['abababab']);
+    expect(verdict).toEqual({ hashes: [], cacheTtlMs: 5 * 60 * 1000, kind: 'refused' });
+    expect(String(errorSpy.mock.calls[0][0])).toContain('INVALID_ARGUMENT');
+    // The daily report names it (`takeSafeBrowsingRefusalCount`), not a log nobody reads.
+    expect(takeSafeBrowsingRefusalCount()).toBe(1);
+  });
+
   it('fails open on a 5xx and on a network error, each logged', async () => {
     process.env.GOOGLE_SAFE_BROWSING_API_KEY = 'test-key';
     const warnSpy = jest.spyOn(Logger.prototype, 'warn').mockImplementation();

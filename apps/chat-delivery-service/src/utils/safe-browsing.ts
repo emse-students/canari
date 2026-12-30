@@ -224,7 +224,6 @@ export async function lookupFullHashes(prefixesHex: string[]): Promise<FullHashe
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         client: { clientId: 'canari-emse', clientVersion: '1.0.0' },
-        clientStates: [],
         threatInfo: {
           threatTypes: [
             'MALWARE',
@@ -252,11 +251,17 @@ export async function lookupFullHashes(prefixesHex: string[]): Promise<FullHashe
     }
 
     if (res.status === 400) {
+      // ON THIS ROUTE A 400 CAN ONLY MEAN OUR REQUEST SHAPE IS WRONG: the prefixes were validated to 4
+      // hex bytes before they got here, so Google has no malformed URL to object to (the Lookup route's
+      // 400 is ambiguous for that reason, this one is not). The check is then DEAD for everybody while
+      // it fails open, so it is counted for the daily report like a configuration refusal. Not cached
+      // for an hour: the shape may be fixed by the next deploy.
       const google = await readGoogleError(res);
+      refusalsSinceReport += 1;
       logger.error(
-        `[SAFE_BROWSING] full-hash lookup rejected: http=400 status=${google.status} message=${google.message}`
+        `[SAFE_BROWSING] full-hash request rejected (our shape is wrong): http=400 status=${google.status} message=${google.message}`
       );
-      return { hashes: [], cacheTtlMs: FAILURE_TTL_MS, kind: 'unavailable' };
+      return { hashes: [], cacheTtlMs: FAILURE_TTL_MS, kind: 'refused' };
     }
 
     if (!res.ok) {

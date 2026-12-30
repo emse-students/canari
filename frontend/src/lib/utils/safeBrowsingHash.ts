@@ -225,9 +225,23 @@ export interface LinkHashes {
   prefixes: string[];
 }
 
+/**
+ * The link as the browser's URL parser writes it: an internationalised host becomes its punycode form and
+ * a non-ASCII path its percent-encoded UTF-8, which is what Google lists (it never lists raw UTF-8).
+ * Canonicalisation alone would escape the bytes of `b\u00fccher.example` but never punycode them, so a
+ * listed IDN address would be missed. A string the parser refuses is hashed as written.
+ */
+function browserNormalised(url: string): string {
+  try {
+    return new URL(url).href;
+  } catch {
+    return url;
+  }
+}
+
 /** Hashes every expression of `url`; nothing here leaves the device. */
 export async function hashLink(url: string): Promise<LinkHashes> {
-  const expressions = urlExpressions(url);
+  const expressions = urlExpressions(browserNormalised(url));
   Log.d('safeBrowsingHash', `${expressions.length} expression(s) to hash`);
   const full = new Set(await Promise.all(expressions.map(sha256Hex)));
   const prefixes = [...new Set([...full].map((hash) => hash.slice(0, 8)))];
