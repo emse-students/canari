@@ -721,6 +721,13 @@ export class MessagingController {
    * renders it exactly as it renders one today minus the preview, and a new one ignores it.
    * See `docs/wiki/legacy-compatibility.md` for when the generic body may be dropped.
    *
+   * THE EMOJI IS NOT READ HERE EITHER (owner, 2026-12-30, docs/wiki/decisions/2026-12-30/owner-server-sees-less.md):
+   * a client up to the `1.12.4` floor still sends it, and it is accepted and ignored - never stored, never
+   * logged, never forwarded to the push. A private conversation's reaction now rides its own frame, which
+   * names the author in a clear `notifyUserId` and wakes their devices visibly (`reactionWakeDraws`), so
+   * their phone composes the sentence after decrypting. This route remains for a reactor below the new
+   * build and for a salon, and then the sentence has no emoji.
+   *
    * Guard: no notification if the reactor is the message author (cross-device own-action - the
    * user already knows what they did).
    *
@@ -748,7 +755,6 @@ export class MessagingController {
       return { sent: 0, failed: 0 };
     }
 
-    const emoji = String(body.emoji ?? '').slice(0, 20);
     // RESOLVED HERE, never taken from the reacting client's word (it becomes the person's name on the
     // banner, next to their real face). Empty when unknown: the title is then the app name and the
     // device names the actor itself - a raw user id is never a title.
@@ -789,9 +795,9 @@ export class MessagingController {
       );
     }
 
-    // Legacy body only - carries the emoji and the actor, never the message. Clients that
-    // understand `reaction` compose their own from `strings.xml` / `Localizable.strings`.
-    const legacyBody = `${actor || "Quelqu'un"} a réagi ${emoji} à ton message`;
+    // Legacy body only - carries the actor, never the message nor the emoji (the server never reads it).
+    // Clients that understand `reaction` compose their own from `strings.xml` / `Localizable.strings`.
+    const legacyBody = `${actor || "Quelqu'un"} a réagi à ton message`;
 
     return this.messagingService.sendPushToUser(body.targetSenderId, actor, legacyBody, {
       type: 'social',
@@ -799,7 +805,6 @@ export class MessagingController {
       deepLink: `fr.emse.canari://chat/${groupId}`,
       groupId,
       messageId,
-      emoji,
       // The ACTOR, so the device can fetch their avatar - the message path needs it and the
       // social path never carried one.
       senderId: callerId,

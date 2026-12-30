@@ -2217,3 +2217,9 @@ a reading of that line on a given estate names the skew.
 
 **Removal.** Delete the `catch` of `getAssociationPageBySlug` and its test `associationPage.legacy404.test.ts`.
 
+
+## `notify-reaction` still accepts an `emoji` it ignores (2026-12-30, removal condition)
+
+A build up to the `1.12.4` floor still sends the emoji; the route accepts and ignores it (never stored, logged or forwarded), and the author's device draws the plain sentence. Full text: [the emoji section](protocols/content-free-push-2026-12.md#the-server-no-longer-reads-a-reactions-emoji-2026-12-30).
+
+**Retired when** the floor reaches the release carrying this change AND [salon reactions](backlog.d/salon-reactions-on-the-device.md) have their own frame. **Removal.** Delete `NotifyReactionBodyDto.emoji` and the `*_plain` strings (Kotlin, Swift, `canari_push.mm`).

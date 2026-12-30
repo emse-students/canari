@@ -16,7 +16,6 @@ describe('notifyReaction', () => {
     await notifyReaction({
       groupId: 'g',
       targetSenderId: 'u',
-      emoji: 'x',
       messageId: 'm',
       at: 1,
     });
@@ -24,13 +23,20 @@ describe('notifyReaction', () => {
     expect(apiFetch).toHaveBeenCalledTimes(1);
     expect(apiFetch.mock.calls[0][0]).toBe('https://delivery.example.test/api/mls/notify-reaction');
   });
+
+  it('sends no emoji: the server does not read a reaction', async () => {
+    await notifyReaction({ groupId: 'g', targetSenderId: 'u', messageId: 'm', at: 1 });
+
+    const body = JSON.parse(String(apiFetch.mock.calls[0][1]?.body)) as Record<string, unknown>;
+    expect(Object.keys(body).sort()).toEqual(['at', 'groupId', 'messageId', 'targetSenderId']);
+  });
 });
 
 describe('notifyReaction failures are typed, not swallowed', () => {
   it('throws an ApiRefusalError carrying the status when the server answers no', async () => {
     apiFetch.mockResolvedValueOnce(new Response('{}', { status: 403 }));
     await expect(
-      notifyReaction({ groupId: 'g', targetSenderId: 'u', emoji: 'x', messageId: 'm', at: 1 })
+      notifyReaction({ groupId: 'g', targetSenderId: 'u', messageId: 'm', at: 1 })
     ).rejects.toMatchObject({ status: 403 });
   });
 });

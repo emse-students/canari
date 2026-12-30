@@ -29,7 +29,7 @@ import {
   isChannelConversationId,
 } from '$lib/utils/chat/channelCrypto';
 import { extractMentionUserIds, mentionsEveryone } from '$lib/utils/mentions';
-import { forgetPushToAuthor, owePushToAuthor } from '$lib/utils/chat/reactionNoticeOwed';
+import { forgetPushToAuthor } from '$lib/utils/chat/reactionNoticeOwed';
 import { m } from '$lib/paraglide/messages';
 import { cutReplyPreview, gifPreviewUrl } from '$lib/utils/chat/messageDisplay';
 import {
@@ -1455,6 +1455,11 @@ export async function addReaction(
   // server below - the ONE claim both of the author's triggers read.
   const targetMsg = conversation.messages.find((m) => m.id === messageId);
 
+  // THE FRAME IS ITS OWN NOTICE (owner, 2026-12-30): it states the author (`target_author_id`) and the
+  // outbox sends it with that author as the clear `notifyUserId` hint (`deliveryForOutboxEntry`), so the
+  // server wakes their devices visibly while the emoji stays sealed and their phone composes the
+  // sentence. There is no second request to the server and nothing to owe for the reconnect: the frame
+  // is the durable write.
   const queued = await enqueueControlEvent(
     'reaction',
     conversation.id,
@@ -1462,17 +1467,10 @@ export async function addReaction(
   );
   // A refused reaction reaches nobody, so nobody is notified either.
   if (!queued) return false;
-
-  // Notify the message author (an owed write: kept for the reconnect, never blocks the reaction). The message's CONTENT is deliberately
-  // not read here - see notifyReaction: the author's own devices hold it already.
   if (targetMsg?.senderId && targetMsg.senderId !== userId) {
-    void owePushToAuthor(userId, {
-      groupId: conversation.id,
-      targetSenderId: targetMsg.senderId,
-      emoji,
-      messageId,
-      at,
-    });
+    console.log(
+      `[REACTION] ${messageId.slice(0, 8)} queued; its frame rings the author's devices (no separate push)`
+    );
   }
   return true;
 }

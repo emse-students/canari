@@ -314,6 +314,19 @@ describe('the relay routes refuse a caller with no seat in the group they name',
       );
     });
 
+    it('never forwards the emoji a build up to the floor still sends: not in the data, not in the body', async () => {
+      await controller.notifyReaction(MEMBER, { ...reaction(GROUP), emoji: '\u{1f525}' });
+      const [, , body, data] = push.mock.calls[0] as [
+        string,
+        string,
+        string,
+        Record<string, string>,
+      ];
+      expect(data).not.toHaveProperty('emoji');
+      expect(body).not.toContain('\u{1f525}');
+      expect(JSON.stringify(data)).not.toContain('\u{1f525}');
+    });
+
     it('declares the conversation kind of a GROUP reaction, never its name - the device draws the group from its own copy', async () => {
       groups.set(GROUP, { id: GROUP, isGroup: true });
       await controller.notifyReaction(MEMBER, reaction(GROUP));

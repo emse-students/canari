@@ -5,6 +5,7 @@
    Read through the .lproj bundle named by `locale` in push_context.json - the language chosen in
    the app, NOT the device language. See NotificationService.localized(). */
 "notif.reaction.body" = "a réagi %@ à ton message";
+"notif.reaction.body.plain" = "a réagi à ton message";
 "notif.message.from" = "Nouveau message de %@";
 "notif.message.new" = "Nouveau message";
 "notif.group.unnamed" = "Conversation de groupe";

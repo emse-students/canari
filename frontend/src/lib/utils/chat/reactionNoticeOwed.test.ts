@@ -52,6 +52,14 @@ describe('the push to the author of a reacted message', () => {
     expect(listOwedWrites(ME)).toEqual([]);
   });
 
+  it('keeps the emoji to key the owed write and never puts it on the wire', async () => {
+    h.apiFetch.mockImplementation(() => answered(201));
+    await owePushToAuthor(ME, { ...notice, emoji: '\u{1f525}' });
+    const sent = String(h.apiFetch.mock.calls[0][1]?.body);
+    expect(sent).not.toContain('\u{1f525}');
+    expect(sent).not.toContain('emoji');
+  });
+
   it('is kept with no network and sent ONCE after a kill', async () => {
     h.apiFetch.mockImplementationOnce(unreachable);
     expect(await owePushToAuthor(ME, notice)).toBe('pending');

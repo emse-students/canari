@@ -637,7 +637,11 @@ class NotificationService: UNNotificationServiceExtension {
     } else if !actorName.isEmpty {
       content.title = actorName
     }
-    content.body = Self.localizedFormat("notif.reaction.body", emoji, locale: ctx?.locale)
+    // No emoji = a push from a reactor that predates the sealed emoji, or a salon: the server never
+    // reads it (2026-12-30), so the sentence names the reaction without it.
+    content.body = emoji.isEmpty
+      ? Self.localized("notif.reaction.body.plain", locale: ctx?.locale)
+      : Self.localizedFormat("notif.reaction.body", emoji, locale: ctx?.locale)
     if !groupId.isEmpty {
       content.threadIdentifier = groupId
     }

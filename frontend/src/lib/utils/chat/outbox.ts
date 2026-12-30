@@ -1,7 +1,7 @@
 import { swallowed } from '$lib/utils/swallowed';
 import type { SvelteMap } from 'svelte/reactivity';
 import { bumpOutboxQueueVersion } from './outboxActivity.svelte';
-import { DELIVERY, type FrameDelivery } from '$lib/mls-client/frameDelivery';
+import { DELIVERY, reactionNotice, type FrameDelivery } from '$lib/mls-client/frameDelivery';
 import type { IMlsService } from '$lib/mls-client/IMlsService';
 import type { IStorage, OutboxEntry } from '$lib/db';
 import type { StoredMessagePatch } from '$lib/db/types';
@@ -557,7 +557,17 @@ function dependsOnAny(entry: OutboxEntry, ids: Set<string>): boolean {
  * never changes how it is classified.
  */
 export function deliveryForOutboxEntry(entry: OutboxEntry): FrameDelivery {
-  return entry.kind === 'control' ? DELIVERY.mutation : DELIVERY.visible;
+  if (entry.kind !== 'control') return DELIVERY.visible;
+  // A REACTION PLACEMENT RINGS ITS MESSAGE'S AUTHOR, and nobody else: the frame names them in clear
+  // (`notifyUserId`) so the server wakes their devices visibly while the emoji stays sealed. Read from
+  // the proto itself, which already states the author (`ReactionMsg.target_author_id`), so the outbox
+  // row carries nothing more and the web flush and the native mirror agree. A removal, a reaction whose
+  // author the reactor did not know and every other control frame stay silent.
+  const reaction = entry.controlProto ? decodeAppMessage(entry.controlProto)?.reaction : undefined;
+  if (reaction && !reaction.removed && reaction.targetAuthorId) {
+    return reactionNotice(reaction.targetAuthorId);
+  }
+  return DELIVERY.mutation;
 }
 
 /**

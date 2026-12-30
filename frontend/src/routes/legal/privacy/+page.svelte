@@ -197,17 +197,17 @@
           conversation avec vous-même, est chiffrée de la même façon ; l'ancien bloc-notes du
           profil, que le serveur gardait chiffré sous une clé qu'il détenait, y est déplacé par
           votre appareil puis supprimé du serveur, avec sa clé. Il connaît en revanche, en clair :
-          les membres de chaque conversation, le nom des groupes, l'expéditeur, l'heure et la taille
-          de chaque message. Pour chaque message envoyé, il garde aussi l'identifiant aléatoire que
-          lui donne l'application, avec l'appareil qui l'a envoyé, 90 jours au plus, pour ne pas le
-          remettre deux fois si l'application le renvoie après une réponse perdue. Pour chaque
-          conversation, il garde aussi l'heure de réception de son dernier message visible, sans
-          contenu ni auteur, 90 jours au plus, pour qu'un nouvel appareil affiche vos conversations
-          dans l'ordre avant que leur historique n'arrive ; seuls les membres de la conversation la
-          reçoivent. Un pseudo donné à un membre dans une conversation voyage chiffré comme un
-          message et n'est jamais lu par le serveur : il est gardé sur les appareils des membres,
-          avec qui l'a défini et quand, effacé de l'appareil à la déconnexion, et il n'apparaît
-          jamais dans une notification.
+          les membres de chaque conversation, l'expéditeur, l'heure et la taille (arrondie par
+          paliers de 256 octets) de chaque message, mais plus le nom des groupes. Pour chaque
+          message envoyé, il garde aussi l'identifiant aléatoire que lui donne l'application, avec
+          l'appareil qui l'a envoyé, 90 jours au plus, pour ne pas le remettre deux fois si
+          l'application le renvoie après une réponse perdue. Pour chaque conversation, il garde
+          aussi l'heure de réception de son dernier message visible, sans contenu ni auteur, 90
+          jours au plus, pour qu'un nouvel appareil affiche vos conversations dans l'ordre avant que
+          leur historique n'arrive ; seuls les membres de la conversation la reçoivent. Un pseudo
+          donné à un membre dans une conversation voyage chiffré comme un message et n'est jamais lu
+          par le serveur : il est gardé sur les appareils des membres, avec qui l'a défini et quand,
+          effacé de l'appareil à la déconnexion, et il n'apparaît jamais dans une notification.
         </dd>
       </div>
       <div>
@@ -1781,12 +1781,12 @@
         <dt>Chiffrement de bout en bout</dt>
         <dd>
           Les messages, les fichiers et les réactions des conversations sont chiffrés sur votre
-          appareil. Le serveur ne détient aucune clé permettant de les lire. La notification d'une
-          réaction reçue dans une conversation privée fait exception : elle porte l'émoji et le nom
-          de la personne en clair, par le serveur, jusqu'à Google ou Apple. Il en va de même du son
-          des appels audio, chiffré entre les deux appareils. Les directs, eux, ne sont pas chiffrés
-          de bout en bout (section 2), pas plus que les publications, les réponses aux formulaires,
-          les documents des associations ou, pour l'instant, les noms des communautés. La page <a
+          appareil. Le serveur ne détient aucune clé permettant de les lire, et ne lit pas l'émoji
+          d'une réaction : la notification que reçoit l'auteur d'un message ne passe par Google ou
+          Apple qu'avec un numéro d'enveloppe. Il en va de même du son des appels audio, chiffré
+          entre les deux appareils. Les directs, eux, ne sont pas chiffrés de bout en bout (section
+          2), pas plus que les publications, les réponses aux formulaires, les documents des
+          associations ou, pour l'instant, les noms des communautés. La page <a
             href="/legal/ce-que-voit-le-serveur"
           >
             Ce que voit le serveur

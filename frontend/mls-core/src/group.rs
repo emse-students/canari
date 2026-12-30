@@ -21,6 +21,14 @@ use crate::state::MlsManager;
 /// This is a LOCAL decryption setting: it does not need to match across members and only
 /// governs how this device tolerates reordering/replay. It is baked into a group's config
 /// at creation/join time, so it only affects groups created or (re)joined after this change.
+/// The bucket every application message this device SEALS is rounded to (owner, 2026-12-30: the server
+/// sees rounded sizes). openmls pads the private message's content to a multiple of it, and the
+/// receiver strips it, so nothing is read or ignored by hand. The same value pads a Graine plaintext
+/// (`frontend/src/lib/utils/graine/payloadPadding.ts`). Like the ratchet window it is baked into a
+/// group's config at creation or join, so a group already held keeps sending unpadded until it is
+/// created or joined again.
+pub const MESSAGE_PADDING_BYTES: usize = 256;
+
 pub(crate) fn sender_ratchet_config() -> SenderRatchetConfiguration {
     SenderRatchetConfiguration::new(2000, 2000)
 }
@@ -106,6 +114,7 @@ impl MlsManager {
             .with_group_context_extensions(extensions)
             .use_ratchet_tree_extension(true)
             .max_past_epochs(2)
+            .padding_size(MESSAGE_PADDING_BYTES)
             .sender_ratchet_configuration(sender_ratchet_config());
         if marker_gate_open && kind.is_some() {
             // The creator's leaf must list the extension the group carries (a leaf validates that

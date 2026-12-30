@@ -28,6 +28,13 @@ export interface FrameDelivery {
    * {@link addressedKeyMaterial} and nowhere else.
    */
   recipients?: readonly string[];
+  /**
+   * The ONE account whose devices a silent frame wakes visibly: the author of the message a reaction
+   * placement reacts to (owner, 2026-12-30). A clear hint on the wire - the server cannot read the
+   * frame, and the emoji stays inside it - so that phone composes "X reacted <emoji>" after decrypting.
+   * Built by {@link reactionNotice} and nowhere else; absent for every other frame.
+   */
+  notifyUserId?: string;
 }
 
 /**
@@ -64,6 +71,30 @@ export const DELIVERY = {
    */
   keyMaterial: { silent: true, durable: true },
 } as const satisfies Record<string, FrameDelivery>;
+
+/**
+ * A reaction placement, with the author it must ring: a mutation like any other, plus the clear
+ * `notifyUserId` hint (see {@link FrameDelivery.notifyUserId}).
+ *
+ * @param authorId The reacted-to message's author as the reactor holds it (`ReactionMsg.target_author_id`).
+ */
+export function reactionNotice(authorId: string): FrameDelivery {
+  return { ...DELIVERY.mutation, notifyUserId: authorId };
+}
+
+/**
+ * Whether `delivery` is a CONVERSATION frame (a message, a mutation or a reaction notice) rather than
+ * key material or transport traffic. By identity for the two shared values and by the hint for a
+ * reaction notice, which is a fresh object each time; a seed is shaped exactly like a mutation, so
+ * nothing about the VALUES can tell them apart.
+ */
+export function isConversationDelivery(delivery: FrameDelivery): boolean {
+  return (
+    delivery === DELIVERY.visible ||
+    delivery === DELIVERY.mutation ||
+    (delivery.notifyUserId !== undefined && !delivery.recipients)
+  );
+}
 
 /**
  * A Graine answer to ONE device's seed request: key material, delivered to that device and to

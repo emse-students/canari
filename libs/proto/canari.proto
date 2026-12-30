@@ -99,6 +99,11 @@ message AppMessage {
   // against the MLS sender's leaf, so a member can relay it in a history bundle and the receiver
   // can still check who wrote the message. Never set by TypeScript on a send.
   AuthorProof author_proof = 14;
+  // Zero bytes a SENDER appends so the sealed size falls on a bucket (owner, 2026-12-30: the server
+  // sees only rounded sizes). Only a Graine plaintext carries it - an MLS frame is padded by openmls
+  // itself. Receivers ignore it and never write it; a build that does not know the field skips it as any
+  // unknown one (docs/wiki/protocols/message-size-padding.md).
+  bytes padding = 30;
 }
 
 // The signature `author_proof` carries: `signature` is the author's MLS credential key over

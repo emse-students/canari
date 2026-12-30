@@ -19,7 +19,7 @@ import {
 /** Owed kind of a reaction notice; target is `<group id>:<message id>:<emoji>`. */
 export const OWED_REACTION_NOTICE = 'reaction-notice';
 
-/** What the push needs: exactly the parameters of {@link notifyReaction}. */
+/** What the push needs: the parameters of {@link notifyReaction} plus the emoji, which only keys the owed write. */
 export interface ReactionNoticePayload {
   groupId: string;
   targetSenderId: string;
@@ -33,9 +33,11 @@ const targetOf = (groupId: string, messageId: string, emoji: string) =>
 
 /** Handler of {@link OWED_REACTION_NOTICE}: sends the push; the base classifies what it throws. */
 export async function deliverReactionNotice(entry: OwedWrite): Promise<void> {
-  const p = entry.payload as ReactionNoticePayload;
-  console.log(`[REACTION-NOTICE] push for ${p.messageId.slice(0, 8)} (${entry.key.length} key)`);
-  await notifyReaction(p);
+  // The stored payload keeps the emoji (it keys the owed write, and an entry written by an older build
+  // holds it); it is never sent - the server does not read it.
+  const { emoji: _keyOnly, ...wire } = entry.payload as ReactionNoticePayload;
+  console.log(`[REACTION-NOTICE] push for ${wire.messageId.slice(0, 8)} (${entry.key.length} key)`);
+  await notifyReaction(wire);
 }
 
 /** Owes the push of a reaction to its author and attempts it at once. */

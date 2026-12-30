@@ -79,7 +79,11 @@ import {
   ADD_LOCK_WAIT_BOUND_MS,
   boundAddLockWait,
 } from '$lib/mls-client/mlsDeliveryApi';
-import { DELIVERY, type FrameDelivery } from '$lib/mls-client/frameDelivery';
+import {
+  DELIVERY,
+  isConversationDelivery,
+  type FrameDelivery,
+} from '$lib/mls-client/frameDelivery';
 import {
   persistMlsStructuralCheckpoint,
   scheduleOutboundMlsPersist,
@@ -12520,7 +12524,7 @@ export abstract class BaseMlsService implements IMlsService {
     // and an addressed seed is a fresh object each time. Never a seed (key groups are not refreshed,
     // see `leafRefresh.ts` - and the key-group registry is empty at a cold start), never
     // transport traffic, which every connection sends. See `leafRefresh.ts`.
-    if (frameDelivery === DELIVERY.visible || frameDelivery === DELIVERY.mutation) {
+    if (isConversationDelivery(frameDelivery)) {
       this.scheduleLeafRefresh(groupId);
     }
     return sent;

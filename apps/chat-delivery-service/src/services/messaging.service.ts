@@ -285,6 +285,15 @@ export interface SendMessageBody {
    */
   durable?: boolean;
   /**
+   * The ONE member whose devices a SILENT frame wakes visibly: the author of a message that this frame
+   * (a reaction placement) reacts to, so their phone composes "X reacted <emoji>" after decrypting.
+   * It is a clear hint on purpose - the server cannot read the frame - and it carries no content: the
+   * emoji stays inside the ciphertext. Honoured only on a frame the sender declared silent, and never for
+   * the sender itself; the recipient's `reactions` category and conversation level still apply
+   * ({@link MessagingService.reactionWakeDraws}). See `docs/wiki/protocols/content-free-push-2026-12.md`.
+   */
+  notifyUserId?: string;
+  /**
    * `userId:deviceId` keys this frame is ADDRESSED to, when it is meant for them and nobody else
    * in the group - a Graine answer to one device's seed request (channel-encryption section 23).
    *
@@ -943,6 +952,21 @@ export function readAddressedDevices(body: SendMessageBody): Set<string> | null 
 }
 
 /**
+ * The account a reaction frame asks to wake visibly, canonical, or `null` when the frame names none
+ * (absent, not a string, empty or longer than an account id can be) or names the SENDER: the
+ * reactor's own devices are already told nothing, and ringing yourself is never the intent.
+ *
+ * A pure read of the body, so the send path decides in one place and a test pins it without a database.
+ */
+export function readNotifyUserId(body: SendMessageBody): string | null {
+  const raw = body.notifyUserId;
+  if (typeof raw !== 'string' || raw.length === 0 || raw.length > 128) return null;
+  const notify = canonicalUserId(raw);
+  if (body.senderId && canonicalUserId(body.senderId) === notify) return null;
+  return notify;
+}
+
+/**
  * The fields a CLIENT may set on `POST /mls/send` - an allowlist, not a denylist.
  *
  * Everything else on {@link SendMessageBody} is set by this service's own callers (the commit
@@ -957,6 +981,8 @@ export const CLIENT_SEND_FIELDS: ReadonlySet<string> = new Set([
   'silent',
   'durable',
   'recipientDevices',
+  // The ONE member a reaction frame is to ring visibly (`readNotifyUserId`): a clear hint, never the emoji.
+  'notifyUserId',
   // The id a resend repeats (`readSentMessageId`): a client may name it, and is never required to.
   'messageId',
 ]);
@@ -2975,7 +3001,17 @@ export class MessagingService {
     // unreachable anyway, because the filter above kept only online recipients. Passing it rather
     // than relying on that keeps the two facts independent.
     const silent = body.isCommit || body.isWelcome ? true : (body.silent ?? false);
-    sentCount += await this.deliverQueuedRows(queuedRows, online, silent, durable, traceId);
+    // A handshake frame never rings anybody; a visible frame already rings everybody it may.
+    const notifyUserId =
+      silent && !body.isCommit && !body.isWelcome ? readNotifyUserId(body) : null;
+    sentCount += await this.deliverQueuedRows(
+      queuedRows,
+      online,
+      silent,
+      durable,
+      traceId,
+      notifyUserId
+    );
     // THE RECEIPT IS SETTLED once the steps above ran: a repeat from here on is answered alone. A
     // crash before this line leaves it unsettled, and the repeat then finishes this delivery for the
     // copies still queued (`finishFirstCopy`).
@@ -8916,12 +8952,14 @@ export class MessagingService {
         );
       }
     }
+    const repeatSilent = body.silent ?? false;
     const sent = await this.deliverQueuedRows(
       stillQueued,
       online,
-      body.silent ?? false,
+      repeatSilent,
       durable,
-      traceId
+      traceId,
+      repeatSilent && !body.isCommit && !body.isWelcome ? readNotifyUserId(body) : null
     );
     this.logger.warn(
       `[SEND][${traceId}] REPEAT_FINISHED_FIRST_COPY group=${groupId} ` +
@@ -9076,6 +9114,47 @@ export class MessagingService {
   }
 
   /**
+   * Whether a reaction frame that names `recipientId` as its author's notice may be drawn on their
+   * devices: their `reactions` category is on and the conversation's level is `all` (a reaction is never
+   * a mention, so `mentions` and `none` draw nothing; a salon's level is not applied here).
+   *
+   * Asked ONCE per send and recipient, and answered `false` on a failed read: a reaction that cannot be
+   * proven wanted draws nothing, since the frame itself still reaches the device. Every refusal says why.
+   *
+   * @param recipientId - The notified account.
+   * @param groupId - The conversation of the frame.
+   * @param traceId - The send's trace, for the decision lines.
+   */
+  async reactionWakeDraws(recipientId: string, groupId: string, traceId: string): Promise<boolean> {
+    try {
+      const disabled = await readDisabledCategories(this.groupRepo.manager, recipientId);
+      if (disabled.has('reactions')) {
+        this.logger.log(
+          `[PUSH_SEND][${traceId}] category=reactions disabled by user=${cutUserId(recipientId)} - reaction frame sent silent`
+        );
+        return false;
+      }
+      if (!isGroupUuid(groupId)) return true;
+      const level = await readGroupNotificationLevel(this.groupRepo.manager, groupId, recipientId);
+      if (level !== 'all') {
+        this.logger.log(
+          `[PUSH_SEND][${traceId}] level=${level} for user=${cutUserId(recipientId)} group=${groupId} - a reaction is never a mention, sent silent`
+        );
+        return false;
+      }
+      this.logger.log(
+        `[PUSH_SEND][${traceId}] reaction frame rings user=${cutUserId(recipientId)} group=${groupId} (the device composes the sentence)`
+      );
+      return true;
+    } catch (e) {
+      this.logger.warn(
+        `[PUSH_SEND][${traceId}] reaction preferences unreadable for user=${cutUserId(recipientId)} group=${groupId}: ${String(e)} - sent silent`
+      );
+      return false;
+    }
+  }
+
+  /**
    * Hands every row to its device through {@link deliverQueuedFrame} - live when `online` says so,
    * pushed otherwise - and returns how many went out in realtime.
    *
@@ -9089,9 +9168,13 @@ export class MessagingService {
     online: Map<string, boolean>,
     silent: boolean,
     durable: boolean,
-    traceId: string
+    traceId: string,
+    notifyUserId: string | null = null
   ): Promise<number> {
     let sent = 0;
+    // ONE ANSWER PER RECIPIENT ACCOUNT, however many devices it has: a reaction wakes the author's
+    // devices visibly or none of them.
+    const reactionDraws = new Map<string, boolean>();
     const tally: FanOutTally = {
       pushed: 0,
       woken: 0,
@@ -9102,11 +9185,20 @@ export class MessagingService {
       // Reuses the presence answer taken by the caller rather than asking Redis a second time. A
       // device that went offline in between is covered the same way it always was: the row survives
       // and its next pull redelivers it.
+      let rowSilent = silent;
+      if (notifyUserId && canonicalUserId(queued.recipientId) === notifyUserId) {
+        let draws = reactionDraws.get(notifyUserId);
+        if (draws === undefined) {
+          draws = await this.reactionWakeDraws(queued.recipientId, queued.groupId ?? '', traceId);
+          reactionDraws.set(notifyUserId, draws);
+        }
+        rowSilent = !draws;
+      }
       const delivered = await this.deliverQueuedFrame(queued, {
         tag: 'SEND',
         traceId,
         online: online.get(`${queued.recipientId}:${queued.deviceId}`) === true,
-        silent,
+        silent: rowSilent,
         pushable: durable,
         batch: tally,
       });

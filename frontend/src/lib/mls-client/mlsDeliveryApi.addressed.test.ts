@@ -1,6 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
 import { AddressedUnsupportedError, MlsDeliveryApi } from './mlsDeliveryApi';
-import { DELIVERY, addressedHistoryAnswer, addressedKeyMaterial } from './frameDelivery';
+import {
+  DELIVERY,
+  addressedHistoryAnswer,
+  addressedKeyMaterial,
+  isConversationDelivery,
+  reactionNotice,
+} from './frameDelivery';
 import { testServiceEnvironment } from '$lib/mls-client/mlsServiceEnvironment.testkit';
 
 /**
@@ -39,6 +45,15 @@ describe('postApplicationMessage and the frame it addresses', () => {
     const body = await bodyOf(DELIVERY.keyMaterial);
 
     expect('recipientDevices' in body).toBe(false);
+  });
+
+  it('names the author a reaction notice rings, and a plain mutation names nobody', async () => {
+    const notice = await bodyOf(reactionNotice('alice'));
+    expect(notice.notifyUserId).toBe('alice');
+    expect(notice.silent).toBe(true);
+    expect(notice.durable).toBe(true);
+    // Absent, never empty: a server predating the field refuses the key.
+    expect('notifyUserId' in (await bodyOf(DELIVERY.mutation))).toBe(false);
   });
 
   it('sends a history answer to the asking device, transport', async () => {
@@ -113,5 +128,23 @@ describe('whether the server routes addressed history answers', () => {
   it('is false from a server that predates it', async () => {
     const api = answering({ exclusions: {}, withheld: { me: [] } });
     expect(await api.getAddressedAnswersSupported('g1')).toBe(false);
+  });
+});
+
+/**
+ * The leaf-refresh clock (`scheduleLeafRefresh`) waits for conversation activity and never for key
+ * material: a reaction notice is a fresh object, so only its hint tells it from a seed.
+ */
+describe('isConversationDelivery', () => {
+  it('holds for a message, a mutation and a reaction notice', () => {
+    expect(isConversationDelivery(DELIVERY.visible)).toBe(true);
+    expect(isConversationDelivery(DELIVERY.mutation)).toBe(true);
+    expect(isConversationDelivery(reactionNotice('alice'))).toBe(true);
+  });
+
+  it('never holds for key material, transport or an addressed answer', () => {
+    expect(isConversationDelivery(DELIVERY.keyMaterial)).toBe(false);
+    expect(isConversationDelivery(DELIVERY.transport)).toBe(false);
+    expect(isConversationDelivery(addressedKeyMaterial('bob:bob-phone'))).toBe(false);
   });
 });

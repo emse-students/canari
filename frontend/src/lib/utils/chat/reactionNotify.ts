@@ -25,13 +25,16 @@ import { refusalFromResponse } from '$lib/utils/apiRefusalError';
  * already holds the message: `messageId` is enough, and the device renders the reaction against
  * its own copy in its own language.
  *
- * Two callers: a DM reaction (`addReaction`) and a channel reaction
- * (`useChannelWorkspaces.toggleChannelReaction`), which notifies the author and nobody else.
+ * THE EMOJI IS NOT AN ARGUMENT (owner, 2026-12-30): the server no longer reads it. A private
+ * conversation's reaction notifies through its own frame (`reactionNotice`, a clear `notifyUserId`
+ * hint, the emoji sealed); this route is now the SALON's, and its sentence carries no emoji.
+ *
+ * One caller: a channel reaction (`useChannelWorkspaces.toggleChannelReaction`), which notifies the
+ * author and nobody else.
  */
 export async function notifyReaction(params: {
   groupId: string;
   targetSenderId: string;
-  emoji: string;
   /** The reacted-to message, so the author's devices can find their own copy of it. */
   messageId: string;
   // No actor name: the server names the actor from the caller's own account (#5199).

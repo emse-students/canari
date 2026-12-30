@@ -3045,6 +3045,9 @@ export class MlsDeliveryApi {
             // Only when addressed: an absent field is "the whole group", which every older server
             // also reads it as - so a server predating it delivers to everyone, as before.
             ...(delivery.recipients ? { recipientDevices: delivery.recipients } : {}),
+            // Only a reaction placement: the author whose devices ring (the emoji stays sealed). A
+            // server predating it refuses the key, so it is sent only when there is one to name.
+            ...(delivery.notifyUserId ? { notifyUserId: delivery.notifyUserId } : {}),
           }),
         },
         { requestClass: 'write' }

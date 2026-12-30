@@ -4071,7 +4071,13 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                     // like a group message ([ConversationShape]); a direct one keeps the actor's name.
                     groupName = groupName,
                     declaredGroup = declaredGroup,
-                    body = appLocaleContext(this).getString(R.string.notif_reaction_body, emoji),
+                    // No emoji = a push from a reactor that predates the sealed emoji, or a salon: the server
+                    // never reads it (2026-12-30), so the sentence names the reaction without it.
+                    body = if (emoji.isEmpty()) {
+                        appLocaleContext(this).getString(R.string.notif_reaction_body_plain)
+                    } else {
+                        appLocaleContext(this).getString(R.string.notif_reaction_body, emoji)
+                    },
                     largeIcon = largeIcon,
                     groupId = groupId,
                     channel = CHANNEL_MESSAGES,

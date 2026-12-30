@@ -47,6 +47,7 @@ import {
 } from '$lib/utils/chat/tabCommitDelegation';
 import { postSealedChannelMessage, type SalonPost } from '$lib/utils/chat/channelPost';
 import { mlsGestureHost } from '$lib/mls-client/mlsGestureHost';
+import { padToBucket } from '$lib/utils/graine/payloadPadding';
 
 /**
  * Sealing and opening ONE channel message under a Graine session.
@@ -240,6 +241,9 @@ export async function sealChannelMessage(
   } = {}
 ): Promise<SealedChannelMessage> {
   const channel = rawChannelId(channelId);
+  // ROUNDED TO A SIZE BUCKET BEFORE ANYTHING ELSE (owner, 2026-12-30), so a follower's hand-over to the
+  // leader carries the padded bytes too; padding an already padded payload adds nothing.
+  const padded = padToBucket(payload);
   // A LEADER EXECUTOR NEVER DELEGATES: it runs a follower's request, and handing that request on to
   // whoever leads now would make one gesture two requests. Where a follower hands over, the executor
   // is told the lead left - by type - and answers its follower (`salonSealExecutors`).
@@ -256,7 +260,7 @@ export async function sealChannelMessage(
         'tab-reloading'
       );
     }
-    return sealOnLeaderTab(channel, payload, options.postIfAdopted);
+    return sealOnLeaderTab(channel, padded, options.postIfAdopted);
   }
   const { storage, deviceKey, userId, mlsService } = requireGraineRuntime(
     `cannot seal a message for channel ${channel.slice(0, 8)}`
@@ -351,7 +355,7 @@ export async function sealChannelMessage(
       minterUserId: slot.session.senderId,
       index: slot.index,
     },
-    payload,
+    padded,
     fromBase64(secret),
     mlsService.graineSignatureEngine()
   );

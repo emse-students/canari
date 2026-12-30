@@ -262,8 +262,9 @@ export class NotifyReactionBodyDto {
   groupId!: string;
   @IsOptional()
   targetSenderId!: string;
+  /** Ignored by the server (it never reads a reaction's emoji), still sent by builds up to `1.12.4`. */
   @IsOptional()
-  emoji!: string;
+  emoji?: string;
   @IsOptional()
   messageId?: string;
   /** Ignored by the server (it names the actor itself), still sent by older clients. */

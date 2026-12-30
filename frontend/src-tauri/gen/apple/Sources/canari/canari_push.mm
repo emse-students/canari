@@ -1121,8 +1121,12 @@ static void CanariComposeServerNotification(NSDictionary *data, NSString **title
 
 /** The sentence shown for a reaction. See `CanariLocalized` for where the language comes from. */
 static NSString *CanariReactionBody(NSString *emoji) {
-  NSString *safeEmoji = (emoji.length > 0) ? emoji : @"";
-  return [NSString stringWithFormat:CanariLocalized(@"notif.reaction.body"), safeEmoji];
+  // No emoji = a push from a reactor that predates the sealed emoji, or a salon: the server never reads
+  // it (2026-12-30), so the sentence names the reaction without it.
+  if (emoji.length == 0) {
+    return CanariLocalized(@"notif.reaction.body.plain");
+  }
+  return [NSString stringWithFormat:CanariLocalized(@"notif.reaction.body"), emoji];
 }
 
 /** The fixed notification ids: the table `CanariStableNotifId` never allocates from. */
