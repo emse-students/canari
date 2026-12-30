@@ -377,7 +377,7 @@ import {
   registrationMarkers,
   type EventDeleteBase,
 } from './event-delete-base';
-import { claimEventId, eventClientIdVerdict } from './event-client-id';
+import { claimEventId, eventClientIdVerdict, readEventClaim } from './event-client-id';
 import { associationNotFoundBody, eventNotFoundBody } from '../common/refusal-codes';
 import { assertEventEditBase, assertOwedDateNotOnSeries } from './event-edit-base';
 import { refusalBody } from '../common/refusal-body';
@@ -5766,6 +5766,21 @@ ${rejectionReason}`
   }
 
   /**
+   * The event a create carrying a client id ALREADY produced for this writer, or `null` when the id
+   * is unclaimed (the create proceeds and claims it in its transaction). The same verdict as the
+   * transaction's: another writer's id is 409, a deleted one 410, so the early answer never widens
+   * what a replay may learn.
+   */
+  private async findLandedCreate(id: string, associationId: string, userId: string) {
+    const manager = this.calendarRepo.manager;
+    const claim = await readEventClaim(manager, id);
+    if (!claim) return null;
+    const held = await manager.getRepository(AssociationCalendarEvent).findOne({ where: { id } });
+    const verdict = eventClientIdVerdict({ claim, event: held }, associationId, userId);
+    return verdict === 'replay' ? held : null;
+  }
+
+  /**
    * Creates a calendar event for the association - ALWAYS `pending`, whoever asks.
    *
    * NO CREATION PATH VALIDATES (user, 2026-09-14: *"Un evenement ne doit jamais etre valide
@@ -5792,6 +5807,15 @@ ${rejectionReason}`
     // another association: the platform admin is no shortcut here (owner, 2026-12-24), a seat in A
     // never reaches B.
     const targetId = callerOpts?.isBde && dto.targetAssocId ? dto.targetAssocId : associationId;
+    // A REPLAY OF A CREATE THAT LANDED answers first, before any right, reach or form is judged: the
+    // organiser may have lost the right since, and the event is already there (migration 265).
+    if (dto.id) {
+      const landed = await this.findLandedCreate(dto.id, targetId, userId);
+      if (landed) {
+        this.logger.debug(`Event create replayed early: ${sanitizeLog(landed.id)} already stored`);
+        return this.serializeCalendarEvent(landed, []);
+      }
+    }
     const owner = await this.findById(targetId);
     const startsAt = new Date(dto.startsAt);
     const endsAt = dto.endsAt ? new Date(dto.endsAt) : null;
@@ -5866,8 +5890,13 @@ ${rejectionReason}`
         // here, in the event's own transaction, and an event that landed on a first attempt is returned
         // as it is, with nothing announced twice.
         if (dto.id) {
+          // The event row is read FOR SHARE BEFORE the claim: a concurrent delete (which tombstones the
+          // claim in its own transaction) waits for this one, so the two reads always agree.
+          const held = await repo.findOne({
+            where: { id: dto.id },
+            lock: { mode: 'pessimistic_read' },
+          });
           const claim = await claimEventId(manager, dto.id, targetId, userId);
-          const held = await repo.findOne({ where: { id: dto.id } });
           const verdict = eventClientIdVerdict({ claim, event: held }, targetId, userId);
           this.logger.debug(
             `[EVENT-CLAIM] create of ${sanitizeLog(dto.id.slice(0, 8))}: ${verdict}`

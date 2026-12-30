@@ -56,7 +56,9 @@ export function eventClientIdVerdict(
       throw new ConflictException(associationRefusal('EVENT_ID_TAKEN'));
     }
     if (claim.deletedAt) throw new GoneException(associationRefusal('EVENT_DELETED'));
-    // Claimed and live but no row: it left without the trigger (never expected). Gone, never recreated.
+    // Claimed and live but no row: it left without the trigger (never expected: the creating
+    // transaction reads the event row FOR SHARE before the claim, so a delete cannot slip between
+    // the two reads). Gone, never recreated.
     if (!event) {
       logger.warn('[EVENT-CLAIM] a live claim has no event row: answered gone');
       throw new GoneException(associationRefusal('EVENT_DELETED'));
@@ -75,6 +77,21 @@ export function eventClientIdVerdict(
 /** The query surface the claim helpers need: a transaction's manager, or a spec's stand-in. */
 export interface EventClaimQuery {
   query: (sql: string, params?: unknown[]) => Promise<unknown>;
+}
+
+/**
+ * Reads the claim of `id` without writing one: the replay fast path asks it BEFORE any other check,
+ * so a create that landed answers `replay` even when the organiser lost the right meanwhile.
+ *
+ * @returns the claim, or `null` when nobody holds the id.
+ */
+export async function readEventClaim(m: EventClaimQuery, id: string): Promise<EventClaim | null> {
+  logger.debug(`[EVENT-CLAIM] reading the claim of ${id.slice(0, 8)}`);
+  const rows = (await m.query(
+    `SELECT "associationId", "userId", "deletedAt" FROM event_client_ids WHERE id = $1`,
+    [id]
+  )) as EventClaim[];
+  return rows[0] ?? null;
 }
 
 /**
@@ -97,11 +114,8 @@ export async function claimEventId(
     [id, associationId, userId]
   )) as unknown[];
   if (inserted.length > 0) return null;
-  const rows = (await m.query(
-    `SELECT "associationId", "userId", "deletedAt" FROM event_client_ids WHERE id = $1`,
-    [id]
-  )) as EventClaim[];
-  if (rows[0]) return rows[0];
+  const existing = await readEventClaim(m, id);
+  if (existing) return existing;
   // Gone between the two statements (its association was deleted): the claim of nobody, so it names
   // another association and another writer - refused as taken, and said.
   logger.warn(

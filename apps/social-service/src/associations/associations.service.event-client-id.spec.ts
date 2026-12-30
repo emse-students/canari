@@ -38,7 +38,11 @@ function makeService(opts: { claim?: Row | null; stored?: Row | null }) {
     getRepository: () => calendarRepo,
   };
   Object.assign(calendarRepo, {
-    manager: { transaction: async (work: (m: unknown) => unknown) => work(manager) },
+    manager: {
+      transaction: async (work: (m: unknown) => unknown) => work(manager),
+      query: manager.query,
+      getRepository: manager.getRepository,
+    },
   });
   const service = new AssociationsService(
     undefined as never,
@@ -84,6 +88,28 @@ describe('createCalendarEvent with a client id - an owed create is one event', (
     expect(out).toBe(stored);
     expect(saved).toHaveLength(0);
     expect(notify).not.toHaveBeenCalled();
+  });
+
+  it('a replay answers before the organiser is checked again: findById is never reached', async () => {
+    // MUTATION: moving the early lookup below findById makes a lost right refuse a landed create.
+    const stored = { id: EVENT_ID, status: 'pending', title: 'Gala' };
+    const { service, saved, claimed } = makeService({ claim: live, stored });
+    const findById = jest.fn().mockRejectedValue(new Error('the right was lost'));
+    Object.assign(service, { findById });
+    const out = await service.createCalendarEvent('asso-1', CREATE as never, 'alice', {});
+    expect(out).toBe(stored);
+    expect(findById).not.toHaveBeenCalled();
+    expect(claimed).toHaveLength(0);
+    expect(saved).toHaveLength(0);
+  });
+
+  it('reads the event row FOR SHARE in the creating transaction', async () => {
+    const { service } = makeService({});
+    const repo = (service as never as { calendarRepo: { findOne: jest.Mock } }).calendarRepo;
+    await service.createCalendarEvent('asso-1', CREATE as never, 'alice', {});
+    expect(repo.findOne).toHaveBeenCalledWith(
+      expect.objectContaining({ lock: { mode: 'pessimistic_read' } })
+    );
   });
 
   it('a late replay of a deleted event answers 410 and writes no row', async () => {
