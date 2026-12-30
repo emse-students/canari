@@ -35,7 +35,7 @@ const FILES: Record<DesktopOs, string> = {
 };
 
 /** The width (px) from which the app draws its desktop rail: the same `md` breakpoint. */
-export const DESKTOP_MIN_WIDTH_PX = 768;
+const DESKTOP_MIN_WIDTH_PX = 768;
 
 /**
  * The desktop system a browser runs on, or `null` for a phone or tablet and for anything unknown
