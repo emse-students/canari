@@ -174,6 +174,8 @@
     ) => void;
     /** Callback to update the avatar image of a workspace. */
     onUpdateWorkspaceImage?: (workspaceDbId: string, mediaId: string) => void;
+    /** Renames a community (its administrators); rejects with the API error so the form can say why. */
+    onRenameWorkspace?: (workspaceDbId: string, name: string) => Promise<void>;
     /** Callback fired when the user leaves a workspace. */
     onLeaveWorkspace?: (workspaceDbId: string) => void;
     /** Callback fired when an admin deletes a workspace for every member. */
@@ -251,6 +253,7 @@
     onCreateWorkspace,
     onInviteChannelMember,
     onUpdateWorkspaceImage,
+    onRenameWorkspace,
     onLeaveWorkspace,
     onDeleteWorkspace,
     onReorderCommunities,
@@ -1093,6 +1096,7 @@
   selectedWorkspaceId={selectedCommunityWorkspaceId}
   onClose={closeCommunityAdminPanel}
   {onUpdateWorkspaceImage}
+  {onRenameWorkspace}
   {onLeaveWorkspace}
   {onDeleteWorkspace}
   onInviteCommunityMember={async (memberId, roleName) => {

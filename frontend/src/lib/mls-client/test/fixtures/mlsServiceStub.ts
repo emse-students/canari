@@ -164,7 +164,6 @@ export function createMlsServiceStub(
         new Map(forUserId ? [[forUserId.toLowerCase(), []]] : [])
     ),
     // As every server since step A answers: addressed history answers are routed.
-    getAddressedAnswersSupported: vi.fn().mockResolvedValue(true),
     getRevokedLeaves: vi.fn().mockResolvedValue([]),
     getGroupRosters: vi.fn().mockResolvedValue({
       rosters: new Map(),

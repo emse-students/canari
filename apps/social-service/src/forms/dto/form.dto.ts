@@ -460,8 +460,7 @@ export class CreateFormDto {
    * What the form ASKS of whoever it cannot read from an account (`guest-identity.ts`,
    * `respondent-identity.ts`): a guest's `lastName`, `firstName`, `email`, and the declared
    * `cursus`, `status`, `campus`, each required once asked. Absent keeps the stored value; an empty
-   * list or null asks nothing (stored as null). Sent WITHOUT `respondentFields`, it is a client older
-   * than the account fields, and its declared asks are kept (`legacyGuestFieldsMerge`).
+   * list or null asks nothing (stored as null).
    */
   @IsOptional()
   @IsArray()
@@ -765,7 +764,7 @@ export class SubmitFormDto extends DeclaredIdentityDto {
    * THE ACCOUNT FIELDS THE PAGE TOLD THE MEMBER IT WOULD JOIN (`respondentFields` as the page read
    * them, owner 2026-11-21, principle 1). The server joins only what was announced: a form changed
    * since the page loaded is refused `FORM_RESPONDENT_FIELDS_CHANGED` and the page reloads. Absent
-   * from a build older than `1.7.3` ([LEGACY], `docs/wiki/legacy-compatibility.md`).
+   * means none announced (a guest sends none; a member's form that joins any field is refused).
    */
   @IsOptional()
   @IsArray()

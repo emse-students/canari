@@ -119,6 +119,12 @@ export class RenameChannelDto {
   name: string;
 }
 
+/** A community's new name; validated by the service (`validateCommunityName`). */
+export class RenameWorkspaceDto {
+  @IsOptional()
+  name: string;
+}
+
 /**
  * Who may post in a channel:
  * - `everyone`: any member with access (default).
@@ -144,8 +150,8 @@ export class UpdateChannelAccessDto {
   writePolicy?: ChannelWritePolicy;
   /**
    * The `accessRevision` the caller's list was read at (the access read and every successful rewrite
-   * answer it). A stale one is refused `409 CHANNEL_ACCESS_CHANGED`; absent is a client older than the
-   * revision, whose list may grant but never drop (docs/wiki/legacy-compatibility.md).
+   * answer it). A stale one is refused `409 CHANNEL_ACCESS_CHANGED`; absent is refused `400
+   * BASE_ACCESS_REVISION_INVALID` by the route.
    */
   @IsOptional()
   baseAccessRevision?: number;

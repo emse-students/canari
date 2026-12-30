@@ -1057,7 +1057,11 @@ describe('AuthController sessions', () => {
       async function signInWith(claims: object) {
         authentikAnswers('h.idtoken.s', 'user-1', claims);
         return callbackController().oidcCallback(
-          { code: 'c', redirect_uri: 'https://canari.example/auth/callback' } as never,
+          {
+            code: 'c',
+            redirect_uri: 'https://canari.example/auth/callback',
+            code_verifier: 'v'.repeat(43),
+          } as never,
           makeReq({ origin: 'https://canari.example' }),
           makeRes().res
         );
@@ -1131,6 +1135,7 @@ describe('AuthController sessions', () => {
               {
                 code: 'c',
                 redirect_uri: 'https://canari.example/auth/callback',
+                code_verifier: 'v'.repeat(43),
                 visitor: true,
               } as never,
               makeReq({ origin }),
@@ -1166,6 +1171,7 @@ describe('AuthController sessions', () => {
             {
               code: 'c',
               redirect_uri: 'https://canari.example/auth/callback',
+              code_verifier: 'v'.repeat(43),
               visitor: 'yes',
             } as never,
             makeReq({ origin: 'https://canari.example' }),
@@ -1202,7 +1208,11 @@ describe('AuthController sessions', () => {
         isUserAdmin: jest.fn().mockResolvedValue(false),
       };
       const body = await callbackController(undefined, users).oidcCallback(
-        { code: 'c', redirect_uri: 'https://canari.example/auth/callback' } as never,
+        {
+          code: 'c',
+          redirect_uri: 'https://canari.example/auth/callback',
+          code_verifier: 'v'.repeat(43),
+        } as never,
         makeReq({ origin: 'https://canari.example' }),
         makeRes().res
       );
@@ -1218,7 +1228,11 @@ describe('AuthController sessions', () => {
       authentikAnswers('h.idtoken.s', 'user-1', { school_mail: 'jane.doe@etu.emse.fr' });
       const users = usersStoring('student');
       const body = await callbackController(undefined, users).oidcCallback(
-        { code: 'c', redirect_uri: 'https://canari.example/auth/callback' } as never,
+        {
+          code: 'c',
+          redirect_uri: 'https://canari.example/auth/callback',
+          code_verifier: 'v'.repeat(43),
+        } as never,
         makeReq({ origin: 'https://canari.example' }),
         makeRes().res
       );
@@ -1235,7 +1249,11 @@ describe('AuthController sessions', () => {
       );
       const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
       const body = await callbackController(undefined, usersStoring(null)).oidcCallback(
-        { code: 'c', redirect_uri: 'https://canari.example/auth/callback' } as never,
+        {
+          code: 'c',
+          redirect_uri: 'https://canari.example/auth/callback',
+          code_verifier: 'v'.repeat(43),
+        } as never,
         makeReq({ origin: 'https://canari.example' }),
         makeRes().res
       );
@@ -1249,7 +1267,11 @@ describe('AuthController sessions', () => {
       for (const claims of [{}, { school_mail: 'someone@example.org' }]) {
         authentikAnswers('h.idtoken.s', 'user-1', claims, 'openid profile school_mail');
         const body = await callbackController().oidcCallback(
-          { code: 'c', redirect_uri: 'https://canari.example/auth/callback' } as never,
+          {
+            code: 'c',
+            redirect_uri: 'https://canari.example/auth/callback',
+            code_verifier: 'v'.repeat(43),
+          } as never,
           makeReq({ origin: 'https://canari.example' }),
           makeRes().res
         );
@@ -1262,7 +1284,11 @@ describe('AuthController sessions', () => {
       authentikAnswers('h.idtoken.s', 'user-1', {}, 'openid profile school_mail');
       const users = usersStoring('none');
       const body = await callbackController(undefined, users).oidcCallback(
-        { code: 'c', redirect_uri: 'https://canari.example/auth/callback' } as never,
+        {
+          code: 'c',
+          redirect_uri: 'https://canari.example/auth/callback',
+          code_verifier: 'v'.repeat(43),
+        } as never,
         makeReq({ origin: 'https://canari.example' }),
         makeRes().res
       );
@@ -1277,7 +1303,11 @@ describe('AuthController sessions', () => {
       // The write was refused: the column still says "not known", and so does the answer.
       authentikAnswers('h.idtoken.s', 'user-1', {}, 'openid profile school_mail');
       const refused = await callbackController(undefined, usersStoring(null)).oidcCallback(
-        { code: 'c', redirect_uri: 'https://canari.example/auth/callback' } as never,
+        {
+          code: 'c',
+          redirect_uri: 'https://canari.example/auth/callback',
+          code_verifier: 'v'.repeat(43),
+        } as never,
         makeReq({ origin: 'https://canari.example' }),
         makeRes().res
       );
@@ -1285,7 +1315,11 @@ describe('AuthController sessions', () => {
       // An old client's sign-in says nothing about the class, whatever is stored.
       authentikAnswers('h.idtoken.s', 'user-1', {});
       const old = await callbackController(undefined, usersStoring('none')).oidcCallback(
-        { code: 'c', redirect_uri: 'https://canari.example/auth/callback' } as never,
+        {
+          code: 'c',
+          redirect_uri: 'https://canari.example/auth/callback',
+          code_verifier: 'v'.repeat(43),
+        } as never,
         makeReq({ origin: 'https://canari.example' }),
         makeRes().res
       );
@@ -1298,7 +1332,11 @@ describe('AuthController sessions', () => {
         'openid profile school_mail'
       );
       const school = await callbackController(undefined, usersStoring('student')).oidcCallback(
-        { code: 'c', redirect_uri: 'https://canari.example/auth/callback' } as never,
+        {
+          code: 'c',
+          redirect_uri: 'https://canari.example/auth/callback',
+          code_verifier: 'v'.repeat(43),
+        } as never,
         makeReq({ origin: 'https://canari.example' }),
         makeRes().res
       );
@@ -1309,7 +1347,11 @@ describe('AuthController sessions', () => {
       authentikAnswers();
       const out = makeRes();
       const body = await callbackController().oidcCallback(
-        { code: 'c', redirect_uri: 'https://canari.example/auth/callback' } as never,
+        {
+          code: 'c',
+          redirect_uri: 'https://canari.example/auth/callback',
+          code_verifier: 'v'.repeat(43),
+        } as never,
         makeReq({ origin: 'https://canari.example' }),
         out.res
       );
@@ -1328,7 +1370,11 @@ describe('AuthController sessions', () => {
       try {
         authentikAnswers();
         const body = await callbackController().oidcCallback(
-          { code: 'c', redirect_uri: 'https://canari.example/auth/callback' } as never,
+          {
+            code: 'c',
+            redirect_uri: 'https://canari.example/auth/callback',
+            code_verifier: 'v'.repeat(43),
+          } as never,
           makeReq({ origin: 'https://canari.example' }),
           makeRes().res
         );
@@ -1338,7 +1384,11 @@ describe('AuthController sessions', () => {
       }
       authentikAnswers();
       const unsigned = await callbackController().oidcCallback(
-        { code: 'c', redirect_uri: 'https://canari.example/auth/callback' } as never,
+        {
+          code: 'c',
+          redirect_uri: 'https://canari.example/auth/callback',
+          code_verifier: 'v'.repeat(43),
+        } as never,
         makeReq({ origin: 'https://canari.example' }),
         makeRes().res
       );
@@ -1363,7 +1413,11 @@ describe('AuthController sessions', () => {
         const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
         const err = await callbackController({ before: state, after: state }, users)
           .oidcCallback(
-            { code: 'c', redirect_uri: 'https://canari.example/auth/callback' } as never,
+            {
+              code: 'c',
+              redirect_uri: 'https://canari.example/auth/callback',
+              code_verifier: 'v'.repeat(43),
+            } as never,
             makeReq({ origin: 'https://canari.example' }),
             makeRes().res
           )
@@ -1387,7 +1441,11 @@ describe('AuthController sessions', () => {
       const { res, cookies } = makeRes();
       const err = await callbackController({ before: 'none', after: 'pending' })
         .oidcCallback(
-          { code: 'c', redirect_uri: 'https://canari.example/auth/callback' } as never,
+          {
+            code: 'c',
+            redirect_uri: 'https://canari.example/auth/callback',
+            code_verifier: 'v'.repeat(43),
+          } as never,
           makeReq({ origin: 'https://canari.example' }),
           res
         )
@@ -1418,7 +1476,11 @@ describe('AuthController sessions', () => {
         return { sessionId: 'sid-new', tokenId: 'jti-new', expiresAt: new Date(Date.now() + 1000) };
       });
       const body = await callbackController(undefined, users).oidcCallback(
-        { code: 'c', redirect_uri: 'https://canari.example/auth/callback' } as never,
+        {
+          code: 'c',
+          redirect_uri: 'https://canari.example/auth/callback',
+          code_verifier: 'v'.repeat(43),
+        } as never,
         makeReq({ origin: 'https://canari.example' }),
         makeRes().res
       );
@@ -1445,7 +1507,11 @@ describe('AuthController sessions', () => {
         users
       )
         .oidcCallback(
-          { code: 'c', redirect_uri: 'https://canari.example/auth/callback' } as never,
+          {
+            code: 'c',
+            redirect_uri: 'https://canari.example/auth/callback',
+            code_verifier: 'v'.repeat(43),
+          } as never,
           makeReq({ origin: 'https://canari.example' }),
           res
         )
@@ -1471,7 +1537,11 @@ describe('AuthController sessions', () => {
         const error = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
         const err = await callbackController(undefined, users)
           .oidcCallback(
-            { code: 'c', redirect_uri: 'https://canari.example/auth/callback' } as never,
+            {
+              code: 'c',
+              redirect_uri: 'https://canari.example/auth/callback',
+              code_verifier: 'v'.repeat(43),
+            } as never,
             makeReq({ origin: 'https://canari.example' }),
             makeRes().res
           )
@@ -1507,15 +1577,24 @@ describe('AuthController sessions', () => {
       expect(tokenRequestBody().get('code_verifier')).toBe('v'.repeat(43));
     });
 
-    it('names a sign-in with no verifier, and sends none rather than an empty one', async () => {
+    it('refuses a sign-in with no verifier (400) before MiConnect is asked anything (2026-12-29)', async () => {
       authentikAnswers('h.idtoken.s');
       const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
-      await callbackController().oidcCallback(
-        { code: 'c', redirect_uri: 'https://canari.example/auth/callback' } as never,
-        makeReq({ origin: 'https://canari.example' }),
-        makeRes().res
-      );
-      expect(tokenRequestBody().has('code_verifier')).toBe(false);
+      const err = await callbackController()
+        .oidcCallback(
+          {
+            code: 'c',
+            redirect_uri: 'https://canari.example/auth/callback',
+          } as never,
+          makeReq({ origin: 'https://canari.example' }),
+          makeRes().res
+        )
+        .catch((e) => e);
+      expect(err).toBeInstanceOf(BadRequestException);
+      expect((err as BadRequestException).getResponse()).toMatchObject({
+        code: 'OIDC_CODE_VERIFIER_REQUIRED',
+      });
+      expect(fetchSpy).not.toHaveBeenCalled();
       expect(warn).toHaveBeenCalledWith(expect.stringContaining('without a PKCE verifier'));
       warn.mockRestore();
     });
@@ -1574,6 +1653,7 @@ describe('AuthController sessions', () => {
           {
             code: 'c',
             redirect_uri: 'https://canari.example/auth/callback',
+            code_verifier: 'v'.repeat(43),
             ...(verifier === undefined ? {} : { code_verifier: verifier }),
           } as never,
           makeReq({ origin: 'https://canari.example' }),
@@ -1585,9 +1665,8 @@ describe('AuthController sessions', () => {
       return ((err as UnauthorizedException).getResponse() as { code?: unknown }).code;
     }
 
-    it('types a refused PKCE redemption apart from a refused unchallenged code', async () => {
+    it('types a refused PKCE redemption', async () => {
       expect(await refusalCode(400, 'v'.repeat(43))).toBe('OIDC_PKCE_REFUSED');
-      expect(await refusalCode(400, undefined)).toBe('OIDC_CODE_REFUSED');
     });
 
     it('does not call a provider failure a refusal of the code', async () => {
@@ -1598,7 +1677,11 @@ describe('AuthController sessions', () => {
       authentikAnswers();
       const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
       const body = await callbackController().oidcCallback(
-        { code: 'c', redirect_uri: 'https://canari.example/auth/callback' } as never,
+        {
+          code: 'c',
+          redirect_uri: 'https://canari.example/auth/callback',
+          code_verifier: 'v'.repeat(43),
+        } as never,
         makeReq({ origin: 'https://canari.example' }),
         makeRes().res
       );

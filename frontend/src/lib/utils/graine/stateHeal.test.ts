@@ -5,7 +5,7 @@ import {
   drainAutoHeals,
   queueAutoHeal,
   healCommunityState,
-  missingStateScopes,
+  healCandidateScopes,
   type StateHealDeps,
 } from './stateHeal';
 import type { StateWriteOutcome, StateWriteRequest } from './stateWriter';
@@ -39,8 +39,16 @@ vi.mock('./stateIntentJournal', () => ({
 const WS = '0b9f6a53-1c2d-4e7f-8a90-123456789abc';
 const S1 = '11111111-1c2d-4e7f-8a90-123456789abc';
 const S2 = '22222222-1c2d-4e7f-8a90-123456789abc';
-const row = (kind: string, channelId: string | null = null) =>
-  ({ kind, channelId, workspaceId: WS, counter: 1, sessionId: `s-${kind}` }) as never;
+/** A held record; `based` defaults to a revision no scope's plaintext has passed (a current record). */
+const row = (kind: string, channelId: string | null = null, based = 99) =>
+  ({
+    kind,
+    channelId,
+    workspaceId: WS,
+    counter: 1,
+    sessionId: `s-${kind}`,
+    basedOnPlainRev: based,
+  }) as never;
 
 let answer: StateRecordsAnswer;
 /** What the second read of the revisions answers (defaults to the first, unchanged). */
@@ -53,6 +61,32 @@ let written: StateWriteRequest[];
 let outcomes: (StateWriteOutcome | (() => Promise<StateWriteOutcome>))[];
 let inFlight: number;
 let maxInFlight: number;
+/** Signed revisions by record kind or salon id; a scope absent here signed what its served column says. */
+let signed: Record<string, number>;
+/** The counter this device noted, by scope kind (absent = nothing noted). */
+let noted: Map<string, number>;
+
+/** What this device opened: each served row's signed revision (the column unless `signed` overrides). */
+function openedOf(a: StateRecordsAnswer) {
+  const rev = (key: string, col: unknown) => signed[key] ?? Number(col);
+  const c = a.records.find((r) => r.kind === 'community');
+  const ro = a.records.find((r) => r.kind === 'roles');
+  return {
+    community: c
+      ? { name: 'x', slug: 'x', basedOnPlainRev: rev('community', c.basedOnPlainRev) }
+      : null,
+    roles: ro ? { labels: {}, basedOnPlainRev: rev('roles', ro.basedOnPlainRev) } : null,
+    salons: new Map(
+      a.records
+        .filter((r) => r.kind === 'salon' && r.channelId)
+        .map((r) => [
+          r.channelId!.toLowerCase(),
+          { name: 'x', basedOnPlainRev: rev(r.channelId!.toLowerCase(), r.basedOnPlainRev) },
+        ])
+    ),
+    plainRevs: a.plainRevs,
+  };
+}
 
 function deps(): StateHealDeps {
   return {
@@ -74,6 +108,8 @@ function deps(): StateHealDeps {
         inFlight--;
       }
     },
+    readOpened: async (_ws, served) => openedOf(served),
+    notedCounter: (_user, _ws, scope) => noted.get(scope.kind) ?? 0,
     isLeader: () => leader,
     currentUser: () => user,
   };
@@ -90,6 +126,8 @@ beforeEach(() => {
   outcomes = [];
   inFlight = 0;
   maxInFlight = 0;
+  signed = {};
+  noted = new Map();
   answer = {
     writerEnabled: true,
     records: [],
@@ -111,7 +149,7 @@ beforeEach(() => {
 
 describe('which scopes are missing', () => {
   it('lists the community, the roles and every salon without a current record, in a fixed order', () => {
-    expect(missingStateScopes(WS, answer)).toEqual([
+    expect(healCandidateScopes(WS, answer, openedOf(answer))).toEqual([
       { kind: 'community', workspaceId: WS },
       { kind: 'roles', workspaceId: WS },
       { kind: 'salon', channelId: S1 },
@@ -121,15 +159,42 @@ describe('which scopes are missing', () => {
 
   it('leaves out what already has a record, whoever wrote it', () => {
     answer.records = [row('community'), row('salon', S1)];
-    expect(missingStateScopes(WS, answer)).toEqual([
+    expect(healCandidateScopes(WS, answer, openedOf(answer))).toEqual([
       { kind: 'roles', workspaceId: WS },
       { kind: 'salon', channelId: S2 },
     ]);
   });
 
+  it('lists a scope whose record is BEHIND the plaintext revision, and only that (owner, 2026-12-30)', () => {
+    // MUTATION: the old rule (any record excludes the scope) leaves the stale community out.
+    answer.records = [
+      row('community', null, 1),
+      row('roles', null, 1),
+      row('salon', S1, 2),
+      row('salon', S2, 5),
+    ];
+    // community 1 < 2 behind; roles 1 = 1 current; S1 2 < 3 behind; S2 5 = 5 current.
+    expect(healCandidateScopes(WS, answer, openedOf(answer))).toEqual([
+      { kind: 'community', workspaceId: WS },
+      { kind: 'salon', channelId: S1 },
+    ]);
+  });
+
+  it('decides from the SIGNED revision: a served column lowered by the server heals nothing', () => {
+    // MUTATION: reading the served column (1 < 2) lists a community whose signed revision is current.
+    answer.records = [row('community', null, 1), row('roles'), row('salon', S1), row('salon', S2)];
+    signed = { community: 2 };
+    expect(healCandidateScopes(WS, answer, openedOf(answer))).toEqual([]);
+  });
+
+  it('leaves a record this device could not open alone', () => {
+    answer.records = [row('community', null, 1), row('roles'), row('salon', S1), row('salon', S2)];
+    expect(healCandidateScopes(WS, answer, null)).toEqual([]);
+  });
+
   it('a fully sealed community has nothing missing', () => {
     answer.records = [row('community'), row('roles'), row('salon', S1), row('salon', S2)];
-    expect(missingStateScopes(WS, answer)).toEqual([]);
+    expect(healCandidateScopes(WS, answer, openedOf(answer))).toEqual([]);
   });
 });
 
@@ -192,6 +257,71 @@ describe('the heal', () => {
       stoppedBecause: null,
     });
     expect(written).toEqual([]);
+  });
+
+  it('re-seals a record behind the plaintext as mirrored, against the revision read', async () => {
+    answer.records = [row('community', null, 1), row('roles'), row('salon', S1), row('salon', S2)];
+    const report = await healCommunityState(WS, deps());
+    expect(report).toEqual({ missing: 1, sealed: 1, skipped: 0, stoppedBecause: null });
+    expect(written).toHaveLength(1);
+    expect(written[0]).toMatchObject({
+      origin: 'mirrored',
+      basedOnPlainRev: 2,
+      content: { kind: 'community', name: 'BDE', slug: 'bde' },
+    });
+  });
+
+  it('skips a stale scope that an authored write brought current while the plaintext was read', async () => {
+    answer.records = [row('community', null, 1), row('roles'), row('salon', S1), row('salon', S2)];
+    // An authored write seals under a NEW session, so the record the second read serves is another one.
+    afterAnswer = {
+      ...answer,
+      records: [
+        { ...(row('community', null, 2) as object), sessionId: 's-community-2' } as never,
+        ...answer.records.slice(1),
+      ],
+    };
+    const report = await healCommunityState(WS, deps());
+    expect(written).toEqual([]);
+    expect(report).toEqual({ missing: 1, sealed: 0, skipped: 1, stoppedBecause: null });
+  });
+
+  it('leaves alone a scope whose row the server OMITTED while this device noted one (accused)', async () => {
+    // MUTATION: without the noted-counter check the omitted community row is re-sealed as mirrored.
+    answer.records = [row('roles'), row('salon', S1), row('salon', S2)];
+    noted = new Map([['community', 3]]);
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const report = await healCommunityState(WS, deps());
+    expect(written).toEqual([]);
+    expect(report.missing).toBe(0);
+    expect(error).toHaveBeenCalledWith(expect.stringContaining('ACCUSATION'));
+    error.mockRestore();
+  });
+
+  it('heals a scope the server serves as an erased TOMBSTONE even when this device noted a record', async () => {
+    // MUTATION: ignoring the tombstone turns an honestly erased scope into an accusation, never healed.
+    answer.records = [row('roles'), row('salon', S1), row('salon', S2)];
+    answer.erasedScopes = [{ kind: 'community', channelId: null, counter: 6 }];
+    noted = new Map([['community', 3]]);
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const report = await healCommunityState(WS, deps());
+    expect(report.sealed).toBe(1);
+    expect(written).toHaveLength(1);
+    expect(error).not.toHaveBeenCalled();
+    error.mockRestore();
+  });
+
+  it('treats a tombstone BELOW the counter this device noted as a lie: accused, not healed', async () => {
+    // MUTATION: trusting any tombstone heals a scope the server pretends was erased.
+    // The roles scope: the accusation is once per session and scope, the community was used above.
+    answer.records = [row('community'), row('salon', S1), row('salon', S2)];
+    answer.erasedScopes = [{ kind: 'roles', channelId: null, counter: 2 }];
+    noted = new Map([['roles', 3]]);
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    await healCommunityState(WS, deps());
+    expect(written).toEqual([]);
+    expect(error).toHaveBeenCalledWith(expect.stringContaining('ACCUSATION'));
+    error.mockRestore();
   });
 
   it('never touches a scope that already holds a record', async () => {

@@ -1031,23 +1031,7 @@ export interface AssociationPage {
  * keyed by the id the first returned: one round trip a weak link pays in full.
  */
 export async function getAssociationPageBySlug(slug: string): Promise<AssociationPage> {
-  try {
-    return await request<AssociationPage>(
-      `/api/associations/slug/${encodeURIComponent(slug)}/page`
-    );
-  } catch (err) {
-    // A 404 is an unknown slug OR an estate that predates this route (legacy-compatibility.md,
-    // "association page in one read"): say which suspect it is before it surfaces as "not found".
-    // There is no fallback to the four old reads - a fallback is a signal, never a path.
-    if (err instanceof ApiRefusalError && err.status === 404) {
-      Log.w(
-        'associations.page',
-        '[LEGACY] GET slug/:slug/page answered 404: an unknown slug, or an estate older than the route',
-        { slug }
-      );
-    }
-    throw err;
-  }
+  return request<AssociationPage>(`/api/associations/slug/${encodeURIComponent(slug)}/page`);
 }
 
 export async function listMembers(associationId: string): Promise<AssociationMember[]> {

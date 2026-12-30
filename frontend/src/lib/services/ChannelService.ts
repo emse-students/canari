@@ -467,6 +467,12 @@ export interface StateRecordsAnswer {
   writerEnabled: boolean;
   records: StateRecordRowDto[];
   plainRevs: { community: number; roles: number; salons: Record<string, number> };
+  /**
+   * Scopes whose record was erased with its minter and that hold none since (counter only, no
+   * body): an honestly empty scope, which the heal may seal, as opposed to a row the server hides.
+   * Absent on an older server; an older client never reads it.
+   */
+  erasedScopes?: { kind: StateRecordKind; channelId: string | null; counter: number }[];
   /** The caller's OWN pending rows (no ciphertext): what a resumed write checks it still has a row for. */
   myPending?: {
     kind: StateRecordKind;
@@ -492,6 +498,8 @@ export interface StateRecordPutBody {
 /** The server's typed refusals of a state record write, by `code`. */
 export const STATE_COUNTER_STALE = 'sealed_state_counter_stale';
 export const STATE_NOT_PENDING = 'sealed_state_not_pending';
+/** The PUT lost the race of two renames: a pending row at a NEWER plaintext revision holds the scope. */
+export const STATE_SUPERSEDED_PENDING = 'sealed_state_superseded_pending';
 export const STATE_PLAIN_MOVED = 'sealed_state_plain_moved';
 
 export class ChannelApiError extends ApiRefusalError {
@@ -1173,6 +1181,29 @@ export class ChannelService {
       method: 'POST',
     });
     await this.handleError(res);
+  }
+
+  /**
+   * Renames a community (its administrators; the slug stays). The answer carries the name, the slug
+   * and the community's plaintext revision THIS write produced: the sealed record is written
+   * against them (sealed-names, slice E1b).
+   */
+  async renameWorkspace(
+    workspaceId: string,
+    name: string
+  ): Promise<{
+    success: boolean;
+    workspaceId: string;
+    name: string;
+    slug: string;
+    plainRev: number;
+  }> {
+    const res = await this.fetchWithAuth(
+      `${this.baseUrl}/api/channels/workspaces/${encodeURIComponent(workspaceId)}/name`,
+      { method: 'PATCH', body: JSON.stringify({ name }) }
+    );
+    await this.handleError(res);
+    return res.json();
   }
 
   async renameChannel(

@@ -39,10 +39,10 @@ Browser -> Authentik /authorize (PKCE S256 + state)
 - The `sub` claim becomes the canonical `userId` across all Canari services (`findOrCreateFromOidc`).
 - core-service forwards the `code_verifier` when the client sends one and still publishes `oidcPkce: true` in
   `GET /api/version` for apps older than 1.12.2 (no current client reads it)
-  ([legacy-compatibility](../legacy-compatibility.md#no-date-yet---an-oidc-callback-with-no-pkce-verifier)).
+  ([legacy-compatibility](../legacy-compatibility.md#the-sweep-of-2026-12-29-nothing-written-for-an-app-older-than-1124-stays-owner-2026-12-29)).
   A challenged code redeemed without its verifier, or with a wrong one, is `400 invalid_grant`; a verifier
   sent for an unchallenged code is too (`test-pkce.py`). core-service turns any refusal into a `401` with a
-  typed `code` (`oidcTokenRefusal`): `OIDC_PKCE_REFUSED` (a verifier was sent), `OIDC_CODE_REFUSED` (none),
+  typed `code` (`oidcTokenRefusal`): `OIDC_PKCE_REFUSED` (a 400; the verifier is mandatory since 2026-12-29, a callback without one is a 400 before MiConnect is asked),
   `OIDC_TOKEN_EXCHANGE_FAILED` (other status). A wrong verifier and a spent code both answer `invalid_grant`,
   so no finer code is true; the provider's body is logged, never returned.
 - **Nginx `auth_request /internal/auth/verify`** protects every route: Nginx calls core-service

@@ -58,7 +58,7 @@ for (const child of [
 }
 
 /** One call a fake received, in order. */
-export interface RecordedCall {
+interface RecordedCall {
   target: 'convs' | 'channels' | 'messaging' | 'session' | 'notifs';
   method: string;
   args: unknown[];
@@ -140,7 +140,7 @@ export interface MainChatPageOptions {
 }
 
 /** Builds the fakes; reactive where the page reads them in an effect. */
-export function makeChatPageFakes(options: MainChatPageOptions = {}): ChatPageFakes {
+function makeChatPageFakes(options: MainChatPageOptions = {}): ChatPageFakes {
   const calls: RecordedCall[] = [];
   const selections: Array<[string, SelectionCause]> = [];
   const conversations = new SvelteMap<string, { id: string }>(options.conversations ?? []);
