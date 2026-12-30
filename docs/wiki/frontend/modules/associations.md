@@ -224,7 +224,7 @@ angle bracket or whitespace - and refuses anything else with `400 ASSOCIATION_IM
 (`apps/social-service/src/associations/association-image-url.ts`; a blank value clears it). Migration
 `106` brings any stored value outside the allowlist back to the row's own media, or clears it -
 **and loses nothing silently**: each changed row's id, old value and `updatedAt` are copied first
-into `association_logo_url_rewrites`, and the count is raised as a `NOTICE` in the deploy log
+into `association_logo_url_rewrites`, and the count is raised as a `NOTICE` in the deploy log (the table is dropped by held social migration `264`)
 (`association-logo-url-migration.integration.spec.ts` runs it against PostgreSQL). The deploy applies
 migrations by itself (`infrastructure/lib/migrations.sh`), so releasing it IS applying it. Its SQL
 patterns are at least as strict as the reader, not a byte-for-byte copy of the writer (which also

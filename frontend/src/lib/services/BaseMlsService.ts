@@ -279,12 +279,20 @@ import {
   stagePendingHistoryMarks,
 } from '$lib/utils/chat/historySeenLedger';
 import { frameFingerprint } from '$lib/mls-client/inboundFrameLedger';
-import { isKindRewriteError } from '$lib/mls-client/conversationKind';
+import {
+  KeyPackageLacksConversationKindError,
+  isKindRewriteError,
+} from '$lib/mls-client/conversationKind';
 import type {
   ConversationKindReading,
   ConversationKindSpec,
 } from '$lib/mls-client/conversationKind';
-import { deviceIdOfLeaf, treeIsOnlyUser, userIdOfLeaf } from '$lib/mls-client/leafIdentity';
+import {
+  deviceIdOfLeaf,
+  treeHoldsDevice,
+  treeIsOnlyUser,
+  userIdOfLeaf,
+} from '$lib/mls-client/leafIdentity';
 import {
   KEPT_FRAME_FAILURES_ACCUSED,
   UnhandleableFrameError,
@@ -1076,6 +1084,13 @@ export abstract class BaseMlsService implements IMlsService {
   private ownKeyPackageUnverifiedReported: string | null = null;
 
   private keyPackageRoundWaiters: Array<(tornDown: boolean) => void> = [];
+
+  /**
+   * The key-package settle count at which the server last STATED this device's package published, or
+   * null. {@link awaitOwnKeyPackagePublished} answers `published` from it until a round settles, so a
+   * burst of external joins reads the fact once, not once per group.
+   */
+  private ownPublishedAtSettle: number | null = null;
 
   // ── Timers & event handlers ───────────────────────────────────────────────
   protected heartbeatTimer: ReturnType<typeof setInterval> | null = null;
@@ -5913,6 +5928,20 @@ export abstract class BaseMlsService implements IMlsService {
         return 'unverified';
       }
       const settledBefore = this.keyPackageRoundsSettled;
+      // NEVER ASK TWICE WHAT NOTHING HAS CHANGED: the server already STATED this device's package
+      // published, and only a round (the one thing that purges and republishes) can change that - so
+      // the answer holds until the settle count moves, an EVENT and not a clock. Measured at about
+      // 131 peeks per connection, one per group. Never while a round runs: it may be mid-purge.
+      if (
+        pass === 1 &&
+        this.keyPackageRoundsActive === 0 &&
+        this.ownPublishedAtSettle === settledBefore
+      ) {
+        console.debug(
+          `[MLS] externalJoin ${short}... own KeyPackage still published (no round settled since the last read) - no read`
+        );
+        return 'published';
+      }
       // NEVER LEARN BY A 404 WHAT THE CLIENT ALREADY KNOWS: this device's id was MINTED in this
       // process (`stateWasExpected` false - no id was stored before this boot, read from durable
       // state by `resolveDeviceId`), so its whole life is this process and no round of it has settled
@@ -5936,6 +5965,12 @@ export abstract class BaseMlsService implements IMlsService {
       const publication = answer ? keyPackagePublication(answer) : 'absent';
       if (publication === 'published') {
         this.ownKeyPackageUnverifiedReported = null;
+        // Remembered only when no round settled or runs around the read: an answer that overlapped
+        // one may predate it, and the memo must never outlive the round that could change it.
+        this.ownPublishedAtSettle =
+          this.keyPackageRoundsSettled === settledBefore && this.keyPackageRoundsActive === 0
+            ? settledBefore
+            : null;
         return 'published';
       }
       if (answer?.kind === 'unanswered') {
@@ -12013,6 +12048,66 @@ export abstract class BaseMlsService implements IMlsService {
     return run;
   }
 
+  /**
+   * REFUSES, BEFORE ANYTHING IS STAGED, an Add of devices none of whose KeyPackages lists the marker
+   * type into a MARKED conversation (`KeyPackageLacksConversationKindError`; design: backlog entry
+   * dm-marker-signed-in-the-group-context). openmls would refuse that Add with an untyped error, and
+   * nothing falls back to an unmarked group. `mode: 'every'` is for a batch, where a package that
+   * lacks the type while another lists it is skipped with its own typed reason by the engine
+   * (`lacks-conversation-kind`) and the rest are still added.
+   *
+   * An unmarked group (legacy, a key group) admits any package: absence of a marker is never read as
+   * a group. A group this device cannot read the kind of is left to the engine, which judges the same
+   * rule on the signed context.
+   */
+  private async refuseLegacyPackages(
+    groupId: string,
+    offered: ReadonlyArray<{ keyPackage: Uint8Array; userId: string; deviceId: string }>,
+    mode: 'any' | 'every'
+  ): Promise<void> {
+    if (offered.length === 0) return;
+    let marked: boolean;
+    try {
+      marked = (await this.getConversationKind(groupId)).state !== 'absent';
+    } catch (e) {
+      console.warn(
+        `[MLS] ${groupId.slice(0, 8)}...: conversation kind unreadable before an Add, the engine judges it: ${String(e).slice(0, 120)}`
+      );
+      return;
+    }
+    if (!marked) return;
+    // A DEVICE ALREADY SEATED IS JUDGED FIRST, as the engine does: it must still close its
+    // invitation through `AlreadyMember`, whatever package it is offered again.
+    let seated: string[] = [];
+    try {
+      seated = await this.getGroupMemberIdentities(groupId);
+    } catch (e) {
+      console.warn(
+        `[MLS] ${groupId.slice(0, 8)}...: tree unreadable before an Add, seated devices are left to the engine: ${String(e).slice(0, 120)}`
+      );
+    }
+    const devices = offered.filter((d) => !treeHoldsDevice(seated, d.userId, d.deviceId));
+    if (devices.length === 0) return;
+    const lacking: Array<{ userId: string; deviceId: string }> = [];
+    for (const d of devices) {
+      try {
+        if (!(await this.keyPackageListsConversationKind(d.keyPackage))) lacking.push(d);
+      } catch (e) {
+        // Unreadable counts as current: the engine validates the package and types its own refusal.
+        console.warn(
+          `[MLS] KeyPackage of ${sanitizeForLog(d.deviceId)} unreadable for the kind check: ${String(e).slice(0, 120)}`
+        );
+      }
+    }
+    const refuse = mode === 'any' ? lacking.length > 0 : lacking.length === devices.length;
+    if (!refuse) return;
+    const first = lacking[0];
+    console.warn(
+      `[MLS] Add to marked ${groupId.slice(0, 8)}... refused: ${lacking.length}/${devices.length} KeyPackage(s) do not list the conversation-kind type (first: ${sanitizeForLog(first.deviceId)}) - no unmarked group is made in its place`
+    );
+    throw new KeyPackageLacksConversationKindError(first.userId, first.deviceId);
+  }
+
   async addMember(
     groupId: string,
     device: { keyPackage: Uint8Array; userId: string; deviceId: string },
@@ -12024,6 +12119,7 @@ export abstract class BaseMlsService implements IMlsService {
     if (!verdictAdmits(verdict) && isDeviceTrustRefusal(verdict)) {
       throw new DeviceTrustRefusedError(verdict, device.userId, device.deviceId);
     }
+    await this.refuseLegacyPackages(groupId, [device], 'any');
     const result = await this.runCommitTransaction(
       groupId,
       async (intent) => {
@@ -12064,6 +12160,7 @@ export abstract class BaseMlsService implements IMlsService {
     if (!verdictAdmits(verdict) && isDeviceTrustRefusal(verdict)) {
       throw new DeviceTrustRefusedError(verdict, device.userId, device.deviceId);
     }
+    await this.refuseLegacyPackages(groupId, [device], 'any');
     console.info(
       `[TRUST] replacing ${sanitizeForLog(device.userId).slice(0, 8)}:${sanitizeForLog(device.deviceId)} in ${groupId.slice(0, 8)}... in one commit`
     );
@@ -12096,6 +12193,7 @@ export abstract class BaseMlsService implements IMlsService {
     skipped: SkippedDevice[];
     notAdmitted: RefusedAdmit[];
   }> {
+    await this.refuseLegacyPackages(groupId, devices, 'every');
     const result = await this.runCommitTransaction(
       groupId,
       async (intent) => {

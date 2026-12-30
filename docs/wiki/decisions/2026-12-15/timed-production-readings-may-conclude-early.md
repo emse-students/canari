@@ -14,7 +14,7 @@ by the measure, not by this page.
   `uninvited_entries` table holds 2 rows ever (`unvouched-device`, week of 2026-11-23; `direct-peer`,
   week of 2026-12-07); the `direct-peer` row proves the member-side writer works. Owner: very
   satisfying. The re-arm (slice 5) is unblocked on that basis
-  ([entry](../../backlog.d/admission-fix-forward.md)).
+  ([entry](../../protocols/admission-fix-forward-slice-5.md)).
 - **Push G6: NOT concluded.** 1.5 days since the 2026-12-14 11:32 UTC switch, all wakes android.
   `message/visible`: 374 woken, 362 served, 3.2 % unfetched, above the 1 % threshold (2026-12-14
   1.32 %; 2026-12-15 6.1 % on an incomplete day); `message/silent`: 762 woken, 736 served, 4 gone.

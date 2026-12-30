@@ -74,7 +74,7 @@ bun churn.mjs                   # what the baseline collapses, as JSON
 
 ## What the final schema carries that nothing reads
 
-Evidence and the removal (one reviewed migration) are in [the entry](../backlog.d/held-migrations-and-dead-schema.md#p3---drop-the-objects-the-final-schema-carries-that-no-code-reads-or-writes): `association_categories` and `associations."categoryId"` ([entry](../backlog.d/held-migrations-and-dead-schema.md#p3---drop-association_categories-and-associationscategoryid-left-in-the-schema-by-migration-147)), `association_logo_url_rewrites` (an audit copy no service reads), `lydia_enrolled_businesses."enrolledAt"` (default only, never read; the table is live).
+Evidence and the removals are in [the entry](../backlog.d/held-migrations-and-dead-schema.md) and the migrations' headers: `association_categories`, `associations."categoryId"` and `association_logo_url_rewrites` are dropped by held social `264`, the redundant `queued_message` prefix index by held chat-delivery `247` (built 2026-12-29); `lydia_enrolled_businesses."enrolledAt"` (default only, never read; the table is live) waits for the owner's verdict.
 
 ## A column unmapped before its drop ships
 

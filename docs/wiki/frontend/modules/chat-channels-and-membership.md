@@ -39,7 +39,7 @@ All three id the bubble with `channelInviteMessageId(channelId, inviteeId)`, and
 
 The sibling `channel_key_distribution` is not replayed: `hydrateChannelHistoryKeys` pulls every epoch key from the server when the channel opens.
 
-The Join button calls `openInvitedChannel`, which an accepted invite link (`/c/join/[token]`) also uses. The link resolves its landing channel from `getWorkspaceBySlug`, which returns only readable channels, and the page prefers a public one.
+The Join button calls `openInvitedChannel`, which an accepted invite link (`/c/join/[token]`) also uses. The link resolves its landing channel from the community id in the accept answer, through `getWorkspaceDetailById` (`workspaces/:id/detail`, which returns only readable channels; the by-slug read is gone), and the page prefers a public one.
 
 ## Deep links into a channel
 

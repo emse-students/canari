@@ -108,3 +108,24 @@ export function applyConversationKind(
     ? { state: 'incomplete' }
     : { state: 'incomplete', lone: shape.lone };
 }
+
+/**
+ * Thrown by `addMember`, `replaceMember` and `addMembersBulk` when a MARKED conversation is asked to
+ * admit a device whose KeyPackage does not list the marker's extension type (a package minted before
+ * phase 1, or by a build without it; docs/wiki/backlog.d/dm-marker-signed-in-the-group-context.md).
+ * openmls would refuse that Add with an untyped error, so it is refused BEFORE anything is staged and
+ * typed here: a caller reads the cause from the class, never from a message, and no unmarked group
+ * is ever created in its place. The device is not at fault and nothing retires it: it joins once it
+ * publishes a current package.
+ */
+export class KeyPackageLacksConversationKindError extends Error {
+  constructor(
+    readonly userId: string,
+    readonly deviceId: string
+  ) {
+    super(
+      `KeyPackage for ${userId}:${deviceId} does not list the conversation-kind type and the group is marked`
+    );
+    this.name = 'KeyPackageLacksConversationKindError';
+  }
+}

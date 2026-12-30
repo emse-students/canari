@@ -36,7 +36,7 @@ export interface WorkspaceDto {
 }
 
 /**
- * What `GET /workspaces/by-slug/:slug` actually returns: the workspace plus everything hanging off
+ * What `GET /workspaces/:id/detail` actually returns: the workspace plus everything hanging off
  * it. Typed here because the endpoint does NOT return a bare {@link WorkspaceDto}, and the two call
  * sites were each casting it back to a hand-written shape.
  */

@@ -294,7 +294,11 @@ describe('handleHistoryRequest - the state key', () => {
     expect(sendHistoryDigestRequest).toHaveBeenCalledWith(
       GROUP,
       { from: SELF, to: REQUESTER },
-      expect.anything()
+      expect.anything(),
+      // The line names both keys and the counts OUR key was folded from (1.8.3 "identical stores").
+      expect.stringMatching(
+        /^ours [0-9a-f]{16} vs theirs [0-9a-f]{16}; ours over n=\d+ deleted=\d+ /
+      )
     );
     // And nothing is sent on that turn: the digest decides what, and it has not arrived yet.
     expect(sendHistoryBundleForIds).not.toHaveBeenCalled();

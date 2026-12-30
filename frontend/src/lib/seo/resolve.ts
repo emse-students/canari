@@ -195,6 +195,7 @@ const PAGE_TITLES: Record<string, () => string> = {
   '/q': () => m.canaquiz_game_play_title(),
   '/search': () => m.search_label(),
   '/settings': () => m.settings_page_title(),
+  '/settings/chiffrement': () => m.settings_encryption_guide_label(),
   '/settings/principes': () => m.settings_principles_label(),
 };
 

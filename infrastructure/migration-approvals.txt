@@ -197,6 +197,20 @@ apps/core-service/src/migrations/056_drop_platform_config_push_mode.sql a4560a8c
 # adversarial Opus reviews (the last clean, 2026-12-28). It runs on dev through the next pre-release, with its
 # backup, before any stable ships it. Any edit holds it again.
 apps/social-service/src/migrations/261_event_decisions_per_space_slice.sql 77ad014846d4251efa023ad47afe57fab750065fbf27ed4ec7a8d39c78831db6
+
+# 247: drops the queued_message ("recipientId","deviceId") index; its guard refuses unless
+# IDX_queued_message_pull_keyset exists and is valid (read valid on production and dev, 2026-12-29). Every
+# queued_message read leads on recipientId and is served by the keyset index's prefix. Approved by the lead under
+# the 2026-11-03 delegation, after an adversarial Opus review, 2026-12-29. It runs on dev through the next
+# pre-release, with its backup, before any stable ships it. Any edit holds it again.
+apps/chat-delivery-service/src/migrations/247_drop_queued_message_recipient_device_index.sql 677914fb4f817cad433297c1ab22166bf5024447e79b0b6d522a49b0dad5c596
+
+# 264: drops associations."categoryId", association_categories and association_logo_url_rewrites (no entity, raw
+# SQL or tool of v1.12.4 names them; association_logo_url_rewrites read 0 rows on production, 2026-12-29). Approved
+# by the lead under the 2026-11-03 delegation, after an adversarial Opus review, 2026-12-29. It runs on dev through
+# the next pre-release, with its backup, before any stable ships it. Any edit holds it again.
+apps/social-service/src/migrations/264_drop_dead_association_objects.sql 9a340a92dd7bbdbcd41a54725a0aa4adb5ef48d0773f9e8e14197ab3492b8a48
+
 # 263: backfill of "expiresAt" from the old sweep constants (365 / 30 / 90 days, on the UTC wall clock),
 # then NOT NULL. Approved by the lead under the owner's 2026-11-03 delegation, after an adversarial Opus
 # review (2026-12-29: no blocker, "263 approvable: yes") whose one substantive nit - the session time zone -
