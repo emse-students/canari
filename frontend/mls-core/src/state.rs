@@ -829,6 +829,34 @@ impl MlsManager {
     }
     // --- A. INITIALIZATION (Load or Create) ---
 
+    /**
+     * Gives a HELD group the message padding once, on load: a group made before the padding persisted
+     * `padding_size = 0` and would send unpadded for ever. Idempotent (a group already padded is left
+     * alone, nothing is written), and a STATE WRITE when it acts, so it says so. A failure is logged and
+     * the group keeps working unpadded: the size is a privacy property, never a reason to lose a group.
+     */
+    fn apply_message_padding(provider: &OpenMlsRustCrypto, group: &mut MlsGroup, group_id: &str) {
+        log::debug!("apply_message_padding: group={group_id}");
+        let padded = match crate::group::padded_configuration(group.configuration()) {
+            Ok(Some(padded)) => padded,
+            Ok(None) => return,
+            Err(e) => {
+                log::warn!(
+                    "apply_message_padding: group={group_id} config unreadable, left unpadded: {e}"
+                );
+                return;
+            }
+        };
+        match group.set_configuration(provider.storage(), &padded) {
+            Ok(()) => log::info!(
+                "apply_message_padding: group={group_id} now pads its messages to the size bucket"
+            ),
+            Err(e) => log::warn!(
+                "apply_message_padding: group={group_id} could not store the padding, left unpadded: {e:?}"
+            ),
+        }
+    }
+
     pub fn load_or_create(
         user_id: &str,
         device_id: &str,
@@ -902,10 +930,11 @@ impl MlsManager {
                 let group_id = GroupId::from_slice(&gid_bytes);
 
                 // Load using the provider
-                if let Some(group) = MlsGroup::load(provider.storage(), &group_id)
+                if let Some(mut group) = MlsGroup::load(provider.storage(), &group_id)
                     .map_err(|e| MlsError::OpenMls(format!("{:?}", e)))?
                 {
                     let group_id_str = String::from_utf8_lossy(&gid_bytes).to_string();
+                    Self::apply_message_padding(&provider, &mut group, &group_id_str);
                     groups.insert(group_id_str, group);
                 }
             }

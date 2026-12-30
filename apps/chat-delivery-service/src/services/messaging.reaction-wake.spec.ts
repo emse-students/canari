@@ -3,7 +3,12 @@
 import { Logger } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
-import { MessagingService, readNotifyUserId, CLIENT_SEND_FIELDS } from './messaging.service';
+import {
+  MessagingService,
+  readNotifyUserId,
+  reactionNoticeFor,
+  CLIENT_SEND_FIELDS,
+} from './messaging.service';
 import { QueuedMessage } from '../entities/queued-message.entity';
 import { GroupMember } from '../entities/group-member.entity';
 import { Group } from '../entities/group.entity';
@@ -41,6 +46,14 @@ describe('a reaction frame names the one account it rings', () => {
     ])('names nobody when it is %s', (_label, extra) => {
       expect(readNotifyUserId({ senderId: REACTOR, ...extra })).toBeNull();
     });
+    it('marks only the named account row, and only on a silent non-handshake frame', () => {
+      const body = { senderId: REACTOR, notifyUserId: AUTHOR, silent: true };
+      expect(reactionNoticeFor(body, 'AUTHOR-id')).toBe(true);
+      expect(reactionNoticeFor(body, BYSTANDER)).toBe(false);
+      expect(reactionNoticeFor({ ...body, silent: false }, AUTHOR)).toBe(false);
+      expect(reactionNoticeFor({ ...body, isCommit: true }, AUTHOR)).toBe(false);
+      expect(reactionNoticeFor({ ...body, isWelcome: true }, AUTHOR)).toBe(false);
+    });
     it('is a field a client may set, so the stray-key gate lets it through', () => {
       expect(CLIENT_SEND_FIELDS.has('notifyUserId')).toBe(true);
     });
@@ -61,7 +74,7 @@ describe('a reaction frame names the one account it rings', () => {
     const unusedRepo = { find: jest.fn(), findOne: jest.fn(), delete: jest.fn(), save: jest.fn() };
     const row = (recipientId: string, deviceId: string) =>
       ({ id: `${recipientId}-${deviceId}`, recipientId, deviceId, groupId: G1 }) as QueuedMessage;
-    const rows = [
+    const baseRows = [
       row(AUTHOR, 'phone'),
       row(AUTHOR, 'tablet'),
       row(BYSTANDER, 'phone'),
@@ -80,7 +93,19 @@ describe('a reaction frame names the one account it rings', () => {
         service as unknown as {
           deliverQueuedRows: (...a: unknown[]) => Promise<number>;
         }
-      ).deliverQueuedRows(rows, new Map(), true, true, 'trace', notify);
+      ).deliverQueuedRows(
+        baseRows.map((r) => ({
+          ...r,
+          reactionNotice: reactionNoticeFor(
+            { senderId: REACTOR, silent: true, ...(notify ? { notifyUserId: notify } : {}) },
+            r.recipientId
+          ),
+        })),
+        new Map(),
+        true,
+        true,
+        'trace'
+      );
 
     beforeEach(async () => {
       jest.clearAllMocks();

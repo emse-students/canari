@@ -1638,6 +1638,40 @@ class NotificationService: UNNotificationServiceExtension {
       applyCallControlContent(content: content, callId: call.callId ?? "", ended: call.callEnded)
       return
     }
+    // A REACTION FRAME IS NOT A MESSAGE (owner, 2026-12-30). The server wakes the author's devices on a
+    // reaction frame it cannot read, naming the account in a clear hint; it is drawn here as a REACTION
+    // (`applyReactionContent`: the actor, the phone's own sentence, the conversation's thread), never as an
+    // alerting message line, never cached (`writeFcmCache` is for messages) and never counted as unread.
+    // The fetch says `reactionNotice`, so a frame that FAILED to decrypt is still known for what it is:
+    // the plain sentence is drawn, because the author learns somebody reacted (the essential is never
+    // lost) where the generic "new message" line would say a message arrived, which is false. Android
+    // twin: `presentReactionFrame`.
+    if decrypted?.type == "reaction"
+      || (decrypted == nil && Self.string(userInfo["reactionNotice"]) == "true")
+    {
+      let target = decrypted?.reactionTargetAuthor ?? ""
+      if !target.isEmpty, target.lowercased() != ctx.userId.lowercased() {
+        // The hint is the sender's clear claim; the frame's own claim decides. The alert cannot be
+        // dropped from an extension, so it is delivered blank, as a call signal is.
+        NseLog.log.notice("[CanariNSE] reaction frame targets another author - delivered blank")
+        trace?.outcome = "reaction-blank"
+        applyCallControlContent(content: content, callId: "", ended: false)
+        return
+      }
+      var info = userInfo
+      info["emoji"] = decrypted?.reactionEmoji ?? ""
+      // ONE BANNER PER REACTION: a frame has no collapse id (an HTTP header of the wake would name the
+      // message to Apple), so the extension replaces the earlier delivery of the same reactor and
+      // message itself, as it does for a post.
+      let key = "reaction:\(groupId):\(senderId):\(decrypted?.reactionMessageId ?? "")"
+      if !(decrypted?.reactionMessageId ?? "").isEmpty {
+        content.userInfo["collapseId"] = key
+        removeSupersededPostDeliveries(fields: ["collapseId": key])
+      }
+      trace?.outcome = decrypted != nil ? "reaction" : "reaction-plain"
+      applyReactionContent(userInfo: info, content: content)
+      return
+    }
     trace?.outcome = decrypted != nil ? "decrypted" : "fallback"
 
     // THE NAME THE BANNER GIVES THE SENDER: their nickname in THIS conversation, from the phone's
@@ -2219,6 +2253,12 @@ class NotificationService: UNNotificationServiceExtension {
     /// object as Rust read it (`nameStatement`): the push teaches the names copy (`groupTitle`). nil when
     /// the frame carried none.
     let nameStatementJson: String?
+    /// A REACTION (`type == "reaction"`), as Rust read it (`proto_fields.rs`): drawn through the reaction
+    /// path, never as a message. `reactionAt` is the reactor's own instant; `reactionTargetAuthor` the
+    /// author the reactor claims (empty from a reactor predating the field).
+    let reactionEmoji: String
+    let reactionMessageId: String
+    let reactionTargetAuthor: String
     /// True for an image/GIF message that carries everything needed to fetch + decrypt a thumbnail.
     var isImageMedia: Bool {
       mediaKind == "image" && !(mediaId ?? "").isEmpty && !(mediaKey ?? "").isEmpty
@@ -4305,7 +4345,10 @@ class NotificationService: UNNotificationServiceExtension {
       treeMembersError: nonEmpty("treeMembersError"),
       nameStatementJson: (dict["nameStatement"] as? [String: Any]).flatMap {
         (try? JSONSerialization.data(withJSONObject: $0)).flatMap { String(data: $0, encoding: .utf8) }
-      })
+      },
+      reactionEmoji: nonEmpty("reactionEmoji") ?? "",
+      reactionMessageId: nonEmpty("reactionMessageId") ?? "",
+      reactionTargetAuthor: nonEmpty("reactionTargetAuthor") ?? "")
   }
 
   /// A push's server `createdAt` as ms, 0 when absent or unreadable: a number of ms (the salon

@@ -117,8 +117,12 @@ export const LIVE_ENABLED = true;
  * 2026-12-24 (the estate's `push_mode` switch is gone), so a platform declared `0` is sent no
  * push at all. Versions are cumulative, as the server reads them (`push-mode.ts`): `1` takes an MLS
  * frame as a wake (`queuedMessageId`), `2` also takes an envelope (`envelopeId`: the `sendPushToUser`
- * pushes and the welcome request).
+ * pushes and the welcome request), `3` also composes a REACTION's notification itself: the woken
+ * device decrypts the frame, draws "X reacted <emoji>" as a reaction (never an unread message, never
+ * cached) and the server wakes it visibly for a reaction frame it names (2026-12-30, "the server sees
+ * less"). A device below 3 is served by `notify-reaction` instead, so no build is ever rung twice.
  *
+
  * - `android: 2` - the service's `onWakePush` takes both ids (WP-W4, 2026-12-16): it fetches the
  *   envelope and routes its type, the welcome request included.
  * - `ios: 2` - the extension's `handleWake` takes both ids (WP-W5, 2026-12-19): it fetches the
@@ -135,9 +139,9 @@ export const LIVE_ENABLED = true;
  * (`frontendDist`): the TypeScript that registers is always the build whose native code receives.
  * `pushWakeCompiled.test.ts` asserts the native handlers of every platform declared above `0` exist.
  */
-export const PUSH_WAKE_DECLARED: Readonly<Record<'android' | 'ios', 0 | 1 | 2>> = {
-  android: 2,
-  ios: 2,
+export const PUSH_WAKE_DECLARED: Readonly<Record<'android' | 'ios', 0 | 1 | 2 | 3>> = {
+  android: 3,
+  ios: 3,
 };
 
 /**

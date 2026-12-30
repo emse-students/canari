@@ -26,11 +26,13 @@ import { refusalFromResponse } from '$lib/utils/apiRefusalError';
  * its own copy in its own language.
  *
  * THE EMOJI IS NOT AN ARGUMENT (owner, 2026-12-30): the server no longer reads it. A private
- * conversation's reaction notifies through its own frame (`reactionNotice`, a clear `notifyUserId`
- * hint, the emoji sealed); this route is now the SALON's, and its sentence carries no emoji.
+ * conversation's reaction also notifies through its own frame (`reactionNotice`, a clear
+ * `notifyUserId` hint, the emoji sealed) for the author's devices that compose it themselves
+ * (`wakeVersion >= 3`); this route serves the OTHER devices (the server skips the capable ones) and
+ * every salon, and its sentence carries no emoji.
  *
- * One caller: a channel reaction (`useChannelWorkspaces.toggleChannelReaction`), which notifies the
- * author and nobody else.
+ * Two callers: a DM reaction (`addReaction`) and a channel reaction
+ * (`useChannelWorkspaces.toggleChannelReaction`), which notifies the author and nobody else.
  */
 export async function notifyReaction(params: {
   groupId: string;

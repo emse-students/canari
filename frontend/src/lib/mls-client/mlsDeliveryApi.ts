@@ -3103,13 +3103,26 @@ export class MlsDeliveryApi {
       }
       // STEP A's refusal to address a device that does not apply rule 5 - typed at the throw by the
       // `error` code the server sets, never by its sentence.
-      if (res.status === 400 && delivery.recipients) {
+      if (res.status === 400 && (delivery.recipients || delivery.notifyUserId)) {
         const body = (await res.json().catch(() => ({}))) as { error?: string; devices?: unknown };
-        if (body.error === 'addressed_unsupported') {
+        if (delivery.recipients && body.error === 'addressed_unsupported') {
           throw new AddressedUnsupportedError(
             groupId,
             Array.isArray(body.devices) ? body.devices.map(String) : []
           );
+        }
+        // A SERVER OLDER THAN THE REACTION HINT refuses the key it does not know (a rollback, or a
+        // deploy still rolling). The refusal is typed by its code, and the frame is sent again WITHOUT
+        // the hint: the reaction then lands without ringing its author's devices, which
+        // `notify-reaction` still does for them - never a reaction stuck in the outbox.
+        if (delivery.notifyUserId && body.error === 'send_field_refused') {
+          console.warn(
+            `[DELIVERY] send to ${groupId.slice(0, 8)} refused the reaction hint (an older server) - sent again without it`
+          );
+          return this.postApplicationMessage(groupId, protoBase64, {
+            ...delivery,
+            notifyUserId: undefined,
+          });
         }
       }
       // ANY OTHER REFUSAL carries its status as a type too: an answer, which the outbox reads as

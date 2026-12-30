@@ -105,6 +105,49 @@ describe('an addressed history answer the server cannot route', () => {
   });
 });
 
+/**
+ * ROLLBACK: a delivery service older than the reaction hint refuses the key it does not know with a
+ * typed 400. The reaction must not stay in the outbox: it is sent again without the hint.
+ */
+describe('a server that refuses the reaction hint', () => {
+  const refusal = () =>
+    new Response(JSON.stringify({ error: 'send_field_refused' }), {
+      status: 400,
+      headers: { 'content-type': 'application/json' },
+    });
+  const accepted = () =>
+    new Response('{}', { status: 200, headers: { 'content-type': 'application/json' } });
+  const setup = (answers: Response[]) => {
+    const fetchImpl = vi.fn();
+    for (const a of answers) fetchImpl.mockResolvedValueOnce(a);
+    const api = new MlsDeliveryApi({
+      environment: testServiceEnvironment(),
+      historyUrl: 'https://example.test',
+      getToken: async () => 'token',
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+    });
+    return { api, fetchImpl };
+  };
+  const sentBody = (fetchImpl: ReturnType<typeof vi.fn>, i: number) =>
+    JSON.parse(String(fetchImpl.mock.calls[i][1].body)) as Record<string, unknown>;
+
+  it('sends the frame again without the hint instead of failing it', async () => {
+    const { api, fetchImpl } = setup([refusal(), accepted()]);
+    await api.postApplicationMessage('g1', 'AAAA', reactionNotice('alice'));
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    expect(sentBody(fetchImpl, 0).notifyUserId).toBe('alice');
+    expect('notifyUserId' in sentBody(fetchImpl, 1)).toBe(false);
+  });
+
+  it('does not loop when the refusal comes back without the hint', async () => {
+    const { api, fetchImpl } = setup([refusal(), refusal()]);
+    await expect(
+      api.postApplicationMessage('g1', 'AAAA', reactionNotice('alice'))
+    ).rejects.toBeDefined();
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+  });
+});
+
 describe('whether the server routes addressed history answers', () => {
   const answering = (body: unknown) =>
     new MlsDeliveryApi({

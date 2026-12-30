@@ -17,14 +17,18 @@ payments or recovery need).
    encrypted message (Signal's model). A reader fetches nothing, so the server no longer learns who saw
    which link. Backlog: [link-previews-sender-side](../../backlog.d/link-previews-sender-side.md).
 4. **Group pictures are encrypted like attachments, then community photos** once the sealed names E3 and
-   E4 have shipped. Backlog: [group-pictures-encrypted](../../backlog.d/group-pictures-encrypted.md),
+   E4 have shipped. **Community photos (owner, 2026-12-30: "Chiffree, plus une miniature si listee"):**
+   the photo is always sealed for members; a small thumbnail readable by the server exists only for a
+   community that opts into being listed in search. Backlog: [group-pictures-encrypted](../../backlog.d/group-pictures-encrypted.md),
    [community-photos-encrypted](../../backlog.d/community-photos-encrypted.md).
 5. **Salon mentions are decided on the device, like groups,** after the sealed names and nicknames. The
    server then no longer tells who is mentioned; the "Mentions" counter is computed on the phone.
    Backlog: [salon-mentions-on-the-device](../../backlog.d/salon-mentions-on-the-device.md).
 6. **Sizes are rounded.** MLS frames carry openmls padding (256-byte buckets) and a Graine plaintext is
    padded to the same buckets, so the server's size column no longer tells a reaction or a receipt from
-   a long text. Receivers ignore the padding. Built in this change
+   a long text. Receivers ignore the padding. A held group is padded when its device loads it, so the
+   page's claim is exact: "messages sent by an up-to-date app (1.12.6 and after) have a rounded size".
+   Built in this change
    ([padding](../../protocols/message-size-padding.md)).
 7. **Everything else stays visible, and the page says so plainly:** the directory, who is in which
    group, schedules, posts, forms, lives and the associations' documents. Hiding them would break

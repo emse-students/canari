@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { canari } from '$lib/proto/canari.js';
 import { decodeAppMessage, encodeAppMessage, mkReaction, mkText } from '$lib/proto/codec';
 import { MESSAGE_PADDING_BYTES, padToBucket } from './payloadPadding';
@@ -12,11 +12,31 @@ describe('padToBucket', () => {
     (length) => {
       const padded = padToBucket(new Uint8Array(length));
       expect(padded.length % MESSAGE_PADDING_BYTES).toBe(0);
-      // Never shrinks, and adds less than two buckets (a payload within two bytes of a boundary is carried over).
+      // Never shrinks, and adds less than three buckets (a boundary or an unfit length is carried over).
       expect(padded.length).toBeGreaterThanOrEqual(length);
-      expect(padded.length - length).toBeLessThan(2 * MESSAGE_PADDING_BYTES);
+      expect(padded.length - length).toBeLessThan(3 * MESSAGE_PADDING_BYTES);
     }
   );
+
+  it('lands EVERY length from 0 to 1023 on a bucket, with no error (131 has no padding length: lengths 125 mod 256)', () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    for (let length = 0; length < 1024; length++) {
+      const padded = padToBucket(new Uint8Array(length));
+      expect(padded.length % MESSAGE_PADDING_BYTES, `length ${length}`).toBe(0);
+      expect(padded.length).toBeGreaterThanOrEqual(length);
+    }
+    expect(errors).not.toHaveBeenCalled();
+    // The reader still skips what it padded with, at a length that needed the second bucket.
+    let n = 1;
+    while (encodeAppMessage(mkText('a'.repeat(n))).length % 256 !== 125) n++;
+    const unfit = encodeAppMessage(mkText('a'.repeat(n)));
+    const padded = padToBucket(unfit);
+    expect(padded.length - unfit.length).toBeGreaterThan(MESSAGE_PADDING_BYTES);
+    const raw = canari.AppMessage.decode(padded);
+    expect(raw.padding?.every((b) => b === 0)).toBe(true);
+    expect(decodeAppMessage(padded)?.text?.content).toBe('a'.repeat(n));
+    errors.mockRestore();
+  });
 
   it('leaves a payload already on a boundary untouched, so a second pad adds nothing', () => {
     const once = padToBucket(new Uint8Array(10));

@@ -466,12 +466,27 @@ pub fn extract_full_message_info(bytes: &[u8], language: PushLanguage) -> serde_
         // silences by name. Notifying here would ring the user for a reaction being withdrawn.
         let removed = find_varint_field(&reaction_msg, 4).unwrap_or(0) != 0;
         if !emoji.is_empty() && !removed {
-            return ok_message_json(
+            // A REACTION IS NOT A MESSAGE (2026-12-30): the woken phone draws it through its reaction
+            // path, so the frame's own facts travel beside the sentence - the emoji, the reaction's
+            // instant (the stamp the WebView trigger uses too), the reacted-to message and the author
+            // the reactor claims - and the caller never has to parse the sentence.
+            let text_of = |field: u32| {
+                find_length_delimited_field(&reaction_msg, field)
+                    .and_then(|b| String::from_utf8(b).ok())
+                    .unwrap_or_default()
+            };
+            let mut json = ok_message_json(
                 PushText::Reacted(&emoji).render(language),
                 message_id,
                 sent_at,
                 "reaction",
             );
+            json["reactionEmoji"] = serde_json::json!(emoji);
+            json["reactionAt"] =
+                serde_json::json!(find_varint_field(&reaction_msg, 3).unwrap_or(0));
+            json["reactionMessageId"] = serde_json::json!(text_of(1));
+            json["reactionTargetAuthor"] = serde_json::json!(text_of(5));
+            return json;
         }
         if removed {
             // NAMED, so a salon push can tell "nothing to announce" from "could not read it": a bare
@@ -1331,6 +1346,9 @@ mod tests {
         let mut reaction = Vec::new();
         write_string_field(&mut reaction, 1, "target-1");
         write_string_field(&mut reaction, 2, "\u{1f44d}");
+        write_tag(&mut reaction, 3, 0);
+        write_varint(&mut reaction, 1_700_000_000_123);
+        write_string_field(&mut reaction, 5, "author-1");
         let mut msg = Vec::new();
         write_bytes_field(&mut msg, 3, &reaction);
 
@@ -1338,6 +1356,11 @@ mod tests {
         assert_eq!(info["ok"], true);
         assert_eq!(info["type"], "reaction");
         assert!(info["text"].as_str().unwrap().contains("\u{1f44d}"));
+        // The facts the phone draws a reaction from, beside the sentence.
+        assert_eq!(info["reactionEmoji"], "\u{1f44d}");
+        assert_eq!(info["reactionAt"], 1_700_000_000_123u64);
+        assert_eq!(info["reactionMessageId"], "target-1");
+        assert_eq!(info["reactionTargetAuthor"], "author-1");
     }
 
     #[test]

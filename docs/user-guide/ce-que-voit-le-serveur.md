@@ -45,8 +45,10 @@ chiffrement.
 - La **liste des membres** de chaque groupe de discussion : c'est ce qui permet d'acheminer les
   messages. Le serveur ne voit plus le nom d'un groupe : il est dans le groupe lui-même, et ton
   téléphone écrit le titre de la notification.
-- **Quand** un message est envoyé, **par quel appareil**, et sa **taille**, arrondie par paliers de
-  256 octets : un « j'aime » et un texte court se ressemblent.
+- **Quand** un message est envoyé, **par quel appareil**, et sa **taille**. Les messages envoyés
+  par une appli à jour (à partir de la version 1.12.6) ont une taille arrondie par paliers de 256
+  octets : un « j'aime » et un texte court se ressemblent. Ceux d'une appli plus ancienne gardent
+  leur taille exacte.
 - Pour un appel : qui appelle qui, à quelle heure et pour combien de temps, mais jamais ce qui s'y
   dit.
 - Ton **adresse IP**, comme tout site : le serveur et le service d'appel la voient, et elle sert à

@@ -74,7 +74,7 @@ import {
   contentFreePush,
   deviceComposedTitlesEnabled,
 } from '../utils/device-composed-titles';
-import { WAKE_ONLY_DATA_KEY } from '../utils/wake-only-push';
+import { WAKE_BELOW_DATA_KEY, WAKE_ONLY_DATA_KEY, wakeBelowOf } from '../utils/wake-only-push';
 import { UNTRACED_DATA_KEY, UNTRACED_PUSH_BODY, UNTRACED_PUSH_TITLE } from '../utils/untraced-push';
 import { readDisabledCategories, readGroupNotificationLevel } from './notification-preferences';
 import { MlsCommitLog } from '../entities/mls-commit-log.entity';
@@ -164,7 +164,11 @@ import {
 } from '../utils/device-seat';
 import { isBlockedBetween } from '../utils/user-blocks';
 import { findRoutesOfTargets } from '../utils/erasure-redis';
-import { MLS_WAKE_VERSION, isEnvelopeCapable } from '../utils/push-mode';
+import {
+  MLS_WAKE_VERSION,
+  REACTION_NOTICE_WAKE_VERSION,
+  isEnvelopeCapable,
+} from '../utils/push-mode';
 import { storeEnvelopes, type EnvelopeNotWoken } from '../utils/push-envelope';
 
 /** The `push_delivery_daily` code of a wake withheld because its envelope could not be stored. */
@@ -949,6 +953,16 @@ export function readAddressedDevices(body: SendMessageBody): Set<string> | null 
     keys.add(canonicalDeviceKey(key.slice(0, at), key.slice(at + 1)));
   }
   return keys;
+}
+
+/**
+ * Whether the queued row for `recipientId` is a reaction notice: the frame is silent, no handshake,
+ * and its hint names that account. Stored on the row (`queued_message.reactionNotice`).
+ */
+export function reactionNoticeFor(body: SendMessageBody, recipientId: string): boolean {
+  if (!body.silent || body.isCommit || body.isWelcome) return false;
+  const hinted = readNotifyUserId(body);
+  return hinted !== null && canonicalUserId(recipientId) === hinted;
 }
 
 /**
@@ -1931,7 +1945,16 @@ export class MessagingService {
     // is NOT - the server cannot see who a ciphertext mentions - so it travels in the push and the
     // device decides after decrypting (`PushMessageInput.mentionsOnly`).
     let mentionsOnly = false;
-    if (!drawNothing) {
+    // A REACTION NOTICE WAS DECIDED AT SEND by its own switch (Reactions) and level (`all`) in
+    // `reactionWakeDraws`: a recipient with Messages off and Reactions on must still get it, so the
+    // Messages switch and the level are not applied a second time here.
+    const reactionNotice = !!queued.reactionNotice;
+    if (!drawNothing && reactionNotice) {
+      if (announce)
+        this.logger.debug(
+          `[PUSH_SEND][${traceId}] reaction notice for user=${cutUserId(queued.recipientId)} - decided at send, Messages switch not applied`
+        );
+    } else if (!drawNothing) {
       const disabled = await readDisabledCategories(this.groupRepo.manager, queued.recipientId);
       if (disabled.has('messages')) {
         drawNothing = true;
@@ -2024,6 +2047,7 @@ export class MessagingService {
       // Own-device copies, read receipts and welcome packets are not shown.
       silent: drawNothing,
       mentionsOnly,
+      ...(reactionNotice ? { reactionNotice: true } : {}),
       isWelcome: !!queued.isWelcome,
       createdAt: queued.createdAt.toISOString(),
     };
@@ -2098,19 +2122,30 @@ export class MessagingService {
     const messageInput = await this.describeQueuedFrame(queued, groupId, senderId, silent, traceId);
     try {
       for (const pt of wakeTokens) {
+        // A REACTION NOTICE IS VISIBLE ONLY TO A DEVICE THAT COMPOSES IT (`wakeVersion >= 3`): an older
+        // build would draw the frame as an ordinary unread message, so it is woken silent and
+        // `notify-reaction` serves it the legacy sentence instead.
+        const tokenSilent =
+          messageInput.silent ||
+          (!!messageInput.reactionNotice && pt.wakeVersion < REACTION_NOTICE_WAKE_VERSION);
+        if (tokenSilent && !messageInput.silent) {
+          this.logger.log(
+            `[PUSH_SEND][${traceId}] reaction notice not visible to device=${cutDeviceId(pt.deviceId)} wakeVersion=${pt.wakeVersion} - woken silent, the legacy notify-reaction push covers it`
+          );
+        }
         try {
           delivery.attempted(pt);
           await getMessaging().send(
             this.buildWakeMessage(
               pt,
               { queuedMessageId: messageInput.queuedMessageId },
-              messageInput.silent,
+              tokenSilent,
               !!messageInput.mentionsOnly,
               { priority: 'high', ttl: 86_400_000 }
             )
           );
           delivery.accepted(pt);
-          delivery.woken(pt, messageWakeCode(messageInput.silent));
+          delivery.woken(pt, messageWakeCode(tokenSilent));
           if (batch) {
             // ONE LINE PER FAN-OUT, NOT PER DEVICE: a frame queued to ~100 offline seats wrote ~100
             // of these and rolled the production log over in ~20 minutes. The caller prints the sum.
@@ -2779,6 +2814,9 @@ export class MessagingService {
               // Conversation frames only: it is what the receiver's rule 5 and the gateway's edge
               // filter act on, and a key-group seed answer is held to neither.
               addressed: addressedConversation,
+              // The sender's clear hint that THIS account is the one a reaction frame rings. Stored,
+              // because the wake fetch that comes later cannot ask the sender (migration 248).
+              reactionNotice: reactionNoticeFor(body, m.userId),
             })
           );
         }
@@ -3001,17 +3039,9 @@ export class MessagingService {
     // unreachable anyway, because the filter above kept only online recipients. Passing it rather
     // than relying on that keeps the two facts independent.
     const silent = body.isCommit || body.isWelcome ? true : (body.silent ?? false);
-    // A handshake frame never rings anybody; a visible frame already rings everybody it may.
-    const notifyUserId =
-      silent && !body.isCommit && !body.isWelcome ? readNotifyUserId(body) : null;
-    sentCount += await this.deliverQueuedRows(
-      queuedRows,
-      online,
-      silent,
-      durable,
-      traceId,
-      notifyUserId
-    );
+    // A handshake frame never rings anybody; a visible frame already rings everybody it may. The
+    // reaction hint rides on each row (`reactionNotice`), so the delivery reads it from there.
+    sentCount += await this.deliverQueuedRows(queuedRows, online, silent, durable, traceId);
     // THE RECEIPT IS SETTLED once the steps above ran: a repeat from here on is answered alone. A
     // crash before this line leaves it unsettled, and the repeat then finishes this delivery for the
     // copies still queued (`finishFirstCopy`).
@@ -8953,14 +8983,7 @@ export class MessagingService {
       }
     }
     const repeatSilent = body.silent ?? false;
-    const sent = await this.deliverQueuedRows(
-      stillQueued,
-      online,
-      repeatSilent,
-      durable,
-      traceId,
-      repeatSilent && !body.isCommit && !body.isWelcome ? readNotifyUserId(body) : null
-    );
+    const sent = await this.deliverQueuedRows(stillQueued, online, repeatSilent, durable, traceId);
     this.logger.warn(
       `[SEND][${traceId}] REPEAT_FINISHED_FIRST_COPY group=${groupId} ` +
         `sender=${receipt.senderId}:${receipt.senderDeviceId} msg=${receipt.messageId.slice(0, 8)} ` +
@@ -9134,7 +9157,12 @@ export class MessagingService {
         );
         return false;
       }
-      if (!isGroupUuid(groupId)) return true;
+      if (!isGroupUuid(groupId)) {
+        this.logger.warn(
+          `[PUSH_SEND][${traceId}] group=${groupId} is not a uuid - no conversation level applies to the reaction for user=${cutUserId(recipientId)}, it rings`
+        );
+        return true;
+      }
       const level = await readGroupNotificationLevel(this.groupRepo.manager, groupId, recipientId);
       if (level !== 'all') {
         this.logger.log(
@@ -9168,8 +9196,7 @@ export class MessagingService {
     online: Map<string, boolean>,
     silent: boolean,
     durable: boolean,
-    traceId: string,
-    notifyUserId: string | null = null
+    traceId: string
   ): Promise<number> {
     let sent = 0;
     // ONE ANSWER PER RECIPIENT ACCOUNT, however many devices it has: a reaction wakes the author's
@@ -9186,11 +9213,12 @@ export class MessagingService {
       // device that went offline in between is covered the same way it always was: the row survives
       // and its next pull redelivers it.
       let rowSilent = silent;
-      if (notifyUserId && canonicalUserId(queued.recipientId) === notifyUserId) {
-        let draws = reactionDraws.get(notifyUserId);
+      if (silent && queued.reactionNotice) {
+        const account = canonicalUserId(queued.recipientId);
+        let draws = reactionDraws.get(account);
         if (draws === undefined) {
           draws = await this.reactionWakeDraws(queued.recipientId, queued.groupId ?? '', traceId);
-          reactionDraws.set(notifyUserId, draws);
+          reactionDraws.set(account, draws);
         }
         rowSilent = !draws;
       }
@@ -10947,8 +10975,10 @@ export class MessagingService {
       [MIN_APP_VERSION_DATA_KEY]: minAppVersion,
       [UNTRACED_DATA_KEY]: untracedFlag,
       [WAKE_ONLY_DATA_KEY]: wakeOnlyFlag,
+      [WAKE_BELOW_DATA_KEY]: wakeBelowFlag,
       ...data
     } = rawData;
+    const wakeBelow = wakeBelowOf(wakeBelowFlag);
     const wakeOnly = wakeOnlyFlag === 'true';
     // AN UNTRACED PUSH IS DATED NOWHERE HERE (utils/untraced-push.ts): what a working send would log
     // is not said, and a failure names its code and never the account.
@@ -11006,7 +11036,7 @@ export class MessagingService {
     const composeTitles = deviceComposedTitlesEnabled() && carriesPushNames(data);
     const deviceRows =
       minAppVersion || composeTitles ? await this.readDeviceBuilds(userId, allTokens) : [];
-    const pushTokens = await this.tokensAbleToOpen(
+    const able = await this.tokensAbleToOpen(
       allTokens,
       minAppVersion,
       deviceRows,
@@ -11014,6 +11044,14 @@ export class MessagingService {
       traceId,
       untraced
     );
+    // A PUSH FOR THE DEVICES THAT DO NOT COMPOSE IT THEMSELVES (`notify-reaction`): a capable device
+    // is rung by the frame itself, so sending it this too would ring it twice.
+    const pushTokens = wakeBelow === null ? able : able.filter((pt) => pt.wakeVersion < wakeBelow);
+    if (wakeBelow !== null && pushTokens.length < able.length) {
+      say(
+        `[SOCIAL_PUSH][${traceId}] user=${cutUserId(userId)}: ${able.length - pushTokens.length} device(s) at wakeVersion >= ${wakeBelow} skipped - they compose this notice from the frame`
+      );
+    }
 
     if (pushTokens.length === 0) {
       say(`[SOCIAL_PUSH][${traceId}] No token for user=${userId}`);

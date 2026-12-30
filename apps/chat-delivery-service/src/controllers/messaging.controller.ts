@@ -51,6 +51,8 @@ import {
 } from '../utils/sanitize';
 import { entrantEntryKey } from '../utils/uninvited-entries';
 import { PULL_CURSOR_HEADER, PULL_END_HEADER } from '../utils/pull-cursor';
+import { REACTION_NOTICE_WAKE_VERSION } from '../utils/push-mode';
+import { WAKE_BELOW_DATA_KEY } from '../utils/wake-only-push';
 import { RouteParams } from '../common/route-params';
 import { reactionCollapseId } from '../services/push-payload';
 
@@ -810,6 +812,11 @@ export class MessagingController {
       senderId: callerId,
       ...(isGroup === undefined ? {} : { isGroup: isGroup ? 'true' : 'false' }),
       ...stamp,
+      // A conversation's reaction frame rings a device that composes it itself (`wakeVersion >= 3`),
+      // so this push is for the OTHER devices only. A salon has no such frame: every device gets it.
+      ...(isGroup === undefined
+        ? {}
+        : { [WAKE_BELOW_DATA_KEY]: String(REACTION_NOTICE_WAKE_VERSION) }),
     });
   }
 }

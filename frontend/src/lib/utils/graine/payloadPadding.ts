@@ -53,17 +53,26 @@ export function padToBucket(
   let need = bucket - rest;
   // The field is at least tag (2) + length (1): closer than that, the next boundary.
   if (need < 3) need += bucket;
-  // The zero count `d` satisfies 2 + varintLength(d) + d === need; at most three candidates.
+  // The zero count `d` satisfies 2 + varintLength(d) + d === need; at most three candidates. SOME
+  // NEEDS HAVE NONE (131 with a 256 bucket: the length 128 takes two bytes, 127 takes one), so the
+  // answer is the next boundary: deterministic, and every payload length lands on a bucket.
   let zeros = -1;
-  for (let lengthBytes = 1; lengthBytes <= 3; lengthBytes++) {
-    const d = need - 2 - lengthBytes;
-    if (d >= 0 && varintLength(d) === lengthBytes) {
-      zeros = d;
-      break;
+  for (let attempt = 0; zeros < 0 && attempt < 3; attempt++) {
+    for (let lengthBytes = 1; lengthBytes <= 3; lengthBytes++) {
+      const d = need - 2 - lengthBytes;
+      if (d >= 0 && varintLength(d) === lengthBytes) {
+        zeros = d;
+        break;
+      }
+    }
+    if (zeros < 0) {
+      console.debug(`[PAD] no padding length fits ${need} bytes - carried to the next bucket`);
+      need += bucket;
     }
   }
   if (zeros < 0) {
-    // Unreachable for any bucket a caller passes (need is below 3 buckets of at most 16 KiB); said, not guessed.
+    // Not reachable for a bucket that is a power of two of at least 8 (checked for every length in the
+    // tests); said, not guessed.
     console.error(`[PAD] no padding length fits ${need} bytes - the payload goes out unpadded`);
     return payload;
   }

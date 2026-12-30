@@ -66,8 +66,22 @@ describe('the wake-up push the registration promises', () => {
     expect(main).toContain('foregroundSession.incrementAndGet()');
   });
 
-  it('is declared at version 2 on both platforms (iOS since WP-W5; the estate switch stays the other lock)', () => {
-    expect(PUSH_WAKE_DECLARED).toEqual({ android: 2, ios: 2 });
+  it('is declared at version 3 on both platforms (the envelope wake since WP-W5, the reaction notice since 2026-12-30)', () => {
+    expect(PUSH_WAKE_DECLARED).toEqual({ android: 3, ios: 3 });
+  });
+
+  it('version 3 is kept: both natives draw a decrypted reaction as a reaction, and never cache it', () => {
+    const android = read(ANDROID);
+    const presented = android.slice(android.indexOf('private fun presentReactionFrame('));
+    const body = presented.slice(0, presented.indexOf('private fun presentFrame('));
+    expect(android).toContain('decrypted?.type == "reaction"');
+    expect(body).toContain('showReactionNotification(');
+    expect(body).not.toContain('writeFcmCache');
+    const nse = read(NSE);
+    const branch = nse.slice(nse.indexOf('decrypted?.type == "reaction"'));
+    expect(nse).toContain('decrypted?.type == "reaction"');
+    expect(branch.slice(0, 2500)).toContain('applyReactionContent(');
+    expect(branch.slice(0, 2500)).not.toContain('writeFcmCache');
   });
 
   it('the iOS extension takes an envelope: one id of two, its own answer status, only alert kinds (WP-W5)', () => {

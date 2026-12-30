@@ -1,17 +1,18 @@
 /// <reference types="jest" />
 
-import { ENVELOPE_WAKE_VERSION, parseWakeVersion } from './push-mode';
+import { REACTION_NOTICE_WAKE_VERSION, parseWakeVersion } from './push-mode';
 
 /** The capability a registration declares (`push_token.wakeVersion`, migration 046). */
 describe('parseWakeVersion', () => {
   it('reads a declared version as it is', () => {
     expect(parseWakeVersion({ wakeVersion: 0 })).toEqual({ version: 0, malformed: false });
     expect(parseWakeVersion({ wakeVersion: 2 })).toEqual({ version: 2, malformed: false });
+    expect(parseWakeVersion({ wakeVersion: 3 })).toEqual({ version: 3, malformed: false });
   });
 
   it('stores a newer binary at the highest version this server serves - versions are cumulative', () => {
     expect(parseWakeVersion({ wakeVersion: 9 })).toEqual({
-      version: ENVELOPE_WAKE_VERSION,
+      version: REACTION_NOTICE_WAKE_VERSION,
       malformed: false,
     });
   });

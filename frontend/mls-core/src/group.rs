@@ -24,10 +24,41 @@ use crate::state::MlsManager;
 /// The bucket every application message this device SEALS is rounded to (owner, 2026-12-30: the server
 /// sees rounded sizes). openmls pads the private message's content to a multiple of it, and the
 /// receiver strips it, so nothing is read or ignored by hand. The same value pads a Graine plaintext
-/// (`frontend/src/lib/utils/graine/payloadPadding.ts`). Like the ratchet window it is baked into a
-/// group's config at creation or join, so a group already held keeps sending unpadded until it is
-/// created or joined again.
+/// (`frontend/src/lib/utils/graine/payloadPadding.ts`). openmls persists it in each group's config, so
+/// a group created or joined before it carries `padding_size = 0`: `MlsManager::load_or_create` applies
+/// it to every held group on load ([`padded_configuration`]), once and idempotently.
 pub const MESSAGE_PADDING_BYTES: usize = 256;
+
+/**
+ * The group's runtime configuration with the message padding applied, or `None` when it already
+ * carries it. Every other setting (ratchet window, wire format, past epochs, ratchet-tree extension)
+ * is kept exactly: the configuration is round-tripped through its own serde form with the one field
+ * replaced, because openmls offers no setter for the rest of what it persists.
+ *
+ * A group created or joined by a build older than the padding persisted `padding_size = 0` and keeps
+ * sending unpadded for ever, whereas the page tells members that an up-to-date app rounds sizes
+ * (owner, 2026-12-30, docs/wiki/protocols/message-size-padding.md).
+ *
+ * @param current - The configuration the group was loaded with.
+ */
+pub(crate) fn padded_configuration(
+    current: &MlsGroupJoinConfig,
+) -> Result<Option<MlsGroupJoinConfig>, MlsError> {
+    if current.padding_size() == MESSAGE_PADDING_BYTES {
+        return Ok(None);
+    }
+    let mut value = serde_json::to_value(current)
+        .map_err(|e| MlsError::OpenMls(format!("padding config encode: {e}")))?;
+    let Some(fields) = value.as_object_mut() else {
+        return Err(MlsError::OpenMls(
+            "padding config is not an object".to_string(),
+        ));
+    };
+    fields.insert("padding_size".to_string(), MESSAGE_PADDING_BYTES.into());
+    let padded: MlsGroupJoinConfig = serde_json::from_value(value)
+        .map_err(|e| MlsError::OpenMls(format!("padding config decode: {e}")))?;
+    Ok(Some(padded))
+}
 
 pub(crate) fn sender_ratchet_config() -> SenderRatchetConfiguration {
     SenderRatchetConfiguration::new(2000, 2000)
@@ -331,5 +362,102 @@ impl MlsManager {
             min_epoch
         );
         self.mark_state_dirty();
+    }
+}
+
+#[cfg(test)]
+mod padding_tests {
+    use super::*;
+
+    /// The configuration a build older than the padding persisted for a group it created.
+    fn unpadded(current: &MlsGroupJoinConfig) -> MlsGroupJoinConfig {
+        let mut value = serde_json::to_value(current).unwrap();
+        value
+            .as_object_mut()
+            .unwrap()
+            .insert("padding_size".to_string(), 0.into());
+        serde_json::from_value(value).unwrap()
+    }
+
+    #[test]
+    fn a_padded_configuration_is_left_alone() {
+        let padded = MlsGroupJoinConfig::builder()
+            .padding_size(MESSAGE_PADDING_BYTES)
+            .build();
+        assert!(padded_configuration(&padded).unwrap().is_none());
+    }
+
+    #[test]
+    fn padding_is_applied_and_every_other_setting_kept() {
+        let old = MlsGroupJoinConfig::builder()
+            .padding_size(0)
+            .sender_ratchet_configuration(sender_ratchet_config())
+            .use_ratchet_tree_extension(true)
+            .max_past_epochs(5)
+            .build();
+        let fixed = padded_configuration(&old).unwrap().expect("must change");
+        assert_eq!(fixed.padding_size(), MESSAGE_PADDING_BYTES);
+        let mut expected = old.clone();
+        expected = unpadded_to_padded(expected);
+        assert_eq!(fixed, expected);
+    }
+
+    fn unpadded_to_padded(config: MlsGroupJoinConfig) -> MlsGroupJoinConfig {
+        let mut value = serde_json::to_value(&config).unwrap();
+        value
+            .as_object_mut()
+            .unwrap()
+            .insert("padding_size".to_string(), MESSAGE_PADDING_BYTES.into());
+        serde_json::from_value(value).unwrap()
+    }
+
+    /// THE REVIEW'S CASE: a group created without padding, saved, reloaded, then sends rounded sizes.
+    #[test]
+    fn a_group_held_without_padding_is_padded_when_it_is_loaded() {
+        let gid = "0b1f6a3e-7c2d-4e59-9a8b-1c2d3e4f5a6b";
+        let mut alice = MlsManager::load_or_create("alice", "dev1", None).unwrap();
+        alice.create_group(gid.to_string()).unwrap();
+        {
+            let group = alice.groups.get_mut(gid).unwrap();
+            let old = unpadded(group.configuration());
+            group
+                .set_configuration(alice.provider.storage(), &old)
+                .unwrap();
+            assert_eq!(group.configuration().padding_size(), 0);
+        }
+        alice.mark_state_dirty();
+        let small = alice.send_message(gid, &[1u8; 10]).unwrap();
+        let text = alice.send_message(gid, &[2u8; 120]).unwrap();
+        assert_ne!(small.len(), text.len(), "the fixture must start unpadded");
+
+        let state = alice.save_state().unwrap();
+        let mut reloaded =
+            MlsManager::load_or_create("alice", "dev1", Some(state.clone())).unwrap();
+        assert_eq!(
+            reloaded
+                .groups
+                .get(gid)
+                .unwrap()
+                .configuration()
+                .padding_size(),
+            MESSAGE_PADDING_BYTES
+        );
+        let a = reloaded.send_message(gid, &[1u8; 10]).unwrap();
+        let b = reloaded.send_message(gid, &[2u8; 120]).unwrap();
+        assert_eq!(a.len(), b.len(), "a reloaded group rounds its sizes");
+
+        // Idempotent: loading what was just saved changes nothing.
+        let again =
+            MlsManager::load_or_create("alice", "dev1", Some(reloaded.save_state().unwrap()))
+                .unwrap();
+        assert_eq!(
+            again
+                .groups
+                .get(gid)
+                .unwrap()
+                .configuration()
+                .padding_size(),
+            MESSAGE_PADDING_BYTES
+        );
     }
 }
