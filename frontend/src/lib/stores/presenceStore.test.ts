@@ -14,14 +14,8 @@ import {
 import { TransportFailureError } from '$lib/utils/transportFailure';
 import { SessionExpiredError, SignOutInProgressError } from '$lib/stores/auth';
 
-/** What `/api/version` said about `POST /api/presence`: `null` is "no answer yet". */
-const capability = vi.hoisted(() => ({ presencePost: true as boolean | null }));
-
 vi.mock('$lib/utils/apiFetch', () => ({ apiFetch: vi.fn() }));
 vi.mock('$lib/utils/apiUrl', () => ({ gatewayUrl: () => 'https://gw.test' }));
-vi.mock('$lib/stores/appVersionCheck.svelte', () => ({
-  serverPresencePost: () => capability.presencePost,
-}));
 
 const { apiFetch } = await import('$lib/utils/apiFetch');
 const fetchMock = apiFetch as unknown as ReturnType<typeof vi.fn>;
@@ -54,7 +48,6 @@ async function startWatching(userIds: string[], answer: Record<string, boolean>)
 beforeEach(() => {
   resetPresenceForTests();
   fetchMock.mockReset();
-  capability.presencePost = true;
 });
 
 /** The ids one recorded call asked about, whichever route carried them. */
@@ -367,33 +360,6 @@ describe('the ids travel in a POST body, never in the URL (2026-10-28)', () => {
     expect(get(presenceMap)).toEqual({ [ID(0)]: true, [ID(PRESENCE_IDS_PER_REQUEST)]: true });
     expect(warn).toHaveBeenCalledWith(expect.stringContaining('503'));
     warn.mockRestore();
-  });
-
-  it('asks nothing until /api/version has said which route this estate serves', async () => {
-    const debug = vi.spyOn(console, 'debug').mockImplementation(() => {});
-    capability.presencePost = null;
-    fetchMock.mockImplementation(() => presenceResponse({}));
-    watchUsers([ID(1)]);
-    await checkPresenceNow();
-    expect(fetchMock).not.toHaveBeenCalled();
-
-    capability.presencePost = true;
-    await checkPresenceNow();
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    debug.mockRestore();
-  });
-
-  it('uses the legacy GET, in ONE request, only on an estate whose gateway predates the POST', async () => {
-    const debug = vi.spyOn(console, 'debug').mockImplementation(() => {});
-    capability.presencePost = false;
-    await startWatching([ID(1), ID(2)], { [ID(1)]: true });
-
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit | undefined];
-    expect(init?.method ?? 'GET').toBe('GET');
-    expect(url).toBe(`https://gw.test/api/presence?users=${ID(1)},${ID(2)}`);
-    expect(get(presenceMap)).toEqual({ [ID(1)]: true });
-    debug.mockRestore();
   });
 });
 

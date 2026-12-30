@@ -90,6 +90,8 @@ const startCommunityBootReads = vi.fn(() => ({
 const createWorkspace = vi.fn();
 const createChannel = vi.fn();
 const renameChannel = vi.fn();
+const renameWorkspace = vi.fn();
+const sealCommunityState = vi.fn();
 const reorderChannels = vi.fn();
 const reorderWorkspaces = vi.fn();
 const clearWorkspaceUnread = vi.fn();
@@ -109,6 +111,7 @@ vi.mock('$lib/services/ChannelService', async (importOriginal) => ({
     createWorkspace = createWorkspace;
     createChannel = createChannel;
     renameChannel = renameChannel;
+    renameWorkspace = renameWorkspace;
     reorderChannels = reorderChannels;
     reorderWorkspaces = reorderWorkspaces;
     clearWorkspaceUnread = clearWorkspaceUnread;
@@ -163,6 +166,12 @@ let openedStateFor: unknown = null;
 /** When set, each read waits for it (a slow apply), and gets its own number. */
 let openedStateGate: ((call: number) => Promise<void>) | null = null;
 let openedStateCalls = 0;
+vi.mock('$lib/utils/graine/stateGestures', () => ({
+  sealCommunityState: (...args: unknown[]) => sealCommunityState(...args),
+  sealSalonState: vi.fn(),
+  sealRoleLabelsState: vi.fn(),
+}));
+
 vi.mock('$lib/utils/graine/stateReader', async (importOriginal) => ({
   ...(await importOriginal<typeof import('$lib/utils/graine/stateReader')>()),
   readOpenedState: async () => {
@@ -3276,5 +3285,61 @@ describe('useChannelWorkspaces - which unread read an event asks', () => {
 
     expect(listUnreadCounts).toHaveBeenCalledTimes(1);
     expect(getSalonUnreadCount).not.toHaveBeenCalled();
+  });
+});
+
+describe('useChannelWorkspaces - renaming a community (owner, 2026-12-30)', () => {
+  async function loadedStore() {
+    listUserWorkspaces.mockResolvedValue([makeWorkspaceDto('ws1', 'Promo', 'promo')]);
+    listChannels.mockResolvedValue([]);
+    const api = useChannelWorkspaces();
+    await api.loadChannelWorkspacesFromBackend(makeContext());
+    return api;
+  }
+
+  beforeEach(() => {
+    renameWorkspace.mockReset();
+    sealCommunityState.mockReset();
+  });
+
+  it('seals the name the administrator TYPED with the slug and revision the SERVER answered, then shows the name', async () => {
+    const api = await loadedStore();
+    renameWorkspace.mockResolvedValue({
+      success: true,
+      workspaceId: 'ws1',
+      name: 'Nouveau (echo)',
+      slug: 'promo',
+      plainRev: 3,
+    });
+
+    await api.renameCurrentWorkspace('ws1', '  Nouveau  ');
+
+    // MUTATION: sealing at revision 0 (the creation's) leaves the record behind the plaintext at once.
+    expect(renameWorkspace).toHaveBeenCalledWith('ws1', 'Nouveau');
+    // MUTATION: sealing `renamed.name` (the echo) seals "Nouveau (echo)", a name nobody typed.
+    expect(sealCommunityState).toHaveBeenCalledWith('ws1', 'Nouveau', 'promo', 3);
+    expect(api.channelWorkspaces[0].name).toBe('Nouveau (echo)');
+  });
+
+  it('a refusal rejects, seals nothing and leaves the name as it was', async () => {
+    const api = await loadedStore();
+    renameWorkspace.mockRejectedValue(new Error('403'));
+
+    await expect(api.renameCurrentWorkspace('ws1', 'Nouveau')).rejects.toThrow('403');
+
+    expect(sealCommunityState).not.toHaveBeenCalled();
+    expect(api.channelWorkspaces[0].name).toBe('Promo');
+  });
+
+  it('an empty name asks nothing', async () => {
+    const api = await loadedStore();
+    await api.renameCurrentWorkspace('ws1', '   ');
+    expect(renameWorkspace).not.toHaveBeenCalled();
+  });
+
+  it('a rename heard live changes the name of the entry', async () => {
+    const api = await loadedStore();
+    api.handleWorkspaceUpdated({ workspaceId: 'ws1', name: 'Entendu' });
+    expect(api.channelWorkspaces[0].name).toBe('Entendu');
   });
 });

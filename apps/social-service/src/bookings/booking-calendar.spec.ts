@@ -5,11 +5,7 @@ import {
   canonicalBookingCalendar,
   MAX_RECIPIENT_LENGTH,
 } from './booking-calendar';
-import {
-  assertAgendaSignature,
-  canonicalAgendaSelection,
-  signAgendaSelection,
-} from '../associations/agenda-signature';
+import { eventIcsSignatureMatches, signEventIcs } from '../associations/agenda-signature';
 
 const ID = '11111111-2222-4333-8444-555555555555';
 const ALICE = 'alice';
@@ -50,22 +46,9 @@ describe('a booking calendar link (D13)', () => {
     expect(canonicalBookingCalendar(ID, 'a|b')).not.toBe(canonicalBookingCalendar(`${ID}|a`, 'b'));
   });
 
-  it('cannot be read as an agenda selection signature: an agenda signature is refused here', () => {
-    const agenda = { campus: null, formation: null, associationId: ID };
-    expect(canonicalBookingCalendar(ID, ALICE)).not.toBe(canonicalAgendaSelection(agenda));
-    expect(bookingCalendarSignatureMatches(ID, ALICE, signAgendaSelection(agenda))).toBe(false);
-  });
-
-  it('and the other way round: a booking signature is refused as an agenda selection', () => {
-    const sig = sigOf(bookingCalendarPath(ID, ALICE));
-    for (const sel of [
-      { campus: null, formation: null, associationId: ID },
-      { campus: null, formation: null, associationId: null },
-    ]) {
-      expect(() => assertAgendaSignature(sel, sig)).toThrow(
-        'The signature does not match this agenda selection'
-      );
-    }
+  it('cannot be read as an event .ics signature, nor the other way round', () => {
+    expect(bookingCalendarSignatureMatches(ID, ALICE, signEventIcs(ID))).toBe(false);
+    expect(eventIcsSignatureMatches(ID, sigOf(bookingCalendarPath(ID, ALICE)))).toBe(false);
   });
 
   it('dies with the key: a rotation ends every saved link', () => {

@@ -208,7 +208,7 @@ import {
   normaliseAnswerFormats,
   settleAnswerFormats,
 } from './answer-format-rules';
-import { LEGACY_IDENTITY_EXPORT_LABELS, type ExportLabels } from './export-labels';
+import { requireExportWord, type ExportLabels } from './export-labels';
 import {
   conditionNamesProfile,
   formConfigConflicts,
@@ -265,7 +265,6 @@ import {
   askedGuestFields,
   guestIdentityFor,
   guestPayerEmail,
-  legacyGuestFieldsMerge,
   storedGuestFields,
 } from './guest-identity';
 import {
@@ -280,9 +279,6 @@ import {
   joinsBeyondCursus,
   joinsNeedCore,
   legacyNameIds,
-  ANONYMOUS_CURSUS_JOIN_MIN_CLIENT_VERSION,
-  predatesAnonymousCursusJoin,
-  predatesDeclaredFields,
   identityCells,
   identityColumnsOf,
   formTag,
@@ -311,7 +307,7 @@ import {
   rowLockedItemIds,
   sameAnswer,
 } from './answer-edit';
-import { pricedQuestionIds, type PriceMatrix, type PricingView } from '../pricing/price-matrix';
+import { pricedQuestionIds, type PriceMatrix } from '../pricing/price-matrix';
 import { loadGrid, NO_GRID } from '../grid/grid';
 import { criteriaContextFor, parseAudienceCondition, parsePriceMatrix } from '../pricing/validate';
 import {
@@ -573,12 +569,10 @@ function hasProfileCriterion(item: any): boolean {
 export type SubmitOrigin = 'member' | 'guest';
 
 /**
- * What the controller adds to a submit body from the request's headers, never from the body (the
- * global `whitelist` strips an undeclared body property): the build the client names in
- * `X-Canari-Client-Version`, undefined when it names none - an older store build.
+ * What the controller adds to a submit body, never from the body (the global `whitelist` strips an
+ * undeclared body property).
  */
 export interface SubmitClient {
-  clientVersion?: string;
   /**
    * A GUEST's file claims, `fileId -> claim secret` (declared on `GuestSubmitFormDto`, so the one
    * exception to "never from the body"): `FormFilesService.attachGuest` attaches a file only to the
@@ -1781,12 +1775,8 @@ export class FormsService {
       maxSeatsPerAnswer: form.maxSeatsPerAnswer,
       earlyBirdPercent: form.earlyBirdPercent,
       earlyBirdEndsAt: form.earlyBirdEndsAt,
-      // A guest has no cursus: one slice. `cursusSlices` is what a current page totals from;
-      // [LEGACY] `pricing` and `productGridPrices` are the same slice, for a page older than D32
-      // (legacy-compatibility.md, "the single pricing slice of a fill page").
+      // A guest has no cursus: one slice, what the page totals from.
       cursusSlices: guestSlices,
-      pricing: guestSlices[0].pricing,
-      productGridPrices: guestSlices[0].productGridPrices,
       paymentsPaused: await this.paymentsPaused(form),
     };
   }
@@ -2360,25 +2350,13 @@ export class FormsService {
     const citedBefore = questionImageIds(form.items);
     const opensBefore = form.opensAt ? new Date(form.opensAt).getTime() : null;
     const capacityBefore = form.maxSubmissions;
-    if (input.guestFields !== undefined && input.respondentFields === undefined) {
-      this.logger.log(
-        `[LEGACY] edit of ${formId.slice(0, 8)} sends guestFields without respondentFields: a client ` +
-          'older than the account fields, its declared asks kept'
-      );
-    }
     Object.assign(form, {
       ...rest,
       associationId,
       anonymous,
-      // Absent keeps the stored list; a sent one (null and [] included) is stored canonical. A
-      // client older than the account fields sends `guestFields` alone: its declared asks are kept.
+      // Absent keeps the stored list; a sent one (null and [] included) is stored canonical.
       ...(input.guestFields !== undefined
-        ? {
-            guestFields:
-              input.respondentFields === undefined
-                ? legacyGuestFieldsMerge(input.guestFields, form.guestFields)
-                : storedGuestFields(input.guestFields),
-          }
+        ? { guestFields: storedGuestFields(input.guestFields) }
         : {}),
       respondentFields: storedRespondentFields(respondentFieldsAfter, anonymous),
       currency: 'eur',
@@ -3328,7 +3306,6 @@ export class FormsService {
     formFull: boolean;
     /** The limited options with no place left, to grey on the page (`option-quota.ts`). */
     fullOptions?: { itemId: string; optionId: string }[];
-    pricing: PricingView | null;
     /** Questions this submitter cannot see because of a PROFILE criterion, answers aside. */
     hiddenItemIds: string[];
     maySubmit: boolean;
@@ -3339,14 +3316,10 @@ export class FormsService {
      */
     refusalCode: SubmitRefusalCode | null;
     /**
-     * Each priced grid's prices for THIS person (their category resolved here, from their profile):
-     * the page shows and totals them, `submit` recomputes what is charged. Never another category's.
-     */
-    productGridPrices: ProductGridPrices;
-    /**
      * EVERY distinct slice the person's cursus give (D32, `displaySlices`): the page totals each for
-     * the answers given and shows the cheapest, with `submit`'s own rule. `pricing` and
-     * `productGridPrices` above are [LEGACY] - the FIRST slice, for a page older than D32.
+     * the answers given and shows the cheapest, with `submit`'s own rule. Each slice carries the
+     * priced grids' prices for THIS person (their category resolved here, from their profile):
+     * `submit` recomputes what is charged. Never another category's.
      */
     cursusSlices: CursusSlice[];
     /**
@@ -3396,11 +3369,9 @@ export class FormsService {
       return {
         hasSubmitted: false,
         formFull: false,
-        pricing: null,
         hiddenItemIds: [],
         maySubmit: false,
         refusalCode: null,
-        productGridPrices: {},
         cursusSlices: [],
         resumable: null,
         cashSwitchable: null,
@@ -3412,10 +3383,8 @@ export class FormsService {
     const fullOptions = await fullOptionsOf(this.submissionRepo.manager, formId, form.items ?? []);
 
     const facts = await this.factsFor(form, userId);
-    // Every distinct cursus slice goes to the page, which totals each live (D32, `form-quote.ts`);
-    // the first is also served alone, for a page older than D32.
+    // Every distinct cursus slice goes to the page, which totals each live (D32, `form-quote.ts`).
     const cursusSlices = displaySlices(form, facts);
-    const { pricing, productGridPrices } = cursusSlices[0];
     if (cursusSlices.length > 1) {
       this.logger.debug(
         `[FORMS] check form=${form.id.slice(0, 8)} slices=${cursusSlices.length} (one per distinct cursus)`
@@ -3437,11 +3406,9 @@ export class FormsService {
         hasSubmitted: false,
         formFull,
         fullOptions,
-        pricing,
         hiddenItemIds,
         maySubmit,
         refusalCode,
-        productGridPrices,
         cursusSlices,
         resumable: null,
         cashSwitchable: null,
@@ -3469,11 +3436,9 @@ export class FormsService {
         hasSubmitted: answered > 0,
         paymentStatus: answered > 0 ? 'free' : undefined,
         formFull,
-        pricing,
         hiddenItemIds,
         maySubmit,
         refusalCode,
-        productGridPrices,
         cursusSlices,
         resumable: null,
         cashSwitchable: null,
@@ -3524,11 +3489,9 @@ export class FormsService {
       // payment the payer declined on Lydia's page (no callback, no way back) releases it there.
       submissionId: submission?.id,
       formFull,
-      pricing,
       hiddenItemIds,
       maySubmit,
       refusalCode,
-      productGridPrices,
       cursusSlices,
       resumable: released.resumable,
       cashSwitchable: released.cashSwitchable,
@@ -8966,8 +8929,7 @@ export class FormsService {
    * - A guest, or any respondent of an ANONYMOUS form, is read from no account: the declared fields
    *   the form asks are judged (every one required, none unasked), else null.
    * - EXCEPT the cursus of an anonymous form that ticked it (owner, 2026-11-21): a member's is read
-   *   from the account, the rest declared, and a guest (no account) still declares it. Only for a
-   *   build that announces it (`predatesAnonymousCursusJoin`).
+   *   from the account, the rest declared, and a guest (no account) still declares it.
    * - A member of a NAMED form is never asked: a declared field is refused, and the fields the form
    *   joins are read from core-service at this moment - never from the request - and stored as a
    *   snapshot. A form that joins nothing reads nothing and stores `{ source: 'account' }`.
@@ -8979,38 +8941,30 @@ export class FormsService {
   ): Promise<RespondentIdentity | null> {
     if (!guest) this.assertJoinAnnounced(form, input);
     if (!guest && form.anonymous && joinedAccountFields(form).includes('cursus')) {
-      // The form reads the cursus from the account (owner, 2026-11-21) - for a member whose build can
-      // SAY so before sending. An older build cannot, so it is asked the cursus as it always was.
-      // No form id on this path: the logs of an anonymous submit must not link a person to a form.
-      if (predatesAnonymousCursusJoin(input.clientVersion) || input.announcedFields === undefined) {
-        this.logger.log(
-          '[LEGACY] an anonymous form joining the cursus, answered by a build older than ' +
-            `${ANONYMOUS_CURSUS_JOIN_MIN_CLIENT_VERSION} (or announcing nothing): asked it instead`
-        );
-      } else {
-        const declared = declaredIdentityFor(
-          askedOfMember(form),
-          input,
-          identityFormId(form),
-          await loadGrid(this.formRepo.manager)
-        );
-        const account = input.userId
-          ? await this.pricingFacts.accountIdentity(input.userId, { anonymous: true })
-          : null;
-        this.logger.debug(
-          `[FORMS] anonymous submit: cursus read from the account (core-service), ` +
-            (declared ? 'rest declared' : 'nothing else asked')
-        );
-        return anonymousMemberSnapshot(declared, account);
-      }
+      // The form reads the cursus from the account (owner, 2026-11-21): the member's page announced it
+      // (`assertJoinAnnounced`, above). No form id on this path: the logs of an anonymous submit must
+      // not link a person to a form.
+      const declared = declaredIdentityFor(
+        askedOfMember(form),
+        input,
+        identityFormId(form),
+        await loadGrid(this.formRepo.manager)
+      );
+      const account = input.userId
+        ? await this.pricingFacts.accountIdentity(input.userId, { anonymous: true })
+        : null;
+      this.logger.debug(
+        `[FORMS] anonymous submit: cursus read from the account (core-service), ` +
+          (declared ? 'rest declared' : 'nothing else asked')
+      );
+      return anonymousMemberSnapshot(declared, account);
     }
     if (guest || form.anonymous) {
       return declaredIdentityFor(
         askedDeclaredFields(form.guestFields),
         input,
         identityFormId(form),
-        await loadGrid(this.formRepo.manager),
-        predatesDeclaredFields(input.clientVersion)
+        await loadGrid(this.formRepo.manager)
       );
     }
     // Nothing is asked here, so the grid is never read: only a declared field the form did not ask is refused.
@@ -9035,24 +8989,16 @@ export class FormsService {
    * The page sends the account fields it displayed (`announcedFields`); a form whose join changed
    * since it loaded (an organiser ticked a box on a live form) is refused
    * `FORM_RESPONDENT_FIELDS_CHANGED` before anything is read or written, and the page reloads and
-   * keeps the answer. A build that sends nothing is humoured on a NAMED form ([LEGACY]); on an
-   * anonymous one it is never joined (`respondentIdentityFor`).
+   * keeps the answer. A submit that announces nothing announces no field: refused the same way when the
+   * form joins any.
    */
   private assertJoinAnnounced(form: Form, input: SubmitFormDto & SubmitClient): void {
     const joined = joinedAccountFields(form);
-    if (input.announcedFields === undefined) {
-      if (joined.length > 0 && !form.anonymous) {
-        this.logger.log(
-          '[LEGACY] a submit to a form joining account fields announces none (a build older than ' +
-            `${ANONYMOUS_CURSUS_JOIN_MIN_CLIENT_VERSION}): joined as before`
-        );
-      }
-      return;
-    }
-    if (announcedMatchesJoined(input.announcedFields, joined)) return;
+    const announced = input.announcedFields ?? [];
+    if (announcedMatchesJoined(announced, joined)) return;
     this.logger.log(
       '[FORMS] submit refused: the form joins other account fields than its page announced ' +
-        `(announced ${input.announcedFields.length}, joined ${joined.length})`
+        `(announced ${announced.length}, joined ${joined.length})`
     );
     throw formRefusal(
       FORM_RESPONDENT_FIELDS_CHANGED,
@@ -9393,14 +9339,6 @@ export class FormsService {
     // The promo and formation, status and campus columns (`respondent-identity.ts`): written when
     // the form joins or asks the field, or an answer carries it from when it did.
     const identityColumns = identityColumnsOf(form, submissions);
-    if (identityColumns.length > 0 && !labels.identity) {
-      // A store build older than the account fields sends no identity words: the organiser still
-      // gets the export, in the words that build's French would have sent.
-      this.logger.log(
-        `[LEGACY] export of ${formId.slice(0, 8)} without identity words (a build older than the ` +
-          'account fields): written in the default ones'
-      );
-    }
     // The campus words default to the GRID's labels (WP-D1b): a build that sends no word for a campus
     // (or no identity words at all) still gets the names an admin set, never a hard-coded list.
     const gridCampusWords =
@@ -9412,8 +9350,7 @@ export class FormsService {
     const identityWords =
       identityColumns.length > 0
         ? {
-            ...LEGACY_IDENTITY_EXPORT_LABELS,
-            ...labels.identity,
+            ...requireExportWord(labels.identity, 'identity', formId),
             campuses: { ...gridCampusWords, ...labels.identity?.campuses },
           }
         : undefined;
@@ -9481,16 +9418,12 @@ export class FormsService {
     }
     // The accounting columns (G-EXPORT): how it was paid and Lydia's request id, to reconcile the
     // sheet with the payment statement. A paid form only, and only when the client sent the words.
-    const accountingWords =
-      form.requiresPayment && labels.method && labels.reference
-        ? { method: labels.method, reference: labels.reference }
-        : null;
-    if (form.requiresPayment && !accountingWords) {
-      this.logger.debug(
-        `[LEGACY] export of ${formId.slice(0, 8)} without the accounting words (a build older than ` +
-          'the payment method and reference columns): both columns left out'
-      );
-    }
+    const accountingWords = form.requiresPayment
+      ? {
+          method: requireExportWord(labels.method, 'method', formId),
+          reference: requireExportWord(labels.reference, 'reference', formId),
+        }
+      : null;
     if (accountingWords) {
       headers.push({ header: accountingWords.method, key: 'method', width: 14 });
       headers.push({ header: accountingWords.reference, key: 'reference', width: 36 });
@@ -9500,16 +9433,15 @@ export class FormsService {
     const planColumns =
       form.requiresPayment &&
       (form.depositCents != null || submissions.some((s) => s.depositCents != null));
-    const planWords = planColumns && labels.deposit && labels.balanceLeft ? labels : null;
-    if (planColumns && !planWords) {
-      this.logger.debug(
-        `[LEGACY] export of ${formId.slice(0, 8)} without the deposit words (a build older than the ` +
-          'payment in two times): both columns left out'
-      );
-    }
+    const planWords = planColumns
+      ? {
+          deposit: requireExportWord(labels.deposit, 'deposit', formId),
+          balanceLeft: requireExportWord(labels.balanceLeft, 'balanceLeft', formId),
+        }
+      : null;
     if (planWords) {
-      headers.push({ header: planWords.deposit as string, key: 'deposit', width: 14 });
-      headers.push({ header: planWords.balanceLeft as string, key: 'balanceLeft', width: 14 });
+      headers.push({ header: planWords.deposit, key: 'deposit', width: 14 });
+      headers.push({ header: planWords.balanceLeft, key: 'balanceLeft', width: 14 });
     }
     // The seats of a party and the early-bird discount it got (G-SEATS, G-DATEPRICE; migration 255): written
     // when the form takes more than one seat per answer or sets an early bird, or an answer holds one from
@@ -9518,16 +9450,14 @@ export class FormsService {
       (form.maxSeatsPerAnswer ?? 1) > 1 || submissions.some((s) => (s.seats ?? 1) > 1);
     const earlyBirdColumn =
       form.earlyBirdPercent != null || submissions.some((s) => s.earlyBirdPercent != null);
-    const seatsWords = seatColumns && labels.seats ? labels.seats : null;
+    const seatsWords = seatColumns ? requireExportWord(labels.seats, 'seats', formId) : null;
     const seatNamesWords =
-      seatColumns && !form.anonymous && labels.seatNames ? labels.seatNames : null;
-    const earlyBirdWords = earlyBirdColumn && labels.earlyBird ? labels.earlyBird : null;
-    if ((seatColumns && !labels.seats) || (earlyBirdColumn && !labels.earlyBird)) {
-      this.logger.debug(
-        `[LEGACY] export of ${formId.slice(0, 8)} without the seat or early-bird words (a build older ` +
-          'than the seat columns): those columns left out'
-      );
-    }
+      seatColumns && !form.anonymous
+        ? requireExportWord(labels.seatNames, 'seatNames', formId)
+        : null;
+    const earlyBirdWords = earlyBirdColumn
+      ? requireExportWord(labels.earlyBird, 'earlyBird', formId)
+      : null;
     if (seatsWords) headers.push({ header: seatsWords, key: 'seats', width: 10 });
     if (seatNamesWords) headers.push({ header: seatNamesWords, key: 'seatNames', width: 30 });
     if (earlyBirdWords) headers.push({ header: earlyBirdWords, key: 'earlyBird', width: 14 });
@@ -9558,20 +9488,14 @@ export class FormsService {
           item.allowComment || submissions.some((s) => commentText(s.answers, item.id) !== '')
       )
       .map((item) => item.id);
-    // A store build older than the comment sends no word for the column: the organiser still gets
-    // the export, without it, rather than none at all (`docs/wiki/legacy-compatibility.md`).
-    const commentColumns = new Set<string>(labels.comment ? wantedCommentColumns : []);
-    if (wantedCommentColumns.length > 0 && !labels.comment) {
-      this.logger.debug(
-        `[LEGACY] export of ${formId.slice(0, 8)} without the comment word (a build older than the ` +
-          `choice comment): ${wantedCommentColumns.length} comment column(s) left out`
-      );
-    }
+    const commentColumns = new Set<string>(wantedCommentColumns);
+    const commentWord =
+      wantedCommentColumns.length > 0 ? requireExportWord(labels.comment, 'comment', formId) : '';
     questions.forEach((item) => {
       headers.push({ header: item.label, key: item.id, width: 30 });
       if (commentColumns.has(item.id)) {
         headers.push({
-          header: `${item.label} - ${labels.comment}`,
+          header: `${item.label} - ${commentWord}`,
           key: commentKey(item.id),
           width: 30,
         });

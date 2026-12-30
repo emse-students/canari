@@ -1,7 +1,6 @@
 {
   "exemptProperties": {
     "UpdatePosterProjectDto.layout": "the plain-object layout of builds up to 1.12.4, which sent it whenever the body fitted the WAF's 1000 leaves (a larger body is refused by the WAF itself, so an object here is at most 1000 leaves); the client of the next release always sends layoutText (one leaf); the bound is the edge WAF's (1000 leaves), not the server parser's, which has none for this property; removal on 2027-01-09 (plan target 1.12.6), the first stable after the client floor passes 1.12.5, dated in docs/wiki/legacy-compatibility.md",
-    "SubmitMinesweeperDto.moves": "legacy array of builds before 2026-12-09; removal dated in docs/wiki/legacy-compatibility.md",
     "SaveFormDraftDto.document": "the editor's autosave of a half-built form, a free document: it travels on the packed route PUT forms/:id/draft, bounded there in leaves, characters and depth (packed-routes.ts), and by the 15 MB body parser; its shape is judged as an edit body when the revision is published"
   },
   "over": {

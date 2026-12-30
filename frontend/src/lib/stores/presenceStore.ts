@@ -1,5 +1,4 @@
 import { get, writable } from 'svelte/store';
-import { serverPresencePost } from '$lib/stores/appVersionCheck.svelte';
 import { apiFetch } from '$lib/utils/apiFetch';
 import { gatewayUrl } from '$lib/utils/apiUrl';
 import { createPausableInterval } from '$lib/utils/backgroundPausableInterval';
@@ -180,11 +179,6 @@ export function presenceChunks(ids: readonly string[]): string[][] {
   return chunks;
 }
 
-/** Whether the legacy route has been announced this session: one line, never one per poll. */
-let legacyRouteAnnounced = false;
-/** Whether the current wait for `/api/version` has been announced: one line per wait. */
-let unknownRouteAnnounced = false;
-
 /**
  * Asks the gateway about `ids` and returns its map, or `null` when it gave no usable answer (each
  * cause logged here, where it is known).
@@ -192,18 +186,11 @@ let unknownRouteAnnounced = false;
  * THE IDS GO IN A POST BODY, never in the URL (2026-10-28): a query string is written to every
  * proxy's access log, which put the id of everybody a member watches in logs of a host this project
  * does not own, tripped a log scanner with its length, and outgrows a proxy's header buffer for a
- * long watchlist. `legacyGet` is the route of an estate whose gateway predates the POST (its
- * `/api/version` says `presencePost` is not served - a store build reaches phones before production
- * deploys); it goes when every estate serves the POST ([legacy-compatibility](docs/wiki/legacy-compatibility.md)).
+ * long watchlist.
  */
-async function fetchPresence(
-  ids: string[],
-  legacyGet: boolean
-): Promise<Record<string, boolean> | null> {
+async function fetchPresence(ids: string[]): Promise<Record<string, boolean> | null> {
   const url = `${gatewayUrl()}/api/presence`;
-  const res = legacyGet
-    ? await apiFetch(`${url}?users=${ids.join(',')}`)
-    : await apiFetch(url, { method: 'POST', body: JSON.stringify({ users: ids }) });
+  const res = await apiFetch(url, { method: 'POST', body: JSON.stringify({ users: ids }) });
   if (!res.ok) {
     if (res.status !== 401) console.warn(`Presence request failed with status ${res.status}.`);
     return null;
@@ -218,27 +205,11 @@ async function fetchPresence(
 
 async function pollPresence(): Promise<void> {
   const asked = Array.from(peerIdsToPoll);
-  const postServed = serverPresencePost();
-  if (postServed === null) {
-    // Not known is not "no": guessing the legacy route would put the ids back in a URL, and guessing
-    // the POST would be answered 405 by an older gateway. The next tick asks again.
-    if (!unknownRouteAnnounced) {
-      unknownRouteAnnounced = true;
-      Log.d('presence', `${asked.length} watched user(s) not asked: /api/version has not answered`);
-    }
-    return;
-  }
-  unknownRouteAnnounced = false;
-  if (!postServed && !legacyRouteAnnounced) {
-    legacyRouteAnnounced = true;
-    Log.d('presence', 'this estate predates POST /api/presence - asking with the legacy GET');
-  }
   try {
     const data: Record<string, boolean> = {};
-    // ONE request on the legacy route, as before it; up to the cap per request on the POST. Any
-    // request that gives no usable answer leaves the whole map as it was.
-    for (const ids of postServed ? presenceChunks(asked) : [asked]) {
-      const answer = await fetchPresence(ids, !postServed);
+    // Up to the cap per request. Any request that gives no usable answer leaves the whole map as it was.
+    for (const ids of presenceChunks(asked)) {
+      const answer = await fetchPresence(ids);
       if (answer === null) return;
       Object.assign(data, answer);
     }
@@ -295,8 +266,6 @@ export function resetPresenceForTests(): void {
   watchHolds.clear();
   cameOnlineListeners.clear();
   inFlight = null;
-  legacyRouteAnnounced = false;
-  unknownRouteAnnounced = false;
   presenceMap.set({});
   if (_destroyInterval) {
     _destroyInterval();

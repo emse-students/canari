@@ -129,8 +129,8 @@ check_ts() {
       typecheck) (cd "$svc" && bun run typecheck) ;;
       build) (cd "$svc" && bun run build) ;;
       # An EXPLICIT worker count: jest's default is cpus-1 as the kernel reports it, and a container
-      # on a big host reports the host's cores, not its own quota (a self-hosted runner: dozens of
-      # workers on ~7 GB, the run never ended). Three is what a 4-core hosted runner picks itself,
+      # on a big host reports the host's cores, not its own quota (a container with a
+      # small quota: dozens of workers on ~7 GB, the run never ended). Three is what a 4-core hosted runner picks itself,
       # so every machine runs the same shape.
       test) (cd "$svc" && node --run test -- --maxWorkers="${CI_JEST_WORKERS:-3}") ;;
       *) die "ts: unknown step $s" ;;

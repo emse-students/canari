@@ -47,6 +47,10 @@ const LABELS: ExportLabels = {
   statuses: { paid: 'Paye', pending_cash: 'Sur place', free: 'Gratuit' },
   // The guest marker column of the main sheet: these answers include a guest's.
   guest: 'Invite',
+  // The accounting columns of a paid form: the client always sends the words.
+  method: 'Moyen',
+  reference: 'Reference',
+  methods: { online: 'Lydia', cash: 'Sur place' },
   productGrid: GRID_WORDS,
 };
 

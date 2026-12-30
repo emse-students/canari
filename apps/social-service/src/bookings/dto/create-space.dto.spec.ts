@@ -1,7 +1,5 @@
 /**
- * `POST bookings/spaces` validates the first hours of the default column (WP-R1, D44) as it
- * validates `PUT resources/:id/availability`: the nested lines go through the same DTO, so a weekday
- * out of range is a 400 before the service runs, never the database's CHECK.
+ * `POST bookings/spaces` creates the space bare: the hours are set by `PUT resources/:id/availability`.
  */
 import { plainToInstance } from 'class-transformer';
 import { getMetadataStorage, validate } from 'class-validator';
@@ -12,36 +10,12 @@ const errorsOf = async (body: object) =>
   (await validate(plainToInstance(CreateSpaceDto, body))).map((e) => e.property);
 
 describe('CreateSpaceDto', () => {
-  it('accepts a space with no hours, and one with its first hours', async () => {
+  it('accepts a bare space and carries no hours: the whitelist drops `availability`', async () => {
     expect(await errorsOf({ name: 'Salle de musique' })).toEqual([]);
-    expect(
-      await errorsOf({
-        name: 'Salle de musique',
-        availability: {
-          lines: [{ weekday: 1, startTime: '08:00', endTime: '20:00' }],
-          exceptions: [{ fromDate: '2026-12-24', toDate: '2026-12-26' }],
-        },
-      })
-    ).toEqual([]);
-  });
-
-  it('refuses a malformed nested line or closure', async () => {
-    expect(
-      await errorsOf({
-        name: 'x',
-        availability: {
-          lines: [{ weekday: 9, startTime: '08:00', endTime: '09:00' }],
-          exceptions: [],
-        },
-      })
-    ).toEqual(['availability']);
-    expect(
-      await errorsOf({
-        name: 'x',
-        availability: { lines: [], exceptions: [{ fromDate: 'soon' }] },
-      })
-    ).toEqual(['availability']);
-    expect(await errorsOf({ name: 'x', availability: { lines: [] } })).toEqual(['availability']);
+    const declared = getMetadataStorage()
+      .getTargetValidationMetadatas(CreateSpaceDto, '', false, false)
+      .map((md) => md.propertyName);
+    expect(declared).not.toContain('availability');
   });
 
   it("takes a slot length in the wizard's range (15..120 min, whole), or null; nothing else", async () => {
@@ -53,30 +27,6 @@ describe('CreateSpaceDto', () => {
         'slotMinutes',
       ]);
     }
-  });
-
-  const hours = (n: number, closures = 0) => ({
-    lines: Array.from({ length: n }, () => ({ weekday: 1, startTime: '08:00', endTime: '09:00' })),
-    exceptions: Array.from({ length: closures }, () => ({
-      fromDate: '2026-12-24',
-      toDate: '2026-12-26',
-    })),
-  });
-
-  it('keeps the legacy hours bounded so the body fits the WAF leaf budget', async () => {
-    expect(
-      await errorsOf({
-        name: 'x',
-        availability: hours(200, 50),
-      })
-    ).toEqual([]);
-    expect(await errorsOf({ name: 'x', availability: hours(201) })).toEqual(['availability']);
-    expect(
-      await errorsOf({
-        name: 'x',
-        availability: hours(1, 51),
-      })
-    ).toEqual(['availability']);
   });
 
   it('carries no questions: the whitelist drops `items`, which belong to the PATCH', () => {

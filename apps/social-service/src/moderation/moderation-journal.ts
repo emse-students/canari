@@ -462,8 +462,6 @@ export interface JournalRow {
   /** The PERSON acted on - only for an act on a person (as the queue names a reported account). */
   targetUserId: string | null;
   targetUserName: string | null;
-  /** The reason as stored. LEGACY shape, kept for builds that draw it as text: [legacy-compatibility](docs/wiki/legacy-compatibility.md). */
-  reason: string | null;
   /** The same reason split ONCE by {@link splitReason}: a code of the reason list and the moderator's words. */
   reasonParts: { code: string | null; note: string | null } | null;
   createdAt: string;
@@ -485,6 +483,7 @@ export async function readJournal(
   // The viewer is bound only when the scope reads it: an unused parameter has no type to infer.
   const scope = viewer.isGlobalAdmin ? 'true' : journalVisibleSql('j', '$4::text');
   const rows: (Omit<JournalRow, 'createdAt' | 'reasonParts'> & {
+    reason: string | null;
     createdAt: Date;
   })[] = await db.query(
     `SELECT j.id, j.act, j."actedAs", j."targetKind", j."targetId", j."parentId",
@@ -509,9 +508,9 @@ export async function readJournal(
   logger.debug(
     `[JOURNAL] read by ${viewer.userId.slice(0, 8)} admin=${viewer.isGlobalAdmin}: ${rows.length} row(s)`
   );
-  return rows.map((r) => ({
+  return rows.map(({ reason, ...r }) => ({
     ...r,
-    reasonParts: r.reason ? splitReason(r.reason) : null,
+    reasonParts: reason ? splitReason(reason) : null,
     createdAt: new Date(r.createdAt).toISOString(),
   }));
 }
