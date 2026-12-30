@@ -118,7 +118,7 @@ describe('setupMessageHandler - a freeze stored by an earlier build', () => {
       .fn()
       .mockResolvedValue({ plaintext: new Uint8Array([1]), author: 'unsigned' });
     setupMessageHandler(deps as any);
-    // Written AFTER the setup, which removes it: the key is THERE while the frame is handled.
+    // The key is THERE while the frame is handled: nothing reads it.
     storeLegacyFreeze();
     const cb = mls.onMessage.mock.calls[0][0];
 
@@ -126,21 +126,6 @@ describe('setupMessageHandler - a freeze stored by an earlier build', () => {
 
     expect(acked).toBe(true);
     expect(deps.addMessageToChat).toHaveBeenCalled();
-  });
-
-  it('removes the stale list at session setup, and says so once', () => {
-    storeLegacyFreeze();
-    const deps = baseDeps();
-    setupMessageHandler(deps as any);
-
-    expect(localStorage.getItem('canari_admission_frozen')).toBeNull();
-    expect(deps.log).toHaveBeenCalledWith(
-      expect.stringContaining('a freeze list left by an earlier build was removed')
-    );
-
-    (deps.log as any).mockClear();
-    setupMessageHandler(deps as any);
-    expect((deps.log as any).mock.calls.flat().join(' ')).not.toContain('freeze list');
   });
 
   it('climbs the epoch-gap ladder instead of acknowledging the frame away', async () => {
@@ -151,7 +136,7 @@ describe('setupMessageHandler - a freeze stored by an earlier build', () => {
       .fn()
       .mockRejectedValue(new Error('Process error: epoch gap [msg_epoch=5, group_epoch=4]'));
     setupMessageHandler(deps as any);
-    // Written AFTER the setup, which removes it: the key is THERE while the frame is handled.
+    // The key is THERE while the frame is handled: nothing reads it.
     storeLegacyFreeze();
     (deps.log as any).mockClear();
     const cb = mls.onMessage.mock.calls[0][0];

@@ -130,6 +130,9 @@ export function issuedGeneratorVersion(requested: number | undefined): Generator
   return LATEST_GENERATOR_VERSION;
 }
 
+/** A submit once the controller has unpacked the log: what the service verifies. */
+export type VerifiedSubmit = Omit<SubmitMinesweeperDto, 'packedMoves'>;
+
 @Injectable()
 export class MinesweeperService {
   private readonly logger = new Logger(MinesweeperService.name);
@@ -342,7 +345,7 @@ export class MinesweeperService {
    * (a label a later start or the clock gives it: it refuses nothing); only `rejected` and
    * `submitted` are final.
    */
-  async submit(userId: string, challengeId: string, dto: SubmitMinesweeperDto) {
+  async submit(userId: string, challengeId: string, dto: VerifiedSubmit) {
     await this.assertNotBanned(userId);
     const challenge = await this.challenges.findOne({ where: { id: challengeId } });
     if (!challenge)
@@ -639,7 +642,7 @@ export class MinesweeperService {
   private async answerResubmit(
     userId: string,
     challenge: MinesweeperChallenge,
-    dto: SubmitMinesweeperDto
+    dto: VerifiedSubmit
   ) {
     const score = await this.scores.findOne({ where: { challengeId: challenge.id, userId } });
     if (!score) return null;

@@ -108,7 +108,7 @@ export class LocksController {
   @Delete('mls/add-lock')
   /**
    * Releases the group's add-lock if it is still the acquisition `token` names. A body with no
-   * token (a client that predates it) takes the LEGACY owner-only release (`utils/add-lock.ts`).
+   * token is a 400 (every build the floor admits sends it).
    * `owed: true` marks a release the client owed from an earlier acquisition (logged only).
    */
   async releaseAddLock(
@@ -118,7 +118,7 @@ export class LocksController {
     const userId = sanitizeQueryValue(userIdRaw ?? '', 'x-user-id');
     const groupId = sanitizeQueryValue(body.groupId, 'groupId');
     const deviceId = sanitizeQueryValue(body.deviceId, 'deviceId');
-    const token = body.token ? sanitizeQueryValue(body.token, 'token') : undefined;
+    const token = sanitizeQueryValue(body.token ?? '', 'token');
     const released = await releaseAddLock(
       this.redis,
       this.logger,

@@ -10,7 +10,7 @@
  *   the same PIN, `mismatch` for another), and the row holds the registered one;
  * - a creation whose placeholder a reset replaced between its read and its write (a new salt):
  *   `stale-salt`, never `registered` on a row whose salt it did not derive from;
- * - the legacy path (no intent, no salt, no row): two inserts racing, decided by the returned row,
+ * - the legacy path (no salt, no row): two inserts racing, decided by the returned row,
  *   and an insert meeting a placeholder minted meanwhile, which it must not fill;
  * - an unlock on an account with no PIN: `not-set`, nothing stored;
  * - a PIN from before salts (`salt IS NULL`): `pin-salt` salts it IN PLACE and the account still
@@ -61,9 +61,9 @@ maybe('the first PIN of an account (PostgreSQL)', () => {
   const placeholder = (userId: string) => controller.getPinSalt(userId, userId);
   const create = (userId: string, verifier: string, salt: string) =>
     controller.checkPinVerifier({ userId, verifier, salt, intent: 'create' }, userId);
-  /** A client from before the intent and the salt: no row read, an INSERT. */
+  /** A client that sends no salt (from before salts): no row read, an INSERT. */
   const legacyCreate = (userId: string, verifier: string) =>
-    controller.checkPinVerifier({ userId, verifier }, userId);
+    controller.checkPinVerifier({ userId, verifier, intent: 'create' }, userId);
   /** What a "forgot PIN" reset does to the row: deletes it (`pin-salt` then mints a new one). */
   const resetRow = (userId: string) => q(`DELETE FROM pin_verifier WHERE "userId" = $1`, [userId]);
 

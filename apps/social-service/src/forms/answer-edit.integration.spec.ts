@@ -48,6 +48,7 @@ const ASSO = '00000000-0000-4000-8000-0000000000e1';
 const ARCHIVED_ASSO = '00000000-0000-4000-8000-0000000000e2';
 const OWNER = 'o'.repeat(64);
 const ALICE = 'a'.repeat(64);
+const ANNOUNCED = ['lastName', 'firstName']; // the join a default form makes, as its page announces it
 const BOB = 'b'.repeat(64);
 const CAROL = 'c'.repeat(64);
 
@@ -305,6 +306,7 @@ maybe('a respondent changes their own answer, against PostgreSQL (migration 166)
   it('keeps a question locked on a row priced with its supplement, after the supplement is removed', async () => {
     const formId = await makeForm();
     const sent: any = await service.submit(formId, {
+      announcedFields: ANNOUNCED,
       userId: ALICE,
       paymentMethod: 'cash',
       answers: { 'q-name': 'Avant', 'q-meal': 'm-yes' },
@@ -347,6 +349,7 @@ maybe('a respondent changes their own answer, against PostgreSQL (migration 166)
   it("snapshots the joined names at submit and keeps them through the respondent's edit", async () => {
     const formId = await makeForm({ requiresPayment: false, allowCashPayment: false });
     const sent: any = await service.submit(formId, {
+      announcedFields: ANNOUNCED,
       userId: ALICE,
       answers: { 'q-name': 'Les Bleus', 'q-meal': 'm-none' },
     } as any);
@@ -365,6 +368,7 @@ maybe('a respondent changes their own answer, against PostgreSQL (migration 166)
   it('changes a free answer IN PLACE: one row, the date set, the single-answer guard intact', async () => {
     const formId = await makeForm({ requiresPayment: false, allowCashPayment: false });
     const sent: any = await service.submit(formId, {
+      announcedFields: ANNOUNCED,
       userId: ALICE,
       answers: { 'q-name': 'Les Bleus', 'q-meal': 'm-none' },
     } as any);
@@ -389,6 +393,7 @@ maybe('a respondent changes their own answer, against PostgreSQL (migration 166)
       (
         await refusal(
           service.submit(formId, {
+            announcedFields: ANNOUNCED,
             userId: ALICE,
             answers: { 'q-name': 'x', 'q-meal': 'm-none' },
           } as any)
@@ -405,6 +410,7 @@ maybe('a respondent changes their own answer, against PostgreSQL (migration 166)
     // "Effacer ma reponse" on the fill page sends the edit WITHOUT the question's key.
     const formId = await makeForm({ requiresPayment: false, allowCashPayment: false });
     const sent: any = await service.submit(formId, {
+      announcedFields: ANNOUNCED,
       userId: ALICE,
       answers: { 'q-name': 'Les Bleus', 'q-meal': 'm-none', 'q-size': 's-l', 'q-why': 'taille' },
     } as any);
@@ -426,6 +432,7 @@ maybe('a respondent changes their own answer, against PostgreSQL (migration 166)
     ];
     const formId = await makeForm({ requiresPayment: false, allowCashPayment: false, items });
     const sent: any = await service.submit(formId, {
+      announcedFields: ANNOUNCED,
       userId: ALICE,
       answers: { 'q-name': 'Ada', 'q-age': 'vingt' },
     } as any);
@@ -459,6 +466,7 @@ maybe('a respondent changes their own answer, against PostgreSQL (migration 166)
   it('refuses a locked price question after payment, and changes the rest without touching the money', async () => {
     const formId = await makeForm();
     const sent: any = await service.submit(formId, {
+      announcedFields: ANNOUNCED,
       userId: ALICE,
       answers: { 'q-name': 'Equipe A', 'q-meal': 'm-yes' },
     } as any);
@@ -495,6 +503,7 @@ maybe('a respondent changes their own answer, against PostgreSQL (migration 166)
   it('locks the price question of a cash answer waiting for its money too', async () => {
     const formId = await makeForm();
     const sent: any = await service.submit(formId, {
+      announcedFields: ANNOUNCED,
       userId: ALICE,
       paymentMethod: 'cash',
       answers: { 'q-name': 'Cash', 'q-meal': 'm-yes' },
@@ -519,6 +528,7 @@ maybe('a respondent changes their own answer, against PostgreSQL (migration 166)
       maxSubmissions: 1,
     });
     const sent: any = await service.submit(formId, {
+      announcedFields: ANNOUNCED,
       userId: ALICE,
       answers: { 'q-name': 'Seule', 'q-meal': 'm-none', 'q-size': 's-m' },
     } as any);
@@ -555,6 +565,7 @@ maybe('a respondent changes their own answer, against PostgreSQL (migration 166)
   it('drops an answer its condition now hides, as at submit', async () => {
     const formId = await makeForm({ requiresPayment: false, allowCashPayment: false });
     const sent: any = await service.submit(formId, {
+      announcedFields: ANNOUNCED,
       userId: ALICE,
       answers: { 'q-name': 'N', 'q-meal': 'm-none', 'q-size': 's-l', 'q-why': 'Grand' },
     } as any);
@@ -574,6 +585,7 @@ maybe('a respondent changes their own answer, against PostgreSQL (migration 166)
   it('refuses an edit once the form is closed, and offers none', async () => {
     const formId = await makeForm({ requiresPayment: false, allowCashPayment: false });
     const sent: any = await service.submit(formId, {
+      announcedFields: ANNOUNCED,
       userId: ALICE,
       answers: { 'q-name': 'N', 'q-meal': 'm-none' },
     } as any);
@@ -594,6 +606,7 @@ maybe('a respondent changes their own answer, against PostgreSQL (migration 166)
       anonymous: true,
     });
     await service.submit(formId, {
+      announcedFields: [],
       userId: ALICE,
       answers: { 'q-name': 'N', 'q-meal': 'm-none' },
     } as any);
@@ -611,6 +624,7 @@ maybe('a respondent changes their own answer, against PostgreSQL (migration 166)
 
     const off = await makeForm({ requiresPayment: false, allowAnswerEdit: false });
     const sent: any = await service.submit(off, {
+      announcedFields: ANNOUNCED,
       userId: ALICE,
       answers: { 'q-name': 'N', 'q-meal': 'm-none' },
     } as any);
@@ -637,6 +651,7 @@ maybe('a respondent changes their own answer, against PostgreSQL (migration 166)
   it("answers another person's answer exactly as an absent one (404)", async () => {
     const formId = await makeForm({ requiresPayment: false, allowCashPayment: false });
     const sent: any = await service.submit(formId, {
+      announcedFields: ANNOUNCED,
       userId: ALICE,
       answers: { 'q-name': 'A', 'q-meal': 'm-none' },
     } as any);
@@ -656,6 +671,7 @@ maybe('a respondent changes their own answer, against PostgreSQL (migration 166)
     // modifier". A cash answer waiting for its money: the meal supplement fixed its price.
     const formId = await makeForm({ allowAnswerEdit: false });
     const sent: any = await service.submit(formId, {
+      announcedFields: ANNOUNCED,
       userId: ALICE,
       paymentMethod: 'cash',
       answers: { 'q-name': 'Mine', 'q-meal': 'm-yes' },
@@ -688,6 +704,7 @@ maybe('a respondent changes their own answer, against PostgreSQL (migration 166)
     });
     for (const name of ['Un', 'Deux']) {
       await service.submit(formId, {
+        announcedFields: ANNOUNCED,
         userId: ALICE,
         answers: { 'q-name': name, 'q-meal': 'm-none' },
       } as any);
@@ -705,6 +722,7 @@ maybe('a respondent changes their own answer, against PostgreSQL (migration 166)
       anonymous: true,
     });
     await service.submit(anon, {
+      announcedFields: [],
       userId: ALICE,
       answers: { 'q-name': 'Secret', 'q-meal': 'm-none' },
     } as any);
@@ -716,6 +734,7 @@ maybe('a respondent changes their own answer, against PostgreSQL (migration 166)
   it('refuses an answer that is no longer one (cancelled)', async () => {
     const formId = await makeForm();
     const sent: any = await service.submit(formId, {
+      announcedFields: ANNOUNCED,
       userId: ALICE,
       paymentMethod: 'cash',
       answers: { 'q-name': 'A', 'q-meal': 'm-yes' },
@@ -733,10 +752,12 @@ maybe('a respondent changes their own answer, against PostgreSQL (migration 166)
       allowMultipleSubmissions: true,
     });
     const first: any = await service.submit(formId, {
+      announcedFields: ANNOUNCED,
       userId: ALICE,
       answers: { 'q-name': 'Un', 'q-meal': 'm-none' },
     } as any);
     const second: any = await service.submit(formId, {
+      announcedFields: ANNOUNCED,
       userId: ALICE,
       answers: { 'q-name': 'Deux', 'q-meal': 'm-none' },
     } as any);
@@ -760,6 +781,7 @@ maybe('a respondent changes their own answer, against PostgreSQL (migration 166)
     const OLD = '11111111-1111-4111-8111-111111111111';
     const NEW = '22222222-2222-4222-8222-222222222222';
     const sent: any = await service.submit(formId, {
+      announcedFields: ANNOUNCED,
       userId: ALICE,
       answers: { 'q-name': 'A', 'q-cv': OLD },
     } as any);
@@ -774,6 +796,7 @@ maybe('a respondent changes their own answer, against PostgreSQL (migration 166)
   it('an edit queued behind a cash validation holding the row: both writes land, in that order', async () => {
     const formId = await makeForm();
     const sent: any = await service.submit(formId, {
+      announcedFields: ANNOUNCED,
       userId: ALICE,
       paymentMethod: 'cash',
       answers: { 'q-name': 'Avant', 'q-meal': 'm-yes' },
@@ -833,6 +856,7 @@ maybe('a respondent changes their own answer, against PostgreSQL (migration 166)
     for (let round = 0; round < 5; round += 1) {
       const formId = await makeForm();
       const sent: any = await service.submit(formId, {
+        announcedFields: ANNOUNCED,
         userId: ALICE,
         paymentMethod: 'cash',
         answers: { 'q-name': `Avant ${round}`, 'q-meal': 'm-yes' },
@@ -865,12 +889,14 @@ maybe('a respondent changes their own answer, against PostgreSQL (migration 166)
     });
     // Before the archive: ALICE's online answer is waiting for its money, BOB answered for free.
     const pending: any = await service.submit(paidForm, {
+      announcedFields: ANNOUNCED,
       userId: ALICE,
       answers: { 'q-name': 'Equipe A', 'q-meal': 'm-yes' },
     } as any);
     const requestOfAlice = String(9000 + issued);
     expect((await row(pending.submissionId)).paymentStatus).toBe('pending');
     const free: any = await service.submit(freeForm, {
+      announcedFields: ANNOUNCED,
       userId: BOB,
       answers: { 'q-name': 'Les Bleus', 'q-meal': 'm-none' },
     } as any);
@@ -892,6 +918,7 @@ maybe('a respondent changes their own answer, against PostgreSQL (migration 166)
       expect(
         await refusal(
           service.submit(paidForm, {
+            announcedFields: ANNOUNCED,
             userId: BOB,
             answers: { 'q-name': 'Equipe B', 'q-meal': 'm-yes' },
           } as any)
@@ -944,6 +971,7 @@ maybe('a respondent changes their own answer, against PostgreSQL (migration 166)
       expect(
         await refusal(
           service.submit(formId, {
+            announcedFields: ANNOUNCED,
             userId: CAROL,
             answers: { 'q-name': 'Tard', 'q-meal': 'm-none' },
           } as any)

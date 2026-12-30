@@ -1343,7 +1343,7 @@ ugly, and then asked for the IGTV shape instead of a filter. C7 still holds: no 
    member on another campus never saw that member's reels here, nor a reel a followed person
    reposted (WP-F6). **What the client sends:** installed clients (up to 1.6.x) send `kind=reel`
    with no `feed`; the server reads that shape as `feed=reels`
-   ([legacy-compatibility](../../legacy-compatibility.md#no-date-yet---kindreel-on-feedall-read-as-the-canareels-viewer-list-2026-11-03)).
+   ([legacy-compatibility](../../legacy-compatibility.md#the-sweep-of-2026-12-29-nothing-written-for-an-app-older-than-1124-stays-owner-2026-12-29)).
    **RANKED SINCE 1.6.9 (owner, 2026-11-10): no tabs in the viewer** (there were none to remove), the
    same set, ordered by the SAME score as Pour toi (`forYouScoreSql`, no bands, no suggestion) and
    paged by the same snapshot (`asOf`, `feedPosition`): the 1.6.9 client sends `feed=reels&ranked=true`

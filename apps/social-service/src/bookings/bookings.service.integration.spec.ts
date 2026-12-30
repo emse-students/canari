@@ -2421,16 +2421,13 @@ maybe('BookingsService against PostgreSQL (WP-B3)', () => {
         ]);
       });
 
-      it('writes the first hours in the same call, and the space is bookable at once', async () => {
-        const created = await organiser.create(
-          {
-            name: 'Atelier',
-            timeZone: 'UTC',
-            availability: availability(EVERY_DAY, [
-              { fromDate: '2026-12-24', toDate: '2026-12-26' },
-            ]),
-          } as never,
-          as(ALICE)
+      it('writes the hours the second call sets, and the space is bookable at once', async () => {
+        const created = await organiser.create({ name: 'Atelier', timeZone: 'UTC' }, as(ALICE));
+        await organiser.setAvailability(
+          created.resourceId,
+          availability(EVERY_DAY, [{ fromDate: '2026-12-24', toDate: '2026-12-26' }]),
+          as(ALICE),
+          NOW
         );
         const view = await organiser.managedSpaceView(created.id, as(ALICE));
         expect(view.resources[0].lines).toHaveLength(7);
@@ -2450,37 +2447,6 @@ maybe('BookingsService against PostgreSQL (WP-B3)', () => {
             NOW
           )
         ).resolves.toEqual(expect.objectContaining({ id: expect.any(String) }));
-      });
-
-      it('refuses a malformed line before writing anything', async () => {
-        expect(
-          await refusal(
-            organiser.create(
-              {
-                name: 'Malformed',
-                availability: availability([{ weekday: 1, startTime: '10:00', endTime: '09:00' }]),
-              } as never,
-              as(ALICE)
-            )
-          )
-        ).toEqual({ code: 'line-order' });
-        expect(await ds.getRepository(BookingSpace).countBy({ name: 'Malformed' })).toBe(0);
-      });
-
-      it('leaves NO space when a write of the column fails inside the transaction', async () => {
-        // A weekday the DTO would refuse reaches the database's own CHECK here (the service is
-        // called directly): the space and its column were already written, and must roll back.
-        await expect(
-          organiser.create(
-            {
-              name: 'Half made',
-              availability: availability([{ weekday: 9, startTime: '08:00', endTime: '09:00' }]),
-            } as never,
-            as(ALICE)
-          )
-        ).rejects.toThrow(/booking_availability_rules_weekday/);
-        expect(await ds.getRepository(BookingSpace).countBy({ name: 'Half made' })).toBe(0);
-        expect(await ds.getRepository(BookingResource).countBy({ name: 'Half made' })).toBe(0);
       });
 
       it('renames the hidden column with its space, and nothing the organiser named', async () => {

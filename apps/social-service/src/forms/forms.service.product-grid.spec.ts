@@ -404,7 +404,7 @@ describe('FormsService - product grid: what a page is told', () => {
   it('a member is told the prices of THEIR category only', async () => {
     const { service } = makeService({ facts: COTISANT });
     const check = await service.hasSubmission('f1', 'u1');
-    expect(check.productGridPrices).toEqual({
+    expect(check.cursusSlices[0].productGridPrices).toEqual({
       'q-grid': { tierId: 'cotisant', tierLabel: 'Cotisant', prices: { '*': 2500 } },
     });
   });
@@ -415,7 +415,7 @@ describe('FormsService - product grid: what a page is told', () => {
     expect(view.items[0].productGrid.pricing).toEqual({ mode: 'single' });
     expect(view.items[0].productGrid.closedCells).toEqual(['noir:xs']);
     expect(JSON.stringify(view.items)).not.toContain('2500');
-    expect(view.productGridPrices['q-grid']).toEqual({
+    expect(view.cursusSlices[0].productGridPrices['q-grid']).toEqual({
       tierId: '_others',
       tierLabel: null,
       prices: { '*': 3000 },
@@ -813,9 +813,6 @@ describe('FormsService - two cursus (D32)', () => {
       '_others',
       'p26',
     ]);
-    // [LEGACY] a page older than D32 reads the first slice, as it did when there was one cursus.
-    expect(check.pricing).toEqual(check.cursusSlices[0].pricing);
-    expect(check.productGridPrices).toEqual(check.cursusSlices[0].productGridPrices);
   });
 
   it('is open while ANY cursus has an available combination', async () => {

@@ -35,6 +35,7 @@
  *   bun .github/scripts/smoke-login.mjs
  */
 import { appendFileSync } from 'node:fs';
+import { createHash, randomBytes } from 'node:crypto';
 
 /** The scopes the web client asks for (`startOidcLogin` in `frontend/src/lib/stores/auth.ts`). */
 const SCOPE = 'openid profile promo name formation';
@@ -300,8 +301,13 @@ export async function smokeLogin(o) {
     return res;
   };
 
+  // PKCE (S256), as the app's own login does: core-service refuses a callback with no verifier.
+  const codeVerifier = randomBytes(32).toString('base64url');
+  const codeChallenge = createHash('sha256').update(codeVerifier).digest('base64url');
   const authorizePath = `/application/o/authorize/?${new URLSearchParams({
     client_id: clientId,
+    code_challenge: codeChallenge,
+    code_challenge_method: 'S256',
     redirect_uri: redirectUri,
     response_type: 'code',
     scope: SCOPE,
@@ -430,7 +436,7 @@ export async function smokeLogin(o) {
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ code, redirect_uri: redirectUri }),
+      body: JSON.stringify({ code, redirect_uri: redirectUri, code_verifier: codeVerifier }),
     },
     30_000
   );
