@@ -121,6 +121,7 @@ static void CanariSetupFirebaseIfAvailable(void) {
 
 static void CanariPublishSafeAreaInsets(void);
 static void CanariPublishDynamicType(void);
+static void CanariPublishReduceTransparency(void);
 static void CanariPublishForeground(NSString *_Nullable opening);
 static void CanariPublishActive(void);
 
@@ -1705,6 +1706,7 @@ static void CanariRegisterCallPageHandlers(NSString *where) {
     CanariObserveDeviceVolume();
     CanariPublishSafeAreaInsets();
     CanariPublishDynamicType();
+    CanariPublishReduceTransparency();
     CanariPublishForeground(nil);
     CanariPublishActive();
   }
@@ -1725,6 +1727,7 @@ static void CanariEnsureLoadObserver(WKWebView *webView, NSString *where) {
   if (!webView.isLoading) {
     CanariPublishSafeAreaInsets();
     CanariPublishDynamicType();
+    CanariPublishReduceTransparency();
     CanariPublishForeground(nil);
     CanariPublishActive();
   }
@@ -1958,6 +1961,39 @@ static void CanariPublishDynamicType(void) {
     published = bodyPt;
     NSLog(@"[CanariIOS] Dynamic Type body published to the page: %.1f pt (%@)", bodyPt,
           [UIApplication sharedApplication].preferredContentSizeCategory);
+  }
+}
+
+/// THE REDUCE TRANSPARENCY OPTION, for the decorated backdrops (docs/wiki/frontend/section-backdrops.md).
+/// iOS WebKit exposes no `prefers-reduced-transparency`, so UIKit's reduce-transparency flag is
+/// carried to the page: `window.__canariReduceTransparency` and a `canari:reduce-transparency` event
+/// (`detail {enabled}`), read by `backdropStore.svelte.ts`. Sent on the change itself, at every
+/// activation (a change made while suspended) and after every page load, like Dynamic Type above.
+static void CanariPublishReduceTransparency(void) {
+  static int published = -1;
+  WKWebView *webView = CanariFindWebView();
+  if (webView == nil) {
+    return;  // the page load publishes it
+  }
+  BOOL enabled = UIAccessibilityIsReduceTransparencyEnabled();
+  NSString *flag = enabled ? @"true" : @"false";
+  NSString *js = [NSString
+      stringWithFormat:@"window.__canariReduceTransparency=%@;"
+                        "window.dispatchEvent(new CustomEvent('canari:reduce-transparency',{detail:{enabled:%@}}));",
+                       flag, flag];
+  [webView evaluateJavaScript:js
+            completionHandler:^(__unused id result, NSError *error) {
+              if (error != nil) {
+                NSLog(@"[CanariIOS] ERROR reduce transparency not delivered to the page: %@", CanariErrorReason(error));
+              }
+            }];
+  if ((int)enabled != published) {
+    published = (int)enabled;
+    if (enabled) {
+      NSLog(@"[CanariIOS] Reduce Transparency published to the page: enabled");
+    } else {
+      NSLog(@"[CanariIOS] Reduce Transparency published to the page: disabled");
+    }
   }
 }
 
@@ -2300,6 +2336,7 @@ static void CanariOnDidBecomeActive(__unused NSNotification *note) {
   CanariApplyWebViewTransparency();
   CanariObserveDocumentScrollRange();
   CanariObserveTheme();
+  CanariPublishReduceTransparency();
   CanariObserveDeviceVolume();
   CanariObserveOrientation();
   CanariObserveCamera();
@@ -2719,6 +2756,12 @@ void canari_ios_bootstrap(void) {
                    queue:[NSOperationQueue mainQueue]
               usingBlock:^(__unused NSNotification *note) {
                 CanariPublishDynamicType();
+              }];
+  [nc addObserverForName:UIAccessibilityReduceTransparencyStatusDidChangeNotification
+                  object:nil
+                   queue:[NSOperationQueue mainQueue]
+              usingBlock:^(__unused NSNotification *note) {
+                CanariPublishReduceTransparency();
               }];
   CanariRequestNotificationPermission();
   CanariSetupFirebaseIfAvailable();
