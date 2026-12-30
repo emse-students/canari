@@ -85,7 +85,7 @@ measured backfill.
 
 ### A group picture set by a client older than the sealed pictures stays public (2026-12-30, removal at the floor carrying the reader)
 
-A group picture is encrypted from `1.12.6` ([sealed group pictures](protocols/sealed-group-pictures.md)). Floor `1.12.4` clients cannot open one, so a group whose picture predates the change, or was set by an older client (`imageSealed` false), keeps being served on the public route with the public pin, and an older client's public write is still accepted. **Removal:** once `minClientVersion` passes the release carrying the reader, delete the public setter branch (`setGroupImage` without `sealed`), keep serving existing public pictures until each group re-sets its picture, and drop the `imageSealed` column only after no public picture remains. Not to be done early.
+A group picture is encrypted from `1.12.6` ([sealed group pictures](protocols/sealed-group-pictures.md)); floor `1.12.4` cannot open one. A picture an older client set (`imageSealed` false) stays served publicly, and its public write is still accepted. **Removal:** once `minClientVersion` passes the release carrying the reader, delete the public setter branch (`setGroupImage` without `sealed`), serve existing public pictures until each group re-sets its own, then drop `imageSealed`. Not early.
 
 ### The feed address forwards a search link to `/search` (2026-12-08)
 
