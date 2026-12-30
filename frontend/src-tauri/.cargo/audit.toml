@@ -40,4 +40,13 @@ ignore = [
   # manager" until restart. Lifted by a tauri-plugin-opener / tauri-plugin-notification on zbus 6;
   # the retirement step of code-analysis.yml fails when it is not reported.
   "RUSTSEC-2026-0724",
+  # zbus (RUSTSEC-2026-0740) and zvariant (RUSTSEC-2026-0741), 2026-12-29: one D-Bus message can cut the
+  # program off from the bus or use up its memory. The 5.x copies are upgraded to the fixed 5.19.2 and
+  # 5.15.2; what is left is the 4.x copy (zbus 4.4.0, zvariant 4.2.0), which no 4.x release fixes. It
+  # comes in only through keyring 3.6.3 (secret-service), used by the vendored tauri-plugin-keystore on
+  # the Linux desktop build. Same local trust boundary as RUSTSEC-2026-0724: the user's own session bus;
+  # the worst case is the keystore call failing until restart. Lifted by a keyring on zbus 5; the
+  # retirement step of code-analysis.yml fails when it is not reported.
+  "RUSTSEC-2026-0740",
+  "RUSTSEC-2026-0741",
 ]
