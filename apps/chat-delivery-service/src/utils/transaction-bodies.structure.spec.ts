@@ -38,9 +38,7 @@ function bodyFrom(source: string, open: number): string {
 }
 
 /** Every `X.transaction(async (param) => { ... })` of a source: its parameter and its body. */
-export function transactionBodies(
-  source: string
-): Array<{ param: string; body: string; line: number }> {
+function transactionBodies(source: string): Array<{ param: string; body: string; line: number }> {
   const found: Array<{ param: string; body: string; line: number }> = [];
   const re = /\.transaction\(\s*(?:async\s*)?\(?\s*(\w+)\s*(?::[^)=]+)?\)?\s*=>\s*\{/g;
   let m: RegExpExecArray | null;
@@ -56,7 +54,7 @@ export function transactionBodies(
 }
 
 /** What a body reaches for that is not its own manager: a repository, the data source, an outer manager. */
-export function outerReaches(param: string, body: string): string[] {
+function outerReaches(param: string, body: string): string[] {
   const reaches = new Set<string>();
   for (const m of body.matchAll(/this\.(\w*[Rr]epo\w*|dataSource|manager|connection)\b/g)) {
     reaches.add(`this.${m[1]}`);
