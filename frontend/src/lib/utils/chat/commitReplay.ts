@@ -102,7 +102,7 @@ export async function attemptCommitReplay(
       await mlsService.processIncomingMessage(groupId, bytes);
       // AFTER the await, so only a commit that really applied is claimed: a throw consumes nothing,
       // and claiming it would tell every later reader "already read" about a frame nobody has read.
-      noteFrameConsumed(userId, groupId, bytes);
+      noteFrameConsumed(userId, groupId, bytes, 'the commit replay');
       applied++;
     } catch (e) {
       log(`[GAP] replay stopped at epoch ${c.baseEpoch}: ${String(e).slice(0, 80)}`);

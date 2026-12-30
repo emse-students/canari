@@ -77,7 +77,11 @@ describe('the frame-consumption seam', () => {
     // pass on the strength of some other file in the same list.
     const commitReplay = readSource(`${LIB}/utils/chat/commitReplay.ts`);
     const handler = readSource(`${LIB}/mls-client/messagePipeline/setupMessageHandler.ts`);
-    expect(commitReplay).toMatch(/noteFrameConsumed\(userId, groupId, bytes\)/);
-    expect(handler).toMatch(/noteFrameConsumed\(userId, joinedGroupId, msg\.content\)/);
+    expect(commitReplay).toMatch(
+      /noteFrameConsumed\(userId, groupId, bytes, 'the commit replay'\)/
+    );
+    expect(handler).toMatch(
+      /noteFrameConsumed\(\s*userId,\s*joinedGroupId,\s*msg\.content,\s*'the buffer replayed after a Welcome'\s*\)/
+    );
   });
 });

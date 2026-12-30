@@ -51,6 +51,7 @@ vi.mock('$lib/utils/chat/historyReconcile', () => ({
 import { setupMessageHandler } from './setupMessageHandler';
 import { raiseReconcile as reconcileGroup } from '$lib/utils/chat/historyReconcile';
 import { requestReAdd } from '$lib/utils/chat/recovery';
+import { noteGroupTreeChanged } from '$lib/utils/chat/groupTreeMembers';
 import { frameFingerprint } from '../inboundFrameLedger';
 import {
   hasHistoryFrameBeenConsumed,
@@ -304,26 +305,157 @@ describe('a frame from an epoch whose secrets are gone', () => {
     expect(vi.mocked(reconcileGroup)).not.toHaveBeenCalled();
   });
 
-  it('shares ONE windows read between a burst of past-epoch frames, and reads again after it settles', async () => {
-    const deps = withWindows([{ from: 0, until: 5000 }]);
-    const withheld = (deps.mlsService as never as { getGroupWithheld: ReturnType<typeof vi.fn> })
-      .getGroupWithheld;
+  /**
+   * THE DRAIN APPLIES FRAMES ONE BY ONE, so nothing is ever in flight together: sharing a read only
+   * while it is in flight (the previous design, tested with Promise.all) shared nothing in the real
+   * drain, and every past-epoch frame paid its own request (~80% of a 378 s catch-up). The read is
+   * kept for the lifetime of the drain's window, SEQUENTIALLY as the drain applies it.
+   */
+  const handlerOf = (deps: ReturnType<typeof baseDeps>) => {
     setupMessageHandler(deps as never);
-    const onMsg = (deps.mlsService as never as { onMessage: { mock: { calls: unknown[][] } } })
-      .onMessage.mock.calls[0][0] as (...a: unknown[]) => Promise<boolean>;
-    const frame = (n: number) =>
-      onMsg('peer-user', new Uint8Array([n]), groupId, false, undefined, false, {
-        queuedCreatedAt: 4000,
-      });
+    const svc = deps.mlsService as never as {
+      onMessage: { mock: { calls: unknown[][] } };
+      addBulkIngestObserver: { mock: { calls: unknown[][] } };
+    };
+    const onMsg = svc.onMessage.mock.calls[0][0] as (...a: unknown[]) => Promise<boolean>;
+    const observers = svc.addBulkIngestObserver.mock.calls.map(
+      (c) =>
+        c[0] as { onBulkIngestStart: (p: unknown) => void; onBulkIngestEnd: (p: unknown) => void }
+    );
+    // The handler registers the drain's own observer last.
+    const drain = observers[observers.length - 1];
+    return {
+      frame: (n: number, queuedCreatedAt = 4000) =>
+        onMsg('peer-user', new Uint8Array([n, n + 1, 7]), groupId, false, undefined, false, {
+          queuedCreatedAt,
+        }),
+      startDrain: () => drain.onBulkIngestStart({}),
+      endDrain: () => drain.onBulkIngestEnd({}),
+    };
+  };
+  const withheldOf = (deps: ReturnType<typeof baseDeps>) =>
+    (deps.mlsService as never as { getGroupWithheld: ReturnType<typeof vi.fn> }).getGroupWithheld;
 
-    await Promise.all([frame(1), frame(2), frame(3)]);
+  it('reads the windows ONCE for 50 SEQUENTIAL frames of one group inside a drain', async () => {
+    const deps = withWindows([{ from: 0, until: 5000 }]);
+    const h = handlerOf(deps);
+    h.startDrain();
 
-    expect(withheld).toHaveBeenCalledTimes(1);
+    for (let n = 0; n < 50; n++) expect(await h.frame(n * 2)).toBe(true);
+
+    expect(withheldOf(deps)).toHaveBeenCalledTimes(1);
     expect(vi.mocked(reconcileGroup)).not.toHaveBeenCalled();
+  });
 
-    // The shared promise is dropped once it settles: the next frame reads afresh.
-    await frame(4);
-    expect(withheld).toHaveBeenCalledTimes(2);
+  it('reads again once the drain is over: nothing outlives its window', async () => {
+    const deps = withWindows([{ from: 0, until: 5000 }]);
+    const h = handlerOf(deps);
+    h.startDrain();
+    await h.frame(1);
+    h.endDrain();
+    await h.frame(3);
+
+    expect(withheldOf(deps)).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps nothing when no drain is open: a lone live frame reads afresh each time', async () => {
+    const deps = withWindows([{ from: 0, until: 5000 }]);
+    const h = handlerOf(deps);
+
+    await h.frame(1);
+    await h.frame(3);
+
+    expect(withheldOf(deps)).toHaveBeenCalledTimes(2);
+  });
+
+  it('reads again after a membership event of that group, inside the same drain', async () => {
+    const deps = withWindows([{ from: 0, until: 5000 }]);
+    const h = handlerOf(deps);
+    h.startDrain();
+    await h.frame(1);
+    noteGroupTreeChanged(groupId, 'a test commit');
+    await h.frame(3);
+
+    expect(withheldOf(deps)).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not forget the windows of ANOTHER group on a membership event', async () => {
+    const deps = withWindows([{ from: 0, until: 5000 }]);
+    const h = handlerOf(deps);
+    h.startDrain();
+    await h.frame(1);
+    noteGroupTreeChanged('33333333-3333-4333-8333-333333333333', 'a test commit');
+    await h.frame(3);
+
+    expect(withheldOf(deps)).toHaveBeenCalledTimes(1);
+  });
+
+  it('asks the ledgers BEFORE the windows: a frame already read makes no windows request', async () => {
+    const body = [4, 5, 7];
+    markHistoryFrameConsumed('user-a', groupId, frameFingerprint(new Uint8Array(body)));
+    const deps = withWindows([{ from: 0, until: 5000 }]);
+    const h = handlerOf(deps);
+    h.startDrain();
+
+    expect(await h.frame(4)).toBe(true);
+
+    expect(withheldOf(deps)).not.toHaveBeenCalled();
+    expect(vi.mocked(reconcileGroup)).not.toHaveBeenCalled();
+  });
+
+  it('names the path that WROTE the mark, not always "the archive replay"', async () => {
+    const body = [4, 5, 7];
+    markHistoryFrameConsumed(
+      'user-a',
+      groupId,
+      frameFingerprint(new Uint8Array(body)),
+      'live delivery'
+    );
+    const deps = withWindows([]);
+    const h = handlerOf(deps);
+
+    await h.frame(4);
+
+    const line = vi
+      .mocked(deps.log)
+      .mock.calls.map(String)
+      .find((l) => l.includes('Duplicate delivery'));
+    expect(line).toContain('already read by live delivery');
+    expect(line).not.toContain('archive replay');
+  });
+
+  it('counts the duplicates of a drain per group and says the total ONCE when the window closes', async () => {
+    const deps = withWindows([]);
+    for (let n = 0; n < 5; n++) {
+      markHistoryFrameConsumed(
+        'user-a',
+        groupId,
+        frameFingerprint(new Uint8Array([n * 2, n * 2 + 1, 7])),
+        'live delivery'
+      );
+    }
+    const h = handlerOf(deps);
+    h.startDrain();
+    for (let n = 0; n < 5; n++) await h.frame(n * 2);
+
+    const lines = () => vi.mocked(deps.log).mock.calls.map(String);
+    expect(lines().filter((l) => l.includes('Duplicate delivery'))).toHaveLength(0);
+
+    h.endDrain();
+
+    const totals = lines().filter((l) => l.includes('5 duplicate deliveries'));
+    expect(totals).toHaveLength(1);
+    expect(totals[0]).toContain('5 live delivery');
+  });
+
+  it('records a frame found unreadable, so the archive replay does not walk it again', async () => {
+    const deps = withWindows([{ from: 0, until: 5000 }]);
+    const h = handlerOf(deps);
+    await h.frame(8);
+
+    expect(
+      hasHistoryFrameBeenConsumed('user-a', groupId, frameFingerprint(new Uint8Array([8, 9, 7])))
+    ).toBe(true);
   });
 
   it('still reconciles for a frame queued after every window', async () => {

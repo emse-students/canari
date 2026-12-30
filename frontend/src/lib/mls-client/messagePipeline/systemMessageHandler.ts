@@ -86,6 +86,7 @@ import {
   mergeReadWatermarks,
   parseReadWatermarks,
   boundedServerMarks,
+  ownReadMarksOf,
   receivedReadWatermarkMark,
   withOwnReadAdvanced,
   withReadMark,
@@ -119,6 +120,7 @@ import {
 import { CALENDAR_PERSONAL_EVENT } from '$lib/timetable/personalLayerFrame';
 import { resolveConversationKey } from '$lib/utils/chat/openConversationFromId';
 import { recordNativeReadElsewhere } from '$lib/utils/nativeNotification';
+import { absorbDuringDrain } from './drainTally';
 import {
   applyNameStatement,
   applyRenameFrame,
@@ -1834,7 +1836,11 @@ export async function handleSystemEvent(
           // INSIDE A CATCH-UP WINDOW the row is saved once, at the window's close (`catchupWrites.ts`),
           // as memory holds it then - the row the last of these per-frame saves would have written.
           ctx.catchupWrites.deferConversationSave(convoKey, deliveryMeta?.queuedMessageId);
-          log(`[READ] save of ${convoKey.slice(0, 8)}… held for the window's close`);
+          // ONE LINE PER CONVERSATION, said when the window closes (`drainTally.ts`): a catch-up held
+          // one save per frame and printed this line for each.
+          if (!absorbDuringDrain('read-save-held', convoKey, 'saves')) {
+            log(`[READ] save of ${convoKey.slice(0, 8)}… held for the window's close`);
+          }
         } else {
           await saveConversation?.(convoKey).catch((e: unknown) => {
             console.error(
@@ -1914,6 +1920,9 @@ export async function handleSystemEvent(
     };
     let incoming: BundleMsg[] = Array.isArray(data?.messages) ? data.messages : [];
     let addOnly = false;
+    // An addressed answer RELAYED BY A SIBLING DEVICE OF OUR OWN USER: its sender is MLS-verified, so
+    // our own read marks may be taken from it although nothing else may (see the merge below).
+    let ownMarksOnly = false;
     // The inviter's join push to THIS device, accepted below: one of the two bundles a nickname
     // register is taken from (see the nickname merge).
     let joinPush = false;
@@ -2083,6 +2092,12 @@ export async function handleSystemEvent(
       // from one would let that member hide history from this device for good; the nickname merge
       // bounds what it can do (history-answer-addressing.md, "The newcomer asks for its register").
       addOnly = !joinPush;
+      ownMarksOnly = addOnly && canonicalUserId(senderNorm) === canonicalUserId(userId);
+      if (ownMarksOnly) {
+        log(
+          `[HISTORY_BUNDLE] ${convoKey.slice(0, 8)}… answer relayed by a sibling device of ours - our own read marks may be taken from it`
+        );
+      }
       // It carries the STATE and nothing else: a message riding it would be one an answer to an ask
       // could then change rather than only add, so none is taken from it (the responder sends none).
       if (registerAnswer && incoming.length > 0) {
@@ -2174,6 +2189,64 @@ export async function handleSystemEvent(
       //    ordinary answer. Both merges are `max`, so a value restated by every chunk is free.
       //    Not from an addressed answer to an ask (`addOnly`): it may only add messages.
       const beforeMerge = addOnly ? undefined : conversations.get(convoKey);
+      // THE ASKER'S OWN READ MARKS, FROM ITS OWN SIBLING (an addressed answer is `addOnly`, so none of
+      // its state is merged above). When the asker's own marks were among the lost frames, the repaired
+      // conversation turned unread because the answer that restored its rows never restated them.
+      // ONLY this user's entries, bounded by the bundle's server time like every restated server
+      // mark; other members' marks and the history floor stay refused.
+      if (ownMarksOnly) {
+        const own = conversations.get(convoKey);
+        const ownNorm = canonicalUserId(userId);
+        if (own) {
+          const stamped = ownReadMarksOf(
+            parseReadWatermarks(bundleState.readWatermarks),
+            ownNorm,
+            deliveryMeta?.queuedCreatedAt
+          );
+          const server = ownReadMarksOf(
+            parseReadWatermarks(bundleState.serverReadWatermarks),
+            ownNorm,
+            deliveryMeta?.queuedCreatedAt
+          );
+          if (stamped.dropped + server.dropped > 0) {
+            console.error(
+              `[HISTORY_BUNDLE] ${stamped.dropped + server.dropped} own read mark(s) relayed by our sibling device in ${convoKey.slice(0, 8)}… lie after the bundle's own server time - dropped`
+            );
+          }
+          const mergedStamped = mergeReadWatermarks(own.readWatermarks, stamped.kept ?? undefined);
+          const mergedServer = mergeReadWatermarks(
+            own.serverReadWatermarks,
+            server.kept ?? undefined
+          );
+          if (mergedStamped || mergedServer) {
+            conversations.set(convoKey, {
+              ...own,
+              ...(mergedStamped ? { readWatermarks: mergedStamped } : {}),
+              ...(mergedServer ? { serverReadWatermarks: mergedServer } : {}),
+            });
+            for (const [map, before, clock] of [
+              [mergedStamped, own.readWatermarks, 'stamped'],
+              [mergedServer, own.serverReadWatermarks, 'server'],
+            ] as const) {
+              for (const [reader, at] of Object.entries(map ?? {})) {
+                if ((before?.[reader] ?? 0) < at) publishReadState(convoKey, reader, at, clock);
+              }
+            }
+            log(
+              `[HISTORY_BUNDLE] own read mark(s) of ${convoKey.slice(0, 8)}… taken from our sibling device's answer`
+            );
+            await saveConversation?.(convoKey).catch((e: unknown) => {
+              log(
+                `[HISTORY_BUNDLE] own read marks of ${convoKey.slice(0, 8)}… not persisted: ${String(e)}`
+              );
+            });
+          }
+        } else {
+          log(
+            `[HISTORY_BUNDLE] ${convoKey.slice(0, 8)}… no conversation row held - the sibling's own read marks are not taken`
+          );
+        }
+      }
       // Whether every merge of the state this bundle restates HAD its input - what ends the
       // register this device is owed (below). A merge that could not run took nothing.
       let stateTaken = !joinPush || beforeMerge !== undefined;

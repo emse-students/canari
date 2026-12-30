@@ -326,6 +326,30 @@ impl MlsManager {
                 // `[MLS] No application payload` line, which is what a commit echo also prints.
                 // Same shape as `SecretReuseError` below: the layer that CAN make a distinction
                 // must make it, and the caller decides the policy.
+                // A SPENT GENERATION IS SPENT AT ANY EPOCH WE STILL HOLD, so it is asked BEFORE the
+                // epoch comparison. An application frame processed twice across one commit
+                // (`max_past_epochs` keeps the epoch it names, the ratchet position is consumed)
+                // arrives here with `msg_epoch < group_epoch`; the comparison below used to name it
+                // "past epoch application frame", i.e. "the secrets are gone", and the frontend
+                // took the past-epoch arm (a withheld-windows read, a loss verdict) for a frame
+                // whose bytes it had already read. Measured 2026-12-30 on a 10161 frame catch-up.
+                // A HANDSHAKE stays on its own benign path below: a re-delivered commit has
+                // nothing to report, whatever error its consumed keys raise.
+                if msg_content_type == ContentType::Application && is_spent_generation(&e) {
+                    log::debug!(
+                        "Spent generation at a held epoch: group={} msg_epoch={} group_epoch={} - \
+                         the frame opened under a tree we still hold and its key is already \
+                         consumed (a re-delivery, or a rewound sender); the caller's frame ledger \
+                         tells which",
+                        group_id,
+                        msg_epoch,
+                        group_epoch
+                    );
+                    return Err(MlsError::OpenMls(format!(
+                        "Process error: same-epoch refusal {:?} [msg_epoch={}, group_epoch={}]",
+                        e, msg_epoch, group_epoch
+                    )));
+                }
                 if msg_epoch.as_u64() < group_epoch.as_u64() {
                     if msg_content_type != ContentType::Application {
                         log::debug!(

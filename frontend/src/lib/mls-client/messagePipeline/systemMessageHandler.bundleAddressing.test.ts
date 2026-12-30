@@ -326,13 +326,14 @@ describe('history_bundle - an addressed answer is the answer to OUR ask or nothi
   /** `frame` as `peer` on `device` answers our ask: the routing in clear, the rest sealed to it. */
   async function answer(
     frame: Record<string, unknown> & { requestId: string },
-    device = 'responder-1'
+    device = 'responder-1',
+    relayer = 'peer'
   ): Promise<Record<string, unknown>> {
     const { to, requestId, last, ...content } = frame;
     const sealed = await sealHistoryContent(
       sealEngine,
       keys.get(requestId)!.answerKey,
-      historySealAad(GROUP, requestId, String(to), digestIdentity('peer', device)),
+      historySealAad(GROUP, requestId, String(to), digestIdentity(relayer, device)),
       content
     );
     return { to, requestId, ...(last !== undefined ? { last } : {}), sealed };
@@ -523,6 +524,100 @@ describe('history_bundle - an addressed answer is the answer to OUR ask or nothi
     );
 
     expect(ctx.conversations.get(GROUP).readWatermarks).toBeUndefined();
+  });
+
+  /**
+   * THE ASKER'S OWN READ MARKS, FROM ITS OWN SIBLING. When the asker's own marks were among the lost
+   * frames, the repaired conversation turned unread: an addressed answer is add-only, so the marks it
+   * restated were never merged. A sibling device of the asker's own user is MLS-verified as that user,
+   * so ONLY that user's entries are taken from it, bounded by the bundle's server time; another
+   * member's answer, another member's entry and the history floor stay refused.
+   */
+  describe("our own read marks from our own sibling device's answer", () => {
+    const FROM_SIBLING = { ...ADDRESSED, senderNorm: ME };
+    const SERVER_TIME = 9_000;
+    const withMeta = (queuedCreatedAt: number | undefined) => ({
+      ...FROM_SIBLING,
+      deliveryMeta: { ...ADDRESSED.deliveryMeta, queuedCreatedAt },
+    });
+
+    it("takes the asker's own marks, and only them: another member's entry and the floor stay out", async () => {
+      await ask('req-00000001', { kind: 'digest', since: 0, askedAt: ASKED_AT });
+      const ctx = makeCtx(withMeta(SERVER_TIME));
+
+      await handleSystemEvent(
+        'history_bundle',
+        await answer(
+          {
+            messages: [],
+            to: TO_ME,
+            requestId: 'req-00000001',
+            last: true,
+            readWatermarks: { [ME]: 5000, peer: 7000 },
+            serverReadWatermarks: { [ME]: 4000, peer: 6000 },
+            floor: 1_000_000_000_000,
+          },
+          'responder-1',
+          ME
+        ),
+        ctx as any
+      );
+
+      const row = ctx.conversations.get(GROUP);
+      expect(row.readWatermarks).toEqual({ [ME]: 5000 });
+      expect(row.serverReadWatermarks).toEqual({ [ME]: 4000 });
+      expect(row.historyFloor).toBeUndefined();
+    });
+
+    it('bounds the marks by the bundle server time, like every restated server mark', async () => {
+      await ask('req-00000001', { kind: 'digest', since: 0, askedAt: ASKED_AT });
+      const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const ctx = makeCtx(withMeta(4_500));
+
+      await handleSystemEvent(
+        'history_bundle',
+        await answer(
+          {
+            messages: [],
+            to: TO_ME,
+            requestId: 'req-00000001',
+            last: true,
+            readWatermarks: { [ME]: 5000 },
+            serverReadWatermarks: { [ME]: 4000 },
+          },
+          'responder-1',
+          ME
+        ),
+        ctx as any
+      );
+
+      const row = ctx.conversations.get(GROUP);
+      expect(row.readWatermarks).toBeUndefined();
+      expect(row.serverReadWatermarks).toEqual({ [ME]: 4000 });
+      error.mockRestore();
+    });
+
+    it("takes nothing from ANOTHER member's answer, even for our own entry", async () => {
+      await ask('req-00000001', { kind: 'digest', since: 0, askedAt: ASKED_AT });
+      const ctx = makeCtx({ ...withMeta(SERVER_TIME), senderNorm: 'peer' });
+
+      await handleSystemEvent(
+        'history_bundle',
+        await answer({
+          messages: [],
+          to: TO_ME,
+          requestId: 'req-00000001',
+          last: true,
+          readWatermarks: { [ME]: 5000 },
+          serverReadWatermarks: { [ME]: 4000 },
+        }),
+        ctx as any
+      );
+
+      const row = ctx.conversations.get(GROUP);
+      expect(row.readWatermarks).toBeUndefined();
+      expect(row.serverReadWatermarks).toBeUndefined();
+    });
   });
 
   it('a join push from a member the Welcome did not come from is refused - it could set the floor', async () => {

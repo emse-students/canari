@@ -1,0 +1,3 @@
+### Fixed - a long catch-up no longer pays one request per old frame, and no longer loses its acks or read marks
+
+A device re-joining a conversation re-read the withheld windows for every past-epoch frame (about 80% of a 378 s drain), named a frame read twice "past epoch", forgot its own read marks after a repair, re-ran the reconcile proof for every lost frame, lost the acknowledgement of frames whose checkpoint had landed when the tab closed, and printed a line per frame for it all. See [durable rules, routing and cleanup](docs/wiki/durable-rules-mls-routing-cleanup.md) and [state writes](docs/wiki/durable-rules-mls-state-writes.md).

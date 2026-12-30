@@ -1580,6 +1580,67 @@ describe('raiseReconcile - a burst of unreadable frames is ONE evaluation', () =
   });
 });
 
+/**
+ * A DRAIN THAT OUTRAN THE SESSION'S PROBE SENDER (2026-12-30, a 10161 frame catch-up): the group was
+ * deferred as `no-probe-sender`, `raised` was cleared on the way out, and every further lost frame
+ * re-ran the proof walk and printed two lines for an ask that cannot leave. A group parked for want
+ * of a sender IS raised: further triggers are absorbed and counted, and the total is said once when
+ * the discharge runs.
+ */
+describe('raiseReconcile - a group parked for want of a probe sender', () => {
+  it('evaluates ONCE for 100 SEQUENTIAL lost frames, then asks ONCE when the sender arrives', async () => {
+    setHistoryProbeSender(null);
+    const mls = service();
+
+    for (let n = 0; n < 100; n++) await raiseReconcile(mls, GROUP, log);
+
+    expect(isReconcileRaised(GROUP)).toBe(true);
+    const said = () => log.mock.calls.flat().join('\n');
+    expect(said().match(/no probe sender yet/g)).toHaveLength(1);
+    expect(mls.sendHistoryRequest).not.toHaveBeenCalled();
+
+    setHistoryProbeSender(probe);
+    await retryDeferredReconciliations(mls, [GROUP], log);
+
+    expect(said().match(/99 further unreadable frame/g)).toHaveLength(1);
+    expect(said()).toContain('one ask now, not 100');
+    expect(probe).toHaveBeenCalledTimes(1);
+    expect(isReconcileRaised(GROUP)).toBe(false);
+  });
+
+  it('is per group: another group parked behind the same missing sender counts on its own', async () => {
+    setHistoryProbeSender(null);
+    const mls = service();
+    for (let n = 0; n < 3; n++) await raiseReconcile(mls, GROUP, log);
+    await raiseReconcile(mls, OTHER, log);
+
+    expect(
+      log.mock.calls
+        .flat()
+        .join('\n')
+        .match(/no probe sender yet/g)
+    ).toHaveLength(2);
+    setHistoryProbeSender(probe);
+    await retryDeferredReconciliations(mls, [GROUP, OTHER], log);
+
+    expect(probe).toHaveBeenCalledTimes(2);
+    expect(log.mock.calls.flat().join('\n')).toContain('2 further unreadable frame');
+  });
+
+  it('does not swallow a trigger once a sender is installed, whatever the discharge owes', async () => {
+    setHistoryProbeSender(null);
+    const mls = service();
+    await raiseReconcile(mls, GROUP, log);
+    setHistoryProbeSender(probe);
+
+    // The deferral is stale (its discharge has not run): a new trigger must flow on, not be absorbed.
+    expect(isReconcileRaised(GROUP)).toBe(false);
+    await raiseReconcile(mls, GROUP, log);
+
+    expect(probe).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('a member that holds nothing we lack - the walk is driven by its ANSWER (HEAL-repair)', () => {
   /**
    * The coin flip measured on 2026-09-08: the server elects a RANDOM online member, one of three

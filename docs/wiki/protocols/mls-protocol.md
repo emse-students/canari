@@ -457,6 +457,8 @@ handshake keeps its silent `Ok(None)`; an application frame becomes
 `Process error:` and `GAP_QUEUED` arms, for the same reason as `TooDistantInTheFuture`: a commit
 replay repairs an epoch we are BEHIND and can do nothing for one we are already past.
 
+**A spent generation is judged BEFORE the epoch comparison (2026-12-30).** An application frame read twice across one commit still opens under the epoch it names (`max_past_epochs`) and finds its ratchet position consumed: that is `SecretReuseError` at `msg_epoch < group_epoch`, answered as a same-epoch refusal carrying the marker, never as `past epoch application frame` (the epoch's secrets are NOT gone). A handshake keeps the silent path. Pinned by `mls-core/tests/past_epoch_frame.rs`.
+
 The policy is `secret-reuse`'s, because the situation is the same one from the other end of the
 ratchet - unreadable for good, the group itself healthy: check the frame against
 `inboundFrameLedger`, log `LOST frame` when it is genuinely new, mark `unreadable-frames`, solicit
