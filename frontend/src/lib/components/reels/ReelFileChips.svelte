@@ -21,9 +21,15 @@
     files: PostMediaRef[];
     /** Who published the post and when: the file viewer's title and information panel. */
     postInfo: Pick<MediaViewerInfo, 'senderName' | 'sentAt'>;
+    /**
+     * The slide is not the one on screen (a preloaded neighbour): the chips draw from metadata and
+     * fetch nothing, as the card zone's `deferred` rows do. A compact file already waits for a tap;
+     * an audio chip downloads unless this holds it back.
+     */
+    deferred?: boolean;
   }
 
-  let { files, postInfo }: Props = $props();
+  let { files, postInfo, deferred = false }: Props = $props();
 </script>
 
 {#if files.length > 0}
@@ -35,7 +41,7 @@
     data-reel-file-chips
   >
     {#each files as file, i (`${i}:${file.mediaId}`)}
-      <PostMedia media={file} compact {postInfo} />
+      <PostMedia media={file} compact {deferred} {postInfo} />
     {/each}
   </div>
 {/if}

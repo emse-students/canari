@@ -157,6 +157,15 @@ describe('files among the media (owner, 2026-12-30: full-screen media, files as 
     expect(fullScreenPageOf(post({ media: ten }))).toBe('photo');
   });
 
+  it('reads an untyped item with no mime as a file, never throws (the server integration case)', () => {
+    const untyped = { mediaId: 'x' } as PostMediaRef;
+    const p = post({ media: [picture, untyped] });
+    expect(fullScreenMediaKindOf(untyped)).toBeNull();
+    expect(fullScreenPageOf(p)).toBe('photo');
+    expect(fullScreenMediaListOf(p)).toEqual([picture]);
+    expect(fullScreenFilesOf(p)).toEqual([untyped]);
+  });
+
   it('has no chips for a post of pictures and videos', () => {
     expect(fullScreenFilesOf(post({ media: [picture, video] }))).toEqual([]);
   });

@@ -642,7 +642,11 @@
         </Button>
       {/if}
     {/if}
-    <ReelFileChips {files} postInfo={{ senderName: authorName, sentAt: post.publishedAt }} />
+    <ReelFileChips
+      {files}
+      deferred={!active}
+      postInfo={{ senderName: authorName, sentAt: post.publishedAt }}
+    />
   </div>
 {/snippet}
 

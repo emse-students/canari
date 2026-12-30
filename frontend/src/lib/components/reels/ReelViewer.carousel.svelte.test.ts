@@ -208,6 +208,27 @@ describe('a carousel page in the reel viewer', () => {
     expect(dots.getAttribute('role')).toBe('img');
   });
 
+  it('a drag starting inside the file chips box is not a gesture (it scrolls the box)', async () => {
+    const { frame, current } = await render();
+    const box = document.createElement('div');
+    box.setAttribute('data-reel-file-chips', '');
+    frame.appendChild(box);
+    const fire = (type: string, x: number, y: number) => {
+      const e = new Event(type, { bubbles: true, cancelable: true });
+      const t = [{ clientX: x, clientY: y }];
+      Object.defineProperty(e, 'touches', { value: type === 'touchend' ? [] : t });
+      Object.defineProperty(e, 'changedTouches', { value: t });
+      box.dispatchEvent(e);
+    };
+    fire('touchstart', 200, 400);
+    fire('touchmove', 100, 400);
+    fire('touchmove', 0, 400);
+    fire('touchend', 0, 400);
+    await settle();
+    expect(current()).toBe(0);
+    box.remove();
+  });
+
   it('shows the position as a "3/9" counter beside the dots, and moves it with a swipe', async () => {
     const { swipe } = await render();
     const counter = () =>

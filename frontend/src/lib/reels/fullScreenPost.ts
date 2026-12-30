@@ -8,9 +8,9 @@ import { resolveMediaSize, type MediaSize } from '$lib/utils/mediaFrame';
  * added by the owner, 2026-11-06): a reel; a post whose ONLY content is ONE picture or ONE video;
  * and a post of TWO TO TEN pictures and videos, a `carousel` page whose media are swiped left and
  * right, as on Instagram. A video outside a reel (not filmed with the Canari camera) is drawn as a
- * `reel` page, and it never expires: only a row of kind `reel` has an `expiresAt`. A file or an
- * poll or a form keep the post OUT - a page draws pictures and videos and a caption, and a poll or a
- * form drawn there could not be answered. A FILE OR AN AUDIO AMONG THE MEDIA no longer does (owner,
+ * `reel` page, and it never expires: only a row of kind `reel` has an `expiresAt`. A poll or a form
+ * keep the post OUT - a page draws pictures and videos and a caption, and a poll or a form drawn
+ * there could not be answered. A FILE OR AN AUDIO AMONG THE MEDIA no longer does (owner,
  * 2026-12-30, "Medias en plein ecran, fichiers en pastilles"): the page draws the pictures and videos
  * and one chip per file under the caption (`ReelFileChips`); at least one picture or video, at most
  * ten attachments in all, files counted. A linked calendar event keeps
@@ -42,6 +42,8 @@ export type FullScreenMediaKind = 'photo' | 'video';
 
 /** A picture or a video, else `null` (a file, an audio): the only media a page draws full screen. */
 export function fullScreenMediaKindOf(ref: PostMediaRef): FullScreenMediaKind | null {
+  // An item with neither a `type` nor a `mimeType` (the server serves it) is a file: a chip, never a throw.
+  if (!ref.type && typeof ref.mimeType !== 'string') return null;
   const type = resolveMediaType(ref);
   return type === 'image' ? 'photo' : type === 'video' ? 'video' : null;
 }

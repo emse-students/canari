@@ -102,7 +102,7 @@ the text is allowed. **Files and audio among the attachments are drawn as chips 
 lost): a video plus an HTML file is a CanaReel.** The page shows only the pictures and videos
 (`fullScreenMediaListOf`, in the post's order, a carousel when there are several) and
 `ReelFileChips` draws one `PostMedia` row per file (`fullScreenFilesOf`), the card zone's own, so a tap
-opens it as on the card, encrypted media included; an audio is a chip too, as on the card. The client
+opens it as on the card, encrypted media included; an audio is a chip too, as on the card. A viewer opened FROM A CARD (`viewerPostOf`) shows the same chips while the card under it shows the same files: kept on purpose (nothing hidden, one rule). The chip box scrolls itself past 30% of the screen and is outside the viewer's gestures (`data-reel-file-chips`, `NOT_A_GESTURE`, and the up/down keys); the chips of a neighbour slide are `deferred`. An item with neither `type` nor `mimeType` is read as a file. The client
 predicate `reels/fullScreenPost.ts` mirrors the SQL; both are pinned by
 `full-screen-post-sql.integration.spec.ts` and `fullScreenPost.test.ts`. A JSON
 `null` or scalar column counts as empty through a `CASE` on `jsonb_typeof`. The older switches
