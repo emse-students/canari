@@ -1,6 +1,6 @@
 {
   "name": "social-service",
-  "version": "1.12.5-alpha.2",
+  "version": "1.12.5-alpha.3",
   "private": true,
   "scripts": {
     "start": "ts-node src/main.ts",
@@ -64,7 +64,7 @@
     "multer": "^2.5.0",
     "uuid": "^14.0.0",
     "glob": "^14.0.2",
-    "minimatch": "^11.0.10"
+    "minimatch": "^11.0.25"
   },
   "jest": {
     "moduleFileExtensions": [
