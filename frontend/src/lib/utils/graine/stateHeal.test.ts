@@ -63,8 +63,8 @@ let inFlight: number;
 let maxInFlight: number;
 /** Signed revisions by record kind or salon id; a scope absent here signed what its served column says. */
 let signed: Record<string, number>;
-/** Scope kinds this device noted a record of before. */
-let noted: Set<string>;
+/** The counter this device noted, by scope kind (absent = nothing noted). */
+let noted: Map<string, number>;
 
 /** What this device opened: each served row's signed revision (the column unless `signed` overrides). */
 function openedOf(a: StateRecordsAnswer) {
@@ -109,7 +109,7 @@ function deps(): StateHealDeps {
       }
     },
     readOpened: async (_ws, served) => openedOf(served),
-    hasNoted: (_user, _ws, scope) => noted.has(scope.kind),
+    notedCounter: (_user, _ws, scope) => noted.get(scope.kind) ?? 0,
     isLeader: () => leader,
     currentUser: () => user,
   };
@@ -127,7 +127,7 @@ beforeEach(() => {
   inFlight = 0;
   maxInFlight = 0;
   signed = {};
-  noted = new Set();
+  noted = new Map();
   answer = {
     writerEnabled: true,
     records: [],
@@ -289,7 +289,7 @@ describe('the heal', () => {
   it('leaves alone a scope whose row the server OMITTED while this device noted one (accused)', async () => {
     // MUTATION: without the noted-counter check the omitted community row is re-sealed as mirrored.
     answer.records = [row('roles'), row('salon', S1), row('salon', S2)];
-    noted = new Set(['community']);
+    noted = new Map([['community', 3]]);
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
     const report = await healCommunityState(WS, deps());
     expect(written).toEqual([]);
@@ -302,12 +302,25 @@ describe('the heal', () => {
     // MUTATION: ignoring the tombstone turns an honestly erased scope into an accusation, never healed.
     answer.records = [row('roles'), row('salon', S1), row('salon', S2)];
     answer.erasedScopes = [{ kind: 'community', channelId: null, counter: 6 }];
-    noted = new Set(['community']);
+    noted = new Map([['community', 3]]);
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
     const report = await healCommunityState(WS, deps());
     expect(report.sealed).toBe(1);
     expect(written).toHaveLength(1);
     expect(error).not.toHaveBeenCalled();
+    error.mockRestore();
+  });
+
+  it('treats a tombstone BELOW the counter this device noted as a lie: accused, not healed', async () => {
+    // MUTATION: trusting any tombstone heals a scope the server pretends was erased.
+    // The roles scope: the accusation is once per session and scope, the community was used above.
+    answer.records = [row('community'), row('salon', S1), row('salon', S2)];
+    answer.erasedScopes = [{ kind: 'roles', channelId: null, counter: 2 }];
+    noted = new Map([['roles', 3]]);
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    await healCommunityState(WS, deps());
+    expect(written).toEqual([]);
+    expect(error).toHaveBeenCalledWith(expect.stringContaining('ACCUSATION'));
     error.mockRestore();
   });
 

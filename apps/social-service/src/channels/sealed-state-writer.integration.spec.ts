@@ -11,7 +11,7 @@
 import * as crypto from 'crypto';
 import { readFileSync } from 'fs';
 import { join } from 'path';
-import { HttpException, Logger } from '@nestjs/common';
+import { ForbiddenException, HttpException, Logger } from '@nestjs/common';
 import { Client } from 'pg';
 import { DataSource } from 'typeorm';
 import { ERASURE_ROW_STATEMENTS } from '../internal/account-erasure';
@@ -1388,8 +1388,17 @@ maybe('the sealed state writer against PostgreSQL', () => {
       expect(await reader.listErasedForUser(ws, 'adm')).toEqual([
         { kind: 'community', channelId: null, counter: 5 },
       ]);
-      // A member of another community is served nothing of it.
-      expect(await reader.listErasedForUser(otherWs, 'adm')).toEqual([]);
+      // A non-member is served nothing of a community whose erased rows exist: refused, as the list is.
+      await q(
+        `INSERT INTO sealed_state_records ("kind", "workspaceId", "counter", "sessionId", "minterUserId", "originHint",
+           "nonce", "ciphertext", "signature", "status", "updatedAt")
+         VALUES ('community', $1, 9, '', '', 'authored', '\\x', '\\x', '\\x', 'erased', now())`,
+        [otherWs]
+      );
+      await expect(reader.listErasedForUser(otherWs, 'adm')).rejects.toBeInstanceOf(
+        ForbiddenException
+      );
+      warned(1);
       await writer.put(ws, 'adm', body({ counter: 6, sessionId: 'again' }));
       await writer.confirm(ws, 'adm', { kind: 'community', sessionId: 'again' });
       expect(await reader.listErasedForUser(ws, 'adm')).toEqual([]);

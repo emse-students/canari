@@ -102,12 +102,28 @@ export class SealedStateService {
     em?: EntityManager
   ): Promise<SealedStateTombstoneView[]> {
     const caller = userId.trim().toLowerCase();
+    const member = await (em ? em.getRepository(ChannelMember) : this.members).findOne({
+      where: { workspaceId, userId: caller },
+    });
+    if (!member) {
+      this.logger.warn(
+        `[STATE] erased scopes refused: ${caller.slice(0, 8)} is not a member of ${workspaceId.slice(0, 8)}`
+      );
+      throw new ForbiddenException(
+        communityRefusal(NOT_A_COMMUNITY_MEMBER, 'Not a member of this workspace')
+      );
+    }
     const repo = em ? em.getRepository(SealedStateRecord) : this.records;
-    const rows = await repo.find({ where: { workspaceId, status: In(['erased', 'current']) } });
+    const erased = await repo.find({ where: { workspaceId, status: 'erased' } });
+    // Which scopes hold a current record again: kind, channel and status only, never the ciphertext.
+    const current = await repo.find({
+      where: { workspaceId, status: 'current' },
+      select: { kind: true, channelId: true, status: true },
+    });
     const scopeKey = (r: SealedStateRecord) => `${r.kind}|${r.channelId ?? ''}`;
-    const held = new Set(rows.filter((r) => r.status === 'current').map(scopeKey));
-    const erased = rows.filter((r) => r.status === 'erased' && !held.has(scopeKey(r)));
-    const readable = await this.readableOnly(erased, caller, em);
+    const held = new Set(current.map(scopeKey));
+    const tombstones = erased.filter((r) => !held.has(scopeKey(r)));
+    const readable = await this.readableOnly(tombstones, caller, em);
     this.logger.debug(
       `[STATE] erased scopes workspace=${workspaceId.slice(0, 8)}: ${readable.length} served`
     );

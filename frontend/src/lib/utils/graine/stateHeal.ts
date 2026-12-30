@@ -38,7 +38,8 @@ import { isGraineReady, requireGraineRuntime } from './runtime';
 import {
   openedFromAnswer,
   signedRevisionOf,
-  tombstoneOf,
+  emptyScopeIsHonest,
+  tombstoneCounterOf,
   type OpenedCommunityState,
 } from './stateReader';
 import { notedStateNote } from './stateSeedNotes';
@@ -67,8 +68,8 @@ export interface StateHealDeps {
     workspaceId: string,
     answer: StateRecordsAnswer
   ) => Promise<OpenedCommunityState | null>;
-  /** Whether this account noted a record of the scope before (it opened one): an omitted row is then an accusation. */
-  hasNoted: (userId: string, workspaceId: string, scope: NameStateScope) => boolean;
+  /** The counter this account noted for the scope when it opened a record (0 when none): an omitted row is then an accusation. */
+  notedCounter: (userId: string, workspaceId: string, scope: NameStateScope) => number;
   isLeader: () => boolean;
   /** The signed-in account, or null when none: read again before each write (an account switch ends the run). */
   currentUser: () => string | null;
@@ -79,8 +80,8 @@ function defaultStateHealDeps(): StateHealDeps {
     api: channelService,
     write: (request) => writeStateRecord(request),
     readOpened: (workspaceId, answer) => openedFromAnswer(workspaceId, answer),
-    hasNoted: (userId, workspaceId, scope) =>
-      notedStateNote(userId, workspaceId, stateChannelIdOf(scope)) !== null,
+    notedCounter: (userId, workspaceId, scope) =>
+      notedStateNote(userId, workspaceId, stateChannelIdOf(scope))?.counter ?? 0,
     isLeader: () => mlsGestureHost().runsHere(),
     currentUser: () => (isGraineReady() ? requireGraineRuntime('read the account').userId : null),
   };
@@ -141,7 +142,8 @@ export function healCandidateScopes(
   workspaceId: string,
   answer: StateRecordsAnswer,
   opened: OpenedCommunityState | null,
-  noted: (scope: NameStateScope) => boolean = () => false
+  notedCounter: (scope: NameStateScope) => number = () => 0,
+  userId = ''
 ): NameStateScope[] {
   const id = workspaceId.toLowerCase();
   const scopes: NameStateScope[] = [
@@ -154,11 +156,14 @@ export function healCandidateScopes(
   ];
   return scopes.filter((scope) => {
     if (!needsHeal(answer, opened, scope)) return false;
-    if (!recordOf(answer, scope) && !tombstoneOf(answer, scope) && noted(scope)) {
+    if (
+      !recordOf(answer, scope) &&
+      !emptyScopeIsHonest(tombstoneCounterOf(answer, scope), notedCounter(scope))
+    ) {
       // NOTHING IS SERVED, NOT EVEN A TOMBSTONE, FOR A SCOPE THIS DEVICE ONCE OPENED: sealing the
       // plaintext now would put the server's chosen word over a record it hides. Skipped, accused
-      // once per session and scope. A served tombstone is an honestly erased scope and heals.
-      accuseOmittedRow(id, scope);
+      // once per session and scope. A served tombstone not below the noted counter is an honestly erased scope and heals; one below it is a provable lie.
+      accuseOmittedRow(userId, id, scope);
       return false;
     }
     return true;
@@ -168,8 +173,8 @@ export function healCandidateScopes(
 const accused = new Set<string>();
 
 /** Accuses an omitted row once per app session and scope (a listing repeats it, the log must not). */
-function accuseOmittedRow(workspaceId: string, scope: NameStateScope): void {
-  const key = `${workspaceId}|${stateChannelIdOf(scope)}`;
+function accuseOmittedRow(userId: string, workspaceId: string, scope: NameStateScope): void {
+  const key = `${userId}|${workspaceId}|${stateChannelIdOf(scope)}`;
   if (accused.has(key)) return;
   accused.add(key);
   console.error(
@@ -266,8 +271,12 @@ async function healOnce(workspaceId: string, deps: StateHealDeps): Promise<State
     return { ...EMPTY_REPORT, stoppedBecause: 'writer-off' };
   }
   const opened = await deps.readOpened(workspaceId, before);
-  const missing = healCandidateScopes(workspaceId, before, opened, (scope) =>
-    deps.hasNoted(user, workspaceId, scope)
+  const missing = healCandidateScopes(
+    workspaceId,
+    before,
+    opened,
+    (scope) => deps.notedCounter(user, workspaceId, scope),
+    user
   );
   console.info(
     `[STATE_HEAL] ${workspaceId.slice(0, 8)}: ${missing.length} scope(s) without a record or behind the plaintext`

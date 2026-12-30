@@ -101,7 +101,7 @@ Recorded in [decisions](../decisions/2026-12-16/the-sealed-state-hides-names-fro
 3. **Nicknames come second**, after the names, with a report carrying the nickname concerned so
    moderation keeps working: [its own entry](../backlog.d/sealed-state-nicknames-second-step.md), `1.12.0`.
 4. **Whether a seed frame carries the counter** is settled: `first_index = counter` is a hint only.
-5. **A mirrored record replaces an authored one only when the authored one is behind the plaintext revision** (2026-12-30), judged from the revision the record signed. A server omitting or replaying a record, or steering the plaintext revision and name, stays accepted for a device that never opened the scope until E3 removes the plaintext source ([heal page](sealed-names-mirrored-heal.md#what-is-not-covered-and-stays-owed)).
+5. **A mirrored record replaces an authored one only when the authored one is behind the plaintext revision** (2026-12-30), judged from the revision the record signed. A server omitting or replaying a record, or steering the plaintext revision and name, stays accepted until E3 removes the plaintext source ([heal page](sealed-names-mirrored-heal.md#what-is-not-covered-and-stays-owed)).
 
 ### 9. The choices, and the alternatives rejected
 
@@ -145,7 +145,7 @@ Recorded in [decisions](../decisions/2026-12-16/the-sealed-state-hides-names-fro
 - Authority: a PUT without the permission is refused; a record whose
   author's role changed still opens; an author's departure makes a present holder's re-seal appear.
   **Mutation:** a read-time role check fails the demotion test.
-- Origin: a mirrored write over an authored record current against the plaintext revision is refused (settled as above). Accepted until E3 (owner, 2026-12-30): a server that omits or replays a record, or moves the plaintext revision and name, can still have the next administrator's device (one that never opened the scope) re-seal its chosen name; E3 removes the plaintext source ([heal page](sealed-names-mirrored-heal.md#what-is-not-covered-and-stays-owed)).
+- Origin: a mirrored write over an authored record current against the plaintext revision is refused (settled as above). Accepted until E3 (owner, 2026-12-30): a server that omits or replays a record, or moves the plaintext revision and name, can still have the next administrator's device re-seal its chosen name (the accusation catches only a naive omission); E3 removes the plaintext source ([heal page](sealed-names-mirrored-heal.md#what-is-not-covered-and-stays-owed)).
 - E1a alone, against a writer's output: an E1a build opens a record; a build without E1a is not
   handed one (the floor gate).
 

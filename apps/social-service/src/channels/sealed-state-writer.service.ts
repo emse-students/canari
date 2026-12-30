@@ -686,7 +686,9 @@ export class SealedStateWriterService {
   /**
    * Whether a `pending` row of the scope was sealed against a plaintext revision NEWER than the PUT's
    * (two renames raced and this one is the older), read AFTER the statement returned no row: it
-   * classifies the refusal so the log and the client do not blame the counter.
+   * classifies the refusal so the log and the client do not blame the counter. Read outside the
+   * INSERT's statement: a confirm or a PUT racing in between can only change the refusal's LABEL
+   * (superseded or counter), never whether the write was refused.
    */
   private async newerPendingHolds(
     workspaceId: string,

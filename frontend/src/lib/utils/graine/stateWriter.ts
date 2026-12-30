@@ -53,7 +53,8 @@ import { sealStateRecord, type StateRecordBody } from './stateRecord';
 import {
   openedFromAnswer,
   signedRevisionOf,
-  tombstoneOf,
+  tombstoneCounterOf,
+  emptyScopeIsHonest,
   type OpenedCommunityState,
 } from './stateReader';
 import {
@@ -68,7 +69,7 @@ import {
   type StateWriteIntent,
 } from './stateIntentJournal';
 import { stateChannelIdOf, stateScopeOf, type NameStateScope, type StateScope } from './stateScope';
-import { noteOpenedStateSession, notedStateCounter, notedStateNote } from './stateSeedNotes';
+import { noteOpenedStateSession, notedStateCounter } from './stateSeedNotes';
 
 /** What a caller asks for: the record and its new content. `authored` unless the heal says `mirrored`. */
 export interface StateWriteRequest {
@@ -338,10 +339,12 @@ async function writeOne(
   if (
     origin === 'mirrored' &&
     !current &&
-    !tombstoneOf(answer, scope) &&
-    notedStateNote(deps.userId, workspaceId, stateChannelId)
+    !emptyScopeIsHonest(
+      tombstoneCounterOf(answer, scope),
+      notedStateCounter(deps.userId, workspaceId, stateChannelId)
+    )
   ) {
-    // THE SERVER OMITTED A ROW THIS DEVICE ONCE OPENED: sealing the plaintext now would put the
+    // THE SERVER OMITTED A ROW THIS DEVICE ONCE OPENED (or served a tombstone under the counter it opened): sealing the plaintext now would put the
     // server's chosen word over a record it hides. Accused once per session and scope.
     const key = `${deps.userId}|${workspaceId}|${stateChannelId}`;
     if (!accusedOmissions.has(key)) {
@@ -372,6 +375,7 @@ async function writeOne(
   const counter =
     Math.max(
       current?.counter ?? 0,
+      tombstoneCounterOf(answer, scope) ?? 0,
       notedStateCounter(deps.userId, workspaceId, stateChannelId),
       counterFloor
     ) + 1;

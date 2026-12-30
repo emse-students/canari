@@ -125,7 +125,7 @@ SERVER (`community-nicknames.service.ts`, `ReportedNickname`). Sealing it moves 
 The sealed plaintext: `{ v: 1, content, origin, basedOnPlainRev }`. `origin` is `authored` (a
 permission holder wrote this on purpose) or `mirrored` (a device re-sealed whatever plaintext the
 server served: only the server's word). **A mirrored record never silently replaces an authored one that is current against the plaintext revision**
-(B6; since 2026-12-30 one BEHIND it may be re-sealed, judged from the revision the record signed, and a server omitting or replaying a record, or steering the plaintext revision and name, stays accepted for a device that never opened the scope until E3 removes the plaintext source, see [the heal](sealed-names-mirrored-heal.md#what-is-not-covered-and-stays-owed)), but this is NOT built as a refusal: an old client's rename over an authored record would then
+(B6; since 2026-12-30 one BEHIND it may be re-sealed, judged from the revision the record signed, and a server omitting or replaying a record, or steering the plaintext revision and name, stays accepted until E3 removes the plaintext source, see [the heal](sealed-names-mirrored-heal.md#what-is-not-covered-and-stays-owed)), but this is NOT built as a refusal: an old client's rename over an authored record would then
 come back as the OLD name at E3. How that divergence is settled is E1b's entry (the plaintext stays
 the readers' authority while its revision is newer; the clear `origin_hint` column is stored for it).
 `basedOnPlainRev` is ALSO a clear column (B2), so the server and a device can compare it with the

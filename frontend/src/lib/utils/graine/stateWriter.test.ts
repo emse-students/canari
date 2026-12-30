@@ -366,14 +366,32 @@ describe('a mirrored write (the heal)', () => {
   it('seals a scope the server serves as an erased TOMBSTONE, even when this device noted a record', async () => {
     // MUTATION: ignoring the tombstone refuses (and accuses) an honestly erased scope for ever.
     answer.records = [];
-    answer.erasedScopes = [{ kind: 'community', channelId: null, counter: 3 }];
+    // The server refuses a PUT at or below the tombstone's floor: the write must start ABOVE it, once.
+    answer.erasedScopes = [{ kind: 'community', channelId: null, counter: 5 }];
+    tombstoneFloor = 5;
     noteOpenedStateSession('carol', request.workspaceId, stateChannelIdOf(scope), {
       counter: 3,
       sessionId: 'x',
     });
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
     expect(await writeStateRecord({ ...request, origin: 'mirrored' }, deps())).toBe('confirmed');
+    // MUTATION: a floor without the tombstone counter sends counter 4, is refused, and retries.
+    expect(calls.filter((c) => c === 'put')).toHaveLength(1);
+    expect(putBodies[0].counter).toBe(6);
     expect(error).not.toHaveBeenCalled();
+    error.mockRestore();
+  });
+
+  it('refuses a tombstone BELOW the counter this device noted (a provable lie)', async () => {
+    answer.records = [];
+    answer.erasedScopes = [{ kind: 'community', channelId: null, counter: 2 }];
+    noteOpenedStateSession('carol', request.workspaceId, stateChannelIdOf(scope), {
+      counter: 3,
+      sessionId: 'x',
+    });
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    expect(await writeStateRecord({ ...request, origin: 'mirrored' }, deps())).toBe('refused');
+    expect(calls).toEqual([]);
     error.mockRestore();
   });
 

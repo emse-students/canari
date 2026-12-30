@@ -275,13 +275,28 @@ async function openAnswer(
   return state;
 }
 
-/** Whether the answer serves a tombstone (an erased record, counter only) for the scope. */
-export const tombstoneOf = (answer: StateRecordsAnswer, scope: NameStateScope): boolean =>
-  (answer.erasedScopes ?? []).some((t) =>
+/** The counter of the tombstone (an erased record, counter only) the answer serves for the scope, or null. */
+export function tombstoneCounterOf(
+  answer: StateRecordsAnswer,
+  scope: NameStateScope
+): number | null {
+  const found = (answer.erasedScopes ?? []).find((t) =>
     scope.kind === 'salon'
       ? t.kind === 'salon' && t.channelId?.toLowerCase() === scope.channelId
       : t.kind === scope.kind
   );
+  return found && Number.isSafeInteger(found.counter) ? found.counter : null;
+}
+
+/**
+ * Whether a scope with NO served record is honestly empty: nothing was ever noted on this device, or
+ * the answer serves a tombstone whose counter is not BELOW the counter this device noted (a tombstone
+ * under what it opened is a provable lie). Otherwise the server hides a row it once served. Pure.
+ */
+export function emptyScopeIsHonest(tombstone: number | null, notedCounter: number): boolean {
+  if (notedCounter <= 0) return true;
+  return tombstone !== null && tombstone >= notedCounter;
+}
 
 /**
  * The `basedOnPlainRev` the SIGNED body of a scope's record carries, from what this device opened,
