@@ -22,9 +22,9 @@ referent as its root.
   repository). Measured on 2026-12-19 with one request: `https://canari-emse.fr/vss` answered `301`
   to `https://canari.emse.fr/vss`, which answered `200`.
 - What stays owed before the first real scheme is in
-  [the backlog entry](../../backlog.d/vss-reporting-scheme.md).
+  [the backlog entry](../../backlog.md#owed-to-the-user---decisions-rotations-and-one-off-clicks).
 - Applied by: `infrastructure/deploy/env-manifest.tsv` (`VSS_ENABLED`, `literal:true` on both estates).
 
 **Read on dev, `1.12.1-alpha.1` (2026-12-19):** `/api/public/vss/dispositifs` answers `200` on
 dev.canari-emse.fr, and `404` on dev's loopback with `Host: canari-emse.fr` or `Host: canari.emse.fr`.
-The production half is one request after the stable deploys ([the scheme's entry](../../backlog.d/vss-reporting-scheme.md)).
+The production half is one request after the stable deploys ([the scheme's entry](../../backlog.md#owed-to-the-user---decisions-rotations-and-one-off-clicks)).

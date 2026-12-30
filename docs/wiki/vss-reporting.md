@@ -4,7 +4,7 @@
 depositor's pages), 3a and 3b (the referents' space) built; `VSS_ENABLED` is ON in production from 1.12.1,
 with no real scheme ([decision](decisions/2026-12-19/vss-switched-on-in-production-without-a-scheme.md)). How it is sealed:
 [vss-dossiers](protocols/vss-dossiers.md) (2026-12-17), which replaced "one MLS group per dossier".** Entry
-[vss-reporting-scheme](backlog.d/vss-reporting-scheme.md); decisions
+(the entry was closed 2026-12-30, [what is owed](backlog.md#owed-to-the-user---decisions-rotations-and-one-off-clicks)); decisions
 [2026-12-15](decisions/2026-12-15/the-vss-reporting-scheme-framing.md); 2026-12-19, the depositor's
 [tracking code is never kept on the phone](decisions/2026-12-19/vss-the-tracking-code-is-never-kept-on-the-phone.md),
 [the signing hint is the short one](decisions/2026-12-19/vss-the-signing-hint-is-the-short-one.md) and
