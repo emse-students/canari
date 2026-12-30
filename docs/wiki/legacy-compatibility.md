@@ -85,9 +85,9 @@ measured backfill.
 
 ### An older social service strips the offline event id (2026-12-30)
 
-**Shim:** the client's offline event create (`eventCreateWritesOwed.ts`) sends the id it minted in `id`. During a deploy, a social service of the previous image whitelists the body, drops `id` and mints its own, so a resend after a lost reply creates a second event. The window is the rolling deploy only (the client queues the create offline and sends it later, so it can meet either image).
+**Shim:** during a rolling deploy an older social service drops the client-minted `id` of an offline event create, so a resend after a lost reply can make a second event ([event-offline-create](event-offline-create.md)).
 
-**Removal:** nothing to delete; the window ends the day production runs the image carrying migration 265 and the `event_client_ids` claim, i.e. the first stable after the merge.
+**Removal:** nothing to delete; the window ends with the first stable carrying migration 265.
 
 ### The feed address forwards a search link to `/search` (2026-12-08)
 
