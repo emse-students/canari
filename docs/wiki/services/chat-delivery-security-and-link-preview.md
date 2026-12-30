@@ -33,9 +33,10 @@ link safety, GIF relay). It does not build the preview card (see
 | POST | `/api/mls/security/pin-reset` | header auth + user throttle | "Forgot PIN": delete the verifier and purge the device footprint |
 | POST | `/api/mls/security/pin-reset-fence` | header auth + user throttle | Settle the fate of a reset attempt whose answer was lost |
 | GET | `/api/mls/link-preview/ticket` | header auth | Mint the image ticket and the GIF ticket |
-| GET | `/api/mls/link-preview?url=` | header auth | Page preview (cached) |
+| GET | `/api/mls/link-preview?url=` | header auth | Page preview (cached). Asked by the SENDER's device once per message ([below](#sender-side-previews-owner-2026-12-30)); an old message's reader still asks |
 | GET | `/api/mls/link-preview/image?url=&t=` | ticket | Proxy a preview image or favicon |
-| GET | `/api/mls/link-safety?url=` | header auth | `{ unsafe }` from Google Safe Browsing |
+| POST | `/api/mls/link-safety/hashes` | header auth | `{ prefixes }` in, `{ hashes }` out: the full hashes Google holds for 4-byte prefixes ([below](#link-safety-by-partial-hash-owner-2026-12-30)) |
+| GET | `/api/mls/link-safety?url=` | header auth | `{ unsafe }` from Google Safe Browsing. LEGACY: builds below `1.12.6` only ([legacy-compatibility](../legacy-compatibility.md#the-link-safety-check-by-full-url-and-the-reader-fetched-preview-2026-12-30)) |
 | GET | `/api/mls/gifs?q=&page=` | header auth + user throttle (60/min) | GIF search and trending, asked of KLIPY with `KLIPY_API_KEY` |
 | GET | `/api/mls/gifs/media?url=&t=` | day-long GIF ticket + per-address throttle (600/min) | One GIF from KLIPY's CDN, relayed |
 
@@ -116,6 +117,49 @@ not in the boot sweep) prints `[SAFE_BROWSING] refusals=N` per replica, at ERROR
 Client side, `openExternal()` is the only gate: it calls `confirmUnsafeLinkIfNeeded`, which shows a
 danger-styled confirm only at the click on a flagged link. `checkLinkSafety` dedups concurrent asks with a
 `Map<string, Promise<boolean>>`.
+
+### Link safety by partial hash (owner, 2026-12-30)
+
+Charter principle 1 (your messages are yours): a link shared in an end-to-end conversation must not reach
+the service or Google in clear when somebody opens it. `POST /mls/link-safety/hashes` takes up to 30
+`prefixes` (8 lowercase hex characters, the first 4 bytes of a SHA-256) and asks Google's v4
+`fullHashes:find` (`lookupFullHashes`, `safe-browsing.ts`; v5 `hashes:search` is the later move, the v4
+call needs no new key). It answers the full hashes Google lists under those prefixes; the DEVICE compares them
+with its own, so a prefix shared by an unrelated page is a collision only the device discards.
+
+The device half is `frontend/src/lib/utils/safeBrowsingHash.ts`: Google's canonicalisation (repeated
+unescape, host lower-cased and its address forms normalised, `.` and `..` resolved, escaping of bytes
+<= 32, >= 127, `#` and `%`), then the host suffixes (up to five components, never the bare TLD) crossed with the
+exact path and query, the exact path, and the root plus three directories: at most 30 expressions. The test
+file asserts Google's published canonicalisation and expression examples and the FIPS `abc` SHA-256 vector.
+
+Caches are per prefix (`TtlCache<string[]>(5000)`, shared by every caller since a prefix names no address);
+the TTL is Google's `negativeCacheDuration` for a clean answer (30 min when absent), the shortest match
+`cacheDuration` for a listed one, and the short failure TTL for an unavailable Google. Failure modes are those
+of the old route: no key, a network error, a timeout or a 5xx is an empty list (fail open, WARN), a 401/403 is
+`refused` (ERROR, counted for the daily report), a 400 is ERROR and uncounted. Prefixes are never logged.
+Nginx logs a POST with no query string, so nothing of a prefix reaches an access log. The warning dialog and
+its confirmation are unchanged.
+
+### Sender-side previews (owner, 2026-12-30)
+
+The Signal model: `GET /mls/link-preview` used to be called by EVERY reader of a message, so the service
+learned who looked at which link. Now `sendChatMessage` calls `resolveSenderLinkPreview`
+(`frontend/src/lib/linkPreview/senderLinkPreview.ts`) before queueing a text or reply with an external link
+(not a GIF, not an in-app link): one relay call for the page, one through the image relay for the cover,
+which is re-encoded to 640 px (`compressImage`, metadata cleaned) and uploaded as an ordinary encrypted
+`ephemeral` attachment. Title, description, site name and the cover's `MediaRef` (key included) travel in
+`TextMsg.link_preview` / `ReplyMsg.link_preview` (field 3, `LinkPreviewMsg`), inside the MLS or community
+payload. The wait is bounded by `PREVIEW_BUDGET_MS` (6 s) and is never fatal.
+
+Three states are told apart on the wire: a preview (the card is drawn from the message, offline, with no
+request, not even a favicon); `url` alone (the sender could not make one: the bare host card, still no
+request); and no field at all (a message from before, or from a build below `1.12.6`: the reader's card
+asks the relay as before, [legacy](../legacy-compatibility.md#the-link-safety-check-by-full-url-and-the-reader-fetched-preview-2026-12-30)).
+An edit keeps the preview while the first link is unchanged and turns it into the bare marker when the link
+moves, never into "absent". The preview lives in the envelope (`linkPreview`), the outbox entry and the
+salon unsent ledger, so a retry, a reload and the native mirror seal the same bytes. The card is
+`LinkPreviewCard`'s `sealed` prop; the feed's public posts pass none and keep fetching.
 
 ### Preview image proxy
 

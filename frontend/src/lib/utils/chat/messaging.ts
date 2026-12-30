@@ -1,6 +1,7 @@
 import type { IMlsService } from '$lib/mlsService';
 import type { ChatMessage, Conversation } from '$lib/types';
 import type { OutboxEntry } from '$lib/db';
+import { resolveSenderLinkPreview } from '$lib/linkPreview/senderLinkPreview';
 import {
   cancelOutboxMessage,
   enqueueOutboxMessage,
@@ -915,10 +916,10 @@ type QueuedSalonText = UnsentSalonText & { sentAt: number };
  * author clock are sealed inside, so a repeat is the same message for every reader.
  */
 function salonTextPayload(entry: QueuedSalonText): Uint8Array {
-  const { messageId, sentAt, text, replyTo, forwarded } = entry;
+  const { messageId, sentAt, text, replyTo, forwarded, linkPreview } = entry;
   return replyTo
-    ? encodeAppMessage({ ...mkReply(text, replyTo), messageId, sentAt })
-    : encodeAppMessage({ ...mkText(text, forwarded === true), messageId, sentAt });
+    ? encodeAppMessage({ ...mkReply(text, replyTo, linkPreview), messageId, sentAt })
+    : encodeAppMessage({ ...mkText(text, forwarded === true, linkPreview), messageId, sentAt });
 }
 
 /**
@@ -957,7 +958,9 @@ async function queueSalonSend(
   try {
     await deps.addMessageToChat(
       deps.userId,
-      serializeEnvelope(mkTextEnvelope(text, echoReply, entry.forwarded === true)),
+      serializeEnvelope(
+        mkTextEnvelope(text, echoReply, entry.forwarded === true, entry.linkPreview)
+      ),
       conversationKey,
       {
         messageId,
@@ -1266,6 +1269,11 @@ export async function sendChatMessage(
   // Reply preview (from the quoted message envelope), shared by the proto and the local echo.
   const replyToData = replyingTo ? quoteReference(replyingTo) : undefined;
 
+  // THE PREVIEW OF THE FIRST LINK IS MADE HERE, ONCE, and sealed into the message: no reader asks a
+  // server for it (owner, 2026-12-30). Bounded (`PREVIEW_BUDGET_MS`) and never fatal - a message whose
+  // card could not be made still goes, with the "none made" marker.
+  const linkPreview = await resolveSenderLinkPreview(text, deps.log);
+
   // Channels: the text is SHOWN at once, as a local echo the server's answer settles, and it is
   // queued durably in the unsent ledger, so neither a refusal nor a kill can make it vanish.
   if (isChannelConversationId(contactName)) {
@@ -1276,6 +1284,7 @@ export async function sendChatMessage(
         text,
         sentAt,
         ...(opts?.forwarded ? { forwarded: true as const } : {}),
+        ...(linkPreview ? { linkPreview } : {}),
         ...(replyToData
           ? {
               replyTo: {
@@ -1324,6 +1333,7 @@ export async function sendChatMessage(
     kind: replyingTo ? 'reply' : 'text',
     text,
     ...(opts?.forwarded ? { forwarded: true as const } : {}),
+    ...(linkPreview ? { linkPreview } : {}),
     ...(replyToData
       ? {
           replyTo: {
@@ -1337,7 +1347,9 @@ export async function sendChatMessage(
     attempts: 0,
     createdAt: sentAt,
   };
-  const envelope = serializeEnvelope(mkTextEnvelope(text, replyToData, opts?.forwarded === true));
+  const envelope = serializeEnvelope(
+    mkTextEnvelope(text, replyToData, opts?.forwarded === true, linkPreview)
+  );
   let pairWritten = false;
   try {
     await addMessageToChat(userId, envelope, contactName, {

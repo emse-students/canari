@@ -743,10 +743,14 @@
       <div>
         <dt>Liens partagés</dt>
         <dd>
-          Quand un lien est affiché avec un aperçu, son adresse est envoyée à notre serveur, qui
-          récupère lui-même le titre et l'image de la page. Quand vous ouvrez un lien, son adresse
-          est vérifiée par Google Safe Browsing (section 4). Le serveur voit donc l'adresse de ces
-          liens, même partagés dans une conversation chiffrée.
+          Quand vous envoyez un message contenant un lien, votre appareil demande une seule fois à
+          notre serveur de lire la page (il voit alors cette adresse, venue de vous) et place le
+          titre, la description et l'image dans le message chiffré : les personnes qui le lisent ne
+          demandent rien à notre serveur. Les messages envoyés avant la version 1.12.6, et les liens
+          d'une publication, gardent l'ancien fonctionnement : l'adresse est envoyée à notre serveur
+          à l'affichage. Quand vous ouvrez un lien, votre appareil calcule l'empreinte de son
+          adresse et n'envoie que les quatre premiers octets de cette empreinte à Google Safe
+          Browsing (section 4) : l'adresse elle-même n'est pas envoyée.
         </dd>
       </div>
       <div>
@@ -1105,9 +1109,12 @@
       <li>
         <p class="legal-block-title">Google Safe Browsing</p>
         <p>
-          Quand vous ouvrez un lien, notre serveur envoie son adresse complète à Google (Google LLC,
-          États-Unis) pour savoir s'il est signalé comme dangereux. Aucune donnée vous identifiant
-          n'accompagne la demande : Google voit l'adresse du lien et notre serveur.
+          Quand vous ouvrez un lien, votre appareil calcule l'empreinte de son adresse et n'envoie à
+          notre serveur que les quatre premiers octets de cette empreinte ; notre serveur les
+          transmet à Google (Google LLC, États-Unis), qui répond par les empreintes complètes qu'il
+          connaît pour ces débuts, et c'est votre appareil qui compare. Ni notre serveur ni Google
+          ne voient l'adresse du lien, et aucune donnée vous identifiant n'accompagne la demande.
+          Les versions de l'application antérieures à la 1.12.6 envoient encore l'adresse complète.
         </p>
       </li>
       <li>

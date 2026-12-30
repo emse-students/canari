@@ -18,12 +18,29 @@ vi.mock('$lib/utils/apiFetch', () => ({
   apiFetch: (...args: unknown[]) => apiFetchMock(...args),
 }));
 
-import { checkLinkSafety, confirmUnsafeLinkIfNeeded } from './checkLinkSafety';
+import {
+  checkLinkSafety as rawCheck,
+  confirmUnsafeLinkIfNeeded as rawConfirm,
+} from './checkLinkSafety';
+import { sha256Hex, urlExpressions } from './safeBrowsingHash';
 
-/** A fresh answer per call - a `Response` body may be read once, and these tests read several. */
+/**
+ * What the relay answers to a prefix list: the full hashes Google holds. A flagged link is one whose
+ * own expression hash is among them - built from the link, so the device's comparison is what is tested.
+ */
 function verdict(unsafe: boolean) {
-  return () => new Response(JSON.stringify({ unsafe }), { status: 200 });
+  return async (_url: string, init?: { body?: string }) => {
+    const asked = JSON.parse(init?.body ?? '{}').prefixes as string[];
+    const hashes = unsafe ? [await sha256Hex(urlExpressions(lastHref)[0])] : [];
+    expect(asked.length).toBeGreaterThan(0);
+    return new Response(JSON.stringify({ hashes }), { status: 200 });
+  };
 }
+
+/** The link the current test asks about, so `verdict` can name its hash. */
+let lastHref = '';
+const checkLinkSafety = (href: string) => ((lastHref = href), rawCheck(href));
+const confirmUnsafeLinkIfNeeded = (href: string) => ((lastHref = href), rawConfirm(href));
 
 beforeEach(() => {
   apiFetchMock.mockReset();
@@ -38,7 +55,33 @@ describe('checkLinkSafety', () => {
     await checkLinkSafety('https://example.com/0');
 
     expect(apiFetchMock).toHaveBeenCalledTimes(1);
-    expect(apiFetchMock.mock.calls[0][0]).toContain('/api/mls/link-safety?url=');
+    expect(apiFetchMock.mock.calls[0][0]).toContain('/api/mls/link-safety/hashes');
+    expect(apiFetchMock.mock.calls[0][1]).toMatchObject({ method: 'POST' });
+  });
+
+  it('sends 4-byte prefixes only: the address never leaves the device', async () => {
+    apiFetchMock.mockImplementation(verdict(false));
+
+    await checkLinkSafety('https://secret-host.example/private/path?token=abc');
+
+    const [url, init] = apiFetchMock.mock.calls[0];
+    const sent = String(init.body);
+    expect(String(url)).not.toContain('secret-host');
+    expect(sent).not.toContain('secret-host');
+    expect(sent).not.toContain('token');
+    expect(JSON.parse(sent).prefixes.every((p: string) => /^[0-9a-f]{8}$/.test(p))).toBe(true);
+  });
+
+  it('is not fooled by a hash that only shares the prefix', async () => {
+    const href = 'https://example.com/collision';
+    lastHref = href;
+    const own = await sha256Hex(urlExpressions(href)[0]);
+    const collision = own.slice(0, 8) + 'f'.repeat(56);
+    apiFetchMock.mockImplementation(
+      () => new Response(JSON.stringify({ hashes: [collision] }), { status: 200 })
+    );
+
+    expect(await checkLinkSafety(href)).toBe(false);
   });
 
   it('returns true when the server flags the URL', async () => {

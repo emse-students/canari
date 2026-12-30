@@ -183,6 +183,14 @@ export const EXCEPTIONS = [
       'floor past the release carrying scheduled-to-edit AND a week with no [LEGACY] line on production (docs/wiki/legacy-compatibility.md)',
     reason: 'builds before the new editors strip read it',
   },
+  {
+    route: 'GET /api/mls/link-safety',
+    category: 'legacy-shim',
+    removal:
+      'minClientVersion at or past 1.12.6 on both estates (docs/wiki/legacy-compatibility.md, "The link-safety check by full URL")',
+    reason:
+      'builds below 1.12.6 send the full address to it; 1.12.6 asks POST /api/mls/link-safety/hashes with 4-byte prefixes only',
+  },
   // --- built ahead of the screen that will call it (VSS referents on a PC, slice 4) ---
   ...[
     'POST /api/vss/pairing/:address/claim',
@@ -192,8 +200,12 @@ export const EXCEPTIONS = [
   ].map((route) => ({
     route,
     category: 'built-ahead',
-    callerSlice: 'slice 4 of docs/wiki/protocols/vss-referent-pc-slices.md (the gesture and the web opening)',
-    evidence: { file: 'docs/wiki/backlog.d/p2-vss-referents-on-a-pc-opening.md', includes: `\`${route}\`` },
+    callerSlice:
+      'slice 4 of docs/wiki/protocols/vss-referent-pc-slices.md (the gesture and the web opening)',
+    evidence: {
+      file: 'docs/wiki/backlog.d/p2-vss-referents-on-a-pc-opening.md',
+      includes: `\`${route}\``,
+    },
     reason:
       'the pairing mailbox of a referent PC, built ahead of slice 4, which draws the QR and scans it',
   })),

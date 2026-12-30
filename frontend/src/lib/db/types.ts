@@ -4,6 +4,7 @@ import type { NameSync } from '$lib/utils/chat/groupName';
 // ---------------------------------------------------------------------------
 
 import type { MediaIntent } from '$lib/media';
+import type { LinkPreviewRef } from '$lib/linkPreview/linkPreviewRef';
 import type { MediaLoudness } from '$lib/video/loudnessMeter';
 import type { ConversationLifecycle, MessageReaction, ReadWatermarks } from '$lib/types';
 import type { RecordedAuthorship } from '$lib/crypto/messageAuthorship';
@@ -547,6 +548,12 @@ export interface OutboxEntry {
   replyTo?: { id: string; senderId: string; preview: string };
   /** True for a text the author forwarded from another conversation (`TextMsg.forwarded`). */
   forwarded?: true;
+  /**
+   * The preview of the text's first link, made by the sender's device before the entry was queued
+   * (`TextMsg.link_preview`). Kept in the entry so a retry, a reload and the native mirror all send
+   * the identical payload; absent when the text has no link or the build predates the field.
+   */
+  linkPreview?: LinkPreviewRef;
   /** Sensitive media descriptor + (until uploaded) file bytes. */
   media?: OutboxMediaPayload;
   /**

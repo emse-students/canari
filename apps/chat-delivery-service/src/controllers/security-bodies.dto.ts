@@ -79,3 +79,14 @@ export class FenceResetAttemptBodyDto {
   attempt?: string;
 }
 StrictBody()(FenceResetAttemptBodyDto);
+
+/**
+ * `POST mls/link-safety/hashes`: the 4-byte SHA-256 prefixes (8 lowercase hex characters each) of the
+ * expressions a link canonicalises to. Only the SHAPE is declared here - the handler owns the typed
+ * 400 for a bad entry, so a client of another vintage gets a reason, not a validation dump.
+ */
+export class LinkSafetyHashesBodyDto {
+  @IsOptional()
+  prefixes?: unknown;
+}
+StrictBody()(LinkSafetyHashesBodyDto);

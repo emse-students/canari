@@ -464,6 +464,22 @@ SELECT count(*) FROM lives WHERE "liveKey" IS NOT NULL;
 
 ## The diary
 
+### The link-safety check by full URL, and the reader-fetched preview (2026-12-30)
+
+Two shims keep a build below `1.12.6` working while the privacy change of 2026-12-30 ships
+([wiki](services/chat-delivery-security-and-link-preview.md#link-safety-by-partial-hash-owner-2026-12-30)):
+
+1. `GET /api/mls/link-safety?url=` (`getLinkSafety`, `checkSafeBrowsing`) takes the full address and sends it to
+   Google's Lookup API. A `1.12.6` client calls `POST /api/mls/link-safety/hashes` and never this route.
+   **Removal condition:** `minClientVersion` at or past `1.12.6`, read from `GET /api/version` on both estates;
+   then delete the route, `checkSafeBrowsing`, `safeBrowsingCache`, their specs and the access-log redaction case.
+2. A text or reply with NO `link_preview` field draws its card by asking `GET /api/mls/link-preview` itself
+   (`LinkPreviewCard`, `sealed` absent). It also serves the feed's public posts, which are not end-to-end,
+   so only the CHAT use ends. **Removal condition:** the floor at `1.12.6` stops NEW messages without the
+   field, but a stored message from before keeps the card for as long as it exists: the chat use is kept
+   until the owner decides how old a message must be to lose its card (a date, not a floor - the sealed
+   preview cannot be made for a message already sent).
+
 ### The WebSocket query token (2026-12-26, refused once the floor covers tickets)
 
 **What:** `/api/ws` still accepts the access token in `?token=` (and the `canari_ws_token` cookie), beside the
