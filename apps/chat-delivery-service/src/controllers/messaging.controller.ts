@@ -813,10 +813,12 @@ export class MessagingController {
       ...(isGroup === undefined ? {} : { isGroup: isGroup ? 'true' : 'false' }),
       ...stamp,
       // A conversation's reaction frame rings a device that composes it itself (`wakeVersion >= 3`),
-      // so this push is for the OTHER devices only. A salon has no such frame: every device gets it.
-      ...(isGroup === undefined
-        ? {}
-        : { [WAKE_BELOW_DATA_KEY]: String(REACTION_NOTICE_WAKE_VERSION) }),
+      // so this push is for the OTHER devices only - but ONLY WHEN THE REACTOR SAYS ITS FRAME CARRIES
+      // THE HINT (`frameRings`). A reactor that says nothing sent a frame that wakes nobody, and
+      // skipping the author's capable devices would tell them nothing. A salon has no such frame.
+      ...(isGroup !== undefined && body.frameRings === true
+        ? { [WAKE_BELOW_DATA_KEY]: String(REACTION_NOTICE_WAKE_VERSION) }
+        : {}),
     });
   }
 }

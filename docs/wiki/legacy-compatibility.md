@@ -2220,6 +2220,6 @@ a reading of that line on a given estate names the skew.
 
 ## `notify-reaction` still accepts an `emoji` it ignores (2026-12-30, removal condition)
 
-A `1.12.4` build still sends the emoji; the route ignores it (never stored, logged or forwarded). A `1.12.4` author sees a double space where the emoji was (the old text kept its placeholder) until the floor passes `1.12.5`; a device below wake version 3 is served by this route. [Full text](protocols/reaction-notice-2026-12.md).
+A `1.12.4` build still sends the emoji; the route ignores it (never stored, logged or forwarded). A `1.12.4` author sees a double space where the emoji was until the floor reaches `1.12.6`; a device below wake version 3 is served by this route. [Full text](protocols/reaction-notice-2026-12.md).
 
 **Retired when** the floor reaches the release carrying this change (then `addReaction` stops owing the push, `WAKE_BELOW_DATA_KEY` goes) AND [salon reactions](backlog.d/salon-reactions-on-the-device.md) have their own frame. **Removal.** Delete `NotifyReactionBodyDto.emoji` and the `*_plain` strings (Kotlin, Swift, `canari_push.mm`).

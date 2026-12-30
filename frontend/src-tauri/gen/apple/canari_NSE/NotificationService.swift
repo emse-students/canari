@@ -600,10 +600,14 @@ class NotificationService: UNNotificationServiceExtension {
     // 2026-12-22: a plain app icon and a "?" disc where the person's face belongs).
     let actorId = Self.string(userInfo["senderId"]) ?? ""
     let serverTitle = Self.nonEmpty(content.title).flatMap { $0 == Self.genericAlertTitle ? nil : $0 }
+    // A REACTION FETCHED THROUGH A WAKE (the frame notice) HAS NO ALERT TITLE: its alert is the generic
+    // wake line, so the actor's profile name comes from the fetched fields (`senderName`, on every
+    // visible frame), as Android's `fallbackName` does - never a nameless banner.
+    let fetchedName = Self.nonEmpty(Self.string(userInfo["senderName"]))
     let actorName =
       Self.conversationNicknameLookup(
         me: ctx?.userId, salon: false, conversation: groupId, label: "[REACTION_NAME]")(actorId)
-      ?? serverTitle ?? ""
+      ?? serverTitle ?? fetchedName ?? ""
     NseLog.log.debug(
       "[CanariNSE] reaction actor named=\(!actorName.isEmpty, privacy: .public) group=\(groupId.prefix(8), privacy: .public)")
     // THE KIND, as a message push resolves it: the server's `isGroup`, else a name this phone holds

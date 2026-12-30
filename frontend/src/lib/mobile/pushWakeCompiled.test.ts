@@ -82,6 +82,24 @@ describe('the wake-up push the registration promises', () => {
     expect(nse).toContain('decrypted?.type == "reaction"');
     expect(branch.slice(0, 2500)).toContain('applyReactionContent(');
     expect(branch.slice(0, 2500)).not.toContain('writeFcmCache');
+    // THE BANNER HAS A NAME: a reaction fetched through a wake has no alert title, so the iOS branch
+    // reads the fetched `senderName` (Android's fallbackName twin), and the argument is asserted.
+    const applied = nse.slice(nse.indexOf('private func applyReactionContent('));
+    expect(applied.slice(0, 2600)).toContain('Self.nonEmpty(Self.string(userInfo["senderName"]))');
+    expect(applied.slice(0, 2600)).toContain('?? serverTitle ?? fetchedName ?? ""');
+    // The undecryptable plain line is stamped with the frame's server time, never 0.
+    expect(body).toContain('frame.pushServerAt');
+  });
+
+  it('the native outbox drains carry the reaction hint to POST /mls/push/send (no reaction rings nobody from the background)', () => {
+    const android = read(ANDROID);
+    expect(android).toContain('notifyUserId = o.optString("notifyUserId")');
+    expect(android).toContain('e.notifyUserId?.let { put("notifyUserId", it) }');
+    expect(android).toContain('notifyUserId?.let { put("notifyUserId", it) }');
+    expect(android).toContain('entry.durable, entry.notifyUserId)');
+    const ios = read(IOS_APP);
+    expect(ios).toContain('payload[@"notifyUserId"] = notifyUserId;');
+    expect(ios).toContain('CanariOutboxNotifyUserId(entry)');
   });
 
   it('the iOS extension takes an envelope: one id of two, its own answer status, only alert kinds (WP-W5)', () => {

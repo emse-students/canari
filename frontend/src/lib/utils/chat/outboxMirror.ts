@@ -99,6 +99,12 @@ export interface OutboxMirrorEntry {
    * both are kept by this side's write until its queue holds them.
    */
   owner?: 'page';
+  /**
+   * Only a reaction placement: the author whose devices the frame rings (a clear hint, the emoji
+   * stays sealed), as `deliveryForOutboxEntry` derives it. The native drains send it as
+   * `notifyUserId`, so a reaction sent from the background rings exactly like a foreground one.
+   */
+  notifyUserId?: string;
 }
 
 /** Project a queued entry to its mirror form, or null if it cannot be mirrored (media, no proto). */
@@ -127,7 +133,7 @@ export function toMirrorEntry(entry: OutboxEntry): OutboxMirrorEntry | null {
       : entry;
   const proto = buildOutboxProto(mirrored);
   if (!proto) return null;
-  const { silent, durable } = deliveryForOutboxEntry(entry);
+  const { silent, durable, notifyUserId } = deliveryForOutboxEntry(entry);
   return {
     id: entry.id,
     groupId: entry.conversationId,
@@ -135,6 +141,7 @@ export function toMirrorEntry(entry: OutboxEntry): OutboxMirrorEntry | null {
     sentAt: entry.sentAt,
     silent,
     durable,
+    ...(notifyUserId ? { notifyUserId } : {}),
   };
 }
 

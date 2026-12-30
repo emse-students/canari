@@ -15,6 +15,7 @@ vi.mock('$lib/stores/globalChatSingleton.svelte', () => ({
 }));
 
 import { deliveryForOutboxEntry } from './outbox';
+import { toMirrorEntry } from './outboxMirror';
 import { encodeAppMessage, mkReaction } from '$lib/proto/codec';
 import { DELIVERY } from '$lib/mls-client/frameDelivery';
 import type { OutboxEntry } from '$lib/db/types';
@@ -39,6 +40,23 @@ describe('deliveryForOutboxEntry', () => {
   it('names nobody for a reaction whose author the reactor did not know', () => {
     const entry = control(encodeAppMessage(mkReaction('m1', '\u{1f44d}', 5)));
     expect(deliveryForOutboxEntry(entry)).toBe(DELIVERY.mutation);
+  });
+
+  it('hands the hint to the NATIVE drain: the mirror line of a placed reaction carries it, no other line does', () => {
+    const placed = {
+      ...control(encodeAppMessage(mkReaction('m1', '\u{1f44d}', 5, false, 'author-1'))),
+      id: 'e1',
+      conversationId: 'g1',
+      sentAt: 1,
+    } as unknown as OutboxEntry;
+    expect(toMirrorEntry(placed)?.notifyUserId).toBe('author-1');
+    const taken = {
+      ...control(encodeAppMessage(mkReaction('m1', '\u{1f44d}', 5, true, 'author-1'))),
+      id: 'e2',
+      conversationId: 'g1',
+      sentAt: 1,
+    } as unknown as OutboxEntry;
+    expect(toMirrorEntry(taken) && 'notifyUserId' in toMirrorEntry(taken)!).toBe(false);
   });
 
   it('keeps a message visible and any other control frame plain', () => {

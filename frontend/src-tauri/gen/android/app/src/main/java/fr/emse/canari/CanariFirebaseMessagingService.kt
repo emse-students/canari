@@ -158,6 +158,12 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
          * otherwise reads as; the page's own write keeps it (`NATIVE_VERDICTS`, `outbox_mirror.rs`).
          */
         val unsendableCause: String? = null,
+        /**
+         * Only a reaction placement: the author whose devices the frame rings (a clear hint, the emoji
+         * stays sealed). Sent as `notifyUserId` so a reaction drained from here rings its author's
+         * devices exactly as the foreground flush does (`deliveryForOutboxEntry`).
+         */
+        val notifyUserId: String? = null,
     )
 
     companion object {
@@ -3106,7 +3112,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                     prospects.add(prospect)
                     continue
                 }
-                val answer = sendQueuedMessagePush(ctx, secret, entry.groupId, ciphertext, entry.id, entry.silent, entry.durable)
+                val answer = sendQueuedMessagePush(ctx, secret, entry.groupId, ciphertext, entry.id, entry.silent, entry.durable, entry.notifyUserId)
                 if (answer is QueuedSendAnswer.Outcome.Sent) {
                     val receivedAt = answer.receivedAt
                     val sent = SentOutboxId(entry.id, receivedAt)
@@ -3240,6 +3246,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
             messageId: String,
             silent: Boolean,
             durable: Boolean,
+            notifyUserId: String? = null,
         ): QueuedSendAnswer.Outcome {
             return try {
                 val url = URL("${ctx.baseUrl}/api/mls/push/send")
@@ -3251,6 +3258,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                     put("messageId", messageId)
                     put("silent", silent)
                     put("durable", durable)
+                    notifyUserId?.let { put("notifyUserId", it) }
                 }.toString()
                 val conn = (url.openConnection() as HttpURLConnection).apply {
                     connectTimeout = 10_000
@@ -3489,6 +3497,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                             o.optBoolean("unsendable", false),
                             o.optString("owner").takeIf { it.isNotEmpty() },
                             unsendableCause = o.optString("unsendableCause").takeIf { it.isNotEmpty() },
+                            notifyUserId = o.optString("notifyUserId").takeIf { it.isNotEmpty() },
                         )
                     } catch (e: Exception) {
                         null
@@ -3506,6 +3515,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
             if (e.unsendable) put("unsendable", true)
             if (e.unsendable) e.unsendableCause?.let { put("unsendableCause", it) }
             e.owner?.let { put("owner", it) }
+            e.notifyUserId?.let { put("notifyUserId", it) }
         }
 
         /** Rewrites the outbox mirror with the remaining entries (deletes the file if empty). */
@@ -6316,19 +6326,35 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         }
         val myUserId = MlsContextLoader.loadPushContext(this)?.userId
         val target = decrypted?.reactionTargetAuthor.orEmpty()
-        if (target.isNotEmpty() && !target.equals(myUserId, ignoreCase = true)) {
+        if (target.isNotEmpty() && myUserId == null) {
+            // NOT "another author": the push context could not be read, so the frame's claim cannot be
+            // compared. The server named this account, so it is drawn; the cause is said.
+            Log.w(TAG, "presentReactionFrame: no push context - the target author is not checked, drawn group=${ConversationRef.of(groupId)}")
+        } else if (target.isNotEmpty() && !target.equals(myUserId, ignoreCase = true)) {
             // The hint is a clear claim of the sender; the frame's own claim is the one that decides, so a
             // reaction to somebody else's message never draws on this phone.
             Log.w(TAG, "presentReactionFrame: the reaction targets another author -> nothing drawn group=${ConversationRef.of(groupId)}")
             return 0L
         }
+        // A frame that could not be decrypted keeps what presentFrame owes it: a refusal enqueues the
+        // pending-DB sweep (the app's drain reads the frame), exactly as for a message.
+        if (decrypted == null && outcome is PushDecrypt.Refused && !frame.queuedMessageId.isNullOrEmpty()) {
+            enqueueRefusedFrameWorker()
+        }
+        // THE LINE'S INSTANT: the reaction's own when decrypted, else the frame's server time - never 0,
+        // which would stamp the plain line and the real one (a later replay or the WebView trigger) as two.
+        val at = decrypted?.reactionAt ?: frame.pushServerAt
         val groupName = if (frame.isGroup == true) heldGroupName(groupId, "[REACTION_GROUP]") ?: "" else ""
         Log.d(TAG, "presentReactionFrame: group=${ConversationRef.of(groupId)} decrypted=${decrypted != null} actor=${frame.senderId.take(8)}")
         showReactionNotification(
             groupId, frame.senderId, frame.senderName, decrypted?.reactionEmoji.orEmpty(),
-            decrypted?.reactionAt ?: 0L, groupName = groupName, declaredGroup = frame.isGroup,
+            at, groupName = groupName, declaredGroup = frame.isGroup,
         )
-        return decrypted?.reactionAt ?: 0L
+        // Woken by this incoming frame: send the pending outgoing messages, as every drawn push does.
+        MlsContextLoader.loadPushContext(this)?.let { drainCtx ->
+            maybeNotifyPendingSync(drainOutboxBackground(this, this, drainCtx))
+        }
+        return at
     }
 
     /**

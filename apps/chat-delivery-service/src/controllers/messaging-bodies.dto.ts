@@ -272,6 +272,14 @@ export class NotifyReactionBodyDto {
   actorName?: string;
   @IsOptional()
   at?: number;
+  /**
+   * The reactor states that its reaction FRAME carries the `notifyUserId` hint, so the author's devices
+   * that compose the notice themselves (wake version 3) are rung by it. Only then does this route skip
+   * them. A reactor that does not say (a build up to `1.12.4`) sends a frame that wakes nobody, so
+   * every device of the author is served here.
+   */
+  @IsOptional()
+  frameRings?: boolean;
 }
 StrictBody()(NotifyReactionBodyDto);
 

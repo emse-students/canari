@@ -442,6 +442,16 @@ mod padding_tests {
                 .padding_size(),
             MESSAGE_PADDING_BYTES
         );
+        // PERSISTED, not only held in memory: the openmls storage (what the saved state carries and the
+        // next load reads back) holds the padded configuration. A set that skipped the storage write
+        // would pass the assertion above and fail this one.
+        let stored = MlsGroup::load(
+            reloaded.provider.storage(),
+            &GroupId::from_slice(gid.as_bytes()),
+        )
+        .unwrap()
+        .expect("group is in storage");
+        assert_eq!(stored.configuration().padding_size(), MESSAGE_PADDING_BYTES);
         let a = reloaded.send_message(gid, &[1u8; 10]).unwrap();
         let b = reloaded.send_message(gid, &[2u8; 120]).unwrap();
         assert_eq!(a.len(), b.len(), "a reloaded group rounds its sizes");

@@ -26,6 +26,8 @@ export interface ReactionNoticePayload {
   emoji: string;
   messageId: string;
   at: number;
+  /** See {@link notifyReaction}: the frame carries the hint, so capable devices are not served twice. */
+  frameRings?: boolean;
 }
 
 const targetOf = (groupId: string, messageId: string, emoji: string) =>

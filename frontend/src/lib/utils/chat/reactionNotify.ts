@@ -45,6 +45,12 @@ export async function notifyReaction(params: {
    * push and the frame of ONE reaction as one line (Android's `alreadyPosted`, keyed on the stamp).
    */
   at: number;
+  /**
+   * True when the reaction's FRAME carries the `notifyUserId` hint (a conversation's reaction from a
+   * build that sends it): the server then skips the author's devices that compose the notice from the
+   * frame. Absent for a salon, and for an entry an older build left owed.
+   */
+  frameRings?: boolean;
 }): Promise<void> {
   // THROWS: the one caller is the owed-writes handler (`reactionNoticeOwed.ts`), which decides by TYPE
   // what a failure means - no answer keeps the notice for the reconnect, a refusal drops it. This used

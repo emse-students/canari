@@ -1454,6 +1454,9 @@ export async function addReaction(
   // The author as this device holds it: stated in the frame (`target_author_id`) and named to the
   // server below - the ONE claim both of the author's triggers read.
   const targetMsg = conversation.messages.find((m) => m.id === messageId);
+  // ONE value for the frame's `target_author_id` and for the owed notice: a message this device does
+  // not hold names no author, so the frame carries no hint and the notice is not owed either.
+  const targetAuthorId = targetMsg?.senderId;
 
   // THE FRAME IS ITS OWN NOTICE FOR A DEVICE THAT COMPOSES IT (owner, 2026-12-30): it states the author
   // (`target_author_id`) and the outbox sends it with that author as the clear `notifyUserId` hint
@@ -1464,20 +1467,23 @@ export async function addReaction(
   const queued = await enqueueControlEvent(
     'reaction',
     conversation.id,
-    encodeAppMessage(mkReaction(messageId, emoji, at, false, targetMsg?.senderId))
+    encodeAppMessage(mkReaction(messageId, emoji, at, false, targetAuthorId))
   );
   // A refused reaction reaches nobody, so nobody is notified either.
   if (!queued) return false;
   // Notify the message author's older devices (an owed write: kept for the reconnect, never blocks the
   // reaction). The message's CONTENT is deliberately not read here - see notifyReaction: the author's
   // own devices hold it already. The emoji only keys the owed write and never leaves the device in it.
-  if (targetMsg?.senderId && targetMsg.senderId !== userId) {
+  if (targetAuthorId && targetAuthorId !== userId) {
     void owePushToAuthor(userId, {
       groupId: conversation.id,
-      targetSenderId: targetMsg.senderId,
+      targetSenderId: targetAuthorId,
       emoji,
       messageId,
       at,
+      // The frame above carries this author as its hint (the outbox and both native drains send it),
+      // so the server need not serve the author's capable devices here.
+      frameRings: true,
     });
   }
   return true;

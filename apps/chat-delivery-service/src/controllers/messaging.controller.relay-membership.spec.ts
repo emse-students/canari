@@ -316,7 +316,11 @@ describe('the relay routes refuse a caller with no seat in the group they name',
 
     it('never forwards the emoji a build up to the floor still sends: not in the data, not in the body', async () => {
       groups.set(GROUP, { id: GROUP, isGroup: true });
-      await controller.notifyReaction(MEMBER, { ...reaction(GROUP), emoji: '\u{1f525}' });
+      await controller.notifyReaction(MEMBER, {
+        ...reaction(GROUP),
+        emoji: '\u{1f525}',
+        frameRings: true,
+      });
       const [, , body, data] = push.mock.calls[0] as [
         string,
         string,
@@ -328,6 +332,12 @@ describe('the relay routes refuse a caller with no seat in the group they name',
       expect(data).toHaveProperty('wakeBelow', '3');
       expect(body).not.toContain('\u{1f525}');
       expect(JSON.stringify(data)).not.toContain('\u{1f525}');
+    });
+
+    it('a reactor that does not say its frame carries the hint keeps EVERY device of the author', async () => {
+      groups.set(GROUP, { id: GROUP, isGroup: true });
+      await controller.notifyReaction(MEMBER, reaction(GROUP));
+      expect(push.mock.calls[0][3] as Record<string, string>).not.toHaveProperty('wakeBelow');
     });
 
     it('serves every device of a reaction whose conversation kind is unknown (no frame composes it)', async () => {
