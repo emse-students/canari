@@ -141,6 +141,11 @@ associations. Four columns are list-only: `promo` (the campaign year), `displayP
 THEME. `parentAssociationId`, the governing BDE, is no longer list-only since WP-D1 (an association
 has one too, [reform 2.8](../../spaces-and-audiences-reform.md#28-wp-d1-as-built-2026-11-03---built-its-three-migrations-held-for-the-owner));
 a list's read side surfaces the label, else the parent, as the denormalised `parentName`.
+**Adding a list by hand: `parentAssociationId` is the governing BDE, NEVER the bureau.** The BDS or
+BDA a list is shown under goes in `displayParentAssociationId` (the Dependencies panel, or
+`PUT /api/associations/spaces/dependencies/:id`); a create that names a non-governing association
+as its parent stores it as the label only. A bulk import of historical lists is
+[tools/list-import](../../../../tools/list-import/README.md).
 
 **A campaign list can run two themes at once**, a public one and the one it is actually called, so
 it carries two names and two logos. Migration `015_list_second_theme.sql` added both columns; they
