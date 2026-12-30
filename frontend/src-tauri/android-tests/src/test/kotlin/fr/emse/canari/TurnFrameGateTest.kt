@@ -7,6 +7,7 @@ import fr.emse.canari.orientation.isTurn
 import fr.emse.canari.orientation.isUnrotatedFlip
 import fr.emse.canari.orientation.pageMatchesBox
 import fr.emse.canari.orientation.turnNewDocumentScript
+import fr.emse.canari.orientation.turnPortReaches
 import fr.emse.canari.orientation.turnSizeScript
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -147,5 +148,18 @@ class TurnFrameGateTest {
         assertTrue(script.contains("removeEventListener('resize',o)"))
         assertTrue(script.contains("addEventListener('resize',c)"))
         assertTrue(TURN_SIZE_STOP_SCRIPT.contains("removeEventListener('resize',o)"))
+    }
+
+    @Test
+    fun thePortReachesOnlyAPageOnOneOfItsOrigins() {
+        val origins = setOf("http://tauri.localhost", "http://localhost:1420")
+        assertTrue(turnPortReaches("http://tauri.localhost/index.html", origins))
+        assertTrue(turnPortReaches("http://localhost:1420/", origins))
+        assertFalse(turnPortReaches("http://localhost:1421/", origins))
+        assertFalse(turnPortReaches("https://tauri.localhost/", origins))
+        assertFalse(turnPortReaches("https://example.org/", origins))
+        assertFalse(turnPortReaches("about:blank", origins))
+        assertFalse(turnPortReaches("not a url", origins))
+        assertFalse(turnPortReaches(null, origins))
     }
 }

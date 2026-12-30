@@ -76,6 +76,20 @@ fun turnSizeScript(turn: Long, overPort: Boolean = true): String {
         "window.__canariTurnSize=c;addEventListener('resize',c);c();})();"
 }
 
+/**
+ * Whether the message port reaches the page at [url]: the port exists only for an origin of [origins]
+ * (the scheme, host and port of the URL, compared whole). A page elsewhere never gets `canariBridge`, so
+ * a hold over the port could not be released. A missing or unparsable URL does not reach.
+ */
+fun turnPortReaches(url: String?, origins: Set<String>): Boolean {
+    if (url == null) return false
+    val uri = try { java.net.URI(url) } catch (e: java.net.URISyntaxException) { return false }
+    val scheme = uri.scheme ?: return false
+    val host = uri.host ?: return false
+    val origin = if (uri.port == -1) "$scheme://$host" else "$scheme://$host:${uri.port}"
+    return origin in origins
+}
+
 /** The document-start script telling the shell a new document began (the held turn's listener is gone). */
 fun turnNewDocumentScript(overPort: Boolean = true): String =
     if (overPort) {

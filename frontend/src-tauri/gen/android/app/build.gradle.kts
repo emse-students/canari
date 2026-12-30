@@ -28,7 +28,7 @@ android {
         buildConfigField("String", "MAIL_DEV_HOST", "\"\"")
         // MEASUREMENT BUILD ONLY (`CANARI_TURN_LEGACY=1`): the turn's size reports go through the old
         // `canariTurn` JavaScript interface, to compare its medians with the message port's on one device.
-        buildConfigField("boolean", "TURN_LEGACY", if (System.getenv("CANARI_TURN_LEGACY") == "1") "true" else "false")
+        buildConfigField("boolean", "TURN_LEGACY", if (providers.environmentVariable("CANARI_TURN_LEGACY").orNull == "1") "true" else "false")
     }
 
     signingConfigs {

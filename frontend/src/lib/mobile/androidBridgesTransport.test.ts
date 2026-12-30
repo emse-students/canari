@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -404,7 +404,7 @@ describe('the Kotlin side agrees with the shim (read as text)', () => {
     expect(body).toContain('WebViewFeature.DOCUMENT_START_SCRIPT');
     // The privacy screen fails SAFE: no bridge means the page cannot ask, so the shell secures the window.
     expect(body).toMatch(
-      /if \(!listener \|\| !documentStart\) \{\s*secureWithoutBridges\([^\n]*\)\s*Log\.e\([\s\S]*?return\s*\}/
+      /if \(!listener \|\| !documentStart\) \{\s*secureWithoutBridges\([^\n]*\)\s*Log\.e\([\s\S]*?return false\s*\}/
     );
     expect(mainActivity).toMatch(
       /private fun secureWithoutBridges[\s\S]*?window\.addFlags\(WindowManager\.LayoutParams\.FLAG_SECURE\)/
@@ -465,7 +465,31 @@ describe('one contract (libs/contracts/android-page-bridges.json) for the shim a
     );
     expect(mainActivity.match(/addJavascriptInterface\(/g)).toHaveLength(1);
     const gradle = readFileSync(resolve(APP, '../../../app/build.gradle.kts'), 'utf8');
-    expect(gradle).toContain('System.getenv("CANARI_TURN_LEGACY") == "1"');
+    expect(gradle).toContain('providers.environmentVariable("CANARI_TURN_LEGACY")');
+    // The hold needs the port UP (registerPageBridges' answer) and a page the port serves.
+    expect(mainActivity).toMatch(/private fun registerPageBridges\([^)]*\): Boolean/);
+    expect(mainActivity).toContain('if (overPort && (!portUp || !documentStart))');
+    expect(mainActivity).toContain(
+      'turned && turnOverPort && !turnPortReaches(webView.url, pageBridgeOrigins)'
+    );
+    // A shipped build never has the legacy interface: nothing in CI sets the measurement variable.
+    const ci = resolve(here, '../../../../.github');
+    const offenders: string[] = [];
+    const walk = (dir: string) => {
+      for (const e of readdirSync(dir, { withFileTypes: true })) {
+        const f = resolve(dir, e.name);
+        if (e.isDirectory()) walk(f);
+        else if (
+          /\.(ya?ml|sh)$/.test(e.name) &&
+          !f.includes('/tests/') &&
+          !f.includes('\\tests\\')
+        ) {
+          if (readFileSync(f, 'utf8').includes('CANARI_TURN_LEGACY')) offenders.push(f);
+        }
+      }
+    };
+    walk(ci);
+    expect(offenders).toEqual([]);
   });
 
   it('a call is dispatched only after its signature was checked against the table', () => {
