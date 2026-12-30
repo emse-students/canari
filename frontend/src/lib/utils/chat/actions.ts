@@ -999,9 +999,16 @@ export async function processPendingInvitations(params: {
           // the allowlisted refusals do it; an `unrecognized` one keeps the row and the next
           // sweep asks again (the delivery client warned once about the unknown reason itself).
           if (answer.kind === 'none' && !refusalRetiresInvitation(answer.reason)) {
+            // `lacks_conversation_kind` IS JUDGED, and it is the device's lag, not a reason this build
+            // does not know: the server holds only a legacy package of it (the kind filter), which
+            // it replaces at its next connection. The row stays, an event ends the wait (the
+            // device publishing), never a clock, and the line says so instead of "cannot judge".
             log(
-              `[PENDING] Device ${inv.deviceId}: refusal (${answer.reason}) this build cannot judge - ` +
-                `invitation kept, next sweep retries`
+              answer.reason === 'lacks_conversation_kind'
+                ? `[PENDING] Device ${inv.deviceId}: its only KeyPackage predates the conversation kind - ` +
+                    `invitation kept, it joins once the device reconnects and publishes a current one`
+                : `[PENDING] Device ${inv.deviceId}: refusal (${answer.reason}) this build cannot judge - ` +
+                    `invitation kept, next sweep retries`
             );
             continue;
           }

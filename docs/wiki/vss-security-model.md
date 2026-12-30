@@ -20,7 +20,7 @@ yours), then 4, 6 and 7 ([principes](../principes.md)); the framing decision is
 | Sealed dossiers, referent chain, anonymous path, referents' space on phones, attachments, notes, life cycle | **Built and merged**, switch `VSS_ENABLED` ON in production from 1.12.1, no real scheme (an administrator may create demonstration schemes, marked by a banner) | [vss-reporting](vss-reporting.md), [vss-dossiers](protocols/vss-dossiers.md) |
 | First real scheme: runbook, fingerprint screen, pin tool, "notified of new activity" ON by default, plain-language texts | **Built and merged (#5225, 2026-12-23).** No real scheme exists yet: it waits on the owner's steps (the host's access-log exemption, creating the scheme, shipping its pin) | [vss-first-scheme](vss-first-scheme.md), [decision](decisions/2026-12-23/vss-the-first-real-scheme.md) |
 | Referents on a PC (a web device that reads and works, never governs) | **Design merged (#5224, 2026-12-23); slices 0 to 3 and 5 built in 1.12.3, slice 4 (the pairing gesture and the web opening) NOT built** | [vss-referent-pc](protocols/vss-referent-pc.md), [slices](protocols/vss-referent-pc-slices.md), [decision](decisions/2026-12-23/vss-referents-on-a-pc.md) |
-| Depositor-side detection of a cut-off log (a shorter or forked log served to a page that already saw more) | **Built (2026-12-29), within one visit**; nothing is kept between visits, by owner decision | [anonymous path](protocols/vss-dossiers-anonymous-path.md#the-depositors-page-notices-a-cut-off-log), [backlog entry](backlog.d/vss-reporting-scheme.md) |
+| Depositor-side detection of a cut-off log (a shorter or forked log served to a page that already saw more) | **Built (2026-12-29), within one visit**; nothing is kept between visits, by owner decision | [anonymous path](protocols/vss-dossiers-anonymous-path.md#the-depositors-page-notices-a-cut-off-log), [backlog entry](backlog.md#owed-to-the-user---decisions-rotations-and-one-off-clicks) |
 
 Until the web opening of #5224 (slice 4) ships, **the referents' space opens in the phone apps only and refuses the web** (code:
 `frontend/src/lib/vss/referent/native.ts` throws `phone-only` outside Tauri; the layout shows that door).
@@ -102,7 +102,7 @@ Each line names who accepted it and when, or says that no decision exists.
 
 **Known open gap (documented and pending, not an accepted risk)**: the reverse proxy of the hosting layer, managed outside
 this repository, writes an access line (address, time, path) for `/api/public/vss/` and `/vss`, and any host-level network monitoring may see the same metadata. A written request
-to exempt these paths is pending, owed before the first real scheme ([backlog entry](backlog.d/vss-reporting-scheme.md)).
+to exempt these paths is pending, owed before the first real scheme ([backlog entry](backlog.md#owed-to-the-user---decisions-rotations-and-one-off-clicks)).
 Until it is granted the promise "no address kept for an anonymous deposit" holds for Canari's own services and not
 for that layer. The first-scheme runbook (#5225) makes the request its step 0 and blocks the announcement on it.
 

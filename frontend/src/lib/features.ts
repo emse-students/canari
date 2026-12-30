@@ -163,16 +163,12 @@ export const SHARED_WORKER_MLS_COMPILED = false;
  * runs on the device after the user's consent (`lib/transcription/`, owner decision of 2026-12-16 -
  * on the device only, never a server, never the browser's Web Speech API).
  *
- * **OFF**, and the model kit is SHIPPED DARK on purpose: the pipeline already stages it into the nginx
- * image and serves `/transcription/<version>/` (`build.yml`, `Dockerfile.frontend`), so a dev
- * alpha can be asked for its files BEFORE the action is visible. The switch is a bundler define read
- * from this line (`transcriptionSwitchDefine`): off, none of the lazy block, its worker or the
- * erasure is in the build.
- *
- * **Turn it on when** (1) the dev alpha carrying the kit answers 200 for every file of
- * `assets.manifest.json` under `/transcription/<version>/`, and (2) the phone-browser reading has
- * passed (the 266 MB download, a short and a long note, memory, cancel, offline, remove the model, a
- * note deleted for everyone loses its text). The lead's to flip
- * (`docs/wiki/frontend/voice-transcription.md`, "What is left").
+ * **ON from `1.12.5-alpha.3`** (lead, 2026-12-30) so the readings are taken on it; if one fails the lead
+ * flips it back to `false` before the stable. The model kit is hosted by the pipeline: it is staged into
+ * the nginx image and served at `/transcription/<version>/` (`build.yml`, `Dockerfile.frontend`). The
+ * switch is a bundler define read from this line (`transcriptionSwitchDefine`): off, none of the lazy
+ * block, its worker or the erasure is in the build. The readings to take on the alpha: the 266 MB
+ * download, a short and a long note, memory, cancel, offline, remove the model, a note deleted for
+ * everyone loses its text (`docs/wiki/frontend/voice-transcription.md`, "What is left").
  */
-export const VOICE_TRANSCRIPTION_COMPILED = false;
+export const VOICE_TRANSCRIPTION_COMPILED = true;
