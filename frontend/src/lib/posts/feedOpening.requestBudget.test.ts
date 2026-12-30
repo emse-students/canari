@@ -46,11 +46,9 @@ vi.mock('$lib/utils/apiFetch', () => ({
 
 import { readPostCoalesced } from '$lib/posts/postReadBatch';
 import { getAssociationFromCatalogue, invalidateAssociationDirectory } from '$lib/associations/api';
-import { resetPostsByIdsRouteMemory } from '$lib/posts/api';
 
 beforeEach(() => {
   requests.list = [];
-  resetPostsByIdsRouteMemory();
   invalidateAssociationDirectory();
 });
 

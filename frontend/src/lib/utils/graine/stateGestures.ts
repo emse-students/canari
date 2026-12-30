@@ -15,13 +15,21 @@
 
 import { writeStateRecord } from './stateWriter';
 
-/** A community was created: its name and slug, at revision 0 (nothing was written before it). */
-export function sealCommunityState(workspaceId: string, name: string, slug: string): void {
+/**
+ * A community was created (`plainRev` 0: nothing was written before it) or renamed (the name, slug
+ * and revision the rename answered with: the slug stays, the revision moved).
+ */
+export function sealCommunityState(
+  workspaceId: string,
+  name: string,
+  slug: string,
+  plainRev = 0
+): void {
   void writeStateRecord({
     workspaceId,
     scope: { kind: 'community', workspaceId },
     content: { kind: 'community', name, slug },
-    basedOnPlainRev: 0,
+    basedOnPlainRev: plainRev,
   });
 }
 

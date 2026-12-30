@@ -434,15 +434,6 @@ async function flushProfileBatch(
           deleted?: string[];
           malformed?: string[];
         };
-        // LEGACY SHIM (docs/wiki/legacy-compatibility.md, "The profile batch without `deleted`"):
-        // a server older than 2026-10-18 has no `deleted` field and answers an unknown id by its
-        // ABSENCE. That absence is the old answer, not a breach - a plain 404, cached, quiet.
-        const legacyAnswer = deleted === undefined;
-        if (legacyAnswer) {
-          console.debug(
-            '[USER] batch answer has no `deleted` field (older server) - absence = 404'
-          );
-        }
         const deletedIds = new Set(deleted ?? []);
         const malformedIds = new Set(malformed ?? []);
         const byId = new Map(users.map((u) => [u.id, u]));
@@ -453,9 +444,8 @@ async function flushProfileBatch(
             if (profile) waiter.resolve(profile);
             else if (deletedIds.has(id)) waiter.reject(new DeletedAccountError());
             else if (malformedIds.has(id)) waiter.reject(new MalformedUserIdError());
-            else if (legacyAnswer) waiter.reject(new UserProfileFetchError(404));
             else {
-              // Neither a profile nor a deletion from a server that SENDS `deleted`: it broke its
+              // Neither a profile nor a deletion: the server broke its
               // contract, which is not an answer about this account and must not be cached as one.
               console.error('[USER] batch answer names neither a profile nor a deletion', { id });
               waiter.reject(new UserProfileFetchError(502));
