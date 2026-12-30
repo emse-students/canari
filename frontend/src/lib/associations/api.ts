@@ -1,6 +1,6 @@
 import { loadAdminQueueCounts } from '$lib/admin/adminQueueCounts.svelte';
 import { apiFetch } from '$lib/utils/apiFetch';
-import { chunkForLeafBudget, fitsLeafBudget } from '$lib/utils/jsonLeafBudget';
+import { chunkForLeafBudget } from '$lib/utils/jsonLeafBudget';
 import {
   chunkPartnershipCodes,
   PartnershipCodesPartialError,
@@ -3949,67 +3949,19 @@ export async function updatePosterProject(
   id: string,
   payload: UpdatePosterProjectPayload
 ): Promise<PosterProject> {
-  // THE OLD SHAPE WHEN IT FITS. A stable reaches the stores before production deploys, so a client
-  // can run against a server that predates `layoutText` (it ignores the field: the save would be
-  // lost without a word). The layout therefore goes as the plain object whenever the whole body is
-  // within the edge WAF's leaf budget, which every server reads; only a layout too big to be sent
-  // that way (it was refused with a 403 before) travels as TEXT. Removal: legacy-compatibility.md.
+  // THE LAYOUT ALWAYS TRAVELS AS TEXT: one leaf however large the drawn map is, so the edge WAF's
+  // 1000-leaf refusal can never meet it, and the server needs no bound on a free object. The server
+  // still reads the plain `layout` object for builds up to 1.12.4 (legacy-compatibility.md).
   const { layout, ...rest } = payload;
-  const asText = layout !== undefined && !fitsLeafBudget({ ...rest, layout });
-  const body = asText ? { ...rest, layoutText: JSON.stringify(layout) } : payload;
-  const saved = await request<PosterProject>(`/api/associations/poster/${encodeURIComponent(id)}`, {
+  Log.d('associations.poster', 'updatePosterProject', {
+    projectId: id,
+    hasLayout: layout !== undefined,
+  });
+  const body = layout !== undefined ? { ...rest, layoutText: JSON.stringify(layout) } : rest;
+  return request<PosterProject>(`/api/associations/poster/${encodeURIComponent(id)}`, {
     method: 'PATCH',
     body: JSON.stringify(body),
   });
-  // A server that predates `layoutText` answers 200 and keeps the OLD layout: the answer must echo
-  // what was sent, or the save failed and the editor must say so.
-  if (asText && !echoesLayout(saved.layout, layout)) {
-    Log.w('associations.poster', 'the server answered without the layout sent as text', {
-      projectId: id,
-    });
-    throw new PosterLayoutNotSavedError(id);
-  }
-  return saved;
-}
-
-/** The poster layout sent as text came back unchanged: the server did not read `layoutText`. */
-export class PosterLayoutNotSavedError extends Error {
-  constructor(readonly projectId: string) {
-    super(`the server did not store the layout of poster ${projectId}`);
-    this.name = 'PosterLayoutNotSavedError';
-  }
-}
-
-/** Key-order independent JSON text: the store reorders object keys, so plain `stringify` would differ. */
-function canonicalJson(value: unknown): string {
-  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`;
-  if (value !== null && typeof value === 'object') {
-    const o = value as Record<string, unknown>;
-    return `{${Object.keys(o)
-      .sort()
-      .map((k) => `${JSON.stringify(k)}:${canonicalJson(o[k])}`)
-      .join(',')}}`;
-  }
-  return JSON.stringify(value) ?? 'null';
-}
-
-/**
- * Whether the answer's layout is the one sent. The server legitimately drops bureau members who are
- * no longer current (inside `bubbles`), so the bubbles are compared by count only and every other
- * top-level key exactly.
- */
-function echoesLayout(
-  answered: Record<string, unknown> | null | undefined,
-  sent: Record<string, unknown> | undefined
-): boolean {
-  if (!answered || !sent) return false;
-  const { bubbles: answeredBubbles, ...answeredRest } = answered;
-  const { bubbles: sentBubbles, ...sentRest } = sent;
-  const count = (b: unknown) => (Array.isArray(b) ? b.length : 0);
-  return (
-    count(answeredBubbles) === count(sentBubbles) &&
-    canonicalJson(answeredRest) === canonicalJson(sentRest)
-  );
 }
 
 /** Permanently deletes a project. Admins / BDE super-admins only. */
@@ -4034,13 +3986,8 @@ export async function publishPosterProject(
 ): Promise<PosterProject> {
   return request<PosterProject>(`/api/associations/poster/${encodeURIComponent(id)}/publish`, {
     method: 'POST',
-    // The object form when it fits the edge WAF's leaf budget (every server reads it, an older one
-    // answers 400 to text); the document as TEXT only when it is too big to travel as an object.
-    // Removal: legacy-compatibility.md.
-    body: JSON.stringify({
-      carte: fitsLeafBudget({ carte: payload, fingerprint }) ? payload : JSON.stringify(payload),
-      fingerprint,
-    }),
+    // The document always travels as TEXT (one leaf, whatever the map's size).
+    body: JSON.stringify({ carte: JSON.stringify(payload), fingerprint }),
   });
 }
 
