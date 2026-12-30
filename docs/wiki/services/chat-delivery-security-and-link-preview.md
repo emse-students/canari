@@ -175,10 +175,8 @@ roughly 150 to 900 bytes), so against the 256-byte padding steps of the sealed-s
 message with a preview lands in a larger bucket than the same text with none: an observer of sizes can tell
 "a link with a rich preview" from a bare one. Accepted, and said here rather than padded away. **A reader
 still contacts the media service** to download the encrypted cover (it learns that this account fetched an
-opaque blob, not which link). **Quick replies**: the native quick reply (`build_text_app_message`,
-`proto_fields.rs`) writes no preview field, so a link sent from a notification has none and its reader's card
-asks the relay as for an old message, until the floor retires that branch ([legacy](../legacy-compatibility.md#the-link-safety-check-by-full-url-and-the-reader-fetched-preview-2026-12-30));
-the Rust writer is a follow-up (the crate is not built in a pull request's local checks). **Reuse:** a ready
+opaque blob, not which link). **Quick replies**: the native quick reply (`build_text_app_message`, `proto_fields.rs`) has no webview to fetch
+a preview, so a reply holding an external link carries the bare `{url}` marker (first link, trimmed like the TS side; GIF, `<url>` and code-span links skipped; simpler than the TS rule, harmless because a reader honours the marker only when its own first link equals it), tested by `a_quick_reply_with_a_link_carries_the_bare_marker`. **Reuse:** a ready
 preview is keyed by link and reused by any send of that link among the last five, in any conversation, so two
 conversations of the same sender can carry the same sealed cover. An edit keeps the preview while the first link is unchanged and turns it into the bare marker when the link
 moves, never into "absent". The preview lives in the envelope (`linkPreview`), the outbox entry and the
