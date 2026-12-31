@@ -28,6 +28,8 @@ export const CANAQUIZ_MAX_ORDER_ITEMS = 4;
 /** The widest a slider may be (`max - min`): a thumb on a phone cannot place more precisely than that. */
 export const CANAQUIZ_MAX_SLIDER_SPAN = 1000;
 export const CANAQUIZ_MAX_SLIDE_BODY_LENGTH = 500;
+/** The longest text alternative a question's image takes. */
+export const CANAQUIZ_MAX_IMAGE_ALT_LENGTH = 300;
 export const CANAQUIZ_MIN_TIME_LIMIT_SEC = 5;
 export const CANAQUIZ_MAX_TIME_LIMIT_SEC = 120;
 export const CANAQUIZ_DEFAULT_TIME_LIMIT_SEC = 20;
@@ -58,6 +60,8 @@ export const CANAQUIZ_INVALID = 'CANAQUIZ_INVALID';
 export const CANAQUIZ_ASSOCIATION_NOT_YOURS = 'CANAQUIZ_ASSOCIATION_NOT_YOURS';
 export const CANAQUIZ_REWRITE_OWNER_ONLY = 'CANAQUIZ_REWRITE_OWNER_ONLY';
 export const CANAQUIZ_REVISION_CONFLICT = 'CANAQUIZ_REVISION_CONFLICT';
+/** A save cited an image that is not this quiz's, or not the caller's fresh upload. */
+export const CANAQUIZ_IMAGE_NOT_YOURS = 'CANAQUIZ_IMAGE_NOT_YOURS';
 
 /** Why a question is refused (`reason` beside `CANAQUIZ_INVALID`); the list of the contract. */
 export const CANAQUIZ_REASONS = [
@@ -82,6 +86,8 @@ export const CANAQUIZ_REASONS = [
   'scale_range',
   'scale_label',
   'slide_body',
+  'image_invalid',
+  'image_alt_too_long',
   'config_invalid',
   'title_required',
   'title_too_long',

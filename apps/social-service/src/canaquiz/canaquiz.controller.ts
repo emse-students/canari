@@ -8,8 +8,12 @@ import {
   Param,
   Post,
   Put,
+  UploadedFile,
   UseGuards,
+  UseInterceptors,
 } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { questionRefusal } from './canaquiz-question';
 import { NginxAuthGuard } from '../common/guards/nginx-auth.guard';
 import { RouteParams } from '../common/route-params';
 import { CanaquizEnabledGuard } from './canaquiz-enabled.guard';
@@ -42,6 +46,35 @@ export class CanaquizController {
   @Post('quizzes')
   create(@Headers('x-user-id') userId: string, @Body() dto: SaveQuizDto) {
     return this.service.create(userId, dto);
+  }
+
+  /**
+   * Uploads the image of a question of a quiz NOT YET CREATED (the create page): recorded unbound,
+   * citable only by the caller's next save. Declared before `quizzes/:id/image`.
+   */
+  @Post('quizzes/image')
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 8 * 1024 * 1024 } }))
+  uploadUnboundImage(
+    @UploadedFile() file: Express.Multer.File | undefined,
+    @Headers('x-user-id') userId: string,
+    @Headers('authorization') authorization?: string
+  ) {
+    if (!file) throw questionRefusal('config_invalid');
+    return this.service.uploadImage(null, file, userId, false, authorization);
+  }
+
+  /** Uploads the image of a question of quiz `id`: only someone who may rewrite it. */
+  @Post('quizzes/:id/image')
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 8 * 1024 * 1024 } }))
+  uploadImage(
+    @UploadedFile() file: Express.Multer.File | undefined,
+    @Headers('x-user-id') userId: string,
+    @Headers('x-global-admin') globalAdmin: string | undefined,
+    @Param('id') id: string,
+    @Headers('authorization') authorization?: string
+  ) {
+    if (!file) throw questionRefusal('config_invalid');
+    return this.service.uploadImage(id, file, userId, globalAdmin === 'true', authorization);
   }
 
   /** One quiz with its questions, for the one who manages it. */
