@@ -391,7 +391,7 @@ impl MlsManager {
                                 msg_epoch,
                                 observers.joined_epoch.unwrap_or_default(),
                                 group_id
-                            );
+                            ); // log-safe: epoch numbers and a group id, never content
                         } else {
                             log::debug!(
                                 "Past-epoch application frame predates this device's join: \
