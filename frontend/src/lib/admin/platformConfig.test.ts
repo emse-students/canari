@@ -32,6 +32,7 @@ const CONFIG: PlatformConfig = {
   retentionHandledReportDays: 90,
   retentionLiveCutDays: 90,
   retentionBookingDays: 365,
+  retentionMediaTombstoneDays: 90,
 };
 
 describe('changedOwnedFields', () => {

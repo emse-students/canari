@@ -59,6 +59,7 @@ const config = (paymentProvider: Provider = 'disabled') => ({
   retentionHandledReportDays: 90,
   retentionLiveCutDays: 90,
   retentionBookingDays: 365,
+  retentionMediaTombstoneDays: 90,
 });
 
 const json = (body: unknown, status = 200) =>

@@ -135,6 +135,7 @@ skip apps/core-service/src/migrations/055_drop_platform_config_live_replays_mode
 skip apps/core-service/src/migrations/056_drop_platform_config_push_mode.sql ALTER TABLE platform_config is not schema-only
 skip apps/core-service/src/migrations/057_platform_config_retention_trigger_settings.sql ADD CONSTRAINT outside a transaction, or not after its own DROP IF EXISTS, is not schema-only
 replay apps/core-service/src/migrations/058_platform_config_retention_trigger_settings_2.sql SET timeout, transaction wrapper, ADD COLUMN IF NOT EXISTS, DROP CONSTRAINT IF EXISTS, DROP + ADD CHECK in a transaction
+replay apps/core-service/src/migrations/059_platform_config_retention_media_tombstone.sql SET timeout, transaction wrapper, ADD COLUMN IF NOT EXISTS, DROP CONSTRAINT IF EXISTS, DROP + ADD CHECK in a transaction
 replay apps/media-service/src/migrations/001_media_index.sql SET timeout, CREATE TABLE, CREATE INDEX, ADD COLUMN IF NOT EXISTS, DROP CONSTRAINT IF EXISTS
 replay apps/media-service/src/migrations/002_media_upload_ledger.sql SET timeout, CREATE SEQUENCE, CREATE TABLE, CREATE INDEX
 replay apps/media-service/src/migrations/003_media_upload_sessions.sql SET timeout, CREATE TABLE, CREATE INDEX, ADD COLUMN IF NOT EXISTS

@@ -12,7 +12,7 @@
  *  - a bare notice (core-service's) still reads;
  *  - the route parses the body and refuses a malformed one before touching the holder.
  */
-import { BadRequestException, ServiceUnavailableException } from '@nestjs/common';
+import { BadRequestException, Logger, ServiceUnavailableException } from '@nestjs/common';
 import { MediaController } from './media.controller';
 import type { MediaService } from './media.service';
 import {
@@ -22,9 +22,14 @@ import {
   type MediaRetentionDays,
 } from './retention-settings';
 
-const values = (chatReelDays: number, idleFileDays: number): MediaRetentionDays => ({
+const values = (
+  chatReelDays: number,
+  idleFileDays: number,
+  mediaTombstoneDays = 90
+): MediaRetentionDays => ({
   chatReelDays,
   idleFileDays,
+  mediaTombstoneDays,
 });
 const logs = () => ({ log: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() });
 /** The retiring social-service replica, reached through the mesh: it predates the relay route. */
@@ -139,7 +144,9 @@ describe('handedRetention - the notice body', () => {
   });
 
   it('reads both durations', () => {
-    expect(handedRetention({ chatReelDays: 30, idleFileDays: 90 })).toEqual(values(30, 90));
+    expect(handedRetention({ chatReelDays: 30, idleFileDays: 90, mediaTombstoneDays: 90 })).toEqual(
+      values(30, 90)
+    );
   });
 
   it.each([
@@ -167,7 +174,11 @@ describe('POST media/internal/retention-changed', () => {
 
   it('hands the body to the holder, and a bare one as null', async () => {
     const notice = jest.spyOn(mediaRetention, 'notice').mockResolvedValue(true);
-    await controller().retentionChanged(SECRET, { chatReelDays: 30, idleFileDays: 90 });
+    await controller().retentionChanged(SECRET, {
+      chatReelDays: 30,
+      idleFileDays: 90,
+      mediaTombstoneDays: 90,
+    });
     expect(notice).toHaveBeenLastCalledWith(values(30, 90));
     await controller().retentionChanged(SECRET, {});
     expect(notice).toHaveBeenLastCalledWith(null);
@@ -181,5 +192,23 @@ describe('POST media/internal/retention-changed', () => {
     ).rejects.toBeInstanceOf(BadRequestException);
     expect(notice).not.toHaveBeenCalled();
     notice.mockRestore();
+  });
+});
+
+describe('handedRetention - the tombstone window', () => {
+  it('carries the window a new social-service hands, and reads an absent one as the legacy 90 with a WARN', () => {
+    expect(handedRetention({ chatReelDays: 30, idleFileDays: 90, mediaTombstoneDays: 14 })).toEqual(
+      values(30, 90, 14)
+    );
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    expect(handedRetention({ chatReelDays: 30, idleFileDays: 90 })).toEqual(values(30, 90, 90));
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('the notice body carries no'));
+    warn.mockRestore();
+  });
+
+  it('refuses an unusable window with a 400', () => {
+    expect(() =>
+      handedRetention({ chatReelDays: 30, idleFileDays: 90, mediaTombstoneDays: 0 })
+    ).toThrow(BadRequestException);
   });
 });

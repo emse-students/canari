@@ -32,6 +32,7 @@ describe('VersionService', () => {
       retentionHandledReportDays: 90,
       retentionLiveCutDays: 90,
       retentionBookingDays: 365,
+      retentionMediaTombstoneDays: 90,
       mediaMaxMb: 200,
     }),
   } as unknown as PlatformService;
@@ -96,6 +97,7 @@ describe('VersionService', () => {
       handledReportDays: 90,
       liveCutDays: 90,
       bookingDays: 365,
+      mediaTombstoneDays: 90,
     });
   });
 

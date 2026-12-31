@@ -1308,11 +1308,12 @@
               classement n'a pas eu lieu ; ensuite, la même règle s'applique. CanaReels de conversation
               :
               {durationLabel(retention.days.chatReelDays)} après l'envoi. Un CanaReel (de conversation,
-              ou envoyé au fil et pas encore publié) supprimé à la fin de son délai laisse pendant 90
-              jours une trace sans contenu qui nomme son auteur, pour lui dire de l'envoyer à nouveau
-              ; elle est effacée avec le compte. Quand un compte est supprimé, une empreinte de son identifiant
-              calculée avec une clé secrète (HMAC) est gardée un jour avec l'heure de la suppression :
-              c'est une donnée pseudonyme, qui sert à refuser un envoi de fichier commencé avant la suppression
+              ou envoyé au fil et pas encore publié) supprimé à la fin de son délai laisse une trace sans
+              contenu qui nomme son auteur, pour lui dire de l'envoyer à nouveau, gardée
+              {durationLabel(retention.days.mediaTombstoneDays)} après la suppression ; elle est effacée
+              avec le compte. Quand un compte est supprimé, une empreinte de son identifiant calculée
+              avec une clé secrète (HMAC) est gardée un jour avec l'heure de la suppression : c'est une
+              donnée pseudonyme, qui sert à refuser un envoi de fichier commencé avant la suppression
               et qui se terminerait après. Passé ce jour, il n'en reste qu'une marque d'effacement sans
               l'heure, supprimée 7 jours plus tard.
             </td>

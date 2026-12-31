@@ -91,6 +91,15 @@ export const RETENTION_SETTINGS = [
     minDays: 30,
     maxDays: 3650,
   },
+  // The last one is HELD IN MEMORY by media-service and stamped on each new tombstone at the purge
+  // (migration 059), like the two media durations above: docs/wiki/services/media-retention.md.
+  {
+    key: 'retentionMediaTombstoneDays',
+    column: 'retention_media_tombstone_days',
+    defaultDays: 90,
+    minDays: 1,
+    maxDays: 3650,
+  },
 ] as const;
 
 /** The name of one retention setting, as the admin API and `PlatformConfigPublic` spell it. */
@@ -115,6 +124,7 @@ export type PublicRetention = {
   handledReportDays: number;
   liveCutDays: number;
   bookingDays: number;
+  mediaTombstoneDays: number;
 };
 
 /** The public shape of {@link RetentionDays}. */
@@ -131,5 +141,6 @@ export function publicRetention(days: RetentionDays): PublicRetention {
     handledReportDays: days.retentionHandledReportDays,
     liveCutDays: days.retentionLiveCutDays,
     bookingDays: days.retentionBookingDays,
+    mediaTombstoneDays: days.retentionMediaTombstoneDays,
   };
 }

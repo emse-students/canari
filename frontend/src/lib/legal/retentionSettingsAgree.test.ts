@@ -34,6 +34,7 @@ const COLUMNS: Record<keyof typeof RETENTION_DEFAULTS, string> = {
   handledReportDays: 'retention_handled_report_days',
   liveCutDays: 'retention_live_cut_days',
   bookingDays: 'retention_booking_days',
+  mediaTombstoneDays: 'retention_media_tombstone_days',
 };
 
 /**
@@ -55,7 +56,8 @@ describe('the copies of the retention durations', () => {
   const sql =
     read('apps/core-service/src/migrations/025_platform_config_retention.sql') +
     read('apps/core-service/src/migrations/057_platform_config_retention_trigger_settings.sql') +
-    read('apps/core-service/src/migrations/058_platform_config_retention_trigger_settings_2.sql');
+    read('apps/core-service/src/migrations/058_platform_config_retention_trigger_settings_2.sql') +
+    read('apps/core-service/src/migrations/059_platform_config_retention_media_tombstone.sql');
   const triggers =
     read('apps/social-service/src/migrations/262_retention_expires_at_triggers.sql') +
     read('apps/social-service/src/migrations/268_retention_expires_at_triggers_2.sql');

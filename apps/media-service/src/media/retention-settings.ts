@@ -39,7 +39,34 @@ export type MediaRetentionDays = {
   chatReelDays: number;
   /** A file sent in a conversation (`ephemeral`), from its last download. */
   idleFileDays: number;
+  /**
+   * How long the tombstone a purge leaves stays in the index, from the purge (migration 059 of
+   * core-service). Stamped on each NEW tombstone as its `expiresAt`; the sweep trims by that stamp.
+   */
+  mediaTombstoneDays: number;
 };
+
+/** The window a tombstone had before it was a setting: what a relay that predates the setting means. */
+export const LEGACY_TOMBSTONE_DAYS = 90;
+
+const relayLogger = new Logger('MediaRetention');
+
+/**
+ * The tombstone window of a relay answer or a handed body. ABSENT means a social-service that
+ * predates the setting (a rolling deploy): that is the 90 days the tombstone always had, said at WARN
+ * because it is a signal, not a path - the next read, once the relay is new, brings the real value,
+ * and core-service's admin page shows "pas encore appliqué" until then (the held value differs).
+ * A value that is present and unusable is an error like the other two.
+ */
+function tombstoneDays(value: unknown, source: string): number {
+  if (value === undefined) {
+    relayLogger.warn(
+      `[RETENTION] ${source} carries no mediaTombstoneDays (a social-service that predates it, mid deploy): the tombstone window is the ${LEGACY_TOMBSTONE_DAYS} days it always was until the next read`
+    );
+    return LEGACY_TOMBSTONE_DAYS;
+  }
+  return wholeDays(value, 'mediaTombstoneDays');
+}
 
 /** How long the relay may take, in milliseconds: a Docker-network hop, so anything slower is a failure. */
 export const RETENTION_RELAY_TIMEOUT_MS = 2_000;
@@ -83,10 +110,15 @@ export async function fetchMediaRetention(): Promise<MediaRetentionDays> {
   if (!res.ok) {
     throw new ServiceUnavailableException(`social-service answered ${res.status}`);
   }
-  const body = (await res.json()) as { chatReelDays?: unknown; idleFileDays?: unknown };
+  const body = (await res.json()) as {
+    chatReelDays?: unknown;
+    idleFileDays?: unknown;
+    mediaTombstoneDays?: unknown;
+  };
   return {
     chatReelDays: wholeDays(body?.chatReelDays, 'chatReelDays'),
     idleFileDays: wholeDays(body?.idleFileDays, 'idleFileDays'),
+    mediaTombstoneDays: tombstoneDays(body?.mediaTombstoneDays, 'the relay answer'),
   };
 }
 
@@ -96,12 +128,17 @@ export async function fetchMediaRetention(): Promise<MediaRetentionDays> {
  * is a 400 naming it - a defect in the sender, never a value to hold.
  */
 export function handedRetention(body: unknown): MediaRetentionDays | null {
-  const fields = (body ?? {}) as { chatReelDays?: unknown; idleFileDays?: unknown };
+  const fields = (body ?? {}) as {
+    chatReelDays?: unknown;
+    idleFileDays?: unknown;
+    mediaTombstoneDays?: unknown;
+  };
   if (fields.chatReelDays === undefined && fields.idleFileDays === undefined) return null;
   try {
     return {
       chatReelDays: wholeDays(fields.chatReelDays, 'chatReelDays'),
       idleFileDays: wholeDays(fields.idleFileDays, 'idleFileDays'),
+      mediaTombstoneDays: tombstoneDays(fields.mediaTombstoneDays, 'the notice body'),
     };
   } catch (e) {
     throw new BadRequestException(e instanceof Error ? e.message : String(e));
@@ -270,10 +307,12 @@ export class MediaRetentionHolder {
     }
     this.refusedInOutage = 0;
     this.logger.log(
-      `[RETENTION] ${line}: chat reels ${values.chatReelDays} days, idle files ${values.idleFileDays} days` +
+      `[RETENTION] ${line}: chat reels ${values.chatReelDays} days, idle files ${values.idleFileDays} days, tombstones ${values.mediaTombstoneDays} days` +
         (before &&
-        (before.chatReelDays !== values.chatReelDays || before.idleFileDays !== values.idleFileDays)
-          ? ` (was ${before.chatReelDays} and ${before.idleFileDays})`
+        (before.chatReelDays !== values.chatReelDays ||
+          before.idleFileDays !== values.idleFileDays ||
+          before.mediaTombstoneDays !== values.mediaTombstoneDays)
+          ? ` (was ${before.chatReelDays}, ${before.idleFileDays} and ${before.mediaTombstoneDays})`
           : '')
     );
   }
@@ -301,7 +340,7 @@ export class MediaRetentionHolder {
       if (this.held) {
         const ageS = Math.round((this.now() - this.held.readAt) / 1000);
         this.logger.warn(
-          `[RETENTION] re-read (${reason}) FAILED (${cause}): uploads keep the values read ${ageS} s ago - chat reels ${this.held.values.chatReelDays} days, idle files ${this.held.values.idleFileDays} days`
+          `[RETENTION] re-read (${reason}) FAILED (${cause}): uploads keep the values read ${ageS} s ago - chat reels ${this.held.values.chatReelDays} days, idle files ${this.held.values.idleFileDays} days, tombstones ${this.held.values.mediaTombstoneDays} days`
         );
       } else {
         this.logger.error(

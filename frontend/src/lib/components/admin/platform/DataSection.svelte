@@ -25,6 +25,7 @@
     retentionHandledReportDays: m.admin_platform_retention_handled_report_label,
     retentionLiveCutDays: m.admin_platform_retention_live_cut_label,
     retentionBookingDays: m.admin_platform_retention_booking_label,
+    retentionMediaTombstoneDays: m.admin_platform_retention_media_tombstone_label,
   };
 </script>
 

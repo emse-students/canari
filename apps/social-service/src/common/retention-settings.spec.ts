@@ -17,14 +17,16 @@ describe('readRetentionDays', () => {
     retention_live_replay_days: 7,
     retention_chat_reel_days: 14,
     retention_idle_file_days: 60,
+    retention_media_tombstone_days: 45,
   };
 
-  it('reads the four columns as the row holds them', async () => {
+  it('reads the five columns as the row holds them', async () => {
     await expect(readRetentionDays(managerAnswering([ROW]), logger())).resolves.toEqual({
       reelDays: 180,
       liveReplayDays: 7,
       chatReelDays: 14,
       idleFileDays: 60,
+      mediaTombstoneDays: 45,
     });
   });
 

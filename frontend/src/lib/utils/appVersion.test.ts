@@ -114,6 +114,7 @@ describe('parseServerVersionInfo', () => {
       handledReportDays: 90,
       liveCutDays: 90,
       bookingDays: 365,
+      mediaTombstoneDays: 90,
     };
     const info = parseServerVersionInfo({ version: '1.6.13', retention });
     expect(info?.retention).toEqual(retention);

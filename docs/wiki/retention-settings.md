@@ -64,6 +64,14 @@ the old rows with the old constants. A moved clock (an ask that moves an opening
 a report is stamped by its first status change out of `pending` and stays NULL while pending. The privacy policy
 renders the four. [Decision and proof](decisions/retention-expiry-by-trigger.md#second-slice-2026-12-31-reminders-handled-reports-live-cuts-bookings).
 
+### The media tombstone, the last one (2026-12-31)
+
+`retentionMediaTombstoneDays` (90, 1-3650; core migration 059) is how long the index of media-service keeps the
+tombstone a purge leaves, from the purge. It is the third value media-service HOLDS (with the chat-reel and idle
+windows), handed by social-service's boot notice and relayed by its read; each new tombstone is stamped
+`tombstoneExpiresAt` at the purge and the sweep trims by that stamp only. An older tombstone, or one written while
+nothing was held (WARN), keeps 90 days from its purge. [Design](decisions/retention-expiry-by-trigger.md#the-media-tombstone-the-last-slice-2026-12-31).
+
 Chat-delivery's queued frames, commit log, stale-device, push-token and key-package windows stay constants (90, 365, 90 days), [decided 2026-12-31](decisions/retention-expiry-by-trigger.md#chat-delivery-keeps-its-constant-windows-lead-owner-away-reversible-2026-12-31).
 
 ### Media-service holds the durations it stamps
