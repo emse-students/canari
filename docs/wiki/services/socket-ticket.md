@@ -81,10 +81,10 @@ line on both sides.
 `choose_credential` of the gateway (`/api/ws`, `/api/mail/relay`) and of call-service (`/api/call`) takes a ticket, then the
 cookie, and nothing else: a `?token=` alone is no credential, so the upgrade answers 401 and logs one WARN. **One exception,
 on `/api/ws` only: a CanaQuiz GUEST pass** (receive-only, a derived key, no account; a guest has no cookie and no ticket
-mint) still opens from `?token=`; an account's access token there is refused like the others. The guest pass is in the
-request line of the sockets' error log, a receive-only game credential the error log may now hold. `socketCredentialsOf` (core-service) no longer reads `token`, since no socket would honour it. The sockets'
-nginx locations carry no `error_log` of their own any more: their query holds a 30 s single-use ticket only (the
-calendar feed and the auth subrequest keep `crit`). The client no longer falls back to `?token=` on a failed mint
+mint) still opens from `?token=`; an account's access token there is refused like the others. A guest pass counts under its own
+credential kind (`guest_query`). `socketCredentialsOf` (core-service) no longer reads `token`, since no socket would honour it.
+`/api/ws` keeps its `crit` `error_log` because of that pass; `/api/mail/relay` and `/api/call` carry a 30 s single-use ticket only
+and run at the server default (the calendar feed and the auth subrequest keep `crit`). The client no longer falls back to `?token=` on a failed mint
 (`socketTicket.ts`: `SocketTicketMintError`, reasons `status`, `no-ticket`, `transport`, `stale-device`): the chat socket, the
 mail relay and the call socket open nothing, and the existing reconnect, mail ladder and call resume retry the mint. A ticket
 minted for a device a rotation has since replaced is the same typed failure.

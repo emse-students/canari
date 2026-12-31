@@ -506,6 +506,7 @@ describe('the single-use socket ticket handed to connect', () => {
   it('opens NO socket, and says so, when the ticket was minted for another device', async () => {
     const { svc } = makeService();
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const warn = vi.spyOn(console, 'warn');
     await expect(
       svc.connect('access-tok', svc.socketFence(), {
         ticket: 'tkt-1',
@@ -514,7 +515,9 @@ describe('the single-use socket ticket handed to connect', () => {
     ).rejects.toMatchObject({ name: 'SocketTicketMintError', reason: 'stale-device' });
 
     expect(FakeSocket.all).toHaveLength(0);
-    expect(error).toHaveBeenCalledWith(expect.stringContaining('another device'));
+    // The typed failure is the only record at this layer: its receiver accuses, this site stays silent.
+    expect(error).not.toHaveBeenCalled();
+    expect(warn).not.toHaveBeenCalled();
   });
 
   it('puts no credential in the URL when no ticket was minted: the cookie authenticates', async () => {

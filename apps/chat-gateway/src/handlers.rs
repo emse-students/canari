@@ -336,7 +336,11 @@ pub async fn ws_handler(
         // has no cookie and no ticket mint). An ACCOUNT's access token in the query is refused since
         // 2026-12-31 (legacy-compatibility), below.
         None => match params.token.clone() {
-            Some(token) => (token, crate::socket_ticket::CredentialKind::Cookie, true),
+            Some(token) => (
+                token,
+                crate::socket_ticket::CredentialKind::GuestQuery,
+                true,
+            ),
             None => return (StatusCode::UNAUTHORIZED, "Missing auth token").into_response(),
         },
     };
@@ -352,7 +356,16 @@ pub async fn ws_handler(
         state.guest_secret.as_bytes(),
         crate::access_token::now_secs(),
     ) {
-        Ok(SocketIdentity::Guest(claims)) => guest_upgrade(ws, state, claims.sub, &params),
+        Ok(SocketIdentity::Guest(claims)) => {
+            if from_query {
+                count_credential_of(
+                    &state,
+                    crate::socket_ticket::AUDIENCE_WS,
+                    crate::socket_ticket::CredentialKind::GuestQuery,
+                );
+            }
+            guest_upgrade(ws, state, claims.sub, &params)
+        }
         Ok(SocketIdentity::Member(_)) if from_query => {
             tracing::warn!(
                 "[ws] upgrade refused: an account access token in the ?token= query is no longer accepted"
@@ -1449,12 +1462,33 @@ mod tests {
     async fn a_query_token_alone_opens_nothing_while_the_cookie_opens() {
         use tokio_tungstenite::tungstenite::Error as WsError;
 
+        let (_logs, captured) = crate::socket_ticket::capture_logs();
         let url = serve(Arc::new(state())).await;
         let query_url = url("user-1", "device-1").replace("?ct=", "?token=");
-        match tokio_tungstenite::connect_async(query_url).await {
+        match tokio_tungstenite::connect_async(query_url.clone()).await {
             Err(WsError::Http(answer)) => assert_eq!(answer.status().as_u16(), 401),
             other => panic!("a ?token= must be a 401, got {:?}", other.map(|_| ())),
         }
+        // The refusal is SAID: one WARN naming the account token in the query, never its value.
+        let said = String::from_utf8(captured.lock().unwrap().clone()).unwrap();
+        assert!(
+            said.contains("an account access token in the ?token= query is no longer accepted"),
+            "no refusal line: {said}"
+        );
+        assert!(
+            !said.contains(
+                query_url
+                    .split("token=")
+                    .nth(1)
+                    .unwrap()
+                    .split('&')
+                    .next()
+                    .unwrap()
+            )
+        );
+        // A CanaQuiz guest pass in the same query still opens, beside the refused account token.
+        let guest = url_with(&query_url, "qg:player-9", "quiz_guest", "d1");
+        assert!(tokio_tungstenite::connect_async(guest).await.is_ok());
         assert!(
             crate::socket_ticket::connect_with_cookie(&url("user-1", "device-1"))
                 .await

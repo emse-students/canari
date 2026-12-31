@@ -790,8 +790,11 @@ server {\n\
     }\n\
     \n\
     location /api/ws {\n\
-    # No own error_log: the query carries a single-use ticket only (the ?token= credential is refused\n\
-    # since 2026-12-31), so the server default level applies - docs/wiki/infrastructure/logging.md.\n\
+    # THE ERROR LOG MUST NOT RECORD THIS REQUEST LINE: the query still carries a CanaQuiz GUEST pass\n\
+    # (`?token=`, a 12 h bearer) beside the single-use ticket, and the access log's redaction does not\n\
+    # reach the error log, which prints the raw request line (an upstream reset is an `error` naming it).\n\
+    # `crit` records only what stops nginx itself - docs/wiki/infrastructure/logging.md.\n\
+    error_log /var/log/nginx/error.log crit;\n\
     auth_request /internal/auth/verify;\n\
     auth_request_set $user_id $upstream_http_x_user_id;\n\
     auth_request_set $user_logged_in $upstream_http_x_logged_in;\n\

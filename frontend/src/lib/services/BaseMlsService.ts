@@ -1767,9 +1767,8 @@ export abstract class BaseMlsService implements IMlsService {
     if (ticket && ticket.deviceId === deviceId) {
       usableTicket = ticket.ticket;
     } else if (ticket) {
-      console.error(
-        '[WS] socket ticket was minted for another device - no socket is opened, the reconnect mints again'
-      );
+      // ONE LINE PER EVENT: this typed failure is accused by whoever receives it (the connect path's
+      // `Gateway connection failed`, the reopen's `FAILED - reported as a lost socket`).
       return Promise.reject(new SocketTicketMintError('stale-device', 'WS'));
     }
     this.socketDeviceId = deviceId;

@@ -770,6 +770,35 @@ async fn no_token_or_a_foreign_origin_opens_nothing() {
     }
 }
 
+/// THE `?token=` REFUSAL (2026-12-31): an account access token in the relay's query is a 401 (said by one
+/// WARN that never holds the token), while the same token in the cookie opens. Fails if the query arm of
+/// the chooser comes back.
+#[tokio::test]
+async fn an_account_token_in_the_query_opens_nothing_while_the_cookie_does() {
+    let (_logs, captured) = crate::socket_ticket::capture_logs();
+    let core = fake_core(&[("student", Some("student"))]).await;
+    let url = serve(Some(relay_to(&echo_upstream().await, core))).await;
+    let query_url = url("student").replace("?ct=", "?token=");
+    match tokio_tungstenite::connect_async(query_url.clone()).await {
+        Err(WsError::Http(answer)) => assert_eq!(answer.status(), StatusCode::UNAUTHORIZED),
+        other => panic!("a ?token= must be a 401, got {:?}", other.map(|_| ())),
+    }
+    let said = String::from_utf8(captured.lock().unwrap().clone()).unwrap();
+    assert!(
+        said.contains("the ?token= query credential is no longer accepted"),
+        "no refusal line: {said}"
+    );
+    let value = query_url
+        .split("token=")
+        .nth(1)
+        .unwrap()
+        .split('&')
+        .next()
+        .unwrap();
+    assert!(!said.contains(value));
+    assert!(open(&url("student")).await.is_ok());
+}
+
 /// Whether a socket at `url` is admitted: a byte sent comes back from the echo upstream.
 async fn admitted(url: &str) -> bool {
     let mut socket = open(url).await.unwrap();

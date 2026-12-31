@@ -160,6 +160,8 @@ pub async fn redeem(
 pub enum CredentialKind {
     Ticket,
     Cookie,
+    /// A CanaQuiz guest pass in `?token=` on `/api/ws`: the one query credential still read.
+    GuestQuery,
 }
 
 impl CredentialKind {
@@ -168,6 +170,7 @@ impl CredentialKind {
         match self {
             CredentialKind::Ticket => "ticket",
             CredentialKind::Cookie => "cookie",
+            CredentialKind::GuestQuery => "guest_query",
         }
     }
 }
@@ -238,6 +241,33 @@ pub async fn count_credential(
     if let Err(e) = counted {
         tracing::warn!("[ws-ticket] credential count lost: {e}");
     }
+}
+
+/// Test support: a writer that keeps what a scoped `tracing` subscriber prints, so a test can assert a
+/// log line. The guard restores the previous subscriber when dropped (current-thread runtimes only).
+#[cfg(test)]
+pub(crate) fn capture_logs() -> (
+    tracing::subscriber::DefaultGuard,
+    std::sync::Arc<std::sync::Mutex<Vec<u8>>>,
+) {
+    struct Sink(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+    impl std::io::Write for Sink {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let buffer = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let writer = buffer.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .with_ansi(false)
+        .with_max_level(tracing::Level::WARN)
+        .with_writer(move || Sink(writer.clone()))
+        .finish();
+    (tracing::subscriber::set_default(subscriber), buffer)
 }
 
 /// Test support: the sockets refuse a `?token=` since 2026-12-31 and read the access token from the
