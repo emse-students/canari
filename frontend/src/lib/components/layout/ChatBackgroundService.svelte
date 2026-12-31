@@ -668,6 +668,8 @@
       send: async (reply) =>
         (await globalMessaging.sendTextTo(reply.text, reply.groupId, msgCtx(), reply.replyId))
           .outcome,
+      sendRead: (mark) =>
+        globalMessaging.sendReadMarkTo(mark.at, mark.serverAt, mark.groupId, msgCtx()),
       heldAs: (replyId) => globalMessaging.heldAs(replyId, msgCtx()),
       tell: (kind) =>
         showToast(

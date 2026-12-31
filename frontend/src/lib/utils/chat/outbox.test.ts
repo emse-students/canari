@@ -97,6 +97,7 @@ import {
   queuedReadWatermarkAt,
   sendCalendarPersonal,
   sendReadWatermark,
+  sendNativeReadWatermark,
 } from './messaging';
 import {
   flushDmReadMarks,
@@ -4369,6 +4370,26 @@ describe('outbox - a read watermark supersedes the unsent one of its conversatio
     await outbox.flush();
     expect(sentAts(mlsService)).toEqual([200]);
     expect(storage._map.size).toBe(0);
+  });
+
+  it('a mark handed over by the notification action is queued in the shape the native path sends', async () => {
+    const storage = makeStorage();
+    connectivity.notifyServerUnreachable('test');
+    registerOutbox(makeDeps({ mlsService: makeMls(), storage }));
+    expect(await sendNativeReadWatermark('g1', 500, 0)).toBe(true);
+    expect(await sendNativeReadWatermark('g2', 500, 900)).toBe(true);
+    expect(await sendNativeReadWatermark('g3', 0, 0)).toBe(false);
+    const data = (conversationId: string) =>
+      [...storage._map.values()]
+        .filter((e: OutboxEntry) => e.conversationId === conversationId)
+        .map((e: OutboxEntry) =>
+          JSON.parse(decodeAppMessage(e.controlProto as Uint8Array)?.system?.data ?? '{}')
+        );
+    // iOS: no server time, so the stamped frame on the author's clock - never a made-up serverAt.
+    expect(data('g1')).toEqual([{ at: 500 }]);
+    // Android: the server's time, under both names, like the native frame.
+    expect(data('g2')).toEqual([{ at: 900, serverAt: 900 }]);
+    expect(data('g3')).toEqual([]);
   });
 
   it('supersedes a watermark queued by an earlier session, across a restart', async () => {

@@ -65,6 +65,11 @@ describe('startPushService - one registration at a time', () => {
     expect(registers).toHaveLength(1);
     const stores = tauriInvokeStub.mock.calls.filter(([cmd]) => cmd === 'store_push_secret');
     expect(stores).toHaveLength(1);
-    expect(stores[0][1]).toEqual({ secret: 'the-one' });
+    // The secret travels WITH the tokens that registration confirmed, so the iOS native refresh has
+    // nothing to say about them (`canari_push.mm`, "Push tokens the server CONFIRMED").
+    expect(stores[0][1]).toEqual({
+      secret: 'the-one',
+      confirmed: { userId: 'user-1', deviceId: 'dev-ios', fcm: 'tok-123', voip: null },
+    });
   });
 });

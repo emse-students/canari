@@ -341,6 +341,13 @@ const REVIEWED_GROUPS: [string, string[]][] = [
       '2x canari_ios.mm|name',
       'canari_ios.mm|taken ? "the page rides it" : [NSString stringWithFormat:"no ride (%@)", error ?: result]',
       '2x canari_push.mm|delegateClass',
+      // `CanariRefreshTokenOnBackend`: `field` is the literal `token` or `voipToken` (the request's JSON
+      // key, spelled at its two call sites), `fileName` one of the two confirmation file constants - never
+      // the token's value, which no line prints.
+      '6x canari_push.mm|field',
+      'canari_push.mm|fileName',
+      // `nativeHandQuickReplyToPage`'s answer: the `QUICK_REPLY_*` code, an int.
+      'CanariNotificationActionReceiver.kt|handed',
       '2x canari_push.mm|kCanariRingtoneSound',
       'canari_push.mm|kMlsBinFileName',
       'canari_push.mm|kPushContextFileName',

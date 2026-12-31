@@ -188,3 +188,22 @@ describe('startPushService - rotation de token FCM', () => {
     );
   });
 });
+
+describe('confirmedTokensOf (2026-12-31)', () => {
+  it('hands the registered tokens to the iOS native side, named by account and device', async () => {
+    const { confirmedTokensOf } = await import('./PushNotificationService');
+    expect(confirmedTokensOf('ios', 'u1', 'd1', 'fcm', 'voip')).toEqual({
+      userId: 'u1',
+      deviceId: 'd1',
+      fcm: 'fcm',
+      voip: 'voip',
+    });
+    expect(confirmedTokensOf('ios', 'u1', 'd1', 'fcm', null)?.voip).toBeNull();
+    expect(confirmedTokensOf('ios', 'u1', 'd1', 'fcm', '')?.voip).toBeNull();
+  });
+
+  it('says nothing off iOS: Android has its own native refresh', async () => {
+    const { confirmedTokensOf } = await import('./PushNotificationService');
+    expect(confirmedTokensOf('android', 'u1', 'd1', 'fcm', null)).toBeNull();
+  });
+});

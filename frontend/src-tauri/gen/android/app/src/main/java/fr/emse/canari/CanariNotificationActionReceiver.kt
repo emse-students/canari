@@ -308,6 +308,51 @@ class CanariNotificationActionReceiver : BroadcastReceiver() {
     }
 
     /**
+     * HANDS A READ MARK TO THE PAGE IN FRONT ([QuickReplyRoute.PAGE]): one sealed line with
+     * `"kind":"read"` in the file a reply uses (a line with no `kind` is a reply, so the file stays
+     * readable by the build before), naming the account, the conversation and the watermark - the
+     * notification's `sentAt`, and the server's time of it when the intent carried one. NO record and
+     * NO banner state: a read mark holds nothing, a lost one is only a later one, and the banner is
+     * already cleared. Answers false when nothing was handed over (no account to name, no cache key, a
+     * failed write - each said), so the caller falls back to the native path.
+     */
+    private fun handMarkReadToPage(context: Context, groupId: String, at: Long, serverAt: Long): Boolean {
+        val pushCtxRead = MlsContextLoader.readPushContext(context)
+        val accountId = pushCtxRead.context?.userId
+        if (accountId == null) {
+            Log.e(TAG, "handMarkReadToPage: push_context.json ${pushCtxRead.verdict.describe()} - no account to name, the native path is tried group=${ConversationRef.of(groupId)}")
+            return false
+        }
+        val markId = UUID.randomUUID().toString()
+        val line = JSONObject()
+            .put("replyId", markId)
+            .put("kind", "read")
+            .put("accountId", accountId)
+            .put("groupId", groupId)
+            .put("at", at)
+            .put("serverAt", serverAt)
+            .put("notifiedAt", at)
+            .toString()
+        val handed = synchronized(HandedQuickReplyStore.LOCK) {
+            CanariFirebaseMessagingService.nativeHandQuickReplyToPage(
+                MlsContextLoader.tauriDataDir(context).absolutePath,
+                NativeCacheKey.retrieve(context),
+                line,
+            )
+        }
+        if (handed != CanariFirebaseMessagingService.QUICK_REPLY_HANDED) {
+            Log.e(TAG, "handMarkReadToPage: read mark id=${markId.take(8)} NOT handed over (code $handed) - the native path is tried, and is refused while the guard holds group=${ConversationRef.of(groupId)}")
+            return false
+        }
+        if (MainActivity.tellPage(QUICK_REPLY_EVENT)) {
+            Log.i(TAG, "handMarkReadToPage: route PAGE, the foreground guard holds - read mark id=${markId.take(8)} handed over, the page told group=${ConversationRef.of(groupId)}")
+        } else {
+            Log.w(TAG, "handMarkReadToPage: read mark id=${markId.take(8)} handed over with no live page to tell - taken at its next registration or front edge group=${ConversationRef.of(groupId)}")
+        }
+        return true
+    }
+
+    /**
      * THE QUICK REPLY'S SUCCESS - the user answered from the banner and the reply went out, by its
      * own drain or by another one while the user was replying. ONE function, so the two branches of
      * [handleReply] cannot drift: the reply is recorded locally BEFORE the notification goes (the
@@ -418,6 +463,13 @@ class CanariNotificationActionReceiver : BroadcastReceiver() {
         val channelId = ChannelReadMark.channelIdOf(groupId)
         if (channelId == null) {
             val serverAt = intent.getLongExtra(CanariFirebaseMessagingService.EXTRA_SERVER_AT, 0L)
+            // THE SAME ROUTE AS THE REPLY, asked of the same fact: while the foreground guard holds a
+            // native encrypt is refused and the entry it queued was erased by the page's next mirror
+            // rewrite, so the watermark never reached a peer. The page in front sends it instead.
+            val route = QuickReplyRoute.of(CanariFirebaseMessagingService.nativeForegroundGuardHolds())
+            if (route == QuickReplyRoute.PAGE && at > 0L && handMarkReadToPage(context, groupId, at, serverAt)) {
+                return
+            }
             sendReadWatermark(context, groupId, at, serverAt)
         } else if (at > 0L) {
             // A SALON: its read state is a server row, not an MLS frame, so it is one PushSecret

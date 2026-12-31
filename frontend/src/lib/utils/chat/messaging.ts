@@ -1689,6 +1689,42 @@ export async function sendReadWatermark(at: number, deps: MessageActionDeps): Pr
 }
 
 /**
+ * Queues the read mark a notification's "mark as read" handed to the page
+ * (`quickReplyDrain.ts`, `kind: "read"`), in the shape the NATIVE read action would have sent
+ * (`build_read_watermark_app_message(at, serverAt)`): the server-clock frame when the notification
+ * carried the server's time (`serverAt > 0`, Android), else the older `{at}` frame on the AUTHOR's
+ * clock (iOS, which carries none) that every reader takes into its stamped map - never `serverAt`
+ * made of an author-clock number: a receiver bounds a server-clock mark by the server's own time for
+ * the frame and REFUSES one above it. A stamped frame takes no part in latest-wins
+ * (`queuedReadWatermarkAt`).
+ *
+ * THROWS `OutboxEnqueueError` when the queue cannot take it: the caller owns the line's durability.
+ *
+ * @returns false only when neither instant is a positive number (nothing to announce).
+ */
+export async function sendNativeReadWatermark(
+  conversationId: string,
+  at: number,
+  serverAt = 0
+): Promise<boolean> {
+  if (Number.isFinite(serverAt) && serverAt > 0) {
+    await queueControlEvent(conversationId, ...readWatermarkFrame(serverAt));
+    return true;
+  }
+  if (!Number.isFinite(at) || at <= 0) {
+    console.warn(
+      `[READ] native read mark for ${conversationId.slice(0, 8)} has no instant - not queued`
+    );
+    return false;
+  }
+  await queueControlEvent(
+    conversationId,
+    encodeAppMessage(mkSystem('read_watermark', JSON.stringify({ at })))
+  );
+  return true;
+}
+
+/**
  * The frame and its latest-wins key. `at` is on the SERVER's clock (`readMarkTarget`), and the frame
  * says so with `serverAt`; the same value rides as `at` for an older client (readState.ts).
  */

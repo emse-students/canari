@@ -18,7 +18,9 @@ import {
   type QuickReplyOutcome,
   type QuickReplySender,
   type QuickReplyStore,
+  type NativeReadMark,
   type SendQuickReply,
+  type SendReadMark,
 } from './quickReplyDrain';
 
 const ME = 'me@x.fr';
@@ -67,17 +69,33 @@ function fakeStore(initial: string[] = []) {
 }
 
 /** A session that sends with `send`, holds what `held` says, and records what it shows the member. */
-function as(send: SendQuickReply, held: QuickReplySender['heldAs'] = async () => null) {
+function as(
+  send: SendQuickReply,
+  held: QuickReplySender['heldAs'] = async () => null,
+  sendRead: SendReadMark = async () => 'queued'
+) {
   const told: [string, string | null][] = [];
   const sender: QuickReplySender & { told: typeof told } = {
     accountId: ME,
     send,
+    sendRead: vi.fn(sendRead),
     heldAs: vi.fn(held),
     tell: (kind, reply) => told.push([kind, reply?.replyId ?? null]),
     told,
   };
   return sender;
 }
+
+const readLine = (groupId: string, at = 77, markId = `m-${groupId}`, extra = {}) =>
+  JSON.stringify({
+    replyId: markId,
+    accountId: ME,
+    groupId,
+    kind: 'read',
+    at,
+    notifiedAt: at,
+    ...extra,
+  });
 
 const settle = () => new Promise((r) => setTimeout(r, 0));
 
@@ -97,6 +115,119 @@ describe('parseNativeQuickReply', () => {
     expect(parseNativeQuickReply(line('g', 'x', ''))).toBeNull();
     expect(parseNativeQuickReply(line('', 'x'))).toBeNull();
     expect(parseNativeQuickReply(line('g', '   '))).toBeNull();
+  });
+});
+
+describe('a read mark handed to the page (2026-12-31)', () => {
+  let store: ReturnType<typeof fakeStore>;
+  beforeEach(() => {
+    store = fakeStore();
+    resetQuickReplyDrainForTest(store);
+    vi.mocked(appendLog).mockClear();
+  });
+
+  it('sends a `read` line through sendRead, never as a reply, and acknowledges nothing', async () => {
+    const send = vi.fn<SendQuickReply>(async () => 'sent');
+    const sendRead = vi.fn<SendReadMark>(async () => 'queued');
+    store.append(readLine('g1', 77));
+    setNativeQuickReplySender(as(send, undefined, sendRead));
+    await settle();
+    expect(sendRead).toHaveBeenCalledWith({
+      markId: 'm-g1',
+      groupId: 'g1',
+      at: 77,
+      serverAt: 0,
+    } satisfies NativeReadMark);
+    expect(send).not.toHaveBeenCalled();
+    // No hold waits on a read mark: nothing to acknowledge, nothing put back.
+    expect(store.acks).toEqual([]);
+    expect(store.file()).toEqual([]);
+  });
+
+  it('carries the server time the notification held, when it held one (Android)', async () => {
+    const sendRead = vi.fn<SendReadMark>(async () => 'queued');
+    store.append(readLine('g1', 77, 'm-1', { serverAt: 99 }));
+    setNativeQuickReplySender(as(async () => 'sent', undefined, sendRead));
+    await settle();
+    expect(sendRead).toHaveBeenCalledWith({ markId: 'm-1', groupId: 'g1', at: 77, serverAt: 99 });
+  });
+
+  it('a line with no kind is a reply, as the build before wrote it', async () => {
+    const send = vi.fn<SendQuickReply>(async () => 'sent');
+    const sendRead = vi.fn<SendReadMark>(async () => 'queued');
+    store.append(line('g1', 'hi'));
+    setNativeQuickReplySender(as(send, undefined, sendRead));
+    await settle();
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(sendRead).not.toHaveBeenCalled();
+  });
+
+  it('an unknown kind is dropped and said at ERROR, sent as nothing, acknowledged as nothing', async () => {
+    const send = vi.fn<SendQuickReply>(async () => 'sent');
+    const sendRead = vi.fn<SendReadMark>(async () => 'queued');
+    store.append(
+      JSON.stringify({ replyId: 'x1', accountId: ME, groupId: 'g1', kind: 'poke', text: 't' })
+    );
+    setNativeQuickReplySender(as(send, undefined, sendRead));
+    await settle();
+    expect(send).not.toHaveBeenCalled();
+    expect(sendRead).not.toHaveBeenCalled();
+    expect(store.acks).toEqual([]);
+    expect(store.file()).toEqual([]);
+    expect(
+      vi
+        .mocked(appendLog)
+        .mock.calls.some(([m]) => String(m).includes('ERROR a native line of an unknown kind'))
+    ).toBe(true);
+  });
+
+  it('a read mark with no watermark or no conversation is dropped and said', async () => {
+    const sendRead = vi.fn<SendReadMark>(async () => 'queued');
+    store.append(readLine('g1', 0));
+    store.append(readLine('', 5));
+    setNativeQuickReplySender(as(async () => 'sent', undefined, sendRead));
+    await settle();
+    expect(sendRead).not.toHaveBeenCalled();
+    expect(store.file()).toEqual([]);
+  });
+
+  it('a read mark the queue could not take is put back for the next take, with no notice', async () => {
+    const session = as(
+      async () => 'sent',
+      undefined,
+      async () => 'not-queued'
+    );
+    store.append(readLine('g1', 77));
+    setNativeQuickReplySender(session);
+    await settle();
+    expect(store.file()).toEqual([readLine('g1', 77)]);
+    expect(session.told).toEqual([]);
+    expect(store.acks).toEqual([]);
+  });
+
+  it('a read mark of a removed conversation is dropped, never put back', async () => {
+    store.append(readLine('g1', 77));
+    setNativeQuickReplySender(
+      as(
+        async () => 'sent',
+        undefined,
+        async () => 'gone'
+      )
+    );
+    await settle();
+    expect(store.file()).toEqual([]);
+  });
+
+  it('a read mark and a reply in one take each take their own path', async () => {
+    const send = vi.fn<SendQuickReply>(async () => 'sent');
+    const sendRead = vi.fn<SendReadMark>(async () => 'queued');
+    store.append(readLine('g1', 77));
+    store.append(line('g2', 'hello'));
+    setNativeQuickReplySender(as(send, undefined, sendRead));
+    await settle();
+    expect(sendRead).toHaveBeenCalledTimes(1);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(store.acks).toEqual([['r-g2', 'sent']]);
   });
 });
 

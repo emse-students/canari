@@ -170,3 +170,32 @@ describe('an Android quick reply over a page that holds the MLS state', () => {
     expect(chatService).not.toContain('isIosTauriRuntime()');
   });
 });
+
+describe('an Android "mark as read" over a page that holds the MLS state (2026-12-31)', () => {
+  it('routes a direct conversation on the same fact as the reply, and falls back to the native path', () => {
+    const mark = body(receiver, 'private fun handleMarkRead(');
+    const route = mark.indexOf(
+      'QuickReplyRoute.of(CanariFirebaseMessagingService.nativeForegroundGuardHolds())'
+    );
+    expect(route).toBeGreaterThan(-1);
+    const hand = mark.indexOf('handMarkReadToPage(context, groupId, at, serverAt)');
+    expect(hand).toBeGreaterThan(route);
+    // The native sender stays the fallback (a hand-over that failed is said, then tried).
+    expect(mark.indexOf('sendReadWatermark(context, groupId, at, serverAt)')).toBeGreaterThan(hand);
+    // A salon's read state is a server row, not a frame: it is never handed to the page.
+    expect(mark.indexOf('postChannelRead')).toBeGreaterThan(hand);
+  });
+
+  it('hands ONE sealed `read` line naming the account, the group and both instants, and holds nothing', () => {
+    const hand = body(receiver, 'private fun handMarkReadToPage(');
+    expect(hand).toContain('.put("kind", "read")');
+    expect(hand).toContain('.put("accountId", accountId)');
+    expect(hand).toContain('.put("at", at)');
+    expect(hand).toContain('.put("serverAt", serverAt)');
+    expect(hand).toContain('nativeHandQuickReplyToPage(');
+    // No banner record and no pending line: a read mark holds nothing.
+    expect(hand).not.toContain('HandedQuickReplyStore.record');
+    expect(hand).not.toContain('repostReplyPending');
+    expect(hand).toContain('MainActivity.tellPage(QUICK_REPLY_EVENT)');
+  });
+});
