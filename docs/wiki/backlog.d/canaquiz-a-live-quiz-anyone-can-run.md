@@ -2,7 +2,7 @@
 
 target: 1.12.6
 
-Designed with the owner on 2026-11-19 ([decisions](../decisions/owner-decisions-of-2026-11-19.md)). **Built:** slices 1 to 3, the first half of slice 4 (moderation, results), the ordering, slider, word cloud, open answer and scale question types and the account-bound characters ([module page](../frontend/modules/canaquiz.md), which holds the mechanism, moderation, results and the dev readings). **Left:** the other question types of slice 4 (pin, brainstorm) and images, each BLOCKED on an owner question (below), slice 5 (load), the readings that close it, and the production switch (below). Still owed from the characters and the game screens: a look at the art on a phone.
+Designed with the owner on 2026-11-19 ([decisions](../decisions/owner-decisions-of-2026-11-19.md)). **Built:** slices 1 to 3, the first half of slice 4 (moderation, results), the ordering, slider, word cloud, open answer and scale question types, the account-bound characters, and **the image of a question and one image per answer choice** (owner, 2026-12-29, [images page](../frontend/modules/canaquiz-images.md)) ([module page](../frontend/modules/canaquiz.md), which holds the mechanism, moderation, results and the dev readings). **Left:** the other question types of slice 4 (pin, brainstorm), each BLOCKED on an owner question (below), slice 5 (load, a measurement run on dev), the readings that close it (the question image and an answer image on a phone and on the projector, the erased author's quiz), and the production switch (below). Still owed from the characters and the game screens: a look at the art on a phone.
 It is a live quiz built the Canari way: a host runs it, the players answer from their phones, they
 score on correctness and speed, and a ranking shows between the questions. **It is our own
 design**: no other product's name, branding, layout or look is reused.
@@ -80,9 +80,8 @@ re-engagement push, and a player is notified only of a game they joined.
 
 **Slicing plan** (each slice names its tests):
 
-4. **The other question types** still to build (pin, brainstorm) and images, one family at a time. Ordering, slider, word cloud, open answer and scale are built. **Blocked, each on a question for the owner** (recommended option first):
-   - *Images* (a question image, image answers, and the base of the pin types): where does the file live? Recommended: the existing media-service upload as a PUBLIC (unencrypted) asset owned by the quiz author, referenced by id in the question config, deleted with the quiz; the game's 30-day sweep never touches it.
-   - *Pin on an image* and *drop a pin*: need images first; the correct area is a circle (centre and radius as shares of the image) rather than a free polygon, scored like the slider (accuracy 80 %, speed 20 %).
+4. **The other question types** still to build (pin, brainstorm), one family at a time. Ordering, slider, word cloud, open answer and scale are built, and so are the question image and the answer image (a public upload owned by the author, deleted with the quiz or the account; the 30-day sweep never touches it). **Blocked, each on a question for the owner** (recommended option first):
+   - *Pin on an image* and *drop a pin*: the question image is the base now; the correct area is a circle (centre and radius as shares of the image) rather than a free polygon, scored like the slider (accuracy 80 %, speed 20 %).
    - *Brainstorm*: the phases are not written (collect, group, vote). Recommended: three timed steps run by the host (each player sends up to 5 ideas, the server groups near-identical ones by lowercase, accent-stripped Levenshtein distance 1 for words of 5 letters or more, the host fixes groups by hand, each player gets 3 votes), and the 3 most voted ideas earn their authors 1,000 points each.
 5. **Load measurement.** The measured steps of the player ceiling, naming the first limit hit.
 

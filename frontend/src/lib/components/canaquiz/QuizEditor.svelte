@@ -9,10 +9,17 @@
   import Select from '$lib/components/ui/Select.svelte';
   import Textarea from '$lib/components/ui/Textarea.svelte';
   import Toggle from '$lib/components/ui/Toggle.svelte';
+  import QuestionImageField from './QuestionImageField.svelte';
   import { showToast } from '$lib/stores/toast.svelte';
   import { Log } from '$lib/utils/Log';
   import { createQuiz, updateQuiz, type QuizDetail } from '$lib/canaquiz/api';
-  import { blankQuestion, changeKind, moveItem, type QuestionDraft } from '$lib/canaquiz/draft';
+  import {
+    blankQuestion,
+    changeKind,
+    moveItem,
+    withImage,
+    type QuestionDraft,
+  } from '$lib/canaquiz/draft';
   import {
     DEFAULT_TIME_LIMIT_SEC,
     KINDS,
@@ -52,9 +59,11 @@
   let questions = $state<QuestionDraft[]>(quiz?.questions ?? []);
   let associationId = $state('');
   let saving = $state(false);
+  /** Image uploads in flight: a save waits for them, so it never stores a picture still on its way. */
+  let uploadsBusy = $state(0);
   let problem = $state<string | null>(null);
 
-  type Answer = { text: string; correct?: boolean };
+  type Answer = { text: string; correct?: boolean; imageUrl?: string };
 
   const kindOptions = KINDS.map((k) => ({ value: k, label: kindLabel(k) }));
 
@@ -123,6 +132,18 @@
     );
   }
 
+  /** Sets (non-empty URL) or removes (empty) the one picture of answer `j`; its text stays its alternative. */
+  function setAnswerImage(q: QuestionDraft, j: number, imageUrl: string) {
+    setAnswers(
+      q,
+      answersOf(q).map((a, k) => {
+        if (k !== j) return a;
+        const { imageUrl: _old, ...rest } = a;
+        return imageUrl ? { ...rest, imageUrl } : rest;
+      })
+    );
+  }
+
   /** Ticks an answer; without "several answers" ticking one clears the others. */
   function setCorrect(q: QuestionDraft, j: number, on: boolean) {
     const multi = q.config.multi === true;
@@ -179,6 +200,10 @@
 
   async function save() {
     Log.d('CANAQUIZ', `save requested: ${questions.length} questions`);
+    if (uploadsBusy > 0) {
+      Log.w('CANAQUIZ', 'save held: an image is still uploading');
+      return;
+    }
     problem = firstProblem();
     if (problem) {
       Log.w('CANAQUIZ', 'save stopped by a client-side problem');
@@ -298,29 +323,40 @@
             hint={m.canaquiz_multi_hint()}
           />
           {#each answersOf(q) as a, j (j)}
-            <div class="flex items-center gap-2">
-              {#if q.kind === 'multiple_choice'}
-                <input
-                  type="checkbox"
-                  checked={a.correct === true}
-                  aria-label={m.canaquiz_answer_correct({ n: j + 1 })}
-                  onchange={(e) => setCorrect(q, j, e.currentTarget.checked)}
+            <div class="flex flex-col gap-2">
+              <div class="flex items-center gap-2">
+                {#if q.kind === 'multiple_choice'}
+                  <input
+                    type="checkbox"
+                    checked={a.correct === true}
+                    aria-label={m.canaquiz_answer_correct({ n: j + 1 })}
+                    onchange={(e) => setCorrect(q, j, e.currentTarget.checked)}
+                  />
+                {/if}
+                <Input
+                  bind:value={a.text}
+                  placeholder={m.canaquiz_answer_placeholder({ n: j + 1 })}
                 />
-              {/if}
-              <Input
-                bind:value={a.text}
-                placeholder={m.canaquiz_answer_placeholder({ n: j + 1 })}
+                <Button
+                  variant="ghost"
+                  icon
+                  size="compact"
+                  aria-label={m.canaquiz_answer_remove({ n: j + 1 })}
+                  disabled={answersOf(q).length <= MIN_CHOICES}
+                  onclick={() => removeAnswer(q, j)}
+                >
+                  <Trash2 size={16} />
+                </Button>
+              </div>
+              <QuestionImageField
+                quizId={quiz?.id ?? null}
+                imageUrl={a.imageUrl ?? ''}
+                withAlt={false}
+                compact
+                previewAlt={a.text}
+                onChange={(url) => setAnswerImage(q, j, url)}
+                onBusyChange={(busy) => (uploadsBusy += busy ? 1 : -1)}
               />
-              <Button
-                variant="ghost"
-                icon
-                size="compact"
-                aria-label={m.canaquiz_answer_remove({ n: j + 1 })}
-                disabled={answersOf(q).length <= MIN_CHOICES}
-                onclick={() => removeAnswer(q, j)}
-              >
-                <Trash2 size={16} />
-              </Button>
             </div>
           {/each}
           {#if answersOf(q).length < MAX_CHOICES}
@@ -482,6 +518,14 @@
           {/if}
         {/if}
 
+        <QuestionImageField
+          quizId={quiz?.id ?? null}
+          imageUrl={String(q.config.imageUrl ?? '')}
+          imageAlt={String(q.config.imageAlt ?? '')}
+          onChange={(url, alt) => (questions[i] = withImage(q, url, alt))}
+          onBusyChange={(busy) => (uploadsBusy += busy ? 1 : -1)}
+        />
+
         {#if q.kind !== 'slide'}
           <div class="grid grid-cols-2 gap-3">
             {#if !(UNSCORED_KINDS as readonly string[]).includes(q.kind)}
@@ -524,7 +568,7 @@
   {/if}
 
   <div class="flex justify-end">
-    <Button onclick={save} disabled={saving}>
+    <Button onclick={save} disabled={saving || uploadsBusy > 0}>
       {saving ? m.canaquiz_saving() : m.canaquiz_save()}
     </Button>
   </div>

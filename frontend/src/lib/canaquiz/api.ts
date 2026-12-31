@@ -2,6 +2,8 @@ import { apiFetch } from '$lib/utils/apiFetch';
 import { socialUrl } from '$lib/utils/apiUrl';
 import { refusalFromResponse } from '$lib/utils/apiRefusalError';
 import { Log } from '$lib/utils/Log';
+import { prepareQuestionImage } from '$lib/forms/questionImage';
+import { assertWithinRequestBudget } from '$lib/utils/mediaRequestLimits';
 import type { QuestionDraft } from './draft';
 
 /** A quiz as the list shows it. */
@@ -107,4 +109,29 @@ export async function deleteQuiz(id: string): Promise<void> {
   Log.d('CANAQUIZ', `deleting quiz ${id.slice(0, 8)}`);
   const res = await apiFetch(`${base()}/quizzes/${encodeURIComponent(id)}`, { method: 'DELETE' });
   if (!res.ok) throw await refusalFromResponse(res, 'Deleting a quiz failed');
+}
+
+/**
+ * Uploads the image of a question, resized with the post preset first (`prepareQuestionImage`, the
+ * same one a form question's image and a post photo use). `quizId` null: the quiz is not created yet
+ * (the create page) - the server records the image as the caller's and the first save binds it.
+ * Only someone who may rewrite the quiz uploads for it. Returns `{ imageUrl }`, the one value the
+ * question may store in its config.
+ */
+export async function uploadQuizImage(
+  quizId: string | null,
+  file: File
+): Promise<{ imageUrl: string }> {
+  Log.d(
+    'CANAQUIZ',
+    `uploading a question image for ${quizId ? `quiz ${quizId.slice(0, 8)}` : 'a new quiz'}`
+  );
+  const prepared = await prepareQuestionImage(file);
+  const fd = new FormData();
+  fd.append('file', prepared);
+  assertWithinRequestBudget(fd);
+  const route = quizId === null ? 'image' : `${encodeURIComponent(quizId)}/image`;
+  const res = await apiFetch(`${base()}/quizzes/${route}`, { method: 'POST', body: fd });
+  if (!res.ok) throw await refusalFromResponse(res, 'Uploading a question image failed');
+  return res.json();
 }

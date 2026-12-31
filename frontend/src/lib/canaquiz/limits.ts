@@ -19,6 +19,7 @@ export const MIN_ORDER_ITEMS = 3;
 export const MAX_ORDER_ITEMS = 4;
 export const MAX_SLIDER_SPAN = 1000;
 export const MAX_SLIDE_BODY_LENGTH = 500;
+export const MAX_IMAGE_ALT_LENGTH = 300;
 export const MIN_TIME_LIMIT_SEC = 5;
 export const MAX_TIME_LIMIT_SEC = 120;
 export const DEFAULT_TIME_LIMIT_SEC = 20;
@@ -39,6 +40,7 @@ export type QuestionKind = (typeof KINDS)[number];
 export const CANAQUIZ_ASSOCIATION_NOT_YOURS = 'CANAQUIZ_ASSOCIATION_NOT_YOURS';
 export const CANAQUIZ_REWRITE_OWNER_ONLY = 'CANAQUIZ_REWRITE_OWNER_ONLY';
 export const CANAQUIZ_REVISION_CONFLICT = 'CANAQUIZ_REVISION_CONFLICT';
+export const CANAQUIZ_IMAGE_NOT_YOURS = 'CANAQUIZ_IMAGE_NOT_YOURS';
 export const CANAQUIZ_INVALID = 'CANAQUIZ_INVALID';
 
 /** Every `reason` a CanaQuiz refusal can carry; each one has a sentence (`reasons.ts`). */
@@ -64,6 +66,8 @@ export const REASONS = [
   'scale_range',
   'scale_label',
   'slide_body',
+  'image_invalid',
+  'image_alt_too_long',
   'config_invalid',
   'title_required',
   'title_too_long',
