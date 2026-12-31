@@ -3972,10 +3972,6 @@ export abstract class BaseMlsService implements IMlsService {
     );
     // A lost invitation that waited for this conversation to exist can be re-planned now.
     this.replanOwedInvitationsIn(groupId, 'conversation available');
-    // A ROW APPEARING FOR A GROUP THIS DEVICE NOW HOLDS is the one moment a label drawn while it was
-    // not held can be completed: the paths that install a group without a Welcome handler of the
-    // page (a background join, an idempotent re-Welcome) end here and nowhere else tell the page.
-    this.environment.groupTreeChanged(groupId, 'conversation available');
   }
 
   /** @inheritdoc */

@@ -2817,6 +2817,8 @@ async function writeRowForHeldGroup(
     log(
       `[WELCOME] ${groupId.slice(0, 8)}... held, stored row not restored yet - put on screen from storage`
     );
+    // The group IS held and its row is new on screen: a title drawn while it was unheld is completed.
+    noteGroupTreeChanged(groupId, 'a held group put on screen');
     mlsService.notifyConversationAvailable(groupId);
     return;
   }
@@ -2843,6 +2845,7 @@ async function writeRowForHeldGroup(
   log(
     `[WELCOME] ${groupId.slice(0, 8)}... held with no conversation row (joined in the background) - row written ${groupMeta ? 'from the server row' : 'as an id placeholder, the server row was unreadable'}`
   );
+  noteGroupTreeChanged(groupId, 'a background join');
   mlsService.notifyConversationAvailable(groupId);
 }
 

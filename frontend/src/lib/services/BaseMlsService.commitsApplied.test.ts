@@ -25,7 +25,7 @@ describe('BaseMlsService.notifyCommitsApplied', () => {
 });
 
 describe('BaseMlsService.notifyConversationAvailable', () => {
-  it('tells the page the group is there, so a label drawn before it was held is completed', () => {
+  it('never reports a tree change: a frame held behind a backlog moved no tree', () => {
     const fake = {
       environment: { groupTreeChanged: vi.fn() },
       refetchFramesLeftBehind: vi.fn(),
@@ -34,9 +34,6 @@ describe('BaseMlsService.notifyConversationAvailable', () => {
 
     BaseMlsService.prototype.notifyConversationAvailable.call(fake as never, 'g-2');
 
-    expect(fake.environment.groupTreeChanged).toHaveBeenCalledExactlyOnceWith(
-      'g-2',
-      'conversation available'
-    );
+    expect(fake.environment.groupTreeChanged).not.toHaveBeenCalled();
   });
 });
