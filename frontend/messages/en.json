@@ -8073,16 +8073,6 @@
   "admin_usage_category_web_desktop": "Web on a computer",
   "admin_usage_category_other": "Older version (undeclared)",
   "admin_usage_versions_heading": "Versions this month",
-  "admin_usage_people_count": [
-    {
-      "declarations": ["input count", "local countPlural = count: plural"],
-      "selectors": ["countPlural"],
-      "match": {
-        "countPlural=one": "{count} person",
-        "countPlural=other": "{count} people"
-      }
-    }
-  ],
   "admin_usage_hours_heading": "Usage hours",
   "admin_usage_hours_hint": "Mean number of people connected in each hour of the week, from {from} to {to}.",
   "admin_usage_hour_tooltip": [

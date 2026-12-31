@@ -8073,16 +8073,6 @@
   "admin_usage_category_web_desktop": "Web sur ordinateur",
   "admin_usage_category_other": "Ancienne version (non déclarée)",
   "admin_usage_versions_heading": "Versions ce mois-ci",
-  "admin_usage_people_count": [
-    {
-      "declarations": ["input count", "local countPlural = count: plural"],
-      "selectors": ["countPlural"],
-      "match": {
-        "countPlural=one": "{count} personne",
-        "countPlural=other": "{count} personnes"
-      }
-    }
-  ],
   "admin_usage_hours_heading": "Heures d'utilisation",
   "admin_usage_hours_hint": "Personnes connectées en moyenne à chaque heure de la semaine, du {from} au {to}.",
   "admin_usage_hour_tooltip": [

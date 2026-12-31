@@ -428,3 +428,47 @@ it('says "not measured" for the 30-day figure when the server sent none, never a
     )
   );
 });
+
+it('shows a range for every distinct-people figure at a large N (small N would hide a missing range)', async () => {
+  seed();
+  const body = answer.body as {
+    days: {
+      start: string;
+      people: {
+        all: number;
+        categories: Record<string, number>;
+        versions?: Record<string, number>;
+      };
+    }[];
+    months: {
+      people: {
+        all: number;
+        categories?: Record<string, number>;
+        versions: Record<string, number>;
+      };
+    }[];
+  };
+  body.days[0].people.all = 1000; // yesterday
+  body.days[1].people = { all: 670, categories: { app_android: 600 }, versions: {} }; // today
+  body.months[0].people.all = 500; // last month
+  body.months[1].people = { all: 670, categories: {}, versions: { '1.8.0': 670 } }; // this month
+  const target = await render();
+  await vi.waitFor(() =>
+    expect(target.querySelector('[data-testid="usage-day-bar"]')).not.toBeNull()
+  );
+  const text = (sel: string) => Array.from(target.querySelectorAll(sel)).map((e) => e.textContent);
+  expect(text('[data-testid="usage-people-today"]')[0]?.trim()).toBe('659 - 681');
+  expect(text('[data-testid="usage-previous-today"]')[0]).toContain('984 - 1016');
+  expect(text('[data-testid="usage-previous-month"]')[0]).toContain('492 - 508');
+  const titles = Array.from(target.querySelectorAll('[data-testid="usage-day-bar"]')).map((e) =>
+    e.getAttribute('title')
+  );
+  expect(titles.some((t) => t?.includes('659 - 681'))).toBe(true);
+  expect(titles.some((t) => t?.includes('984 - 1016'))).toBe(true);
+  const cells = text('[data-testid="usage-category"] td').join('|');
+  expect(cells).toContain('590 - 610');
+  expect(text('[data-testid="usage-version"]').join('|')).toContain('659 - 681');
+  const months = text('[data-testid="usage-month"]').join('|');
+  expect(months).toContain('659 - 681');
+  expect(months).toContain('492 - 508');
+});
