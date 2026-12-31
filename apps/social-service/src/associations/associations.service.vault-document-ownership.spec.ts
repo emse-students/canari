@@ -54,9 +54,7 @@ function make(post: jest.Mock) {
     undefined as never,
     undefined as never,
     undefined as never,
-    undefined as never,
     { post } as never,
-    undefined as never,
     undefined as never,
     { enabled: () => false, tell: async () => 0 } as never
   );

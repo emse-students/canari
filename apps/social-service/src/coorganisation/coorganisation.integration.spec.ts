@@ -302,11 +302,9 @@ maybe('event co-organisation against PostgreSQL (migrations 071-074)', () => {
       none,
       none,
       ds.getRepository(Form),
-      none,
       redis,
       none,
       notifications,
-      none,
       { enabled: () => false, tell: async () => 0 } as never // lydiaNotifier
     );
     proposals = new ProposalsService(ds.getRepository(Proposal), associations);
@@ -1080,7 +1078,11 @@ maybe('event co-organisation against PostgreSQL (migrations 071-074)', () => {
         } as Partial<Form>)
       );
       const partnerForm = await forms.save(
-        forms.create({ title: 'Partner form', associationId: A3, ownerId: 'coEd' } as Partial<Form>)
+        forms.create({
+          title: 'Partner form',
+          associationId: A3,
+          ownerId: 'coEd',
+        } as Partial<Form>)
       );
       await q(`UPDATE association_calendar_events SET "linkedFormId" = $2 WHERE id = $1`, [
         P,
@@ -1357,7 +1359,11 @@ maybe('event co-organisation against PostgreSQL (migrations 071-074)', () => {
       }
       const forms = ds.getRepository(Form);
       const form = await forms.save(
-        forms.create({ title: 'Rollback form', associationId: A1, ownerId: 'org' } as Partial<Form>)
+        forms.create({
+          title: 'Rollback form',
+          associationId: A1,
+          ownerId: 'org',
+        } as Partial<Form>)
       );
       await q(`UPDATE association_calendar_events SET "linkedFormId" = $2 WHERE id = $1`, [
         Z,
@@ -1872,7 +1878,11 @@ maybe('event co-organisation against PostgreSQL (migrations 071-074)', () => {
     it('a failing k-th proposal leaves NO event, no proposal, no detach and no notice; the retry creates it once', async () => {
       const forms = ds.getRepository(Form);
       const form = await forms.save(
-        forms.create({ title: 'Creation form', associationId: A1, ownerId: 'org' } as Partial<Form>)
+        forms.create({
+          title: 'Creation form',
+          associationId: A1,
+          ownerId: 'org',
+        } as Partial<Form>)
       );
       const LINKED = E(40);
       await q(

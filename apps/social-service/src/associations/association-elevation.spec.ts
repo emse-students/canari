@@ -72,8 +72,6 @@ function guardOver(rows: Row[], kind = 'association') {
     undefined as never,
     undefined as never,
     undefined as never,
-    undefined as never,
-    undefined as never,
     { enabled: () => false, tell: async () => 0 } as never
   );
   const guard = new GlobalAdminOrAssociationRoleGuard(new Reflector(), service);

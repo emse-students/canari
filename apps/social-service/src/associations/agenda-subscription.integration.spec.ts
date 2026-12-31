@@ -229,9 +229,7 @@ maybe('the agenda subscription link against PostgreSQL (migration 173)', () => {
       none,
       none,
       ds.getRepository(Form),
-      none,
       redis,
-      none,
       none,
       none,
       { enabled: () => false, tell: async () => 0 } as never
@@ -483,9 +481,7 @@ maybe('the agenda subscription link against PostgreSQL (migration 173)', () => {
         none,
         none,
         fromEntity.getRepository(Form),
-        none,
         { incr: () => Promise.resolve(1), deleteByPattern: () => Promise.resolve(0) } as never,
-        none,
         none,
         none,
         { enabled: () => false, tell: async () => 0 } as never

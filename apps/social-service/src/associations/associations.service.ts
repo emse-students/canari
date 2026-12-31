@@ -172,7 +172,6 @@ import {
 } from './calendar-series-write';
 import { DocumentReviewerGrant } from './entities/document-reviewer-grant.entity';
 import { isPasswordProtected, parseVaultMarkers } from './vault-markers.util';
-import { AssociationProduct } from './entities/association-product.entity';
 import {
   AssociationCalendarEvent,
   AssociationCalendarEventKind,
@@ -363,7 +362,6 @@ import {
   holdsAgendaRightOverEventSql,
 } from '../spaces/event-slices';
 import { calendarEventPendingSql } from '../admin-queues/admin-queue-sql';
-import { UserTagService } from '../users/user-tag.service';
 import { sanitizeLog, describeError } from '../common/log.utils';
 import { appendLydiaAccountEvent, LYDIA_REFUSAL_CODES } from './lydia-account-events';
 import { announceOpeningToFollowers } from '../openings/opening-reminders';
@@ -865,14 +863,11 @@ export class AssociationsService {
     private readonly postRepo: Repository<Post>,
     @InjectRepository(Form)
     private readonly formRepo: Repository<Form>,
-    @InjectRepository(AssociationProduct)
-    private readonly productRepo: Repository<AssociationProduct>,
     private readonly redis: RedisService,
     private readonly httpService: HttpService,
     /** Owns the type -> push-content mapping. Writing notification rows directly bypasses it, which
         is how the agenda's push stayed English; go through this. */
     private readonly notifications: PostNotificationsService,
-    private readonly userTagService: UserTagService,
     private readonly lydiaNotifier: LydiaPaymentsNotifier,
     // The waiting list's after-commit step: an association that can collect online again promotes
     // the lists of its forms frozen on an online payment (`promoteWaitlistsOfCollectors`). Always
