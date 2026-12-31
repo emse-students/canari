@@ -155,10 +155,10 @@ function makeService(rows: Row[], opts: { departures?: boolean } = {}) {
     undefined as never, // docRepo
     undefined as never, // reviewerGrantRepo
     undefined as never, // postRepo
-    undefined as never, // productRepo
+    undefined as never, // formRepo
     undefined as never, // redis
     undefined as never, // httpService
-    undefined as never, // userTagService
+    undefined as never, // notifications
     { enabled: () => false, tell: async () => 0 } as never // lydiaNotifier
   );
   // A removal sweeps the feed caches; that sweep is not this spec's subject.

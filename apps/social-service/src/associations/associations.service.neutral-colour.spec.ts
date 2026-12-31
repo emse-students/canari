@@ -37,10 +37,10 @@ function makeService(
     undefined as never, // docRepo
     undefined as never, // reviewerGrantRepo
     undefined as never, // postRepo
-    undefined as never, // productRepo
+    undefined as never, // formRepo
     undefined as never, // redis
     undefined as never, // httpService
-    undefined as never, // userTagService
+    undefined as never, // notifications
     undefined as never // lydiaNotifier
   );
   Object.assign(service, {

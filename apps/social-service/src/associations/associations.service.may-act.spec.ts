@@ -99,10 +99,10 @@ function makeService(rows: Row[], kinds: Record<string, string> = {}) {
     undefined as never, // docRepo
     undefined as never, // reviewerGrantRepo
     undefined as never, // postRepo
-    undefined as never, // productRepo
+    undefined as never, // formRepo
     undefined as never, // redis
     undefined as never, // httpService
-    undefined as never, // userTagService
+    undefined as never, // notifications
     { enabled: () => false, tell: async () => 0 } as never // lydiaNotifier
   );
   return { service, memberRepo, assoRepo };
@@ -468,10 +468,10 @@ describe('AssociationsService scoped event governance', () => {
       undefined as never, // docRepo
       undefined as never, // reviewerGrantRepo
       undefined as never, // postRepo
-      undefined as never, // productRepo
+      undefined as never, // formRepo
       undefined as never, // redis
       undefined as never, // httpService
-      notifications as never, // userTagService
+      notifications as never, // notifications
       { enabled: () => false, tell: async () => 0 } as never // lydiaNotifier
     );
     return { service, query, notifications };
