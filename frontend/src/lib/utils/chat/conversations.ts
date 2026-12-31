@@ -28,6 +28,7 @@ import { isSuspendedFailure } from '$lib/utils/suspensionEpoch';
 import { connectivity } from '$lib/stores/connectivity.svelte';
 import { buildUserGroupSyncIndex } from './groupSyncEligibility';
 import { holdsGroupState } from './groupUsability';
+import { readGroupUserRoster } from './groupLifecycle';
 import {
   directTreeVerdict,
   lacksEvidenceOfGroup,
@@ -341,25 +342,56 @@ export async function resolveDirectPeerId(
   userId: string,
   log?: (msg: string) => void
 ): Promise<string | null> {
+  return (await resolveDirectPeer(mlsService, groupId, rawName, userId, log)).peer;
+}
+
+/**
+ * What {@link resolveDirectPeer} found, and whether the server ANSWERED for it: a `null` peer with
+ * `answered: true` is a roster that names no other member, or any status code below 500 (the 403
+ * "no seat", a 404, a 401: a status is an ANSWER, and a refusal that persists must escalate); with
+ * `answered: false` the roster read failed at the transport or with a 5xx, which says nothing about
+ * the group and must never be counted as one more pass of a peer that stays unresolved.
+ */
+export type DirectPeerResolution = { peer: string | null; answered: boolean };
+
+/**
+ * {@link resolveDirectPeerId} with the typed answer: the roster read is classified AT THE READ by
+ * [`readGroupUserRoster`] (members / not-a-member / refused / unreadable), never from a message.
+ */
+export async function resolveDirectPeer(
+  mlsService: Pick<IMlsService, 'getGroupUserMembers'>,
+  groupId: string,
+  rawName: string,
+  userId: string,
+  log?: (msg: string) => void
+): Promise<DirectPeerResolution> {
   const self = userId.toLowerCase();
   const fromName = parseDirectPeerFromName(rawName, userId);
-  if (fromName && fromName !== self) return fromName;
+  if (fromName && fromName !== self) return { peer: fromName, answered: true };
 
-  try {
-    const members = await mlsService.getGroupUserMembers(groupId);
-    const peer = members.map((m) => m.userId.toLowerCase()).find((u) => u !== self) ?? null;
-    if (peer) {
-      log?.(
-        `[DM_PEER] ${groupId.slice(0, 8)}... peer resolved from roster: ${peer.slice(0, 8)}... (name was malformed)`
-      );
-    } else {
-      log?.(`[DM_PEER] ${groupId.slice(0, 8)}... roster has no peer yet - deferring`);
-    }
-    return peer;
-  } catch (e) {
-    log?.(`[DM_PEER] ${groupId.slice(0, 8)}... roster lookup failed: ${String(e)}`);
-    return null;
+  const say = log ?? (() => {});
+  const roster = await readGroupUserRoster(mlsService, groupId, say);
+  if (roster.kind === 'unreadable') {
+    say(
+      `[DM_PEER] ${groupId.slice(0, 8)}... roster not answered - the peer stays unknown, uncounted`
+    );
+    return { peer: null, answered: false };
   }
+  if (roster.kind === 'not-a-member' || roster.kind === 'refused') {
+    say(
+      `[DM_PEER] ${groupId.slice(0, 8)}... roster refused this account - no peer, and the server answered`
+    );
+    return { peer: null, answered: true };
+  }
+  const peer = roster.members.map((m) => m.userId.toLowerCase()).find((u) => u !== self) ?? null;
+  if (peer) {
+    say(
+      `[DM_PEER] ${groupId.slice(0, 8)}... peer resolved from roster: ${peer.slice(0, 8)}... (name was malformed)`
+    );
+  } else {
+    say(`[DM_PEER] ${groupId.slice(0, 8)}... roster has no peer yet - deferring`);
+  }
+  return { peer, answered: true };
 }
 
 /** Number of messages loaded from local DB on first display. Older messages load on scroll-up. */

@@ -42,6 +42,7 @@ import {
 import { consumeEndedGroupsFeed } from '$lib/utils/chat/endedGroupsFeed';
 import { pendingGroupExitIds } from '$lib/utils/chat/pendingGroupExits';
 import { welcomeSentAt } from '$lib/utils/chat/welcomeSent';
+import { pruneUnresolvedPasses } from '$lib/utils/chat/unresolvedRetries';
 import {
   ensureConversationForServerGroup,
   newSweepClock,
@@ -1725,6 +1726,9 @@ export async function discoverMissingGroups(params: {
       nameSync,
     });
   }
+  // THE COUNTS OF A GROUP THAT LEFT THE SERVER'S LIST go with it (`unresolvedRetries.ts`): this sweep
+  // saw the whole list, so a key it does not name describes a retry that no longer exists.
+  pruneUnresolvedPasses(userId, new Set(activeServerGroups.map((g) => g.groupId)));
 
   // A ROW READ BACK WITH AN OLDER BUILD'S OWED SERVER COPY is saved once, so the half, dropped on
   // read (sealed names, step 3), leaves the store and its `[LEGACY]` line goes quiet - every such

@@ -421,7 +421,10 @@ test-ci-scripts: lint-ci-scripts
 	@bash .github/scripts/tests/native-frontend-env.test.sh
 	@bash .github/scripts/tests/desktop-collect.test.sh
 	@bash .github/scripts/tests/desktop-update-manifest.test.sh
+	@bash .github/scripts/tests/desktop-stable-aliases.test.sh
+	@bash .github/scripts/tests/desktop-signing.test.sh
 	@bun .github/scripts/tests/desktop-arm.test.mjs
+	@bun .github/scripts/tests/desktop-origin.test.mjs
 	@bash .github/scripts/tests/release-chain.test.sh
 	@bash .github/scripts/tests/release-notes-body.test.sh
 	@bash .github/scripts/tests/scheduled.test.sh

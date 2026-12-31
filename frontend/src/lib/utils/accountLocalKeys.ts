@@ -470,6 +470,11 @@ export const ACCOUNT_KEY = {
   openSweep: (userId: string, deviceId: string) => `history_open_sweep:${userId}:${deviceId}`,
   /** `notReadyRegistry.ts`: since when one group has been not-ready-and-recoverable. */
   notReadySince: (userId: string, groupId: string) => `mls_not_ready_since:${userId}:${groupId}`,
+  /**
+   * `unresolvedRetries.ts`: how many passes in a row ended with one group in one dead-end-shaped state
+   * (`rest` is `<kind>:<groupId>`), so a retry that never ends is counted instead of invisible.
+   */
+  unresolvedPasses: (userId: string, rest: string) => `mls_unresolved_passes:${userId}:${rest}`,
   /** `WebMlsService` / `TauriMlsService`: the name this device announces for the account. */
   deviceName: (userId: string, deviceId: string) => `device-name:${userId}:${deviceId}`,
   /** `leafRefresh.ts`: when this device's own commits last replaced its leaf, per group. */
@@ -611,6 +616,7 @@ function keyPrefixes(userId: string): string[] {
     ACCOUNT_KEY.historyAudit(userId, ''),
     ACCOUNT_KEY.openSweep(userId, ''),
     ACCOUNT_KEY.notReadySince(userId, ''),
+    ACCOUNT_KEY.unresolvedPasses(userId, ''),
     ACCOUNT_KEY.deviceName(userId, ''),
     ACCOUNT_KEY.leafRefresh(userId, ''),
     ACCOUNT_KEY.refusedDevices(userId, ''),

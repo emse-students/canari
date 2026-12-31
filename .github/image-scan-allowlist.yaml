@@ -317,6 +317,19 @@ vulnerabilities:
       - "pkg:apk/alpine/sqlite-libs@3.54.1-r0"
     statement: "sqlite-libs 3.54.1-r0 in adminer:6.3.2 (sha256:95472ae7): a command injection in the `.recover` command of the sqlite3 command-line shell, which the image does not ship (no sqlite3 binary, read 2026-12-16; PHP links the library only). Fixed in Alpine 3.54.1-r1; retires when the adminer pin is rebuilt."
 
+  # --- sqlite-libs in adminer, two more (2026-12-31) -----------------------------------------------
+  # HIGH, fixed in Alpine's 3.54.1-r2. Read 2026-12-31 with `apk list -I`: adminer:6.3.2's newest digest
+  # (9e38317a...) carries 3.54.1-r1 and the pinned one r0, so no published image has the fix and there
+  # is nothing to move to. Scoped to the pinned digest's version (r0); a pin move retires them.
+  - id: CVE-2026-154739
+    purls:
+      - "pkg:apk/alpine/sqlite-libs@3.54.1-r0"
+    statement: "sqlite-libs 3.54.1-r0 in adminer:6.3.2 (sha256:95472ae7): a flaw in the SQLite library reachable only through Adminer's SQLite driver. Our Adminer is the internal database console, served only to global admins behind the edge access gate (docs/wiki/infrastructure/databases.md) and defaulted to the Postgres server; no SQLite database is configured or opened (read 2026-12-31). Fixed in Alpine 3.54.1-r2, in no upstream adminer image yet; retires when the adminer pin is rebuilt."
+  - id: CVE-2026-154740
+    purls:
+      - "pkg:apk/alpine/sqlite-libs@3.54.1-r0"
+    statement: "sqlite-libs 3.54.1-r0 in adminer:6.3.2 (sha256:95472ae7): a flaw in the SQLite library reachable only through Adminer's SQLite driver. Our Adminer is the internal database console, served only to global admins behind the edge access gate (docs/wiki/infrastructure/databases.md) and defaulted to the Postgres server; no SQLite database is configured or opened (read 2026-12-31). Fixed in Alpine 3.54.1-r2, in no upstream adminer image yet; retires when the adminer pin is rebuilt."
+
   # --- busybox in the upstream Alpine images (CVE-2026-38754, 2026-12-17) ---------------------------
   # Published that day; every pull request went red. The newest digests of nginx:1.31.10-alpine and
   # oven/bun:1.4.5-alpine are the pinned ones, so there is nothing to bump to. The images WE build

@@ -1,5 +1,6 @@
 import {
   resolveDirectPeerId,
+  resolveDirectPeer,
   canonicalDirectName,
   findDirectConversationByPeer,
 } from './conversations';
@@ -91,5 +92,21 @@ describe('findDirectConversationByPeer', () => {
       ['g-live', dm('g-live', 'pending')],
     ]);
     expect(findDirectConversationByPeer(map, PEER)?.[0]).toBe('g-live');
+  });
+});
+
+describe('resolveDirectPeer says whether the roster ANSWERED', () => {
+  it('a failed roster read is unanswered, a roster naming no peer is an answer', async () => {
+    const down = await resolveDirectPeer(mockMls(new Error('network down')), GROUP, ME, ME);
+    expect(down).toEqual({ peer: null, answered: false });
+    const alone = await resolveDirectPeer(mockMls([{ userId: ME }]), GROUP, ME, ME);
+    expect(alone).toEqual({ peer: null, answered: true });
+    const named = await resolveDirectPeer(
+      mockMls([{ userId: ME }, { userId: PEER }]),
+      GROUP,
+      ME,
+      ME
+    );
+    expect(named).toEqual({ peer: PEER, answered: true });
   });
 });
