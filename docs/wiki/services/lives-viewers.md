@@ -123,6 +123,23 @@ between two viewers hides neither from the other's count (a number names nobody)
 - The release, the bar and the releasing close remove the member from both sets; the close and the purge delete the live's set; a lapsed seat leaves the host's set at the next take of ANY live and the live's at the next take of THAT live. `live-seats.spec.ts` keeps the two in step against a real Redis.
 - Rolling deploy: an old replica writes only the host's set, so displayed counts are off for one lease; the end's purge counts with `COUNT_LIVE_SEATS_PURGE_LUA` (the larger of both views) and a releasing close walks the host's set by prefix, so neither frees nor deletes anything under an old replica's viewers.
 
+### The lease gate
+
+A manifest poll used to run the whole watch rule (up to 7 statements, [live-scaling](../frontend/modules/live-scaling.md#4-the-follow-ups-this-design-writes-and-does-not-build) F2). Now the FULL check stamps the viewer and the polls inside the lease skip it.
+
+- **The stamp** (`STAMP_VERIFIED_LUA`, set `{live:seats}:verified:<liveId>`): written by `takeSeat` after every seat it takes, only if the viewer holds the seat in the same evaluation; the score is Redis's clock, plus a `#w` member when the chat is withheld from the viewer. The gate compares scores, not keys.
+- **The gate** (`GATE_SEAT_LUA`, `LiveSeats.gate`): one script, no cap check (it never takes a NEW seat): the live open, the viewer not barred, the seat and the stamp both within the lease. It renews the seat in both sets and counts as the take does. Polls do NOT renew the stamp, so the full check runs at least once per 30 s whatever the viewer does.
+- **What replaces the rule** (`lightManifestRow`, one statement): `nextIndex`, `lastSegmentAt`, `endedAt`, the two chat counters, and whether THIS viewer was removed. An ended live or a removed viewer falls through to the full check, which throws the typed 410 or 403, so both stay immediate even if Redis was never told.
+- **What takes a lease to show**: a block, a space change, a grant (decision O-6); a failed arrival note is retried at the next full check.
+- **Failure shapes**: no seat, no stamp, a stale one, a closed live, a bar, an unreadable reply or a Redis that does not answer all mean "run the full check", which then refuses with its own typed 503. A stamp that cannot be written costs the next poll its full check, never an admission; a replica without the stamp writes none, so its viewers fall through.
+- Proven in `live-seats.spec.ts` (real Redis) and `lives.integration.spec.ts`.
+
+### The shared tail
+
+- **The segment window** (`LiveTailCache`): the newest `LIVE_MANIFEST_WINDOW` segments are read once per `nextIndex` and shared by the live's viewers; `from` inside the window is a slice. `nextIndex` comes from the poll's own row, the ingest inserts the segment in the transaction that bumps it and a row never changes, so there is no time-to-live. Concurrent misses share one load; a failed load is forgotten; 256 lives at most.
+- **The chat block**: `lives.chatSeq` and `reactionSeq` (the highest number assigned) ride the poll's row. A cursor already at them has nothing after it, so an idle poll reads no message row, no reaction row and no block list (`BlockedSource` is a loader, called once, only when a row must be filtered); a joiner's cursors come from the same counters. The block filter stays on the server.
+- Measured: an idle poll with the chat block is **7 statements before, 1 after** (3 on the once-a-lease full check). `tools/live-swarm` ([README](../../../tools/live-swarm/README.md)) gives the rest.
+
 ### The poll interval the server tells
 
 The manifest carries `pollAfterMs` (`livePollAfterMs`, a pure function of the viewer count, `LIVE_POLL_TIERS`): 1 s up to 100 viewers, 2 s up to 300, 3 s above. The client waits that long (clamped to 0.5-5 s, `liveManifestPoll.ts`) and gives it to its buffer policy; a broadcaster's chat loop follows the same field. A server that sends none (an older server, or an installed 1.8.6 app) leaves the 1 s default, so no installed client changes behaviour. Chat and reactions ride the poll, so above 100 viewers they arrive up to 2-3 s later: a reversible choice (one constant), not yet measured.

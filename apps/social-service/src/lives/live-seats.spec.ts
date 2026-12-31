@@ -33,6 +33,7 @@ import {
   CLOSE_LIVE_LUA,
   FORGET_ARRIVALS_LUA,
   FORGET_LIVE_LUA,
+  GATE_SEAT_LUA,
   LIVE_BARRED_KEY,
   LIVE_CLOSED_KEY,
   LIVE_OPEN_KEY,
@@ -45,7 +46,10 @@ import {
   READ_ARRIVALS_LUA,
   arrivalKeys,
   RELEASE_SEAT_LUA,
+  STAMP_VERIFIED_LUA,
   TAKE_SEAT_LUA,
+  WITHHELD_SUFFIX,
+  liveVerifiedKey,
   seatMember,
 } from './live-seats';
 
@@ -284,6 +288,32 @@ describe('the viewer cap, as the service types it', () => {
     }
   });
 
+  it('answers the lease gate typed: a grant is the count and the chat flag, anything else is "run the full check"', async () => {
+    const answer = (reply: unknown) =>
+      new LiveSeats({ evalScript: async () => reply } as unknown as RedisService).gate(LIVE, 'v');
+    await expect(answer([1, 3, 1])).resolves.toEqual({ watching: 3, chatWithheld: true });
+    await expect(answer([1, 3, 0])).resolves.toEqual({ watching: 3, chatWithheld: false });
+    await expect(answer([0])).resolves.toBeNull();
+    // A reply this code did not write is never read as a grant - and is accused, not hidden.
+    await expect(answer('OK')).resolves.toBeNull();
+    takeLogged('error', `[LIVE_SEAT] ${LIVE}: lease gate unreadable reply "OK"`);
+    await expect(answer([1, 0, 0])).resolves.toBeNull();
+    takeLogged('error', `[LIVE_SEAT] ${LIVE}: lease gate unreadable reply [1,0,0]`);
+    // A Redis that does not answer is the full check's to refuse (503), never an admission.
+    const down = new LiveSeats({
+      evalScript: async () => {
+        throw new Error('ECONNREFUSED');
+      },
+    } as unknown as RedisService);
+    await expect(down.gate(LIVE, 'v')).resolves.toBeNull();
+    takeLogged('error', `[LIVE_SEAT] ${LIVE}: the lease gate did not answer: Error: ECONNREFUSED`);
+    await expect(down.stampVerified(LIVE, 'v', false)).resolves.toBeUndefined();
+    takeLogged(
+      'error',
+      `[LIVE_SEAT] ${LIVE}: the watch check stamp did not answer, the next poll runs the full check: Error: ECONNREFUSED`
+    );
+  });
+
   it('refuses a full host with 503 LIVE_FULL and the cap - the "live complet" screen', async () => {
     const { seats } = seatsAnswering(async () => [0, LIVE_VIEWER_CAP]);
     expect(await refusal(seats.take(LIVE, 'carol'))).toEqual({
@@ -397,10 +427,24 @@ maybe('the seat script against a real Redis', () => {
     redis = new Redis(URL!);
   });
   beforeEach(async () => {
-    await redis.del(key, openKey, barredKey, closedKey, ...(await redis.keys(`${key}:live:*`)));
+    await redis.del(
+      key,
+      openKey,
+      barredKey,
+      closedKey,
+      ...(await redis.keys(`${key}:live:*`)),
+      ...(await redis.keys(`${key}:verified:*`))
+    );
   });
   afterAll(async () => {
-    await redis.del(key, openKey, barredKey, closedKey, ...(await redis.keys(`${key}:live:*`)));
+    await redis.del(
+      key,
+      openKey,
+      barredKey,
+      closedKey,
+      ...(await redis.keys(`${key}:live:*`)),
+      ...(await redis.keys(`${key}:verified:*`))
+    );
     await redis.quit();
   });
 
@@ -708,6 +752,116 @@ maybe('the seat script against a real Redis', () => {
         '1',
       ]);
       await redis.del(...OTHER);
+    });
+  });
+
+  describe('the lease gate (live-scaling F2)', () => {
+    const verifiedKey = (liveId: string) => `${key}:verified:${liveId.toLowerCase()}`;
+    /** The stamp as sent, under the TEST's keys. */
+    const stamp = async (member: string, withheld = false, lease = 30_000) =>
+      (await redis.eval(
+        STAMP_VERIFIED_LUA,
+        2,
+        key,
+        verifiedKey(liveOf(member)),
+        member,
+        lease,
+        withheld ? '1' : '0',
+        WITHHELD_SUFFIX
+      )) as number;
+    /** The gate as sent: `{0}` for "run the full check", `{1, watching, withheld}` renewed. */
+    const gate = async (member: string, lease = 30_000) =>
+      (await redis.eval(
+        GATE_SEAT_LUA,
+        5,
+        key,
+        openKey,
+        barredKey,
+        ownKey(liveOf(member)),
+        verifiedKey(liveOf(member)),
+        member,
+        lease,
+        WITHHELD_SUFFIX,
+        liveOf(member)
+      )) as number[];
+    /** A viewer the full path let in: open, taken, stamped. */
+    const verifiedViewer = async (member: string, withheld = false) => {
+      await takeReply(member, 24);
+      expect(await stamp(member, withheld)).toBe(1);
+    };
+
+    it('names the verified set under the seats key as a hash tag, like every key of the seats', () => {
+      expect(liveVerifiedKey(LIVE.toUpperCase())).toBe(`{${LIVE_SEATS_KEY}}:verified:${LIVE}`);
+    });
+
+    it('renews a held, verified seat in both sets and counts the live as the take does', async () => {
+      await verifiedViewer('a:viewer-1');
+      await take('a:viewer-2', 24);
+      await lapse('a:viewer-1');
+      // lapse() aged only the seat: the gate refuses a lapsed seat even with a fresh stamp.
+      expect(await gate('a:viewer-1')).toEqual([0]);
+      await take('a:viewer-1', 24);
+      expect(await gate('a:viewer-1')).toEqual([1, 2, 0]);
+      expect(await redis.zscore(key, 'a:viewer-1')).not.toBeNull();
+    });
+
+    it('says "run the full check" - and writes nothing - for a viewer with no seat, no stamp, or a stale one', async () => {
+      await open('a');
+      expect(await gate('a:nobody')).toEqual([0]);
+      // A seat with no stamp (a replica that predates the lease took it).
+      await take('a:unstamped', 24);
+      expect(await gate('a:unstamped')).toEqual([0]);
+      expect(await redis.zscore(ownKey('a'), 'a:unstamped')).not.toBeNull();
+      // A stamp that is older than the lease.
+      await verifiedViewer('a:stale');
+      await redis.zadd(verifiedKey('a'), 0, 'a:stale');
+      const before = await redis.zscore(key, 'a:stale');
+      expect(await gate('a:stale')).toEqual([0]);
+      expect(await redis.zscore(key, 'a:stale')).toBe(before);
+    });
+
+    it('does NOT renew the stamp: the full check is owed again one lease after the last one, whatever the polls', async () => {
+      await verifiedViewer('a:v');
+      const stamped = await redis.zscore(verifiedKey('a'), 'a:v');
+      for (let i = 0; i < 5; i++) expect((await gate('a:v'))[0]).toBe(1);
+      expect(await redis.zscore(verifiedKey('a'), 'a:v')).toBe(stamped);
+    });
+
+    it('refuses a closed live and a barred viewer, with the seat and the stamp still on file', async () => {
+      await verifiedViewer('a:v');
+      await verifiedViewer('a:w');
+      await redis.sadd(barredKey, 'a:w');
+      expect(await gate('a:w')).toEqual([0]);
+      expect((await gate('a:v'))[0]).toBe(1);
+      await close('a', false); // an ordinary end keeps the seats
+      expect(await redis.zscore(key, 'a:v')).not.toBeNull();
+      expect(await gate('a:v')).toEqual([0]);
+    });
+
+    it('a bar frees the seat, so the gate refuses even a viewer stamped a moment ago', async () => {
+      await verifiedViewer('a:v');
+      await redis.eval(BAR_VIEWER_LUA, 3, key, barredKey, ownKey('a'), 'a:v');
+      expect(await gate('a:v')).toEqual([0]);
+    });
+
+    it('carries "the chat is withheld" with the stamp, and rewrites it at the next full check', async () => {
+      await verifiedViewer('a:v', true);
+      expect(await gate('a:v')).toEqual([1, 1, 1]);
+      await stamp('a:v', false);
+      expect(await gate('a:v')).toEqual([1, 1, 0]);
+    });
+
+    it('stamps only a viewer that HOLDS the seat, so a take that lost to a bar leaves no lease', async () => {
+      await open('a');
+      expect(await stamp('a:ghost')).toBe(0);
+      expect(await redis.exists(verifiedKey('a'))).toBe(0);
+    });
+
+    it('gives every key of the lease a TTL of one lease, so a live nobody polls leaves none', async () => {
+      await verifiedViewer('a:v');
+      const ttl = await redis.pttl(verifiedKey('a'));
+      expect(ttl).toBeGreaterThan(0);
+      expect(ttl).toBeLessThanOrEqual(30_000);
     });
   });
 

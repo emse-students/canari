@@ -61,7 +61,9 @@ import {
   type LiveCutReason,
   type LiveEndReason,
 } from './live.constants';
+import { type BlockedSource, resolveBlocked } from './live-blocked-source';
 import { LiveSeatRefused, LiveSeats } from './live-seats';
+import { LiveTailCache } from './live-tail-cache';
 import { LIVE_SEGMENT_STORE, type LiveSegmentStore } from './live-segment-store';
 import { LiveAnnouncer, type ClaimedLive } from './live-announcer';
 import { signalLiveListChanged } from './live-list-signal';
@@ -144,7 +146,15 @@ export type LiveViewerView = LiveView & {
  * is withheld from this viewer - decided in the watch rule's own statement, so on the same snapshot
  * as the visibility. The controller puts it on the chat block; it is not a manifest field.
  */
-export type LiveManifestForViewer = LiveManifest & { chatWithheld: boolean };
+export type LiveManifestForViewer = LiveManifest & {
+  chatWithheld: boolean;
+  /**
+   * The live's chat and reaction counters as this poll's row read them (`lives.chatSeq`,
+   * `reactionSeq`): a cursor already at them has nothing after it, so the chat read of an idle poll
+   * costs no query ({@link LiveChatService.read}). Not a manifest field.
+   */
+  tail: { chatSeq: number; reactionSeq: number };
+};
 
 /**
  * The arrival fields of the chat block (owner, 2026-11-07): at most `LIVE_ARRIVALS_PER_POLL` named
@@ -905,17 +915,96 @@ export class LivesService implements OnModuleDestroy {
    * 410 from the moment the live has ended: the manifest stops at `endedAt`.
    */
   async manifest(viewerId: string, liveId: string, from?: number): Promise<LiveManifestForViewer> {
+    // THE LEASE GATE (live-scaling F2): a viewer whose last FULL watch check is inside the seat lease
+    // (30 s, Redis's clock) and who still holds its seat on an open live, not barred, skips the
+    // watch rule's queries - one light read of the live's own row replaces them. The rule runs in
+    // full again at least once per lease, so a block or a space change is seen within one lease
+    // (owner decision O-6); a removal is read in the light row itself, so it stays immediate.
+    const lease = await this.seats.gate(liveId, viewerId);
+    if (lease) {
+      const light = await this.lightManifestRow(liveId, viewerId);
+      if (light && !light.endedAt && !light.removed) {
+        return this.manifestFrom(light, liveId, from, lease.watching, lease.chatWithheld);
+      }
+      this.logger.debug(
+        `[LIVE] ${liveId}: lease held by ${short(viewerId)} but the row is ${light ? (light.endedAt ? 'ended' : 'removed') : 'gone'}, the full watch check decides`
+      );
+    }
     const row = await this.assertMayWatch(this.db.manager, viewerId, liveId, WATCH_ONLY);
     const viewers = await this.viewerCount(row, viewerId, await this.takeSeat(row, viewerId));
-    const start = from ?? Math.max(0, row.nextIndex - LIVE_MANIFEST_WINDOW);
-    const segments: LiveManifestSegment[] = await this.db.query(
-      `SELECT s."index", s.name, s.bytes
-         FROM live_segments s
-        WHERE s."liveId" = $1 AND s."index" >= $2
-        ORDER BY s."index" ASC
-        LIMIT $3`,
-      [liveId, start, LIVE_MANIFEST_WINDOW]
+    return this.manifestFrom(row, liveId, from, viewers, row.chatWithheld);
+  }
+
+  /**
+   * What the lease gate reads instead of the watch rule: the live's own row (the manifest's facts,
+   * the end, the two chat counters) and whether THIS viewer was removed, in ONE statement. `null`
+   * when the row is gone; the caller then runs the full check, which answers the typed refusal.
+   */
+  private async lightManifestRow(
+    liveId: string,
+    viewerId: string
+  ): Promise<{
+    nextIndex: number;
+    lastSegmentAt: Date | null;
+    serverNow: Date;
+    endedAt: Date | null;
+    chatSeq: number;
+    reactionSeq: number;
+    removed: boolean;
+  } | null> {
+    const rows: {
+      nextIndex: number;
+      lastSegmentAt: Date | null;
+      serverNow: Date;
+      endedAt: Date | null;
+      chatSeq: number;
+      reactionSeq: number;
+      removed: boolean;
+    }[] = await this.db.query(
+      `SELECT "nextIndex", "lastSegmentAt", now() AS "serverNow", "endedAt", "chatSeq", "reactionSeq",
+              EXISTS (SELECT 1 FROM live_removed_viewers WHERE "liveId" = $1 AND "viewerId" = $2) AS removed
+         FROM lives WHERE id = $1`,
+      [liveId, viewerId]
     );
+    return rows[0] ? { ...rows[0], removed: rows[0].removed === true } : null;
+  }
+
+  /**
+   * The manifest from a row the caller has already let through (the full watch rule or the lease
+   * gate): the newest {@link LIVE_MANIFEST_WINDOW} segments, shared by every viewer of the live
+   * ({@link LiveTailCache}, keyed by `nextIndex`), or the ones from `from` on.
+   */
+  private async manifestFrom(
+    row: {
+      nextIndex: number;
+      lastSegmentAt: Date | null;
+      serverNow: Date;
+      chatSeq: number;
+      reactionSeq: number;
+    },
+    liveId: string,
+    from: number | undefined,
+    viewers: number | null,
+    chatWithheld: boolean
+  ): Promise<LiveManifestForViewer> {
+    const windowStart = Math.max(0, row.nextIndex - LIVE_MANIFEST_WINDOW);
+    const start = from ?? windowStart;
+    const read = (at: number): Promise<LiveManifestSegment[]> =>
+      this.db.query(
+        `SELECT s."index", s.name, s.bytes
+           FROM live_segments s
+          WHERE s."liveId" = $1 AND s."index" >= $2
+          ORDER BY s."index" ASC
+          LIMIT $3`,
+        [liveId, at, LIVE_MANIFEST_WINDOW]
+      );
+    // A `from` inside the newest window is a slice of the shared window; one before it is read.
+    const segments =
+      start >= windowStart
+        ? (await this.tail.window(liveId, row.nextIndex, () => read(windowStart))).filter(
+            (seg) => seg.index >= start
+          )
+        : await read(start);
     return {
       liveId,
       nextIndex: row.nextIndex,
@@ -924,7 +1013,8 @@ export class LivesService implements OnModuleDestroy {
       segments,
       pollAfterMs: livePollAfterMs(viewers),
       viewers,
-      chatWithheld: row.chatWithheld,
+      chatWithheld,
+      tail: { chatSeq: row.chatSeq, reactionSeq: row.reactionSeq },
     };
   }
 
@@ -2917,6 +3007,7 @@ export class LivesService implements OnModuleDestroy {
     await this.seats.forget(liveId).catch((e: unknown) => {
       this.logger.warn(`[LIVE_SEAT] ${liveId}: purged live's entries left in Redis: ${String(e)}`);
     });
+    this.tail.forget(liveId);
     this.logger.debug(`[LIVE_GC] ${liveId} deleted (${result.deleted} segment object(s))`);
     return 'deleted';
   }
@@ -3386,6 +3477,9 @@ export class LivesService implements OnModuleDestroy {
    * ({@link openToSeats}).
    * Refusing is the only safe reading of an unknown live: admitting would be the uncounted seat.
    *
+   * The arrival line is noted by the full check only (once per viewer per live, and again when a
+   * failed note is retried at the next full check, at most one lease later).
+   *
    * Answers the live's viewer count as the take counted it, or `null` for the broadcaster (no seat,
    * no take) - who asks {@link viewerCount} instead, and only where a count is shown.
    */
@@ -3404,6 +3498,10 @@ export class LivesService implements OnModuleDestroy {
       throw new ServiceUnavailableException({ code: 'LIVE_SEATS_UNAVAILABLE' });
     }
     this.seatsKnown(row.id);
+    // THE LEASE (live-scaling F2): the watch rule this very call has just passed is what the gate
+    // stands on for the next lease, key read or manifest alike. A stamp that cannot be written only
+    // costs the next poll its full check ({@link LiveSeats.stampVerified}).
+    await this.seats.stampVerified(row.id, viewerId, row.chatWithheld);
     // THE ARRIVAL (owner, 2026-11-07): noted once per viewer per live, and NEVER for a reader the
     // chat is withheld from - they take no part in it, so nobody is told they are here - nor for
     // one who watches only through the review cohort's exception (a platform admin judging a report:
@@ -3424,6 +3522,9 @@ export class LivesService implements OnModuleDestroy {
    * stays, one number, until that process ends.
    */
   private readonly unknownToRedis = new Map<string, number>();
+
+  /** The newest segment window of each live, shared by its viewers ({@link LiveTailCache}). */
+  private readonly tail = new LiveTailCache<LiveManifestSegment>();
 
   /**
    * The lives on which Redis bars a viewer the row allows, each with the takes refused so: counted
@@ -3558,7 +3659,7 @@ export class LivesService implements OnModuleDestroy {
     viewerId: string,
     liveId: string,
     after: number | undefined,
-    blockedIds: ReadonlySet<string>
+    blockedIds: BlockedSource
   ): Promise<LiveArrivalsBlock | null> {
     let read: { top: number; rows: { userId: string; seq: number }[] };
     try {
@@ -3572,7 +3673,7 @@ export class LivesService implements OnModuleDestroy {
     if (read.rows.length === 0) {
       return { arrivals: [], arrivalsMore: 0, arrivalsCursor: after };
     }
-    const blocked = blockedIds;
+    const blocked = await resolveBlocked(blockedIds);
     const removed: { viewerId: string }[] = await this.db.query(
       `SELECT "viewerId" FROM live_removed_viewers WHERE "liveId" = $1 AND "viewerId" = ANY($2::varchar[])`,
       [liveId, read.rows.map((r) => r.userId)]
@@ -3644,7 +3745,15 @@ export class LivesService implements OnModuleDestroy {
     viewerId: string,
     liveId: string,
     opts: { adminSeesCohort: boolean }
-  ): Promise<LiveRow & { serverNow: Date; chatWithheld: boolean; inAudience: boolean }> {
+  ): Promise<
+    LiveRow & {
+      serverNow: Date;
+      chatWithheld: boolean;
+      inAudience: boolean;
+      chatSeq: number;
+      reactionSeq: number;
+    }
+  > {
     // `serverNow` from the same clock that wrote `lastSegmentAt`, so a viewer compares like with like.
     // `chatWithheld` in the SAME statement as the visibility: one snapshot decides both, on every
     // open and every poll - so a grant revoked or granted holds from the next poll on.
@@ -3656,8 +3765,10 @@ export class LivesService implements OnModuleDestroy {
       visible: boolean;
       inAudience?: boolean;
       chatWithheld: boolean;
+      chatSeq: number;
+      reactionSeq: number;
     })[] = await manager.query(
-      `SELECT ${LIVE_COLUMNS}, now() AS "serverNow",
+      `SELECT ${LIVE_COLUMNS}, "chatSeq", "reactionSeq", now() AS "serverNow",
                 ${liveVisibleToViewerSql('lives', '$2', opts)} AS visible,
                 ${
                   opts.adminSeesCohort

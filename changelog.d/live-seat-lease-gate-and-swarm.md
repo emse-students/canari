@@ -1,0 +1,3 @@
+### Changed - a live viewer's idle poll costs one database read instead of seven, and a headless viewer swarm measures it
+
+A viewer whose last full watch check is inside its 30 s seat lease skips the watch rule, the shared segment window is read once per segment, and a chat poll with nothing new reads no row ([lives-viewers](docs/wiki/services/lives-viewers.md#the-lease-gate)); a block or a space change now shows within one lease, a removal and an end stay immediate. `tools/live-swarm` is the dev-only swarm that gives the before and after ([live-scaling](docs/wiki/frontend/modules/live-scaling.md#4-the-follow-ups-this-design-writes-and-does-not-build)).

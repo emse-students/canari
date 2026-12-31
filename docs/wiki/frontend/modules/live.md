@@ -304,6 +304,8 @@ and bounded by a short edge TTL.
 
 ### The manifest poll grows with the audience too
 
+> Built 2026-12-31 as a lease gate and a shared tail, not a one-second snapshot: [lives-viewers](../../services/lives-viewers.md#the-lease-gate). The block filter stayed on the server.
+
 Every viewer polls once a second, and each poll costs an `auth_request` sub-request, the watch-rule
 query, a Redis script renewing the seat and, with `chat=1`, the chat reads. **N viewers are N
 requests a second into social-service and Postgres, whose pool is 10 connections** (ingest alone may
