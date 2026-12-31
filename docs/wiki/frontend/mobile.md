@@ -6941,6 +6941,48 @@ Each line was either explained and made one honest line, or fixed where it start
   command answered twice. The next log decides the owner; muting the line would hide it.
   (1.10.1: the audit line never reached the log; see the 1.10.0 section below, which holds the mechanism now.)
 
+## The 1.12.4 logs (owner, Android, iOS and web, 2026-12-25 to 31)
+
+Six lines read against `main`. Fixed or made to say more: items 1, 2, 4, 5. Explained, unchanged: 3, 6.
+
+1. **`[LOUDNESS] a video routed and SILENT: ... refused resume() ... AudioContext is closed`**
+   (`video/loudnessPlayback.ts`, `LoudnessAudio.playing`). The closer is `released()` itself: the last
+   routed element unmounts (a reel swiped past) while the `resume()` a play asked for is still in
+   flight, the context is closed by design, and the pending promise rejects. No video was left on it,
+   so none was silent. The rejection now accuses only when the context is still the live one AND the
+   video still plays through it; otherwise it is one debug line. A video that does play keeps its route.
+2. **`[reel-backdrop] N blank reads`** (`ReelBackdrop.svelte`). A genuinely dark video (a fade-in, a night
+   shot) reads as all-black on presented frames, but so can a surface-backed decode the canvas cannot read
+   (an Android WebView quirk), and nothing tells them apart. The read now tells OPAQUE black (`black`) from
+   alpha 0 (`blank`, nothing read: the `blank reads` warning). Both are retried on the same five presented
+   frames. A `black` run is warned ONCE per session ("5 opaque-black reads: a dark video or a
+   surface-backed decode ..."), later runs are debug lines with the running count.
+3. **`[DEVICE_NOTICE] a key of this account this device never kept ... (first-sight | pinned)`**: expected,
+   not a defect. It is the 2026-12-24 own-device record ([own-device fingerprints](../protocols/own-device-fingerprints.md))
+   doing its job: a key of the owner's own account that the baselined local record does not hold alerts
+   once and is then kept, so a second line for the same key never comes. A fresh browser profile or tab
+   storage is a NEW device with a new key, hence one alert per web session (two tabs, two days = two
+   devices). `pinned` is the same rule for a key this device pinned from another group's tree that the
+   baseline did not list (a device idle beyond the list's 30 days, in no tree). Warn is the level the
+   decision chose for a security signal. Not changed; if a `pinned` line ever fires for a device the owner
+   knows, the baseline's coverage of idle devices is the thing to widen.
+4. **`[MAIL-SOCKET] ended {"kind":"failed","detail":"[N chars]"}`** (`mail/tauriSocketTransport.ts`,
+   `commands/mail_socket.rs`). The detail is the OS error's prose, redacted by the stored log. The native
+   end now also carries `kind`, the `io::ErrorKind` class (`TimedOut` is the keepalive's verdict on a dead
+   path, `ConnectionReset` a peer that dropped), and the line reads `ended: read_failed (TimedOut)`. A
+   build older than this one sends no `kind` and says so: ONLY NEW NATIVE BUILDS name the OS error, older
+   builds still log the redacted line.
+5. **`[STUCK_READ] condemned GET ... after 157 ms`** (`utils/trackedFetchCore.ts`). By the 2026-12-26
+   decision ([weak network, 14](offline-and-weak-network.md)) the proof is a later request's head, with no
+   timer and no age floor, and the page itself names this cost: a heavy GET ahead of faster neighbours is
+   cut and replayed once. Three at once on a resume is a dead-pool signature OR three slow reads, and the
+   warn alone cannot tell them apart. So the debug line after the re-send now carries the pair that does:
+   `answered 200 N ms after its re-send (condemned after M ms)` (tens of ms: a dead socket, the condemnation
+   was right; about M: the read was merely slow and was cut for nothing). An age floor would be a clock the
+   design refused: it waits for that pair in a next log.
+6. **`[TAURI] Couldn't find callback id N`**: not established, unchanged. The audit of #4691 adds the id's age
+   and registering frames next to every such line; this log's cause is read from that line, not guessed.
+
 ## The six logs members submitted (2026-12-19)
 
 Six production logs (android 1.10.1, 1.10.2, 1.11.1 x2; ios 1.10.1; web 1.11.1), read as aggregated patterns. Changed: the web mail relay token ([mail](../mail-client-transport.md#the-relay-token-is-asked-at-every-open-2026-12-19)); `staleBuild.takeNavigationReload` (a tab behind a deploy loads the new build with its next navigation, once per build, even after the reload prompt was declined; `routes/+layout.svelte` `beforeNavigate`); an untitled attached form with no answer and an FCM registration with no answer are `warn` (a transport failure is no defect); the WebKit stream loudness sentence is said for the session's first stream and counted for the rest (`LoudnessAudio.noteWebKitStream`). Read, not changed: `[QUEUE] ... arrived twice` (`pull:done`) came from clients paging the pull by a ms-truncated date, which #4998 (keyset cursor, in 1.11.2) replaced, so the 1.10.x counts are expected to vanish and the 1.11.1 ones are the reading to take against 1.11.2; the boxless-row line is already once per row (#4866) and its cause is still the open one above; `[GROUP_LABEL] ... undated stored name` repairs the row once per group; `idbConnection.closedBySystem` is WebKit closing a connection, reopened by the next transaction ([offline](offline-and-weak-network.md)); `keystore_empty` is the saved unlock being unusable and lands on the PIN keypad; `[WS] N pings without server response` is the zombie detector. Filed: [mail cut](../mail-client-transport.md#the-web-relay-cut-is-the-school-servers-reset-2026-12-24) (the relay never ties a socket to its token, so the hourly expiry is refuted). **Also fixed (second round, with the PROCESS_EXIT reasons of the same logs: user-requested/cached 102, other/cached 72, low-memory/cached 70, exit-self/foreground-service 12, package-updated 9, exit-self/cached 1; no crash, no ANR):** the 78 "ended while on screen" were all cached or service deaths, so the page's marker was wrong, not the process. `reportPreviousSessionEnd` now takes the native verdict (`window.canariProcessExit.take()`, once per process; `ProcessExitLine.diedInFront` decides: a crash, native crash, ANR, initialisation failure or excessive-resource death, or any death at foreground/visible importance) and says an `I` "ended in the background" line otherwise; only a death in front still accuses. The 12 `exit-self` from a foreground service are tao ending its event loop with `std::process::exit` when the activity is destroyed (see "Back at a root tab goes to the background"): the app does not call exit itself, and the service keeps the process importance at foreground-service until then. The unreadable attached forms are withheld by the server (`PostsService.serveReadableForms`, the rule of `FormsService.readVerdict`), so the client line only remains for an older server (a form made draft or deleted can still show on a cached feed page for its 30 s: form changes do not sweep the feed cache, and the summaries answer is the client's own fallback). **Third round:** a deleted form is absent for managers and admins too (`deletedAt: IsNull()`, as `FormsService.get`); the forced document load of a stale tab is for a link or a goto that changes the page (a hash-only link keeps its guard); the WebKit stream sentences are said again when a later stream's outcome differs; `play() refused` with `NotAllowedError` on a MUTED ambient video is the engine's standing refusal (Low Power Mode, data saving), said for the first of the session and counted (`isStandingAutoplayRefusal`), while `NotSupportedError` and an unexplained `AbortError` stay a warning each; the relay's end line names its cause and lifetime ([entry](../mail-client-transport.md#the-web-relay-cut-is-the-school-servers-reset-2026-12-24)).
