@@ -28,6 +28,8 @@ export const REASON_MESSAGES: Record<QuizReason, () => string> = {
   slider_range: () => m.canaquiz_reason_slider_range(),
   slider_correct: () => m.canaquiz_reason_slider_correct(),
   slider_margin: () => m.canaquiz_reason_slider_margin(),
+  pin_image: () => m.canaquiz_reason_pin_image(),
+  pin_area: () => m.canaquiz_reason_pin_area(),
   scale_range: () => m.canaquiz_reason_scale_range(),
   scale_label: () => m.canaquiz_reason_scale_label(),
   slide_body: () => m.canaquiz_reason_slide_body(),

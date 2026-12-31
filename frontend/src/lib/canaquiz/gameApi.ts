@@ -219,6 +219,20 @@ export async function setNameHidden(
   );
 }
 
+/** The host, in a brainstorm's group step, moves an idea to a group (null: a group of its own) or hides it. */
+export async function editIdea(
+  gameId: string,
+  ideaId: string,
+  edit: { groupId?: number | null; hidden?: boolean }
+): Promise<void> {
+  Log.d('CANAQUIZ', `host edits idea ${ideaId.slice(0, 8)}`);
+  await memberJson(
+    `games/${encodeURIComponent(gameId)}/ideas/${encodeURIComponent(ideaId)}`,
+    { method: 'POST', body: JSON.stringify(edit) },
+    'Editing an idea failed'
+  );
+}
+
 /** The host hides one typed spelling of a question: final, it is listed for no one afterwards. */
 export async function hideTypedText(
   gameId: string,

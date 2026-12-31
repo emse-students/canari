@@ -44,12 +44,15 @@ export const CANAQUIZ_SCORED_KINDS = [
   'typed_answer',
   'ordering',
   'slider',
+  'pin',
 ] as const;
 export const CANAQUIZ_UNSCORED_KINDS = [
   'poll',
   'word_cloud',
   'open_answer',
   'scale',
+  'drop_pin',
+  'brainstorm',
   'slide',
 ] as const;
 export const CANAQUIZ_KINDS = [...CANAQUIZ_SCORED_KINDS, ...CANAQUIZ_UNSCORED_KINDS] as const;
@@ -83,6 +86,8 @@ export const CANAQUIZ_REASONS = [
   'slider_range',
   'slider_correct',
   'slider_margin',
+  'pin_image',
+  'pin_area',
   'scale_range',
   'scale_label',
   'slide_body',
@@ -96,3 +101,9 @@ export const CANAQUIZ_REASONS = [
   'questions_not_list',
 ] as const;
 export type CanaquizReason = (typeof CANAQUIZ_REASONS)[number];
+
+/** A pin question's circle: its radius is a share of the image width, never below this (a tap cannot be finer). */
+export const CANAQUIZ_MIN_PIN_RADIUS = 0.01;
+/** The proportion (height over width) an image may have for a pin question: wider or taller is refused. */
+export const CANAQUIZ_MIN_PIN_RATIO = 0.1;
+export const CANAQUIZ_MAX_PIN_RATIO = 10;

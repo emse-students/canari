@@ -6,8 +6,10 @@
   import Button from '$lib/components/ui/Button.svelte';
   import ProjectorScreen from '$lib/components/canaquiz/game/ProjectorScreen.svelte';
   import HostRoster from '$lib/components/canaquiz/game/HostRoster.svelte';
+  import BrainstormGroups from '$lib/components/canaquiz/game/BrainstormGroups.svelte';
   import { GameSession } from '$lib/canaquiz/gameSession.svelte';
   import {
+    editIdea,
     endGame,
     memberClient,
     nextGame,
@@ -113,6 +115,16 @@
     return command(() => hideTypedText(gameId, index, text), m.canaquiz_game_hide_failed());
   }
 
+  /** Group step of a brainstorm: moves an idea to another group (null: a group of its own). */
+  function moveIdea(ideaId: string, groupId: number | null): Promise<boolean> {
+    return command(() => editIdea(gameId, ideaId, { groupId }), m.canaquiz_game_hide_failed());
+  }
+
+  /** Group step of a brainstorm: hides an idea from the vote and the results, or shows it again. */
+  function hideIdea(ideaId: string, hidden: boolean): Promise<boolean> {
+    return command(() => editIdea(gameId, ideaId, { hidden }), m.canaquiz_game_hide_failed());
+  }
+
   async function stop(): Promise<void> {
     if (!(await showConfirm(m.canaquiz_game_host_stop_confirm(), { danger: true }))) return;
     // A refused end leaves the host on the screen of a game still running: leaving would orphan it.
@@ -129,11 +141,15 @@
         ? m.canaquiz_game_host_reveal()
         : next?.label === 'ranking'
           ? m.canaquiz_game_host_ranking()
-          : next?.label === 'finish'
-            ? game?.status === 'ranking'
-              ? m.canaquiz_game_host_finish()
-              : m.canaquiz_game_host_continue()
-            : m.canaquiz_game_host_next()
+          : next?.label === 'group'
+            ? m.canaquiz_brainstorm_host_group()
+            : next?.label === 'vote'
+              ? m.canaquiz_brainstorm_host_vote()
+              : next?.label === 'finish'
+                ? game?.status === 'ranking'
+                  ? m.canaquiz_game_host_finish()
+                  : m.canaquiz_game_host_continue()
+                : m.canaquiz_game_host_next()
   );
 </script>
 
@@ -151,6 +167,14 @@
         onHideText={hideText}
       />
     </div>
+    {#if game.status === 'question' && game.brainstorm?.phase === 'group' && game.brainstorm.groups}
+      <BrainstormGroups
+        groups={game.brainstorm.groups}
+        disabled={busy}
+        onMove={moveIdea}
+        onHide={hideIdea}
+      />
+    {/if}
     {#if game.status !== 'lobby' && game.status !== 'finished'}
       <HostRoster players={game.lobbyPlayers ?? []} disabled={busy} onRemove={kickAsked} />
     {/if}

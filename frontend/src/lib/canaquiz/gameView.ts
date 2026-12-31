@@ -242,12 +242,20 @@ export function phoneView(state: GameState, elapsedSinceFetchMs = 0): PhoneView 
 /** The host's next move from a state: what the button says and the `from` the server demands. */
 export function hostNext(state: GameState): {
   from: GameState['status'];
-  label: 'start' | 'reveal' | 'ranking' | 'next' | 'finish';
+  label: 'start' | 'reveal' | 'ranking' | 'next' | 'finish' | 'group' | 'vote';
 } {
   switch (state.status) {
     case 'lobby':
       return { from: 'lobby', label: 'start' };
     case 'question':
+      // A brainstorm is ONE question in three steps: the same `next` moves collect, group, vote, reveal.
+      if (state.question?.kind === 'brainstorm') {
+        const phase = state.brainstorm?.phase;
+        return {
+          from: 'question',
+          label: phase === 'collect' ? 'group' : phase === 'group' ? 'vote' : 'reveal',
+        };
+      }
       return { from: 'question', label: state.question?.kind === 'slide' ? 'next' : 'reveal' };
     case 'reveal':
       return { from: 'reveal', label: 'ranking' };
