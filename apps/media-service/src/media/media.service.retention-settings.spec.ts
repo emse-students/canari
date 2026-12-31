@@ -11,8 +11,8 @@
  *    stamped with the last values, and a notice applies a new value to the next upload - no upload
  *    waits on a network call (lead's decision after the review of #3521).
  */
-import { ServiceUnavailableException } from '@nestjs/common';
-import { MediaService } from './media.service';
+import { Logger, ServiceUnavailableException } from '@nestjs/common';
+import { MediaService, tombstoneExpiry } from './media.service';
 import {
   MediaRetentionHolder,
   RetentionBootstrap,
@@ -69,6 +69,7 @@ const answer = (chatReelDays: number, idleFileDays: number) =>
   jest.spyOn(MediaService.prototype, 'readRetention').mockReturnValue({
     chatReelDays,
     idleFileDays,
+    mediaTombstoneDays: 90,
   });
 
 describe('an ephemeral upload carries the idle window in force at its upload', () => {
@@ -103,6 +104,90 @@ describe('an ephemeral upload carries the idle window in force at its upload', (
     const { internals, deleted } = serviceWith(items);
     await internals.purgeExpiredMedia();
     expect(deleted).toEqual([B]);
+  });
+});
+
+describe('a tombstone carries the window in force at its PURGE, and the sweep reads that stamp only', () => {
+  const T1 = '0c0c0c0c-0000-4000-8000-0000000000c1';
+  const T2 = '0c0c0c0c-0000-4000-8000-0000000000c2';
+  const T3 = '0c0c0c0c-0000-4000-8000-0000000000c3';
+  const T4 = '0c0c0c0c-0000-4000-8000-0000000000c4';
+  afterEach(() => jest.restoreAllMocks());
+
+  it('stamps purgedAt plus the held window on the tombstone a sweep leaves', async () => {
+    jest.spyOn(MediaService.prototype, 'tombstoneDays').mockReturnValue(30);
+    const items: Record<string, Entry> = {
+      [T1]: { createdAt: 0, lastAccessAt: Date.now() - 100 * DAY, retentionClass: 'ephemeral' },
+    };
+    const { internals } = serviceWith(items);
+    const before = Date.now();
+    await internals.purgeExpiredMedia();
+    const stamp = (items[T1] as Entry & { tombstoneExpiresAt?: number }).tombstoneExpiresAt;
+    expect(items[T1].purgedAt).toBeGreaterThanOrEqual(before);
+    expect(stamp).toBe(items[T1].purgedAt! + 30 * DAY);
+  });
+
+  it('writes no stamp, and warns, when no window is held: the legacy 90 days then apply', () => {
+    const warn = jest.fn();
+    const service = Object.create(MediaService.prototype) as MediaService;
+    (service as unknown as { logger: unknown }).logger = { warn };
+    jest.spyOn(mediaRetention, 'snapshot').mockReturnValue(null);
+    expect(service.tombstoneDays()).toBeUndefined();
+    expect(service.tombstoneDays()).toBeUndefined();
+    expect(service.tombstoneDays()).toBeUndefined();
+    // Once, not per tombstone.
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('no tombstone window held'));
+  });
+
+  it('trims by the stamp: a stamped tombstone outlives the old 90 days, an expired stamp goes, an unstamped one keeps 90 days from its purge', async () => {
+    const now = Date.now();
+    const items: Record<string, Entry & { tombstoneExpiresAt?: number }> = {
+      // Purged 100 days ago under a 365-day window: still kept (a constant 90 would trim it).
+      [T1]: {
+        createdAt: 0,
+        lastAccessAt: 0,
+        purgedAt: now - 100 * DAY,
+        tombstoneExpiresAt: now + 265 * DAY,
+      },
+      // Purged 5 days ago under a 3-day window: gone (a constant 90 would keep it).
+      [T2]: {
+        createdAt: 0,
+        lastAccessAt: 0,
+        purgedAt: now - 5 * DAY,
+        tombstoneExpiresAt: now - 2 * DAY,
+      },
+      // Written before the setting: 89 days kept, 91 days trimmed.
+      [T3]: { createdAt: 0, lastAccessAt: 0, purgedAt: now - 89 * DAY },
+      [T4]: { createdAt: 0, lastAccessAt: 0, purgedAt: now - 91 * DAY },
+    };
+    const { internals } = serviceWith(items);
+    await internals.purgeExpiredMedia();
+    expect(Object.keys(items).sort()).toEqual([T1, T3]);
+  });
+
+  it('a setting changed after the purge moves no stored tombstone', async () => {
+    const now = Date.now();
+    const items: Record<string, Entry & { tombstoneExpiresAt?: number }> = {
+      [T1]: {
+        createdAt: 0,
+        lastAccessAt: 0,
+        purgedAt: now - 10 * DAY,
+        tombstoneExpiresAt: now + 20 * DAY,
+      },
+    };
+    jest.spyOn(MediaService.prototype, 'tombstoneDays').mockReturnValue(1);
+    const { internals } = serviceWith(items);
+    await internals.purgeExpiredMedia();
+    expect(Object.keys(items)).toEqual([T1]);
+  });
+});
+
+describe('tombstoneExpiry - the one reader of when a tombstone goes', () => {
+  it('is null for a live entry, the stamp when there is one, else the purge plus 90 days', () => {
+    expect(tombstoneExpiry({})).toBeNull();
+    expect(tombstoneExpiry({ purgedAt: 1_000, tombstoneExpiresAt: 5_000 })).toBe(5_000);
+    expect(tombstoneExpiry({ purgedAt: 1_000 })).toBe(1_000 + 90 * DAY);
   });
 });
 
@@ -157,13 +242,35 @@ describe('fetchMediaRetention - the relay read, failing closed', () => {
     ) as typeof fetch;
   };
 
-  it('reads the two durations social-service relays', async () => {
-    relayAnswers(200, { chatReelDays: 14, idleFileDays: 60, reelDays: 365 });
+  it('reads the three durations social-service relays', async () => {
+    relayAnswers(200, {
+      chatReelDays: 14,
+      idleFileDays: 60,
+      mediaTombstoneDays: 45,
+      reelDays: 365,
+    });
     await expect(fetchMediaRetention()).resolves.toEqual({
       chatReelDays: 14,
       idleFileDays: 60,
+      mediaTombstoneDays: 45,
     });
   });
+
+  it('reads an answer with no tombstone window (a social-service that predates it) as the legacy 90, and says so', async () => {
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    relayAnswers(200, { chatReelDays: 14, idleFileDays: 60 });
+    await expect(fetchMediaRetention()).resolves.toMatchObject({ mediaTombstoneDays: 90 });
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('carries no mediaTombstoneDays'));
+    warn.mockRestore();
+  });
+
+  it.each([0, 1.5, '30', null])(
+    'THROWS on an unusable tombstone window %p, never the legacy default',
+    async (bad) => {
+      relayAnswers(200, { chatReelDays: 14, idleFileDays: 60, mediaTombstoneDays: bad });
+      await expect(fetchMediaRetention()).rejects.toThrow(/mediaTombstoneDays/);
+    }
+  );
 
   it('answers 503 on a refusal or an unreachable relay', async () => {
     relayAnswers(500, {});
@@ -182,9 +289,14 @@ describe('fetchMediaRetention - the relay read, failing closed', () => {
 
 describe('MediaRetentionHolder - the durations held in memory', () => {
   const logs = () => ({ log: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() });
-  const values = (chatReelDays: number, idleFileDays: number): MediaRetentionDays => ({
+  const values = (
+    chatReelDays: number,
+    idleFileDays: number,
+    mediaTombstoneDays = 90
+  ): MediaRetentionDays => ({
     chatReelDays,
     idleFileDays,
+    mediaTombstoneDays,
   });
 
   it('refuses with a 503 before any read, and asks for exactly one read beside the upload', async () => {
@@ -375,7 +487,10 @@ describe('an upload reads the HELD durations, never the network', () => {
     jest.restoreAllMocks();
     global.fetch = jest.fn(() =>
       Promise.resolve(
-        new Response(JSON.stringify({ chatReelDays: 9, idleFileDays: 45 }), { status: 200 })
+        new Response(
+          JSON.stringify({ chatReelDays: 9, idleFileDays: 45, mediaTombstoneDays: 90 }),
+          { status: 200 }
+        )
       )
     ) as typeof fetch;
     await mediaRetention.refresh('boot');
@@ -395,7 +510,10 @@ describe('an upload reads the HELD durations, never the network', () => {
     jest.restoreAllMocks();
     global.fetch = jest.fn(() =>
       Promise.resolve(
-        new Response(JSON.stringify({ chatReelDays: 3, idleFileDays: 45 }), { status: 200 })
+        new Response(
+          JSON.stringify({ chatReelDays: 3, idleFileDays: 45, mediaTombstoneDays: 90 }),
+          { status: 200 }
+        )
       )
     ) as typeof fetch;
     await mediaRetention.refresh('notice');
@@ -423,5 +541,31 @@ describe('RetentionBootstrap - the boot read is awaited before the routes listen
     await boot;
     expect(done).toBe(true);
     refresh.mockRestore();
+  });
+});
+
+describe('the legacy 90 read from an old relay lasts only until a relay answers with the field', () => {
+  const realFetch = global.fetch;
+  afterEach(() => {
+    global.fetch = realFetch;
+    jest.restoreAllMocks();
+  });
+
+  it('a later answer WITH mediaTombstoneDays replaces the held legacy window', async () => {
+    jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    const bodies = [
+      { chatReelDays: 14, idleFileDays: 60 },
+      { chatReelDays: 14, idleFileDays: 60, mediaTombstoneDays: 30 },
+    ];
+    global.fetch = jest.fn(() =>
+      Promise.resolve(new Response(JSON.stringify(bodies.shift()), { status: 200 }))
+    ) as typeof fetch;
+    const logger = { log: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() };
+    const holder = new MediaRetentionHolder(fetchMediaRetention, logger);
+
+    await holder.refresh('boot');
+    expect(holder.require().mediaTombstoneDays).toBe(90);
+    await holder.refresh('notice');
+    expect(holder.require().mediaTombstoneDays).toBe(30);
   });
 });

@@ -97,6 +97,20 @@ const CORE_RETENTION = readFileSync(
   ),
   'utf8'
 );
+/** Core migration 059: the media tombstone column that `readRetentionDays` selects with the others. */
+const CORE_RETENTION_MEDIA_TOMBSTONE = readFileSync(
+  join(
+    __dirname,
+    '..',
+    '..',
+    '..',
+    'core-service',
+    'src',
+    'migrations',
+    '059_platform_config_retention_media_tombstone.sql'
+  ),
+  'utf8'
+);
 const ANNOUNCED_AT = readFileSync(
   join(__dirname, '..', 'migrations', '094_live_announced_at.sql'),
   'utf8'
@@ -545,6 +559,7 @@ maybe('lives against PostgreSQL (migrations 091, 094, 097, 098, 099, 110, 139)',
     await q(`CREATE TABLE platform_config (id int PRIMARY KEY)`);
     await q(CORE_RETENTION);
     await q(CORE_RETENTION);
+    await q(CORE_RETENTION_MEDIA_TOMBSTONE);
     await q(`INSERT INTO platform_config (id) VALUES (1)`);
     // The cuts are stamped with their expiry by migration 268, as in production.
     await applyRetentionExpiresAtSlice2(q);

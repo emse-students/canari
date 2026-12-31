@@ -111,11 +111,38 @@ Same mechanism, core 058 (settings) + social 268 (schema, replayable locally) + 
 
 A first build stamped chat-delivery's queued frames and MLS commit log by a trigger reading `platform_config`, and was withdrawn after the deep review. Why it stays out: (1) the trigger made EVERY send and EVERY commit, the hottest insert path of the platform, depend on a cross-service read of `platform_config` (a fresh database refuses sends until core has booted, and any core DDL on that table stalls messaging); (2) migrations sort by path, so chat-delivery 248 would run before core 058 and every send and commit would fail in between; (3) raising the queued-frame window above 90 days breaks the constant 90-day receipts and last-message windows that stand for those frames. So the queued frames (90 d), the commit log (365 d), and the liveness windows (stale-device reset, push tokens, key packages, the Redis history stream that follows them: 90 d, like the 84-day key-package lifetime, a protocol timeout and not a duration stamped at creation) all stay constants. To revisit: a read held in memory by the service (the media-service pattern) rather than a trigger.
 
-## Left, one pull request each
+## The media tombstone, the last slice (2026-12-31)
 
-the media tombstones - see the backlog entry.
+`retentionMediaTombstoneDays` (default 90, bounds 1-3650, core migration 059, additive). **Not a trigger**: the
+tombstone lives in media-service's index (a JSON entry in its own Postgres tables), so the media-service pattern
+applies, the one this page's chat-delivery section names as the alternative to a cross-service trigger.
+
+- **Held, handed and relayed like the two other media windows**: `MediaRetentionDays.mediaTombstoneDays`, read from
+  social-service's relay (`GET /api/internal/retention`) and handed by its boot notice; core's "pas encore
+  appliqué" comparison and `/api/version` carry it; the privacy policy renders it where it says how long the trace
+  of an expired CanaReel upload stays.
+- **Stamped at the purge, read by the sweep alone.** `tombstoneOf` (the one builder) writes
+  `tombstoneExpiresAt = purgedAt + window`; the sweep trims when `now > tombstoneExpiry(entry)`, which is the stamp,
+  else `purgedAt` + 90 days. So a changed setting moves no stored tombstone (owner, 2026-11-14), and every tombstone
+  written before this slice keeps the 90 days it had, with no backfill and no migration in media-service.
+- **A purge never fails for want of the setting.** It reads the snapshot (`tombstoneDays()`), never `require()`
+  (which is a 503 for an upload): nothing held writes an unstamped tombstone and a WARN, and the tombstone keeps the
+  legacy 90 days. It is a signal, not a path: the retention read at boot has failed, and the admin page already says so.
+- **A rolling deploy (lead, reversible).** A relay answer or a notice body with NO `mediaTombstoneDays` (a social-service
+  that predates it) is read as 90 at WARN, never refused: refusing it would 503 every conversation upload until
+  social-service rolls. A present but unusable value is an error like the others. Core's reading of what media holds
+  requires the field (an older media-service reads as malformed, shown, for the deploy window only). **An old media-service replica beside a new one** ignores the stamp and trims a stamped tombstone at 90 days from its purge until it rolls: only a shorter re-upload window, for the deploy.
+- **Bounds 1-3650, no floor** (lead, reversible): nothing else counts on the tombstone. A tombstone trimmed while its
+  delete is still owed is never trimmed (`deletePending`), and an object left without an index entry is the orphan
+  reconciler's. A shorter window only shortens how long a device may re-upload an expired media
+  ([re-upload](../services/media-retention.md#re-upload-after-a-retention-purge)).
+- **Proof**: `media.service.retention-settings.spec.ts` (a stamp at the purge; no stamp and a WARN with nothing held;
+  the sweep keeps a stamped tombstone past 90 days, trims an expired stamp, keeps the legacy 90 for an unstamped one;
+  a setting changed after the purge moves nothing) and `retention-settings.rolling-deploy.spec.ts`. Mutation: a
+  sweep that ignores the stamp (`purgedAt` + 90 only) fails two of them.
 
 ## Reversing it
 
+The media tombstone (core 059): drop the column, the stamp is inert and the sweep falls back to 90 days.
 Drop the triggers and functions (the rollback is in migration 262's header), `ALTER ... DROP NOT NULL`
 (263's, 269's), and point the sweeps back at their old clocks. The columns are inert without the triggers.

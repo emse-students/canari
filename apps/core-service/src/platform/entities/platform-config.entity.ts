@@ -184,6 +184,10 @@ export class PlatformConfig {
   @Column({ name: 'retention_booking_days', type: 'int', default: 365 })
   retentionBookingDays!: number;
 
+  /** A media tombstone (migration 059), from the purge: held by media-service, stamped at the purge. */
+  @Column({ name: 'retention_media_tombstone_days', type: 'int', default: 90 })
+  retentionMediaTombstoneDays!: number;
+
   /**
    * The largest file an upload may carry, in MB, measured on the ciphertext (migration 049; owner,
    * 2026-12-14). A CEILING, not a target. Read per request by media-service through social-service's

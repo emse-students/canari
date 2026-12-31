@@ -35,6 +35,8 @@ export interface RetentionDays {
   liveCutDays: number;
   /** A booking or a booking block, from the end of its slot. */
   bookingDays: number;
+  /** The trace a purged media leaves in the index, from the purge. Held and stamped by media-service. */
+  mediaTombstoneDays: number;
 }
 
 /** The value each column is created with (core migrations 025 and 057). */
@@ -50,6 +52,7 @@ export const RETENTION_DEFAULTS: Readonly<RetentionDays> = {
   handledReportDays: 90,
   liveCutDays: 90,
   bookingDays: 365,
+  mediaTombstoneDays: 90,
 };
 
 const KEYS = Object.keys(RETENTION_DEFAULTS) as (keyof RetentionDays)[];
@@ -86,6 +89,12 @@ export const RETENTION_ADMIN_SETTINGS = [
   { key: 'retentionHandledReportDays', publicKey: 'handledReportDays', minDays: 90, maxDays: 3650 },
   { key: 'retentionLiveCutDays', publicKey: 'liveCutDays', minDays: 90, maxDays: 3650 },
   { key: 'retentionBookingDays', publicKey: 'bookingDays', minDays: 30, maxDays: 3650 },
+  {
+    key: 'retentionMediaTombstoneDays',
+    publicKey: 'mediaTombstoneDays',
+    minDays: 1,
+    maxDays: 3650,
+  },
 ] as const satisfies readonly {
   key: string;
   publicKey: keyof RetentionDays;
