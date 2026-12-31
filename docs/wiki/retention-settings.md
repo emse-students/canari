@@ -69,7 +69,7 @@ renders the four. [Decision and proof](decisions/retention-expiry-by-trigger.md#
 `retentionQueuedMessageDays` (90, never below 90) and `retentionCommitLogDays` (365, at least 90) are core 058's
 columns, stamped by chat-delivery migration 248's triggers on `queued_message` and `mls_commit_log` (249, held,
 backfills). **Left on constants, with the reason:** the stale-device reset, the push-token and key-package windows
-(a LIVENESS clock re-armed by each key-package publish, not a stamp at creation; question in the backlog entry),
+(a LIVENESS clock re-armed by each key-package publish, not a stamp at creation; decided constant 2026-12-31),
 the Redis group history stream (trimmed per write, no row), and the receipts and last-message times, which keep
 the constant 90 days (a receipt only dedupes a quick resend).
 

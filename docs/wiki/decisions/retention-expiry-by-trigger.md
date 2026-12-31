@@ -113,9 +113,13 @@ unindexed `"createdAt"` before). Proof: `248_retention_expires_at.integration.sp
 row moved, loud failure, backfill with the old constants, the commit-log sweep by `"expiresAt"` only; mutation: a sweep
 reading `"createdAt"` fails it) and the existing queued-payload retention spec, which now ages `"expiresAt"`.
 
+## Decided (lead, owner away, reversible, 2026-12-31): the liveness windows stay constants
+
+The stale-device reset, push tokens and key packages are a LIVENESS window re-armed by each key-package publish, not a duration stamped at creation: it stays a constant 90 days (`RETENTION_WINDOW_MS`), like the 84-day key-package lifetime, and the Redis group history stream, trimmed per write, follows it. A shorter window would reset live devices for a re-invite. To make it adjustable later, stamp `"expiresAt"` and re-stamp it in the key-package publish.
+
 ## Left, one pull request each
 
-chat-delivery's stale devices, push tokens and group history stream, and the media tombstones - see the backlog entry.
+the media tombstones - see the backlog entry.
 
 ## Reversing it
 
