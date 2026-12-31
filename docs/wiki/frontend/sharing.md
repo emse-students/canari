@@ -305,7 +305,7 @@ after the departure, in which case the next departure completes it). A shortcut 
 member PINNED from the launcher menu cannot be removed by any app: it is disabled at the next
 publish or clear that drops it, and the launcher decides whether its label stays. iOS: its own
 half, [below](#share-suggestions-ios---lot-s5), which had the same gap and now donates an
-`INImage` per suggestion (read owed, [entry](../backlog.d/reading-owed-ios-share-photo-live-theme-and-sender.md)).
+`INImage` per suggestion (read owed, [entry](../backlog.d/reading-owed-ios-share-sheet-stale-alpha-tile.md)).
 
 **The late picture, pinned by a JVM test (2026-11-22, `1.7.3-alpha.6`).** No test account has a profile photo and a
 sign-out would drop the shared bench seat's state, so the upgrade is `ShareTargetsUpgradeTest.kt` over

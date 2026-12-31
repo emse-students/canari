@@ -106,7 +106,7 @@ change (`registerForTraitChanges`, iOS 17+), at every activation (Control Center
 (`attachNativeSystemTheme`) follows it in the `system` preference only and ignores it under an
 explicit `dark` or `light`; `colorSchemeIsOwnCommand` still discards the query's echo.
 Pinned from source (`iosSystemTheme.test.ts`) and by `themeStore.test.ts`; the phone is the judge
-([reading](../backlog.d/reading-owed-ios-share-photo-live-theme-and-sender.md)).
+([reading](../backlog.d/reading-owed-ios-share-sheet-stale-alpha-tile.md)).
 
 **The form accessory bar is removed** (up/down arrows and a check, ~45 pt above every keyboard):
 `CanariHideKeyboardAccessoryBar` swaps the WebKit content view's class for a subclass whose
