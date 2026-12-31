@@ -26,6 +26,36 @@ export const TRANSCRIPTION_KIT_BASE = `/transcription/${TRANSCRIPTION_KIT_VERSIO
 /** The model's id as the runtime resolves it: a directory of the kit. */
 export const TRANSCRIPTION_MODEL_ID: string = manifest.model;
 
+/** The two engines a kit can be for: the live one is TinyASR, whisper-small is the documented rollback. */
+export type TranscriptionEngine = 'tinyasr' | 'whisper';
+
+/**
+ * Reads the engine a manifest declares. Unknown is a thrown error, never a default: a manifest
+ * whose engine this build cannot run must fail loudly at load, not pick another model silently.
+ */
+export function engineOfManifest(value: string): TranscriptionEngine {
+  if (value === 'tinyasr' || value === 'whisper') return value;
+  console.error('[transcription] the manifest names an unknown engine', value);
+  throw new Error(`unknown transcription engine "${value}"`);
+}
+
+/** The engine the shipped kit is for: the worker runs this one, the manifest is what moves it (rollback = swap the manifest). */
+export const TRANSCRIPTION_ENGINE: TranscriptionEngine = engineOfManifest(manifest.engine);
+
+/** Kit path of the speech pack for each language the app offers (TinyASR packs cover several languages each). */
+export const TRANSCRIPTION_PACKS: Readonly<Record<string, string>> = manifest.packs;
+/** Kit paths of the two WebAssembly builds, the faster one needing relaxed SIMD. */
+export const TRANSCRIPTION_WASM = manifest.wasm;
+/** Kit path of the voice-activity model. */
+export const TRANSCRIPTION_VAD_PATH: string = manifest.vad;
+/** Kit path of the punctuation model. */
+export const TRANSCRIPTION_PUNCTUATION_PATH: string = manifest.punctuation;
+
+/** The pack that hears `language` (ISO 639-1), or `null` when the kit has none: the caller types the failure. */
+export function packPathOfLanguage(language: string): string | null {
+  return TRANSCRIPTION_PACKS[language] ?? null;
+}
+
 /** Every file the consent covers, in download order. */
 export const TRANSCRIPTION_ASSETS: readonly TranscriptionAsset[] = manifest.files.map((file) => ({
   path: file.path,

@@ -35,3 +35,30 @@ Limits: read speech, a desktop CPU, one phone natively and none in a phone brows
 gap narrowed, the 12 % reproduced. TinyASR trained on YouTube audio (YODAS, CC BY 3.0); a leak into
 MLS or FLEURS cannot be excluded, so its 8 % is an upper bound on trust. A spontaneous voice note stays
 the reading owed. Telegram's own FLEURS French figure is 8.8 %, which these 8.1 % agree with.
+
+## What shipped in 1.12.6
+
+The owner (2026-12-31) took the swap as an exception to the 3 January freeze. Kit **v3**, engine `tinyasr`:
+
+- **Kit** (`assets.manifest.json`, **68.9 MB**, 6 files, each pinned by size and SHA-256 and re-verified
+  against the upstream bytes on 2026-12-31): the `fr-de` pack (French), the `en-es-it-pt` pack (English;
+  no single pack holds both French and English, hence 68.9 MB and not 36), the Silero VAD, the
+  punctuation model, and both WebAssembly builds (relaxed SIMD, chosen only when the browser validates
+  it, else plain SIMD). Fetched from the pinned commits of the upstream repositories at build time
+  (`tools/transcription-assets`, `github` and `huggingface` sources), served from our own origin at
+  `/transcription/v3/` with no access log: no third party learns who transcribes (charter principle 1).
+  The packs stay gzipped in the kit (the pinned bytes are upstream's); the worker inflates them.
+- **Engine** (`tinyAsrEngine.ts`, in the worker): the file API, fed 5 s at a time, so the text grows and the
+  progress bar moves; the pack follows the language the page passes (`fr` or `en`; any other is a
+  typed `runtime` failure, never a guess). Same events as the whisper engine, so the page is unchanged.
+  The memory floor drops from 4 GiB to 1 GiB reported (a run holds about 120 MB). A French user downloads
+  both packs once; splitting the kit per language is the cheaper next step if 69 MB is judged heavy.
+- **Rollback**: `tools/transcription-assets/rollback/whisper-small-v2.manifest.json` is the whisper
+  manifest (`engine: whisper`, kit `v2`). Copying it over `assets.manifest.json` makes the worker load the
+  whisper engine (a separate lazy chunk) and the image serve the 266 MB kit again; also raise
+  `MIN_DEVICE_MEMORY_GB` to 4. It is NOT offered to users, and is deleted with the whisper engine once
+  the phone readings pass.
+- **Not built: the native engine.** TinyASR inside `tauri-plugin-speech` (Android below 13 gets the action)
+  needs a crate dependency, a Rust-side download with hash check on two TLS stacks, an availability change
+  on both platforms and a run inside a real Tauri build: none of it can be proven by this pull request's
+  checks (no Android or iOS build). It stays the next slice, in the backlog entry.

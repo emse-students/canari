@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { TranscriptionAsset } from './assets';
+import { TRANSCRIPTION_KIT_BASE, type TranscriptionAsset } from './assets';
 import {
   downloadKit,
   kitStatus,
@@ -151,7 +151,7 @@ describe('downloadKit', () => {
       }
     );
     await downloadKit({}, second.env);
-    expect(second.fetched).toEqual(['/transcription/v2/m/b.onnx']);
+    expect(second.fetched).toEqual([`${TRANSCRIPTION_KIT_BASE}m/b.onnx`]);
   });
 
   it('does nothing when the kit is complete', async () => {

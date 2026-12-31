@@ -1,7 +1,7 @@
-import runtimeLoaderUrl from 'onnxruntime-web/ort-wasm-simd-threaded.mjs?url';
-import { assetPathOfUrl } from '$lib/transcription/assets';
+import { TRANSCRIPTION_ENGINE } from '$lib/transcription/assets';
 import { kitStatus, readKitFile } from '$lib/transcription/assetStore';
-import { runWhisper, type WhisperLib } from '$lib/transcription/whisperEngine';
+import { gunzipBytes } from '$lib/transcription/gunzip';
+import { browserWasm, runTinyAsr } from '$lib/transcription/tinyAsrEngine';
 import type { TranscribeEvent, TranscribeRequest } from '$lib/transcription/whisperProtocol';
 
 type TranscribeWorkerScope = typeof self & {
@@ -13,25 +13,26 @@ const workerScope = self as TranscribeWorkerScope;
 
 /**
  * One run, then the page terminates this worker (also its cancel): the model's memory is released
- * by the worker's death, never by a cleanup that could be skipped.
+ * by the worker's death, never by a cleanup that could be skipped. The engine is the one the kit
+ * manifest declares: TinyASR, or whisper-small when the manifest was rolled back.
  */
 workerScope.onmessage = async (event: MessageEvent<TranscribeRequest>) => {
   if (event.origin && event.origin !== self.location.origin) return;
   if (event.data?.type !== 'run') return;
-  const origin = self.location.origin;
-  // The library is the heavy part of this worker's chunk: fetched only when a run starts.
-  const lib = (await import('@huggingface/transformers')) as unknown as WhisperLib;
-  await runWhisper(
+  const emit = (message: TranscribeEvent) => workerScope.postMessage(message);
+  if (TRANSCRIPTION_ENGINE === 'whisper') {
+    const { runWhisperInWorker } = await import('$lib/transcription/whisperWorkerWiring');
+    await runWhisperInWorker(event.data, self.location.origin, emit);
+    return;
+  }
+  await runTinyAsr(
     {
-      lib,
       kitReady: async () => (await kitStatus()).ready,
       readKitBytes: async (path) => (await readKitFile(path))?.arrayBuffer() ?? null,
-      readKitResponse: (path) => readKitFile(path),
-      pathOfUrl: (url) => assetPathOfUrl(url, origin),
-      runtimeLoaderUrl: new URL(runtimeLoaderUrl, origin).href,
-      origin,
+      gunzip: gunzipBytes,
+      ...browserWasm,
     },
     event.data,
-    (message) => workerScope.postMessage(message)
+    emit
   );
 };

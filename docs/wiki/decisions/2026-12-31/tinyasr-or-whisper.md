@@ -1,6 +1,6 @@
 # Voice-note transcription: TinyASR against whisper-small (2026-12-31)
 
-A measurement, not a switch: nothing was flipped, no manifest swapped, no model committed. The numbers
+The measurement, then (same day) the owner's swap: the web engine is TinyASR from 1.12.6, kit v3 ([what shipped](../../frontend/voice-transcription-tinyasr.md#what-shipped-in-1126)); whisper-small is the manifest rollback. The native engine is the next slice. The numbers
 and the licence fact are on
 [voice-transcription-tinyasr](../../frontend/voice-transcription-tinyasr.md).
 Charter principle 1 (nothing leaves the device) holds for every option below; so does the rule that the
@@ -48,5 +48,5 @@ which gives Android below 13 a transcription). If it measures worse, nothing cha
 The measurement is on the page above: 8.1 % against 12.2 %, so the condition is met on read speech.
 The follow-up pull request is therefore targeted at `1.12.6`, web first, native second. What it still
 owes before the switch moves: the phone-browser and spontaneous-note readings, and a run of the crate
-inside a real Tauri Android build (only a standalone binary ran on the Mi 9T). Nothing is flipped or
-swapped by this pull request.
+inside a real Tauri Android build (only a standalone binary ran on the Mi 9T). The web swap is
+built in the follow-up pull request; the native engine is not.
