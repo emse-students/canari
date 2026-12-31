@@ -8850,6 +8850,7 @@
   "canaquiz_brainstorm_sent_wait": "The host will sort them, then you vote.",
   "canaquiz_brainstorm_summary": "{ideas} ideas in {groups} groups",
   "canaquiz_brainstorm_summary_top": "{text}: {votes} votes",
+  "canaquiz_brainstorm_vote_count_one": "1 of {max} chosen",
   "canaquiz_brainstorm_vote_count": "{n} of {max} chosen",
   "canaquiz_brainstorm_vote_hint": "Choose up to 3 groups of ideas.",
   "canaquiz_brainstorm_vote_mine": "Your own idea",

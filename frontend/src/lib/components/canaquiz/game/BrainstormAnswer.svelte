@@ -122,7 +122,9 @@
       {/each}
     </div>
     <small class="count">
-      {m.canaquiz_brainstorm_vote_count({ n: picked.length, max: MAX_VOTES })}
+      {picked.length === 1
+        ? m.canaquiz_brainstorm_vote_count_one({ max: MAX_VOTES })
+        : m.canaquiz_brainstorm_vote_count({ n: picked.length, max: MAX_VOTES })}
     </small>
     <Button
       variant="bare"

@@ -137,6 +137,16 @@ describe('voting on the phone', () => {
     expect(onAnswer).toHaveBeenCalledWith({ groups: [0, 3, 4] });
   });
 
+  it('says one pick in the singular and several in the plural', () => {
+    mountIt(vote);
+    choice(0).click();
+    flushSync();
+    expect(document.body.textContent).toContain(m.canaquiz_brainstorm_vote_count_one({ max: 3 }));
+    choice(3).click();
+    flushSync();
+    expect(document.body.textContent).toContain(m.canaquiz_brainstorm_vote_count({ n: 2, max: 3 }));
+  });
+
   it('does not let a group only the player wrote take a vote', () => {
     const onAnswer = vi.fn();
     mountIt(vote, onAnswer);

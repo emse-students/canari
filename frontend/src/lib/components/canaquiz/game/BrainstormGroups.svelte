@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Select from '$lib/components/ui/Select.svelte';
   import Button from '$lib/components/ui/Button.svelte';
   import { m } from '$lib/paraglide/messages';
   import { Log } from '$lib/utils/Log';
@@ -63,23 +64,19 @@
                   : m.canaquiz_brainstorm_idea_hide()}
               </Button>
               {#if card.targets.length > 0}
-                <select
-                  class="mv"
-                  {disabled}
-                  aria-label={m.canaquiz_brainstorm_idea_move()}
-                  data-testid="idea-move"
-                  onchange={(e) => {
-                    moved(idea.ideaId, e.currentTarget.value);
-                    e.currentTarget.value = '';
-                  }}
-                >
-                  <option value="">{m.canaquiz_brainstorm_idea_move()}</option>
-                  {#each card.targets as t (t.groupId ?? 'own')}
-                    <option value={t.groupId === null ? 'own' : String(t.groupId)}>
-                      {t.groupId === null ? m.canaquiz_brainstorm_idea_move_own() : t.label}
-                    </option>
-                  {/each}
-                </select>
+                <span class="mv" data-testid="idea-move">
+                  <Select
+                    value=""
+                    {disabled}
+                    accessibleName={m.canaquiz_brainstorm_idea_move()}
+                    placeholder={m.canaquiz_brainstorm_idea_move()}
+                    options={card.targets.map((t) => ({
+                      value: t.groupId === null ? 'own' : String(t.groupId),
+                      label: t.groupId === null ? m.canaquiz_brainstorm_idea_move_own() : t.label,
+                    }))}
+                    onValueChange={(v) => moved(idea.ideaId, v)}
+                  />
+                </span>
               {/if}
             </li>
           {/each}
@@ -151,10 +148,5 @@
   }
   .mv {
     max-width: 10rem;
-    border-radius: var(--radius-2xl);
-    border: 1px solid var(--cn-border-field);
-    background: var(--cn-surface);
-    color: var(--text-main);
-    padding: 0.2rem 0.4rem;
   }
 </style>

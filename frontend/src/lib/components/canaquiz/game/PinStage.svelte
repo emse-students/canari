@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
   import { associationLogoSrc } from '$lib/associations/api';
   import { m } from '$lib/paraglide/messages';
   import { Log } from '$lib/utils/Log';
@@ -118,8 +119,13 @@
         ></i>
       {/if}
       {#if onPlace}
-        <button type="button" class="hit" aria-label={label} onclick={place} onkeydown={key}
-        ></button>
+        <Button
+          variant="bare"
+          class="hit absolute inset-0 cursor-crosshair rounded-lg"
+          aria-label={label}
+          onclick={place}
+          onkeydown={key}
+        />
       {/if}
     </div>
     {#if onPlace}<figcaption class="sr" aria-live="polite">{spoken}</figcaption>{/if}
@@ -153,18 +159,6 @@
   }
   .large img {
     max-height: 48vh;
-  }
-  .hit {
-    position: absolute;
-    inset: 0;
-    background: transparent;
-    border: 0;
-    cursor: crosshair;
-    border-radius: var(--radius-lg);
-  }
-  .hit:focus-visible {
-    outline: 3px solid var(--cq-a, currentColor);
-    outline-offset: 2px;
   }
   .area {
     position: absolute;
