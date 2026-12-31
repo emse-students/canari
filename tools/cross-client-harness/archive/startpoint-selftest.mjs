@@ -20,7 +20,7 @@ const GOOD = { path: '/chat', locked: 'unlocked', composer: true, overlays: 0 };
 
 // --- the probe reads the five facts structurally -------------------------------------------------
 check('the probe reads the gate by the shared expression, not by page text', STATE_PROBE.includes('#encryption-pin') && !STATE_PROBE.includes('innerText.indexOf('), true);
-check('the probe counts overlays other than the PIN gate', STATE_PROBE.includes("'PIN de chiffrement') === -1"), true);
+check('the probe counts overlays other than the PIN gate', STATE_PROBE.includes("'PIN de chiffrement') === -1") && STATE_PROBE.includes('overlayLabels'), true);
 
 // --- divergences --------------------------------------------------------------------------------
 check('the good state diverges from nothing', divergences(GOOD), []);
@@ -41,6 +41,8 @@ check('a phone is never judged on bundle staleness', planStart(GOOD, { isPhone: 
 check('the PIN is typed only when the gate is up', planStart({ ...GOOD, locked: 'LOCKED' }, { isPhone: false }).act, 'pin');
 check('the PIN is NOT typed when it is not', planStart({ ...GOOD, overlays: 1 }, { isPhone: false }).act, 'overlays');
 check('an overlay names what it erases', planStart({ ...GOOD, overlays: 2 }, { isPhone: false }).erases, '2 open dialog(s)');
+check('and the dialogs by label when the probe read them', planStart({ ...GOOD, overlays: 2, overlayLabels: ['Nouvelle discussion', 'Confirmer'] }, { isPhone: false }).erases, '2 open dialog(s): Nouvelle discussion | Confirmer');
+check('the probe is a well-formed expression', (() => { try { new Function('return ' + STATE_PROBE); return true; } catch { return false; } })(), true);
 check('the gate comes before overlays', planStart({ ...GOOD, locked: 'LOCKED', overlays: 1 }, { isPhone: false }).act, 'pin');
 check('a wrong route is repaired by the route step', planStart({ ...GOOD, path: '/settings' }, { isPhone: false }).act, 'route');
 check('an unmounted web chat is a logged reload', planStart({ ...GOOD, composer: false }, { isPhone: false }).act, 'reload');

@@ -15,10 +15,11 @@
  * hands: the server's row stays `pending` for exactly as long as the hold lasts. `release()` lets the
  * commits go, in arrival order. Nothing is slowed by a clock and nothing is faked at the server.
  *
- * WHAT IT ASSERTS, so a window is a measurement and not a hope: {@link windowVerdict} reads the
- * server's own status of the subject WHILE the commits are held. Only `pending` (or no row yet) with
+ * WHAT IT ASSERTS, so a window is a measurement and not a hope: {@link windowVerdict} judges the
+ * subject's status WHILE the commits are held (MULTI-9 reads the server's own membership row; the
+ * HEAL rows have no such row to read and take the sidebar's "amber alone" reading as `pending`). Only `pending` (or no row yet) with
  * at least one commit really held counts as a window; `active` means the premise was not made and the
- * row must say VACUOUS/INVALID with that reason, never PASS.
+ * row must record INVALID with that reason, never PASS.
  *
  * IT IS OPT-IN (`--hold-pending` on `roster.mjs`, `--owed` on `healnew.mjs`) because it changes what
  * the rows MEASURE (rule 33): the green rows recorded without it stay valid for what they read, and
@@ -76,6 +77,30 @@ export async function holdOwed(clients, { arm, log = (l) => console.log(l) } = {
       return this.release();
     },
   };
+}
+
+/**
+ * Runs `body` and ALWAYS lets the hold go afterwards, whether the body returns or throws. A hold left
+ * armed keeps the owner's (or the fresh device's) commits stopped for as long as the connection lives,
+ * so every arm-to-release span goes through here. A release that itself fails is logged and never
+ * masks the body's own error. `held` may be null (fixture not asked for): then it only runs the body.
+ *
+ * @template T
+ * @param {{release: () => Promise<void>}|null} held
+ * @param {() => Promise<T>} body
+ * @param {(l: string) => void} [log]
+ * @returns {Promise<T>}
+ */
+export async function withHold(held, body, log = (l) => console.log(l)) {
+  try {
+    return await body();
+  } finally {
+    try {
+      await held?.release();
+    } catch (e) {
+      log(`[pendingfixture] release failed: ${String(e?.message ?? e)}`);
+    }
+  }
 }
 
 /**

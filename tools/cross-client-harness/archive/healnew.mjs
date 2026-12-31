@@ -47,7 +47,7 @@ import { ORIGIN, SITE } from "../site.mjs";
 import { becomeANewDevice, confirmEnrolment } from "../newdevice.mjs";
 import { forceStop, launch, pid, sh } from "../phone.mjs";
 import { onlineDevicesOf } from "./presence.mjs";
-import { holdOwed, windowVerdict } from "../pendingfixture.mjs";
+import { holdOwed, windowVerdict, withHold } from "../pendingfixture.mjs";
 import { bringToReady } from "./ready-repair.mjs";
 import { finishObserved, record, unmet } from "../results.mjs";
 import { splitBySubset, subsetSettled } from "./servable.mjs";
@@ -486,6 +486,7 @@ const cx = minted.cx;
 // responder is in place (below): from then on the device may act, and what the row watches is the
 // responder's arrival into a device that provably could not serve itself until then.
 const owed = argv.includes("--owed") && row.at === "late" ? await holdOwed({ fresh: cx }, { log: (l) => note(l.trim()) }) : null;
+await withHold(owed, async () => {
 // The primitive's OWN observer, not a second one: it was installed before the wipe, so it holds the
 // console of the whole heal, and two watchers on one connection would drain each other's events.
 const w3 = minted.observer;
@@ -520,6 +521,7 @@ async function invalid(unobservable, extra = {}) {
     ...extra,
     observers: { w3: observed },
   });
+  await owed?.release().catch((e) => note(`owed release failed: ${String(e?.message ?? e).slice(0, 120)}`));
   cx.close();
   process.exit(1);
 }
@@ -614,6 +616,8 @@ if (owed) {
   });
   note(`owed fixture: ${JSON.stringify(owedWindow)}`);
   await owed.release();
+  // A HOLD THAT MADE NO WINDOW IS NEVER A PASS: the fixture was asked for and its premise was not made.
+  if (!owedWindow.opened) await invalid(`the --owed fixture made no window: ${owedWindow.reason}`, { owedWindow, wentAmber });
 }
 const respondersReadyAt = mark("responders in place");
 timeline.push(respondersReadyAt);
@@ -1012,3 +1016,4 @@ const detail = {
 // verdict about a server that went away mid-measurement - a Work Package written about us.
 cx.close();
 await finishObserved(row.id, verdict, detail, { W3: w3Report });
+});

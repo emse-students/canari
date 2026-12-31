@@ -2244,6 +2244,7 @@ const FORGIVE_CASES = [
       ['warn', '[10:01:02] [BatchGate] users/batch: a round threw, its waiters are settled as failed: Error: x'],
       ['debug', '[10:01:02] [overlayStack] release Modal#3 twice'],
       ['log', '[10:01:02] [BatchGate] users/batch: round of 12 id(s)'],
+      ['warn', '[10:01:02] [overlayStack] register Modal#3, depth 1'],
     ],
     SEAT_BOOT_NARRATION,
     { clean: false, unmatched: 10 },

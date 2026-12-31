@@ -2923,7 +2923,12 @@ export const STARTUP_DECISION_NARRATION = [
  * (read 2026-12-23, `1.12.2-alpha.7`) while its assertions passed in all three orders. Each line is
  * pinned to its own sentence and level; an `error` or `warn` of the same tags stays dirt.
  */
-export const SEAT_BOOT_NARRATION = [...OVERLAY_STACK_NARRATION, ...STARTUP_DECISION_NARRATION];
+export const SEAT_BOOT_NARRATION = [
+  // PINNED TO `debug`, the level the overlay stack says them at; the shared list is level-free because
+  // other rows spread it, so the level is added here, for the salon rows only.
+  ...OVERLAY_STACK_NARRATION.map((re) => atLevels(['debug'], re)),
+  ...STARTUP_DECISION_NARRATION,
+];
 
 /**
  * WHAT ANY PAGE LOAD SAYS ABOUT ITSELF, so a row that RELOADS a client names it instead of widening

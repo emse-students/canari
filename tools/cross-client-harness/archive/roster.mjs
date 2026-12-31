@@ -44,7 +44,7 @@ import { ORIGIN, SITE } from "../site.mjs";
 import { unlockClient } from "./pingate.mjs";
 import { becomeANewDeviceAndConfirm } from "../newdevice.mjs";
 import { onlineDevicesOf } from "./presence.mjs";
-import { holdOwed, windowVerdict } from "../pendingfixture.mjs";
+import { holdOwed, windowVerdict, withHold } from "../pendingfixture.mjs";
 import { record, unmet } from "../results.mjs";
 // `estate.mjs`, WHICH IS WHERE `psql` HAS ALWAYS LIVED. This file alone imported it from
 // `ssh.mjs` - a leftover from when the rig reached PRODUCTION over SSH, before it moved to the
@@ -541,6 +541,13 @@ note("enrolling a second device of the owner while the peer is absent");
 // `pending` until `release()`. Opt-in because it changes what the row measures (rule 33).
 const holdPending = row.id === "MULTI-9" && argv.includes("--hold-pending");
 const held = holdPending ? await holdOwed({ [OWNER]: ownerCx }, { log: (l) => note(l.trim()) }) : null;
+// EVERY EXIT BELOW LETS THE HOLD GO FIRST (`quit`), and a throw does too (`withHold`): a hold left armed
+// keeps the owner's commits stopped for as long as the connection lives.
+const quit = async (code) => {
+  await held?.release().catch((e) => note(`release failed: ${firstLine(e)}`));
+  process.exit(code);
+};
+await withHold(held, async () => {
 const minted = await becomeANewDeviceAndConfirm({ report: (s) => note(`newdevice: ${s}`) });
 const newDeviceId = minted.now?.deviceId ?? null;
 note(`the new device is ${newDeviceId ? installTag(newDeviceId) : "(none)"}`);
@@ -561,7 +568,7 @@ if (minted.refused || !newDeviceId || !minted.enrolled) {
   });
   minted.cx?.close();
   ownerCx.close();
-  process.exit(1);
+  await quit(1);
 }
 
 /**
@@ -647,7 +654,7 @@ if (row.id === "MULTI-8") {
   });
   minted.cx.close();
   ownerCx.close();
-  process.exit(missing.length === 0 ? 0 : 1);
+  await quit(missing.length === 0 ? 0 : 1);
 }
 
 // ------------------------------------------------------------------------------------------ MULTI-9
@@ -684,7 +691,7 @@ if (gate.verdict !== "unlocked") {
   peerCx.close();
   minted.cx.close();
   ownerCx.close();
-  process.exit(1);
+  await quit(1);
 }
 note(`the peer is up again and unlocked (${gate.said})`);
 await ensureChat(peerCx);
@@ -769,8 +776,12 @@ const reports = {
  * itself is vacuous.
  */
 const onlyTheWindowIsMissing = missing.length === 1 && missing[0].startsWith("thereWasAWindowToTest");
-const verdict = missing.length === 0 ? "PASS" : onlyTheWindowIsMissing ? "VACUOUS" : "FAIL";
+// A HOLD THAT MADE NO WINDOW IS NEVER A PASS: the fixture was asked for and its premise was not made, so
+// the row is INVALID with the fixture's own reason, whatever the five messages did.
+const holdMadeNoWindow = held !== null && fixtureWindow?.opened === false;
+const verdict = holdMadeNoWindow ? "INVALID" : missing.length === 0 ? "PASS" : onlyTheWindowIsMissing ? "VACUOUS" : "FAIL";
 record(row.id, verdict, {
+  ...(holdMadeNoWindow ? { unobservable: fixtureWindow.reason } : {}),
   ...(onlyTheWindowIsMissing
     ? {
         why:
@@ -797,4 +808,5 @@ record(row.id, verdict, {
 minted.cx.close();
 peerCx.close();
 ownerCx.close();
-process.exit(missing.length === 0 ? 0 : 1);
+await quit(missing.length === 0 && !holdMadeNoWindow ? 0 : 1);
+});

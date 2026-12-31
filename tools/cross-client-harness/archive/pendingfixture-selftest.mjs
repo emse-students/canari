@@ -4,7 +4,7 @@
  *
  *   bun archive/pendingfixture-selftest.mjs
  */
-import { HOLD_RULE, holdOwed, windowVerdict } from '../pendingfixture.mjs';
+import { HOLD_RULE, holdOwed, windowVerdict, withHold } from '../pendingfixture.mjs';
 import { parseFault } from '../fault.mjs';
 
 let failures = 0;
@@ -55,6 +55,28 @@ const quiet = () => {};
     threw = true;
   }
   check('holding nobody is refused: no window could exist', threw, true);
+}
+
+// --- withHold: the hold is let go on EVERY path -----------------------------------------------------
+{
+  const { armed, arm } = fakeArm();
+  const h = await holdOwed({ W1: 'cx1' }, { arm, log: quiet });
+  let caught = null;
+  try {
+    await withHold(h, async () => {
+      throw new Error('row body blew up');
+    }, quiet);
+  } catch (e) {
+    caught = e.message;
+  }
+  check('a throwing body still releases the hold, and its error is not masked', [armed[0].disarmed, caught], [1, 'row body blew up']);
+  const { armed: a2, arm: arm2 } = fakeArm();
+  const h2 = await holdOwed({ W1: 'cx1' }, { arm: arm2, log: quiet });
+  check('a returning body releases too and passes its value through', [await withHold(h2, async () => 42, quiet), a2[0].disarmed], [42, 1]);
+  check('no hold (fixture not asked for) just runs the body', await withHold(null, async () => 'x', quiet), 'x');
+  const failing = { release: async () => { throw new Error('release boom'); } };
+  const lines = [];
+  check('a failing release is logged, never thrown over the body', [await withHold(failing, async () => 'ok', (l) => lines.push(l)), lines.length], ['ok', 1]);
 }
 
 // --- windowVerdict -------------------------------------------------------------------------------

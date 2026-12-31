@@ -44,7 +44,13 @@ export const MAX_ROUNDS = 5;
  * boolean here once sent a measurement through a client that could not decrypt a frame.
  * `overlays` counts open dialogs that are NOT the PIN gate, so a gate is not read as debris.
  */
-export const STATE_PROBE = `JSON.stringify({
+export const STATE_PROBE = `(function () {
+  function openDialogs() {
+    return [].filter.call(document.querySelectorAll('[role=dialog]'), function (d) {
+      return (d.getAttribute('aria-label') || '').indexOf('PIN de chiffrement') === -1;
+    });
+  }
+  return JSON.stringify({
   path: location.pathname,
   ready: document.readyState,
   locked: (function () {
@@ -57,13 +63,15 @@ export const STATE_PROBE = `JSON.stringify({
   typingHook: !!document.querySelector('.chat-typing-indicator'),
   statusHook: document.querySelectorAll('.msg-status').length,
   sidebarButtons: document.querySelectorAll('aside button, nav button').length,
-  overlays: [].filter.call(document.querySelectorAll('[role=dialog]'), function (d) {
-    return (d.getAttribute('aria-label') || '').indexOf('PIN de chiffrement') === -1;
-  }).length,
+  overlays: openDialogs().length,
+  overlayLabels: openDialogs().map(function (d) {
+    return (d.getAttribute('aria-label') || (d.innerText || '').trim().slice(0, 40) || 'unlabelled dialog').slice(0, 60);
+  }),
   bundle: (Object.keys(window).filter(function (k) {
     return k.indexOf('__sveltekit_') === 0 && k !== '__sveltekit_sw';
   })[0] || 'none')
-})`;
+  });
+})()`;
 
 /**
  * Whether a state read meets the starting point.
@@ -110,7 +118,11 @@ export function planStart(s, { isPhone, onDeployment = true }) {
   }
   if (d[0] === 'gateUp') return { act: 'pin', why: 'the PIN gate is up' };
   if (d[0] === 'overlayOpen') {
-    return { act: 'overlays', why: `${s.overlays} overlay(s) open`, erases: `${s.overlays} open dialog(s)` };
+    return {
+      act: 'overlays',
+      why: `${s.overlays} overlay(s) open`,
+      erases: `${s.overlays} open dialog(s)${s.overlayLabels?.length ? `: ${s.overlayLabels.join(' | ')}` : ''}`,
+    };
   }
   if (d[0] === 'wrongRoute') {
     return { act: 'route', why: `on ${s.path}, not /chat`, erases: `the screen ${s.path}` };

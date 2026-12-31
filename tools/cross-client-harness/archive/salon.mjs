@@ -528,7 +528,7 @@ try {
     id,
     verdict,
     // THE ROW'S OWN USERS partition the server window (`serverWindowSubjects`): the shared dev's other traffic in the same minutes (mail rounds, key-package peeks, profile batches of someone else) is reported, never gating.
-    { ...out.detail, own: out.own ?? [], failures, invariant: invariantDetail(out.invariant ?? null), serverWindowSince: since, serverWindowSubjects: spec.devices.map((d) => userOf(seats, d)) },
+    { ...out.detail, own: out.own ?? [], failures, invariant: invariantDetail(out.invariant ?? null), serverWindowSince: since, serverWindowSubjects: spec.devices.map((d) => userOf(seats, d)).filter(Boolean) },
     observers,
     async () => {
       // THE ROW'S COMMUNITY GOES WITH IT, once the verdict is on disk; a failure here is logged, never the row.
