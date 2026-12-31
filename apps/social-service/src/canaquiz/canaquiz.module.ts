@@ -14,6 +14,8 @@ import { CanaquizGameController } from './canaquiz-game.controller';
 import { CanaquizGameService } from './canaquiz-game.service';
 import { CanaquizRetentionScheduler } from './canaquiz-retention.scheduler';
 import { QuizAnswer } from './entities/quiz-answer.entity';
+import { QuizIdea } from './entities/quiz-idea.entity';
+import { QuizIdeaVote } from './entities/quiz-idea-vote.entity';
 import { QuizGame } from './entities/quiz-game.entity';
 import { QuizPlayer } from './entities/quiz-player.entity';
 import { QuizQuestionImage } from './entities/quiz-question-image.entity';
@@ -30,6 +32,8 @@ import { Quiz } from './entities/quiz.entity';
       QuizGame,
       QuizPlayer,
       QuizAnswer,
+      QuizIdea,
+      QuizIdeaVote,
     ]),
     HttpModule.register({ timeout: 30_000, maxRedirects: 0 }),
     AssociationsModule,

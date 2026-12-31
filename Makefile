@@ -551,6 +551,7 @@ test-harness:
 	@echo "${BLUE}🧪 Harness self-tests…${RESET}"
 	@bunx oxlint -c tools/cross-client-harness/.oxlintrc.json --deny-warnings tools/cross-client-harness
 	@bunx oxlint -c .oxlintrc.json --deny-warnings --ignore-pattern 'tools/cross-client-harness/**' tools
+	@bun test tools/canaquiz-load
 	@bun tools/cross-client-harness/inventory.mjs --check
 	@bun tools/cross-client-harness/archive/rawcheck.mjs
 	@bun tools/cross-client-harness/archive/classify-selftest.mjs

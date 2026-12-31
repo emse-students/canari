@@ -389,3 +389,4 @@ skip apps/social-service/src/migrations/264_drop_dead_association_objects.sql AL
 replay apps/social-service/src/migrations/265_canaquiz_question_images.sql SET timeout, transaction wrapper, CREATE TABLE, CREATE INDEX
 replay apps/social-service/src/migrations/266_sealed_nickname_records.sql SET timeout, CREATE TABLE, CREATE INDEX
 skip apps/social-service/src/migrations/267_event_client_ids.sql a function body names UPDATE, not schema-only
+replay apps/social-service/src/migrations/270_canaquiz_brainstorm.sql SET timeout, transaction wrapper, ADD COLUMN IF NOT EXISTS, CREATE TABLE, CREATE INDEX

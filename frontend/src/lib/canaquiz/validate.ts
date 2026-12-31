@@ -5,6 +5,7 @@ import {
   MAX_CHOICES,
   MAX_IMAGE_ALT_LENGTH,
   MAX_ORDER_ITEMS,
+  MAX_PIN_RATIO,
   MAX_PROMPT_LENGTH,
   MAX_SCALE_LABEL_LENGTH,
   MAX_SCALE_TOP,
@@ -13,6 +14,8 @@ import {
   MAX_TIME_LIMIT_SEC,
   MAX_TYPED_ANSWER_LENGTH,
   MIN_CHOICES,
+  MIN_PIN_RADIUS,
+  MIN_PIN_RATIO,
   MIN_ORDER_ITEMS,
   MIN_TIME_LIMIT_SEC,
   POINTS_STEPS,
@@ -163,6 +166,31 @@ function configReason(kind: QuestionKind, config: Record<string, unknown>): Quiz
       if ((correct as number) < lo || (correct as number) > hi) return 'slider_correct';
       return (margin as number) < 0 || (margin as number) > hi - lo ? 'slider_margin' : null;
     }
+    case 'pin': {
+      const { cx, cy, r, ratio } = config;
+      if (![cx, cy, r, ratio].every((v) => typeof v === 'number' && Number.isFinite(v))) {
+        return 'config_invalid';
+      }
+      if (
+        (cx as number) < 0 ||
+        (cx as number) > 1 ||
+        (cy as number) < 0 ||
+        (cy as number) > 1 ||
+        (r as number) < MIN_PIN_RADIUS ||
+        (r as number) > 1 ||
+        (ratio as number) < MIN_PIN_RATIO ||
+        (ratio as number) > MAX_PIN_RATIO
+      ) {
+        return 'pin_area';
+      }
+      return typeof config.imageUrl === 'string' && IMAGE_URL_RE.test(config.imageUrl)
+        ? null
+        : 'pin_image';
+    }
+    case 'drop_pin':
+      return typeof config.imageUrl === 'string' && IMAGE_URL_RE.test(config.imageUrl)
+        ? null
+        : 'pin_image';
     case 'scale': {
       const { min, max } = config;
       if (!Number.isInteger(min) || !Number.isInteger(max)) return 'config_invalid';
@@ -183,6 +211,7 @@ function configReason(kind: QuestionKind, config: Record<string, unknown>): Quiz
     }
     case 'open_answer':
     case 'word_cloud':
+    case 'brainstorm':
       return null;
     case 'slide': {
       const body = config.body === undefined ? '' : textOf(config.body);

@@ -1,0 +1,3 @@
+### Added - CanaQuiz: pin on an image, drop a pin, brainstorm, and a load tool
+
+Three more question types. A pin question asks players to tap the right area of a picture (a circle the author draws; closer and faster earns more), a drop-a-pin question shows everyone's pins together, and a brainstorm runs in three steps led by the host: everyone sends up to 5 ideas, the host fixes the groups the server made, everyone votes, and the authors of the 3 most voted groups earn points. A load tool for dev measures how many players a game holds ([pin and brainstorm](docs/wiki/frontend/modules/canaquiz-pin-brainstorm.md)).

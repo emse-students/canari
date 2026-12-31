@@ -35,7 +35,11 @@
       count === 1
         ? m.canaquiz_results_typed_hidden_one()
         : m.canaquiz_results_typed_hidden({ count }),
+    brainstorm: (ideas, groups) => m.canaquiz_brainstorm_summary({ ideas, groups }),
+    brainstormTop: (text, votes) => m.canaquiz_brainstorm_summary_top({ text, votes }),
     sliderRight: (value, margin) => m.canaquiz_results_slider_right({ value, margin }),
+    pinInside: (inside, outside) => m.canaquiz_pin_results_inside({ inside, outside }),
+    pinsDropped: (count) => m.canaquiz_pin_results_pins({ count }),
     scaleAverage: (average) =>
       m.canaquiz_results_scale_average({ average: averageText(average, getLocale()) }),
     nps: (nps) => m.canaquiz_results_nps(nps),

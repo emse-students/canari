@@ -5,6 +5,7 @@ import {
   type RevealAnswer,
   type RevealView,
 } from './canaquiz-game-view';
+import type { BrainstormReveal } from './canaquiz-brainstorm';
 import { topOf, type RankedPlayer } from './canaquiz-ranking';
 import type { GameQuestion } from './entities/quiz-game.entity';
 
@@ -42,11 +43,13 @@ export interface GameResults {
  * @param questions The game's questions, in order.
  * @param answersByQuestion The answer rows of each question (removed players already left out).
  * @param ranked Every player still in the game, ranked (`rankedFrom`).
+ * @param brainstorms The tallied ideas of each brainstorm question, by question index.
  */
 export function buildResults(
   questions: readonly GameQuestion[],
   answersByQuestion: readonly (readonly RevealAnswer[])[],
-  ranked: readonly RankedPlayer[]
+  ranked: readonly RankedPlayer[],
+  brainstorms: ReadonlyMap<number, BrainstormReveal> = new Map()
 ): GameResults {
   const ranking = topOf(ranked, ranked.length);
   const listed = new Set(ranking.map((p) => p.playerId));
@@ -55,7 +58,10 @@ export function buildResults(
     questions: questions.map((q, index) => ({
       index,
       question: publicQuestion(q),
-      reveal: buildReveal(index, q, [...(answersByQuestion[index] ?? [])], true),
+      reveal: {
+        ...buildReveal(index, q, [...(answersByQuestion[index] ?? [])], true),
+        ...(brainstorms.has(index) ? { brainstorm: brainstorms.get(index) } : {}),
+      },
     })),
     ranking,
     othersCount,
