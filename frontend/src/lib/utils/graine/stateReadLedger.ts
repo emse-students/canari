@@ -42,6 +42,8 @@ export function claimStateAsk(workspaceId: string, sessionId: string): boolean {
 /** Forgets every ask of a community (it left this device, or the account changed). */
 export function forgetStateAsks(workspaceId: string): void {
   askedByWorkspace.delete(workspaceId);
+  // The nicknames' reader keeps its asks under a key of its own (`nicknameAskKey`).
+  askedByWorkspace.delete(`nickname:${workspaceId.toLowerCase()}`);
 }
 
 /** Forgets every ask of every community (tests, sign-out). */

@@ -34,6 +34,7 @@ import { distributionEpochFor, GraineDistributionUnavailableError } from './seed
 import { isInEpochGap } from '$lib/utils/chat/epochGapRegistry';
 import { canonicalUserId, deviceIdOfLeaf, userIdOfLeaf } from '$lib/mls-client/leafIdentity';
 import { isStateChannelId, stateScopeOf } from './stateScope';
+import { forgetOpenedNicknames, resetOpenedNicknames } from './openedNicknames';
 import { forgetStateAsks, resetStateAsks } from './stateReadLedger';
 import { forgetStateSeedNotes } from './stateSeedNotes';
 import { forgetStateIntents } from './stateIntentJournal';
@@ -2019,6 +2020,7 @@ export function forgetWorkspaceRepairState(
 ): void {
   historyAsked.delete(workspaceId);
   forgetStateAsks(workspaceId);
+  forgetOpenedNicknames(workspaceId);
   historyUnanswerableAt.delete(workspaceId);
   closeHistoryRequest(workspaceId, 'the community left this device');
   if (isGraineReady()) {
@@ -2127,6 +2129,7 @@ export function releaseRequestsHeldForKeyGroup(groupId: string, rejoinedWorkspac
 /** Test seam: drops every in-memory trace of what has been asked. */
 export function resetGraineRepairState(): void {
   resetStateAsks();
+  resetOpenedNicknames();
   saidOwnOffline.clear();
   saidNoHolder.clear();
   asked.clear();

@@ -84,6 +84,12 @@ export interface ReportedNicknameDto {
   reportId: string;
   userId: string;
   nickname: string | null;
+  /**
+   * Whose word `nickname` is: `server` (its own text of the version), `reporter` (the text the
+   * reporter's device carried, which the server could not check), null with no text. Absent from a
+   * server that predates it, read as `server`.
+   */
+  textSource?: 'server' | 'reporter' | null;
   setBy: string | null;
   reason: string;
   details: string | null;
