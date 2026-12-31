@@ -610,6 +610,42 @@ meantime no caller re-derives the argument spelling, and `pin`'s exit 2 ("no gat
 documented there as an ANSWER rather than a failure, because that is the distinction each private copy
 used to get wrong on its own.
 
+### One starting point: `startpoint.mjs` (2026-12-31)
+
+`startAt(cx, { isPhone })` brings ONE client to the starting point and ASSERTS it: on `/chat`, unlocked,
+no overlay, chat mounted, on the deployed bundle (web only). It reads the five facts first
+(`STATE_PROBE`, the one definition `state.mjs` prints too) and acts only on what diverges, in a fixed
+order: refuse if signed out (`login.mjs` is the cure), reload a stale web bundle, type the PIN only when
+the gate is structurally up, clear overlays, route to `/chat`. A phone is NEVER reloaded: its route is
+repaired in-app (`ensureChat`) and an unmounted phone chat is refused. Each repair is logged with what
+it erases BEFORE it runs, and a repair that does not take ends `ok: false` after five rounds.
+
+```sh
+bun startpoint.mjs --device W1,W2   # each named client; no argument = every web client on the deployment
+```
+
+`planStart` (pure) and the loop are pinned by `archive/startpoint-selftest.mjs`. Runners do not call it
+yet: moving them changes what each row's start reads, which rule 33 gives to one campaign session
+(WP-T7), not to a drive-by edit.
+
+### Holding a device pending: `pendingfixture.mjs` (2026-12-31)
+
+`holdOwed({ label: cx })` holds the MLS commit POSTs of the clients named (`fault.mjs` `hold`, request
+stage, until `release()`), so the server's membership row of a new device stays `pending` and the device
+stays owed its Welcome. `windowVerdict({ status, heldTotal })` says whether that made a real window: the
+server's status read WHILE held must not be `active` and a commit must really have been held.
+Opt-in, because it changes what a row measures (rule 33); a row recorded with it carries
+`fixture: "held-commits"`.
+
+- `bun archive/roster.mjs --row 9 --hold-pending`: MULTI-9 holds the owner client's commits before the
+  mint, does not wait for the group or the activation before the peer sends, asserts the window, then
+  releases and checks the five messages afterwards.
+- `bun archive/healnew.mjs --row 11|12|15 --owed`: the fresh device's own commits are held through the
+  amber-alone window (it cannot let itself in by external join), and released the moment the late
+  responder is in place.
+
+Both target the estate `SITE` names (local or dev), never production.
+
 ## The files
 
 > **[`INVENTORY.md`](INVENTORY.md) IS THE COMPLETE, GENERATED LIST - read it first, and read it

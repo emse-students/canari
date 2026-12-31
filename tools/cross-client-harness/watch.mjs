@@ -2916,6 +2916,16 @@ export const STARTUP_DECISION_NARRATION = [
 ];
 
 /**
+ * WHAT A SEAT SAYS OF ITSELF WHILE IT COMES UP AND A ROW OPENS PANELS, for the salon rows (RM-4 to RM-6)
+ * to name instead of widening the shared classifier: the startup decisions of a web seat
+ * ({@link STARTUP_DECISION_NARRATION}) and the overlay stack registering and releasing the panels the
+ * row opens ({@link OVERLAY_STACK_NARRATION}). RM-5 ended PASS-DIRTY on exactly these on every seat
+ * (read 2026-12-23, `1.12.2-alpha.7`) while its assertions passed in all three orders. Each line is
+ * pinned to its own sentence and level; an `error` or `warn` of the same tags stays dirt.
+ */
+export const SEAT_BOOT_NARRATION = [...OVERLAY_STACK_NARRATION, ...STARTUP_DECISION_NARRATION];
+
+/**
  * WHAT ANY PAGE LOAD SAYS ABOUT ITSELF, so a row that RELOADS a client names it instead of widening
  * the classifier. Each is a function-entry or restore log the project's standard requires and none
  * carries a value that could be a finding: the brand's fit measurement, the text-zoom measurement,
