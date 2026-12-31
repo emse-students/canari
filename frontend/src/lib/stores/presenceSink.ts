@@ -32,3 +32,10 @@ export function presenceSink(): PresenceSink | null {
 export function detachPresencePush(reason: string): void {
   sink?.detach(reason);
 }
+
+/**
+ * The most ids one `presence.watch` frame carries: the gateway refuses an inbound frame over 4 KiB
+ * and ends the socket, and an id is ~40 bytes with its quotes and comma. Here, not in the store, so
+ * the worker that cuts the union of its tabs' watchlists reads the same number.
+ */
+export const PRESENCE_IDS_PER_WATCH_FRAME = 80;

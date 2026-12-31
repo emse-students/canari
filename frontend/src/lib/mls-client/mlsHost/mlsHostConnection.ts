@@ -8,6 +8,7 @@ import {
   type MlsHostOp,
   type MlsHostRefusal,
   type MlsHostEffect,
+  type PresenceHostEvent,
   type MlsHostSignal,
   type MlsHostSnapshot,
   type TabToHost,
@@ -83,6 +84,9 @@ export class MlsHostConnection {
   private readonly listeners = new Set<(snapshot: MlsHostSnapshot) => void>();
   private readonly signalListeners = new Set<(signal: MlsHostSignal) => void>();
   private readonly effectListeners = new Set<(effect: MlsHostEffect) => void>();
+  private readonly presenceListeners = new Set<(event: PresenceHostEvent) => void>();
+  /** Whether the worker last said push is available: a listener bound later is told at once. */
+  private presenceAttached = false;
   private welcome: ((message: Extract<HostToTab, { kind: 'welcome' }>) => void) | null = null;
   private refuse: ((error: Error) => void) | null = null;
   private readonly aliveWatch = new AbortController();
@@ -177,6 +181,33 @@ export class MlsHostConnection {
   onEffect(listener: (effect: MlsHostEffect) => void): () => void {
     this.effectListeners.add(listener);
     return () => this.effectListeners.delete(listener);
+  }
+
+  /**
+   * Called for every presence event the worker's gateway socket produced (`bindHostPresence`
+   * applies them to the page's store). Returns the unsubscribe.
+   */
+  onPresence(listener: (event: PresenceHostEvent) => void): () => void {
+    this.presenceListeners.add(listener);
+    // The hello of the worker's socket came once; a listener bound after it must still learn it.
+    if (this.presenceAttached) {
+      this.deps.log('[MLS-HOST] a presence listener bound after the attach: told at once');
+      listener({ t: 'attach' });
+    }
+    return () => this.presenceListeners.delete(listener);
+  }
+
+  /**
+   * Posts a presence frame for the worker's socket. `false` when the worker is gone or this tab
+   * closed: the store then detaches and polls, the same answer a refused in-page send gives.
+   */
+  sendPresence(frame: string): boolean {
+    if (this.gone || this.closed || !this.snapshotNow) {
+      this.deps.log('[MLS-HOST] presence frame not sent: no live worker view');
+      return false;
+    }
+    this.send({ kind: 'presence-send', frame });
+    return true;
   }
 
   /** The calls sent and not answered, in order: what a waiting gesture shows the member. */
@@ -319,6 +350,9 @@ export class MlsHostConnection {
       case 'signal':
         this.deliverSignal(message.signal);
         return;
+      case 'presence':
+        this.deliverPresence(message.event);
+        return;
       case 'effect':
         this.deliverEffect(message.effect);
         return;
@@ -399,6 +433,18 @@ export class MlsHostConnection {
         listener(signal);
       } catch (error) {
         this.deps.log(`[MLS-HOST] ERROR a signal listener threw: ${String(error)}`);
+      }
+    }
+  }
+
+  private deliverPresence(event: PresenceHostEvent): void {
+    if (event.t === 'attach') this.presenceAttached = true;
+    else if (event.t === 'detach') this.presenceAttached = false;
+    for (const listener of this.presenceListeners) {
+      try {
+        listener(event);
+      } catch (error) {
+        this.deps.log(`[MLS-HOST] ERROR a presence listener threw: ${String(error)}`);
       }
     }
   }

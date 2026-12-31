@@ -2,7 +2,7 @@ import { get, writable } from 'svelte/store';
 import { apiFetch } from '$lib/utils/apiFetch';
 import { gatewayUrl } from '$lib/utils/apiUrl';
 import { createPausableInterval } from '$lib/utils/backgroundPausableInterval';
-import { registerPresenceSink } from './presenceSink';
+import { PRESENCE_IDS_PER_WATCH_FRAME, registerPresenceSink } from './presenceSink';
 import { Log } from '$lib/utils/Log';
 import { isTransportFailure } from '$lib/utils/transportFailure';
 import { isSessionEnded } from '$lib/utils/tokenVerdict';
@@ -276,12 +276,6 @@ function applyAnswer(data: Record<string, boolean>, asked: readonly string[]): v
  * reconciliation: a count of ticks, not a second timer.
  */
 export const PUSH_RESYNC_TICKS = 6;
-
-/**
- * The most ids one `presence.watch` frame carries: the gateway refuses an inbound frame over 4 KiB
- * and ends the socket, and an id is ~40 bytes with its quotes and comma.
- */
-const PRESENCE_IDS_PER_WATCH_FRAME = 80;
 
 /** What the store needs of the socket that said it pushes. */
 interface PresencePushPort {

@@ -210,6 +210,7 @@ Every message carries the protocol number (`MLS_HOST_PROTOCOL`); a mismatch is a
   view was current.
 - **`signal`** (worker to every tab, protocol 4): a gateway signal the worker's socket received
   (`gateway-open`, a CanaQuiz game frame), unversioned and carrying no state ([pull request 3](#pull-request-3-the-socket-and-the-persister-in-the-worker-2026-12-17)).
+- **`presence`** (worker to every tab) and **`presence-send`** (a tab to the worker), protocol 6: the worker socket's presence push frames, and the store's `presence.watch` back ([chat-gateway-presence](../services/chat-gateway-presence.md#presence-push-decision-2026-12-29-lead-reversible)). Slice 4b binds each tab with `bindHostPresence`.
 - **`accepted { id }`** is posted the instant the worker's handler starts, and **`result { id, ok,
   value | error, version }`** when it ends. A tab knows, at every moment, which of its calls are sent,
   which are running, and which finished.
