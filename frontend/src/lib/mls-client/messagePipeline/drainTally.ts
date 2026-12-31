@@ -39,11 +39,6 @@ export function openTallyDrain(): void {
   openWindows++;
 }
 
-/** Whether a window is open, i.e. whether {@link absorbDuringDrain} would count. */
-export function isTallyDrainOpen(): boolean {
-  return openWindows > 0;
-}
-
 /**
  * Counts one event for the closing report when a window is open.
  *

@@ -45,7 +45,7 @@ const markWriters = new Map<string, Map<string, string>>();
 const MARK_WRITERS_PER_GROUP = 5_000;
 
 /** What a hit is called when no writer was recorded in this session: replay or an earlier session. */
-export const UNRECORDED_MARK_WRITER = 'the archive replay or an earlier session';
+const UNRECORDED_MARK_WRITER = 'the archive replay or an earlier session';
 
 function noteMarkWriter(key: string, fingerprint: string, writer: string): void {
   let writers = markWriters.get(key);
