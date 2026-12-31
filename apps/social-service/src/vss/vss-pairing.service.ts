@@ -44,8 +44,10 @@ export class VssPairingService {
   constructor(private readonly db: DataSource) {}
 
   /**
-   * The PC takes an address for its account. Idempotent for that account while its claim lives (a reloaded page
-   * claims again): `claimed`. Another account's claim, LIVE OR EXPIRED, is 409 `pairing-taken`: an expired row
+   * The PC takes an address for its account. The answer says WHICH it was, because a phone signs a device only
+   * on `joined` (the account's own LIVE claim already stood: the PC is there) and never on `claimed` (this call opened
+   * a fresh claim, so no PC is waiting) or `replaced-expired`. Idempotent for that account while its claim lives
+   * (a reloaded page claims again): `joined`. Another account's claim, LIVE OR EXPIRED, is 409 `pairing-taken`: an expired row
    * stays its owner's, dead, until the sweep removes it, never a stranger's. The owner's own expired row is
    * replaced and the answer is `replaced-expired`, so the PC knows its anchor may be lost and starts over with a
    * new `s`. Too many open pairings of the account is 409 `too-many-pairings`.
@@ -53,7 +55,7 @@ export class VssPairingService {
   async claim(
     account: string,
     address: Buffer
-  ): Promise<{ state: 'claimed' | 'replaced-expired' }> {
+  ): Promise<{ state: 'claimed' | 'joined' | 'replaced-expired' }> {
     return this.guarded('claim', () =>
       this.db.transaction(async (m) => {
         await this.lockAccount(m, account);
@@ -69,7 +71,7 @@ export class VssPairingService {
           }
           if (owners[0].live) {
             this.logger.debug('[VSS] pairing claim: the same account again, kept once');
-            return { state: 'claimed' as const };
+            return { state: 'joined' as const };
           }
           // The owner's own pairing ran out: its messages go with it, and the PC is told.
           await m.query(`DELETE FROM vss_pairing_owners WHERE "address" = $1`, [address]);

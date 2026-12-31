@@ -377,3 +377,96 @@ fn a_phone_signs_a_pc_card_as_type_12_and_nothing_else_does() {
     let phone = chain_action(&w.chain, &card(1)).unwrap();
     w.refused(&root, phone);
 }
+
+#[test]
+fn a_plain_add_own_device_refuses_a_web_card() {
+    use super::referent::chain_action;
+    use base64::Engine;
+    let root = keys();
+    let w = World::new(&root);
+    let pc = keys();
+    let bytes = super::referent::card_bytes(&DISPOSITIF, "root", &pc, PLATFORM_WEB);
+    let request = serde_json::json!({
+        "kind": "add-own-device",
+        "card": base64::engine::general_purpose::STANDARD.encode(bytes),
+    });
+    // The web card is built into the plain act, and the chain's own rule voids it: a PC is admitted by type 12 only.
+    let action = chain_action(&w.chain, &request).unwrap();
+    w.refused(&root, action);
+}
+
+const FIXTURE: &str = "tests/fixtures/vss-pairing-anchor.json";
+
+/// The frozen team, PC and anchor the web test also reads: deterministic keys, a fixed nonce.
+fn fixture_json() -> serde_json::Value {
+    use super::referent::device_keys;
+    use base64::Engine;
+    let b64 = |b: &[u8]| base64::engine::general_purpose::STANDARD.encode(b);
+    let root = device_keys(&[1; 32]).unwrap();
+    let pc = device_keys(&[2; 32]).unwrap();
+    let mut w = World::new(&root);
+    w.act(
+        &root,
+        ChainAction::AddOwnWebDevice {
+            device: pc_card("root", &pc),
+        },
+    );
+    let head = w.chain.head();
+    let id = pc.id();
+    let message = seal_with_nonce(&S, &pairing(&id, "root"), &head, [3; 12]).unwrap();
+    serde_json::json!({
+        "note": "A team with one PC admitted and the anchor a phone seals for it, under s = [5; 16]. Read by vss::pairing_tests and src/lib/vss/referent/pairing.wasm.test.ts. Frozen: regenerate with `cargo test --lib write_the_pairing_fixture -- --ignored` only with a label change.",
+        "dispositif": hex_of(&DISPOSITIF),
+        "account": "root",
+        "pc": hex_of(&id),
+        "secret": hex_of(&S),
+        "entries": w.entries.iter().map(|e| b64(e)).collect::<Vec<_>>(),
+        "messages": [b64(&message)],
+        "head": { "length": head.length, "hash": hex_of(&head.hash) },
+    })
+}
+
+#[test]
+#[ignore = "writes the frozen fixture"]
+fn write_the_pairing_fixture() {
+    std::fs::write(
+        FIXTURE,
+        serde_json::to_string_pretty(&fixture_json()).unwrap() + "\n",
+    )
+    .unwrap();
+}
+
+#[test]
+fn the_frozen_anchor_is_believed_and_the_arguments_do_not_commute() {
+    use base64::Engine;
+    let f: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(FIXTURE).unwrap()).unwrap();
+    let list = |k: &str| -> Vec<Vec<u8>> {
+        f[k].as_array()
+            .unwrap()
+            .iter()
+            .map(|v| {
+                base64::engine::general_purpose::STANDARD
+                    .decode(v.as_str().unwrap())
+                    .unwrap()
+            })
+            .collect()
+    };
+    let pc: [u8; 32] = unhex_vec(f["pc"].as_str().unwrap()).try_into().unwrap();
+    let (entries, messages) = (list("entries"), list("messages"));
+    let head = choose_anchor(&S, &pairing(&pc, "root"), &entries, &messages).unwrap();
+    assert_eq!(head.length, f["head"]["length"].as_u64().unwrap() as u32);
+    assert_eq!(hex_of(&head.hash), f["head"]["hash"].as_str().unwrap());
+    // another account, another PC id, another secret: nothing is believed
+    assert!(choose_anchor(&S, &pairing(&pc, "other"), &entries, &messages).is_err());
+    assert!(choose_anchor(&S, &pairing(&[9; 32], "root"), &entries, &messages).is_err());
+    assert!(
+        choose_anchor(
+            &[6; SECRET_BYTES],
+            &pairing(&pc, "root"),
+            &entries,
+            &messages
+        )
+        .is_err()
+    );
+}

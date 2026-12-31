@@ -112,7 +112,7 @@ maybe('the pairing mailbox against PostgreSQL (migration 245)', () => {
     expect(await routes.claim(PHONE, address)).toEqual({ state: 'claimed' });
     // Nothing yet is a live pairing with no message, not an absent one.
     expect(await routes.read(PHONE, address)).toEqual({ state: 'live', messages: [] });
-    expect(await routes.claim(PHONE, address)).toEqual({ state: 'claimed' }); // a reloaded PC: kept once
+    expect(await routes.claim(PHONE, address)).toEqual({ state: 'joined' }); // a reloaded PC, or a phone: the live claim, kept once
     await routes.post(PHONE, address, { message: message('anchor') });
     // Idempotent until the acknowledgement, so a lost answer can be read again.
     expect(await routes.read(PHONE, address)).toEqual({
@@ -126,6 +126,8 @@ maybe('the pairing mailbox against PostgreSQL (migration 245)', () => {
     await routes.acknowledge(PHONE, address);
     expect(await routes.read(PHONE, address)).toEqual({ state: 'none', messages: [] });
     await routes.acknowledge(PHONE, address); // idempotent
+    // A phone scanning a STALE QR after the PC left opens a fresh claim: `claimed`, never `joined`, so it signs nothing.
+    expect(await routes.claim(PHONE, address)).toEqual({ state: 'claimed' });
   });
 
   it('refuses an onlooker who posts or claims first: only the claiming account owns the address', async () => {

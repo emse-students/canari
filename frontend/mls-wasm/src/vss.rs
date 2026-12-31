@@ -590,8 +590,10 @@ fn pair_secret(secret: Vec<u8>) -> Result<Zeroizing<[u8; SECRET_BYTES]>, JsValue
     Ok(Zeroizing::new(*fixed))
 }
 
-/// Draws the pairing secret `s` (16 bytes) the PC shows only in its QR. The caller zero-fills its copy
-/// as soon as the QR text and the address are made, and keeps it (wrapped) only until it is anchored.
+/// Draws the pairing secret `s` (16 bytes) the PC shows only in its QR. `s` LIVES THROUGH THE WHOLE POLL (the
+/// anchor opens under it): the caller zero-fills its array when the pairing ends, whatever the outcome. The
+/// core's own array is zeroed at once; the `Vec` that crosses to JavaScript is a plain copy whose transient
+/// image in the WASM memory only the module's memory dropping clears (as for [`VssDevice`]).
 #[wasm_bindgen]
 pub fn vss_pair_new_secret() -> Result<Vec<u8>, JsValue> {
     log::debug!("[VSS] vss_pair_new_secret");

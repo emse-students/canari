@@ -21,11 +21,26 @@ beforeEach(() => {
 });
 
 describe('the pairing mailbox client', () => {
+  it('tells an answer from a transport failure', async () => {
+    apiFetch.mockResolvedValueOnce(answer(404, { code: 'not-claimed' }));
+    const err = await mailbox.postPairing('ab', new Uint8Array([1])).catch((e) => e);
+    expect(mailbox.isMailboxAnswer(err)).toBe(true);
+    expect(mailbox.isMailboxAnswer(new TypeError('network'))).toBe(false);
+    apiFetch.mockResolvedValueOnce(answer(503, {}));
+    const down = await mailbox.postPairing('ab', new Uint8Array([1])).catch((e) => e);
+    expect(mailbox.isMailboxAnswer(down)).toBe(false);
+  });
+
   it('reads a claim as claimed, replaced-expired or taken, by status and code', async () => {
     apiFetch.mockResolvedValueOnce(answer(200, { state: 'claimed' }));
     expect(await mailbox.claimPairing('ab')).toBe('claimed');
     apiFetch.mockResolvedValueOnce(answer(200, { state: 'replaced-expired' }));
     expect(await mailbox.claimPairing('ab')).toBe('replaced-expired');
+    apiFetch.mockResolvedValueOnce(answer(200, { state: 'joined' }));
+    expect(await mailbox.claimPairing('ab')).toBe('joined');
+    apiFetch.mockResolvedValueOnce(answer(200, { state: 'something-new' }));
+    // an unknown state is never read as a live claim: a phone signs only on `joined`
+    expect(await mailbox.claimPairing('ab')).toBe('claimed');
     apiFetch.mockResolvedValueOnce(answer(409, { code: 'pairing-taken' }));
     expect(await mailbox.claimPairing('ab')).toBe('taken');
     expect(apiFetch.mock.calls[0][0]).toBe('/api/vss/pairing/ab/claim');

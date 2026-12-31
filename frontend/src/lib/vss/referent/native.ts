@@ -313,21 +313,16 @@ export interface PcOffer {
   card: string;
   /** The PC's device id, hex. */
   pc: string;
-  /** `s`, hex: kept by the screen only until the anchor is posted. */
-  secret: string;
 }
 
 /**
  * Reads the QR a PC shows with every check of the design: a PC card (never a plain one), platform `web`,
- * THIS account, and one of the schemes this phone serves (`serves`, hex ids).
+ * THIS account, and one of the schemes this phone serves (`serves`, hex ids). The pairing secret `s`
+ * stays on the native side, with the offer, until the anchor is sealed.
  */
 export const pcOffer = (text: string, serves: string[]) =>
   call<PcOffer>('vss_referent_pc_offer', { text, serves });
 
-/** Seals the head of the extended chain for the PC under `s`; the message to post, base64. */
-export const pcAnchor = (
-  dispositif: string,
-  secret: string,
-  pc: string,
-  head: { length: number; hash: string }
-) => call<string>('vss_referent_pc_anchor', { dispositif, secret, pc, ...head });
+/** Seals the head of the extended chain for the pending PC under its `s`; the message to post, base64. */
+export const pcAnchor = (head: { length: number; hash: string }) =>
+  call<string>('vss_referent_pc_anchor', head);

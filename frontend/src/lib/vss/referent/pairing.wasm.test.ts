@@ -6,6 +6,25 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import * as wasm from '$lib/wasm/mls_wasm.js';
 
+const fixture = JSON.parse(
+  readFileSync(
+    fileURLToPath(
+      new URL('../../../../mls-core/tests/fixtures/vss-pairing-anchor.json', import.meta.url)
+    ),
+    'utf8'
+  )
+) as {
+  dispositif: string;
+  account: string;
+  pc: string;
+  secret: string;
+  entries: string[];
+  messages: string[];
+  head: { length: number; hash: string };
+};
+const fromHex = (text: string) =>
+  Uint8Array.from(text.match(/../g) ?? [], (byte) => parseInt(byte, 16));
+
 beforeAll(() => {
   const bytes = readFileSync(
     fileURLToPath(new URL('../../wasm/mls_wasm_bg.wasm', import.meta.url))
@@ -46,5 +65,25 @@ describe('the pairing functions of the browser core', () => {
         [btoa('x'.repeat(64))]
       )
     ).toThrow('refused');
+  });
+
+  it('believes the frozen anchor the native core believes, and no swapped argument', () => {
+    const choose = (over: Partial<Record<'secret' | 'dispositif' | 'pc' | 'account', string>>) => {
+      const f = { ...fixture, ...over };
+      return wasm.vss_pair_choose_anchor(
+        fromHex(f.secret),
+        f.dispositif,
+        f.pc,
+        f.account,
+        fixture.entries,
+        fixture.messages
+      );
+    };
+    expect(choose({})).toEqual(fixture.head);
+    expect(() => choose({ account: 'other' })).toThrow('refused');
+    expect(() => choose({ pc: '09'.repeat(32) })).toThrow('refused');
+    expect(() => choose({ secret: '06'.repeat(16) })).toThrow('refused');
+    // the PC id and the dispositif are not interchangeable
+    expect(() => choose({ pc: fixture.dispositif.repeat(2) })).toThrow();
   });
 });

@@ -408,6 +408,11 @@ pub(crate) fn vss_referent_lock() {
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .take();
+    // A pending PC offer holds `s`: it goes with the keys.
+    PENDING_PC
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .take();
 }
 
 /// What this device's screen shows the referent who adds it: base64 of the account and the card.
@@ -446,11 +451,14 @@ pub(crate) async fn vss_referent_read_card(
     .await
 }
 
-/// Reads the QR a PC shows, with every check the design lists (`pairing::read_pc_offer`): a PC card
-/// (never a plain one), platform `web`, THIS account, a scheme this phone serves (`serves`, hex ids).
-/// Answers what the next steps need and nothing of the card's own text: `{ dispositif, address, card,
-/// pc, secret }`. `card` goes back unchanged into the `add-own-web-device` act; `secret` is `s`, kept
-/// by the screen only until the anchor is posted.
+/// The PC offer this phone read and has not yet anchored: `s` stays HERE (zeroized on drop by its type),
+/// never in the WebView. Replaced by the next scan, dropped when the anchor is sealed or the space is locked.
+static PENDING_PC: Mutex<Option<pairing::PcOffer>> = Mutex::new(None);
+
+/// Reads the QR a PC shows, with every check of the design (`pairing::read_pc_offer`): a PC card (never a
+/// plain one), platform `web`, THIS account, a scheme this phone serves (`serves`, hex ids). Keeps the
+/// offer (and `s`) natively and answers what the next steps need and nothing of the card's own text:
+/// `{ dispositif, address, card, pc }`. `card` goes back unchanged into the `add-own-web-device` act.
 #[tauri::command]
 pub(crate) async fn vss_referent_pc_offer(
     text: String,
@@ -466,48 +474,50 @@ pub(crate) async fn vss_referent_pc_offer(
             let offer =
                 pairing::read_pc_offer(&text, &s.account, &|d| served.contains(d)).map_err(code)?;
             let address = pairing::address(&offer.secret).map_err(code)?;
-            Ok(json!({
+            let answer = json!({
                 "dispositif": hex(&offer.dispositif),
                 "address": hex(&address),
                 "card": STANDARD.encode(&offer.card_bytes),
                 "pc": hex(&offer.card.id),
-                "secret": hex(&*offer.secret),
-            }))
+            });
+            *PENDING_PC
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(offer);
+            Ok(answer)
         })
     })
     .await
 }
 
-/// Seals the head of the chain this phone just extended for the PC, under `s`, with a fresh nonce:
-/// the base64 message to post. The caller keeps these bytes and resends them on a retry; a different
-/// head is a new call.
+/// Seals the head of the chain this phone just extended for the pending PC, under its `s`, with a fresh
+/// nonce: the base64 message to post. The caller keeps these bytes and resends them on a retry; a
+/// different head is a new call. The pending offer is dropped once sealed.
 #[tauri::command]
-pub(crate) async fn vss_referent_pc_anchor(
-    dispositif: String,
-    secret: String,
-    pc: String,
-    length: u32,
-    hash: String,
-) -> Result<String, String> {
+pub(crate) async fn vss_referent_pc_anchor(length: u32, hash: String) -> Result<String, String> {
     blocking(move || {
         log::debug!("[VSS] vss_referent_pc_anchor");
-        let dispositif = referent::unhex::<16>(&dispositif).map_err(code)?;
-        let secret = referent::unhex::<{ pairing::SECRET_BYTES }>(&secret).map_err(code)?;
-        let pc = referent::unhex::<32>(&pc).map_err(code)?;
         let hash = referent::unhex::<32>(&hash).map_err(code)?;
         with_session(|s| {
-            let head = Head { length, hash };
-            pairing::seal_anchor(
-                &secret,
+            let mut pending = PENDING_PC
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let Some(offer) = pending.as_ref() else {
+                log::warn!("[VSS] a PC anchor was asked with no pending offer");
+                return Err(code(VssError::Refused));
+            };
+            let sealed = pairing::seal_anchor(
+                &offer.secret,
                 &Pairing {
-                    dispositif: &dispositif,
-                    pc: &pc,
+                    dispositif: &offer.dispositif,
+                    pc: &offer.card.id,
                     account: &s.account,
                 },
-                &head,
+                &Head { length, hash },
             )
             .map(|m| STANDARD.encode(m))
-            .map_err(code)
+            .map_err(code)?;
+            *pending = None;
+            Ok(sealed)
         })
     })
     .await

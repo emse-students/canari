@@ -45,12 +45,21 @@ export interface PcPairingDeps {
   sleep(ms: number, signal: AbortSignal): Promise<void>;
   /** Shows the QR (a new one for each secret). */
   show(qr: string): void;
+  /**
+   * Makes the anchor DURABLE (kept beside the wrapped device) and resolves once it is. Awaited BEFORE the
+   * acknowledgement, which makes the server delete the messages: acknowledging first and then failing to
+   * keep the anchor would lose the only copy.
+   */
+  keep(anchor: Anchor): Promise<void>;
 }
 
 /** How a pairing ended. `discarded` always means `s` is gone and nothing was kept. */
 export type PairingOutcome =
   | { kind: 'anchored'; anchor: Anchor }
-  | { kind: 'discarded'; why: 'expired' | 'none' | 'taken' | 'replaced-expired' | 'aborted' };
+  | {
+      kind: 'discarded';
+      why: 'expired' | 'none' | 'taken' | 'joined' | 'replaced-expired' | 'aborted';
+    };
 
 function zero(bytes: Uint8Array): void {
   bytes.fill(0);
@@ -117,6 +126,14 @@ async function poll(
         }
       }
       if (anchor) {
+        try {
+          await deps.keep(anchor);
+        } catch (e) {
+          // Not kept: the messages stay on the server (no acknowledgement) and the next read judges them again.
+          Log.w('VSS', `pc pairing: the anchor could not be kept, not acknowledged: ${String(e)}`);
+          await deps.sleep(PAIRING_POLL_MS, signal);
+          continue;
+        }
         // The anchor stands whether or not the acknowledgement lands: the mailbox expires on its own.
         await deps.ack(address).catch((e) => {
           Log.w(

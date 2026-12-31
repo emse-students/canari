@@ -11,8 +11,24 @@ import { refusalFromResponse } from '$lib/utils/apiRefusalError';
 import { socialUrl } from '$lib/utils/apiUrl';
 import { Log } from '$lib/utils/Log';
 
-/** What a claim answered. `taken` is another account's address (409 `pairing-taken`): the secret is dead. */
-export type ClaimOutcome = 'claimed' | 'replaced-expired' | 'taken';
+/**
+ * What a claim answered:
+ * - `joined`: this account's LIVE claim already stood, so the PC that opened it is waiting. The ONLY answer
+ *   on which a phone signs.
+ * - `claimed`: this call opened a fresh claim (a PC claims before it draws its QR; a phone scanning a stale
+ *   QR finds the PC gone). No PC is waiting.
+ * - `replaced-expired`: it replaced this account's expired pairing: the PC's anchor may be lost.
+ * - `taken`: another account's address (409 `pairing-taken`): the secret is dead.
+ */
+export type ClaimOutcome = 'claimed' | 'joined' | 'replaced-expired' | 'taken';
+
+/**
+ * Whether a refusal is the server's ANSWER (404 `not-claimed`, 403 `not-your-mailbox`, 409 `mailbox-full`,
+ * `pairing-taken`): repeating the same request cannot change it, unlike a failed fetch.
+ */
+export function isMailboxAnswer(e: unknown): boolean {
+  return e instanceof ApiRefusalError && [403, 404, 409].includes(e.status);
+}
 
 /** What a read answered: the server's own word on expiry, never a client clock. */
 export type MailboxRead =
@@ -52,9 +68,12 @@ export async function claimPairing(address: string): Promise<ClaimOutcome> {
       method: 'POST',
     });
     const body: { state?: string } = await res.json();
-    if (body.state === 'replaced-expired') {
-      Log.d('VSS', "pairing: the claim replaced this account's expired pairing");
-      return 'replaced-expired';
+    if (body.state === 'replaced-expired' || body.state === 'joined') {
+      Log.d('VSS', `pairing: the claim answered ${body.state}`);
+      return body.state;
+    }
+    if (body.state !== 'claimed') {
+      Log.w('VSS', 'pairing: an unknown claim state is read as a fresh claim (nobody waiting)');
     }
     return 'claimed';
   } catch (e) {

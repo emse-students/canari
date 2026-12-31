@@ -63,6 +63,9 @@ function rig(): Rig {
       r.sleeps.push(ms);
     },
     show: (qr) => r.calls.push(`show ${qr}`),
+    keep: async (a) => {
+      r.calls.push(`keep ${a.length}`);
+    },
   };
   return r;
 }
@@ -86,6 +89,7 @@ describe('the PC pairing', () => {
       'read',
       'read',
       'choose',
+      'keep 3',
       'ack addr1',
     ]);
     expect(r.sleeps).toEqual([PAIRING_POLL_MS]);
@@ -132,8 +136,48 @@ describe('the PC pairing', () => {
     r.chooses.push(new VssError('refused'), { length: 4, hash: 'dd' });
     const out = await runPcPairing(r.deps, r.controller.signal);
     expect(out).toEqual({ kind: 'anchored', anchor: { length: 4, hash: 'dd' } });
-    expect(r.calls.filter((c) => c === 'ack addr1')).toHaveLength(1);
-    expect(r.calls.indexOf('ack addr1')).toBeGreaterThan(r.calls.lastIndexOf('choose') - 1);
+    // nothing is kept or acknowledged until a message is believed, and the anchor is kept BEFORE the ack
+    expect(r.calls.slice(r.calls.indexOf('read'))).toEqual([
+      'read',
+      'choose',
+      'read',
+      'choose',
+      'keep 4',
+      'ack addr1',
+    ]);
+  });
+
+  it('does not acknowledge an anchor it could not keep: the server still holds the only copy', async () => {
+    const r = rig();
+    r.reads.push(live(1), live(1));
+    r.chooses.push({ length: 2, hash: 'ff' }, { length: 2, hash: 'ff' });
+    let first = true;
+    r.deps.keep = async () => {
+      r.calls.push('keep');
+      if (first) {
+        first = false;
+        throw new Error('disk full');
+      }
+    };
+    const out = await runPcPairing(r.deps, r.controller.signal);
+    expect(out.kind).toBe('anchored');
+    // the first attempt is never followed by an ack; only the kept one is
+    expect(r.calls.slice(r.calls.indexOf('keep'))).toEqual([
+      'keep',
+      'read',
+      'choose',
+      'keep',
+      'ack addr1',
+    ]);
+  });
+
+  it("discards s on the server's none after a claim, and starts over", async () => {
+    const r = rig();
+    r.reads.push({ state: 'none', messages: [] }, live(1));
+    r.chooses.push({ length: 2, hash: 'ab' });
+    const out = await runPcPairing(r.deps, r.controller.signal);
+    expect(out.kind).toBe('anchored');
+    expect(r.calls.filter((c) => c.startsWith('show'))).toEqual(['show qr1', 'show qr2']);
   });
 
   it('stays anchored when the acknowledgement fails in transport', async () => {
