@@ -1846,8 +1846,9 @@ It is behind the same switch as the rest (`CHAT_REEL_WRITER_ENABLED`).
   raw blob dropped, so a kill or a refused write between the steps leaves the old entry resolving; a salon
   whose shared encode was stopped by another salon's cancel parks for a Retry (and a salon asking after the last
   waiter left starts a fresh encode), never stays 'preparing'. A refusal of the preparer is the preparer's own sentence; an encoder the
-  app leaving the view stopped parks the row for a Retry (the DM outbox re-prepares by itself on the
-  return, the salon path does not yet); a take with no preparer is parked, never uploaded raw.
+  app leaving the view stopped keeps the row 'queued' and prepares it again, once, when the app is back in
+  view (`holdForView` in `salonAttachmentSend.ts`, the DM outbox's rule; built 2026-12-31, pinned by
+  `salonAttachmentSend.reel.test.ts`); a take with no preparer is parked, never uploaded raw.
 - **The file is a `chat-reel`** (swept by age, counted in the member's chat-reel budget, always
   through a resumable session) and **the message declares it**: `reelMediaId` in clear beside the
   ciphertext, on every post of the send (the first and each retry), which is what lets a moderator's
@@ -1871,7 +1872,7 @@ It is behind the same switch as the rest (`CHAT_REEL_WRITER_ENABLED`).
   `salonReelPrepare.test.ts` (one encode, cancels), `useMessaging.reelTakeTo.svelte.test.ts` (the split,
   the salon camera), `channelCrypto.test.ts` (the declaration on the wire), `reelSendTargets.test.ts`
   and `ReelSendSheet.svelte.test.ts` (the listing), `media.controller.download-access.spec.ts`.
-- **Left**: the salon readings, below; re-preparing a stopped encode on the return to the view; ONE file
+- **Left**: the salon readings, below; ONE file
   shared between the salons, the DMs and the feed of one press (15.1, 15.5): a salon uploads and encodes its
   own, so a press to a DM and a salon is two encodes and two files. The saving would be real (one upload of
   a minute of video) but needs a salon send to adopt the outbox take's upload, which a salon, with no outbox

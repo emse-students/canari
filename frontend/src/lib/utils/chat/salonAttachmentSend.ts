@@ -47,6 +47,7 @@ import {
 } from '$lib/utils/uploadXhr';
 import { SessionExpiredError, signOutGeneration } from '$lib/stores/auth';
 import { isTransportFailure } from '$lib/utils/transportFailure';
+import { isAppInView, onAppViewChange } from '$lib/utils/appForeground';
 import { refusalStatus } from '$lib/utils/apiRefusal';
 import type { SalonGateOutcome } from '$lib/utils/graine/salonSendGate';
 import { forgetOwedSalonWrite, oweSalonWrite } from './salonOwed';
@@ -197,6 +198,15 @@ interface Attachment {
 const attachments = new Map<string, Attachment>();
 /** One upload at a time per salon, in tap order: the server dates a row by its arrival. */
 const tails = new Map<string, Promise<void>>();
+/**
+ * Reel takes whose preparation the APP LEAVING THE VIEW stopped (the encoder's `interrupted` fault):
+ * kept untouched and prepared again, ONCE, on the edge that brings the app back in view - the DM
+ * outbox's rule (`holdForView`), so no member finds a Retry for a stop that was never a failure.
+ * In memory: a restart resumes every kept take through the ledger anyway.
+ */
+const viewHeld = new Set<string>();
+/** The one subscription to the view edge, taken while `viewHeld` is not empty. */
+let offViewEdge: (() => void) | null = null;
 
 const owedKey = (messageId: string) => `attachment:${messageId}`;
 
@@ -374,6 +384,9 @@ export function forgetSalonAttachments(): void {
     item.deps.withdraw();
   }
   tails.clear();
+  viewHeld.clear();
+  offViewEdge?.();
+  offViewEdge = null;
 }
 
 /**
@@ -391,6 +404,7 @@ function releaseSession(
 }
 
 function forget(item: Attachment): void {
+  viewHeld.delete(item.messageId);
   attachments.delete(item.messageId);
   setUploadOwner(item.messageId, null);
   clearUpload(item.messageId);
@@ -407,6 +421,45 @@ function endedSession(item: Attachment, when: string): boolean {
   forget(item);
   item.deps.withdraw();
   return true;
+}
+
+/**
+ * A preparation the app leaving the view stopped is not a failure: the row waits ("queued", no Retry
+ * to find) and is prepared again when the app is back in view. Already back in view when the stop
+ * lands (read late): prepared again at once, behind the attempt that is ending. TERMINATION: the new
+ * preparation runs in view, where only another leave of the view can interrupt it again.
+ */
+function holdForView(item: Attachment): void {
+  const id = item.messageId.slice(0, 8);
+  patchUpload(item.messageId, { phase: 'queued' });
+  if (isAppInView()) {
+    item.deps.log(
+      `[MEDIA] ${id}… reel preparation was stopped and the app is back in view: preparing it again`
+    );
+    enqueue(item);
+    return;
+  }
+  item.deps.log(
+    `[MEDIA] ${id}… reel preparation stopped as the app left the view: kept, prepared again when it is back`
+  );
+  viewHeld.add(item.messageId);
+  offViewEdge ??= onAppViewChange((inView) => {
+    if (inView) resumeViewHeld();
+  });
+}
+
+/** The app is back in view: every take {@link holdForView} kept is prepared again, once. */
+function resumeViewHeld(): void {
+  const ids = [...viewHeld];
+  viewHeld.clear();
+  offViewEdge?.();
+  offViewEdge = null;
+  console.info(`[MEDIA] back in view: preparing ${ids.length} interrupted reel take(s) again`);
+  for (const messageId of ids) {
+    const item = attachments.get(messageId);
+    if (!item) continue;
+    enqueue(item);
+  }
 }
 
 /** Parks the row in `phase`, with its Retry (the bubble's ring offers it). */
@@ -576,10 +629,7 @@ async function prepareReelStep(item: Attachment, control: AbortController): Prom
       return false;
     }
     if (error instanceof OutboxPrepareInterruptedError) {
-      deps.log(
-        `[MEDIA] ${id}… reel preparation stopped as the app left the view - a Retry prepares it again`
-      );
-      park(item, 'stalled');
+      holdForView(item);
       return false;
     }
     console.error(`[MEDIA] ${id}… reel preparation failed:`, error);

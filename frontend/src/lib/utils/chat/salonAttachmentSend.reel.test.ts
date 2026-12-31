@@ -23,6 +23,17 @@ vi.mock('$lib/stores/auth', async (importOriginal) => ({
   ...(await importOriginal<typeof import('$lib/stores/auth')>()),
   signOutGeneration: () => h.generation.now,
 }));
+const view = vi.hoisted(() => ({ inView: true, edge: null as null | ((inView: boolean) => void) }));
+vi.mock('$lib/utils/appForeground', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$lib/utils/appForeground')>()),
+  isAppInView: () => view.inView,
+  onAppViewChange: (cb: (inView: boolean) => void) => {
+    view.edge = cb;
+    return () => {
+      view.edge = null;
+    };
+  },
+}));
 vi.mock('./uploadProgress.svelte', () => ({
   patchUpload: vi.fn(),
   clearUpload: vi.fn(),
@@ -108,6 +119,8 @@ function refuseLedger(when: () => boolean): void {
 
 beforeEach(() => {
   localStorage.clear();
+  view.inView = true;
+  view.edge = null;
   h.generation.now = 1;
   h.keep.mockReset().mockResolvedValueOnce('raw-key').mockResolvedValue('prepared-key');
   h.drop.mockReset().mockResolvedValue(undefined);
@@ -277,14 +290,51 @@ describe('a CanaReel sent to a salon', () => {
     expect(patchUpload).toHaveBeenCalledWith('reel-5', { phase: 'error' });
   });
 
-  it('parks a preparation the app leaving the view stopped, for a Retry, and says no failure', async () => {
-    const d = deps({ prepareReel: vi.fn().mockRejectedValue(new OutboxPrepareInterruptedError()) });
+  it('a preparation stopped while the app is out of view waits, and is prepared again ONCE when it is back', async () => {
+    view.inView = false;
+    const prepareReel = vi
+      .fn()
+      .mockRejectedValueOnce(new OutboxPrepareInterruptedError())
+      .mockResolvedValue({ file: prepared, durationMs: 1000 });
+    const d = deps({ prepareReel });
     start('reel-6', d);
-    await vi.waitFor(() =>
-      expect(patchUpload).toHaveBeenCalledWith('reel-6', { phase: 'stalled' })
-    );
-    expect(d.upload).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(view.edge).not.toBeNull());
+    // Held: queued, no Retry phase, no failure, no second encode out of view.
+    expect(patchUpload).toHaveBeenCalledWith('reel-6', { phase: 'queued' });
+    expect(patchUpload).not.toHaveBeenCalledWith('reel-6', { phase: 'stalled' });
+    expect(prepareReel).toHaveBeenCalledTimes(1);
     expect(d.refused).not.toHaveBeenCalled();
+    view.inView = true;
+    view.edge!(true);
+    await vi.waitFor(() => expect(d.deliver).toHaveBeenCalled());
+    expect(prepareReel).toHaveBeenCalledTimes(2);
+    expect(view.edge).toBeNull();
+  });
+
+  it('a preparation stopped when the app is already back in view is prepared again at once', async () => {
+    view.inView = true;
+    const prepareReel = vi
+      .fn()
+      .mockRejectedValueOnce(new OutboxPrepareInterruptedError())
+      .mockResolvedValue({ file: prepared, durationMs: 1000 });
+    const d = deps({ prepareReel });
+    start('reel-6b', d);
+    await vi.waitFor(() => expect(d.deliver).toHaveBeenCalled());
+    expect(prepareReel).toHaveBeenCalledTimes(2);
+  });
+
+  it('a cancel while the take waits for the view drops it: the edge prepares nothing', async () => {
+    view.inView = false;
+    const prepareReel = vi.fn().mockRejectedValue(new OutboxPrepareInterruptedError());
+    const d = deps({ prepareReel });
+    start('reel-6c', d);
+    await vi.waitFor(() => expect(view.edge).not.toBeNull());
+    cancelSalonAttachment('reel-6c');
+    view.inView = true;
+    view.edge!(true);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(prepareReel).toHaveBeenCalledTimes(1);
+    expect(d.upload).not.toHaveBeenCalled();
   });
 
   it('an ordinary failure of the preparation (the cap unreadable) parks it with the generic sentence', async () => {
