@@ -115,7 +115,7 @@ import {
 import {
   assertCotisationStemFree,
   stemCollidesElsewhere,
-  tierKeyTakenRefusal,
+  tierKeyTakenMessage,
   TIER_BASE_UNIQUE_INDEX,
   TIER_KEY_UNIQUE_INDEX,
   TIER_TAG_NAME_TAKEN,
@@ -2110,7 +2110,9 @@ export class ProductsService {
           'a concurrent write claimed it first'
       );
       throw new BadRequestException(
-        named ? tierKeyTakenRefusal(variantKey ?? undefined) : tierKeyTakenRefusal(null)
+        named
+          ? associationRefusal('TIER_VARIANT_EXISTS', tierKeyTakenMessage(variantKey ?? undefined))
+          : associationRefusal('TIER_BASE_EXISTS')
       );
     }
   }
@@ -2149,7 +2151,11 @@ export class ProductsService {
       (p) => p.id !== exceptProductId && (p.variantKey ?? null) === variantKey
     );
     if (clash) {
-      throw new BadRequestException(tierKeyTakenRefusal(variantKey));
+      throw new BadRequestException(
+        variantKey === null
+          ? associationRefusal('TIER_BASE_EXISTS')
+          : associationRefusal('TIER_VARIANT_EXISTS', tierKeyTakenMessage(variantKey))
+      );
     }
   }
 
