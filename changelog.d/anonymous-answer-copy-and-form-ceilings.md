@@ -1,3 +1,0 @@
-### Added - an anonymous form's answer is copied to its sender, in "Mes notes"
-
-After you answer an anonymous form, a copy of your answer is posted into your own conversation with yourself (end to end encrypted, sealed on the device until then) and drawn back under "Vous avez déjà répondu"; the server still keeps no link between you and your answer. The form definition's size limits are tighter (110 questions, 55 options, 55 grid rows), and a guard test fails when a shop, association or form screen shows a technical id. See [anonymous answer copy](docs/wiki/frontend/modules/forms-anonymous-answer-copy.md) and [request-body-ceiling](docs/wiki/infrastructure/request-body-ceiling.md).
