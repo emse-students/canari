@@ -17,6 +17,7 @@ import { CanaquizGameService } from './canaquiz-game.service';
 import {
   AnswerDto,
   CreateGameDto,
+  EditIdeaDto,
   HideTypedTextDto,
   JoinGameDto,
   NextDto,
@@ -28,7 +29,7 @@ import {
  * CanaQuiz live game (slice 2). Same lock as authoring: 404 for everyone while `CANAQUIZ_ENABLED` is
  * off. Host routes answer 404 to anyone who does not host the game.
  */
-@RouteParams({ id: 'uuid', playerId: 'uuid' })
+@RouteParams({ id: 'uuid', playerId: 'uuid', ideaId: 'uuid' })
 @Controller('canaquiz')
 @UseGuards(CanaquizEnabledGuard, NginxAuthGuard)
 export class CanaquizGameController {
@@ -123,6 +124,18 @@ export class CanaquizGameController {
     @Body() dto: HideTypedTextDto
   ) {
     return this.games.hideTypedText(id, userId, dto.questionIndex, dto.text);
+  }
+
+  /** Host, brainstorm group step: moves an idea to another group, or hides it. */
+  @Post('games/:id/ideas/:ideaId')
+  @HttpCode(200)
+  editIdea(
+    @Headers('x-user-id') userId: string,
+    @Param('id') id: string,
+    @Param('ideaId') ideaId: string,
+    @Body() dto: EditIdeaDto
+  ) {
+    return this.games.editIdea(id, userId, ideaId, dto);
   }
 
   @Post('games/:id/end')

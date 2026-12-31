@@ -3,6 +3,7 @@ import { judgeOrder, shownOf } from './canaquiz-ordering';
 import {
   CANAQUIZ_MAX_OPEN_INPUT_LENGTH,
   CANAQUIZ_MAX_TYPED_INPUT_LENGTH,
+  CANAQUIZ_PIN_EDGE,
 } from './canaquiz-game.constants';
 import {
   CANAQUIZ_MAX_OPEN_ANSWER_LENGTH,
@@ -16,11 +17,17 @@ export type PlayerAnswer =
   | { value: boolean } // true_false
   | { text: string } // typed_answer, word_cloud, open_answer
   | { order: number[] } // ordering: display positions, first rank first
+  | { x: number; y: number } // pin, drop_pin: shares of the image width and height
   | { value: number }; // slider, scale: a whole number in [min, max] (true_false carries a boolean `value`)
 
 /** Whether a question is scored (a poll and a slide are not), and so can build or break a streak. */
 export function isScoredKind(kind: string): boolean {
   return (CANAQUIZ_SCORED_KINDS as readonly string[]).includes(kind);
+}
+
+/** Whether closing a question can add points to the ranking: a scored one, and a brainstorm (its top ideas). */
+export function awardsPoints(kind: string): boolean {
+  return isScoredKind(kind) || kind === 'brainstorm';
 }
 
 /**
@@ -50,6 +57,22 @@ export function scoreSlider(
   if (basePoints <= 0 || limitMs <= 0 || elapsedMs > limitMs || accuracy <= 0) return 0;
   const speed = 1 - Math.max(0, elapsedMs) / limitMs;
   return Math.round(basePoints * (0.8 * Math.min(1, accuracy) + 0.2 * speed));
+}
+
+/** A coordinate as a share of the image: a finite number in `[0, 1]`. */
+function isShare(v: unknown): v is number {
+  return typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 1;
+}
+
+/**
+ * How far a tap is from the centre of a pin question's circle, in shares of the image WIDTH: the
+ * vertical gap is scaled by the image's `ratio` (height over width), so the area is a true circle on
+ * the picture and not an ellipse on a wide or tall one.
+ */
+export function pinDistance(config: Record<string, unknown>, x: number, y: number): number {
+  const dx = x - (config.cx as number);
+  const dy = (y - (config.cy as number)) * (config.ratio as number);
+  return Math.hypot(dx, dy);
 }
 
 /**
@@ -160,6 +183,18 @@ export function judgeAnswer(
       const distance = Math.abs(v - (config.correct as number));
       if (distance > margin) return { answer: { value: v }, correct: false, accuracy: 0 };
       return { answer: { value: v }, correct: true, accuracy: 1 - distance / (margin + 1) };
+    }
+    case 'pin':
+    case 'drop_pin': {
+      // A tap on the image, as shares of its width and height. A pin is judged against the circle
+      // the author drew (pin), or just kept for the room to see (drop_pin, never scored).
+      const { x, y } = input;
+      if (!isShare(x) || !isShare(y)) return null;
+      if (question.kind === 'drop_pin') return { answer: { x, y }, correct: null };
+      const distance = pinDistance(config, x, y);
+      const r = config.r as number;
+      if (distance > r) return { answer: { x, y }, correct: false, accuracy: 0 };
+      return { answer: { x, y }, correct: true, accuracy: 1 - distance / (r + CANAQUIZ_PIN_EDGE) };
     }
     case 'scale': {
       // One whole number on the scale; an opinion, so never scored.

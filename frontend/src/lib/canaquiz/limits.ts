@@ -31,8 +31,17 @@ export const SCORED_KINDS = [
   'typed_answer',
   'ordering',
   'slider',
+  'pin',
 ] as const;
-export const UNSCORED_KINDS = ['poll', 'word_cloud', 'open_answer', 'scale', 'slide'] as const;
+export const UNSCORED_KINDS = [
+  'poll',
+  'word_cloud',
+  'open_answer',
+  'scale',
+  'drop_pin',
+  'brainstorm',
+  'slide',
+] as const;
 export const KINDS = [...SCORED_KINDS, ...UNSCORED_KINDS] as const;
 export type QuestionKind = (typeof KINDS)[number];
 
@@ -63,6 +72,8 @@ export const REASONS = [
   'slider_range',
   'slider_correct',
   'slider_margin',
+  'pin_image',
+  'pin_area',
   'scale_range',
   'scale_label',
   'slide_body',
@@ -76,3 +87,9 @@ export const REASONS = [
   'questions_not_list',
 ] as const;
 export type QuizReason = (typeof REASONS)[number];
+
+/** A pin question's circle: the radius is a share of the image width, never below this. */
+export const MIN_PIN_RADIUS = 0.01;
+/** The proportion (height over width) an image may have for a pin question. */
+export const MIN_PIN_RATIO = 0.1;
+export const MAX_PIN_RATIO = 10;
