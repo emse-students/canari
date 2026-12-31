@@ -143,6 +143,12 @@ measured backfill.
 | The `X-Canari-Client-Version` floor of `/api/lives`, the `join-ask-1` gate, the send ledger's no-epoch parse, the plaintext native cache reader, the device-notice marker, the `klipy_cid` drop | floor (older state on a device) | **KEPT**: they touch MLS state, native code, the lives rig or data at rest on a device, which a floor does not retire; each stays regardless, as the `1.6.6` pass already ruled |
 | A group invite link with no name in its fragment, the carte directory line with no roster, a `notepad` row, live segments, the historical Lydia account, the old-format salon rows | step 3 of sealed names, a roster backfill, a drain count, rows | **KEPT**: conditions beyond the floor, or a shape at rest |
 
+### An older social service strips the offline event id (2026-12-30)
+
+**Shim:** during a rolling deploy an older social service drops the client-minted `id` of an offline event create, so a resend after a lost reply can make a second event ([event-offline-create](event-offline-create.md)).
+
+**Removal:** nothing to delete; the window ends with the first stable carrying migration 265.
+
 ### The feed address forwards a search link to `/search` (2026-12-08)
 
 **Shim:** `frontend/src/routes/posts/+page.ts` `load` forwards `/posts?q=<words>` (the URL the SEO

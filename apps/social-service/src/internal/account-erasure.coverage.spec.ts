@@ -91,6 +91,9 @@ const RAW_TABLES = [
   // the erasure, the row stays so an id stays unique and retired).
   'comment_client_ids',
   'queued_edit_ids',
+  // Migration 265's claim of an owed event create: an id, the association, the writer (emptied by the
+  // erasure, the row stays so an id stays unique and retired).
+  'event_client_ids',
   // Migration 080's per-association mute: its entity went with engagement WP-3, which copied the
   // rows into `account_bells` (migration 143). No code reads, writes or erases it any more (stage one of its
   // drop: a statement naming it would fail on the image after the drop); the held drop destroys the rows.
