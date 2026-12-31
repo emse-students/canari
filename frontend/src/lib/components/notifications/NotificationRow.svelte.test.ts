@@ -1229,3 +1229,21 @@ describe('NotificationRow for an event returned to the queue by a change of its 
     expect(row.textContent).not.toContain(m.notif_event_pending_coorganiser_text());
   });
 });
+
+describe("NotificationRow for a change of an event's spaces: no actor leads", () => {
+  it('does not name the actor, who may be a platform admin', () => {
+    const row = renderRow({
+      id: 'n-sp2',
+      type: 'event_pending_spaces',
+      postId: 'asso-1',
+      actorId: 'u1',
+      actorName: 'ZoeAdminName',
+      text: 'Gala',
+      read: false,
+      createdAt: new Date().toISOString(),
+      meta: { reason: 'governor_changed' },
+    });
+    expect(row.textContent).not.toContain('ZoeAdminName');
+    expect(row.textContent).toContain(m.notif_event_pending_spaces_text());
+  });
+});

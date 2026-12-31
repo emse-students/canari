@@ -73,8 +73,8 @@ reassigned) is announced by the admin action that made it, with the same two not
   every cause (`event_proposed` / `event_pending_coorganiser`, `meta.reason`). **The organiser and partners are told for
   every cause that re-opens a slice** (built 2026-12-31): `event_pending` for a date move, `event_pending_coorganiser`
   for a partner joining, and ONE key, `event_pending_spaces` (floor 1.12.6, the three native tables, the bell row), for
-  an audience or reach edit, a governor change and a couple attached - one sentence is true of the four ("the audience
-  it reaches changed"), `meta.reason` keeps the cause. A partner LEAVING re-asks nothing, so it tells nobody. Pinned by
+  an audience or reach edit, a governor change and a couple attached - one sentence is true of the four ("the spaces the
+  event reaches changed"), told without the actor (it may be a platform admin), `meta.reason` keeps the cause. A partner LEAVING re-asks nothing, so it tells nobody. Pinned by
   `event-reopen.spec.ts` (and `NotificationRow.svelte.test.ts` for the sentence).
 - **Web view (built 2026-12-29):** `EventSlicesLine` draws "Validé : X - En attente : Y - Refusé : Z (motif)" under each pending and refused event of the association agenda, and a "Publiés en partie" list shows a validated event some slice has not published (`frontend/src/lib/associations/eventSlices.ts`, pinned by `eventSlices.test.ts`). A one-slice event draws no line.
 - **Not built, by design:** one type per space cause (the decided shape in the first draft): the four share `event_pending_spaces`, a reversible choice - split it if the owner wants a sentence per cause.

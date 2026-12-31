@@ -754,12 +754,14 @@
         <span class="font-semibold">{m.notif_campus_trend_text()}</span>
       {:else if isAdminQueueNotif}
         <span class="font-semibold">{adminQueueText}</span>
+      {:else if notif.type === 'event_pending_spaces'}
+        <!-- No actor: the sentence is about the event's spaces, and the actor may be a platform admin. -->
       {:else}
         <span class="font-semibold">
           <EmojiText text={actorNames[0] || m.notif_actor_unknown()} />
         </span>
       {/if}
-      {#if isUnknownNotif || isLiveModerationNotif || isBookingReminder || isEventReminder || isLydiaPaymentsNotif || isLydiaRefundNotif || isCampusTrend || isAdminQueueNotif}
+      {#if isUnknownNotif || isLiveModerationNotif || isBookingReminder || isEventReminder || isLydiaPaymentsNotif || isLydiaRefundNotif || isCampusTrend || isAdminQueueNotif || notif.type === 'event_pending_spaces'}
         <!-- Neutral and unlinked: nothing more to say about a type this build cannot read. -->
       {:else if otherActorCount === 1}
         {m.notif_grouped_one_other()}
