@@ -170,16 +170,16 @@ pub fn choose_anchor(
         entries.len()
     );
     let mut best: Option<Head> = None;
-    for (i, message) in messages.iter().enumerate() {
+    for message in messages {
         let head = match open_anchor(secret, pairing, message) {
             Ok(head) => head,
             Err(e) => {
-                log::warn!("[VSS] mailbox message {i} skipped: {}", e.code());
+                log::warn!("[VSS] a mailbox message was skipped: {}", e.code());
                 continue;
             }
         };
         if let Err(e) = accept_anchor(*pairing.dispositif, entries, &head, pairing.pc) {
-            log::warn!("[VSS] mailbox message {i} is not believed: {}", e.code());
+            log::warn!("[VSS] a mailbox message is not believed: {}", e.code());
             continue;
         }
         if best.as_ref().is_none_or(|b| head.length > b.length) {

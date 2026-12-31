@@ -22,7 +22,7 @@ export const PAIRING_POLL_MS = 3000;
 export const MAX_ATTEMPTS = 3;
 
 /** The anchor the PC believed: the chain's length and head hash at the admission. */
-export interface Anchor {
+interface Anchor {
   length: number;
   hash: string;
 }

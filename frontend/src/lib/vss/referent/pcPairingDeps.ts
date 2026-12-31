@@ -7,7 +7,7 @@ import { judged, vssEngine } from '../engine';
 import { readScheme } from '../anonymousApi';
 import { ackPairing, claimPairing, readPairing } from './pairingMailbox';
 import type { PcSpace } from './pcSpace';
-import type { Anchor, PcPairingDeps } from './pcPairing';
+import type { PcPairingDeps } from './pcPairing';
 
 /** Waits `ms`, ending early (without error) when `signal` aborts. */
 export function abortableSleep(ms: number, signal: AbortSignal): Promise<void> {
@@ -32,7 +32,7 @@ export async function realPcPairingDeps(
   space: PcSpace,
   scheme: { id: string; hex: string; account: string },
   show: (qr: string) => void,
-  keep: (anchor: Anchor) => Promise<void>
+  keep: PcPairingDeps['keep']
 ): Promise<PcPairingDeps> {
   const wasm = await vssEngine();
   const pcId = await space.withDevice((device) => device.id());
