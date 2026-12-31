@@ -7,6 +7,8 @@ mod backup_exclusion;
 mod bound_key;
 mod commands;
 mod concurrency;
+#[cfg(desktop)]
+mod desktop_updater;
 mod happy_eyeballs;
 mod ipc_base64;
 mod keystore_bridge;
@@ -67,16 +69,16 @@ use crate::commands::mls::{
     graine_session_keypair, graine_sign_with_device_credential, graine_sign_with_session_key,
     graine_verify_signature, graine_verify_signatures, groupe_actif, groupes_commit_en_attente,
     history_answer_keypair, initialiser_mls, key_package_a_clef_privee,
-    key_package_annonce_le_type_de_conversation, last_resort_tenu, lire_ledgers_mls,
-    lister_groupes, lister_identites_membres, mls_external_join_standing,
-    mls_external_join_tree_identities, obtenir_epoch, open_history_answer, oublier_groupe,
-    oublier_key_packages, prendre_constats_fork, prendre_evenements_appareils,
-    preuves_appartenance, rafraichir_feuille, recenser_key_packages, recevoir_message_bytes,
-    recevoir_messages_batch, recuperer_cle_session_mls, rejoindre_par_commit_externe,
-    remplacer_appareil, retirer_membres, retirer_membres_par_appareil,
-    sauvegarder_mls_et_persister, seal_history_answer, skip_send_generations,
-    soumission_en_attente, terminer_session_mls, trailer_welcome, verifier_key_package,
-    welcome_remis, welcomes_dus,
+    key_package_annonce_le_type_de_conversation, last_resort_tenu, liberer_type_de_conversation,
+    lire_ledgers_mls, lire_type_de_conversation, lister_groupes, lister_identites_membres,
+    mls_external_join_standing, mls_external_join_tree_identities, obtenir_epoch,
+    open_history_answer, oublier_groupe, oublier_key_packages, prendre_constats_fork,
+    prendre_evenements_appareils, preuves_appartenance, rafraichir_feuille, recenser_key_packages,
+    recevoir_message_bytes, recevoir_messages_batch, recuperer_cle_session_mls,
+    rejoindre_par_commit_externe, remplacer_appareil, retirer_membres,
+    retirer_membres_par_appareil, sauvegarder_mls_et_persister, seal_history_answer,
+    skip_send_generations, soumission_en_attente, terminer_session_mls, trailer_welcome,
+    verifier_key_package, welcome_remis, welcomes_dus,
 };
 use crate::commands::mls_account_state::{
     adopt_unsettled_user_mls_reset, commit_user_mls_reset, delete_user_mls_state,
@@ -102,9 +104,10 @@ use crate::commands::push::{
     get_push_diagnostic, get_voip_token, load_push_context, preclaim_device_notices,
     read_and_clear_outbox_sent, read_and_clear_pending_call_accept,
     read_and_clear_pending_notification_tap, read_and_clear_pending_quick_replies,
-    read_and_clear_read_watermarks, return_pending_quick_replies, set_push_context_locale,
-    store_device_identity, store_graine_seed, store_push_context, store_push_secret,
-    take_background_joins, take_fcm_cache, take_key_group_push_joins, unclaimed_quick_replies,
+    read_and_clear_read_watermarks, release_native_reply, return_pending_quick_replies,
+    set_push_context_locale, store_device_identity, store_graine_seed, store_push_context,
+    store_push_secret, take_background_joins, take_fcm_cache, take_key_group_push_joins,
+    unclaimed_quick_replies,
 };
 use crate::commands::push_registration::{
     complete_owed_push_token_deletion, end_push_registration, notification_shortcuts_erase_owed,
@@ -1861,9 +1864,6 @@ pub fn run() {
         }));
     }
 
-    #[cfg(all(desktop, not(dev)))]
-    let port: u16 = 1421;
-
     let builder = tauri::Builder::default();
 
     // The log plugin: an ordinary plugin everywhere but Android, where the process logger already
@@ -1889,8 +1889,10 @@ pub fn run() {
         // through every iOS branch - including the OIDC redirect URI, which App Review rejected.
         .plugin(tauri_plugin_os::init());
 
-    #[cfg(all(desktop, not(dev)))]
-    let builder = builder.plugin(tauri_plugin_localhost::Builder::new(port).build());
+    // Self-update from the signed manifest on the stable release (`desktop_updater`). Registered on
+    // every desktop build; the module decides whether this build may use it.
+    #[cfg(desktop)]
+    let builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
 
     #[cfg(mobile)]
     let builder = builder
@@ -2059,33 +2061,15 @@ pub fn run() {
 
             #[cfg(desktop)]
             {
-                #[cfg(dev)]
+                // THE DESKTOP WINDOW LOADS FROM TAURI'S OWN ORIGIN, release and dev alike
+                // (`http://tauri.localhost` on Windows, `tauri://localhost` on macOS and Linux). It used
+                // to be served by `tauri-plugin-localhost` on `http://localhost:1421`, an origin the
+                // servers (CORS, the refresh-cookie transport, account restore) have never known: every
+                // request was refused and the app opened on "cannot reach Canari from this network"
+                // (v1.12.5-alpha.3). `.github/scripts/tests/desktop-origin.test.mjs` asserts the origin, and a test
+                // keeps the servers' lists equal to it. docs/wiki/desktop-app.md#the-window-origin
+                log::debug!("desktop window: loading the app from Tauri's own origin");
                 let url = tauri::WebviewUrl::App(std::path::PathBuf::from("/"));
-
-                #[cfg(not(dev))]
-                let url = {
-                    let localhost_url: tauri::Url =
-                        format!("http://localhost:{}", port).parse().unwrap();
-                    app.add_capability(
-                        tauri::ipc::CapabilityBuilder::new("localhost-cap")
-                            .permission("core:default")
-                            .permission("core:window:allow-show")
-                            .permission("core:window:allow-hide")
-                            .permission("core:window:allow-set-focus")
-                            .permission("core:window:allow-unminimize")
-                            .permission("core:window:allow-is-visible")
-                            .permission("core:window:allow-close")
-                            .permission("core:window:allow-destroy")
-                            .permission("core:tray:default")
-                            .permission("opener:default")
-                            .permission("notification:default")
-                            .permission("sql:default")
-                            .permission("sql:allow-execute")
-                            .remote(localhost_url.to_string())
-                            .window("main"),
-                    )?;
-                    tauri::WebviewUrl::External(localhost_url)
-                };
 
                 let mut window_config = app.config().app.windows[0].clone();
                 window_config.url = url;
@@ -2121,8 +2105,14 @@ pub fn run() {
             {
                 let show_item = MenuItemBuilder::with_id("show", "Afficher Canari").build(app)?;
                 let quit_item = MenuItemBuilder::with_id("quit", "Quitter").build(app)?;
+                // Disabled until the updater has downloaded and verified a newer version.
+                let update_item =
+                    MenuItemBuilder::with_id(desktop_updater::MENU_ID, desktop_updater::LABEL_IDLE)
+                        .enabled(false)
+                        .build(app)?;
                 let menu = MenuBuilder::new(app)
                     .item(&show_item)
+                    .item(&update_item)
                     .separator()
                     .item(&quit_item)
                     .build()?;
@@ -2146,6 +2136,7 @@ pub fn run() {
                                 let _ = win.set_focus();
                             }
                         }
+                        desktop_updater::MENU_ID => desktop_updater::install_pending(app_handle),
                         "quit" => {
                             app_handle.exit(0);
                         }
@@ -2164,6 +2155,8 @@ pub fn run() {
                         }
                     })
                     .build(app)?;
+
+                desktop_updater::start(app.handle(), update_item);
             }
 
             Ok(())
@@ -2220,6 +2213,8 @@ pub fn run() {
             preuves_appartenance,
             prendre_evenements_appareils,
             lister_identites_membres,
+            lire_type_de_conversation,
+            liberer_type_de_conversation,
             definir_politique_admission,
             retirer_membres,
             retirer_membres_par_appareil,
@@ -2302,6 +2297,7 @@ pub fn run() {
             read_and_clear_pending_quick_replies,
             return_pending_quick_replies,
             acknowledge_quick_reply,
+            release_native_reply,
             unclaimed_quick_replies,
             begin_background_flush,
             end_background_flush,

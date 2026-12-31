@@ -9,6 +9,10 @@
  *
  *   SOCIAL_IT_DATABASE_URL=postgres://user:pass@localhost:5432/scratch bun run test -- post-activity-notice.integration
  */
+import {
+  eventDecisionSeedTriggerDdl,
+  eventSliceTablesDdl,
+} from '../spaces/event-slices.it-fixture';
 import { PG_SESSION_OPTIONS } from '../common/pg-session-options';
 import { Logger } from '@nestjs/common';
 import { readFileSync } from 'fs';
@@ -122,6 +126,9 @@ maybe('one live notification per post (owner, 2026-11-14) against PostgreSQL', (
     ]) {
       await q(readFileSync(join(__dirname, '..', 'migrations', file), 'utf8'));
     }
+    // The bell's validator gate resolves the per-slice agenda tables (WP-E).
+    await q(eventSliceTablesDdl());
+    await q(eventDecisionSeedTriggerDdl());
     // The bell's one statement reads what its target gates name (`bell-row-gates.ts`).
     await createBellTargetTables((sql) => q(sql));
     pool = new Pool({

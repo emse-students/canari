@@ -60,7 +60,13 @@ import {
 } from '$lib/posts/postChangeWritesOwed';
 import { deliverReactionNotice, OWED_REACTION_NOTICE } from './reactionNoticeOwed';
 import { deliverProfileBio, OWED_PROFILE_BIO } from '$lib/profile/profileBioWritesOwed';
+import { deliverEventDelete, OWED_EVENT_DELETE } from '$lib/associations/eventDeleteWritesOwed';
+import {
+  deliverRoleHistoryDelete,
+  OWED_ROLE_HISTORY_DELETE,
+} from '$lib/profile/roleHistoryDeleteOwed';
 import { deliverEventEdit, OWED_EVENT_EDIT } from '$lib/associations/eventEditWritesOwed';
+import { deliverEventCreate, OWED_EVENT_CREATE } from '$lib/associations/eventCreateWritesOwed';
 
 /** Owed kind of a salon edit; target is the edited message id. */
 export const OWED_SALON_EDIT = 'salon-edit';
@@ -278,6 +284,11 @@ const eventEdit: OwedHandler = async (entry: OwedWrite, userId: string) => {
   await deliverEventEdit(entry, userId);
 };
 
+const eventCreate: OwedHandler = async (entry: OwedWrite, userId: string) => {
+  assertSessionIs(userId);
+  await deliverEventCreate(entry, userId);
+};
+
 const reactionNotice: OwedHandler = async (entry: OwedWrite, userId: string) => {
   assertSessionIs(userId);
   await deliverReactionNotice(entry);
@@ -286,6 +297,16 @@ const reactionNotice: OwedHandler = async (entry: OwedWrite, userId: string) => 
 const profileBio: OwedHandler = async (entry: OwedWrite, userId: string) => {
   assertSessionIs(userId);
   await deliverProfileBio(entry, userId);
+};
+
+const eventDelete: OwedHandler = async (entry: OwedWrite, userId: string) => {
+  assertSessionIs(userId);
+  await deliverEventDelete(entry, userId);
+};
+
+const roleHistoryDelete: OwedHandler = async (entry: OwedWrite, userId: string) => {
+  assertSessionIs(userId);
+  await deliverRoleHistoryDelete(entry, userId);
 };
 
 /** Binds every kind to its handler. Idempotent. */
@@ -299,7 +320,10 @@ export function registerOwedWriteHandlers(): void {
   registerOwedHandler(OWED_POST_DELETE, postDelete);
   registerOwedHandler(OWED_POST_EDIT, postEdit);
   registerOwedHandler(OWED_PROFILE_BIO, profileBio);
+  registerOwedHandler(OWED_EVENT_DELETE, eventDelete);
+  registerOwedHandler(OWED_ROLE_HISTORY_DELETE, roleHistoryDelete);
   registerOwedHandler(OWED_EVENT_EDIT, eventEdit);
+  registerOwedHandler(OWED_EVENT_CREATE, eventCreate);
   registerOwedHandler(OWED_REACTION_NOTICE, reactionNotice);
   registerOwedHandler(OWED_COMMENT_LIKE, commentLike);
   registerOwedHandler(OWED_COMMENT_EDIT, commentEdit);

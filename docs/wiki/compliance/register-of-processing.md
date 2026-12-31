@@ -6,7 +6,7 @@ Items marked **OPEN** are gaps or unverified facts; each is in
 and in the [DPO dossier](dso-dossier.md). The public face of the Canari rows is the privacy policy
 (`frontend/src/routes/legal/privacy/+page.svelte`, <https://canari.emse.fr/legal/privacy>): **a change
 to one is a change to the other.** The rows are split over several pages (a page stays under 3000
-words); row ids (C1..C46, M1..) never change, so a code comment or a migration citing "C31" is found
+words); row ids (C1..C47, M1..) never change, so a code comment or a migration citing "C31" is found
 through the map below.
 
 Plain-language page (French): [tes données personnelles](../../user-guide/vos-donnees-personnelles.md). Related: [dpia-migallery-faces](dpia-migallery-faces.md), [breach-procedure](breach-procedure.md),
@@ -40,7 +40,7 @@ every row: processing, purpose, data, basis, retention, source.
 | C8 associations, forms, payments, C9 legacy cotisations, C17 bookings, C23 Lydia cashiers, C24 Lydia refunds, C45 creation requests | [associations and payments](register-canari-associations-payments.md) |
 | C19 live broadcasts, C20 their moderation, C21 calls | [live and calls](register-canari-live-and-calls.md) |
 | C28 Minesweeper, C31 usage dashboard, C33 school mailbox, C40 diagnostic log, C41 CanaQuiz, C43 MiGallery notice | [mail and services](register-canari-mail-and-services.md) |
-| C12 reports and blocks, C15 dev estate, C37-C39 and C44 journals and suspension, C42 VSS scheme | [moderation and journals](register-canari-moderation-and-journals.md) |
+| C12 reports and blocks, C15 dev estate, C37-C39, C44 and C47 journals and suspension, C42 VSS scheme | [moderation and journals](register-canari-moderation-and-journals.md) |
 
 **Account deletion** (`DELETE /api/users/me`, Settings > Supprimer mon compte) is immediate and fans out
 to every service through core-service's durable erasure queue, retried until each service answers 2xx;
@@ -66,6 +66,10 @@ Graine); client-side media encryption (AES-256-GCM CEK); local state encrypted u
 detection; TLS 1.2+ (measured on the host and on Cloudflare); a web application firewall on the host
 (the DSI's); no secret in the repository; the server logs group names as a byte count.
 
+### Known erasure window: the retired association push-mute rows (accepted by the owner, 2026-12-29)
+
+The legacy `association_push_mutes` rows (an account id and an association id, nothing else) are no longer written. An account erased before the table is dropped (stage two, planned for `1.12.6`) leaves its rows until that drop. The owner accepted this window on 2026-12-29 ([decision](../decisions/2026-12-29/association-push-mutes-erasure-window-is-accepted.md)); the drop closes it.
+
 ## 3. to 6. The other services
 
 MiConnect (M1-M3), MiGallery (G1-G4, controller MiTV), Sky (S1), Le Cercle and Portail-etu (L1, L2, P1)
@@ -78,7 +82,7 @@ are on [the ecosystem sites page](register-ecosystem-sites.md); its sections kee
 | Hosting | one shared host of the school, administered with the DSI, carrying `canari-prod`, `canari-dev`, Le Cercle, Sky, Portail-etu and Authentik; the DSI issues the TLS certificates and runs the host's security tooling | [estate-migration](../infrastructure/estate-migration.md) |
 | Hosting agreement | **none written (OPEN)** - roles, access, incident notice, end of hosting | [dso-dossier](dso-dossier.md) |
 | Legacy names | `canari-emse.fr`, `dev.canari-emse.fr`, the archives (a `301` until its route is removed) and MiGallery still pass through Cloudflare (TLS terminated at the edge) | [cloudflare-edge](../infrastructure/cloudflare-edge.md) |
-| Database backups | nightly `auth_db` + `authentik_db` dumps, 14 days (about 16 with the nightly cadence): 7 days on the host and 14 on the mirror at a second school VM (split 2026-10-24; the privacy policy's "14 jours" is the longer of the two and still exact); **the offsite copy is encrypted before it leaves the host (gpg, a public key on the host and the private key held off it; since `1.12.4`, owner 2026-12-24), the 7-day local copy stays plain**; restore: decrypt with the off-host private key (`RESTORE_GPG_KEY_FILE`, `restore.sh`), then restore as usual; a lost key makes the offsite copies unreadable, a stolen offsite copy gives nothing ([restore procedure](../infrastructure/backup.md#restoring-from-an-encrypted-offsite-copy)) | [backup](../infrastructure/backup.md#encrypted-offsite-copy-2026-12-24) |
+| Database backups | nightly `auth_db` + `authentik_db` dumps, 14 days (about 16 with the nightly cadence): 7 days on the host and 14 on the mirror at a second school VM (split 2026-10-24; the privacy policy's "14 jours" is the longer of the two and still exact); **the offsite copy is encrypted before it leaves the host (gpg, a public key on the host and the private key held off it; since `1.12.4`, owner 2026-12-24), the 7-day local copy stays plain**; restore: decrypt with the off-host private key (`RESTORE_GPG_KEY_FILE`, `restore.sh`), then restore as usual; a lost key makes the offsite copies unreadable, a stolen offsite copy gives nothing ([restore procedure](../infrastructure/backup.md#restoring-from-an-encrypted-offsite-copy)); **the newest archive is read each night by an automatic restore test** into a throwaway PostgreSQL (no network, no volume, removed on exit; the result file never quotes data), the only reading of a backup other than a restore, named in the privacy policy ([restore test](../infrastructure/backup.md#the-nightly-restore-test-2026-12-25)) | [backup](../infrastructure/backup.md#encrypted-offsite-copy-2026-12-24) |
 | Identity-provider rollback copies | a dump of MiConnect's database before each authentik upgrade, on the shared host only: 3 copies and 30 days at most (M3) | [authentik](../infrastructure/authentik-release-deploy.md) |
 | Media backups | restic (encrypted repository), 14 daily / 8 weekly snapshots, no monthly one ([decision](../decisions/media-retention-2026-12-06.md)): **a deleted blob leaves the backups in about 2 months**; most blobs are client-encrypted, but `form-file` objects (CVs) and association public assets (logos) are plaintext | `infrastructure/backup/backup-objects.sh` |
 | Logs | nginx `canari_redacted` format (address, request line with tokens redacted, status, referrer, user agent, plus five technical fields: request and upstream durations, upstream status, content encoding, a degraded-page marker - no personal data); json-file 10 MB x 3 per Canari container; deploy archive of the last 10 deploys; host `/var/log` under logrotate; **non-Canari containers unbounded** | [logging](../infrastructure/logging.md), [storage-and-retention](../infrastructure/storage-and-retention.md) |
@@ -106,10 +110,10 @@ are on [the ecosystem sites page](register-ecosystem-sites.md); its sections kee
 1. The school's role (joint controller or provider) and the written hosting agreement with the DSI.
 2. Transfer safeguards for Google, Apple, Cloudflare, KLIPY, Automattic (Gravatar) - documented, or the text says "to be confirmed".
 3. Log retention 90 days enforced (Canari containers, deploy archive, Authentik `event_retention`, non-Canari containers).
-4. Database backup dumps encrypted. (Account deletion with retries is shipped, [account-erasure](../account-erasure.md); a backup restore brings back the accounts erased since the backup, [what is not covered](../account-erasure.md#what-is-not-covered-and-why).)
+4. Database backup dumps encrypted: the OFFSITE copy is (2026-12-24), the 7-day copy on the host stays plain by design (it is the fast restore); the other services' archives (Le Cercle, Sky, the NAS dumps) are not yet. (Account deletion with retries is shipped, [account-erasure](../account-erasure.md); a backup restore brings back the accounts erased since the backup, [what is not covered](../account-erasure.md#what-is-not-covered-and-why).)
 5. KLIPY through the server, with no identifier: built; open until a production trace shows no reader request to KLIPY's CDN, and for clients that have not updated.
 6. Legacy cotisations kept with no end date - the DPO's opinion.
-7. `submissions` retention rule.
+7. `submissions` retention rule: DECIDED 2026-12-27 (one year after the form closes) and built.
 8. MiGallery: the DPIA's measures ([dpia-migallery-faces](dpia-migallery-faces.md#6-open-measures)).
 9. Le Cercle: controller, privacy page, leaderboard visibility.
 10. Portail-etu: legal notice fields.

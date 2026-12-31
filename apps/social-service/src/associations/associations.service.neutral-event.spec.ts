@@ -38,11 +38,9 @@ function construct(repos: { assoRepo?: unknown; memberRepo?: unknown; calendarRe
     undefined as never, // reviewerGrantRepo
     undefined as never, // postRepo
     undefined as never, // formRepo
-    undefined as never, // productRepo
     undefined as never, // redis
     undefined as never, // httpService
     undefined as never, // notifications
-    undefined as never, // userTagService
     { enabled: () => false, tell: async () => 0 } as never // lydiaNotifier
   );
 }
@@ -219,6 +217,7 @@ describe('reading a neutral event', () => {
     const calendarRepo = {
       createQueryBuilder: jest.fn(() => qb),
       manager: { query: jest.fn(async () => []) },
+      query: jest.fn(async () => []), // the registration markers served with each event
     };
     return construct({ assoRepo, memberRepo, calendarRepo });
   }

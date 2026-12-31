@@ -353,7 +353,7 @@ release. **That is what makes a rollback real**: production is deployed by `--ta
 exists for every service, so re-running an old release's `Deploy to Production Server` puts THAT
 release back. It used to deploy `latest`, and v0.16.1's rerun redeployed v0.16.4 while passing twenty
 steps (2026-09-06). `release-chain.test.sh` pins the pair; the GHCR prune keeps 30 pushes.
-A rollback does not revert a migration the newer release applied: read it before rolling back across one. **Rollback floor for social-service (migration 213, `submissions.email` dropped)**: an image older than 1.10.1 still names the column and its submission inserts fail once 213 has run; the last good release, 1.10.2, is safe. **Rollback floor for chat-delivery (migration 244, `queued_message.content` dropped)**: an image older than 1.12.3 (on dev, older than 1.12.3-alpha.6) still names the column in every queue INSERT and SELECT, and those fail once 244 has run. **Rollback floor for social-service (migration 253, `read_grant_readers` dropped)**: an image older than 1.12.3 (on dev, older than 1.12.3-alpha.4) still runs `DELETE FROM`/`UPDATE read_grant_readers` in the account-erasure transaction, so every erasure aborts once 253 has run; images before 1.12.2 also read it.
+A rollback does not revert a migration the newer release applied: read it before rolling back across one. **Rollback floor for social-service (migration 213, `submissions.email` dropped)**: an image older than 1.10.1 still names the column and its submission inserts fail once 213 has run; the last good release, 1.10.2, is safe. **Rollback floor for chat-delivery (migration 244, `queued_message.content` dropped)**: an image older than 1.12.3 (on dev, older than 1.12.3-alpha.6) still names the column in every queue INSERT and SELECT, and those fail once 244 has run. **Rollback floor for chat-delivery (migration 245, `push_token."wakeCapable"` dropped)**: an image older than 1.12.4 (on dev, older than 1.12.4-alpha.1) still upserts the column on every push registration, and those fail once 245 has run. **Rollback floor for social-service (migration 253, `read_grant_readers` dropped)**: an image older than 1.12.3 (on dev, older than 1.12.3-alpha.4) still runs `DELETE FROM`/`UPDATE read_grant_readers` in the account-erasure transaction, so every erasure aborts once 253 has run; images before 1.12.2 also read it.
 **Nor does it take MiConnect back**: its step runs first and finds authentik NEWER than the old
 release's pin. Production's stable passes `--newer keep`, so it keeps it (`keep-newer`: a warning
 naming both versions, the `.env` line set to the running tag, the checks on the running version,
@@ -1527,6 +1527,8 @@ in a called workflow that field is the CALLER's event, so the reasoning is not m
 unanswerable.
 
 #### The Linux desktop build is SUSPENDED, not lost (2026-09-03)
+
+**Superseded for 1.12.6: `desktop.yml` is back, for all three desktop platforms** (a `workflow_call` library called by the `desktop` job of `release.yml`, nothing waiting for it) - [desktop-app](desktop-app.md). The history below stays because its guards are live.
 
 `appimage-release.yml` was deleted on the owner's decision - _"il n'y a actuellement aucune
 perspective de ce cote la"_. It worked: it built and attached a `.AppImage` to every release, and it
@@ -2941,7 +2943,7 @@ what is deliberately not:
 
 | Tree | Dependabot | What gates an update |
 | --- | --- | --- |
-| `frontend/src-tauri/gen/android` (Gradle: AGP in `buildSrc`, Firebase, AndroidX, the wrapper) | `gradle`, its own block | `compile-android-app` (a job of `ci.yml`, since 2026-10-30), which runs `:app:checkArm64DebugAarMetadata`, `:app:processArm64DebugMainManifest`, `:app:compileArm64DebugKotlin` and (since 2026-11-03) `:app:mergeArm64DebugResources`. It had no gate until then, so `ceiling_gate_for_ref` refused every update there and four bumps sat blocked; see below. |
+| `frontend/src-tauri/gen/android` (Gradle: AGP in `buildSrc`, Firebase, AndroidX, the wrapper) | `gradle`, its own block | `compile-android-app` (a job of `ci.yml`, since 2026-10-30), which runs `:app:checkArm64DebugAarMetadata`, `:app:processArm64DebugMainManifest`, `:app:compileArm64DebugKotlin`, (since 2026-11-03) `:app:mergeArm64DebugResources` and (since 2026-12-27) `:app:lintUniversalDebug` (Android lint, an error fails it; its `checkOnly` set skips the Gradle-script checks whose analyzer crashes on `.gradle.kts`, [mobile](frontend/mobile.md#android-lint-runs-in-ci-2026-12-27)). It had no gate until then, so `ceiling_gate_for_ref` refused every update there and four bumps sat blocked; see below. |
 | `frontend/src-tauri/android-tests` (the JVM test project) | `gradle`, its own block | `test-android`, which builds and runs it whenever it changes. With `gen/android` above, one of the two Gradle directories the ceiling lets through - an allowlist, so a new Gradle directory starts refused. |
 | `frontend/src-tauri/gen/apple` | **not declared** | The Podfile declares no pod, CocoaPods is not a Dependabot ecosystem, and the `swift` ecosystem reads `Package.swift` while Firebase is pinned in `project.pbxproj` + `Package.resolved` of an Xcode project. `firebase-ios-sdk` moves by hand. |
 | `infrastructure/authentik/compose.yml` | `docker-compose`, its own block | The ceiling's datastore arm, against **this file's** PostgreSQL major. |
@@ -3882,7 +3884,137 @@ opens nor closes anything** - an outage proves no recovery - and a refused issue
 each transition against a `gh` stub, and the deployed mode of `image-scan.sh` against a fake `trivy`.
 The scan exception re-check DATE of the backlog entry is not built: the allowlist retires an entry on
 evidence, never on a clock, and `image-scan-allowlist.test.mjs` refuses `expired_at` on purpose; the
-entry says so. Still owed: the server-only release kind, and the trigger from a finding to it.
+entry says so. The server-only release kind and the trigger from a finding to it are built
+([next section](#server-only-releases-vxyz-servern-2026-12-26-redesigned-2026-12-27)).
+
+### Server-only releases, `vX.Y.Z-server.N` (2026-12-26, redesigned 2026-12-27)
+
+**What it is.** A third release kind for ONE change: a digest bump of a third-party image (owner decision 16,
+[2026-11-19](decisions/owner-decisions-of-2026-11-19.md): the scan releases a digest bump by itself and
+"anything larger opens an issue"). **It does NOT build, does NOT render the environment, does NOT reset the
+deployment tree and does NOT run `deploy-environment.sh`.** It pulls and recreates exactly the compose services
+whose pin changed; the rendered `infrastructure/.env`, the application images (production's own `vX.Y.Z`
+tags) and every other service stay untouched. No store build, no version bump, no `store/whats-new.txt`, no
+release branch, no landing on `main`. The owner allowed the change to `release_kind()` and
+`release-preflight.sh` for this chantier. **A larger change is a stable**: the preflight refuses it, the scan
+opens an issue.
+
+**Why not rebuild and redeploy the estate (the two earlier designs).** Rebuilding from production's old tree
+with main's workflows fails three ways: the stamp of the web build embeds a clock and a sha, so the bundle can
+never equal the published hashes (and old stables carry no hashes asset); main's `serve-prod.yml` resets the
+host tree to the target and then runs the target's OLD `render-env.sh`, `env-manifest.tsv` and
+`deploy-environment.sh`, whose manifest asks for secrets main no longer passes, so the deploy fails with the
+tree moved and the containers not; and dev does not run production's compose file. Deploying only the changed
+third-party services removes all three at the root.
+
+**Scope: production's compose file, `image:` pins only.** The only file the auto path may touch is
+`infrastructure/docker-compose.prod.yml`. A Dockerfile `FROM` bump rebuilds code on a base dev never ran, another
+compose file (authentik, garage, edge, ...) has its own deploy, a workflow pin never reaches production: those
+are a stable (the scan opens the "a stable" issue).
+
+**It is NOT cut from an alpha.** Every alpha descends from the alpha-landing and changelog-landing commits of
+`main`, which are not pins, so a diff against production never passes. A server release is built on its OWN
+branch `server/vX.Y.Z-server.N`: it starts at `prod-released` and receives ONLY the pin commits of `main`,
+each `git cherry-pick -x`'d. **X.Y.Z is the LATEST STABLE.** The base is `prod-released` itself, not its
+parent (its parent would put the manifests back to the previous version).
+
+**How the hyphen rule holds.** The hyphen still means "not a stable": no store receives it. The exact shape
+`-server.<digits>` is carved out BEFORE the generic label, so `-alpha.N` reads as before and
+`bump-app-version.sh` never sees a server tag. `latest_prerelease_tag` skips server tags.
+
+**It is DISPATCHED, never published as a release, and runs main's scripts.** A `release` event runs the workflow
+files of the tagged commit (production's old ones). A `workflow_dispatch` runs `main`'s:
+`gh workflow run release.yml --ref main -f version=X.Y.Z-server.N -f target=<tip sha>`. `release.yml` refuses a
+server tag from a release event, from any ref but `refs/heads/main`, and without a 40-hex `target`. **The gates
+never execute the target's scripts**: the preflight job stays on main, checks the target out BESIDE it
+(`TREE_DIR`), and gates 6 (held migrations), 7 (advisories) and 8 (MiConnect's pin) read it by an explicit path
+and ref (`in_tree`, `TREE_REF`).
+
+**The gates.** 1, 6, 7, 8 as a stable's. **2, 3 and 4 are asked per cherry-picked source** (the branch has no CI
+run): the source is on `main`, `CI passed` is green on it, and dev serves it (`dev-deployed` contains it). 5
+(notes) and 9 (readings) are stable-only. `server_release_gate` also checks the number
+(`classify_server_release`), that the target is the TIP of `server/v<version>` and `ahead` of `prod-released`,
+that `prod-released` descends from the `vX.Y.Z` tag, that every commit is a `-x` pick, and that the diff is
+pin-only. **The `-x` line is free text, so the CONTENT is checked: production's file is not dev's file.** Each
+added `image:` line must be, byte for byte, in `infrastructure/docker-compose.dev.yml` at `dev-deployed`
+(`server_dev_file_for`, `server_pin_dev_verdict`), and main must still name the image. An image dev does not
+run at all (`prod-only`, like adminer) goes to the "a stable" issue, never the auto path; an image dev runs at
+another digest (`mismatch`) waits for dev.
+
+**What "pin-only" means.** The one compose file; no added, deleted, renamed or mode-changed file; every changed
+line is `image: ...@sha256:<64 hex>`; in a hunk each removed line equals its added line once the digest is a
+placeholder. A tag change, a digest in a comment, or another image name is "larger".
+
+**What runs.** The `bump` job is skipped for this kind, and with it every job that needs it (builds, stores,
+notes, web hashes, landing, dev): no App token is minted anywhere. `serve-prod-server` needs the preflight only
+and is a CALL of the estate library `serve-prod.yml` with `server_only: true` and the gate's `base_sha`: **only the
+estate workflows may name the deploy runner** (`no-self-hosted-ci.test.mjs`, #5339), so `release.yml` stays on
+hosted runners and the library's `deploy-server-pins` job runs (the stable's `deploy-to-server` is skipped by the
+same switch), in the library's own `cd-deploy` group. **Its checkout is sparse (`.github/scripts`
+only) with `persist-credentials: false`**: the job needs main's scripts and nothing else, and leaves no token in
+the clone.
+
+**The deploy acts on the base the gate judged, and re-proves it** (`server-release-deploy.sh`, main's copy).
+The gate writes the `prod-released` it read as the preflight output `prod_sha`; the deploy takes it as `--base`
+and refuses unless the host's own `prod-released` tag is that commit, unless the base is an ancestor of the
+target, and unless the base..target diff is still pin-only (the same classifier, run again). Compose texts are
+read from git (the host tree is never reset or written) and fed with `-f -`, always under the same project
+name, `--project-directory` and `--env-file`. **The resolved configs are compared**: `docker compose config
+--format json` of the old and new text, with every `image` deleted, must be identical; the services that
+changed and their images are read from that JSON, never from a text scan. Any other difference (a port, a
+volume, an environment key), a `build:`, an image without a digest, or an empty diff is a refusal BEFORE docker
+changes anything, and the refusal prints the differing PATHS only, never a value (the resolved config holds the
+environment's secrets and this log is public). The deploy needs `jq` on the host (authentik's `release-lib.sh`
+already does) and refuses cleanly, changing nothing, without it. **A host marker that is not the gate's base**
+refuses and prints the command that aligns it: a run that deployed and then failed to push its marker leaves the
+host tag ahead of GitHub's, cleared by `git fetch origin '+refs/tags/prod-released:refs/tags/prod-released'`.
+
+**Per service**: log, pull, **major-version guard** (the old and new image's `PG_MAJOR`, `REDIS_VERSION` or
+`*_MAJOR` env must be equal, else refuse: a major bump is a migration, hence a stable; **a datastore image that
+names no such variable (garage) is refused too**, the guard cannot prove it stays on its major, so its bump is a
+stable's), then `up -d --wait
+--no-deps` and a check with `docker inspect` that the container runs the expected reference AND image id.
+**PostgreSQL gets a dump first**, through the existing backup entry point (`pre_migration_backup`); a failed
+dump refuses the release; only the latest 3 `server-release-*` dumps are kept (the deploy prunes them; the backup
+lib's no-retention rule is about migration dumps and is untouched). After a recreate, postgres must answer a bounded `pg_isready` loop (attempts, not a
+sleep). Once a datastore (postgres, redis, garage) is recreated and healthy, the services that depend on it are
+restarted so no stale connection survives. **All replicas of a dependent restart at once, so a datastore bump is a
+short outage** (seconds), accepted for a pin bump; the post-checks wait it out.
+
+**Rollback is deterministic and ends in the same checks.** If a recreate or a check fails (or the job is
+cancelled: an INT/TERM trap runs the same path), every touched service is recreated from the BASE text (the old
+digests), in reverse order, and verified; **if a datastore was touched, its dependents are restarted AGAIN**, and
+the SAME post-check function then runs. The job fails loudly, and says "the estate is as it was" only when all of
+that passed; otherwise it prints `ROLLBACK DEGRADED` (services back, post-checks failing) or `THE ROLLBACK ALSO
+FAILED`. The marker has not moved. **The post-checks are one function** (`lib/estate-postchecks.sh`, used by the
+deploy and by its rollback): every critical service running (`Restarting` is fatal) and `/api/version` answering
+200 on the frontend port. `deploy-environment.sh` (the owner's file) keeps its own copy, and a test asserts the two
+keep the same exempt list, fatal states and probe.
+
+**The marker stays coherent.** Only after every check passes does `serve-prod-server` move `prod-released` to
+the target (as the stable's deploy does), **with the token in a one-shot `http.extraheader` carried by `GIT_CONFIG_*` in the
+push's environment (masked in the log), never in the URL or argv** (`serve-prod.yml`'s stable step the same). The target descends from the old marker, so: the next
+stable's gate 6 compares migrations from it (no migration in a pin-only diff) and its deploy resets the
+host tree to the alpha as always; the next server release builds its branch at the new marker, finds the
+earlier picks "already applied" (empty) and carries only new ones; `ahead` (gate 2) holds. `shipped` checks out
+`github.sha` for this kind and reads that marker.
+
+**The issue follows the release.** `server-issue` runs `server-release-issue.sh`: open issues are CLOSED when
+the release reaches production, and the issue of the tag is REOPENED (or opened) when it fails. The lookup is a
+search on the title, not a client-side scan of a long list.
+
+**The weekly trigger.** `scheduled.yml` `server-release` (needs `deployed-images`) runs
+`server-release-trigger.sh`. Due when the vulnerable digest is gone from `main`. Candidates are commits since
+`prod-released` that touch a pin file and are each pin-only (so the one compose file), contained in
+`dev-deployed` AND run by dev's file at that digest; bundled ones and prod-only images are reported (a stable),
+unserved ones skipped (a digest only they remove WAITS, no issue). It builds the branch in a temporary worktree
+(a conflicting pick is aborted and counted); a due digest still pinned in the result is a stable (ONE issue).
+Else it reuses last week's branch (same base and tree) or takes the next number, pushes the branch, and with
+`SERVER_RELEASE_AUTO_TRIGGER=true` dispatches. **The busy check sits right before the dispatch**: any queued
+or running `release.yml` run (an unreadable list counts) means no dispatch, a queued stable is never jumped,
+and the issue names the command. Tests: `server-release-trigger.test.sh`, `server-release-issue.test.sh`,
+`server-release-deploy.test.sh` (a docker stub that asserts the project flags: allowlist, refusals, base proof, config drift, dump, major guard, rollback),
+`release-preflight.test.sh` and `release-chain.test.sh`.
 
 ### A suppression is dead when the image moved, not when the feed forgot (2026-11-21)
 
@@ -4037,6 +4169,8 @@ reports neither `RUSTSEC-2026-0387` nor the `rsa` Marvin advisory (`RUSTSEC-2023
 no ignore at all; call-service keeps `-0387` on its webrtc dtls edge alone.
 
 `RUSTSEC-2026-0620` (curve25519-dalek, AVX-512 backend bug, 2026-11-29) turned all four trees red. The 5.0.0 copies (jsonwebtoken, webrtc) take the lockfile bump to 5.1.0. The 4.1.3 copy (ed25519-dalek 2 / x25519-dalek 2, in call-service, mls-wasm and src-tauri) has no fix and is ignored there: in 4.0.0-4.1.3 the backend is selected only on a nightly compiler, and every build uses stable (`rust-toolchain.toml` pins it for mls-wasm and src-tauri; the call-service Docker build copies only `apps/call-service`, so it uses the image's stable compiler, `rust:slim-bookworm`). call-service reaches 4.1.3 only through x25519-dalek (dtls), the x-only path the advisory says is unaffected. Lifted by ed25519-dalek / x25519-dalek on curve25519-dalek 5.
+
+`RUSTSEC-2026-0724` (zbus 5.19.0, a D-Bus message with an unknown header field cuts the program off the bus, 2026-12-26) turned src-tauri red. No 5.x fix exists; the copy comes in through tauri-plugin-opener 2.7.3 and, via notify-rust 4.18.2, tauri-plugin-notification 2.8.0. It is ignored in `frontend/src-tauri/.cargo/audit.toml`: Linux desktop only, and the bus is the user's own session bus, so the worst case is losing notifications and "reveal in file manager" until restart. Lifted by those two plugins on zbus 6.
 
 `RUSTSEC-2026-0441` (pin-utils, an "unmaintained" status warning only, 2026-11-09) is ignored in call-service on the same webrtc 0.17 edge (webrtc-util -> nix 0.26.4 -> pin-utils): no lockfile bump drops it, the webrtc 0.21 port does; re-examine by then or 2027-01-31.
 
@@ -4413,7 +4547,7 @@ follows the approval of its LAST commit, and a maintainer merges it with GitHub'
   added test rewriting a shared snapshot); a list of "safe" paths can never be complete, and a human who
   reads the diff is the only complete check.
 - **For the maintainer: approving means having read the tests and the scripts too**, because they run in
-  CI and later on our machines (the self-hosted runner tests `main` after the merge, and `scripts/`,
+  CI and later on our machines (`main` is tested after the merge, and `scripts/`,
   `tools/` and workflows run with the owner's reach). A fork's workflow changes need the owner's hand, as
   the owner's files always did.
 - **Withdrawing an approval on a fork**: dismiss the review (or request changes), THEN remove and add
@@ -4482,6 +4616,8 @@ is the tool that reads all four and records that it does not yet assert it.
 **What is gone.** `ci-runner.sh` (the router), `ci-box-load.sh` (the queue reader), `box-cleanup.sh` and their self-tests; the `runner` output of `changes`, the `runner` input of `code-analysis.yml`, the cleanup step of every routed job. Every job of `ci.yml` and `code-analysis.yml` now says `runs-on: ubuntu-24.04` literally.
 
 **What guards it.** `.github/scripts/tests/no-self-hosted-ci.test.mjs`: no job of `ci.yml`, `code-analysis.yml` or any other `workflow_call` library may name `canari-pve`, read `vars.CANARI_SELF_HOSTED` or run on a self-hosted label. The ONLY self-hosted runs-on left are the estate's deploy and monitor jobs (`serve-dev.yml`, `serve-prod.yml`, `scheduled.yml`), on the bare `self-hosted` label, a different machine and a different purpose ([Self-hosted runner](#self-hosted-runner)).
+
+**Leftovers removed (2026-12-29).** `apt-install.sh` lost its self-hosted branch (and its self-test cases), `build-mls-wasm` its apt fallback for a runner without clang, and three comments naming a self-hosted CI box were reworded. Every remaining `self-hosted` is the deploy and monitor runner.
 
 **Not reopened without a measurement.** A test box is worth having only if it SAVES wall-clock time against hosted on the same day's queue; the earlier numbers (2026-12-17, routed jobs starting in 2-135 s) held only while the boxes were idle.
 

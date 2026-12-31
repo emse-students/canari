@@ -23,7 +23,6 @@
   } from '$lib/calendar/feedEvents';
   import { localizedWeekdays, monthGridDays } from '$lib/calendar/monthGrid';
   import { isToday } from '$lib/utils/dates';
-  import { AGENDA_CELL_MIN_WIDTH } from '$lib/utils/viewport';
   import { Log } from '$lib/utils/Log';
   import Button from '$lib/components/ui/Button.svelte';
   import { eventKey } from '$lib/calendar/eventKey';
@@ -198,13 +197,6 @@
   const SCREEN_MIN_FONT = 12;
 
   /**
-   * THE GRID NEVER SQUEEZES BELOW SEVEN CELLS OF {@link AGENDA_CELL_MIN_WIDTH} (owner, 2026-12-18).
-   * The page makes room by moving the "A venir" column into a drawer; this floor is what keeps the
-   * poster's proportions on a width that has no more to give - the grid scrolls sideways instead.
-   */
-  const GRID_MIN_WIDTH = 7 * AGENDA_CELL_MIN_WIDTH;
-
-  /**
    * The two type-scale steps the fitter can land on once it may not go below 12px.
    *
    * Emitting the TOKEN rather than the number keeps this grid on the scale `app.css` defines: a
@@ -223,8 +215,14 @@
     ></div>
   </div>
 {:else}
-  <div class="overflow-x-auto rounded-2xl">
-    <div style="min-width:{GRID_MIN_WIDTH}px;">
+  <!-- THE GRID TAKES THE WIDTH IT IS GIVEN AND NEVER DEMANDS ONE. It had a floor of seven cells of
+       AGENDA_CELL_MIN_WIDTH and scrolled sideways under it, so at 1280px the column beside it
+       left less than the floor and the Sunday column was cut off. The columns are
+       `minmax(0, 1fr)` (Tailwind's `grid-cols-7`) and every cell clips its content, so any column
+       width down to the phone layout fits; AGENDA_COLUMN_MIN_WIDTH only decides where the
+       "A venir" column moves into a drawer, to keep the cells roomy. -->
+  <div class="overflow-hidden rounded-2xl" data-testid="month-grid-root">
+    <div>
       {#if showTitle}
         <!-- Month title band, taken from the export's header (`calendarExport.ts`: 88px tall, the brand
          face, centred). A sheet states the month it shows; leaving that to the navigation control

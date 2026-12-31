@@ -30,7 +30,7 @@ gateway relays socket payloads opaquely).
 | Reader | Who receives it | Where it goes |
 | --- | --- | --- |
 | invite preview `GET invites/:token` and `GET internal/channel-invites/:token` (SSR head of `/c/join/<token>`) | any signed-in holder of a token, and unfurlers through the SSR head | the name moves to the link's `#fragment` (decided, below) |
-| `listWorkspacesForUser`, `getWorkspaceBySlug`, the channel list (a MANAGE_WORKSPACE holder reads private salon names) | members | the sealed community state (step 5) |
+| `listWorkspacesForUser`, `getWorkspaceDetailById` (by community id; the by-slug read is gone), the channel list (a MANAGE_WORKSPACE holder reads private salon names) | members | the sealed community state (step 5) |
 | `channel.salon.joined`, `channel.updated`, `channel.member.removed` socket events (`workspaceName`, `workspaceSlug`, `channelName`) | members or a private salon's allow-list | carry ids only; the device names them from the sealed state |
 | `buildChannelPushTitle` (`"<community> - #<salon>"`), push `data` `workspaceName`/`channelName`, the silent `channel_read` push's title | Google and Apple, in clear, and the `push_envelopes` row | content-free push; the device composes the title |
 | `deleteWorkspace` compares the typed confirmation with the name | the admin, as a 400 | the device compares it before the call |

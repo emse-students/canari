@@ -376,3 +376,16 @@ describe('LydiaCredentialsService - the global admins are told when a check turn
     expect(notifications.createNotificationRows).not.toHaveBeenCalled();
   });
 });
+
+describe('LydiaCredentialsService - who the daily key check covers', () => {
+  it('asks for every Business holding a key, whatever its readiness or the cause that set it', async () => {
+    const query = jest.fn(async () => [{ vendorToken: 'vendor-admin-ready' }]);
+    const service = new LydiaCredentialsService({ query } as never, {} as never);
+    expect(await service.businessesToCheck()).toEqual(['vendor-admin-ready']);
+    const sql = String((query.mock.calls[0] as unknown[])[0]);
+    // The ONLY filter is "holds a key": a Business an admin marked ready is checked like any other,
+    // and one with no stored key (a historical account) cannot be checked, which the admin screen
+    // shows as `hasKey: false`.
+    expect(sql).toMatch(/\) h WHERE h\.sealed IS NOT NULL\s*$/);
+  });
+});

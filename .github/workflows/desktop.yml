@@ -1,0 +1,305 @@
+name: Desktop app (Windows, macOS, Linux)
+
+# CALLED BY `release.yml`, AND BY NOTHING ELSE - a library, never a fifth visible workflow
+# (docs/wiki/cicd.md). The desktop apps ship through GitHub releases, no store. The owner's decision
+# of 2026-11-27 was UNSIGNED; on 2026-12-30 he asked for signing where it costs nothing, OPT-IN BY
+# SECRET and never a silent fallback (`desktop-signing.sh`: a missing secret is a warning that names
+# it): macOS signed with a Developer ID Application certificate and notarized through the App Store
+# Connect API key the iOS build already holds, Windows signed by SignPath Foundation (stables only).
+# docs/wiki/desktop-app.md#signing. The Tauri UPDATER key (`TAURI_SIGNING_PRIVATE_KEY`) is another
+# thing: it signs the update files the in-app updater verifies, it is not a code-signing certificate.
+# docs/wiki/desktop-app.md#updates
+#
+# IT BUILDS AND UPLOADS ARTEFACTS, NOTHING ELSE: no job here can write to a release (`contents: read`).
+# ATTACHING is `release.yml`'s `desktop-attach` job, which waits for the estate the build points at
+# (dev for an alpha, production for a stable), so a public client never points at an estate that
+# did not take the version. No other job waits for the build, so a red desktop leg never delays
+# production and is re-run alone ("Re-run failed jobs"); only the shared `release` concurrency group
+# is held until the slowest leg ends. macOS is `optional` (owner, 2026-11-27: "Mac ca ne presse pas du
+# tout du tout"): a failure there is shown as a warning and does not fail the run.
+#
+# HAND-DISPATCHABLE AS A COMPILE CHECK, like `android.yml` and `ios.yml`: nothing native is compiled
+# on the Windows workstation. It attaches nothing, ever, and a dispatch may not claim to be a stable
+# unless it runs from `main`.
+on:
+  workflow_call:
+    inputs:
+      sha:
+        description: 'The exact commit to build - resolved ONCE by the caller'
+        required: true
+        type: string
+      version:
+        description: 'The version the bump wrote into the manifests'
+        required: true
+        type: string
+      prerelease:
+        description: 'The string "true" or "false", already read off the version by the caller'
+        required: true
+        type: string
+
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: 'Commit to build. Empty builds the branch this is dispatched from.'
+        required: false
+        default: ''
+        type: string
+      version:
+        description: 'Version to stamp. Only affects the artefact names on a compile check.'
+        required: false
+        default: '0.0.0-compilecheck'
+        type: string
+      prerelease:
+        description: 'The string "true" or "false". A compile check should stay "true".'
+        required: false
+        default: 'true'
+        type: string
+
+jobs:
+  build-desktop:
+    name: Desktop ${{ matrix.name }}
+    runs-on: ${{ matrix.runner }}
+    # Only the optional leg may fail without failing the run.
+    continue-on-error: ${{ matrix.optional }}
+    permissions:
+      contents: read
+    # THE ESTATE IS AN ENVIRONMENT, as for the phones: an alpha reads `BASE_URL` and `AUTHENTIK_*` from
+    # `development`, a stable from `production`. `format()` because `prerelease` is a STRING from
+    # `release.yml` and a BOOLEAN-looking value from a dispatch (docs/wiki/cicd.md). `deployment:
+    # false`: this job deploys nothing.
+    environment:
+      name: ${{ format('{0}', inputs.prerelease) == 'true' && 'development' || 'production' }}
+      deployment: false
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # AppImage and .deb on Linux. No .rpm: nobody asked, and it needs rpm tooling.
+          - name: Linux
+            runner: ubuntu-24.04
+            os: linux
+            bundles: appimage,deb
+            args: ''
+            optional: false
+          # NSIS only: the MSI (WiX) refuses a pre-release version string such as 1.12.4-alpha.1.
+          - name: Windows
+            runner: windows-2025
+            os: windows
+            bundles: nsis
+            args: ''
+            optional: false
+          # Both architectures in one universal bundle. Signed and notarized when the macOS secrets exist.
+          - name: macOS
+            runner: macos-15
+            os: macos
+            # `app` too: the updater's macOS file is the `.app.tar.gz`, made only when the app bundle is a target.
+            bundles: dmg,app
+            args: --target universal-apple-darwin
+            optional: true
+
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # An empty `sha` is the compile-check case: build the ref this was dispatched from.
+          ref: ${{ inputs.sha != '' && inputs.sha || github.ref }}
+          persist-credentials: false
+
+      # A HAND DISPATCH READS THE ESTATE ITS INPUT NAMES: `prerelease: false` would read the production
+      # environment's secrets from any branch. Only `main` (reviewed code) may do that.
+      - name: Refuse a production-estate dispatch off main
+        if: github.event_name == 'workflow_dispatch' && format('{0}', inputs.prerelease) != 'true' && github.ref != 'refs/heads/main'
+        run: |
+          echo "::error::a hand dispatch with prerelease=false reads the production environment; run it from main, or leave prerelease=true"
+          exit 1
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: ".bun-version"
+
+      - name: Cache Bun dependencies
+        uses: actions/cache@v6
+        with:
+          path: |
+            frontend/node_modules
+            ~/.bun/install/cache
+          key: ${{ runner.os }}-bun-${{ hashFiles('frontend/bun.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-bun-
+
+      - name: Install Rust Stable
+        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          toolchain: stable
+          targets: ${{ matrix.os == 'macos' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+
+      # The same list `ci.yml` installs to compile the crate, plus what a BUNDLE needs on top: the
+      # tray icon's appindicator is already in it, `patchelf` is what linuxdeploy (AppImage) calls.
+      - name: Install Tauri system dependencies (Linux)
+        if: matrix.os == 'linux'
+        run: |
+          bash .github/scripts/apt-install.sh libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libsoup-3.0-dev libjavascriptcoregtk-4.1-dev patchelf libssl-dev
+
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: |
+          bun install --frozen-lockfile
+          bunx svelte-kit sync
+
+      - name: Build MLS WASM
+        uses: ./.github/actions/build-mls-wasm
+
+      - name: Generate protobuf bindings
+        working-directory: frontend
+        run: bun run proto:gen
+
+      # AN ALPHA POINTS AT dev AND A STABLE AT PRODUCTION, asserted and not assumed: the binary bakes
+      # its origin in and cannot be re-pointed after a download. The logic lives in a script so a test
+      # can run it (`native-frontend-env.test.sh`).
+      - name: Create frontend .env
+        working-directory: frontend
+        env:
+          IS_PRERELEASE: ${{ format('{0}', inputs.prerelease) }}
+          APP_URL: ${{ secrets.BASE_URL }}
+          IDP_URL: ${{ secrets.AUTHENTIK_URL }}
+          IDP_CLIENT: ${{ secrets.AUTHENTIK_CLIENT_ID }}
+          NATIVE_CLIENT: Desktop
+        run: bash ../.github/scripts/native-frontend-env.sh .env
+
+      # THE UPDATER KEY PAIR IS ASSERTED BEFORE A RUNNER IS SPENT: the private half is a repository
+      # secret, the public half is `plugins.updater.pubkey`. Either missing fails the leg here and says
+      # which, rather than shipping an updater nobody can verify.
+      - name: Require the updater key pair
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          SIGNER_CMD: bun --cwd frontend tauri signer sign
+        run: bash .github/scripts/desktop-updater-preflight.sh frontend/src-tauri/tauri.conf.json
+
+      # macOS: SIGN AND NOTARIZE WHEN THE SECRETS EXIST, SAY SO LOUDLY WHEN THEY DO NOT. The script exports
+      # Tauri's own variable names through GITHUB_ENV only when the set is complete (the notarization
+      # key is the iOS build's App Store Connect API key); none = a warning naming each missing secret.
+      - name: Decide macOS signing and notarization
+        if: matrix.os == 'macos'
+        env:
+          MACOS_DEVID_CERTIFICATE_BASE64: ${{ secrets.MACOS_DEVID_CERTIFICATE_BASE64 }}
+          MACOS_DEVID_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_DEVID_CERTIFICATE_PASSWORD }}
+          MACOS_DEVID_SIGNING_IDENTITY: ${{ secrets.MACOS_DEVID_SIGNING_IDENTITY }}
+          APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          APP_STORE_CONNECT_API_KEY_P8: ${{ secrets.APP_STORE_CONNECT_API_KEY_P8 }}
+        run: bash .github/scripts/desktop-signing.sh macos
+
+      # Windows: decided BEFORE the build so a missing SignPath secret warns at the start of the run, not after 8 minutes of compiling.
+      - name: Decide Windows signing
+        id: signpath
+        if: matrix.os == 'windows'
+        env:
+          SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
+          SIGNPATH_ORGANIZATION_ID: ${{ secrets.SIGNPATH_ORGANIZATION_ID }}
+          IS_PRERELEASE: ${{ format('{0}', inputs.prerelease) }}
+        run: bash .github/scripts/desktop-signing.sh windows "$IS_PRERELEASE"
+
+      # NAMED BUNDLES, never `all`: a bundler that cannot run on this OS (rpm, msi, a pre-release
+      # version string) would fail a build whose other formats are fine. `tauri.updater.conf.json`
+      # turns the updater artefacts (and their signatures) on for this build only: the phones' builds
+      # never read it.
+      - name: Build the desktop bundles
+        working-directory: frontend
+        env:
+          BUNDLES: ${{ matrix.bundles }}
+          EXTRA_ARGS: ${{ matrix.args }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          # EXTRA_ARGS is empty or one trusted matrix flag pair: unquoted on purpose, to split.
+          # shellcheck disable=SC2086
+          bun tauri build --bundles "$BUNDLES" --config src-tauri/tauri.updater.conf.json $EXTRA_ARGS
+
+      # WINDOWS: A STABLE'S NSIS SETUP IS SIGNED BY SIGNPATH FOUNDATION WHEN ITS SECRETS EXIST (and the
+      # warning names them when they do not). The Authenticode signature changes the file's bytes, so
+      # the updater signature made by the build no longer matches: it is made AGAIN on the signed file.
+      - name: Stage the unsigned Windows setup
+        id: stage-setup
+        if: matrix.os == 'windows' && steps.signpath.outputs.enabled == 'true'
+        run: |
+          set -euo pipefail
+          setup=$(ls frontend/src-tauri/target/release/bundle/nsis/*-setup.exe | sed -n 1p)
+          echo "staging $setup"
+          mkdir -p signpath-in
+          cp "$setup" signpath-in/
+          echo "setup=$setup" >> "$GITHUB_OUTPUT"
+
+      - name: Upload the unsigned setup for SignPath
+        id: upload-unsigned
+        if: matrix.os == 'windows' && steps.signpath.outputs.enabled == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: signpath-unsigned-windows # not `desktop-*`: the attach job downloads that pattern
+          path: signpath-in/*
+          if-no-files-found: error
+
+      # `release-signing` needs an approver on SignPath's side, so the wait is long on purpose.
+      - name: Sign the Windows setup (SignPath Foundation)
+        if: matrix.os == 'windows' && steps.signpath.outputs.enabled == 'true'
+        uses: signpath/github-action-submit-signing-request@f6fab66967157cd0cb21458b70a4dcf0d0c273eb # v3.3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ secrets.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: canari
+          signing-policy-slug: release-signing
+          artifact-configuration-slug: windows-setup
+          github-artifact-id: ${{ steps.upload-unsigned.outputs.artifact-id }}
+          wait-for-completion-timeout-in-seconds: 7200
+          output-artifact-directory: signpath-out
+
+      - name: Put the signed setup back and sign it again for the updater
+        if: matrix.os == 'windows' && steps.signpath.outputs.enabled == 'true'
+        env:
+          SETUP: ${{ steps.stage-setup.outputs.setup }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        working-directory: frontend
+        run: |
+          set -euo pipefail
+          signed=$(ls ../signpath-out/*-setup.exe | sed -n 1p)
+          echo "signed setup: $signed -> ../$SETUP"
+          cp "$signed" "../$SETUP"
+          rm -f "../$SETUP.sig"
+          bun tauri signer sign "../$SETUP"
+          test -f "../$SETUP.sig" || { echo "::error::no updater signature after signing the signed setup"; exit 1; }
+
+      # THE FILE NAME NAMES THE PLATFORM, because three platforms attach to ONE release and Tauri's own
+      # names (`Canari_1.12.4_amd64.deb`, `Canari_1.12.4_x64-setup.exe`) do not say which is which for a
+      # reader, and carry the manifest's numeric core instead of the release's version.
+      - name: Collect the bundles under release names
+        id: collect
+        env:
+          VERSION: ${{ inputs.version }}
+          PLATFORM: ${{ matrix.os }}
+        run: |
+          set -euo pipefail
+          bundle_root=$(find frontend/src-tauri/target -type d -name bundle -path '*release*' | sed -n 1p)
+          if [ -z "$bundle_root" ]; then
+            echo "::error::no release bundle directory under frontend/src-tauri/target"
+            exit 1
+          fi
+          # Only the top level of each bundler directory is an installer (the AppImage bundler's own
+          # tools/ helper is not): the walk and its test are in the script.
+          bash .github/scripts/desktop-collect.sh "$bundle_root" desktop-out "$VERSION" "$PLATFORM"
+          # THE CHECKSUMS TRAVEL WITH THE INSTALLERS: an unsigned binary has no publisher to vouch for it,
+          # so the digest on the release page is the only thing a user can compare against.
+          if command -v sha256sum >/dev/null 2>&1; then SUM="sha256sum"; else SUM="shasum -a 256"; fi
+          (cd desktop-out && $SUM Canari_* > "SHA256SUMS_${PLATFORM}.txt")
+          ls -l desktop-out; cat "desktop-out/SHA256SUMS_${PLATFORM}.txt"
+
+      - name: Upload Artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: desktop-${{ matrix.os }}
+          path: desktop-out/*
+          if-no-files-found: error

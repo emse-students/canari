@@ -19,9 +19,13 @@ const GRANT = encodeInviteLinkGrant({
 });
 
 describe('communityInviteFragment', () => {
-  it('ships OFF: no build ignorant of the named form is handed a link it would join without a past', () => {
-    expect(COMMUNITY_INVITE_NAME_WRITER_ENABLED).toBe(false);
-    expect(communityInviteFragment(GRANT, 'Le BDE')).toBe(GRANT);
+  it('is ON by default since the 1.12.4 floor: every supported build reads the named form', () => {
+    expect(COMMUNITY_INVITE_NAME_WRITER_ENABLED).toBe(true);
+    expect(communityInviteFragment(GRANT, 'Le BDE')).toBe(`g=${GRANT}&name=Le+BDE`);
+  });
+
+  it('still writes the bare grant when the writer is passed off', () => {
+    expect(communityInviteFragment(GRANT, 'Le BDE', false)).toBe(GRANT);
   });
 
   it('writes the named form when the writer is on and a name is held', () => {

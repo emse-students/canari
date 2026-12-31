@@ -151,9 +151,10 @@ export class MessagingController {
 
   /**
    * A client's commit, handed to the gate as the fields the web client sends (`submitCommit`) and
-   * nothing else: {@link foregroundCommitBody}. A Welcome travels WITH a commit only on the
-   * background re-add (`POST mls/push/send-welcome-and-commit`); passed through here, a raw body
-   * would store one through a door nobody declared. Epoch-gated (`MessagingService.validateCommit`)
+   * nothing else: {@link foregroundCommitBody}. An Add of one device carries that device's
+   * Welcome (`welcome`), stored by the gate in the advance's own transaction exactly as the
+   * background re-add's (`POST mls/push/send-welcome-and-commit`) is; the route holds its target to
+   * the commit's `admits`. Epoch-gated (`MessagingService.validateCommit`)
    * and rate-limited per user.
    *
    * The limit sits on the route and not on the service because the background Welcome
@@ -808,12 +809,18 @@ export class MessagingController {
   }
 }
 
-/** What `POST /mls/commit` accepts: a commit, never the Welcome only the background re-add carries. */
-export type ForegroundCommitBody = Omit<ValidateCommitBody, 'welcome'>;
+/** What `POST /mls/commit` accepts: a commit, and the Welcome of the ONE device it adds. */
+export type ForegroundCommitBody = ValidateCommitBody;
 
 /**
  * The allowlist of `POST /mls/commit`: the fields `submitCommit` sends, copied by name. Anything
- * else in the request body - `welcome` first - never reaches the gate. An absent field stays absent.
+ * else in the request body never reaches the gate. An absent field stays absent.
+ *
+ * `welcome` is the Add's Welcome for the device it admits, stored by the gate in the advance's own
+ * transaction ({@link ValidateCommitBody.welcome}). It is passed only as `{ userId, deviceId,
+ * payload, ratchetTree }` and only for the device the commit's `admits` names - exactly one - so a
+ * Welcome can never be stored for a device the commit does not put in the tree. Anything else is a
+ * typed 400 here, before the gate: the committer built a request no honest client builds.
  */
 export function foregroundCommitBody(body: ForegroundCommitBody): ForegroundCommitBody {
   const out: ForegroundCommitBody = {
@@ -831,5 +838,40 @@ export function foregroundCommitBody(body: ForegroundCommitBody): ForegroundComm
   }
   if (body.removes !== undefined) out.removes = body.removes;
   if (body.afterDrain === true) out.afterDrain = true;
+  if (body.welcome !== undefined) out.welcome = foregroundWelcome(body);
   return out;
+}
+
+/** The `welcome` of a foreground commit, held to the one device its `admits` names (see above). */
+function foregroundWelcome(
+  body: ForegroundCommitBody
+): NonNullable<ForegroundCommitBody['welcome']> {
+  const welcome = body.welcome as Partial<NonNullable<ForegroundCommitBody['welcome']>> | null;
+  const refuse = (why: string): never => {
+    Logger.warn(
+      `[COMMIT] REJECT welcome_not_admitted group=${String(body.groupId)} - ${why}`,
+      'MessagingController'
+    );
+    throw new BadRequestException({
+      error: 'welcome_not_admitted',
+      message: 'a Welcome travels only with the commit that admits its one target device',
+    });
+  };
+  if (!welcome || typeof welcome !== 'object') return refuse('welcome is not an object');
+  const admits = body.admits;
+  if (!Array.isArray(admits) || admits.length !== 1) {
+    return refuse(
+      `it names ${Array.isArray(admits) ? admits.length : 'no'} admitted device(s), not one`
+    );
+  }
+  if (welcome.userId !== admits[0].userId || welcome.deviceId !== admits[0].deviceId) {
+    return refuse('its target is not the device the commit admits');
+  }
+  if (typeof welcome.payload !== 'string' || !welcome.payload) return refuse('no payload');
+  return {
+    userId: welcome.userId,
+    deviceId: welcome.deviceId,
+    payload: welcome.payload,
+    ...(typeof welcome.ratchetTree === 'string' ? { ratchetTree: welcome.ratchetTree } : {}),
+  };
 }

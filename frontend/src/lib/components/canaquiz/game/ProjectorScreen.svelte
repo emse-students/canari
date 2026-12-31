@@ -7,8 +7,15 @@
   import CanaCharacter from '../CanaCharacter.svelte';
   import AnswerShape from './AnswerShape.svelte';
   import Confetti from './Confetti.svelte';
+  import QuestionImage from './QuestionImage.svelte';
+  import PinStage from './PinStage.svelte';
   import { characterFor } from '$lib/canaquiz/gameCharacters';
+  import { averageText, scaleBars } from '$lib/canaquiz/scaleView';
   import { sliderBars } from '$lib/canaquiz/sliderView';
+  import { getLocale } from '$lib/paraglide/runtime';
+  import { cloudWords } from '$lib/canaquiz/wordCloud';
+  import ChoiceImage from './ChoiceImage.svelte';
+  import BrainstormProjector from './BrainstormProjector.svelte';
   import type { GameState, RankedPlayer } from '$lib/canaquiz/gameTypes';
   import {
     ANSWER_SHAPES,
@@ -208,6 +215,12 @@
   );
   const isOrdering = $derived(question?.kind === 'ordering');
   const isSlider = $derived(question?.kind === 'slider');
+  const isPin = $derived(question?.kind === 'pin' || question?.kind === 'drop_pin');
+  const isScale = $derived(question?.kind === 'scale');
+  /** Scale reveal: one bar per value, from the lowest. */
+  const scaleRows = $derived(
+    isScale ? scaleBars(game.reveal?.counts ?? [], question?.min ?? 0) : []
+  );
   /** Slider reveal: the answers as bars across the range, the ones inside the margin marked. */
   const sliderRows = $derived(
     isSlider && game.reveal && Array.isArray(game.reveal.correct)
@@ -232,6 +245,8 @@
       : []
   );
   const typedList = $derived(game.reveal?.typed ?? []);
+  /** Word cloud reveal: each word the players gave, sized by how often (the host hides one with a tap). */
+  const cloudList = $derived(cloudWords(typedList));
   const choices = $derived(question?.choices ?? []);
   const podium = $derived(podiumColumns(top));
   const podiumDelay = (place: 1 | 2 | 3): number => (place === 2 ? 900 : place === 1 ? 1700 : 100);
@@ -367,6 +382,17 @@
           <b>{rev ? 0 : seconds}</b>
         </div>
         <div class="pq">{question?.prompt ?? ''}</div>
+        {#if rev && isPin && game.reveal?.pins}
+          <PinStage
+            imageUrl={question?.imageUrl}
+            alt={question?.imageAlt}
+            area={game.reveal.area ?? null}
+            pins={game.reveal.pins}
+            large
+          />
+        {:else}
+          <QuestionImage imageUrl={question?.imageUrl} alt={question?.imageAlt} large />
+        {/if}
         <div class="cnt">
           <b>{answered}</b>{answered > 1
             ? m.canaquiz_game_answers_count()
@@ -399,6 +425,112 @@
           {/if}
         {:else}
           <div class="hint big">{m.canaquiz_game_typed_wait()}</div>
+        {/if}
+      {:else if question?.kind === 'open_answer'}
+        {#if rev}
+          {#if typedList.length > 0}
+            <div class="typedl openl">
+              {#each typedList as t, i (t.text)}
+                <span style="animation-delay:{i * 0.08}s">
+                  {#if onHideText}<Button
+                      variant="bare"
+                      class="pv-text-hide"
+                      title={m.canaquiz_game_hide_text()}
+                      onclick={() => {
+                        Log.d('CANAQUIZ', 'host hides an open answer');
+                        onHideText(t.text);
+                      }}
+                    >
+                      {t.text}
+                    </Button>{:else}{t.text}{/if}
+                </span>
+              {/each}
+            </div>
+          {/if}
+          <div class="hint">{m.canaquiz_game_hint_open()}</div>
+        {:else}
+          <div class="hint big">{m.canaquiz_game_open_wait()}</div>
+        {/if}
+      {:else if question?.kind === 'word_cloud'}
+        {#if rev}
+          {#if cloudList.length > 0}
+            <div class="typedl cloud">
+              {#each cloudList as w, i (w.text)}
+                <span data-size={w.size} style="animation-delay:{i * 0.05}s;font-size:{w.size}cqw">
+                  {#if onHideText}<Button
+                      variant="bare"
+                      class="pv-text-hide"
+                      title={m.canaquiz_game_hide_text()}
+                      onclick={() => {
+                        Log.d('CANAQUIZ', 'host hides a word of the cloud');
+                        onHideText(w.text);
+                      }}
+                    >
+                      {w.text}
+                    </Button>{:else}{w.text}{/if}
+                </span>
+              {/each}
+            </div>
+          {/if}
+          <div class="hint">{m.canaquiz_game_hint_cloud()}</div>
+        {:else}
+          <div class="hint big">{m.canaquiz_game_cloud_wait()}</div>
+        {/if}
+      {:else if question?.kind === 'brainstorm'}
+        <BrainstormProjector {game} reveal={rev} />
+      {:else if isScale}
+        {#if rev}
+          <div class="sliderbars scalebars">
+            {#each scaleRows as bar (bar.value)}
+              <i style="height:{Math.max(bar.pct, 4)}%" title={String(bar.count)}>
+                <b>{bar.count}</b>
+              </i>
+            {/each}
+          </div>
+          <div class="scalevals">
+            {#each scaleRows as bar (bar.value)}<span>{bar.value}</span>{/each}
+          </div>
+          <div class="scaleends">
+            <span>{question?.minLabel ?? ''}</span><span>{question?.maxLabel ?? ''}</span>
+          </div>
+          {#if game.reveal?.average !== undefined}
+            <div class="hint big">
+              {m.canaquiz_game_scale_average({
+                average: averageText(game.reveal.average, getLocale()),
+              })}
+            </div>
+          {/if}
+          {#if game.reveal?.nps}
+            <div class="hint">
+              {m.canaquiz_game_nps_score({ score: game.reveal.nps.score })}
+              · {m.canaquiz_game_nps_groups(game.reveal.nps)}
+            </div>
+          {/if}
+        {:else}
+          <div class="hint big">
+            {m.canaquiz_game_scale_wait({ min: question?.min ?? 0, max: question?.max ?? 0 })}
+          </div>
+        {/if}
+      {:else if isPin}
+        {#if rev}
+          <div class="hint big">
+            {#if question?.kind === 'pin'}
+              {m.canaquiz_pin_reveal({
+                inside: game.reveal?.counts?.[0] ?? 0,
+                outside: game.reveal?.counts?.[1] ?? 0,
+              })}
+            {:else}
+              {#if (game.reveal?.pins?.length ?? 0) === 1}
+                {m.canaquiz_pin_reveal_drop_one()}
+              {:else}
+                {m.canaquiz_pin_reveal_drop({ count: game.reveal?.pins?.length ?? 0 })}
+              {/if}
+            {/if}
+          </div>
+        {:else}
+          <div class="hint big">
+            {question?.kind === 'pin' ? m.canaquiz_pin_wait() : m.canaquiz_pin_wait_drop()}
+          </div>
         {/if}
       {:else if isSlider}
         {#if rev}
@@ -460,6 +592,7 @@
                 ></span>
               {/if}
               <AnswerShape index={i} />
+              <ChoiceImage imageUrl={question?.choiceImages?.[i]} alt={choice} large />
               <span>{choice}</span>
               {#if rev}
                 <span class="nb">
@@ -493,6 +626,7 @@
           {/each}
         </div>
         <h2>{question?.prompt ?? ''}</h2>
+        <QuestionImage imageUrl={question?.imageUrl} alt={question?.imageAlt} large />
         <p>{question?.body ?? ''}</p>
       </div>
     </div>
@@ -782,6 +916,39 @@
     background: var(--cq-ok);
     opacity: 1;
   }
+  .scalebars {
+    padding-top: 4cqw;
+  }
+  .scalebars i {
+    position: relative;
+    background: var(--cq-white);
+    opacity: 0.85;
+  }
+  .scalebars i b {
+    position: absolute;
+    top: -3cqw;
+    left: 0;
+    right: 0;
+    text-align: center;
+    font-size: 2cqw;
+    color: var(--cq-white);
+  }
+  .scalevals,
+  .scaleends {
+    display: flex;
+    gap: 1cqw;
+    padding: 0 2cqw;
+    font-size: 2cqw;
+    font-weight: 700;
+  }
+  .scalevals span {
+    flex: 1;
+    text-align: center;
+  }
+  .scaleends {
+    justify-content: space-between;
+    opacity: 0.85;
+  }
   .typedl {
     display: flex;
     flex-wrap: wrap;
@@ -795,6 +962,30 @@
     font-size: 2.3cqw;
     font-weight: 700;
     animation: cq-join 0.5s both;
+  }
+  /* The sizes and these paddings and gaps are what `cloudHeight` (wordCloud.ts) estimates: keep them equal. */
+  .typedl.cloud {
+    align-items: center;
+    gap: 1cqw 1.4cqw;
+  }
+  .typedl.cloud span {
+    line-height: 1.1;
+    padding: 0.3em 0.8em;
+  }
+  /* An open answer is a sentence, not a pill: a card per answer, two to a row, wrapped. */
+  .typedl.openl {
+    align-items: stretch;
+  }
+  .typedl.openl span {
+    flex: 1 1 40%;
+    max-width: 46%;
+    border-radius: 2cqw;
+    padding: 1cqw 1.6cqw;
+    font-size: 1.9cqw;
+    font-weight: 600;
+    line-height: 1.25;
+    overflow-wrap: anywhere;
+    text-align: start;
   }
   .typedl :global(.pv-text-hide) {
     cursor: pointer;

@@ -58,26 +58,39 @@ function opener() {
   return { sockets, pending, received, ends };
 }
 
+describe('mailRelayUrl with a ticket', () => {
+  it('carries the ticket and NOT the token, redacted in the log form', () => {
+    const { url, redacted } = mailRelayUrl('https://x.test', 'watch', 'abc123', 't k');
+    expect(url).toBe(
+      'https://x.test/api/mail/relay?ticket=t%20k&use=watch&cid=abc123'.replace('https', 'wss')
+    );
+    expect(url).not.toContain('access');
+    expect(redacted).toContain('ticket=***');
+    expect(redacted).not.toContain('t%20k');
+  });
+});
+
 describe('mailRelayUrl', () => {
-  it('turns the API base into the relay URL, and never logs the token', () => {
+  it('turns the API base into the relay URL, with no credential unless a ticket is given', () => {
     expect(mailRelayUrl('https://dev.example.test/')).toEqual({
       url: 'wss://dev.example.test/api/mail/relay',
       redacted: 'wss://dev.example.test/api/mail/relay',
     });
-    const withToken = mailRelayUrl('http://localhost:3000', 'a b');
-    expect(withToken.url).toBe('ws://localhost:3000/api/mail/relay?token=a%20b');
-    expect(withToken.redacted).toBe('ws://localhost:3000/api/mail/relay?token=***');
+    const withTicket = mailRelayUrl('http://localhost:3000', 'screen', undefined, 'a b');
+    expect(withTicket.url).toBe('ws://localhost:3000/api/mail/relay?ticket=a%20b');
+    expect(withTicket.redacted).toBe('ws://localhost:3000/api/mail/relay?ticket=***');
+    expect(withTicket.url).not.toContain('token=');
   });
 
   it("declares a watcher's connection on the upgrade, and a screen's not at all", () => {
-    expect(mailRelayUrl('https://dev.example.test', undefined, 'watch').url).toBe(
+    expect(mailRelayUrl('https://dev.example.test', 'watch').url).toBe(
       'wss://dev.example.test/api/mail/relay?use=watch'
     );
-    const watch = mailRelayUrl('https://dev.example.test', 't', 'watch');
-    expect(watch.url).toBe('wss://dev.example.test/api/mail/relay?token=t&use=watch');
-    expect(watch.redacted).toBe('wss://dev.example.test/api/mail/relay?token=***&use=watch');
-    expect(mailRelayUrl('https://dev.example.test', 't', 'screen').url).toBe(
-      'wss://dev.example.test/api/mail/relay?token=t'
+    const watch = mailRelayUrl('https://dev.example.test', 'watch', undefined, 't');
+    expect(watch.url).toBe('wss://dev.example.test/api/mail/relay?ticket=t&use=watch');
+    expect(watch.redacted).toBe('wss://dev.example.test/api/mail/relay?ticket=***&use=watch');
+    expect(mailRelayUrl('https://dev.example.test', 'screen', undefined, 't').url).toBe(
+      'wss://dev.example.test/api/mail/relay?ticket=t'
     );
   });
 });
@@ -87,10 +100,10 @@ describe('the socket tag', () => {
     const tag = newSocketTag();
     expect(tag).toMatch(/^[0-9a-f]{6}$/);
     expect(newSocketTag()).not.toBe(tag);
-    const { url, redacted } = mailRelayUrl('https://x.test', 't', 'watch', tag);
-    expect(url).toBe(`wss://x.test/api/mail/relay?token=t&use=watch&cid=${tag}`);
-    expect(redacted).toBe(`wss://x.test/api/mail/relay?token=***&use=watch&cid=${tag}`);
-    expect(mailRelayUrl('https://x.test', undefined, 'screen', tag).url).toBe(
+    const { url, redacted } = mailRelayUrl('https://x.test', 'watch', tag, 't');
+    expect(url).toBe(`wss://x.test/api/mail/relay?ticket=t&use=watch&cid=${tag}`);
+    expect(redacted).toBe(`wss://x.test/api/mail/relay?ticket=***&use=watch&cid=${tag}`);
+    expect(mailRelayUrl('https://x.test', 'screen', tag).url).toBe(
       `wss://x.test/api/mail/relay?cid=${tag}`
     );
   });

@@ -10,6 +10,7 @@ set -euo pipefail
 
 WASM_PACK_VERSION="${WASM_PACK_VERSION:-0.15.0}"
 INSTALL_DIR="${INSTALL_DIR:-$HOME/.cargo/bin}"
+exe=""
 
 if [ -f "$HOME/.cargo/env" ]; then
   # shellcheck disable=SC1091
@@ -36,6 +37,11 @@ case "$(uname -s)" in
       *) target="x86_64-apple-darwin" ;;
     esac
     ;;
+  MINGW*|MSYS*|CYGWIN*)
+    # Git Bash on a Windows runner (the desktop build): the prebuilt is an MSVC binary, `.exe`.
+    target="x86_64-pc-windows-msvc"
+    exe=".exe"
+    ;;
   *)
     echo "No prebuilt wasm-pack for $(uname -s)."
     echo "Install it by hand: cargo install wasm-pack --locked --version ${WASM_PACK_VERSION}"
@@ -61,6 +67,6 @@ curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 --connect-timeout 20 --m
 tar -xz -C "$tmp" -f "${tmp}/archive.tar.gz"
 
 mkdir -p "$INSTALL_DIR"
-install -m 0755 "${tmp}/${archive}/wasm-pack" "${INSTALL_DIR}/wasm-pack"
+install -m 0755 "${tmp}/${archive}/wasm-pack${exe}" "${INSTALL_DIR}/wasm-pack${exe}"
 
-echo "wasm-pack $("${INSTALL_DIR}/wasm-pack" --version | awk '{print $2}') installed in ${INSTALL_DIR}"
+echo "wasm-pack $("${INSTALL_DIR}/wasm-pack${exe}" --version | awk '{print $2}') installed in ${INSTALL_DIR}"

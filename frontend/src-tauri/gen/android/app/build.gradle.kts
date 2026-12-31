@@ -26,6 +26,9 @@ android {
         versionName = tauriProperties.getProperty("tauri.android.versionName", "1.0")
         // Empty in release: the mail bridge listens to the app's own origin only (`mailBridgeOrigins`).
         buildConfigField("String", "MAIL_DEV_HOST", "\"\"")
+        // MEASUREMENT BUILD ONLY (`CANARI_TURN_LEGACY=1`): the turn's size reports go through the old
+        // `canariTurn` JavaScript interface, to compare its medians with the message port's on one device.
+        buildConfigField("boolean", "TURN_LEGACY", if (providers.environmentVariable("CANARI_TURN_LEGACY").orNull == "1") "true" else "false")
     }
 
     signingConfigs {
@@ -92,7 +95,24 @@ android {
         // lint analyzer (KotlinScriptUClass / findFirCompiledSymbol) that is a bug
         // in the Android Gradle Plugin, not in our code.
         checkReleaseBuilds = false
-        abortOnError = false
+        // THE SAME CRASH HIT `lintUniversalDebug` (found 2026-10-20, reproduced 2026-12-27 on AGP 9.0.1):
+        // the frame under `UastGradleVisitor.visitBuildScript` is lint reading a `.gradle.kts` script,
+        // which it does for ANY enabled check whose scope includes Gradle files (disabling every
+        // GradleDetector id still crashed: other checks carry that scope). So lint runs a `checkOnly`
+        // set, chosen for what breaks on a device and NONE of which reads a build script. A check
+        // added here must be tried with `./gradlew :app:lintUniversalDebug` first; the dependency and
+        // plugin-version checks stay with Dependabot. An error fails the build (`compile-android-app`
+        // in ci.yml runs it), a warning is only reported.
+        abortOnError = true
+        checkOnly += setOf(
+            "NewApi", "InlinedApi", "MissingPermission", "ExportedReceiver", "ExportedService",
+            "UnsafeProtectedBroadcastReceiver", "UnspecifiedImmutableFlag", "MissingTranslation",
+            "ExtraTranslation", "StringFormatInvalid", "StringFormatCount", "WrongConstant", "Range",
+            "MissingClass", "ForegroundServiceType", "ScheduleExactAlarm", "SpecifyJobSchedulerIdRange",
+            "ExportedContentProvider", "UnsafeIntentLaunch", "SetJavaScriptEnabled", "AddJavascriptInterface",
+            "JavascriptInterface", "TrustAllX509TrustManager", "HardcodedDebugMode",
+            "MutableImplicitPendingIntent", "MissingSuperCall", "ProtectedPermissions",
+        )
     }
 }
 

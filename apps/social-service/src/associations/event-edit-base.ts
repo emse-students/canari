@@ -1,5 +1,6 @@
 import { ConflictException, Logger } from '@nestjs/common';
 import type { AssociationCalendarEvent } from './entities/association-calendar-event.entity';
+import { staleEventFields, type EventBaseFields } from './event-base-compare';
 
 const logger = new Logger('EventEditBase');
 
@@ -7,22 +8,7 @@ const logger = new Logger('EventEditBase');
 export const EVENT_EDIT_STALE = 'EVENT_EDIT_STALE';
 
 /** What an owed edit started from: only the fields it changes, as the form read them. */
-export interface EventEditBase {
-  title?: string;
-  description?: string | null;
-  startsAt?: string;
-  endsAt?: string | null;
-  kind?: string;
-}
-
-const MINUTE_MS = 60_000;
-
-/** An instant at the minute, the precision the form shows (seconds are not part of what was read). */
-function minute(value: Date | string | null | undefined): number | null {
-  if (value === null || value === undefined) return null;
-  const t = (value instanceof Date ? value : new Date(value)).getTime();
-  return Number.isNaN(t) ? null : Math.floor(t / MINUTE_MS);
-}
+export type EventEditBase = EventBaseFields;
 
 /**
  * AN OWED EVENT EDIT NEVER OVERWRITES A NEWER STATE. An edit made offline is sent at the reconnect,
@@ -45,22 +31,7 @@ export function assertEventEditBase(
   base: EventEditBase | undefined
 ): void {
   if (!base) return;
-  const stale: string[] = [];
-  if (base.title !== undefined && (ev.title ?? '').trim() !== base.title.trim())
-    stale.push('title');
-  if (
-    base.description !== undefined &&
-    (ev.description ?? '').trim() !== (base.description ?? '').trim()
-  ) {
-    stale.push('description');
-  }
-  if (base.startsAt !== undefined && minute(ev.startsAt) !== minute(base.startsAt)) {
-    stale.push('startsAt');
-  }
-  if (base.endsAt !== undefined && minute(ev.endsAt) !== minute(base.endsAt)) {
-    stale.push('endsAt');
-  }
-  if (base.kind !== undefined && ev.kind !== base.kind) stale.push('kind');
+  const stale = staleEventFields(ev, base);
   if (stale.length === 0) return;
   logger.warn(
     `[EDIT-OWED] event ${ev.id.slice(0, 8)} changed since the owed edit was written (${stale.join(',')})`

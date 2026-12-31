@@ -31,4 +31,22 @@ ignore = [
   # the lockfile. Lifted by an ed25519-dalek / x25519-dalek on curve25519-dalek 5; the retirement
   # step of code-analysis.yml fails when it is not reported.
   "RUSTSEC-2026-0620",
+  # zbus 5.19.0 (RUSTSEC-2026-0724, 2026-12-26), wants >=6.9.0: a D-Bus message with an unknown header
+  # field can cut the program off from the bus (denial of service, CVSS 5.5). No 5.x fix exists. The
+  # 5.19.0 copy comes in through tauri-plugin-opener 2.7.3 (zbus ^5.9, the newest) and, with
+  # notify-rust 4.18.2, tauri-plugin-notification 2.8.0 (notify-rust 4.19 moved to zbus 6, but the
+  # plugin pins the 4.18 line). Linux desktop only (target-gated), and the bus is the user's own
+  # session bus, a local trust boundary: the worst case is losing notifications and "reveal in file
+  # manager" until restart. Lifted by a tauri-plugin-opener / tauri-plugin-notification on zbus 6;
+  # the retirement step of code-analysis.yml fails when it is not reported.
+  "RUSTSEC-2026-0724",
+  # zbus (RUSTSEC-2026-0740) and zvariant (RUSTSEC-2026-0741), 2026-12-29: one D-Bus message can cut the
+  # program off from the bus or use up its memory. The 5.x copies are upgraded to the fixed 5.19.2 and
+  # 5.15.2; what is left is the 4.x copy (zbus 4.4.0, zvariant 4.2.0), which no 4.x release fixes. It
+  # comes in only through keyring 3.6.3 (secret-service), used by the vendored tauri-plugin-keystore on
+  # the Linux desktop build. Same local trust boundary as RUSTSEC-2026-0724: the user's own session bus;
+  # the worst case is the keystore call failing until restart. Lifted by a keyring on zbus 5; the
+  # retirement step of code-analysis.yml fails when it is not reported.
+  "RUSTSEC-2026-0740",
+  "RUSTSEC-2026-0741",
 ]

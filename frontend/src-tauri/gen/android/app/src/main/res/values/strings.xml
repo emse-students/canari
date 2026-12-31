@@ -1,6 +1,6 @@
 <resources>
-    <string name="app_name">Canari</string>
-    <string name="main_activity_title">Canari</string>
+    <string name="app_name" translatable="false">Canari</string>
+    <string name="main_activity_title" translatable="false">Canari</string>
 
     <!-- Notification channels, as Android lists them in the app's notification settings. The name
          is a heading and the description the line under it, so both are read by the user. -->
@@ -48,8 +48,6 @@
     <string name="notif_action_call_unmute">Réactiver le micro</string>
     <string name="notif_channel_mentions_name">Mentions Canari</string>
     <string name="notif_channel_mentions_desc">Messages qui te mentionnent (@)</string>
-    <string name="notif_channel_reactions_name">Réactions à tes messages</string>
-    <string name="notif_channel_reactions_desc">Quand quelqu\'un réagit à un message que tu as écrit</string>
 
     <!-- Background sync (MlsBackgroundWorker): the first pair says the sync gave up and needs the
          app opened, the second is the ongoing notification while it runs. -->
@@ -268,6 +266,8 @@
     <string name="notif_event_pending_body">« %1$s » doit être revalidé : ses dates ont changé</string>
     <string name="notif_event_pending_coorganiser_title">Événement à revalider</string>
     <string name="notif_event_pending_coorganiser_body">« %1$s » doit être revalidé : une association a accepté de co-organiser</string>
+    <string name="notif_event_pending_spaces_title">Événement à revalider</string>
+    <string name="notif_event_pending_spaces_body">Les espaces touchés par « %1$s » ont changé : il repasse en validation</string>
     <string name="notif_event_coorganiser_accepted_title">Co-organisation acceptée</string>
     <string name="notif_event_coorganiser_accepted_body">Une association a accepté de co-organiser « %1$s »</string>
 </resources>

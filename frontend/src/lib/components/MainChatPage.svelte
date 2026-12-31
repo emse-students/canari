@@ -130,7 +130,7 @@
     groupCallsAvailable,
     groupCallVideoAvailable,
   } from '$lib/utils/callsAvailability';
-  import { serverCallsMode, serverGroupCallsMode } from '$lib/stores/appVersionCheck.svelte';
+  import { serverCallsMode } from '$lib/stores/appVersionCheck.svelte';
   import type {
     AddMessageToChatOptions,
     ChatMessage,
@@ -673,6 +673,8 @@
       ) => channels.inviteMemberToChannel(channelId, memberId, roleName, channelsCtx()),
       onUpdateWorkspaceImage: (workspaceDbId: string, mediaId: string) =>
         void channels.updateCurrentWorkspaceImage(workspaceDbId, mediaId, channelsCtx()),
+      onRenameWorkspace: (workspaceDbId: string, name: string) =>
+        channels.renameCurrentWorkspace(workspaceDbId, name),
       onReorderCommunities: (newOrder: typeof channels.channelWorkspaces) =>
         void channels.reorderWorkspaces(newOrder, channelsCtx()),
       // Absent before the session: the rail's hold menu is not offered over a preview (F1).
@@ -1911,8 +1913,8 @@
 
   /**
    * The kind of conversation on screen, for its call buttons: a one-to-one DM calls whenever calls
-   * are open; a GROUP conversation calls only when the server runs group calls on the peer-to-peer
-   * mesh (WP-GC2, `serverGroupCallsMode`). A community channel has no call.
+   * are open; a GROUP conversation calls on the peer-to-peer mesh whenever calls are open (WP-GC2).
+   * A community channel has no call.
    */
   let selectedType = $derived(
     convs.selectedContact
@@ -1922,13 +1924,12 @@
   let canStartAudioCall = $derived(
     selectedType === 'direct'
       ? callsAvailable(serverCallsMode())
-      : selectedType === 'group' && groupCallsAvailable(serverCallsMode(), serverGroupCallsMode())
+      : selectedType === 'group' && groupCallsAvailable(serverCallsMode())
   );
   let canStartVideoCall = $derived(
     selectedType === 'direct'
       ? callVideoAvailable(serverCallsMode())
-      : selectedType === 'group' &&
-          groupCallVideoAvailable(serverCallsMode(), serverGroupCallsMode())
+      : selectedType === 'group' && groupCallVideoAvailable(serverCallsMode())
   );
 
   /** Starts a voice or video call in the conversation on screen: a DM, or a group (WP-GC2). */
@@ -2040,7 +2041,7 @@
           writePolicy={selectedChannelWritePolicy}
           sendError={convs.sendError}
           onGroupRename={(name) => void convs.handleRenameGroup(name, convCtx())}
-          onGroupSetImage={(mediaId) => void convs.handleSetGroupImage(mediaId, convCtx())}
+          onGroupSetImage={(picture) => void convs.handleSetGroupImage(picture, convCtx())}
           onGroupDelete={() => void convs.handleDeleteGroup(convCtx())}
           onDeleteSelfConversation={() => void convs.handleDeleteSelfConversation(convCtx())}
           onGroupDeleteLocally={() => void convs.handleDeleteGroupLocally(convCtx())}
@@ -2181,7 +2182,7 @@
             pendingInvites={convs.pendingGroupInvites}
             onClose={convs.closeSidePanel}
             onRename={(name) => void convs.handleRenameGroup(name, convCtx())}
-            onSetImage={(mediaId) => void convs.handleSetGroupImage(mediaId, convCtx())}
+            onSetImage={(picture) => void convs.handleSetGroupImage(picture, convCtx())}
             onRemoveMember={(memberId) => void convs.handleRemoveMember(memberId, convCtx())}
             onGroupDelete={() => void convs.handleDeleteGroup(convCtx())}
             onGroupLeave={() => void convs.handleLeaveGroup(convCtx())}

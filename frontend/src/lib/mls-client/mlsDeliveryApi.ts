@@ -1,4 +1,5 @@
 import type { SkippedDevice } from './skippedKeyPackage';
+import type { InlineWelcome } from './commitSubmission';
 import {
   assertOkMlsDeliveryResponse,
   deliveryKeepalivePost,
@@ -306,19 +307,6 @@ export class MalformedExclusionsError extends Error {
   constructor(detail: string) {
     super(`malformed exclusions answer: ${detail}`);
     this.name = 'MalformedExclusionsError';
-  }
-}
-
-/**
- * The delivery service answered the windows route WITHOUT a `withheld` field: it predates it
- * (2026-10-22). Typed so the one caller that has an older rule to keep - the receiver - can tell it
- * from a malformed answer, which fails closed everywhere. A store build runs ahead of production
- * for as long as both stores take a version, so this is an ordinary state, not a defect.
- */
-export class WithheldUnsupportedError extends Error {
-  constructor(readonly groupId: string) {
-    super(`the delivery service predates the withheld windows (group ${groupId.slice(0, 8)})`);
-    this.name = 'WithheldUnsupportedError';
   }
 }
 
@@ -1363,6 +1351,9 @@ export type MlsDeliveryApiOptions = {
  * All HTTP traffic to chat-delivery (`/api/mls/*`) shared by Web (WASM) and Tauri (native MLS).
  * Platform services keep WebSocket + crypto; they delegate delivery REST here.
  */
+/** The shape of a frame id the server accepts (`readSentMessageId`). */
+const SENT_MESSAGE_ID = /^[A-Za-z0-9_-]{1,128}$/;
+
 export class MlsDeliveryApi {
   readonly historyUrl: string;
   userId = 'unknown';
@@ -1387,12 +1378,6 @@ export class MlsDeliveryApi {
   } | null;
   /** Key-package 404 reasons this build did not know and has already warned about (once each). */
   private readonly unknownKeyPackageReasonsWarned = new Set<string>();
-  /**
-   * Whether the server this client talks to has no `GET .../revoked-leaves` (an older build): set
-   * once, by a `POST` that ANSWERED after the `GET` was a `404` - the proof that the route and not
-   * the group was missing - so the rest of the session asks the `POST` straight away.
-   */
-  private revokedLeavesGetMissing = false;
   /** Groups whose `GET .../revoked-leaves` answered `413` this session - said once each. */
   private readonly revokedLeavesTooLargeWarned = new Set<string>();
 
@@ -1510,9 +1495,13 @@ export class MlsDeliveryApi {
     );
   }
 
-  /** ACKs queue message ids with retry/backoff and sessionStorage persistence. */
-  async ackMessages(messageIds: string[]): Promise<void> {
-    await ackMessagesWithRetry(
+  /**
+   * ACKs queue message ids with retry/backoff and sessionStorage persistence.
+   *
+   * @returns the ids still owed after the attempt (persisted for retry), empty when all landed
+   */
+  async ackMessages(messageIds: string[]): Promise<string[]> {
+    return ackMessagesWithRetry(
       this.historyUrl,
       await this.auth({ 'Content-Type': 'application/json' }),
       { userId: this.userId, deviceId: this.deviceId, messageIds }
@@ -1958,7 +1947,12 @@ export class MlsDeliveryApi {
       if (typeof raw !== 'string' || raw.length === 0) {
         return { kind: 'unanswered', detail: 'a 404 with no reason in it' };
       }
-      if (raw === 'revoked' || raw === 'unregistered' || raw === 'expired') {
+      if (
+        raw === 'revoked' ||
+        raw === 'unregistered' ||
+        raw === 'expired' ||
+        raw === 'lacks_conversation_kind'
+      ) {
         return { kind: 'none', reason: raw };
       }
       const shown = sanitizeForLog(raw.slice(0, 40));
@@ -2407,6 +2401,11 @@ export class MlsDeliveryApi {
    * baseline ({@link getGroupRosterAtGeneration}): the gate orders every Decline and removal of the
    * people this Add admits against it, so one made after the member decided holds and one made
    * before does not. Only the Add of a member's invitation has one.
+   *
+   * `welcome` is the Welcome of the ONE device the commit adds, with the tree of the epoch the commit
+   * creates ({@link InlineWelcome}): the server holds its target to the Welcome's bar before the
+   * epoch moves and stores it in the transaction that advances it, so an accepted Add always has its
+   * Welcome queued. The Welcome's own request after the accept then finds that row and answers the same.
    */
   async submitCommit(
     groupId: string,
@@ -2417,7 +2416,8 @@ export class MlsDeliveryApi {
     admits?: Array<{ userId: string; deviceId: string }>,
     removes?: CommitRemoval[],
     invitationSeatGeneration?: number,
-    afterDrain?: boolean
+    afterDrain?: boolean,
+    welcome?: InlineWelcome
   ): Promise<{
     accepted: boolean;
     reason?: string;
@@ -2466,6 +2466,7 @@ export class MlsDeliveryApi {
               ...(removes?.length ? { removes } : {}),
               ...(invitationSeatGeneration !== undefined ? { invitationSeatGeneration } : {}),
               ...(afterDrain ? { afterDrain: true } : {}),
+              ...(welcome ? { welcome } : {}),
             },
             'submitCommit'
           )
@@ -3000,9 +3001,19 @@ export class MlsDeliveryApi {
   async postApplicationMessage(
     groupId: string,
     protoBase64: string,
-    delivery: FrameDelivery = DELIVERY.visible
+    delivery: FrameDelivery = DELIVERY.visible,
+    messageId?: string
   ): Promise<number | null> {
     const headers = await this.auth({ 'Content-Type': 'application/json' });
+    // THE ID THE SENDER NAMES THE FRAME BY, so the server keeps a receipt of it (`dm_sent_frame_receipt`):
+    // a resend of the id is stored once, and a group picture statement is dated by the receipt of its
+    // frame. Only an id of the shape the server accepts is named (anything else would be a 400).
+    const named = messageId && SENT_MESSAGE_ID.test(messageId) ? messageId : undefined;
+    if (messageId && !named) {
+      console.warn(
+        `[DELIVERY] a frame id of ${messageId.length} chars is not the shape the server names a receipt by - sent unnamed`
+      );
+    }
     let res: Response;
     try {
       // UNDER A DEADLINE (WP-OFF-5, class `write`): a POST that never answers used to hold the whole
@@ -3021,6 +3032,7 @@ export class MlsDeliveryApi {
             senderDeviceId: this.deviceId,
             groupId,
             proto: protoBase64,
+            ...(named ? { messageId: named } : {}),
             silent: delivery.silent,
             durable: delivery.durable,
             // Only when addressed: an absent field is "the whole group", which every older server
@@ -3284,11 +3296,19 @@ export class MlsDeliveryApi {
    * Sets or clears (mediaId=null) the group's avatar on the server. Throws on non-2xx, and
    * `NotFromApiError` on a 2xx that is not the API's (`{ status: 'updated', imageMediaId }`).
    */
-  async setGroupImage(groupId: string, mediaId: string | null): Promise<void> {
+  async setGroupImage(
+    groupId: string,
+    mediaId: string | null,
+    options?: { sealed?: boolean; frame?: string }
+  ): Promise<void> {
     const res = await this.f(`${this.historyUrl}/api/mls/groups/${groupId}/image`, {
       method: 'PATCH',
       headers: await this.auth({ 'Content-Type': 'application/json' }),
-      body: JSON.stringify({ mediaId }),
+      body: JSON.stringify({
+        mediaId,
+        ...(options?.sealed && mediaId !== null ? { sealed: true } : {}),
+        ...(options?.frame !== undefined ? { frame: options.frame } : {}),
+      }),
     });
     if (!res.ok) throw await refusalFromResponse(res, 'setGroupImage failed');
     assertAnsweredByApi(res, `PATCH /api/mls/groups/image (group ${groupId.slice(0, 8)})`);
@@ -3475,33 +3495,23 @@ export class MlsDeliveryApi {
    * from everyone. Asked with the same `forUserId` as {@link getGroupExclusions}, both cost one read.
    */
   async getGroupWithheld(groupId: string, forUserId?: string): Promise<GroupExclusions> {
-    // PARSED HERE AND NOWHERE ELSE: a server that predates the field answers no `withheld`, and that
-    // must fail this read alone. Parsed in the shared read, it failed `getGroupExclusions` too, so
-    // every history answer and every received bundle stopped for as long as a store build is ahead
-    // of production.
+    // PARSED HERE AND NOWHERE ELSE, so an answer with no `withheld` fails this read alone and not
+    // `getGroupExclusions`, which shares the request. Typed, and closed everywhere: no caller
+    // reads "nothing withheld" from a missing field.
     const { withheld } = await this.readGroupWindows(groupId, forUserId);
-    if (withheld === undefined) throw new WithheldUnsupportedError(groupId);
+    if (withheld === undefined) throw new MalformedExclusionsError('no withheld field');
     return parseGroupExclusions(withheld);
   }
 
   /**
-   * Whether this server routes an addressed history answer on a conversation (step A,
-   * docs/wiki/protocols/history-answer-addressing.md): `addressedAnswers: true` on the same read.
-   * A server that predates it answers without the field, which is `false` here, never a failure.
-   */
-  async getAddressedAnswersSupported(groupId: string, forUserId?: string): Promise<boolean> {
-    return (await this.readGroupWindows(groupId, forUserId)).addressedAnswers;
-  }
-
-  /**
-   * The one read behind {@link getGroupExclusions}, {@link getGroupWithheld} and
-   * {@link getAddressedAnswersSupported}, failures classified at the throw. `withheld` is handed on
+   * The one read behind {@link getGroupExclusions} and {@link getGroupWithheld}, failures
+   * classified at the throw. `withheld` is handed on
    * UNPARSED - see {@link getGroupWithheld}.
    */
   private readGroupWindows(
     groupId: string,
     forUserId?: string
-  ): Promise<{ exclusions: GroupExclusions; withheld: unknown; addressedAnswers: boolean }> {
+  ): Promise<{ exclusions: GroupExclusions; withheld: unknown }> {
     const forQuery = forUserId ? `?for=${encodeURIComponent(forUserId)}` : '';
     return this.joinInFlight(`exclusions:${groupId}${forQuery}`, async () => {
       const res = await this.f(
@@ -3527,12 +3537,10 @@ export class MlsDeliveryApi {
       const body = (await res.json()) as {
         exclusions?: unknown;
         withheld?: unknown;
-        addressedAnswers?: unknown;
       };
       return {
         exclusions: parseGroupExclusions(body?.exclusions),
         withheld: body?.withheld,
-        addressedAnswers: body?.addressedAnswers === true,
       };
     });
   }
@@ -3551,9 +3559,7 @@ export class MlsDeliveryApi {
    * only, so the ordinary pass, whose leaves all have rows, sends no `POST` at all. GET plus POST of
    * the remainder answers exactly what the `POST` of the whole tree answered.
    *
-   * The whole tree goes by `POST` when the `GET` is absent (`404`, an older server - then for the
-   * session) or refuses a group too large to list (`413`). A `404` from an old instance during a
-   * rolling deploy also switches the session to the `POST`: still correct, it costs bandwidth only.
+   * The whole tree goes by `POST` when the `GET` refuses a group too large to list (`413`).
    *
    * THROWS on any answer that is not one (a refusal, a transport failure): the caller then removes
    * nobody, and an unanswered question must not reach it looking like "none revoked". AN ALLOWLIST:
@@ -3566,17 +3572,7 @@ export class MlsDeliveryApi {
    */
   async fetchRevokedLeaves(groupId: string, identities: string[]): Promise<string[]> {
     if (identities.length === 0) return [];
-    if (this.revokedLeavesGetMissing) return this.postRevokedLeaves(groupId, identities);
     const listed = await this.listRevokedDevices(groupId);
-    if (listed === 'route-missing') {
-      const revoked = await this.postRevokedLeaves(groupId, identities);
-      // The POST ANSWERED after the GET's 404: the route, not the group, is what is missing.
-      this.revokedLeavesGetMissing = true;
-      console.warn(
-        '[LEGACY] revoked-leaves: the server has no GET - the tree is sent in a POST body (older server)'
-      );
-      return revoked;
-    }
     if (listed === 'too-large') return this.postRevokedLeaves(groupId, identities);
 
     // THE INTERSECTION IS HERE: only a leaf this call SENT can come back.
@@ -3600,26 +3596,18 @@ export class MlsDeliveryApi {
 
   /**
    * `GET .../revoked-leaves`: the group's device keys (`held`) and the revoked devices it names
-   * (`revoked`), both as canonical identities; `'route-missing'` on a `404` (an older server, see
-   * {@link revokedLeavesGetMissing}), `'too-large'` on a `413` (a group past the server's list bound,
+   * (`revoked`), both as canonical identities; `'too-large'` on a `413` (a group past the server's list bound,
    * said once per group). THROWS on any other answer that is not one, like the POST.
    */
   private async listRevokedDevices(
     groupId: string
-  ): Promise<{ revoked: Set<string>; held: Set<string> } | 'route-missing' | 'too-large'> {
+  ): Promise<{ revoked: Set<string>; held: Set<string> } | 'too-large'> {
     const res = await this.trackedFetch(
       this.f,
       `${this.historyUrl}/api/mls/groups/${encodeURIComponent(groupId)}/revoked-leaves`,
       { method: 'GET', headers: await this.auth() },
       { requestClass: 'read' }
     );
-    if (res.status === 404) {
-      // The guard answers a non-member 403 NOT_A_MEMBER, never 404: a 404 here is the ROUTE missing.
-      console.debug(
-        `[MLS] revoked-leaves GET answered 404 for ${groupId.slice(0, 8)}... - older server, asking the POST`
-      );
-      return 'route-missing';
-    }
     if (res.status === 413) {
       // An answer, not a failure: the group has more rows than the server lists. Asked by POST.
       if (!this.revokedLeavesTooLargeWarned.has(groupId)) {
@@ -3672,8 +3660,7 @@ export class MlsDeliveryApi {
   /**
    * `POST .../revoked-leaves`: the question asked with the leaves in the body,
    * `REVOKED_LEAVES_MAX_IDENTITIES` per request - for the leaves the `GET` does not cover, for a
-   * group the `GET` refuses as too large, and (LEGACY SHIM, docs/wiki/legacy-compatibility.md, "The
-   * revoked-leaves read by `POST`") for the whole tree when the server has no `GET`.
+   * group the `GET` refuses as too large.
    */
   private async postRevokedLeaves(groupId: string, identities: string[]): Promise<string[]> {
     const revoked: string[] = [];

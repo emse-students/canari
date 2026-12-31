@@ -211,7 +211,7 @@ switches still silence it in one gesture. Principle 1 is untouched: the push car
      (`booking_cancelled`, `_withdrawn`, `_added`, `_reminder`, `_changed`, `_removed`), and the
      moderation, organiser and payment workflow (`repost_proposed`, `coorganise_proposed`,
      `event_proposed`, `event_validated`, `event_rejected`, `event_updated`, `event_deleted`,
-     `event_pending`, `event_pending_coorganiser`, `event_coorganiser_accepted`, `profile_correction_applied`,
+     `event_pending`, `event_pending_coorganiser`, `event_pending_spaces`, `event_coorganiser_accepted`, `profile_correction_applied`,
      `profile_correction_refused`, `alumni_merge_done`, `repost_personal_requested`, `repost_personal_accepted`,
      `repost_personal_refused`, `live_cut`, `live_suspended`, `live_withdrawn`, `live_reinstated`,
      `form_paid_over_capacity`, `lydia_payments_active`, `lydia_payments_paused`,
@@ -893,7 +893,7 @@ Built 2026-11-09 to decision 8 and L13. The server is `posts/suggested-posts.ts`
   3; best first (then newest), at most 10 per read.
 - **Placed by the SERVER since 1.6.9** (owner, 2026-11-10): the suggestions of PEOPLE
   (`suggestedPostIds(..., { peopleOnly: true })`) are merged into Pour toi's ranked window by the same
-  score as the followed posts, in their own band after the followed posts under 48 h, with no quota,
+  score as the followed posts, in their own band after the followed posts not yet seen (48 h without a seen-up-to date), with no quota,
   served with `feedSuggested` ([posts](frontend/modules/posts.md#pour-toi---the-ranked-tab-owner-2026-11-10)).
   The client's `placeSuggestedPosts` and its per-reader read are DELETED, and so is Campus's slot.
   Marked "Suggestion" as plain small muted text on the post header's meta line
@@ -1233,8 +1233,9 @@ server.** The accepted limit: a post seen on another device is not recognised th
     the `removeDeliveredNotificationsWithIdentifiers` of
     [social-service](services/social-service.md). **Dropping the push outright needs the filtering
     entitlement** (`com.apple.developer.usernotifications.filtering`, which lets the extension return no
-    content); **requested 2026-11-30 by the Account Holder, awaiting Apple** - when granted: add the
-    entitlement to the NSE, then drop the blank-row cleanup path (the stamp and the cleanup go).
+    content); **requested 2026-11-30 by the Account Holder, REFUSED by Apple (owner, 2026-12-31)**: a closed known
+    limit, on iOS a campus trend already displayed is still shown (as the blank row, then removed), and
+    nothing is requested again ([decision](decisions/2026-12-31/apple-refused-the-notification-filtering-entitlement.md)).
     `canari_push.mm` (the app-side twin that re-posts a background push) returns before it posts.
 - **The push names its post in its DATA** (`pushData: { postId }` in `announceCampusTrend`): `pushNotice`
   writes no row and reads no `postId` of its own, so until 1.8.3-alpha.1 the `postId` spread in beside the
@@ -1867,7 +1868,7 @@ AND copies rows into it ships TWO files: the `CREATE TABLE` (plain) and the copy
 | `posts."trendAnnouncedAt"` | WP-10 | no | `ADD COLUMN`, no backfill |
 | `posts."trendEngagedSeen"`, `post_engagement_notices."trendDay"` and its partial unique index (161) | WP-10 reshape, 2026-11-10 | no | `ADD COLUMN` (NULL for existing rows), `SET DEFAULT`, `CREATE UNIQUE INDEX` on a column every existing row has NULL in |
 | `campus_trend_weeks` (163) | the quieter batch, 2026-11-10 | no | `CREATE TABLE` |
-| drop of `association_push_mutes` | after WP-3 has served one stable and the floor passed it | **yes** (a `DROP`) | destructive |
+| drop of `association_push_mutes` | stage one (no code names it) built 2026-12-29; the drop itself the release after | **yes** (a `DROP`) | destructive |
 | drop of `form_reminders` | after WP-4 has served one stable | **yes** (a `DROP`) | destructive; it must also `DROP FUNCTION canari_form_reminder_to_opening()` and unmap `FormReminder` |
 
 **Approval.** Each held file is approved by the owner or by the lead under the 2026-11-03 delegation

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { ShieldAlert, Tag, User } from '@lucide/svelte';
+  import { ScrollText, ShieldAlert, Tag, User } from '@lucide/svelte';
   import Avatar from '$lib/components/shared/Avatar.svelte';
   import ProfileLink from '$lib/components/shared/ProfileLink.svelte';
   import UserName from '$lib/components/shared/UserName.svelte';
@@ -9,6 +9,7 @@
   import { membersByFamilyName } from '$lib/utils/users/memberOrder.svelte';
   import { communityNicknameScope } from '$lib/utils/users/conversationNicknames.svelte';
   import NicknamesPanel from './NicknamesPanel.svelte';
+  import CommunityModerationJournal from './CommunityModerationJournal.svelte';
   import Button from '$lib/components/ui/Button.svelte';
 
   interface Props {
@@ -34,6 +35,8 @@
   // ── "Modifier les pseudos" ───────────────────────────────────────────────────
   // A community's nicknames are the COMMUNITY's, so the screen lists its members, not this salon's.
   let showNicknames = $state(false);
+  /** The community's own moderation journal: offered to its moderators only. */
+  let showJournal = $state(false);
   let communityMembers = $state<string[]>([]);
 
   async function openNicknames() {
@@ -118,6 +121,17 @@
       {m.chat_nicknames_open_button()}
     </Button>
   {/if}
+  {#if workspaceId && canModerate}
+    <Button
+      variant="secondary"
+      class="w-full justify-start"
+      data-open-community-journal
+      onclick={() => (showJournal = true)}
+    >
+      <ScrollText size={16} />
+      {m.community_journal_open_button()}
+    </Button>
+  {/if}
 
   <!-- Admins & Moderators section. -->
   {#if admins.length > 0}
@@ -188,6 +202,14 @@
     </div>
   {/if}
 </div>
+
+{#if workspaceId && canModerate}
+  <CommunityModerationJournal
+    open={showJournal}
+    {workspaceId}
+    onClose={() => (showJournal = false)}
+  />
+{/if}
 
 {#if workspaceId && currentUserId}
   <NicknamesPanel

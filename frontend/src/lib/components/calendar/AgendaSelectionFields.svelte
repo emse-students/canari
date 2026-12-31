@@ -28,7 +28,7 @@
   let { selection, reader, onChange }: Props = $props();
 
   const campusOptions = $derived(campusSelectOptions(reader));
-  const formationOptions = $derived(formationSelectOptions(reader));
+  const formationOptions = $derived(formationSelectOptions(reader, selection.campus));
   const triggerClass =
     'border-cn-border text-text-main flex w-full items-center justify-between gap-2 rounded-xl border bg-(--cn-surface) px-3 py-2 text-left text-sm font-medium';
 </script>
@@ -42,7 +42,14 @@
         options={campusOptions}
         label={m.calendar_selection_campus()}
         {triggerClass}
-        onValueChange={(v) => onChange({ ...selection, campus: v as Campus | '' })}
+        onValueChange={(v) => {
+          // A formation that is not a couple of the new campus is dropped, never kept as a stray pair.
+          const next = v as Campus | '';
+          const kept = formationSelectOptions(reader, next).some(
+            (o) => o.value === selection.formation
+          );
+          onChange({ campus: next, formation: kept ? selection.formation : '' });
+        }}
       />
     </div>
     <div class="space-y-1">

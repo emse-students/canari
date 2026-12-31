@@ -91,6 +91,19 @@ export const CALLS_ENABLED = CALLS_COMPILED || deployEnvironment() === 'developm
 export const CALLS_VIDEO_ENABLED = CALLS_ENABLED;
 
 /**
+ * The web app's offer of the desktop client: one line in the Menu and a block in Settings, on a wide
+ * screen, in a browser only (`desktop/desktopInstaller.ts`).
+ *
+ * **OFF** (owner, 2026-12-30: the offer waits "apres le stable du 9/01"): the desktop updater is
+ * first read end to end at 1.12.6 (an installed stable taking the next stable by itself), and a client
+ * offered to everyone before that would be one nobody has seen update. **Turn it on** with a one-line
+ * commit once that reading passes AND the stable release carries the version-less installer aliases
+ * (`desktop-stable-aliases.sh`); the lead flips it. Entry:
+ * docs/wiki/backlog.d/a-desktop-app-for-windows-macos-and-linux.md.
+ */
+export const DESKTOP_APP_PROMO_COMPILED = false;
+
+/**
  * Lives, client side - ONE switch for both halves of WP-L5: watching (the LIVE card at the top of
  * the feed, the full-screen viewer) and broadcasting (the composer's "Live" chip, the pre-live and
  * broadcast screens) - `components/live/`, `lib/live/`.
@@ -114,8 +127,8 @@ export const LIVE_ENABLED = true;
  * registration; owner, 2026-11-02; docs/wiki/backlog.d/push-payloads-content-free-push.md). Sent as
  * `wakeVersion` in every push registration (and `wake: true` beside it for a server that predates
  * versions), and the server writes `push_token.wakeVersion` from it - the ONLY lock since
- * 2026-12-24 (the estate's `push_mode` switch is gone), so a platform declared `0` keeps the full
- * push. Versions are cumulative, as the server reads them (`push-mode.ts`): `1` takes an MLS
+ * 2026-12-24 (the estate's `push_mode` switch is gone), so a platform declared `0` is sent no
+ * push at all. Versions are cumulative, as the server reads them (`push-mode.ts`): `1` takes an MLS
  * frame as a wake (`queuedMessageId`), `2` also takes an envelope (`envelopeId`: the `sendPushToUser`
  * pushes and the welcome request).
  *
@@ -163,16 +176,12 @@ export const SHARED_WORKER_MLS_COMPILED = false;
  * runs on the device after the user's consent (`lib/transcription/`, owner decision of 2026-12-16 -
  * on the device only, never a server, never the browser's Web Speech API).
  *
- * **OFF**, and the model kit is SHIPPED DARK on purpose: the pipeline already stages it into the nginx
- * image and serves `/transcription/<version>/` (`build.yml`, `Dockerfile.frontend`), so a dev
- * alpha can be asked for its files BEFORE the action is visible. The switch is a bundler define read
- * from this line (`transcriptionSwitchDefine`): off, none of the lazy block, its worker or the
- * erasure is in the build.
- *
- * **Turn it on when** (1) the dev alpha carrying the kit answers 200 for every file of
- * `assets.manifest.json` under `/transcription/<version>/`, and (2) the phone-browser reading has
- * passed (the 266 MB download, a short and a long note, memory, cancel, offline, remove the model, a
- * note deleted for everyone loses its text). The lead's to flip
- * (`docs/wiki/frontend/voice-transcription.md`, "What is left").
+ * **ON from `1.12.5-alpha.3`** (lead, 2026-12-30) so the readings are taken on it; if one fails the lead
+ * flips it back to `false` before the stable. The model kit is hosted by the pipeline: it is staged into
+ * the nginx image and served at `/transcription/<version>/` (`build.yml`, `Dockerfile.frontend`). The
+ * switch is a bundler define read from this line (`transcriptionSwitchDefine`): off, none of the lazy
+ * block, its worker or the erasure is in the build. The readings to take on the alpha: the 266 MB
+ * download, a short and a long note, memory, cancel, offline, remove the model, a note deleted for
+ * everyone loses its text (`docs/wiki/frontend/voice-transcription.md`, "What is left").
  */
-export const VOICE_TRANSCRIPTION_COMPILED = false;
+export const VOICE_TRANSCRIPTION_COMPILED = true;

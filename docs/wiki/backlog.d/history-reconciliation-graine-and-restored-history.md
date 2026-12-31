@@ -24,12 +24,6 @@ Owner, 2026-11-19: a seal is lifted ONLY once seals are counted and honest users
 - Past the departed bound (`MAX_RECORDED_DEPARTURES`, 8192 per device) a conversation is sealed and the
   notice of a withheld device that returns is lost; history stays closed.
 
-### The MLS guide link in Settings
-
-Owed: a "Comprendre le chiffrement" link in Settings ([decisions](../decisions/owner-decisions-of-2026-11-19.md)).
-No in-app page exists (only [chiffrement-et-historique](../../user-guide/chiffrement-et-historique.md), French);
-render it in French and English through Paraglide, following `settings/principes`.
-
 ### P2 - the history digest differs while the stores are identical, and 162 history requests arrive in two minutes
 
 Owner web log `1.8.3`: `[HISTORY_STATE] Keys differ for <group> - asked <device> to describe`
@@ -37,10 +31,14 @@ Owner web log `1.8.3`: `[HISTORY_STATE] Keys differ for <group> - asked <device>
 stores)`; and 162 `history_request` frames in two minutes. A state key that differs for identical stores is
 a digest over something the diff does not compare, and each costs a describe round trip.
 
-**Owed:** log one pair of keys with their inputs to name the differing input, make the key a function of
-exactly what the diff compares, say what drove the burst. See
-[history-reconciliation](../protocols/history-reconciliation.md). Check: the `Keys differ` line is not
-followed by an identical-stores result in a dev log of an idle account.
+**Built 2026-12-29:** both sides log the inputs of their key (counts) on the exchange, and the mutation-state
+hypothesis is written up ([history-reconciliation](../protocols/history-reconciliation.md#a-keys-differ-line-now-carries-the-inputs-of-both-keys-2026-12-29)).
+**Owed:** the dev reading of an idle account naming the differing count; then the owner's choice, recommended
+the diff carrying mutation state (narrowing the key would stop repairing deletions). The 162-frame burst is
+unexplained.
+
+Waiting for that dev log, so not decided: the key-versus-diff choice above, and the join epoch kept in the group state
+(`messaging.rs:339`, WARN to INFO for a frame older than the joiner's own Welcome; native and WASM, with Rust tests).
 
 ### P2 - inbound drains and checkpoints stall while the web tab is hidden, and notifications come late
 
@@ -76,36 +74,21 @@ checkpoint time under 10 % of the restore; fewer `users/batch` calls than conver
 `[MLS_LOCK] refused to lend` and no `left a batch with no outcome`. The test account was at the device cap
 (15/15) on the first attempt: purge the abandoned mints by hand first.
 
-### P2 - A repair ask is absorbed by another device's exchange, and the walk never reaches the holder (reading of 2026-11-17; built as "the repair walks to the member that holds the messages")
+### P2 - A repair ask is absorbed by another exchange: built, the reading is owed
 
-Built: an ask raised by a frame this device cannot read carries `incomplete: true`; a member holding nothing
-the asker lacks answers `history_cannot_repair` and is excluded until a repair lands
-([history-reconciliation](../protocols/history-reconciliation.md#the-fix-the-walk-advances-on-an-answer-built-2026-11-17)).
+Built 2026-12-27: the coalescing window is keyed by what this device lacks (an ask for an unreadable frame
+is not covered by a plain ask's window), [history-reconciliation](../protocols/history-reconciliation.md#the-coalescing-window-is-keyed-by-what-this-device-lacks-built-2026-12-27).
+**Owed:** a harness `HEAL-repair` batch of ten on the pre-release: ten of ten HEALED, and where the first
+election missed the holder the asker logs `holds nothing ... electing another` then `a repair landed`. A run
+ending on `every reachable member (n) holds nothing` while the holder is online is a FAIL.
 
-**Still wrong** (read FAIL on `1.7.0-alpha.10`, 4 runs, none HEALED): `recentlyAsked(groupId, now)`
-(`historyReconcile.ts:692`, used at `:891`) is keyed by the group alone, so an exchange about ANOTHER
-device's gap (the same account's other device asking at the same moment) answers "have I already asked" and
-every later lost frame logs `was asked 30s ago at most - not asking again` while the holder is never asked.
-**Fix:** key the "already asked" state by what THIS device lacks. **Check:** a unit test in
-`historyReconcile.test.ts` (an exchange for another device's gap does not coalesce this device's ask), then a
-harness `HEAL-repair` batch of ten on the pre-release: ten of ten HEALED, and where the first election missed
-the holder the asker logs `holds nothing ... electing another` then `a repair landed`. A run ending on `every
-reachable member (n) holds nothing` while the holder is online is a FAIL.
+### P2 - a missing seed minted by our own other device: the presence waiter is still owed
 
-### P2 - a missing seed minted by our own other device is asked of it whether or not it is online
-
-`resolveAnswerer` (`frontend/src/lib/utils/graine/repair.ts`) elects the session's sender first; for
-ourselves "reachable" is `ownDevicesOnTheGroup` (`:861`, the server's delivery rows: a device of ours JOINED,
-never that it is online), whereas for other members it is presence. With the other device closed, the phone
-elects itself, names no device, sends a request nobody receives, marks the session `asked`, and never falls
-back to the other members (who hold the same seed) nor parks on presence. The row stays unreadable until the
-next start finds that device online.
-
-**Fix:** ourselves reachable only when `answering` names a device of ours; a presence waiter that wakes on OUR
-OTHER device coming back (`whenAnyComesOnline` keys on user ids, and our own user is always "online" through
-this device). **Test** in `repair.test.ts`: own other device on the group but offline, a second member online:
-the request goes to that member, not to us. See
-[channel-encryption 4.5](../protocols/channel-encryption.md#45-a-missing-seed-is-requested-and-said-out-loud).
+Built 2026-12-27: ourselves are elected only when presence names a device of ours (`ownDeviceReachable`,
+[channel-encryption 4.5](../protocols/channel-encryption.md#45-a-missing-seed-is-requested-and-said-out-loud)),
+with the test in `repair.test.ts`. **Still owed:** a presence waiter that wakes on OUR OTHER device coming
+back (`whenAnyComesOnline` keys on user ids and our own user is always online through this device, so it
+needs per-device presence); until then the row waits for the next start.
 
 ### P2 - Graine rotates on every key-group epoch, so a growing community mints a seed per message (measured 2026-10-21)
 

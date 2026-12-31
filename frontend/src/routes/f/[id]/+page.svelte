@@ -13,6 +13,7 @@
     submitPublicForm,
     uploadPublicFormFile,
     PublicFormUnavailableError,
+    type FormItem,
     type PublicForm,
     type UploadedAnswerFile,
   } from '$lib/forms/api';
@@ -57,6 +58,7 @@
   import { formatFormOpensAt } from '$lib/posts/postComposerDraft';
   import FormHeader from '$lib/components/forms/FormHeader.svelte';
   import FormQuestion from '$lib/components/forms/FormQuestion.svelte';
+  import { isGuestMenu, seatLabelsOf } from '$lib/forms/guestMenu';
   import FormBlock from '$lib/components/forms/FormBlock.svelte';
   import { isFormBlock, questionNumbers } from '$lib/forms/formBlocks';
   import FormPager from '$lib/components/forms/FormPager.svelte';
@@ -233,6 +235,14 @@
   );
   /** The seats this answer takes and the guests' names (G-SEATS). */
   let party = $state<Party>(SOLO);
+  /** The seat labels of a menu-per-guest question (`guestMenu.ts`): the party being typed. */
+  function seatLabelsFor(item: FormItem): string[] | undefined {
+    if (!isGuestMenu(item)) return undefined;
+    return seatLabelsOf(party.seats, party.names, {
+      you: m.form_guest_menu_you(),
+      guest: (n) => m.form_seats_guest_label({ n }),
+    });
+  }
   const seatsMax = $derived(form ? seatsAllowed(form) : 1);
   /** The early-bird percent shown now (a display; the server judges the send on its own clock). */
   const earlyBirdNow = $derived(form ? earlyBirdPercentNow(form, Date.now()) : null);
@@ -565,6 +575,7 @@
                   optionClosed={(option) =>
                     !!option.id && price.unavailableOptionIds.has(option.id)}
                   optionFull={(option) => isOptionFull(form?.fullOptions, item.id, option.id)}
+                  seatLabels={seatLabelsFor(item)}
                   error={questionError(item)}
                   fileRetentionDays={form.fileRetentionDays}
                   fileMaxBytes={GUEST_FILE_MAX_BYTES}

@@ -131,7 +131,7 @@ describe('LydiaCashiersService - the checks, with a mocked database', () => {
 
   type Row = {
     id: string;
-    userId: string;
+    userId: string | null;
     role: string;
     phoneSealed: string | null;
     previousPhoneSealed: string | null;
@@ -139,6 +139,7 @@ describe('LydiaCashiersService - the checks, with a mocked database', () => {
     revokeUnconfirmedAt?: Date | null;
     previousRevokeUnconfirmedAt?: Date | null;
     removedAt?: Date | null;
+    detachedAt?: Date | null;
   };
   /** The association row: its Business and the one cashier claim with its token. */
   type Asso = { vendorToken: string | null; claimed: boolean; token: string | null };
@@ -184,19 +185,30 @@ describe('LydiaCashiersService - the checks, with a mocked database', () => {
         return [{ id: ASSO }];
       }
       if (sql.includes('AS "hasPrevious"')) {
-        return live()
-          .filter((r) => (opts.departed ?? []).includes(r.userId))
-          .map((r) => ({
-            id: r.id,
-            userId: r.userId,
-            role: r.role,
-            hasPrevious: r.previousPhoneSealed !== null,
-            currentUntried: r.role !== 'responsable' && !r.revokeUnconfirmedAt,
-            previousUntried: r.previousPhoneSealed !== null && !r.previousRevokeUnconfirmedAt,
-          }));
+        return (
+          live()
+            .filter((r) => r.userId === null || (opts.departed ?? []).includes(r.userId))
+            // The sweep asks for detached rows only ($2 true); every other trigger for all.
+            .filter((r) => params[1] !== true || r.detachedAt != null)
+            .map((r) => ({
+              id: r.id,
+              userId: r.userId,
+              role: r.role,
+              hasPrevious: r.previousPhoneSealed !== null,
+              currentUntried: r.role !== 'responsable' && !r.revokeUnconfirmedAt,
+              previousUntried: r.previousPhoneSealed !== null && !r.previousRevokeUnconfirmedAt,
+            }))
+        );
+      }
+      if (sql.includes('DELETE FROM lydia_cashiers')) {
+        const gone = rows.filter((r) => r.id === params[0] && r.detachedAt && r.removedAt);
+        for (const r of gone) rows.splice(rows.indexOf(r), 1);
+        return [gone.map((r) => ({ id: r.id })), gone.length];
       }
       if (sql.includes('SELECT 1 FROM association_members WHERE')) {
-        return (opts.departed ?? []).includes(params[1] as string) ? [] : [{ '?column?': 1 }];
+        return params[1] === null || (opts.departed ?? []).includes(params[1] as string)
+          ? []
+          : [{ '?column?': 1 }];
       }
       if (sql.includes('INSERT INTO lydia_cashiers')) {
         rows.push({
@@ -597,6 +609,43 @@ describe('LydiaCashiersService - the checks, with a mocked database', () => {
       expect(httpService.post).toHaveBeenCalledTimes(1);
       await service.settleDepartures(ASSO, 'departure');
       expect(httpService.post).toHaveBeenCalledTimes(2);
+    });
+
+    it('detached-sweep asks again for DETACHED rows only, even one already flagged; a confirmation deletes the row', async () => {
+      const rows = [
+        responsable(),
+        vendeur({
+          id: 'd1',
+          userId: null,
+          detachedAt: new Date(),
+          revokeUnconfirmedAt: new Date(),
+        }),
+        // An ordinary departed member: the sweep never asks about them.
+        vendeur({ id: 'v1', userId: 'u2' }),
+      ];
+      const { service, httpService } = make(rows, {
+        core: { verified: true, held: 0 },
+        departed: ['u2'],
+      });
+      await service.settleDepartures(ASSO, 'detached-sweep');
+      expect(httpService.post).toHaveBeenCalledTimes(1);
+      expect(rows.map((r) => r.id)).toEqual(['r1', 'v1']);
+    });
+
+    it('a card read or a claim release also settles a detached row that was never tried (the erasure met a busy claim)', async () => {
+      const rows = [responsable(), vendeur({ id: 'd1', userId: null, detachedAt: new Date() })];
+      const { service, httpService } = make(rows, { core: { verified: true, held: 0 } });
+      await service.settleDepartures(ASSO, 'payout-read');
+      expect(httpService.post).toHaveBeenCalledTimes(1);
+      expect(rows.map((r) => r.id)).toEqual(['r1']);
+    });
+
+    it('a refused removal keeps the detached row, flagged: the person is never needed to retry', async () => {
+      const rows = [responsable(), vendeur({ id: 'd1', userId: null, detachedAt: new Date() })];
+      const { service } = make(rows, { core: { verified: false, held: 3 } });
+      await service.settleDepartures(ASSO, 'detached-sweep');
+      expect(rows[1].revokeUnconfirmedAt).toBeInstanceOf(Date);
+      expect(rows).toHaveLength(2);
     });
 
     it('core does not answer: the outcome is unknown, so it is recorded NOT confirmed, never as removed', async () => {

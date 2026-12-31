@@ -46,28 +46,33 @@ export const RELAY_MAX_MESSAGE_BYTES = 256 * 1024;
 export type RelayPurpose = 'screen' | 'watch';
 
 /**
- * The relay's URL for an API base (`https://host` -> `wss://host/api/mail/relay`). `token` rides in
- * the query for a client whose socket cannot carry the `canari_ws_token` cookie, as on `/api/ws`;
+ * The relay's URL for an API base (`https://host` -> `wss://host/api/mail/relay`). `ticket` (a
+ * single-use relay ticket, `mintMailRelayTicket`) rides in the query; with none, the
+ * `canari_ws_token` cookie authenticates a same-origin tab. The account's access token is in no URL
+ * (the relay refuses a `?token=` since 2026-12-31);
  * `purpose` adds `use=watch` for the new-mail watcher; `cid` is this socket's tag (see
  * {@link newSocketTag}), echoed by the relay in its own lines so the two logs join on it;
  * `redacted` is the only form a log line may hold.
  */
 export function mailRelayUrl(
   apiBase: string,
-  token?: string,
   purpose: RelayPurpose = 'screen',
-  cid?: string
+  cid?: string,
+  ticket?: string
 ): { url: string; redacted: string } {
   const base = `${apiBase.replace(/\/+$/, '').replace(/^http/, 'ws')}/api/mail/relay`;
   const use = [...(purpose === 'watch' ? ['use=watch'] : []), ...(cid ? [`cid=${cid}`] : [])];
-  const query = (tokenPart: string[]) => {
-    const parts = [...tokenPart, ...use];
+  const query = (credentialPart: string[]) => {
+    const parts = [...credentialPart, ...use];
     return parts.length > 0 ? `${base}?${parts.join('&')}` : base;
   };
-  return {
-    url: query(token ? [`token=${encodeURIComponent(token)}`] : []),
-    redacted: query(token ? ['token=***'] : []),
-  };
+  if (ticket) {
+    return {
+      url: query([`ticket=${encodeURIComponent(ticket)}`]),
+      redacted: query(['ticket=***']),
+    };
+  }
+  return { url: query([]), redacted: query([]) };
 }
 
 /**

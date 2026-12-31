@@ -125,6 +125,12 @@ impl MlsManager {
         if self.groups.contains_key(&target_id) {
             return Err(MlsError::GroupAlreadyHeld(target_id));
         }
+        // THE KIND THIS DEVICE HELD FOR THE GROUP IS NOT REWRITTEN BY ITS HEAL: refused before
+        // anything is built, so nothing of the base is stored (`check_held_kind`).
+        self.check_held_kind(
+            &target_id,
+            verifiable_group_info.group_context().extensions(),
+        )?;
 
         let group_config = MlsGroupJoinConfig::builder()
             .use_ratchet_tree_extension(true)
@@ -380,6 +386,10 @@ impl MlsManager {
             }
         }
 
+        // THE KIND THIS DEVICE HELD FOR THE GROUP IS NOT REWRITTEN BY ITS HEAL, judged on the staged
+        // context BEFORE the storage is written (`check_held_kind`): a refused Welcome leaves nothing.
+        self.check_held_kind(&group_id, staged_welcome.group_context().extensions())?;
+
         // Guards passed - now persist the group (into_group -> store) and register it in memory.
         // This is the only point where the storage provider is written for this Welcome.
         let group = staged_welcome
@@ -398,6 +408,7 @@ impl MlsManager {
             door,
         );
 
+        self.hold_kind(&group_id, group.extensions());
         self.groups.insert(group_id.clone(), group);
         self.mark_state_dirty();
 

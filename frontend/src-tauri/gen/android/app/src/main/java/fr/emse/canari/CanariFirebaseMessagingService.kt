@@ -47,7 +47,10 @@ import fr.emse.canari.push.AddLockAnswer
 import fr.emse.canari.push.AdmissionCatchUp
 import fr.emse.canari.push.AdmissionHold
 import fr.emse.canari.push.AlertedMessage
+import fr.emse.canari.push.DecryptedRetention
+import fr.emse.canari.push.PostRetry
 import fr.emse.canari.push.ConversationShortcutIcon
+import fr.emse.canari.push.ReactionBanner
 import fr.emse.canari.sound.SocialSoundKinds
 import fr.emse.canari.push.AwaitedReplies
 import fr.emse.canari.push.InFlightReplies
@@ -159,6 +162,24 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
 
     companion object {
         const val TAG = "CanariFCM"
+
+        /**
+         * The decrypted line of a replayed frame whose post the system server refused, in MEMORY ONLY
+         * for at most [DecryptedRetention.MAX_RETRIES] retries (owner, 2026-12-28): MLS is never asked
+         * for the same frame twice. A process that dies loses it - the notification with it, never the
+         * message. Keyed by the frame's queued id; touched on the push lane only.
+         */
+        private val postRetention = DecryptedRetention<PushDecrypt.Message>()
+
+        /**
+         * Whether [e] is the system server's failure - the binder's `RemoteException` (a
+         * `TransactionTooLargeException`, a `DeadObjectException`, a `DeadSystemException` when the
+         * system died), as the CAUSE of the RuntimeException `rethrowFromSystemServer` raises (the only form
+         * that reaches a `catch (RuntimeException)`: a direct `RemoteException` is a checked one). Classified by TYPE, never
+         * by message: anything else is a defect of ours and is settled as failed at once.
+         */
+        internal fun isSystemServerFault(e: Throwable): Boolean =
+            e is android.os.RemoteException || e.cause is android.os.RemoteException
 
         /**
          * The groups whose push was titled by the name the push carried, said ONCE per process each
@@ -273,6 +294,29 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
             }
             return true
         }
+
+        /**
+         * THE APP'S OUTBOX TOOK A NATIVE QUICK REPLY OVER (Rust `release_native_reply`, from the page's
+         * adoption of a mirror line, or its finding the line already sent): the pending line the
+         * handler (or a dead handler's sweep) re-posted would stay for good - the drain no longer sees
+         * the id - so the in-flight record is dropped and the line removed, [replyDelivered]'s way: a
+         * takeover is not a read, only that line goes. Returns whether a record was still held (false:
+         * the handler had decided already; the line is cleared all the same). Idempotent.
+         */
+        @JvmStatic
+        fun quickReplyTakenByApp(replyId: String, groupId: String): Boolean {
+            val context = CanariApplication.appContext()
+            if (context == null) {
+                Log.e(TAG, "quickReplyTakenByApp: no Application context - reply id=${replyId.take(8)} not cleared")
+                return false
+            }
+            Log.d(TAG, "quickReplyTakenByApp: reply id=${replyId.take(8)} group=${ConversationRef.of(groupId)}")
+            return InFlightReplyStore.adopted(context, replyId) { clearPendingReplyLine(context, groupId, replyId) }
+        }
+
+        /** Removes the pending line of reply [messageId] from the banner of [groupId] ([replyDelivered]: nothing else goes). */
+        internal fun clearPendingReplyLine(context: Context, groupId: String, messageId: String) =
+            replyDelivered(context, groupId, messageId)
 
         /**
          * THE REPLIES OF [accountId] NO TAKE CAN SETTLE ANY MORE (Rust `unclaimed_quick_replies`):
@@ -558,23 +602,6 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
 
         /** High-priority channel: messages that @-mention the user (WP-XP-5, bypass-DND request). */
         const val CHANNEL_MENTIONS = "canari_mentions_v3"
-
-        /**
-         * Normal-priority channel: somebody reacted to a message YOU wrote (sound, no vibration,
-         * no DND bypass).
-         *
-         * IT EXISTS SO THE READER CAN SILENCE A REACTION WITHOUT SILENCING A MESSAGE. Until
-         * 2026-09-17 a reaction was posted on [CHANNEL_MESSAGES]: it rang like a message, could not
-         * be muted apart from one, and - because that channel's notification id is stable PER
-         * CONVERSATION - it OVERWROTE an unread message notification from the same conversation.
-         * The reaction also counted toward the launcher badge's unread-conversation total, which
-         * counts [CHANNEL_MESSAGES] and [CHANNEL_MENTIONS] only, so it is no longer counted either.
-         *
-         * IMPORTANCE_DEFAULT rather than HIGH is the whole judgement: the user asked to be
-         * notified, so it must be heard, and a heads-up popping over what they are doing for an
-         * emoji is not what they asked for. No vibration for the same reason.
-         */
-        const val CHANNEL_REACTIONS = "canari_reactions_v3"
 
         const val PREFS_NAME    = "canari_prefs"
         const val KEY_FCM_TOKEN = "fcm_token"
@@ -1211,11 +1238,12 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                         previous.conversationTitle?.let { style.conversationTitle = it }
                         style.isGroupConversation = previous.isGroupConversation
                         left.forEach { style.addMessage(it) }
-                        val newest = left.last().extras
+                        // The newest MESSAGE line: a reaction's instants are the reactor's clock, no read mark.
+                        val newest = left.lastOrNull { !it.extras.getBoolean(ReactionBanner.LINE_REACTION, false) }?.extras
                         repostBanner(
                             context, manager, groupId, notifId, existing, style,
-                            sentAt = newest.getLong(LINE_SENT_AT, 0L),
-                            serverAt = newest.getLong(LINE_SERVER_AT, 0L),
+                            sentAt = newest?.getLong(LINE_SENT_AT, 0L) ?: 0L,
+                            serverAt = newest?.getLong(LINE_SERVER_AT, 0L) ?: 0L,
                         )
                         false
                     }
@@ -1244,19 +1272,23 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         ) {
             val res = appLocaleContext(context)
             val channel = existing.channelId ?: CHANNEL_MESSAGES
+            // A banner of reactions only is not part of the bundle ([ReactionBanner]).
+            val bundled = ReactionBanner.carriesMessage(style.messages.map { it.extras.getBoolean(ReactionBanner.LINE_REACTION, false) })
             val builder = NotificationCompat.Builder(context, channel)
                 .setSmallIcon(R.drawable.ic_notification)
                 .setStyle(style)
                 .setAutoCancel(true)
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
                 .setContentIntent(existing.contentIntent)
-                .setGroup(GROUP_KEY_MESSAGES)
                 .setOnlyAlertOnce(true)
                 // The SAME conversation shortcut: without it the re-post drops to the legacy
                 // layout, losing the header face and - for a DM - the one-name shape
                 // ([ConversationShape]).
                 .apply { existing.shortcutId?.let { setShortcutId(it) } }
-            if (groupId.isNotEmpty() && !groupId.startsWith("channel_")) {
+                .apply { if (bundled) setGroup(GROUP_KEY_MESSAGES) }
+            // A banner of reactions only offers no Reply / Mark-as-read: there is no message to
+            // answer or to read, the same rule as the main post path.
+            if (bundled && groupId.isNotEmpty() && !groupId.startsWith("channel_")) {
                 // The suggestions answer the newest line SOMEBODY ELSE wrote, which may be a
                 // placeholder ([PlaceholderReplies]); this account's own lines are skipped.
                 val replies = PlaceholderReplies.of(newestIsPlaceholder(style.messages))
@@ -1307,13 +1339,13 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
          * A reply this device queued was DELIVERED: the banner stops showing it as "not sent yet"
          * ([ReadElsewhereMarks.replyDelivered]). A LATE DELIVERY IS NOT A READ: only that line goes;
          * every peer line and every reply still queued stays. With no line left the banner goes
-         * (its reaction stays: this is not a read), else it is rebuilt silently from its own
+         * (its reactions go with it, as the lines of one banner), else it is rebuilt silently from its own
          * template.
          *
          * Called by [drainOutboxBackground] for every entry it delivered - the ONE drain every
          * native send goes through (the quick reply's first try, [OutboxRetryWorker], a push-woken
          * drain, the boot drain), so no delivery path OF A LIVE PROCESS can leave the notice behind
-         * (a process that dies first: backlog `android-native-and-the-tauri-shell` (its quick-reply section)). Only the quick
+         * (a process that dies first: [InFlightReplyStore.sweepAtStart], and the app's own takeover, [quickReplyTakenByApp]). Only the quick
          * reply's FIRST-TRY success treats answering as reading, with its watermark
          * ([CanariNotificationActionReceiver]).
          */
@@ -1340,8 +1372,6 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                 ReadElsewhereMarks.Delivery.KEPT_UNTIL_READ ->
                     Log.d(TAG, "replyDelivered: reply delivered - its banner is held after another inline answer, updated and kept group=${ConversationRef.of(groupId)}")
                 ReadElsewhereMarks.Delivery.CANCELLED -> {
-                    // NOT its reaction: a late delivery is not a read, and a peer's reaction may be
-                    // unseen (principle 2). Only the quick reply's first-try success cancels it.
                     synchronized(GENERIC_BANNERS_LOCK) { GENERIC_BANNERS.groupCleared(groupId) }
                     Log.d(TAG, "replyDelivered: reply delivered - its banner held nothing else, removed group=${ConversationRef.of(groupId)}")
                     refreshBadgeSummary(context, justCancelled = cancelledId)
@@ -1470,9 +1500,8 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
          * appended as this account's own line, posted silently the standard way and bounded to
          * [MAX_NOTIF_MESSAGES] lines - which is what the platform-held banner after the inline
          * answer shows, the update releasing the hold ([holdsDirectReply]); it stays recorded for
-         * the next read. With nothing unread and no hold, the banner goes. Its reaction
-         * notification goes with it: the reaction's alert follows the conversation, and the
-         * reaction itself stays in it. Called by the receiver's success action, beside the watermark.
+         * the next read. With nothing unread and no hold, the banner goes, the reaction lines it
+         * holds with it (a reaction is a line of the conversation's banner, 2026-12-27). Called by the receiver's success action, beside the watermark.
          */
         internal fun answerReplyNotification(
             context: Context,
@@ -1494,9 +1523,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                 if (notifiedServerAt > 0L) add(ReadElsewhereMarks.Read(notifiedServerAt, serverClock = true))
                 if (notifiedAt > 0L) add(ReadElsewhereMarks.Read(notifiedAt, serverClock = false))
             }
-            // THE REACTION'S ALERT GOES WITH THE CONVERSATION (round-14 decision), IN THE DECISION'S
-            // CRITICAL SECTION (round-15 review): a reaction post cannot fall between them. Answering
-            // is reading; the reaction itself stays in the conversation (principle 2 holds).
+            // Answering is reading: the reaction lines of the banner go with it ([ReactionBanner]).
             val outcome = synchronized(READ_ELSEWHERE.lock) {
                 READ_ELSEWHERE.answerReply(
                     groupId,
@@ -1512,7 +1539,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                         manager.cancel(id)
                     },
                     maxLines = MAX_NOTIF_MESSAGES,
-                ).also { cancelReactionNotification(prefs, manager, groupId) }
+                )
             }
             context.recordShowOutcome(PushShowOutcome.of(outcome), groupId, null, manager, detail = "by=answer-reply")
             when (outcome) {
@@ -1535,17 +1562,6 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
          * Returns a stable, unique notification ID for [groupId], persisted in
          * SharedPreferences. Avoids groupId.hashCode() collisions between conversations.
          */
-        /**
-         * The [getStableNotifId] key for a conversation's REACTION notification.
-         *
-         * A separate key is what keeps a reaction from overwriting an unread message notification:
-         * ids are stable per conversation, so without a namespace both would resolve to the same
-         * int and `notify()` would replace one with the other. Stable within the namespace on
-         * purpose - a second reaction in the same conversation updates the first rather than
-         * stacking, which is what the message path does too.
-         */
-        internal fun reactionNotifKey(groupId: String): String = "reaction:$groupId"
-
         /**
          * The [getStableNotifId] key for the ONE notification a post's comments and reactions share
          * (owner, 2026-11-14): the server's `collapseId` (`post_activity_<postId>`), in a namespace of
@@ -1735,16 +1751,13 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
             }
             val holds = { id: Int -> holdsDirectReply(manager, id) }
             val repost = rebuildBanner(context, manager, groupId)
-            // THE REACTION'S ALERT GOES WITH THE CONVERSATION, decided IN THE SAME CRITICAL SECTION
-            // as the banner (round-15 review): a reaction post cannot fall between the two. Only a
-            // line the read leaves UNREAD keeps it; a read with no banner standing removes a lone
-            // reaction, as a dismissal does (round-15 decision).
+            // A reaction is a line of the banner ([ReactionBanner]): any read covers it, so only a message
+            // line the read leaves UNREAD (or a pending reply) keeps the banner up.
             // THE DECISION IS RECORDED ONCE THE LOCK IS RELEASED (`finally`), whichever branch returns.
             var decided: PushShowOutcome.Outcome? = null
             try { synchronized(READ_ELSEWHERE.lock) {
                 if (read != null) {
                     val outcome = READ_ELSEWHERE.recordThenCancel(groupId, read, shade, holds, repost, cancelById)
-                    if (outcome != ReadElsewhereMarks.ReadOutcome.UNREAD) cancelReactionNotification(prefs, manager, groupId)
                     decided = PushShowOutcome.of(outcome)
                     when (outcome) {
                         ReadElsewhereMarks.ReadOutcome.UNREAD -> {
@@ -1774,23 +1787,18 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                     when (withdrawal) {
                         ReadElsewhereMarks.Withdrawal.KEPT_PENDING_REPLY -> {
                             // The conversation is read; only the send that has not gone out stays.
-                            cancelReactionNotification(prefs, manager, groupId)
                             Log.d(TAG, "cancelConversationNotification: kept group=${ConversationRef.of(groupId)} - it holds a reply not sent yet")
                             return
                         }
                         ReadElsewhereMarks.Withdrawal.HELD -> {
-                            cancelReactionNotification(prefs, manager, groupId)
                             Log.d(TAG, "cancelConversationNotification: kept group=${ConversationRef.of(groupId)} - held after an inline answer, updated for the next event")
                             return
                         }
                         ReadElsewhereMarks.Withdrawal.NONE -> {
-                            // No message banner, but a reaction may stand alone: the conversation is
-                            // read, so it goes too (idempotent - a reaction already gone costs nothing).
-                            cancelReactionNotification(prefs, manager, groupId)
                             Log.d(TAG, "cancelConversationNotification: no notif for group=${ConversationRef.of(groupId)}")
                             return
                         }
-                        ReadElsewhereMarks.Withdrawal.CANCELLED -> cancelReactionNotification(prefs, manager, groupId)
+                        ReadElsewhereMarks.Withdrawal.CANCELLED -> Unit
                     }
                 }
             } } finally {
@@ -1813,7 +1821,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
 
         /**
          * A conversation ENDED (deleted, left, excluded, its salon or community gone): withdraws its
-         * message banner, its reaction notification and the summary's share, UNCONDITIONALLY - a
+         * banner (reaction lines included) and the summary's share, UNCONDITIONALLY - a
          * pending reply, a line with no server instant and a banner the platform holds after an inline
          * answer included - and records NO read mark ([ReadElsewhereMarks.end]). An ending is not a
          * read, so it never travels [cancelConversationNotification]: a mark outlives the process's
@@ -1830,7 +1838,6 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                 val stableId = prefs.getInt(groupId, -1).takeIf { it != -1 }
                 val ids = READ_ELSEWHERE.end(groupId, stableId) { manager.cancel(it) }
                 cancelledBanner = ids.firstOrNull() ?: -1
-                cancelReactionNotification(prefs, manager, groupId)
             }
             synchronized(GENERIC_BANNERS_LOCK) { GENERIC_BANNERS.groupCleared(groupId) }
             refreshBadgeSummary(context, justCancelled = cancelledBanner)
@@ -1839,8 +1846,8 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         }
 
         /**
-         * Everything a SIGN-OUT must take down of what the account showed: every message, mention and
-         * reaction notification and the summary, the records that remember them, the generic-banner
+         * Everything a SIGN-OUT must take down of what the account showed: every message and mention
+         * notification (reaction lines included) and the summary, the records that remember them, the generic-banner
          * ledger and the read marks. Opening the app no longer sweeps (owner, 2026-11-21), so nothing
          * else would remove the previous account's lines - message text included - before the next
          * account signed in (what iOS does: `removeAllDeliveredNotifications` at its sign-out).
@@ -1852,7 +1859,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                 READ_ELSEWHERE.clear { manager.cancel(it) }
                 for (sbn in manager.activeNotifications) {
                     val channelId = sbn.notification.channelId
-                    if (channelId == CHANNEL_MESSAGES || channelId == CHANNEL_MENTIONS || channelId == CHANNEL_REACTIONS) {
+                    if (channelId == CHANNEL_MESSAGES || channelId == CHANNEL_MENTIONS) {
                         manager.cancel(sbn.id)
                     }
                 }
@@ -1874,7 +1881,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                     }
                 }
             }
-            Log.i(TAG, "clearAccountNotifications: every message, mention and reaction notification, the summary and $mailCancelledCount mail notice(s) removed - the account signed out")
+            Log.i(TAG, "clearAccountNotifications: every message and mention notification, the summary and $mailCancelledCount mail notice(s) removed - the account signed out")
         }
 
         /** The WebView's hand-over of an ENDED conversation, on [WS_NOTIF_LANE] (`end_conversation_notifications`). */
@@ -1951,27 +1958,6 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         }
 
         /**
-         * Removes [groupId]'s REACTION notification - THE REACTION'S ALERT GOES WITH THE CONVERSATION
-         * (round-14 decision, replacing rounds 12-13): whatever removes or covers the conversation's
-         * message banner - a read, an answer, a dismissal - removes it too. It cannot be weighed on
-         * its own: a reaction line carries no server instant (its `LINE_SERVER_AT` is 0), and a mark
-         * is a message's `createdAt`, not the time of a read. Principle 2 holds: the reaction itself
-         * stays in the conversation, only its alert goes. A read with NO message banner standing
-         * removes a lone reaction too (round-15 decision, as a dismissal does); only a line the read
-         * leaves unread keeps it. Called UNDER [ReadElsewhereMarks.lock], in the critical section of
-         * the decision it follows, and it tells the record ([ReadElsewhereMarks.reactionWithdrawn]):
-         * the next reaction post must not rebuild on the shade's stale copy. `getInt` rather than
-         * [getStableNotifId]: never mint an id here.
-         */
-        private fun cancelReactionNotification(prefs: android.content.SharedPreferences, manager: NotificationManager, groupId: String) {
-            val reactionId = prefs.getInt(reactionNotifKey(groupId), -1)
-            if (reactionId == -1) return
-            manager.cancel(reactionId)
-            READ_ELSEWHERE.reactionWithdrawn(groupId)
-            Log.d(TAG, "cancelReactionNotification: reaction notif removed with its conversation group=${ConversationRef.of(groupId)} id=$reactionId")
-        }
-
-        /**
          * Conversation notification [notifId] as the SHADE holds it, for [ReadElsewhereMarks.bannerOf]
          * when this process has posted nothing for it (the shade lags a post this process made; its
          * own record answers then). Null when none is posted. A shade that cannot be read is reported
@@ -2013,6 +1999,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                 sentAt = if (stamps.containsKey(LINE_SENT_AT)) stamps.getLong(LINE_SENT_AT) else null,
                 serverAt = if (stamps.containsKey(LINE_SERVER_AT)) stamps.getLong(LINE_SERVER_AT) else null,
                 own = stamps.getBoolean(LINE_OWN, false),
+                reaction = stamps.getBoolean(ReactionBanner.LINE_REACTION, false),
             )
         }
 
@@ -2782,14 +2769,21 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
             justCancelled: Int = 0,
         ): Int {
             return try {
-                val ids = manager.activeNotifications.filter { sbn ->
-                    // A FIXED ID IS NEVER A CONVERSATION ([FixedNotifIds.ALL]): the summary, the
-                    // outbox nudge, the worker's foreground notice (both on the messages channel)
-                    // and every other reserved notice - one predicate, not a list kept by hand.
-                    sbn.id !in FixedNotifIds.ALL &&
-                        (sbn.notification.channelId == CHANNEL_MESSAGES ||
-                            sbn.notification.channelId == CHANNEL_MENTIONS)
-                }.mapTo(mutableSetOf()) { it.id }
+                // A FIXED ID IS NEVER A CONVERSATION ([FixedNotifIds.ALL]): the summary, the
+                // outbox nudge, the worker's foreground notice (both on the messages channel)
+                // and every other reserved notice - one predicate, not a list kept by hand.
+                // A BANNER OF REACTIONS ONLY IS NOT UNREAD EITHER ([ReactionBanner.unreadIds]).
+                val shown = manager.activeNotifications.map { sbn ->
+                    val channelId = sbn.notification.channelId
+                    ReactionBanner.Shown(
+                        sbn.id,
+                        channelId,
+                        if (sbn.id in FixedNotifIds.ALL || (channelId != CHANNEL_MESSAGES && channelId != CHANNEL_MENTIONS)) emptyList()
+                        else NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(sbn.notification)
+                            ?.messages.orEmpty().map { it.extras.getBoolean(ReactionBanner.LINE_REACTION, false) },
+                    )
+                }
+                val ids = ReactionBanner.unreadIds(shown, setOf(CHANNEL_MESSAGES, CHANNEL_MENTIONS), FixedNotifIds.ALL)
                 if (justPosted != 0) ids.add(justPosted)
                 if (justCancelled != 0) ids.remove(justCancelled)
                 ids.size
@@ -2817,7 +2811,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
          * [justPosted] is what makes the count right, so this branch no longer runs at that moment.
          *
          * @param justPosted The conversation notification id posted immediately before this call,
-         *   or 0. A REACTION passes 0: it is deliberately not part of the messages bundle.
+         *   or 0. A post that adds only a reaction to no message passes 0: it is not part of the bundle.
          * @param justCancelled The conversation notification id cancelled immediately before this
          *   call, or 0.
          */
@@ -3819,7 +3813,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
          * @param reaction whether this frame is a REACTION to one of this account's messages rather
          *   than a message (2026-11-17): [body] is then the emoji, [senderId] / [senderName] the
          *   actor, [sentAt] the reaction's own instant, and the post is [showReactionNotification] -
-         *   the push's own composition, on [CHANNEL_REACTIONS] under [reactionNotifKey].
+         *   the push's own composition: a silent line of the conversation's banner.
          * @param announced EVERY message the banner stands for, in the wire form
          *   [AlertedMessage.parseAnnounced] reads (`<at>:<serverAt>:<sender>` joined by `;`; empty for a
          *   reaction): a catch-up flush draws the last of N, and the announced set is asked for, and
@@ -4024,12 +4018,14 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
          * conversation off screen, decided in the WebView by `reactionNotification.ts`). Both may fire
          * for one reaction; the stamp below makes them one.
          *
-         * Filed on [CHANNEL_REACTIONS] under [reactionNotifKey], so it never overwrites the
-         * conversation's unread message notification and a second reaction joins the first. A push
+         * A LINE OF THE CONVERSATION'S OWN BANNER (owner, 2026-12-27, "Toujours dans la
+         * conversation"): same id, same bundle, SILENT - the conversation alerts for its messages and
+         * never for a reaction ([ReactionBanner.alertOf]) - and created silently when no banner
+         * stands. The reaction channel of 2026-09-17 is retired. A push
          * and a frame for ONE reaction land on one notification AND one line: both stamp it with the
          * reaction's own instant ([reactionAt]), which `alreadyPosted` and the alerted ledger in
-         * [showMessageNotification] match on, under [REACTION_POST_LOCK]. No quick actions: there is
-         * nothing to reply to and nothing to mark read. The sentence is `notif_reaction_body`, the
+         * [showMessageNotification] match on, under [REACTION_POST_LOCK]. The banner keeps its quick
+         * actions, carrying the newest MESSAGE line's instants. The sentence is `notif_reaction_body`, the
          * same string for both.
          *
          * @param fallbackName the actor's name when this conversation holds no nickname for them -
@@ -4078,8 +4074,10 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                     body = appLocaleContext(this).getString(R.string.notif_reaction_body, emoji),
                     largeIcon = largeIcon,
                     groupId = groupId,
-                    channel = CHANNEL_REACTIONS,
-                    quickActions = false,
+                    channel = CHANNEL_MESSAGES,
+                    reaction = true,
+                    // The shape of a conversation between people, as every message trigger draws it.
+                    namesEachSender = true,
                     sentAt = reactionAt,
                     senderId = actorId,
                     suppressInForeground = suppressInForeground,
@@ -4190,6 +4188,14 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         private fun Context.mediaCacheFile(safeId: String): File = File(filesDir, "assologo_$safeId.jpg")
 
         /**
+         * Cache file of a DECRYPTED encrypted group picture (owner, 2026-12-30), by its [safeMediaId].
+         * Its OWN prefix, never `assologo_`: a sign-out KEEPS the public caches (fetched again on a
+         * miss, nothing of the account) but must REMOVE these, the account's own pictures in clear
+         * (`backup_exclusion.rs`: `sealedgroup_` is `AtSignOut::Removed`).
+         */
+        private fun Context.sealedCacheFile(safeId: String): File = File(filesDir, "sealedgroup_$safeId.jpg")
+
+        /**
          * What the cache says about [cacheFile], WITHOUT the network and without a log line: a fresh
          * picture ([ShortcutIcons.Cached.Hit]), a fresh remembered absence ([absentMarkerFile],
          * [ShortcutIcons.Cached.Absent]) or nothing ([ShortcutIcons.Cached.Miss]). THE ONE place the
@@ -4199,10 +4205,12 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
          * The image is asked BEFORE the absence, so a photo that arrived since (a 200 deletes the
          * marker, but a foreground write may not have) always wins over an older "none".
          */
-        private fun Context.cachedIconState(cacheFile: File): ShortcutIcons.Cached {
+        private fun Context.cachedIconState(cacheFile: File, expires: Boolean = true): ShortcutIcons.Cached {
             val target = notificationIconSizePx()
             val now = System.currentTimeMillis()
-            if (cacheFile.exists() && (now - cacheFile.lastModified()) < AVATAR_CACHE_MAX_AGE_MS) {
+            // A decrypted group picture does not age out: its bytes come from the page, which holds the
+            // key, never from the network, and a sign-out removes them. A fetched icon keeps its 24 h.
+            if (cacheFile.exists() && (!expires || (now - cacheFile.lastModified()) < AVATAR_CACHE_MAX_AGE_MS)) {
                 decodeSampled(target, quiet = true) { BitmapFactory.decodeFile(cacheFile.absolutePath, it) }?.let { bmp ->
                     return ShortcutIcons.Cached.Hit(circleCrop(bmp, target))
                 }
@@ -4245,7 +4253,12 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
 
             override fun cached(context: Context, avatar: ShortcutIcons.Avatar): ShortcutIcons.Cached = when (avatar.kind) {
                 ShortcutIcons.AVATAR_USER -> context.cachedIconState(context.avatarCacheFile(avatar.id))
-                ShortcutIcons.AVATAR_MEDIA -> context.cachedIconState(context.mediaCacheFile(safeMediaId(avatar.id)))
+                ShortcutIcons.AVATAR_MEDIA -> {
+                    // The decrypted copy of an encrypted group picture first, then the public cache.
+                    val sealedFile = context.sealedCacheFile(safeMediaId(avatar.id))
+                    if (sealedFile.exists()) context.cachedIconState(sealedFile, expires = false)
+                    else context.cachedIconState(context.mediaCacheFile(safeMediaId(avatar.id)))
+                }
                 else -> ShortcutIcons.Cached.Miss
             }
 
@@ -4263,6 +4276,29 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
             }
 
             override fun fetch(context: Context, avatar: ShortcutIcons.Avatar): Bitmap? = load(context, avatar)
+
+            // The page decrypted an encrypted group picture: kept under its own prefix, removed at sign-out.
+            override fun store(context: Context, avatar: ShortcutIcons.Avatar, bytes: ByteArray): Boolean {
+                if (avatar.kind != ShortcutIcons.AVATAR_MEDIA) {
+                    Log.e(TAG, "shortcutIconSource.store: only a media picture is stored (kind length ${avatar.kind.length})")
+                    return false
+                }
+                val file = context.sealedCacheFile(safeMediaId(avatar.id))
+                return try {
+                    file.writeBytes(bytes)
+                    true
+                } catch (e: Exception) {
+                    Log.e(TAG, "shortcutIconSource.store: the picture was not written: ${e.javaClass.simpleName}")
+                    false
+                }
+            }
+
+            override fun discardSealed(context: Context, avatar: ShortcutIcons.Avatar) {
+                val file = context.sealedCacheFile(safeMediaId(avatar.id))
+                if (file.exists() && !file.delete()) {
+                    Log.w(TAG, "shortcutIconSource.discardSealed: a replaced group picture was not deleted")
+                }
+            }
 
             // At the size a fetched picture has, so the disc and a photo sit alike on the icon canvas.
             override fun initials(context: Context, label: String): Bitmap =
@@ -4482,9 +4518,12 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
             val os = if (!PushShowOutcome.readsOs(outcome)) null else try {
                 val manager = known ?: getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
                 val postedOn = channel?.let { id ->
-                    shortcutId?.takeIf { android.os.Build.VERSION.SDK_INT >= 30 }
-                        ?.let { manager.getNotificationChannel(id, it) }
-                        ?: manager.getNotificationChannel(id)
+                    // The guard is written on SDK_INT where the call is, which is what lint reads.
+                    if (shortcutId != null && android.os.Build.VERSION.SDK_INT >= 30) {
+                        manager.getNotificationChannel(id, shortcutId)
+                    } else {
+                        null
+                    } ?: manager.getNotificationChannel(id)
                 }
                 PushShowOutcome.OsState(
                     notificationsEnabled = manager.areNotificationsEnabled(),
@@ -4690,6 +4729,17 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
              * a trigger that hands the row through [alsoAnnounces].
              */
             queuedId: String = "",
+            // CALLED ONCE THE BANNER HAS REACHED THE SHADE, before the steps that follow it (ledger, summary,
+            // badge): a throw after this point must never be retried as a post, it would draw a second line.
+            onPosted: () -> Unit = {},
+            /**
+             * Whether this post is a REACTION to one of this account's messages: its [body] is the
+             * reaction's sentence, and it joins the conversation's banner as a silent line
+             * ([ReactionBanner]) instead of alerting. It never marks the conversation unread
+             * (not in the bundle when alone, not counted by the badge) and no read mark is weighed
+             * against it. Marked on its line ([ReactionBanner.LINE_REACTION]).
+             */
+            reaction: Boolean = false,
         ): Long {
             if (suppressInForeground && MainActivity.isInForeground) {
                 Log.d(TAG, "showMessageNotification: app in foreground -> suppressed (groupId=${ConversationRef.of(groupId)})")
@@ -4712,7 +4762,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
             // before ANY side effect (an id minted, a shortcut pushed, the previous banner removed),
             // so a covered post changes nothing at all. Asked again, and decided, under the lock at
             // the post itself ([ReadElsewhereMarks.postUnlessRead]), for a read landing in between.
-            if (channel != CHANNEL_REACTIONS && READ_ELSEWHERE.covers(groupId, sentAt, serverAt)) {
+            if (!reaction && READ_ELSEWHERE.covers(groupId, sentAt, serverAt)) {
                 Log.d(TAG, "showMessageNotification: already read on another device -> nothing posted (groupId=${ConversationRef.of(groupId)} sentAt=$sentAt serverAt=$serverAt)")
                 recordShowOutcome(PushShowOutcome.Outcome.SUPPRESSED_READ_ELSEWHERE, groupId, channel, detail = "early")
                 return 0L
@@ -4726,9 +4776,8 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
             val groupTitle = ConversationShape.groupTitle(groupName, res.getString(R.string.notif_unnamed_group))
 
             // Stable ID per conversation: notify() with the same ID updates the existing notification.
-            // A reaction takes its own namespace so it updates the previous REACTION rather than the
-            // conversation's unread message - see [reactionNotifKey].
-            val notifKey = if (channel == CHANNEL_REACTIONS) reactionNotifKey(groupId) else groupId
+            // A reaction is a line of that same notification ([ReactionBanner]).
+            val notifKey = groupId
             val notifId = if (groupId.isNotEmpty()) getStableNotifId(this, notifKey) else 0
 
             val tapIntent = Intent(this, MainActivity::class.java).apply {
@@ -4737,10 +4786,8 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
                 // THE TAP NAMES ITS BANNER ([forgetTappedBanner]): `setAutoCancel` removes it from the
                 // shade with no delete intent, so without this the record would outlive it.
-                if (channel != CHANNEL_REACTIONS) {
-                    putExtra(EXTRA_GROUP_ID, groupId)
-                    putExtra(EXTRA_BANNER_NOTIF_ID, notifId)
-                }
+                putExtra(EXTRA_GROUP_ID, groupId)
+                putExtra(EXTRA_BANNER_NOTIF_ID, notifId)
             }
             val pendingIntent = PendingIntent.getActivity(
                 this, notifId, tapIntent,
@@ -4781,18 +4828,16 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
             // The channel the post went out on: a banner held after an inline answer keeps ITS channel.
             var endedChannel: String? = channel
             var noticedIdsOfPost: List<String> = emptyList()
+            // Whether the banner this post leaves carries a message (so it is in the bundle and counted).
+            var joinsBundle = true
             val (postedStamp, postedAlertedKeys) = try { synchronized(READ_ELSEWHERE.lock) {
-                val held = if (channel == CHANNEL_REACTIONS) {
-                    READ_ELSEWHERE.reactionBaseOf(groupId) { shadeBannerOf(manager, notifId) }
-                } else {
-                    READ_ELSEWHERE.bannerOf(groupId) { shadeBannerOf(manager, notifId) }
-                }
+                val held = READ_ELSEWHERE.bannerOf(groupId) { shadeBannerOf(manager, notifId) }
 
                 // THE GENERIC LINE OF THIS VERY MESSAGE, still in the shade ([SupersededLines.standInFor]):
                 // the push could not decrypt it and said "nouveau message"; this post is the same
                 // message, spelt properly, so it REPLACES that line, silently and at its place, exactly
                 // as the replay of a held frame does. Never for a post that already names its line.
-                val standIn = if (supersedes != 0L || channel == CHANNEL_REACTIONS) null else SupersededLines.standInFor(
+                val standIn = if (supersedes != 0L || reaction) null else SupersededLines.standInFor(
                     held?.messages.orEmpty().map { line ->
                         SupersededLines.ShadeLine(
                             line.timestamp,
@@ -4821,7 +4866,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                 held
                     ?.messages
                     ?.filter { SupersededLines.kept(it.timestamp, replaces, alsoSupersedes) }
-                    ?.takeLast(MAX_NOTIF_MESSAGES - 1)
+                    ?.let { ReactionBanner.bounded(it, MAX_NOTIF_MESSAGES - 1) { m -> m.extras.getBoolean(ReactionBanner.LINE_REACTION, false) } }
                     ?.forEach { style.addMessage(it) }
                 // A REPLACING LINE TAKES THE PLACE OF THE LINE IT REPLACES ([SupersededLines.insertionIndex]):
                 // appended, a replayed message read as newer than the lines that came after it.
@@ -4868,6 +4913,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                 newMessage.extras.putLong(LINE_SERVER_AT, serverAt)
                 newMessage.extras.putString(LINE_SENDER_ID, senderId)
                 newMessage.extras.putBoolean(LINE_PLACEHOLDER, !showsMessage)
+                newMessage.extras.putBoolean(ReactionBanner.LINE_REACTION, reaction)
                 if (mediaUri != null && mediaMime != null) {
                     newMessage.setData(mediaMime, mediaUri)
                 }
@@ -4967,7 +5013,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                 // shows exactly this, and the post is left to the trigger that made it.
                 // AND ONLY ON THE CHANNEL IT IS ON: a mention whose line sits on the plain channel
                 // still has its channel switch to make, below.
-                if (alreadyPosted && !learned && replaces == 0L && freshCount == 0 && held?.channelId == channel) {
+                if (alreadyPosted && !learned && replaces == 0L && freshCount == 0 && held?.channelId == ReactionBanner.postChannel(reaction, held?.channelId, channel)) {
                     Log.d(TAG, "showMessageNotification: already in the shade, nothing new to draw -> not re-posted (groupId=${ConversationRef.of(groupId)} sentAt=$sentAt)")
                     ended = PushShowOutcome.Outcome.ALREADY_IN_SHADE
                     endedDetail = "unchanged"
@@ -4983,8 +5029,9 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                 // Android 15+ drops the switch's cancel and re-enqueues the old record behind this
                 // post - the new line (a mention) would vanish. So a held banner is posted on ITS
                 // channel - the post ends the hold - and the switch is left to the next post.
-                val heldByReply = held != null && channel != CHANNEL_REACTIONS && holdsDirectReply(manager, notifId)
-                val postChannel = if (heldByReply) held?.channelId ?: channel else channel
+                val heldByReply = held != null && holdsDirectReply(manager, notifId)
+                // A reaction keeps the channel its banner is on (a mention stays a mention).
+                val postChannel = if (heldByReply) held?.channelId ?: channel else ReactionBanner.postChannel(reaction, held?.channelId, channel)
                 if (heldByReply && postChannel != channel) {
                     Log.d(TAG, "showMessageNotification: held after an inline answer -> posted on its channel, the switch left to the next post (groupId=${ConversationRef.of(groupId)})")
                 }
@@ -5009,16 +5056,21 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                 if (callHolds && repostMode != RepostAlert.Mode.SILENT) {
                     Log.i(TAG, "showMessageNotification: a call holds the sound -> posted silent (groupId=${ConversationRef.of(groupId)} channel=$channel)")
                 }
-                val alertMode = CallSoundHold.alert(repostMode, callHolds)
+                val alertMode = ReactionBanner.alertOf(reaction, held != null, CallSoundHold.alert(repostMode, callHolds))
 
-                val isReactionNotif = channel == CHANNEL_REACTIONS
+                // A REACTION BUILDS ON ITS BANNER'S OWN SHAPE: its title, group flag and shortcut are the
+                // ones the messages gave it, so a reaction never re-draws the conversation as another kind.
+                val heldPost = if (reaction) held?.posted as? android.app.Notification else null
+                val heldStyle = heldPost?.let { NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(it) }
 
                 // NO SHORTCUT FOR A SALON. Dynamic shortcuts share one platform cap with the DMs and the
                 // direct-share targets, and a busy salon posting one per message would evict them; the
                 // share sheet offers conversations, not salons (`sharing.md`). A salon keeps its large
                 // icon instead - the speaker's face or initials.
                 var iconSource: ConversationShortcutIcon.Source = ConversationShortcutIcon.Source.LARGE_ICON
-                val conversationShortcutId = if (!isReactionNotif && !groupId.startsWith("channel_") && (isGroup || namesEachSender)) {
+                val conversationShortcutId = if (heldPost != null) {
+                    heldPost.shortcutId
+                } else if (!groupId.startsWith("channel_") && (isGroup || namesEachSender)) {
                     val plan = ConversationShortcutIcon.plan(
                         isGroup = isGroup,
                         sender = largeIcon,
@@ -5044,20 +5096,22 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                     hasShortcut = conversationShortcutId != null,
                     sdkInt = android.os.Build.VERSION.SDK_INT,
                 )
-                shape.title?.let { style.conversationTitle = it }
-                style.isGroupConversation = shape.groupConversation
-                Log.d(TAG, "showMessageNotification: shape groupConversation=${shape.groupConversation} titled=${shape.title != null} declaredGroup=$declaredGroup shortcut=${conversationShortcutId != null} (groupId=${ConversationRef.of(groupId)})")
+                if (heldStyle != null) {
+                    heldStyle.conversationTitle?.let { style.conversationTitle = it }
+                    style.isGroupConversation = heldStyle.isGroupConversation
+                } else {
+                    shape.title?.let { style.conversationTitle = it }
+                    style.isGroupConversation = shape.groupConversation
+                }
+                Log.d(TAG, "showMessageNotification: shape groupConversation=${shape.groupConversation} titled=${shape.title != null} reaction=$reaction onHeldShape=${heldStyle != null} declaredGroup=$declaredGroup shortcut=${conversationShortcutId != null} (groupId=${ConversationRef.of(groupId)})")
 
                 val notifBuilder = NotificationCompat.Builder(this, postChannel)
                     .setSmallIcon(R.drawable.ic_notification)
                     .setStyle(style)
                     .setAutoCancel(true)
                     // Below API 26 there are no channels and this is the whole of the importance, so it
-                    // has to say what the channel says: DEFAULT for a reaction, HIGH for a message.
-                    .setPriority(
-                        if (isReactionNotif) NotificationCompat.PRIORITY_DEFAULT
-                        else NotificationCompat.PRIORITY_HIGH
-                    )
+                    // has to say what the channel says.
+                    .setPriority(NotificationCompat.PRIORITY_HIGH)
                     .setContentIntent(pendingIntent)
                     // ONE IDENTITY, NOT TWO. A conversation-shaped post (group shape: a group, or a DM
                     // naming each author) is drawn by the platform from its SHORTCUT: the shortcut's icon
@@ -5100,23 +5154,30 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                     // `setOnlyAlertOnce` cannot do for a post that is not an update.
                     .setSilent(alertMode == RepostAlert.Mode.SILENT)
 
-                // A REACTION DOES NOT JOIN THE MESSAGES BUNDLE. [refreshBadgeSummary] builds that bundle's
-                // summary from the unread-CONVERSATION count, which a reaction is deliberately not part of
-                // - so a reaction arriving alone would be a grouped notification whose summary has just
-                // been cancelled, a shape OEM shells render inconsistently. It is also not a message, which
-                // is the whole reason it left [CHANNEL_MESSAGES].
-                if (!isReactionNotif) notifBuilder.setGroup(GROUP_KEY_MESSAGES)
+                // A BANNER OF REACTIONS ONLY DOES NOT JOIN THE MESSAGES BUNDLE. [refreshBadgeSummary] builds
+                // that bundle's summary from the unread-CONVERSATION count, which a reaction is
+                // deliberately not part of - so a lone reaction would be a grouped notification whose
+                // summary has just been cancelled (taking it along). A banner that holds a message is
+                // bundled, reactions or not.
+                joinsBundle = ReactionBanner.carriesMessage(style.messages.map { it.extras.getBoolean(ReactionBanner.LINE_REACTION, false) })
+                if (joinsBundle) notifBuilder.setGroup(GROUP_KEY_MESSAGES)
 
                 // Quick actions (WP-XP-1): MLS-only (DM/group), never on a channel_ conversation - channels
                 // are server-authoritative and do not go through the MLS outbox (see outbox.ts isChannelConversationId).
-                if (quickActions && groupId.isNotEmpty() && !groupId.startsWith("channel_")) {
+                // THE ACTIONS' INSTANTS ARE A MESSAGE'S, never a reaction's (the reactor's clock): a reaction
+                // post names the newest MESSAGE line of the banner, 0 (say nothing) when it holds none.
+                val messageLines = style.messages.filterNot { it.extras.getBoolean(ReactionBanner.LINE_REACTION, false) }
+                val reactionSentAt = messageLines.maxOfOrNull { it.extras.getLong(LINE_SENT_AT, 0L) } ?: 0L
+                val reactionServerAt = messageLines.maxOfOrNull { it.extras.getLong(LINE_SERVER_AT, 0L) } ?: 0L
+                // A banner holding no message line (reactions only) offers neither action: nothing to answer or acknowledge.
+                if (quickActions && joinsBundle && groupId.isNotEmpty() && !groupId.startsWith("channel_")) {
                     // NO SUGGESTED ANSWER TO A PLACEHOLDER: the chips would answer "Nouveau message",
                     // a sentence this device wrote ([PlaceholderReplies]). Reply and mark-read stay.
                     val replies = PlaceholderReplies.of(newestIsPlaceholder(style.messages))
                     notifBuilder.setAllowSystemGeneratedContextualActions(replies.systemContextualActions)
                     // A LINE REPLAYED AT ITS PLACE IS NOT THE NEWEST: the actions carry the newest line's
                     // instants, or "Marquer comme lu" would leave the lines below it unread.
-                    val (actionSentAt, actionServerAt) = SupersededLines.actionInstants(
+                    val (actionSentAt, actionServerAt) = if (reaction) reactionSentAt to reactionServerAt else SupersededLines.actionInstants(
                         posted = sentAt to serverAt,
                         shown = style.messages.map {
                             (it.extras.getLong(LINE_SENT_AT, 0L)) to it.extras.getLong(LINE_SERVER_AT, 0L)
@@ -5125,17 +5186,16 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                     )
                     notifBuilder.addAction(buildReplyAction(this, res, groupId, notifId, actionSentAt, actionServerAt, replies.generatedReplies))
                     notifBuilder.addAction(buildMarkReadAction(this, res, groupId, notifId, actionSentAt, actionServerAt))
-                } else if (quickActions && ChannelReadMark.offered(groupId, sentAt, showsMessage)) {
+                } else if (quickActions && joinsBundle && ChannelReadMark.offered(groupId, if (reaction) reactionSentAt else sentAt, showsMessage)) {
                     // A SALON offers "Mark as read" ONLY: its read state is a server row the receiver
                     // reaches with one PushSecret call. Reply stays off - the send is end-to-end
                     // encrypted under a Graine session the broadcast receiver cannot seal. And only on a
                     // banner that shows the message: the mark is the receipt the sender sees.
-                    notifBuilder.addAction(buildMarkReadAction(this, res, groupId, notifId, sentAt, serverAt))
+                    notifBuilder.addAction(buildMarkReadAction(this, res, groupId, notifId, if (reaction) reactionSentAt else sentAt, if (reaction) reactionServerAt else serverAt))
                 }
 
-                // A message banner is built by [conversationBanner] (its swipe forgets the record); a
-                // reaction has no record, and its swipe must not forget the message banner's.
-                val notif = if (isReactionNotif) notifBuilder.build() else conversationBanner(this, notifBuilder, groupId, notifId)
+                // A banner is built by [conversationBanner] (its swipe forgets the record).
+                val notif = conversationBanner(this, notifBuilder, groupId, notifId)
 
                 // EVERY SIDE EFFECT ON THE SHADE, AS ONE STEP: the channel switch's removal of the
                 // previous banner, then the post. A message is decided against a read on another device
@@ -5145,17 +5205,12 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                     if (switchesChannel) manager.cancel(notifId)
                     manager.notify(notifId, notif)
                 }
-                val readElsewhere = if (isReactionNotif) {
-                    postToShade()
-                    READ_ELSEWHERE.reactionPosted(groupId, notifId)
-                    false
-                } else {
-                    !READ_ELSEWHERE.postUnlessRead(
-                        groupId, sentAt, serverAt,
-                        ReadElsewhereMarks.Banner(notifId, postChannel, style.messages.toList(), notif),
-                        postToShade,
-                    )
-                }
+                // A reaction has no mark to be weighed against (0, 0 is never covered).
+                val readElsewhere = !READ_ELSEWHERE.postUnlessRead(
+                    groupId, if (reaction) 0L else sentAt, if (reaction) 0L else serverAt,
+                    ReadElsewhereMarks.Banner(notifId, postChannel, style.messages.toList(), notif),
+                    postToShade,
+                )
                 if (readElsewhere) {
                     Log.d(TAG, "showMessageNotification: read on another device while building -> nothing posted (groupId=${ConversationRef.of(groupId)} sentAt=$sentAt serverAt=$serverAt)")
                     ended = PushShowOutcome.Outcome.SUPPRESSED_READ_ELSEWHERE
@@ -5181,6 +5236,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
             // WRITTEN AFTER THE POST, so a builder that threw on the way here leaves no record of an
             // announcement that never reached the shade - the record would then suppress the retry.
             // Outside the lock: its `commit()` (durable on purpose) must not hold up a read.
+            onPosted()
             rememberAlerted(postedAlertedKeys)
             // THE NOTICES THIS POST ANSWERED ARE SPENT: recorded as announced messages just above.
             forgetWakeNotices(noticedIdsOfPost)
@@ -5188,8 +5244,8 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
             // Rebuild the group summary and refresh the launcher badge count (WP-XP-2) now that this
             // conversation's notification is active. IT IS NAMED, not looked up: the post above has
             // not necessarily landed, and a count that missed it cancelled the summary - which took
-            // this very notification with it. A reaction passes nothing: it is not in the bundle.
-            refreshBadgeSummary(this, justPosted = if (channel == CHANNEL_REACTIONS) 0 else notifId)
+            // this very notification with it. A banner of reactions only passes nothing: it is not in the bundle.
+            refreshBadgeSummary(this, justPosted = if (joinsBundle) notifId else 0)
 
             // THE INSTANT THIS POST IS IDENTIFIED BY, which is the only handle a later correction
             // has on the line it must replace - see [supersedes].
@@ -5831,8 +5887,11 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
             // withholding is a RECORDED info line (the exported log keeps it), with no post id.
             if (isSeenTrend(this, data)) return
             val composed = composeServerNotification(data)
-            val title    = composed?.first  ?: data["title"] ?: getString(R.string.app_name)
-            val body     = composed?.second ?: data["body"]  ?: ""
+            // No server wording to fall back on (floor 1.12.4, docs/wiki/legacy-compatibility.md): the
+            // server sends the neutral title and an empty body, so a payload that composed nothing
+            // (logged by composeServerNotification) shows the app name alone.
+            val title    = composed?.first  ?: getString(R.string.app_name)
+            val body     = composed?.second ?: ""
             // explicit deepLink (message reactions) > deepLink built from postId/formId
             val postId   = data["postId"] ?: ""
             val formId   = data["formId"] ?: ""
@@ -6076,11 +6135,79 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
 
             outcome = recoverRefused(outcome, frame)
 
-            posted = presentFrame(data, silent, outcome) != 0L
+            val shown = presentLive(data, silent, outcome, queuedMessageId, groupId)
+            posted = shown.stamp != 0L
+            // A RETRY IS THE FRAME TRAVELLING: its live-wake claim goes with it to the replay, whose
+            // own onLiveWakePresented records it. Releasing it here would let a held wake copy race the replay.
+            requeued = shown.heldForReplay
         } finally {
             endLiveWakeClaim(data, posted, requeued)
         }
     }
+
+    /**
+     * THE FIRST LIVE POST, WITH THE RETRY THE REPLAY ALREADY HAS (owner, 2026-12-28). A decrypted message
+     * whose notification the system server refused keeps its line IN MEMORY ([postRetention], never on
+     * disk) and its frame's CLEARTEXT fields are held for the replay job, which posts again from memory
+     * (no new timer, no second decrypt; [replayDecryptOnLane]). The decision is [PostRetry.attempt]; this
+     * is the thin wiring around it, which does not run on the JVM. Only a decrypted message is kept: any
+     * other outcome posts as before.
+     */
+    private fun presentLive(
+        data: Map<String, String>,
+        silent: Boolean,
+        outcome: PushDecrypt,
+        queuedMessageId: String?,
+        groupId: String,
+    ): LiveShown {
+        if (outcome !is PushDecrypt.Message || silent || queuedMessageId.isNullOrEmpty()) {
+            return LiveShown(presentFrame(data, silent, outcome), heldForReplay = false)
+        }
+        val note: (PostRetry.Level, String) -> Unit = { level, what ->
+            val line = "presentLive: group=${ConversationRef.of(groupId)} $what"
+            when (level) {
+                PostRetry.Level.DEBUG -> Log.d(TAG, line)
+                PostRetry.Level.WARN -> Log.w(TAG, line)
+                PostRetry.Level.ERROR -> Log.e(TAG, line)
+            }
+        }
+        val result = PostRetry.attempt(
+            key = queuedMessageId, line = outcome, retention = postRetention,
+            isFault = { isSystemServerFault(it) },
+            post = { guardedPost { made -> presentFrame(data, silent, it, postMade = made) } },
+            note = note,
+        )
+        return when (result) {
+            is PostRetry.Outcome.Posted -> LiveShown(result.stamp, heldForReplay = false)
+            is PostRetry.Outcome.Retry -> {
+                // No generic line was drawn: an empty stamp set, and `HeldFrames.before(retained = true)`
+                // keeps the replay from reading that as "gone". A frame not held is released at once.
+                val held = PostRetry.holdOrRelease(
+                    queuedMessageId, postRetention,
+                    hold = { HeldFrameWorker.hold(this, HeldFrame(groupId, queuedMessageId, emptySet(), data)) },
+                    note = note,
+                )
+                LiveShown(0L, heldForReplay = held)
+            }
+            is PostRetry.Outcome.GiveUp -> throw result.error
+        }
+    }
+
+    /**
+     * Runs one post attempt; a throw AFTER the banner reached the shade (the `postMade` flag the
+     * post sets) leaves as [PostRetry.PostMade], so the retry decision never draws a second line.
+     */
+    private fun guardedPost(post: (java.util.concurrent.atomic.AtomicBoolean) -> Long): Long {
+        val made = java.util.concurrent.atomic.AtomicBoolean(false)
+        return try {
+            post(made)
+        } catch (e: RuntimeException) {
+            if (made.get()) throw PostRetry.PostMade(e) else throw e
+        }
+    }
+
+    /** [presentLive]'s answer: the instant posted (0 for none) and whether the frame travels to the replay. */
+    private data class LiveShown(val stamp: Long, val heldForReplay: Boolean)
 
     /** Ends a live wake's claim as [DrawnWakes.afterLiveFrame] decides; nothing for any other frame. */
     private fun endLiveWakeClaim(data: Map<String, String>, posted: Boolean, requeued: Boolean) {
@@ -6196,6 +6323,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         silent: Boolean,
         outcome: PushDecrypt,
         replacing: Set<Long> = emptySet(),
+        postMade: java.util.concurrent.atomic.AtomicBoolean? = null,
     ): Long {
         val frame           = MlsFrameFields.of(data)
         val groupId         = frame.groupId
@@ -6435,6 +6563,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                     // wake set holds only rows a "could not be loaded" notice alerted for. Queue row ids are
                     // uuids (`QueuedMessage.id`), so the device-wide set cannot match another account's row.
                     queuedId = queuedMessageId.orEmpty(),
+                    onPosted = { postMade?.set(true) },
                 )
                 posted = stamp
                 if (refusedForGood && stamp != 0L) {
@@ -6497,7 +6626,15 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
     internal fun replayHeldFrameOnLane(frame: HeldFrame): HeldFrames.Replay {
         val fields = MlsFrameFields.of(frame.fields)
         val shown = conversationLineStamps(fields.groupId)
-        HeldFrames.before(frame, MainActivity.isInForeground, shown)?.let { return it }
+        HeldFrames.before(frame, MainActivity.isInForeground, shown, retained = (fields.queuedMessageId?.let { postRetention.take(it) } != null))?.let { verdict ->
+            // No post is owed or possible now: a kept plaintext is dropped, not held for a later pass.
+            val key = fields.queuedMessageId.orEmpty()
+            if (key.isNotEmpty() && postRetention.take(key) != null) {
+                postRetention.release(key)
+                Log.d(TAG, "replayHeldFrameOnLane: ${verdict.name} -> the retained line is dropped (kept=${postRetention.size()})") // log-safe: an enum constant's name (HeldFrames.Replay) and a count, no content
+            }
+            return verdict
+        }
         return replayDecryptOnLane(frame.fields, HeldFrames.stillShown(frame, shown), shownAs = HeldFrames.Replay.UPGRADED)
     }
 
@@ -6519,13 +6656,34 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         shownAs: HeldFrames.Replay,
     ): HeldFrames.Replay {
         val fields = MlsFrameFields.of(data)
-        val outcome = recoverRefused(
+        val retryKey = fields.queuedMessageId.orEmpty()
+        // A POST THE SYSTEM REFUSED LAST TIME: the line is already decrypted and MLS has consumed the
+        // frame, so it is posted again from memory and never decrypted a second time.
+        val retained = if (retryKey.isEmpty()) null else postRetention.take(retryKey)
+        if (retained != null) Log.d(TAG, "replayDecryptOnLane: retrying the post of a retained line, no decrypt (kept=${postRetention.size()})")
+        val outcome = retained ?: recoverRefused(
             tryDecrypt(fields.queuedMessageId, fields.groupId, fields.inlineProto, fields.senderId),
             fields,
         )
         return when (outcome) {
             is PushDecrypt.Message -> {
-                val posted = presentFrame(data, silent = false, outcome = outcome, replacing = replacing)
+                val posted = when (val result = PostRetry.attempt(
+                    key = retryKey, line = outcome, retention = postRetention,
+                    isFault = { isSystemServerFault(it) },
+                    post = { guardedPost { made -> presentFrame(data, silent = false, outcome = it, replacing = replacing, postMade = made) } },
+                    note = { level, what ->
+                        val line = "replayDecryptOnLane: $what"
+                        when (level) {
+                            PostRetry.Level.DEBUG -> Log.d(TAG, line)
+                            PostRetry.Level.WARN -> Log.w(TAG, line)
+                            PostRetry.Level.ERROR -> Log.e(TAG, line)
+                        }
+                    },
+                )) {
+                    is PostRetry.Outcome.Posted -> result.stamp
+                    is PostRetry.Outcome.Retry -> return HeldFrames.Replay.STATE_BUSY
+                    is PostRetry.Outcome.GiveUp -> throw result.error
+                }
                 // A live wake's frame held for the network and replayed here: its draw is recorded too.
                 if (posted != 0L) onLiveWakePresented(data)
                 if (posted != 0L) {
@@ -8340,14 +8498,18 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
      */
     private fun replayWakeFrameOnLane(held: HeldFrame, fields: Map<String, String>): HeldFrames.Replay {
         val stillHeld = HeldFrames.wakesHeld(HeldFrameWorker.heldNow(this)).any { it.frameKey == held.frameKey }
-        if (!stillHeld) return HeldFrames.Replay.GONE
+        if (!stillHeld) {
+            postRetention.release(held.frameKey)
+            return HeldFrames.Replay.GONE
+        }
         if (fields["silent"] == "true") {
             handleMlsFrame(fields, silent = true)
             return HeldFrames.Replay.REPLAYED
         }
         when (HeldFrameWorker.claimDraw(this, held.frameKey)) {
-            DrawnWakes.Claim.DRAWN -> return HeldFrames.Replay.GONE
-            DrawnWakes.Claim.DRAWING -> return HeldFrames.Replay.DRAWING
+            // No post is owed here now: a retained line is dropped, never left holding a slot.
+            DrawnWakes.Claim.DRAWN -> { postRetention.release(held.frameKey); return HeldFrames.Replay.GONE }
+            DrawnWakes.Claim.DRAWING -> { postRetention.release(held.frameKey); return HeldFrames.Replay.DRAWING }
             DrawnWakes.Claim.TAKEN, DrawnWakes.Claim.RETAKEN -> Unit
         }
         var replay = HeldFrames.Replay.FAILED
@@ -9472,17 +9634,16 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
      * per key. This is what the message-reaction push always did; it is now the rule.
      *
      * Returns null for a payload with no `contentKey`, which only a server predating that change
-     * can send - so the caller falls back to the French/English `title`/`body` that server also
-     * sends, and LOGS it: after the shim is removed, reaching that branch means the payload lost a
-     * field rather than that an old client is being kind to.
+     * can no longer send (floor 1.12.4) - so the caller shows the app name alone, and this LOGS it:
+     * reaching that branch means the payload lost a field.
      *
      * An unknown key returns null too. Inventing a sentence for a key this build does not know
-     * would be worse than the server's own wording, which at least says something true.
+     * would be worse than showing the app name alone, which at least says something true.
      */
     private fun composeServerNotification(data: Map<String, String>): Pair<String, String>? {
         val key = data["contentKey"]
         if (key.isNullOrEmpty()) {
-            Log.w(TAG, "server push with no contentKey - falling back to its own wording")
+            Log.w(TAG, "server push with no contentKey - showing the app name alone")
             return null
         }
         val res = appLocaleContext(this).resources
@@ -9842,12 +10003,16 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                 res.getString(R.string.notif_event_pending_coorganiser_title),
                 res.getString(R.string.notif_event_pending_coorganiser_body, arg)
             )
+            "event_pending_spaces" -> Pair(
+                res.getString(R.string.notif_event_pending_spaces_title),
+                res.getString(R.string.notif_event_pending_spaces_body, arg)
+            )
             "event_coorganiser_accepted" -> Pair(
                 res.getString(R.string.notif_event_coorganiser_accepted_title),
                 res.getString(R.string.notif_event_coorganiser_accepted_body, arg)
             )
             else -> {
-                Log.w(TAG, "unknown contentKey=$key - using the server's own wording")
+                Log.w(TAG, "unknown contentKey=$key - showing the app name alone")
                 null
             }
         }

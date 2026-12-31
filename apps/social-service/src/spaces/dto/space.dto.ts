@@ -2,13 +2,13 @@ import { Type } from 'class-transformer';
 import {
   ArrayMaxSize,
   IsArray,
-  IsIn,
+  IsString,
+  MaxLength,
   IsOptional,
   IsUUID,
   ValidateIf,
   ValidateNested,
 } from 'class-validator';
-import { SPACE_CAMPUSES, SPACE_FORMATIONS } from '../space.entity';
 import type { SpaceCampus, SpaceFormation } from '../space.entity';
 
 /** Payload to designate (or clear, with `null`) the BDE of a space (D22). */
@@ -21,11 +21,13 @@ export class SetSpaceBdeDto {
 /** One audience rule; `null` or absent means "any" (see `AssociationAudience`). */
 export class AudienceRuleDto {
   @IsOptional()
-  @IsIn(SPACE_FORMATIONS)
+  @IsString()
+  @MaxLength(16)
   formation?: SpaceFormation | null;
 
   @IsOptional()
-  @IsIn(SPACE_CAMPUSES)
+  @IsString()
+  @MaxLength(32)
   campus?: SpaceCampus | null;
 }
 

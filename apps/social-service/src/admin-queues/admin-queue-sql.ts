@@ -1,3 +1,5 @@
+import { eventHasPendingSliceSql, eventLiveSql } from '../spaces/event-slices';
+
 /**
  * WHAT "PENDING" MEANS FOR EACH ADMIN QUEUE, AND WHO IS A GLOBAL ADMIN - one SQL fragment each.
  *
@@ -68,13 +70,18 @@ export function reportPendingSql(r: string): string {
 }
 
 /**
- * Calendar event row `e` still waits for a validator: it is pending itself, or it is a validated
- * series with a MOVED session waiting (owner, 2026-12-24: only that session asks again).
+ * Calendar event row `e` still waits for a validator: it is pending itself (no slice validated), it
+ * has a PENDING SLICE - a space of it whose governor has not decided, which is how a PARTLY validated
+ * event stays in the other governors' queue (WP-E) -, or it is a validated series with a MOVED session
+ * waiting (owner, 2026-12-24: only that session asks again). Whose queue is the caller's scope.
  */
 export function calendarEventPendingSql(e: string): string {
-  return `(${e}.status = 'pending' OR EXISTS (SELECT 1 FROM association_calendar_event_exceptions aq_x
+  // A slice or a moved session waits only on a LIVE event (nobody is asked to validate the past: ended events
+  // keep their visibility when a space changes governor, `carryPastDecisions`), which also bounds the scan.
+  return `(${e}.status = 'pending' OR (${eventLiveSql(e)} AND (${eventHasPendingSliceSql(e)}
+    OR EXISTS (SELECT 1 FROM association_calendar_event_exceptions aq_x
       WHERE aq_x.event_id = ${e}.id AND aq_x.move_status = 'pending'
-        AND ${e}.status = 'validated'))`;
+        AND ${e}.status = 'validated'))))`;
 }
 
 /** Report row `r` names the same SUBJECT as report row `s`: one content type, one content id. */

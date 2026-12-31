@@ -220,17 +220,23 @@ export type ReportReceipt = Pick<
  * Submits a content report for a post, a comment, a person, a live or a community nickname. WHO
  * the report is about is not sent: the server reads it from the content, for every type.
  *
+ * `carriedText` is for a nickname report only: the nickname text THIS device shows, so a moderator
+ * still reads what was reported once the server holds no plaintext to look it up in (sealed-names,
+ * the nicknames' step). It is the reporter's word and nothing else: the server never takes it for
+ * its own fact. An undefined value is left out of the body.
+ *
  * Throws {@link ModerationApiError}; `isAlreadyReported` tells a duplicate from a real failure.
  */
 export async function createReport(
   contentType: 'post' | 'comment' | 'user' | 'live' | 'nickname',
   contentId: string,
   reason: 'spam' | 'harassment' | 'inappropriate' | 'other',
-  details?: string
+  details?: string,
+  carriedText?: string
 ): Promise<ReportReceipt> {
   return request<ReportReceipt>('/api/moderation/reports', {
     method: 'POST',
-    body: JSON.stringify({ contentType, contentId, reason, details }),
+    body: JSON.stringify({ contentType, contentId, reason, details, carriedText }),
   });
 }
 
@@ -365,8 +371,6 @@ export interface ModerationJournalRow {
   actorName: string | null;
   targetUserId: string | null;
   targetUserName: string | null;
-  /** The stored reason string - LEGACY: builds before 1.9.0 draw it as text ([legacy-compatibility](docs/wiki/legacy-compatibility.md)). */
-  reason: string | null;
   /** The reason as the server split it: a reason-list code and the moderator's words. */
   reasonParts: { code: string | null; note: string | null } | null;
   createdAt: string;

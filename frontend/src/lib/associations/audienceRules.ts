@@ -1,4 +1,5 @@
-import { CAMPUSES, FORMATIONS, type Campus, type Formation } from '$lib/profile/miconnectProfile';
+import { CAMPUSES, type Campus, type Formation } from '$lib/profile/miconnectProfile';
+import { formationsOfCampus } from '$lib/grid/campusGrid.svelte';
 import type { AudienceRule } from './api';
 
 /** One formation x campus pair, the unit an audience is made of. */
@@ -6,8 +7,14 @@ export type Cell = `${Formation}|${Campus}`;
 
 const key = (formation: Formation, campus: Campus): Cell => `${formation}|${campus}`;
 
-/** Every pair that exists: there is no "opening" of one, they are all always there. */
-export const ALL_CELLS: readonly Cell[] = CAMPUSES.flatMap((c) => FORMATIONS.map((f) => key(f, c)));
+/**
+ * Every pair that exists, read from the grid the platform admin edits (WP-D1b): a formation is a pair
+ * only on the campuses it is attached to. A function, not a constant, because the grid arrives (and
+ * changes) while the app runs.
+ */
+export function allCells(): Cell[] {
+  return CAMPUSES.flatMap((c) => campusCells(c));
+}
 
 /**
  * The pairs a rule set reaches. A `null` side is "any", so `(null, campus)` is every formation on
@@ -16,7 +23,7 @@ export const ALL_CELLS: readonly Cell[] = CAMPUSES.flatMap((c) => FORMATIONS.map
 export function reachedCells(rules: AudienceRule[]): Set<Cell> {
   const reached = new Set<Cell>();
   for (const campus of CAMPUSES) {
-    for (const formation of FORMATIONS) {
+    for (const formation of formationsOfCampus(campus)) {
       if (
         rules.some(
           (r) =>
@@ -37,14 +44,17 @@ export function reachedCells(rules: AudienceRule[]): Set<Cell> {
  * rule keep covering a formation added later, and keeps what the page shows equal to what is stored.
  */
 export function toRules(cells: Set<Cell>): AudienceRule[] {
-  if (ALL_CELLS.every((c) => cells.has(c))) return [{ formation: null, campus: null }];
+  const all = allCells();
+  if (all.length > 0 && all.every((c) => cells.has(c))) return [{ formation: null, campus: null }];
   const rules: AudienceRule[] = [];
   for (const campus of CAMPUSES) {
-    if (FORMATIONS.every((f) => cells.has(key(f, campus)))) {
+    const formations = formationsOfCampus(campus);
+    // A campus with no formation attached has no pair: it is never a "whole campus" rule.
+    if (formations.length > 0 && formations.every((f) => cells.has(key(f, campus)))) {
       rules.push({ formation: null, campus });
       continue;
     }
-    for (const formation of FORMATIONS) {
+    for (const formation of formations) {
       if (cells.has(key(formation, campus))) rules.push({ formation, campus });
     }
   }
@@ -83,9 +93,9 @@ export function coverage(cells: readonly Cell[], reached: Set<Cell>): Coverage {
   return n === 0 ? 'none' : n === cells.length ? 'all' : 'some';
 }
 
-/** The pairs of one campus. */
+/** The pairs of one campus: the formations attached to it. */
 export function campusCells(campus: Campus): Cell[] {
-  return FORMATIONS.map((f) => key(f, campus));
+  return formationsOfCampus(campus).map((f) => key(f, campus));
 }
 
 /** One pair, as a list of one. */

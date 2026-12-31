@@ -6,13 +6,7 @@
  * answer of the server: a form left open while another admin closed calls (or raised the floor)
  * must never PATCH the other admin's work back as it was loaded.
  */
-import type {
-  CallRelay,
-  CallsMode,
-  GroupCallsMode,
-  LivesMode,
-  MailMode,
-} from '$lib/utils/appVersion';
+import type { CallRelay, CallsMode, LivesMode, MailMode } from '$lib/utils/appVersion';
 import type { RetentionAdminKey } from '$lib/legal/retention';
 import { Log } from '$lib/utils/Log';
 
@@ -26,7 +20,6 @@ export type PlatformConfig = {
   callsMode: CallsMode;
   livesMode: LivesMode;
   mailMode: MailMode;
-  groupCallsMode: GroupCallsMode;
   callRelay: CallRelay;
   mediaMaxMb: number;
 } & Record<RetentionAdminKey, number>;
@@ -37,13 +30,16 @@ export type PlatformFieldKey = keyof PlatformConfig;
 export const PLATFORM_OWNED_FIELDS = {
   maintenance: ['maintenanceEnabled', 'maintenanceMessage', 'minClientVersion'],
   provider: ['paymentProvider'],
-  features: ['callsMode', 'groupCallsMode', 'callRelay', 'livesMode', 'mailMode'],
+  features: ['callsMode', 'callRelay', 'livesMode', 'mailMode'],
   data: [
     'mediaMaxMb',
     'retentionReelDays',
     'retentionLiveReplayDays',
     'retentionChatReelDays',
     'retentionIdleFileDays',
+    'retentionChannelMessageDays',
+    'retentionChannelTombstoneDays',
+    'retentionNotificationDays',
   ],
 } as const satisfies Record<string, readonly PlatformFieldKey[]>;
 

@@ -51,6 +51,7 @@ import { RedisService } from '../common/redis';
 import { sanitizeLog } from '../common/log.utils';
 import { isBlockedBetween } from '../common/user-blocks';
 import { memberCanModerate } from './moderation-grant';
+import { journalModerationAct } from '../moderation/moderation-journal';
 import { closeNicknameReportsOfLeaving } from './community-nicknames';
 import { ReviewCohortBoundaryException, sameSideOfReviewCohort } from '../review-cohort';
 import {
@@ -3491,28 +3492,15 @@ export class ChannelService implements OnApplicationBootstrap {
   }
 
   /**
-   * Loads a workspace by its URL slug together with the channels the caller may read, its
-   * members, and its roles. `viewerCanManage` / `viewerCanModerate` are computed server-side so
-   * the frontend can gate admin controls without deriving permissions itself.
+   * Loads a workspace by its ID together with the channels the caller may read, its members, and
+   * its roles (sealed names, slice E2d, principle 1 of docs/principes.md): a client reaches a
+   * community by an id it already holds, never the plaintext slug, which E3 stops serving.
+   * `viewerCanManage` / `viewerCanModerate` are computed server-side so the frontend can gate admin
+   * controls without deriving permissions itself.
    *
-   * Members only: a slug is public knowledge (every invite link and its preview hands one out),
-   * so it must not be enough to read a community's roster or channel list from the outside.
-   */
-  async getWorkspaceBySlug(slug: string, userId: string) {
-    this.logger.debug(`[WORKSPACE] detail by slug user=${(userId ?? '').slice(0, 8)}`);
-    // A deleted community is a 404 on its own slug because there is no row, not because a
-    // filter hides one. It was the other way round until deletion became real.
-    const ws = await this.workspaceRepo.findOne({ where: { slug } });
-    if (!ws)
-      throw new NotFoundException(communityRefusal(WORKSPACE_NOT_FOUND, 'Workspace not found'));
-    return this.workspaceDetailFor(ws, userId);
-  }
-
-  /**
-   * The same answer as {@link getWorkspaceBySlug}, looked up by the community's ID (sealed names,
-   * slice E2d, principle 1 of docs/principes.md): a client that reaches a community by an id it
-   * already holds no longer needs the plaintext slug, which E3 stops serving. The refusals are the
-   * slug route's, word for word.
+   * Members only: an id or a slug is public knowledge (every invite link and its preview hands one
+   * out), so it must not be enough to read a community's roster or channel list from the outside.
+   * A deleted community is a 404 because there is no row, not because a filter hides one.
    */
   async getWorkspaceDetailById(workspaceId: string, userId: string) {
     this.logger.debug(`[WORKSPACE] detail by id user=${(userId ?? '').slice(0, 8)}`);
@@ -3522,7 +3510,7 @@ export class ChannelService implements OnApplicationBootstrap {
     return this.workspaceDetailFor(ws, userId);
   }
 
-  /** The member-only projection both detail routes share: channels, members and roles of `ws`. */
+  /** The member-only projection of the detail read: channels, members and roles of `ws`. */
   private async workspaceDetailFor(ws: Workspace, userId: string) {
     const normalizedUserId = (userId ?? '').trim().toLowerCase();
     const members = await this.memberRepo.find({ where: { workspaceId: ws.id } });
@@ -4051,6 +4039,75 @@ export class ChannelService implements OnApplicationBootstrap {
   }
 
   /**
+   * Renames a community (owner, 2026-12-30: its administrators may), and tells every member. The
+   * SLUG stays: it is part of the invite links already handed out, and the sealed community record
+   * carries the current one.
+   *
+   * The name and the community's plaintext revision (`plainRevState`) move in ONE statement, and
+   * RETURNING hands the writer the name, the slug and the revision THIS write produced, read
+   * atomically with it (the same rule as {@link renameChannel}): the sealed record is written
+   * against that answer, never against a revision read afterwards, and the record of the old name
+   * falls behind the revision, so the plaintext stays the readers' authority until the new record
+   * is confirmed.
+   */
+  async renameWorkspace(workspaceId: string, actorUserId: string, newName: unknown) {
+    this.logger.debug(
+      `[WORKSPACE] rename workspace=${workspaceId.slice(0, 8)} by=${actorUserId.slice(0, 8)}`
+    );
+    const name = validateCommunityName(newName);
+    const workspace = await this.workspaceRepo.findOne({ where: { id: workspaceId } });
+    if (!workspace)
+      throw new NotFoundException(communityRefusal(WORKSPACE_NOT_FOUND, 'Workspace not found'));
+    const member = await this.memberRepo.findOne({ where: { workspaceId, userId: actorUserId } });
+    if (!member)
+      throw new ForbiddenException(
+        communityRefusal(NOT_A_COMMUNITY_MEMBER, 'Not a member of this workspace')
+      );
+    if (
+      !(await this.memberHasWorkspacePermission(
+        workspaceId,
+        actorUserId,
+        CHANNEL_PERMISSIONS.MANAGE_WORKSPACE
+      ))
+    ) {
+      throw new ForbiddenException(
+        permissionMissingRefusal(
+          CHANNEL_PERMISSIONS.MANAGE_WORKSPACE,
+          'Missing MANAGE_WORKSPACE permission'
+        )
+      );
+    }
+
+    const updated = await this.workspaceRepo
+      .createQueryBuilder()
+      .update(Workspace)
+      .set({ name, plainRevState: () => '"plainRevState" + 1' })
+      .where('id = :id', { id: workspaceId })
+      .returning('"name", "slug", "plainRevState"')
+      .execute();
+    const row = (updated.raw as { name: string; slug: string; plainRevState: string }[])[0];
+    if (!row) {
+      this.logger.warn(
+        `[WORKSPACE] rename NOT set, community gone since its read workspace=${workspaceId}`
+      );
+      throw new NotFoundException(communityRefusal(WORKSPACE_NOT_FOUND, 'Workspace not found'));
+    }
+    const plainRev = Number(row.plainRevState);
+    this.logger.log(
+      `[WORKSPACE] renamed workspace=${workspaceId} at plain revision ${plainRev} by=${actorUserId.slice(0, 8)}`
+    );
+
+    const workspaceMemberIds = await this.getWorkspaceMemberIds(workspaceId);
+    await this.redis.publishChannelEvent(
+      'workspace.updated',
+      { workspaceId, name: row.name },
+      workspaceMemberIds
+    );
+
+    return { success: true, workspaceId, name: row.name, slug: row.slug, plainRev };
+  }
+
+  /**
    * Sets what the community lets a newcomer read, and tells every member.
    *
    * **The server cannot enforce this and does not pretend to.** It holds no seed; the rule is
@@ -4356,9 +4413,8 @@ export class ChannelService implements OnApplicationBootstrap {
    * @param baseAccessRevision the {@link Channel.accessRevision} the caller's list was read at. A
    *   rewrite of any other revision is refused whole with `409 CHANNEL_ACCESS_CHANGED`, carrying the
    *   current access: the caller's list predates a write it never saw, and diffing it against the row
-   *   would read whoever that write granted as a removal. `undefined` is a client older than the
-   *   revision (docs/wiki/legacy-compatibility.md): {@link baselessAllowList} reads its request as
-   *   the one gesture it can be, so it drops nobody and grants at most the name it appended.
+   *   would read whoever that write granted as a removal. The route requires it; only a direct
+   *   caller (a test) may leave it out, and then the request's list is taken as read at the row.
    */
   async updateChannelAccess(
     channelId: string,
@@ -4400,10 +4456,7 @@ export class ChannelService implements OnApplicationBootstrap {
     const wasPrivate = channel.isPrivate;
     const previousAllowed = new Set(channel.allowedUsers || []);
     const requested = isPrivate ? allowedUserIds.map((u) => u.trim().toLowerCase()) : [];
-    const nextAllowed =
-      baseAccessRevision === undefined
-        ? this.baselessAllowList(channel, actorUserId, isPrivate, requested, writePolicy)
-        : requested;
+    const nextAllowed = requested;
     // MAKING A SALON PRIVATE GRANTS WHOEVER DID IT, the rule `createChannel` already applies to a
     // salon created private. The panel offers its allowlist only once the SERVER holds the salon
     // private (members are granted one at a time, at once), so the flip always arrives with an empty
@@ -4648,71 +4701,17 @@ export class ChannelService implements OnApplicationBootstrap {
       `[CHANNEL] access updated channel=${channelId} private=${channel.isPrivate} ` +
         `writePolicy=${channel.writePolicy ?? 'everyone'} audience=${audience.length} ` +
         `mayWrite=${[...decisions.values()].filter(Boolean).length} ` +
-        `revision=${channel.accessRevision} base=${baseAccessRevision ?? 'none'}`
+        `revision=${channel.accessRevision} base=${baseAccessRevision ?? 'unchecked'}`
     );
 
     return { ok: true, ...channelAccessState(channel) };
   }
 
   /**
-   * What a rewrite with NO base (a client older than the access revision, see
-   * docs/wiki/legacy-compatibility.md) may do, read from the only panel such a client can run.
-   *
-   * Every client the `1.0.3` floor admits runs the panel of 2026-09-28 (`v0.18.29`), whose three
-   * gestures are known exactly, and its list is the one it read when the tab opened - so the list is
-   * EVIDENCE OF NOTHING but the one name it appended:
-   *  - Add: `(isPrivate as read, list + pick)`, no write policy - the pick is the LAST element;
-   *  - the visibility toggle: `(!isPrivate as read, list)`, no write policy - going private, the list
-   *    of a public salon, which that panel always holds empty;
-   *  - the write policy: `(isPrivate as read, list, policy)`.
-   *
-   * So, refused `409 CHANNEL_ACCESS_CHANGED` when the request flips the visibility in a way no fresh
-   * gesture would: with a write policy (a policy save never flips), or going private with a list
-   * (the toggle sends none) - both are a panel that read the other visibility. Otherwise a salon that
-   * stays private gains at most the appended pick, and nobody is dropped: an absence from a stale
-   * list is not a removal (its trash is the per-member DELETE), and a name present in it is not a
-   * grant (it may have been revoked since).
-   */
-  private baselessAllowList(
-    channel: Channel,
-    actorUserId: string,
-    isPrivate: boolean,
-    requested: string[],
-    writePolicy: ChannelWritePolicy | undefined
-  ): string[] {
-    const previous = channel.allowedUsers || [];
-    if (
-      isPrivate !== channel.isPrivate &&
-      (writePolicy !== undefined || (isPrivate && requested.length > 0))
-    ) {
-      this.refuseStaleAccessRewrite(channel, actorUserId, 'none');
-    }
-    if (!isPrivate) return [];
-    if (!channel.isPrivate) return []; // going private, with the empty list the toggle sends
-    const pick = writePolicy === undefined ? requested[requested.length - 1] : undefined;
-    const next = pick && !previous.includes(pick) ? [...previous, pick] : [...previous];
-    const ignored =
-      requested.filter((u) => !next.includes(u)).length +
-      previous.filter((u) => !requested.includes(u)).length;
-    if (ignored > 0) {
-      this.logger.warn(
-        `[CHANNEL_ACCESS] baseless rewrite (client older than the access revision) - ${ignored} ` +
-          `name(s) of its list ignored, granted=${pick && next.length > previous.length ? 1 : 0} ` +
-          `channel=${channel.id} by=${actorUserId.slice(0, 8)} revision=${channel.accessRevision}`
-      );
-    }
-    return next;
-  }
-
-  /**
    * Refuses an access rewrite computed at `base` while the salon is at another revision: the typed
    * `409 CHANNEL_ACCESS_CHANGED`, carrying the CURRENT access so the caller can show it at once.
    */
-  private refuseStaleAccessRewrite(
-    current: Channel,
-    actorUserId: string,
-    base: number | 'none'
-  ): never {
+  private refuseStaleAccessRewrite(current: Channel, actorUserId: string, base: number): never {
     this.logger.warn(
       `[CHANNEL_ACCESS] refused - the salon changed since it was read channel=${current.id} ` +
         `by=${actorUserId.slice(0, 8)} base=${base} current=${current.accessRevision}`
@@ -4853,7 +4852,7 @@ export class ChannelService implements OnApplicationBootstrap {
    * have made private salons invisible to the only people who can moderate them - and what leaks
    * is a salon's existence, to someone who can add themselves to it in one click anyway.
    *
-   * The same projection as `getWorkspaceBySlug` and deliberately so: two lists of the same channels
+   * The same projection as `getWorkspaceDetailById` and deliberately so: two lists of the same channels
    * differing in one field is a client that renders a salon one way through the sidebar and another
    * through the community page.
    */
@@ -4865,7 +4864,7 @@ export class ChannelService implements OnApplicationBootstrap {
       );
 
     // THE VIEWER'S STANDING, resolved once for every salon. This is the SIDEBAR's listing, and until
-    // 2026-11-10 it carried neither `writePolicy` nor `viewerCanWrite` - only `getWorkspaceBySlug`
+    // 2026-11-10 it carried neither `writePolicy` nor `viewerCanWrite` - only `getWorkspaceDetailById`
     // did - so every load drew a composer in every restricted salon, and only a live
     // `channel.updated` ever took one away (production: a moderator whose role granted nothing typed
     // into an "admins and moderators" salon and collected a 403).
@@ -7891,6 +7890,18 @@ export class ChannelService implements OnApplicationBootstrap {
         [messageId, channelId]
       );
       await tx.getRepository(ChannelMessage).delete({ id: messageId, channelId });
+      // A MODERATOR'S removal of someone else's message is an act the community's moderators read
+      // (owner, 2026-12-06), written in the delete's own transaction: no row for a delete that rolls
+      // back, none for the author's own. Ids only - the message is a ciphertext and is gone.
+      if (moderation) {
+        await journalModerationAct(tx, {
+          act: 'community_message_removed',
+          capacity: 'community',
+          communityId: channel.workspaceId,
+          actorId: userId,
+          target: { kind: 'community_msg', id: messageId, channelId },
+        });
+      }
       return true;
     });
     if (!removed) {
@@ -8114,40 +8125,6 @@ export class ChannelService implements OnApplicationBootstrap {
   }
 
   // ================= ROLE BASE PERMISSIONS =================
-
-  /** Fetches a role's base permissions at the workspace level. */
-  async getRoleBasePermissions(roleId: string, actorUserId: string) {
-    const role = await this.roleRepo.findOne({ where: { id: roleId } });
-    if (!role) throw new NotFoundException(communityRefusal(ROLE_NOT_FOUND, 'Role not found'));
-
-    // Verify the actor has MANAGE_ROLES or MANAGE_WORKSPACE
-    const actorMember = await this.memberRepo.findOne({
-      where: { workspaceId: role.workspaceId, userId: actorUserId },
-    });
-    if (!actorMember)
-      throw new ForbiddenException(
-        communityRefusal(NOT_A_COMMUNITY_MEMBER, 'Not a member of this workspace')
-      );
-
-    let hasPerm = false;
-    if (actorMember.roleIds?.length > 0) {
-      const actorRoles = await this.roleRepo.find({ where: { id: In(actorMember.roleIds) } });
-      hasPerm = actorRoles.some((r) => roleGrantsRoleManagement(r.permissions));
-    }
-    if (!hasPerm)
-      throw new ForbiddenException(
-        permissionMissingRefusal(
-          CHANNEL_PERMISSIONS.MANAGE_ROLES,
-          'Missing MANAGE_ROLES permission'
-        )
-      );
-
-    return {
-      roleId: role.id,
-      roleName: role.name,
-      permissions: role.permissions,
-    };
-  }
 
   /**
    * The actor's right to manage this workspace's roles - refused here, never returned - and, when

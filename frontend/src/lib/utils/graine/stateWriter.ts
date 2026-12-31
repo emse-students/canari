@@ -30,11 +30,14 @@ import type { IStorage, StoredGraineSession } from '$lib/db/types';
 import type { IMlsService } from '$lib/mls-client/IMlsService';
 import { workspaceScope, type DistributionScope } from '$lib/mls-client/distributionScope';
 import { mlsGestureHost } from '$lib/mls-client/mlsGestureHost';
+import { openHandedOver, sealForHandover } from '$lib/mls-client/frameFromAnyTab';
+import type { DelegatedCommitExecutors } from '$lib/utils/chat/tabCommitDelegation';
 import {
   ChannelApiError,
   StateRecordRefusal,
   STATE_COUNTER_STALE,
   STATE_NOT_PENDING,
+  STATE_SUPERSEDED_PENDING,
   STATE_PLAIN_MOVED,
   channelService,
   type StateRecordKind,
@@ -48,6 +51,13 @@ import { requireGraineRuntime, cacheGraineSession, isGraineReady } from './runti
 import { distributeGraineSeed, readDistributionEpoch, readKeyGroupRun } from './seedDistribution';
 import { sealStateRecord, type StateRecordBody } from './stateRecord';
 import {
+  openedFromAnswer,
+  signedRevisionOf,
+  tombstoneCounterOf,
+  emptyScopeIsHonest,
+  type OpenedCommunityState,
+} from './stateReader';
+import {
   clearSessionDrop,
   endStateIntent,
   noteSessionDropFailure,
@@ -58,13 +68,13 @@ import {
   stateIntentOf,
   type StateWriteIntent,
 } from './stateIntentJournal';
-import { stateChannelIdOf, stateScopeOf, type StateScope } from './stateScope';
+import { stateChannelIdOf, stateScopeOf, type NameStateScope, type StateScope } from './stateScope';
 import { noteOpenedStateSession, notedStateCounter } from './stateSeedNotes';
 
 /** What a caller asks for: the record and its new content. `authored` unless the heal says `mirrored`. */
 export interface StateWriteRequest {
   workspaceId: string;
-  scope: StateScope;
+  scope: NameStateScope;
   content: StateRecordBody['content'];
   /**
    * The plaintext revision THIS write produced (the server's own answer to the plaintext write, read
@@ -88,6 +98,9 @@ export type StateWriteOutcome =
   | 'won-by-a-lost-response'
   | 'writer-off'
   | 'not-leader'
+  | 'leader-unreachable'
+  | 'leader-gone'
+  | 'handover-failed'
   | 'key-group-unavailable'
   | 'lost'
   | 'refused'
@@ -105,6 +118,20 @@ export interface StateWriterDeps {
     confirmStateRecord: typeof channelService.confirmStateRecord;
   };
   isLeader: () => boolean;
+  /**
+   * The records this device opened (signature checked): a mirrored write decides "behind the
+   * plaintext" from the revision the held record SIGNED, never from the unsigned served column.
+   */
+  readOpened: (
+    workspaceId: string,
+    answer: StateRecordsAnswer
+  ) => Promise<OpenedCommunityState | null>;
+  /**
+   * Hands the request to the leader tab and answers how its write ended. Absent where this tab
+   * cannot hand over (the leader itself, a leader promoted in place before its reload): the write
+   * then ends `not-leader`.
+   */
+  handOver?: (request: StateWriteRequest) => Promise<StateWriteOutcome>;
   now: () => number;
 }
 
@@ -118,9 +145,70 @@ function defaultStateWriterDeps(): StateWriterDeps {
     deviceKey: rt.deviceKey,
     api: channelService,
     isLeader: () => mlsGestureHost().runsHere(),
+    readOpened: (workspaceId, answer) => openedFromAnswer(workspaceId, answer),
+    handOver: mlsGestureHost().handsOver() ? handStateWriteToLeader : undefined,
     now: () => Date.now(),
   };
 }
+
+/**
+ * THE FOLLOWER HALF: a write asked in a follower tab is handed to the leader over the durable
+ * delegation records (`tabCommitDelegation.ts`, the one cross-tab channel; no second one). The
+ * request rests SEALED under the device key. A refusal is logged and labelled: `leader-unreachable` (no
+ * leader, none serving, no Web Locks: nothing ran), `leader-gone` (the leader died mid-request: it may
+ * have reached the server, and its journaled intent resumes at its next boot), `handover-failed` (this
+ * side threw: nothing retries it). The mirrored heal seals what no record holds. Never rejects.
+ */
+async function handStateWriteToLeader(request: StateWriteRequest): Promise<StateWriteOutcome> {
+  console.debug(`[STATE] handing the ${request.scope.kind} record write to the leader tab`);
+  try {
+    const sealed = await sealForHandover(new TextEncoder().encode(JSON.stringify(request)));
+    const answer = await mlsGestureHost().handOver({ kind: 'write-state-record', request: sealed });
+    if (answer.status === 'refused') {
+      console.warn(`[STATE] the leader tab did not take the record write: ${answer.reason}`);
+      return answer.reason === 'leader-gone' ? 'leader-gone' : 'leader-unreachable';
+    }
+    if ('unopened' in answer.value) {
+      console.warn(
+        '[STATE] the leader tab could not open the record write: the device key changed'
+      );
+      return 'refused';
+    }
+    return answer.value.outcome;
+  } catch (e) {
+    console.error(`[STATE] handing the record write to the leader failed: ${String(e)}`);
+    return 'handover-failed';
+  }
+}
+
+/**
+ * The LEADER half: runs a record write a follower handed over, exactly as its own. `deps` is the
+ * default wiring in the app; a test passes its own.
+ */
+export function createStateWriteExecutors(
+  deps?: () => StateWriterDeps
+): Pick<DelegatedCommitExecutors, 'write-state-record'> {
+  return {
+    'write-state-record': async (op) => {
+      const bytes = await openHandedOver(op.request);
+      if (!bytes) {
+        console.warn(
+          "[STATE] a follower tab's record write does not open under this device key - not written"
+        );
+        return { unopened: 'device-key-changed' };
+      }
+      const request = JSON.parse(new TextDecoder().decode(bytes)) as StateWriteRequest;
+      console.debug(`[STATE] writing the ${request.scope.kind} record a follower tab handed over`);
+      return { outcome: await writeStateRecord(request, deps?.()) };
+    },
+  };
+}
+
+/** The leader half, on the default wiring: registered by `ChatBackgroundService`. */
+export const stateWriteExecutors = createStateWriteExecutors();
+
+/** Omitted rows already accused this app session, by `userId|workspaceId|record`. */
+const accusedOmissions = new Set<string>();
 
 const chains = new Map<string, Promise<unknown>>();
 
@@ -136,7 +224,7 @@ function serialize<T>(key: string, fn: () => Promise<T>): Promise<T> {
   return next;
 }
 
-function recordIdentity(scope: StateScope): { kind: StateRecordKind; channelId?: string } {
+function recordIdentity(scope: NameStateScope): { kind: StateRecordKind; channelId?: string } {
   return scope.kind === 'salon'
     ? { kind: 'salon', channelId: scope.channelId }
     : { kind: scope.kind };
@@ -146,7 +234,7 @@ function recordKey(workspaceId: string, scope: StateScope): string {
   return `${workspaceId}|${stateChannelIdOf(scope)}`;
 }
 
-function currentRowOf(answer: StateRecordsAnswer, scope: StateScope) {
+function currentRowOf(answer: StateRecordsAnswer, scope: NameStateScope) {
   return answer.records.find((r) =>
     scope.kind === 'salon'
       ? r.kind === 'salon' && r.channelId === scope.channelId
@@ -175,6 +263,10 @@ export function writeStateRecord(
           `[STATE] ACCUSATION: a write decided for another account than the current one: refused, nothing is sealed`
         );
         return 'refused';
+      }
+      if (!d.isLeader() && d.handOver) {
+        console.info('[STATE] this tab is a follower: the record write goes to the leader tab');
+        return await d.handOver(request);
       }
       const first = await writeOne(request, d, 0);
       if (!isTombstoneStale(first)) return first;
@@ -244,17 +336,46 @@ async function writeOne(
     return 'writer-off';
   }
   const current = currentRowOf(answer, scope);
+  if (
+    origin === 'mirrored' &&
+    !current &&
+    !emptyScopeIsHonest(
+      tombstoneCounterOf(answer, scope),
+      notedStateCounter(deps.userId, workspaceId, stateChannelId)
+    )
+  ) {
+    // THE SERVER OMITTED A ROW THIS DEVICE ONCE OPENED (or served a tombstone under the counter it opened): sealing the plaintext now would put the
+    // server's chosen word over a record it hides. Accused once per session and scope.
+    const key = `${deps.userId}|${workspaceId}|${stateChannelId}`;
+    if (!accusedOmissions.has(key)) {
+      accusedOmissions.add(key);
+      console.error(
+        `[STATE] ACCUSATION: ${stateChannelId.slice(0, 20)}: no record is served but this device opened one before, the mirrored write is refused`
+      );
+    }
+    return 'refused';
+  }
   if (origin === 'mirrored' && current) {
-    // THE HEAL SEALS WHAT HAS NO RECORD: one held already (by a rename, or by another admin's heal
-    // a moment ago) is never replaced by the server's plaintext.
+    // THE HEAL SEALS WHAT HAS NO RECORD, OR A RECORD BEHIND THE PLAINTEXT (owner, 2026-12-30): one
+    // held already and current against it (by a rename, or by another admin's heal a moment ago) is
+    // never replaced by the server's plaintext. "Behind" is read from the revision the held record
+    // SIGNED, never from the unsigned column, which a server could lower; a record this device could
+    // not open is left alone. The server decides again in its insert.
+    const signed = signedRevisionOf(await deps.readOpened(workspaceId, answer), scope);
+    if (signed === null || signed >= basedOnPlainRev) {
+      console.info(
+        `[STATE] ${stateChannelId.slice(0, 20)}: a record is already held (counter ${current.counter}, signed revision ${signed ?? 'unopened'}), the mirrored write is skipped`
+      );
+      return 'already-sealed';
+    }
     console.info(
-      `[STATE] ${stateChannelId.slice(0, 20)}: a record is already held (counter ${current.counter}), the mirrored write is skipped`
+      `[STATE] ${stateChannelId.slice(0, 20)}: the held record (signed revision ${signed}) is behind the plaintext (${basedOnPlainRev}), sealed again as mirrored`
     );
-    return 'already-sealed';
   }
   const counter =
     Math.max(
       current?.counter ?? 0,
+      tombstoneCounterOf(answer, scope) ?? 0,
       notedStateCounter(deps.userId, workspaceId, stateChannelId),
       counterFloor
     ) + 1;
@@ -344,8 +465,10 @@ async function resumeIntent(
   console.debug(
     `[STATE] resuming ${stateChannelId.slice(0, 20)} counter ${intent.counter} at phase ${intent.phase}`
   );
-  if (!scope) {
-    console.error('[STATE] an intent names no state record: ended');
+  if (!scope || scope.kind === 'nickname') {
+    // A nickname record has its own writer (its own step): an intent of the names' writer never
+    // names one, so this is an accusation, ended like an intent that names nothing.
+    console.error('[STATE] an intent names no sealed-name record: ended');
     endStateIntent(deps.userId, workspaceId, stateChannelId, intent.sessionId);
     return 'refused';
   }
@@ -357,8 +480,12 @@ async function resumeIntent(
     );
     return 'lost';
   }
-  const end = async (outcome: StateWriteOutcome, why: string): Promise<StateWriteOutcome> => {
-    console.warn(
+  const end = async (
+    outcome: StateWriteOutcome,
+    why: string,
+    level: 'warn' | 'info' = 'warn'
+  ): Promise<StateWriteOutcome> => {
+    console[level](
       `[STATE] write ${stateChannelId.slice(0, 20)} counter ${intent.counter} ended: ${why}`
     );
     // The drop is NAMED before the intent ends: a drop that fails leaves a name the next resume drains.
@@ -382,6 +509,11 @@ async function resumeIntent(
           signature: intent.signature,
         });
       } catch (e) {
+        if (refusalCode(e) === STATE_SUPERSEDED_PENDING) {
+          // The other administrator's rename sealed a NEWER plaintext revision: this write is the
+          // older one of a race, an expected ending, not a fault.
+          return await end('lost', 'a newer rename holds the pending row', 'info');
+        }
         if (refusalCode(e) === STATE_COUNTER_STALE) {
           // Our own earlier confirm may have landed (a lost response): the row says whose it is.
           const answer = await deps.api.getStateRecords(workspaceId);
@@ -516,7 +648,7 @@ async function resumeIntent(
 async function serverVerdict(
   deps: StateWriterDeps,
   workspaceId: string,
-  scope: StateScope,
+  scope: NameStateScope,
   sessionId: string
 ): Promise<'off' | 'gone' | 'alive' | 'mine' | 'unknown'> {
   let answer: StateRecordsAnswer;

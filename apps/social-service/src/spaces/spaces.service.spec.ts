@@ -14,7 +14,15 @@ import {
   SUBJECT_SQL,
   type HomonymRow,
 } from '../associations/association-name-space';
-import { Space, SPACE_CAMPUSES, SPACE_FORMATIONS } from './space.entity';
+import { ASSOCIATION_LIVE_EVENT_IDS_SQL, LIVE_EVENTS_OF_SPACES_SQL } from './event-slices';
+import { Space } from './space.entity';
+import { FULL_GRID } from '../grid/grid.fixture';
+
+// This spec was written against the ten-pair rectangle: its audience rules name every pair.
+jest.mock('../grid/grid', () => ({
+  ...jest.requireActual('../grid/grid'),
+  loadGrid: async () => jest.requireActual('../grid/grid.fixture').FULL_GRID,
+}));
 import {
   AUDIENCE_WRITE_LOCK_SQL,
   FORMER_PARENT_SEATS_SQL,
@@ -140,8 +148,8 @@ describe('SpacesService', () => {
         sql === ENTITY_GOVERNOR_SPACE_STANDINGS_SQL
           ? (opts.parentCampuses ?? opts.bdeCampuses ?? [])
           : (opts.bdeCampuses ?? []);
-      return SPACE_CAMPUSES.flatMap((campus) =>
-        SPACE_FORMATIONS.map((formation) => ({
+      return FULL_GRID.campuses.flatMap(({ slug: campus }) =>
+        FULL_GRID.formations.map(({ slug: formation }) => ({
           formation,
           campus,
           governed: campuses.includes(campus),
@@ -169,6 +177,14 @@ describe('SpacesService', () => {
         if (sql === HOMONYMS_IN_SPACE_SQL) {
           return (homonymReads++ === 0 ? opts.homonyms?.before : opts.homonyms?.after) ?? [];
         }
+        // WP-E: a space or an audience edit first lists the live events it could move between slices.
+        if (sql === LIVE_EVENTS_OF_SPACES_SQL || sql === ASSOCIATION_LIVE_EVENT_IDS_SQL) return [];
+        // ... and the governors it compares, and the ended events whose decisions a new governor inherits.
+        if (
+          sql.includes('FROM spaces WHERE id = ANY') ||
+          sql.includes('association_calendar_event_decisions')
+        )
+          return [];
         return IN_THE_AUDIENCE_WRITE.includes(sql) ? standing(sql) : undefined;
       }),
       find: jest
@@ -524,6 +540,8 @@ describe('SpacesService', () => {
     const spaces = await service.list();
     expect(spaces.map((s) => s.id)).toEqual(['s1', 's2', 's3']);
     expect(spaces[2].bde).toBeNull();
+    // WP-R5: `openedAt` left the view (every pair has existed since D17), so the wire carries no such key.
+    expect(Object.keys(spaces[0]).sort()).toEqual(['bde', 'campus', 'formation', 'id']);
   });
 
   it('replaces the rules in one transaction, de-duplicated', async () => {

@@ -32,6 +32,7 @@ import {
   type GetChannelMessagesQuery,
   PublishDistributionGroupInfoDto,
   RenameChannelDto,
+  RenameWorkspaceDto,
   ReorderChannelsDto,
   ReorderWorkspacesDto,
   SendChannelMessageDto,
@@ -85,7 +86,6 @@ export const STATE_RECORD_WRITES_PER_MINUTE = 30;
   messageId: 'uuid',
   roleId: 'uuid',
   userId: 'opaque',
-  slug: 'opaque',
   token: 'opaque',
 })
 @Controller('channels')
@@ -128,16 +128,10 @@ export class ChannelsController {
     return this.service.createWorkspace({ ...body, createdBy: xUserId.trim().toLowerCase() });
   }
 
-  /** Returns a workspace looked up by its URL slug, with viewerCanManage computed for the caller. */
-  @UseGuards(NginxAuthGuard)
-  @Get('workspaces/by-slug/:slug')
-  getWorkspaceBySlug(@Headers('x-user-id') xUserId: string, @Param('slug') slug: string) {
-    return this.service.getWorkspaceBySlug(slug, xUserId.trim().toLowerCase());
-  }
-
   /**
-   * The same answer as `workspaces/by-slug/:slug`, looked up by the community's id (sealed names,
-   * slice E2d). Declared AFTER by-slug so a slug named `detail` still reaches by-slug.
+   * A community by its id, with the channels the caller may read, its members and its roles
+   * (sealed names, slice E2d). The by-slug twin was removed once the floor passed the stable that
+   * reads by id (1.12.4, docs/wiki/legacy-compatibility.md).
    */
   @UseGuards(NginxAuthGuard)
   @Get('workspaces/:workspaceId/detail')
@@ -689,6 +683,17 @@ export class ChannelsController {
     );
   }
 
+  /** Renames a community (its administrators); the slug stays. */
+  @UseGuards(NginxAuthGuard)
+  @Patch('workspaces/:workspaceId/name')
+  async renameWorkspace(
+    @Headers('x-user-id') xUserId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Body() body: RenameWorkspaceDto
+  ) {
+    return await this.service.renameWorkspace(workspaceId, xUserId.trim().toLowerCase(), body.name);
+  }
+
   /** Sets what this community lets a newcomer read (`shared` or `joined`). */
   @UseGuards(NginxAuthGuard)
   @Patch('workspaces/:workspaceId/history-visibility')
@@ -726,7 +731,7 @@ export class ChannelsController {
       throw new HttpException(channelAreaRefusal('WRITE_POLICY_INVALID'), HttpStatus.BAD_REQUEST);
     }
     const base = body.baseAccessRevision;
-    if (base !== undefined && !(Number.isSafeInteger(base) && base >= 0)) {
+    if (base === undefined || !(Number.isSafeInteger(base) && base >= 0)) {
       throw new HttpException(
         channelAreaRefusal('BASE_ACCESS_REVISION_INVALID'),
         HttpStatus.BAD_REQUEST
@@ -968,17 +973,6 @@ export class ChannelsController {
     return this.service.listMessages(channelId, xUserId.trim().toLowerCase(), limit, before);
   }
 
-  // ═══════════════════════════════════════════════════════════════════
-  // ROLE BASE PERMISSIONS
-  // ═══════════════════════════════════════════════════════════════════
-
-  /** Fetches a role's base permissions at the workspace level. */
-  @UseGuards(NginxAuthGuard)
-  @Get('roles/:roleId/permissions')
-  getRolePermissions(@Headers('x-user-id') xUserId: string, @Param('roleId') roleId: string) {
-    return this.service.getRoleBasePermissions(roleId, xUserId.trim().toLowerCase());
-  }
-
   /**
    * Of the Graine sessions this device holds, which ones still have messages on the server.
    *
@@ -1030,12 +1024,20 @@ export class ChannelsController {
   ) {
     const user = xUserId.trim().toLowerCase();
     // ONE snapshot: a confirm committing between separate reads gave an old current row and no pending row.
-    const { records, plainRevs, myPending } = await this.sealedStateWriter.readSnapshot(
-      workspaceId,
-      user,
-      (em) => this.sealedState.listForUser(workspaceId, user, em)
-    );
-    return { writerEnabled: isSealedStateWriterEnabled(), records, plainRevs, myPending };
+    const { records, erasedScopes, plainRevs, myPending } =
+      await this.sealedStateWriter.readSnapshot(
+        workspaceId,
+        user,
+        (em) => this.sealedState.listForUser(workspaceId, user, em),
+        (em) => this.sealedState.listErasedForUser(workspaceId, user, em)
+      );
+    return {
+      writerEnabled: isSealedStateWriterEnabled(),
+      records,
+      erasedScopes,
+      plainRevs,
+      myPending,
+    };
   }
 
   /**

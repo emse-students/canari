@@ -303,6 +303,25 @@ export function conversationNeutralPlaceholderStatement(columns: readonly string
 }
 
 /**
+ * The encrypted group picture's key material and date: `image_ref` (`ConversationMeta.imageRef`, JSON
+ * text) and `image_at` (`imageAt`, INTEGER). Added on EVERY OPEN, guarded by name like `admitted_at`.
+ * Both NULL on arrival: no picture statement was read here, so the server's list still corrects the
+ * picture. Returns the statements still owed - none when both columns are there.
+ *
+ * @param columns Column names of the `conversations` table, from `PRAGMA table_info(conversations)`.
+ */
+export function conversationGroupImageStatements(columns: readonly string[]): string[] {
+  return (
+    [
+      ['image_ref', 'TEXT'],
+      ['image_at', 'INTEGER'],
+    ] as const
+  )
+    .filter(([column]) => !columns.includes(column))
+    .map(([column, type]) => `ALTER TABLE conversations ADD COLUMN ${column} ${type}`);
+}
+
+/**
  * The v21 -> v22 step: the RANK of the dated name (`NameRank`, `groupNameSupersedes`), three columns:
  * - `name_from_statement` (`ConversationMeta.nameFromStatement`): 1 when a silent `groupNamed`
  *   statement dated it, which any rename beats;

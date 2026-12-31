@@ -1,5 +1,5 @@
 import type { IMlsService } from './IMlsService';
-import { mintSocketTicketFor } from '$lib/mls-client/socketTicket';
+import { mintSocketTicketFor, SocketTicketMintError } from '$lib/mls-client/socketTicket';
 import { getStorage } from '$lib/db';
 import { GatewayOpenAbandonedError } from './gatewaySocketOpen';
 import { republishBaseIfStale } from '$lib/utils/chat/staleBase';
@@ -323,6 +323,13 @@ export async function openGatewayConnection(
     // reconnect path needs none: its own failure arms the next rung.
     if (reopenFailed && started) {
       log('[WS] the socket reopened under the rotated device id failed - reconnect scheduled.');
+      scheduleReconnect();
+    } else if (wsErr instanceof SocketTicketMintError && started) {
+      // THE LOGIN'S TICKET MINT FAILED, and a failed mint opens no socket (the token is never a
+      // substitute): the same reconnect ladder (RECONNECT_DELAYS, 30 s cap, reset on open) owns the next
+      // mint, so recovery never waits for the 60 s watchdog. On the reconnect path (`started` absent)
+      // its own failure arms the next rung.
+      log('[WS] the login handshake could not mint a socket ticket - reconnect scheduled.');
       scheduleReconnect();
     }
     return false;

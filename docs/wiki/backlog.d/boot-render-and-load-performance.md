@@ -16,6 +16,13 @@ Goal: tap a message notification, be in the conversation, reply, killed or backg
 
 **Check:** the cold-start tap on the Mi 9T (`am start` of `fr.emse.canari://chat/<groupId>` on a killed app) and the iPhone, timings from the `[TAP #n]` lines and `[WORKSPACE-LOAD] community listing waits`, against the last alpha.
 
+**Read 2026-12-29, Mi 9T, `1.12.5-alpha.2` (three cold taps: `am force-stop`, then `am start` of the chat deep link, signed in, no PIN gate in the way):**
+`am start -W` TotalTime 291 ms (one tap); from `[UNLOCK_FACTS]` the conversation is drawn from the device copy after 1.24, 1.08 and 1.21 s
+(`[LANDING_PREVIEW]`, 60 messages, store open 241-353 ms) and `[TAP #1] selected` follows after 2.15, 2.01 and 2.11 s (1.63-1.75 s after
+`[TAP #1] deep-link`). Killed 2.7 s was the figure of 2026-10-11. NOT taken: a `login-start` line does not exist in the in-app log of this
+build, so the unlock reads cannot be laid against it, and the iPhone and the PIN-gate case were not run. The ranking of F6-F8 still waits
+on a thread-mount instrument (CDP), which adb and logcat alone cannot give.
+
 ### P2 - the leading tab's history replay takes 17-112 s after a load (owner web log `1.8.3`, 2026-11-28)
 
 Phase 2 of the restore (`restoreConversations`, `utils/chat/conversations.ts`) runs between `[RESTORE] ... seeded - history follows` and `[RESTORE] unread census`: 17-112 s on 189 conversations. The census line now carries the on-screen and hidden time, and `[RESTORE] replay breakdown` splits it (barrier, decrypt-session open, fetch, decrypt and writes, three slowest conversations; [cold-start](../frontend/cold-start.md#one-owner-asks-for-every-person-the-list-names-and-the-replay-says-where-its-time-goes-2026-12-16)).
@@ -38,6 +45,10 @@ After `[RESTORE] 207 conversation row(s) seeded` the page was busy for ~2.5 s (t
 
 **Not built 2026-12-24:** the culprit is found only by a profile of a real large account; nothing to chunk before it.
 
+**Built 2026-12-27:** the probe also emits `[LONGTASK] slow frame ...` with the longest scripts of the frame (long-animation-frame attribution, [cold-start](../frontend/cold-start.md#a-boot-asks-for-ids-in-many-turns-one-round-in-flight-per-kind-2026-12-20)), so the culprit is named by the log itself.
+
+**Built 2026-12-27 (second half):** the slow-frame line also splits the frame into scripts, render and style-and-layout time and names a script by its char position in a minified chunk.
+
 **Next:** read `[LONGTASK]` against `[RESTORE]` on the next large-account web log (Chromium), then chunk the culprit (candidates: 207 row sets and tile mounts, the boot drain through the in-page MLS WASM, the 11.4 MB state load). Also: 49 expired key packages sit in that state (MLS area).
 
 ### P3 - every load of a web tab repeats the full boot: each community's distribution group and member list
@@ -56,6 +67,6 @@ _Built 2026-12-24: the window gives its rows back when the reader returns to the
 
 ### P3 - Split the shared ~1.2 MB app chunk, then drop the raised chunk-size limit
 
-_Measured 2026-12-24 ([composition](../build-warnings.md#chunk-size)): the chunk is 1,173.35 kB (358 kB gzip), it had grown past the 1060 limit unnoticed, the limit is now 1180. It is the boot path of a signed-in account (MLS service, message pipeline, session composables, the call service built at login), not route code, so a route-level split moves nothing out of it. Not built: the only large separable member is `CallService` (317 kB of source), and the ring arrives through it._
+_Measured 2026-12-24 ([composition](../build-warnings.md#chunk-size)); since 2026-12-28 the measurement is a command, `bun tools/chunk-composition/composition.mjs <built client dir> --limit 1180` (sourcemapped build, tested in `make test-ci-scripts`). Why nothing was split blind: the only large separable member is `CallService` (317 kB of source of ~1,170), it is built synchronously at login and the ring arrives through it, and removing it still leaves the chunk near 850 kB, not under 500._
 
-Done when a built app run on the web and the Mi 9T proves a lazily loaded call service answers a ring from a killed app within today's time (the call-to-first-frame reading of [calls](../frontend/modules/calls.md)), the shared chunk is under 500 kB, and the limit is removed with the wiki section updated. Delete this entry in that PR.
+**Procedure (needs the Mi 9T):** load `CallService` through a dynamic import STARTED at login and awaited by the ring handler (readiness is a promise the ring awaits, never a timer), build, run the command above, then ring a killed app and compare the call-to-first-frame reading of [calls](../frontend/modules/calls.md) with today's. Done when that time holds, the shared chunk is under 500 kB, and the limit is removed with the wiki section updated. Delete this entry in that PR.

@@ -279,9 +279,7 @@ describe('the builder records what it posted and keeps the stamps current', () =
       'builder.setDeleteIntent(bannerDismissedIntent(context, groupId, notifId)).build()'
     );
     const show = source.slice(source.indexOf('fun Context.showMessageNotification('));
-    expect(show).toContain(
-      'val notif = if (isReactionNotif) notifBuilder.build() else conversationBanner(this, notifBuilder, groupId, notifId)'
-    );
+    expect(show).toContain('val notif = conversationBanner(this, notifBuilder, groupId, notifId)');
     // EVERY post on a conversation's stable id goes through it (round-7 review): a `notify` in a
     // function not listed below as posting something else must hand over `conversationBanner(...)`
     // or a `notif` that function built with it. A new poster fails here until it is classified.
@@ -341,12 +339,7 @@ describe('the builder records what it posted and keeps the stamps current', () =
     );
     // The wake line goes with its own gate, never on a plain resume (an envelope wake may stand behind it).
     expect(retireBody).not.toContain('WAKE_UNAVAILABLE_NOTIF_ID');
-    for (const forbidden of [
-      'CHANNEL_MESSAGES',
-      'CHANNEL_MENTIONS',
-      'CHANNEL_REACTIONS',
-      'READ_ELSEWHERE',
-    ]) {
+    for (const forbidden of ['CHANNEL_MESSAGES', 'CHANNEL_MENTIONS', 'READ_ELSEWHERE']) {
       expect(retireBody).not.toContain(forbidden);
     }
   });
@@ -359,7 +352,7 @@ describe('the builder records what it posted and keeps the stamps current', () =
     const end = source.slice(source.indexOf('fun endConversationNotifications('));
     const endBody = end.slice(0, end.indexOf('\n        }\n'));
     expect(endBody).toContain('READ_ELSEWHERE.end(groupId, stableId)');
-    expect(endBody).toContain('cancelReactionNotification(prefs, manager, groupId)');
+    expect(endBody).not.toContain('cancelReactionNotification');
     expect(endBody).not.toContain('recordThenCancel');
     expect(endBody).not.toContain('READ_ELSEWHERE.record');
     expect(source).toContain('fun endConversationFromWebSocket(');
@@ -391,11 +384,9 @@ describe('the builder records what it posted and keeps the stamps current', () =
     const body = fn.slice(shade, fn.indexOf('\n                }', shade));
     expect(body.split('manager.cancel(').length - 1).toBe(1);
     expect(body).toContain('if (switchesChannel) manager.cancel(notifId)');
-    const held = fn.indexOf(
-      'val heldByReply = held != null && channel != CHANNEL_REACTIONS && holdsDirectReply(manager, notifId)'
-    );
+    const held = fn.indexOf('val heldByReply = held != null && holdsDirectReply(manager, notifId)');
     const channel = fn.indexOf(
-      'val postChannel = if (heldByReply) held?.channelId ?: channel else channel'
+      'val postChannel = if (heldByReply) held?.channelId ?: channel else ReactionBanner.postChannel(reaction, held?.channelId, channel)'
     );
     const switches = fn.indexOf('held.channelId != postChannel');
     expect(held).toBeGreaterThan(-1);
@@ -513,7 +504,7 @@ describe('the builder records what it posted and keeps the stamps current', () =
     expect(asked).toBeLessThan(repost.indexOf('manager.notify('));
     // The delivered branch hands the receive time back, it does not just return.
     expect(repost.slice(asked, asked + 400)).toContain('return receivedAt');
-    // A late delivery is not a read: its cancel leaves the reaction notification alone.
+    // No reaction notification of its own is left to cancel (2026-12-27).
     expect(body).not.toContain('reactionNotifKey(');
   });
 
@@ -549,7 +540,11 @@ describe('the builder records what it posted and keeps the stamps current', () =
     expect(
       fn.split('replyAnswered(context, groupId, pushCtx, messageId, text, sentAt,').length - 1
     ).toBe(2);
-    expect(fn.slice(fn.indexOf('repostReplyPending('))).toContain('?.let { late -> replyAnswered(');
+    // The re-post runs inside `repostThenCheck` (the page's takeover is checked under one lock), and a
+    // delivery that landed meanwhile still runs the one success action.
+    const repost = fn.slice(fn.indexOf('InFlightReplyStore.repostThenCheck('));
+    expect(repost).toContain('repostReplyPending(context, groupId, messageId, text,');
+    expect(repost).toContain('if (late != null) replyAnswered(');
     // The success action is the only place that cancels and announces the read.
     const answered = handle.slice(handle.indexOf('private fun replyAnswered('));
     const body = answered.slice(0, answered.indexOf('private fun sendReadWatermark('));
@@ -626,65 +621,39 @@ describe('the builder records what it posted and keeps the stamps current', () =
     }
   });
 
-  // Round-14/15 decisions: a reaction's alert goes WITH the conversation. Its line carries no
-  // server instant (LINE_SERVER_AT 0, so no mark can weigh it): the read's OUTCOME decides - only
-  // UNREAD keeps it, so a read with no banner removes a lone reaction - and the cancel sits IN the
-  // decision's critical section (round 15, S3), so a reaction post cannot fall between them. A
-  // source pin: the production shape (serverAt 0) is the JVM suite's fixture.
-  it("removes the reaction with the conversation, in the decision's critical section", () => {
-    expect(source).not.toContain('rememberReaction');
-    expect(source).not.toContain('cancelReactionIfCovered');
-    expect(source).not.toContain('forgetReaction');
-    const cancel = 'cancelReactionNotification(prefs, manager, groupId)';
-    // The answer: the cancel chained on the decision, before the lock closes.
-    const answer = source.slice(source.indexOf('internal fun answerReplyNotification('));
-    const body = answer.slice(0, answer.indexOf('when (outcome)'));
-    const answerLock = body.indexOf('val outcome = synchronized(READ_ELSEWHERE.lock) {');
-    const decided = body.indexOf('READ_ELSEWHERE.answerReply(');
-    const answerCancel = body.indexOf(`).also { ${cancel} }`);
-    expect(answerLock).toBeGreaterThan(-1);
-    expect(decided).toBeGreaterThan(answerLock);
-    expect(answerCancel).toBeGreaterThan(decided);
-    expect(body.slice(answerCancel)).toMatch(/^\)\.also \{[^\n]*\}\n\s*\}\n/);
-    // The read: the decision, then on its very next line the cancel unless UNREAD, in the lock.
-    const read = source.slice(source.indexOf('internal fun cancelConversationNotification('));
-    const fn = read.slice(0, read.indexOf('\n        /**'));
-    const lock = fn.indexOf('synchronized(READ_ELSEWHERE.lock) {');
-    const outcome = fn.indexOf(
-      'val outcome = READ_ELSEWHERE.recordThenCancel(groupId, read, shade, holds, repost, cancelById)'
-    );
-    const readCancel = fn.indexOf(
-      `if (outcome != ReadElsewhereMarks.ReadOutcome.UNREAD) ${cancel}`
-    );
-    expect(lock).toBeGreaterThan(-1);
-    expect(outcome).toBeGreaterThan(lock);
-    expect(readCancel).toBeGreaterThan(outcome);
-    expect(fn.slice(outcome, readCancel)).toMatch(/^val outcome[^\n]*\n\s*$/);
-    // The dismissal: HELD, NONE and CANCELLED each cancel it, inside the same lock.
-    // KEPT_PENDING_REPLY too: a send that has not gone out is not an unread message (round 16, S1).
-    for (const branch of [
-      'ReadElsewhereMarks.Withdrawal.KEPT_PENDING_REPLY -> {',
-      'ReadElsewhereMarks.Withdrawal.HELD -> {',
-      'ReadElsewhereMarks.Withdrawal.NONE -> {',
+  // Owner, 2026-12-27 ("Toujours dans la conversation"): a reaction is a SILENT LINE of its
+  // conversation's banner - one id, one bundle - so every path that removes the banner removes it,
+  // and nothing of the old separate notification (its channel, key and withdrawal record) is left.
+  // The weighing of its line is the JVM suite's (ReadElsewhereMarksTest); this pins the source.
+  it('has no reaction notification of its own: a reaction is a line of the conversation banner', () => {
+    for (const gone of [
+      'cancelReactionNotification',
+      'reactionNotifKey',
+      'reactionBaseOf',
+      'reactionPosted',
+      'reactionWithdrawn',
+      'CHANNEL_REACTIONS',
+      'isReactionNotif',
     ]) {
-      const at = fn.indexOf(branch);
-      expect(at).toBeGreaterThan(lock);
-      expect(fn.slice(at, fn.indexOf('return', at))).toContain(cancel);
+      expect(source).not.toContain(gone);
     }
-    expect(fn.indexOf(`ReadElsewhereMarks.Withdrawal.CANCELLED -> ${cancel}`)).toBeGreaterThan(
-      lock
+    const fn = source.slice(source.indexOf('fun Context.showMessageNotification('));
+    // The reaction post is the message post, silent, on the banner's own channel and id.
+    expect(fn).toContain('val notifKey = groupId');
+    expect(fn).toContain(
+      'val held = READ_ELSEWHERE.bannerOf(groupId) { shadeBannerOf(manager, notifId) }'
     );
-    // Nothing cancels it after the section: every call sits before what follows the lock.
-    expect(fn.lastIndexOf(cancel)).toBeLessThan(fn.indexOf('synchronized(GENERIC_BANNERS_LOCK)'));
-    const helper = source.slice(source.indexOf('private fun cancelReactionNotification('));
-    const helperBody = helper.slice(0, helper.indexOf('\n        }'));
-    expect(helperBody).toContain('manager.cancel(reactionId)');
-    expect(helperBody).toContain('READ_ELSEWHERE.reactionWithdrawn(groupId)');
-    // A reaction post builds on a fresh base after a withdrawal (round 15, S4).
+    expect(fn).toContain(
+      'val alertMode = ReactionBanner.alertOf(reaction, held != null, CallSoundHold.alert(repostMode, callHolds))'
+    );
+    // The line is marked, so a read covers it and the badge does not count a banner of reactions only.
+    expect(fn).toContain('newMessage.extras.putBoolean(ReactionBanner.LINE_REACTION, reaction)');
+    expect(source).toContain('reaction = stamps.getBoolean(ReactionBanner.LINE_REACTION, false)');
     expect(source).toContain(
-      'READ_ELSEWHERE.reactionBaseOf(groupId) { shadeBannerOf(manager, notifId) }'
+      'ReactionBanner.unreadIds(shown, setOf(CHANNEL_MESSAGES, CHANNEL_MENTIONS), FixedNotifIds.ALL)'
     );
-    expect(source).toContain('READ_ELSEWHERE.reactionPosted(groupId, notifId)');
+    // A read mark is never weighed against a reaction's clock: the post asks it with 0, 0.
+    expect(fn).toContain('groupId, if (reaction) 0L else sentAt, if (reaction) 0L else serverAt,');
   });
 
   // Round-11 review (S3): a reply not seen delivered is logged at WARN in every case, naming what

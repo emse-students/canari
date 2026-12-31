@@ -29,6 +29,7 @@ import type {
   ChatMessage,
 } from '$lib/types';
 import { isChannelConversationId } from '$lib/utils/chat/channelCrypto';
+import { rememberGroupImageRef } from '$lib/utils/chat/groupImageRefs.svelte';
 import {
   chat_group_remove_member_confirm,
   chat_mark_all_read_failed,
@@ -36,6 +37,7 @@ import {
   chat_unopenable_start_again_failed,
   common_delete_button,
   conversation_self_delete_confirm,
+  group_image_failed,
   group_rename_failed,
   group_rename_failed_clock,
   group_rename_pending,
@@ -71,6 +73,7 @@ import {
   removeMemberAndBroadcast,
   renameGroupAndBroadcast,
   setGroupImageAndBroadcast,
+  type SealedGroupPicture,
   deleteGroupAndBroadcast,
   leaveGroupAndBroadcast,
   isGroupActiveOnServer,
@@ -3798,28 +3801,42 @@ export function useConversations() {
     }
   }
 
-  /** Sets the currently selected group's avatar on the server, broadcasts the change via MLS, writes this device's own notice under the frame's id, and updates the UI. No-op for DMs and channels. */
-  async function handleSetGroupImage(mediaId: string, ctx: ConversationContext) {
+  /**
+   * Sets the currently selected group's picture: an ENCRYPTED attachment this device uploaded. The
+   * server learns the id, the members learn the id and the key from an MLS frame, this device's own
+   * notice is written under the frame's id, and the row is dated by the frame's acceptance. No-op for
+   * DMs and channels.
+   */
+  async function handleSetGroupImage(picture: SealedGroupPicture, ctx: ConversationContext) {
     const key = selectedContact;
     if (!key) return;
     const convo = conversations.get(key);
     if (!convo) return;
     if ((convo.conversationType ?? 'group') !== 'group') return; // only named groups carry an avatar
     try {
-      await setGroupImageAndBroadcast({
+      const dated = await setGroupImageAndBroadcast({
         mlsService: ctx.ensureMls(),
         groupId: convo.id,
-        mediaId,
+        picture,
         userId: ctx.userId,
         deviceKeyB64: ctx.deviceKeyB64,
         ownNotice: { contactName: key, addMessageToChat: ctx.addMessageToChat },
       });
-      // Re-read and patch, for the reason `handleRenameGroup` gives.
-      patchConversation(key, { imageMediaId: mediaId });
+      // Re-read and patch, for the reason `handleRenameGroup` gives. The key material goes with the
+      // id and the date in ONE patch, so a reload never holds an id it cannot open.
+      patchConversation(key, {
+        imageMediaId: picture.mediaId,
+        imageRef: picture.ref,
+        ...(dated ? { imageAt: dated.at } : {}),
+      });
+      rememberGroupImageRef(key, picture.mediaId, picture.ref);
       await saveConversation(key, ctx);
-      ctx.log(`Photo de groupe mise a jour (media=${mediaId})`);
+      ctx.log(`Photo de groupe mise a jour (media=${picture.mediaId}, chiffree)`);
     } catch (e) {
-      ctx.log(`Erreur changement photo: ${String(e)}`);
+      ctx.log(
+        `[GROUP_IMAGE] photo change of ${key.slice(0, 8)}… failed: ${String(e).slice(0, 120)}`
+      );
+      showToast(group_image_failed(), 'error');
     }
   }
 

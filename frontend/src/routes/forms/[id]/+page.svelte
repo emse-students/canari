@@ -99,6 +99,7 @@
   import BackArrow from '$lib/components/layout/BackArrow.svelte';
   import FormHeader from '$lib/components/forms/FormHeader.svelte';
   import FormQuestion from '$lib/components/forms/FormQuestion.svelte';
+  import { isGuestMenu, seatLabelsOf } from '$lib/forms/guestMenu';
   import FormBlock from '$lib/components/forms/FormBlock.svelte';
   import FormPager from '$lib/components/forms/FormPager.svelte';
   import { isFormBlock, questionItemsOf, questionNumbers } from '$lib/forms/formBlocks';
@@ -160,6 +161,11 @@
     ListOrdered,
   } from '@lucide/svelte';
   import { ownAnswersOf, shownOwnAnswer, type OwnAnswer } from '$lib/forms/ownAnswers';
+  import {
+    queueAnonymousAnswerCopy,
+    readOwnAnonymousAnswerCopy,
+  } from '$lib/forms/answerCopyRuntime';
+  import type { AnswerCopyItem } from '$lib/forms/answerCopy';
   import { statusClass, statusLabel } from '$lib/forms/paymentStatus';
   import { formSharePath } from '$lib/forms/shareLink';
   import { copyPublicShareLink } from '$lib/utils/copyShareLink';
@@ -345,6 +351,8 @@
   const answeredAnonymously = $derived(
     !!form?.anonymous && !form.allowMultipleSubmissions && submitted && !editing
   );
+  /** The copy of an anonymous answer read back from "Mes notes" (`answerCopy.ts`); null when none. */
+  let anonymousCopy = $state<string | null>(null);
   /**
    * The questions that fixed the price of the answer drawn: shut while it is changed, and marked
    * with the lock line while it is read.
@@ -514,6 +522,7 @@
     answersRestore = null;
     submitted = false;
     ownAnswers = null;
+    anonymousCopy = null;
     shownAnswer = null;
     paymentPending = false;
     paymentRetry = null;
@@ -711,6 +720,10 @@
           selections = selectionsFromAnswers(f.items, shownAnswer.answers as Record<string, any>);
         } else {
           Log.d('FormView', `answered, no answer of theirs served (anonymous=${!!f.anonymous})`);
+          if (f.anonymous && !f.allowMultipleSubmissions) {
+            const copy = await readOwnAnonymousAnswerCopy(f.id);
+            if (!stale()) anonymousCopy = copy;
+          }
         }
       } else {
         // Answering: what was typed before and never sent comes back (a failed send, a kill). Nothing
@@ -789,6 +802,19 @@
 
   /** The seats this answer takes and the guests' names (G-SEATS): one seat, no guest, by default. */
   let party = $state<Party>(SOLO);
+  /**
+   * The seat labels of a menu-per-guest question (`guestMenu.ts`): the party being typed, or, on an
+   * answer being changed, the seats and guests it was sent with (the seats never change in an edit).
+   */
+  function seatLabelsFor(item: FormItem): string[] | undefined {
+    if (!isGuestMenu(item)) return undefined;
+    const seats = editing ? Math.max(1, editing.seats ?? 1) : party.seats;
+    const names = editing ? (editing.seatNames ?? []) : party.names;
+    return seatLabelsOf(seats, names, {
+      you: m.form_guest_menu_you(),
+      guest: (n) => m.form_seats_guest_label({ n }),
+    });
+  }
   /** The seats the form lets an answer take: the picker is drawn above one. */
   const seatsMax = $derived(form ? seatsAllowed(form) : 1);
   /** The early-bird percent shown now (a display; the server judges the send on its own clock). */
@@ -1215,9 +1241,12 @@
     submitting = true;
     try {
       const { formCheckoutCallbacks } = await import('$lib/utils/checkoutCallbacks');
+      // What is SENT is what the copy keeps: read once, before the await, never re-evaluated after it.
+      const sentAnswers = visibleAnswers(visibleItems, selections);
+      const sentForm = form;
       const res = await submitFormService(form.id, {
         ...(payerEmail ? { payerEmail } : {}),
-        answers: visibleAnswers(visibleItems, selections),
+        answers: sentAnswers,
         ...partyPayload(party),
         ...declaredPayload(askedDeclared, declared),
         // What the notice above showed as joined to this answer: the server joins only that.
@@ -1230,6 +1259,16 @@
       // The server holds the answer now (sent, waiting or at the checkout): the device copy is done.
       answersDraftBase = null;
       clearAnswersDraft(form.id);
+      if (form.anonymous) {
+        // The server keeps no link to this answer: the only copy is the member's own, posted into
+        // "Mes notes" by the leader tab (`answerCopy.ts`). Never awaited past its own failure.
+        void queueAnonymousAnswerCopy(
+          sentForm,
+          sentForm.items as AnswerCopyItem[],
+          sentAnswers,
+          !sentForm.allowMultipleSubmissions
+        );
+      }
       if (res.waiting) {
         // In line, nothing charged: the page stays, with the rank and the way out of the list.
         Log.d('FormView', `answer put on the waiting list at rank ${res.waitlistRank}`);
@@ -2246,7 +2285,22 @@
           <Check size={20} />
         </div>
         <p class="text-text-main text-sm font-bold">{m.form_view_already_answered_title()}</p>
-        <p class="text-text-muted mt-1 text-xs">{m.form_view_already_answered_anonymous_note()}</p>
+        <p class="text-text-muted mt-1 text-xs">
+          {anonymousCopy
+            ? m.form_view_already_answered_anonymous_copy_note()
+            : m.form_view_already_answered_anonymous_note()}
+        </p>
+        {#if anonymousCopy}
+          <div class="border-cn-border mt-3 rounded-xl border px-4 py-3 text-left">
+            <p class="text-text-main text-xs font-bold">{m.form_view_answer_copy_title()}</p>
+            <p
+              class="text-text-main mt-1 text-sm whitespace-pre-wrap"
+              data-testid="form-anonymous-copy"
+            >
+              {anonymousCopy}
+            </p>
+          </div>
+        {/if}
       </div>
     {/if}
 
@@ -2454,6 +2508,7 @@
                 {optionModifier}
                 {optionClosed}
                 optionFull={(opt) => optionFull(opt, item.id)}
+                seatLabels={seatLabelsFor(item)}
                 error={questionError(item)}
                 onUploadingChange={(busy) =>
                   setUploadBusy(uploadingFiles, item.id, busy, () => (uploadWaitRefused = false))}

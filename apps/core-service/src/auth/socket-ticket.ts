@@ -17,8 +17,16 @@ import { type AccessTokenKeys, signAccessJwt } from './access-token-keys';
 /** The `type` claim of a socket ticket. */
 export const SOCKET_TICKET_TYPE = 'ws_ticket';
 
-/** The socket a ticket is for. Named `sock`, never `aud`: a JWT library given an `aud` demands an expected one. */
-export const SOCKET_TICKET_SOCKET = 'ws';
+/** The sockets a ticket may be for. Named `sock`, never `aud`: a JWT library given an `aud` demands an expected one. */
+export const SOCKET_TICKET_SOCKETS = ['ws', 'mail', 'call'] as const;
+
+/** One of {@link SOCKET_TICKET_SOCKETS}: `ws` is `/api/ws`, `mail` is `/api/mail/relay`, `call` is `/api/call`. */
+export type SocketTicketSocket = (typeof SOCKET_TICKET_SOCKETS)[number];
+
+/** Whether `value` names a socket a ticket can be minted for. */
+export function isSocketTicketSocket(value: unknown): value is SocketTicketSocket {
+  return (SOCKET_TICKET_SOCKETS as readonly unknown[]).includes(value);
+}
 
 /** Seconds an UNUSED ticket may wait. A ceiling: if it is wrong the ticket lives longer or dies earlier, never twice. */
 export const SOCKET_TICKET_TTL_SECONDS = 30;
@@ -31,18 +39,29 @@ export function isSocketDeviceId(value: unknown): value is string {
   return typeof value === 'string' && DEVICE_ID.test(value);
 }
 
-/** Signs a ticket for `userId` on `deviceId`. The ticket is a secret: callers return it, never log it. */
+/**
+ * Signs a ticket for `userId` on `sock`. The `ws` socket binds a device (`dev`); the mail relay has
+ * no device id (nor does the call socket), so its ticket carries none (`deviceId` undefined) and is bound to the account and
+ * to that socket only. The ticket is a secret: callers return it, never log it.
+ */
 export function signSocketTicket(
   keys: AccessTokenKeys,
   secret: string,
   userId: string,
-  deviceId: string,
+  deviceId: string | undefined,
   nowSec: number,
-  jti: string = randomUUID()
+  jti: string = randomUUID(),
+  sock: SocketTicketSocket = 'ws'
 ): string {
   return signAccessJwt(
     keys,
-    { sub: userId, type: SOCKET_TICKET_TYPE, jti, dev: deviceId, sock: SOCKET_TICKET_SOCKET },
+    {
+      sub: userId,
+      type: SOCKET_TICKET_TYPE,
+      jti,
+      ...(deviceId === undefined ? {} : { dev: deviceId }),
+      sock,
+    },
     secret,
     SOCKET_TICKET_TTL_SECONDS,
     nowSec

@@ -87,16 +87,12 @@ social-service `associations/` (`agenda-signature.ts`, `AssociationsService`, `a
     `[AGENDA_ICS_REFUSED]`. **Accepted as a capability link**: it never expires, is not bound to the event's
     current audience, and only a rotation of `AGENDA_SIGNING_KEY` revokes it. It is left whole by the
     anonymous public gate: minted for one event by a reader who saw it, like a forwarded invitation.
-  - **A legacy `sig` selection link** (dated shim, [legacy-compatibility](legacy-compatibility.md)): still
-    verified (unsigned 403 `AGENDA_SIGNATURE_REQUIRED`, wrong 403 `AGENDA_SIGNATURE_INVALID` logged
-    `[AGENDA_SIG]`); it names no holder, so it serves only a PAIR (campus AND formation, with or without an
-    association) unchanged, ANY OTHER SHAPE a valid EMPTY calendar (200, no event); an event for students or
-    staff never (`restrictAnonymousToPublicReach`). `POST calendar/feed-signature` still answers older store
-    builds, for a PAIR only (any other shape the typed 403 `AGENDA_SELECTION_FORBIDDEN`). Each distinct link
-    logs ONE `[AGENDA_LEGACY_LINK] shape=pair|campus|formation|association link=<8 hex>` per process per UTC
-    day: count distinct links, not lines. No selection at all is the 400 `AGENDA_SELECTION_REQUIRED`
-    (subscriptions saved before D40 stopped working, accepted by the owner,
-    [legacy-compatibility](legacy-compatibility.md#nothing-to-remove---a-calendar-subscription-saved-before-d40-now-gets-a-400-2026-10-05)).
+  - **The legacy `sig` selection link is gone** (removed 2026-12-29, [legacy-compatibility](legacy-compatibility.md#the-sweep-of-2026-12-29-nothing-written-for-an-app-older-than-1124-stays-owner-2026-12-29)):
+    an anonymous read of a selection with no subscription token and no `eventId` is the 403
+    `AGENDA_SIGNATURE_REQUIRED` (400 `AGENDA_SELECTION_REQUIRED` when it names no selection), whatever `sig` it carries,
+    and `POST calendar/feed-signature` no longer exists. An event for students or staff is never served anonymously
+    (`restrictAnonymousToPublicReach`). Subscriptions saved before D40 stay a 400
+    ([legacy-compatibility](legacy-compatibility.md#nothing-to-remove---a-calendar-subscription-saved-before-d40-now-gets-a-400-2026-10-05)).
   - Every anonymous read withholds an event whose public is `students` or `staff`, whatever space it ticks
     (the same as posts: those links are signed over the SELECTION, not a reader). `GET
     /api/associations/:id/events` answers an EMPTY list anonymously (never a 401, logged `[AGENDA]`,

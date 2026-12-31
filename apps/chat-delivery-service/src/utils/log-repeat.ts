@@ -29,6 +29,17 @@ export class RepeatCounter {
     this.counts.set(subject, n);
     return isPowerOfTen(n) ? n : null;
   }
+
+  /**
+   * Ends `subject`'s run: its next occurrence is the first again and says the whole sentence. For a
+   * subject whose condition CAN end (a pool that refilled), so a new episode is reported afresh
+   * instead of being counted into the old one.
+   *
+   * @returns whether the subject was counted at all.
+   */
+  end(subject: string): boolean {
+    return this.counts.delete(subject);
+  }
 }
 
 /** True for 1, 10, 100, ... */

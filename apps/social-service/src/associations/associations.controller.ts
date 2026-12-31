@@ -72,6 +72,7 @@ import {
   RejectCalendarEventDto,
   ReorderMembersDto,
   RequestPaymentDelegationDto,
+  DeleteAssociationCalendarEventDto,
   UpdateAssociationDto,
   UpdateAssociationCalendarEventDto,
   UpdateMemberRoleDto,
@@ -97,6 +98,7 @@ import {
   rightsAskedBy,
 } from './association-update-rights';
 import { wholeCentsOf } from '../common/core-payment-error';
+import { GridService } from '../grid/grid.service';
 import {
   AGENDA_SELECTION_REQUIRED,
   assertAgendaAccess,
@@ -107,18 +109,15 @@ import {
   type SpaceSelection,
 } from './directory-query';
 import {
-  AGENDA_LEGACY_LINK_TAG,
   AGENDA_SUBSCRIPTION_REFUSED_TAG,
   EVENT_ICS_REFUSED_TAG,
   eventIcsSignatureMatches,
-  legacyAgendaLinkShape,
   DailySightings,
   logDigest,
   verifiedAgendaSubscriptionId,
   subscriptionNarrowing,
   withEventIcsSig,
   withOneEventIcsSig,
-  withoutAccountIds,
 } from './agenda-signature';
 import type { AgendaSubscriptionRow } from './associations.service';
 import { associationRefusal } from '../common/association-refusal-codes';
@@ -163,8 +162,6 @@ export const INSTITUTION_DELETE_ADMIN_ONLY = 'INSTITUTION_DELETE_ADMIN_ONLY';
 @Controller('associations')
 export class AssociationsController {
   private readonly logger = new Logger(AssociationsController.name);
-  /** The legacy agenda links already logged today by this process (`legacySelectionRead`). */
-  private readonly legacySightings = new DailySightings();
   /** The refused subscription tokens already logged today by this process (`subscriptionHolder`). */
   private readonly refusedSightings = new DailySightings();
 
@@ -175,7 +172,8 @@ export class AssociationsController {
     private readonly followsService: FollowsService,
     private readonly userTagService: UserTagService,
     private readonly userProfileService: UserProfileService,
-    private readonly spaces: SpacesService
+    private readonly spaces: SpacesService,
+    private readonly grid: GridService
   ) {}
 
   // ── Document reviewers & cross-association review ────────────────────────────
@@ -272,7 +270,7 @@ export class AssociationsController {
     @Query('campus') campus?: string,
     @Query('formation') formation?: string
   ) {
-    const query = parseDirectoryQuery({ type, scope, campus, formation });
+    const query = parseDirectoryQuery({ type, scope, campus, formation }, await this.grid.read());
     return (
       await this.service
         .list(query.type, {
@@ -290,6 +288,54 @@ export class AssociationsController {
   async findBySlug(@Param('slug') slug: string) {
     const [row] = await this.service.withPaymentsReady([await this.service.findBySlug(slug)]);
     return toAssociationView(row);
+  }
+
+  /**
+   * THE ASSOCIATION PAGE IN ONE READ (weak link, C3 of the weak-network audit): the association by
+   * slug with its roster, its shop, its partnership cards and the caller's follow state.
+   *
+   * WHY: the page read the slug, then waited for the id to ask four things keyed by it - one
+   * serial round trip a slow link pays in full. Every sub-answer is produced by the very handler
+   * that serves its own route (`listMembers`, `listAssociationProducts`,
+   * `listAssociationPartnerships`, `followStatus`), so the permission rules - roster permissions
+   * only for MANAGE_MEMBERS, the review cohort filter, the buyer's own product view - are the same
+   * ones and cannot drift. A shop list, a partnership list or a follow read that fails is an empty
+   * answer (as the page always treated it: `[]`, `false`) and is logged at error; the association and the roster failing fail the read.
+   *
+   * @param slug the association's URL slug
+   * @returns the association view plus `members`, `products`, `partnerships` and `following`
+   */
+  @UseGuards(NginxAuthGuard)
+  @Get('slug/:slug/page')
+  async pageBySlug(
+    @Param('slug') slug: string,
+    @Headers('x-user-id') userId: string,
+    @Headers('x-global-admin') ga?: string
+  ) {
+    this.logger.debug(`pageBySlug: slug=${slug} signedIn=${Boolean(userId)}`);
+    const association = await this.findBySlug(slug);
+    const id = association.id;
+    const tolerated = <T>(what: string, read: Promise<T>, empty: T): Promise<T> =>
+      read.catch((e: unknown) => {
+        this.logger.error(
+          `pageBySlug: ${what} of ${id} failed, answered empty`,
+          e instanceof Error ? e.stack : String(e)
+        );
+        return empty;
+      });
+    const [members, products, partnerships, following] = await Promise.all([
+      this.listMembers(id, userId, ga),
+      tolerated('products', Promise.resolve(this.listAssociationProducts(id, userId)), []),
+      tolerated('partnerships', Promise.resolve(this.listAssociationPartnerships(id, userId)), []),
+      userId
+        ? tolerated(
+            'follow status',
+            this.followStatus(userId, id).then((r) => r.following),
+            false
+          )
+        : Promise.resolve(false),
+    ]);
+    return { association, members, products, partnerships, following };
   }
 
   /** Returns all associations the calling user is a member of, with the caller's own permissions. */
@@ -391,8 +437,7 @@ export class AssociationsController {
    *
    * A subscription TOKEN is not read here (2026-11-14): only `feed.ics` takes one, so a token on this
    * route is a 400 `AGENDA_TOKEN_NOT_ALONE` and never a holder's agenda in JSON (which would carry
-   * account ids and per-event links that outlive a revocation). An anonymous read with a legacy
-   * `sig` follows `legacySelectionRead`.
+   * account ids and per-event links that outlive a revocation).
    */
   @Get('calendar/feed')
   async aggregatedCalendarFeed(
@@ -404,7 +449,6 @@ export class AssociationsController {
     @Headers('x-global-admin') ga?: string,
     @Query('campus') campus?: string,
     @Query('formation') formation?: string,
-    @Query('sig') sig?: string,
     @Query('token') token?: string,
     @Query('occurrences') occurrences?: string
   ) {
@@ -416,10 +460,9 @@ export class AssociationsController {
         message: 'A subscription token is read by calendar/feed.ics only',
       });
     }
-    const selection = parseSpaceSelection({ campus, formation });
+    const selection = parseSpaceSelection({ campus, formation }, await this.grid.read());
     const signedIn = Boolean(userId?.trim());
-    assertAgendaAccess({ selection, associationId, sig, signedIn });
-    if (!signedIn && !this.legacySelectionRead(selection, sig)) return [];
+    assertAgendaAccess({ selection, associationId, signedIn });
     // includePending is opt-in (the PDF export does not set it -> validated events only).
     // Honoured only for users allowed to propose (any asso), BDE admins, or global admins.
     const include =
@@ -433,8 +476,7 @@ export class AssociationsController {
         occurrences: seriesModeOf(occurrences),
       })
     );
-    // A read with no holder (a legacy `sig` link) is answered the events and no account.
-    return signedIn ? events : withoutAccountIds(events);
+    return events;
   }
 
   /** Whether this reader's agenda may carry pending events: a proposer, a BDE admin, a global admin. */
@@ -512,26 +554,6 @@ export class AssociationsController {
   }
 
   /**
-   * A VERIFIED LEGACY `sig` READ (docs/wiki/legacy-compatibility.md): whether it serves anything. A
-   * `sig` names no holder, so it serves what EVERY reader who could hold it sees. A PAIR (campus AND
-   * formation, with or without an association) was signed only for readers of that space: served as
-   * before. Any other shape - a campus alone (signed for staff, who reach nothing through audience
-   * rules), a formation alone, an association alone (signed for anyone) - has a holder who sees
-   * nothing: it answers an EMPTY calendar, the link still resolving (owner's review, 2026-11-14).
-   * Each distinct link is logged ONCE per process per UTC day (`DailySightings`).
-   */
-  private legacySelectionRead(selection: SpaceSelection, sig: string | undefined): boolean {
-    const shape = legacyAgendaLinkShape(selection);
-    const link = logDigest(sig ?? '');
-    if (
-      this.legacySightings.firstToday(`${link}|${shape}`, new Date().toISOString().slice(0, 10))
-    ) {
-      this.logger.log(`${AGENDA_LEGACY_LINK_TAG} shape=${shape} link=${link}`);
-    }
-    return shape === 'pair';
-  }
-
-  /**
    * Returns the iCalendar document for the aggregated feed.
    * Suitable for "subscribe by URL" in Apple/Google Calendar - `from`/`to` are optional and
    * default to a rolling window (see `AssociationsService.defaultCalendarFeedRange`), since a
@@ -552,9 +574,8 @@ export class AssociationsController {
    * wrongly signed: a BODYLESS 403, logged `[AGENDA_SUBSCRIPTION_REFUSED]`. It is alone in its request:
    * with `sig`, a selection or an `eventId` it is a 400.
    *
-   * A `sig` selection link is the LEGACY shim (docs/wiki/legacy-compatibility.md,
-   * `legacySelectionRead`): a pair is served as before, any other shape an EMPTY calendar. It has no
-   * promo cutoff: it names no holder to cut at.
+   * An anonymous selection with no token and no `eventId` is refused (`assertAgendaAccess`): the
+   * `sig` selection link was removed 2026-12-29.
    */
   @Get('calendar/feed.ics')
   async aggregatedCalendarFeedIcs(
@@ -586,7 +607,7 @@ export class AssociationsController {
       icsHeaders(AGENDA_TOKEN_CACHE_CONTROL);
       return body;
     }
-    const selection = parseSpaceSelection({ campus, formation });
+    const selection = parseSpaceSelection({ campus, formation }, await this.grid.read());
     const wanted = eventId?.trim();
     if (wanted) {
       // ONE EVENT'S LINK IS SIGNED FOR THAT EVENT. A refusal has no body: the browser that opened it
@@ -600,11 +621,7 @@ export class AssociationsController {
       }
     } else {
       // `.ics` is always anonymous: a calendar app sends no identity.
-      assertAgendaAccess({ selection, associationId, sig, signedIn: false });
-      if (!this.legacySelectionRead(selection, sig)) {
-        icsHeaders('public, max-age=120');
-        return buildAggregatedCalendarIcs([], { frontendBaseUrl });
-      }
+      assertAgendaAccess({ selection, associationId, signedIn: false });
     }
     const all = await this.service.listAggregatedCalendarFeed(from, to, associationId, {
       selection,
@@ -622,22 +639,6 @@ export class AssociationsController {
   }
 
   /**
-   * LEGACY (docs/wiki/legacy-compatibility.md): the signature a pre-2026-11-14 store build puts in its
-   * subscription URL (D40 amended 2026-10-06). Signed-in readers only, same bound and same 400 as
-   * `calendar/subscription`, and since 2026-11-14 a PAIR only (`signAgendaFeedSelection`). Removed
-   * with the `sig` branch of the feeds.
-   */
-  @UseGuards(NginxAuthGuard)
-  @Post('calendar/feed-signature')
-  async signCalendarFeedSelection(
-    @Headers('x-user-id') userId: string,
-    @Body() body: CalendarFeedSelectionBodyDto
-  ) {
-    const { selection, associationId } = this.subscriptionSelection(body);
-    return this.service.signAgendaFeedSelection(userId, selection, associationId);
-  }
-
-  /**
    * THE CALLER'S SUBSCRIPTION LINK for a selection (owner, 2026-11-14, "Respecter les publics"):
    * answers `{ token }`, the same one for the same selection until the caller revokes. Bound as the
    * selector always was (403 `AGENDA_SELECTION_FORBIDDEN` outside the caller's own spaces, a staff
@@ -650,7 +651,7 @@ export class AssociationsController {
     @Headers('x-user-id') userId: string,
     @Body() body: CalendarFeedSelectionBodyDto
   ) {
-    const { selection, associationId } = this.subscriptionSelection(body);
+    const { selection, associationId } = await this.subscriptionSelection(body);
     return this.service.subscribeAgenda(userId, selection, associationId);
   }
 
@@ -665,11 +666,13 @@ export class AssociationsController {
   }
 
   /** The parsed body of a subscription request, or the 400 an empty one gets. */
-  private subscriptionSelection(body: CalendarFeedSelectionBodyDto): {
-    selection: SpaceSelection;
-    associationId: string | null;
-  } {
-    const selection = parseSpaceSelection({ campus: body?.campus, formation: body?.formation });
+  private async subscriptionSelection(
+    body: CalendarFeedSelectionBodyDto
+  ): Promise<{ selection: SpaceSelection; associationId: string | null }> {
+    const selection = parseSpaceSelection(
+      { campus: body?.campus, formation: body?.formation },
+      await this.grid.read()
+    );
     // Lower-cased HERE, the one place a selection is built: an upper-case uuid names the same
     // association, and must meet the same `selectionKey` (so the same row, the same link).
     const associationId = body?.associationId?.trim().toLowerCase() || null;
@@ -1402,13 +1405,15 @@ export class AssociationsController {
     @Headers('x-user-id') userId: string,
     @Headers('x-global-admin') ga: string | undefined,
     @Param('id') id: string,
-    @Param('eventId') eventId: string
+    @Param('eventId') eventId: string,
+    @Body() dto?: DeleteAssociationCalendarEventDto
   ) {
     const { isGlobalAdmin, isBde } = await this.assertMayRegulateEvent(userId, ga, id, eventId);
     return this.service.deleteCalendarEvent(id, eventId, {
       isGlobalAdmin,
       isBde,
       callerUserId: userId,
+      base: dto?.base,
     });
   }
 
@@ -1443,7 +1448,9 @@ export class AssociationsController {
     @Param('eventId') eventId: string
   ) {
     await this.assertMayDecideEvent(userId, ga, eventId);
-    return this.service.validateCalendarEvent(id, eventId, userId);
+    return this.service.validateCalendarEvent(id, eventId, userId, {
+      isGlobalAdmin: ga === 'true',
+    });
   }
 
   /**
@@ -1460,7 +1467,9 @@ export class AssociationsController {
     @Body() dto: RejectCalendarEventDto
   ) {
     await this.assertMayDecideEvent(userId, ga, eventId);
-    return this.service.rejectCalendarEvent(id, eventId, userId, dto.reason);
+    return this.service.rejectCalendarEvent(id, eventId, userId, dto.reason, {
+      isGlobalAdmin: ga === 'true',
+    });
   }
 
   /**
@@ -1485,7 +1494,9 @@ export class AssociationsController {
       key,
       occurrenceScopeOf(scope),
       'validate',
-      userId
+      userId,
+      undefined,
+      { isGlobalAdmin: ga === 'true' }
     );
   }
 
@@ -1509,7 +1520,8 @@ export class AssociationsController {
       occurrenceScopeOf(scope),
       'reject',
       userId,
-      dto.reason
+      dto.reason,
+      { isGlobalAdmin: ga === 'true' }
     );
   }
 

@@ -3,19 +3,26 @@ import {
   MAX_ACCEPTED_ANSWERS,
   MAX_ANSWER_TEXT_LENGTH,
   MAX_CHOICES,
+  MAX_IMAGE_ALT_LENGTH,
   MAX_ORDER_ITEMS,
+  MAX_PIN_RATIO,
   MAX_PROMPT_LENGTH,
+  MAX_SCALE_LABEL_LENGTH,
+  MAX_SCALE_TOP,
   MAX_SLIDER_SPAN,
   MAX_SLIDE_BODY_LENGTH,
   MAX_TIME_LIMIT_SEC,
   MAX_TYPED_ANSWER_LENGTH,
   MIN_CHOICES,
+  MIN_PIN_RADIUS,
+  MIN_PIN_RATIO,
   MIN_ORDER_ITEMS,
   MIN_TIME_LIMIT_SEC,
   POINTS_STEPS,
   SCORED_KINDS,
   type QuestionKind,
   type QuizReason,
+  MIN_SCALE_SPAN,
 } from './limits';
 
 /**
@@ -26,7 +33,8 @@ import {
 export function normalizeTypedAnswer(text: string): string {
   return text
     .toLowerCase()
-    .replace(/[\p{P}\p{S}]/gu, '')
+    .replace(/\s/g, ' ')
+    .replace(/[\p{Cf}\p{Cc}\p{P}\p{S}]/gu, '')
     .replace(/\s+/g, ' ')
     .trim();
 }
@@ -43,6 +51,11 @@ function choicesReason(config: Record<string, unknown>, withCorrect: boolean): Q
   for (const a of answers) {
     const text = isRecord(a) ? textOf(a.text) : null;
     if (!text || text.length > MAX_ANSWER_TEXT_LENGTH) return 'choice_text';
+    // An answer carries at most one image, its text being the alternative (owner, 2026-12-29).
+    const url = isRecord(a) ? a.imageUrl : undefined;
+    if (url !== undefined && url !== null && (typeof url !== 'string' || !IMAGE_URL_RE.test(url))) {
+      return 'image_invalid';
+    }
   }
   if (withCorrect) {
     const correct = answers.filter((a) => isRecord(a) && a.correct === true).length;
@@ -90,8 +103,26 @@ export function questionReason(input: {
     }
   }
   if (!isRecord(input.config)) return 'config_invalid';
-  const config = input.config;
-  switch (kind as QuestionKind) {
+  return configReason(kind as QuestionKind, input.config) ?? imageReason(input.config);
+}
+
+/** The first rule the image of a question breaks (any kind), or null: shape and alt length only. */
+function imageReason(config: Record<string, unknown>): QuizReason | null {
+  const url = config.imageUrl;
+  if (url === undefined || url === null || url === '') return null;
+  if (typeof url !== 'string' || !IMAGE_URL_RE.test(url)) return 'image_invalid';
+  const alt =
+    config.imageAlt === undefined || config.imageAlt === null ? '' : textOf(config.imageAlt);
+  return alt === null || alt.length > MAX_IMAGE_ALT_LENGTH ? 'image_alt_too_long' : null;
+}
+
+/** The one shape an image URL may take (the server's `CANAQUIZ_IMAGE_URL_RE`). */
+const IMAGE_URL_RE =
+  /^\/api\/media\/public\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+/** The rules of the kind's own config. */
+function configReason(kind: QuestionKind, config: Record<string, unknown>): QuizReason | null {
+  switch (kind) {
     case 'multiple_choice':
       return choicesReason(config, true);
     case 'poll':
@@ -135,6 +166,53 @@ export function questionReason(input: {
       if ((correct as number) < lo || (correct as number) > hi) return 'slider_correct';
       return (margin as number) < 0 || (margin as number) > hi - lo ? 'slider_margin' : null;
     }
+    case 'pin': {
+      const { cx, cy, r, ratio } = config;
+      if (![cx, cy, r, ratio].every((v) => typeof v === 'number' && Number.isFinite(v))) {
+        return 'config_invalid';
+      }
+      if (
+        (cx as number) < 0 ||
+        (cx as number) > 1 ||
+        (cy as number) < 0 ||
+        (cy as number) > 1 ||
+        (r as number) < MIN_PIN_RADIUS ||
+        (r as number) > 1 ||
+        (ratio as number) < MIN_PIN_RATIO ||
+        (ratio as number) > MAX_PIN_RATIO
+      ) {
+        return 'pin_area';
+      }
+      return typeof config.imageUrl === 'string' && IMAGE_URL_RE.test(config.imageUrl)
+        ? null
+        : 'pin_image';
+    }
+    case 'drop_pin':
+      return typeof config.imageUrl === 'string' && IMAGE_URL_RE.test(config.imageUrl)
+        ? null
+        : 'pin_image';
+    case 'scale': {
+      const { min, max } = config;
+      if (!Number.isInteger(min) || !Number.isInteger(max)) return 'config_invalid';
+      const lo = min as number;
+      const hi = max as number;
+      if (
+        (lo !== 0 && lo !== 1) ||
+        hi - lo < MIN_SCALE_SPAN ||
+        hi > MAX_SCALE_TOP ||
+        (config.nps === true && (lo !== 0 || hi !== 10))
+      ) {
+        return 'scale_range';
+      }
+      const labels = [config.minLabel ?? '', config.maxLabel ?? ''].map(textOf);
+      return labels.some((l) => l === null || l.length > MAX_SCALE_LABEL_LENGTH)
+        ? 'scale_label'
+        : null;
+    }
+    case 'open_answer':
+    case 'word_cloud':
+    case 'brainstorm':
+      return null;
     case 'slide': {
       const body = config.body === undefined ? '' : textOf(config.body);
       return body === null || body.length > MAX_SLIDE_BODY_LENGTH ? 'slide_body' : null;

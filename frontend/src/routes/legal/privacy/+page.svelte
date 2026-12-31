@@ -62,7 +62,7 @@
 <LegalDocument
   title={m.legal_privacy_title()}
   subtitle={m.legal_privacy_subtitle()}
-  updated="26/12/2026"
+  updated="29/12/2026"
   {sections}
 >
   <!-- 1 -->
@@ -218,16 +218,16 @@
           qu'il ne peut pas lire, en plus de la copie en clair que les versions plus anciennes de
           l'application lisent encore, supprimée à terme. Les membres d'une communauté et les
           accusés de lecture affichés dans un salon restent connus du serveur. Quand un message de
-          salon est supprimé, le serveur garde son auteur et son identifiant aléatoire pendant 30
-          jours, pour ne pas le republier si l'application renvoie un envoi interrompu. Le pseudo
-          qu'un modérateur donne à un membre dans une communauté est connu du serveur, avec qui l'a
-          défini et quand ; il peut être signalé, il disparaît quand le membre quitte la communauté
-          ou supprime son compte, et le nom de celui qui l'a défini est effacé à la suppression de
-          son compte. Quand un salon est réglé sur « Mentions », le serveur garde, pour chaque
-          message qui nomme un membre, l'identifiant du message, celui du membre nommé et l'heure,
-          uniquement pour compter ce qui le nomme ; cette ligne est effacée dès que le membre a lu
-          le message, quand le message est supprimé, quand le membre quitte la communauté ou
-          supprime son compte.
+          salon est supprimé, le serveur garde son auteur et son identifiant aléatoire pendant
+          {durationLabel(retention.days.channelTombstoneDays)}, pour ne pas le republier si
+          l'application renvoie un envoi interrompu. Le pseudo qu'un modérateur donne à un membre
+          dans une communauté est connu du serveur, avec qui l'a défini et quand ; il peut être
+          signalé, il disparaît quand le membre quitte la communauté ou supprime son compte, et le
+          nom de celui qui l'a défini est effacé à la suppression de son compte. Quand un salon est
+          réglé sur « Mentions », le serveur garde, pour chaque message qui nomme un membre,
+          l'identifiant du message, celui du membre nommé et l'heure, uniquement pour compter ce qui
+          le nomme ; cette ligne est effacée dès que le membre a lu le message, quand le message est
+          supprimé, quand le membre quitte la communauté ou supprime son compte.
         </dd>
       </div>
       <div>
@@ -463,7 +463,11 @@
           de la publication ou de son compte), le nombre de ces notifications reçues chaque jour
           (sept jours) et le nombre de suggestions reçues chaque semaine (quatorze jours après la
           fin de la semaine). Une tendance pour une publication que cet appareil a déjà affichée ne
-          vous est pas notifiée ; cette vérification se fait sur l'appareil (section 7).
+          vous est pas notifiée ; cette vérification se fait sur l'appareil (section 7). Pour que le
+          repère « Nouveau » soit le même sur tous vos appareils et que « Pour toi » commence par ce
+          que vous n'avez pas encore vu, Canari conserve une seule date par compte : celle de la
+          publication la plus récente que votre fil vous a montrée, jamais la liste des publications
+          vues, jusqu'à l'effacement de votre compte.
         </dd>
       </div>
       <div>
@@ -553,7 +557,10 @@
           Canari garde l'identifiant du responsable qui a accepté, à quel titre et la date. Un
           remboursement total retire ce que le paiement avait apporté (la cotisation, la place du
           formulaire), sauf une recharge du Cercle, dont le solde ne change pas. Aucune donnée
-          bancaire n'est reçue ni conservée par Canari. Les fichiers déposés dans un formulaire (par
+          bancaire n'est reçue ni conservée par Canari. Les réponses à un formulaire sont effacées
+          un an après la fermeture du formulaire (ou son archivage) ; le montant et la date d'un
+          paiement restent dans la comptabilité de l'association, sans les réponses ; un paiement ne
+          peut alors plus être remboursé depuis Canari. Les fichiers déposés dans un formulaire (par
           exemple un CV) sont lisibles par l'association qui l'a créé. Une image ajoutée à une
           question par l'auteur d'un formulaire est publique : quiconque a le lien du formulaire
           peut la voir, sans compte. Elle est effacée quand plus aucun formulaire ne l'affiche. Les
@@ -592,8 +599,11 @@
           lui ôter ses droits et vérifie auprès de Lydia qu'il n'en a plus ; ses numéros sont alors
           effacés. Ils le sont aussi quand le compte Lydia est délié de l'association. Les deux
           identifiants restent jusqu'à la suppression de votre compte Canari : avant de supprimer la
-          ligne, Canari demande à Lydia de retirer vos numéros de caissier. Lydia conserve ses
-          propres données selon sa politique.
+          ligne, Canari demande à Lydia de retirer vos numéros de caissier. Si Lydia n'a pas encore
+          confirmé ce retrait au moment de la suppression, Canari garde le numéro chiffré d'un
+          trésorier ou d'un vendeur, sans votre nom ni votre identifiant, jusqu'à ce que Lydia
+          confirme qu'il a été retiré, et au plus 30 jours ; il est ensuite effacé. Lydia conserve
+          ses propres données selon sa politique.
         </dd>
       </div>
       <div>
@@ -641,16 +651,17 @@
           notification nomme la personne qui l'a faite, le lieu et le créneau, y compris sur l'écran
           verrouillé de l'organisateur. Désactiver ce réglage n'arrête que les nouvelles
           notifications : celles déjà reçues restent dans l'application jusqu'à leur suppression au
-          bout de 90 jours. Sur un espace accessible par son seul lien, la notification sur l'écran
-          verrouillé ne nomme ni l'espace ni l'organisateur. Dans l'application, la notification
-          nomme le lieu (l'espace et la ressource, qui peut porter le nom d'une personne ; rien sur
-          un espace accessible par son seul lien) et le début du créneau. Ces notifications,
-          message, lieu et début du créneau compris, sont supprimées au bout de 90 jours, comme
-          toute notification dans l'application, y compris lorsque l'espace a été supprimé
-          entre-temps. Quand vous demandez un lien d'abonnement à l'agenda, Canari enregistre votre
-          identifiant et l'agenda choisi (campus, formation ou association) jusqu'à ce que vous
-          révoquiez vos liens, que l'association soit supprimée ou que votre compte le soit ;
-          quiconque détient ce lien voit ce que vous voyez de cet agenda, et rien de plus.
+          bout de {durationLabel(retention.days.notificationDays)}. Sur un espace accessible par son
+          seul lien, la notification sur l'écran verrouillé ne nomme ni l'espace ni l'organisateur.
+          Dans l'application, la notification nomme le lieu (l'espace et la ressource, qui peut
+          porter le nom d'une personne ; rien sur un espace accessible par son seul lien) et le
+          début du créneau. Ces notifications, message, lieu et début du créneau compris, sont
+          supprimées au bout de {durationLabel(retention.days.notificationDays)}, comme toute
+          notification dans l'application, y compris lorsque l'espace a été supprimé entre-temps.
+          Quand vous demandez un lien d'abonnement à l'agenda, Canari enregistre votre identifiant
+          et l'agenda choisi (campus, formation ou association) jusqu'à ce que vous révoquiez vos
+          liens, que l'association soit supprimée ou que votre compte le soit ; quiconque détient ce
+          lien voit ce que vous voyez de cet agenda, et rien de plus.
         </dd>
       </div>
       <div>
@@ -745,47 +756,56 @@
           et les éventuelles mesures de modération. Pour un direct : signaler un message du chat
           transmet son texte, que le serveur vérifie contre le message chiffré avant de le garder,
           signé, pour la modération ; c'est un texte que le serveur ne lisait pas avant le
-          signalement. Une coupure par la modération est enregistrée (le direct, la personne qui
-          diffusait, l'association, le modérateur, le motif, une note éventuelle de la modération
-          qui ne vous est pas montrée, les heures) ; une coupure peut viser un direct en cours ou un
-          direct qui vient de se terminer, et celle d'un direct diffusé au nom d'une association
-          compte pour la personne qui diffusait. Vous en êtes prévenu sans que le nom du modérateur
-          soit indiqué, sauf pour une première coupure d'un direct déjà terminé, qui n'est pas
-          notifiée. Toute coupure à partir de la deuxième en 90 jours suspend automatiquement le
-          droit de lancer un direct pendant 30 jours à compter de la coupure ; chaque coupure est
-          décidée par une personne, jamais par un nombre de signalements. Un retrait du droit de
-          diffuser est enregistré de la même façon. Un blocage, dans un sens ou dans l'autre,
-          empêche de voir le direct de l'autre et masque ses messages et réactions dans un chat,
-          mais il ne retire personne du nombre de spectateurs. Quand l'administration de la
-          plateforme ou un modérateur du BDE de vos espaces efface votre bio, le texte effacé est
-          conservé avec l'identité et la fonction de la personne qui l'a effacée et son motif, pour
-          qu'une erreur puisse être réparée ; ce n'est jamais réécrit et vous pouvez écrire une
-          nouvelle bio. Le texte effacé est supprimé au bout de 90 jours ; il reste alors seulement
-          la trace de l'acte (qui, sa fonction, le motif, la date), qui disparaît avec votre compte.
-          Un administrateur de la plateforme peut suspendre votre compte dans Canari seulement
-          (MiConnect n'est pas concerné), pour un motif écrit qui vous est montré avec la date : vos
-          sessions s'arrêtent, mais rien de vos messages ni de vos appareils n'est lu ni effacé, les
-          autres membres de vos conversations n'en sont pas informés, et la levée de la suspension
-          vous laisse retrouver votre compte en vous reconnectant. La suspension et sa levée sont
-          inscrites (qui, pour qui, le motif, la date), pour l'administration de la plateforme
-          seule, et cette trace disparaît avec votre compte. Chaque acte de modération (masquer,
-          supprimer, couper un direct, restreindre un compte, traiter un signalement, ouvrir un
-          contenu non publié pour le modérer...) est inscrit dans un journal : l'acte, qui l'a fait
-          et à quel titre, le contenu ou la personne visés, le lieu (l'association, le BDE ou
-          l'institution), le motif s'il y en a un, la date. Ce journal est lu par les autres
-          modérateurs du même lieu et par l'administration de la plateforme. Une personne ne lit pas
-          les actes qui visent son compte ou ses publications et directs ; pour un commentaire ou
-          une ligne de chat, le journal ne garde pas son auteur mais la publication ou le direct où
-          il se trouvait, que seul leur auteur ne lit pas. Il est supprimé au bout de 90 jours, et
-          votre nom en sort à la suppression de votre compte. Quand un modérateur ou
-          l'administration masque ou supprime votre publication, votre commentaire ou votre
-          rediffusion, ou restreint votre compte, une notification de l'app vous dit quel lieu
-          (l'administration de Canari, un BDE ou une institution) est à l'origine de l'acte et, s'il
-          y en a un, le motif, jamais la personne qui l'a décidé ; elle est écrite à partir de ce
-          journal, n'est jamais envoyée sur votre téléphone, se désactive dans les réglages de
-          notifications (« Avis de modération »), ce qui ne retire pas les avis déjà affichés, et
-          est conservée comme vos autres notifications ; celle d'un CanaReel survit à la suppression
-          du CanaReel.
+          signalement. De même, signaler le pseudo qu'un membre porte dans une communauté transmet
+          le texte que votre appareil affiche ; le serveur ne peut pas le vérifier, il le garde tel
+          quel, et seulement jusqu'au traitement du signalement ou jusqu'à ce que ce pseudo soit
+          modifié ou effacé, pour que la modération lise ce qui a été signalé. Une coupure par la
+          modération est enregistrée (le direct, la personne qui diffusait, l'association, le
+          modérateur, le motif, une note éventuelle de la modération qui ne vous est pas montrée,
+          les heures) ; une coupure peut viser un direct en cours ou un direct qui vient de se
+          terminer, et celle d'un direct diffusé au nom d'une association compte pour la personne
+          qui diffusait. Vous en êtes prévenu sans que le nom du modérateur soit indiqué, sauf pour
+          une première coupure d'un direct déjà terminé, qui n'est pas notifiée. Toute coupure à
+          partir de la deuxième en 90 jours suspend automatiquement le droit de lancer un direct
+          pendant 30 jours à compter de la coupure ; chaque coupure est décidée par une personne,
+          jamais par un nombre de signalements. Un retrait du droit de diffuser est enregistré de la
+          même façon. Un blocage, dans un sens ou dans l'autre, empêche de voir le direct de l'autre
+          et masque ses messages et réactions dans un chat, mais il ne retire personne du nombre de
+          spectateurs. Quand l'administration de la plateforme ou un modérateur du BDE de vos
+          espaces efface votre bio, le texte effacé est conservé avec l'identité et la fonction de
+          la personne qui l'a effacée et son motif, pour qu'une erreur puisse être réparée ; ce
+          n'est jamais réécrit et vous pouvez écrire une nouvelle bio. Le texte effacé est supprimé
+          au bout de 90 jours ; il reste alors seulement la trace de l'acte (qui, sa fonction, le
+          motif, la date), qui disparaît avec votre compte. Un administrateur de la plateforme peut
+          suspendre votre compte dans Canari seulement (MiConnect n'est pas concerné), pour un motif
+          écrit qui vous est montré avec la date : vos sessions s'arrêtent, mais rien de vos
+          messages ni de vos appareils n'est lu ni effacé, les autres membres de vos conversations
+          n'en sont pas informés, et la levée de la suspension vous laisse retrouver votre compte en
+          vous reconnectant. La suspension et sa levée sont inscrites (qui, pour qui, le motif, la
+          date), pour l'administration de la plateforme seule, et cette trace disparaît avec votre
+          compte. Chaque acte de modération (masquer, supprimer, couper un direct, restreindre un
+          compte, traiter un signalement, ouvrir un contenu non publié pour le modérer...) est
+          inscrit dans un journal : l'acte, qui l'a fait et à quel titre, le contenu ou la personne
+          visés, le lieu (l'association, le BDE ou l'institution), le motif s'il y en a un, la date.
+          Ce journal est lu par les autres modérateurs du même lieu et par l'administration de la
+          plateforme. Une personne ne lit pas les actes qui visent son compte ou ses publications et
+          directs ; pour un commentaire ou une ligne de chat, le journal ne garde pas son auteur
+          mais la publication ou le direct où il se trouvait, que seul leur auteur ne lit pas. Il
+          est supprimé au bout de 90 jours, et votre nom en sort à la suppression de votre compte.
+          Dans une communauté, quand un modérateur efface le pseudo d'un membre ou supprime un
+          message qui n'est pas le sien, l'acte est inscrit dans un journal propre à cette
+          communauté : l'acte, qui l'a fait, la personne ou le message visés (jamais un nom, un
+          motif ni le texte du message). Seuls les modérateurs actuels de la communauté le lisent,
+          pas l'administration de la plateforme ; il est supprimé au bout de 90 jours, même si la
+          communauté est supprimée avant, et votre nom en sort à la suppression de votre compte.
+          Quand un modérateur ou l'administration masque ou supprime votre publication, votre
+          commentaire ou votre rediffusion, ou restreint votre compte, une notification de l'app
+          vous dit quel lieu (l'administration de Canari, un BDE ou une institution) est à l'origine
+          de l'acte et, s'il y en a un, le motif, jamais la personne qui l'a décidé ; elle est
+          écrite à partir de ce journal, n'est jamais envoyée sur votre téléphone, se désactive dans
+          les réglages de notifications (« Avis de modération »), ce qui ne retire pas les avis déjà
+          affichés, et est conservée comme vos autres notifications ; celle d'un CanaReel survit à
+          la suppression du CanaReel.
         </dd>
       </div>
       <div>
@@ -817,7 +837,9 @@
           la partie (qui peut masquer un pseudonyme ou une réponse saisie, ou vous retirer de la
           partie). Un invité qui rejoint avec un code n'a pas de compte. Les données de la partie
           sont supprimées 30 jours après sa fin, ou 30 jours après sa création si la partie n'a
-          jamais été terminée.
+          jamais été terminée. Quand vous créez un quiz, vous pouvez joindre une image à une
+          question : elle est publique, montrée aux joueurs pendant la partie, et supprimée avec le
+          quiz ou avec votre compte.
         </dd>
       </div>
       <div>
@@ -1216,6 +1238,12 @@
             </td>
           </tr>
           <tr>
+            <td>Images jointes aux questions d'un quiz CanaQuiz</td>
+            <td>
+              Jusqu'à la suppression du quiz ou de l'image, ou celle du compte de son auteur
+            </td>
+          </tr>
+          <tr>
             <td>Journal de diagnostic envoyé à l'équipe</td>
             <td>
               30 jours après l'envoi, puis supprimé automatiquement ; supprimé aussi à la
@@ -1258,13 +1286,16 @@
           </tr>
           <tr>
             <td>Messages de salon (chiffrés)</td>
-            <td>365 jours, sauf messages épinglés ; ou jusqu'à leur suppression</td>
+            <td>
+              {durationLabel(retention.days.channelMessageDays)}, sauf messages épinglés ; ou
+              jusqu'à leur suppression
+            </td>
           </tr>
           <tr>
             <td>Trace d'un message de salon supprimé (auteur, identifiant aléatoire)</td>
             <td>
-              30 jours après la suppression du message ; avant, avec le salon ou le compte de
-              l'auteur
+              {durationLabel(retention.days.channelTombstoneDays)} après la suppression du message ; avant,
+              avec le salon ou le compte de l'auteur
             </td>
           </tr>
           <tr>
@@ -1474,7 +1505,7 @@
           </tr>
           <tr>
             <td>Notifications dans l'application</td>
-            <td>90 jours</td>
+            <td>{durationLabel(retention.days.notificationDays)}</td>
           </tr>
           <tr>
             <td>Réglage de la cloche d'un compte (« Lives seulement » ou « Rien »)</td>
@@ -1494,6 +1525,12 @@
           <tr>
             <td>Signalements</td>
             <td>90 jours après leur traitement</td>
+          </tr>
+          <tr>
+            <td>Texte d'un pseudo de communauté signalé (porté par le signalement)</td>
+            <td>
+              Jusqu'au traitement du signalement, ou jusqu'à ce que ce pseudo soit modifié ou effacé
+            </td>
           </tr>
           <tr>
             <td>Journal des actes de modération</td>
@@ -1568,7 +1605,10 @@
         subsister jusqu'à 14 jours dans les sauvegardes de la base, sous la forme de sa publication
         (titre, auteur, durée, commentaires), jamais de ses images ni de son son. Les images et le
         son des directs et des rediffusions ne sont jamais sauvegardés. Une sauvegarde n'est relue
-        que pour restaurer le service.
+        que pour restaurer le service, ou chaque nuit pour vérifier automatiquement qu'elle se
+        restaure : elle est alors déchargée dans une base jetable, sans réseau, supprimée aussitôt,
+        et aucune donnée n'en sort. La copie de la base envoyée hors du serveur de production est
+        chiffrée ; celle gardée sur le serveur ne l'est pas.
       </p>
     </div>
   </section>

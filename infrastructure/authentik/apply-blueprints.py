@@ -25,6 +25,7 @@ import sys
 
 from django.apps import apps
 from django.db import transaction
+from django.db.utils import OperationalError
 
 from authentik.blueprints.v1.common import BlueprintEntry, EntryInvalidError, Env, Find
 from authentik.blueprints.v1.importer import Importer
@@ -442,6 +443,32 @@ def exact_instance_settings():
     return [f"CHANGED  {where} .impersonation: true -> false"]
 
 
+def retire_unused_docker_connections():
+    """Deletes every Docker service connection no outpost uses, and returns one line per deletion.
+
+    The Docker socket left the worker on 2026-09-24, but authentik had made a "Local Docker
+    connection" while it was mounted, and its monitor task has failed with `DockerException` every
+    couple of minutes since: the only error line the worker writes (noise, owner decision of
+    2026-10-31: delete it). No blueprint can name it (it is authentik's own object), so it is retired
+    here, in the same transaction as the blueprints - a dry run rolls it back.
+
+    AN ALLOWLIST, NOT A SWEEP: only a connection that NO outpost references goes. One an outpost
+    uses is kept and logged, since deleting it would stop that outpost; authentik recreates the local
+    connection only when it finds the socket, so nothing refills a deleted one."""
+    from authentik.outposts.models import DockerServiceConnection, Outpost
+
+    retired = []
+    for connection in DockerServiceConnection.objects.all():
+        users = list(Outpost.objects.filter(service_connection=connection).values_list("name", flat=True))
+        if users:
+            log(f"docker connection {connection.name!r} kept: used by outpost(s) {', '.join(users)}")
+            continue
+        name = connection.name
+        connection.delete()
+        retired.append(f"DELETED  docker connection {name!r} (no outpost uses it)")
+    return retired
+
+
 def diff(before, after):
     changes = []
     for key in sorted(set(before) | set(after)):
@@ -463,7 +490,32 @@ def diff(before, after):
     return changes
 
 
+def is_deadlock(exc):
+    """True when `exc` is Postgres choosing this transaction as a deadlock victim (a typed check on
+    the driver's own error class, never on the message)."""
+    from psycopg.errors import DeadlockDetected
+
+    return isinstance(exc, OperationalError) and isinstance(exc.__cause__, DeadlockDetected)
+
+
 def run():
+    # WHY ONE TYPED RETRY (CI run 52322888704, 2026-12-28): deleting an object cascades to its
+    # `authentik_tasks_task` rows (the monitor task, outpost_controller), which the worker updates on
+    # its own schedule. The worker owns the other half of the lock order, so this side cannot
+    # choose it, and Postgres aborts ONE transaction as the deadlock victim. The apply is atomic and
+    # idempotent (nothing was written when it is aborted), so it is re-run from the top ONCE. The
+    # retry is bounded to that one re-run: a second deadlock fails the apply loudly, it never loops.
+    try:
+        return run_once()
+    except OperationalError as exc:
+        if not is_deadlock(exc):
+            log(f"ERROR database error, not a deadlock: {exc}")
+            raise
+        log("WARN deadlock with the authentik worker (Postgres aborted this transaction, nothing was written): running the whole apply once more")
+    return run_once()
+
+
+def run_once():
     if MODE == "snapshot":  # noqa: F821
         state = snapshot()
         for attrs in state.values():
@@ -496,7 +548,7 @@ def run():
                 for line in left:
                     log(f"NOT RENAMED {line}")
                 raise RuntimeError(f"{len(left)} rename(s) left the old object")
-            revoked = exact_role_permissions() + exact_instance_settings()
+            revoked = exact_role_permissions() + exact_instance_settings() + retire_unused_docker_connections()
             changes = revoked + diff(before, snapshot())
             for line in changes:
                 log(line)

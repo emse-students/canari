@@ -7,7 +7,6 @@ import type {
   CallsMode,
   LivesMode,
   MailMode,
-  GroupCallsMode,
   CallRelay,
 } from '../platform/entities/platform-config.entity';
 
@@ -35,13 +34,6 @@ export type AppVersionResponse = {
   calls: {
     mode: CallsMode;
     /**
-     * The group calls switch (`platform_config.group_calls_mode`): `mesh` lets a group conversation
-     * call peer to peer (4 in audio, 3 in video). ENFORCED BY CHAT-DELIVERY-SERVICE at `initiate`
-     * (403 `GROUP_CALLS_DISABLED`); a client reads it to hide the control, and reads an absent or
-     * unknown value as `off`. `mode = off` still closes everything.
-     */
-    groupMode: GroupCallsMode;
-    /**
      * Which relay carries a group call (`platform_config.call_relay`, WP-GC4): `none` - the mesh,
      * refused past its cap; `call-service` - our SFU, from the start. ENFORCED BY
      * CHAT-DELIVERY-SERVICE, which signs the mode into the room tokens; a client reads it to say
@@ -58,32 +50,6 @@ export type AppVersionResponse = {
     mode: LivesMode;
   };
   /**
-   * LEGACY SHIM (docs/wiki/legacy-compatibility.md): the checkpoint-skip switch was removed
-   * (2026-12-26), a receive-only drain always defers its checkpoint, and every client from the build
-   * that introduced it up reads an absent field as `off`. So it is published as the constant `on`
-   * until the floor passes the last client that reads it (`1.12.3`).
-   */
-  checkpointSkip: {
-    mode: 'on';
-  };
-  /**
-   * LEGACY SHIM, same fate: the call-answer-without-lock switch was removed (2026-12-26), a native
-   * answer always joins under the keypad, and an older phone reads an absent field as `off` (it
-   * would then wait for the app lock). Published as the constant `on`.
-   */
-  callAnswerUnlock: {
-    mode: 'on';
-  };
-  /**
-   * LEGACY SHIM (docs/wiki/legacy-compatibility.md): the live-replays switch was removed, replays are
-   * always on, and every client from 1.7.0 up still gates its replay surfaces on this field and reads
-   * an absent one as `off`. So it is published as the constant `on` until the floor passes the last
-   * client that reads it. No current client reads it.
-   */
-  liveReplays: {
-    mode: 'on';
-  };
-  /**
    * The server's switch for the Mail tab (`platform_config.mail_mode`): `on` shows it to eligible
    * accounts (etu.emse.fr, emse.fr). A DISPLAY switch only - the web relay is gated separately by
    * chat-gateway's `MAIL_RELAY_ENABLED`. A client reads an absent or unknown value as `off`.
@@ -92,29 +58,11 @@ export type AppVersionResponse = {
     mode: MailMode;
   };
   /**
-   * What a push tells Google and Apple: ALWAYS `wake` since 2026-12-24 (owner; there is no switch any
-   * more, docs/wiki/protocols/content-free-push.md section 12). The field is kept, constant, for the
-   * builds that read it (the privacy policy renders its text from it, and a client reads an absent
-   * value as `full`, the description that never understates what Google and Apple see).
-   *
-   * Removal condition: minClientVersion at or above the first stable whose privacy page no longer reads `push.mode` (WP-W7, target 1.12.4); then delete the field and its test.
-   * Dated row: docs/wiki/legacy-compatibility.md, "2026-12-25 - push.mode in /api/version".
-   */
-  push: {
-    mode: 'wake';
-  };
-  /**
    * The retention durations in force, in days (`platform_config.retention_*`, migration 025). The
    * privacy policy renders them, so the text a member reads is the value the services apply; each
    * service reads the column itself at the creation of an item. Absent from an older server.
    */
   retention: PublicRetention;
-  /**
-   * Kept for clients older than 1.12.2, which send a PKCE `code_challenge` only to a server that
-   * says so; no current client reads it. This core-service forwards a PKCE `code_verifier` from
-   * `POST /api/auth/oidc/callback` to MiConnect, always `true` (docs/wiki/legacy-compatibility.md).
-   */
-  oidcPkce: true;
   /**
    * A CAPABILITY OF THIS ESTATE'S CHAT-GATEWAY, published here because this is the one capability
    * document every client reads: `POST /api/presence` takes the asked ids in its BODY. A client
@@ -146,68 +94,6 @@ export type AppVersionResponse = {
    * edit is the same write twice").
    */
   queuedWrites: true;
-  /**
-   * A CAPABILITY OF THIS ESTATE'S SOCIAL-SERVICE, published here for the same reason: a form is
-   * created as a DRAFT (`draft: true`, migration 145) and published by its own route, and its edits
-   * are saved as an unpublished revision (`/forms/:id/draft`, migration 146). A client builds forms
-   * that way only on an estate that says so: an older social-service strips `draft` (its validation
-   * whitelists the body) and publishes an empty form at once, and answers the revision routes `404`
-   * - and a store build reaches phones before production deploys. Built from ONE release tag with
-   * social-service. Always `true` from this release on (docs/wiki/legacy-compatibility.md, "a form
-   * editor newer than its server").
-   */
-  formDrafts: true;
-  /**
-   * A CAPABILITY OF THIS ESTATE'S SOCIAL-SERVICE, published here for the same reason: each priced
-   * grid has its own "Obligatoire" switch (owner, 2026-11-13) - a save may store a grid optional,
-   * the submit demands only a REQUIRED grid, and the rule over the whole order is gone. An older
-   * social-service refuses a grid sent `required: false` (`PRODUCT_GRID_NOT_REQUIRED`), strips the
-   * payload's `gridRequiredSwitch`, and demands one unit across the order - and a store build
-   * reaches phones before production deploys. A client draws the switch and drops the order rule
-   * only on an estate that says so. Built from ONE release tag with social-service. Always `true`
-   * from this release on (docs/wiki/legacy-compatibility.md, "a form editor or fill page newer than
-   * its server's priced grids").
-   */
-  gridRequiredSwitch: true;
-  /**
-   * A CAPABILITY OF THIS ESTATE'S SOCIAL-SERVICE, published here for the same reason: it serves the
-   * RANKED lists - Pour toi (`feed=foryou`) and the CanaReels viewer asked `ranked=true`, paged by
-   * `asOf` (`posts/for-you-feed.ts`). An older social-service refuses `feed=foryou` `400` (`@IsIn`)
-   * and ignores `ranked`, and a store build reaches phones before production deploys: the client asks
-   * them only of an estate that says so. Always `true` from this release on
-   * (docs/wiki/legacy-compatibility.md, "a feed client newer than its server").
-   */
-  rankedFeeds: true;
-  /**
-   * A CAPABILITY OF THIS ESTATE'S SOCIAL-SERVICE, published here for the same reason: it lets a
-   * respondent change their own answer (`forms.allowAnswerEdit`, migration 166: `GET
-   * /forms/:id/my-answers`, `PUT /forms/:id/submissions/:submissionId/answers`). An older
-   * social-service answers both `404` and strips the switch from a form's save (its validation
-   * whitelists the body) - and a store build reaches phones before production deploys: the client
-   * offers neither the switch nor "Modifier ma reponse" on an estate that does not say so. Always
-   * `true` from this release on (docs/wiki/legacy-compatibility.md, "an answer editor newer than its
-   * server").
-   */
-  formAnswerEdit: true;
-  /**
-   * A CAPABILITY OF THIS ESTATE'S SOCIAL-SERVICE, published here for the same reason: an
-   * institution's calendar event carries a reach (migration 165, `GET
-   * /api/associations/:id/events/reach-options`). An older social-service answers the options route
-   * `404` and cannot store a reach, and a store build reaches phones before production deploys: the
-   * event form draws the reach picker, and requires it, only on an estate that says so. Always
-   * `true` from this release on (docs/wiki/legacy-compatibility.md, "an event form newer than its
-   * server").
-   */
-  eventReach: true;
-  /**
-   * A CAPABILITY OF THIS ESTATE'S SOCIAL-SERVICE, published here for the same reason: a limited
-   * form may keep a waiting list (`forms.waitlistEnabled`, social migration 183, owner decision of
-   * 2026-11-23). An older social-service strips the switch from a form's save (its validation
-   * whitelists the body), and a store build reaches phones before production deploys: the form
-   * editors draw the switch only on an estate that says so. Always `true` from this release on
-   * (docs/wiki/legacy-compatibility.md, "a form editor newer than its server's waiting list").
-   */
-  formWaitlist: true;
 };
 
 /** Resolves deployed app version and platform gates from core-service. */
@@ -229,26 +115,14 @@ export class VersionService {
       },
       calls: {
         mode: platform.callsMode,
-        groupMode: platform.groupCallsMode,
         relay: platform.callRelay,
       },
       lives: { mode: platform.livesMode },
-      checkpointSkip: { mode: 'on' },
-      callAnswerUnlock: { mode: 'on' },
-      liveReplays: { mode: 'on' },
       mail: { mode: platform.mailMode },
-      push: { mode: 'wake' },
       retention: publicRetention(platform),
-      oidcPkce: true,
       presencePost: true,
       publishQueue: true,
       queuedWrites: true,
-      formDrafts: true,
-      gridRequiredSwitch: true,
-      rankedFeeds: true,
-      formAnswerEdit: true,
-      eventReach: true,
-      formWaitlist: true,
     };
   }
 }

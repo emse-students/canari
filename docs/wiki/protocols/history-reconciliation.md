@@ -2863,7 +2863,7 @@ With the product owner, 2026-08-12. Each replaced an alternative rejected for th
 | Announcing a drain (2026-08-13) | **Raised from the decrypted buffer, at 5 real messages** | `pendingCount` at drain start: it counts ciphertexts, and nothing can classify a frame before decrypting it - so a reconnect carrying nine probes and no messages announced a synchronisation for four seconds |
 | Holding the socket through a short background | **Rejected** | The app would ACK over the WebSocket while backgrounded, cancelling the deferred FCM fallback, and nothing establishes the web `Notification` is delivered from a backgrounded WebView |
 | **When a connection sweeps every group (2026-08-13, REVERSES "asking on every connection")** | **Only when the server could have dropped something**: no record of an earlier connection (new or restored store), or an absence at least as long as the server's 90-day retention. Otherwise no sweep at all - `connectionSweepDecision` | Unconditional, which is what shipped: cheap in frames and still wrong. Nine groups meant nine probes and their answers on a server carrying no other traffic, and the receiving side counts frames BEFORE decrypting them, so its own housekeeping read as an arriving backlog - a banner and a locked composer for two people talking. The three gaps were re-enumerated and only one needs a peer asked: a frame that could not be applied already triggers its own group (`handleUnreadableFrame`, `sawUnreadableFrame`) and is deliberately left unacked; a frame that never arrived is still in the server's queue and is redelivered; only a frame the server no longer holds needs a sweep, and nothing local witnesses that. **This is a heal, so it runs on evidence** |
-| **An ask that cannot be attempted (2026-08-13)** | **Deferred with its blocker, never dropped** - one map keyed by group, holding `no-peer-online` or `no-probe-sender`, discharged by whichever edge lifts it (a peer returning, or the session installing its sender). One retry pass covers both: `retryDeferredReconciliations`. **A group waiting for a peer waits on its OWN tree** (`waitForAMember`, one wait per group, armed by the session's `setPeerWaitArmer`, 2026-11-28): the users of the group's tree through `whenAnyComesOnline` (as `graine/repair.ts` parks a seed ask), and this account's other devices on it through their live frames (`noteOwnDeviceLive`), which presence cannot report. Membership is what the device holds (`getLocalGroups`); a tree read that fails leaves the group deferred. The session's presence edge used to retry every waiting group for whoever it watched: 57 edges, 114 `no member online`, no probe sent (owner web log `1.8.3`) | Dropping it with a log line, which is what shipped for `no-probe-sender`. **This is the fault that kept a production DM permanently broken** - see [A group that could not heal](#a-group-that-could-not-heal). Routing each reason to its own edge was also rejected: a group deferred under one reason and discharged only by the other's edge is exactly how this gap stayed open |
+| **An ask that cannot be attempted (2026-08-13)** | **Deferred with its blocker, never dropped** - one map keyed by group, holding `no-peer-online` or `no-probe-sender`, discharged by whichever edge lifts it (a peer returning, or the session installing its sender). **A group parked as `no-probe-sender` counts as raised (2026-12-30):** `isReconcileRaised` is true, further lost frames are absorbed and counted, and `retryDeferredReconciliations` says the total once (a 10161 frame drain re-ran the proof walk for every frame, two lines each). One retry pass covers both: `retryDeferredReconciliations`. **A group waiting for a peer waits on its OWN tree** (`waitForAMember`, one wait per group, armed by the session's `setPeerWaitArmer`, 2026-11-28): the users of the group's tree through `whenAnyComesOnline` (as `graine/repair.ts` parks a seed ask), and this account's other devices on it through their live frames (`noteOwnDeviceLive`), which presence cannot report. Membership is what the device holds (`getLocalGroups`); a tree read that fails leaves the group deferred. The session's presence edge used to retry every waiting group for whoever it watched: 57 edges, 114 `no member online`, no probe sent (owner web log `1.8.3`) | Dropping it with a log line, which is what shipped for `no-probe-sender`. **This is the fault that kept a production DM permanently broken** - see [A group that could not heal](#a-group-that-could-not-heal). Routing each reason to its own edge was also rejected: a group deferred under one reason and discharged only by the other's edge is exactly how this gap stayed open |
 
 ---
 
@@ -3526,7 +3526,7 @@ it is not that. On a phone this is a minute of an empty conversation.
 
 ## HEAL-repair lands on a coin flip: the measurement and the root cause (2026-09-08)
 
-**Built 2026-11-17** - see [the fix](#the-fix-the-walk-advances-on-an-answer-built-2026-11-17) below; the harness batch that confirms it is owed in [backlog](../backlog.d/history-reconciliation-graine-and-restored-history.md#p2---a-repair-ask-is-absorbed-by-another-devices-exchange-and-the-walk-never-reaches-the-holder-reading-of-2026-11-17-built-as-the-repair-walks-to-the-member-that-holds-the-messages). The row HEAL-repair and its `PASS` of 2026-09-06 were one draw of a three-sided coin (ten runs across three builds, 2026-09-08). Two candidate causes were refuted by A/B and are not to be re-opened without new evidence ([durable-rules](../durable-rules.md)).
+**Built 2026-11-17** - see [the fix](#the-fix-the-walk-advances-on-an-answer-built-2026-11-17) below; the harness batch that confirms it is owed in [backlog](../backlog.d/history-reconciliation-graine-and-restored-history.md#p2---a-repair-ask-is-absorbed-by-another-exchange-built-the-reading-is-owed). The row HEAL-repair and its `PASS` of 2026-09-06 were one draw of a three-sided coin (ten runs across three builds, 2026-09-08). Two candidate causes were refuted by A/B and are not to be re-opened without new evidence ([durable-rules](../durable-rules.md)).
 
 **What separates a healed run from a partial one is not the asking.** The cadence is identical: three asks about 33 s apart, `escalated: true` every time. The difference is whether any one is ANSWERED. Every PARTIAL run contains zero `[HISTORY_BUNDLE]` lines; every HEALED run contains exactly one, answering the LAST ask (172 ms after it in the sampled run), never the first.
 
@@ -3561,6 +3561,10 @@ Three earlier attempts to carry "this group is incomplete" across an exchange we
 
 **Known costs, stated.** A device that ACCUSES frames falsely (the TAB-3b shape below) now walks the online membership once per evidence edge instead of asking once - bounded and logged at each step, but about 2·N_online·M decrypts per cold start where it used to be about M; the figures, the measurement owed and the candidate answers are in [backlog](../backlog.d/mls-joins-welcomes-and-the-add-lock.md#p2---a-device-that-accuses-frames-falsely-walks-the-whole-online-membership-at-every-cold-start-3762). And the 01:07 `same state` anomaly above is not explained by this fix: if a state key ever agrees falsely, the walk excludes a member that held the messages. The reading entry says what would show that.
 
+### The coalescing window is keyed by what this device lacks (built 2026-12-27)
+
+`recentlyAsked(groupId, now, incomplete)` in `historyReconcile.ts`: the window a probe reserves records whether that ask carried the unreadable-frame proof. An ask raised by an unreadable frame is NOT covered by the window of a plain ask (connection audit, a peer coming back, an exchange about another gap) - the answer to "have I already asked" for a gap this device owns can only be an exchange that was about it. A plain ask is covered by either window, and a proof-carrying ask replaces the plain window it overrides, so at most one extra ask goes out per plain window; expiry and the release paths are unchanged (no clock decides anything new). Test: `historyReconcile.test.ts`, "an ask for an unreadable frame is not absorbed by the window of a PLAIN ask". The harness `HEAL-repair` batch of ten on a pre-release is still owed.
+
 ## Open questions
 
 **None are open.** Two were closed on 2026-08-12 and moved into [Decisions](#decisions-taken) - what
@@ -3590,3 +3594,31 @@ deleted because each records why an alternative was rejected, which is the part 
   later entry cancels - two mechanisms, both permanent, for a window that closes on its own.
   Re-open it only if the log's retention is ever extended far enough for "until eviction" to stop
   being an answer.
+
+## A `Keys differ` line now carries the inputs of both keys (2026-12-29)
+
+Owner web log `1.8.3`: `Keys differ` 96 times, 62 of them ending in `(identical stores)`. The reading of
+the code: the state key folds in the MUTATION state of each message (deleted, edit time, reactions), the
+digest diff compares ids (and prefixes of them), so two stores that differ only by a mutation read as
+different to the key and identical to the diff, and the mutation is never repaired by that exchange.
+This is a hypothesis, not a finding.
+
+Built: `summarizeStateKeyInputs` (`historyStateKey.ts`) counts what a key was folded from (messages,
+deleted, edited, reacted, standing and removed reactions, unentitled windows; counts only, never an id or
+a text), cached beside the key and returned WITH it (`cachedHistoryStateKeyWithInputs`), over the one selection the key itself folds (so counts and key cannot drift). The responder's `Keys differ` line states both keys and its own inputs;
+the asker's `[HISTORY_STATE] Sent` line states its own. Putting the two lines side by side names the
+differing input.
+
+**Not built, and why:** making the key a function of what the diff compares would stop repairing
+deletions and edits that ids alone do not show (the key was widened on purpose, see its doc comment).
+The choice is between carrying the mutation state in the digest diff (repairs them, costs a protocol
+change) and narrowing the key (silently loses them). Recommended: the diff, once a dev log shows which
+count differs. Check: the `Keys differ` line of an idle account is followed by an identical-stores result
+only when the two input lists are equal.
+
+## Settings links to the encryption guide (2026-12-29)
+
+Settings > About carries "Comprendre le chiffrement" (`/settings/chiffrement`), which renders
+`docs/user-guide/chiffrement-et-historique.md` the way the charter and "Ce que voit le serveur" are
+rendered: imported raw, French only (a translation would be a second text to keep in step), only the
+label and title through Paraglide. The guide still says nothing of history seals (owner, 2026-11-19).

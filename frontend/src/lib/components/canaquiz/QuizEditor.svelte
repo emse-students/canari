@@ -9,13 +9,22 @@
   import Select from '$lib/components/ui/Select.svelte';
   import Textarea from '$lib/components/ui/Textarea.svelte';
   import Toggle from '$lib/components/ui/Toggle.svelte';
+  import QuestionImageField from './QuestionImageField.svelte';
+  import PinAreaEditor from './PinAreaEditor.svelte';
   import { showToast } from '$lib/stores/toast.svelte';
   import { Log } from '$lib/utils/Log';
   import { createQuiz, updateQuiz, type QuizDetail } from '$lib/canaquiz/api';
-  import { blankQuestion, changeKind, moveItem, type QuestionDraft } from '$lib/canaquiz/draft';
+  import {
+    blankQuestion,
+    changeKind,
+    moveItem,
+    withImage,
+    type QuestionDraft,
+  } from '$lib/canaquiz/draft';
   import {
     DEFAULT_TIME_LIMIT_SEC,
     KINDS,
+    UNSCORED_KINDS,
     MAX_ACCEPTED_ANSWERS,
     MAX_CHOICES,
     MAX_ORDER_ITEMS,
@@ -51,9 +60,11 @@
   let questions = $state<QuestionDraft[]>(quiz?.questions ?? []);
   let associationId = $state('');
   let saving = $state(false);
+  /** Image uploads in flight: a save waits for them, so it never stores a picture still on its way. */
+  let uploadsBusy = $state(0);
   let problem = $state<string | null>(null);
 
-  type Answer = { text: string; correct?: boolean };
+  type Answer = { text: string; correct?: boolean; imageUrl?: string };
 
   const kindOptions = KINDS.map((k) => ({ value: k, label: kindLabel(k) }));
 
@@ -71,6 +82,18 @@
         return m.canaquiz_kind_slider();
       case 'poll':
         return m.canaquiz_kind_poll();
+      case 'word_cloud':
+        return m.canaquiz_kind_word_cloud();
+      case 'open_answer':
+        return m.canaquiz_kind_open_answer();
+      case 'scale':
+        return m.canaquiz_kind_scale();
+      case 'pin':
+        return m.canaquiz_kind_pin();
+      case 'drop_pin':
+        return m.canaquiz_kind_drop_pin();
+      case 'brainstorm':
+        return m.canaquiz_kind_brainstorm();
       case 'slide':
         return m.canaquiz_kind_slide();
     }
@@ -116,6 +139,18 @@
     );
   }
 
+  /** Sets (non-empty URL) or removes (empty) the one picture of answer `j`; its text stays its alternative. */
+  function setAnswerImage(q: QuestionDraft, j: number, imageUrl: string) {
+    setAnswers(
+      q,
+      answersOf(q).map((a, k) => {
+        if (k !== j) return a;
+        const { imageUrl: _old, ...rest } = a;
+        return imageUrl ? { ...rest, imageUrl } : rest;
+      })
+    );
+  }
+
   /** Ticks an answer; without "several answers" ticking one clears the others. */
   function setCorrect(q: QuestionDraft, j: number, on: boolean) {
     const multi = q.config.multi === true;
@@ -135,6 +170,12 @@
     raw: string
   ) {
     q.config = { ...q.config, [key]: raw.trim() === '' ? Number.NaN : Number(raw) };
+  }
+
+  /** A scale's labels and bounds; the net promoter variant pins the bounds to 0 and 10. */
+  function setScale(q: QuestionDraft, patch: Record<string, unknown>) {
+    const next = { ...q.config, ...patch };
+    q.config = next.nps === true ? { ...next, min: 0, max: 10 } : next;
   }
 
   function itemsOf(q: QuestionDraft): string[] {
@@ -166,6 +207,10 @@
 
   async function save() {
     Log.d('CANAQUIZ', `save requested: ${questions.length} questions`);
+    if (uploadsBusy > 0) {
+      Log.w('CANAQUIZ', 'save held: an image is still uploading');
+      return;
+    }
     problem = firstProblem();
     if (problem) {
       Log.w('CANAQUIZ', 'save stopped by a client-side problem');
@@ -285,29 +330,40 @@
             hint={m.canaquiz_multi_hint()}
           />
           {#each answersOf(q) as a, j (j)}
-            <div class="flex items-center gap-2">
-              {#if q.kind === 'multiple_choice'}
-                <input
-                  type="checkbox"
-                  checked={a.correct === true}
-                  aria-label={m.canaquiz_answer_correct({ n: j + 1 })}
-                  onchange={(e) => setCorrect(q, j, e.currentTarget.checked)}
+            <div class="flex flex-col gap-2">
+              <div class="flex items-center gap-2">
+                {#if q.kind === 'multiple_choice'}
+                  <input
+                    type="checkbox"
+                    checked={a.correct === true}
+                    aria-label={m.canaquiz_answer_correct({ n: j + 1 })}
+                    onchange={(e) => setCorrect(q, j, e.currentTarget.checked)}
+                  />
+                {/if}
+                <Input
+                  bind:value={a.text}
+                  placeholder={m.canaquiz_answer_placeholder({ n: j + 1 })}
                 />
-              {/if}
-              <Input
-                bind:value={a.text}
-                placeholder={m.canaquiz_answer_placeholder({ n: j + 1 })}
+                <Button
+                  variant="ghost"
+                  icon
+                  size="compact"
+                  aria-label={m.canaquiz_answer_remove({ n: j + 1 })}
+                  disabled={answersOf(q).length <= MIN_CHOICES}
+                  onclick={() => removeAnswer(q, j)}
+                >
+                  <Trash2 size={16} />
+                </Button>
+              </div>
+              <QuestionImageField
+                quizId={quiz?.id ?? null}
+                imageUrl={a.imageUrl ?? ''}
+                withAlt={false}
+                compact
+                previewAlt={a.text}
+                onChange={(url) => setAnswerImage(q, j, url)}
+                onBusyChange={(busy) => (uploadsBusy += busy ? 1 : -1)}
               />
-              <Button
-                variant="ghost"
-                icon
-                size="compact"
-                aria-label={m.canaquiz_answer_remove({ n: j + 1 })}
-                disabled={answersOf(q).length <= MIN_CHOICES}
-                onclick={() => removeAnswer(q, j)}
-              >
-                <Trash2 size={16} />
-              </Button>
             </div>
           {/each}
           {#if answersOf(q).length < MAX_CHOICES}
@@ -326,6 +382,15 @@
               { value: 'false', label: m.canaquiz_tf_false() },
             ]}
           />
+        {:else if q.kind === 'pin' || q.kind === 'drop_pin'}
+          <p class="text-text-muted text-sm">
+            {q.kind === 'pin'
+              ? m.canaquiz_pin_hint_author_pin()
+              : m.canaquiz_pin_hint_author_drop()}
+          </p>
+          {#if !q.config.imageUrl}
+            <p class="text-sm" role="status">{m.canaquiz_pin_needs_image()}</p>
+          {/if}
         {:else if q.kind === 'slider'}
           <p class="text-text-muted text-sm">{m.canaquiz_slider_hint()}</p>
           <div class="grid grid-cols-2 gap-2">
@@ -376,6 +441,58 @@
               {m.canaquiz_item_add()}
             </Button>
           {/if}
+        {:else if q.kind === 'scale'}
+          <p class="text-text-muted text-sm">{m.canaquiz_scale_editor_hint()}</p>
+          <Toggle
+            checked={q.config.nps === true}
+            onchange={(on: boolean) => setScale(q, { nps: on })}
+            label={m.canaquiz_scale_nps()}
+          />
+          {#if q.config.nps !== true}
+            <div class="grid grid-cols-2 gap-2">
+              <Select
+                value={String(q.config.min ?? 1)}
+                onValueChange={(v: string) => setScale(q, { min: Number(v) })}
+                label={m.canaquiz_scale_min()}
+                options={[
+                  { value: '0', label: '0' },
+                  { value: '1', label: '1' },
+                ]}
+              />
+              <Input
+                type="number"
+                label={m.canaquiz_scale_max()}
+                value={String(q.config.max ?? '')}
+                oninput={(e: Event) =>
+                  setScale(q, {
+                    max:
+                      (e.currentTarget as HTMLInputElement).value.trim() === ''
+                        ? Number.NaN
+                        : Number((e.currentTarget as HTMLInputElement).value),
+                  })}
+              />
+            </div>
+          {/if}
+          <div class="grid grid-cols-2 gap-2">
+            <Input
+              label={m.canaquiz_scale_min_label()}
+              value={String(q.config.minLabel ?? '')}
+              oninput={(e: Event) =>
+                setScale(q, { minLabel: (e.currentTarget as HTMLInputElement).value })}
+            />
+            <Input
+              label={m.canaquiz_scale_max_label()}
+              value={String(q.config.maxLabel ?? '')}
+              oninput={(e: Event) =>
+                setScale(q, { maxLabel: (e.currentTarget as HTMLInputElement).value })}
+            />
+          </div>
+        {:else if q.kind === 'open_answer'}
+          <p class="text-text-muted text-sm">{m.canaquiz_open_editor_hint()}</p>
+        {:else if q.kind === 'word_cloud'}
+          <p class="text-text-muted text-sm">{m.canaquiz_cloud_editor_hint()}</p>
+        {:else if q.kind === 'brainstorm'}
+          <p class="text-text-muted text-sm">{m.canaquiz_brainstorm_editor_hint()}</p>
         {:else if q.kind === 'typed_answer'}
           <p class="text-text-muted text-sm">{m.canaquiz_accepted_hint()}</p>
           {#each acceptedOf(q) as _text, j (j)}
@@ -419,9 +536,31 @@
           {/if}
         {/if}
 
+        <QuestionImageField
+          quizId={quiz?.id ?? null}
+          imageUrl={String(q.config.imageUrl ?? '')}
+          imageAlt={String(q.config.imageAlt ?? '')}
+          onChange={(url, alt) => (questions[i] = withImage(q, url, alt))}
+          onBusyChange={(busy) => (uploadsBusy += busy ? 1 : -1)}
+        />
+
+        {#if q.kind === 'pin' && typeof q.config.imageUrl === 'string' && q.config.imageUrl}
+          <PinAreaEditor
+            imageUrl={q.config.imageUrl}
+            imageAlt={String(q.config.imageAlt ?? '')}
+            area={{
+              cx: Number(q.config.cx),
+              cy: Number(q.config.cy),
+              r: Number(q.config.r),
+              ratio: Number(q.config.ratio),
+            }}
+            onChange={(area) => (q.config = { ...q.config, ...area })}
+          />
+        {/if}
+
         {#if q.kind !== 'slide'}
           <div class="grid grid-cols-2 gap-3">
-            {#if q.kind !== 'poll'}
+            {#if !(UNSCORED_KINDS as readonly string[]).includes(q.kind)}
               <Select
                 value={String(q.points)}
                 onValueChange={(v: string) => (q.points = Number(v))}
@@ -461,7 +600,7 @@
   {/if}
 
   <div class="flex justify-end">
-    <Button onclick={save} disabled={saving}>
+    <Button onclick={save} disabled={saving || uploadsBusy > 0}>
       {saving ? m.canaquiz_saving() : m.canaquiz_save()}
     </Button>
   </div>

@@ -30,7 +30,7 @@ import { noteMissingSeed } from './repair';
 import { requireGraineRuntime, isGraineReady } from './runtime';
 import { claimStateAsk, pruneStateAsks } from './stateReadLedger';
 import { openStateRecord, stateRecordAuthorMatches, type StateRecordBody } from './stateRecord';
-import { stateChannelIdOf, type StateScope } from './stateScope';
+import { stateChannelIdOf, type NameStateScope } from './stateScope';
 import { noteOpenedStateSession, notedStateNote } from './stateSeedNotes';
 
 /** A name this device opened, with the plaintext revision the record mirrors. */
@@ -74,7 +74,7 @@ function defaultStateReaderDeps(): StateReaderDeps {
   };
 }
 
-function scopeOfRow(row: StateRecordRowDto): StateScope | null {
+function scopeOfRow(row: StateRecordRowDto): NameStateScope | null {
   if (row.kind === 'salon') {
     return row.channelId ? { kind: 'salon', channelId: row.channelId.toLowerCase() } : null;
   }
@@ -214,6 +214,30 @@ export async function readOpenedState(
     );
     return null;
   }
+  return await openAnswer(d, workspaceId, answer);
+}
+
+/**
+ * Opens the rows of an answer the CALLER already holds (and decides on): no second fetch, so what a
+ * decision reads is exactly the rows it was made from. Null without a Graine runtime (and no `deps`).
+ */
+export async function openedFromAnswer(
+  workspaceId: string,
+  answer: StateRecordsAnswer,
+  deps?: StateReaderDeps
+): Promise<OpenedCommunityState | null> {
+  if (!deps && !isGraineReady()) {
+    console.debug('[STATE] no Graine runtime yet: no record is opened');
+    return null;
+  }
+  return await openAnswer(deps ?? defaultStateReaderDeps(), workspaceId, answer);
+}
+
+async function openAnswer(
+  d: StateReaderDeps,
+  workspaceId: string,
+  answer: StateRecordsAnswer
+): Promise<OpenedCommunityState> {
   pruneStateAsks(workspaceId, new Set(answer.records.map((r) => r.sessionId)));
   const state: OpenedCommunityState = {
     community: null,
@@ -249,6 +273,49 @@ export async function readOpenedState(
     } opened`
   );
   return state;
+}
+
+/** The counter of the tombstone (an erased record, counter only) the answer serves for the scope, or null. */
+export function tombstoneCounterOf(
+  answer: StateRecordsAnswer,
+  scope: NameStateScope
+): number | null {
+  const found = (answer.erasedScopes ?? []).find((t) =>
+    scope.kind === 'salon'
+      ? t.kind === 'salon' && t.channelId?.toLowerCase() === scope.channelId
+      : t.kind === scope.kind
+  );
+  return found && Number.isSafeInteger(found.counter) ? found.counter : null;
+}
+
+/**
+ * Whether a scope with NO served record is honestly empty: nothing was ever noted on this device, or
+ * the answer serves a tombstone whose counter is not BELOW the counter this device noted (a tombstone
+ * under what it opened is a provable lie). Otherwise the server hides a row it once served. Pure.
+ */
+export function emptyScopeIsHonest(tombstone: number | null, notedCounter: number): boolean {
+  if (notedCounter <= 0) return true;
+  return tombstone !== null && tombstone >= notedCounter;
+}
+
+/**
+ * The `basedOnPlainRev` the SIGNED body of a scope's record carries, from what this device opened,
+ * or null when that record was not opened (absent, seed missing, refused). The served column is the
+ * server's word and can be lowered; this one is the writer's, so a decision about a record that must
+ * not be steerable by the server reads it (owner, 2026-12-30). Pure.
+ */
+export function signedRevisionOf(
+  opened: OpenedCommunityState | null,
+  scope: NameStateScope
+): number | null {
+  if (!opened) return null;
+  const value =
+    scope.kind === 'community'
+      ? opened.community?.basedOnPlainRev
+      : scope.kind === 'roles'
+        ? opened.roles?.basedOnPlainRev
+        : opened.salons.get(scope.channelId.toLowerCase())?.basedOnPlainRev;
+  return typeof value === 'number' ? value : null;
 }
 
 /** The behind-plaintext verdicts already said, by revision pair: a line per fact, not per listing. */

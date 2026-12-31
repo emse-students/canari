@@ -70,6 +70,22 @@ vi.mock('$lib/stores/notificationPreferences.svelte', () => ({
   notificationPreferences: { callsAllowed: vi.fn(() => true) },
 }));
 vi.mock('$lib/stores/auth', () => ({ getToken: async () => 'session-token' }));
+// The mint is a network call of its own: the test serves it (and the real URL decision stays real).
+const ticketMint = vi.hoisted(() => ({
+  answer: 'call-ticket' as string | undefined | Promise<string | undefined>,
+  /** When set, the mint FAILS typed (the real one throws), as a refusal or a transport failure does. */
+  fail: false,
+}));
+vi.mock('$lib/mls-client/socketTicket', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$lib/mls-client/socketTicket')>()),
+  mintCallSocketTicket: vi.fn(async () => {
+    if (ticketMint.fail) {
+      const { SocketTicketMintError } = await import('$lib/mls-client/socketTicket');
+      throw new SocketTicketMintError('status', 'CALL', 503);
+    }
+    return ticketMint.answer;
+  }),
+}));
 vi.mock('$lib/utils/callAudio', () => ({
   buildCallAudioConstraints: () => true,
   configureCallAudioSenders: async () => {},
@@ -896,6 +912,27 @@ async function callerJoined(service: CallService) {
 }
 
 describe('a peer-to-peer call, client side', () => {
+  it('opens the signalling socket with a single-use ticket, never the access token, when the mint succeeds', async () => {
+    ticketMint.answer = 'call-ticket';
+    const ws = await callerJoined(new CallService(fakeMls));
+    expect(ws.url).toMatch(/\/api\/call\?ticket=call-ticket$/);
+    expect(ws.url).not.toContain('session-token');
+  });
+
+  it('opens NO signalling socket when the mint failed, and never puts the access token in the URL', async () => {
+    ticketMint.fail = true;
+    try {
+      FakeSocket.instances.length = 0;
+      const service = new CallService(fakeMls);
+      const started = service.startCall('group-1', false).catch((e: unknown) => e);
+      await settle();
+      expect(await started).toMatchObject({ name: 'SocketTicketMintError', reason: 'status' });
+      expect(FakeSocket.instances).toHaveLength(0);
+    } finally {
+      ticketMint.fail = false;
+    }
+  });
+
   it('refuses on an engine that cannot encrypt, before any request', async () => {
     vi.stubGlobal('RTCRtpScriptTransform', undefined);
     const service = new CallService(fakeMls);
@@ -4006,6 +4043,35 @@ describe('a network blip does not end the call', () => {
     await vi.advanceTimersByTimeAsync(60_000);
     expect(get(service.callState)).toBe('incall');
     expect(FakeSocket.instances).toHaveLength(4);
+  });
+
+  it('a mint that never answers cannot outlive the resume attempt: no socket is built past the deadline, and the ladder goes on', async () => {
+    const service = new CallService(fakeMls);
+    await connectedCaller(service);
+
+    FakeSocket.instances[0].drop();
+    ticketMint.answer = new Promise(() => {});
+    try {
+      const before = FakeSocket.instances.length;
+      await vi.advanceTimersByTimeAsync(resumeDelay(1));
+      await settle();
+      // The mint is still pending: NO socket yet, and the call is not over.
+      expect(FakeSocket.instances).toHaveLength(before);
+      // At the attempt's own deadline the mint is given up and the attempt fails BEFORE a socket
+      // (and so a URL carrying the access token) is built: still no socket.
+      await vi.advanceTimersByTimeAsync(CALL_SIGNALLING_RESUME_TIMEOUT_MS);
+      await settle();
+      expect(FakeSocket.instances).toHaveLength(before);
+      expect(get(service.callState)).toBe('incall');
+    } finally {
+      ticketMint.answer = 'call-ticket';
+    }
+    // The next attempt joins with the ladder as before: the call survives.
+    const ws = await resumeAttempt(2);
+    ws.open();
+    ws.deliver({ type: 'Joined', room_id: 'room-1', resume_token: 'resume-3' });
+    await settle();
+    expect(get(service.callState)).toBe('incall');
   });
 
   it('a path that NEVER connected still ends the call on ICE failed - there is nothing to restore', async () => {

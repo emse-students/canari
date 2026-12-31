@@ -28,7 +28,6 @@ vi.mock('$lib/follows/api', async (importOriginal) => ({
 }));
 const asso = vi.hoisted(() => ({
   followAssociation: vi.fn(),
-  getAssociationFollowStatus: vi.fn(),
   unfollowAssociation: vi.fn(),
   listMyFollowedAssociations: vi.fn(),
   ensureMyAssociations: vi.fn(),

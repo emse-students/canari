@@ -62,6 +62,8 @@ const TABLES = [
   ...new Set([
     'posts',
     'spaces',
+    // Named by the lock union and the move-decision statement, never the first table of one.
+    'association_calendar_event_exceptions',
     ...ERASURE_STATEMENTS.map((s) => /(?:FROM|UPDATE)\s+([a-z_]+)/.exec(s.sql)![1]),
   ]),
 ].sort();
@@ -78,19 +80,10 @@ function createFromMigrations(table: string): string | null {
     const sql = readFileSync(join(dir, file), 'utf8');
     const m = new RegExp(`CREATE TABLE IF NOT EXISTS ${table} \\([\\s\\S]*?\\n\\);`).exec(sql);
     if (m && ddl === null) ddl = m[0];
-    // A retired table the erasure still guards with `ifTable` keeps its last DDL: an older image
-    // runs the erasure against a database that still holds it, so the fixture must too.
-    if (new RegExp(`^DROP TABLE IF EXISTS ${table};`, 'm').test(sql) && !RETIRED_GUARDED.has(table))
-      ddl = null;
+    if (new RegExp(`^DROP TABLE IF EXISTS ${table};`, 'm').test(sql)) ddl = null;
   }
   return ddl;
 }
-
-/**
- * Tables a migration drops but `account-erasure.ts` still names behind an `ifTable` guard, kept until
- * the guard goes (backlog `read-grant-readers-erasure-guards-removal`, which deletes this entry too).
- */
-const RETIRED_GUARDED = new Set(['read_grant_readers']);
 
 /** The `ADD COLUMN IF NOT EXISTS "<column>" <type>` clause a migration adds `column` with. */
 function addColumnFromMigrations(table: string, column: string): string | null {
@@ -173,7 +166,13 @@ maybe('account erasure against PostgreSQL', () => {
     }
     // An estate a few migrations behind lacks the newest columns: add each covered one from the
     // migration that introduces it, so the test measures this code and not the estate's lag.
-    for (const key of Object.keys(ACCOUNT_ERASURE_COVERAGE)) {
+    // Columns a statement WRITES without being the account column (the detach UPDATE: migration 119's
+    // `previousPhoneEnd`, migration 260's `detachedAt`); the table here comes from migration 118 alone.
+    for (const key of [
+      ...Object.keys(ACCOUNT_ERASURE_COVERAGE),
+      'lydia_cashiers.previousPhoneEnd',
+      'lydia_cashiers.detachedAt',
+    ]) {
       const [table, column] = key.split('.');
       if (!TABLES.includes(table)) continue; // carried out by code, not by a statement here
       const present = await client.query(
@@ -516,15 +515,5 @@ maybe('account erasure against PostgreSQL', () => {
     const again = await erase();
     expect(again.cartesWithheld).toEqual([]);
     expect(await tablesStillNaming(ERASED)).toEqual([]);
-  }, 120_000);
-
-  it('an erasure still succeeds once the retired read_grant_readers table is dropped', async () => {
-    // The table is guarded by an existence check, never by catching its absence: an older or newer
-    // image runs this erasure on either side of the drop, and a failed statement would abort the whole
-    // transaction (GDPR Art. 17).
-    await client.query(`DROP TABLE read_grant_readers`);
-    const present = await client.query(`SELECT to_regclass('read_grant_readers') AS t`);
-    expect(present.rows[0].t).toBeNull();
-    await expect(erase()).resolves.toBeDefined();
   }, 120_000);
 });

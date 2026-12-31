@@ -1455,7 +1455,7 @@ const FORGIVE_CASES = [
       ['debug', '[2026-10-22T02:13:21.939Z] [CHAT_VIEW] channel_ messages 3 (hasNewMessage=true, response=repin-entry)'],
     ],
     PAGE_BOOT_NARRATION,
-    { clean: true, unmatched: 56 },
+    { clean: true, unmatched: 60 },
   ],
   [
     // Read on the first live FLOOR draw on dev (2026-10-25), after the invariant's reload.
@@ -1466,14 +1466,14 @@ const FORGIVE_CASES = [
       ['log', '[02:42:30.637] [MLS] web checkpoint seal format: legacy (WASM ChaCha20)'],
     ],
     PAGE_BOOT_NARRATION,
-    { clean: true, unmatched: 62 },
+    { clean: true, unmatched: 66 },
   ],
   [
     // CONTROL: a seal format other than the one this build writes is a reading, not narration.
     'another checkpoint seal format is not forgiven',
     [['log', '[02:42:30.637] [MLS] web checkpoint seal format: v2 (WebCrypto AES-GCM)']],
     PAGE_BOOT_NARRATION,
-    { clean: false, unmatched: 65 },
+    { clean: false, unmatched: 69 },
   ],
   [
     // Read on GRAINE-AUTH-1, -2 and -6 against dev.78988dd (2026-11-15): the boot's own decisions.
@@ -1506,7 +1506,7 @@ const FORGIVE_CASES = [
       ['debug', '[05:07:47.047] [CHAT_VIEW] channel_ messages 0 (hasNewMessage=false, response=n/a)'],
     ],
     PAGE_BOOT_NARRATION,
-    { clean: true, unmatched: 40 },
+    { clean: true, unmatched: 44 },
   ],
   [
     // Read verbatim on ADM-11 and ADM-12 against dev (2026-12-22): W6's startup was PASS-DIRTY on these.
@@ -1522,7 +1522,53 @@ const FORGIVE_CASES = [
       ['debug', '[04:55:06.904] [callPresence] checking whether a sibling device is in a call'],
     ],
     PAGE_BOOT_NARRATION,
-    { clean: true, unmatched: 60 },
+    { clean: true, unmatched: 64 },
+  ],
+  [
+    // Read on ADM-11 and ADM-12 against dev (2026-12-22): W6's remaining startup debug lines.
+    'a web seat starting up narrates its batch rounds, opened-state read, first-sight label and host capability and is forgiven',
+    [
+      ['debug', '[05:10:00.100] [BatchGate] users/batch: round of 12 id(s)'],
+      ['debug', '[05:10:00.200] [BatchGate] users/batch: 3 id(s) queued during the round leave together'],
+      ['debug', '[05:10:00.300] [BatchGate] avatar-presence: reset, 2 queued id(s) stay'],
+      ['debug', '[05:10:00.400] [STATE] reading the opened state of community 3f1c9a2e'],
+      ['debug', '[05:10:00.500] [GROUP_LABEL] 5244bda6... first sight - the tree read is queued'],
+      ['log', '[05:10:00.600] [MLS-HOST] capability=shared-worker (SharedWorker and Web Locks present, compiled in); build=dev.abc1234; facts={"a":1} engine="Mozilla/5.0 (X11)"'],
+    ],
+    PAGE_BOOT_NARRATION,
+    { clean: true, unmatched: 65 },
+  ],
+  [
+    // CONTROL: a round that threw, the same words at another level and an unknown gate shape stay dirt.
+    'a batch round that threw, a BatchGate line at log level and a different state read are not forgiven',
+    [
+      ['warn', '[BatchGate] users/batch: a round threw, its waiters are settled as failed: Error: x'],
+      ['log', '[BatchGate] users/batch: round of 12 id(s)'],
+      ['debug', '[STATE] reading the opened state of community not-an-id'],
+      ['debug', '[GROUP_LABEL] 5244bda6... first sight - the tree read failed'],
+    ],
+    PAGE_BOOT_NARRATION,
+    { clean: false, unmatched: 69 },
+  ],
+  [
+    // CONTROL: the host capability is pinned. A tab-election host on an engine that has a SharedWorker is a
+    // defect accused where it fails, and the same line at another level is not the one that is emitted.
+    'a degraded host capability and the shared-worker line at debug level are not forgiven',
+    [
+      ['log', '[05:10:00.600] [MLS-HOST] capability=tab-election (no SharedWorker in this engine); build=dev.abc1234; facts={"a":1} engine="Mozilla/5.0"'],
+      ['debug', '[05:10:00.700] [MLS-HOST] capability=shared-worker (SharedWorker and Web Locks present, compiled in); build=dev.abc1234; facts={"a":1} engine="Mozilla/5.0"'],
+    ],
+    PAGE_BOOT_NARRATION,
+    { clean: false, unmatched: 69 },
+  ],
+  [
+    // Read on ADM-12 against dev: the new person's seat is not joined from outside.
+    'a new person whose served tree holds no leaf of the account is forgiven on a fresh device',
+    [
+      ['log', "[05:11:00.000] [MLS] externalJoin 5244bda6... the served tree holds no leaf of this account - not built: a new person enters a group conversation by a member's Add (admission fix-forward, slice 3)"],
+    ],
+    FRESH_DEVICE_FIRST_SESSION_NARRATION,
+    { clean: true, unmatched: 93 },
   ],
   [
     // CONTROL: the same tags failing are a finding, and the same words at another level stay dirt.
@@ -1535,7 +1581,7 @@ const FORGIVE_CASES = [
       ['log', '[NAV] place-seen chat: baseline 3 -> 5 (total 5)'],
     ],
     PAGE_BOOT_NARRATION,
-    { clean: false, unmatched: 65 },
+    { clean: false, unmatched: 69 },
   ],
   [
     // CONTROL: the same tags saying something went wrong are not the boot narrating.
@@ -1546,7 +1592,7 @@ const FORGIVE_CASES = [
       ['info', '[birthdays] own birthday: the device copy could not be read: Error: x'],
     ],
     PAGE_BOOT_NARRATION,
-    { clean: false, unmatched: 65 },
+    { clean: false, unmatched: 69 },
   ],
   [
     // COMM-8 against dev.78988dd: what a check that creates a salon, posts and grants access says.
@@ -1620,14 +1666,14 @@ const FORGIVE_CASES = [
       ['debug', '[05:01:03.500] [seenHelps] server answered: 7 seen, 0 owed'],
     ],
     FRESH_DEVICE_FIRST_SESSION_NARRATION,
-    { clean: true, unmatched: 71 },
+    { clean: true, unmatched: 76 },
   ],
   [
     // CONTROL: an authorship that cannot be proven for ANOTHER reason is a finding.
     'an authorship unprovable for another reason is not forgiven',
     [['log', '[AUTHORSHIP] restored 82ea8bf4 not provable here: the signature header is malformed']],
     FRESH_DEVICE_FIRST_SESSION_NARRATION,
-    { clean: false, unmatched: 89 },
+    { clean: false, unmatched: 94 },
   ],
   [
     // CONTROL: a seed lost on the way (absorbed short of the bundle, none already held) is a finding.
@@ -1648,7 +1694,7 @@ const FORGIVE_CASES = [
     'a proof signed in another group is not forgiven',
     [['log', '[AUTHORSHIP] restored 82ea8bf4 carries a proof signed in another group']],
     FRESH_DEVICE_FIRST_SESSION_NARRATION,
-    { clean: false, unmatched: 89 },
+    { clean: false, unmatched: 94 },
   ],
   [
     // CONTROL: an echo that failed is a finding.
@@ -1669,7 +1715,7 @@ const FORGIVE_CASES = [
     'a stray-tree sweep that was refused is not forgiven',
     [['log', '[04:13:20.877] [STRAY] compared 1 tree(s): 1 roster(s) in one read, 1 refused, 0 not answered (nobody removed in them)']],
     PAGE_BOOT_NARRATION,
-    { clean: false, unmatched: 65 },
+    { clean: false, unmatched: 69 },
   ],
   [
     'a console error beside a forgiven line still breaks clean',

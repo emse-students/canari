@@ -2,29 +2,32 @@
 
 target: 1.12.5
 
-**Decided by the owner on 2026-12-16:** a voice note, received or sent, gets a "Transcrire" action.
-The transcription runs ON THE DEVICE and nowhere else
-([decision](../decisions/2026-12-16/video-encode-quality.md)), charter principle 1, your messages are
-yours ([principes](../../principes.md)): no server hears the audio, and the browser's Web Speech API
-is refused because it sends the audio to Google. **2026-12-19: the accurate model** (`whisper-small`
-q8, about 12 % of words wrong, 266 MB the first time) is the one that ships.
+**Everything is built; only phone readings and one line remain** (2026-12-28). The transcription runs
+ON THE DEVICE and nowhere else ([decision](../decisions/2026-12-16/video-encode-quality.md)), charter
+principle 1 ([principes](../../principes.md)); the model (`whisper-small` q8, 266 MB the first time) was
+chosen by the owner on 2026-12-19. What exists, and how to build it, is on
+[voice-transcription](../frontend/voice-transcription.md) (web: consent, hash-checked kit hosted by the
+image, worker, wrong-language redo) and [voice-transcription-native](../frontend/voice-transcription-native.md)
+(`tauri-plugin-speech`: the system's offline recogniser on Android 13+ and iOS). The Rust crate is tested
+and checked for the Android target, the Kotlin rules have a JVM suite, the web wiring is tested; the
+Kotlin class and the Swift file are compiled only by CI's Android and iOS builds.
 
-**Built, 2026-12-17 to 2026-12-19** ([voice-transcription](../frontend/voice-transcription.md)): the
-web path (consent naming the bytes, hash-checked kit from our own origin, worker, local text that
-dies with its message), and the kit hosted by the image (`build.yml` stages it, `Dockerfile.frontend`
-serves `/transcription/` unlogged). The kit ships DARK (266 MB in the image, one layer digest per manifest, cached) behind `VOICE_TRANSCRIPTION_COMPILED = false`.
+**The switch is ON from `1.12.5-alpha.3` (lead, 2026-12-30)**: `VOICE_TRANSCRIPTION_COMPILED = true`
+(`frontend/src/lib/features.ts`) so the alpha carries the action and the readings are taken on it; if one fails the lead flips it back before the stable. Dev answers 200 for each of the 8
+manifest files under `/transcription/v2/` (read 2026-12-23, HEAD).
 
-**Built 2026-12-25:** a "wrong language" redo under a finished transcript (the other of fr and en), so a note not in the interface language is not stuck with a wrong text.
+**Readings owed (the lead takes them the day the alpha is installed)**
 
-**What is left**
+1. Web on a phone browser (Chrome Android, Safari iOS): the 266 MB download, a short and a long note,
+   memory (does the tab survive), a spontaneous note's accuracy, cancel, offline after the download,
+   removing the model, a note deleted for everyone loses its text; Safari: a webm note is refused as
+   `decode`, an m4a is transcribed.
+2. Mi 9T (Android 10, below 13): a voice note shows NO "Transcrire";
+   `adb logcat -s SpeechPlugin` shows `availability: sdk=29 available=false`. (The Android 13 or later
+   reading is DROPPED, 2026-12-24: the bench lacks the hardware, so the native action stays dark there.)
+3. iPhone 12: the speech permission sheet shows the new purpose text once; a short and a long note
+   transcribe in airplane mode; a language with no offline model refuses with the same sentence instead
+   of working online. A recogniser that stops at the first pause is a slice, not a failure.
 
-- **Flip the switch** (`features.ts`, one line) once the reading below has passed. Dev (`1.12.3-alpha.2`) answers 200 for each of the 8 manifest files under `/transcription/v2/` (read 2026-12-23, HEAD), so that half of the condition holds.
-- **Readings owed on a phone browser** (Chrome Android, Safari iOS): the 266 MB download, a short and
-  a long note, memory, a spontaneous note's accuracy, cancel, offline after the download, removing the
-  model, and a note deleted for everyone loses its text.
-- **Android and iOS apps: the system's OFFLINE recogniser, written 2026-12-21** (`tauri-plugin-speech`,
-  [the page](../frontend/voice-transcription-native.md)): the Rust crate is tested and checked for the
-  Android target, the Kotlin rules have a JVM suite, the web wiring is tested; the Kotlin class and the
-  Swift file are NOT compiled here (CI's Android and iOS builds compile them) and nothing ran on a phone.
-  The action stays dark on the phones behind the same switch. Its readings (the ceiling of
-  four readings is full, so they live here until one closes): The action ships DARK, so build the alpha with `VOICE_TRANSCRIPTION_COMPILED = true` for the reading only. (1) Mi 9T (Android 10, below 13): a voice note shows NO "Transcrire" (the availability answer is false); `adb logcat -s SpeechPlugin` shows `availability: sdk=29 available=false`. (2) DROPPED (2026-12-24, rule of 2026-12-07): the Android 13 or later reading with the French offline pack needs hardware the bench lacks (only the Mi 9T, Android 10, is a test phone), so the native action stays dark on Android 13 or later (its availability answer is false there). (3) iPhone 12: the speech permission sheet shows the new purpose text once, a short and a long note transcribe in airplane mode, and a language with no offline model refuses with the same sentence instead of working online. PASS on the two that remain deletes this entry and lets the switch flip; a recogniser that stops at the first pause is a slice, not a failure.
+**Then:** if the readings pass, delete this entry; if one fails, flip `VOICE_TRANSCRIPTION_COMPILED` back to `false` before the stable.
+The `triggerModelDownload` offer for an uninstalled pack is a later slice, decided after reading 3.

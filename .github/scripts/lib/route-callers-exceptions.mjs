@@ -168,37 +168,6 @@ export const EXCEPTIONS = [
     reason:
       'call-service answers it, the client opens it as `/api/call` and the edge location of that name rewrites it (Dockerfile.frontend `location /api/call`)',
   },
-  // --- kept for older apps, each with its removal condition ---
-  {
-    route: 'POST /api/associations/calendar/feed-signature',
-    category: 'legacy-shim',
-    removal:
-      'fewer than 10 distinct pair links over 7 days AND floor at the token release (docs/wiki/legacy-compatibility.md, the `sig` agenda link entry)',
-    reason: 'signs the subscription URL a store build older than the token link still asks for',
-  },
-  {
-    route: 'PUT /api/associations/read-grants/comments',
-    category: 'legacy-shim',
-    removal:
-      'the floor passes the stable that carries the retirement (docs/wiki/backlog.d/withheld-client-branches-removal.md)',
-    reason:
-      'answers 204 and ignores the retired "voit les commentaires" switch for admin sheets of builds before 2026-12-23',
-  },
-  {
-    route: 'GET /api/posts/my-scheduled',
-    category: 'legacy-shim',
-    removal:
-      'floor past the release carrying scheduled-to-edit AND a week with no [LEGACY] line on production (docs/wiki/legacy-compatibility.md)',
-    reason: 'builds before the new editors strip read it',
-  },
-  {
-    route: 'GET /api/channels/workspaces/by-slug/:slug',
-    category: 'legacy-shim',
-    removal:
-      'floor past the stable carrying "a community is read by its id" (#5222, 2026-12-23; docs/wiki/legacy-compatibility.md, the community-by-slug entry)',
-    reason:
-      'builds up to the release before #5222 open a community by slug; the client now asks by id',
-  },
   // --- built ahead of the screen that will call it (VSS referents on a PC, slice 4) ---
   ...[
     'POST /api/vss/pairing/:address/claim',
@@ -212,6 +181,19 @@ export const EXCEPTIONS = [
     evidence: { file: 'docs/wiki/backlog.d/p2-vss-referents-on-a-pc-opening.md', includes: `\`${route}\`` },
     reason:
       'the pairing mailbox of a referent PC, built ahead of slice 4, which draws the QR and scans it',
+  })),
+  // --- the sealed community nickname records, built ahead of the device writers (nicknames N2) ---
+  ...[
+    'GET /api/channels/workspaces/:workspaceId/nickname-records',
+    'PUT /api/channels/workspaces/:workspaceId/nickname-records',
+    'POST /api/channels/workspaces/:workspaceId/nickname-records/confirm',
+  ].map((route) => ({
+    route,
+    category: 'built-ahead',
+    callerSlice: 'N2 (the device writers) of docs/wiki/protocols/sealed-nicknames.md',
+    evidence: { file: 'docs/wiki/backlog.d/sealed-state-nicknames-second-step.md', includes: `\`${route}\`` },
+    reason:
+      'the server half of the sealed nickname writers, off by its own switch and built ahead of the client writers that will call it',
   })),
   // --- a caller exists, but assembles the path where a text scan cannot join it ---
   {

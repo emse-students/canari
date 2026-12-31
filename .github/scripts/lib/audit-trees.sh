@@ -29,8 +29,8 @@ AUDIT_TREES=(frontend apps/core-service apps/social-service apps/media-service a
 
 # audit_install_flags <tree>: how the audit job installs the tree (the premises read `node_modules`).
 # EVERY tree skips lifecycle scripts (2026-12-18): `bun audit` reads `bun.lock` and the premises read
-# files in `node_modules`, none of which a script produces, and the audit jobs run on the shared
-# self-hosted boxes where a pull request's postinstall must not run. Measured: a project with
+# files in `node_modules`, none of which a script produces, and a pull request's postinstall must
+# not run in the audit jobs. Measured: a project with
 # lodash 4.17.15 installed with --ignore-scripts still reports its 5 advisories. (The frontend ran its
 # scripts until then, for Tauri and the WASM glue, which an audit never needs.)
 audit_install_flags() {

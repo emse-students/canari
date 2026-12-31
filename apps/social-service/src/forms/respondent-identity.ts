@@ -1,7 +1,6 @@
 import { BadRequestException, Logger } from '@nestjs/common';
-import { clientVersionAtLeast } from '../common/client-version';
 import { holdsStaffPost } from '../spaces/reader-spaces';
-import { SPACE_CAMPUSES, SPACE_FORMATIONS } from '../spaces/space.entity';
+import { hasCampus, hasFormation, type Grid } from '../grid/grid';
 import type { IdentityExportLabels } from './export-labels';
 import {
   FORM_GUEST_IDENTITY_MISSING,
@@ -58,33 +57,6 @@ export const NO_FORMATION = 'none';
 /** The bounds of a declared entry year - the profile edit's typo guard (core `miconnect-profile`). */
 export const DECLARED_PROMO_MIN = 1900;
 export const DECLARED_PROMO_MAX = 2100;
-
-/**
- * The first build that draws the declared questions ("A propos de vous") and names itself on a
- * submit (`X-Canari-Client-Version`). An answer from an older build - or one naming no build - to a
- * form that asks declared fields is taken WITHOUT them and marked {@link RespondentIdentity.notDeclared}
- * ([LEGACY], `docs/wiki/legacy-compatibility.md`): it cannot draw the questions, and an old client's
- * ordinary request is never refused.
- */
-export const RESPONDENT_FIELDS_MIN_CLIENT_VERSION = '1.7.0';
-
-/** Whether a submit comes from a build older than the declared questions (absent header included). */
-export function predatesDeclaredFields(clientVersion: string | undefined): boolean {
-  return clientVersionAtLeast(clientVersion, RESPONDENT_FIELDS_MIN_CLIENT_VERSION) !== true;
-}
-
-/**
- * The first build that tells a member, before sending, that an ANONYMOUS form reads their promo and
- * formation from the account (owner, 2026-11-21: "Oui, en option, avec avis"). A build older than
- * this - or naming none - cannot say it, so principle 1 forbids joining anything for it: it is
- * asked the cursus as it always was ([LEGACY], `docs/wiki/legacy-compatibility.md`).
- */
-export const ANONYMOUS_CURSUS_JOIN_MIN_CLIENT_VERSION = '1.7.3';
-
-/** Whether a submit comes from a build that cannot announce the anonymous cursus join. */
-export function predatesAnonymousCursusJoin(clientVersion: string | undefined): boolean {
-  return clientVersionAtLeast(clientVersion, ANONYMOUS_CURSUS_JOIN_MIN_CLIENT_VERSION) !== true;
-}
 
 /** One cursus as an answer keeps it. */
 export interface RespondentCursus {
@@ -369,27 +341,18 @@ function missing(field: string, formId: string): BadRequestException {
  * valid, a field not asked refused (never silently dropped). Null when the form asks nothing - an
  * answer that asks nothing stores nothing.
  *
- * "Promo et formation" asks a formation of {@link SPACE_FORMATIONS} and an entry year, or
+ * "Promo et formation" asks a formation of the grid and an entry year, or
  * {@link NO_FORMATION} and no year (someone with no cursus - staff).
  */
 export function declaredIdentityFor(
   asked: readonly DeclaredField[],
   input: DeclaredIdentityInput,
   formId: string,
-  olderClient = false
+  grid: Grid
 ): RespondentIdentity | null {
   if (asked.length === 0) {
     if (carriesDeclared(input)) throw notAsked('a declared field', formId);
     return null;
-  }
-  // A build older than the declared questions sends none of them: its answer is taken, the asked
-  // fields marked as not declared. One that sends any is judged like every other (below).
-  if (olderClient && !carriesDeclared(input)) {
-    logger.log(
-      `[LEGACY] answer to ${idTag(formId)} from a build older than ` +
-        `${RESPONDENT_FIELDS_MIN_CLIENT_VERSION}: ${asked.join(',')} taken as not declared`
-    );
-    return { source: 'declared', notDeclared: [...asked] };
   }
   const identity: RespondentIdentity = { source: 'declared' };
 
@@ -400,7 +363,7 @@ export function declaredIdentityFor(
       if (input.declaredPromo !== undefined) throw notAsked('a promo without a formation', formId);
       identity.cursus = [];
     } else {
-      if (!(SPACE_FORMATIONS as readonly string[]).includes(formation)) {
+      if (!hasFormation(grid, formation)) {
         throw missing('a known formation', formId);
       }
       const promo = input.declaredPromo;
@@ -432,7 +395,7 @@ export function declaredIdentityFor(
   if (asked.includes('campus')) {
     const campus = input.declaredCampus;
     if (!campus) throw missing('campus', formId);
-    if (!(SPACE_CAMPUSES as readonly string[]).includes(campus)) {
+    if (!hasCampus(grid, campus)) {
       throw missing('a known campus', formId);
     }
     identity.campus = campus;

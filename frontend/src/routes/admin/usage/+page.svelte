@@ -21,6 +21,7 @@
     hourMapMax,
     headline,
     peopleSeries,
+    formatHllRange,
     versionsOf,
     USAGE_RANGES,
     type UsagePeriod,
@@ -139,6 +140,13 @@
     }))
   );
 
+  /** A previous-period figure is an HLL count: a range, or "not counted" when the row is missing. */
+  const rangeOrNone = (n: number | undefined) =>
+    n === undefined ? m.admin_usage_headline_none() : formatHllRange(n);
+  /** A mean of HLL counts is itself an estimate. */
+  const approxOrNone = (n: number | undefined) =>
+    n === undefined ? m.admin_usage_headline_none() : m.admin_usage_mean_estimate({ count: n });
+
   const categoryRows = $derived(
     [
       { label: m.admin_usage_period_today(), period: today },
@@ -174,7 +182,7 @@
         ? m.admin_usage_day_gap_tooltip({ day: dayFmt.format(new Date(data.times[i] * 1000)) })
         : m.admin_usage_day_tooltip({
             day: dayFmt.format(new Date(data.times[i] * 1000)),
-            count: data.total[i] as number,
+            range: formatHllRange(data.total[i] as number),
           })}
     stamp={(t) => dayFmt.format(new Date(t * 1000))}
     tick={(t) => dayFmt.format(new Date(t * 1000))}
@@ -212,9 +220,14 @@
           {loading
             ? m.common_loading_label()
             : view?.active30d
-              ? view.active30d.people
+              ? formatHllRange(view.active30d.people)
               : notMeasured}
         </p>
+        {#if view?.active30d}
+          <p class="text-text-muted mt-1 text-xs" data-testid="usage-accounts-active-note">
+            {m.admin_usage_accounts_active_estimate_note()}
+          </p>
+        {/if}
       </div>
     </div>
     <h3 class="text-text-main mt-5 mb-1 text-sm font-semibold">
@@ -282,14 +295,14 @@
       {m.admin_usage_people_heading()}
     </h2>
     <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
-      {#each [{ label: m.admin_usage_period_today(), period: today, id: 'today', previous: m.admin_usage_headline_previous_day( { count: figures?.previous.day ?? m.admin_usage_headline_none() } ) }, { label: m.admin_usage_period_week(), period: thisWeek, id: 'week', previous: m.admin_usage_headline_previous_week( { count: figures?.previous.week ?? m.admin_usage_headline_none() } ) }, { label: m.admin_usage_period_month(), period: thisMonth, id: 'month', previous: m.admin_usage_headline_previous_month( { count: figures?.previous.month ?? m.admin_usage_headline_none() } ) }] as tile (tile.id)}
+      {#each [{ label: m.admin_usage_period_today(), period: today, id: 'today', previous: m.admin_usage_headline_previous_day( { count: rangeOrNone(figures?.previous.day) } ) }, { label: m.admin_usage_period_week(), period: thisWeek, id: 'week', previous: m.admin_usage_headline_previous_week( { count: rangeOrNone(figures?.previous.week) } ) }, { label: m.admin_usage_period_month(), period: thisMonth, id: 'month', previous: m.admin_usage_headline_previous_month( { count: rangeOrNone(figures?.previous.month) } ) }] as tile (tile.id)}
         <div class="border-cn-border rounded-xl border bg-(--cn-surface) p-4">
           <p class="text-text-muted text-sm">{tile.label}</p>
           <p
             class="text-text-main mt-1 text-4xl font-semibold tabular-nums"
             data-testid="usage-people-{tile.id}"
           >
-            {tile.period?.people.all ?? 0}
+            {formatHllRange(tile.period?.people.all ?? 0)}
           </p>
           <p
             class="text-text-muted border-cn-border mt-3 border-t pt-2 text-sm tabular-nums"
@@ -302,11 +315,14 @@
     </div>
     <p class="text-text-muted mt-3 text-sm" data-testid="usage-mean">
       {m.admin_usage_headline_mean({
-        week: figures?.mean[7] ?? m.admin_usage_headline_none(),
-        month: figures?.mean[30] ?? m.admin_usage_headline_none(),
+        week: approxOrNone(figures?.mean[7]),
+        month: approxOrNone(figures?.mean[30]),
       })}
     </p>
     <p class="text-text-muted mt-1 text-xs">{m.admin_usage_headline_hint()}</p>
+    <p class="text-text-muted mt-1 text-xs" data-testid="usage-people-estimate">
+      {m.admin_usage_people_estimate_hint()}
+    </p>
   </section>
 
   <!-- People per day: one series, so the title names it and no legend is drawn -->
@@ -346,7 +362,10 @@
             {@const count = d.period.people.all}
             <div
               class="group relative flex h-full flex-1 items-end"
-              title={m.admin_usage_day_tooltip({ day: dayFmt.format(asDate(d.start)), count })}
+              title={m.admin_usage_day_tooltip({
+                day: dayFmt.format(asDate(d.start)),
+                range: formatHllRange(count),
+              })}
               data-testid="usage-day-bar"
             >
               <div
@@ -368,6 +387,9 @@
         <span>{dayFmt.format(asDate(chartDays[0].start))}</span>
         <span>{dayFmt.format(asDate(chartDays[chartDays.length - 1].start))}</span>
       </div>
+      <p class="text-text-muted mt-1 text-xs" data-testid="usage-chart-estimate">
+        {m.admin_usage_people_estimate_hint()}
+      </p>
     {/if}
   </section>
 
@@ -382,6 +404,7 @@
     </h2>
     {@render lineChart(byVersion, 'version')}
     <p class="text-text-muted mt-3 text-xs">{m.admin_usage_chart_hint()}</p>
+    <p class="text-text-muted mt-1 text-xs">{m.admin_usage_people_estimate_hint()}</p>
   </section>
 
   <!-- By device type -->
@@ -390,6 +413,7 @@
       {m.admin_usage_categories_heading()}
     </h2>
     <p class="text-text-muted mb-3 text-sm">{m.admin_usage_categories_hint()}</p>
+    <p class="text-text-muted mb-3 text-xs">{m.admin_usage_people_estimate_hint()}</p>
     <div class="border-cn-border overflow-x-auto rounded-xl border bg-(--cn-surface)">
       <table class="w-full text-sm">
         <thead>
@@ -406,7 +430,7 @@
               <td class="text-text-main px-3 py-2">{categoryLabel(c)}</td>
               {#each categoryRows as r (r.label)}
                 <td class="text-text-main px-3 py-2 text-right tabular-nums">
-                  {r.period.people.categories[c] ?? 0}
+                  {formatHllRange(r.period.people.categories[c] ?? 0)}
                 </td>
               {/each}
             </tr>
@@ -432,7 +456,7 @@
           >
             <span class="text-text-main font-mono">{v.version}</span>
             <span class="text-text-muted tabular-nums">
-              {m.admin_usage_people_count({ count: v.people })}
+              {formatHllRange(v.people)}
             </span>
           </li>
         {/each}
@@ -477,6 +501,7 @@
         </tbody>
       </table>
     </div>
+    <p class="text-text-muted mt-2 text-xs">{m.admin_usage_people_estimate_hint()}</p>
   </section>
 
   <!-- Activity, per day only -->
@@ -531,7 +556,7 @@
           >
             <span class="text-text-main">{monthFmt.format(asDate(mo.start))}</span>
             <span class="text-text-muted tabular-nums">
-              {m.admin_usage_people_count({ count: mo.people.all })}
+              {formatHllRange(mo.people.all)}
             </span>
           </li>
         {/each}

@@ -41,7 +41,12 @@ describe('canaquiz limits', () => {
     expect(limits.MAX_ORDER_ITEMS).toBe(CONTRACT.maxOrderItems);
     expect(limits.MAX_SLIDER_SPAN).toBe(CONTRACT.maxSliderSpan);
     expect(limits.MAX_TYPED_ANSWER_LENGTH).toBe(CONTRACT.maxTypedAnswerLength);
+    expect(limits.MAX_OPEN_ANSWER_LENGTH).toBe(CONTRACT.maxOpenAnswerLength);
+    expect(limits.MAX_SCALE_LABEL_LENGTH).toBe(CONTRACT.maxScaleLabelLength);
+    expect(limits.MAX_SCALE_TOP).toBe(CONTRACT.maxScaleTop);
+    expect(limits.MIN_SCALE_SPAN).toBe(CONTRACT.minScaleSpan);
     expect(limits.MAX_SLIDE_BODY_LENGTH).toBe(CONTRACT.maxSlideBodyLength);
+    expect(limits.MAX_IMAGE_ALT_LENGTH).toBe(CONTRACT.maxImageAltLength);
     expect(limits.MIN_TIME_LIMIT_SEC).toBe(CONTRACT.minTimeLimitSec);
     expect(limits.MAX_TIME_LIMIT_SEC).toBe(CONTRACT.maxTimeLimitSec);
     expect(limits.DEFAULT_TIME_LIMIT_SEC).toBe(CONTRACT.defaultTimeLimitSec);
@@ -53,6 +58,7 @@ describe('canaquiz limits', () => {
     expect(limits.CANAQUIZ_ASSOCIATION_NOT_YOURS).toBe(CONTRACT.codes.associationNotYours);
     expect(limits.CANAQUIZ_REWRITE_OWNER_ONLY).toBe(CONTRACT.codes.rewriteOwnerOnly);
     expect(limits.CANAQUIZ_REVISION_CONFLICT).toBe(CONTRACT.codes.revisionConflict);
+    expect(limits.CANAQUIZ_IMAGE_NOT_YOURS).toBe(CONTRACT.codes.imageNotYours);
   });
 
   it('has a sentence for every reason the contract names', () => {

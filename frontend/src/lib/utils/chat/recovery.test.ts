@@ -22,7 +22,8 @@ import { saveMlsState } from '$lib/utils/hex';
 import { resetHistoryReconciliation, setHistoryProbeSender } from './historyReconcile';
 import { purgeLocalConversationRecord } from './groupActions';
 import { registerGroupFollower } from './groupFollowers';
-import { enumerateNotReadyGroups } from './notReadyRegistry';
+import { enumerateNotReadyGroups, markGroupNotReady } from './notReadyRegistry';
+import { noteUnresolvedPass, readUnresolvedPasses } from './unresolvedRetries';
 import { retireIfEvicted } from './eviction';
 import {
   hideUnopenable,
@@ -33,6 +34,11 @@ import {
   resetNoHolderReadings,
 } from './noHolder.svelte';
 import { isAskedAsANewPerson } from './newPersonAsk.svelte';
+import {
+  isKindRewriteRefused,
+  noteKindRewriteRefused,
+  resetKindRewriteRefused,
+} from './kindRewriteRefused.svelte';
 import {
   resetReportedUninvitedEntries,
   setUninvitedEntryReporter,
@@ -220,6 +226,36 @@ describe('requestReAdd', () => {
     expect(deps.log).toHaveBeenCalledWith(
       expect.stringContaining('membership status unreadable - skipping this round')
     );
+    error.mockRestore();
+  });
+
+  it('counts, durably, each pass a pending row does not answer (R-E11) - and never a transport failure', async () => {
+    // A retry with no exit is evidence, kept in storage so a cold start does not reset it, and only
+    // reported: nothing here ends the retry. The SERVER answered and said nothing, so the pass counts;
+    // a failed read is the network, not a dead end, and counts nothing.
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const unanswered = makeDeps();
+    unanswered.mlsService.getDeviceMemberships = vi
+      .fn()
+      .mockResolvedValue([membership('g-unanswered', 'pending')]);
+    await requestReAdd('g-unanswered', unanswered);
+    expect(readUnresolvedPasses('user-a', 'g-unanswered', 'seat-unreadable')).toBe(1);
+
+    const offline = makeDeps();
+    offline.mlsService.getDeviceMemberships = vi.fn().mockRejectedValue(new Error('offline'));
+    await requestReAdd('g-offline', offline);
+    expect(readUnresolvedPasses('user-a', 'g-offline', 'seat-unreadable')).toBe(0);
+
+    // A row that DOES answer ends the count: the retry the number described is over.
+    noteUnresolvedPass('user-a', 'g-answers', 'seat-unreadable');
+    const answers = makeDeps();
+    answers.mlsService.getDeviceMemberships = vi
+      .fn()
+      .mockResolvedValue([
+        membership('g-answers', 'pending', { welcomeQueued: false, addInFlight: true }),
+      ]);
+    await requestReAdd('g-answers', answers);
+    expect(readUnresolvedPasses('user-a', 'g-answers', 'seat-unreadable')).toBe(0);
     error.mockRestore();
   });
 
@@ -617,6 +653,7 @@ describe('requestReAdd', () => {
       const deps = makeDeps();
       deps.mlsService.getLocalGroups = vi.fn(() => (held ? ['g1'] : []));
       deps.mlsService.getGroupMemberIdentities = vi.fn().mockResolvedValue(tree);
+      deps.mlsService.getConversationKind = vi.fn().mockResolvedValue({ state: 'absent' });
       deps.mlsService.getGroupMeta = vi.fn().mockResolvedValue({
         groupId: 'g1',
         isGroup: false,
@@ -3189,5 +3226,47 @@ describe('requestReAdd - a self group ("Mes notes") the server labels for this a
 
     expect(deps.conversations.has('g1')).toBe(false);
     expect(deps.mlsService.externalJoin).not.toHaveBeenCalled();
+  });
+});
+
+describe('requestReAdd - a heal the held conversation kind refused is over', () => {
+  beforeEach(() => resetKindRewriteRefused());
+
+  it('asks for no Welcome, leaves the cadence, and does not try again - not even after a reload', async () => {
+    const deps = makeDeps();
+    deps.mlsService.externalJoin = vi
+      .fn()
+      .mockResolvedValue({ joined: false, reason: 'kind_rewrite' });
+    markGroupNotReady('user-a', 'g1');
+    expect(enumerateNotReadyGroups('user-a')).toContain('g1');
+
+    await requestReAdd('g1', deps);
+
+    expect(deps.mlsService.externalJoin).toHaveBeenCalledTimes(1);
+    expect(deps.mlsService.sendWelcomeRequest).not.toHaveBeenCalled();
+    expect(deps.mlsService.sendBaseRefreshRequest).not.toHaveBeenCalled();
+    expect(enumerateNotReadyGroups('user-a')).not.toContain('g1');
+    expect(isKindRewriteRefused('g1')).toBe(true);
+
+    // THE CADENCE: a later pass (past the throttle) does not even join again.
+    resetReAddCooldowns();
+    await requestReAdd('g1', deps);
+    expect(deps.mlsService.externalJoin).toHaveBeenCalledTimes(1);
+    expect(deps.mlsService.sendWelcomeRequest).not.toHaveBeenCalled();
+
+    // A RELOAD: the memory is gone, the durable list is not.
+    resetKindRewriteRefused();
+    expect(isKindRewriteRefused('g1')).toBe(false);
+    resetReAddCooldowns();
+    await requestReAdd('g1', deps);
+    expect(deps.mlsService.externalJoin).toHaveBeenCalledTimes(1);
+    expect(isKindRewriteRefused('g1')).toBe(true);
+  });
+
+  it('a conversation that is healthy again (cancelReAdd) has no refusal left', () => {
+    noteKindRewriteRefused('user-a', 'g1');
+    expect(isKindRewriteRefused('g1')).toBe(true);
+    cancelReAdd('g1');
+    expect(isKindRewriteRefused('g1')).toBe(false);
   });
 });

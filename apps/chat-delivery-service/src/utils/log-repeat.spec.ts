@@ -24,6 +24,15 @@ describe('RepeatCounter - a rate said once, then by its powers of ten', () => {
     expect(c.hit('a')).toBeNull();
   });
 
+  it('ends a subject run: its next occurrence is the first again', () => {
+    const c = new RepeatCounter();
+    c.hit('a');
+    c.hit('a');
+    expect(c.end('a')).toBe(true);
+    expect(c.end('a')).toBe(false);
+    expect(c.hit('a')).toBe(1);
+  });
+
   it('forgets the oldest subject past its bound, which then speaks again', () => {
     const c = new RepeatCounter(2);
     c.hit('a');

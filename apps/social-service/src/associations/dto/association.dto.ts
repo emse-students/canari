@@ -341,6 +341,14 @@ export class RecurrenceRuleDto {
 }
 
 export class CreateAssociationCalendarEventDto {
+  /**
+   * The event's id, minted by the device that filed it (an owed create, migration 265): the row is
+   * written under it, so a resend is one event. Absent: the server mints it, as before.
+   */
+  @IsOptional()
+  @IsUUID('4')
+  id?: string;
+
   @IsString()
   @IsNotEmpty()
   @MaxLength(200)
@@ -459,6 +467,44 @@ export class EventEditBaseDto {
   @IsOptional()
   @IsEnum(AssociationCalendarEventKind)
   kind?: AssociationCalendarEventKind;
+}
+
+/** What an owed event delete was confirmed on (`assertEventDeleteBase`). */
+export class EventDeleteBaseDto {
+  @IsString()
+  @MaxLength(200)
+  title!: string;
+
+  @IsString()
+  @IsOptional()
+  @MaxLength(4000)
+  description?: string | null;
+
+  @IsDateString()
+  startsAt!: string;
+
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null)
+  @IsDateString()
+  endsAt?: string | null;
+
+  @IsOptional()
+  @IsEnum(AssociationCalendarEventKind)
+  kind?: AssociationCalendarEventKind;
+
+  /** The registration marker the server served with the event (`registrationMarkers`); '' if none. */
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  marker: string = '';
+}
+
+/** Body of an owed (offline) event delete; a direct delete sends none. */
+export class DeleteAssociationCalendarEventDto {
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => EventDeleteBaseDto)
+  base?: EventDeleteBaseDto;
 }
 
 export class UpdateAssociationCalendarEventDto {

@@ -1,9 +1,6 @@
-version: 1.12.3
+version: 1.12.5
 Nouveau :
-- Messages : *gras*, _italique_, ~barré~ et `code`, et « Message transféré » s'affiche
-- Formulaires en plusieurs pages, avec dates et heures
-- Demande la création d'une association, ton BDE valide
-- Sur téléphone, les formulaires s'ouvrent en plein écran
-- Le retour du téléphone ramène au Menu depuis ses écrans
-- La conversation ouverte se met à jour en premier au retour dans l'appli
-- Tire vers le bas pour fermer le clavier
+- CanaQuiz : des questions à réponse libre
+- Les réactions rejoignent la notification de la conversation
+- Les posts à plusieurs photos partent plus vite
+- Les notifications arrivent plus sûrement

@@ -86,7 +86,7 @@ export const NOTIFICATION_ICON = 'ic_notification';
  * THE `_v3` CHANNELS CARRY THE PALETTE-A SOUNDS (2026-10-09), AND THE CALLS CHANNEL CANARI'S RING
  * (2026-11-01). A channel's sound is IMMUTABLE once Android has created it, so changing the sound
  * meant new ids; `CanariApplication` deletes the old `canari_messages` / `canari_mentions` /
- * `canari_reactions` / `canari_calls` at startup. The ids are the same strings in Kotlin, the
+ * `canari_reactions` / `canari_calls` at startup (and `canari_reactions_v3`, retired 2026-12-27). The ids are the same strings in Kotlin, the
  * manifest and here, pinned by `notificationChannels.test.ts`. `_v3` (2026-12-09) because the `_v2`
  * sounds were stored as NUMERIC resource ids that a later build renumbered: the ids now name the raw
  * file instead ([sounds](../../../../docs/wiki/frontend/sounds.md)).
@@ -110,9 +110,10 @@ export const CHANNEL_CALLS = 'canari_calls_v3';
  */
 export const CHANNEL_MENTIONS = 'canari_mentions_v3';
 /**
- * The channel a REACTION to one of this account's messages is filed on (`canari_reactions_v3`,
- * IMPORTANCE_DEFAULT: a sound and a shade entry, no heads-up). Named by the plain path below for
- * completeness only: on Android a reaction is posted by the native builder, never by the plugin.
+ * The label the plain builders (iOS, desktop, the browser) file a REACTION under, so the page can
+ * take down the ones it raised (`raisedReactions`). NOT an Android channel: that one was retired on
+ * 2026-12-27 (owner, "Toujours dans la conversation") - on Android a reaction is a silent line of the
+ * conversation's own banner, posted by the native builder, never by the plugin.
  */
 export const CHANNEL_REACTIONS = 'canari_reactions_v3';
 
@@ -760,7 +761,7 @@ export function useNotifications() {
       const shade = reactionNotificationKey(reaction.conversationId);
       console.log(
         accepted
-          ? `[NOTIF] Raised for ${shade} by the native builder on ${CHANNEL_REACTIONS}.`
+          ? `[NOTIF] Raised for ${shade} by the native builder as a line of its conversation.`
           : `[NOTIF] Not raised for ${shade} - the native builder refused it; nothing else posts on Android.`
       );
       return;

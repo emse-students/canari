@@ -61,6 +61,12 @@ export const ADMIN_QUEUE_NOTICE_MIN_CLIENT_VERSION = '1.7.1';
  */
 export const EVENT_REMINDER_MIN_CLIENT_VERSION = '1.12.4';
 
+/**
+ * The first build that draws the notice of a validated event whose SPACES changed
+ * (`event_pending_spaces`, reform F7, docs/wiki/event-slice-validation.md): the version it is planned for.
+ */
+export const EVENT_PENDING_SPACES_MIN_CLIENT_VERSION = '1.12.6';
+
 /** The first build that draws the balance notice (`form_balance_due`, G-DEPOSIT): the version it is planned for. */
 export const FORM_BALANCE_DUE_MIN_CLIENT_VERSION = '1.12.6';
 
@@ -192,6 +198,7 @@ export const NOTIFICATION_TYPE_MIN_CLIENT = {
   member_repost: '1.6.0',
   lydia_cashier_added: '1.6.0',
   event_pending_coorganiser: '1.6.3',
+  event_pending_spaces: EVENT_PENDING_SPACES_MIN_CLIENT_VERSION,
   booking_changed: '1.6.3',
   booking_removed: '1.6.3',
   // A new booking told to the managers who opted in (owner, 2026-12-13): first drawn by 1.10.2.
@@ -253,7 +260,7 @@ export type PushOnlyNotificationType = (typeof PUSH_ONLY_NOTIFICATION_TYPES)[num
 /**
  * THE FIRST BUILD WHOSE NATIVE TABLES (`CanariFirebaseMessagingService.kt`, `canari_push.mm`, the
  * NSE) COMPOSE EACH PUSH KEY, `null` for a key every admitted build composes. Read from the release
- * tags on 2026-11-10. A device below a key's floor would show the server's French `legacyTitle` - or,
+ * tags on 2026-11-10. A device below a key's floor would show the server's French sentence - or,
  * for a live, open a route its build answers with a 404 - so it is not rung at all.
  */
 export const PUSH_KEY_MIN_CLIENT: Readonly<Record<PushContentKey, string | null>> = {
@@ -305,6 +312,7 @@ export const PUSH_KEY_MIN_CLIENT: Readonly<Record<PushContentKey, string | null>
   delegation_receiver_not_ready: '1.6.3',
   delegation_resumed: '1.6.3',
   event_pending_coorganiser: '1.6.3',
+  event_pending_spaces: EVENT_PENDING_SPACES_MIN_CLIENT_VERSION,
   event_coorganiser_accepted: COORGANISER_ACCEPTED_MIN_CLIENT_VERSION,
   social_friend_reaction: '1.6.9',
   social_friend_comment: '1.6.9',

@@ -1714,7 +1714,7 @@ where nothing is held, and the door only accuses what slipped past it:
 checkpoint that starts under the hold" for the export. That fails when the leave exports nothing (a clean
 persister writes nothing: `startFlight` returns on `!dirtyEncrypted`) or when the export fails: a later page
 checkpoint (a late HTTP answer reaching `dropGroupState`, a drain closing) was then taken for the export and
-wrote the OLD live state over what an engine wrote, and `write_mls_state_blob` has no compare-and-swap. So the
+wrote the OLD live state over what an engine wrote (since 2026-12-29 `write_mls_state_blob` is a compare-and-swap, [the token](../protocols/mls-state-write-token.md), but the closed export stays: a refused write is still a checkpoint that did not land). So the
 leave runs checkpoint, then `closeHandOffExport()` (always, whether the checkpoint wrote, had nothing to
 write or failed), then the release. After the close, until the reload answered, `persistCheckpoint` writes
 NOTHING and throws the typed `MlsCheckpointNotWrittenError('handed-off')`; a bare state write is accused.

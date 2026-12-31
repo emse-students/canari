@@ -15,6 +15,7 @@
  * `test-social-integration` sets it. Everything happens in a throwaway schema, dropped at the end.
  */
 // FIRST: the review cohort the import-time fragments of reader-spaces are built with.
+import { eventSliceSetupSql } from '../spaces/event-slices.it-fixture';
 import '../spaces/review-cohort.it-fixture';
 import { readFileSync } from 'fs';
 import { join } from 'path';
@@ -197,6 +198,8 @@ maybe("an entity's post: the author's door follows the membership, against Postg
       query: (sql: string, params?: unknown[]) =>
         client.query(sql, params as unknown[]).then((r) => r.rows),
     } as unknown as EntityManager;
+    // WP-E: the per-slice agenda tables, the seeding trigger and migration 261's backfill of what was seeded.
+    await client.query(eventSliceSetupSql());
   });
 
   afterAll(async () => {

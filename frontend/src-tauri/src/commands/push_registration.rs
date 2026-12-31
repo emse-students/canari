@@ -68,6 +68,75 @@ const VOIP_TOKEN_FILE: &str = "voip_token.txt";
 #[cfg_attr(not(any(target_os = "android", target_os = "ios")), allow(dead_code))]
 const DEVICE_CONTEXT_KEYS: [&str; 3] = ["userId", "deviceId", "locale"];
 
+/// The stems of `backup_exclusion::OURS_STEMS` a sign-out removes by name, besides the push secret
+/// (its own files above): `Removed` in the table, held equal by a test that walks the whole table.
+/// Every entry the stem covers goes (`<stem>` and `<stem>.<anything>`), the `.lock` mutex excepted:
+/// it holds no data and is what serialises the removal against a writer.
+#[cfg_attr(
+    not(any(target_os = "android", target_os = "ios", test)),
+    allow(dead_code)
+)]
+const REMOVED_STEMS: [&str; 3] = ["group_names", "channel_names", "seen_posts"];
+
+/// The prefixes of `backup_exclusion::OURS_PREFIXES` a sign-out removes: the decrypted copy of an
+/// encrypted group picture (`sealedgroup_<id>.jpg`, Android `filesDir`), the account's own picture in
+/// clear. The public
+/// icon caches (`avatar_`, `assologo_`) are kept. Held equal to the table by the test that walks it.
+#[cfg_attr(
+    not(any(target_os = "android", target_os = "ios", test)),
+    allow(dead_code)
+)]
+const REMOVED_PREFIXES: [&str; 1] = ["sealedgroup_"];
+
+/// Removes from `dir` every entry a [`REMOVED_STEMS`] stem or a [`REMOVED_PREFIXES`] prefix covers.
+#[cfg_attr(
+    not(any(target_os = "android", target_os = "ios", test)),
+    allow(dead_code)
+)]
+fn remove_declared_removed_names(dir: &std::path::Path, removed: &mut usize, failures: &mut usize) {
+    log::debug!("[PushEnd] removing the names a sign-out removes");
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) => {
+            log::error!("[PushEnd] a directory was not listed: {:?}", e.kind());
+            *failures += 1;
+            return;
+        }
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let covered = REMOVED_STEMS.iter().any(|s| {
+            name == *s
+                || name
+                    .strip_prefix(s)
+                    .is_some_and(|rest| rest.starts_with('.'))
+        }) || REMOVED_PREFIXES.iter().any(|p| name.starts_with(p));
+        if covered && !name.ends_with(".lock") {
+            crate::commands::storage::remove_entry(&entry.path(), removed, failures);
+        }
+    }
+}
+
+/// Android only: the decrypted group pictures are written by Kotlin into `Context.filesDir`, which is
+/// `<data dir>/files` - NOT the data directory Tauri calls `app_data_dir()` (`Context.dataDir`,
+/// `MlsContextLoader.tauriDataDir`). The removal above never reaches them, so this one does.
+#[cfg_attr(not(any(target_os = "android", test)), allow(dead_code))]
+fn remove_declared_removed_names_in_files_dir(
+    data_dir: &std::path::Path,
+    removed: &mut usize,
+    failures: &mut usize,
+) {
+    let files_dir = data_dir.join("files");
+    if !files_dir.is_dir() {
+        log::debug!(
+            "[PushEnd] no files directory under the data directory, nothing to strip there"
+        );
+        return;
+    }
+    log::debug!("[PushEnd] stripping the Android files directory");
+    remove_declared_removed_names(&files_dir, removed, failures);
+}
+
 /// Writes both marks and strips this account's push material from `data_dir` (and from
 /// `extension_dir`, the iOS App Group container, `None` elsewhere).
 ///
@@ -136,6 +205,26 @@ fn end_push_registration_files_then(
             &mut failures,
         );
     }
+    // The sealed group and salon names (`group_names.json`, `channel_names.json`: owner tagged, the
+    // native push title is composed from them) are the leaving account's too: removed HERE, by
+    // Rust, whatever the WebView managed before it was killed, and without knowing the account (a
+    // sign-out names none). The WebView's `forget_*_names` is the same removal, account-checked,
+    // that runs first when it can. Under `group_names`' own lock, so a name learned from a push
+    // cannot recreate the file just after it went.
+    for dir in std::iter::once(data_dir).chain(extension_dir) {
+        let _lock = match crate::commands::group_names::lock_names(dir) {
+            Ok(lock) => Some(lock),
+            Err(e) => {
+                log::error!(
+                    "[PushEnd] the group names lock was not taken, removing without it: {e}"
+                );
+                None
+            }
+        };
+        remove_declared_removed_names(dir, &mut removed, &mut failures);
+    }
+    #[cfg(target_os = "android")]
+    remove_declared_removed_names_in_files_dir(data_dir, &mut removed, &mut failures);
     if let Some(dir) = extension_dir {
         // The extension's secret. NOT its context: the strip above made that copy the stripped
         // file, inside the context lock - removing it here, after the lock, deleted the copy of a
@@ -565,8 +654,9 @@ fn completed(done: bool) -> &'static str {
 mod tests {
     use super::{
         clear_signed_out_mark, end_push_registration_files, end_push_registration_files_then,
-        notification_erase_owed_in, settle_notification_erase_in, sign_out_cause_label,
-        DELETION_OWED_FILE, FCM_TOKEN_FILE, NOTIFICATION_ERASE_OWED_FILE, SIGNED_OUT_FILE,
+        notification_erase_owed_in, remove_declared_removed_names_in_files_dir,
+        settle_notification_erase_in, sign_out_cause_label, DELETION_OWED_FILE, FCM_TOKEN_FILE,
+        NOTIFICATION_ERASE_OWED_FILE, REMOVED_PREFIXES, REMOVED_STEMS, SIGNED_OUT_FILE,
         VOIP_TOKEN_FILE,
     };
 
@@ -615,9 +705,24 @@ mod tests {
         std::fs::write(app.join(seen), "{}").unwrap();
         std::fs::write(group.join(seen), "{}").unwrap();
 
+        // And the sealed salon names, the scratch file of a write cut short included.
+        let names = crate::commands::channel_names::CHANNEL_NAMES_FILE;
+        let names_tmp = crate::commands::channel_names::CHANNEL_NAMES_TMP_FILE;
+        for d in [&app, &group] {
+            std::fs::write(d.join(names), "{}").unwrap();
+            std::fs::write(d.join(names_tmp), "{}").unwrap();
+        }
+
         end_push_registration_files(&app, Some(&group)).unwrap();
         assert!(!app.join(seen).exists());
         assert!(!group.join(seen).exists());
+        for d in [&app, &group] {
+            assert!(
+                !d.join(names).exists(),
+                "channel_names.json outlived the sign-out"
+            );
+            assert!(!d.join(names_tmp).exists());
+        }
 
         assert!(app.join(SIGNED_OUT_FILE).exists());
         assert!(app.join(DELETION_OWED_FILE).exists());
@@ -630,6 +735,115 @@ mod tests {
         assert!(!app.join(VOIP_TOKEN_FILE).exists());
         assert!(!group.join(EXTENSION_PUSH_SECRET_FILE).exists());
         assert_eq!(context(&group), context(&app));
+    }
+
+    /// THE TABLE IS WHAT A SIGN-OUT DOES, ENTRY BY ENTRY AND VARIANT BY VARIANT: every stem and
+    /// prefix of `backup_exclusion::OURS_STEMS` / `OURS_PREFIXES` gets one file per name it covers
+    /// (`.json`, `.json.tmp`, `.bin`, `.bin.tmp`, `.ndjson`, `.1.ndjson`, `.lock`) in both
+    /// directories, and after a sign-out each is gone exactly when the table says `Removed`. A `Kept`
+    /// that is really removed, or the reverse, fails here. The one exception is a `.lock` file of a
+    /// removed stem: the mutex the removal runs under, which holds no data. The push secret is the
+    /// group directory's single `push_secret.txt`.
+    #[test]
+    fn the_declared_sign_out_fate_of_every_name_is_what_happens() {
+        use crate::backup_exclusion::{AtSignOut, OURS_PREFIXES, OURS_STEMS};
+        const VARIANTS: [&str; 7] = [
+            ".json",
+            ".json.tmp",
+            ".bin",
+            ".bin.tmp",
+            ".ndjson",
+            ".1.ndjson",
+            ".lock",
+        ];
+        let app = dir("table-app");
+        let group = dir("table-group");
+        // (file name, kept after a sign-out, only in the group directory)
+        let mut files: Vec<(String, bool, bool)> = Vec::new();
+        for (stem, _, at) in OURS_STEMS.iter() {
+            if *stem == "push_secret" {
+                files.push((
+                    EXTENSION_PUSH_SECRET_FILE.to_string(),
+                    *at == AtSignOut::Kept,
+                    true,
+                ));
+                continue;
+            }
+            for v in VARIANTS {
+                // The context's scratch name is the strip's own: the atomic rewrite renames over it,
+                // so it never outlives the strip whatever the declaration says.
+                if *stem == "push_context" && v == ".json.tmp" {
+                    continue;
+                }
+                let kept = *at == AtSignOut::Kept || v == ".lock";
+                files.push((format!("{stem}{v}"), kept, false));
+            }
+        }
+        for (p, _, at) in OURS_PREFIXES.iter() {
+            files.push((format!("{p}x.jpg"), *at == AtSignOut::Kept, false));
+        }
+        for d in [&app, &group] {
+            for (name, _, group_only) in &files {
+                if !group_only {
+                    std::fs::write(d.join(name), "{}").unwrap();
+                }
+            }
+        }
+        std::fs::write(group.join(EXTENSION_PUSH_SECRET_FILE), "{}").unwrap();
+        end_push_registration_files(&app, Some(&group)).unwrap();
+        for (name, kept, group_only) in &files {
+            let dirs: Vec<&std::path::PathBuf> = if *group_only {
+                vec![&group]
+            } else {
+                vec![&app, &group]
+            };
+            for d in dirs {
+                assert_eq!(
+                    d.join(name).exists(),
+                    *kept,
+                    "{name}: the table and the sign-out disagree"
+                );
+            }
+        }
+        // The stems this module removes by name ARE the table's `Removed` ones.
+        let mut declared: Vec<&str> = OURS_STEMS
+            .iter()
+            .filter(|(s, _, at)| *at == AtSignOut::Removed && *s != "push_secret")
+            .map(|(s, _, _)| *s)
+            .collect();
+        declared.sort_unstable();
+        let mut coded = REMOVED_STEMS.to_vec();
+        coded.sort_unstable();
+        assert_eq!(declared, coded);
+        // And the prefixes it removes ARE the table's `Removed` ones: a decrypted group picture
+        // never survives a sign-out, an icon cache always does.
+        let declared_prefixes: Vec<&str> = OURS_PREFIXES
+            .iter()
+            .filter(|(_, _, at)| *at == AtSignOut::Removed)
+            .map(|(p, _, _)| *p)
+            .collect();
+        assert_eq!(declared_prefixes, REMOVED_PREFIXES.to_vec());
+    }
+
+    /// The decrypted group pictures live in `<data dir>/files` on Android (Kotlin's `filesDir`): the
+    /// sign-out strips THAT directory too, and only the account's pictures in clear - the public icon
+    /// caches stay.
+    #[test]
+    fn a_sign_out_strips_the_decrypted_group_pictures_of_the_android_files_dir() {
+        let data = dir("files-dir");
+        let files = data.join("files");
+        std::fs::create_dir_all(&files).unwrap();
+        std::fs::write(files.join("sealedgroup_abc.jpg"), b"x").unwrap();
+        std::fs::write(files.join("avatar_u1.jpg"), b"x").unwrap();
+        let (mut removed, mut failures) = (0usize, 0usize);
+        remove_declared_removed_names_in_files_dir(&data, &mut removed, &mut failures);
+        assert_eq!((removed, failures), (1, 0));
+        assert!(!files.join("sealedgroup_abc.jpg").exists());
+        assert!(files.join("avatar_u1.jpg").exists());
+        // No files directory (desktop, a fresh install) is nothing to do, not a failure.
+        let bare = dir("files-dir-bare");
+        remove_declared_removed_names_in_files_dir(&bare, &mut removed, &mut failures);
+        assert_eq!(failures, 0);
     }
 
     /// A sign-in landing once the strip has released the context lock keeps the extension's copy

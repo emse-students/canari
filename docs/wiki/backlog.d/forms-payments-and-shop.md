@@ -22,11 +22,13 @@ from the name. Decisions kept for reference: no maximum top-up, no Cercle balanc
 route on the Cercle's host), product names shown to people are never the technical ones, and **a technical
 id is never shown, typed or edited by a person**. The Lydia card page is Lydia's.
 
-**Left, found by no reading:** (1) one reading of the whole shop (`/shop`, the association page,
+**Left, found by no reading:** one reading of the whole shop (`/shop`, the association page,
 `ProductPurchaseButton`) on a phone with the tokens and the payment apps as the visual reference - none is
-recorded in [device-verification](../device-verification.md); (2) the sweep of every screen for a
-technical id shown or typed, never run as a sweep (the association page title was its first target); the
-follow-ups of the keypad and the money formatter shipped.
+recorded in [device-verification](../device-verification.md). **The sweep for a technical id shown or typed
+is a guard since 2026-12-29** (`technicalIdsNeverShown.guard.test.ts`: it fails when a shop, association or
+form screen renders a slug, `variantKey` or raw id as text, as a `title`, `alt`, `placeholder` or `aria-label`,
+or into a `bind:value`; mutation-proved; it found none to fix); the follow-ups of the keypad and the money
+formatter shipped.
 Mechanism: [payments](../frontend/modules/payments.md).
 
 ### P2 - Lydia's payer page inside the app, not in the system browser (owner's question, 2026-11-13)
@@ -56,6 +58,10 @@ _2026-11-20: moved to 1.7.2 when 1.7.1 shipped._
 
 _2026-11-20: moved to 1.7.3 when 1.7.2 shipped._
 
+_2026-12-28: the forms gaps section is deleted: every item is built or closed (seats, early bird, instalments, one-year answer retention; [seats](../frontend/modules/forms-seats-earlybird-instalments.md), [retention](../forms-answer-retention.md)); the concurrency of the last seat is pinned by `forms-seats.integration.spec.ts` and `forms-deposit.integration.spec.ts`._
+
+_2026-12-28: item 4 is built (a detached cashier row, migration 260; [payments](../frontend/modules/payments.md#the-cashiers-enrolment-lot-3)).
+
 _2026-12-24: items 3, 5, 6 and 8 are built or settled ([payments](../frontend/modules/payments.md#the-cashiers-enrolment-lot-3), "Four residuals")._
 
 Found by the adversarial review of the 1.7.1 flip of the cashier gate
@@ -82,14 +88,6 @@ who leaves kept the row and Lydia's rights - is BUILT with the flip
    estate holds no cashier row. Owed: the same read for a number Lydia lists on that Business (add a
    fictional number on homologation, read, remove); the read-before-add then treats exactly the
    never-added answer as "unknown to Lydia" and anything else unreadable as a refusal.
-4. **An account erasure deletes the row even when Lydia did not confirm the removal.**
-   `revokeBeforeErasure` asks core for each number and logs an unconfirmed one at ERROR, but the
-   erasure then deletes the person's rows, so the card cannot show the flag and no trigger asks again.
-   Keeping the row needs a decision the code cannot take: the unique index
-   `lydia_cashiers_one_live_member` forbids a placeholder `userId`, so the row would need a nullable
-   `userId` (a migration) and the erasure would keep a sealed phone of an erased person until the
-   removal is confirmed - a retention question for the register. Found by the second review of the
-   flip (2026-11-18).
 7. **A departed Responsable has no in-app successor.** The card says "a new Responsable is needed,
    contact a platform administrator", but a platform administrator cannot set another person as
    Responsable on the same Business (`LYDIA_RESPONSABLE_ALREADY_SET`). Either an admin "replace the
@@ -104,7 +102,7 @@ who leaves kept the row and Lydia's rights - is BUILT with the flip
    refusal `LYDIA_RESPONSABLE_MUST_HAND_OVER` (a platform admin may remove a Responsable anyway after a
    typed confirmation; heirs hold `MANAGE_PAYOUT_ACCOUNT`; a cashier is promoted in one step - owner,
    2026-11-20) ([payments](../frontend/modules/payments.md#handing-the-responsable-over-owner-2026-11-19)).
-   Item 4 stands: an erased Responsable's current number stays live at Lydia under no row. It flips
+   An erased Responsable's current number stays live at Lydia under no row (item 4, built, detaches a Tresorier's or Vendeur's row only: the verified path cannot remove a Responsable's current number). It flips
    after [homologation](../device-verification.md);
    the owner's production trial is a closed reading ([closed readings](../device-verification.md)).
 The second review (2026-11-18) also asked, and 1.7.1 does: a departure re-checks membership under its
@@ -117,35 +115,11 @@ every server check and rewritten by the client, so one line has one spelling for
 check; the unconfirmed-cashier wording says "remove it, then add it again" instead of a retry that does
 not exist.
 
-### P2 - forms: the gaps associations hit that the priced grid did not close (audit of 2026-11-06, section 5 from G-DUP down)
+### Reading owed - an anonymous form's answer copy in "Mes notes" (built 2026-12-29)
 
-
-_2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and the P1 entries only (owner, 2026-12-10)._
-
-_2026-12-09: moved to 1.10.1 (was 1.9.1; 1.10.0 holds in-flight work only)._
-
-The audit's defects and its decided priced grid (`product_grid`, WP-G0..G5) shipped from `1.6.6` on.
-Built since: **G-DUP** duplicate a whole form
-(BUILT, owner 2026-11-30, target 1.8.5: [forms](../frontend/modules/forms.md#duplicating-a-form-g-dup-owner-2026-11-30); read on dev 2026-12-02 ([sitting](../device-verification.md#the-web-and-dev-readings-of-2026-12-02-185-alpha3-seats-on-dev-and-read-only-production)); the editor already duplicates a question), **G-RESULTS** a managers-only summary (BUILT, owner 2026-11-21, target 1.8.0; read on dev as a manager 2026-11-30, 1.8.4-alpha.6), **G-WAITLIST** ([forms](../frontend/modules/forms.md#a-waiting-list-on-a-limited-form-owner-decision-of-2026-11-23-180)), **G-EXPORT** the payment method and Lydia reference columns ([forms](../frontend/modules/forms.md#the-accounting-columns-of-the-export-g-export-2026-12-17), 2026-12-17) and **G-QUOTA** a quota per option ([forms](../frontend/modules/forms.md#a-quota-per-option-g-quota-2026-12-17), 2026-12-17; read on dev 2026-12-23, [campaign page](../cross-client-campaign-1-4-1.md#g-quota-2026-12-23-pass-on-dev)).
-**G-REVIEW built 2026-12-25** ([forms](../frontend/modules/forms-answer-review.md)). **Built 2026-12-25** ([seats, early-bird and instalments](../frontend/modules/forms-seats-earlybird-instalments.md)): G-SEATS (up to N named seats per answer, capacity, waiting list and option quotas count seats; migration 255) and G-DATEPRICE (the early-bird price frozen at the send, judged on the database clock). G-PROMO is CLOSED (owner, 2026-12-25: no). **G-DEPOSIT built 2026-12-26** (payment in two times, migration 256: [design and build](../frontend/modules/forms-seats-earlybird-instalments.md#g-deposit-payment-in-two-times-built-2026-12-26-migration-256)). **Left, of G-SEATS:** the per-guest MENU at the gala (it needs the option quota to count per guest) and the seat and early-bird columns of the export. **Built 2026-12-24** ([forms](../frontend/modules/forms.md#pages-a-confirmation-message-and-date-and-time-answers-g-sections-g-confirm-g-date-2026-12-24)): G-SECTIONS (pages), G-CONFIRM (the confirmation message, no push) and G-DATE / G-TIME (formats of a short text). G-EDIT
-is closed (won't do) and G-STOCK is "not now" (owner, 2026-11-06); the owner's answers Q1-Q8 are in
-[section 8 of the audit](../forms-capability-audit-2026-11-06.md#8-decided-by-the-owner-2026-11-06). G-VALID (answer formats) moved to [its own entry](../frontend/modules/forms.md#answer-formats-on-a-short-text-question-and-the-empty-answer-stored-as-absent-owner-2026-11-21-180), owner 2026-11-21.
-
-Impact, effort, files, migration and risk of each, and the benchmark behind them:
-[forms capability audit, section 5](../forms-capability-audit-2026-11-06.md#5-the-other-gaps-ranked).
-
-### P3 - an anonymous form's answer, copied to its sender through the conversation with oneself
-
-_Not built in the 2026-12-17 pass: it needs a durable, encrypted device-side outbox drained by the leader tab into "Mes notes" (the notepad's move, `notepadMigration.ts`, is the model: a message id derived from the account and the answer, `heldAs` before `sendTextTo`, done only once SENT), plus a read-back of that message by id on the fill page. That is verifiable only on a device or dev, so it is left whole._
-
-
-_2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and the P1 entries only (owner, 2026-12-10)._
-
-_2026-12-09: moved to 1.10.1 (was 1.9.1; 1.10.0 holds in-flight work only)._
-
-An anonymous form's answer is shown back to nobody: the server keeps no link between the account and
-the answer (principle 1), and the owner refused a device-only copy on 2026-11-21 ("Attendre la
-discussion"): the copy is to travel to the member's own devices through the planned MLS conversation
-with oneself, end-to-end encrypted. Until then the fill page says "Vous avez déjà répondu"
-([forms](../frontend/modules/forms.md#a-respondent-sees-their-own-answer-owner-2026-11-21)). Unblocked: the conversation with oneself ("Mes notes") shipped in 1.8.2; this is still not built (`ownAnswers.ts` and [forms](../frontend/modules/forms.md#a-respondent-sees-their-own-answer-owner-2026-11-21) say planned). The submit is to post the answer there, and the fill page to read
-it back. A guest on a public form has no account and no conversation: out of scope.
+Built: the sealed device outbox, the leader tab's post into "Mes notes" under a derived id, the
+read-back on the fill page ([anonymous answer copy](../frontend/modules/forms-anonymous-answer-copy.md)).
+**Left: the dev reading on two devices of one account, the lead's, on the next pre-release**, procedure
+in [that page](../frontend/modules/forms-anonymous-answer-copy.md#the-reading-owed-dev-next-pre-release)
+(answer on A, the message in "Mes notes" on A and B, the copy under "already answered", an offline or
+notes-less send, a sign-out leaving nothing). Delete this section when it is taken.

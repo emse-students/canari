@@ -1160,7 +1160,7 @@ signer is deployed, then until `ACCESS_TOKEN_LEGACY_HS256_UNTIL`) every verifier
 way, so nobody is signed out.
 The enumeration of every verifier, the three-step rollout, the one-off key generation for the lead and the proof are in
 [access token keys](access-token-keys.md); the dated shim in
-[legacy-compatibility](legacy-compatibility.md#access-tokens-signed-hs256-2026-12-24-window-closed-by-the-lead-code-removed-from-2027-01-07).
+[legacy-compatibility](legacy-compatibility.md#access-tokens-signed-hs256-2026-12-24-code-removed-from-2027-01-07).
 
 ## The avatar token
 
@@ -1187,6 +1187,16 @@ URL, as `?t=<avatar token>`, decided owner 2026-11-02.
   reads the day too, and does not send a token older than yesterday (a session that has not
   refreshed for a day): it loads the face unsigned until the next refresh rather than earning a 403
   and initials.
+- **A face refused while unsigned is retried once, on the adoption of a token** (client half of
+  phase 2, `userAvatarCache.ts`). A `403` on a request built with no token (cold start, or a token
+  older than yesterday) is not an answer about the face: the load parks on `nextAvatarTokenChange()`
+  and, when `setAvatarToken` adopts a token, asks again ONCE, signed. Never a clock; one retry per
+  adoption (the retry is flagged and never parks again; the waiter list is emptied at each change);
+  a session that never adopts a token keeps the initials and asks nobody; a sign-out (even with no token held) wakes it with no
+  retry. One accusing warn per episode (first unsigned 403 until the next adoption), the per-face lines
+  at debug. The parked promise is shared, and each mount of that face (`Avatar.svelte`) adds one
+  `then` and one `finally` closure to it until it settles: bounded by the mounts in the window, freed
+  at the adoption or sign-out, and a cancelled mount's closure does nothing. A signed `403` is a refused token and is not retried, only warned. The token is never persisted.
 - **Its cost is a cold face once a day, from phase 1 on.** The token is a pure function of (session,
   UTC day) - every refresh of the day answers the same one - but it differs per viewer and per day,
   so each viewer's first load of each face each day misses the edge and the browser cache. The Mi 9T
@@ -1320,6 +1330,7 @@ which also holds **the contract a site implements**. This section is what Canari
   issuer: a dev token would be `wrong_issuer` at every production site.
 - **Single use is the SITE's.** Canari's mint is stateless; the site's ledger (`jti` as a primary
   key, the INSERT is the decision) is where a replay lands, so the site owns it.
+- **The tap route.** A push can open a site through `/ecosystem/<site>?dest=` (the MiGallery new-photos notice), the site and the path read through the same registry allowlist ([migallery-notices](migallery-notices.md#the-tap-route-2026-12-27)).
 - **The client: one opener.** `openEcosystemSite(id, dest)` (`frontend/src/lib/navigation/openEcosystemSite.ts`)
   is the only place a sibling site is opened: the launcher (`EcosystemLauncher.svelte`), the
   profile-photo button and the profile-photo prompt (`profilePhotoLink.ts`). A flagged site mints

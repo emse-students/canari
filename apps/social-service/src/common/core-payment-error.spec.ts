@@ -13,6 +13,7 @@ import {
   CHECKOUT_REQUEST_INVALID,
   coreRefusedRequest,
   LYDIA_BUSINESS_BLOCKED,
+  LYDIA_BUSINESS_KEY_INVALID,
   LYDIA_BUSINESS_NOT_VALIDATED,
   LYDIA_PROVIDER_UNKNOWN,
   lydiaReadinessRefusal,
@@ -25,6 +26,7 @@ import {
 import {
   LYDIA_ENROLMENT_IN_FLIGHT,
   PAYMENTS_BLOCKED,
+  PAYMENTS_CREDENTIALS_INVALID,
   PAYMENTS_NOT_ACTIVATED,
 } from '../associations/lydia-readiness';
 
@@ -146,6 +148,7 @@ describe('error 5 / 2701 - a request/do refused on the Business itself (lot 2)',
   it.each([
     [LYDIA_BUSINESS_NOT_VALIDATED, 'request-refused', PAYMENTS_BLOCKED],
     [LYDIA_BUSINESS_BLOCKED, 'request-blocked', PAYMENTS_BLOCKED],
+    [LYDIA_BUSINESS_KEY_INVALID, 'request-key-invalid', PAYMENTS_CREDENTIALS_INVALID],
   ])('core`s %s is the cause %s and the payer`s typed 409 %s', (coreCode, cause, socialCode) => {
     const err = coreAnswer(400, { code: coreCode, providerCode: '5', message: 'refused' });
     expect(lydiaReadinessRefusal(err)).toBe(cause);
@@ -192,6 +195,8 @@ describe('error 5 / 2701 - a request/do refused on the Business itself (lot 2)',
     ) as { core: Record<string, string>; social: Record<string, string> };
     expect(LYDIA_BUSINESS_NOT_VALIDATED).toBe(contract.core.businessNotValidated);
     expect(LYDIA_BUSINESS_BLOCKED).toBe(contract.core.businessBlocked);
+    expect(LYDIA_BUSINESS_KEY_INVALID).toBe(contract.core.businessKeyInvalid);
+    expect(PAYMENTS_CREDENTIALS_INVALID).toBe(contract.social.paymentsCredentialsInvalid);
     expect(LYDIA_PROVIDER_UNKNOWN).toBe(contract.core.providerUnknown);
     expect(Object.values(contract.social)).toEqual(
       expect.arrayContaining([PAYMENTS_NOT_ACTIVATED, PAYMENTS_BLOCKED, LYDIA_ENROLMENT_IN_FLIGHT])
@@ -203,6 +208,7 @@ describe('error 5 / 2701 - a request/do refused on the Business itself (lot 2)',
 // core's typed CODE: a status class lied once, when core answered a request/do timeout as a 400.
 describe('coreRefusedRequest', () => {
   it.each([
+    LYDIA_BUSINESS_KEY_INVALID,
     PAYMENT_PROVIDER_REFUSED,
     LYDIA_BUSINESS_NOT_VALIDATED,
     LYDIA_BUSINESS_BLOCKED,

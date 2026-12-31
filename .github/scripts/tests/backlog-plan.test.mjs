@@ -9,7 +9,9 @@
  * from those lines, and this test fails when:
  *   1. a fragment has no `target:` line, or one naming a version outside `TIERS` (the one place
  *      the allowed set is written - every tier a real version number, no `later`);
- *   2. a reading (`Reading owed - ` title) targets anything but the earliest version;
+ *   2. a reading (`Reading owed - ` title) targets anything but the earliest version without a
+ *      `deferred: <date> <kind>: <why>` line (owner, 2026-12-27); a `waits-on-entry:` blocker whose entry
+ *      is gone or planned later than the reading is refused too;
  *   3. the page `render()` produces does not list every entry exactly once, under its own version,
  *      or loses the `Readings owed` anchor the wiki links to, even when none is owed;
  *   4. a reading has no triage in its own file (`reading-bucket:`, `reading-when:`,
@@ -139,6 +141,52 @@ try {
   else no('owedAgainst does not return the readings targeting the version', [String(owed)]);
 } finally {
   rmSync(bare, { recursive: true, force: true });
+}
+
+console.log('\na reading may target a later tier only with a machine-readable, checked deferral');
+const defer = mkdtempSync(join(tmpdir(), 'backlog-defer-'));
+try {
+  mkdirSync(join(defer, 'docs', 'wiki', 'backlog.d'), { recursive: true });
+  const w = (n, body) => writeFileSync(join(defer, 'docs', 'wiki', 'backlog.d', n), body);
+  const tri = 'reading-bucket: E\nreading-when: next-alpha\nreading-procedure: Open the page on the phone; PASS = it renders with no console error.\n';
+  const why = 'the bench iPhone is not detected over USB';
+  w('r-bare.md', `## Reading owed - bare\n\ntarget: ${TIERS[1]}\n${tri}`);
+  w('r-kind.md', `## Reading owed - kind\n\ntarget: ${TIERS[1]}\ndeferred: 2026-12-27 hardware-absent: ${why}\n${tri}`);
+  w('r-badkind.md', `## Reading owed - badkind\n\ntarget: ${TIERS[1]}\ndeferred: 2026-12-27 lazy: ${why}\n${tri}`);
+  w('r-gone.md', `## Reading owed - gone\n\ntarget: ${TIERS[1]}\ndeferred: 2026-12-27 waits-on-entry:nope.md: ${why}\n${tri}`);
+  w('r-late.md', `## Reading owed - late\n\ntarget: ${TIERS[1]}\ndeferred: 2026-12-27 waits-on-entry:work-late.md: ${why}\n${tri}`);
+  w('r-onwork.md', `## Reading owed - onwork\n\ntarget: ${TIERS[2]}\ndeferred: 2026-12-27 waits-on-entry:work-ok.md: ${why}\n${tri}`);
+  w('r-self.md', `## Reading owed - self\n\ntarget: ${TIERS[1]}\ndeferred: 2026-12-27 waits-on-entry:r-self.md: ${why}\n${tri}`);
+  w('r-onread.md', `## Reading owed - onread\n\ntarget: ${TIERS[2]}\ndeferred: 2026-12-27 waits-on-entry:r-kind.md: ${why}\n${tri}`);
+  w('r-onchain.md', `## Reading owed - onchain\n\ntarget: ${TIERS[2]}\ndeferred: 2026-12-27 waits-on-entry:work-def.md: ${why}\n${tri}`);
+  w('work-def.md', `## P2 - Work\n\ntarget: ${TIERS[1]}\ndeferred: 2026-12-27 owner-decision: ${why}\n`);
+  w('r-prose.md', `## Reading owed - prose\n\ntarget: ${TIERS[1]}\n\nSome prose.\ndeferred: 2026-12-27 hardware-absent: ${why}\n\`\`\`\ndeferred: 2026-12-27 hardware-absent: ${why}\n\`\`\`\n${tri}`);
+  w('r-future.md', `## Reading owed - future\n\ntarget: ${TIERS[1]}\ndeferred: 2999-01-01 hardware-absent: ${why}\n${tri}`);
+  w('work-late.md', `## P2 - Work\n\ntarget: ${TIERS[2]}\n`);
+  w('work-ok.md', `## P2 - Work\n\ntarget: ${TIERS[2]}\n`);
+  const d = collect(defer);
+  const named = (f) => d.problems.some((p) => p.startsWith(`${f}:`));
+  const checks = [
+    ['an undeferred later reading is refused', named('r-bare.md')],
+    ['a reading with a valid blocker kind is accepted', !named('r-kind.md')],
+    ['an unknown blocker kind is refused', named('r-badkind.md')],
+    ['a wait on a vanished entry is refused', named('r-gone.md')],
+    ['a wait on an entry planned later than the reading is refused', named('r-late.md')],
+    ['a wait on itself is refused', named('r-self.md')],
+    ['a wait on another reading is refused', named('r-onread.md')],
+    ['a wait on an entry that is itself deferred is refused', named('r-onchain.md')],
+    ['a deferred: line outside the header block (prose, fence) is no deferral', named('r-prose.md')],
+    ['a deferral dated in the future is refused', named('r-future.md')],
+    ['a wait on an entry planned no later than the reading is accepted', !named('r-onwork.md')],
+  ];
+  for (const [what, pass] of checks) pass ? ok(what) : no(`${what} - failed`, d.problems);
+  const rendered = render(d.entries);
+  if (rendered.includes('### Readings deferred to this version') && rendered.includes(`_deferred, 2026-12-27 hardware-absent: ${why}_`)) ok('the page lists a deferred reading with its blocker');
+  else no('the page does not show the blocker of a deferred reading', [rendered]);
+  if (owedAgainst(d.entries, TIERS[0]).length === 0 && owedAgainst(d.entries, TIERS[1]).some((e) => e.file === 'r-kind.md')) ok('--owed keeps listing only the readings targeting the asked version');
+  else no('owedAgainst changed meaning for deferred readings');
+} finally {
+  rmSync(defer, { recursive: true, force: true });
 }
 
 console.log('\ndocs/wiki/plan.md is generated where it is read, never committed');

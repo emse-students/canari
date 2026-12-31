@@ -16,6 +16,7 @@ import { ForbiddenException, Logger } from '@nestjs/common';
 import { Client } from 'pg';
 import { of } from 'rxjs';
 import { DataSource } from 'typeorm';
+import { eventSliceSetupSql } from './event-slices.it-fixture';
 import { ContentReport } from '../moderation/entities/content-report.entity';
 import { AssociationsService } from '../associations/associations.service';
 import { AssociationPermissionFlag } from '../associations/entities/association-member.entity';
@@ -29,6 +30,7 @@ import {
 } from '../moderation/moderation-journal';
 import { ERASURE_STATEMENTS, erasureParams } from '../internal/account-erasure';
 import { createModerationJournal } from '../common/testing/moderation-journal.it-fixture';
+import { applyReportCarryMigration } from '../common/testing/report-carry.it-fixture';
 import { createNotificationPreferenceTable } from '../posts/post-notifications.it-schema';
 import { AdminQueueSignal } from '../admin-queues/admin-queue-signal.service';
 import { AdminQueuesService } from '../admin-queues/admin-queues.service';
@@ -312,6 +314,8 @@ maybe('BDE moderation scope against PostgreSQL', () => {
     }
     await client.query(migration('071_spaces.sql'));
     await client.query(migration('072_drop_is_bde.sql'));
+    // The report entity names carriedText (migration 259) in every SELECT it builds.
+    await applyReportCarryMigration(client);
     await client.query(`DELETE FROM association_audiences`);
     const rules: [string, string | null, string][] = [
       [A.bdeSe, 'ICM', 'saint-etienne'],
@@ -646,6 +650,9 @@ maybe('BDE moderation scope against PostgreSQL', () => {
          ($1, 'pending'), ($1, 'validated'), ($2, 'pending'), ($3, 'pending')`,
       [A.clubSe, A.clubGa, A.clubNone]
     );
+    // The queue's agenda count reads the event's own slices (WP-E): the tables, and the validated
+    // event's decisions as migration 261 would have written them.
+    await client.query(eventSliceSetupSql());
     await client.query(
       `CREATE TABLE IF NOT EXISTS profile_correction_requests (id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
          "userId" varchar NOT NULL, status varchar(16) NOT NULL DEFAULT 'pending')`
@@ -830,6 +837,10 @@ maybe('BDE moderation scope against PostgreSQL', () => {
         [ev]
       );
       expect(await seenRows('seVal', 'agenda')).toEqual([]);
+      // A reopening deletes the slices' decisions with it (`clearDecisions`).
+      await client.query(`DELETE FROM association_calendar_event_decisions WHERE event_id = $1`, [
+        ev,
+      ]);
       await client.query(
         `UPDATE association_calendar_events SET status = 'pending' WHERE id = $1 AND status = 'validated'`,
         [ev]
@@ -2420,7 +2431,6 @@ maybe('BDE moderation scope against PostgreSQL', () => {
         actorName: 'gaMod',
         targetUserId: 'gaStudent',
         targetUserName: 'gaStudent',
-        reason: 'spam',
         reasonParts: { code: 'spam', note: null },
       });
       const hide = rows.find((r) => r.act === 'post_hidden' && r.actorId === 'seMod')!;
@@ -2428,8 +2438,6 @@ maybe('BDE moderation scope against PostgreSQL', () => {
       expect(hide).toMatchObject({
         targetUserId: null,
         targetUserName: null,
-        // The stored string stays beside the split: builds that draw it as text still read it.
-        reason: 'harassment: said more',
         reasonParts: { code: 'harassment', note: 'said more' },
       });
       const unmask = rows.find((r) => r.act === 'post_unmasked')!;

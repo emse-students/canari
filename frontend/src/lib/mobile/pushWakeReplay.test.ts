@@ -131,9 +131,10 @@ describe("a held wake's replay", () => {
       fetched.indexOf('dispatchPush(outcome.fields + (HeldFrames.LIVE_WAKE_KEY to ref.id))')
     );
     // The live draw is recorded at the POST, and the held copy settled only then; a frame stopped
-    // before its post gives its claim back, in a finally, on the lane and before it.
+    // before its post gives its claim back, in a finally, on the lane and before it. A post the
+    // system refused and that was held for the replay travels with its claim (requeued).
     expect(body(service, 'handleMlsFrame')).toMatch(
-      /posted = presentFrame\(data, silent, outcome\) != 0L\s*\} finally \{\s*endLiveWakeClaim\(data, posted, requeued\)/
+      /val shown = presentLive\(data, silent, outcome, queuedMessageId, groupId\)\s*posted = shown\.stamp != 0L[\s\S]*?requeued = shown\.heldForReplay\s*\} finally \{\s*endLiveWakeClaim\(data, posted, requeued\)/
     );
     expect(body(service, 'endLiveWakeClaim')).toContain(
       'DrawnWakes.LiveEnd.RECORD -> onLiveWakePresented(data)'
@@ -153,14 +154,16 @@ describe("a held wake's replay", () => {
       replay.indexOf('replayDecryptOnLane(')
     );
     // Another copy drawing it now: kept, its line untouched - never GONE.
-    expect(replay).toContain('DrawnWakes.Claim.DRAWING -> return HeldFrames.Replay.DRAWING');
+    expect(replay).toContain(
+      'DrawnWakes.Claim.DRAWING -> { postRetention.release(held.frameKey); return HeldFrames.Replay.DRAWING }'
+    );
     expect(replay).toContain('HeldFrameWorker.markDrawn(this, held.frameKey)');
     expect(replay).toContain('HeldFrameWorker.releaseDraw(this, held.frameKey)');
     expect(fetched.indexOf('supersedeHeldWake(queuedMessageId)')).toBeLessThan(
       fetched.indexOf('dispatchPush(outcome.fields)')
     );
-    expect(body(service, 'replayWakeFrameOnLane')).toContain(
-      'if (!stillHeld) return HeldFrames.Replay.GONE'
+    expect(body(service, 'replayWakeFrameOnLane')).toMatch(
+      /if \(!stillHeld\) \{\s*postRetention\.release\(held\.frameKey\)\s*return HeldFrames\.Replay\.GONE/
     );
   });
 });

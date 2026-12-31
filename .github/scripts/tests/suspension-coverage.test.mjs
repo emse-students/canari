@@ -67,6 +67,7 @@ const TOKEN_READERS = [
   { file: 'apps/chat-delivery-service/src/services/apns-voip.service.ts', door: 'signs a push credential for Apple; reads no account token' },
   { file: 'apps/call-service/src/main.rs', door: 'the call socket: upgraded through `/api/call`, an `auth_request` location whose verify reads the socket credential (`socket-credential.ts`)' },
   { file: 'apps/call-service/src/access_token.rs', door: 'verifies the call socket credential with the issuer\'s public key (HS256 only inside the window), behind the same `/api/call` `auth_request` location as main.rs' },
+  { file: 'apps/call-service/src/socket_ticket.rs', door: 'redeems the single-use socket ticket behind `/api/call`, an `auth_request` location whose verify reads the `ticket` query (`socket-credential.ts`) and refuses a suspended account; the mint (`POST /api/auth/socket-ticket`) refuses one through `requireAccessToken`' },
   { file: 'apps/call-service/src/room_end.rs', door: 'signs a room-end notice for chat-delivery; reads no account token' },
   { file: 'apps/chat-gateway/src/access_token.rs', door: 'verifies the member socket token with the issuer\'s public key (HS256 only inside the window), behind `/api/ws` and `/api/mail/relay`, `auth_request` locations whose verify reads the socket credential' },
   { file: 'apps/chat-gateway/src/handlers.rs', door: 'the member socket: upgraded through `/api/ws` and `/api/mail/relay`, `auth_request` locations whose verify reads the socket credential' },

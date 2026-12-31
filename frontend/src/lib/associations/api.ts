@@ -1,11 +1,13 @@
 import { loadAdminQueueCounts } from '$lib/admin/adminQueueCounts.svelte';
 import { apiFetch } from '$lib/utils/apiFetch';
-import { chunkForLeafBudget, fitsLeafBudget } from '$lib/utils/jsonLeafBudget';
+import { chunkForLeafBudget } from '$lib/utils/jsonLeafBudget';
 import {
   chunkPartnershipCodes,
   PartnershipCodesPartialError,
 } from '$lib/associations/partnershipCodes';
 import { Log } from '$lib/utils/Log';
+import { nextSessionPerEvent } from '$lib/calendar/eventKey';
+import type { EventSliceLine } from '$lib/associations/eventSlices';
 import { getToken } from '$lib/stores/auth';
 import { coreUrl, mediaUrl, socialUrl, withTrueImageName } from '$lib/utils/apiUrl';
 import { imageSrcOrNull } from '$lib/utils/imageSrc';
@@ -491,12 +493,23 @@ export interface AssociationCalendarEvent {
   rejectedBy: string | null;
   /** Optional message from the BDE explaining the rejection. */
   rejectionReason: string | null;
+  /**
+   * One line per space slice (reform 4.3), served only to the people who propose the event; absent
+   * for an ordinary reader or from a server older than WP-E.
+   */
+  slices?: EventSliceLine[];
   /** Same-association form (optional). */
   linkedFormId: string | null;
   /** The organiser's "Inscription" (owner, 2026-12-24); absent from an older server = none. */
   participationMode?: 'none' | 'simple' | 'form';
   /** The seat limit of "simple" mode, or null. */
   participantLimit?: number | null;
+  /**
+   * Opaque digest the SERVER computes of what deleting the event would cascade to (registrations and
+   * per-session changes). An owed delete names it, and the server refuses the delete if it moved.
+   * Absent from an older server or a saved copy of one.
+   */
+  registrationMarker?: string;
   /** Poster/banner image URL (public, served via media-service). */
   imageUrl: string | null;
   /** The ACCEPTED co-organisers (D39); one asked and not yet answering is not here. */
@@ -564,6 +577,11 @@ export interface AssociationLinkCandidates {
 }
 
 export interface CreateAssociationCalendarEventPayload {
+  /**
+   * The event's id, minted by the device (an OWED create): the server writes the row under it, so a
+   * resend is one event. Absent on a direct create: the server mints it.
+   */
+  id?: string;
   title: string;
   description?: string;
   startsAt: string;
@@ -635,7 +653,14 @@ export async function listLinkableValidatedCalendarEvents(
   const now = new Date();
   const from = new Date(now.getFullYear(), now.getMonth() - 12, 1).toISOString();
   const to = new Date(now.getFullYear(), now.getMonth() + 24, 0, 23, 59, 59, 999).toISOString();
-  const events = await listAssociationCalendarEvents(associationId, { from, to });
+  // `occurrences` read, then ONE row per series (its next session): a post links to an EVENT (the id), never a session,
+  // and the explicit mode keeps this working when the server stops defaulting to `next`.
+  const sessions = await listAssociationCalendarEvents(associationId, {
+    from,
+    to,
+    occurrences: true,
+  });
+  const events = nextSessionPerEvent(sessions, now.getTime());
   // A post is published in the association's name, so it never links a neutral event - the server
   // refuses one (`CALENDAR_NEUTRAL_LINKED_POST`), and offering it would be offering a refusal.
   return events.filter((ev) => ev.presentation !== 'neutral');
@@ -995,6 +1020,25 @@ export async function getAssociationBySlug(slug: string): Promise<Association> {
   return request<Association>(`/api/associations/slug/${encodeURIComponent(slug)}`);
 }
 
+/** The association page in one answer (`GET associations/slug/:slug/page`). */
+export interface AssociationPage {
+  association: Association;
+  members: AssociationMember[];
+  products: AssociationProduct[];
+  partnerships: PartnershipCard[];
+  /** Whether the reader follows it; always false for a caller with no session. */
+  following: boolean;
+}
+
+/**
+ * The association page's reads in ONE request: the association by slug, its roster, its shop, its
+ * partnership cards and the reader's follow state. They used to be two serial levels, the second
+ * keyed by the id the first returned: one round trip a weak link pays in full.
+ */
+export async function getAssociationPageBySlug(slug: string): Promise<AssociationPage> {
+  return request<AssociationPage>(`/api/associations/slug/${encodeURIComponent(slug)}/page`);
+}
+
 export async function listMembers(associationId: string): Promise<AssociationMember[]> {
   return request<AssociationMember[]>(
     `/api/associations/${encodeURIComponent(associationId)}/members`
@@ -1007,21 +1051,24 @@ export async function listMembers(associationId: string): Promise<AssociationMem
  */
 export async function listAssociationCalendarEvents(
   associationId: string,
-  opts?: {
+  opts: {
     from?: string;
     to?: string;
     includePending?: boolean;
     includeRejected?: boolean;
-    /** One row per SESSION of a recurring event instead of one per event (key them by `eventKey`). */
-    occurrences?: boolean;
+    /**
+     * REQUIRED, never defaulted: one row per SESSION of a recurring event (key them by `eventKey`).
+     * Every caller names its mode so the server's default can change without breaking one.
+     */
+    occurrences: boolean;
   }
 ): Promise<AssociationCalendarFeedEvent[]> {
   const q = new URLSearchParams();
-  if (opts?.occurrences) q.set('occurrences', '1');
-  if (opts?.from) q.set('from', opts.from);
-  if (opts?.to) q.set('to', opts.to);
-  if (opts?.includePending) q.set('includePending', 'true');
-  if (opts?.includeRejected) q.set('includeRejected', 'true');
+  if (opts.occurrences) q.set('occurrences', '1');
+  if (opts.from) q.set('from', opts.from);
+  if (opts.to) q.set('to', opts.to);
+  if (opts.includePending) q.set('includePending', 'true');
+  if (opts.includeRejected) q.set('includeRejected', 'true');
   const qs = q.toString();
   return request<AssociationCalendarFeedEvent[]>(
     `/api/associations/${encodeURIComponent(associationId)}/events${qs ? `?${qs}` : ''}`
@@ -1038,8 +1085,11 @@ export async function listAggregatedCalendarFeed(opts: {
   formation?: Formation | null;
   /** Opt-in: includes pending events (honoured only for proposers/BDE/admin). Never passed for the PDF export. */
   includePending?: boolean;
-  /** One row per SESSION of a recurring event instead of one per event (key them by `eventKey`). */
-  occurrences?: boolean;
+  /**
+   * REQUIRED, never defaulted: one row per SESSION of a recurring event (key them by `eventKey`).
+   * Every caller names its mode so the server's default can change without breaking one.
+   */
+  occurrences: boolean;
 }): Promise<AssociationCalendarFeedEvent[]> {
   const q = new URLSearchParams();
   if (opts.occurrences) q.set('occurrences', '1');
@@ -1220,13 +1270,34 @@ export async function getEventWriteSide(
   );
 }
 
+/**
+ * What an owed (offline) event delete was confirmed on: the event as the member saw it and the
+ * registration marker the SERVER served with it (never a device time). The server refuses it (409
+ * `EVENT_DELETE_STALE`) when the event changed or the marker moved. A direct delete sends none.
+ */
+export interface EventDeleteBase {
+  title: string;
+  description?: string | null;
+  startsAt: string;
+  endsAt?: string | null;
+  kind?: string;
+  marker: string;
+}
+
 export async function deleteAssociationCalendarEvent(
   associationId: string,
-  eventId: string
+  eventId: string,
+  base?: EventDeleteBase
 ): Promise<{ ok: boolean }> {
   return request<{ ok: boolean }>(
     `/api/associations/${encodeURIComponent(associationId)}/events/${encodeURIComponent(eventId)}`,
-    { method: 'DELETE' }
+    base
+      ? {
+          method: 'DELETE',
+          body: JSON.stringify({ base }),
+          headers: { 'Content-Type': 'application/json' },
+        }
+      : { method: 'DELETE' }
   );
 }
 
@@ -1659,14 +1730,6 @@ export async function listMyFollowedAssociations(): Promise<
 > {
   return request<Pick<Association, 'id' | 'name' | 'slug' | 'logoUrl'>[]>(
     '/api/associations/me/following'
-  );
-}
-
-export async function getAssociationFollowStatus(
-  associationId: string
-): Promise<{ following: boolean }> {
-  return request<{ following: boolean }>(
-    `/api/associations/${encodeURIComponent(associationId)}/follow-status`
   );
 }
 
@@ -2738,15 +2801,6 @@ export async function listAllProducts(): Promise<AssociationProduct[]> {
   return request<AssociationProduct[]>('/api/associations/products/all');
 }
 
-/** Returns active products for a single association (public). */
-export async function listAssociationProducts(
-  associationId: string
-): Promise<AssociationProduct[]> {
-  return request<AssociationProduct[]>(
-    `/api/associations/${encodeURIComponent(associationId)}/products`
-  );
-}
-
 /** Returns all products including inactive (requires MANAGE_PRODUCTS). */
 export async function listAssociationProductsForManage(
   associationId: string
@@ -2860,7 +2914,12 @@ export type RefundWithdrawal =
   | 'unidentified';
 
 /** Why a payment cannot be refunded from Canari (`NotRefundableReason` server side). */
-export type RefundRefusalReason = 'not-online' | 'not-received' | 'untraceable' | 'other-business';
+export type RefundRefusalReason =
+  | 'not-online'
+  | 'not-received'
+  | 'untraceable'
+  | 'other-business'
+  | 'answer-erased';
 
 /**
  * Where a refund stands: `refunded`; `refused` (nothing refunded); `in-progress` (Lydia is being
@@ -3411,7 +3470,8 @@ export type LydiaCashierState = 'confirmed' | 'unconfirmed' | 'revoke-unconfirme
 /** One live Lydia cashier of an association, as its payout managers see it: 2 phone digits only. */
 export interface LydiaCashier {
   id: string;
-  userId: string;
+  /** NULL for a detached row: its person's account was erased. */
+  userId: string | null;
   name: string;
   role: LydiaCashierRole;
   phoneEnd: string;
@@ -3427,6 +3487,11 @@ export interface LydiaCashier {
    * older than 1.7.1, read as false.
    */
   departed?: boolean;
+  /**
+   * The person's account was erased before Lydia confirmed the removal of their number: no name, no
+   * account, no phone digits; kept until Lydia confirms, 30 days at most. Absent from an older server.
+   */
+  detached?: boolean;
 }
 
 /** The cause of the last readiness change of a Lydia Business. */
@@ -3434,7 +3499,8 @@ export type LydiaReadinessCause =
   | 'webhook-validated'
   | 'admin'
   | 'request-refused'
-  | 'request-blocked';
+  | 'request-blocked'
+  | 'request-key-invalid';
 
 /** The person recorded as the Lydia cashier of an association: the last 2 phone digits only. */
 export interface LydiaResponsable {
@@ -3872,67 +3938,19 @@ export async function updatePosterProject(
   id: string,
   payload: UpdatePosterProjectPayload
 ): Promise<PosterProject> {
-  // THE OLD SHAPE WHEN IT FITS. A stable reaches the stores before production deploys, so a client
-  // can run against a server that predates `layoutText` (it ignores the field: the save would be
-  // lost without a word). The layout therefore goes as the plain object whenever the whole body is
-  // within the edge WAF's leaf budget, which every server reads; only a layout too big to be sent
-  // that way (it was refused with a 403 before) travels as TEXT. Removal: legacy-compatibility.md.
+  // THE LAYOUT ALWAYS TRAVELS AS TEXT: one leaf however large the drawn map is, so the edge WAF's
+  // 1000-leaf refusal can never meet it, and the server needs no bound on a free object. The server
+  // still reads the plain `layout` object for builds up to 1.12.4 (legacy-compatibility.md).
   const { layout, ...rest } = payload;
-  const asText = layout !== undefined && !fitsLeafBudget({ ...rest, layout });
-  const body = asText ? { ...rest, layoutText: JSON.stringify(layout) } : payload;
-  const saved = await request<PosterProject>(`/api/associations/poster/${encodeURIComponent(id)}`, {
+  Log.d('associations.poster', 'updatePosterProject', {
+    projectId: id,
+    hasLayout: layout !== undefined,
+  });
+  const body = layout !== undefined ? { ...rest, layoutText: JSON.stringify(layout) } : rest;
+  return request<PosterProject>(`/api/associations/poster/${encodeURIComponent(id)}`, {
     method: 'PATCH',
     body: JSON.stringify(body),
   });
-  // A server that predates `layoutText` answers 200 and keeps the OLD layout: the answer must echo
-  // what was sent, or the save failed and the editor must say so.
-  if (asText && !echoesLayout(saved.layout, layout)) {
-    Log.w('associations.poster', 'the server answered without the layout sent as text', {
-      projectId: id,
-    });
-    throw new PosterLayoutNotSavedError(id);
-  }
-  return saved;
-}
-
-/** The poster layout sent as text came back unchanged: the server did not read `layoutText`. */
-export class PosterLayoutNotSavedError extends Error {
-  constructor(readonly projectId: string) {
-    super(`the server did not store the layout of poster ${projectId}`);
-    this.name = 'PosterLayoutNotSavedError';
-  }
-}
-
-/** Key-order independent JSON text: the store reorders object keys, so plain `stringify` would differ. */
-function canonicalJson(value: unknown): string {
-  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`;
-  if (value !== null && typeof value === 'object') {
-    const o = value as Record<string, unknown>;
-    return `{${Object.keys(o)
-      .sort()
-      .map((k) => `${JSON.stringify(k)}:${canonicalJson(o[k])}`)
-      .join(',')}}`;
-  }
-  return JSON.stringify(value) ?? 'null';
-}
-
-/**
- * Whether the answer's layout is the one sent. The server legitimately drops bureau members who are
- * no longer current (inside `bubbles`), so the bubbles are compared by count only and every other
- * top-level key exactly.
- */
-function echoesLayout(
-  answered: Record<string, unknown> | null | undefined,
-  sent: Record<string, unknown> | undefined
-): boolean {
-  if (!answered || !sent) return false;
-  const { bubbles: answeredBubbles, ...answeredRest } = answered;
-  const { bubbles: sentBubbles, ...sentRest } = sent;
-  const count = (b: unknown) => (Array.isArray(b) ? b.length : 0);
-  return (
-    count(answeredBubbles) === count(sentBubbles) &&
-    canonicalJson(answeredRest) === canonicalJson(sentRest)
-  );
 }
 
 /** Permanently deletes a project. Admins / BDE super-admins only. */
@@ -3957,13 +3975,8 @@ export async function publishPosterProject(
 ): Promise<PosterProject> {
   return request<PosterProject>(`/api/associations/poster/${encodeURIComponent(id)}/publish`, {
     method: 'POST',
-    // The object form when it fits the edge WAF's leaf budget (every server reads it, an older one
-    // answers 400 to text); the document as TEXT only when it is too big to travel as an object.
-    // Removal: legacy-compatibility.md.
-    body: JSON.stringify({
-      carte: fitsLeafBudget({ carte: payload, fingerprint }) ? payload : JSON.stringify(payload),
-      fingerprint,
-    }),
+    // The document always travels as TEXT (one leaf, whatever the map's size).
+    body: JSON.stringify({ carte: JSON.stringify(payload), fingerprint }),
   });
 }
 
@@ -4056,15 +4069,6 @@ export type UpdatePartnershipCardPayload = Partial<
 /** Returns active partnership cards across every association (shown on the shop page). */
 export async function listAllPartnerships(): Promise<PartnershipCard[]> {
   return request<PartnershipCard[]>('/api/associations/partnerships/all');
-}
-
-/** Returns active partnership cards for a single association (public). */
-export async function listAssociationPartnerships(
-  associationId: string
-): Promise<PartnershipCard[]> {
-  return request<PartnershipCard[]>(
-    `/api/associations/${encodeURIComponent(associationId)}/partnerships`
-  );
 }
 
 /** Returns all partnership cards including inactive ones, with claim-pool stock counts. Requires MANAGE_PARTNERSHIPS. */
@@ -4216,12 +4220,11 @@ export function eventIcsAbsoluteUrl(
 
 // ── Spaces (WP6d) ─────────────────────────────────────────────────────────
 
-/** An open space: a formation x campus pair governed by at most one BDE. */
+/** A space: a formation x campus pair governed by at most one BDE. */
 export interface SpaceRow {
   id: string;
   formation: Formation;
   campus: Campus;
-  openedAt: string;
   bde: { id: string; name: string } | null;
   /** How many associations' audience rules reach this space. */
 }

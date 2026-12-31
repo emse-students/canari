@@ -45,6 +45,7 @@
  */
 import { APP_TAB, client, ensureChat, evaluate, send } from '../chat.mjs';
 import { closeOverlays, createGroup, deleteGroup } from '../groupnav.mjs';
+import { bystanderNames } from '../mlsrow.mjs';
 import { addMember } from './addmember.mjs';
 import { GROUP_CREATION_NARRATION, gate, ignoringExpectedLog, logcatSince, report, watch } from '../watch.mjs';
 import { mark, record, exitOnRecorded } from '../results.mjs';
@@ -142,7 +143,7 @@ try {
   const killedAt = Date.now();
 
   stage(`W2 creates the group ${groupName} that A1 has never seen`);
-  await withDeadline(createGroup(w2, groupName, { label: 'notif17b' }), 120_000, 'createGroup');
+  await withDeadline(createGroup(w2, groupName, { label: 'notif17b', members: bystanderNames() }), 120_000, 'createGroup');
 
   stage('W2 adds A1 to it - the Welcome A1 must process while it is not running');
   await withDeadline(addMember(w2, peerNameFor('W2')), 120_000, 'addMember');

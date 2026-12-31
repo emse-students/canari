@@ -85,6 +85,34 @@ object survives and a failed delete is retried.
   writer makes. Lock-holding writers (social-service) take `lockMediaReferences` (one sorted batch per
   transaction), cite, write, commit. Lock-free writers (chat-delivery group avatar) cite, write, cite again and
   take the write back if the second citation is refused.
+- **Reserve before write: citation pins** (`setGroupImage`, 2026-12-29). The lock-free writer cannot share the
+  drain's advisory lock, so the index section is the ordering point: `internal/citation-pin` (`pin`, `release`,
+  `list`; holder `group-avatar`) writes `citationPins` on the entry, as the mirror of `deleteReservation`
+  ("a write is in flight" against "a delete is owed"). Order of one call: PIN (ownership as `owned-public`, and
+  any standing reservation is cancelled), write the group row, RELEASE with the call's token. While any pin
+  stands, `reserveAssetDeletes` answers `pinned` (the outbox retries the row with its backoff) and
+  `removePublicAssets` refuses with or without a token. Whichever section ran first decides, no clock: a delete
+  that tombstoned first makes the pin refuse, a pin first makes the reservation refuse. Nothing is healed after
+  the fact (the old cite, write, cite again, revert is gone). A release answering "not held" means the reaper
+  took the pin, so the write is taken back (403).
+- **Sealed group pictures** (2026-12-30, [protocol](../protocols/sealed-group-pictures.md)). A sealed picture is never public: no public pin, no public queue. The setter keeps the object in class `archive` (`internal/retention-class`) BEFORE the row is written; a replaced or removed picture, and a group tombstone (after its commit), release it to `ephemeral`. The ids stay the reclaim's currency, the server never needs the key.
+- **Abandoned pins: bounded writer, margin, revert as the backstop.** A request that dies between pin and
+  release leaves a pin. The writer's lifetime is bounded by construction (`group-avatar-media.ts`): BEGIN and
+  the pin call fall inside a 10 s start budget (checked inside the write's transaction with `performance.now()`,
+  so the wait for a connection counts), each of the three statements (`SET LOCAL`, the `UPDATE`, the `COMMIT`)
+  is under a 5 s statement timeout, and the release has a 5 s call timeout: `AVATAR_WRITER_MAX_LIFETIME_MS`
+  (30 s) is their sum. The reaper (chat-delivery, every 15 min, `reapAvatarPins`) lists only pins older than
+  that plus a 10 s margin (`AVATAR_PIN_REAP_MARGIN_MS`), so in design it releases a dead request and never a
+  live one; the group rows then say how the dead request ended (committed: a group names the id; abandoned:
+  none does, and the daily reclaim finds the image). It is a bound, not a proof: if a live writer is ever
+  reaped, its own release reads "lost" and it takes its write back, which is the backstop. A spec fails if a
+  call timeout grows past the constant. Tests: `media.service.citation-pin.spec.ts` (the races),
+  `group-avatar-media.spec.ts`, `groups.controller.authz.spec.ts`, `groups.controller.image-rule.spec.ts`.
+- **Account erasure wins over a pin.** `removeAllOwnedBy` deletes the erased uploader's public images pinned or
+  not: erasure is a duty, a pin only protects against the reclaim. The tombstone carries no pin, and the release
+  names the reason: `tombstoned` (the designed case, the writer reverts, 403, logged at info) versus `lost` (the
+  pin vanished from a live object: a bound broke, the writer reverts and logs `DEFECT` at error). An id already
+  tombstoned refuses a new pin.
 - **Allowlist.** `removePublicAssets` deletes only an entry with `publicAsset === true`, or class `association`
   when the row carries `includeVault`; anything else is `refused`.
 - **Group avatars.** chat-delivery never deletes: it hands the replaced id to social-service's

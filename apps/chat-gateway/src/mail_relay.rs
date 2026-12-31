@@ -9,7 +9,7 @@
 // What it admits, in order. The REQUEST is refused before the upgrade, as an HTTP status:
 //   - the switch is on (`MAIL_RELAY_ENABLED`, off by default, D12), or 404;
 //   - the page's origin, exactly as `/api/ws` (`crate::origin`), or 403;
-//   - an ACCESS token, exactly as `/api/ws` (cookie, else `?token=`), or 401.
+//   - an ACCESS token, exactly as `/api/ws` (cookie, or a ticket; `?token=` is refused), or 401.
 // The ACCOUNT is refused AFTER the upgrade, with a close code (`close_code`), because a browser
 // cannot read the status of a refused upgrade - every refusal would reach the page as one 1006:
 //   - a place under the caps below (connections held, new connections per minute, bytes over the
@@ -37,7 +37,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::sync::mpsc;
 
-use crate::handlers::{SocketEnd, admit_origin, classify_socket_error, socket_token};
+use crate::handlers::{SocketEnd, admit_origin, classify_socket_error};
 use crate::models::{TokenRejection, decode_access_claims};
 use crate::state::AppState;
 
@@ -595,6 +595,8 @@ impl RelayPurpose {
 #[derive(Debug, serde::Deserialize)]
 pub struct RelayParams {
     pub token: Option<String>,
+    /// A single-use relay ticket ([`crate::socket_ticket`], `sock: "mail"`), sent INSTEAD of `token`.
+    pub ticket: Option<String>,
     #[serde(rename = "use")]
     pub purpose: Option<String>,
     /// The client's tag for THIS socket (`connection_tag`): echoed in every log line of it, so a
@@ -961,27 +963,78 @@ pub async fn mail_relay_handler(
     if params.purpose.is_some() {
         relay.refusals.forget(UNKNOWN_USE);
     }
-    let Some(token) = socket_token(&headers, params.token.as_deref()) else {
-        return (StatusCode::UNAUTHORIZED, "Missing auth token").into_response();
-    };
-    let account =
-        match decode_access_claims(&token, &state.access_keys, crate::access_token::now_secs()) {
-            Ok(claims) => claims.sub,
-            Err(TokenRejection::NotAnAccessToken(kind)) => {
-                tracing::warn!("[mail-relay] refused: a '{kind}' token is not an access token");
-                return (StatusCode::UNAUTHORIZED, "Invalid parameters").into_response();
+    // THE CREDENTIAL IS CHOSEN ONCE, as on `/api/ws`: a ticket is read FIRST and ALONE (a bad one is a
+    // 401, never a reason to try the token beside it), so the account's token is in no relay URL.
+    // The relay has no device id, so its ticket is bound to the account and to this socket only.
+    let credential = crate::socket_ticket::choose_credential(
+        params.ticket.as_deref(),
+        crate::handlers::socket_cookie(&headers),
+    );
+    let account = match credential {
+        Some(crate::socket_ticket::SocketCredential::Ticket(ticket)) => {
+            match crate::socket_ticket::redeem(
+                &ticket,
+                &state.access_keys,
+                crate::socket_ticket::AUDIENCE_MAIL,
+                None,
+                crate::access_token::now_secs(),
+                &state.redis_client,
+            )
+            .await
+            {
+                Ok(sub) => {
+                    crate::handlers::count_credential_of(
+                        &state,
+                        crate::socket_ticket::AUDIENCE_MAIL,
+                        crate::socket_ticket::CredentialKind::Ticket,
+                    );
+                    sub
+                }
+                Err(crate::socket_ticket::TicketRefusal::LedgerDown) => {
+                    return (StatusCode::SERVICE_UNAVAILABLE, "Try again").into_response();
+                }
+                Err(_) => {
+                    return (StatusCode::UNAUTHORIZED, "Invalid parameters").into_response();
+                }
             }
-            Err(TokenRejection::LegacyWindowClosed) => {
+        }
+        Some(crate::socket_ticket::SocketCredential::Token(token, kind)) => {
+            match decode_access_claims(&token, &state.access_keys, crate::access_token::now_secs())
+            {
+                Ok(claims) => {
+                    // The relay's own count of every credential kind (its key is not `/api/ws`'s).
+                    crate::handlers::count_credential_of(
+                        &state,
+                        crate::socket_ticket::AUDIENCE_MAIL,
+                        kind,
+                    );
+                    claims.sub
+                }
+                Err(TokenRejection::NotAnAccessToken(kind)) => {
+                    tracing::warn!("[mail-relay] refused: a '{kind}' token is not an access token");
+                    return (StatusCode::UNAUTHORIZED, "Invalid parameters").into_response();
+                }
+                Err(TokenRejection::LegacyWindowClosed) => {
+                    tracing::warn!(
+                        "[mail-relay] refused: an HS256 access token after the rolling window"
+                    );
+                    return (StatusCode::UNAUTHORIZED, "Invalid parameters").into_response();
+                }
+                Err(TokenRejection::Invalid(e)) => {
+                    tracing::debug!("[mail-relay] refused: {e}");
+                    return (StatusCode::UNAUTHORIZED, "Invalid parameters").into_response();
+                }
+            }
+        }
+        None => {
+            if params.token.is_some() {
                 tracing::warn!(
-                    "[mail-relay] refused: an HS256 access token after the rolling window"
+                    "[mail-relay] refused: the ?token= query credential is no longer accepted"
                 );
-                return (StatusCode::UNAUTHORIZED, "Invalid parameters").into_response();
             }
-            Err(TokenRejection::Invalid(e)) => {
-                tracing::debug!("[mail-relay] refused: {e}");
-                return (StatusCode::UNAUTHORIZED, "Invalid parameters").into_response();
-            }
-        };
+            return (StatusCode::UNAUTHORIZED, "Missing auth token").into_response();
+        }
+    };
     let short = log_name(&account, params.cid.as_deref());
 
     // THE PLACE IS TAKEN BEFORE ANYTHING IS ASKED OF ANYONE: an account at a cap is refused

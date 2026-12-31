@@ -16,7 +16,7 @@
  *
  * The reasoning per decision is on docs/wiki/account-erasure.md.
  */
-import { Logger } from '@nestjs/common';
+import { EVENT_SLICES_LOCK_KEY, EVENT_SLICES_LOCK_SQL } from '../spaces/event-slices-lock';
 import type { StoredComment as RemovableComment } from '../posts/comment-identity';
 import { pruneEmptyTombstones } from '../posts/comment-removal';
 import { directoryLine } from '../associations/published-carte';
@@ -33,7 +33,9 @@ export function isErasedAccount(userId: string): boolean {
 }
 
 /**
- * `delete` - the rows go. `anonymise` - the row stays (it also belongs to other people, or is an
+ * `delete` - the rows go. `detach` - a row that must outlive the account for a reason other than
+ * its own content keeps no account: the column goes NULL and the rest of the row stays until a proof
+ * ends it (a cashier row whose number Lydia still lists). `anonymise` - the row stays (it also belongs to other people, or is an
  * accounting record) and the id becomes {@link DELETED_ACCOUNT}, or NULL where the column allows
  * it. `kept` - deliberately untouched, with the reason. `code` - carried out by code rather than a
  * statement, named in `by`. `via` names the column whose statement carries this one out when it is
@@ -42,6 +44,7 @@ export function isErasedAccount(userId: string): boolean {
 export type ErasureDisposition =
   | { action: 'delete'; via?: string }
   | { action: 'anonymise'; via?: string }
+  | { action: 'detach'; via?: string }
   | { action: 'kept'; reason: string }
   | { action: 'code'; by: string };
 
@@ -71,9 +74,13 @@ export const ACCOUNT_ERASURE_COVERAGE: Record<string, ErasureDisposition> = {
   'post_told.recipientId': { action: 'delete' },
   'user_follow_notices.followedUserId': { action: 'delete' },
   'association_follows.followerUserId': { action: 'delete' },
-  // The old per-association mute (migration 080), read by nothing since migration 143 copied it
-  // into `account_bells` - deleted until its held drop.
-  'association_push_mutes.userId': { action: 'delete' },
+  // The old per-association mute (migration 080): read, written and erased by NO code since stage one of
+  // its drop (a statement naming it would fail on the image after the held drop). The rows of an account
+  // erased in between stay until that drop destroys the table; they name an association and an id, no content.
+  'association_push_mutes.userId': {
+    action: 'kept',
+    reason: 'legacy mute table nothing reads or writes; the held drop destroys every row',
+  },
   // The reader's bells (migration 142), and every reader's bell ON this person: the second names
   // the erased account as a `user` target, and would otherwise outlive it.
   'account_bells.userId': { action: 'delete' },
@@ -93,6 +100,8 @@ export const ACCOUNT_ERASURE_COVERAGE: Record<string, ErasureDisposition> = {
   'engagement_push_days.userId': { action: 'delete' },
   'campus_trend_weeks.userId': { action: 'delete' },
   'user_activity_settings.userId': { action: 'delete' },
+  // The feed's "seen up to" date (migration 258): theirs alone.
+  'user_seen_up_to.userId': { action: 'delete' },
   'post_engagement_notices.recipientId': { action: 'delete' },
   // The member's birthday and visibility (migration 148), and when they last set a date.
   'profile_birthdays.userId': { action: 'delete' },
@@ -194,6 +203,9 @@ export const ACCOUNT_ERASURE_COVERAGE: Record<string, ErasureDisposition> = {
   // left nobody can send it again (a replay needs the same writer).
   'comment_client_ids.userId': { action: 'anonymise' },
   'queued_edit_ids.userId': { action: 'anonymise' },
+  // Migration 265: the writer of a client-created event's claim, EMPTIED for the same reason (the row
+  // keeps the id unique and, once the event is deleted, retired).
+  'event_client_ids.userId': { action: 'anonymise' },
   // Migration 244: the journal of a Lydia account keeps its facts and loses WHO did them with the account.
   'lydia_account_events.actor': { action: 'anonymise' },
   // The admin who last replaced a credential or a Business key: the platform record stays, the id goes.
@@ -231,6 +243,10 @@ export const ACCOUNT_ERASURE_COVERAGE: Record<string, ErasureDisposition> = {
   // theirs; the setter's id is replaced, so "set by" names nobody. The TARGET's erasure removes the
   // membership row above, nickname included.
   'channel_members.nicknameSetBy': { action: 'anonymise' },
+  // The sealed nickname record's minter (migration 266): the record is about its TARGET and stays
+  // with the target's membership (it cascades with it); the minter's id is replaced, and the reader
+  // then relies on the session's endorsement alone.
+  'sealed_nickname_records.minterUserId': { action: 'anonymise' },
 
   // -- Rows that belong to other people too, or are accounting records: anonymised -------------
   'purchase_records.userId': { action: 'anonymise' },
@@ -263,6 +279,11 @@ export const ACCOUNT_ERASURE_COVERAGE: Record<string, ErasureDisposition> = {
   // owner becomes `[deleted]` and the row stays.
   'quizzes.ownerId': { action: 'anonymise' },
   'quiz_questions.config': NO_ACCOUNT('the prompt, choices and answers of a quiz question'),
+  // The images of a quiz's questions (migration 265): public assets uploaded by their author. The
+  // media service deletes the blobs the account owned; here the rows go and the questions that
+  // showed them lose the picture (`quiz_question_images*` statements, the answers' pictures included), so no quiz points at a
+  // deleted image. The quiz itself stays, like a form.
+  'quiz_question_images.uploaderId': { action: 'delete' },
   // A played game (migration 211). The player rows of an erased account GO (their answers cascade, so
   // the pseudonym, the typed answers and the points leave with them); the host of a game becomes
   // `[deleted]` and the game stays until its 30-day sweep.
@@ -338,14 +359,22 @@ export const ACCOUNT_ERASURE_COVERAGE: Record<string, ErasureDisposition> = {
   'read_grant_journal.actor': { action: 'anonymise' },
   // The dependency journal (migration 129) keeps WHAT changed; WHO did it is anonymised.
   'dependency_journal.actor': { action: 'anonymise' },
+  // The grid journal (migration 247) keeps WHAT changed in the campus and formation grid; WHO is anonymised.
+  'grid_journal.actor': { action: 'anonymise' },
+  'grid_journal.detail': NO_ACCOUNT('a grid journal line: counts, labels and an association id'),
   'association_calendar_events.createdBy': { action: 'anonymise' },
   'association_calendar_events.validatedBy': { action: 'anonymise' },
   'association_calendar_events.rejectedBy': { action: 'anonymise' },
+  // Migration 261: one validation decision per space slice of an event - the decision stays, WHO took it is anonymised.
+  'association_calendar_event_decisions.decided_by': { action: 'anonymise' },
+  'association_calendar_exception_decisions.decided_by': { action: 'anonymise' },
   'association_documents.uploadedBy': { action: 'anonymise' },
   'associations.createdBy': { action: 'anonymise' },
-  // A Lydia cashier (migration 118): the person's own row goes, sealed phone included - the rights
-  // Lydia still holds for that number are lot 3's removal (docs/wiki/account-erasure.md).
-  'lydia_cashiers.userId': { action: 'delete' },
+  // A Lydia cashier (migration 118): a Tresorier's or Vendeur's row whose removal Lydia did not confirm
+  // is DETACHED (userId NULL, statement `lydia_cashiers_detached`) until Lydia confirms, 30 days at
+  // most; every other row of the account (closed, a Responsable's) is deleted by `lydia_cashiers`
+  // (docs/wiki/account-erasure.md).
+  'lydia_cashiers.userId': { action: 'detach' },
   'lydia_cashiers.addedByUserId': { action: 'anonymise' },
   'poster_projects.createdBy': { action: 'anonymise' },
   'workspace_invites.createdBy': { action: 'anonymise' },
@@ -584,14 +613,6 @@ export interface ErasureStatement {
   /** Short name for the log line. */
   label: string;
   sql: string;
-  /**
-   * A table the statement names that may be ABSENT: retired and dropped by a later migration, while
-   * an older image (a rollback target) or a newer one still runs this erasure. The runner asks the
-   * catalogue before it (`to_regclass`, a fact) and skips the statement when the table is gone;
-   * it never runs the statement to learn it from the error, which would abort the whole erasure
-   * transaction (GDPR Art. 17). Any other statement names a table that must exist.
-   */
-  ifTable?: string;
 }
 
 /**
@@ -831,7 +852,25 @@ export const ERASURE_ROW_STATEMENTS: readonly ErasureStatement[] = [
   // Own content and standing
   { label: 'posts', sql: `DELETE FROM posts WHERE "authorId" = $1` },
   { label: 'association_members', sql: `DELETE FROM association_members WHERE "userId" = $1` },
+  // A Tresorier or Vendeur whose removal Lydia did not confirm is DETACHED, not deleted (migration 260,
+  // owner 2026-12-28): no account, no name, no phone ending - only the sealed number, dated, until
+  // Lydia confirms its removal (30 days at most, `LydiaCashiersService.sweepDetached`). A Responsable's
+  // current number is never removed by the verified path (it needs a Responsable's own number as
+  // context), so tracking it would only keep a row naming a Business owner: it is deleted below, with
+  // the ERROR audit line, as before.
+  {
+    label: 'lydia_cashiers_detached',
+    sql: `UPDATE lydia_cashiers SET "userId" = NULL, "detachedAt" = now(), "phoneEnd" = NULL,
+                 "previousPhoneEnd" = NULL
+           WHERE "userId" = $1 AND "removedAt" IS NULL AND role <> 'responsable'`,
+  },
   { label: 'lydia_cashiers', sql: `DELETE FROM lydia_cashiers WHERE "userId" = $1` },
+  // Migration 265's claim of an owed event create: emptied, the row stays (id unique, retired once
+  // the event is deleted). No post lock is involved, unlike the comment claims below.
+  {
+    label: 'event_client_ids',
+    sql: `UPDATE event_client_ids SET "userId" = NULL WHERE "userId" = $1`,
+  },
   {
     label: 'lydia_cashiers_added_by',
     sql: `UPDATE lydia_cashiers SET "addedByUserId" = $2 WHERE "addedByUserId" = $1`,
@@ -856,7 +895,6 @@ export const ERASURE_ROW_STATEMENTS: readonly ErasureStatement[] = [
     label: 'association_follows',
     sql: `DELETE FROM association_follows WHERE "followerUserId" = $1`,
   },
-  { label: 'push_mutes', sql: `DELETE FROM association_push_mutes WHERE "userId" = $1` },
   // Every bell naming the account, as reader or as target. No `"targetKind" = 'user'` term: the
   // other kind's target is an association uuid, never an account id, and the term would leave a row
   // whose kind the erasure cannot vouch for.
@@ -909,6 +947,8 @@ export const ERASURE_ROW_STATEMENTS: readonly ErasureStatement[] = [
     label: 'user_activity_settings',
     sql: `DELETE FROM user_activity_settings WHERE "userId" = $1`,
   },
+  // The feed's "seen up to" date (migration 258): one instant, the person's own row.
+  { label: 'user_seen_up_to', sql: `DELETE FROM user_seen_up_to WHERE "userId" = $1` },
   {
     label: 'post_engagement_notices',
     sql: `DELETE FROM post_engagement_notices WHERE "recipientId" = $1`,
@@ -996,11 +1036,6 @@ export const ERASURE_ROW_STATEMENTS: readonly ErasureStatement[] = [
   },
   { label: 'reviewer_grants', sql: `DELETE FROM document_reviewer_grants WHERE "userId" = $1` },
   { label: 'read_grants', sql: `DELETE FROM read_grants WHERE user_id = $1` },
-  {
-    label: 'read_grant_readers',
-    sql: `DELETE FROM read_grant_readers WHERE user_id = $1`,
-    ifTable: 'read_grant_readers',
-  },
   {
     label: 'legacy_cotisations',
     sql: `DELETE FROM legacy_cotisations WHERE "claimedByUserId" = $1`,
@@ -1092,6 +1127,81 @@ export const ERASURE_ROW_STATEMENTS: readonly ErasureStatement[] = [
     sql: `UPDATE submissions SET "paymentSettledBy" = $2 WHERE "paymentSettledBy" = $1`,
   },
   { label: 'forms', sql: `UPDATE forms SET "ownerId" = $2 WHERE "ownerId" = $1` },
+  // The pictures the account uploaded for quiz questions: first the questions (and the frozen
+  // questions of a game not yet swept) stop showing them, then the rows go - the media service
+  // deletes the blobs the account owned (`removeAllOwnedBy`). Idempotent: a second run finds no row.
+  {
+    label: 'quiz_question_images_in_questions',
+    sql: `UPDATE quiz_questions
+             SET config = (config - 'imageUrl') - 'imageAlt'
+           WHERE config ->> 'imageUrl' IN (
+             SELECT '/api/media/public/' || "mediaId"::text
+               FROM quiz_question_images WHERE "uploaderId" = $1)`,
+  },
+  {
+    label: 'quiz_question_images_in_games',
+    sql: `UPDATE quiz_games g
+             SET questions = (
+               SELECT COALESCE(jsonb_agg(
+                        CASE WHEN e #>> '{config,imageUrl}' IN (
+                               SELECT '/api/media/public/' || "mediaId"::text
+                                 FROM quiz_question_images WHERE "uploaderId" = $1)
+                             THEN jsonb_set(e, '{config}', ((e -> 'config') - 'imageUrl') - 'imageAlt')
+                             ELSE e END
+                        ORDER BY ord), '[]'::jsonb)
+                 FROM jsonb_array_elements(g.questions) WITH ORDINALITY AS t(e, ord))
+           WHERE g.questions @> ANY (
+             SELECT jsonb_build_array(jsonb_build_object('config', jsonb_build_object(
+                      'imageUrl', '/api/media/public/' || "mediaId"::text)))
+               FROM quiz_question_images WHERE "uploaderId" = $1)`,
+  },
+  // The same for the picture of an answer choice (`config.answers[].imageUrl`, no alternative of its own).
+  {
+    label: 'quiz_question_images_in_answers',
+    sql: `UPDATE quiz_questions
+             SET config = jsonb_set(config, '{answers}', (
+               SELECT COALESCE(jsonb_agg(
+                        CASE WHEN a ->> 'imageUrl' IN (
+                               SELECT '/api/media/public/' || "mediaId"::text
+                                 FROM quiz_question_images WHERE "uploaderId" = $1)
+                             THEN a - 'imageUrl' ELSE a END
+                        ORDER BY ord), '[]'::jsonb)
+                 FROM jsonb_array_elements(config -> 'answers') WITH ORDINALITY AS t(a, ord)))
+           WHERE jsonb_typeof(config -> 'answers') = 'array'
+             AND EXISTS (
+               SELECT 1 FROM jsonb_array_elements(config -> 'answers') AS x(a)
+                WHERE a ->> 'imageUrl' IN (
+                  SELECT '/api/media/public/' || "mediaId"::text
+                    FROM quiz_question_images WHERE "uploaderId" = $1))`,
+  },
+  {
+    label: 'quiz_question_images_in_game_answers',
+    sql: `UPDATE quiz_games g
+             SET questions = (
+               SELECT COALESCE(jsonb_agg(
+                        CASE WHEN jsonb_typeof(e #> '{config,answers}') = 'array' THEN
+                          jsonb_set(e, '{config,answers}', (
+                            SELECT COALESCE(jsonb_agg(
+                                     CASE WHEN a ->> 'imageUrl' IN (
+                                            SELECT '/api/media/public/' || "mediaId"::text
+                                              FROM quiz_question_images WHERE "uploaderId" = $1)
+                                          THEN a - 'imageUrl' ELSE a END
+                                     ORDER BY aord), '[]'::jsonb)
+                              FROM jsonb_array_elements(e #> '{config,answers}')
+                                   WITH ORDINALITY AS u(a, aord)))
+                        ELSE e END
+                        ORDER BY ord), '[]'::jsonb)
+                 FROM jsonb_array_elements(g.questions) WITH ORDINALITY AS t(e, ord))
+           WHERE g.questions @> ANY (
+             SELECT jsonb_build_array(jsonb_build_object('config', jsonb_build_object(
+                      'answers', jsonb_build_array(jsonb_build_object(
+                        'imageUrl', '/api/media/public/' || "mediaId"::text)))))
+               FROM quiz_question_images WHERE "uploaderId" = $1)`,
+  },
+  {
+    label: 'quiz_question_images',
+    sql: `DELETE FROM quiz_question_images WHERE "uploaderId" = $1`,
+  },
   { label: 'quizzes', sql: `UPDATE quizzes SET "ownerId" = $2 WHERE "ownerId" = $1` },
   { label: 'quiz_players', sql: `DELETE FROM quiz_players WHERE "userId" = $1` },
   { label: 'quiz_games', sql: `UPDATE quiz_games SET "hostId" = $2 WHERE "hostId" = $1` },
@@ -1128,11 +1238,6 @@ export const ERASURE_ROW_STATEMENTS: readonly ErasureStatement[] = [
   },
   { label: 'read_grants_by', sql: `UPDATE read_grants SET granted_by = $2 WHERE granted_by = $1` },
   {
-    label: 'read_grant_readers_by',
-    sql: `UPDATE read_grant_readers SET updated_by = $2 WHERE updated_by = $1`,
-    ifTable: 'read_grant_readers',
-  },
-  {
     label: 'space_pins_by',
     sql: `UPDATE post_space_pins SET pinned_by = $2 WHERE pinned_by = $1`,
   },
@@ -1149,6 +1254,10 @@ export const ERASURE_ROW_STATEMENTS: readonly ErasureStatement[] = [
     sql: `UPDATE dependency_journal SET actor = $2 WHERE actor = $1`,
   },
   {
+    label: 'grid_journal_actor',
+    sql: `UPDATE grid_journal SET actor = $2 WHERE actor = $1`,
+  },
+  {
     label: 'calendar_created',
     sql: `UPDATE association_calendar_events SET "createdBy" = $2 WHERE "createdBy" = $1`,
   },
@@ -1159,6 +1268,14 @@ export const ERASURE_ROW_STATEMENTS: readonly ErasureStatement[] = [
   {
     label: 'calendar_rejected',
     sql: `UPDATE association_calendar_events SET "rejectedBy" = $2 WHERE "rejectedBy" = $1`,
+  },
+  {
+    label: 'calendar_decided',
+    sql: `UPDATE association_calendar_event_decisions SET decided_by = $2 WHERE decided_by = $1`,
+  },
+  {
+    label: 'calendar_move_decided',
+    sql: `UPDATE association_calendar_exception_decisions SET decided_by = $2 WHERE decided_by = $1`,
   },
   {
     label: 'documents',
@@ -1176,6 +1293,10 @@ export const ERASURE_ROW_STATEMENTS: readonly ErasureStatement[] = [
   {
     label: 'channel_workspaces',
     sql: `UPDATE channel_workspaces SET "createdBy" = $2 WHERE "createdBy" = $1`,
+  },
+  {
+    label: 'sealed_nickname_minters',
+    sql: `UPDATE sealed_nickname_records SET "minterUserId" = $2 WHERE "minterUserId" = $1`,
   },
   {
     label: 'channel_member_nickname_setters',
@@ -1368,10 +1489,14 @@ export const ERASURE_ASSOCIATION_LOCK_SQL = `SELECT a.id FROM associations a
     SELECT id::text FROM associations WHERE "createdBy" = $1
     UNION SELECT "associationId"::text FROM association_members WHERE "userId" = $1
     UNION SELECT association_id::text FROM association_role_history WHERE user_id = $1
-    UNION SELECT "associationId"::text FROM association_push_mutes WHERE "userId" = $1
     UNION SELECT "targetId" FROM account_bells WHERE "userId" = $1 AND "targetKind" = 'association'
     UNION SELECT "associationId"::text FROM association_calendar_events
            WHERE "createdBy" = $1 OR "validatedBy" = $1 OR "rejectedBy" = $1
+    UNION SELECT e."associationId"::text FROM association_calendar_events e
+            JOIN association_calendar_event_decisions d ON d.event_id = e.id WHERE d.decided_by = $1
+    UNION SELECT e2."associationId"::text FROM association_calendar_events e2
+            JOIN association_calendar_event_exceptions x ON x.event_id = e2.id
+            JOIN association_calendar_exception_decisions xd ON xd.exception_id = x.id WHERE xd.decided_by = $1
     UNION SELECT "associationId"::text FROM forms WHERE "ownerId" = $1
     UNION SELECT f."associationId"::text FROM form_respondents fr
             JOIN forms f ON f.id = fr."formId" WHERE fr."userId" = $1
@@ -1933,6 +2058,123 @@ export function erasureSuccessor(userId: string, value: unknown): string | null 
 export const MOVE_OWED_CERCLE_DELIVERIES_SQL = `UPDATE webhook_deliveries SET "userId" = $2
   WHERE "userId" = $1 AND status <> 'delivered'`;
 
+/**
+ * A transaction-scoped advisory lock keyed by an account (`$1` the account id). The erasure of an
+ * account and the move of an Alumni duplicate's rows ONTO that account both take it, for the whole
+ * of their transaction, so the two are ordered by the database whatever core's retries and
+ * timeouts do. Nothing is held across an HTTP call: the lock lives in social's own transaction.
+ */
+export const ERASURE_ACCOUNT_LOCK_SQL = `SELECT pg_advisory_xact_lock(hashtextextended('social-erasure:' || $1::text, 0))`;
+
+/**
+ * The digest a COMPLETED erasure job keeps in place of the subject (core's `subjectDigest`),
+ * mirrored from `libs/contracts/account-erasure-fact.json`, asserted equal by both sides' specs.
+ */
+export const DIGEST_SQL = `'sha256:' || encode(sha256(convert_to($1::text, 'UTF8')), 'hex')`;
+
+/**
+ * Whether the account (`$1`, its subject) is ERASED, read from the shared database (core's
+ * `account_erasure_jobs` and `users`; the erasure request writes the job in the transaction that
+ * deletes the account). True when an erasure is still PENDING for the subject, or a COMPLETED one
+ * exists (known by its digest) and NO account was created under the same subject since its latest
+ * request - a person who came back after an erasure holds a NEW account, and its rows are theirs
+ * (the same rule as core's `replayAfterRestore`, which compares `createdAt` with `requestedAt`; the
+ * two share the session zone, UTC in the deployed images). A target that never signed in has no
+ * job, so it reads as live. A subject that is not its account's id (D54, accused elsewhere) has no
+ * job under that name either: it reads as live. The journal keeps a completed job for 30 days
+ * (`JOURNAL_RETENTION_DAYS`) and then purges it: past that, an erased account reads as live here, and
+ * a duplicate's erasure that late moves rows onto it as it did before this check existed.
+ */
+export const ACCOUNT_ERASED_SQL = `SELECT (
+    EXISTS (SELECT 1 FROM account_erasure_jobs WHERE "subjectId" = $1::text AND "completedAt" IS NULL)
+    OR (last_request.at IS NOT NULL AND NOT EXISTS (
+      SELECT 1 FROM users u WHERE u.id::text = $1::text AND u."createdAt" >= last_request.at))
+  ) AS erased
+  FROM (SELECT max("requestedAt") AS at FROM account_erasure_jobs
+         WHERE "completedAt" IS NOT NULL AND "subjectId" = ${DIGEST_SQL}) last_request`;
+
+/**
+ * The account an erased account's OWN erasure moves its owed rows to (`$1` its subject): the
+ * `successorId` of its social erasure job, pending or completed (a completed job keeps it, a pending
+ * one is blanked when the successor itself is erased). Null when it has none.
+ */
+export const ACCOUNT_SUCCESSOR_SQL = `SELECT "successorId" FROM account_erasure_jobs
+  WHERE service = 'social' AND "successorId" IS NOT NULL AND "subjectId" IN ($1::text, ${DIGEST_SQL})
+  ORDER BY "requestedAt" DESC LIMIT 1`;
+
+/**
+ * The lock set of an erasure changed between the read that chose it and the locks that were taken:
+ * the erasure of the successor was requested in between, so it now has a successor the transaction
+ * does not hold. Thrown inside the transaction (which rolls back) and handled by
+ * {@link withLockSetRestart}, never shown to a caller.
+ */
+export class ErasureLockSetChangedError extends Error {
+  readonly code = 'ERASURE_LOCK_SET_CHANGED';
+}
+
+/** The lock set changed again on the restart: the call aborts and core's job retries it. */
+export class ErasureLockSetUnstableError extends Error {
+  readonly code = 'ERASURE_LOCK_SET_UNSTABLE';
+}
+
+/**
+ * Runs an erasure transaction, restarting it ONCE when {@link ErasureLockSetChangedError} says its lock
+ * set was stale. One restart is the bound, never a loop: a second change (possible, if rarely: a
+ * blanked successor is refilled by a later request's upsert, and a newer job replaces a completed
+ * one) aborts with {@link ErasureLockSetUnstableError}, a 5xx core's durable job answers by retrying
+ * with fresh state.
+ */
+export async function withLockSetRestart<T>(run: () => Promise<T>): Promise<T> {
+  try {
+    return await run();
+  } catch (err) {
+    if (!(err instanceof ErasureLockSetChangedError)) throw err;
+    return await run().catch((second) => {
+      if (second instanceof ErasureLockSetChangedError) {
+        throw new ErasureLockSetUnstableError(
+          'the erasure lock set changed twice; the job retries'
+        );
+      }
+      throw second;
+    });
+  }
+}
+
+/**
+ * Takes the erasure locks of every account a call touches, in sorted order (so two calls naming the
+ * same pair cannot wait on each other). Returns the set held.
+ */
+async function lockErasureAccounts(
+  db: ErasureDb,
+  ...accounts: Array<string | null>
+): Promise<Set<string>> {
+  const ids = [...new Set(accounts.filter((a): a is string => a !== null))].sort();
+  for (const id of ids) await db.read(ERASURE_ACCOUNT_LOCK_SQL, [id]);
+  return new Set(ids);
+}
+
+/**
+ * WHAT AN ACCOUNT'S ERASURE DOES TO ITS `webhook_deliveries`, the ONE implementation: the rows still
+ * owed move to the account's successor when it has one (D52), then the rest is anonymised (final
+ * rows) or stamped `erasedAt` (rows still owed, settled by the send that follows). The account's own
+ * social pass and a duplicate's close of an already-erased target both call it, so the two can never
+ * diverge; the statement runs HERE and nowhere else in an erasure (`ERASURE_ROW_STATEMENTS` lists it
+ * for the coverage map, `eraseSocialRows` leaves it out of its pass). Idempotent. Returns the rows
+ * moved and the rows the statement changed, both of which the callers count.
+ */
+export async function eraseWebhookRows(
+  db: ErasureDb,
+  account: string,
+  successor: string | null
+): Promise<{ moved: number; closed: number }> {
+  const moved = successor
+    ? await db.write(MOVE_OWED_CERCLE_DELIVERIES_SQL, [account, successor])
+    : 0;
+  const stmt = ERASURE_ROW_STATEMENTS.find((st) => st.label === 'webhook_deliveries')!;
+  const closed = await db.write(stmt.sql, erasureParams(stmt, account));
+  return { moved, closed };
+}
+
 export interface ErasureDb {
   write(sql: string, params: unknown[]): Promise<number>;
   read<T>(sql: string, params: unknown[]): Promise<T[]>;
@@ -1945,11 +2187,12 @@ export interface SocialErasureResult {
   /** Pinned salon messages that were deleted: each salon is told its pin is gone. */
   pinsRemoved: Array<{ id: string; channelId: string }>;
   /**
-   * The account's LIVE Lydia cashier rows (`removedAt` NULL) the erasure deleted: Lydia still holds
-   * that person as a cashier of that Business, and nothing in Canari tracks it any more - the
-   * caller reports each one at ERROR. Never the phone.
+   * The account's LIVE Lydia cashier rows (`removedAt` NULL) the erasure acted on. `detached`: kept
+   * without the person until Lydia confirms the removal (a Tresorier or Vendeur; the caller logs it).
+   * Otherwise DELETED (a Responsable): Lydia still holds that person as a cashier of that Business
+   * and nothing in Canari tracks it any more - the caller reports each one at ERROR. Never the phone.
    */
-  liveCashiersErased: Array<{ associationId: string; vendorToken: string }>;
+  liveCashiersErased: Array<{ associationId: string; vendorToken: string; detached: boolean }>;
   /**
    * [LEGACY] The maps whose published directory had legacy lines (names, no ids) - every one,
    * whoever it names - BLANKED, and how many each: the caller WARNs once per map.
@@ -1958,8 +2201,8 @@ export interface SocialErasureResult {
 }
 
 /** The account's live Lydia cashier rows, read before the erasure deletes them. */
-const LIVE_CASHIERS_SQL = `SELECT "associationId", "vendorToken" FROM lydia_cashiers
-  WHERE "userId" = $1 AND "removedAt" IS NULL`;
+const LIVE_CASHIERS_SQL = `SELECT "associationId", "vendorToken", (role <> 'responsable') AS detached
+  FROM lydia_cashiers WHERE "userId" = $1 AND "removedAt" IS NULL`;
 
 /**
  * The media of the account's association posts, which stay with the association. Read BEFORE the
@@ -1973,14 +2216,6 @@ export async function keptPostMediaIds(db: ErasureDb, userId: string): Promise<s
     .filter((id): id is string => typeof id === 'string');
 }
 
-const ERASURE_LOG = new Logger('AccountErasure');
-
-/** Whether `table` exists on the connection's search path, read from the catalogue. */
-async function tableExists(db: ErasureDb, table: string): Promise<boolean> {
-  const rows = await db.read<{ t: string | null }>(`SELECT to_regclass($1) AS t`, [table]);
-  return rows[0]?.t != null;
-}
-
 /**
  * Runs `statements` in order on `db` (the caller's transaction) and returns the rows each one
  * changed, by label, leaving out the ones that changed nothing - the log line's `rows=`.
@@ -1992,12 +2227,6 @@ export async function runErasureStatements(
 ): Promise<Record<string, number>> {
   const counts: Record<string, number> = {};
   for (const statement of statements) {
-    if (statement.ifTable && !(await tableExists(db, statement.ifTable))) {
-      ERASURE_LOG.log(
-        `[ERASURE] ${statement.label}: table ${statement.ifTable} is absent, skipped`
-      );
-      continue;
-    }
     const affected = await db.write(statement.sql, erasureParams(statement, userId));
     if (affected > 0) counts[statement.label] = affected;
   }
@@ -2017,6 +2246,38 @@ export async function eraseSocialRows(
   userId: string,
   successor: string | null = null
 ): Promise<SocialErasureResult> {
+  // Before ANY row lock: the event-slices lock (this erasure rewrites the author of decisions, which an
+  // association delete or a governor change also lock).
+  await db.read(EVENT_SLICES_LOCK_SQL, [EVENT_SLICES_LOCK_KEY]);
+  // First of all, the account locks: the move of a duplicate's rows onto an account and that
+  // account's own erasure exclude each other here, in this transaction, whichever commits first.
+  //
+  // The lock set is chosen from committed data (the successor's own successor, if its erasure was
+  // requested) and CHECKED under the locks; a set that went stale restarts the transaction once.
+  const successorsSuccessor = successor
+    ? ((await db.read<{ successorId: string }>(ACCOUNT_SUCCESSOR_SQL, [successor]))[0]
+        ?.successorId ?? null)
+    : null;
+  const held = await lockErasureAccounts(db, userId, successor, successorsSuccessor);
+  let erasedSuccessorsSuccessor: string | null = null;
+  if (successor) {
+    erasedSuccessorsSuccessor =
+      (await db.read<{ successorId: string }>(ACCOUNT_SUCCESSOR_SQL, [successor]))[0]
+        ?.successorId ?? null;
+    // Blanked since (none now): nothing to hold. A new one outside the set: restart, locks in order.
+    if (erasedSuccessorsSuccessor !== null && !held.has(erasedSuccessorsSuccessor)) {
+      throw new ErasureLockSetChangedError();
+    }
+    // A completed job keeps its successor, and core blanks only pending ones: the successor's
+    // successor may itself be erased by now (its lock is held). Rows moved onto a dead account would
+    // never be seen by a pass again, so it counts as none and they close under the successor.
+    if (erasedSuccessorsSuccessor !== null) {
+      const [dead] = await db.read<{ erased: boolean }>(ACCOUNT_ERASED_SQL, [
+        erasedSuccessorsSuccessor,
+      ]);
+      if (dead?.erased) erasedSuccessorsSuccessor = null;
+    }
+  }
   // Before anything else: the associations, in the order an association delete takes them.
   const locked = await db.read<{ id: string }>(ERASURE_ASSOCIATION_LOCK_SQL, [userId]);
   const livesLocked = await db.read<{ id: string }>(ERASURE_LIVES_LOCK_SQL, [userId]);
@@ -2031,19 +2292,44 @@ export async function eraseSocialRows(
     mentionLikePattern(userId),
   ]);
   const pinsRemoved = await db.read<{ id: string; channelId: string }>(ERASED_PINS_SQL, [userId]);
-  const liveCashiersErased = await db.read<{ associationId: string; vendorToken: string }>(
-    LIVE_CASHIERS_SQL,
-    [userId]
-  );
+  const liveCashiersErased = await db.read<{
+    associationId: string;
+    vendorToken: string;
+    detached: boolean;
+  }>(LIVE_CASHIERS_SQL, [userId]);
 
   // An Alumni duplicate's owed Le Cercle top-ups follow the account it was merged into (D52), in
   // THIS transaction and BEFORE the statement that anonymises `webhook_deliveries`: whatever was
   // created before the erasure follows the target, and nothing is ever owed to '[deleted]' by it.
-  const movedDeliveries = successor
-    ? await db.write(MOVE_OWED_CERCLE_DELIVERIES_SQL, [userId, successor])
-    : 0;
-  const counts = await runErasureStatements(db, ERASURE_ROW_STATEMENTS, userId);
-  if (successor) counts.webhook_deliveries_moved = movedDeliveries;
+  //
+  // THE DECISION AND THE MOVE ARE ONE COMMIT, under the locks: when the successor's own erasure was
+  // already requested (`ACCOUNT_ERASED_SQL`), what moved onto it gets what ITS erasure does
+  // (`eraseWebhookRows(successor, its own successor)`: owed rows move on to the account it was merged
+  // into, the rest is anonymised) - the same function its own pass calls, so the two cannot diverge.
+  // Otherwise the successor's own erasure, which takes the same lock, comes after this commit and
+  // finds the moved rows. LIMIT: one level. A successor's successor that is itself erased counts as
+  // none (the rows close under the successor); a chain longer than that is not followed.
+  const own = await eraseWebhookRows(db, userId, successor);
+  let erasedSuccessor: { moved: number; closed: number } | null = null;
+  if (successor) {
+    const [fact] = await db.read<{ erased: boolean }>(ACCOUNT_ERASED_SQL, [successor]);
+    if (fact?.erased) {
+      erasedSuccessor = await eraseWebhookRows(db, successor, erasedSuccessorsSuccessor);
+    }
+  }
+  // The webhook statement already ran above (once, in `eraseWebhookRows`): this pass leaves it out.
+  const counts = await runErasureStatements(
+    db,
+    ERASURE_ROW_STATEMENTS.filter((st) => st.label !== 'webhook_deliveries'),
+    userId
+  );
+  if (own.closed > 0) counts.webhook_deliveries = own.closed;
+  if (successor) counts.webhook_deliveries_moved = own.moved;
+  if (erasedSuccessor) {
+    // The erased successor's rows: what moved on to ITS successor, and what was closed under it.
+    counts.webhook_deliveries_erased_successor_moved = erasedSuccessor.moved;
+    counts.webhook_deliveries_erased_successor_closed = erasedSuccessor.closed;
+  }
   // What the statement above left: top-ups still owed, kept under the account's id so they are
   // delivered, and RECORDED in the counts (the route logs them) rather than dropped.
   const keptOwed = await db.read<{ id: string }>(OWED_DELIVERIES_KEPT_SQL, [userId]);

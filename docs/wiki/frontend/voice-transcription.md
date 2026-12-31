@@ -8,7 +8,7 @@ Google. The owner's decision, and the split by platform:
 
 | Platform | Engine | State |
 | --- | --- | --- |
-| Web (browser, PWA) | a small Whisper model, downloaded once after the user's consent, run in a worker | **built and hosted by the pipeline, behind `VOICE_TRANSCRIPTION_COMPILED = false`** until a phone reading; what is left is in [what is left](#what-is-left) |
+| Web (browser, PWA) | a small Whisper model, downloaded once after the user's consent, run in a worker | **built and hosted by the pipeline, behind `VOICE_TRANSCRIPTION_COMPILED`, ON from `1.12.5-alpha.3` (2026-12-30)** so the readings are taken on it; what is left is in [what is left](#what-is-left) |
 | Android | the system's offline recogniser, fed the note as a file | [plugin written, never run on a phone, dark behind the same switch](voice-transcription-native.md) |
 | iOS | `SFSpeechRecognizer` with `requiresOnDeviceRecognition`, fed the note as a file | [plugin written, never run on a phone, dark behind the same switch](voice-transcription-native.md) |
 
@@ -186,18 +186,16 @@ VoiceTranscript.svelte (under the note)        lib/transcription/
      `access_log off` (who downloads the model is who transcribes). `make local-frontend` stages it
      too. The native apps are other builds that do not run the step. Nothing is installed on the host.
    - On a manifest bump the client purges the older version's files from its cache.
-2. **Flip `VOICE_TRANSCRIPTION_COMPILED`** (one line in `features.ts`) once an alpha is on dev, the
+2. **`VOICE_TRANSCRIPTION_COMPILED` is flipped ON (lead, 2026-12-30) so the next alpha carries the action for the readings; the lead flips it back before the stable if one fails.** Original gate: an alpha on dev, the
    deployed origin answers 200 for each manifest file and the reading below has passed on a phone
    browser. It is the lead's to flip; it was NOT flipped in the pull request that hosts the kit,
    because nothing has run on a phone.
 3. **The model is `small`** (owner, 2026-12-19). Back to `base` is: repository and revision in
    `assets.manifest.json`, new hashes, bump `version` (a new directory; old cache entries are never
    asked for again).
-4. **Native: the next pull request, not the first version.** The first version is the web one, as
-   the measurement decided; the plugin is [below](voice-transcription-native.md), and
-   a mobile build would carry Kotlin and Swift nobody has run, plus a new App Store purpose string.
-   Until it exists the action is absent in the apps, on purpose.
-5. **Readings owed** (none taken: nothing was run on a phone):
+4. **Native is built** ([below](voice-transcription-native.md)): the system's offline recogniser on
+   Android 13+ and iOS, dark behind the same switch; its readings are in the backlog entry.
+5. **Readings owed** (none taken yet, the full list is the backlog entry's):
    - web on a PHONE browser (Chrome Android, Safari iOS): the 266 MB download over mobile data and
      over Wi-Fi, time of a short and a long note, memory (does the tab survive), a spontaneous
      note's accuracy;

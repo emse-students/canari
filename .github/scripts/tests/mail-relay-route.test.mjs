@@ -70,6 +70,26 @@ for (const [hop, bound] of [
   );
 }
 
+// THE UPSTREAM NAME IS RESOLVED AT REQUEST TIME ON BOTH HOPS (mail-relay-dns-guard changelog entry):
+// nginx names the gateway through a VARIABLE under the server's `resolver` (never an `upstream`
+// block, resolved once at start), and the gateway looks the school host up inside every dial, never
+// storing an address. A name resolved once at start is exactly the shape that would pin a stale or
+// missing answer for the life of a replica.
+need(/resolver 127\.0\.0\.11 valid=\d+s/.test(NGINX), 'nginx lost its request-time `resolver`');
+need(
+  !/\bupstream\s+\$?target_chat_gateway\s*\{/.test(NGINX),
+  'the gateway became a start-time `upstream` block'
+);
+const dial = RELAY.slice(RELAY.indexOf('pub async fn dial_upstream_marking('));
+need(
+  dial.slice(0, dial.indexOf('\n}\n')).includes('lookup_host('),
+  'dial_upstream_marking no longer resolves the upstream inside the dial'
+);
+need(
+  !/struct Upstream\s*\{[^}]*(SocketAddr|IpAddr)/.test(RELAY),
+  'Upstream stores a resolved address: the name must be looked up at every connect'
+);
+
 if (failures.length) {
   for (const f of failures) console.error(`FAIL ${f}`);
   process.exit(1);

@@ -224,7 +224,7 @@ angle bracket or whitespace - and refuses anything else with `400 ASSOCIATION_IM
 (`apps/social-service/src/associations/association-image-url.ts`; a blank value clears it). Migration
 `106` brings any stored value outside the allowlist back to the row's own media, or clears it -
 **and loses nothing silently**: each changed row's id, old value and `updatedAt` are copied first
-into `association_logo_url_rewrites`, and the count is raised as a `NOTICE` in the deploy log
+into `association_logo_url_rewrites`, and the count is raised as a `NOTICE` in the deploy log (the table is dropped by held social migration `264`)
 (`association-logo-url-migration.integration.spec.ts` runs it against PostgreSQL). The deploy applies
 migrations by itself (`infrastructure/lib/migrations.sh`), so releasing it IS applying it. Its SQL
 patterns are at least as strict as the reader, not a byte-for-byte copy of the writer (which also
@@ -457,20 +457,6 @@ author may link, a stale selection is flagged inline and blocks the publish), an
 `publishFailureMessage` words the code from the Paraglide key `post_event_not_of_author_association`,
 naming the association. A code is never read from the message text.
 
-## A poster layout the server did not store is a save error (1.10.2)
+## A poster layout is always sent as text (2026-12-30)
 
-`updatePosterProject` (`frontend/src/lib/associations/api.ts`) sends a large layout as `layoutText`
-(JSON text, to stay under the edge WAF leaf budget). A server older than 1.10.1 ignores that field,
-answers 200 and keeps the OLD layout, so the editor would show "saved" while nothing was. The answer
-is therefore checked with `echoesLayout`; when it does not echo what was sent the client logs a
-warning and throws `PosterLayoutNotSavedError`, which the editor words as a failed save.
-
-What the comparison covers is exactly what the server keeps as sent. The save path
-(`apps/social-service/src/associations/poster.service.ts`, `update`, lines 289-297, and
-`keepCurrentBureaus`, line 906) rewrites ONE thing: each bubble's `selectedBureau` is cut to the
-current members of its association. Nothing else is stripped, defaulted or reordered by the service
-(the DTO takes the layout as an opaque record, the global pipe's whitelist does not enter it), and
-the jsonb column only reorders keys. So `echoesLayout` compares the bubbles by COUNT only (their
-content may legitimately differ) and every other top-level key by key-sorted JSON. A test with a
-normalising answer (`posterBodies.test.ts`) proves a large layout whose bureau picks were cut is NOT
-an error, and swapping the count for a strict bubble comparison makes it fail.
+`updatePosterProject` (`frontend/src/lib/associations/api.ts`) ALWAYS sends the layout as `layoutText` (JSON text, one leaf, to stay under the edge WAF leaf budget). The object-first order, the `fitsLeafBudget` test and the echo check (`echoesLayout`, `PosterLayoutNotSavedError`, written for a server older than 1.10.1 that ignored the field) are deleted, because every estate has read `layoutText` since 1.10.1. What the server still reads, and when it goes, is in [legacy-compatibility](../../legacy-compatibility.md#poster-layout-and-carte-the-object-forms-the-server-still-reads-removal-condition).

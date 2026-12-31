@@ -1,0 +1,24 @@
+Kit de communication alumni - services de la communauté Mines Saint-Étienne
+
+Tout renvoie vers portail-etu.emse.fr/alumni, la page qui présente les
+services de la communauté (le site mines-saint-etienne.org y mènera aussi
+par un bouton, libellé à confirmer).
+On s'y connecte avec « Continuer avec Ancien élève (compte Alumni) ».
+
+textes.md        Tous les textes prêts à copier : accroches, descriptifs,
+                 publications LinkedIn et Instagram, story, e-mail type, FAQ.
+visuels/         Visuels prêts à publier, par service :
+                 *-square.png    1080x1080 (Instagram, LinkedIn)
+                 *-story.png     1080x1920 (stories)
+                 *-linkedin.png  1200x627  (aperçu de lien LinkedIn)
+                 « ecosysteme » = visuel de lancement commun.
+logos-et-qr/     Logos de chaque service, QR code vers portail-etu.emse.fr/alumni,
+                 badges des stores.
+
+Règles :
+- Ouverts à tous les alumni : Canari, le Portail étudiant, Sky (pour les ICM).
+- Réservés aux cotisants Mines Saint-Étienne Alumni : MiGallery, Le Cercle, le wiki.
+- Chiffres mesurés le 11 décembre 2026, arrondis vers le bas.
+
+Contact : bureau@rootz-emse.fr
+Photos d'époque pour MiGallery : bureau@mitv.fr

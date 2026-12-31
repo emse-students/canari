@@ -54,6 +54,23 @@ import { ANSWER_FORMATS } from '../answer-format';
 import { ACCOUNT_FIELDS, type AccountField } from '../respondent-identity';
 
 /**
+ * The array ceilings of a form DEFINITION body, one number each so the guard
+ * (`request-body-leaves.spec.ts`) can measure the worst case instead of calling the arrays
+ * unbounded. Questions and grid rows sit JUST ABOVE the product rules the service refuses with a
+ * typed code (`FORM_TOO_MANY_QUESTIONS` at {@link FORM_MAX_QUESTIONS}, `FORM_GRID_TOO_MANY_ROWS` at
+ * {@link GRID_MAX_ROWS}), so the editor keeps reading its typed 400 for the first form over the rule
+ * and only an absurd body meets the pipe's generic one. Options have no product rule, but a
+ * multi-select may be ticked up to {@link ANSWER_MAX_SELECTIONS} (50) and so must be able to exist:
+ * their ceiling is 55, just above it (production, read-only over all 44 forms, 2026-12-29: at most
+ * 19 questions, 10 options per question and 5 rows). `docs/wiki/infrastructure/request-body-ceiling.md`.
+ */
+export const FORM_ITEMS_BODY_MAX = 110;
+export const FORM_ITEM_OPTIONS_BODY_MAX = 55;
+export const FORM_ITEM_ROWS_BODY_MAX = 55;
+/** The payment methods a form accepts: `online` and `cash` today, a few more of headroom. */
+export const FORM_PAYMENT_METHODS_BODY_MAX = 10;
+
+/**
  * Validates that `answers` is a shallow Record of at most {@link FORM_MAX_QUESTIONS} keys whose
  * values are strings, string arrays, numbers, a survey grid's flat row map or a priced grid's
  * cell quantities - all within the bounds of
@@ -148,12 +165,14 @@ export class FormItemDto {
   type: string;
 
   @IsArray()
+  @ArrayMaxSize(FORM_ITEM_OPTIONS_BODY_MAX)
   @ValidateNested({ each: true })
   @Type(() => FormOptionDto)
   @IsOptional()
   options?: FormOptionDto[];
 
   @IsArray()
+  @ArrayMaxSize(FORM_ITEM_ROWS_BODY_MAX)
   @IsString({ each: true })
   @IsOptional()
   rows?: string[];
@@ -173,6 +192,15 @@ export class FormItemDto {
   @IsBoolean()
   @IsOptional()
   allowComment?: boolean;
+
+  /**
+   * A single-choice or drop-down question asks ONE option PER SEAT (a menu per guest,
+   * `guest-menu.ts`); its option quotas then count one place per guest. Absent or false: the whole
+   * party picks one option, as before. Dropped at save from any other type; refused with a price.
+   */
+  @IsBoolean()
+  @IsOptional()
+  quotaPerGuest?: boolean;
 
   /**
    * A SHORT TEXT question's format (`answer-format.ts`): `number`, `phone` or `email`; absent or
@@ -354,11 +382,13 @@ export class CreateFormDto {
   requiresPayment?: boolean;
 
   @IsArray()
+  @ArrayMaxSize(FORM_PAYMENT_METHODS_BODY_MAX)
   @IsString({ each: true })
   @IsOptional()
   paymentMethods?: string[];
 
   @IsArray()
+  @ArrayMaxSize(FORM_ITEMS_BODY_MAX)
   @ValidateNested({ each: true })
   @Type(() => FormItemDto)
   items: FormItemDto[];
@@ -430,8 +460,7 @@ export class CreateFormDto {
    * What the form ASKS of whoever it cannot read from an account (`guest-identity.ts`,
    * `respondent-identity.ts`): a guest's `lastName`, `firstName`, `email`, and the declared
    * `cursus`, `status`, `campus`, each required once asked. Absent keeps the stored value; an empty
-   * list or null asks nothing (stored as null). Sent WITHOUT `respondentFields`, it is a client older
-   * than the account fields, and its declared asks are kept (`legacyGuestFieldsMerge`).
+   * list or null asks nothing (stored as null).
    */
   @IsOptional()
   @IsArray()
@@ -735,7 +764,7 @@ export class SubmitFormDto extends DeclaredIdentityDto {
    * THE ACCOUNT FIELDS THE PAGE TOLD THE MEMBER IT WOULD JOIN (`respondentFields` as the page read
    * them, owner 2026-11-21, principle 1). The server joins only what was announced: a form changed
    * since the page loaded is refused `FORM_RESPONDENT_FIELDS_CHANGED` and the page reloads. Absent
-   * from a build older than `1.7.3` ([LEGACY], `docs/wiki/legacy-compatibility.md`).
+   * means none announced (a guest sends none; a member's form that joins any field is refused).
    */
   @IsOptional()
   @IsArray()

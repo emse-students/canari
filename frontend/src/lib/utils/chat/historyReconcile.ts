@@ -71,8 +71,11 @@ import { coverageFallsShort } from '$lib/utils/chat/historyWindow';
  */
 const PROBE_COALESCE_MS = 30_000;
 
-/** Groups whose probe went out recently, with the instant it stops counting as recent. */
-const asked = new Map<string, number>();
+/**
+ * Groups whose probe went out recently, with the instant it stops counting as recent and whether the
+ * ask was raised for a frame this device cannot read (`incomplete`, see {@link recentlyAsked}).
+ */
+const asked = new Map<string, { until: number; incomplete: boolean }>();
 
 /**
  * The ask a burst of unreadable frames has already raised, per group, with how many further
@@ -87,9 +90,27 @@ const asked = new Map<string, number>();
  */
 const raised = new Map<string, { done: Promise<boolean>; absorbed: number }>();
 
-/** Whether a reconcile raised through {@link raiseReconcile} for `groupId` is still being evaluated. */
+/**
+ * How many further triggers each group deferred as `no-probe-sender` absorbed, said once when
+ * {@link retryDeferredReconciliations} discharges the deferral. Without it every lost frame of a
+ * drain that outran the session's probe sender re-ran the proof walk and logged two lines (~550
+ * bytes) for an ask that cannot leave: measured 2026-12-30, one per frame of a 10161 frame drain.
+ */
+const absorbedWhileNoSender = new Map<string, number>();
+
+/** Whether `groupId` is parked because no probe sender is installed yet. */
+function awaitsProbeSender(groupId: string): boolean {
+  // With a sender installed the deferral is stale (its discharge is owed): a trigger flows on.
+  return deferred.get(groupId) === 'no-probe-sender' && sendProbe === null;
+}
+
+/**
+ * Whether a reconcile for `groupId` is already RAISED: being evaluated through {@link raiseReconcile},
+ * or deferred until a probe sender exists (then it is the same ask, parked, and a further trigger
+ * carries nothing new).
+ */
 export function isReconcileRaised(groupId: string): boolean {
-  return raised.has(groupId);
+  return raised.has(groupId) || awaitsProbeSender(groupId);
 }
 
 /**
@@ -107,6 +128,18 @@ export function raiseReconcile(
   if (pending) {
     pending.absorbed++;
     return pending.done;
+  }
+  // DEFERRED FOR WANT OF A PROBE SENDER COUNTS AS RAISED: the ask is parked, the proof and the walk
+  // reopening were done by the trigger that parked it, and nothing can leave until the session
+  // installs its sender, whose discharge (`retryDeferredReconciliations`) is the one ask.
+  if (awaitsProbeSender(groupId)) {
+    // THE FRAME IS STILL THE PROOF: the deferral may have been set by a caller that opened none
+    // (recovery, the sweep), and discharging it then would probe with `incomplete: false` - a false
+    // proof of completeness. Idempotent, and a new loss reopens the walk exactly as an evaluated one.
+    openUnrepairedProof(groupId);
+    reopenWalkOnNewLoss(groupId, log);
+    absorbedWhileNoSender.set(groupId, (absorbedWhileNoSender.get(groupId) ?? 0) + 1);
+    return Promise.resolve(false);
   }
   // THE FRAME IS THE PROOF, so it is recorded before the ask that carries it - and a NEW frame
   // widens the gap every recorded agreement was measured against, so it re-opens the walk.
@@ -720,13 +753,42 @@ export function resetAuditRecord(userId: string, deviceId: string): void {
   );
 }
 
-/** Whether a probe for `groupId` went out recently enough that another would be a duplicate. */
-function recentlyAsked(groupId: string, now: number): boolean {
-  const until = asked.get(groupId);
-  if (until === undefined) return false;
-  if (until > now) return true;
-  asked.delete(groupId);
-  return false;
+/** Drops the window `own` reserved, and only that one: a replacement made since is another ask's. */
+function releaseWindow(groupId: string, own: { until: number; incomplete: boolean }): void {
+  if (asked.get(groupId) === own) asked.delete(groupId);
+  else
+    Log.d('historyReconcile', `window of ${groupId.slice(0, 8)} was replaced - not releasing it`);
+}
+
+/**
+ * Whether a probe for `groupId` went out recently enough that another would be a duplicate.
+ *
+ * **KEYED BY WHAT THIS DEVICE LACKS, NOT BY THE GROUP ALONE.** An ask raised by a frame this device
+ * cannot read (`incomplete`) is about a gap THIS device owns, and only a window that was reserved
+ * for such a gap is "the exchange that repairs it". A window reserved by a plain ask (the connection
+ * audit, a peer coming back, an exchange about someone else's gap) is a different exchange: reading
+ * it as the answer to "have I already asked" swallowed every later lost frame while the holder was
+ * never asked (read FAIL 2026-11-17, 4 runs). A plain ask is still absorbed by either window.
+ *
+ * Termination is unchanged: the window still ends by its own expiry or by a release, and an
+ * incomplete ask replaces the plain window it overrides, so at most one extra ask goes out per
+ * plain window.
+ */
+function recentlyAsked(groupId: string, now: number, incomplete = false): boolean {
+  const held = asked.get(groupId);
+  if (held === undefined) return false;
+  if (held.until <= now) {
+    asked.delete(groupId);
+    return false;
+  }
+  if (incomplete && !held.incomplete) {
+    Log.d(
+      'historyReconcile',
+      `window for ${groupId.slice(0, 8)} was reserved by a plain ask - an ask for an unreadable frame is not covered by it`
+    );
+    return false;
+  }
+  return true;
 }
 
 /**
@@ -920,7 +982,7 @@ export async function reconcileGroupOutcome(
     if (!excludes(excluding, member)) excluding.push(member);
   }
 
-  if (recentlyAsked(groupId, now)) {
+  if (recentlyAsked(groupId, now, incomplete)) {
     // SAID, because the caller has usually already announced a repair. `history.ts` prints
     // "holds N frame(s) it can never read - reconciling" and then calls this, and a silent return
     // here made that line a claim about something that did not happen - which is how the P1 of
@@ -947,7 +1009,10 @@ export async function reconcileGroupOutcome(
   // coming back), and both would then read `recentlyAsked` as false for the same group and probe it
   // twice. Reserving here is what makes the coalescing window mean what it claims under concurrency;
   // the releases below keep "the next edge re-asks" exactly as true as it was.
-  asked.set(groupId, now + PROBE_COALESCE_MS);
+  // The window THIS ask owns: a later ask may replace it (a proof-carrying one replaces a plain one),
+  // and a release on a failure path may then only drop its own, never the one that replaced it.
+  const mine = { until: now + PROBE_COALESCE_MS, incomplete };
+  asked.set(groupId, mine);
 
   // DRAIN THE MAILBOX BEFORE COMPARING ANYTHING - the ordering guarantee, and it lives HERE because
   // this is the one door every trigger comes through. It used to sit at the connection edge alone
@@ -996,7 +1061,7 @@ export async function reconcileGroupOutcome(
   } catch (e) {
     // A THROW MEANS IT NEVER LEFT THE DEVICE - offline, DNS, TLS, a 502 from the proxy, an abort.
     // None of them is an answer about anybody else, so nothing is recorded about the peers.
-    asked.delete(groupId);
+    releaseWindow(groupId, mine);
     log(
       `[HISTORY_RECONCILE] could not reach the service for ${short}…: ${String(e).slice(0, 120)}`
     );
@@ -1009,7 +1074,7 @@ export async function reconcileGroupOutcome(
     // for; read as "nobody online" it would wait for a peer edge that cannot change a refusal. So
     // nothing is sent and nothing is deferred: what decides this conversation's membership is the
     // groups list and the recovery ladder, not this exchange.
-    asked.delete(groupId);
+    releaseWindow(groupId, mine);
     log(
       `[HISTORY_RECONCILE] the service refused the history ask for ${short}… (${outcome.refused}) - no member elected, no probe sent`
     );
@@ -1017,7 +1082,7 @@ export async function reconcileGroupOutcome(
   }
 
   if (outcome?.noPeerOnline) {
-    asked.delete(groupId);
+    releaseWindow(groupId, mine);
     if (outcome.excludedOnline > 0) {
       // A SILENT MEMBER IS NOT A MEMBER THAT STATED ITS COVERAGE, and reading one as the other was a
       // termination proof built out of nothing. `exclude` used to have a single source - the
@@ -1080,7 +1145,7 @@ export async function reconcileGroupOutcome(
     // exclusion - an older build, mid-rollout. Left alone this is the one shape that would not
     // terminate: the walk advances by adding one member per step, and a step that re-draws a member
     // already in the set adds nothing. So it stops here, loudly, rather than looping politely.
-    asked.delete(groupId);
+    releaseWindow(groupId, mine);
     log(
       `[HISTORY_COVERAGE] election for ${short}… returned ${outcome.target}, which we asked it to skip - the coverage walk stops here`
     );
@@ -1094,7 +1159,7 @@ export async function reconcileGroupOutcome(
   if (!sent) {
     // The election went out but the probe did not, so the responder is waiting for something that
     // will never arrive. Let the next edge ask again rather than leaving the group coalesced out.
-    asked.delete(groupId);
+    releaseWindow(groupId, mine);
     return 'skipped';
   }
   // CLEARED ONLY ONCE AN ASK ACTUALLY LEFT THE DEVICE. Clearing it on the election - which is where
@@ -1457,7 +1522,7 @@ export async function reconcileAllGroups(
         leftUnasked++;
         return;
       }
-      if (recentlyAsked(groupId, Date.now())) {
+      if (recentlyAsked(groupId, Date.now(), unrepaired.has(groupId))) {
         // The same fresh-walk reset `reconcileGroup` performs before it reaches the window check.
         chased.delete(groupId);
         coalesced++;
@@ -1568,8 +1633,16 @@ export async function retryDeferredReconciliations(
     if (!local.has(groupId)) {
       // The group is gone from this device - nothing to reconcile it against.
       deferred.delete(groupId);
+      absorbedWhileNoSender.delete(groupId);
       cancelPeerWait(groupId);
       continue;
+    }
+    const absorbed = absorbedWhileNoSender.get(groupId);
+    if (absorbed !== undefined) {
+      absorbedWhileNoSender.delete(groupId);
+      log(
+        `[HISTORY_RECONCILE] ${groupId.slice(0, 8)}… ${absorbed} further unreadable frame(s) raised the same ask while no probe sender was installed - one ask now, not ${absorbed + 1}`
+      );
     }
     await reconcileGroup(mlsService, groupId, log);
   }
@@ -1729,6 +1802,7 @@ export function forgetGroupReconciliation(groupId: string): void {
   );
   asked.delete(groupId);
   deferred.delete(groupId);
+  absorbedWhileNoSender.delete(groupId);
   cancelPeerWait(groupId);
   coverageStated.delete(groupId);
   electedFor.delete(groupId);
@@ -1742,6 +1816,7 @@ export function resetHistoryReconciliation(): void {
   asked.clear();
   raised.clear();
   deferred.clear();
+  absorbedWhileNoSender.clear();
   cancelPeerWaits();
   coverageStated.clear();
   electedFor.clear();

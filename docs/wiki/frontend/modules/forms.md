@@ -873,7 +873,7 @@ in `criteriaOptions.ts`, `FIRST_PROMO_YEAR` in `pricing/validate.ts` - because `
 refuses everywhere else.
 
 **A formation criterion names a formation a profile can carry** (2026-11-15). A cursus may only name
-the five of `SPACE_FORMATIONS` (D4: `Autre` is the one bucket for masters, doctorates and the rest),
+the formations of the grid (`formations` table, WP-D1b; D4: `Autre` is the one bucket for masters, doctorates and the rest),
 so any other string in a criterion - a question's `showIf`, the submit condition, a grid dimension -
 matches nobody for ever. `asFormationValues` (`pricing/validate.ts`) refuses it where it is written,
 `400 { code: 'AUDIENCE_FORMATION_UNKNOWN' }`, worded through Paraglide (`paymentRefusal.ts`). The
@@ -1315,8 +1315,8 @@ formulaire payant : retrouver qui a commandé").
 
 **Erasure and retention.** `submissions.guestEmail` is `kept` in `ACCOUNT_ERASURE_COVERAGE`: it is
 written only on rows with no account, so no account's erasure can reach it (the names are not
-account-shaped columns). They live as long as the answer - the submissions rule, which is still
-**none (OPEN)** in register row C8; a guest's own request is answered by hand, the row
+account-shaped columns). They live as long as the answer - the submissions rule: erased one year after
+the form closes ([forms-answer-retention](../../forms-answer-retention.md)); a guest's own request is answered by hand, the row
 anonymised rather than deleted ([data-subject-requests](../../compliance/data-subject-requests.md#a-guest-with-no-account-a-public-forms-answer-register-c8)).
 
 **Older clients (P3-4 of the review of #3096).** The export's word list gained `email` and `guest`
@@ -1551,11 +1551,11 @@ pickers filtering by them - promo and formation judged on ONE cursus entry toget
 The export writes "Promo", "Formation", "Statut", "Campus" in the client's words
 (`ExportLabels.identity`); a store build older than the account fields sends none and gets the
 columns in the default French words, logged `[LEGACY]`, never a refusal
-([legacy-compatibility](../../legacy-compatibility.md#removal-once-minclientversion-passes-the-release-carrying-the-account-fields---an-export-asked-without-identity-words-2026-11-16)).
+([legacy-compatibility](../../legacy-compatibility.md#the-sweep-of-2026-12-29-nothing-written-for-an-app-older-than-1124-stays-owner-2026-12-29)).
 An answer from a build older than `1.7.0` to a form that asks declared fields (it cannot draw them, and
 names its build on a submit through `X-Canari-Client-Version`) is taken without them and marked
 `notDeclared`, read "Non déclaré" by the organiser
-([legacy-compatibility](../../legacy-compatibility.md#removal-once-minclientversion-passes-170---an-answer-from-a-build-that-cannot-draw-the-declared-questions-2026-11-16)). Account
+([legacy-compatibility](../../legacy-compatibility.md#the-sweep-of-2026-12-29-nothing-written-for-an-app-older-than-1124-stays-owner-2026-12-29)). Account
 erasure clears a member's snapshot with the rest of the answer (`account-erasure.ts`).
 
 **Reversible choices taken without the owner (2026-11-16), each a one-line change:**
@@ -1576,7 +1576,7 @@ erasure clears a member's snapshot with the rest of the answer (`account-erasure
 **Rollout.** Migration 174 is additive (two columns, a constant default, no UPDATE - not held). An
 unpublished revision open when it runs is told once that the form changed since it ("Publier quand
 même"), as with 166: the fingerprint covers every column. An older editor's save is humoured
-([legacy-compatibility](../../legacy-compatibility.md#removal-once-minclientversion-passes-the-release-carrying-the-account-fields---a-form-editor-that-sends-guestfields-alone-2026-11-16)).
+([legacy-compatibility](../../legacy-compatibility.md#the-sweep-of-2026-12-29-nothing-written-for-an-app-older-than-1124-stays-owner-2026-12-29)).
 
 Tests: `forms.service.respondent-identity.spec.ts` (the rule; the member snapshot read from the
 account, a declared field from a member refused, nothing read when nothing is joined, a default form submitting with core-service down (names and campus from the shared table, core reached only for a cursus or a status); an anonymous
@@ -1641,7 +1641,7 @@ would be a separate decision.
    **When a draft's anonymity changes in a save that sends no `respondentFields`, none is stored** (`[]`): a
    named draft's cursus must not become a join on an anonymous form nobody ticked.
 4. **An older build is never joined** (`predatesAnonymousCursusJoin`, floor `1.7.3`,
-   [legacy-compatibility](../../legacy-compatibility.md#removal-once-minclientversion-passes-173---an-anonymous-form-that-reads-the-cursus-from-the-account-seen-by-a-build-that-cannot-announce-it-2026-11-21)):
+   [legacy-compatibility](../../legacy-compatibility.md#the-sweep-of-2026-12-29-nothing-written-for-an-app-older-than-1124-stays-owner-2026-12-29)):
    it cannot tell the member, so it is asked the cursus as before, and its editor's save turns the
    join into "asked" (the safe direction, never a silent leak). The fail-closed rule is the named
    form's: core-service down is a 503, an unknown account is joined empty and accused.
@@ -1657,7 +1657,7 @@ would be a separate decision.
    again. Without it an organiser ticking a box on a live form would join a member who never saw the
    notice. A build announcing nothing (older than `1.7.3`): on an anonymous form it is never joined; on a
    NAMED form it is joined as before, logged `[LEGACY]`
-   ([legacy-compatibility](../../legacy-compatibility.md#removal-once-minclientversion-passes-173---an-anonymous-form-that-reads-the-cursus-from-the-account-seen-by-a-build-that-cannot-announce-it-2026-11-21)).
+   ([legacy-compatibility](../../legacy-compatibility.md#the-sweep-of-2026-12-29-nothing-written-for-an-app-older-than-1124-stays-owner-2026-12-29)).
 7. **The Source of a cursus is never mixed silently** (review, 2026-11-21). Once any answer of an
    ANONYMOUS form carries a cursus read from the account, the responses list and the XLSX export add a
    **"Source"** column after "Formation" (`showsCursusSource`, `cursusSourceOf`), per row, "compte" or
@@ -1864,15 +1864,12 @@ name nobody. No new route, no migration, no version flag. A check that carries n
 at warn (`ownAnswersOf`); the page reads it as no answer of the caller's. The `GET :id/submission` fallback and its client reader were
 retired with the 1.12.0 floor ([legacy-compatibility](../../legacy-compatibility.md#entries-1120-retires-the-floor-raise-of-both-estates-2026-12-21)).
 
-**Anonymous forms: no copy of the answer on the device - owner decision, 2026-11-21.** A device
-copy written at submit (an account-scoped IndexedDB erased at sign-out) was built first and REMOVED
-before review: the owner chose to wait for the planned MLS conversation with oneself ("Attendre la
-discussion"), through which the answer will travel to the member's own devices, end-to-end encrypted,
-instead of living in one browser's storage. So today an anonymous answer, once sent, is shown back to
-nobody: the page says "already answered" from the registry's yes (`hasSubmitted`, a boolean that
-names no answer and no time), and the register and the privacy policy are unchanged (nothing new is
-kept anywhere). **The follow-up** is the backlog entry
-[the anonymous answer copy through the conversation with oneself](../../backlog.d/forms-payments-and-shop.md#p3---an-anonymous-forms-answer-copied-to-its-sender-through-the-conversation-with-oneself).
+**Anonymous forms: the copy travels through "Mes notes" (owner, 2026-11-21; built 2026-12-29).** The
+server serves no answer of an anonymous form (`myAnswers` is `[]`): it keeps no link between the account
+and the answer (principle 1), and the owner refused a copy living in one browser's storage. The page
+seals a copy into a device outbox at submit, the leader tab posts it into the member's own conversation
+with themselves, and the fill page reads it back: [an anonymous answer's copy](forms-anonymous-answer-copy.md).
+With no copy found the page still says "already answered" from the registry's yes (`hasSubmitted`).
 
 **What an older app shows.** Nothing changes for it: it never asks `answers=1`, and `GET
 :id/submission` and `GET :id/my-answers` answer as before - a pending-cash single answer and an

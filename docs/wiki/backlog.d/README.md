@@ -26,6 +26,7 @@ carrying the mechanism ([cicd](../cicd.md)).
   the rig, in a browser) opens its title with `Reading owed - ` (after its `P1 - `, `P2 - ` or `P3 - ` when it has one), says what is built and the reading
   that closes it, and targets the EARLIEST version. It also carries its triage (2026-12-11), three lines under `target:`: `reading-bucket: <C|D|E|G|H|I|T>`, `reading-when: <now|next-alpha>` and `reading-procedure: <what to do, and what PASS looks like>` (optional `reading-also:` and `reading-fixtures:`); `backlog-plan.test.mjs` fails without them and caps the count ([campaign](../readings-campaign-1-10-1.md)). The plan lists the readings as one checklist
   under [Readings owed](../plan.md#readings-owed).
+  **A reading may target a later version only with a deferral** (owner, 2026-12-27, "Autoriser un report motive"): one or more `deferred: YYYY-MM-DD <kind>: <why>` lines, `<kind>` being `hardware-absent`, `access-missing`, `owner-decision` or `waits-on-entry:<file>.md` (that entry must exist and target no later than the reading). The plan lists it under `### Readings deferred to this version` with its blocker; `plan.mjs --owed X` still counts only the readings targeting X, so the stable gate is unchanged.
 - **Links are relative to this directory** (`../cicd.md`, `../../../CHANGELOG.md`) - the file is read
   where it is, nothing moves it.
 
@@ -60,7 +61,7 @@ has the measurement and the options weighed.
   and a heading in `backlog.md` other than the frozen one
   (`.github/scripts/tests/backlog-legacy-headings.txt`, which only ever loses lines).
 - `.github/scripts/tests/backlog-plan.test.mjs` refuses a fragment with no target or an unknown one, a
-  reading planned after the earliest version, a rendered page that misses or doubles an entry, and a
+  reading planned after the earliest version with no checked `deferred:` line, a rendered page that misses or doubles an entry, and a
   `plan.md` that is tracked or not ignored.
 - `.github/scripts/tests/backlog-closed.test.mjs` refuses a title that announces its own closure.
 

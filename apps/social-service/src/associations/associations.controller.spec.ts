@@ -15,14 +15,13 @@ import { UserProfileService } from './user-profile.service';
 import {
   agendaSubscriptionToken,
   DailySightings,
-  signAgendaSelection,
   signEventIcs,
   withEventIcsSig,
 } from './agenda-signature';
 import { AGENDA_TOKEN_NOT_ALONE } from './directory-query';
 import { AssociationPermissionFlag } from './entities/association-member.entity';
 import { assertReviewerReachesAssociation } from './review-cohort-reach';
-import type { SpaceCampus, SpaceFormation } from '../spaces/space.entity';
+import { testGridService } from '../grid/grid.fixture';
 
 describe('AssociationsController cotisation config gating (D5)', () => {
   function makeController() {
@@ -57,7 +56,8 @@ describe('AssociationsController cotisation config gating (D5)', () => {
       followsService as FollowsService,
       userTagService as UserTagService,
       userProfileService as UserProfileService,
-      {} as never
+      {} as never,
+      testGridService()
     );
 
     return { controller, service, productsService };
@@ -186,7 +186,8 @@ describe('AssociationsController cotisation options capability', () => {
       {} as FollowsService,
       userTagService as unknown as UserTagService,
       {} as UserProfileService,
-      {} as never
+      {} as never,
+      testGridService()
     );
 
     const out = await controller.cotisationOptions('asso1', 'user1', undefined);
@@ -241,7 +242,8 @@ describe('AssociationsController response shape', () => {
       {} as FollowsService,
       {} as UserTagService,
       {} as UserProfileService,
-      {} as never
+      {} as never,
+      testGridService()
     );
   }
 
@@ -355,7 +357,8 @@ describe('AssociationsController payout account read', () => {
       {} as FollowsService,
       {} as UserTagService,
       {} as UserProfileService,
-      {} as never
+      {} as never,
+      testGridService()
     );
     return { controller, service };
   }
@@ -407,7 +410,8 @@ describe('AssociationsController directory scope (D37)', () => {
       {} as FollowsService,
       {} as UserTagService,
       {} as UserProfileService,
-      {} as never
+      {} as never,
+      testGridService()
     );
     return { controller, service };
   }
@@ -496,7 +500,8 @@ describe('AssociationsController delete tier', () => {
       {} as FollowsService,
       {} as UserTagService,
       {} as UserProfileService,
-      {} as never
+      {} as never,
+      testGridService()
     );
     return { controller, service };
   }
@@ -607,7 +612,8 @@ describe('AssociationsController calendar event writes', () => {
       {} as FollowsService,
       {} as UserTagService,
       {} as UserProfileService,
-      {} as never
+      {} as never,
+      testGridService()
     );
     return { controller, service };
   }
@@ -778,7 +784,8 @@ describe('AssociationsController event verdicts and deposits (WP6c step 2)', () 
       {} as FollowsService,
       {} as UserTagService,
       {} as UserProfileService,
-      {} as never
+      {} as never,
+      testGridService()
     );
     return { controller, service };
   }
@@ -788,8 +795,12 @@ describe('AssociationsController event verdicts and deposits (WP6c step 2)', () 
     await controller.validateCalendarEvent('bde1', undefined, 'asso1', 'ev1');
     await controller.rejectCalendarEvent('bde1', undefined, 'asso1', 'ev1', { reason: 'no' });
     expect(service.mayValidateEvent).toHaveBeenCalledWith('bde1', 'ev1');
-    expect(service.validateCalendarEvent).toHaveBeenCalledWith('asso1', 'ev1', 'bde1');
-    expect(service.rejectCalendarEvent).toHaveBeenCalledWith('asso1', 'ev1', 'bde1', 'no');
+    expect(service.validateCalendarEvent).toHaveBeenCalledWith('asso1', 'ev1', 'bde1', {
+      isGlobalAdmin: false,
+    });
+    expect(service.rejectCalendarEvent).toHaveBeenCalledWith('asso1', 'ev1', 'bde1', 'no', {
+      isGlobalAdmin: false,
+    });
   });
 
   it('refuses the BDE of another space, on both verdicts', async () => {
@@ -906,12 +917,11 @@ describe('AssociationsController feed.ics eventId and the signed selection', () 
       {} as FollowsService,
       {} as UserTagService,
       {} as UserProfileService,
-      {} as never
+      {} as never,
+      testGridService()
     );
   }
   const res = { setHeader: jest.fn() } as never;
-  const sigOf = (campus: SpaceCampus | null, formation: SpaceFormation | null = null) =>
-    signAgendaSelection({ campus, formation, associationId: null });
   const ics = (
     controller: AssociationsController,
     args: {
@@ -934,7 +944,7 @@ describe('AssociationsController feed.ics eventId and the signed selection', () 
       args.sig,
       args.token
     );
-  const json = (args: { campus?: string; formation?: string; userId?: string; sig?: string }) =>
+  const json = (args: { campus?: string; formation?: string; userId?: string }) =>
     makeController().aggregatedCalendarFeed(
       undefined,
       undefined,
@@ -943,78 +953,29 @@ describe('AssociationsController feed.ics eventId and the signed selection', () 
       args.userId,
       undefined,
       args.campus,
-      args.formation,
-      args.sig
+      args.formation
     );
 
-  it('answers a read with NO holder the events and no account; a signed-in reader keeps them', async () => {
-    const pair = { campus: 'gardanne', formation: 'ICM', sig: sigOf('gardanne', 'ICM') };
-    const anonymous = (await json(pair)) as Record<string, unknown>[];
-    expect(anonymous.map((e) => e.id)).toEqual(['ev1', 'ev2']);
-    for (const event of anonymous) {
-      expect(event).toMatchObject({ createdBy: null, validatedBy: null, rejectedBy: null });
-      expect(event.title).toEqual(expect.any(String));
-      expect(event.icsSig).toEqual(expect.any(String));
-    }
-    expect(JSON.stringify(anonymous)).not.toMatch(/proposer-|validator-/);
-
-    const signedIn = (await json({ ...pair, userId: 'reader' })) as Record<string, unknown>[];
-    expect(signedIn.map((e) => [e.createdBy, e.validatedBy])).toEqual([
-      ['proposer-1', 'validator-1'],
-      ['proposer-2', 'validator-2'],
-    ]);
-  });
-
-  it('hands a SIGNED selection to the feed, and refuses an unknown campus with a 400 (D40)', async () => {
-    const controller = makeController();
-    await ics(controller, { campus: 'gardanne', formation: 'ICM', sig: sigOf('gardanne', 'ICM') });
-    const service = (
-      controller as unknown as { service: { listAggregatedCalendarFeed: jest.Mock } }
-    ).service;
-    expect(service.listAggregatedCalendarFeed).toHaveBeenCalledWith(
-      undefined,
-      undefined,
-      undefined,
-      {
-        selection: { campus: 'gardanne', formation: 'ICM' },
-        // Not a one-event link: an anonymous read withholds a public-only event (2026-11-13).
-        signedEvent: false,
-        // The calendar app expands a series itself, from its RRULE: the export reads it raw.
-        occurrences: 'raw',
-      }
+  it('refuses an unknown campus with a 400 (D40)', async () => {
+    await expect(ics(makeController(), { campus: 'paris' })).rejects.toThrow(
+      'Unknown campus: paris'
     );
-    await expect(ics(controller, { campus: 'paris' })).rejects.toThrow('Unknown campus: paris');
   });
 
-  it('serves the whole window of a signed PAIR without an eventId', async () => {
-    const body = await ics(makeController(), {
-      campus: 'gardanne',
-      formation: 'ICM',
-      sig: sigOf('gardanne', 'ICM'),
-    });
-    expect(body).toContain('UID:ev1@canari');
-    expect(body).toContain('UID:ev2@canari');
-  });
-
-  it('answers a legacy link that is not a pair with a valid EMPTY calendar, and reads no feed (2026-11-14)', async () => {
+  it('refuses a former `sig` selection link, valid or not, with the 403 an unsigned one gets (2026-12-29)', async () => {
     for (const args of [
-      { campus: 'gardanne', sig: sigOf('gardanne') },
-      { formation: 'ICM', sig: sigOf(null, 'ICM') },
-      {
-        associationId: 'a1',
-        sig: signAgendaSelection({ campus: null, formation: null, associationId: 'a1' }),
-      },
+      { campus: 'gardanne', formation: 'ICM', sig: 'a-former-signature' },
+      { campus: 'gardanne', sig: 'x' },
+      { associationId: 'a1', sig: 'x' },
     ]) {
-      const controller = makeController();
-      const body = await ics(controller, args);
-      expect(body).toContain('BEGIN:VCALENDAR');
-      expect(body).not.toContain('BEGIN:VEVENT');
-      const service = (
-        controller as unknown as { service: { listAggregatedCalendarFeed: jest.Mock } }
-      ).service;
-      expect(service.listAggregatedCalendarFeed).not.toHaveBeenCalled();
+      await expect(ics(makeController(), args)).rejects.toMatchObject({
+        status: 403,
+        response: { code: 'AGENDA_SIGNATURE_REQUIRED' },
+      });
     }
-    await expect(json({ campus: 'gardanne', sig: sigOf('gardanne') })).resolves.toEqual([]);
+    await expect(json({ campus: 'gardanne', formation: 'ICM' })).rejects.toMatchObject({
+      response: { code: 'AGENDA_SIGNATURE_REQUIRED' },
+    });
   });
 
   it('REFUSES the bare public feed with a typed 400 (D40)', async () => {
@@ -1039,67 +1000,6 @@ describe('AssociationsController feed.ics eventId and the signed selection', () 
       await expect(json({ campus: 'gardanne' })).rejects.toMatchObject({
         response: { code: 'AGENDA_SIGNATURE_REQUIRED' },
       });
-    });
-
-    it('REFUSES a tampered signature', async () => {
-      const sig = sigOf('gardanne');
-      const flipped = `${sig.slice(0, -1)}${sig.endsWith('A') ? 'B' : 'A'}`;
-      await expect(
-        ics(makeController(), { campus: 'gardanne', sig: flipped })
-      ).rejects.toMatchObject({ status: 403, response: { code: 'AGENDA_SIGNATURE_INVALID' } });
-      await expect(
-        ics(makeController(), { campus: 'gardanne', sig: 'short' })
-      ).rejects.toMatchObject({ response: { code: 'AGENDA_SIGNATURE_INVALID' } });
-    });
-
-    it('REFUSES the signature of another selection: another campus, a widened or narrowed one', async () => {
-      const invalid = { response: { code: 'AGENDA_SIGNATURE_INVALID' } };
-      const c = makeController();
-      await expect(
-        ics(c, { campus: 'saint-etienne', sig: sigOf('gardanne') })
-      ).rejects.toMatchObject(invalid);
-      await expect(
-        ics(c, { campus: 'gardanne', formation: 'ICM', sig: sigOf('gardanne') })
-      ).rejects.toMatchObject(invalid);
-      await expect(
-        ics(c, { formation: 'ICM', sig: sigOf('gardanne', 'ICM') })
-      ).rejects.toMatchObject(invalid);
-      await expect(ics(c, { associationId: 'a1', sig: sigOf('gardanne') })).rejects.toMatchObject(
-        invalid
-      );
-    });
-
-    it('accepts an association signature for that association only', async () => {
-      const sig = signAgendaSelection({ campus: null, formation: null, associationId: 'a1' });
-      await expect(ics(makeController(), { associationId: 'a1', sig })).resolves.toContain(
-        'BEGIN:VCALENDAR'
-      );
-      await expect(ics(makeController(), { associationId: 'a2', sig })).rejects.toMatchObject({
-        response: { code: 'AGENDA_SIGNATURE_INVALID' },
-      });
-    });
-
-    it('refuses a signature made under another key (rotation ends every saved URL)', async () => {
-      const sig = sigOf('gardanne');
-      process.env.AGENDA_SIGNING_KEY = `${KEY}-rotated`;
-      try {
-        await expect(ics(makeController(), { campus: 'gardanne', sig })).rejects.toMatchObject({
-          response: { code: 'AGENDA_SIGNATURE_INVALID' },
-        });
-      } finally {
-        process.env.AGENDA_SIGNING_KEY = KEY;
-      }
-    });
-
-    it('fails CLOSED with a 503 when the key is unset', async () => {
-      delete process.env.AGENDA_SIGNING_KEY;
-      try {
-        await expect(ics(makeController(), { campus: 'gardanne', sig: 'x' })).rejects.toMatchObject(
-          { status: 503 }
-        );
-      } finally {
-        process.env.AGENDA_SIGNING_KEY = KEY;
-      }
     });
 
     it('grants the internal secret nothing: no anonymous read of the feed is unsigned (2026-11-02)', async () => {
@@ -1132,7 +1032,7 @@ describe('AssociationsController feed.ics eventId and the signed selection', () 
     });
 
     it('refuses an unsigned or wrongly signed link with a BODYLESS 403, and reads no feed', async () => {
-      for (const sig of [undefined, signEventIcs('ev1'), sigOf('gardanne')]) {
+      for (const sig of [undefined, signEventIcs('ev1'), 'a-former-selection-signature']) {
         const controller = makeController();
         const status = jest.fn();
         const body = await controller.aggregatedCalendarFeedIcs(
@@ -1165,43 +1065,6 @@ describe('AssociationsController feed.ics eventId and the signed selection', () 
       // An event's signature opens that event only, and is no selection's signature.
       expect(signEventIcs('ev1')).not.toBe(signEventIcs('ev2'));
     });
-  });
-});
-
-describe('AssociationsController POST calendar/feed-signature (2026-10-06)', () => {
-  it('is behind the sign-in guard', () => {
-    const guards = Reflect.getMetadata(
-      GUARDS_METADATA,
-      AssociationsController.prototype['signCalendarFeedSelection']
-    ) as unknown[] | undefined;
-    expect(guards).toContain(NginxAuthGuard);
-  });
-
-  it('asks the service to sign the parsed selection, and refuses an empty one with a 400', async () => {
-    const service = { signAgendaFeedSelection: jest.fn(() => Promise.resolve({ sig: 's' })) };
-    const controller = new AssociationsController(
-      service as unknown as AssociationsService,
-      {} as ProductsService,
-      {} as PartnershipsService,
-      {} as FollowsService,
-      {} as UserTagService,
-      {} as UserProfileService,
-      {} as never
-    );
-    await expect(
-      controller.signCalendarFeedSelection('u1', { campus: 'gardanne', formation: 'ICM' })
-    ).resolves.toEqual({ sig: 's' });
-    expect(service.signAgendaFeedSelection).toHaveBeenCalledWith(
-      'u1',
-      { campus: 'gardanne', formation: 'ICM' },
-      null
-    );
-    await expect(controller.signCalendarFeedSelection('u1', {})).rejects.toMatchObject({
-      response: { code: 'AGENDA_SELECTION_REQUIRED' },
-    });
-    await expect(controller.signCalendarFeedSelection('u1', { campus: 'paris' })).rejects.toThrow(
-      'Unknown campus: paris'
-    );
   });
 });
 
@@ -1255,7 +1118,8 @@ describe('AssociationsController - the subscription link is its holder (2026-11-
       {} as FollowsService,
       {} as UserTagService,
       {} as UserProfileService,
-      {} as never
+      {} as never,
+      testGridService()
     );
     return { controller, service };
   }
@@ -1327,16 +1191,11 @@ describe('AssociationsController - the subscription link is its holder (2026-11-
       const token = agendaSubscriptionToken(SUB);
       const forged = `${token.slice(0, -1)}${token.endsWith('A') ? 'B' : 'A'}`;
       const other = agendaSubscriptionToken('00000000-0000-4000-8000-00000000a002');
-      const selectionSig = signAgendaSelection({
-        campus: 'gardanne',
-        formation: null,
-        associationId: null,
-      });
       for (const [rowsHeld, candidate] of [
         [{}, token],
         [{ [SUB]: holder }, forged],
         [{ [SUB]: holder }, `${SUB}.${other.split('.')[1]}`],
-        [{ [SUB]: holder }, `${SUB}.${selectionSig}`],
+        [{ [SUB]: holder }, `${SUB}.not-a-valid-hmac`],
         [{ [SUB]: holder }, 'not-a-token'],
       ] as const) {
         const { controller, service } = makeController(rowsHeld);
@@ -1375,7 +1234,6 @@ describe('AssociationsController - the subscription link is its holder (2026-11-
     const { controller, service } = makeController({ [SUB]: holder });
     await expect(
       controller.aggregatedCalendarFeed(
-        undefined,
         undefined,
         undefined,
         undefined,
@@ -1475,25 +1333,6 @@ describe('AssociationsController - the subscription link is its holder (2026-11-
     );
   });
 
-  it('logs each legacy LINK once per process and day, with its shape and an 8-hex name', async () => {
-    const warn = jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
-    try {
-      const { controller } = makeController();
-      const assoc = signAgendaSelection({ campus: null, formation: null, associationId: ASSO });
-      for (let poll = 0; poll < 3; poll += 1) {
-        await ics(controller, response(), { associationId: ASSO, sig: assoc });
-      }
-      const legacy = warn.mock.calls
-        .map((c) => String(c[0]))
-        .filter((l) => l.includes('[AGENDA_LEGACY_LINK]'));
-      expect(legacy).toHaveLength(1);
-      expect(legacy[0]).toMatch(/^\[AGENDA_LEGACY_LINK\] shape=association link=[0-9a-f]{8}$/);
-      expect(legacy[0]).not.toContain(assoc);
-    } finally {
-      warn.mockRestore();
-    }
-  });
-
   it('DailySightings: once per link per day, again the next day', () => {
     const seen = new DailySightings();
     expect(seen.firstToday('abcd1234|pair', '2026-11-14')).toBe(true);
@@ -1515,7 +1354,8 @@ describe('AssociationsController POST products/:productId/checkout - the free am
       {} as FollowsService,
       {} as UserTagService,
       {} as UserProfileService,
-      {} as never
+      {} as never,
+      testGridService()
     );
     const warn = jest.spyOn((controller as any).logger, 'warn').mockImplementation(() => undefined);
     return { controller, productsService, warn };
@@ -1589,7 +1429,8 @@ describe('AssociationsController.listMembers and the review cohort', () => {
       {} as FollowsService,
       {} as UserTagService,
       {} as UserProfileService,
-      {} as never
+      {} as never,
+      testGridService()
     );
     return { controller, service };
   }
@@ -1643,6 +1484,7 @@ describe('AssociationsController member writes read the BDE tier apart from the 
       {} as FollowsService,
       {} as UserTagService,
       {} as UserProfileService,
+      {} as never,
       {} as never
     );
     return { controller, service };

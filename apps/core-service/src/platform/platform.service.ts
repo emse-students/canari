@@ -14,7 +14,6 @@ import {
   PlatformConfig,
   type CallRelay,
   type CallsMode,
-  type GroupCallsMode,
   type LivesMode,
   type MailMode,
 } from './entities/platform-config.entity';
@@ -60,7 +59,6 @@ export type PlatformConfigPublic = {
   callsMode: CallsMode;
   livesMode: LivesMode;
   mailMode: MailMode;
-  groupCallsMode: GroupCallsMode;
   callRelay: CallRelay;
   mediaMaxMb: number;
 } & RetentionDays;
@@ -114,7 +112,6 @@ const DEFAULT_ROW: PlatformConfig = {
   checkpointSkipMode: 'on',
   callAnswerUnlockMode: 'on',
   mailMode: 'off',
-  groupCallsMode: 'off',
   callRelay: 'none',
   mediaMaxMb: MEDIA_MAX_MB.default,
   lydiaContractAnniversary: null,
@@ -339,14 +336,6 @@ export class PlatformService implements OnModuleInit {
       }
       changes.mailMode = dto.mailMode;
     }
-    if (dto.groupCallsMode !== undefined) {
-      // Whether a group conversation may start a call - a peer-to-peer mesh that shows members'
-      // network addresses to each other - so who moved it, and when, is a warn line like callsMode's.
-      if (dto.groupCallsMode !== row.groupCallsMode) {
-        this.logger.warn(`groupCallsMode ${row.groupCallsMode} -> ${dto.groupCallsMode} by=${by}`);
-      }
-      changes.groupCallsMode = dto.groupCallsMode;
-    }
     if (dto.callRelay !== undefined) {
       // Which relay carries a group call - with `call-service`, every group call's media crosses our
       // server (encrypted end to end) - so who moved it, and when, is a warn line like callsMode's.
@@ -412,7 +401,7 @@ export class PlatformService implements OnModuleInit {
     this.configInFlight = null;
     const saved = await this.repo.findOneOrFail({ where: { id: 1 } });
     this.logger.debug(
-      `Platform config updated fields=${Object.keys(changes).join(',') || 'none'} maintenance=${saved.maintenanceEnabled} minClient=${saved.minClientVersion} paymentProvider=${saved.paymentProvider} callsMode=${saved.callsMode} livesMode=${saved.livesMode} mailMode=${saved.mailMode} groupCallsMode=${saved.groupCallsMode} callRelay=${saved.callRelay} mediaMaxMb=${saved.mediaMaxMb} retention=${RETENTION_SETTINGS.map((setting) => `${setting.key}:${saved[setting.key]}`).join(',')}`
+      `Platform config updated fields=${Object.keys(changes).join(',') || 'none'} maintenance=${saved.maintenanceEnabled} minClient=${saved.minClientVersion} paymentProvider=${saved.paymentProvider} callsMode=${saved.callsMode} livesMode=${saved.livesMode} mailMode=${saved.mailMode} callRelay=${saved.callRelay} mediaMaxMb=${saved.mediaMaxMb} retention=${RETENTION_SETTINGS.map((setting) => `${setting.key}:${saved[setting.key]}`).join(',')}`
     );
     // Media-service HOLDS the durations it stamps (it has no database): told after the save, it
     // re-reads them. Best-effort and logged; the save stands either way.
@@ -560,12 +549,14 @@ function toPublic(row: PlatformConfig): PlatformConfigPublic {
     callsMode: row.callsMode,
     livesMode: row.livesMode,
     mailMode: row.mailMode,
-    groupCallsMode: row.groupCallsMode,
     callRelay: row.callRelay,
     mediaMaxMb: row.mediaMaxMb,
     retentionReelDays: row.retentionReelDays,
     retentionLiveReplayDays: row.retentionLiveReplayDays,
     retentionChatReelDays: row.retentionChatReelDays,
     retentionIdleFileDays: row.retentionIdleFileDays,
+    retentionChannelMessageDays: row.retentionChannelMessageDays,
+    retentionChannelTombstoneDays: row.retentionChannelTombstoneDays,
+    retentionNotificationDays: row.retentionNotificationDays,
   };
 }

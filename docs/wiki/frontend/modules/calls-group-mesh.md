@@ -53,11 +53,13 @@ derives the same N keys; each device encrypts with its own and holds one receive
 
 ## The server half (switch `group_calls_mode`)
 
-- **`platform_config.group_calls_mode`** (`off` | `mesh`, core-service migration 022, `/admin/platform`, published
-  by `GET /api/version` as `calls.groupMode`; `off` default, dev seeds `mesh`), read by chat-delivery at
-  `initiate`, never cached (`utils/group-calls-mode.ts`): a conversation of more than two admitted members is a
-  group call, refused `403 GROUP_CALLS_DISABLED` while off. `calls_mode = off` still closes every call first.
-  `groupCallsModesAgree.test.ts` holds the copies together.
+- **Always open since 2026-12-27.** The switch `platform_config.group_calls_mode` (`off` | `mesh`, core migration 022)
+  was `mesh` in production from 2026-12-14 and was removed after four stables: a conversation of more than two admitted
+  members is a group call on the mesh (`resolveGroupCallPath`, `utils/group-call-version.ts` for the caps and versions),
+  `calls_mode = off` still closes every call first. `GET /api/version` publishes `calls.groupMode` as the constant `mesh`
+  for older clients ([legacy](../../legacy-compatibility.md#entries-1124-retires-the-floor-raise-of-both-estates-2026-12-29)),
+  `403 GROUP_CALLS_DISABLED` is no longer raised (the code stays in the refusal contract for old servers), and the dead column
+  waits for [its held drop](../../backlog.d/drop-group-calls-mode-column.md).
 - **The seat cap is signed into the room token.** `initiate` takes `video`; a group call's binding holds
   `maxSeats` (4 audio, 3 video) and every token of that room carries `max_seats`, enforced by call-service
   ([the mesh](../../services/call-service-p2p.md#the-mesh)). The kind is fixed at `initiate` and bound with the cap:
@@ -88,7 +90,7 @@ derives the same N keys; each device encrypts with its own and holds one receive
 
 ## The client half
 
-Start controls of a GROUP conversation show only when `serverGroupCallsMode() === 'mesh'` and calls are open
+Start controls of a GROUP conversation show whenever calls are open
 (`groupCallsAvailable`, `groupCallVideoAvailable`, `utils/callsAvailability.ts`).
 
 - **One service, one leg per other participant.** Everything that belonged to "the" peer connection (perfect

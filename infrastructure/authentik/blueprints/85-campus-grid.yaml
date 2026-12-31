@@ -1,0 +1,166 @@
+# THE CAMPUS AND FORMATION GRID, PUBLISHED INTO MICONNECT (WP-D1b, owner 2026-12-24: "Canari pousse la
+# grille dans MiConnect"; docs/wiki/spaces-and-audiences-reform.md, WP-D1b).
+#
+# Canari holds the grid (campuses, formations, the couples between them: the platform settings). MiConnect's
+# enrolment must offer ONLY attached couples and must never make a call to Canari: if Canari is down, nobody
+# could sign up to Canari, Sky, MiGallery, Le Cercle or the wiki. So Canari WRITES the grid here, and the
+# three expressions of 20-enrollment.yaml (the campus choices, the formation choices of the chosen campus, and
+# the refusal of a couple that is not attached) READ it from authentik's own database.
+#
+# THE OBJECT: the group `canari-campus-grid`, whose `attributes.grid` is the document. It is a blueprint
+# object, so a MiConnect rebuilt from these files has the group again (empty: the enrolment then says the
+# campuses are unavailable, and logs at error, until Canari publishes - at its start-up and on the next admin
+# change). THE BLUEPRINT DECLARES NO `attributes`: the applier compares and rewrites only what an entry names,
+# so a release never blanks the grid and the daily drift check reads the stored copy untouched.
+#
+# THE ONE WRITE PATH: the flow `miconnect-grid-write`, the editor account's second flow (the first is
+# 80-profile-editor.yaml's `miconnect-profile-write`; the role gains NO permission). core-service POSTs one
+# prompt (`grid`, a JSON document of at most 16 KiB) with the editor token and the validation policy writes
+# it, under the group's row lock, if and only if:
+#   - the caller is the editor account (the flow's group binding, and the policy again);
+#   - the document is EXACTLY `{campuses: [{slug, label}], formations: [{slug, label, campuses: [slug]}]}`
+#     (no other key anywhere: a payload that grows a field is refused here and caught by the parity test),
+#     with unique slugs, at least one campus and one formation, every attached campus a campus of the
+#     document, labels of 1 to 64 characters with no control character.
+# Anything else is refused, nothing written, with a stable code (`refused:<code>: <reason>`, typed by
+# core-service) and logged at warning with `[GRID_WRITE]`. Every write is logged at info.
+# test-profile-editor.py proves each refusal by USING the token; editor-reach.py reports any other write.
+version: 1
+metadata:
+  name: miconnect-campus-grid
+  labels:
+    blueprints.goauthentik.io/instantiate: "false"
+entries:
+  - model: authentik_core.group
+    identifiers:
+      name: "canari-campus-grid"
+    attrs:
+      is_superuser: false
+  - model: authentik_stages_prompt.prompt
+    identifiers:
+      name: "miconnect-grid-write-prompt-grid"
+    attrs:
+      field_key: "grid"
+      label: "grid"
+      type: "text_area"
+      required: true
+      order: 0
+  # A validation policy that WRITES, as `miconnect-profile-write`: the check and the write are one transaction
+  # under the group's row lock. It runs in the request's process (a lone policy outside a daemon).
+  - model: authentik_policies_expression.expressionpolicy
+    identifiers:
+      name: "miconnect-grid-write"
+    attrs:
+      execution_logging: false
+      expression: |-
+        import json
+        import re
+
+        from django.db import transaction
+
+        from authentik.core.models import Group
+
+        EDITOR = "miconnect-canari-editor"
+        GROUP = "canari-campus-grid"
+        # The UTF-8 size of the document: a grid of a dozen couples is under 2 KiB.
+        GRID_MAX = 16384
+        LABEL_MAX = 64
+        # A slug as Canari's grid stores it (apps/social-service/src/grid/grid.service.ts, SLUG).
+        SLUG = re.compile(r"^[A-Za-z][A-Za-z0-9-]*$")
+        # A control character: C0, DEL, C1 and the two Unicode line separators (as miconnect-profile-write).
+        is_control = lambda c: ord(c) < 0x20 or 0x7F <= ord(c) <= 0x9F or ord(c) in (0x2028, 0x2029)
+
+        # A refusal carries a STABLE CODE, `refused:<code>: <reason>`, which core-service types
+        # (miconnect-editor.client.ts, WRITE_REFUSALS): never a message to branch on.
+        def refuse(code, reason):
+            ak_logger.warning("[GRID_WRITE] refused, nothing written", code=code, reason=reason)
+            ak_message(f"refused:{code}: {reason}")
+            return False
+
+        def no_constant(name):
+            raise ValueError(f"{name} is not JSON")
+
+        def named(item, extra):
+            # An object with EXACTLY slug, label (and `extra`), the slug and the label well formed.
+            if not isinstance(item, dict) or set(item) != {"slug", "label"} | set(extra):
+                return False
+            if not isinstance(item["slug"], str) or not SLUG.match(item["slug"]):
+                return False
+            label = item["label"]
+            return isinstance(label, str) and 0 < len(label) <= LABEL_MAX and label == label.strip() and not any(is_control(c) for c in label)
+
+        caller = request.user
+        if caller is None or caller.username != EDITOR or caller.type != "service_account":
+            return refuse("not_editor", "the caller is not the profile editor")
+        prompt = request.context.get("prompt_data") or {}
+        raw = str(prompt.get("grid") or "")
+        if len(raw.encode("utf-8")) > GRID_MAX:
+            return refuse("malformed", f"grid is longer than {GRID_MAX} bytes")
+        try:
+            grid = json.loads(raw, parse_constant=no_constant)
+        except (ValueError, RecursionError):
+            return refuse("malformed", "grid is not JSON")
+        if not isinstance(grid, dict) or set(grid) != {"campuses", "formations"}:
+            return refuse("malformed", "grid is not exactly {campuses, formations}")
+        campuses, formations = grid["campuses"], grid["formations"]
+        if not isinstance(campuses, list) or not isinstance(formations, list) or not campuses or not formations:
+            return refuse("malformed", "grid holds no campus or no formation")
+        if not all(named(c, ()) for c in campuses):
+            return refuse("malformed", "a campus is not exactly {slug, label}")
+        campus_slugs = [c["slug"] for c in campuses]
+        if len(set(campus_slugs)) != len(campus_slugs):
+            return refuse("malformed", "two campuses share a slug")
+        if not all(named(f, ("campuses",)) for f in formations):
+            return refuse("malformed", "a formation is not exactly {slug, label, campuses}")
+        formation_slugs = [f["slug"] for f in formations]
+        if len(set(formation_slugs)) != len(formation_slugs):
+            return refuse("malformed", "two formations share a slug")
+        for f in formations:
+            attached = f["campuses"]
+            if not isinstance(attached, list) or not all(isinstance(a, str) and a in campus_slugs for a in attached) or len(set(attached)) != len(attached):
+                return refuse("malformed", f"formation {f['slug']} is attached to something that is not a campus of the grid")
+        with transaction.atomic():
+            groups = list(Group.objects.select_for_update().filter(name=GROUP))
+            if len(groups) != 1:
+                return refuse("no_account", f"{len(groups)} group(s) named {GROUP}")
+            group = groups[0]
+            stored = dict(group.attributes or {})
+            stored["grid"] = grid
+            group.attributes = stored
+            group.save(update_fields=["attributes"])
+        ak_logger.info("[GRID_WRITE] written", campuses=len(campuses), formations=len(formations))
+        return True
+  - model: authentik_stages_prompt.promptstage
+    identifiers:
+      name: "miconnect-grid-write"
+    attrs:
+      fields:
+        - !Find [authentik_stages_prompt.prompt, [name, "miconnect-grid-write-prompt-grid"]]
+      validation_policies:
+        - !Find [authentik_policies_expression.expressionpolicy, [name, "miconnect-grid-write"]]
+  - model: authentik_flows.flow
+    identifiers:
+      slug: "miconnect-grid-write"
+    attrs:
+      name: "miconnect-grid-write"
+      title: "Canari - campus grid write"
+      designation: "stage_configuration"
+      authentication: "require_authenticated"
+      # A refusal of the caller is an answer (`ak-stage-access-denied`), never a redirect elsewhere.
+      denied_action: "message"
+      # Every binding must pass - the one group binding below today, and any added tomorrow.
+      policy_engine_mode: "all"
+  # Only the editors' group may plan it: anyone else meets the access-denied stage before any prompt.
+  - model: authentik_policies.policybinding
+    identifiers:
+      target: !Find [authentik_policies.policybindingmodel, [flow__slug, "miconnect-grid-write"]]
+      group: !Find [authentik_core.group, [name, "miconnect-profile-editors"]]
+      order: 0
+  - model: authentik_flows.flowstagebinding
+    identifiers:
+      target: !Find [authentik_flows.flow, [slug, "miconnect-grid-write"]]
+      stage: !Find [authentik_stages_prompt.promptstage, [name, "miconnect-grid-write"]]
+      order: 10
+    attrs:
+      evaluate_on_plan: true
+      re_evaluate_policies: false

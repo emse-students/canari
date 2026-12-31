@@ -68,6 +68,17 @@ export class SetNameHiddenDto {
   hidden: unknown;
 }
 
+/** Body of `POST /canaquiz/games/:id/ideas/:ideaId` (the host's group step). */
+export class EditIdeaDto {
+  /** The group to move the idea to (an existing group id), or null for a group of its own. */
+  @IsOptional()
+  groupId?: unknown;
+
+  /** True hides the idea from the vote and the results; false shows it again. */
+  @IsOptional()
+  hidden?: unknown;
+}
+
 /** Body of `POST /canaquiz/games/:id/answers/hide-text`. */
 export class HideTypedTextDto {
   @IsDefined()

@@ -1,4 +1,10 @@
 import { Log } from '$lib/utils/Log';
+import {
+  kindToParts,
+  readingFromParts,
+  type ConversationKindReading,
+  type ConversationKindSpec,
+} from '$lib/mls-client/conversationKind';
 import type { MlsPageWorkers } from '$lib/mls-client/mlsInlineWorkers';
 import type { MlsServiceEnvironment } from '$lib/mls-client/mlsServiceEnvironment';
 import type { GraineSignatureEngine } from '$lib/crypto/graineV2';
@@ -447,7 +453,7 @@ export class WebMlsService extends BaseMlsService {
    * `open.onAbandon`, so a pause settles this open at once instead of leaving it to the deadline.
    */
   protected override async openGatewaySocket(open: GatewaySocketOpen): Promise<void> {
-    const { deviceId, token, ticket } = open;
+    const { deviceId, ticket } = open;
     this.clearHeartbeat();
     // Close existing socket before creating a new one
     if (this.ws) {
@@ -507,12 +513,17 @@ export class WebMlsService extends BaseMlsService {
       });
     }
 
-    // Same-origin cookie often works; passing JWT in the query matches Tauri and
-    // fixes upgrades where `canari_ws_token` is not forwarded (proxies, ITP).
+    // The single-use ticket carries the credential; with none the same-origin cookie does. The access
+    // token is never put in the URL.
     const wsUrl = this.baseUrl.replace(/^https?:/, (match) =>
       match === 'https:' ? 'wss:' : 'ws:'
     );
-    const { url: fullWsUrl, redacted: logUrl } = gatewaySocketUrl(wsUrl, deviceId, token, ticket);
+    const { url: fullWsUrl, redacted: logUrl } = gatewaySocketUrl(
+      wsUrl,
+      deviceId,
+      undefined,
+      ticket
+    );
 
     return new Promise((resolve, reject) => {
       console.log(`[WS] Opening connection → ${logUrl}`);
@@ -1067,8 +1078,23 @@ export class WebMlsService extends BaseMlsService {
   }
 
   /** WASM client wrapper - calls `this.client.create_group` to create a new local MLS group. */
-  protected async createGroupImpl(groupId: string): Promise<void> {
-    this.client.create_group(groupId);
+  protected async createGroupImpl(groupId: string, kind?: ConversationKindSpec): Promise<void> {
+    if (kind) this.client.create_group_of_kind(groupId, kindToParts(kind));
+    else this.client.create_group(groupId);
+  }
+
+  /** WASM client wrapper - releases the held kind of a conversation that ended for good. */
+  async releaseHeldKind(groupId: string): Promise<void> {
+    if (!this.client)
+      throw new Error(`[MLS] WASM client not ready - cannot release ${groupId}'s held kind`);
+    this.client.release_held_kind(groupId);
+  }
+
+  /** WASM client wrapper - the marker the group's signed context carries. */
+  async getConversationKind(groupId: string): Promise<ConversationKindReading> {
+    if (!this.client)
+      throw new Error(`[MLS] WASM client not ready - cannot read ${groupId}'s conversation kind`);
+    return readingFromParts(this.client.get_conversation_kind(groupId) as string[]);
   }
 
   /**

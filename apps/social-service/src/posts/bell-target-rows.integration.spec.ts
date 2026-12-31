@@ -25,6 +25,10 @@
  * `test-social-integration` sets it. Everything happens in a throwaway schema, dropped at the end.
  */
 // FIRST: the review cohort the import-time fragments of reader-spaces are built with.
+import {
+  eventDecisionSeedTriggerDdl,
+  eventSliceTablesDdl,
+} from '../spaces/event-slices.it-fixture';
 import '../spaces/review-cohort.it-fixture';
 import { readFileSync } from 'fs';
 import { join } from 'path';
@@ -140,6 +144,9 @@ maybe('bell rows bound to something other than a post (PostgreSQL)', () => {
       await q(migration(file));
     }
     await createBellTargetTables(q);
+    // The per-slice agenda tables, and the seeding trigger that decides what a bare `status` write meant (WP-E).
+    await q(eventSliceTablesDdl());
+    await q(eventDecisionSeedTriggerDdl());
 
     for (const [aid, name] of [
       [O, 'O'],
@@ -566,6 +573,9 @@ maybe('bell rows bound to something other than a post (PostgreSQL)', () => {
     const servedTo180 = async (reader: string) =>
       (await bell.getNotifications(reader, 50, '1.8.0')).map((n) => n.type);
     const ASKED = '2026-11-21T09:30:00.000Z';
+    // Fixed stamps, never now(): a "Garder ouvert" read against the clock made LATER (below) an earlier
+    // question once the wall clock passed it (2026-12-30).
+    const KEPT = '2026-11-25T09:30:00.000Z';
     // The test before this one took MANAGE_FORMS from `fm`: give it back, and take it again at the end.
     await setFlags(O, 'fm', F.MANAGE_FORMS);
     // The rows name the question they were written for (`meta.askedAt`). The form's creator `fo`
@@ -588,7 +598,7 @@ maybe('bell rows bound to something other than a post (PostgreSQL)', () => {
     expect(await servedTo180('fm')).toEqual(['form_stale_open']);
 
     // "Garder ouvert" answers it for everybody; a later question (a new stamp) puts back ITS row only.
-    await q(`UPDATE forms SET "staleKeptAt" = now() WHERE id = $1`, [FORM]);
+    await q(`UPDATE forms SET "staleKeptAt" = $2::timestamptz WHERE id = $1`, [FORM, KEPT]);
     expect(await servedTo180('fm')).toEqual([]);
     const LATER = '2026-12-30T09:30:00.000Z';
     await q(`UPDATE forms SET "staleAskedAt" = $2::timestamptz WHERE id = $1`, [FORM, LATER]);

@@ -122,6 +122,12 @@ import {
 import { isTransportFailure } from '$lib/utils/transportFailure';
 import { communityLedgerKey, createListingLedger } from '$lib/utils/chat/listingLedger';
 import { forgetCommunityGraine } from '$lib/utils/graine/forget';
+import {
+  settleOwedCommunityForgets,
+  snapshotOwedForgets,
+  type OwedSnapshots,
+} from '$lib/utils/graine/forget';
+import { dropForgetsOwedForHeld, forgetsOwed } from '$lib/utils/graine/forgetOwed';
 import { sealCommunityState, sealSalonState } from '$lib/utils/graine/stateGestures';
 import { rawChannelId } from '$lib/utils/graine/runtime';
 import { admitInvitedMember } from '$lib/utils/graine/admitNewcomer';
@@ -471,8 +477,20 @@ export function useChannelWorkspaces() {
     const epochAtRequest = ledger.tick;
     const landingAtRequest = notifNav.landing;
     const railOrderAtRequest = railOrderEpoch;
+    // What the owed purges may delete is fixed HERE, before the question goes out: anything that
+    // reaches this device after it is outside the snapshot and survives the purge.
+    // Awaited only when something is owed, so a listing with no debt issues its request in the same
+    // turn as before.
+    const owedSnapshot =
+      forgetsOwed(currentUserId() ?? '').length === 0
+        ? null
+        : await snapshotOwedForgets().catch((e: unknown) => {
+            console.error(`[GRAINE] the owed-purge snapshot threw: ${String(e)}`);
+            return null;
+          });
     const backendWorkspaces = await service.listUserWorkspaces();
     assertListingSession(session, 'the community rows');
+    settleOwedForgetsAgainst(ctx, backendWorkspaces, epochAtRequest, owedSnapshot);
     const validChannelConversationIds: string[] = [];
     const validWorkspaceSlugs = new SvelteSet<string>();
 
@@ -1304,6 +1322,34 @@ export function useChannelWorkspaces() {
    * The sidebar id a community DTO is drawn under: its slug, else one derived from its id, else
    * `null` when it carries neither (and is then drawn under a random id nothing else can name).
    */
+  /**
+   * The owed Graine purges (G-E10) against one authoritative listing, the only moment the device
+   * knows which communities the server holds. A community removed on this device AFTER the request
+   * went out is not counted as held (the answer predates the removal, so it must not drop the debt
+   * the removal just wrote); the rest are the held set. Held communities have their debt dropped,
+   * then the remaining debts are settled serially against that same answer. Never awaited by the
+   * listing: a purge checkpoints, and a failure keeps its debt and logs.
+   */
+  function settleOwedForgetsAgainst(
+    ctx: ChannelWorkspaceContext,
+    listing: WorkspaceDto[],
+    epochAtRequest: number,
+    snapshot: OwedSnapshots | null
+  ): void {
+    const owner = currentUserId() ?? '';
+    if (!owner) return;
+    const heldIds: string[] = [];
+    for (const workspace of listing) {
+      const slug = workspaceSlugOf(workspace);
+      if (slug !== null && removedSinceRequest(ctx, 'community', slug, epochAtRequest)) continue;
+      heldIds.push(String(workspace.id ?? workspace._id));
+    }
+    dropForgetsOwedForHeld(owner, heldIds);
+    settleOwedCommunityForgets(async () => heldIds, snapshot).catch((e: unknown) => {
+      console.error(`[GRAINE] settling the owed community purges threw: ${String(e)}`);
+    });
+  }
+
   function workspaceSlugOf(workspace: WorkspaceDto): string | null {
     const workspaceId = workspace.id ?? workspace._id;
     return (
@@ -1335,14 +1381,14 @@ export function useChannelWorkspaces() {
         existing.id = workspaceSlug;
       }
       existing.workspaceDbId = workspaceId;
-      existing.name = workspace.name;
+      // A FIELD HEARD LIVE AFTER THE LISTING WAS ASKED IS NEWER THAN THE LISTING'S ROW (a role change,
+      // a cover or history change, a rename): the answer predates it, so that field keeps the live value.
+      const heardAfter = (field: string) =>
+        askedAt !== undefined && ledger.fieldHeardSince(workspaceId, field, askedAt);
+      if (!heardAfter('name')) existing.name = workspace.name;
       if (!existing.avatarUserId) {
         existing.avatarUserId = workspace.name || workspaceSlug;
       }
-      // A FIELD HEARD LIVE AFTER THE LISTING WAS ASKED IS NEWER THAN THE LISTING'S ROW (a role change,
-      // a cover or history change): the answer predates it, so that field keeps the live value.
-      const heardAfter = (field: string) =>
-        askedAt !== undefined && ledger.fieldHeardSince(workspaceId, field, askedAt);
       if (workspace.imageMediaId !== undefined && !heardAfter('imageMediaId'))
         existing.imageMediaId = workspace.imageMediaId;
       if (workspace.viewerCanManage !== undefined && !heardAfter('viewerCanManage'))
@@ -1376,6 +1422,7 @@ export function useChannelWorkspaces() {
           : adoptHistoryVisibility(workspaceId, workspace.historyVisibility),
       channels: [],
     };
+    dropForgetsOwedForHeld(currentUserId() ?? '', [workspaceId]);
     channelWorkspaces = [...channelWorkspaces, created];
     return created;
   }
@@ -1522,6 +1569,7 @@ export function useChannelWorkspaces() {
       imageMediaId: event.imageMediaId ?? null,
       channels: [],
     };
+    dropForgetsOwedForHeld(currentUserId() ?? '', workspaceId ? [workspaceId] : []);
     channelWorkspaces = [...channelWorkspaces, created];
     // A COMMUNITY HEARD OF LIVE while a listing is in flight is absent from its answer; this is what
     // stops that listing from deleting the placeholder before the join's own listing names it.
@@ -2720,7 +2768,11 @@ export function useChannelWorkspaces() {
    * the only thing here that is key material, and a device keeping them for a community it can no
    * longer list is residue nothing else would ever come back for.
    */
-  async function purgeWorkspaceLocally(workspaceDbId: string, ctx: WorkspacePurgeContext) {
+  async function purgeWorkspaceLocally(
+    workspaceDbId: string,
+    ctx: WorkspacePurgeContext,
+    owner: string | null = currentUserId() ?? null
+  ) {
     // DATED GONE BEFORE THE FIRST AWAIT, the community and every salon on its rail: a listing in
     // flight answers from before this removal, and would otherwise draw all of it back.
     const doomed = channelWorkspaces.find((ws) => ws.workspaceDbId === workspaceDbId);
@@ -2728,7 +2780,7 @@ export function useChannelWorkspaces() {
       ledger.gone(communityLedgerKey(doomed.id));
       for (const ch of doomed.channels) ledger.gone(ch.id);
     }
-    await forgetCommunityGraine(workspaceDbId);
+    await forgetCommunityGraine(workspaceDbId, owner);
     const workspace = channelWorkspaces.find((ws) => ws.workspaceDbId === workspaceDbId);
     if (workspace) {
       for (const ch of workspace.channels) {
@@ -2751,9 +2803,12 @@ export function useChannelWorkspaces() {
   /** Removes the current user from a workspace, purges all of its channels from conversations and the sidebar, then deselects if the active channel was in that workspace. */
   async function leaveCurrentWorkspace(workspaceDbId: string, ctx: ChannelWorkspaceContext) {
     if (!workspaceDbId) return;
+    // The account that decides this, read BEFORE the first await: a sign-out or switch during the
+    // request must not hand the purge to another account's runtime.
+    const owner = currentUserId() ?? null;
     try {
       await service.leaveWorkspace(workspaceDbId);
-      await purgeWorkspaceLocally(workspaceDbId, ctx);
+      await purgeWorkspaceLocally(workspaceDbId, ctx, owner);
       ctx.log('You have left the community.');
     } catch (error) {
       ctx.log(toUiActionError(m.channel_action_community_leave(), error));
@@ -2774,9 +2829,10 @@ export function useChannelWorkspaces() {
     ctx: ChannelWorkspaceContext
   ) {
     if (!workspaceDbId) return;
+    const owner = currentUserId() ?? null;
     try {
       await service.deleteWorkspace(workspaceDbId, confirmationName);
-      await purgeWorkspaceLocally(workspaceDbId, ctx);
+      await purgeWorkspaceLocally(workspaceDbId, ctx, owner);
       ctx.log('Community deleted.');
     } catch (error) {
       ctx.log(toUiActionError(m.channel_action_community_delete(), error));
@@ -3140,12 +3196,13 @@ export function useChannelWorkspaces() {
       const owner = channelWorkspaces.find((ws) =>
         ws.channels.some((ch) => ch.id === channelConversationId)
       );
-      // Sealed against the revision, and with the name, THIS rename produced (the server's answer).
+      // Sealed against the revision THIS rename produced (the server's answer), with the name the
+      // administrator typed (as creation does), never the one the server echoed back.
       if (owner?.workspaceDbId && typeof renamed?.plainRev === 'number') {
         sealSalonState(
           owner.workspaceDbId,
           rawChannelId(channelConversationId),
-          renamed.name,
+          trimmed,
           renamed.plainRev
         );
       } else {
@@ -3188,6 +3245,33 @@ export function useChannelWorkspaces() {
     } catch (error) {
       ctx.log(toUiActionError(m.channel_action_channel_delete(), error));
     }
+  }
+
+  /**
+   * Renames a community (its administrators; owner, 2026-12-30), then seals the new name. The server
+   * moves the name and the community's plaintext revision in ONE statement and answers both, with
+   * the slug (which stays): the sealed record is written against THAT revision and slug, with the typed name, beside the plaintext
+   * (the gesture's rule, `stateGestures.ts`). REJECTS with the API error so the form can say why; the
+   * sidebar entry changes only once the server accepted the name.
+   */
+  async function renameCurrentWorkspace(workspaceDbId: string, newName: string): Promise<void> {
+    const trimmed = newName.trim();
+    console.info(`[WORKSPACE] rename of community ${workspaceDbId.slice(0, 8)} asked`);
+    if (!workspaceDbId || !trimmed) return;
+    const renamed = await service.renameWorkspace(workspaceDbId, trimmed);
+    // Heard before the next await, so a listing already in flight cannot put the old name back.
+    ledger.fieldHeard(workspaceDbId, 'name');
+    if (typeof renamed?.plainRev === 'number' && typeof renamed.slug === 'string') {
+      // The name the administrator typed is sealed (as creation does), not the one the server echoed.
+      sealCommunityState(workspaceDbId, trimmed, renamed.slug, renamed.plainRev);
+    } else {
+      console.info(
+        '[STATE] a community rename answered no revision or slug: no sealed record is written for it'
+      );
+    }
+    channelWorkspaces = channelWorkspaces.map((ws) =>
+      ws.workspaceDbId === workspaceDbId ? { ...ws, name: renamed.name } : ws
+    );
   }
 
   /** Saves a new cover image for a workspace and optimistically updates the local sidebar entry. */
@@ -3466,6 +3550,7 @@ export function useChannelWorkspaces() {
     workspaceId: string;
     imageMediaId?: string;
     historyVisibility?: string;
+    name?: string;
   }) {
     const previous = channelWorkspaces.find(
       (ws) => ws.workspaceDbId === event.workspaceId
@@ -3489,6 +3574,7 @@ export function useChannelWorkspaces() {
       );
     }
     if (event.imageMediaId !== undefined) ledger.fieldHeard(event.workspaceId, 'imageMediaId');
+    if (event.name !== undefined) ledger.fieldHeard(event.workspaceId, 'name');
     if (visibility !== undefined) ledger.fieldHeard(event.workspaceId, 'historyVisibility');
     channelWorkspaces = channelWorkspaces.map((ws) =>
       ws.workspaceDbId === event.workspaceId
@@ -3496,6 +3582,7 @@ export function useChannelWorkspaces() {
             ...ws,
             imageMediaId: event.imageMediaId ?? ws.imageMediaId,
             historyVisibility: visibility ?? ws.historyVisibility,
+            name: event.name ?? ws.name,
           }
         : ws
     );
@@ -3586,6 +3673,7 @@ export function useChannelWorkspaces() {
     deleteCurrentChannel,
     /** Saves a new cover image for a workspace and updates the sidebar entry optimistically. */
     updateCurrentWorkspaceImage,
+    renameCurrentWorkspace,
     /** Applies a drag-and-drop reorder of the sidebar communities and persists it server-side. */
     reorderWorkspaces,
     /** Applies a reorder of one community's salons and persists it for every member. */

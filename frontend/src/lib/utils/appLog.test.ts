@@ -882,6 +882,109 @@ describe('an unclean end is reported at the next boot', () => {
     delete (window as unknown as { canariProcessExit?: unknown }).canariProcessExit;
   });
 
+  it('the verdict may arrive later, as a Promise from the message port, and still decides the line', async () => {
+    tauri();
+    appLog.installAppLogFlushTriggers();
+    appLog.captureConsoleLine('log', ['[Call] before the reclaim']);
+    await appLog.flushAppLog();
+    await nextProcess();
+
+    // The shell answers LATER, settled by hand once the boot is under way (no timer).
+    let answer: (verdict: string) => void = () => {};
+    (window as unknown as { canariProcessExit: { take(): Promise<string> } }).canariProcessExit = {
+      take: () => new Promise<string>((resolve) => (answer = resolve)),
+    };
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {});
+    appLog.installAppLogFlushTriggers();
+    await appLog.flushAppLog();
+    expect(info).not.toHaveBeenCalledWith(expect.stringContaining('ended'));
+    answer('{"inFront":false,"reason":"low-memory","importance":"cached"}');
+    await vi.waitFor(() =>
+      expect(info).toHaveBeenCalledWith(expect.stringContaining('ended in the background'))
+    );
+    expect(warn).not.toHaveBeenCalled();
+    delete (window as unknown as { canariProcessExit?: unknown }).canariProcessExit;
+  });
+
+  it('a page hidden before the verdict arrived neither reports nor accuses nor acknowledges; the next document gets the verdict', async () => {
+    tauri();
+    appLog.installAppLogFlushTriggers();
+    await appLog.flushAppLog();
+    await nextProcess();
+
+    // The shell model: a verdict kept until a page acknowledges it.
+    let acknowledged = false;
+    const acknowledge = vi.fn(() => void (acknowledged = true));
+    const hidden = Object.assign(new Error('x'), { pageHidden: true });
+    type Bridge = { take(): Promise<string>; acknowledge(): void };
+    const win = window as unknown as { canariProcessExit?: Bridge };
+    win.canariProcessExit = { take: () => Promise.reject(hidden), acknowledge };
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {});
+    const debug = vi.spyOn(console, 'debug').mockImplementation(() => {});
+    appLog.installAppLogFlushTriggers();
+    await vi.waitFor(() =>
+      expect(debug).toHaveBeenCalledWith(expect.stringContaining('left to the next document'))
+    );
+    await appLog.flushAppLog();
+    expect(warn).not.toHaveBeenCalled();
+    expect(info).not.toHaveBeenCalledWith(expect.stringContaining('ended'));
+    expect(acknowledge).not.toHaveBeenCalled();
+    expect(acknowledged).toBe(false);
+
+    // The next document: the shell still has it, it is reported and then acknowledged.
+    win.canariProcessExit = {
+      take: async () => '{"inFront":false,"reason":"low-memory","importance":"cached"}',
+      acknowledge,
+    };
+    await nextProcess();
+    appLog.installAppLogFlushTriggers();
+    await vi.waitFor(() =>
+      expect(info).toHaveBeenCalledWith(expect.stringContaining('ended in the background'))
+    );
+    await vi.waitFor(() => expect(acknowledge).toHaveBeenCalledTimes(1));
+    delete win.canariProcessExit;
+  });
+
+  it('a verdict that was reported is acknowledged once, after the report', async () => {
+    tauri();
+    appLog.installAppLogFlushTriggers();
+    await appLog.flushAppLog();
+    await nextProcess();
+    const order: string[] = [];
+    (
+      window as unknown as { canariProcessExit: { take(): Promise<string>; acknowledge(): void } }
+    ).canariProcessExit = {
+      take: async () => '{"inFront":false,"reason":"low-memory","importance":"cached"}',
+      acknowledge: () => void order.push('acknowledge'),
+    };
+    vi.spyOn(console, 'info').mockImplementation((m: string) => {
+      if (String(m).includes('ended in the background')) order.push('report');
+    });
+    appLog.installAppLogFlushTriggers();
+    await vi.waitFor(() => expect(order).toEqual(['report', 'acknowledge']));
+    delete (window as unknown as { canariProcessExit?: unknown }).canariProcessExit;
+  });
+
+  it('a request the port rejects is said and the session still accuses', async () => {
+    tauri();
+    appLog.installAppLogFlushTriggers();
+    await appLog.flushAppLog();
+    await nextProcess();
+
+    (window as unknown as { canariProcessExit: { take(): Promise<string> } }).canariProcessExit = {
+      take: () => Promise.reject(new Error('the bridge port is absent')),
+    };
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    appLog.installAppLogFlushTriggers();
+    await vi.waitFor(() =>
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('ended while on screen'))
+    );
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('verdict could not be read'));
+    delete (window as unknown as { canariProcessExit?: unknown }).canariProcessExit;
+  });
+
   it('a death in FRONT, or no verdict at all, still accuses', async () => {
     tauri();
     appLog.installAppLogFlushTriggers();

@@ -25,9 +25,8 @@ Decisions that hold (owner, 2026-11-07): no separate MiGallery app, its notifica
 notice is OFF by default (opt-in); it is sent ONLY to devices on content-free push (wake); no "announce this album"
 action, ever; the handoff covers only the sites Canari opens that sign in through MiConnect.
 
-**Still to build: N2, C1 and the tap route.** N1 (the receiver, the `gallery` category, the receipts, migration 240) is
-BUILT and switched off ([migallery-notices](../migallery-notices.md)); there is still no `/ecosystem/[site]` route, so the
-push opens the notification list for now.
+**Still to build: N2 (MiGallery's repository) and the phone reading.** N1 (the receiver, the `gallery` category, the receipts, migration 240) and
+the tap route `/ecosystem/[site]` (2026-12-27) are BUILT; the receiver is switched off ([migallery-notices](../migallery-notices.md#the-tap-route-2026-12-27)).
 
 **The invitation is BUILT (2026-12-22, `target: 1.12.3`):** every known recipient was opted out on the day the receiver went live, so an account named by a batch while opted out is flagged once (migration 243) and offered the switch ONCE, as a card on the notifications page ([migallery-notices](../migallery-notices.md#the-invitation-offered-once-owner-2026-12-22-charter-principles-1-and-3)). Still owed: its reading on dev (a test account named by a batch sees the card, "Activer" turns the category on, the card never returns on a second device).
 
@@ -45,8 +44,8 @@ push opens the notification list for now.
 - **Category**: new `gallery` in `apps/chat-delivery-service/src/services/push-category.ts` and its frontend mirror
   (the contract test pins both), `gallery_new_photos` -> `gallery`, default-disabled (an opt-in category, unlike the
   opt-out others). Text composed on the device from `contentKey` and counts (Paraglide fr and en).
-- **Tap route**: `/ecosystem/[site]?dest=` in the frontend: mints through `openEcosystemSite` and opens; the push
-  `deepLink` is `/ecosystem/migallery?dest=/mes-photos` (never `/mes-photos/confirmer`, off the dest allowlist).
+- **Tap route, BUILT 2026-12-27**: `/ecosystem/[site]?dest=` mints through `openEcosystemSite`; the push link is
+  `fr.emse.canari://ecosystem/migallery?dest=%2Fmes-photos`. Left: its reading on a phone once N2 is on.
 - **C1, DONE on Canari's side 2026-12-21 (owner delegated it to the lead): register row C43 and section 4, the privacy policy, the DPIA rows. Still before N2's switch: MiGallery's `/cgu`** ([register](../compliance/register-ecosystem-sites.md#4-migallery-controller-mitv),
   [dpia](../compliance/dpia-migallery-faces.md)).
 - **How to check**: integration tests: same key twice -> one push; unknown `sub` -> counted, no push; category off -> no

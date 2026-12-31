@@ -16,6 +16,7 @@ import {
   wipeDeletedAccountLocalData,
   type AccountLiveness,
 } from './accountLocalWipe';
+import { composerMediaDbName } from '$lib/posts/composerMediaStore';
 import { ACCOUNT_KEY, keystoreAlias } from './accountLocalKeys';
 import { isDeletedAccountHere } from './deletedAccountMarker';
 
@@ -136,6 +137,11 @@ describe('wipeDeletedAccountLocalData', () => {
   it("deletes that account's publish queue: its media wait there in the clear", () => {
     expect(accountIndexedDbNames('user-a')).toContain(publishQueueDbName('user-a'));
     expect(publishQueueDbName('user-a')).toBe('CanariDBPublish_user-a');
+  });
+
+  it("deletes that account's composer media copy: the files it picked wait there", () => {
+    expect(accountIndexedDbNames('user-a')).toContain(composerMediaDbName('user-a'));
+    expect(composerMediaDbName('user-a')).toBe('CanariDBComposerMedia_user-a');
   });
 
   it("deletes that account's handed-over tab commits: group names and user ids wait there", () => {

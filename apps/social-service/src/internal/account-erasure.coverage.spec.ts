@@ -53,11 +53,6 @@ const RAW_TABLES = [
   'lydia_business_key_status',
   'lydia_account_events',
   'lydia_check_runs',
-  // The global association categories, read by no code since migration 147 (per-map carte zones)
-  // and kept only until their drop: a label, a slug, an order - no account, nothing to erase.
-  // Removed from this list BY the drop migration
-  // (docs/wiki/backlog.d/held-migrations-and-dead-schema.md).
-  'association_categories',
   // Migration 188's ledger of the Alumni duplicates already told: a MiConnect uuid and two dates, no
   // account. Core's erasure deletes the FLAG; the ledger row follows at the NEXT announce (its sweep),
   // not in the erasure itself - and a flag that comes back has a new incarnation (`flaggedAt`), so
@@ -85,8 +80,6 @@ const RAW_TABLES = [
   'channel_message_client_tombstones',
   // Migration 203's unread-mention entries: the named reader, until they have read the message.
   'channel_unread_mentions',
-  // Migration 106's audit copy of the logo URLs it rewrote: association ids and URLs, no account.
-  'association_logo_url_rewrites',
   // Migration 118's Lydia cashiers: the person, who added them, a sealed phone.
   'lydia_cashiers',
   // Migration 125's delegation acceptances: two association ids, who accepted, when.
@@ -98,13 +91,28 @@ const RAW_TABLES = [
   // the erasure, the row stays so an id stays unique and retired).
   'comment_client_ids',
   'queued_edit_ids',
+  // Migration 265's claim of an owed event create: an id, the association, the writer (emptied by the
+  // erasure, the row stays so an id stays unique and retired).
+  'event_client_ids',
   // Migration 080's per-association mute: its entity went with engagement WP-3, which copied the
-  // rows into `account_bells` (migration 143); the table stays until its held drop.
+  // rows into `account_bells` (migration 143). No code reads, writes or erases it any more (stage one of its
+  // drop: a statement naming it would fail on the image after the drop); the held drop destroys the rows.
   'association_push_mutes',
   // Migration 127's per-space pins (WP-PIN): who pinned.
   'post_space_pins',
   // Migration 129's dependency journal: the platform admin who changed a parent or a governor.
   'dependency_journal',
+  // Migration 261's per-slice validation decisions of an event: a governor id, a verdict, who decided
+  // (`decided_by`, anonymised), a date and the reason of a refusal (free text, no account).
+  'association_calendar_event_decisions',
+  // ... and the same per moved session of a series (`decided_by`, anonymised).
+  'association_calendar_exception_decisions',
+  // Migration 247's campus and formation grid (slugs and labels, no account) and its journal: the
+  // platform admin who changed it (`grid_journal.actor`, anonymised).
+  'campuses',
+  'formations',
+  'formation_campuses',
+  'grid_journal',
   // Migration 146's unpublished form revisions: a form id and the form's own content, no account -
   // they go with their form (ON DELETE CASCADE), as its other content does.
   'form_drafts',
@@ -129,6 +137,8 @@ const RAW_TABLES = [
   'campus_trend_weeks',
   // Migration 159 (engagement WP-9): the activity setting and the told-once ledger.
   'user_activity_settings',
+  // Migration 258: the feed's "seen up to" date, erased with the account.
+  'user_seen_up_to',
   'post_engagement_notices',
   // Migration 190's month calendars (docs/wiki/frontend/modules/calendar.md): a space, a month, its
   // settings and media references (an id and its key) - no account; they go with their space.
@@ -231,8 +241,8 @@ export function tablesAfterMigrations(sqlFiles: string[] = migrationSql()): Set<
 }
 
 /**
- * The statements that name a table gone from the schema (dropped by a migration, no entity) without
- * an existence guard: production would refuse them and abort the whole erasure transaction.
+ * The statements that name a table gone from the schema (dropped by a migration, no entity):
+ * production would refuse them and abort the whole erasure transaction.
  */
 export function staleStatements(
   statements: readonly ErasureStatement[],
@@ -241,7 +251,6 @@ export function staleStatements(
 ): string[] {
   return statements
     .filter((s) => {
-      if (s.ifTable) return false;
       const table = /(?:FROM|UPDATE)\s+"?([a-z_]+)"?/.exec(s.sql)?.[1];
       return table !== undefined && !live.has(table) && !entityTables.has(table);
     })
@@ -309,20 +318,17 @@ describe('account erasure coverage (social)', () => {
     expect(RAW_TABLES.filter((t) => !created.has(t))).toEqual([]);
   });
 
-  it('has no erasure statement naming a table the migrations dropped, unless it is existence-guarded', () => {
+  it('has no erasure statement naming a table the migrations dropped', () => {
     const entityTables = new Set(entityColumns().map((c) => c.key.split('.')[0]));
     expect(staleStatements(ERASURE_STATEMENTS, tablesAfterMigrations(), entityTables)).toEqual([]);
   });
 
-  it('the guard is not vacuous: an unguarded statement on a dropped table is reported', () => {
+  it('the guard is not vacuous: a statement on a dropped table is reported', () => {
     const live = tablesAfterMigrations();
     // 073 dropped `post_audiences`; the scan must know it is gone.
     expect(live.has('post_audiences')).toBe(false);
-    const unguarded = { label: 'synthetic', sql: 'DELETE FROM post_audiences WHERE "userId" = $1' };
-    expect(staleStatements([unguarded], live, new Set())).toEqual(['synthetic']);
-    expect(staleStatements([{ ...unguarded, ifTable: 'post_audiences' }], live, new Set())).toEqual(
-      []
-    );
+    const stale = { label: 'synthetic', sql: 'DELETE FROM post_audiences WHERE "userId" = $1' };
+    expect(staleStatements([stale], live, new Set())).toEqual(['synthetic']);
   });
 
   it('reads every spelling of a drop, ignores comments, and refuses a drop it cannot parse', () => {
@@ -347,12 +353,6 @@ describe('account erasure coverage (social)', () => {
     );
   });
 
-  it('a guarded statement names the table it is guarded on', () => {
-    for (const s of ERASURE_STATEMENTS.filter((x) => x.ifTable)) {
-      expect(s.sql).toContain(s.ifTable);
-    }
-  });
-
   it('gives every column that can hold an account id a disposition', () => {
     expect(mustBeClassified.filter((c) => !(c in ACCOUNT_ERASURE_COVERAGE))).toEqual([]);
   });
@@ -363,7 +363,7 @@ describe('account erasure coverage (social)', () => {
 
   it('carries out every delete and anonymisation with a statement that names its column', () => {
     const unbacked = Object.entries(ACCOUNT_ERASURE_COVERAGE)
-      .filter(([, d]) => d.action === 'delete' || d.action === 'anonymise')
+      .filter(([, d]) => d.action === 'delete' || d.action === 'anonymise' || d.action === 'detach')
       .filter(([key, d]) => {
         const [table, column] = key.split('.');
         const col = ('via' in d && d.via) || column;
@@ -377,6 +377,12 @@ describe('account erasure coverage (social)', () => {
       })
       .map(([key]) => key);
     expect(unbacked).toEqual([]);
+  });
+
+  it('classes the cashier person column as a DETACH, carried out by an UPDATE to NULL', () => {
+    expect(ACCOUNT_ERASURE_COVERAGE['lydia_cashiers.userId']).toEqual({ action: 'detach' });
+    const detach = ERASURE_STATEMENTS.find((s) => s.label === 'lydia_cashiers_detached')!;
+    expect(detach.sql).toMatch(/^\s*UPDATE lydia_cashiers SET "userId" = NULL/);
   });
 
   it('gives every kept or code-carried column its reason', () => {

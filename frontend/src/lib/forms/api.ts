@@ -46,6 +46,8 @@ export interface FormItem {
   requireEveryRow?: boolean;
   /** A choice question that takes an optional free comment (kept under `commentKey(id)`). */
   allowComment?: boolean;
+  /** A single-choice question answered with one option PER SEAT (`guestMenu.ts`, G-SEATS). */
+  quotaPerGuest?: boolean;
   /** A short text question's format (`answerFormat.ts`): `number`, `phone`, `email`; absent: free text. */
   format?: string;
   /** A `number` format's inclusive bounds. */
@@ -658,12 +660,7 @@ export async function checkSubmission(
   formFull: boolean;
   /** The limited options with no place left (G-QUOTA); absent from a server older than it. */
   fullOptions?: FullOption[];
-  /**
-   * [LEGACY] The FIRST cursus slice alone, read only from a server older than D32
-   * (`cursusSlicesOf`). Null when the form has one price for everybody.
-   */
-  pricing: PricingView | null;
-  /** Every distinct cursus slice (D32). Absent from a server older than it. */
+  /** Every distinct cursus slice (D32). */
   cursusSlices?: CursusSlice[];
   /** Questions hidden from this submitter by a profile criterion, answers aside. */
   hiddenItemIds: string[];
@@ -1132,6 +1129,10 @@ export interface ExportLabels {
   /** Headers of the deposit and balance-left columns, written on a form paid in two times (G-DEPOSIT). */
   deposit?: string;
   balanceLeft?: string;
+  /** Headers of the seats, guest-names and early-bird columns (G-SEATS, G-DATEPRICE). */
+  seats?: string;
+  seatNames?: string;
+  earlyBird?: string;
   /** What each stored payment method reads as (`online`, `cash`). */
   methods: Record<string, string>;
   /** The words of the respondent's identity columns, mirrored by `export-labels.ts`. */
@@ -1204,6 +1205,9 @@ export function exportLabels({ anonymous }: { anonymous: boolean }): ExportLabel
     reference: m.form_export_col_reference(),
     deposit: m.form_deposit_column(),
     balanceLeft: m.form_balance_left_column(),
+    seats: m.form_export_col_seats(),
+    seatNames: m.form_export_col_seat_names(),
+    earlyBird: m.form_export_col_early_bird(),
     methods: { online: m.form_responses_method_online(), cash: m.form_responses_method_cash() },
     identity: {
       promo: m.form_respondent_promo_label(),
@@ -1422,6 +1426,9 @@ export interface EditableAnswer {
   editedAt?: string | null;
   /** The questions that touch the price: drawn read-only, never sent changed. */
   lockedItemIds: string[];
+  /** The seats this answer takes and its guests' names (a menu per guest is edited per seat). */
+  seats?: number;
+  seatNames?: string[] | null;
 }
 
 /**
@@ -1525,12 +1532,8 @@ export type PublicForm = Pick<
   fullOptions?: FullOption[];
   /** Days an answer's file is kept, said under a FILE question; absent from an older server. */
   fileRetentionDays?: number;
-  /** [LEGACY] the one slice, read only from a server older than D32 (`cursusSlicesOf`). */
-  pricing: PricingView | null;
-  /** A guest's slices - one, a guest having no cursus. Absent from a server older than D32. */
+  /** A guest's slices - one, a guest having no cursus. */
   cursusSlices?: CursusSlice[];
-  /** Question id -> a guest's prices on that priced grid ("everyone else", or the one list). */
-  productGridPrices?: ProductGridPrices;
 };
 
 /**

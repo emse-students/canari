@@ -132,7 +132,7 @@ describe('every read-elsewhere decision records its outcome, outside the lock', 
     );
     // The answer's record follows its locked section, never inside it.
     const answer = code(bodyOf(service, 'internal fun answerReplyNotification(', ') {'));
-    const lockEnd = answer.indexOf('.also { cancelReactionNotification(prefs, manager, groupId) }');
+    const lockEnd = answer.indexOf('maxLines = MAX_NOTIF_MESSAGES,');
     expect(answer.indexOf('recordShowOutcome(')).toBeGreaterThan(lockEnd);
   });
 
@@ -206,7 +206,7 @@ describe('the recorded line', () => {
 
   it('reads the conversation channel and the paused state, and only for a line whose verdict they decide', () => {
     expect(service).toContain('val os = if (!PushShowOutcome.readsOs(outcome)) null else try {');
-    expect(service).toContain('manager.getNotificationChannel(id, it)');
+    expect(service).toContain('manager.getNotificationChannel(id, shortcutId)');
     expect(service).toContain('manager.areNotificationsPaused()');
   });
 

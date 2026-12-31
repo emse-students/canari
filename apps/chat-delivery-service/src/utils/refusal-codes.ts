@@ -57,7 +57,7 @@ export const RefusalCode = {
   CALLS_DISABLED: 'CALLS_DISABLED',
   /** 403 - this estate allows audio calls only (`calls_mode = audio`) and the ring asked for video. */
   CALLS_VIDEO_DISABLED: 'CALLS_VIDEO_DISABLED',
-  /** 403 - group calls are closed on this estate (`platform_config.group_calls_mode = off`). */
+  /** 403 - group calls are closed on this estate (no longer raised: the switch was removed 2026-12-27, kept for old clients). */
   GROUP_CALLS_DISABLED: 'GROUP_CALLS_DISABLED',
   /**
    * A group call asked of by a client that did not declare it speaks the mesh

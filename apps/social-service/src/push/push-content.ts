@@ -83,6 +83,7 @@ export type PushContentKey =
   | 'event_deleted'
   | 'event_pending'
   | 'event_pending_coorganiser'
+  | 'event_pending_spaces'
   | 'event_coorganiser_accepted';
 
 /**
@@ -145,10 +146,10 @@ export function publicMediaIconId(mediaId: string | null | undefined): string | 
 /**
  * One push's content, as data rather than prose.
  *
- * `legacyTitle` / `legacyBody` are the sentences as they read today, sent ALONGSIDE the key for
- * clients built before 2026-08-19, which read `title` and `body` and know nothing of `contentKey`.
- * Dropping them would blank the notification on every phone already installed. They come out with
- * the shim - see `docs/wiki/legacy-compatibility.md`.
+ * No sentence travels: the device composes it from the key in its own language (the server-composed
+ * `legacyTitle` / `legacyBody` of a client before 2026-08-19 went with the full push path,
+ * 2026-12-27, `docs/wiki/legacy-compatibility.md`). The one sentence the server still writes is the
+ * bell row's, {@link formBellText}.
  */
 export type PushContent = {
   key: PushContentKey;
@@ -194,10 +195,14 @@ export type PushContent = {
    * as `contentCount` (decimal) and absent everywhere else - absent means absent, as for the icon.
    */
   count?: number;
-  legacyTitle: string;
-  legacyBody: string;
   /** The picture to draw, when this push has one. See `PushIcon`. */
   icon?: PushIcon;
+  /**
+   * The words of a FULL push, for the one kind still sent as such: the UNTRACED push, which stores no
+   * envelope (its time would date an anonymous depositor). Absent everywhere else - every other push
+   * is a wake and its sentence is the device's. Pinned verbatim in `push-content.spec.ts`.
+   */
+  fullPush?: { title: string; body: string };
 };
 
 /**
@@ -321,8 +326,6 @@ export function mentionContent(actorName: string, preview: string, icon?: PushIc
     icon,
     actorName,
     arg: preview,
-    legacyTitle: `${actorName} t'a mentionné`,
-    legacyBody: preview || 'Tu as été mentionné dans un commentaire',
   };
 }
 
@@ -333,8 +336,6 @@ export function replyContent(actorName: string, preview: string, icon?: PushIcon
     icon,
     actorName,
     arg: preview,
-    legacyTitle: `${actorName} a répondu`,
-    legacyBody: preview || 'Nouvelle réponse',
   };
 }
 
@@ -351,8 +352,6 @@ export function commentContent(
     actorName,
     arg: preview,
     ...(others !== undefined ? { count: others } : {}),
-    legacyTitle: `${actorName} a commenté`,
-    legacyBody: preview || 'Nouveau commentaire',
   };
 }
 
@@ -414,8 +413,6 @@ export function reactionContent(
     actorName,
     arg: reaction,
     ...(others !== undefined ? { count: others } : {}),
-    legacyTitle: 'Nouvelle réaction',
-    legacyBody: `${actorName} a réagi ${reaction} à ta publication`,
   };
 }
 
@@ -445,13 +442,24 @@ export function formOpeningSoonContent(subject: FormReminderSubject = {}): PushC
     ...(subject.icon ? { icon: subject.icon } : {}),
     actorName: association,
     arg: title,
-    legacyTitle: association
-      ? `${association} : formulaire bientôt ouvert`
-      : 'Formulaire bientôt ouvert',
-    legacyBody: title
-      ? `${quoted(title)} ouvre dans 5 minutes !`
-      : 'Un formulaire que tu suis ouvre dans 5 minutes !',
   };
+}
+
+/**
+ * The in-app bell row's text of a form reminder: the one French sentence the server still composes
+ * (the bell row shows its `text` as stored, unlike a push, which the device words from the key).
+ * `soon` is the five-minute heads-up, `open` the opening itself.
+ */
+export function formBellText(when: 'soon' | 'open', subject: FormReminderSubject = {}): string {
+  const title = subject.formTitle?.trim() ?? '';
+  if (when === 'soon') {
+    return title
+      ? `${quoted(title)} ouvre dans 5 minutes !`
+      : 'Un formulaire que tu suis ouvre dans 5 minutes !';
+  }
+  return title
+    ? `${quoted(title)} est disponible - dépêche-toi, les places sont limitées !`
+    : 'Le formulaire est disponible - dépêche-toi, les places sont limitées !';
 }
 
 /** A watched form is now open: names its association and its title (same subject as above). */
@@ -463,10 +471,6 @@ export function formOpenContent(subject: FormReminderSubject = {}): PushContent 
     ...(subject.icon ? { icon: subject.icon } : {}),
     actorName: association,
     arg: title,
-    legacyTitle: association ? `${association} : formulaire ouvert !` : 'Formulaire ouvert !',
-    legacyBody: title
-      ? `${quoted(title)} est disponible - dépêche-toi, les places sont limitées !`
-      : 'Le formulaire est disponible - dépêche-toi, les places sont limitées !',
   };
 }
 
@@ -486,12 +490,6 @@ export function formWaitlistPromotedContent(subject: FormReminderSubject = {}): 
     ...(subject.icon ? { icon: subject.icon } : {}),
     actorName: association,
     arg: title,
-    legacyTitle: association
-      ? `${association} : une place s'est libérée`
-      : "Une place s'est libérée",
-    legacyBody: title
-      ? `Tu es inscrit à ${quoted(title)}. Ouvre le formulaire pour voir ton inscription.`
-      : 'Tu es inscrit au formulaire. Ouvre-le pour voir ton inscription.',
   };
 }
 
@@ -514,10 +512,6 @@ export function formWaitlistPromotedPaymentDueContent(
     ...(subject.icon ? { icon: subject.icon } : {}),
     actorName: association,
     arg: title,
-    legacyTitle: association ? `${association} : une place t'est gardée` : "Une place t'est gardée",
-    legacyBody: title
-      ? `Une place s'est libérée sur ${quoted(title)} : règle-la pour la garder, elle passe sinon au suivant sur la liste.`
-      : "Une place s'est libérée : règle-la pour la garder, elle passe sinon au suivant sur la liste.",
   };
 }
 
@@ -534,8 +528,6 @@ export function formPaidOverCapacityContent(formTitle: string): PushContent {
     key: 'form_paid_over_capacity',
     actorName: '',
     arg: formTitle,
-    legacyTitle: 'Paiement sur un formulaire complet',
-    legacyBody: `« ${formTitle} » : un paiement est arrivé alors que le formulaire était complet. Remboursement à faire.`,
   };
 }
 
@@ -549,8 +541,6 @@ export function formPaidOverCapacityWaitlistedContent(formTitle: string): PushCo
     key: 'form_paid_over_capacity_waitlisted',
     actorName: '',
     arg: formTitle,
-    legacyTitle: 'Paiement sur un formulaire complet',
-    legacyBody: `« ${formTitle} » : un paiement est arrivé alors que le formulaire était complet. La personne garde sa place sur la liste d'attente ; remboursement à faire seulement si elle n'est jamais inscrite.`,
   };
 }
 
@@ -563,8 +553,6 @@ export function lydiaPaymentsActiveContent(associationName: string): PushContent
     key: 'lydia_payments_active',
     actorName: '',
     arg: associationName,
-    legacyTitle: 'Paiements Lydia actifs',
-    legacyBody: `Les paiements Lydia de ${associationName} sont actifs.`,
   };
 }
 
@@ -577,8 +565,6 @@ export function lydiaPaymentsPausedContent(associationName: string): PushContent
     key: 'lydia_payments_paused',
     actorName: '',
     arg: associationName,
-    legacyTitle: 'Paiements Lydia suspendus',
-    legacyBody: `Les paiements Lydia de ${associationName} sont suspendus : Lydia a refusé une demande de paiement.`,
   };
 }
 
@@ -597,24 +583,18 @@ export function delegationNoticeContent(
         key: 'delegation_revoked',
         actorName: '',
         arg: associationName,
-        legacyTitle: 'Paiements en pause',
-        legacyBody: `L'association qui recevait les paiements de ${associationName} a mis fin à la délégation : ses paiements sont en pause.`,
       };
     case 'receiver-not-ready':
       return {
         key: 'delegation_receiver_not_ready',
         actorName: '',
         arg: associationName,
-        legacyTitle: 'Paiements en pause',
-        legacyBody: `L'association qui reçoit les paiements de ${associationName} ne peut plus les encaisser : ses paiements sont en pause.`,
       };
     case 'resumed':
       return {
         key: 'delegation_resumed',
         actorName: '',
         arg: associationName,
-        legacyTitle: 'Paiements rétablis',
-        legacyBody: `Les paiements de ${associationName} reprennent.`,
       };
   }
 }
@@ -628,8 +608,6 @@ export function lydiaRefundIssuedContent(associationName: string): PushContent {
     key: 'lydia_refund_issued',
     actorName: '',
     arg: associationName,
-    legacyTitle: 'Remboursement',
-    legacyBody: `${associationName} t'a remboursé un paiement.`,
   };
 }
 
@@ -662,8 +640,6 @@ export function eventProposedContent(actorName: string, eventTitle: string): Pus
     key: 'event_proposed',
     actorName,
     arg: eventTitle,
-    legacyTitle: 'Événement à valider',
-    legacyBody: `${actorName} propose « ${eventTitle} »`,
   };
 }
 
@@ -679,8 +655,6 @@ export function eventValidatedContent(actorName: string, eventTitle: string): Pu
     key: 'event_validated',
     actorName,
     arg: eventTitle,
-    legacyTitle: 'Événement validé',
-    legacyBody: `« ${eventTitle} » a été validé par le BDE`,
   };
 }
 
@@ -689,8 +663,6 @@ export function eventRejectedContent(actorName: string, eventTitle: string): Pus
     key: 'event_rejected',
     actorName,
     arg: eventTitle,
-    legacyTitle: 'Événement refusé',
-    legacyBody: `« ${eventTitle} » a été refusé par le BDE`,
   };
 }
 
@@ -699,8 +671,6 @@ export function eventUpdatedContent(actorName: string, eventTitle: string): Push
     key: 'event_updated',
     actorName,
     arg: eventTitle,
-    legacyTitle: 'Événement modifié',
-    legacyBody: `« ${eventTitle} » a été modifié par le BDE`,
   };
 }
 
@@ -709,8 +679,6 @@ export function eventDeletedContent(actorName: string, eventTitle: string): Push
     key: 'event_deleted',
     actorName,
     arg: eventTitle,
-    legacyTitle: 'Événement supprimé',
-    legacyBody: `« ${eventTitle} » a été supprimé par le BDE`,
   };
 }
 
@@ -724,8 +692,6 @@ export function eventPendingContent(actorName: string, eventTitle: string): Push
     key: 'event_pending',
     actorName,
     arg: eventTitle,
-    legacyTitle: 'Événement à revalider',
-    legacyBody: `« ${eventTitle} » doit être revalidé : ses dates ont changé`,
   };
 }
 
@@ -739,8 +705,20 @@ export function eventPendingCoorganiserContent(actorName: string, eventTitle: st
     key: 'event_pending_coorganiser',
     actorName,
     arg: eventTitle,
-    legacyTitle: 'Événement à revalider',
-    legacyBody: `« ${eventTitle} » doit être revalidé : une association a accepté de co-organiser`,
+  };
+}
+
+/**
+ * The same return to the queue for a change of the event's SPACES (an audience or a reach edited, a
+ * space changing governor, a couple attached): a validated slice no longer covers what the event
+ * now reaches. One key for the four causes, because one sentence is true of all of them ("the spaces
+ * it reaches changed"); `meta.reason` still names the cause for a client that wants it.
+ */
+export function eventPendingSpacesContent(actorName: string, eventTitle: string): PushContent {
+  return {
+    key: 'event_pending_spaces',
+    actorName,
+    arg: eventTitle,
   };
 }
 
@@ -757,8 +735,6 @@ export function eventCoorganiserAcceptedContent(
     key: 'event_coorganiser_accepted',
     actorName,
     arg: eventTitle,
-    legacyTitle: 'Co-organisation acceptée',
-    legacyBody: `Une association a accepté de co-organiser « ${eventTitle} »`,
   };
 }
 
@@ -784,8 +760,6 @@ export function associationPostContent(
     icon,
     actorName: associationName,
     arg: preview,
-    legacyTitle: `${associationName} a publié`,
-    legacyBody: preview || 'Nouvelle publication',
   };
 }
 
@@ -800,8 +774,6 @@ export function followedPostContent(
     icon,
     actorName,
     arg: preview,
-    legacyTitle: `${actorName} a publié`,
-    legacyBody: preview || 'Nouvelle publication',
   };
 }
 
@@ -819,8 +791,6 @@ export function associationRepostContent(
     icon,
     actorName: associationName,
     arg: preview,
-    legacyTitle: `${associationName} a relayé une publication`,
-    legacyBody: preview || 'Nouvelle publication',
   };
 }
 
@@ -838,8 +808,6 @@ export function memberRepostContent(
     icon,
     actorName: reposterName,
     arg: preview,
-    legacyTitle: `${reposterName} a republié une publication`,
-    legacyBody: preview || 'Nouvelle publication',
   };
 }
 
@@ -858,8 +826,6 @@ export function friendReactionContent(
     icon,
     actorName,
     arg: preview,
-    legacyTitle: `${actorName} a réagi à une publication`,
-    legacyBody: preview || 'Voir la publication',
   };
 }
 
@@ -877,8 +843,6 @@ export function friendCommentContent(
     icon,
     actorName,
     arg: preview,
-    legacyTitle: `${actorName} a commenté une publication`,
-    legacyBody: preview || 'Voir la publication',
   };
 }
 
@@ -892,13 +856,6 @@ export type TrendMedia = 'photo' | 'video' | null;
  * reacted (or none of them shares their activity).
  */
 export type TrendLikedBy = { name: string; others: number } | null;
-
-/** The French sentence of {@link TrendLikedBy}, for the legacy body - the devices word their own. */
-function likedByFrench(likedBy: NonNullable<TrendLikedBy>): string {
-  if (likedBy.others <= 0) return `Aimée par ${likedBy.name}`;
-  if (likedBy.others === 1) return `Aimée par ${likedBy.name} et 1 autre personne`;
-  return `Aimée par ${likedBy.name} et ${likedBy.others} autres`;
-}
 
 /**
  * A post of the recipient's space took off (engagement WP-10, campus trends), told as a SUGGESTION
@@ -923,16 +880,11 @@ export function campusTrendContent(
   const named = likedBy
     ? { actorName: likedBy.name, count: Math.max(0, likedBy.others) }
     : { actorName: '' };
-  const legacyBody = likedBy
-    ? likedByFrench(likedBy)
-    : 'Une publication qui fait réagir ton espace';
   if (!preview && media === 'photo') {
     return {
       key: 'social_campus_trend_photo',
       ...named,
       arg: '',
-      legacyTitle: 'Suggestion : une photo',
-      legacyBody,
     };
   }
   if (!preview && media === 'video') {
@@ -940,16 +892,12 @@ export function campusTrendContent(
       key: 'social_campus_trend_video',
       ...named,
       arg: '',
-      legacyTitle: 'Suggestion : une vidéo',
-      legacyBody,
     };
   }
   return {
     key: 'social_campus_trend',
     ...named,
     arg: preview,
-    legacyTitle: `Suggestion : ${preview || 'une publication'}`,
-    legacyBody,
   };
 }
 
@@ -967,8 +915,6 @@ export function repostProposedContent(
     icon,
     actorName: associationName,
     arg: preview,
-    legacyTitle: `${associationName} propose de relayer une publication`,
-    legacyBody: preview || 'Publication à relayer',
   };
 }
 
@@ -986,8 +932,6 @@ export function repostPersonalRequestedContent(
     icon,
     actorName: associationName,
     arg: preview,
-    legacyTitle: `${associationName} demande à relayer ta publication`,
-    legacyBody: preview || 'Demande de republication',
   };
 }
 
@@ -1005,8 +949,6 @@ export function coorganiseProposedContent(
     icon,
     actorName: associationName,
     arg: eventTitle,
-    legacyTitle: `${associationName} propose de co-organiser un événement`,
-    legacyBody: eventTitle || 'Événement à co-organiser',
   };
 }
 
@@ -1021,8 +963,6 @@ export function followRequestContent(askerName: string, icon?: PushIcon): PushCo
     icon,
     actorName: askerName,
     arg: '',
-    legacyTitle: `${askerName} demande à te suivre`,
-    legacyBody: 'Appuie pour répondre',
   };
 }
 
@@ -1036,8 +976,6 @@ export function followAcceptedContent(accepterName: string, icon?: PushIcon): Pu
     icon,
     actorName: accepterName,
     arg: '',
-    legacyTitle: `${accepterName} a accepté ta demande`,
-    legacyBody: 'Ta demande a été acceptée',
   };
 }
 
@@ -1052,8 +990,6 @@ export function birthdayContent(celebrantName: string, icon?: PushIcon): PushCon
     icon,
     actorName: celebrantName,
     arg: '',
-    legacyTitle: `C'est l'anniversaire de ${celebrantName}`,
-    legacyBody: 'Souhaite-lui un bon anniversaire',
   };
 }
 
@@ -1074,8 +1010,6 @@ export function liveStartedContent(
     icon,
     actorName: broadcasterName,
     arg: title,
-    legacyTitle: `${broadcasterName} est en live`,
-    legacyBody: title || 'Appuie pour regarder',
   };
 }
 
@@ -1091,8 +1025,6 @@ export function liveMentionContent(actorName: string, title: string, icon?: Push
     icon,
     actorName,
     arg: title,
-    legacyTitle: `${actorName} t'a mentionné dans un live`,
-    legacyBody: title || 'Appuie pour rejoindre le live',
   };
 }
 
@@ -1112,8 +1044,6 @@ export function liveCutContent(): PushContent {
     key: 'social_live_cut',
     actorName: '',
     arg: '',
-    legacyTitle: 'Ton live a été interrompu',
-    legacyBody: 'La modération a coupé ton live. Ceci est un avertissement.',
   };
 }
 
@@ -1123,9 +1053,6 @@ export function liveSuspendedContent(): PushContent {
     key: 'social_live_suspended',
     actorName: '',
     arg: '',
-    legacyTitle: 'Lives suspendus',
-    legacyBody:
-      'Après une nouvelle coupure par la modération, tu ne peux plus lancer de live pour le moment.',
   };
 }
 
@@ -1135,8 +1062,6 @@ export function liveWithdrawnContent(): PushContent {
     key: 'social_live_withdrawn',
     actorName: '',
     arg: '',
-    legacyTitle: 'Droit de lancer un live retiré',
-    legacyBody: "La modération t'a retiré le droit de lancer un live.",
   };
 }
 
@@ -1149,9 +1074,6 @@ export function liveReinstatedContent(): PushContent {
     key: 'social_live_reinstated',
     actorName: '',
     arg: '',
-    legacyTitle: 'Droit de lancer un live rétabli',
-    legacyBody:
-      "La modération t'a rendu le droit de lancer un live ; une suspension en cours reste appliquée jusqu'à sa fin.",
   };
 }
 
@@ -1163,15 +1085,13 @@ export function liveReinstatedContent(): PushContent {
  *
  * FIXED SENTENCES, NO ACTOR, NO FRAGMENT, NO ICON - THE CONTENT-FREE RULE. Who asked, what they
  * wrote, what was reported and by whom stay on the server and in the queue; Google and Apple carry
- * the key alone (and, in `full` push mode, the legacy sentence below, which names nothing either).
+ * the key alone.
  */
 export function adminProfileCorrectionContent(): PushContent {
   return {
     key: 'social_admin_profile_correction',
     actorName: '',
     arg: '',
-    legacyTitle: 'Demande de correction de profil',
-    legacyBody: 'Une personne demande une correction de son profil.',
   };
 }
 
@@ -1181,8 +1101,6 @@ export function adminReportContent(): PushContent {
     key: 'social_admin_report',
     actorName: '',
     arg: '',
-    legacyTitle: 'Nouveau signalement',
-    legacyBody: 'Un contenu ou une personne a été signalé.',
   };
 }
 
@@ -1196,8 +1114,6 @@ export function adminAlumniDuplicateContent(): PushContent {
     key: 'social_admin_alumni_duplicate',
     actorName: '',
     arg: '',
-    legacyTitle: 'Doublon Alumni à rattacher',
-    legacyBody: 'Un compte créé par Alumni ressemble à un compte existant.',
   };
 }
 
@@ -1211,8 +1127,6 @@ export function alumniMergeDoneContent(): PushContent {
     key: 'social_alumni_merge_done',
     actorName: '',
     arg: '',
-    legacyTitle: 'Comptes rattachés',
-    legacyBody: 'Ton ancien compte a été rattaché à ton compte Alumni.',
   };
 }
 
@@ -1226,8 +1140,6 @@ export function communityNicknameReportContent(): PushContent {
     key: 'social_community_nickname_report',
     actorName: '',
     arg: '',
-    legacyTitle: 'Pseudo signalé',
-    legacyBody: 'Un pseudo a été signalé dans une de tes communautés.',
   };
 }
 
@@ -1245,8 +1157,6 @@ export function bookingCancelledContent(actorName: string, line: string): PushCo
     key: 'social_booking_cancelled',
     actorName,
     arg: line,
-    legacyTitle: `${actorName} a annulé une réservation`,
-    legacyBody: line || "Elle n'aura pas lieu",
   };
 }
 
@@ -1256,8 +1166,6 @@ export function bookingWithdrawnContent(actorName: string, place: string): PushC
     key: 'social_booking_withdrawn',
     actorName,
     arg: place,
-    legacyTitle: `${actorName} a quitté ta réservation`,
-    legacyBody: place || 'Ta réservation est maintenue',
   };
 }
 
@@ -1270,8 +1178,6 @@ export function bookingAddedContent(actorName: string, place: string): PushConte
     key: 'social_booking_added',
     actorName,
     arg: place,
-    legacyTitle: `${actorName} t'a inscrit à une réservation`,
-    legacyBody: place || 'Retrouve-la dans Réservations',
   };
 }
 
@@ -1284,8 +1190,6 @@ export function bookingChangedContent(actorName: string, place: string): PushCon
     key: 'social_booking_changed',
     actorName,
     arg: place,
-    legacyTitle: `${actorName} a modifié ta réservation`,
-    legacyBody: place || 'Retrouve le nouvel horaire dans Réservations',
   };
 }
 
@@ -1298,8 +1202,6 @@ export function bookingRemovedContent(actorName: string, place: string): PushCon
     key: 'social_booking_removed',
     actorName,
     arg: place,
-    legacyTitle: `${actorName} t'a retiré d'une réservation`,
-    legacyBody: place || "Tu n'en fais plus partie",
   };
 }
 
@@ -1314,8 +1216,6 @@ export function bookingNewContent(actorName: string, line: string): PushContent 
     key: 'social_booking_new',
     actorName,
     arg: line,
-    legacyTitle: `${actorName} a fait une réservation`,
-    legacyBody: line || 'Retrouve-la dans Réservations',
   };
 }
 
@@ -1331,8 +1231,7 @@ export function quietActivityContent(): PushContent {
     key: 'social_quiet_activity',
     actorName: '',
     arg: '',
-    legacyTitle: 'Nouvelle activité',
-    legacyBody: "Ouvre l'app pour la voir.",
+    fullPush: { title: 'Nouvelle activité', body: "Ouvre l'app pour la voir." },
   };
 }
 
@@ -1347,8 +1246,6 @@ export function galleryNewPhotosContent(): PushContent {
     key: 'social_gallery_new_photos',
     actorName: '',
     arg: '',
-    legacyTitle: 'Nouvelles photos de toi',
-    legacyBody: 'Ouvre Canari pour les retrouver sur MiGallery.',
   };
 }
 
@@ -1361,8 +1258,6 @@ export function bookingReminderContent(line: string): PushContent {
     key: 'social_booking_reminder',
     actorName: '',
     arg: line,
-    legacyTitle: 'Rappel de réservation',
-    legacyBody: line || 'Ta réservation commence bientôt',
   };
 }
 
@@ -1376,8 +1271,6 @@ export function bookingOpenContent(associationName: string, place: string): Push
     key: 'social_booking_open',
     actorName: associationName,
     arg: place,
-    legacyTitle: `${associationName} ouvre les réservations`,
-    legacyBody: place || 'Retrouve-les dans Réservations',
   };
 }
 
@@ -1390,8 +1283,6 @@ export function eventReminderContent(line: string): PushContent {
     key: 'social_event_reminder',
     actorName: '',
     arg: line,
-    legacyTitle: "Rappel d'événement",
-    legacyBody: line || 'Un événement auquel tu participes commence bientôt',
   };
 }
 
@@ -1405,7 +1296,5 @@ export function eventOpenContent(associationName: string, title: string): PushCo
     key: 'social_event_open',
     actorName: associationName,
     arg: title,
-    legacyTitle: `${associationName} publie un événement`,
-    legacyBody: title || "Retrouve-le dans l'agenda",
   };
 }

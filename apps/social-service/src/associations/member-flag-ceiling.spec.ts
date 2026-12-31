@@ -16,6 +16,7 @@ import {
   grantCeiling,
 } from './member-flag-ceiling';
 import { LYDIA_RESPONSABLE_MUST_HAND_OVER } from './lydia-responsable-handover';
+import { testGridService } from '../grid/grid.fixture';
 
 /**
  * THE GRANT CEILING: an ordinary member changes only the flags it holds itself, on add and on
@@ -155,11 +156,9 @@ function makeService(rows: Row[], opts: { departures?: boolean } = {}) {
     undefined as never, // reviewerGrantRepo
     undefined as never, // postRepo
     undefined as never, // formRepo
-    undefined as never, // productRepo
     undefined as never, // redis
     undefined as never, // httpService
     undefined as never, // notifications
-    undefined as never, // userTagService
     { enabled: () => false, tell: async () => 0 } as never // lydiaNotifier
   );
   // A removal sweeps the feed caches; that sweep is not this spec's subject.
@@ -781,7 +780,8 @@ describe('the last member manager is typed on every path, and a leaver never byp
       {} as never,
       {} as never,
       {} as never,
-      {} as never
+      {} as never,
+      testGridService()
     );
     expect(await settle(controller.removeMember(ASSO, 'pres', 'pres', undefined))).toBe(
       LAST_MEMBER_MANAGER

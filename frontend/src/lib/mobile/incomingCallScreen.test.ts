@@ -678,7 +678,7 @@ describe('Answer may start the app from the call screen', () => {
       'private fun onDecline(',
       'sendAnswer'
     );
-    expect(send).toMatch(/sdk >= 36[\s\S]*?MODE_BACKGROUND_ACTIVITY_START_ALLOW_IF_VISIBLE/);
+    expect(send).toMatch(/SDK_INT >= 36[\s\S]*?MODE_BACKGROUND_ACTIVITY_START_ALLOW_IF_VISIBLE/);
     expect(send).toContain('MODE_BACKGROUND_ACTIVITY_START_ALLOWED');
     expect(send).toContain('setPendingIntentBackgroundActivityStartMode(mode)');
     expect(send).toContain('answer.send(options.toBundle())');

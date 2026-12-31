@@ -208,6 +208,16 @@ export const LYDIA_BUSINESS_NOT_VALIDATED = 'LYDIA_BUSINESS_NOT_VALIDATED';
 export const LYDIA_BUSINESS_BLOCKED = 'LYDIA_BUSINESS_BLOCKED';
 
 /**
+ * The `code` (400) of a `request/do` Lydia answered with error 102 ("Token marchand invalide", the
+ * association's `vendor_token`; 103 was never seen on `request/do` and is NOT mapped): the association's OWN
+ * payment credentials are refused, a state no payer can change. Seen in production 2026-12-27 (102)
+ * on a Business an admin had marked ready weeks earlier. Like 5 and 2701 it names the Business and
+ * never the platform, and social-service reverts the holder's readiness on it
+ * (`request-key-invalid`). Mirrored in `libs/contracts/lydia-refusal-codes.json`.
+ */
+export const LYDIA_BUSINESS_KEY_INVALID = 'LYDIA_BUSINESS_KEY_INVALID';
+
+/**
  * The `code` (400) of a `request/do` Lydia answered with error 104, "Provider inconnu": OUR Provider
  * token (`provider_token`) is refused, so EVERY payment of the platform fails, whatever the
  * association. Measured 2026-12-21/22: after Lydia rotated every token, a `business/create` probe
@@ -238,6 +248,7 @@ function isProviderTokenRefusal(path: string, errorCode: unknown): boolean {
 const LYDIA_BUSINESS_STATE_ERRORS: Readonly<Record<string, string>> = {
   '5': LYDIA_BUSINESS_NOT_VALIDATED,
   '2701': LYDIA_BUSINESS_BLOCKED,
+  '102': LYDIA_BUSINESS_KEY_INVALID,
 };
 
 /** The `code` (502) of a cashier call whose signature Lydia refused (error 444). */
@@ -821,8 +832,9 @@ export class LydiaPaymentProvider implements PaymentProvider {
    * Types the `request/do` refusals that say something about the platform or a Business.
    * Error 104 names OUR PROVIDER token: it becomes `LYDIA_PROVIDER_UNKNOWN`, logged here at ERROR as
    * the one accusing line (`postForm` writes no WARN for it), and it carries no Business state.
-   * A refusal that names the BUSINESS (error 5, not validated; 2701, blocked) becomes
-   * its own typed 400 - `LYDIA_BUSINESS_NOT_VALIDATED` / `LYDIA_BUSINESS_BLOCKED`, `providerCode`
+   * A refusal that names the BUSINESS (error 5, not validated; 2701, blocked; 102, its
+   * credentials refused) becomes its own typed 400 - `LYDIA_BUSINESS_NOT_VALIDATED` /
+   * `LYDIA_BUSINESS_BLOCKED` / `LYDIA_BUSINESS_KEY_INVALID`, `providerCode`
    * kept - so social-service reverts the holder's readiness on a CODE, never Lydia's sentence. Every
    * other failure is returned unchanged.
    */

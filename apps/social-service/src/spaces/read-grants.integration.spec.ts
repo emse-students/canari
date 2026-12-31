@@ -22,6 +22,7 @@
  *
  * Everything happens in a throwaway schema, dropped at the end.
  */
+import { eventSliceSetupSql } from './event-slices.it-fixture';
 import { readFileSync } from 'fs';
 import { createBellTargetTables } from '../posts/post-notifications.it-schema';
 import { join } from 'path';
@@ -265,6 +266,8 @@ maybe('nominative read grants against PostgreSQL (migration 078 included)', () =
     );
     // The bell's one statement reads what its target gates name (`bell-row-gates.ts`).
     await createBellTargetTables((sql) => client.query(sql));
+    // WP-E: the per-slice agenda tables, the seeding trigger and migration 261's backfill of what was seeded.
+    await client.query(eventSliceSetupSql());
   });
 
   afterAll(async () => {

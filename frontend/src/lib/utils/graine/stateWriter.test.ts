@@ -7,7 +7,12 @@ import { openStateRecord } from './stateRecord';
 import { stateChannelIdOf } from './stateScope';
 import { noteOpenedStateSession, notedStateCounter } from './stateSeedNotes';
 import { pendingStateIntents } from './stateIntentJournal';
-import { resumeStateWrites, writeStateRecord, type StateWriterDeps } from './stateWriter';
+import {
+  createStateWriteExecutors,
+  resumeStateWrites,
+  writeStateRecord,
+  type StateWriterDeps,
+} from './stateWriter';
 
 /**
  * The writer of a sealed state record: the order of its steps, what survives a crash, and the proof
@@ -15,6 +20,10 @@ import { resumeStateWrites, writeStateRecord, type StateWriterDeps } from './sta
  */
 
 const calls: string[] = [];
+vi.mock('$lib/mls-client/frameFromAnyTab', () => ({
+  sealForHandover: async (b: Uint8Array) => ({ iv: 'iv', cipherText: new TextDecoder().decode(b) }),
+  openHandedOver: async (s: { cipherText: string }) => new TextEncoder().encode(s.cipherText),
+}));
 vi.mock('./seedDistribution', () => ({
   readDistributionEpoch: () => ({ epoch: 3 }),
   readKeyGroupRun: async () => ({ runId: 'run1', epochFingerprint: 'fp', epoch: 3 }),
@@ -61,6 +70,10 @@ let deleteFails: boolean;
 let onDistribute: (() => void) | null;
 /** An erased tombstone's counter: a PUT at or below it is refused as stale, with the floor named. */
 let tombstoneFloor: number | null;
+/** A refusal the next PUT answers with, once (a typed 409 of the server). */
+let putRefusal: StateRecordRefusal | null;
+/** The revision the held community record SIGNED; null = the served column's value (honest server). */
+let signedRev: number | null | 'unopened';
 
 function deps(): StateWriterDeps {
   return {
@@ -86,6 +99,7 @@ function deps(): StateWriterDeps {
       getStateRecords: async () => answer,
       putStateRecord: async (_ws, body) => {
         calls.push('put');
+        if (putRefusal) throw putRefusal;
         if (tombstoneFloor !== null && body.counter <= tombstoneFloor) {
           throw new StateRecordRefusal(
             409,
@@ -109,6 +123,20 @@ function deps(): StateWriterDeps {
       },
     },
     isLeader: () => leader,
+    readOpened: async () => {
+      const held = answer.records.find((r) => r.kind === 'community');
+      if (!held || signedRev === 'unopened') return null;
+      return {
+        community: {
+          name: 'x',
+          slug: 'x',
+          basedOnPlainRev: signedRev ?? Number(held.basedOnPlainRev),
+        },
+        roles: null,
+        salons: new Map(),
+        plainRevs: answer.plainRevs,
+      };
+    },
     now: () => 1_800_000_000_000,
   };
 }
@@ -124,6 +152,8 @@ beforeEach(async () => {
   deleteFails = false;
   onDistribute = null;
   tombstoneFloor = null;
+  signedRev = null;
+  putRefusal = null;
   answer = {
     writerEnabled: true,
     records: [],
@@ -214,6 +244,20 @@ describe('writing a state record', () => {
     expect(sessions.size).toBe(0);
   });
 
+  it("the leader half of a follower's handover runs the write to its PUT", async () => {
+    const executors = createStateWriteExecutors(deps);
+    const answer = await executors['write-state-record'](
+      {
+        kind: 'write-state-record',
+        request: { iv: 'iv', cipherText: JSON.stringify(request) },
+      },
+      undefined
+    );
+    expect(answer).toEqual({ outcome: 'confirmed' });
+    expect(putBodies).toHaveLength(1);
+    expect(calls).toContain('confirm');
+  });
+
   it('lets nothing leave when the journal cannot be written', async () => {
     const spy = vi.spyOn(localStorage, 'setItem').mockImplementation(() => {
       throw new Error('quota');
@@ -262,9 +306,11 @@ describe('a mirrored write (the heal)', () => {
     expect(opened.origin).toBe('mirrored');
   });
 
-  it('is skipped, nothing sent, when the server already holds a record of that scope', async () => {
+  it('is skipped, nothing sent, when the server already holds a record current against the plaintext', async () => {
     // MUTATION: without the check a mirrored write replaces the record that is there.
-    answer.records = [{ kind: 'community', counter: 3, sessionId: 'x' } as never];
+    answer.records = [
+      { kind: 'community', counter: 3, sessionId: 'x', basedOnPlainRev: 4 } as never,
+    ];
     expect(await writeStateRecord({ ...request, origin: 'mirrored' }, deps())).toBe(
       'already-sealed'
     );
@@ -272,10 +318,116 @@ describe('a mirrored write (the heal)', () => {
     expect(sessions.size).toBe(0);
   });
 
+  it('is written, above the held counter, when the held record is BEHIND the plaintext (owner, 2026-12-30)', async () => {
+    // MUTATION: a skip on ANY held record (the old rule) answers already-sealed and sends nothing.
+    answer.records = [
+      {
+        kind: 'community',
+        counter: 3,
+        sessionId: 'x',
+        basedOnPlainRev: 3,
+        originHint: 'authored',
+      } as never,
+    ];
+    expect(await writeStateRecord({ ...request, origin: 'mirrored' }, deps())).toBe('confirmed');
+    expect(putBodies[0]).toMatchObject({
+      originHint: 'mirrored',
+      counter: 4,
+      basedOnPlainRev: 4,
+    });
+  });
+
+  it('trusts the SIGNED revision, not a served column a server lowered (owner, 2026-12-30)', async () => {
+    // MUTATION: deciding from the served column (3 < 4) re-seals a record that signed revision 4.
+    answer.records = [
+      { kind: 'community', counter: 3, sessionId: 'x', basedOnPlainRev: 3 } as never,
+    ];
+    signedRev = 4;
+    expect(await writeStateRecord({ ...request, origin: 'mirrored' }, deps())).toBe(
+      'already-sealed'
+    );
+    expect(calls).toEqual([]);
+  });
+
+  it('refuses to seal over a row the server OMITTED while this device noted one (accused)', async () => {
+    // MUTATION: without the noted-counter check the omitted row is re-sealed as mirrored.
+    answer.records = [];
+    noteOpenedStateSession('carol', request.workspaceId, stateChannelIdOf(scope), {
+      counter: 3,
+      sessionId: 'x',
+    });
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    expect(await writeStateRecord({ ...request, origin: 'mirrored' }, deps())).toBe('refused');
+    expect(calls).toEqual([]);
+    expect(error).toHaveBeenCalledWith(expect.stringContaining('ACCUSATION'));
+    error.mockRestore();
+  });
+
+  it('seals a scope the server serves as an erased TOMBSTONE, even when this device noted a record', async () => {
+    // MUTATION: ignoring the tombstone refuses (and accuses) an honestly erased scope for ever.
+    answer.records = [];
+    // The server refuses a PUT at or below the tombstone's floor: the write must start ABOVE it, once.
+    answer.erasedScopes = [{ kind: 'community', channelId: null, counter: 5 }];
+    tombstoneFloor = 5;
+    noteOpenedStateSession('carol', request.workspaceId, stateChannelIdOf(scope), {
+      counter: 3,
+      sessionId: 'x',
+    });
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    expect(await writeStateRecord({ ...request, origin: 'mirrored' }, deps())).toBe('confirmed');
+    // MUTATION: a floor without the tombstone counter sends counter 4, is refused, and retries.
+    expect(calls.filter((c) => c === 'put')).toHaveLength(1);
+    expect(putBodies[0].counter).toBe(6);
+    expect(error).not.toHaveBeenCalled();
+    error.mockRestore();
+  });
+
+  it('refuses a tombstone BELOW the counter this device noted (a provable lie)', async () => {
+    answer.records = [];
+    answer.erasedScopes = [{ kind: 'community', channelId: null, counter: 2 }];
+    noteOpenedStateSession('carol', request.workspaceId, stateChannelIdOf(scope), {
+      counter: 3,
+      sessionId: 'x',
+    });
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    expect(await writeStateRecord({ ...request, origin: 'mirrored' }, deps())).toBe('refused');
+    expect(calls).toEqual([]);
+    error.mockRestore();
+  });
+
+  it('leaves a held record it could not open alone', async () => {
+    answer.records = [
+      { kind: 'community', counter: 3, sessionId: 'x', basedOnPlainRev: 1 } as never,
+    ];
+    signedRev = 'unopened';
+    expect(await writeStateRecord({ ...request, origin: 'mirrored' }, deps())).toBe(
+      'already-sealed'
+    );
+    expect(calls).toEqual([]);
+  });
+
   it('an authored write still goes over a held record (only the heal defers)', async () => {
-    answer.records = [{ kind: 'community', counter: 3, sessionId: 'x' } as never];
+    answer.records = [
+      { kind: 'community', counter: 3, sessionId: 'x', basedOnPlainRev: 4 } as never,
+    ];
     expect(await writeStateRecord(request, deps())).toBe('confirmed');
     expect(putBodies[0]).toMatchObject({ originHint: 'authored', counter: 4 });
+  });
+});
+
+describe('the older of two racing renames', () => {
+  it('ends lost at INFO, with no warning, when a newer pending revision holds the scope', async () => {
+    // MUTATION: without the typed code the refusal is thrown and the write ends at warn level.
+    putRefusal = new StateRecordRefusal(409, 'sealed_state_superseded_pending', '{}', null, null);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {});
+    expect(await writeStateRecord(request, deps())).toBe('lost');
+    expect(warn).not.toHaveBeenCalled();
+    expect(info).toHaveBeenCalledWith(
+      expect.stringContaining('a newer rename holds the pending row')
+    );
+    warn.mockRestore();
+    info.mockRestore();
   });
 });
 

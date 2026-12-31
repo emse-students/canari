@@ -15,6 +15,7 @@ import { PushService } from '../push/push.service';
 import {
   formOpeningSoonContent,
   formOpenContent,
+  formBellText,
   type FormReminderSubject,
 } from '../push/push-content';
 import { BOOKINGS_TARGET } from '../push/push-target';
@@ -39,7 +40,6 @@ export const FORM_CASH_EXPIRING_TYPE = 'form_cash_expiring';
 export const FORM_BALANCE_DUE_TYPE = 'form_balance_due';
 
 /** Retention durations for unbounded-growth data tables. */
-const GC_NOTIFICATION_DAYS = 90;
 const GC_REMINDER_DAYS = 30;
 const GC_USER_TAG_GRACE_DAYS = 30;
 const GC_WEBHOOK_DELIVERY_DAYS = 30;
@@ -143,7 +143,7 @@ export class FormReminderScheduler {
           type: 'form_reminder',
           postId: r.targetId,
           ...this.formReminderActor(r),
-          text: content.legacyBody,
+          text: formBellText('soon', formReminderSubject(r)),
           skipPush: true,
         });
         this.logger.log(
@@ -204,7 +204,7 @@ export class FormReminderScheduler {
         type: 'form_reminder',
         postId: r.targetId,
         ...this.formReminderActor(r),
-        text: content.legacyBody,
+        text: formBellText('open', formReminderSubject(r)),
         skipPush: true,
       });
     } else {
@@ -488,19 +488,16 @@ export class FormReminderScheduler {
     }
   }
 
-  /** Daily at 03:00 - deletes post notifications older than 90 days. */
+  /** Daily at 03:00 - deletes post notifications past their "expiresAt" (stamped at the insert from the admin's setting, 90 days by default; migration 262). */
   @Cron('0 3 * * *')
   async purgeOldPostNotifications() {
     try {
       const res: { rowCount?: number } = await this.reminderRepo.manager.query(
-        `DELETE FROM post_notifications WHERE "createdAt" < NOW() - make_interval(days => $1)`,
-        [GC_NOTIFICATION_DAYS]
+        `DELETE FROM post_notifications WHERE "expiresAt" < NOW()`
       );
       const deleted = res.rowCount ?? 0;
       if (deleted > 0)
-        this.logger.log(
-          `[GC] post_notifications: ${deleted} deleted (older than ${GC_NOTIFICATION_DAYS} days)`
-        );
+        this.logger.log(`[GC] post_notifications: ${deleted} deleted (past their expiresAt)`);
     } catch (e) {
       this.logger.warn('[GC] purgeOldPostNotifications failed', e);
     }

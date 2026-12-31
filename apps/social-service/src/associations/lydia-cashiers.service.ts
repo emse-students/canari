@@ -101,13 +101,20 @@ export {
 /** What a cashier phone must look like: E.164, no French trunk `0`, as core-service validated it. */
 const E164_RE = /^\+(?!330)[1-9]\d{7,14}$/;
 
+/**
+ * The ceiling on keeping the sealed number of an erased cashier while Lydia has not confirmed its
+ * removal (owner, 2026-12-28; register entry C23, the privacy policy says the same number).
+ */
+export const DETACHED_CASHIER_RETENTION_DAYS = 30;
+
 /** The actor a departure's removal is recorded under: no manager pressed "Retirer". */
 const DEPARTURE_ACTOR = 'departure';
 
 /** One live cashier row whose person is no longer a member, and the numbers it owes Lydia. */
 interface DepartedRow {
   id: string;
-  userId: string;
+  /** NULL for a detached row (migration 260). */
+  userId: string | null;
   role: LydiaCashierRole;
   hasPrevious: boolean;
   /** The current number is owed and was never recorded NOT confirmed (`CURRENT_UNTRIED_SQL`). */
@@ -141,7 +148,8 @@ export interface LydiaCashierRevokeTarget {
 /** A live row as the checks read it, sealed phones included (never returned to a caller). */
 interface LiveRow {
   id: string;
-  userId: string;
+  /** NULL for a detached row (migration 260): it is nobody's membership. */
+  userId: string | null;
   role: LydiaCashierRole;
   phoneSealed: string | null;
   previousPhoneSealed: string | null;
@@ -231,8 +239,9 @@ export class LydiaCashiersService implements OnModuleInit, LydiaCashierDeparture
             WHERE c."associationId" = $1 AND c."removedAt" IS NULL
               AND c."vendorToken" = ${managedVendorTokenSql('a', 'b')}
               AND ${CASHIER_DEPARTED_SQL}
+              AND ($2::boolean = false OR c."detachedAt" IS NOT NULL)
             ORDER BY c."addedAt"`,
-          [id]
+          [id, trigger === 'detached-sweep']
         )) as DepartedRow[];
       } catch (err: unknown) {
         this.logger.error(
@@ -257,7 +266,7 @@ export class LydiaCashiersService implements OnModuleInit, LydiaCashierDeparture
       // number already recorded NOT confirmed is asked again only by a new departure: a card read
       // or a release would otherwise call Lydia, and hold the claim, on every open (its flag is on
       // the card, and "Retirer" asks again).
-      const retry = trigger === 'departure';
+      const retry = trigger === 'departure' || trigger === 'detached-sweep';
       const pending = rows
         .flatMap((row) => [
           ...(row.hasPrevious && (retry || row.previousUntried)
@@ -403,6 +412,86 @@ export class LydiaCashiersService implements OnModuleInit, LydiaCashierDeparture
         ? { kind: 'refused', status, detail }
         : { kind: 'unanswered', detail };
     }
+  }
+
+  /**
+   * THE DAILY SWEEP OF DETACHED ROWS (migration 260, owner 2026-12-28): the cashier rows whose person's
+   * account was erased while Lydia had not confirmed the removal of their number. (1) Every owed number
+   * of each detached row is asked again through the verified removal path (`detached-sweep`): a
+   * confirmation deletes the row (`recordRevoke`) - the proof that ends it. (2) The hard ceiling: a row
+   * detached more than {@link DETACHED_CASHIER_RETENTION_DAYS} days ago is deleted anyway, sealed
+   * number included, and said at ERROR naming the ASSOCIATION (never a person: none is left) so a human
+   * removes the number in the Lydia console. A row already closed is deleted without noise. Never throws.
+   */
+  async sweepDetached(): Promise<{ retried: number; expired: number; closed: number }> {
+    this.logger.debug('[LYDIA-CASHIER] detached sweep: starting');
+    let associationIds: string[] = [];
+    try {
+      const rows = (await this.assoRepo.query(
+        `SELECT DISTINCT "associationId" FROM lydia_cashiers
+          WHERE "detachedAt" IS NOT NULL AND "removedAt" IS NULL`
+      )) as Array<{ associationId: string }>;
+      associationIds = rows.map((r) => r.associationId);
+    } catch (err: unknown) {
+      this.logger.error(
+        '[LYDIA-CASHIER] detached sweep: the detached rows could not be read - none retried today',
+        describeHttpError(err as Error)
+      );
+    }
+    for (const id of associationIds) {
+      try {
+        await this.settleDepartures(id, 'detached-sweep');
+      } catch (err: unknown) {
+        this.logger.error(
+          `[LYDIA-CASHIER] detached sweep: the retry on association ${sanitizeLog(id)} failed`,
+          describeHttpError(err as Error)
+        );
+      }
+    }
+    let expired = 0;
+    let closed = 0;
+    try {
+      const raw = (await this.assoRepo.query(
+        `DELETE FROM lydia_cashiers
+          WHERE "detachedAt" IS NOT NULL
+            AND ("removedAt" IS NOT NULL OR "detachedAt" < now() - ($1::int * interval '1 day'))
+        RETURNING "associationId", ("removedAt" IS NULL) AS owed`,
+        [DETACHED_CASHIER_RETENTION_DAYS]
+      )) as unknown[];
+      const deleted = (Array.isArray(raw[0]) ? raw[0] : raw) as Array<{
+        associationId: string;
+        owed: boolean;
+      }>;
+      const owedByAssociation = new Map<string, number>();
+      for (const row of deleted) {
+        if (row.owed === true) {
+          owedByAssociation.set(
+            row.associationId,
+            (owedByAssociation.get(row.associationId) ?? 0) + 1
+          );
+          expired++;
+        } else {
+          closed++;
+        }
+      }
+      for (const [associationId, count] of owedByAssociation) {
+        this.logger.error(
+          `[AUDIT] [LYDIA] a detached cashier row of association ${sanitizeLog(associationId)} ` +
+            `expired after ${DETACHED_CASHIER_RETENTION_DAYS} days without Lydia confirming the ` +
+            `removal (${count} row(s) deleted, sealed number included): a number may still be a ` +
+            `cashier of that Business - remove it in the Lydia console`
+        );
+      }
+    } catch (err: unknown) {
+      this.logger.error(
+        '[LYDIA-CASHIER] detached sweep: the expired rows could not be deleted - the ceiling is not enforced today',
+        describeHttpError(err as Error)
+      );
+    }
+    this.logger.log(
+      `[LYDIA-CASHIER] detached sweep: associations=${associationIds.length} expired=${expired} closedDeleted=${closed}`
+    );
+    return { retried: associationIds.length, expired, closed };
   }
 
   /** The platform's cashier debt (flagged and departed rows, per association), ids and counts only. */
@@ -1353,6 +1442,20 @@ export class LydiaCashiersService implements OnModuleInit, LydiaCashierDeparture
           await manager.query(sql, [input.cashierId, id]);
           if (input.verified) {
             this.logger.log(`[AUDIT] ${audit} - confirmed by Lydia (0 rights)`);
+            // A DETACHED row (its person erased, migration 260) was kept only until this proof: once
+            // closed it names nobody and holds no number, so it goes now.
+            const goneRaw = (await manager.query(
+              `DELETE FROM lydia_cashiers
+                WHERE id = $1 AND "associationId" = $2 AND "detachedAt" IS NOT NULL
+                  AND "removedAt" IS NOT NULL
+                RETURNING id`,
+              [input.cashierId, id]
+            )) as unknown[];
+            // A raw DELETE answers `[rows, count]`; a driver double may answer the rows themselves.
+            const gone = Array.isArray(goneRaw[0]) ? (goneRaw[0] as unknown[]) : goneRaw;
+            if (gone.length > 0) {
+              this.logger.log(`[AUDIT] ${audit} - the detached row is deleted: Lydia confirmed`);
+            }
           } else {
             this.logger.error(
               `[AUDIT] ${audit} - NOT confirmed by Lydia: the row stays live, flagged; Lydia may still list that number`

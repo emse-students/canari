@@ -144,7 +144,9 @@ describe('slice E2c - the salon names the native push title is composed from', (
   });
 
   it('both sign-out paths remove the copy', () => {
-    expect(read('src/lib/stores/user.ts')).toContain('void forgetChannelNameMirror(leaving)');
+    expect(read('src/lib/stores/user.ts')).toContain("one('salon names', forgetChannelNameMirror)");
+    // The sign-out AWAITS the removal rather than firing it.
+    expect(read('src/lib/stores/auth.ts')).toContain('await nameCopiesForgotten;');
     expect(read('src/lib/composables/session/sessionAuth.ts')).toContain(
       'void forgetChannelNameMirror(userIdToReset)'
     );

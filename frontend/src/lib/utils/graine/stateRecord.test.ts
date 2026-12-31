@@ -18,6 +18,11 @@ const CH_B = '9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d';
 const community = (workspaceId: string): StateScope => ({ kind: 'community', workspaceId });
 const roles = (workspaceId: string): StateScope => ({ kind: 'roles', workspaceId });
 const salon = (channelId: string): StateScope => ({ kind: 'salon', channelId });
+const nickname = (workspaceId: string, memberId: string): StateScope => ({
+  kind: 'nickname',
+  workspaceId,
+  memberId,
+});
 
 const COMMUNITY_BODY: StateRecordBody = {
   content: { kind: 'community', name: 'BDE', slug: 'bde' },
@@ -90,6 +95,54 @@ describe('a sealed state record', () => {
     });
     await expect(w.open({ scope: salon(CH_B) })).rejects.toThrow();
     await expect(w.open({ scope: community(CH_A) })).rejects.toThrow();
+  });
+
+  it('a nickname is bound to its community AND its member, and is a different text from every other kind', async () => {
+    const body: StateRecordBody = {
+      content: { kind: 'nickname', nickname: 'Capitaine' },
+      origin: 'authored',
+      basedOnPlainRev: 2,
+    };
+    const w = await write(nickname(WS_A, CH_A), body);
+    await expect(w.open()).resolves.toEqual(body);
+    // Another member of the same community, the same member of another community, and the kinds
+    // that share the community id: none opens it. MUTATION: leaving the member out of the header
+    // text makes the first one open.
+    await expect(w.open({ scope: nickname(WS_A, CH_B) })).rejects.toThrow();
+    await expect(w.open({ scope: nickname(WS_B, CH_A) })).rejects.toThrow();
+    await expect(w.open({ scope: community(WS_A) })).rejects.toThrow();
+    await expect(w.open({ scope: salon(CH_A) })).rejects.toThrow();
+    expect(stateChannelIdOf(nickname(WS_A, CH_A))).toBe(`state1:nickname:${WS_A}:${CH_A}`);
+  });
+
+  it('a nickname record holds a reset (null) or a normalized non-empty nickname, nothing else', async () => {
+    const scope = nickname(WS_A, CH_A);
+    const body = (nick: unknown): unknown => ({
+      content: { kind: 'nickname', nickname: nick },
+      origin: 'authored',
+      basedOnPlainRev: 0,
+    });
+    expect(() => checkStateBody(scope, body(null))).not.toThrow();
+    expect(() => checkStateBody(scope, body('Capitaine'))).not.toThrow();
+    for (const bad of [
+      '', // an empty nickname is a reset, never a value
+      '  padded ', // not the normalized form
+      'zero\u200Bwidth', // a format character dropped by the rule
+      'x'.repeat(101), // past 100 code points
+      3,
+      undefined,
+    ]) {
+      expect(() => checkStateBody(scope, body(bad)), String(bad)).toThrow(StateRecordFormatError);
+    }
+    // A nickname body does not fit a salon scope and the reverse.
+    expect(() => checkStateBody(salon(CH_A), body('x'))).toThrow(StateRecordFormatError);
+    await expect(
+      write(scope, {
+        content: { kind: 'salon', name: 'x' },
+        origin: 'authored',
+        basedOnPlainRev: 0,
+      })
+    ).rejects.toThrow(StateRecordFormatError);
   });
 
   it('the counter, the session and the minter are bound', async () => {

@@ -63,11 +63,9 @@ function makeService() {
     undefined as never, // reviewerGrantRepo
     undefined as never, // postRepo
     undefined as never, // formRepo
-    undefined as never, // productRepo
     undefined as never, // redis
     undefined as never, // httpService
     undefined as never, // notifications
-    undefined as never, // userTagService
     { enabled: () => false, tell: async () => 0 } as never // lydiaNotifier
   );
 
@@ -191,7 +189,11 @@ describe('createCalendarEvent - who is told about a creation', () => {
       isGlobalAdmin: true,
     });
 
-    expect(notifyEventValidatorsOfProposal).toHaveBeenCalledWith('asso-1', 'root-1', 'Gala');
+    expect(notifyEventValidatorsOfProposal).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'ev-new', associationId: 'asso-1' }),
+      'root-1',
+      'Gala'
+    );
   });
 
   it('does NOT tell the target association its event is validated - nothing is', async () => {

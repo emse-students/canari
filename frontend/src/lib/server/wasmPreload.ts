@@ -59,7 +59,7 @@
  * bundle has run. So the marker is filled for those routes only; elsewhere it is left as the native
  * shell leaves it, and the script returns at once.
  */
-import { MLS_DEVICE_ID_PREFIX } from '$lib/mls-client/wasmPrefetch';
+import { MLS_DEVICE_ID_PREFIX } from '$lib/mls-client/mlsDeviceIdPrefix';
 import { escapeHtmlAttribute } from '$lib/seo/renderHead';
 
 /**

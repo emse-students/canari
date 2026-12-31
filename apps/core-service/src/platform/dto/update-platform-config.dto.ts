@@ -14,13 +14,11 @@ import { RETENTION_SETTINGS, type RetentionKey } from '../retention';
 import {
   CALLS_MODES,
   CALL_RELAYS,
-  GROUP_CALLS_MODES,
   MEDIA_MAX_MB,
   LIVES_MODES,
   MAIL_MODES,
   type CallRelay,
   type CallsMode,
-  type GroupCallsMode,
   type LivesMode,
   type MailMode,
 } from '../entities/platform-config.entity';
@@ -69,11 +67,6 @@ export class UpdatePlatformConfigDto {
   @IsIn(MAIL_MODES)
   mailMode?: MailMode;
 
-  /** The group calls switch: `off` refuses every group call, `mesh` allows peer-to-peer ones up to the cap. */
-  @IsOptional()
-  @IsIn(GROUP_CALLS_MODES)
-  groupCallsMode?: GroupCallsMode;
-
   /**
    * Which relay carries a group call: `none` (the mesh only), `call-service` (our SFU) or
    * `cloudflare` (Cloudflare Realtime, proxied by chat-delivery-service).
@@ -109,6 +102,24 @@ export class UpdatePlatformConfigDto {
   @Min(bounds('retentionIdleFileDays').minDays)
   @Max(bounds('retentionIdleFileDays').maxDays)
   retentionIdleFileDays?: number;
+
+  @IsOptional()
+  @IsInt()
+  @Min(bounds('retentionChannelMessageDays').minDays)
+  @Max(bounds('retentionChannelMessageDays').maxDays)
+  retentionChannelMessageDays?: number;
+
+  @IsOptional()
+  @IsInt()
+  @Min(bounds('retentionChannelTombstoneDays').minDays)
+  @Max(bounds('retentionChannelTombstoneDays').maxDays)
+  retentionChannelTombstoneDays?: number;
+
+  @IsOptional()
+  @IsInt()
+  @Min(bounds('retentionNotificationDays').minDays)
+  @Max(bounds('retentionNotificationDays').maxDays)
+  retentionNotificationDays?: number;
 
   /**
    * The largest upload in MB (migration 049), within its column's CHECK so a value Postgres would

@@ -11,6 +11,7 @@
  * Usage: bun .github/scripts/tests/smoke-login.test.mjs   (no arguments, no network beyond loopback)
  */
 import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
@@ -97,12 +98,16 @@ const oddChallenge = () => ({
 function fake(mode) {
   /** Per-session flow state: the pending user and the stage reached, keyed by cookie. */
   const sessions = new Map();
+  /** What the authorize leg announced, for the callback to hold the verifier against (PKCE). */
+  const seen = { challenge: null, method: null, verifierOk: null };
   const sessionOf = (req) => /(?:^|; )sess=([^;]+)/.exec(req.headers.get('cookie') ?? '')?.[1];
   const idp = Bun.serve({
     port: 0,
     async fetch(req) {
       const url = new URL(req.url);
       if (url.pathname === '/application/o/authorize/') {
+        seen.challenge = url.searchParams.get('code_challenge') ?? seen.challenge;
+        seen.method = url.searchParams.get('code_challenge_method') ?? seen.method;
         const sid = sessionOf(req);
         const termsOwed = TERMS_MODES.has(mode) && !sessions.get(sid)?.accepted;
         if (sid && sessions.get(sid)?.done && termsOwed) {
@@ -226,6 +231,13 @@ function fake(mode) {
             status: 502,
             headers: { server: 'edge-x/9.9', 'x-request-id': 'req-app-1' },
           });
+        // core-service refuses a callback with no PKCE verifier, or one that is not the challenge's.
+        const body = await req.json().catch(() => ({}));
+        const hashed = body.code_verifier
+          ? createHash('sha256').update(body.code_verifier).digest('base64url')
+          : null;
+        seen.verifierOk = hashed !== null && hashed === seen.challenge && seen.method === 'S256';
+        if (!seen.verifierOk) return Response.json({ code: 'OIDC_CODE_VERIFIER_REQUIRED' }, { status: 400 });
         return Response.json({ access_token: 't', user: { id: 'u1' } });
       }
       if (url.pathname === '/api/auth/verify') {
@@ -239,7 +251,7 @@ function fake(mode) {
     },
   });
   const backendOrigin = `http://127.0.0.1:${backend.port}`;
-  return { idp, backend, idpOrigin, backendOrigin };
+  return { idp, backend, idpOrigin, backendOrigin, seen };
 }
 
 async function run(
@@ -259,9 +271,9 @@ async function run(
       flowSlug,
       log: (l) => lines.push(l),
     });
-    return { out, lines };
+    return { out, lines, seen: f.seen };
   } catch (err) {
-    return { err, lines };
+    return { err, lines, seen: f.seen };
   } finally {
     f.idp.stop(true);
     f.backend.stop(true);
@@ -399,6 +411,10 @@ check(
 
 // --- the whole walk against the fakes
 const pass = await run('ok');
+check(
+  pass.seen.method === 'S256' && pass.seen.verifierOk === true,
+  'the login sends an S256 code_challenge on authorize and the matching code_verifier on the callback'
+);
 check(!pass.err && pass.out?.userId === 'u1', 'a good account signs in end to end');
 check(
   pass.out?.stages.join('>') === 'ak-stage-identification>ak-stage-password>xak-flow-redirect',

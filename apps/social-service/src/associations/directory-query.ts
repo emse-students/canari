@@ -1,6 +1,6 @@
 import { BadRequestException } from '@nestjs/common';
-import { assertAgendaSignature } from './agenda-signature';
-import { SPACE_CAMPUSES, SPACE_FORMATIONS } from '../spaces/space.entity';
+import { refuseAnonymousSelection } from './agenda-signature';
+import { hasCampus, hasFormation, type Grid } from '../grid/grid';
 import type { SpaceCampus, SpaceFormation } from '../spaces/space.entity';
 import { associationRefusal } from '../common/association-refusal-codes';
 
@@ -35,7 +35,7 @@ export interface RawDirectoryQuery {
  * `scope`, `campus` and `formation` are new and REFUSE an unknown value with a 400, so a typo never
  * silently widens or empties the answer.
  */
-export function parseDirectoryQuery(raw: RawDirectoryQuery): DirectoryQuery {
+export function parseDirectoryQuery(raw: RawDirectoryQuery, grid: Grid): DirectoryQuery {
   const type =
     raw.type === 'association' || raw.type === 'list' || raw.type === 'institution'
       ? raw.type
@@ -46,7 +46,7 @@ export function parseDirectoryQuery(raw: RawDirectoryQuery): DirectoryQuery {
       associationRefusal('DIRECTORY_SCOPE_UNKNOWN', `Unknown scope: ${scope}`)
     );
   }
-  const { campus, formation } = parseSpaceSelection(raw);
+  const { campus, formation } = parseSpaceSelection(raw, grid);
   return { type, scope, campus, formation };
 }
 
@@ -57,19 +57,22 @@ export interface SpaceSelection {
 }
 
 /**
- * Parses `?campus=` / `?formation=` (D4/D6 values), shared by the directory's map filter and the
+ * Parses `?campus=` / `?formation=` (slugs of the grid), shared by the directory's map filter and the
  * anonymous agenda's selection (D40). An unknown value is a 400: a feed URL is saved once by a
  * calendar app, so a typo must fail where it is typed and never silently widen or empty it.
  */
-export function parseSpaceSelection(raw: { campus?: string; formation?: string }): SpaceSelection {
+export function parseSpaceSelection(
+  raw: { campus?: string; formation?: string },
+  grid: Grid
+): SpaceSelection {
   const campus = raw.campus?.trim() || null;
-  if (campus !== null && !(SPACE_CAMPUSES as readonly string[]).includes(campus)) {
+  if (campus !== null && !hasCampus(grid, campus)) {
     throw new BadRequestException(
       associationRefusal('DIRECTORY_CAMPUS_UNKNOWN', `Unknown campus: ${campus}`)
     );
   }
   const formation = raw.formation?.trim() || null;
-  if (formation !== null && !(SPACE_FORMATIONS as readonly string[]).includes(formation)) {
+  if (formation !== null && !hasFormation(grid, formation)) {
     throw new BadRequestException(
       associationRefusal('DIRECTORY_FORMATION_UNKNOWN', `Unknown formation: ${formation}`)
     );
@@ -81,18 +84,15 @@ export function parseSpaceSelection(raw: { campus?: string; formation?: string }
 export const AGENDA_SELECTION_REQUIRED = 'AGENDA_SELECTION_REQUIRED';
 
 /**
- * WITHOUT A SESSION, THE AGENDA IS READ ONLY THROUGH A SIGNED LINK (D40, amended 2026-10-06 and
- * 2026-11-02). An ANONYMOUS read must name a campus / formation / association (`campus`,
- * `formation`, `associationId`) AND carry the `sig` the server signed for that selection - a
- * capability a member hands out. No selection is a 400 `AGENDA_SELECTION_REQUIRED` - no fallback to
- * "everything"; an unsigned or wrongly signed selection is a 403 (`agenda-signature.ts`). One
- * event's `.ics` has its own signed link, checked by its route (`eventIcsSignatureMatches`). A
- * signed-in reader is already narrowed to their own spaces and is not checked here.
+ * WITHOUT A SESSION, THE AGENDA IS READ ONLY THROUGH A SUBSCRIPTION TOKEN OR ONE EVENT'S SIGNED
+ * `.ics` LINK, both checked by their routes. An ANONYMOUS read of a selection has no link left
+ * (the `sig` selection link was removed 2026-12-29): no selection is a 400
+ * `AGENDA_SELECTION_REQUIRED`, any selection a 403 `AGENDA_SIGNATURE_REQUIRED`. A signed-in reader
+ * is already narrowed to their own spaces and is not checked here.
  */
 export function assertAgendaAccess(args: {
   selection: SpaceSelection;
   associationId?: string;
-  sig?: string;
   signedIn: boolean;
 }): void {
   if (args.signedIn) return;
@@ -105,7 +105,7 @@ export function assertAgendaAccess(args: {
         'The public agenda needs a selection: pass campus and/or formation (or associationId)',
     });
   }
-  assertAgendaSignature({ ...args.selection, associationId }, args.sig);
+  refuseAnonymousSelection();
 }
 
 /** The code of the 400 a subscription token gets when its request names anything else. */

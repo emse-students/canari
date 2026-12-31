@@ -191,7 +191,7 @@ rate after the release.
 | C4 | Boot: `devices/<self>` read three times in series (`isDeviceRevoked`, `fetchPrekeyCount`, `listOwnPrekeys`), `register-device` between the 2nd and 3rd | the key-package publication path asks the server what it just learnt; MLS code, not touched in this pass | one read whose answer the publication path carries to its two later questions; or `register-device` answering the published count | 2 RTT |
 | C5 | Boot: per community `distribution-group` -> `members` -> `revoked-leaves` (3 levels, ~10 communities at once) | the key-group roster pass needs the group id, then the roster, then asks which leaves are revoked (`rosterReconcile.ts`) | a server bulk read, "my communities with their key-group refs and rosters", in ONE request; the salon rows already do not wait for it (F3, [community-open-budget](community-open-budget.md)) | 2 RTT and ~30 requests per boot |
 | C6 | Salon open: `members?presence=1` -> `distribution-group` -> `mls/send` x2 after the messages | the departure committer / seed path after the page | background, not on the paint path: left | - |
-| C7 | `users/batch` and `avatar-presence` fired in pairs for the same ids (271 and 568 in the owner's log) | two questions about one face, two endpoints | `users/batch` answers `hasPhoto` in each profile; `avatar-presence` remains for the faces with no profile read | 1 request per face batch |
+| C7 | `users/batch` and `avatar-presence` fired in pairs for the same ids (271 and 568 in the owner's log) | two questions about one face, two endpoints | REFUSED (owner, 2026-12-28: names never wait on MiGallery, the separate request stays): `users/batch` would answer `hasPhoto` in each profile; `avatar-presence` remains for the faces with no profile read | 1 request per face batch |
 | C8 | Feed form cards: `GET /api/forms/:id` + `/check` per card (~127 each in the owner's log) | one card, two reads, per form (`forms/api.ts:526`) | the post's feed row carries the form summary and the reader's answer state | 2 requests per card |
 
 ### 3.8 BUILT (2026-11-11) - C1, C2, C3 and the restore stop; C4, C7, C8 and `revoked-leaves` re-read
@@ -217,9 +217,9 @@ an unhandled rejection before the component mounts. Nothing is a timer.
 
 **Not built, and why (read again 2026-11-11).**
 
-- **C2's second half** (`follow-statuses` carried by `GET /api/posts?feed=foryou`) and **C3's sub-reads
-  keyed by the slug** need a social-service change: the author ids exist only in the answer, and the
-  slug routes do not exist. Designed, owed.
+- **C2's second half** (`follow-statuses` carried by `GET /api/posts?feed=foryou`) needs a
+  social-service change: the author ids exist only in the answer. Designed, owed. (**C3's slug-keyed
+  reads are built since 2026-12-27**, below.)
 - **C4** is smaller than written: `reconcilePublishedKeyPackages` (the `prekeys/list` read) is already
   `void` in the background, beside the group sweep, so the serial chain is `prekeys/count` ->
   `register-device` (the count decides whether to mint, the register carries the package). Cutting
@@ -397,10 +397,10 @@ Also fixed in `requestGate.ts`: a needless spread (`unicorn/no-useless-spread`) 
 | 6 | C5: one bulk read for the per-community key-group triplet | designed | 2 RTT and ~3 requests per community per boot |
 | 7 | R11 (first pass): an encrypted thumbnail variant for post and chat images | designed (WP-W7) | MBs per feed screen on a thin link |
 | 8 | C4: the key-package path reads its own device list once | designed | 2 RTT per boot |
-| 9 | C1, C2, C3 (bookings, Pour toi, association page) | **built** (1 RTT each, 3.8); C2's follow statuses **built 2026-12-02**; C3's slug routes owed to the server | 1 RTT each |
+| 9 | C1, C2, C3 (bookings, Pour toi, association page) | **built** (1 RTT each, 3.8); C2's follow statuses **built 2026-12-02**; C3's slug read **built 2026-12-27** (section 3.9) | 1 RTT each |
 | 10 | History restore stops on the first transport failure mid-loop (section 4.2) | **built** (3.8) | N warn lines and N dead requests per drop |
 | 11 | `revoked-leaves` as a short server answer (section 4.3) | **built 2026-11-30** (`GET`, [legacy-compatibility](../legacy-compatibility.md)) | a tree-sized body per key group per session |
-| 12 | C7 (profile + photo in one read); C8 (form summary) is **built** (`forms/summaries`, #3958) | C7 designed | 1-2 requests per face batch / per form card |
+| 12 | C7 (REFUSED 2026-12-28, see 3.8); C8 (form summary) is **built** (`forms/summaries`, #3958) | C7 designed | 1-2 requests per face batch / per form card |
 
 **Expected boot after the built fixes, same bench:** 15 -> 11 serial levels (-3 for the status
 reads, -1 for the dismissed list), settle ~11.6 s -> ~9 s; on a ten-community account the status
@@ -427,3 +427,22 @@ rows marked fixed are the numbers to compare.
 - Backlog: [weak-network-audit-2-what-is-left](../backlog.d/slow-and-weak-links.md#p2---the-app-is-slow-everywhere-on-a-weak-link-owner-2026-11-10-five-serial-chains-cut-the-rest-designed).
 - The chantier it opened (owner, 2026-11-10, after `1.6.10`):
   [slow-link-local-first-chantier](../backlog.d/slow-and-weak-links.md#p2---the-slow-link-chantier-no-screen-waits-for-the-network-to-draw-owner-2026-11-10-starts-right-after-1610).
+
+### 3.9 BUILT (2026-12-27) - C3: the association page is one read
+
+`GET /api/associations/slug/:slug/page` answers `{ association, members, products, partnerships, following }`
+(`AssociationsController.pageBySlug`, social-service). The page used to read the slug, then wait for
+the id to ask four things keyed by it: two serial levels, now one (**-1 RTT**; the bell starts once the page bundle
+arrives, so it gains no overlap with the roster). Each part is produced by the very handler that serves its own route, so the
+rules cannot drift: roster permissions only for `MANAGE_MEMBERS`, the review-cohort filter, the buyer's
+own product view. A shop, partnership or follow read that fails is an empty answer (`[]`, `false`; logged at error with
+the stack, as the page always treated it); the association and the roster failing fail the read. A caller with no session gets
+`following: false` and the follow table is not asked. The client (`getAssociationPageBySlug`) teaches
+the follow ledger the answer under the epoch captured before the await.
+
+No fallback to the four old reads. A client calling an estate that predates the route gets a 404 shaped
+like an unknown slug, so `getAssociationPageBySlug` logs an accusing `[LEGACY]` line on a 404 before it
+surfaces as "not found"; the shim is dated in [legacy-compatibility](../legacy-compatibility.md#the-sweep-of-2026-12-29-nothing-written-for-an-app-older-than-1124-stays-owner-2026-12-29).
+The client wrappers that only the old page used (`listAssociationProducts`, `listAssociationPartnerships`,
+`readAssociationFollowed`, `getAssociationFollowStatus`) are deleted; the server routes stay for other callers.
+Tests: `associations.controller.page-by-slug.spec.ts`, `AssociationDetailView.onePageRead.svelte.test.ts` (including a follow epoch that moves during the request), `associationPage.legacy404.test.ts`.

@@ -18,6 +18,7 @@
 
 import { SvelteMap } from 'svelte/reactivity';
 import { bumpTreeGeneration } from './treeGeneration';
+import { forgetOwnWindows } from './ownWindowsMemo';
 import { Log } from '$lib/utils/Log';
 import {
   composeUnnamedGroupLabel,
@@ -146,6 +147,8 @@ export function noteGroupTreeChanged(groupId: string, why: string): void {
   // The tree-change generation moves FIRST, for every group (a label read or not): what memoises a
   // read of this tree (`reconfirmDirectRowFromTree`) is keyed to it.
   bumpTreeGeneration(groupId);
+  // A membership event also makes the device's kept own-windows read of this group stale.
+  forgetOwnWindows(groupId);
   if (!latestRead.has(groupId)) return;
   void refreshGroupTreeMembers(groupId, why);
 }

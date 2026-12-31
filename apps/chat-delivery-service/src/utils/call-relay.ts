@@ -5,7 +5,7 @@ import type { EntityManager } from 'typeorm';
  * Which relay carries a GROUP call - the setting of WP-GC4 (owner decision D2, 2026-11-01).
  *
  * `platform_config.call_relay` is owned by core-service (migration `023_platform_config_call_relay.sql`,
- * edited at `/admin/platform`) and READ here, as `readGroupCallsMode` reads `group_calls_mode`: at a
+ * edited at `/admin/platform`) and READ here, as `readCallsMode` reads `calls_mode`: at a
  * group call's `initiate`, never cached.
  *
  * - `none` (the default, production's value): a group call is the peer-to-peer mesh, and the

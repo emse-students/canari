@@ -1,3 +1,4 @@
+import type { ConversationKindReading, ConversationKindSpec } from './conversationKind';
 import type { DeliveryRefusalReason } from './mlsDeliveryHttp';
 import type { SocketTicket } from '$lib/mls-client/socketTicket';
 import type { GraineSignatureEngine } from '$lib/crypto/graineV2';
@@ -280,6 +281,12 @@ export type ExternalJoinOutcome =
    * is `{ joined: true, alreadyHeld: true }`, read under the lock before anything is built.
    */
   | { joined: false; reason: 'build_failed' }
+  /**
+   * The served base carries ANOTHER conversation kind than the one this device holds for the group
+   * (`CONVERSATION_KIND_REWRITE`, mls-core `check_held_kind`): nothing was built or stored. TERMINAL
+   * for the heal - no Welcome request, no retry (`kindRewriteRefused.svelte.ts`).
+   */
+  | { joined: false; reason: 'kind_rewrite' }
   /**
    * The join was NOT attempted: this device's own key package round was running and failed, so the
    * commit gate would refuse the activation (`no_key_package`). The round reported its own cause.
@@ -718,6 +725,17 @@ export function isMlsStateNotWritten(error: unknown): boolean {
 }
 
 /**
+ * True when a native checkpoint was REFUSED by the write's compare-and-swap: `mls.bin` was replaced by
+ * another writer since the live manager last read or wrote it, so nothing was written and a mint's
+ * bundles were taken back (`MLS_STATE_STALE` of `state.rs`, read as a code like
+ * {@link isMlsManagerAbsent}, never the sentence after it). The answer is to re-read the file
+ * ({@link IMlsService.reloadStateFromDisk}), never to send the same write again.
+ */
+export function isMlsStateStale(error: unknown): boolean {
+  return isNativeRefusalWithCode(error, 'MLS_STATE_STALE');
+}
+
+/**
  * Thrown by {@link IMlsService.reloadStateFromDisk} when a resume finds no native MLS session under a
  * signed-in session. The loss is already reported (`reportMlsSessionLost`, which ends the session on
  * this device and reopens it at the PIN gate); the type tells the resume sequence to stop rather than
@@ -888,6 +906,17 @@ export type UserGroupRow = {
   kind?: string;
   /** Media-service id of the group avatar; null when the group has no custom photo. */
   imageMediaId?: string | null;
+  /**
+   * When (server time, ms) the picture statement the group row names was made; null for a picture
+   * never dated, absent from a server that predates it. A device holding a picture a group frame
+   * dated replaces it by the list's public picture only when this is NEWER than its own date.
+   */
+  imageAt?: number | null;
+  /**
+   * The id the dated picture statement names, sealed or public (the member-only list, for a device
+   * to check a restatement against the server's own statement); null when none or removed.
+   */
+  imageStatementId?: string | null;
   deletedAt?: string | null;
   /**
    * The instant the group was created, server-side, ISO-8601.
@@ -1171,9 +1200,24 @@ export interface IMlsService {
   ): Promise<void>;
   /**
    * Creates a new local MLS group with the given ID. Refused on a follower tab
-   * (`FollowerTabCommitError`), whose state is a copy the leader never holds.
+   * (`FollowerTabCommitError`), whose state is a copy the leader never holds. A CONVERSATION passes
+   * its `kind` (signed into the group context once the marker gate is open, ignored while shut); a
+   * key group passes none.
    */
-  createGroup(groupId: string): Promise<void>;
+  createGroup(groupId: string, kind?: ConversationKindSpec): Promise<void>;
+  /**
+   * What the SIGNED context of `groupId` says the conversation is (the marker its creator set,
+   * `conversationKind.ts`). Throws when this device does not hold the group, like
+   * {@link getGroupMemberIdentities}: an absent marker and an absent group are opposite facts.
+   */
+  getConversationKind(groupId: string): Promise<ConversationKindReading>;
+  /**
+   * Forgets the conversation kind this device holds for `groupId`: for the EXPLICIT end of a
+   * conversation (deleted here, left by us, removed by an announced `memberRemoved`, deleted by a
+   * member) and a throwaway group, never for the forget a heal uses nor the eviction path that can
+   * be a heal's first half (the held kind is what judges the heal's base). See `dropGroupState`.
+   */
+  releaseHeldKind(groupId: string): Promise<void>;
   /**
    * Creates the server's group row and enrols this device; `null` = unnamed. `kind: 'self'` creates
    * "Mes notes" (one live per account, else a typed `SelfConversationExistsError`); `replaceUnheld`
@@ -2172,8 +2216,18 @@ export interface IMlsService {
   /** Notifies the server that this device is leaving a group unrecoverably.
    *  Deletes the DeviceGroupMembership and removes the device from Redis routing. */
   forceLeaveGroup(groupId: string): Promise<void>;
-  /** Sets (or clears, with mediaId=null) the group's avatar on the delivery service. */
-  setGroupImage(groupId: string, mediaId: string | null): Promise<void>;
+  /**
+   * Sets (or clears, with mediaId=null) the group's avatar on the delivery service. `sealed` says
+   * `mediaId` is an ENCRYPTED attachment of the caller (the key travels only in the MLS frame), not a
+   * public image: the server then serves its id to nobody. `frame` is the `messageId` of the group
+   * frame that already carries this statement: the server dates the statement by ITS receipt of that
+   * frame and takes it only if newer than the one the row holds (the rule devices order by).
+   */
+  setGroupImage(
+    groupId: string,
+    mediaId: string | null,
+    options?: { sealed?: boolean; frame?: string }
+  ): Promise<void>;
   /**
    * Deletes a group and all its messages from the delivery service. Resolves only on the delivery
    * service's own JSON 2xx; every other answer throws, a 404 included (the route never sends one).
@@ -2293,14 +2347,6 @@ export interface IMlsService {
    * "not counted", never "nothing withheld". Same failures as {@link getGroupExclusions}.
    */
   getGroupWithheld(groupId: string, forUserId?: string): Promise<GroupExclusions>;
-  /**
-   * Whether the delivery service routes a history answer ADDRESSED to one device of a conversation
-   * (`addressedAnswers` on the same exclusions read - step A,
-   * docs/wiki/protocols/history-answer-addressing.md). `false` from a server that predates it, which
-   * is an ordinary state while a store build runs ahead of production. Same failures as
-   * {@link getGroupExclusions}, and asked with the same `forUserId` it shares that one request.
-   */
-  getAddressedAnswersSupported(groupId: string, forUserId?: string): Promise<boolean>;
   /**
    * The user-level rosters of many groups in one read (`POST /api/mls/group-rosters`). Never throws:
    * a group it did not answer is absent from both sets, and nothing is decided for it.

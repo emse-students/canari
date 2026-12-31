@@ -1,5 +1,7 @@
 import { formAreaRefusal } from '../common/form-refusal-codes';
-import { BadRequestException } from '@nestjs/common';
+import { BadRequestException, Logger } from '@nestjs/common';
+
+const logger = new Logger('ExportLabels');
 
 /**
  * THE WORDS THE XLSX EXPORT IS WRITTEN WITH, SENT BY THE CLIENT THAT HAS THEM.
@@ -57,33 +59,35 @@ export interface ExportLabels {
   edited?: string;
   /**
    * The word that follows a question's label in the header of its free-comment column (`Question
-   * - Commentaire`, `choice-notes.ts`). Optional HERE: `exportSubmissions` leaves the comment columns
-   * out when it is absent (a build older than the comment cannot have sent it, [LEGACY] in
-   * `docs/wiki/legacy-compatibility.md`).
+   * - Commentaire`, `choice-notes.ts`). Optional HERE: `exportSubmissions` requires it when a comment column is written.
    */
   comment?: string;
   /**
    * The accounting columns of a paid form (G-EXPORT, 2026-12-17): the header of the payment-method
    * column, the header of the payment-reference column, and what each stored method reads as.
-   * Optional HERE: a store build older than the columns sends none, and `exportSubmissions` then
-   * leaves the two columns out ([LEGACY], `docs/wiki/legacy-compatibility.md`) rather than refuse.
+   * Optional HERE: `exportSubmissions` requires them on a paid form.
    */
   method?: string;
   reference?: string;
   methods?: Record<string, string>;
   /**
    * The two columns of a form paid in two times (G-DEPOSIT): the header of the deposit the answer owes
-   * and of the balance still to pay. Optional HERE: a build older than the plan sends none, and
-   * `exportSubmissions` then leaves both columns out ([LEGACY]) rather than refuse the export.
+   * and of the balance still to pay. Optional HERE: `exportSubmissions` requires both when the columns are written.
    */
   deposit?: string;
   balanceLeft?: string;
   /**
+   * The columns of a form that takes several seats per answer or sets an early bird (G-SEATS,
+   * G-DATEPRICE): seats of the party, the other guests' names, the early-bird percent applied.
+   * Optional HERE: `exportSubmissions` requires each when its column is written.
+   */
+  seats?: string;
+  seatNames?: string;
+  earlyBird?: string;
+  /**
    * The words of the respondent's identity columns (`respondent-identity.ts`, owner 2026-11-16):
-   * headers, and what each status and campus reads as. Optional HERE because a store build older
-   * than the account fields sends none: `exportSubmissions` then writes the columns in
-   * {@link LEGACY_IDENTITY_EXPORT_LABELS} ([LEGACY], `docs/wiki/legacy-compatibility.md`) rather than
-   * refuse that organiser's export.
+   * headers, and what each status and campus reads as. Optional HERE like `file`: only a form with
+   * identity columns needs them, and `exportSubmissions` refuses its export without them.
    */
   identity?: IdentityExportLabels;
   /**
@@ -107,14 +111,10 @@ export interface IdentityExportLabels {
   campuses: Record<string, string>;
   /** A declared field an older build could not send (`RespondentIdentity.notDeclared`). */
   notDeclared: string;
-  /**
-   * The "Source" of the cursus on an anonymous form that reads it from an account (2026-11-21): the
-   * header, and what each source reads as. Optional: a build older than that sends none and gets the
-   * French defaults ({@link LEGACY_IDENTITY_EXPORT_LABELS}).
-   */
-  source?: string;
-  sourceAccount?: string;
-  sourceDeclared?: string;
+  /** The "Source" of the cursus on an anonymous form that reads it from an account: the header, and what each source reads as. */
+  source: string;
+  sourceAccount: string;
+  sourceDeclared: string;
 }
 
 const IDENTITY_KEYS: readonly Exclude<keyof IdentityExportLabels, 'campuses'>[] = [
@@ -125,28 +125,24 @@ const IDENTITY_KEYS: readonly Exclude<keyof IdentityExportLabels, 'campuses'>[] 
   'student',
   'staff',
   'notDeclared',
+  'source',
+  'sourceAccount',
+  'sourceDeclared',
 ];
 
 /**
- * [LEGACY] The identity words of an export asked by a store build older than the account fields,
- * which sends none (`docs/wiki/legacy-compatibility.md`, removal with `minClientVersion` passing
- * the release that carries them). French, the words that build's own French catalogue would have
- * sent (`frontend/messages/fr.json`, `form_respondent_*`), copied here because this service has no
- * catalogue: an organiser on an old app gets the columns, never a refusal.
+ * A word an export needs now, or the refusal naming it (`EXPORT_LABEL_MISSING`): this side owns no
+ * word, so a client that did not send it gets a refusal, never a file in invented words.
  */
-export const LEGACY_IDENTITY_EXPORT_LABELS: IdentityExportLabels = {
-  promo: "Année d'entrée",
-  formation: 'Formation',
-  status: 'Statut élève / personnel',
-  campus: 'Campus',
-  student: 'Élève',
-  staff: 'Personnel',
-  campuses: { 'saint-etienne': 'Saint-Étienne', gardanne: 'Gardanne' },
-  notDeclared: 'Non déclaré',
-  source: 'Source',
-  sourceAccount: 'compte',
-  sourceDeclared: 'déclaré',
-};
+export function requireExportWord<T>(value: T | undefined, key: string, formId: string): T {
+  if (value === undefined || value === null || value === '') {
+    logger.warn(`[FORMS] export of ${formId.slice(0, 8)} refused: the label "${key}" is missing`);
+    throw new BadRequestException(
+      formAreaRefusal('EXPORT_LABEL_MISSING', `export label "${key}" is required`)
+    );
+  }
+  return value;
+}
 
 /** The words of the "Articles" and "Totaux" sheets, every one required when the object is sent. */
 export interface ProductGridExportLabels {
@@ -247,6 +243,9 @@ export function parseExportLabels(raw: string | undefined): ExportLabels {
     'comment',
     'method',
     'reference',
+    'seats',
+    'seatNames',
+    'earlyBird',
   ] as const)
     if (labels[key] !== undefined && (typeof labels[key] !== 'string' || labels[key] === ''))
       throw new BadRequestException(
@@ -278,14 +277,6 @@ export function parseExportLabels(raw: string | undefined): ExportLabels {
       if (typeof words[key] !== 'string' || words[key] === '')
         throw new BadRequestException(
           formAreaRefusal('EXPORT_LABEL_MISSING', `export label "identity.${key}" is missing`)
-        );
-    for (const key of ['source', 'sourceAccount', 'sourceDeclared'] as const)
-      if (words[key] !== undefined && (typeof words[key] !== 'string' || words[key] === ''))
-        throw new BadRequestException(
-          formAreaRefusal(
-            'EXPORT_LABEL_NOT_A_STRING',
-            `export label "identity.${key}" must be a non-empty string`
-          )
         );
     const campuses = words.campuses;
     if (

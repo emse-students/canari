@@ -83,6 +83,7 @@ import {
   resetSeenCipherCacheForTests,
   retractFrameConsumed,
   stagePendingHistoryMarks,
+  whoMarkedFrame,
 } from './historySeenLedger';
 
 export {
@@ -1757,7 +1758,7 @@ export async function replayConversationHistory(params: {
             if (alreadySeen(frameKey)) {
               markSeen(rowKey);
               console.debug(
-                `[History] frame already read - live while this page was decrypting, or earlier in this walk - not a loss (group ${id}, frame ${frameKey})`
+                `[History] frame already read by ${whoMarkedFrame(userId, id, frameKey)} - not a loss (group ${id}, frame ${frameKey})`
               );
               continue;
             }

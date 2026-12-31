@@ -1,5 +1,15 @@
+import { readFileSync } from 'node:fs';
+import { EVENT_SLICES_LOCK_KEY, EVENT_SLICES_LOCK_SQL } from '../spaces/event-slices-lock';
+import { join } from 'node:path';
 import { Logger } from '@nestjs/common';
 import {
+  ACCOUNT_ERASED_SQL,
+  ACCOUNT_SUCCESSOR_SQL,
+  ErasureLockSetChangedError,
+  withLockSetRestart,
+  DIGEST_SQL,
+  ERASURE_ACCOUNT_LOCK_SQL,
+  erasureParams,
   jsonStringLikePattern,
   mentionLikePattern,
   scrubComments,
@@ -8,7 +18,6 @@ import {
   scrubPolls,
   settleCarteDirectory,
   eraseSocialRows,
-  runErasureStatements,
   OWED_DELIVERIES_KEPT_SQL,
   CANDIDATE_CARTES_SQL,
   ERASURE_CARTE_SPACES_LOCK_SQL,
@@ -344,6 +353,183 @@ describe('eraseSocialRows - the owed Le Cercle top-ups of a merged duplicate (D5
     expect(result.counts.webhook_deliveries_moved).toBe(2);
   });
 
+  /** A port whose `ACCOUNT_ERASED_SQL` read answers `erased`. */
+  const withFact = (erased: boolean) => {
+    const { db, calls } = recorder();
+    const read = db.read;
+    db.read = (async (sql: string, params: unknown[]) =>
+      sql === ACCOUNT_ERASED_SQL
+        ? (calls.push({ sql, params }), [{ erased }])
+        : read(sql, params)) as typeof db.read;
+    return { db, calls };
+  };
+
+  it('takes the account locks FIRST, sorted, for the erased account and its successor', async () => {
+    const { db, calls } = withFact(false);
+    await eraseSocialRows(db, 'zeta', 'alpha');
+    // The event-slices advisory lock is the very first statement (before any row lock, WP-E); the only
+    // read after it and before the account locks is the committed one that chose the lock set.
+    expect(calls[0]).toEqual({ sql: EVENT_SLICES_LOCK_SQL, params: [EVENT_SLICES_LOCK_KEY] });
+    expect(calls[1].sql).toBe(ACCOUNT_SUCCESSOR_SQL);
+    expect(calls.slice(2, 4)).toEqual([
+      { sql: ERASURE_ACCOUNT_LOCK_SQL, params: ['alpha'] },
+      { sql: ERASURE_ACCOUNT_LOCK_SQL, params: ['zeta'] },
+    ]);
+    const plain = recorder();
+    await eraseSocialRows(plain.db, 'solo');
+    expect(plain.calls[0].sql).toBe(EVENT_SLICES_LOCK_SQL);
+    expect(plain.calls[1]).toEqual({ sql: ERASURE_ACCOUNT_LOCK_SQL, params: ['solo'] });
+  });
+
+  it('an ERASED successor (read from the database under the lock): the full webhook_deliveries erasure runs on it AFTER the move, in the same transaction', async () => {
+    const { db, calls } = withFact(true);
+    const result = await eraseSocialRows(db, 'dup', 'target');
+    const sqls = calls.map((c) => c.sql);
+    const move = sqls.indexOf(MOVE_OWED_CERCLE_DELIVERIES_SQL);
+    const fact = sqls.indexOf(ACCOUNT_ERASED_SQL);
+    const closes = calls
+      .map((c, i) => ({ c, i }))
+      .filter(({ c }) => c.sql === anonymise.sql && c.params[0] === 'target');
+    expect(sqls.indexOf(ERASURE_ACCOUNT_LOCK_SQL)).toBeLessThan(fact);
+    expect(fact).toBeGreaterThan(move);
+    expect(closes).toHaveLength(1);
+    expect(closes[0].i).toBeGreaterThan(fact);
+    expect(closes[0].c.params).toEqual(erasureParams(anonymise, 'target'));
+    // The statement stamps `erasedAt` on every row it matches (it does not filter on a stamp).
+    expect(anonymise.sql).toContain('"erasedAt" = COALESCE("erasedAt", now())');
+    expect(calls[fact].params).toEqual(['target']);
+    expect(result.counts.webhook_deliveries_moved).toBe(2);
+  });
+
+  it('a LIVE successor: the plain move and nothing closed under it', async () => {
+    const { db, calls } = withFact(false);
+    await eraseSocialRows(db, 'dup', 'target');
+    expect(calls.some((c) => c.sql === anonymise.sql && c.params[0] === 'target')).toBe(false);
+  });
+
+  /** A port scripting the two reads: whether the target is erased, and who the target's erasure moves to. */
+  const withTargetChain = (erasedAccounts: string[], successorReads: Array<string | null>) => {
+    const { db, calls } = recorder();
+    const read = db.read;
+    let n = 0;
+    db.read = (async (sql: string, params: unknown[]) => {
+      if (sql === ACCOUNT_ERASED_SQL) {
+        calls.push({ sql, params });
+        return [{ erased: erasedAccounts.includes(params[0] as string) }];
+      }
+      if (sql === ACCOUNT_SUCCESSOR_SQL) {
+        calls.push({ sql, params });
+        const v = successorReads[Math.min(n++, successorReads.length - 1)];
+        return v ? [{ successorId: v }] : [];
+      }
+      return read(sql, params);
+    }) as typeof db.read;
+    return { db, calls };
+  };
+
+  it('an erased target that was itself merged into S: ITS rows follow S (move T->S, then anonymise T), never anonymised first', async () => {
+    const { db, calls } = withTargetChain(['target'], ['succ', 'succ']);
+    const result = await eraseSocialRows(db, 'dup', 'target');
+    const seq = calls
+      .filter(
+        (c) =>
+          c.sql === MOVE_OWED_CERCLE_DELIVERIES_SQL ||
+          (c.sql === anonymise.sql && ['dup', 'target'].includes(c.params[0] as string))
+      )
+      .map(
+        (c) => `${c.sql === anonymise.sql ? 'anonymise' : 'move'}:${c.params.slice(0, 2).join('>')}`
+      );
+    // The dup's own move and anonymise, then the target's: the move to S comes BEFORE the target's anonymise.
+    expect(seq.slice(0, 4)).toEqual([
+      'move:dup>target',
+      'anonymise:dup>[deleted]',
+      'move:target>succ',
+      'anonymise:target>[deleted]',
+    ]);
+    expect(calls.filter((c) => c.sql === ERASURE_ACCOUNT_LOCK_SQL).map((c) => c.params[0])).toEqual(
+      ['dup', 'succ', 'target']
+    );
+    expect(result.counts.webhook_deliveries_erased_successor_moved).toBe(2);
+  });
+
+  it("both callers use the ONE function: the account's own pass and the close of an erased target run the same statements", async () => {
+    const own = recorder();
+    await eraseSocialRows(own.db, 'target', 'succ');
+    const close = withTargetChain(['target'], ['succ']);
+    await eraseSocialRows(close.db, 'dup', 'target');
+    const pick = (calls: Array<{ sql: string; params: unknown[] }>) =>
+      calls
+        .filter((c) => c.sql === MOVE_OWED_CERCLE_DELIVERIES_SQL || c.sql === anonymise.sql)
+        .map((c) =>
+          [c.sql === anonymise.sql ? 'anonymise' : 'move', ...c.params.slice(0, 2)].join(':')
+        )
+        .filter((x) => x.startsWith('move:target') || x.startsWith('anonymise:target'));
+    expect(pick(own.calls).slice(0, 2)).toEqual(['move:target:succ', 'anonymise:target:[deleted]']);
+    expect(pick(close.calls).slice(0, 2)).toEqual(pick(own.calls).slice(0, 2));
+  });
+
+  it("a target's successor S that is ITSELF erased counts as none: the rows close under the target, never move onto a dead S", async () => {
+    const { db, calls } = withTargetChain(['target', 'succ'], ['succ', 'succ']);
+    await eraseSocialRows(db, 'dup', 'target');
+    expect(
+      calls.some((c) => c.sql === MOVE_OWED_CERCLE_DELIVERIES_SQL && c.params[1] === 'succ')
+    ).toBe(false);
+    expect(calls.some((c) => c.sql === anonymise.sql && c.params[0] === 'target')).toBe(true);
+  });
+
+  it('counts BOTH the move and the close for an erased target, and the webhook statement runs once per account', async () => {
+    const { db, calls } = withTargetChain(['target'], [null]);
+    const result = await eraseSocialRows(db, 'dup', 'target');
+    expect(result.counts).toHaveProperty('webhook_deliveries_erased_successor_moved', 0);
+    expect(calls.filter((c) => c.sql === anonymise.sql && c.params[0] === 'dup')).toHaveLength(1);
+    expect(calls.filter((c) => c.sql === anonymise.sql && c.params[0] === 'target')).toHaveLength(
+      1
+    );
+  });
+
+  it('a target whose erasure was requested BETWEEN the successor read and the locks restarts the transaction', async () => {
+    const { db } = withTargetChain(['target'], [null, 'succ']);
+    await expect(eraseSocialRows(db, 'dup', 'target')).rejects.toBeInstanceOf(
+      ErasureLockSetChangedError
+    );
+  });
+
+  it('a successor BLANKED meanwhile needs no restart (its rows are simply anonymised)', async () => {
+    const { db } = withTargetChain(['target'], ['succ', null]);
+    await expect(eraseSocialRows(db, 'dup', 'target')).resolves.toBeDefined();
+  });
+
+  it('restarts ONCE, and a second change is an error, never a loop', async () => {
+    let runs = 0;
+    await expect(
+      withLockSetRestart(async () => {
+        runs++;
+        if (runs === 1) throw new ErasureLockSetChangedError();
+        return 'ok';
+      })
+    ).resolves.toBe('ok');
+    runs = 0;
+    await expect(
+      withLockSetRestart(async () => {
+        runs++;
+        throw new ErasureLockSetChangedError();
+      })
+    ).rejects.toThrow('changed twice');
+    expect(runs).toBe(2);
+    await expect(withLockSetRestart(async () => Promise.reject(new Error('x')))).rejects.toThrow(
+      'x'
+    );
+  });
+
+  it("reads the erasure the way the contract says: the digest is the contract's, and an erasure is pending-or-completed-and-no-newer-account", () => {
+    const contract = JSON.parse(
+      readFileSync(join(__dirname, '../../../../libs/contracts/account-erasure-fact.json'), 'utf8')
+    ) as { digestSql: string };
+    expect(DIGEST_SQL).toBe(contract.digestSql.replace('{subject}', '$1'));
+    expect(ACCOUNT_ERASED_SQL).toContain('"completedAt" IS NULL');
+    expect(ACCOUNT_ERASED_SQL).toContain('u."createdAt" >= last_request.at');
+  });
+
   it('moves nothing for an erasure that names no successor', async () => {
     const { db, calls } = recorder();
     const result = await eraseSocialRows(db, 'erased');
@@ -463,6 +649,8 @@ describe('InternalController.deleteUserData', () => {
       workspacesFail?: boolean;
       candidates?: unknown[];
       revoke?: () => Promise<Set<string>>;
+      /** The live cashier rows `LIVE_CASHIERS_SQL` reads, after the removal attempt. */
+      cashiers?: Array<{ associationId: string; vendorToken: string; detached: boolean }>;
     } = {}
   ) {
     process.env.INTERNAL_SECRET = SECRET;
@@ -470,8 +658,7 @@ describe('InternalController.deleteUserData', () => {
     const manager = {
       query: jest.fn(async (sql: string, _params?: unknown[]) => {
         queries.push(sql);
-        // The catalogue says every guarded table exists (`ErasureStatement.ifTable`).
-        if (sql.includes('to_regclass')) return [{ t: 'present' }];
+        if (sql.includes('FROM lydia_cashiers WHERE')) return opts.cashiers ?? [];
         if (sql.trim().startsWith('SELECT')) return opts.candidates ?? [];
         return [[], 1];
       }),
@@ -521,6 +708,40 @@ describe('InternalController.deleteUserData', () => {
     );
   });
 
+  it('DETACHES an unconfirmed Tresorier or Vendeur row before the delete, and the delete never runs first', () => {
+    const labels = ERASURE_ROW_STATEMENTS.map((s) => s.label);
+    const detach = ERASURE_ROW_STATEMENTS.find((s) => s.label === 'lydia_cashiers_detached')!;
+    expect(labels.indexOf('lydia_cashiers_detached')).toBeLessThan(
+      labels.indexOf('lydia_cashiers')
+    );
+    // Only a LIVE, non-Responsable row, and the person, their phone digits and nothing else go.
+    expect(detach.sql).toMatch(/SET "userId" = NULL, "detachedAt" = now\(\)/);
+    expect(detach.sql).toContain(`"removedAt" IS NULL AND role <> 'responsable'`);
+    expect(detach.sql).not.toMatch(/"phoneSealed"/);
+  });
+
+  it('says a detached cashier row at LOG (it ends by itself) and a deleted LIVE one at ERROR', async () => {
+    const { controller } = make({
+      cashiers: [
+        { associationId: 'asso-detached', vendorToken: 'v-1', detached: true },
+        { associationId: 'asso-deleted', vendorToken: 'v-2', detached: false },
+      ],
+    });
+    const log = jest.spyOn(Logger.prototype, 'log').mockImplementation(() => {});
+    const error = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => {});
+    await controller.deleteUserData('erased', SECRET);
+    expect(String(log.mock.calls)).toContain('detached a cashier row of association asso-detached');
+    expect(
+      String(log.mock.calls.filter((c) => String(c[0]).includes('detached a cashier row')))
+    ).not.toContain('user=');
+    expect(String(error.mock.calls)).not.toContain('asso-detached');
+    expect(String(error.mock.calls)).toContain(
+      'deleted a LIVE cashier row: association asso-deleted'
+    );
+    log.mockRestore();
+    error.mockRestore();
+  });
+
   it('DELIVERS THE OWED CERCLE TOP-UPS FIRST, then erases, and says so when some stay owed', async () => {
     const { controller, postRepo, products } = make();
     products.deliverOwedTopUpsBeforeErasure.mockResolvedValue({ delivered: 1, stillOwed: 1 });
@@ -565,27 +786,6 @@ describe('InternalController.deleteUserData', () => {
 
     expect(postRepo.manager.transaction).toHaveBeenCalledTimes(1);
     for (const s of ERASURE_STATEMENTS) expect(queries).toContain(s.sql);
-  });
-
-  it('skips a statement guarded on a table the catalogue says is gone, and runs it when present', async () => {
-    const guarded = ERASURE_STATEMENTS.filter((s) => s.ifTable);
-    expect(guarded.map((s) => s.label)).toEqual(['read_grant_readers', 'read_grant_readers_by']);
-    for (const present of [false, true]) {
-      const ran: string[] = [];
-      const db = {
-        read: async <T>(sql: string): Promise<T[]> =>
-          (sql.includes('to_regclass')
-            ? [{ t: present ? 'read_grant_readers' : null }]
-            : []) as T[],
-        write: async (sql: string) => {
-          ran.push(sql);
-          return 1;
-        },
-      };
-      const counts = await runErasureStatements(db, guarded, 'erased');
-      expect(ran).toEqual(present ? guarded.map((s) => s.sql) : []);
-      expect(Object.keys(counts)).toEqual(present ? guarded.map((s) => s.label) : []);
-    }
   });
 
   it('writes no proposal before the last post lock: the scrub comes first (lockPostRow order)', async () => {

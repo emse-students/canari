@@ -25,6 +25,7 @@ import {
   CalendarClock,
   PartyPopper,
   CalendarRange,
+  Download,
   ClipboardList,
   FolderOpen,
   Flag,
@@ -124,6 +125,12 @@ export interface DashboardFacts {
    * for the other probes.
    */
   menuFactsKnown?: boolean;
+  /**
+   * The web app offers the desktop client here (`readDesktopInstallerOffer()` is not null: flag on,
+   * wide browser on a computer). The row leads to the Settings block that holds the download and the
+   * Windows warning, so the reader sees the warning BEFORE the download.
+   */
+  desktopAppOffer?: boolean;
   /** A sign-out is in flight; the sign-out row is disabled meanwhile. */
   signingOut?: boolean;
 }
@@ -288,6 +295,16 @@ export const ENTRIES: readonly DashboardEntry[] = [
     label: () => m.settings_page_title(),
     summary: () => m.settings_page_subtitle(),
     icon: Settings,
+  },
+  {
+    // The discreet line (owner, 2026-12-30): web, wide screen, flag-gated. Leads to the settings block.
+    key: 'desktopApp',
+    group: 'account',
+    target: '/settings/about',
+    label: () => m.dashboard_desktop_app_label(),
+    summary: () => m.dashboard_desktop_app_summary(),
+    icon: Download,
+    may: (f) => f.desktopAppOffer === true,
   },
   {
     // Not in Compte: it hangs on a probe, and arriving there it would push sign-out down.

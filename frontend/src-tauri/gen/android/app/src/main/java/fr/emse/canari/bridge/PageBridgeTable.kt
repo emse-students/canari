@@ -1,7 +1,7 @@
 package fr.emse.canari.bridge
 
 /** The JSON type of one argument a page passes to a bridge method. */
-enum class ArgType { STRING, INT, BOOL }
+enum class ArgType { STRING, INT, BOOL, NUMBER }
 
 /**
  * THE METHOD TABLE OF THE PAGE BRIDGES: bridge -> method -> argument types, in order. It is the
@@ -32,6 +32,23 @@ val PAGE_BRIDGE_METHODS: Map<String, Map<String, List<ArgType>>> = mapOf(
     "canariPrivacyScreen" to mapOf("set" to listOf(ArgType.BOOL)),
     "canariCamera" to mapOf("set" to listOf(ArgType.STRING)),
     "canariDeviceLock" to mapOf("unlockedAndActive" to emptyList()),
+    "canariDeepLink" to mapOf(
+        "claim" to listOf(ArgType.STRING),
+        "acknowledge" to listOf(ArgType.STRING),
+    ),
+    "canariProcessExit" to mapOf(
+        "take" to emptyList(),
+        "acknowledge" to emptyList(),
+    ),
+    "canariWakes" to mapOf(
+        "begin" to emptyList(),
+        "proven" to listOf(ArgType.INT),
+    ),
+    // Posted by the scripts the SHELL runs in the page (turnSizeScript), never by the shim.
+    "canariTurn" to mapOf(
+        "size" to listOf(ArgType.INT, ArgType.NUMBER, ArgType.NUMBER, ArgType.NUMBER),
+        "newDocument" to emptyList(),
+    ),
     "canariCall" to mapOf(
         "start" to listOf(ArgType.STRING),
         "update" to listOf(ArgType.STRING),
@@ -50,6 +67,10 @@ val PAGE_BRIDGE_METHODS: Map<String, Map<String, List<ArgType>>> = mapOf(
 val PAGE_BRIDGE_ASKS: Set<Pair<String, String>> = setOf(
     "canariCall" to "isDndRegrantOwed",
     "canariDeviceLock" to "unlockedAndActive",
+    "canariDeepLink" to "claim",
+    "canariProcessExit" to "take",
+    "canariWakes" to "begin",
+    "canariWakes" to "proven",
 )
 
 /**
@@ -67,6 +88,7 @@ fun PageBridgeCall.matchesSignature(): Boolean {
             ArgType.STRING -> str(i) != null
             ArgType.INT -> args.opt(i).let { it is Int || it is Long }
             ArgType.BOOL -> bool(i) != null
+            ArgType.NUMBER -> num(i)?.isFinite() == true
         }
     }
 }

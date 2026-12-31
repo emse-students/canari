@@ -22,8 +22,9 @@ messages are yours) for the mark-all-read decision.
   are documented ([cicd](../../cicd.md), `infrastructure/MIGRATION.md`); the tidy phases need secret values
   re-supplied by hand, which is an OWNER ONE-OFF, not a backlog entry (measured 2026-12-07: 88 repository
   secrets, 45 in each environment).
-- **Campus and formation admin.** Abandoned (owner): campus and formations stay code-managed
-  ([open-questions](../../open-questions.md)).
+- **Campus and formation admin.** ~~Abandoned (owner): campus and formations stay code-managed~~ **REVERSED by the owner on
+  2026-12-24**: they become data, edited in the platform settings
+  ([decisions](../2026-12-24/campuses-and-formations-are-data.md)).
 - **The Lydia enrolment and cashier chantier.** Done: `LYDIA_REFUND_NOTIFICATIONS_ENABLED` is true and the
   entry said nothing was owed ([payments](../../frontend/modules/payments.md)).
 - **Three open items the CLAUDE.md queue carried.** Stale; the SEO leftover is not actionable.

@@ -1,4 +1,5 @@
 import type { DeviceClass, DominantPointer } from './playContext';
+import type { PointerSignals } from './pointerSignals';
 import { getLocale } from '$lib/paraglide/runtime';
 import { apiFetch } from '$lib/utils/apiFetch';
 import { socialUrl } from '$lib/utils/apiUrl';
@@ -242,6 +243,8 @@ export interface SubmitContext {
   domTampered?: boolean;
   pointerType?: DominantPointer;
   deviceClass?: DeviceClass;
+  /** How the mouse moved (`pointerSignals.ts`), judged on the server in observe-only mode. */
+  pointerSignals?: PointerSignals;
 }
 
 /**
@@ -254,7 +257,7 @@ export async function submitMinesweeperChallenge(
   claimedDurationMs: number,
   context: SubmitContext = {}
 ): Promise<MinesweeperSubmitResponse> {
-  const { domTampered, pointerType, deviceClass } = context;
+  const { domTampered, pointerType, deviceClass, pointerSignals } = context;
   const res = await apiFetch(`${minesweeperBase()}/challenges/${challengeId}/submit`, {
     method: 'POST',
     headers: languageHeader(),
@@ -265,6 +268,7 @@ export async function submitMinesweeperChallenge(
       ...(domTampered === undefined ? {} : { domTampered }),
       ...(pointerType === undefined ? {} : { pointerType }),
       ...(deviceClass === undefined ? {} : { deviceClass }),
+      ...(pointerSignals === undefined ? {} : { pointerSignals }),
     }),
   });
   if (!res.ok) {

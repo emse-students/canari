@@ -230,6 +230,35 @@ if ! { echo 'MODE = "check"'; cat "$here/test-secrets-kept.py"; } | run_ak_shell
 fi
 echo "blueprints apply to a fresh instance and are idempotent"
 
+# THE UNUSED DOCKER CONNECTION GOES (owner, 2026-10-31). Production kept a connection from the days the
+# socket was mounted, and its monitor fails every few minutes. A fresh instance has none, so one unused
+# and one an outpost uses are planted; the next apply (apply-blueprints.py, retire_unused_docker_connections)
+# must delete exactly the unused one and say so, and the apply after it must change nothing again.
+echo "docker connection: an apply retires the unused one and keeps the one an outpost uses"
+if ! { echo 'MODE = "plant"'; cat "$here/test-docker-connection.py"; } | run_ak_shell "$worker" 2>&1 | tee >(cat >&2) | grep -x 'DOCKER-PLANTED' >/dev/null; then
+  echo "::error::the Docker connections could not be planted"
+  exit 1
+fi
+if ! { echo 'MODE = "drain"'; cat "$here/test-docker-connection.py"; } | run_ak_shell "$worker" 2>&1 | tee >(cat >&2) | grep -x 'DOCKER-DRAINED' >/dev/null; then
+  echo "::error::the worker never settled its tasks for the planted Docker connections (see the drain polls above for the tasks still queued or running)"
+  exit 1
+fi
+third="$(bash "$here/apply-blueprints.sh" apply "$worker" 2>&1 | tee >(cat >&2) | grep -E '^\[miconnect-blueprints\] (DELETED  docker connection .*|[0-9]+ change\(s\))$')"
+if [ "$third" != "[miconnect-blueprints] DELETED  docker connection 'rig-docker-unused' (no outpost uses it)
+[miconnect-blueprints] 1 change(s)" ]; then
+  echo "::error::the apply did not retire exactly the unused Docker connection - it reported: ${third:-nothing}"
+  exit 1
+fi
+if ! { echo 'MODE = "check"'; cat "$here/test-docker-connection.py"; } | run_ak_shell "$worker" 2>&1 | tee >(cat >&2) | grep -x 'DOCKER-RETIRED' >/dev/null; then
+  echo "::error::the apply left the unused Docker connection or took the one an outpost uses"
+  exit 1
+fi
+if ! { echo 'MODE = "clean"'; cat "$here/test-docker-connection.py"; } | run_ak_shell "$worker" 2>&1 | tee >(cat >&2) | grep -x 'DOCKER-CLEAN' >/dev/null; then
+  echo "::error::the planted Docker connections could not be removed (the worker never settled their tasks, or a delete failed: see above)"
+  exit 1
+fi
+echo "the apply deletes an unused Docker connection and keeps a used one"
+
 # ARCHIVES MINO IS RETIRED (owner, 2026-11-27), and an entry dropped from a file deletes nothing: the
 # `state: absent` entries must remove the application and its provider, and MinoWiki's sign-out
 # redirect, renamed in place, must point at the wiki and be the flow's ONE stage. Proven on the
@@ -294,6 +323,54 @@ if ! run_ak_shell "$worker" <"$here/test-profile-editor.py" 2>&1 | tee >(cat >&2
   exit 1
 fi
 echo "the profile editor reads users and writes through its one flow, and nothing else"
+
+# THE CAMPUS GRID DRIFT CHECK, SEEN GREEN AND RED (WP-D1b, campus-grid-drift.sh): MiConnect holds no grid until
+# Canari pushes it (the group is empty here), holds the grid Canari publishes, or holds an older one. Each state
+# must give its own verdict, or the daily check would say nothing the day the enrolment offers a stale grid.
+echo "campus grid: the drift check against a public grid"
+grid_public="$work/campus-grid-public.json"
+cat >"$grid_public" <<'JSON'
+{"campuses":[{"slug":"saint-etienne","label":"Saint-Étienne"},{"slug":"gardanne","label":"Gardanne"}],"formations":[{"slug":"ICM","label":"ICM","campuses":["saint-etienne"]},{"slug":"ISMIN","label":"ISMIN","campuses":["gardanne"]}]}
+JSON
+set_grid() { # <json or empty>: what MiConnect holds, as Canari's push leaves it
+  run_ak_shell "$worker" >/dev/null 2>&1 <<PY
+import json
+from authentik.core.models import Group
+group = Group.objects.get(name="canari-campus-grid")
+group.attributes = {"grid": json.loads('$1')} if '$1' else {}
+group.save(update_fields=["attributes"])
+PY
+}
+set_grid ''
+if drift_output="$(bash "$here/campus-grid-drift.sh" "$grid_public" "$worker" 2>&1)" || ! grep -q 'holds NO grid' <<<"$drift_output"; then
+  printf '%s\n' "$drift_output"
+  echo "::error::campus-grid-drift.sh did not report a MiConnect that holds no grid"
+  exit 1
+fi
+set_grid "$(tr -d '\n' <"$grid_public")"
+if ! bash "$here/campus-grid-drift.sh" "$grid_public" "$worker" >/dev/null 2>&1; then
+  echo "::error::campus-grid-drift.sh is red on a MiConnect that holds exactly the grid Canari publishes"
+  exit 1
+fi
+# A RELEASE NEVER BLANKS THE GRID: the blueprint declares no `attributes` for the group, so re-applying every
+# blueprint (what each stable does) must leave the grid Canari pushed exactly as it was.
+if ! bash "$here/apply-blueprints.sh" apply "$worker" >/dev/null 2>&1; then
+  echo "::error::re-applying the blueprints over a MiConnect holding the grid failed"
+  exit 1
+fi
+if ! bash "$here/campus-grid-drift.sh" "$grid_public" "$worker" >/dev/null 2>&1; then
+  echo "::error::re-applying the blueprints blanked or changed the campus grid Canari had pushed"
+  exit 1
+fi
+echo "the grid survives a re-apply of the blueprints"
+set_grid '{"campuses":[{"slug":"saint-etienne","label":"Saint-Étienne"}],"formations":[{"slug":"ICM","label":"ICM","campuses":["saint-etienne"]}]}'
+if drift_output="$(bash "$here/campus-grid-drift.sh" "$grid_public" "$worker" 2>&1)" || ! grep -q 'stale grid' <<<"$drift_output"; then
+  printf '%s\n' "$drift_output"
+  echo "::error::campus-grid-drift.sh did not report a MiConnect that holds an older grid"
+  exit 1
+fi
+set_grid ''
+echo "the drift check is red on a missing and on an older grid, green on the published one"
 
 # THE SCHOOL ADDRESS, EVALUATED. The mapping is code that decides who Canari's mail client is offered
 # to; it is run on accounts made for the test - CAS, Alumni, Alumni then CAS - and its bindings read

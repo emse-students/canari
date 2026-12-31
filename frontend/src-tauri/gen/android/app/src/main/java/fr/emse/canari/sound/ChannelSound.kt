@@ -14,7 +14,6 @@ object ChannelSound {
     /** The bundled `res/raw` files, by name (the files are rendered by `tools/notification-sounds`). */
     const val RAW_MESSAGE = "canari_gazouillis_message"
     const val RAW_MENTION = "canari_gazouillis_mention"
-    const val RAW_REACTION = "canari_gazouillis_reaction"
     const val RAW_RING = "canari_ring"
     const val RAW_MAIL = "canari_gazouillis_mail"
     const val RAW_COMMENT = "canari_gazouillis_comment"

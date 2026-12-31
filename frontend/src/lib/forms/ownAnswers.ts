@@ -5,9 +5,9 @@
  *
  * Only a NAMED form has one to give back: the server's rows of this account
  * (`checkSubmission(..., { withAnswers })`, `myAnswers`), each with the questions that fixed its
- * price. An ANONYMOUS form's rows name nobody (principle 1): the server serves none, and no copy is
- * kept on the device either (owner, 2026-11-21, "Attendre la discussion": the copy will travel
- * through the planned conversation with oneself) - the page says "already answered" instead.
+ * price. An ANONYMOUS form's rows name nobody (principle 1): the server serves none. Its copy travels
+ * through the member's own conversation with themselves instead (`answerCopy.ts`), and the page reads
+ * it back from there.
  */
 import type { EditableAnswer } from './api';
 

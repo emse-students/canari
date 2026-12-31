@@ -14,7 +14,7 @@ import {
 } from './answer-bounds';
 import type { ExportLabels } from './export-labels';
 import { FormsService } from './forms.service';
-import { legacyGuestFieldsMerge, storedGuestFields } from './guest-identity';
+import { storedGuestFields } from './guest-identity';
 import {
   accountSnapshot,
   accountStatuses,
@@ -28,6 +28,7 @@ import {
   type AccountIdentity,
 } from './respondent-identity';
 import { cursusSourceOf, showsCursusSource } from './respondent-source';
+import { TEST_GRID } from '../grid/grid.fixture';
 
 /**
  * THE RESPONDENT'S ACCOUNT FIELDS A FORM JOINS TO EACH ANSWER (owner, 2026-11-16).
@@ -39,8 +40,6 @@ import { cursusSourceOf, showsCursusSource } from './respondent-source';
  * them as columns of the export.
  */
 describe('the respondent account fields of a form', () => {
-  /** A build that draws the declared questions (`RESPONDENT_FIELDS_MIN_CLIENT_VERSION`). */
-  const CURRENT = '1.7.0';
   const ACCOUNT: AccountIdentity = {
     firstName: 'Marie',
     lastName: 'CURIE',
@@ -199,16 +198,18 @@ describe('the respondent account fields of a form', () => {
     });
 
     it('requires every declared field asked, refuses one not asked, and takes "none" for staff', () => {
-      expect(() => declaredIdentityFor(['status'], {}, 'f1')).toThrow(BadRequestException);
-      expect(() => declaredIdentityFor([], { declaredCampus: 'gardanne' }, 'f1')).toThrow(
+      expect(() => declaredIdentityFor(['status'], {}, 'f1', TEST_GRID)).toThrow(
         BadRequestException
       );
-      expect(() => declaredIdentityFor(['cursus'], { declaredFormation: 'ICM' }, 'f1')).toThrow(
-        BadRequestException
-      );
-      expect(() => declaredIdentityFor(['campus'], { declaredCampus: 'paris' }, 'f1')).toThrow(
-        BadRequestException
-      );
+      expect(() =>
+        declaredIdentityFor([], { declaredCampus: 'gardanne' }, 'f1', TEST_GRID)
+      ).toThrow(BadRequestException);
+      expect(() =>
+        declaredIdentityFor(['cursus'], { declaredFormation: 'ICM' }, 'f1', TEST_GRID)
+      ).toThrow(BadRequestException);
+      expect(() =>
+        declaredIdentityFor(['campus'], { declaredCampus: 'paris' }, 'f1', TEST_GRID)
+      ).toThrow(BadRequestException);
       expect(
         declaredIdentityFor(
           ['cursus', 'status', 'campus'],
@@ -218,7 +219,8 @@ describe('the respondent account fields of a form', () => {
             declaredStatus: 'student',
             declaredCampus: 'saint-etienne',
           },
-          'f1'
+          'f1',
+          TEST_GRID
         )
       ).toEqual({
         source: 'declared',
@@ -226,26 +228,21 @@ describe('the respondent account fields of a form', () => {
         status: ['student'],
         campus: 'saint-etienne',
       });
-      expect(declaredIdentityFor(['cursus'], { declaredFormation: 'none' }, 'f1')).toEqual({
+      expect(
+        declaredIdentityFor(['cursus'], { declaredFormation: 'none' }, 'f1', TEST_GRID)
+      ).toEqual({
         source: 'declared',
         cursus: [],
       });
-      expect(declaredIdentityFor([], {}, 'f1')).toBeNull();
+      expect(declaredIdentityFor([], {}, 'f1', TEST_GRID)).toBeNull();
     });
 
-    it('stores the declared asks beside the guest ones, and an older editor keeps them', () => {
+    it('stores the declared asks beside the guest ones', () => {
       expect(storedGuestFields(['campus', 'email', 'cursus'])).toEqual([
         'email',
         'cursus',
         'campus',
       ]);
-      // An editor older than the account fields knows names and e-mail only: its list replaces
-      // those, never the declared asks it could not show.
-      expect(legacyGuestFieldsMerge(['lastName'], ['email', 'status'])).toEqual([
-        'lastName',
-        'status',
-      ]);
-      expect(legacyGuestFieldsMerge([], null)).toBeNull();
     });
   });
 
@@ -254,7 +251,15 @@ describe('the respondent account fields of a form', () => {
       const { service, saved, accountIdentity } = makeService(
         baseForm({ respondentFields: ['lastName', 'firstName', 'cursus', 'status', 'campus'] })
       );
-      await service.submit('f1', { answers: { q1: 'vege' }, userId: 'u1' }, 'member');
+      await service.submit(
+        'f1',
+        {
+          answers: { q1: 'vege' },
+          userId: 'u1',
+          announcedFields: ['lastName', 'firstName', 'cursus', 'status', 'campus'],
+        },
+        'member'
+      );
       expect(accountIdentity).toHaveBeenCalledWith('u1');
       expect(saved[0].respondentIdentity).toEqual({
         source: 'account',
@@ -272,7 +277,11 @@ describe('the respondent account fields of a form', () => {
     it('submits a default named form with core-service unreachable: the names come from the shared table', async () => {
       const { service, saved, accountIdentity, usersQuery } = makeService(baseForm());
       accountIdentity.mockImplementation(() => Promise.reject(new Error('core-service is down')));
-      await service.submit('f1', { answers: { q1: 'vege' }, userId: 'u1' }, 'member');
+      await service.submit(
+        'f1',
+        { answers: { q1: 'vege' }, userId: 'u1', announcedFields: ['lastName', 'firstName'] },
+        'member'
+      );
       expect(accountIdentity).not.toHaveBeenCalled();
       expect(usersQuery).toHaveBeenCalledWith(expect.stringContaining('FROM users'), ['u1']);
       expect(saved[0].respondentIdentity).toEqual({
@@ -285,7 +294,11 @@ describe('the respondent account fields of a form', () => {
     it('reads the campus from the shared table too, and reaches core-service only for a cursus or a status', async () => {
       const campus = makeService(baseForm({ respondentFields: ['firstName', 'campus'] }));
       campus.accountIdentity.mockImplementation(() => Promise.reject(new Error('down')));
-      await campus.service.submit('f1', { answers: {}, userId: 'u1' }, 'member');
+      await campus.service.submit(
+        'f1',
+        { answers: {}, userId: 'u1', announcedFields: ['firstName', 'campus'] },
+        'member'
+      );
       expect(campus.accountIdentity).not.toHaveBeenCalled();
       expect(campus.saved[0].respondentIdentity).toEqual({
         source: 'account',
@@ -294,7 +307,11 @@ describe('the respondent account fields of a form', () => {
       });
       for (const field of ['cursus', 'status']) {
         const core = makeService(baseForm({ respondentFields: ['lastName', field] }));
-        await core.service.submit('f1', { answers: {}, userId: 'u1' }, 'member');
+        await core.service.submit(
+          'f1',
+          { answers: {}, userId: 'u1', announcedFields: ['lastName', field] },
+          'member'
+        );
         expect(core.accountIdentity).toHaveBeenCalledWith('u1');
         expect(core.usersQuery).not.toHaveBeenCalled();
       }
@@ -303,7 +320,11 @@ describe('the respondent account fields of a form', () => {
     it('joins nothing, accused, for an account the shared table does not hold', async () => {
       const { service, saved, usersQuery } = makeService(baseForm());
       usersQuery.mockImplementation(() => Promise.resolve([]));
-      await service.submit('f1', { answers: {}, userId: 'u1' }, 'member');
+      await service.submit(
+        'f1',
+        { answers: {}, userId: 'u1', announcedFields: ['lastName', 'firstName'] },
+        'member'
+      );
       expect(saved[0].respondentIdentity).toEqual({
         source: 'account',
         lastName: null,
@@ -317,7 +338,13 @@ describe('the respondent account fields of a form', () => {
         await code(
           service.submit(
             'f1',
-            { answers: {}, userId: 'u1', declaredFormation: 'ICM', declaredPromo: 2020 },
+            {
+              answers: {},
+              userId: 'u1',
+              declaredFormation: 'ICM',
+              declaredPromo: 2020,
+              announcedFields: ['cursus'],
+            },
             'member'
           )
         )
@@ -338,16 +365,10 @@ describe('the respondent account fields of a form', () => {
       const { service, saved, accountIdentity } = makeService(
         baseForm({ anonymous: true, guestFields: ['status'], respondentFields: [] })
       );
-      expect(
-        await code(
-          service.submit('f1', { answers: {}, userId: 'u1', clientVersion: CURRENT }, 'member')
-        )
-      ).toBe(FORM_GUEST_IDENTITY_MISSING);
-      await service.submit(
-        'f1',
-        { answers: {}, userId: 'u1', declaredStatus: 'staff', clientVersion: CURRENT },
-        'member'
+      expect(await code(service.submit('f1', { answers: {}, userId: 'u1' }, 'member'))).toBe(
+        FORM_GUEST_IDENTITY_MISSING
       );
+      await service.submit('f1', { answers: {}, userId: 'u1', declaredStatus: 'staff' }, 'member');
       expect(accountIdentity).not.toHaveBeenCalled();
       expect(saved[0]).toMatchObject({
         userId: null,
@@ -355,22 +376,7 @@ describe('the respondent account fields of a form', () => {
       });
     });
 
-    it('takes an older client\'s answer without the declared fields, marked "not declared"', async () => {
-      // A store build older than the account fields cannot draw the questions: its ordinary
-      // answer is taken, and the organiser sees which fields it could not declare.
-      for (const clientVersion of [undefined, '1.6.12']) {
-        const { service, saved } = makeService(
-          baseForm({ anonymous: true, guestFields: ['cursus', 'status'], respondentFields: [] })
-        );
-        await service.submit('f1', { answers: {}, userId: 'u1', clientVersion }, 'member');
-        expect(saved[0]).toMatchObject({
-          userId: null,
-          respondentIdentity: { source: 'declared', notDeclared: ['cursus', 'status'] },
-        });
-      }
-    });
-
-    it('still judges what an older client does send', async () => {
+    it('judges what a member of an anonymous form declares', async () => {
       const { service } = makeService(
         baseForm({ anonymous: true, guestFields: ['status'], respondentFields: [] })
       );
@@ -386,17 +392,11 @@ describe('the respondent account fields of a form', () => {
         baseForm({ isPublic: true, guestFields: ['lastName', 'campus'] })
       );
       expect(
-        await code(
-          service.submit(
-            'f1',
-            { answers: {}, guestLastName: 'Curie', clientVersion: CURRENT },
-            'guest'
-          )
-        )
+        await code(service.submit('f1', { answers: {}, guestLastName: 'Curie' }, 'guest'))
       ).toBe(FORM_GUEST_IDENTITY_MISSING);
       await service.submit(
         'f1',
-        { answers: {}, guestLastName: 'Curie', declaredCampus: 'gardanne', clientVersion: CURRENT },
+        { answers: {}, guestLastName: 'Curie', declaredCampus: 'gardanne' },
         'guest'
       );
       expect(accountIdentity).not.toHaveBeenCalled();
@@ -526,8 +526,6 @@ describe('the respondent account fields of a form', () => {
   });
 
   describe('an anonymous form that reads the cursus from the account (owner, 2026-11-21)', () => {
-    /** A build that announces the join (`ANONYMOUS_CURSUS_JOIN_MIN_CLIENT_VERSION`). */
-    const ANNOUNCING = '1.7.3';
     const joining = (over: Record<string, unknown> = {}) =>
       baseForm({ anonymous: true, guestFields: ['cursus'], respondentFields: ['cursus'], ...over });
     /** How many transactions the submit opened (the seat lock and the registry live inside). */
@@ -542,7 +540,7 @@ describe('the respondent account fields of a form', () => {
       const { service, saved, accountIdentity } = makeService(joining());
       await service.submit(
         'f1',
-        { answers: {}, userId: 'u1', clientVersion: ANNOUNCING, announcedFields: ['cursus'] },
+        { answers: {}, userId: 'u1', announcedFields: ['cursus'] },
         'member'
       );
       expect(accountIdentity).toHaveBeenCalledWith('u1', { anonymous: true });
@@ -560,11 +558,7 @@ describe('the respondent account fields of a form', () => {
       );
       expect(
         await code(
-          service.submit(
-            'f1',
-            { answers: {}, userId: 'u1', clientVersion: ANNOUNCING, announcedFields: ['cursus'] },
-            'member'
-          )
+          service.submit('f1', { answers: {}, userId: 'u1', announcedFields: ['cursus'] }, 'member')
         )
       ).toBe(FORM_GUEST_IDENTITY_MISSING);
       await service.submit(
@@ -574,7 +568,6 @@ describe('the respondent account fields of a form', () => {
           userId: 'u1',
           declaredStatus: 'staff',
           declaredCampus: 'gardanne',
-          clientVersion: ANNOUNCING,
           announcedFields: ['cursus'],
         },
         'member'
@@ -599,7 +592,6 @@ describe('the respondent account fields of a form', () => {
               userId: 'u1',
               declaredFormation: 'ICM',
               declaredPromo: 2020,
-              clientVersion: ANNOUNCING,
               announcedFields: ['cursus'],
             },
             'member'
@@ -612,13 +604,7 @@ describe('the respondent account fields of a form', () => {
     it('asks a guest the cursus, declared, and reads no account', async () => {
       const { service, saved, accountIdentity } = makeService(joining({ isPublic: true }));
       expect(
-        await code(
-          service.submit(
-            'f1',
-            { answers: {}, clientVersion: ANNOUNCING, announcedFields: ['cursus'] },
-            'guest'
-          )
-        )
+        await code(service.submit('f1', { answers: {}, announcedFields: ['cursus'] }, 'guest'))
       ).toBe(FORM_GUEST_IDENTITY_MISSING);
       await service.submit(
         'f1',
@@ -626,7 +612,6 @@ describe('the respondent account fields of a form', () => {
           answers: {},
           declaredFormation: 'ICM',
           declaredPromo: 2020,
-          clientVersion: ANNOUNCING,
           announcedFields: ['cursus'],
         },
         'guest'
@@ -642,11 +627,7 @@ describe('the respondent account fields of a form', () => {
       const { service, saved, accountIdentity } = makeService(joining());
       accountIdentity.mockRejectedValueOnce(new ServiceUnavailableException('core-service down'));
       await expect(
-        service.submit(
-          'f1',
-          { answers: {}, userId: 'u1', clientVersion: ANNOUNCING, announcedFields: ['cursus'] },
-          'member'
-        )
+        service.submit('f1', { answers: {}, userId: 'u1', announcedFields: ['cursus'] }, 'member')
       ).rejects.toBeInstanceOf(ServiceUnavailableException);
       expect(saved).toHaveLength(0);
       // The seat lock and the registry are statements of the transaction: it never opened.
@@ -657,7 +638,6 @@ describe('the respondent account fields of a form', () => {
       const asMember = (over: Record<string, unknown> = {}) => ({
         answers: {},
         userId: 'u1',
-        clientVersion: ANNOUNCING,
         ...over,
       });
 
@@ -689,10 +669,12 @@ describe('the respondent account fields of a form', () => {
         expect(saved).toHaveLength(1);
       });
 
-      it('humours a named form from a build announcing nothing, [LEGACY]', async () => {
+      it('refuses a named form that joins fields when the submit announces none', async () => {
         const { service, saved } = makeService(baseForm());
-        await service.submit('f1', asMember(), 'member');
-        expect(saved[0].respondentIdentity).toMatchObject({ source: 'account' });
+        expect(await code(service.submit('f1', asMember(), 'member'))).toBe(
+          FORM_RESPONDENT_FIELDS_CHANGED
+        );
+        expect(saved).toHaveLength(0);
       });
 
       it('compares canonically', () => {
@@ -725,23 +707,6 @@ describe('the respondent account fields of a form', () => {
       expect(
         showsCursusSource({ anonymous: false }, [{ respondentIdentity: account as any }])
       ).toBe(false);
-    });
-
-    it('never joins an anonymous form for a new build that announces nothing: it is asked', async () => {
-      const { service, saved, accountIdentity } = makeService(joining());
-      await service.submit(
-        'f1',
-        {
-          answers: {},
-          userId: 'u1',
-          clientVersion: ANNOUNCING,
-          declaredPromo: 2020,
-          declaredFormation: 'ICM',
-        },
-        'member'
-      );
-      expect(accountIdentity).not.toHaveBeenCalled();
-      expect(saved[0].respondentIdentity).toMatchObject({ source: 'declared' });
     });
 
     it('keeps announcedFields through the real ValidationPipe whitelist', async () => {
@@ -784,7 +749,7 @@ describe('the respondent account fields of a form', () => {
         const { service } = makeService(joining({ id: FORM }));
         await service.submit(
           FORM,
-          { answers: {}, userId: USER, clientVersion: ANNOUNCING, announcedFields: ['cursus'] },
+          { answers: {}, userId: USER, announcedFields: ['cursus'] },
           'member'
         );
         expect(lines.length).toBeGreaterThan(0);
@@ -794,11 +759,7 @@ describe('the respondent account fields of a form', () => {
       it('on a refused answer (page out of date) and a declared one', async () => {
         const { service } = makeService(joining({ id: FORM }));
         await code(
-          service.submit(
-            FORM,
-            { answers: {}, userId: USER, clientVersion: ANNOUNCING, announcedFields: [] },
-            'member'
-          )
+          service.submit(FORM, { answers: {}, userId: USER, announcedFields: [] }, 'member')
         );
         await code(
           service.submit(
@@ -806,7 +767,6 @@ describe('the respondent account fields of a form', () => {
             {
               answers: {},
               userId: USER,
-              clientVersion: ANNOUNCING,
               announcedFields: ['cursus'],
               declaredPromo: 2020,
             } as any,
@@ -820,7 +780,6 @@ describe('the respondent account fields of a form', () => {
             {
               answers: {},
               userId: USER,
-              clientVersion: ANNOUNCING,
               announcedFields: ['cursus'],
               guestFirstName: 'Ada',
             } as any,
@@ -831,29 +790,12 @@ describe('the respondent account fields of a form', () => {
       });
     });
 
-    it('reads nothing for a build that cannot announce it: it is asked as before', async () => {
-      for (const clientVersion of [undefined, '1.6.12']) {
-        const { service, saved, accountIdentity } = makeService(joining());
-        await service.submit('f1', { answers: {}, userId: 'u1', clientVersion }, 'member');
-        expect(accountIdentity).not.toHaveBeenCalled();
-        expect(saved[0].respondentIdentity).toMatchObject({ source: 'declared' });
-      }
-      const { service, saved } = makeService(joining());
-      await service.submit(
-        'f1',
-        {
-          answers: {},
-          userId: 'u1',
-          declaredFormation: 'ICM',
-          declaredPromo: 2020,
-          clientVersion: '1.7.2',
-        },
-        'member'
+    it('refuses a submit that announces nothing, and reads nothing, when the form joins the cursus', async () => {
+      const { service, accountIdentity } = makeService(joining());
+      expect(await code(service.submit('f1', { answers: {}, userId: 'u1' }, 'member'))).toBe(
+        FORM_RESPONDENT_FIELDS_CHANGED
       );
-      expect(saved[0].respondentIdentity).toEqual({
-        source: 'declared',
-        cursus: [{ promo: 2020, formation: 'ICM' }],
-      });
+      expect(accountIdentity).not.toHaveBeenCalled();
     });
   });
 
@@ -873,8 +815,11 @@ describe('the respondent account fields of a form', () => {
         campus: 'Campus',
         student: 'Eleve',
         staff: 'Personnel',
-        campuses: { gardanne: 'Gardanne', 'saint-etienne': 'Saint-Etienne' },
         notDeclared: 'Non declare',
+        source: 'Source',
+        sourceAccount: 'compte',
+        sourceDeclared: 'declare',
+        campuses: { gardanne: 'Gardanne', 'saint-etienne': 'Saint-Etienne' },
       },
     };
 
@@ -1023,23 +968,12 @@ describe('the respondent account fields of a form', () => {
       expect(query).toHaveBeenCalledWith(expect.any(String), [['u-old']]);
     });
 
-    it('writes the columns in the default words for a client older than the account fields', async () => {
-      // An organiser on a store build older than this release sends no identity words: the
-      // export is still served ([LEGACY], `docs/wiki/legacy-compatibility.md`), never refused.
+    it('refuses the export of identity columns when the client sent no identity words', async () => {
       const { service } = exporter(baseForm({ respondentFields: ['campus', 'status'] }), [
         sub({ respondentIdentity: { source: 'account', status: ['staff'], campus: 'gardanne' } }),
       ]);
-      const { identity: _identity, ...older } = LABELS;
-      const [header, row] = await rows(service, older);
-      expect(header).toEqual([
-        'Date',
-        'Prenom',
-        'Nom',
-        'Statut élève / personnel',
-        'Campus',
-        'Menu',
-      ]);
-      expect(row.slice(3, 5)).toEqual(['Personnel', 'Gardanne']);
+      const { identity: _identity, ...bare } = LABELS;
+      await expect(rows(service, bare)).rejects.toThrow('export label "identity" is required');
     });
 
     it('writes "not declared" for a field an older client could not send', async () => {

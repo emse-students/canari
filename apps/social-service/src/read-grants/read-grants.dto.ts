@@ -1,5 +1,4 @@
-import { IsBoolean, IsIn, IsNotEmpty, IsOptional, IsString, MaxLength } from 'class-validator';
-import { SPACE_CAMPUSES, SPACE_FORMATIONS } from '../spaces/space.entity';
+import { IsBoolean, IsNotEmpty, IsOptional, IsString, MaxLength } from 'class-validator';
 import type { SpaceCampus, SpaceFormation } from '../spaces/space.entity';
 
 /**
@@ -12,28 +11,16 @@ export class SetReadGrantDto {
   @MaxLength(255)
   userId!: string;
 
-  @IsIn(SPACE_CAMPUSES)
+  @IsString()
+  @MaxLength(32)
   campus!: SpaceCampus;
 
   /** Absent or `null` is "the whole campus". */
   @IsOptional()
-  @IsIn(SPACE_FORMATIONS)
+  @IsString()
+  @MaxLength(16)
   formation?: SpaceFormation | null;
 
   @IsBoolean()
   granted!: boolean;
-}
-
-/**
- * Sets ONE named reader's switch "voit les commentaires" (owner, 2026-11-04). A state, not a toggle,
- * for the reason `SetReadGrantDto` gives.
- */
-export class SetReadGrantCommentsDto {
-  @IsString()
-  @IsNotEmpty()
-  @MaxLength(255)
-  userId!: string;
-
-  @IsBoolean()
-  seesComments!: boolean;
 }

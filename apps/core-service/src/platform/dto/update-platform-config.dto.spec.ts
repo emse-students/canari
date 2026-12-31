@@ -73,21 +73,6 @@ describe('UpdatePlatformConfigDto.mailMode', () => {
   });
 });
 
-/** The group calls switch takes exactly the two values migration 022's CHECK allows. */
-describe('UpdatePlatformConfigDto.groupCallsMode', () => {
-  const errorsFor = (groupCallsMode: unknown) =>
-    validate(plainToInstance(UpdatePlatformConfigDto, { groupCallsMode }));
-
-  it.each(['off', 'mesh'])('accepts %s', async (mode) => {
-    expect(await errorsFor(mode)).toHaveLength(0);
-  });
-
-  it.each(['MESH', 'on', 'sfu', '', true, 3])('refuses %s', async (mode) => {
-    const errors = await errorsFor(mode);
-    expect(errors.map((e) => e.property)).toEqual(['groupCallsMode']);
-  });
-});
-
 /** The call relay takes exactly the three values migration 026's CHECK allows. */
 describe('UpdatePlatformConfigDto.callRelay', () => {
   const errorsFor = (callRelay: unknown) =>
@@ -113,6 +98,9 @@ describe('UpdatePlatformConfigDto retention durations and the upload ceiling', (
     ['retentionLiveReplayDays', 1, 365],
     ['retentionChatReelDays', 1, 365],
     ['retentionIdleFileDays', 1, 3650],
+    ['retentionChannelMessageDays', 365, 3650],
+    ['retentionChannelTombstoneDays', 1, 365],
+    ['retentionNotificationDays', 1, 3650],
     ['mediaMaxMb', 10, 1000],
   ])('%s accepts %d to %d days and nothing else', async (key, min, max) => {
     const errorsFor = (value: unknown) =>

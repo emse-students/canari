@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -24,6 +24,7 @@ const contract = JSON.parse(
   readFileSync(resolve(here, '../../../../libs/contracts/android-page-bridges.json'), 'utf8')
 ) as {
   port: string;
+  shellBridges: string[];
   bridges: Record<string, Record<string, { args: string[]; ask?: boolean; internal?: boolean }>>;
 };
 
@@ -88,6 +89,94 @@ describe('the four bridges that joined the port keep the API their callers use',
       mainActivity.indexOf('private fun answerDeviceLock(id: Int, nonce: Int) {')
     );
     expect(ask.slice(0, ask.indexOf('\n    }\n'))).toContain('bridgeIo.execute');
+  });
+});
+
+describe('canariDeepLink and canariProcessExit joined the port as Promise requests', () => {
+  it('canariDeepLink.claim(url) asks with the url and settles with the shell boolean', async () => {
+    const { win, posted } = page();
+    const ask = (win.canariDeepLink as { claim(u: string): Promise<boolean> }).claim('x://a');
+    const asked = posted.at(-1)!;
+    expect(asked).toMatchObject({ b: 'canariDeepLink', m: 'claim', a: ['x://a'] });
+    (win.__canariBridgeAnswer as (i: number, n: number, v: unknown) => void)(
+      asked.i!,
+      asked.n!,
+      true
+    );
+    await expect(ask).resolves.toBe(true);
+  });
+
+  it('claims keep the order the page made them in (the port is one queue)', () => {
+    const { win, posted } = page();
+    const bridge = win.canariDeepLink as { claim(u: string): Promise<boolean> };
+    void bridge.claim('x://1');
+    void bridge.claim('x://2');
+    expect(posted.map((p) => p.a[0])).toEqual(['x://1', 'x://2']);
+  });
+
+  it('canariProcessExit.take() settles with the verdict text', async () => {
+    const { win, posted } = page();
+    const ask = (win.canariProcessExit as { take(): Promise<string> }).take();
+    const asked = posted.at(-1)!;
+    expect(asked).toMatchObject({ b: 'canariProcessExit', m: 'take', a: [] });
+    (win.__canariBridgeAnswer as (i: number, n: number, v: unknown) => void)(
+      asked.i!,
+      asked.n!,
+      '{"inFront":false}'
+    );
+    await expect(ask).resolves.toBe('{"inFront":false}');
+  });
+
+  it('canariWakes.begin() and proven(begun) are Promise requests answered by the shell', async () => {
+    const { win, posted } = page();
+    const wakes = win.canariWakes as {
+      begin(): Promise<number>;
+      proven(b: number): Promise<boolean>;
+    };
+    const answer = win.__canariBridgeAnswer as (i: number, n: number, v: unknown) => void;
+    const begun = wakes.begin();
+    const askedBegin = posted.at(-1)!;
+    expect(askedBegin).toMatchObject({ b: 'canariWakes', m: 'begin', a: [] });
+    answer(askedBegin.i!, askedBegin.n!, 12);
+    await expect(begun).resolves.toBe(12);
+    const proof = wakes.proven(12);
+    const askedProof = posted.at(-1)!;
+    expect(askedProof).toMatchObject({ b: 'canariWakes', m: 'proven', a: [12] });
+    answer(askedProof.i!, askedProof.n!, true);
+    await expect(proof).resolves.toBe(true);
+  });
+
+  it('a request still pending when the document hides is REJECTED, never left hanging', async () => {
+    const listeners: Record<string, (e?: unknown) => void> = {};
+    const posted: unknown[] = [];
+    const win: Record<string, unknown> = {
+      canariBridge: { postMessage: (s: string) => posted.push(JSON.parse(s)) },
+      addEventListener: (type: string, fn: (e?: unknown) => void) => (listeners[type] = fn),
+    };
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {});
+    canariBridgesInstall(win, ['canariProcessExit']);
+    const ask = (win.canariProcessExit as { take(): Promise<string> }).take();
+    listeners.pagehide({ persisted: true } as never);
+    // Classified by the typed field the callers read, never by the message.
+    await expect(ask).rejects.toMatchObject({ pageHidden: true, name: 'PageHiddenError' });
+    expect(info).toHaveBeenCalledWith(expect.stringContaining('back/forward cache'));
+    // A late answer for the settled request is ignored with a warning, never a second settle.
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    (win.__canariBridgeAnswer as (i: number, n: number, v: unknown) => void)(1, 0, 'x');
+  });
+
+  it('canariDeepLink.acknowledge is a plain notification carrying the url', () => {
+    const { win, posted } = page();
+    (win.canariDeepLink as { acknowledge(u: string): void }).acknowledge('x://a');
+    expect(posted).toEqual([{ b: 'canariDeepLink', m: 'acknowledge', a: ['x://a'] }]);
+  });
+
+  it('their Kotlin dispatch answers the claim in place and the exit read off the UI thread', () => {
+    expect(mainActivity).toContain('"claim" -> answerDeepLinkClaim(');
+    expect(mainActivity).toContain('"take" -> answerProcessExit(');
+    const exit = mainActivity.slice(mainActivity.indexOf('private fun answerProcessExit('));
+    expect(exit.slice(0, exit.indexOf('\n    }\n'))).toContain('bridgeIo.execute');
+    expect(mainActivity).not.toContain('ProcessExitBridge');
   });
 });
 
@@ -315,7 +404,7 @@ describe('the Kotlin side agrees with the shim (read as text)', () => {
     expect(body).toContain('WebViewFeature.DOCUMENT_START_SCRIPT');
     // The privacy screen fails SAFE: no bridge means the page cannot ask, so the shell secures the window.
     expect(body).toMatch(
-      /if \(!listener \|\| !documentStart\) \{\s*secureWithoutBridges\([^\n]*\)\s*Log\.e\([\s\S]*?return\s*\}/
+      /if \(!listener \|\| !documentStart\) \{\s*secureWithoutBridges\([^\n]*\)\s*Log\.e\([\s\S]*?return false\s*\}/
     );
     expect(mainActivity).toMatch(
       /private fun secureWithoutBridges[\s\S]*?window\.addFlags\(WindowManager\.LayoutParams\.FLAG_SECURE\)/
@@ -326,8 +415,11 @@ describe('the Kotlin side agrees with the shim (read as text)', () => {
 
 describe('one contract (libs/contracts/android-page-bridges.json) for the shim and the dispatch', () => {
   it('the shim defines exactly the bridges and methods of the contract, asks included', () => {
-    expect(Object.keys(CANARI_BRIDGE_SPEC).sort()).toEqual(Object.keys(contract.bridges).sort());
-    for (const [bridge, methods] of Object.entries(contract.bridges)) {
+    const shimmed = Object.entries(contract.bridges).filter(
+      ([bridge]) => !contract.shellBridges.includes(bridge)
+    );
+    expect(Object.keys(CANARI_BRIDGE_SPEC).sort()).toEqual(shimmed.map(([b]) => b).sort());
+    for (const [bridge, methods] of shimmed) {
       const callable = Object.entries(methods).filter(([, m]) => !m.internal);
       const fire = callable.filter(([, m]) => !m.ask).map(([n]) => n);
       const ask = callable.filter(([, m]) => m.ask).map(([n]) => n);
@@ -341,7 +433,12 @@ describe('one contract (libs/contracts/android-page-bridges.json) for the shim a
   });
 
   it('the dispatch reads every argument at the contract index with the contract type', () => {
-    const accessor: Record<string, string> = { string: 'str', int: 'int', bool: 'bool' };
+    const accessor: Record<string, string> = {
+      string: 'str',
+      int: 'int',
+      bool: 'bool',
+      number: 'num',
+    };
     for (const [bridge, methods] of Object.entries(contract.bridges)) {
       const start = mainActivity.indexOf(`"${bridge}" -> `);
       const next = mainActivity.indexOf('\n            "canari', start + 1);
@@ -350,7 +447,7 @@ describe('one contract (libs/contracts/android-page-bridges.json) for the shim a
         if (spec.internal) continue;
         const line = block.split('\n').find((l) => l.trim().startsWith(`"${method}" ->`));
         expect(line, `${bridge}.${method} has a dispatch line`).toBeDefined();
-        const read = [...line!.matchAll(/\bc\.(str|int|bool)\((\d+)\)/g)].map(
+        const read = [...line!.matchAll(/\bc\.(str|int|bool|num)\((\d+)\)/g)].map(
           (m) => `${m[1]}(${m[2]})`
         );
         expect(read, `${bridge}.${method} arguments`).toEqual(
@@ -358,6 +455,41 @@ describe('one contract (libs/contracts/android-page-bridges.json) for the shim a
         );
       }
     }
+  });
+
+  it('canariTurn rides the port, and the legacy interface exists only in the measurement build', () => {
+    expect(contract.shellBridges).toEqual(['canariTurn']);
+    expect(mainActivity).toContain('val overPort = !BuildConfig.TURN_LEGACY');
+    expect(mainActivity).toContain(
+      'if (!overPort) webView.addJavascriptInterface(TurnBridge(), "canariTurn")'
+    );
+    expect(mainActivity.match(/addJavascriptInterface\(/g)).toHaveLength(1);
+    const gradle = readFileSync(resolve(APP, '../../../app/build.gradle.kts'), 'utf8');
+    expect(gradle).toContain('providers.environmentVariable("CANARI_TURN_LEGACY")');
+    // The hold needs the port UP (registerPageBridges' answer) and a page the port serves.
+    expect(mainActivity).toMatch(/private fun registerPageBridges\([^)]*\): Boolean/);
+    expect(mainActivity).toContain('if (overPort && (!portUp || !documentStart))');
+    expect(mainActivity).toContain(
+      'turned && turnOverPort && !turnPortReaches(webView.url, pageBridgeOrigins)'
+    );
+    // A shipped build never has the legacy interface: nothing in CI sets the measurement variable.
+    const ci = resolve(here, '../../../../.github');
+    const offenders: string[] = [];
+    const walk = (dir: string) => {
+      for (const e of readdirSync(dir, { withFileTypes: true })) {
+        const f = resolve(dir, e.name);
+        if (e.isDirectory()) walk(f);
+        else if (
+          /\.(ya?ml|sh)$/.test(e.name) &&
+          !f.includes('/tests/') &&
+          !f.includes('\\tests\\')
+        ) {
+          if (readFileSync(f, 'utf8').includes('CANARI_TURN_LEGACY')) offenders.push(f);
+        }
+      }
+    };
+    walk(ci);
+    expect(offenders).toEqual([]);
   });
 
   it('a call is dispatched only after its signature was checked against the table', () => {

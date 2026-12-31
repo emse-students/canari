@@ -269,14 +269,14 @@ class NotificationService: UNNotificationServiceExtension {
   /// The services are the only layer that cannot know the reader's language - no header carries it
   /// and no column stores it - so they send WHAT the notification is and this process says it. An
   /// absent key means a server older than that change, and an unknown one means a key this build
-  /// does not know; both leave the server's own wording, which at least says something true, and
+  /// does not know; both leave the payload's own alert untouched, which at least says something true, and
   /// both are logged, since after the shim is removed either is a payload that lost a field.
   private func applyServerContent(
     userInfo: [AnyHashable: Any],
     content: UNMutableNotificationContent
   ) {
     guard let key = Self.nonEmpty(Self.string(userInfo["contentKey"])) else {
-      NseLog.log.notice("[CanariNSE] server push with no contentKey - keeping its own wording")
+      NseLog.log.notice("[CanariNSE] server push with no contentKey - leaving the payload's own alert title and body untouched")
       return
     }
     let locale = loadPushContext()?.locale
@@ -565,13 +565,18 @@ class NotificationService: UNNotificationServiceExtension {
         Self.localized("notif.event.pending_coorganiser.title", locale: locale),
         Self.localizedFormat("notif.event.pending_coorganiser.body", arg, locale: locale)
       )
+    case "event_pending_spaces":
+      composed = (
+        Self.localized("notif.event.pending_spaces.title", locale: locale),
+        Self.localizedFormat("notif.event.pending_spaces.body", arg, locale: locale)
+      )
     case "event_coorganiser_accepted":
       composed = (
         Self.localized("notif.event.coorganiser_accepted.title", locale: locale),
         Self.localizedFormat("notif.event.coorganiser_accepted.body", arg, locale: locale)
       )
     default:
-      NseLog.log.notice("[CanariNSE] unknown contentKey=\(key, privacy: .public) - keeping the server's own wording")
+      NseLog.log.notice("[CanariNSE] unknown contentKey=\(key, privacy: .public) - leaving the payload's own alert title and body untouched")
       composed = nil
     }
 

@@ -92,6 +92,25 @@ export async function readSentFrameReceipt(
 }
 
 /**
+ * The server time (ms) of the frame `messageId` that `senderId` sent into `groupId` (any of their
+ * devices, the EARLIEST: the members keep the first copy of a resent frame), or `null` when the server holds no such receipt. The proof a dated statement made NEXT
+ * to a frame (the group picture) rests on: the date is the server's own, read from the frame the
+ * caller really sent, never a number the caller names.
+ */
+export async function readOwnFrameReceivedAt(
+  m: EntityManager,
+  groupId: string,
+  senderId: string,
+  messageId: string
+): Promise<number | null> {
+  const [row] = (await m.query(
+    `SELECT "receivedAt" FROM dm_sent_frame_receipt WHERE "groupId" = $1 AND "senderId" = $2 AND "messageId" = $3 ORDER BY "receivedAt" ASC LIMIT 1`,
+    [groupId, senderId, messageId]
+  )) as { receivedAt: Date | string }[];
+  return row ? new Date(row.receivedAt).getTime() : null;
+}
+
+/**
  * Marks the receipt SETTLED once the send that wrote it has run its delivery steps (history append,
  * live delivery, push). Returns false when the row was not there to mark.
  */
@@ -153,9 +172,15 @@ export function sentFrameLockKey(
   return digest.readBigInt64BE(0).toString();
 }
 
-/** A send's hold on its message's advisory lock: `held`, and how to give it back. */
+/**
+ * A send's hold on its message's advisory lock: `held`, how to give it back, and the `manager` of
+ * the connection that holds it - the one the whole send runs its queries on, so that a named send
+ * costs ONE pooled connection and never asks the pool for a second while it holds the first.
+ */
 export interface SentFrameLock {
   held: boolean;
+  /** The lock connection's manager; valid until {@link release}. Absent when the lock is not held. */
+  manager: EntityManager;
   release(): Promise<void>;
 }
 
@@ -196,10 +221,11 @@ export async function takeSentFrameLock(
   }
   if (!held) {
     await runner.release();
-    return { held: false, release: async () => undefined };
+    return { held: false, manager: runner.manager, release: async () => undefined };
   }
   return {
     held: true,
+    manager: runner.manager,
     release: async () => {
       try {
         await runner.query('SELECT pg_advisory_unlock($1::bigint)', [lockKey]);

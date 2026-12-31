@@ -1,4 +1,4 @@
-## P3 - Held migrations: baselines, dead objects, notepad columns, tier keys and the unread role column
+## P3 - Held migrations: baselines, notepad columns, tier keys, the last dead column and the push-mute drop (stage two)
 
 target: 1.12.6
 
@@ -61,51 +61,47 @@ bun tools/migration-baseline/cli.mjs normalise prod.sql > prod.norm
 Any block that differs is either an object a migration forgot (fix it in a NEW migration first) or drift
 on the box (name it). The deletion does not proceed over a difference.
 
-**Not in this entry:** dropping dead objects ([own entry](held-migrations-and-dead-schema.md#p3---drop-the-objects-the-final-schema-carries-that-no-code-reads-or-writes)).
+**Not in this entry:** dropping dead objects (built, below).
 
 **Code owed in the same pull request:** the runner's "unused" state (tables exist, no replaced file
 recorded, no baseline row: it runs the replaced files from disk, and is already refused in production by
 `BASELINE_UNUSED_IN_PRODUCTION`) has nothing to run once they are deleted, so it must become a typed
 refusal everywhere, with its test and a mutation proof like the other states.
 
-### P3 - drop the objects the final schema carries that no code reads or writes
+### Built 2026-12-29 - two held migrations, awaiting their approval lines
 
-Found by `bun tools/migration-baseline/churn.mjs` while building the
-[baseline](../infrastructure/migration-baseline.md#what-the-final-schema-carries-that-nothing-reads): tables and
-columns added by migrations whose name appears in no service source (entities, raw SQL, services; specs
-excluded), then grepped by hand. **None is dropped in the baseline change**; removal is ONE reviewed
-migration, held for the owner like any drop, written after the evidence below is re-run.
+The group-member entity no longer maps
+`dm_group_members.role` (asserted by `members.controller.grid.spec.ts`); its drop waits for the next section. `migration-drop-column.test.mjs`
+accepts an INERT mapping as unmapped only when `select`, `insert` and `update` are all false AND no `default`,
+`generated`, `asExpression` or date/version decorator is present (those still land in `INSERT ... RETURNING`). Chat-delivery `247` drops the redundant
+`queued_message ("recipientId", "deviceId")` index (a prefix of `IDX_queued_message_pull_keyset`, guarded: it refuses when
+the keyset index is missing or invalid); social `264` drops `associations."categoryId"`, `association_categories` and
+`association_logo_url_rewrites` (the categories route went on 2026-12-23, `prod-released` maps neither). Each header
+carries its COUNT BEFORE, its rollback floor and rollback note; each has an integration spec run by the CI job of its service.
+The baselines needed no regeneration: they equal the chain with the new files on top (`baseline.test.mjs`).
 
-| Object | Evidence | Verdict |
-| --- | --- | --- |
-| index on `queued_message (recipientId, deviceId)` (the entity's unnamed `@Index`) | a strict PREFIX of `IDX_queued_message_pull_keyset` since migration 225 (2026-12-17); every reader of the table filters on that pair first, so the longer index serves them | redundant; drop it in a held migration AFTER the release carrying 225 is proven (a rollback must still find it), and remove the `@Index(['recipientId', 'deviceId'])` line of `queued-message.entity.ts` in the same change |
-| table `association_categories`, column `associations."categoryId"` | named only by migrations `021` (creates) and `147` (comment: left in place on purpose, so a rolled-back server still boots) and by specs (`poster.integration.spec.ts`, `account-erasure.coverage.spec.ts`); no entity, no service | dead; already its own entry: [drop the global association categories](held-migrations-and-dead-schema.md#p3---drop-association_categories-and-associationscategoryid-left-in-the-schema-by-migration-147) - do it in THAT migration, not twice |
-| table `association_logo_url_rewrites` (`oldLogoUrl`, `newLogoUrl`, `associationUpdatedAt`, `rewrittenAt`) | written once by migration `106` as an audit copy of a logo rewrite; read by `account-erasure.coverage.spec.ts` only; no service reads or writes it. The erasure coverage test lists it, so the migration must update that spec | dead after the 106 repair is old enough to need no audit |
-| column `lydia_enrolled_businesses."enrolledAt"` | filled by `DEFAULT now()` in migration `168`; `lydia-contract-flux.ts` joins and inserts into the table but never names the column | write-only; probably an intentional audit stamp, so the verdict is the owner's; drop only if nothing is to be audited |
+### P3 - drop `dm_group_members.role` and `dm_group_members_role_enum`: a held chat-delivery migration, the release AFTER the one that ships the unmapping
 
-Method and limits: a name found nowhere is a candidate, not a proof (a name built at runtime is
-invisible; a column read by `SELECT *` is named nowhere). Indexes were NOT scanned: the planner reads
-them, and a text search cannot call one unused - `pg_stat_user_indexes.idx_scan = 0` on production over a
-full release cycle would, and that is a read-only query for the lead. The same scan covers columns the
-ENTITIES define only as far as the entities themselves name them; an entity column no code touches is not
-reported here.
+Unmapped in `1.12.5` (the entity names no `role`). v1.12.4 mapped it with `select/insert/update: false` but ALSO `default: 'member'`,
+and TypeORM returns every defaulted column from an insert (`INSERT ... RETURNING "id","awaitingAdmission","role"`), so a drop in
+the same release breaks every group-member insert of the old image during the rolling switch and of any rollback to `v1.12.4`.
+**Rollback floor = the first release without the mapping** (`1.12.5`): the drop is built once `prod-released` is a stable carrying
+the unmapping. Nothing reads the column (every row holds `member`; owner, 2026-11-15: all members of an encrypted group are equal).
 
-**Owed:** the migration (each object in its own statement, `-- canari:hold-for-owner`), the spec edit, and
-the baseline regenerated afterwards (`bun tools/migration-baseline/cli.mjs generate`).
+**Left:** a chat-delivery migration `NNN_drop_dm_group_members_role.sql`: `-- canari:hold-for-owner`, `SET lock_timeout = '5s'`,
+`ALTER TABLE dm_group_members DROP COLUMN IF EXISTS role` then `DROP TYPE IF EXISTS dm_group_members_role_enum` (no CASCADE), a header
+with the COUNT BEFORE (`SELECT role, count(*) FROM dm_group_members GROUP BY role`), the rollback floor and note
+(`CREATE TYPE ... AS ENUM ('admin','member')`, `ADD COLUMN IF NOT EXISTS role ... NOT NULL DEFAULT 'member'`), an integration spec, an entry in
+`migrations.lock-timeout.spec.ts`, `bun infrastructure/local/migration-class.mjs --write`, the `p2-deploy-refuses-a-tag-older-than-the-rollback-floor`
+list, and this section deleted. `target: 1.12.6` (the same stable cycle as the push-mute drop).
 
-### P3 - drop `association_categories` and `associations.categoryId`, left in the schema by migration 147
+### P3 - drop `lydia_enrolled_businesses."enrolledAt"`, the one dead object left (the owner's verdict)
 
-Migration 147 (2026-11-08) replaced the global category by each map's own zones and switches
-([carte](../carte-vie-asso.md#1-zones-per-map---the-global-category-is-gone)); the code stopped
-reading and writing the table and the column, but the schema keeps them so a server rolled back to
-the previous release still boots, and a build older than 147 still gets `[]` from the GET shim
-([legacy-compatibility](../legacy-compatibility.md)).
-
-**Owed:** one held migration dropping the FK, the column and the table, once the oldest release
-production may roll back to no longer maps them (the precedent is migration 134), together with the
-GET shim's removal, and `association_categories` taken out of `RAW_TABLES` in
-`account-erasure.coverage.spec.ts` (listed there only because the table outlives its entity). The
-dev seed already writes neither.
+Found by `bun tools/migration-baseline/churn.mjs`: filled by `DEFAULT now()` in migration `168`, never named by
+`lydia-contract-flux.ts`. Write-only, and probably an intentional audit stamp, so **the verdict is the owner's**: drop it
+only if nothing is to be audited (a one-line column drop in a held social migration once decided). Indexes were NOT scanned
+by the churn tool: `pg_stat_user_indexes.idx_scan = 0` on production over a full release cycle would name an unused one
+(a read-only query for the lead).
 
 ### P3 - drop the three notepad columns of `users` once every notepad has moved
 
@@ -135,38 +131,16 @@ for `membership` products (plus one for the base tier's null key), as a migratio
 (association, tier key) and the total the index would refuse) on dev, then on production with the owner. The
 migration is drafted only once the count is known (0: as proposed; otherwise settle the duplicates first).
 
-### P3 - `dm_group_members.role` promises group admins that do not exist (a held migration)
+### P3 - drop `association_push_mutes` and `canari_push_mute_to_bell()`: stage two, in the release AFTER the stage-one stable
 
-**Owner, 2026-11-15** ([moderation-authority](../moderation-authority.md), decision 10): in an
-encrypted group ALL MEMBERS ARE EQUAL - *"A quoi sert un role d'admin dans les groupes ? Les
-communautes oui, les groupes, tout le monde est a egalite non ?"*. Removing a member stays open to
-every member.
+**Stage one is BUILT (2026-12-29):** no code names the table (`AccountBellsService.setLevel`, a new follow's reset, the
+account erasure and the export no longer do; the coverage spec classifies the column `kept`). An image that still names it
+would fail every bell write once the table is gone, which is why the drop is NOT in the same release
+([legacy-compatibility](../legacy-compatibility.md)). Rows of an account erased between stage one and the drop stay until the
+drop destroys the table (an association id and an account id, no content).
 
-**Done (2026-12-13).** `utils/group-membership.ts` no longer writes `role`
-and the entity maps it INERT (`select`, `insert` and `update` all false, the database default fills it):
-fully unmapped, `tools/migration-baseline/baseline.test.mjs` diverges from the frozen baseline, which
-still holds the column. `assertCallerMayMutateMembership` never read it. The code is in `prod` only
-after the next release, so the column is still there. The DROP migration drops the entity property
-and regenerates the baseline in the same pull request.
-
-**Left: the held DROP, ONE RELEASE AFTER the one that unmapped the column** (a migration applies
-BEFORE the rolling replacement, and a still-running old image names `role` in its INSERTs). Next
-chat-delivery migration: `ALTER TABLE dm_group_members DROP COLUMN IF EXISTS role;` then
-`DROP TYPE IF EXISTS dm_group_members_role_enum;`, with `-- canari:hold-for-owner`, `SET lock_timeout`,
-and its approval line merged by the owner or by the lead (2026-11-03 delegation,
-[cicd](../cicd.md#a-migration-the-owner-must-approve-is-held-2026-11-01)). Before writing it,
-enumerate every reader of the table outside the entity (raw SQL, other services, scripts).
-
-**Proof.** The migration's pass on dev, `migrations.lock-timeout.spec.ts`, and the grid spec todo
-(`members.controller.grid.spec.ts`) turned into nothing once the column is gone.
-
-### P3 - drop `association_push_mutes` and `canari_push_mute_to_bell()`, whose routes went on 2026-12-23
-
-The association push-mute routes are removed ([legacy-compatibility](../legacy-compatibility.md)), so
-nothing reads the table any more; `AccountBellsService.setLevel` still deletes a legacy row, only to keep
-it a subset of the bells at `none` until this drop. A social-service migration with
-`-- canari:hold-for-owner`, `SET lock_timeout`, `DROP TRIGGER`/`DROP FUNCTION IF EXISTS
-canari_push_mute_to_bell()` BEFORE `DROP TABLE IF EXISTS association_push_mutes` (dropping the table
-removes the trigger, not its function), and the account-erasure and data-subject-export statements that
-still name the table removed in the same change (`internal/account-erasure.ts` and its coverage spec).
-Classify it with `bun infrastructure/local/migration-class.mjs --write`.
+**Left:** a social migration `NNN_drop_association_push_mutes.sql`, built once `prod-released` is a stable carrying stage
+one: `-- canari:hold-for-owner`, `SET lock_timeout`, `DROP TRIGGER`/`DROP FUNCTION IF EXISTS canari_push_mute_to_bell()`
+BEFORE `DROP TABLE IF EXISTS association_push_mutes` (dropping the table removes the trigger, not its function), the
+`association_push_mutes` entries of `RAW_TABLES` and the `kept` disposition removed from the erasure coverage spec, the
+integration spec, `bun infrastructure/local/migration-class.mjs --write`, and this entry deleted.

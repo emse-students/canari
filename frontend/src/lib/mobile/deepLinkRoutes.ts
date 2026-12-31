@@ -14,6 +14,7 @@ import {
 import { formResponsesRoute } from '$lib/forms/responsesLink';
 import type { AppPath } from '$lib/utils/internalPath';
 import { BOOKINGS_HREF } from '$lib/bookings/routes';
+import { ecosystemTapRoute, ecosystemTapTarget } from '$lib/navigation/ecosystemTap';
 
 /**
  * The app route behind a `fr.emse.canari://<host>[/<id>]` link that opens a PAGE - the table a
@@ -22,7 +23,7 @@ import { BOOKINGS_HREF } from '$lib/bookings/routes';
  * The hosts are the ones the server writes into a social push (`socialDeepLink` in social-service)
  * and the ones Android and iOS build natively: `post/<id>`, `form/<id>`, `posts`, `calendar`,
  * `admin-agenda`, `live/<id>`, `republication-requests` (D38b), `follow-requests` (WP-F4),
- * `notifications` (WP-L8b), `bookings` (WP-N), `activity` (the referents' neutral push, 2026-12-19), `mail[/<conversation>]` (a new mail, lot 4), `admin-profile-corrections`, `admin-moderation` and `admin-alumni-duplicates`
+ * `notifications` (WP-L8b), `bookings` (WP-N), `activity` (the referents' neutral push, 2026-12-19), `mail[/<conversation>]` (a new mail, lot 4), `ecosystem/<site>?dest=` (the MiGallery new-photos push), `admin-profile-corrections`, `admin-moderation` and `admin-alumni-duplicates`
  * (the global admins' queue notices, 2026-11-18) and
  * `form-responses/<id>` (the organiser alert for a payment over capacity). `posts` is what a payload
  * naming nothing falls back to on the server, and it has no id; the two agenda hosts and
@@ -78,6 +79,13 @@ export function appRouteForDeepLink(u: OwnLink): AppPath | null {
     // A new item in a global admin's queue (owner, 2026-11-18): the queue, where it is handled.
     case 'admin-profile-corrections':
       return ADMIN_PROFILE_CORRECTIONS_ROUTE;
+    // The MiGallery "new photos" push (`fr.emse.canari://ecosystem/migallery?dest=/mes-photos`): the
+    // sibling site's page, opened signed in by the route. A site or a path off the registry's
+    // allowlist is no route (null: the tap lands on the notifications list, said by the caller).
+    case 'ecosystem': {
+      const target = ecosystemTapTarget(id, u.searchParams.get('dest'));
+      return target ? ecosystemTapRoute(target.site.id, target.dest) : null;
+    }
     case 'admin-moderation':
       return ADMIN_MODERATION_ROUTE;
     case 'admin-alumni-duplicates':

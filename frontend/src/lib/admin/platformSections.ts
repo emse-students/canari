@@ -15,6 +15,7 @@ import {
   BadgeEuro,
   Database,
   FileClock,
+  GraduationCap,
   Handshake,
   KeyRound,
   Megaphone,
@@ -28,6 +29,7 @@ import type { Crumb, HubLinkRow } from '$lib/components/navigation/breadcrumb';
 import type { PlatformConfig } from '$lib/admin/platformConfig';
 import { lydiaCredentialsState } from '$lib/admin/lydiaCredentialsState.svelte';
 import { lydiaRefusedCount } from '$lib/admin/lydiaCredentials';
+import { currentGrid, gridKnown } from '$lib/grid/campusGrid.svelte';
 
 export type PlatformGroupKey = 'urgent' | 'features' | 'communication' | 'history';
 
@@ -39,6 +41,7 @@ export type PlatformSection =
   | 'payments/credentials'
   | 'features'
   | 'data'
+  | 'campuses'
   | 'announcement'
   | 'schemes'
   | 'journal';
@@ -57,12 +60,8 @@ interface PlatformEntry {
 
 /** The "off" values that count as a closed feature on the hub line. */
 function closedFeatures(c: PlatformConfig): number {
-  return [
-    c.callsMode === 'off',
-    c.groupCallsMode === 'off',
-    c.livesMode === 'off',
-    c.mailMode === 'off',
-  ].filter(Boolean).length;
+  return [c.callsMode === 'off', c.livesMode === 'off', c.mailMode === 'off'].filter(Boolean)
+    .length;
 }
 
 /** Every entry, in the order of its group. */
@@ -144,6 +143,19 @@ const ENTRIES: readonly PlatformEntry[] = [
     summary: (c) =>
       c ? m.admin_platform_state_data({ mb: c.mediaMaxMb }) : m.admin_platform_section_data_desc(),
     icon: Database,
+  },
+  {
+    key: 'campuses',
+    group: 'features',
+    label: () => m.admin_grid_section_title(),
+    summary: () =>
+      gridKnown()
+        ? m.admin_grid_state({
+            campuses: currentGrid().campuses.length,
+            formations: currentGrid().formations.length,
+          })
+        : m.admin_grid_section_desc(),
+    icon: GraduationCap,
   },
   {
     key: 'announcement',

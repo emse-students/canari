@@ -935,6 +935,8 @@ after error 5) updates the cause and its date, with no transition and no second 
   `v1.5.3`), kept as the kill switch ([legacy-compatibility](../../legacy-compatibility.md)); while off,
   the transition line says the managers were not notified.
 
+**Error 102 on a real `request/do` reverts it too (2026-12-27).** A production payment on a Business an admin had marked ready weeks earlier was refused with 102, "Token marchand invalide" (the association's own `vendor_token`), and the payer read Lydia's raw sentence while the next student was sent to the same doomed checkout. Core now types 102 (like 5 and 2701, answered before any request exists; 103 is UNCONFIRMED on `request/do`, never seen there, and NOT mapped until observed) as the 400 `LYDIA_BUSINESS_KEY_INVALID`; social-service reads that CODE (`lydiaReadinessRefusal`) as the cause `request-key-invalid` and runs the ordinary revert: the holder stops being ready, its on-sale products are withheld, the payout managers and the global admins are told ONCE per episode (the transition itself is the idempotence; the same refusal replayed by another payer tells nobody), and the holder is accused at ERROR with its id and Lydia's code, never the token. The payer gets the typed 409 `PAYMENTS_CREDENTIALS_INVALID` (not `PAYMENTS_BLOCKED`) and the Paraglide sentence `shop_payments_credentials_invalid`: the association's payment setup has a problem, its organisers are warned, nothing was charged, a form answer is kept (the submission is released as `unissued`, so the resume path stays open) - never Lydia's sentence, which only the managers read on the enrolment card. Later checkouts meet the ordinary "payments not ready" state at once. A BUSINESS_VALIDATED, signed or not, NEVER clears it (it answers "is the Business validated", not "is the stored key valid", and clearing on it would loop the revert silently; the webhook answers `held-by-lydia`, a WARN, nothing written). Only a key Lydia accepted clears it: an admin replacing the active Business key on Admin > Plateforme (core checks it first) runs `clearKeyRefusalAfterVerifiedKey`, which clears ONLY a still-standing key refusal (checked under the holder lock; a cause that moved meanwhile clears nothing; journaled "key verified by Lydia") and marks the holder ready by `admin` (products released, managers told). The other refusals keep the 2026-12-10 rule. **The daily key check (`lydia_check_runs`) never filtered on readiness or its cause**: `businessesToCheck` takes every held Business WITH a stored key, an admin-marked one included. What it cannot cover is a Business with NO stored key (a historical account, `hasKey: false` on Admin > Plateforme): `auth/vendortoken` needs the Business private token, and no call checks a bare `vendor_token` without an effect, so such an account has no row in `lydia_business_key_status` and its only detector is this revert.
+
 ### The Responsable (enrolment lot 2)
 
 The second step of the enrolment screen names the member Lydia adds as a cashier of the Business, so
@@ -980,7 +982,7 @@ member and their phone in E.164:
    confirmed - [below](#the-cashiers-enrolment-lot-3)); the same person and number confirms an unconfirmed row; a row of an
    EARLIER Business is closed, its phone and `phoneEnd` cleared; the unlink closes every row the same
    way. Nothing ties the phone to the member: the member is not asked, and the manager types it.
-   **A live row deleted** - by the account's erasure, or by the association's delete (`ON DELETE
+   **A live row deleted** - by a Responsable's account erasure (a Tresorier's or Vendeur's is detached instead, [below](#the-cashiers-enrolment-lot-3)), or by the association's delete (`ON DELETE
    CASCADE`) - is an `[AUDIT] [LYDIA]` ERROR naming the association and the Business, never the phone:
    Lydia still lists that cashier. Personal data: register entry C23 and
    the privacy policy, changed together ([register](../../compliance/register-of-processing.md)).
@@ -1363,7 +1365,7 @@ is live (`LYDIA_CASHIERS_LIVE`, above). An erasure of the Responsable removes th
 (`revokeBeforeErasure`), but their CURRENT number stays live at Lydia - the Business needs a manager, and
 no other Responsable number exists to remove it with: Lydia keeps listing it with every right, under no
 row, until a platform admin enrols a new Responsable and removes it in the Lydia Pro app. That is the
-p2 entry's items 4 and 6 ([p2](../../backlog.d/forms-payments-and-shop.md#p2---a-lydia-cashier-add-binds-the-person-and-not-the-number-and-overwrites-a-number-lydia-already-knows)),
+p2 entry's item 6 ([p2](../../backlog.d/forms-payments-and-shop.md#p2---a-lydia-cashier-add-binds-the-person-and-not-the-number-and-overwrites-a-number-lydia-already-knows)),
 and the hand-over does not change it.
 
 **The screen** (`LydiaCashiersSection.svelte`): "Transférer le rôle" on the Responsable's row
@@ -1400,6 +1402,37 @@ global admin's clear (`lydia-enrolment-clear`) lifts such a stuck claim.
 association it takes the claim WITHOUT waiting (an operation in flight: that association is skipped, at
 ERROR), never targets the Responsable's current number nor a number another live row holds, and
 releases the claim after.
+
+**A cashier row that outlives its person's erasure is DETACHED (owner, 2026-12-28, migration 260)**:
+Lydia may still list a Tresorier's or Vendeur's number when their account is erased, and a deleted row
+would leave Canari not knowing which number to remove. So the erasure keeps that live row, WITHOUT the
+person: `userId` NULL (the column lost its NOT NULL), `detachedAt` set, `phoneEnd` and `previousPhoneEnd`
+cleared, `addedByUserId` anonymised; only the sealed phone stays. `lydia_cashiers_one_live_member` needs
+no change (NULLs are distinct in a unique index: any number of detached rows coexist, none is ever "the
+member"), and `CASHIER_DEPARTED_SQL` is true for it (no membership matches a NULL), so every departure
+path already owns it. It ends by a PROOF, never a clock: `settleDepartures` pays it like any departure
+(card read, release), `recordRevoke` DELETES a detached row once Lydia's re-read confirms 0 rights, the
+DAILY `sweepDetached` (cron `35 4 * * *` in `PaidNotGrantedScheduler`, trigger `detached-sweep`) asks again
+even for a number already flagged, and the owner's CEILING of `DETACHED_CASHIER_RETENTION_DAYS` = 30 days
+deletes the row anyway with `[AUDIT] [LYDIA] a detached cashier row of association X expired ...` at
+ERROR (association, never a person: a human removes the number in the Lydia console). A row closed some
+other way (an unlink) is deleted by the same sweep. The card draws it as "Ancien caissier (compte
+supprime) - retrait chez Lydia en attente" (`asso_lydia_cashier_detached_title`), no name, no digits, still
+with "Retirer". **A Responsable's row is NOT detached** (reversible choice): the verified path never removes
+a Responsable's current number (it needs a Responsable's own number as context) and a detached one would
+hold the `lydia_cashiers_one_responsable` slot and be read as
+the Business's Responsable; it is deleted as before with its ERROR line. Local dev: migration 260 is
+classified OTHER by `migration-class.mjs` (`DROP NOT NULL`), so a replayed local database keeps the old
+constraint. Register C23 and the privacy policy carry the retention line (sealed number of an erased
+cashier: until Lydia confirms its removal, 30 days at most).
+
+**Two consequences of keeping the sealed number** (review of #5502). (1) A detached row's number still
+counts as held by a live row, so adding the SAME number again (to anyone) is refused with
+`LYDIA_CASHIER_PHONE_IN_USE` for up to 30 days, or until Lydia confirms the removal: Lydia still lists
+it, and a re-add would overwrite or confuse its rights. (2) A detached row is retried only while its
+Business is the association's managed one (`managedVendorTokenSql` in `settleDepartures`): on an
+unlinked or replaced Business nothing is asked, and the row only EXPIRES at 30 days with its ERROR line
+naming the association. The detached log line names the association and no account.
 
 **Migration 119's rollback is guarded**: it drops the columns only when no row still tracks another number
 or an unconfirmed removal (`previousPhoneSealed`, `revokeUnconfirmedAt` and `previousRevokeUnconfirmedAt`

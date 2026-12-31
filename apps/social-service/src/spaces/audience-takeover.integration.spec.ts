@@ -16,6 +16,7 @@
  *
  * Everything happens in a throwaway schema, dropped at the end.
  */
+import { eventSliceSetupSql } from './event-slices.it-fixture';
 import { readFileSync } from 'fs';
 import { join } from 'path';
 import { Client } from 'pg';
@@ -181,6 +182,8 @@ maybe('one campus with two BDEs, against PostgreSQL', () => {
         ($1, 'icmOfficer', $3), ($2, 'isminOfficer', $3)`,
       [A.bdeIcm, A.bdeIsmin, MANAGE_ASSO | MANAGE_MEMBERS | VALIDATE_EVENTS]
     );
+    // WP-E: the per-slice agenda tables, the seeding trigger and migration 261's backfill of what was seeded.
+    await client.query(eventSliceSetupSql());
   });
 
   afterAll(async () => {
@@ -556,11 +559,9 @@ maybe('one campus with two BDEs, against PostgreSQL', () => {
         unused, // reviewerGrantRepo
         unused, // postRepo
         unused, // formRepo
-        unused, // productRepo
         unused, // redis
         unused, // httpService
         unused, // notifications
-        unused, // userTagService
         { enabled: () => false, tell: async () => 0 } as never // lydiaNotifier
       );
       // `PATCH :id { archived }` declares MANAGE_MEMBERS: the archive path.

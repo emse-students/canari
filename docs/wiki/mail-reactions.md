@@ -188,12 +188,6 @@ stable: the owner reads it in production after the release. A failure is a pull 
 1 Your messages are yours: a reaction is mail the user sends, from their own mailbox; nothing about it
 passes a Canari server. 3 Attention: a reaction is folded in the open thread, and **its new-mail notification is not posted** (2026-12-17: the watcher
 reads the START of the body in the list read, `isReactionNotice` on the page and `nativeIsReactionFragment` on Android, one table of cases;
-a doubtful case notifies as before). The folder's unread badge (the server's) and a conversation's message count still count it.
+a doubtful case notifies as before). The folder's unread badge (the server's) and a conversation's message count still count it, **on purpose** (owner, 2026-12-28: "Laisser tel quel"): the number is the server's and stays the honest count of mail received.
 6 Kindness: no reaction counters, no "seen by" - only the names the mail itself carries. 7 Simple:
 one chip shape, the chat's six emoji, no new setting.
-
-### The server's counts stay as they are (owner, 2026-12-27, "Laisser tel quel")
-
-A reaction still counts in the school server's unread badge and in a conversation's message count. **No client-side
-correction is built**: the counts belong to the school server (Partage), which Canari never modifies, and a local
-correction would disagree with every other mail client on the same mailbox. Reopen only if the owner asks.

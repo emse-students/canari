@@ -1,6 +1,6 @@
 {
   "productName": "Canari",
-  "version": "1.12.3",
+  "version": "1.12.5",
   "identifier": "fr.emse.canari",
   "build": {
     "beforeDevCommand": "bun run dev",
@@ -57,6 +57,15 @@
     }
   },
   "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDhCNzU5MDgxMzhDODkzMTQKUldRVWs4ZzRnWkIxaTNXR2xiZG5kOWZ1UzBia0J1cU5KbUhzU0RZZUFQOGp2UjZCYkRET1hHQzAK",
+      "endpoints": [
+        "https://github.com/emse-students/canari/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
+      }
+    },
     "deep-link": {
       "mobile": [
         {
@@ -165,6 +174,12 @@
           "scheme": [
             "fr.emse.canari"
           ],
+          "host": "ecosystem"
+        },
+        {
+          "scheme": [
+            "fr.emse.canari"
+          ],
           "host": "admin-profile-corrections"
         },
         {
@@ -266,7 +281,7 @@
       "minimumSystemVersion": "16.0"
     },
     "android": {
-      "versionCode": 101200307
+      "versionCode": 101200504
     }
   }
 }

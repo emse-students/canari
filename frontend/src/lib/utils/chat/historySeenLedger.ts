@@ -35,6 +35,42 @@ function seenHistoryKey(userId: string, groupId: string): string {
 const seenCache = new Map<string, Set<string>>();
 
 /**
+ * WHO WROTE A MARK, for this document only. The durable set is a bare set of fingerprints, so after
+ * a reload it cannot say which path consumed a frame; within a session this map can, and the
+ * "already read" line prints it instead of guessing (live delivery writes the set too, so naming
+ * "the archive replay" for every hit sent the next reader to the wrong path). Bounded like the set
+ * it annotates, oldest first; never persisted.
+ */
+const markWriters = new Map<string, Map<string, string>>();
+const MARK_WRITERS_PER_GROUP = 5_000;
+
+/** What a hit is called when no writer was recorded in this session: replay or an earlier session. */
+const UNRECORDED_MARK_WRITER = 'the archive replay or an earlier session';
+
+function noteMarkWriter(key: string, fingerprint: string, writer: string): void {
+  let writers = markWriters.get(key);
+  if (!writers) {
+    writers = new Map();
+    markWriters.set(key, writers);
+  }
+  writers.set(fingerprint, writer);
+  if (writers.size > MARK_WRITERS_PER_GROUP) {
+    const oldest = writers.keys().next().value;
+    if (oldest !== undefined) writers.delete(oldest);
+  }
+}
+
+/**
+ * Which path consumed `fingerprint` in this session ({@link UNRECORDED_MARK_WRITER} when none did):
+ * what an "already read" line names.
+ */
+export function whoMarkedFrame(userId: string, groupId: string, fingerprint: string): string {
+  return (
+    markWriters.get(seenHistoryKey(userId, groupId))?.get(fingerprint) ?? UNRECORDED_MARK_WRITER
+  );
+}
+
+/**
  * Load the set of already-seen ciphertext fingerprints for a group, hydrating the shared cache once
  * from the ledger the MLS state carries (`stateLedgers.ts`).
  *
@@ -79,6 +115,7 @@ function stageSeenCipherHashes(userId: string, groupId: string, hashes: Set<stri
 function forgetEvictedSeenLedger(userId: string, groupId: string): void {
   const evictedKey = seenHistoryKey(userId, groupId);
   seenCache.delete(evictedKey);
+  markWriters.delete(evictedKey);
   pendingCheckpointMarks.delete(evictedKey);
 }
 
@@ -106,6 +143,7 @@ export function forgetSeenCipherCaches(userId: string): void {
   const prefix = seenHistoryKey(userId, '');
   // Deleting the entry being visited is defined for a Map: iteration carries on with the next.
   for (const key of seenCache.keys()) if (key.startsWith(prefix)) seenCache.delete(key);
+  for (const key of markWriters.keys()) if (key.startsWith(prefix)) markWriters.delete(key);
   for (const [key, entry] of pendingCheckpointMarks) {
     if (entry.userId === userId) pendingCheckpointMarks.delete(key);
   }
@@ -144,12 +182,14 @@ export function forgetSeenCipherCaches(userId: string): void {
 export function markHistoryFrameConsumed(
   userId: string,
   groupId: string,
-  fingerprint: string
+  fingerprint: string,
+  writer = 'a path that did not name itself'
 ): void {
   if (!userId || !groupId) return;
   const seen = loadSeenCipherHashes(userId, groupId);
   if (seen.has(fingerprint)) return;
   seen.add(fingerprint);
+  noteMarkWriter(seenHistoryKey(userId, groupId), fingerprint, writer);
   noteMarksPending(userId, groupId);
 }
 
@@ -179,11 +219,17 @@ export function markHistoryFrameConsumed(
  * @param userId this device's account
  * @param groupId the MLS group whose ratchet advanced
  * @param frame the exact bytes handed to MLS - the only thing the live and archive paths share
+ * @param writer the path that consumed it, printed by the "already read" line ({@link whoMarkedFrame})
  */
-export function noteFrameConsumed(userId: string, groupId: string, frame: Uint8Array): void {
+export function noteFrameConsumed(
+  userId: string,
+  groupId: string,
+  frame: Uint8Array,
+  writer?: string
+): void {
   const fingerprint = frameFingerprint(frame);
   noteFrameProcessed(groupId, fingerprint);
-  markHistoryFrameConsumed(userId, groupId, fingerprint);
+  markHistoryFrameConsumed(userId, groupId, fingerprint, writer);
 }
 
 /**
@@ -199,6 +245,7 @@ export function noteFrameConsumed(userId: string, groupId: string, frame: Uint8A
 export function retractFrameConsumed(userId: string, groupId: string, fingerprint: string): void {
   noteFrameDispatchFailed(groupId, fingerprint);
   if (!userId || !groupId) return;
+  markWriters.get(seenHistoryKey(userId, groupId))?.delete(fingerprint);
   if (loadSeenCipherHashes(userId, groupId).delete(fingerprint)) noteMarksPending(userId, groupId);
 }
 
@@ -305,5 +352,6 @@ export function stagePendingHistoryMarks(userId: string): number {
 /** @internal Drops the shared sets between Vitest cases, so one case cannot answer another's question. */
 export function resetSeenCipherCacheForTests(): void {
   seenCache.clear();
+  markWriters.clear();
   pendingCheckpointMarks.clear();
 }

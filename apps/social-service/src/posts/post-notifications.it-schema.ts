@@ -33,6 +33,11 @@ export async function createPostNotificationsTable(
   for (const file of POST_NOTIFICATIONS_MIGRATIONS) {
     await q(readFileSync(join(__dirname, '..', 'migrations', file), 'utf8'));
   }
+  // The entity maps `expiresAt` (migration 262), so every SELECT through it names the column. Migration
+  // 262 itself cannot run here (it also alters tables these specs do not build, and creates the stamping
+  // trigger, which reads `platform_config`); the column is added the way 262 adds it, nullable, and the
+  // trigger is proven against a real schema by `262_retention_expires_at.integration.spec.ts`.
+  await q(`ALTER TABLE post_notifications ADD COLUMN IF NOT EXISTS "expiresAt" TIMESTAMPTZ NULL`);
   // A gated bell row (`BELL_ROW_GATE`) is written only for a reader whose category is on.
   await createNotificationPreferenceTable(q);
 }
@@ -147,6 +152,7 @@ export async function createBellTargetTables(q: (sql: string) => Promise<unknown
       ADD COLUMN IF NOT EXISTS "reviewedBy" varchar,
       ADD COLUMN IF NOT EXISTS "reviewedAt" timestamptz,
       ADD COLUMN IF NOT EXISTS "reportedUserId" varchar,
+      ADD COLUMN IF NOT EXISTS "carriedText" varchar(400),
       ADD COLUMN IF NOT EXISTS "createdAt" timestamp NOT NULL DEFAULT now();
     -- A reported community nickname's notice (community_nickname_report, owner, 2026-12-01) reads
     -- the community's members and roles. A FULL COPY of the two entities' columns, not the four the

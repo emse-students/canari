@@ -57,21 +57,6 @@ export const LIVES_MODES: readonly LivesMode[] = ['off', 'on'];
 export { MAIL_MODES, type MailMode };
 
 /**
- * The server's switch for group calls (`platform_config.group_calls_mode`, published by
- * `/api/version` as `calls.groupMode`): `off` - a group conversation shows no call control and the
- * server refuses a group `initiate` (403 `GROUP_CALLS_DISABLED`); `mesh` - group calls go peer to
- * peer, up to 4 participants in audio and 3 in video. `callsMode = off` still closes everything.
- */
-export type GroupCallsMode = 'off' | 'mesh';
-
-/**
- * Every value of {@link GroupCallsMode}. FIVE COPIES of these two strings exist (the SQL CHECK,
- * core's entity, chat-delivery's reader, this, the admin page through this) and
- * `groupCallsModesAgree.test.ts` fails the day one of them drifts.
- */
-export const GROUP_CALLS_MODES: readonly GroupCallsMode[] = ['off', 'mesh'];
-
-/**
  * Which relay carries a group call (`platform_config.call_relay`, published by `/api/version` as
  * `calls.relay`, WP-GC4): `none` - the mesh, refused past its cap; `call-service` - our SFU carries
  * the group call from the start (the server signs `mode: sfu` into its room tokens); `cloudflare` -
@@ -92,12 +77,9 @@ export type ServerVersionInfo = {
   minClientVersion: string;
   maintenance: PlatformMaintenanceInfo;
   callsMode: CallsMode;
-  groupCallsMode: GroupCallsMode;
   callRelay: CallRelay;
   livesMode: LivesMode;
   mailMode: MailMode;
-  /** Whether this estate's gateway takes presence ids in a POST body - see {@link AppVersionCheckResult}. */
-  presencePost: boolean;
   /** Whether this estate serves the background publish queue - see {@link AppVersionCheckResult}. */
   publishQueue: boolean;
   /** Whether this estate serves the queued edit and comment routes - see {@link AppVersionCheckResult}. */
@@ -116,21 +98,12 @@ export type AppVersionCheckResult = {
   maintenance: PlatformMaintenanceInfo;
   /** What the server lets calls do; `off` until a server has said otherwise. */
   callsMode: CallsMode;
-  /** Whether a group conversation may call (`calls.groupMode`); `off` until a server has said otherwise. */
-  groupCallsMode: GroupCallsMode;
   /** Which relay carries a group call (`calls.relay`); `none` until a server has said otherwise. */
   callRelay: CallRelay;
   /** Whether the server lets lives answer; `off` until a server has said otherwise. */
   livesMode: LivesMode;
   /** Whether the Mail tab is shown to eligible accounts; `off` until a server has said otherwise. */
   mailMode: MailMode;
-  /**
-   * A CAPABILITY of the estate, not a switch: its chat-gateway answers `POST /api/presence` with
-   * the ids in the body. `presenceStore.ts` sends the POST only when this is true, because an older
-   * gateway answers it 405 and a store build reaches phones before production deploys. `false` for
-   * every server older than the field.
-   */
-  presencePost: boolean;
   /**
    * A CAPABILITY of the estate, not a switch: social-service keeps a post's client id and serves its
    * withdrawal, media-service opens `single-block` sessions. The publish queue sends nothing until
@@ -177,17 +150,6 @@ function normalizeCallsMode(raw: unknown): CallsMode {
 }
 
 /**
- * The group calls mode a `/api/version` body carries (`calls.groupMode`). ABSENT OR UNKNOWN READS AS
- * `off`, for the reason {@link normalizeCallsMode} gives: a switch that cannot be read fails closed,
- * and a server that predates it refuses group calls anyway.
- */
-function normalizeGroupCallsMode(raw: unknown): GroupCallsMode {
-  const mode =
-    raw && typeof raw === 'object' ? (raw as { groupMode?: unknown }).groupMode : undefined;
-  return GROUP_CALLS_MODES.find((known) => known === mode) ?? 'off';
-}
-
-/**
  * The call relay a `/api/version` body carries (`calls.relay`). ABSENT OR UNKNOWN READS AS `none`:
  * a server that predates it has no relay for group calls.
  */
@@ -226,9 +188,7 @@ export function parseServerVersionInfo(data: unknown): ServerVersionInfo | null 
     maintenance?: unknown;
     calls?: unknown;
     mail?: unknown;
-    push?: unknown;
     lives?: unknown;
-    presencePost?: unknown;
     publishQueue?: unknown;
     queuedWrites?: unknown;
     retention?: unknown;
@@ -241,11 +201,9 @@ export function parseServerVersionInfo(data: unknown): ServerVersionInfo | null 
     minClientVersion: minRaw || '0.0.0',
     maintenance: normalizeMaintenance(obj.maintenance),
     callsMode: normalizeCallsMode(obj.calls),
-    groupCallsMode: normalizeGroupCallsMode(obj.calls),
     callRelay: normalizeCallRelay(obj.calls),
     livesMode: normalizeLivesMode(obj.lives),
     mailMode: normalizeMailMode(obj.mail),
-    presencePost: obj.presencePost === true,
     publishQueue: obj.publishQueue === true,
     queuedWrites: obj.queuedWrites === true,
     retention: parseRetention(obj.retention),
@@ -262,10 +220,9 @@ export function serverVersionInfoToWire(info: ServerVersionInfo): {
   version: string;
   minClientVersion: string;
   maintenance: PlatformMaintenanceInfo;
-  calls: { mode: CallsMode; groupMode: GroupCallsMode; relay: CallRelay };
+  calls: { mode: CallsMode; relay: CallRelay };
   lives: { mode: LivesMode };
   mail: { mode: MailMode };
-  presencePost: boolean;
   publishQueue: boolean;
   queuedWrites: boolean;
   retention?: RetentionDays;
@@ -274,10 +231,9 @@ export function serverVersionInfoToWire(info: ServerVersionInfo): {
     version: info.version,
     minClientVersion: info.minClientVersion,
     maintenance: info.maintenance,
-    calls: { mode: info.callsMode, groupMode: info.groupCallsMode, relay: info.callRelay },
+    calls: { mode: info.callsMode, relay: info.callRelay },
     lives: { mode: info.livesMode },
     mail: { mode: info.mailMode },
-    presencePost: info.presencePost,
     publishQueue: info.publishQueue,
     queuedWrites: info.queuedWrites,
     ...(info.retention ? { retention: info.retention } : {}),
@@ -398,11 +354,9 @@ export function buildAppVersionCheckResult(
     belowMinVersion,
     maintenance,
     callsMode: serverInfo?.callsMode ?? 'off',
-    groupCallsMode: serverInfo?.groupCallsMode ?? 'off',
     callRelay: serverInfo?.callRelay ?? 'none',
     livesMode: serverInfo?.livesMode ?? 'off',
     mailMode: serverInfo?.mailMode ?? 'off',
-    presencePost: serverInfo?.presencePost ?? false,
     publishQueue: serverInfo?.publishQueue ?? false,
     queuedWrites: serverInfo?.queuedWrites ?? false,
     retention: serverInfo?.retention ?? null,

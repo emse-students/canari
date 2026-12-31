@@ -644,13 +644,13 @@ export async function startPushService(
       return { ok: false, reason: 'superseded' };
     }
     // The native foreground session this attempt begins in, asked BEFORE anything is sent.
-    const wakeSession = beginWakeSession();
+    const wakeSession = await beginWakeSession();
     const outcome = await registerAttempt();
     recordPushOutcome(outcomeRecord(outcome), generation);
     // PROOF, never a resume: only a registration the server ANSWERED (a row written, so the server
     // swept its envelopes) lets the app settle a held visible envelope wake. A skipped, failed or
     // superseded attempt proves nothing, and the wake stays held for its replay.
-    if (outcome.ok && wroteRow && !superseded()) proveWakeSession(wakeSession);
+    if (outcome.ok && wroteRow && !superseded()) await proveWakeSession(wakeSession);
     // The iPhone's mail-check want lives on the registration row: a row this attempt wrote may be
     // new (unsubscribed), and a want still unacknowledged is stated again (`mailCheckSubscription.ts`).
     if (outcome.ok && platform === 'ios' && !superseded()) {

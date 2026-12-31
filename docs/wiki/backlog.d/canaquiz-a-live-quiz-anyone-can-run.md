@@ -2,7 +2,7 @@
 
 target: 1.12.6
 
-Designed with the owner on 2026-11-19 ([decisions](../decisions/owner-decisions-of-2026-11-19.md)). **Built:** slices 1 to 3, the first half of slice 4 (moderation, results), the ordering and slider question types and the account-bound characters ([module page](../frontend/modules/canaquiz.md), which holds the mechanism, moderation, results and the dev readings). **Left:** the other question types of slice 4 (word cloud next, then open answer, scale, pin, brainstorm; images), slice 5 (load), the readings that close it, and the production switch (below). Still owed from the characters and the game screens: a look at the art on a phone.
+Designed with the owner on 2026-11-19 ([decisions](../decisions/owner-decisions-of-2026-11-19.md)). **Built:** slices 1 to 4 (moderation, results, the ordering, slider, word cloud, open answer, scale, pin, drop-pin and brainstorm types, the account-bound characters, the question image and one image per answer choice) and the load tool of slice 5 ([module page](../frontend/modules/canaquiz.md), [pin and brainstorm](../frontend/modules/canaquiz-pin-brainstorm.md), [load tool](../../../tools/canaquiz-load/README.md)). The pin circle, the brainstorm steps and the load steps were decided on the recommended option by the lead during the owner's absence, 2026-12-31 ([decision](../decisions/2026-12-31/canaquiz-pin-and-brainstorm.md)). **Left, readings only:** the load RUN against dev, which names the first limit hit (the tool is written; the lead runs it), the readings that close it (the question and answer images, a pin question and a brainstorm on a phone and on the projector, the erased author's quiz), a look at the art on a phone, and the production switch (below).
 It is a live quiz built the Canari way: a host runs it, the players answer from their phones, they
 score on correctness and speed, and a ranking shows between the questions. **It is our own
 design**: no other product's name, branding, layout or look is reused.
@@ -80,8 +80,8 @@ re-engagement push, and a player is notified only of a game they joined.
 
 **Slicing plan** (each slice names its tests):
 
-4. **The other question types** still to build (word cloud, open answer, brainstorm, scale, pin) and images, one family at a time. Ordering and slider are built.
-5. **Load measurement.** The measured steps of the player ceiling, naming the first limit hit.
+4. **The question types**: all built (pin, drop pin and brainstorm are the last, see the page above).
+5. **Load measurement.** The tool is built (`tools/canaquiz-load`); the run on dev, in steps 50, 100, 250 and 500, and its result (the first limit hit) are owed. A READING for the lead, not code.
 
 **Closed when** a game with each question type has been played end to end on dev:
 - by a member and by a guest;

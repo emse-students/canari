@@ -231,11 +231,9 @@ describe('the push half', () => {
     expect(reactionCollapseId('msg-1', 'peer')).not.toBe(reactionCollapseId('grp-1', 'peer'));
   });
 
-  it('Android: both triggers post the ONE composition, under the ONE key', () => {
-    // So a frame and a push for one reaction land on one notification, never two.
-    expect(kotlin).toContain(
-      'internal fun reactionNotifKey(groupId: String): String = "reaction:$groupId"'
-    );
+  it("Android: both triggers post the ONE composition, a silent line of the conversation's banner", () => {
+    // So a frame and a push for one reaction land on one notification, never two (owner, 2026-12-27).
+    expect(kotlin).not.toContain('reactionNotifKey');
     expect(reactionNotificationKey('grp-1')).toBe('reaction:grp-1');
     expect(kotlin).toMatch(
       /showReactionNotification\(\s*groupId, actorId, data\["title"\]\.orEmpty\(\), emoji, reactionAt,/
@@ -243,10 +241,10 @@ describe('the push half', () => {
     expect(kotlin).toContain(
       'groupId, senderId, senderName, body, sentAt, suppressInForeground = false,'
     );
-    // The composition files a reaction on its own channel, without the message actions.
+    // The composition is the message post marked `reaction`, on the messages channel and the banner's id.
     const composer = kotlin.slice(kotlin.indexOf('internal fun Context.showReactionNotification('));
     expect(composer.slice(0, composer.indexOf('\n        }\n'))).toMatch(
-      /channel = CHANNEL_REACTIONS,\s*quickActions = false,\s*sentAt = reactionAt,\s*senderId = actorId,\s*suppressInForeground = suppressInForeground,/
+      /channel = CHANNEL_MESSAGES,\s*reaction = true,[\s\S]*?namesEachSender = true,\s*sentAt = reactionAt,\s*senderId = actorId,\s*suppressInForeground = suppressInForeground,/
     );
   });
 

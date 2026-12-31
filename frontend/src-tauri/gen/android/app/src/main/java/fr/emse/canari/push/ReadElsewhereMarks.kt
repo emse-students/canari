@@ -91,7 +91,10 @@ class ReadElsewhereMarks<M>(
      * and no cancel that cannot weigh lines removes ([withdraw]) - with the id of the message it
      * stands for, so its delivery, whenever and by whichever path, clears it ([replyDelivered]). An
      * [own] line is this account's ANSWER, shown on the banner after a quick reply ([answerReply]):
-     * nothing in it is unread, so every read covers it.
+     * nothing in it is unread, so every read covers it. A [reaction] line is somebody's reaction to
+     * a message of this account's (2026-12-27: it lives in the conversation's banner, not in a notification
+     * of its own): it has no server instant, so no mark can be weighed against it, and a READ of the
+     * conversation covers it whatever its instants - the reaction's alert goes with the conversation.
      */
     data class Line(
         val sentAt: Long,
@@ -99,6 +102,7 @@ class ReadElsewhereMarks<M>(
         val pendingReply: Boolean = false,
         val pendingReplyId: String? = null,
         val own: Boolean = false,
+        val reaction: Boolean = false,
     ) {
         companion object {
             /**
@@ -108,7 +112,15 @@ class ReadElsewhereMarks<M>(
              * only place that says "not sent yet"), and for a banner from a build that did not stamp
              * its lines (not proven read by any mark, so it is kept).
              */
-            fun of(pendingReply: Boolean, sentAt: Long?, serverAt: Long?, pendingReplyId: String? = null, own: Boolean = false): Line = when {
+            fun of(
+                pendingReply: Boolean,
+                sentAt: Long?,
+                serverAt: Long?,
+                pendingReplyId: String? = null,
+                own: Boolean = false,
+                reaction: Boolean = false,
+            ): Line = when {
+                reaction -> Line(sentAt ?: 0L, serverAt ?: 0L, reaction = true)
                 pendingReply -> Line(0L, 0L, pendingReply = true, pendingReplyId = pendingReplyId)
                 own -> Line(sentAt ?: 0L, serverAt ?: 0L, own = true)
                 sentAt == null -> Line(0L, 0L)
@@ -139,7 +151,7 @@ class ReadElsewhereMarks<M>(
         HELD,
     }
 
-    /** What a read ([recordThenCancel]) did - each outcome decides the conversation's reaction notification. */
+    /** What a read ([recordThenCancel]) did to the conversation's banner. */
     enum class ReadOutcome {
         /** No banner: never posted, or already removed by this process. The conversation is read. */
         NO_BANNER,
@@ -204,26 +216,6 @@ class ReadElsewhereMarks<M>(
     private var allWithdrawn = false
 
     /**
-     * The conversations whose REACTION notification this process removed and has not posted since:
-     * the shade lags a `cancel`, so a reaction posted right after would rebuild on the removed lines
-     * ([reactionBaseOf]). Guarded by [lock].
-     */
-    private val reactionsWithdrawn = HashSet<String>()
-
-    /**
-     * Every reaction notification was swept at once ([clear], at a sign-out), and only the conversations in [reactionsPostedSinceSweep] posted one
-     * since. Guarded by [lock].
-     */
-    private var reactionsSwept = false
-
-    /**
-     * The REACTION notification id each conversation posted since the last sweep (or since this
-     * process started): [clear] cancels them BY ID, as it does the message banners - the
-     * caller's sweep reads a shade that lags a `notify`. Guarded by [lock].
-     */
-    private val reactionsPostedSinceSweep = HashMap<String, Int>()
-
-    /**
      * Raises [conversationId]'s mark to [read]'s instant, on its clock. A lower or non-positive
      * instant changes nothing.
      */
@@ -281,7 +273,7 @@ class ReadElsewhereMarks<M>(
      * between them. A line the mark does not cover - a message newer than the read, or one comparable
      * on neither clock, or a pending reply - keeps the banner: it is a message this account has not
      * read ([ReadOutcome.UNREAD]), or a send that has not gone out ([ReadOutcome.PENDING_ONLY]: the
-     * conversation itself is read). An own line ([Line.own]) is covered by any read. A covered
+     * conversation itself is read). An own line ([Line.own]) and a reaction line ([Line.reaction]) are covered by any read. A covered
      * banner the platform [holds] is re-posted EMPTY through [repost] - every line it showed is read
      * - and kept (class comment).
      */
@@ -295,39 +287,12 @@ class ReadElsewhereMarks<M>(
     ): ReadOutcome = synchronized(lock) {
         recordLocked(conversationId, read)
         val banner = bannerOfLocked(conversationId, shade) ?: return@synchronized ReadOutcome.NO_BANNER
-        val uncovered = banner.messages.map(lineOf).filterNot { it.own || coversLocked(conversationId, it.sentAt, it.serverAt) }
+        val uncovered = banner.messages.map(lineOf).filterNot { it.own || it.reaction || coversLocked(conversationId, it.sentAt, it.serverAt) }
         when {
             uncovered.any { !it.pendingReply } -> ReadOutcome.UNREAD
             uncovered.isNotEmpty() -> ReadOutcome.PENDING_ONLY
             cancelUnlessHeldLocked(conversationId, banner, emptyList(), holds, repost, cancel) -> ReadOutcome.CANCELLED
             else -> ReadOutcome.HELD
-        }
-    }
-
-    /**
-     * The REACTION notification a reaction post of [conversationId] builds on: what [shade] answers,
-     * or nothing when this process removed it and has not posted one since - the shade's copy is
-     * stale then (it lags a `cancel`), and a post on it would bring the removed reactions back.
-     */
-    fun reactionBaseOf(conversationId: String, shade: () -> Banner<M>?): Banner<M>? =
-        synchronized(lock) {
-            val stale = conversationId in reactionsWithdrawn || (reactionsSwept && conversationId !in reactionsPostedSinceSweep.keys)
-            if (stale) null else shade()
-        }
-
-    /** [conversationId]'s reaction notification was removed: [reactionBaseOf] no longer asks the shade. */
-    fun reactionWithdrawn(conversationId: String) {
-        synchronized(lock) { reactionsWithdrawn += conversationId }
-    }
-
-    /**
-     * A reaction of [conversationId] was posted as [notifId]: the shade answers again from now on, and
-     * the next [clear] cancels it by id.
-     */
-    fun reactionPosted(conversationId: String, notifId: Int) {
-        synchronized(lock) {
-            reactionsWithdrawn -= conversationId
-            reactionsPostedSinceSweep[conversationId] = notifId
         }
     }
 
@@ -340,7 +305,8 @@ class ReadElsewhereMarks<M>(
      * 2). The banner is cancelled when nothing UNREAD is left (an own answer alone counts as empty),
      * else [repost] rebuilds it with the lines that stay and returns what it posted (null: it could not, and the banner is left as it was). All in
      * one critical section with the record. (A quick reply whose handler still runs learned of the
-     * delivery earlier, at the send, through [AwaitedReplies].) A peer line the conversation's mark
+     * delivery earlier, at the send, through [AwaitedReplies].) A reaction line is never unread (its
+     * clock is the reactor's, no mark weighs it) and is dropped with the covered peer lines. A peer line the conversation's mark
      * ALREADY covers - a read that came while the reply was queued - goes with it: it was read, and a
      * re-post must not show it again - unless an answer ("Vous") stays, which keeps the history it
      * was answered under, as [answerReply] drew it. With nothing unread left, a banner the
@@ -368,11 +334,11 @@ class ReadElsewhereMarks<M>(
         val answered = rest.any { lineOf(it).own }
         val kept = rest.filter {
             val line = lineOf(it)
-            answered || line.own || line.pendingReply || !coversLocked(conversationId, line.sentAt, line.serverAt)
+            answered || line.own || line.pendingReply || (!line.reaction && !coversLocked(conversationId, line.sentAt, line.serverAt))
         }
         val unread = kept.any {
             val line = lineOf(it)
-            !line.own && (line.pendingReply || !coversLocked(conversationId, line.sentAt, line.serverAt))
+            !line.own && !line.reaction && (line.pendingReply || !coversLocked(conversationId, line.sentAt, line.serverAt))
         }
         if (!unread) {
             return@synchronized if (cancelUnlessHeldLocked(conversationId, banner, kept, holds, repost, cancel)) {
@@ -433,7 +399,7 @@ class ReadElsewhereMarks<M>(
         // What keeps the banner up: a peer line the watermark does not cover, or another reply queued.
         val unread = history.any {
             val line = lineOf(it)
-            !line.own && (line.pendingReply || !coversLocked(conversationId, line.sentAt, line.serverAt))
+            !line.own && !line.reaction && (line.pendingReply || !coversLocked(conversationId, line.sentAt, line.serverAt))
         }
         val held = holds(banner.notifId)
         if (!unread && !held) {
@@ -485,8 +451,8 @@ class ReadElsewhereMarks<M>(
 
     /**
      * Drops what this process posted for [conversationId]: its banner was removed another way. With
-     * [notifId], only when the record is THAT notification's - a swipe of another notification of the
-     * same conversation (its reaction) leaves the message banner's record alone.
+     * [notifId], only when the record is THAT notification's - a swipe of a stale notification id of the
+     * same conversation leaves the banner's record alone.
      *
      * @return whether a record was dropped.
      */
@@ -537,7 +503,7 @@ class ReadElsewhereMarks<M>(
         }
 
     /**
-     * Drops every record and cancels each recorded banner and reaction notification BY ID, under the
+     * Drops every record and cancels each recorded banner BY ID, under the
      * lock: the account that owned them SIGNED OUT, and nothing it showed may reach the next one. The
      * caller's sweep of the shade misses what was posted just before it (the shade lags a `notify`),
      * and once this returns the shade is never asked again - the system orders a cancel by id after
@@ -552,17 +518,10 @@ class ReadElsewhereMarks<M>(
             cancel(banner.notifId)
             cancelled += banner.notifId
         }
-        for (reactionId in reactionsPostedSinceSweep.values) {
-            cancel(reactionId)
-            cancelled += reactionId
-        }
         posted.clear()
         marks.clear()
         withdrawn.clear()
         allWithdrawn = true
-        reactionsWithdrawn.clear()
-        reactionsPostedSinceSweep.clear()
-        reactionsSwept = true
         cancelled
     }
 

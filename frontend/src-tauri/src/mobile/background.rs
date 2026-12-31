@@ -1781,6 +1781,8 @@ impl SendProspect {
             | E::GroupAlreadyHeld(_)
             | E::PartialStateNotWritable(_)
             | E::ForeignExternalRemove(_)
+            | E::ConversationKindRewrite(_)
+            | E::InvalidConversationKind(_)
             | E::EpochGap { .. } => Self::NotYet,
         }
     }
@@ -1794,7 +1796,12 @@ impl SendProspect {
     pub fn of_welcome(error: &mls_core::MlsError) -> Self {
         use mls_core::MlsError as E;
         match error {
-            E::InvalidData | E::Serialization(_) | E::Unrecoverable(_) => Self::Never,
+            // The held conversation kind refused THIS Welcome's signed context: the same bytes are
+            // refused again by the same device, so waiting changes nothing.
+            E::InvalidData
+            | E::Serialization(_)
+            | E::Unrecoverable(_)
+            | E::ConversationKindRewrite(_) => Self::Never,
             E::StateUndecryptable(_)
             | E::StateIdentityMismatch(_)
             | E::StateSealedUnderAnotherKey(_)
@@ -1810,6 +1817,7 @@ impl SendProspect {
             | E::GroupAlreadyHeld(_)
             | E::PartialStateNotWritable(_)
             | E::ForeignExternalRemove(_)
+            | E::InvalidConversationKind(_)
             | E::EpochGap { .. } => Self::NotYet,
         }
     }
@@ -1838,6 +1846,8 @@ impl SendProspect {
             | E::KeystoreReadFailed(_)
             | E::PartialStateNotWritable(_)
             | E::ForeignExternalRemove(_)
+            | E::ConversationKindRewrite(_)
+            | E::InvalidConversationKind(_)
             | E::EpochGap { .. } => Self::NotYet,
         }
     }

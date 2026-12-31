@@ -11,8 +11,12 @@
 //   CREATE TABLE IF NOT EXISTS (not `AS SELECT`), CREATE [UNIQUE] INDEX IF NOT EXISTS,
 //   CREATE SEQUENCE IF NOT EXISTS, CREATE EXTENSION IF NOT EXISTS, COMMENT ON, SET lock_timeout /
 //   statement_timeout, BEGIN/COMMIT around them, ALTER TABLE ... ADD COLUMN IF NOT EXISTS (nothing else in the statement),
+//   and ALTER TABLE <t> ALTER COLUMN <c> DROP NOT NULL ending the statement (a relaxed column, idempotent),
 //   and ALTER TABLE <t> DROP CONSTRAINT IF EXISTS <one identifier> ending the statement (a bare or a
 //   double-quoted name, so neither `,DROP "a"` nor a glued `CASCADE` can ride along),
+//   and CREATE OR REPLACE FUNCTION ... (the body is a dollar quote, never run by the CREATE), DROP TRIGGER IF
+//   EXISTS <n> ON <t> and CREATE TRIGGER <n> ... ON <t> (no row is read or rewritten; a replay leaves the
+//   same function and trigger),
 //   and ALTER TABLE <t> ADD CONSTRAINT <n> CHECK (...) ONLY inside a BEGIN/COMMIT and only after the
 //   file's own `ALTER TABLE <t> DROP CONSTRAINT IF EXISTS <n>` (a drop-and-add of one check, atomic and
 //   idempotent: a replay leaves the same constraint, and no row is rewritten).
@@ -129,6 +133,18 @@ const ALLOWED = [
     /^ALTER TABLE (IF EXISTS )?(ONLY )?("[^"]+"|[A-Za-z_][A-Za-z0-9_$.]*) DROP CONSTRAINT IF EXISTS ("[^"]+"|[A-Za-z_][A-Za-z0-9_$]*)$/i,
     'DROP CONSTRAINT IF EXISTS',
   ],
+  // Relaxing a column rewrites no row and is a no-op the second time (an already nullable column). ONE
+  // identifier each, then the end, so nothing rides along (`DROP NOT NULL, DROP COLUMN x`). Without it a
+  // migration pairing a new column with a relaxed one is skipped and the column the code reads is missing.
+  [
+    /^ALTER TABLE (IF EXISTS )?(ONLY )?("[^"]+"|[A-Za-z_][A-Za-z0-9_$.]*) ALTER COLUMN ("[^"]+"|[A-Za-z_][A-Za-z0-9_$]*) DROP NOT NULL$/i,
+    'DROP NOT NULL',
+  ],
+  // A function is only DEFINED here (its body is a dollar quote, stripped above); a trigger fires on later
+  // writes and rewrites nothing now. DROP TRIGGER IF EXISTS is the re-create idiom, ONE name on ONE table.
+  [/^CREATE OR REPLACE FUNCTION [A-Za-z_][A-Za-z0-9_]*\(\) RETURNS trigger LANGUAGE plpgsql AS \$\$$/i, 'CREATE OR REPLACE FUNCTION (trigger)'],
+  [/^DROP TRIGGER IF EXISTS [A-Za-z_][A-Za-z0-9_]* ON [A-Za-z_][A-Za-z0-9_]*$/i, 'DROP TRIGGER IF EXISTS'],
+  [/^CREATE TRIGGER [A-Za-z_][A-Za-z0-9_]* BEFORE INSERT ON [A-Za-z_][A-Za-z0-9_]* FOR EACH ROW EXECUTE FUNCTION [A-Za-z_][A-Za-z0-9_]*\(\)$/i, 'CREATE TRIGGER'],
   [
     /^ALTER TABLE (IF EXISTS )?(ONLY )?\S+ ADD COLUMN IF NOT EXISTS /i,
     'ADD COLUMN IF NOT EXISTS',
@@ -141,6 +157,13 @@ const ALLOWED = [
 
 /** @returns {{kind: 'schema'|'other', reason: string}} */
 export function classify(sql) {
+  // A trigger function is only DEFINED by its CREATE, but it RUNS on every later write, so it is replay-safe
+  // only when its body cannot change data other than the row it stamps. A dollar-quoted body naming a data-
+  // changing or dynamic statement is never replayed, whatever the statement around it looks like.
+  for (const m of sql.matchAll(/\$([A-Za-z_0-9]*)\$([\s\S]*?)\$\1\$/g)) {
+    const hit = m[2].match(/\b(DELETE|UPDATE|INSERT|TRUNCATE|EXECUTE|DROP)\b/i);
+    if (hit) return { kind: 'other', reason: `a function body names ${hit[1].toUpperCase()}, not schema-only` };
+  }
   const list = statements(sql);
   if (list === null) return { kind: 'other', reason: 'unreadable (an E-string, a backslash, or an unterminated quote or dollar quote)' };
   if (list.length === 0) return { kind: 'other', reason: 'no statement' };

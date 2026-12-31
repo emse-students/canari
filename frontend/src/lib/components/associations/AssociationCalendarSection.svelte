@@ -5,9 +5,7 @@
   import { browser } from '$app/env';
   import {
     listAssociationCalendarEvents,
-    createAssociationCalendarEvent,
     updateAssociationCalendarEvent,
-    deleteAssociationCalendarEvent,
     validateAssociationCalendarEvent,
     listAssociationLinkCandidates,
     agendaSubscriptionIcsAbsoluteUrl,
@@ -19,6 +17,7 @@
     type UpdateAssociationCalendarEventPayload,
   } from '$lib/associations/api';
   import { saveEventEdit } from '$lib/associations/eventEditWritesOwed';
+  import { saveEventCreate } from '$lib/associations/eventCreateWritesOwed';
   import { currentUserId } from '$lib/stores/userState.svelte';
   import {
     buildIcsCalendar,
@@ -61,7 +60,11 @@
   import { createSubscriptionLink } from '$lib/calendar/subscriptionLink.svelte';
   import { fromPostOf, openEventLinkedToPost } from '$lib/calendar/postEventLink';
   import { Log } from '$lib/utils/Log';
+  import { showToast } from '$lib/stores/toast.svelte';
+  import { tapEventDelete } from '$lib/associations/eventDeleteWritesOwed';
   import { m } from '$lib/paraglide/messages';
+  import EventSlicesLine from './EventSlicesLine.svelte';
+  import { isPartlyValidated } from '$lib/associations/eventSlices';
   import { eventKey, onePerEvent } from '$lib/calendar/eventKey';
 
   interface Props {
@@ -238,6 +241,13 @@
     agenda.events.filter((e) => (e.status ?? 'validated') !== 'rejected')
   );
 
+  // A validated event that one campus has not published yet (or refused): shown with its slice line.
+  const partlyValidatedEvents = $derived(
+    onePerEvent(agenda.events.filter((e) => isPartlyValidated(e))).sort(
+      (a, b) => new Date(a.startsAt).getTime() - new Date(b.startsAt).getTime()
+    )
+  );
+
   const sortedPendingEvents = $derived(
     [...pendingEvents].sort(
       (a, b) => new Date(a.startsAt).getTime() - new Date(b.startsAt).getTime()
@@ -322,7 +332,12 @@
         values.title
       );
     } else {
-      await createAssociationCalendarEvent(associationId, toCreatePayload(values, capabilities));
+      await saveEventCreate(
+        currentUserId(),
+        associationId,
+        toCreatePayload(values, capabilities),
+        values.title
+      );
     }
     dismissEventModal();
     await agenda.reload();
@@ -359,12 +374,18 @@
       }))
     )
       return;
-    try {
-      await deleteAssociationCalendarEvent(associationId, id);
-      await agenda.reload();
-    } catch (e) {
+    const userId = currentUserId();
+    const target = agenda.events.find((e) => e.id === id);
+    if (!userId || !target) {
+      Log.w('AssociationCalendar', `delete of ${id.slice(0, 8)} not taken: no account or event`);
       agenda.loadError = m.common_delete_error();
+      return;
     }
+    const result = await tapEventDelete(userId, target);
+    Log.d('AssociationCalendar', `delete of ${id.slice(0, 8)}: ${result}`);
+    if (result === 'pending') showToast(m.asso_calendar_delete_pending(), 'info');
+    // A refused delete reloads the agenda by itself (the handler tells it, and told the member).
+    if (result !== 'dropped') await agenda.reload();
   }
 
   async function validateEvent(id: string) {
@@ -543,6 +564,7 @@
               </span>
             </p>
             <p class="text-text-muted mt-0.5 text-xs">{formatEventDateTimeRange(ev)}</p>
+            <EventSlicesLine slices={ev.slices} />
           </div>
           <div class="flex shrink-0 items-center gap-1">
             <Button
@@ -580,6 +602,21 @@
     </div>
   {/if}
 
+  {#if canEdit && !agenda.loading && partlyValidatedEvents.length > 0}
+    <div class="space-y-3">
+      <h3 class="text-amber-warn-text text-sm font-bold">
+        {m.asso_calendar_partly_section_title({ count: partlyValidatedEvents.length })}
+      </h3>
+      {#each partlyValidatedEvents as ev (ev.id)}
+        <div class="border-amber-warn/30 bg-amber-warn/10 rounded-2xl border px-4 py-3">
+          <p class="text-text-main font-bold">{ev.title}</p>
+          <p class="text-text-muted mt-0.5 text-xs">{formatEventDateTimeRange(ev)}</p>
+          <EventSlicesLine slices={ev.slices} />
+        </div>
+      {/each}
+    </div>
+  {/if}
+
   {#if canEdit && !agenda.loading && sortedRejectedEvents.length > 0}
     <div class="space-y-3">
       <h3 class="text-red-err text-sm font-bold">
@@ -597,6 +634,7 @@
               </span>
             </p>
             <p class="text-text-muted mt-0.5 text-xs">{formatEventDateTimeRange(ev)}</p>
+            <EventSlicesLine slices={ev.slices} />
             {#if ev.rejectionReason?.trim()}
               <p class="text-red-err mt-1 text-xs">
                 {m.asso_calendar_rejection_reason_prefix()}{ev.rejectionReason}

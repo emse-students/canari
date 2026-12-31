@@ -21,6 +21,9 @@ describe('FormsService.exportSubmissions', () => {
     amount: 'Montant paye',
     status: 'Statut',
     statuses: { free: 'Gratuit', paid: 'Paye', pending: 'En attente' },
+    method: 'Moyen',
+    reference: 'Reference',
+    methods: { online: 'Lydia', cash: 'Sur place' },
   };
 
   const ASSO = { id: 'q_asso', label: 'Ton association', required: false, type: 'short_text' };
@@ -30,6 +33,7 @@ describe('FormsService.exportSubmissions', () => {
     submissions?: Record<string, unknown>[];
     items?: Record<string, unknown>[];
     deletedFiles?: string[];
+    form?: Record<string, unknown>;
   }) {
     const formRepo: any = {
       findOne: jest.fn(() =>
@@ -38,12 +42,14 @@ describe('FormsService.exportSubmissions', () => {
           title: 'Inscription',
           items: opts.items ?? [ASSO],
           requiresPayment: opts.requiresPayment,
+          ...opts.form,
         })
       ),
       manager: { query: jest.fn(() => Promise.resolve([])) },
     };
     const submissionRepo: any = {
       find: jest.fn(() => Promise.resolve(opts.submissions ?? [])),
+      manager: { query: jest.fn(() => Promise.resolve([{ n: '0' }])) },
     };
     return new FormsService(
       formRepo,
@@ -96,6 +102,8 @@ describe('FormsService.exportSubmissions', () => {
       'Nom de famille',
       'Montant paye',
       'Statut',
+      'Moyen',
+      'Reference',
       'Ton association',
     ]);
   });
@@ -238,13 +246,10 @@ describe('FormsService.exportSubmissions', () => {
       ]);
     });
 
-    it('leaves both columns out for a build that sent no such words, and logs it', async () => {
+    it('refuses a paid form export when the client sent no accounting words', async () => {
       const service = makeService({ requiresPayment: true, submissions: [submission()] });
-      const debug = jest
-        .spyOn((service as any).logger, 'debug')
-        .mockImplementation(() => undefined);
-      expect(await headers(service)).not.toContain('Reference');
-      expect(debug).toHaveBeenCalledWith(expect.stringContaining('[LEGACY]'));
+      const bare: ExportLabels = { ...LABELS, method: undefined, reference: undefined };
+      await expect(headers(service, bare)).rejects.toThrow('export label "method" is required');
     });
 
     it('writes a method it has no word for as its key and says so', async () => {
@@ -361,15 +366,13 @@ describe('FormsService.exportSubmissions', () => {
       expect(second.slice(3)).toEqual(['Rouge', '']);
     });
 
-    it('exports without the comment column when an older client sent no word for it', async () => {
+    it('refuses the export of a comment column when the client sent no word for it', async () => {
       const service = makeService({
         requiresPayment: false,
         items: [COLOUR],
         submissions: [submission({ answers: { q_col: 'red', 'q_col#comment': 'Merci' } })],
       });
-      const [head, first] = await sheet(service, LABELS);
-      expect(head.slice(3)).toEqual(['Couleur']);
-      expect(first.slice(3)).toEqual(['Rouge']);
+      await expect(sheet(service, LABELS)).rejects.toThrow('export label "comment" is required');
     });
 
     it('keeps the column of a comment that was given while the switch was on', async () => {
@@ -424,6 +427,74 @@ describe('FormsService.exportSubmissions', () => {
       expect(cells[0]).toBe(21);
       expect(cells[1] == null || cells[1] === '').toBe(true);
       expect(cells[2]).toBe('vingt');
+    });
+  });
+
+  describe('the seat and early-bird columns (G-SEATS, G-DATEPRICE)', () => {
+    const SEATS: ExportLabels = {
+      ...LABELS,
+      seats: 'Places',
+      seatNames: 'Invites',
+      earlyBird: 'Reduction',
+    };
+    const party = submission({
+      seats: 3,
+      seatNames: ['Ana', 'Bo'],
+      earlyBirdPercent: 20,
+      totalPaid: 2400,
+      paymentStatus: 'paid',
+    });
+
+    it('writes the seats, the guests and the discount on a form that takes several seats', async () => {
+      const service = makeService({
+        requiresPayment: true,
+        submissions: [party],
+        form: { maxSeatsPerAnswer: 4, earlyBirdPercent: 20 },
+      });
+      expect(await headers(service, SEATS)).toEqual([
+        'Date',
+        'Prenom',
+        'Nom de famille',
+        'Montant paye',
+        'Statut',
+        'Moyen',
+        'Reference',
+        'Places',
+        'Invites',
+        'Reduction',
+        'Ton association',
+      ]);
+      const { buffer } = await service.exportSubmissions('f1', SEATS);
+      const workbook = new ExcelJS.Workbook();
+      await workbook.xlsx.load(buffer as unknown as ArrayBuffer);
+      const row = (workbook.worksheets[0].getRow(2).values as unknown[]).slice(1);
+      expect(row.slice(7, 10)).toEqual([3, 'Ana, Bo', 20]);
+    });
+
+    it('writes none of them on a one-seat form without an early bird', async () => {
+      const service = makeService({ requiresPayment: false, submissions: [submission()] });
+      expect(await headers(service, SEATS)).toEqual([
+        'Date',
+        'Prenom',
+        'Nom de famille',
+        'Ton association',
+      ]);
+    });
+
+    it('never writes the guests of an anonymous form, and refuses the seat columns without their words', async () => {
+      const anonymous = makeService({
+        requiresPayment: false,
+        submissions: [party],
+        form: { anonymous: true, maxSeatsPerAnswer: 4 },
+      });
+      expect(await headers(anonymous, SEATS)).not.toContain('Invites');
+      expect(await headers(anonymous, SEATS)).toContain('Places');
+      const bare = makeService({
+        requiresPayment: false,
+        submissions: [party],
+        form: { maxSeatsPerAnswer: 4 },
+      });
+      await expect(headers(bare, LABELS)).rejects.toThrow('export label "seats" is required');
     });
   });
 });

@@ -2,6 +2,7 @@ import {
   SCHEMA_VERSION,
   conversationAdmittedAtStatement,
   conversationNeutralPlaceholderStatement,
+  conversationGroupImageStatements,
   conversationAwaitingAdmissionStatement,
   conversationNameAtStatement,
   conversationKindStatement,
@@ -339,6 +340,34 @@ describe('conversationAdmittedAtStatement (added on every open)', () => {
 
   it('is a no-op on a fresh database, whose CREATE TABLE already has the column', () => {
     expect(conversationAdmittedAtStatement(['id', 'name', 'admitted_at'])).toBeNull();
+  });
+});
+
+describe('conversationGroupImageStatements (added on every open)', () => {
+  it('adds both columns to an existing table, NULL on every row (no picture statement read), then is a no-op', () => {
+    const { DatabaseSync } = process.getBuiltinModule('node:sqlite');
+    const engine = new DatabaseSync(':memory:');
+    engine.exec('CREATE TABLE conversations (id TEXT PRIMARY KEY, name TEXT NOT NULL)');
+    engine.exec("INSERT INTO conversations (id, name) VALUES ('g1', 'Group')");
+    const columnsOf = (): string[] =>
+      engine
+        .prepare('PRAGMA table_info(conversations)')
+        .all()
+        .map((c) => String(c.name));
+
+    const owed = conversationGroupImageStatements(columnsOf());
+    expect(owed).toHaveLength(2);
+    for (const sql of owed) engine.exec(sql);
+
+    expect(engine.prepare('SELECT image_ref, image_at FROM conversations').get()).toEqual({
+      image_ref: null,
+      image_at: null,
+    });
+    expect(conversationGroupImageStatements(columnsOf())).toEqual([]);
+    // A store that has one of the two owes the other only.
+    expect(conversationGroupImageStatements(['id', 'image_ref'])).toEqual([
+      'ALTER TABLE conversations ADD COLUMN image_at INTEGER',
+    ]);
   });
 });
 

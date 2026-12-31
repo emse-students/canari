@@ -22,6 +22,11 @@ import type { PostNotificationsService } from '../posts/post-notifications.servi
 import { EventParticipationService } from './event-participation.service';
 import { EventReminderScheduler } from './event-reminder.scheduler';
 import { epochDayToDate, occurrenceKeyOf, parisWall } from '../associations/calendar-recurrence';
+import {
+  applyReaderMigrations,
+  eventSliceSetupSql,
+  eventSliceTablesDdl,
+} from '../spaces/event-slices.it-fixture';
 import { takeLogged } from '../common/testing/integration-log-guard.it-fixture';
 import {
   applyParticipationUpdate,
@@ -80,7 +85,7 @@ maybe('event participation (PostgreSQL)', () => {
          "paymentStatus" text NOT NULL, "paymentRequestedAt" timestamp NOT NULL DEFAULT now(), "createdAt" timestamp NOT NULL DEFAULT now())`
     );
     await admin.query(
-      `CREATE TABLE association_calendar_event_co_owners (event_id uuid, association_id uuid)`
+      `CREATE TABLE association_calendar_event_co_owners (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), event_id uuid NOT NULL, association_id uuid NOT NULL)`
     );
     // The REAL migration, over the minimal tables above.
     const migration = readFileSync(
@@ -88,7 +93,39 @@ maybe('event participation (PostgreSQL)', () => {
       'utf8'
     );
     await admin.query(migration);
+    // The reminder asks the event's own slice predicate whether the person still SEES it: the tables it reads.
+    await admin.query(`
+      ALTER TABLE associations ADD COLUMN type varchar NOT NULL DEFAULT 'association',
+        ADD COLUMN "isBDE" boolean NOT NULL DEFAULT false, ADD COLUMN archived boolean NOT NULL DEFAULT false;
+      ALTER TABLE users ADD COLUMN admin boolean NOT NULL DEFAULT false, ADD COLUMN campus varchar(32),
+        ADD COLUMN cursus jsonb NOT NULL DEFAULT '[]', ADD COLUMN promo int, ADD COLUMN formation varchar,
+        ADD COLUMN posts text[] NOT NULL DEFAULT '{}';
+      CREATE TABLE posts (id uuid PRIMARY KEY, "authorId" varchar(255) NOT NULL, "associationId" uuid,
+        "studentsOnly" boolean NOT NULL DEFAULT false, anonymous boolean NOT NULL DEFAULT false);
+      CREATE TABLE association_members (id serial PRIMARY KEY, "associationId" uuid NOT NULL,
+        "userId" varchar(255) NOT NULL, permissions int NOT NULL DEFAULT 0);
+    `);
+    await admin.query(eventSliceTablesDdl());
+    await applyReaderMigrations(admin);
+    await admin.query(eventSliceSetupSql());
     await admin.query(`INSERT INTO associations (id, name) VALUES ($1, 'BDE')`, [ASSO]);
+    // Every person of the older cases is a MEMBER of the association (D21: membership opens its events);
+    // a user named 'out...' is NOT, and reads through a space only.
+    await admin.query(`
+      CREATE FUNCTION it_participant_user() RETURNS trigger AS $f$
+      BEGIN
+        INSERT INTO users (id) VALUES (NEW."userId") ON CONFLICT DO NOTHING;
+        IF NEW."userId" NOT LIKE 'out%' AND NOT EXISTS (SELECT 1 FROM association_members
+            WHERE "associationId" = '${ASSO}' AND "userId" = NEW."userId") THEN
+          INSERT INTO association_members ("associationId", "userId") VALUES ('${ASSO}', NEW."userId");
+        END IF;
+        RETURN NEW;
+      END $f$ LANGUAGE plpgsql;
+      CREATE TRIGGER it_participant_user BEFORE INSERT ON event_participants
+        FOR EACH ROW EXECUTE FUNCTION it_participant_user();
+      CREATE TRIGGER it_submission_user BEFORE INSERT ON submissions
+        FOR EACH ROW WHEN (NEW."userId" IS NOT NULL) EXECUTE FUNCTION it_participant_user();
+    `);
     ds = new DataSource({
       type: 'postgres',
       url: URL,
@@ -269,6 +306,10 @@ maybe('event participation (PostgreSQL)', () => {
     });
   });
 
+  /** The rows a `DELETE ... RETURNING` answers (the driver wraps them with the count). */
+  const rowsOf = (r: unknown): Record<string, unknown>[] =>
+    (Array.isArray(r) && Array.isArray(r[0]) ? r[0] : r) as Record<string, unknown>[];
+
   describe('the reminder', () => {
     /** The instant the scheduler is asked to judge at. */
     const at = (event: { startsAt: Date }, beforeMinutes: number) =>
@@ -295,6 +336,132 @@ maybe('event participation (PostgreSQL)', () => {
       expect(await scheduler.remindOnce(at({ startsAt }, 1439))).toMatchObject({ claimed: 0 });
       expect(sent).toHaveLength(1);
       expect(sent[0]).toMatchObject({ recipientId: 'u1', type: 'event_reminder', postId: id });
+    });
+
+    it('is not sent to a person whose slice was RE-OPENED: they no longer see the event', async () => {
+      await ds.query(
+        `INSERT INTO association_audiences ("associationId", formation, campus) VALUES ($1, 'ICM', 'saint-etienne') ON CONFLICT DO NOTHING`,
+        [ASSO]
+      );
+      await ds.query(
+        `INSERT INTO users (id, campus, cursus) VALUES ('out1', 'saint-etienne', '[{"formation":"ICM","campus":"saint-etienne"}]') ON CONFLICT DO NOTHING`
+      );
+      const startsAt = new Date(Date.now() + 2 * 86_400_000);
+      const join = async (id: string) => {
+        for (const user of ['mem1', 'out1']) {
+          await ds.query(
+            `INSERT INTO event_participants ("eventId", "userId", "reminderMinutes", "reminderSetAt") VALUES ($1, $2, 1440, $3)`,
+            [id, user, new Date(startsAt.getTime() - 30 * 86_400_000)]
+          );
+        }
+      };
+      // Seen through its validated slice: both are told.
+      const seen = await event({ startsAt });
+      await join(seen);
+      expect(await scheduler.remindOnce(at({ startsAt }, 1440))).toMatchObject({ claimed: 2 });
+      // The slice goes back to pending (a date move): the member (D21) is still told, the reader of the space is not.
+      sent.length = 0;
+      const reopened = await event({ startsAt });
+      await join(reopened);
+      const decisions = rowsOf(
+        await ds.query(
+          `DELETE FROM association_calendar_event_decisions WHERE event_id = $1 RETURNING *`,
+          [reopened]
+        )
+      );
+      expect(await scheduler.remindOnce(at({ startsAt }, 1440))).toMatchObject({ claimed: 1 });
+      expect(sent.map((n) => n.recipientId)).toEqual(['mem1']);
+      // The reader who lost the event to its slice is NOT consumed: the row stays due, nothing is re-claimed...
+      const row = (user: string) =>
+        ds.query(
+          `SELECT "reminderSentAt" IS NOT NULL AS consumed FROM event_participants WHERE "eventId" = $1 AND "userId" = $2`,
+          [reopened, user]
+        );
+      expect(await row('out1')).toEqual([{ consumed: false }]);
+      sent.length = 0;
+      expect(await scheduler.remindOnce(at({ startsAt }, 1439))).toMatchObject({ claimed: 0 });
+      expect(sent).toEqual([]);
+      // ...and it goes out ONCE, late, when the slice validates again before the start.
+      for (const d of decisions) {
+        await ds.query(
+          `INSERT INTO association_calendar_event_decisions (event_id, governor_id, verdict, decided_by, decided_at, reason)
+           VALUES ($1, $2, $3, $4, $5, $6)`,
+          [reopened, d.governor_id, d.verdict, d.decided_by, d.decided_at, d.reason]
+        );
+      }
+      expect(await scheduler.remindOnce(at({ startsAt }, 1438))).toMatchObject({ claimed: 1 });
+      expect(sent.map((n) => n.recipientId)).toEqual(['out1']);
+      expect(await scheduler.remindOnce(at({ startsAt }, 1437))).toMatchObject({ claimed: 0 });
+      expect(sent).toHaveLength(1);
+    });
+
+    it('a registrant of a form event with a default delay, lost to a pending slice, gets no row written, and is reminded once the slice validates', async () => {
+      await ds.query(
+        `INSERT INTO users (id, campus, cursus) VALUES ('outdef', 'saint-etienne', '[{"formation":"ICM","campus":"saint-etienne"}]') ON CONFLICT DO NOTHING`
+      );
+      const startsAt = new Date(Date.now() + 2 * 86_400_000);
+      const formEvent = await event({ mode: 'form', linkedFormId: FORM, startsAt });
+      await ds.query(
+        `INSERT INTO submissions ("formId", "userId", "paymentStatus", "createdAt") VALUES ($1, 'outdef', 'free', now() - interval '40 days')`,
+        [FORM]
+      );
+      await service.writeDefault('outdef', 1440);
+      const decisions = rowsOf(
+        await ds.query(
+          `DELETE FROM association_calendar_event_decisions WHERE event_id = $1 RETURNING *`,
+          [formEvent]
+        )
+      );
+      await scheduler.remindOnce(at({ startsAt }, 1440));
+      expect(sent.filter((n) => n.recipientId === 'outdef')).toEqual([]);
+      expect(
+        await ds.query(
+          `SELECT 1 FROM event_participants WHERE "eventId" = $1 AND "userId" = 'outdef'`,
+          [formEvent]
+        )
+      ).toEqual([]);
+      for (const d of decisions) {
+        await ds.query(
+          `INSERT INTO association_calendar_event_decisions (event_id, governor_id, verdict, decided_by, decided_at, reason)
+           VALUES ($1, $2, $3, $4, $5, $6)`,
+          [formEvent, d.governor_id, d.verdict, d.decided_by, d.decided_at, d.reason]
+        );
+      }
+      await scheduler.remindOnce(at({ startsAt }, 1439));
+      await scheduler.remindOnce(at({ startsAt }, 1438));
+      expect(sent.filter((n) => n.recipientId === 'outdef')).toHaveLength(1);
+      // The form is shared by every form event of this file: leave nothing due for the cases that follow.
+      await ds.query(`DELETE FROM association_calendar_events WHERE id = $1`, [formEvent]);
+      await ds.query(`DELETE FROM submissions WHERE "userId" = 'outdef'`);
+    });
+
+    it('a platform admin who joined and a seat holder of a form shared by link are still reminded while a slice is pending', async () => {
+      // Neither is a reader of the event through a space, and neither lost it to a slice: only the slice cause drops a reminder.
+      await ds.query(
+        `INSERT INTO users (id, admin) VALUES ('outadmin', true) ON CONFLICT DO NOTHING`
+      );
+      const startsAt = new Date(Date.now() + 2 * 86_400_000);
+      const joined = await event({ startsAt });
+      await ds.query(
+        `INSERT INTO event_participants ("eventId", "userId", "reminderMinutes", "reminderSetAt") VALUES ($1, 'outadmin', 1440, $2)`,
+        [joined, new Date(startsAt.getTime() - 30 * 86_400_000)]
+      );
+      await ds.query(`DELETE FROM association_calendar_event_decisions WHERE event_id = $1`, [
+        joined,
+      ]);
+      const formEvent = await event({ mode: 'form', linkedFormId: FORM, startsAt });
+      await ds.query(
+        `INSERT INTO submissions ("formId", "userId", "paymentStatus", "createdAt") VALUES ($1, 'outform', 'free', now() - interval '40 days')`,
+        [FORM]
+      );
+      await service.writeDefault('outform', 1440);
+      await ds.query(`DELETE FROM association_calendar_event_decisions WHERE event_id = $1`, [
+        formEvent,
+      ]);
+      await scheduler.remindOnce(at({ startsAt }, 1440));
+      expect(
+        sent.map((n) => n.recipientId).sort((a, b) => String(a).localeCompare(String(b)))
+      ).toEqual(['outadmin', 'outform']);
     });
 
     it('two schedulers racing (two replicas) send one notice per person', async () => {

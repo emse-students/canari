@@ -70,3 +70,31 @@ export const CANAQUIZ_REMOVED = 'CANAQUIZ_REMOVED';
 export const CANAQUIZ_CHARACTER_INVALID = 'CANAQUIZ_CHARACTER_INVALID';
 /** How many distinct typed spellings the host's reveal lists (the most given first). */
 export const CANAQUIZ_TYPED_SPELLINGS_SHOWN = 12;
+
+/** How many distinct words a word cloud's host view lists at most (the most given first). */
+export const CANAQUIZ_CLOUD_WORDS_SHOWN = 40;
+
+/** How many distinct open answers the host's screen lists at most (each can run to 250 characters). */
+export const CANAQUIZ_OPEN_ANSWERS_SHOWN = 12;
+
+/** The raw bound of an open answer on the wire, before invisible characters are dropped. */
+export const CANAQUIZ_MAX_OPEN_INPUT_LENGTH = 1000;
+
+/** How many pins a reveal lists at most (a pin is two numbers; a room of a thousand fits). */
+export const CANAQUIZ_PINS_SHOWN = 1000;
+/** A pin answer's coordinates are shares of the image, `[0, 1]`, and a pin counts as inside the circle up to this edge. */
+export const CANAQUIZ_PIN_EDGE = 0.01;
+
+/** Brainstorm: ideas a player sends (once), their length (code points), votes a player has, and the reward. */
+export const CANAQUIZ_MAX_BRAINSTORM_IDEAS = 5;
+export const CANAQUIZ_MAX_BRAINSTORM_IDEA_LENGTH = 100;
+/** The raw bound of one idea on the wire, before invisible characters are dropped. */
+export const CANAQUIZ_MAX_BRAINSTORM_IDEA_INPUT = 400;
+export const CANAQUIZ_BRAINSTORM_VOTES = 3;
+/** The groups that earn points (the most voted) and what each of their authors gets. */
+export const CANAQUIZ_BRAINSTORM_TOP = 3;
+export const CANAQUIZ_BRAINSTORM_REWARD = 1000;
+/** Ideas shorter than this (after normalisation) are grouped only when identical: one typo is half a word. */
+export const CANAQUIZ_BRAINSTORM_FUZZY_MIN_LENGTH = 5;
+/** The host's group-step edit named an idea or a group that is not in this step. */
+export const CANAQUIZ_IDEA_UNKNOWN = 'CANAQUIZ_IDEA_UNKNOWN';

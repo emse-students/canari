@@ -45,6 +45,7 @@ vi.mock('$lib/stores/appVersionCheck.svelte', async (orig) => {
 });
 vi.mock('$lib/posts/api', async (orig) => ({
   ...(await orig<typeof import('$lib/posts/api')>()),
+  ...(await import('../../test/seenUpToApiDoubles')).seenUpToApiDoubles,
   listPosts: () => Promise.resolve([]),
   getScheduledPostsToEdit: () => Promise.resolve([]),
   searchPosts: () => Promise.resolve([]),

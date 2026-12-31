@@ -78,7 +78,14 @@ describe('the privacy policy and "Ce que voit le serveur"', () => {
       '#stockage a[href="/legal/ce-que-voit-le-serveur"]'
     );
     expect(link).not.toBeNull();
-    expect(target.textContent).toContain('26/12/2026');
+    expect(target.textContent).toContain('29/12/2026');
+  });
+
+  it("states a community's own moderation journal: current moderators only, 90 days", () => {
+    const text = (render().textContent ?? '').replace(/\s+/g, ' ');
+    expect(text).toContain('journal propre à cette communauté');
+    expect(text).toContain('Seuls les modérateurs actuels de la communauté le lisent');
+    expect(text).toContain('même si la communauté est supprimée avant');
   });
 
   it('no longer says a post attachment is simply encrypted before sending', () => {

@@ -39,8 +39,6 @@
     <string name="notif_action_call_unmute">Unmute</string>
     <string name="notif_channel_mentions_name">Canari mentions</string>
     <string name="notif_channel_mentions_desc">Messages that mention you (@)</string>
-    <string name="notif_channel_reactions_name">Reactions to your messages</string>
-    <string name="notif_channel_reactions_desc">When somebody reacts to a message you wrote</string>
 
     <string name="notif_sync_blocked_title">Canari - Sync pending</string>
     <string name="notif_sync_blocked_body">Open the app to receive your encrypted messages.</string>
@@ -224,6 +222,8 @@
     <string name="notif_event_pending_body">“%1$s” needs approval again: its dates changed</string>
     <string name="notif_event_pending_coorganiser_title">Event needs approval again</string>
     <string name="notif_event_pending_coorganiser_body">“%1$s” needs approval again: an association accepted to co-organise</string>
+    <string name="notif_event_pending_spaces_title">Event needs approval again</string>
+    <string name="notif_event_pending_spaces_body">The spaces reached by “%1$s” changed: it goes back to validation</string>
     <string name="notif_event_coorganiser_accepted_title">Co-organisation accepted</string>
     <string name="notif_event_coorganiser_accepted_body">An association accepted to co-organise “%1$s”</string>
 </resources>

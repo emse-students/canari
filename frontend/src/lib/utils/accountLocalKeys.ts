@@ -54,6 +54,17 @@ export const ACCOUNT_KEY = {
    * `pinFirstSetup.ts`: the server has ACCEPTED or REGISTERED this account's PIN on this device - the
    * one local fact that may draw the gate as "returning" without asking `pin-status`.
    */
+  /**
+   * `seenUpTo.ts`: the device's offline copy of the account's feed "seen up to" date (epoch ms), the
+   * server holding the truth - one instant, no post ids.
+   */
+  feedSeenUpTo: (userId: string) => `posts_last_seen_ts:${userId}`,
+  /**
+   * `minesweeper/owedDeclares.ts`: the declarations the server has not answered yet, sent again at the
+   * next natural moment - the account's own facts, never another's after a re-login. Found missing from
+   * this list by the tightened rule 4 of the guard (2026-12-27).
+   */
+  minesweeperOwedDeclares: (userId: string) => `canari.minesweeper.owed-declares.${userId}`,
   pinProven: (userId: string) => `canari_pin_proven:v1:${userId}`,
   /**
    * `pinSaltSealedUnder.ts`: the fingerprint of the account PIN salt this device's local state was
@@ -177,6 +188,8 @@ export const ACCOUNT_KEY = {
     `canari_archived_conversations_${userId.toLowerCase()}`,
   /** `noHolder.svelte.ts`: conversations the user took off their list because no holder came back. */
   unopenableHidden: (userId: string) => `canari_unopenable_hidden:v1:${userId}`,
+  /** `kindRewriteRefused.svelte.ts`: conversations whose heal was refused for a rewritten kind. */
+  kindRewriteRefused: (userId: string) => `canari_kind_rewrite_refused:v1:${userId}`,
   /** `seenLedgerBounds.ts`: the index of the per-group seen ledgers. */
   seenCipherIndex: (userId: string) => `history_seen_cipher_index:${userId}`,
   /**
@@ -238,6 +251,13 @@ export const ACCOUNT_KEY = {
    * (`joined`) - community ids only, so a switch to `shared` re-asks their past.
    */
   historyClosedSeen: (userId: string) => `canari_graine_history_closed_seen:v1:${userId}`,
+  /**
+   * `graine/forgetOwed.ts`: the communities whose Graine purge (seeds, distribution groups) could
+   * not run to its end on this device - community ids only. Drained when the session's Graine
+   * wiring is next installed, so a purge that found no runtime is owed, never lost.
+   */
+  // Lower-cased HERE, once: a wipe of `Alice` must reach what was written for `alice`.
+  graineForgetOwed: (userId: string) => `canari_graine_forget_owed:v1:${userId.toLowerCase()}`,
   /**
    * `graine/pagedHistoryAnswer.ts`: per community, the history ask in flight and which pages of a
    * paged answer to it arrived - request ids and page numbers only, no key material.
@@ -450,6 +470,11 @@ export const ACCOUNT_KEY = {
   openSweep: (userId: string, deviceId: string) => `history_open_sweep:${userId}:${deviceId}`,
   /** `notReadyRegistry.ts`: since when one group has been not-ready-and-recoverable. */
   notReadySince: (userId: string, groupId: string) => `mls_not_ready_since:${userId}:${groupId}`,
+  /**
+   * `unresolvedRetries.ts`: how many passes in a row ended with one group in one dead-end-shaped state
+   * (`rest` is `<kind>:<groupId>`), so a retry that never ends is counted instead of invisible.
+   */
+  unresolvedPasses: (userId: string, rest: string) => `mls_unresolved_passes:${userId}:${rest}`,
   /** `WebMlsService` / `TauriMlsService`: the name this device announces for the account. */
   deviceName: (userId: string, deviceId: string) => `device-name:${userId}:${deviceId}`,
   /** `leafRefresh.ts`: when this device's own commits last replaced its leaf, per group. */
@@ -504,6 +529,8 @@ function exactKeys(userId: string): string[] {
     ACCOUNT_KEY.visitorAccount(userId),
     ACCOUNT_KEY.visitorTakeover(userId),
     ACCOUNT_KEY.pinProven(userId),
+    ACCOUNT_KEY.feedSeenUpTo(userId),
+    ACCOUNT_KEY.minesweeperOwedDeclares(userId),
     ACCOUNT_KEY.pinSaltSealedUnder(userId),
     ACCOUNT_KEY.retiringDeviceIds(userId),
     ACCOUNT_KEY.owedInvitations(userId),
@@ -513,6 +540,7 @@ function exactKeys(userId: string): string[] {
     ACCOUNT_KEY.deviceKeyEpoch(userId),
     ACCOUNT_KEY.archivedConversations(userId),
     ACCOUNT_KEY.unopenableHidden(userId),
+    ACCOUNT_KEY.kindRewriteRefused(userId),
     ACCOUNT_KEY.seenCipherIndex(userId),
     ACCOUNT_KEY.agendaSpaceFilter(userId),
     ACCOUNT_KEY.timetableSnapshot(userId),
@@ -536,6 +564,7 @@ function exactKeys(userId: string): string[] {
     ACCOUNT_KEY.historyGrantsIssued(userId),
     ACCOUNT_KEY.admissionLedger(userId),
     ACCOUNT_KEY.historyClosedSeen(userId),
+    ACCOUNT_KEY.graineForgetOwed(userId),
     ACCOUNT_KEY.pagedHistoryAnswer(userId),
     ACCOUNT_KEY.salonUnsent(userId),
     ACCOUNT_KEY.salonUnsentFiles(userId),
@@ -587,6 +616,7 @@ function keyPrefixes(userId: string): string[] {
     ACCOUNT_KEY.historyAudit(userId, ''),
     ACCOUNT_KEY.openSweep(userId, ''),
     ACCOUNT_KEY.notReadySince(userId, ''),
+    ACCOUNT_KEY.unresolvedPasses(userId, ''),
     ACCOUNT_KEY.deviceName(userId, ''),
     ACCOUNT_KEY.leafRefresh(userId, ''),
     ACCOUNT_KEY.refusedDevices(userId, ''),

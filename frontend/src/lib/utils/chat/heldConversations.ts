@@ -23,6 +23,7 @@ import {
 } from '$lib/utils/chat/conversations';
 import { isChannelConversationId } from '$lib/utils/chat/channelCrypto';
 import { isHiddenFromList, loadHiddenUnopenable } from '$lib/utils/chat/noHolder.svelte';
+import { loadKindRewriteRefused } from '$lib/utils/chat/kindRewriteRefused.svelte';
 import { previewContentOf } from '$lib/utils/chat/listPreview';
 import { chatDeepLinkRoute } from '$lib/utils/chat/notificationRouting';
 import { noteReaderGesture } from '$lib/utils/chat/readerGesture';
@@ -175,6 +176,8 @@ export async function readStoredConversations(uid: string): Promise<HeldConversa
   // (`db/conversationOrder.test.ts`).
   const convos = await storage.getConversations();
   loadHiddenUnopenable(uid);
+  // The heals this device ended on a refused kind are read with the rows, so a reload shows the notice.
+  loadKindRewriteRefused(uid);
   return convos
     .filter((meta) => !isChannelConversationId(meta.id))
     .filter((meta) => !isHiddenFromList(meta.id, meta.lifecycle))

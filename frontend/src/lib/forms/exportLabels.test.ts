@@ -13,3 +13,12 @@ describe('exportLabels - the accounting words (G-EXPORT)', () => {
     });
   });
 });
+
+describe('exportLabels - the seat and early-bird words (G-SEATS, G-DATEPRICE)', () => {
+  it('carries the three headers', () => {
+    const labels = exportLabels({ anonymous: false });
+    expect(labels.seats).toBe(m.form_export_col_seats());
+    expect(labels.seatNames).toBe(m.form_export_col_seat_names());
+    expect(labels.earlyBird).toBe(m.form_export_col_early_bird());
+  });
+});

@@ -406,6 +406,38 @@ impl WasmMlsClient {
             .map_err(|e| JsValue::from_str(&e.to_string()))
     }
 
+    /// Creates a CONVERSATION that says what it is: `kind_parts` is `["group"]` or
+    /// `["direct", userA, userB]` (canonical ids). Signed into the group context once the marker
+    /// gate of `mls_core::conversation_kind` is open; created exactly as `create_group` while shut.
+    #[wasm_bindgen]
+    pub fn create_group_of_kind(
+        &mut self,
+        group_id: String,
+        kind_parts: Vec<String>,
+    ) -> Result<(), JsValue> {
+        log::info!("create_group_of_kind: {}", group_id);
+        self.manager
+            .create_group_of_kind_parts(group_id, &kind_parts)
+            .map_err(|e| JsValue::from_str(&e.to_string()))
+    }
+
+    /// Forgets the kind this device holds for a group that ended for good (see
+    /// `MlsManager::release_held_kind`); never for a heal's forget.
+    #[wasm_bindgen]
+    pub fn release_held_kind(&mut self, group_id: String) {
+        self.manager.release_held_kind(&group_id);
+    }
+
+    /// What the signed group context says the conversation is: `[]` (no marker, a legacy group),
+    /// `["group"]`, `["direct", a, b]` or `["unreadable"]`.
+    #[wasm_bindgen]
+    pub fn get_conversation_kind(&self, group_id: String) -> Result<Vec<String>, JsValue> {
+        self.manager
+            .conversation_kind_of(&group_id)
+            .map(|r| r.to_parts())
+            .map_err(|e| JsValue::from_str(&e.to_string()))
+    }
+
     #[wasm_bindgen]
     pub fn get_groups(&self) -> js_sys::Array {
         let groups = self.manager.get_known_groups();

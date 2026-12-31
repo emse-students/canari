@@ -1,4 +1,5 @@
 import { Log } from '$lib/utils/Log';
+import { KeyPackageLacksConversationKindError, directKind } from '$lib/mls-client/conversationKind';
 import { swallowed } from '$lib/utils/swallowed';
 import type { DelegationRefusal } from '$lib/utils/chat/tabCommitDelegation';
 import type { IMlsService } from '$lib/mlsService';
@@ -110,6 +111,12 @@ export type ConversationRefusal =
   /** The peer has never signed in, so there is no KeyPackage to add and no group to build. */
   | 'peer-has-no-device'
   /**
+   * Every device of the peer runs a build that cannot join a conversation that says what it is (no
+   * KeyPackage lists the conversation-kind capability): `addMembersBulk` refused before staging, so
+   * nothing was written, and no unmarked conversation is made in its place.
+   */
+  | 'peer-needs-update'
+  /**
    * This tab cannot have the creation done: the tab that runs the device's MLS state is signed in to
    * another account, or this engine cannot hand it over (`tabCommitDelegation.ts`, `not-delegable`),
    * or this tab lost the lead between reading its role and committing (`FollowerTabCommitError`).
@@ -143,6 +150,7 @@ export type ConversationRefusal =
  * The refusal a creation's failure is reported as - read from the error's TYPE, never its text.
  */
 function creationRefusal(e: unknown): ConversationRefusal {
+  if (e instanceof KeyPackageLacksConversationKindError) return 'peer-needs-update';
   return e instanceof FollowerTabCommitError ? 'follower-tab' : 'creation-failed';
 }
 
@@ -550,7 +558,9 @@ async function createOwnedGroup(
     // The reverse failure is strictly better and already handled: a membership whose local group
     // never got created leaves a server-side orphan, which the outer catch deletes.
     await mlsService.registerMember(groupId, userId);
-    await mlsService.createGroup(groupId);
+    // A group chat says it is one in its signed context; "Mes notes" has one member and is no
+    // candidate for confusion with a DM.
+    await mlsService.createGroup(groupId, spec.kind === 'group' ? { kind: 'group' } : undefined);
 
     // Add own other devices to the group - use a single bulk commit to avoid
     // epoch fragmentation (sequential addMember would create one commit per device,
@@ -1999,7 +2009,7 @@ async function runStartNewConversation(
     // its conversation once, at the end, for the same reason and after the same check.
     await mlsService.registerMember(groupId, userId);
     log(`[DM] Server membership registered for ${userId}`);
-    await mlsService.createGroup(groupId);
+    await mlsService.createGroup(groupId, directKind(userId, contact));
     log(`[DM] Local MLS group created: ${groupId}`);
 
     // Collect ALL devices (contact + own) for a single bulk add

@@ -2,6 +2,7 @@
   import Toggle from '$lib/components/ui/Toggle.svelte';
   import { m } from '$lib/paraglide/messages';
   import { Log } from '$lib/utils/Log';
+  import { guestMenuAllowed } from '$lib/forms/guestMenu';
 
   /**
    * THE TWO FREE TEXTS A MANAGER CAN GIVE A CHOICE QUESTION: an optional comment under it, and an
@@ -18,13 +19,18 @@
     /** The choice question, mutated in place (a `$state` proxy held by the card). */
     item: {
       id?: string;
+      type?: string;
       allowComment?: boolean;
+      /** One option per seat (`guestMenu.ts`), a single choice or drop-down only. */
+      quotaPerGuest?: boolean;
       options?: { id?: string; label: string; priceModifier?: number; other?: boolean }[];
     };
   }
 
   let { item }: Props = $props();
 
+  const offersGuestMenu = $derived(item.type === 'single_choice' || item.type === 'dropdown');
+  const guestMenuShut = $derived(!guestMenuAllowed(item));
   const hasOther = $derived((item.options ?? []).some((option) => option.other));
 
   function setOther(on: boolean) {
@@ -50,6 +56,20 @@
     hint={m.form_builder_other_hint()}
     bind:checked={() => hasOther, setOther}
   />
+  {#if offersGuestMenu}
+    <Toggle
+      label={m.form_builder_guest_menu_toggle()}
+      hint={guestMenuShut ? m.form_builder_guest_menu_blocked() : m.form_builder_guest_menu_hint()}
+      disabled={guestMenuShut}
+      bind:checked={
+        () => item.quotaPerGuest === true && !guestMenuShut,
+        (on) => {
+          item.quotaPerGuest = on;
+          Log.d('ChoiceNotesEditor', `question ${item.id}: menu per guest ${on ? 'on' : 'off'}`);
+        }
+      }
+    />
+  {/if}
   <Toggle
     label={m.form_builder_comment_toggle()}
     hint={m.form_builder_comment_hint()}

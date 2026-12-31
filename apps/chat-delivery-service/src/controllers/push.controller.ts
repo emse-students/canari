@@ -76,7 +76,7 @@ import {
   type WakeAnswer,
 } from '../services/push-payload';
 import { parseWakeVersion } from '../utils/push-mode';
-import { parseGroupCallVersion } from '../utils/group-calls-mode';
+import { parseGroupCallVersion } from '../utils/group-call-version';
 import { serveEnvelope, sweepDeviceEnvelopes } from '../utils/push-envelope';
 import { parseWakeDeviceReport, WAKE_DEVICE_REPORT_HEADER } from '../utils/wake-device-report';
 import { REPORT_KINDS, releaseAccusation } from '../utils/report-accusations';
@@ -1495,11 +1495,10 @@ export class PushController {
     const userId = sanitizeQueryValue(body.userId ?? '', 'userId');
     const deviceId = sanitizeQueryValue(body.deviceId ?? '', 'deviceId');
     const groupId = sanitizeQueryValue(body.groupId ?? '', 'groupId');
-    const token = body.token ? sanitizeQueryValue(body.token, 'token') : undefined;
+    const token = sanitizeQueryValue(typeof body.token === 'string' ? body.token : '', 'token');
     await this.verifyPushSecretAuth(authHeader, userId, deviceId);
 
-    // An Android build that predates the token sends none: the LEGACY owner-only release
-    // (`utils/add-lock.ts`). `owed` is logged only, as on the JWT door.
+    // The token is required (a 400 above): `owed` is logged only, as on the JWT door.
     const released = await releaseAddLock(
       this.redis,
       this.logger,

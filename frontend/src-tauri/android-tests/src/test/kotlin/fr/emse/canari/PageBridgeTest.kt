@@ -4,6 +4,7 @@ import fr.emse.canari.bridge.ArgType
 import fr.emse.canari.bridge.PAGE_BRIDGE_ASKS
 import fr.emse.canari.bridge.PAGE_BRIDGE_METHODS
 import fr.emse.canari.bridge.PageBridgeMessage
+import fr.emse.canari.bridge.WAKE_SESSION_NONE
 import fr.emse.canari.bridge.answerScript
 import fr.emse.canari.bridge.pageBridgeMessageAccepted
 import fr.emse.canari.bridge.matchesSignature
@@ -113,6 +114,21 @@ class PageBridgeTest {
         assertEquals("window.__canariRinger=2;window.dispatchEvent(new CustomEvent('canari:ringer'));", ringerModeScript(2))
         assertEquals("window.__canariRinger=-1;window.dispatchEvent(new CustomEvent('canari:ringer'));", ringerModeScript(-1))
         assertEquals("window.__canariBridgeAnswer&&window.__canariBridgeAnswer(3,77,true);", answerScript(3, 77, true))
+        // A text answer is a JSON string literal: a quote, a backslash or a newline cannot end the script.
+        assertEquals("window.__canariBridgeAnswer&&window.__canariBridgeAnswer(4,5,\"{\\\"a\\\":1}\");", answerScript(4, 5, "{\"a\":1}"))
+        assertEquals("window.__canariBridgeAnswer&&window.__canariBridgeAnswer(4,5,\"\");", answerScript(4, 5, ""))
+        // canariWakes.begin answers the session as a bare integer, and -1 when it cannot be begun.
+        assertEquals("window.__canariBridgeAnswer&&window.__canariBridgeAnswer(6,7,12);", answerScript(6, 7, 12L))
+        assertEquals("window.__canariBridgeAnswer&&window.__canariBridgeAnswer(6,7,-1);", answerScript(6, 7, WAKE_SESSION_NONE))
+        // A newline, a backslash, a quote and the JS line separators are all escaped inside the literal.
+        for (raw in listOf("a\nb", "a\\b", "a\"b", "a\u2028b", "a\u2029b", "</script>")) {
+            val s = answerScript(1, 2, raw)
+            val literal = s.removePrefix("window.__canariBridgeAnswer&&window.__canariBridgeAnswer(1,2,").removeSuffix(");")
+            assertTrue(raw, s.endsWith(");"))
+            assertFalse(raw, literal.contains('\n') || literal.contains('\u2028') || literal.contains('\u2029'))
+            // The literal decodes back to exactly what was sent.
+            assertEquals(raw, org.json.JSONArray("[" + literal + "]").getString(0))
+        }
     }
 
     // ---- the shared contract: libs/contracts/android-page-bridges.json ----
@@ -124,6 +140,7 @@ class PageBridgeTest {
         "string" -> ArgType.STRING
         "int" -> ArgType.INT
         "bool" -> ArgType.BOOL
+        "number" -> ArgType.NUMBER
         else -> throw AssertionError("unknown argument type $name")
     }
 
@@ -131,12 +148,14 @@ class PageBridgeTest {
         ArgType.STRING -> "\"x\""
         ArgType.INT -> "7"
         ArgType.BOOL -> "true"
+        ArgType.NUMBER -> "7.5"
     }
 
     private fun wrong(t: ArgType): String = when (t) {
         ArgType.STRING -> "1"
         ArgType.INT -> "\"x\""
         ArgType.BOOL -> "\"true\""
+        ArgType.NUMBER -> "null"
     }
 
     private fun message(bridge: String, method: String, args: List<String>, ask: Boolean) =

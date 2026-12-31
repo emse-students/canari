@@ -71,6 +71,21 @@ describe('PaidNotGrantedScheduler - the tiers paid for and not granted, every ho
     );
   });
 
+  it('the daily detached-cashier sweep runs the service sweep; its failure is an ERROR of its own, never a throw', async () => {
+    const { scheduler, error } = make(0);
+    const sweep = jest.fn().mockResolvedValue({ retried: 0, expired: 0, closed: 0 });
+    (scheduler as unknown as { cashiers: { sweepDetached: jest.Mock } }).cashiers.sweepDetached =
+      sweep;
+    await scheduler.sweepDetachedCashiers();
+    expect(sweep).toHaveBeenCalledTimes(1);
+    expect(error).not.toHaveBeenCalled();
+    sweep.mockRejectedValue(new Error('db down'));
+    await expect(scheduler.sweepDetachedCashiers()).resolves.toBeUndefined();
+    expect(error).toHaveBeenCalledWith(
+      expect.stringContaining('the detached-cashier sweep failed')
+    );
+  });
+
   it('prints count=0 at log level, its own liveness proof', async () => {
     const { scheduler, log, error } = make(0);
     expect(await scheduler.reportOnce()).toBe(0);

@@ -437,6 +437,15 @@ impl MlsManager {
         let leaves_after = leaf_keys(group);
         let epoch = group.epoch().as_u64();
         if self.pending_external_joins.remove(group_id) {
+            // The kind the accepted join carries is the one this device holds from now on (a no-op
+            // when it already held one: `check_held_kind` judged it at the join).
+            self.held_kinds
+                .entry(group_id.to_string())
+                .or_insert_with(|| {
+                    crate::conversation_kind::marker_bytes(group.extensions())
+                        .map(<[u8]>::to_vec)
+                        .unwrap_or_default()
+                });
             // OUR EXTERNAL JOIN, ACCEPTED: its tree is pinned now, as a Welcome's is - joining a
             // tree is first sight of its members, never "a device was added".
             let door = self.admission.get(group_id).copied();

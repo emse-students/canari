@@ -12,12 +12,14 @@ function makeService(paymentProvider: 'lydia' | 'disabled') {
     callsMode: 'off',
     livesMode: 'off',
     mailMode: 'off',
-    groupCallsMode: 'off',
     callRelay: 'none',
     retentionReelDays: 365,
     retentionLiveReplayDays: 3,
     retentionChatReelDays: 30,
     retentionIdleFileDays: 90,
+    retentionChannelMessageDays: 365,
+    retentionChannelTombstoneDays: 30,
+    retentionNotificationDays: 90,
     mediaMaxMb: 200,
   };
   const platformService = {
@@ -59,12 +61,14 @@ describe('PaymentService provider selection', () => {
       callsMode: 'off',
       livesMode: 'off',
       mailMode: 'off',
-      groupCallsMode: 'off',
       callRelay: 'none',
       retentionReelDays: 365,
       retentionLiveReplayDays: 3,
       retentionChatReelDays: 30,
       retentionIdleFileDays: 90,
+      retentionChannelMessageDays: 365,
+      retentionChannelTombstoneDays: 30,
+      retentionNotificationDays: 90,
       mediaMaxMb: 200,
     };
     const platformService = {

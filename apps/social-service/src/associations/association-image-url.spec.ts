@@ -96,9 +96,7 @@ function makeService(seed: Partial<Association>) {
     undefined as never,
     undefined as never,
     undefined as never,
-    undefined as never,
     { deleteByPattern: jest.fn(() => Promise.resolve()) } as never,
-    undefined as never,
     undefined as never,
     undefined as never,
     { enabled: () => false, tell: async () => 0 } as never // lydiaNotifier

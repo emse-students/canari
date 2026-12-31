@@ -1,3 +1,4 @@
+import { lockEventSlices } from '../spaces/event-slices-lock';
 import {
   associationNotFoundBody,
   coorganiserAlreadyBody,
@@ -15,6 +16,11 @@ import {
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, type EntityManager } from 'typeorm';
 import { AssociationsService } from '../associations/associations.service';
+import {
+  eventSlices,
+  reopenChangedSlices,
+  snapshotEventSpaces,
+} from '../associations/event-decisions';
 import type {
   CoOrganiserAfterCommit,
   CoOrganiserPort,
@@ -354,6 +360,11 @@ export class CoorganisationService implements OnModuleInit, ProposalKindHandler,
    * acceptance - which may return a validated event to pending - is serialised with an edit, a
    * validation and a rejection of the same event instead of racing their status columns.
    */
+  /** The event-slices lock, the FIRST statement of every decision on a `coorganise` proposal (`ProposalsService.lockInOrder`). */
+  async lockFirst(manager: EntityManager): Promise<void> {
+    await lockEventSlices(manager);
+  }
+
   async lockSubject(manager: EntityManager, eventId: string): Promise<void> {
     await manager.query(
       `SELECT id FROM association_calendar_events WHERE id = $1 FOR NO KEY UPDATE`,
@@ -372,6 +383,8 @@ export class CoorganisationService implements OnModuleInit, ProposalKindHandler,
       // deletion; the acceptance rolls back with the transaction.
       throw new NotFoundException(eventNotFoundBody());
     }
+    // The event's spaces BEFORE the partner row, to re-ask exactly the governors the union moves.
+    const before = await snapshotEventSpaces(manager, ev.id);
     const inserted: unknown[] = await manager.query(
       `INSERT INTO association_calendar_event_co_owners (id, event_id, association_id)
          VALUES (gen_random_uuid(), $1, $2) ON CONFLICT (event_id, association_id) DO NOTHING
@@ -382,34 +395,38 @@ export class CoorganisationService implements OnModuleInit, ProposalKindHandler,
       `[COORG] ${proposal.toAssociationId.slice(0, 8)} now co-organises ${ev.id.slice(0, 8)} (accepted by ${actorId.slice(0, 8)})`
     );
     if (inserted.length === 0) return () => Promise.resolve();
-    // WP-Q2 (P13 interim): the acceptance WIDENS the event's audience (the union), and nobody
-    // validated the new part - so a VALIDATED event returns to the queue, in THIS transaction: the
-    // partner row and the demotion commit together or not at all. The guard on `status` makes it
-    // fire once (a pending or rejected event is not touched, and neither announces anything).
-    // WP-E later replaces this whole-event demotion with a per-slice reopening.
-    // An UPDATE ... RETURNING answers `[rows, affectedCount]` on this driver, an INSERT the rows.
-    const [demoted]: [unknown[], number] = await manager.query(
-      `UPDATE association_calendar_events
-          SET status = 'pending', "validatedAt" = NULL, "validatedBy" = NULL
-        WHERE id = $1 AND status = 'validated'
-        RETURNING id`,
-      [ev.id]
+    // WP-E (reform 4.2, 5.2; closes P13): the acceptance WIDENS the event's spaces (the union), and
+    // nobody validated the new part. Only the governors whose SET of spaces in the event changed are
+    // asked again - a governor newly reached has no decision, so it is pending by construction; the
+    // others stand - in THIS transaction: the partner row and the re-opening commit together or not at
+    // all. (WP-Q2's whole-event demotion is gone.)
+    const { changed, removed } = await reopenChangedSlices(
+      manager,
+      ev.id,
+      before,
+      'coorganiser_joined'
     );
-    if (demoted.length === 0) {
-      // Not validated, so nothing went back to the queue and the reopening's notice is not owed. A
-      // PENDING event still changed under its organiser's feet (a new party holds a right on it), and
-      // before WP-COORG-ACCEPT-NOTICE nobody was told: say who joined, after the commit. A rejected
-      // event is the organiser's closed matter - logged, not announced.
-      if (ev.status === 'pending') {
-        return () => this.associations.announceCoorganiserAccepted(ev, actorId);
-      }
+    const waiting = (await eventSlices(manager, ev.id)).some(
+      (slice) => slice.verdict === 'pending'
+    );
+    if (ev.status === 'pending') {
+      // Nothing was decided yet, so nothing went back to the queue. The event still changed under its
+      // organiser's feet (a new party holds a right on it): say who joined, after the commit.
+      return () => this.associations.announceCoorganiserAccepted(ev, actorId);
+    }
+    if (changed.length === 0 || !waiting) {
+      // The partner's spaces were all already reached (or already decided): no slice was re-asked, so
+      // the reopening's notice is not owed; the parties still learn who joined. A rejected event is the
+      // organiser's closed matter - logged, not announced.
       this.logger.debug(
-        `[COORG] ${ev.id.slice(0, 8)} is ${ev.status}: the acceptance of ${proposal.toAssociationId.slice(0, 8)} is not announced`
+        `[COORG] ${ev.id.slice(0, 8)} is ${ev.status}: no slice moved by the acceptance of ${proposal.toAssociationId.slice(0, 8)}`
       );
-      return () => Promise.resolve();
+      return ev.status === 'validated'
+        ? () => this.associations.announceCoorganiserAccepted(ev, actorId)
+        : () => Promise.resolve();
     }
     this.logger.log(
-      `[COORG] ${ev.id.slice(0, 8)} was validated: back to pending, a partner (${proposal.toAssociationId.slice(0, 8)}) joined it`
+      `[COORG] ${ev.id.slice(0, 8)}: a partner (${proposal.toAssociationId.slice(0, 8)}) joined it, ${changed.length} slice(s) re-asked (${removed.length} decision(s) dropped)`
     );
     // AFTER COMMIT, through the one announcement every return to the queue shares.
     return () => this.associations.announceEventReopened(ev, 'coorganiser_joined', actorId);

@@ -16,6 +16,7 @@
  * Everything happens in a throwaway schema, dropped at the end.
  */
 import { readFileSync } from 'fs';
+import { eventDecisionSeedTriggerDdl, eventDecisionsDdl } from '../spaces/event-slices.it-fixture';
 import { join } from 'path';
 import { Client } from 'pg';
 import { DataSource } from 'typeorm';
@@ -171,6 +172,9 @@ maybe('event co-organisation against PostgreSQL (migrations 071-074)', () => {
     // The tables production's `synchronize` built - minus `proposals`, which 073 creates.
     await ds.synchronize();
     await q(`DROP TABLE proposals`);
+    // The per-slice decisions (migration 261), raw SQL with no entity: the table alone, no backfill.
+    await q(eventDecisionsDdl());
+    await q(eventDecisionSeedTriggerDdl());
     // Production's co-owner table has NO unique key (the entity's index is 074's): drop it, so the
     // migration meets duplicates the way it would there.
     await q(`DROP INDEX IF EXISTS "UQ_calendar_event_co_owner"`);
@@ -192,7 +196,6 @@ maybe('event co-organisation against PostgreSQL (migrations 071-074)', () => {
       CREATE TABLE booking_blocks ("resourceId" uuid, "createdById" varchar);
       CREATE TABLE booking_files ("spaceId" uuid, "uploaderId" varchar);
       CREATE TABLE association_role_history (association_id uuid, user_id varchar);
-      CREATE TABLE association_push_mutes ("associationId" uuid, "userId" varchar);
       CREATE TABLE form_respondents ("formId" uuid, "userId" varchar);
     `);
     // The Lydia cashier rows as production has them: the association delete and the erasure read
@@ -200,6 +203,7 @@ maybe('event co-organisation against PostgreSQL (migrations 071-074)', () => {
     // would test a schema nothing runs.
     await q(migration('118_lydia_cashiers_and_readiness.sql'));
     await q(migration('119_lydia_cashiers_lot3.sql'));
+    await q(migration('260_lydia_cashier_detached_on_erasure.sql'));
     await q('RESET lock_timeout');
     // The readers' bells, which the association delete and the erasure both write (engagement WP-3).
     await q(migration('142_account_bells.sql'));
@@ -298,11 +302,9 @@ maybe('event co-organisation against PostgreSQL (migrations 071-074)', () => {
       none,
       none,
       ds.getRepository(Form),
-      none,
       redis,
       none,
       notifications,
-      none,
       { enabled: () => false, tell: async () => 0 } as never // lydiaNotifier
     );
     proposals = new ProposalsService(ds.getRepository(Proposal), associations);
@@ -653,7 +655,6 @@ maybe('event co-organisation against PostgreSQL (migrations 071-074)', () => {
         'booking_blocks',
         'booking_files',
         'association_role_history',
-        'association_push_mutes',
         'form_respondents',
       ]);
       const present = new Set(
@@ -1077,7 +1078,11 @@ maybe('event co-organisation against PostgreSQL (migrations 071-074)', () => {
         } as Partial<Form>)
       );
       const partnerForm = await forms.save(
-        forms.create({ title: 'Partner form', associationId: A3, ownerId: 'coEd' } as Partial<Form>)
+        forms.create({
+          title: 'Partner form',
+          associationId: A3,
+          ownerId: 'coEd',
+        } as Partial<Form>)
       );
       await q(`UPDATE association_calendar_events SET "linkedFormId" = $2 WHERE id = $1`, [
         P,
@@ -1136,7 +1141,9 @@ maybe('event co-organisation against PostgreSQL (migrations 071-074)', () => {
       const realCheck = coorg.check.bind(coorg);
       const check = jest.spyOn(coorg, 'check').mockImplementation(async (request, manager) => {
         await realCheck(request, manager);
-        hold.validating = associations.validateCalendarEvent(A1, I, 'validator');
+        hold.validating = associations.validateCalendarEvent(A1, I, 'validator', {
+          isGlobalAdmin: true,
+        });
         await lockWaiter(hold.validating);
       });
       try {
@@ -1352,7 +1359,11 @@ maybe('event co-organisation against PostgreSQL (migrations 071-074)', () => {
       }
       const forms = ds.getRepository(Form);
       const form = await forms.save(
-        forms.create({ title: 'Rollback form', associationId: A1, ownerId: 'org' } as Partial<Form>)
+        forms.create({
+          title: 'Rollback form',
+          associationId: A1,
+          ownerId: 'org',
+        } as Partial<Form>)
       );
       await q(`UPDATE association_calendar_events SET "linkedFormId" = $2 WHERE id = $1`, [
         Z,
@@ -1565,11 +1576,9 @@ maybe('event co-organisation against PostgreSQL (migrations 071-074)', () => {
            VALUES ($1, $2, 'Reopen dup', '2026-08-03T18:00:00Z', 'org', 'validated', now(), 'bde')`,
         [DUP, A1]
       );
-      // 'org' (the organiser's editor) also validates: VALIDATE_EVENTS in the BDE of the space A1 reaches.
-      await q(
-        `UPDATE spaces SET "bdeAssociationId" = $1 WHERE formation = 'ICM' AND campus = 'saint-etienne'`,
-        [A4]
-      );
+      // 'org' (the organiser's editor) also validates: VALIDATE_EVENTS in the BDE of a space the partner
+      // adds (WP-E: the validators told are the governors of the slices the acceptance leaves waiting).
+      await q(`UPDATE spaces SET "bdeAssociationId" = $1 WHERE campus = 'gardanne'`, [A4]);
       await q(
         `INSERT INTO association_members ("associationId", "userId", role, permissions) VALUES ($1, 'org', 'admin', $2)`,
         [A4, AssociationPermissionFlag.VALIDATE_EVENTS]
@@ -1603,10 +1612,7 @@ maybe('event co-organisation against PostgreSQL (migrations 071-074)', () => {
            VALUES ($1, $2, 'Reopen push', '2026-08-07T18:00:00Z', 'org', 'validated', now(), 'bde')`,
         [PUSHF, A1]
       );
-      await q(
-        `UPDATE spaces SET "bdeAssociationId" = $1 WHERE formation = 'ICM' AND campus = 'saint-etienne'`,
-        [A4]
-      );
+      await q(`UPDATE spaces SET "bdeAssociationId" = $1 WHERE campus = 'gardanne'`, [A4]);
       await q(
         `INSERT INTO association_members ("associationId", "userId", role, permissions) VALUES ($1, 'org', 'admin', $2)`,
         [A4, AssociationPermissionFlag.VALIDATE_EVENTS]
@@ -1675,8 +1681,8 @@ maybe('event co-organisation against PostgreSQL (migrations 071-074)', () => {
     });
 
     it('an announcement NEVER rejects: a failing status re-read is logged at WARN and nothing is sent', async () => {
-      const repo = ds.getRepository(AssociationCalendarEvent);
-      const read = jest.spyOn(repo, 'findOne').mockRejectedValueOnce(new Error('db gone'));
+      // The announcement re-reads the slices still waiting, through the repository's own manager.
+      const read = jest.spyOn(ds.manager, 'query').mockRejectedValueOnce(new Error('db gone'));
       const internals = associations as unknown as { logger: { warn: (...a: unknown[]) => void } };
       const warn = jest.spyOn(internals.logger, 'warn').mockImplementation(() => undefined);
       told.length = 0;
@@ -1872,7 +1878,11 @@ maybe('event co-organisation against PostgreSQL (migrations 071-074)', () => {
     it('a failing k-th proposal leaves NO event, no proposal, no detach and no notice; the retry creates it once', async () => {
       const forms = ds.getRepository(Form);
       const form = await forms.save(
-        forms.create({ title: 'Creation form', associationId: A1, ownerId: 'org' } as Partial<Form>)
+        forms.create({
+          title: 'Creation form',
+          associationId: A1,
+          ownerId: 'org',
+        } as Partial<Form>)
       );
       const LINKED = E(40);
       await q(

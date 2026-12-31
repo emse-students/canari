@@ -1,4 +1,5 @@
 import { AssociationsService } from './associations.service';
+import { registrationMarkers } from './event-delete-base';
 import { AssociationCalendarEventStatus } from './entities/association-calendar-event.entity';
 
 /**
@@ -56,17 +57,16 @@ function makeService(rows: unknown[]) {
     {
       createQueryBuilder: jest.fn(() => qb),
       manager: { query: jest.fn(() => Promise.resolve([])) },
+      query: jest.fn(() => Promise.resolve([])), // the registration markers served with each event
     } as never, // calendarRepo
     coOwnerRepo as never, // coOwnerRepo
     undefined as never, // docRepo
     undefined as never, // reviewerGrantRepo
     undefined as never, // postRepo
     undefined as never, // formRepo
-    undefined as never, // productRepo
     undefined as never, // redis
     undefined as never, // httpService
     undefined as never, // notifications
-    undefined as never, // userTagService
     { enabled: () => false, tell: async () => 0 } as never // lydiaNotifier
   );
   return { service, assoRepo, qb };
@@ -113,6 +113,19 @@ describe('AssociationsService.listCalendarEvents owner identity', () => {
     // list the calendar grid keys on, so a repeat there is a crash rather than a cosmetic slip.
     expect(ev.coOwners.map((c) => c.associationId)).toEqual([PAGE_ASSO]);
     expect(ev.coOwners.map((c) => c.associationId)).not.toContain(ev.associationId);
+  });
+
+  it('serves the registration marker of each event (an owed delete is confirmed on it)', async () => {
+    const { service } = makeService([eventRow('ev-own', PAGE_ASSO)]);
+    const [ev] = (await service.listCalendarEvents(
+      PAGE_ASSO,
+      undefined,
+      undefined,
+      READER
+    )) as unknown as { registrationMarker: string }[];
+    const expected = (await registrationMarkers(async () => [], ['ev-own'])).get('ev-own');
+    expect(ev.registrationMarker).toBe(expected);
+    expect(ev.registrationMarker).toMatch(/^[0-9a-f]{16}$/);
   });
 
   it('carries the association own identity for an event it owns', async () => {

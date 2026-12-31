@@ -4,6 +4,7 @@ import {
   BoundedArray,
   BoundedString,
   NestedEach,
+  NestedIfObject,
   NoStrayKeys,
   StrictBody,
 } from '../common/loose-body';
@@ -69,6 +70,25 @@ export class CommitDeviceDto {
 }
 StrictBody()(CommitDeviceDto);
 
+/**
+ * The Welcome a foreground commit carries (`welcome`): the one device the commit adds, the Welcome
+ * and the tree of the epoch the commit creates - the shape of the background re-add's own Welcome
+ * (`ValidateCommitBody.welcome`). Opaque payloads are bounded like any other.
+ */
+export class CommitWelcomeDto {
+  @IsOptional()
+  userId!: string;
+  @IsOptional()
+  deviceId!: string;
+  @IsOptional()
+  @BoundedString(OPAQUE_BODY_MAX)
+  payload!: string;
+  @IsOptional()
+  @BoundedString(OPAQUE_BODY_MAX)
+  ratchetTree?: string;
+}
+StrictBody()(CommitWelcomeDto);
+
 /** One person or device a commit removes (`removes`). */
 export class CommitRemovalDto {
   @IsOptional()
@@ -80,8 +100,9 @@ StrictBody()(CommitRemovalDto);
 
 /**
  * `POST /mls/commit` (also through the packed envelope, unpacked before the pipe): the fields
- * `submitCommit` sends. `welcome` is NOT declared: only the background re-add carries one, and a
- * foreground body naming it is refused. The lists are capped at the gate's own ceiling
+ * `submitCommit` sends. `welcome` is the Add's own Welcome for the ONE device it adds
+ * ({@link CommitWelcomeDto}); the route holds its target to the commit's `admits`
+ * (`foregroundCommitBody`). The lists are capped at the gate's own ceiling
  * (`MAX_COMMIT_LIST_ENTRIES`), so `assertCommitListCeiling` stays the answer a caller reads.
  */
 export class ForegroundCommitBodyDto {
@@ -112,6 +133,9 @@ export class ForegroundCommitBodyDto {
   removes?: CommitRemovalDto[];
   @IsOptional()
   afterDrain?: boolean;
+  @IsOptional()
+  @NestedIfObject(CommitWelcomeDto)
+  welcome?: CommitWelcomeDto;
 }
 StrictBody()(ForegroundCommitBodyDto);
 

@@ -11,6 +11,14 @@
  */
 export const UNTRACED_DATA_KEY = 'untraced';
 
+/**
+ * The ONLY words an untraced push carries to a device, whatever the caller sent: fixed server-side so
+ * no sender can put a channel, community or person name into a push nothing dates. They equal the
+ * referents' `quietActivityContent` (pinned verbatim in social-service `push-content.spec.ts`).
+ */
+export const UNTRACED_PUSH_TITLE = 'Nouvelle activité';
+export const UNTRACED_PUSH_BODY = "Ouvre l'app pour la voir.";
+
 /** Whether a push's raw data asks for an untraced send ({@link UNTRACED_DATA_KEY}). */
 export function isUntracedPush(data: Record<string, string> | undefined): boolean {
   return data?.[UNTRACED_DATA_KEY] === 'true';

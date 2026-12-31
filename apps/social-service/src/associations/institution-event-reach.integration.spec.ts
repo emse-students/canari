@@ -29,6 +29,7 @@
  * Everything happens in a throwaway schema, dropped at the end.
  */
 // FIRST: the review cohort the import-time fragments of reader-spaces are built with.
+import { eventSliceSetupSql } from '../spaces/event-slices.it-fixture';
 import '../spaces/review-cohort.it-fixture';
 import { readFileSync } from 'fs';
 import { join } from 'path';
@@ -224,6 +225,8 @@ maybe("an institution's event reach against PostgreSQL (migration 165)", () => {
       `INSERT INTO association_calendar_events (id, "associationId", title) VALUES ($1, $2, 'Gala')`,
       [E, I]
     );
+    // WP-E: the per-slice agenda tables, the seeding trigger and migration 261's backfill of what was seeded.
+    await q(eventSliceSetupSql());
   });
 
   afterEach(async () => {
@@ -399,7 +402,7 @@ maybe("an institution's event reach against PostgreSQL (migration 165)", () => {
     expect(await inSelectionFeed(sheet)).toBe(false);
   });
 
-  it('the event card on a post: unchanged without a reach, the event predicate with one', async () => {
+  it('the event card on a post: always the event predicate, a reach or none', async () => {
     const shown = async (viewer: string | null) =>
       (
         await q(
@@ -407,12 +410,15 @@ maybe("an institution's event reach against PostgreSQL (migration 165)", () => {
           [E, viewer]
         )
       )[0].v === true;
-    // No reach: the card follows its post, whoever reads it (a republication's reader included).
-    expect(await shown('os')).toBe(true);
+    // No reach: the event predicate still decides (a card is never shown past a slice that did not validate).
+    expect(await shown('os')).toBe(false);
     await setReach({ spaces: [ICM_SE], public: 'all' });
     expect(await shown('cm')).toBe(false);
     expect(await shown('ss')).toBe(false);
     expect(await shown('si')).toBe(true);
+    // An anonymous reader gets what the public agenda gives: a PUBLIC event a validated slice reaches.
+    expect(await shown(null)).toBe(true);
+    await setReach({ spaces: [ICM_SE], public: 'students' });
     expect(await shown(null)).toBe(false);
   });
 

@@ -101,10 +101,12 @@ import {
   sendRatchetKey,
   stagePersisted,
 } from '$lib/mls-client/sendRatchetLedger';
+import { decodeAckOwed, resetAckOwedWarning, stageAckOwed } from '$lib/mls-client/ackOwedLedger';
 import {
   closeStateLedgers,
   hydrateStateLedgers,
   restageStateLedgers,
+  readStateLedger,
   restageWholeStateLedgerView,
   stateLedgersHydrated,
   STATE_LEDGER,
@@ -213,7 +215,11 @@ import {
   type UnackedReason,
 } from '$lib/mls-client/messagePipeline/unackedFrames';
 import { getToken, SessionEndedByDeviceRevocationError } from '$lib/stores/auth';
-import { mintSocketTicketFor, type SocketTicket } from '$lib/mls-client/socketTicket';
+import {
+  mintSocketTicketFor,
+  SocketTicketMintError,
+  type SocketTicket,
+} from '$lib/mls-client/socketTicket';
 import { productionDeliveryApi } from '$lib/mls-client/productionDeliveryApi';
 import {
   GatewayOpenAbandonedError,
@@ -277,7 +283,20 @@ import {
   stagePendingHistoryMarks,
 } from '$lib/utils/chat/historySeenLedger';
 import { frameFingerprint } from '$lib/mls-client/inboundFrameLedger';
-import { deviceIdOfLeaf, treeIsOnlyUser, userIdOfLeaf } from '$lib/mls-client/leafIdentity';
+import {
+  KeyPackageLacksConversationKindError,
+  isKindRewriteError,
+} from '$lib/mls-client/conversationKind';
+import type {
+  ConversationKindReading,
+  ConversationKindSpec,
+} from '$lib/mls-client/conversationKind';
+import {
+  deviceIdOfLeaf,
+  treeHoldsDevice,
+  treeIsOnlyUser,
+  userIdOfLeaf,
+} from '$lib/mls-client/leafIdentity';
 import {
   KEPT_FRAME_FAILURES_ACCUSED,
   UnhandleableFrameError,
@@ -1070,6 +1089,13 @@ export abstract class BaseMlsService implements IMlsService {
 
   private keyPackageRoundWaiters: Array<(tornDown: boolean) => void> = [];
 
+  /**
+   * The key-package settle count at which the server last STATED this device's package published, or
+   * null. {@link awaitOwnKeyPackagePublished} answers `published` from it until a round settles, so a
+   * burst of external joins reads the fact once, not once per group.
+   */
+  private ownPublishedAtSettle: number | null = null;
+
   // ── Timers & event handlers ───────────────────────────────────────────────
   protected heartbeatTimer: ReturnType<typeof setInterval> | null = null;
   protected _visibilityHandler: (() => void) | null = null;
@@ -1737,14 +1763,15 @@ export abstract class BaseMlsService implements IMlsService {
   ): Promise<void> {
     const deviceId = this.deviceId;
     // A ticket is bound to the device it was minted for: one that no longer fits (a rotation landed
-    // since) is dropped and the open uses the token, said once.
+    // since) opens NO socket (the token is never a substitute); the typed failure sends the caller's
+    // reconnect path back to a fresh mint under the new id.
     let usableTicket: string | undefined;
     if (ticket && ticket.deviceId === deviceId) {
       usableTicket = ticket.ticket;
     } else if (ticket) {
-      console.warn(
-        '[WS] socket ticket was minted for another device - opening with the query token'
-      );
+      // ONE LINE PER EVENT: this typed failure is accused by whoever receives it (the connect path's
+      // `Gateway connection failed`, the reopen's `FAILED - reported as a lost socket`).
+      return Promise.reject(new SocketTicketMintError('stale-device', 'WS'));
     }
     this.socketDeviceId = deviceId;
     const cleanups: Array<() => void> = [];
@@ -2486,6 +2513,20 @@ export abstract class BaseMlsService implements IMlsService {
   private durableApplied = 0;
 
   /**
+   * THE ACK-OWED LEDGER'S TWO HALVES ({@link encodeAckOwed}). This session's: the queue ids of frames
+   * this document APPLIED and has not seen acknowledged, with the {@link inboundApplied} count each
+   * was applied at - the next checkpoint writes them into the state it exports, so a tab closed
+   * between that write and the ack loses nothing. And the opened state's: the ids the state
+   * on disk said were owed when it loaded, kept until the first pull's flush acknowledged them.
+   */
+  // NOT CLEARED ON A TAURI RESUME RELOAD (`reload_into` installs a file): that install is guarded
+  // against rewinding this device (`reload_is_monotonic`, `has_unsaved_ratchet_advance`), so the file
+  // holds every frame these ids stand for, and the next checkpoint re-stages them from memory. A
+  // reload that cannot be proven monotonic is refused and installs nothing.
+  private readonly appliedAwaitingAck = new Map<string, number>();
+  private ackOwedFromState = new Set<string>();
+
+  /**
    * Of a drain's ids, the ones that may be acknowledged now - waiting, where one needs it, for the
    * drain's own checkpoint ({@link DrainAckHold}). The rest are withheld: left on the server, noted
    * unacknowledged, and said in ONE line.
@@ -2633,7 +2674,14 @@ export abstract class BaseMlsService implements IMlsService {
         if (ids.length === 0) return;
       }
       try {
-        await this.delivery.ackMessages(ids);
+        const stillOwed = new Set((await this.delivery.ackMessages(ids)) ?? []);
+        // THE LEDGER FORGETS AN ID ONLY ONCE THE SERVER HAS IT: an ack that gave up (persisted for
+        // a retry a tab close would forget) leaves the id in the next checkpoint's ack-owed ledger.
+        for (const id of ids) {
+          if (stillOwed.has(id)) continue;
+          this.appliedAwaitingAck.delete(id);
+          this.ackOwedFromState.delete(id);
+        }
         // One success covers every id a failed attempt had persisted, because the retry merged them
         // into this payload - so the whole set goes, not just the ids named here.
         this.unacknowledged.clear();
@@ -4482,6 +4530,7 @@ export abstract class BaseMlsService implements IMlsService {
           if (acked) {
             ackIds.push(msg.queuedMessageId!);
             ackApplied.set(msg.queuedMessageId!, this.inboundApplied);
+            this.appliedAwaitingAck.set(msg.queuedMessageId!, this.inboundApplied);
             if (msg.isCommit || msg.isWelcome) ackStructural.add(msg.queuedMessageId!);
           } else if (flags.hasQueuedId && cbResult === false) {
             // The handler already recorded WHY, against the group, in `unackedFrames`. Nothing to
@@ -4887,7 +4936,15 @@ export abstract class BaseMlsService implements IMlsService {
       // and so was the drain's ack when `refetchFramesLeftBehind` called straight back in here.
       // Awaiting it is an ORDERING, not a timeout - it resolves the moment the acks land, or once
       // their retries are exhausted, and in that second case the rows really are still owed.
-      const flush = this.announceAck([]);
+      // THE IDS THE OPENED STATE SAYS ITS LAST CHECKPOINT COVERED ride this flush: a tab closed
+      // between that checkpoint and its ack would otherwise have every one of them listed again.
+      const owedByState = [...this.ackOwedFromState];
+      if (owedByState.length > 0) {
+        console.log(
+          `[ACK] ${owedByState.length} id(s) owed by the opened state are acknowledged before this pull lists`
+        );
+      }
+      const flush = this.announceAck(owedByState);
       // WHAT THIS PULL IS ORDERED AFTER, read in the tick the flush was numbered: every ack up to
       // this serial settles before the request leaves, and none issued later is waited for. Read
       // only for a row the SOCKET took in (`PULL_CROSSED_A_LIVE_ACK`); a lower bound for a later
@@ -5900,6 +5957,20 @@ export abstract class BaseMlsService implements IMlsService {
         return 'unverified';
       }
       const settledBefore = this.keyPackageRoundsSettled;
+      // NEVER ASK TWICE WHAT NOTHING HAS CHANGED: the server already STATED this device's package
+      // published, and only a round (the one thing that purges and republishes) can change that - so
+      // the answer holds until the settle count moves, an EVENT and not a clock. Measured at about
+      // 131 peeks per connection, one per group. Never while a round runs: it may be mid-purge.
+      if (
+        pass === 1 &&
+        this.keyPackageRoundsActive === 0 &&
+        this.ownPublishedAtSettle === settledBefore
+      ) {
+        console.debug(
+          `[MLS] externalJoin ${short}... own KeyPackage still published (no round settled since the last read) - no read`
+        );
+        return 'published';
+      }
       // NEVER LEARN BY A 404 WHAT THE CLIENT ALREADY KNOWS: this device's id was MINTED in this
       // process (`stateWasExpected` false - no id was stored before this boot, read from durable
       // state by `resolveDeviceId`), so its whole life is this process and no round of it has settled
@@ -5923,6 +5994,12 @@ export abstract class BaseMlsService implements IMlsService {
       const publication = answer ? keyPackagePublication(answer) : 'absent';
       if (publication === 'published') {
         this.ownKeyPackageUnverifiedReported = null;
+        // Remembered only when no round settled or runs around the read: an answer that overlapped
+        // one may predate it, and the memo must never outlive the round that could change it.
+        this.ownPublishedAtSettle =
+          this.keyPackageRoundsSettled === settledBefore && this.keyPackageRoundsActive === 0
+            ? settledBefore
+            : null;
         return 'published';
       }
       if (answer?.kind === 'unanswered') {
@@ -6089,7 +6166,10 @@ export abstract class BaseMlsService implements IMlsService {
     // describe frames this account has read: carried into it, as `localStorage` carried them across
     // a rotation before they moved into the state. Not the send counts - they describe the ratchets
     // of the device being abandoned (reset below). A rotation inside the load has no view yet.
-    restageWholeStateLedgerView(this.userId, [STATE_LEDGER.sendPersisted]);
+    // The ack-owed ids are the abandoned device's queue: another device id never receives them.
+    restageWholeStateLedgerView(this.userId, [STATE_LEDGER.sendPersisted, STATE_LEDGER.ackOwed]);
+    this.appliedAwaitingAck.clear();
+    this.ackOwedFromState.clear();
     try {
       // ENDS THE DOCUMENT ON REFUSAL, inside the transaction that refuses it: a flight of this
       // document already past its start check must find the latch set at its own put.
@@ -6913,8 +6993,12 @@ export abstract class BaseMlsService implements IMlsService {
     }
   }
 
-  async setGroupImage(groupId: string, mediaId: string | null): Promise<void> {
-    return this.delivery.setGroupImage(groupId, mediaId);
+  async setGroupImage(
+    groupId: string,
+    mediaId: string | null,
+    options?: { sealed?: boolean; frame?: string }
+  ): Promise<void> {
+    return this.delivery.setGroupImage(groupId, mediaId, options);
   }
 
   async deleteGroupOnServer(
@@ -6958,10 +7042,6 @@ export abstract class BaseMlsService implements IMlsService {
 
   async getGroupExclusions(groupId: string, forUserId?: string): Promise<GroupExclusions> {
     return this.delivery.getGroupExclusions(groupId, forUserId);
-  }
-
-  async getAddressedAnswersSupported(groupId: string, forUserId?: string): Promise<boolean> {
-    return this.delivery.getAddressedAnswersSupported(groupId, forUserId);
   }
 
   async primeGroupRows(groupIds: string[]): Promise<void> {
@@ -7201,6 +7281,17 @@ export abstract class BaseMlsService implements IMlsService {
     forgetSeenCipherCaches(this.userId);
     hydrateStateLedgers(this.userId, await this.readStateLedgers());
     await adoptLegacyLedgers(this.userId);
+    // THE ROWS THIS STATE ALREADY HOLDS, whose ack the last session may not have finished.
+    this.appliedAwaitingAck.clear();
+    resetAckOwedWarning();
+    this.ackOwedFromState = new Set(
+      decodeAckOwed(readStateLedger(this.userId, STATE_LEDGER.ackOwed), (m) => console.warn(m))
+    );
+    if (this.ackOwedFromState.size > 0) {
+      console.log(
+        `[ACK] the opened state owes ${this.ackOwedFromState.size} acknowledgement(s) its last checkpoint covered - the first pull sends them before it lists`
+      );
+    }
   }
 
   /**
@@ -7623,6 +7714,10 @@ export abstract class BaseMlsService implements IMlsService {
     for (const key of this.sendRatchetsNotDurable()) delete emitted[key];
     stagePersisted(this.userId, emitted);
     stagePendingHistoryMarks(this.userId);
+    // The ids this checkpoint COVERS and no ack has settled travel in the same write
+    // ({@link stageAckOwed}): every id in the map was applied before now, and the rows-before-ratchet
+    // holds of {@link checkpointBody} stored their rows before the export.
+    stageAckOwed(this.userId, [...this.ackOwedFromState, ...this.appliedAwaitingAck.keys()]);
     return takeStagedStateLedgers(this.userId);
   }
 
@@ -8000,7 +8095,7 @@ export abstract class BaseMlsService implements IMlsService {
    * every message and commit of it after that is the follower's alone. Here rather than at each
    * caller, so no caller can create one around it.
    */
-  async createGroup(groupId: string): Promise<void> {
+  async createGroup(groupId: string, kind?: ConversationKindSpec): Promise<void> {
     if (refusesCommitsHere()) {
       console.warn(
         `[MLS] createGroup ${groupId.slice(0, 8)}... refused on a follower tab - only the leader creates groups`
@@ -8016,11 +8111,11 @@ export abstract class BaseMlsService implements IMlsService {
     // deadlock with `ensureDistributionGroup`, which calls this under the MLS mutex: the hold takes the
     // mutex BEFORE it installs the hand-off, so a creation inside the mutex ends before a hold begins
     // and one that starts after waits at the mutex, not here.
-    await this.withinHandOffGate('createGroup', () => this.createGroupImpl(groupId));
+    await this.withinHandOffGate('createGroup', () => this.createGroupImpl(groupId, kind));
   }
 
   /** The platform half of {@link createGroup}. */
-  protected abstract createGroupImpl(groupId: string): Promise<void>;
+  protected abstract createGroupImpl(groupId: string, kind?: ConversationKindSpec): Promise<void>;
 
   // ── One commit regime (C7-A unified: stage -> validate -> merge/clear) ──────
   //
@@ -8641,6 +8736,20 @@ export abstract class BaseMlsService implements IMlsService {
       throw new AcceptedCommitNotMergedError(groupId, baseEpoch, mergeError);
     }
     const ratchetTree = opts.exportTree ? await this.exportRatchetTree(groupId) : undefined;
+    // THE WITNESS OF THE INLINE WELCOME: the tree it was stored with came from the staged base, and
+    // the merge has now produced the real one. They are the same bytes by construction (pinned in
+    // Rust); a difference is a defect said at ERROR, because the stored row would hand the joiner a
+    // tree its Welcome refuses, and the Welcome's own later request finds that row by its payload.
+    if (
+      ratchetTree &&
+      submission.inlineWelcome &&
+      toBase64(ratchetTree) !== submission.inlineWelcome.ratchetTree
+    ) {
+      console.error(
+        `[COMMIT] ${groupId.slice(0, 8)}... the tree stored with the inline Welcome of ` +
+          `${submission.inlineWelcome.deviceId} is NOT the tree the merge exported - a defect`
+      );
+    }
     // ONE LINE PER ACCEPTED COMMIT, and it is the line that says where its time went: a
     // restore's Adds are paced by these holds (`commitHoldTiming.ts`).
     console.log(
@@ -8905,7 +9014,7 @@ export abstract class BaseMlsService implements IMlsService {
 
   /** The request itself, with no loan: {@link submitRecorded}, or a batch's loan around many. */
   private requestRecorded(submission: CommitSubmission): Promise<CommitAnswer> {
-    return this.delivery.submitCommit(
+    const request = [
       submission.groupId,
       submission.baseEpoch,
       submission.commit,
@@ -8914,7 +9023,18 @@ export abstract class BaseMlsService implements IMlsService {
       submission.admits,
       submission.removes,
       submission.invitationSeatGeneration,
-      // Only the rebuild after a drain says so: every other request keeps its eight arguments.
+    ] as const;
+    // Only an Add of one device carries its Welcome, and only the rebuild after a drain says so:
+    // every other request keeps its eight arguments.
+    if (submission.inlineWelcome) {
+      return this.delivery.submitCommit(
+        ...request,
+        submission.afterDrain === true,
+        submission.inlineWelcome
+      );
+    }
+    return this.delivery.submitCommit(
+      ...request,
       ...(submission.afterDrain ? ([true] as const) : [])
     );
   }
@@ -10871,7 +10991,7 @@ export abstract class BaseMlsService implements IMlsService {
       // decrypt kept the plaintext before the check refused it; it is handed to nobody, so it is
       // forgotten - through the one forget, so the frames waiting on its room are fetched again.
       if (e instanceof SenderMismatchError) {
-        noteFrameConsumed(this.userId, groupId, ciphertext);
+        noteFrameConsumed(this.userId, groupId, ciphertext, 'a key-group frame');
         noteInboundMlsFrame(false);
         if (keepFingerprint !== undefined) {
           this.forgetKeptDistributionFrame(groupId, keepFingerprint);
@@ -10888,7 +11008,7 @@ export abstract class BaseMlsService implements IMlsService {
     // rather than a known fix - and the direction it can be wrong in is the safe one: a recorded
     // consumption can only ever prevent a false claim of loss about bytes this device really did
     // read. Not recording is what cost TAB-3b its accusations. See {@link noteFrameConsumed}.
-    noteFrameConsumed(this.userId, groupId, ciphertext);
+    noteFrameConsumed(this.userId, groupId, ciphertext, 'a key-group frame');
     return plaintext;
   }
 
@@ -11424,6 +11544,15 @@ export abstract class BaseMlsService implements IMlsService {
             // ONLY FOR THE GROUP ASKED FOR. The refusal names the group the served GroupInfo is for,
             // and a base naming ANOTHER group the engine holds says nothing about this one: that is a
             // base this join cannot use, so it fails the build like any other unusable base.
+            // THE HELD KIND REFUSED THE BASE (`MlsError::ConversationKindRewrite`, a token this
+            // repository defines): its own outcome, because no ask for a Welcome can help - the
+            // refusing device refuses that Welcome too.
+            if (isKindRewriteError(e)) {
+              console.error(
+                `[MLS] externalJoin ${short}... refused: the served base carries another conversation kind than the held one - terminal for this heal`
+              );
+              return { joined: false, reason: 'kind_rewrite' };
+            }
             const held = /GROUP_ALREADY_HELD: (\S+)/.exec(String(e))?.[1];
             if (held === groupId) {
               console.error(
@@ -11722,6 +11851,7 @@ export abstract class BaseMlsService implements IMlsService {
         // it, because the next call would find it in `getLocalGroups` and return early for ever.
         await dropGroupState(this, groupId, {
           reason: 'the base could not be published, so nobody could ever join',
+          release: true,
           // Built in memory during this very call and never checkpointed: there is nothing
           // durable to undo, and a save here would cost one per failed attempt.
           checkpoint: 'never-persisted',
@@ -11767,6 +11897,7 @@ export abstract class BaseMlsService implements IMlsService {
       // never below 0.
       await dropGroupState(this, groupId, {
         reason: 'lost the first-publish race',
+        release: true,
         // Built in memory during this very call and never checkpointed: there is nothing
         // durable to undo, and a save here would cost one per failed attempt.
         checkpoint: 'never-persisted',
@@ -11960,6 +12091,66 @@ export abstract class BaseMlsService implements IMlsService {
     return run;
   }
 
+  /**
+   * REFUSES, BEFORE ANYTHING IS STAGED, an Add of devices none of whose KeyPackages lists the marker
+   * type into a MARKED conversation (`KeyPackageLacksConversationKindError`; design: backlog entry
+   * dm-marker-signed-in-the-group-context). openmls would refuse that Add with an untyped error, and
+   * nothing falls back to an unmarked group. `mode: 'every'` is for a batch, where a package that
+   * lacks the type while another lists it is skipped with its own typed reason by the engine
+   * (`lacks-conversation-kind`) and the rest are still added.
+   *
+   * An unmarked group (legacy, a key group) admits any package: absence of a marker is never read as
+   * a group. A group this device cannot read the kind of is left to the engine, which judges the same
+   * rule on the signed context.
+   */
+  private async refuseLegacyPackages(
+    groupId: string,
+    offered: ReadonlyArray<{ keyPackage: Uint8Array; userId: string; deviceId: string }>,
+    mode: 'any' | 'every'
+  ): Promise<void> {
+    if (offered.length === 0) return;
+    let marked: boolean;
+    try {
+      marked = (await this.getConversationKind(groupId)).state !== 'absent';
+    } catch (e) {
+      console.warn(
+        `[MLS] ${groupId.slice(0, 8)}...: conversation kind unreadable before an Add, the engine judges it: ${String(e).slice(0, 120)}`
+      );
+      return;
+    }
+    if (!marked) return;
+    // A DEVICE ALREADY SEATED IS JUDGED FIRST, as the engine does: it must still close its
+    // invitation through `AlreadyMember`, whatever package it is offered again.
+    let seated: string[] = [];
+    try {
+      seated = await this.getGroupMemberIdentities(groupId);
+    } catch (e) {
+      console.warn(
+        `[MLS] ${groupId.slice(0, 8)}...: tree unreadable before an Add, seated devices are left to the engine: ${String(e).slice(0, 120)}`
+      );
+    }
+    const devices = offered.filter((d) => !treeHoldsDevice(seated, d.userId, d.deviceId));
+    if (devices.length === 0) return;
+    const lacking: Array<{ userId: string; deviceId: string }> = [];
+    for (const d of devices) {
+      try {
+        if (!(await this.keyPackageListsConversationKind(d.keyPackage))) lacking.push(d);
+      } catch (e) {
+        // Unreadable counts as current: the engine validates the package and types its own refusal.
+        console.warn(
+          `[MLS] KeyPackage of ${sanitizeForLog(d.deviceId)} unreadable for the kind check: ${String(e).slice(0, 120)}`
+        );
+      }
+    }
+    const refuse = mode === 'any' ? lacking.length > 0 : lacking.length === devices.length;
+    if (!refuse) return;
+    const first = lacking[0];
+    console.warn(
+      `[MLS] Add to marked ${groupId.slice(0, 8)}... refused: ${lacking.length}/${devices.length} KeyPackage(s) do not list the conversation-kind type (first: ${sanitizeForLog(first.deviceId)}) - no unmarked group is made in its place`
+    );
+    throw new KeyPackageLacksConversationKindError(first.userId, first.deviceId);
+  }
+
   async addMember(
     groupId: string,
     device: { keyPackage: Uint8Array; userId: string; deviceId: string },
@@ -11971,6 +12162,7 @@ export abstract class BaseMlsService implements IMlsService {
     if (!verdictAdmits(verdict) && isDeviceTrustRefusal(verdict)) {
       throw new DeviceTrustRefusedError(verdict, device.userId, device.deviceId);
     }
+    await this.refuseLegacyPackages(groupId, [device], 'any');
     const result = await this.runCommitTransaction(
       groupId,
       async (intent) => {
@@ -12011,6 +12203,7 @@ export abstract class BaseMlsService implements IMlsService {
     if (!verdictAdmits(verdict) && isDeviceTrustRefusal(verdict)) {
       throw new DeviceTrustRefusedError(verdict, device.userId, device.deviceId);
     }
+    await this.refuseLegacyPackages(groupId, [device], 'any');
     console.info(
       `[TRUST] replacing ${sanitizeForLog(device.userId).slice(0, 8)}:${sanitizeForLog(device.deviceId)} in ${groupId.slice(0, 8)}... in one commit`
     );
@@ -12043,6 +12236,7 @@ export abstract class BaseMlsService implements IMlsService {
     skipped: SkippedDevice[];
     notAdmitted: RefusedAdmit[];
   }> {
+    await this.refuseLegacyPackages(groupId, devices, 'every');
     const result = await this.runCommitTransaction(
       groupId,
       async (intent) => {
@@ -12301,7 +12495,7 @@ export abstract class BaseMlsService implements IMlsService {
   async sendMessage(
     groupId: string,
     messageBytes: Uint8Array,
-    _messageId?: string,
+    messageId?: string,
     frameDelivery: FrameDelivery = DELIVERY.visible
   ): Promise<SentFrame> {
     // A FOLLOWER TAB NEVER EMITS (`refusesCommitsHere`, the fact that refuses its commits and its
@@ -12344,7 +12538,7 @@ export abstract class BaseMlsService implements IMlsService {
     const emit = () =>
       runAsEpochSend(
         groupId,
-        () => this.emitFrame(groupId, messageBytes, frameDelivery),
+        () => this.emitFrame(groupId, messageBytes, frameDelivery, messageId),
         this.catchUpPassage
       );
     let sent: SentFrame;
@@ -12421,7 +12615,8 @@ export abstract class BaseMlsService implements IMlsService {
   private async emitFrame(
     groupId: string,
     messageBytes: Uint8Array,
-    frameDelivery: FrameDelivery
+    frameDelivery: FrameDelivery,
+    messageId?: string
   ): Promise<SentFrame> {
     // THE WINDOW THE CATCH-UP GATE COUNTS ends here: it began as this frame passed the gate and
     // registered (`catchUpPassage`), and it closes at the counted advance. Only the burn and the
@@ -12464,7 +12659,12 @@ export abstract class BaseMlsService implements IMlsService {
     // on the phone - to buy a guarantee that is already held, so the trade is refused.
     scheduleOutboundMlsPersist();
     const proto = toBase64(encryptedBytes);
-    const receivedAt = await this.delivery.postApplicationMessage(groupId, proto, frameDelivery);
+    const receivedAt = await this.delivery.postApplicationMessage(
+      groupId,
+      proto,
+      frameDelivery,
+      messageId
+    );
     return { sealed: encryptedBytes, authorProof, receivedAt };
   }
   abstract processIncomingMessage(
@@ -12492,6 +12692,8 @@ export abstract class BaseMlsService implements IMlsService {
   abstract isGroupActive(groupId: string): Promise<boolean>;
   abstract getEpoch(groupId: string): number;
   abstract getGroupMemberIdentities(groupId: string): Promise<string[]>;
+  abstract getConversationKind(groupId: string): Promise<ConversationKindReading>;
+  abstract releaseHeldKind(groupId: string): Promise<void>;
   abstract memberSignatureKey(groupId: string, identity: string): Promise<Uint8Array | null>;
   abstract leafHoldingKeyOf(groupId: string, keyPackage: Uint8Array): Promise<string | null>;
   abstract graineRun(groupId: string): Promise<GraineRunReading>;

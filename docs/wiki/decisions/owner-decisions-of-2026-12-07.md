@@ -49,8 +49,8 @@ the owner declares done is not kept open.
 
 8. **The dev database is reset to the seed after the 1.9.0 stable** ("Remise à zéro après la 1.9.0"):
    dev's accumulated test state is dropped once 1.9.0 ships, so the readings of 1.9.1 start from a
-   known population. Reversible on dev only; production is untouched. Tracked in
-   [the entry](../backlog.d/dated-shims-and-one-off-lead-actions.md#p3---reset-dev-to-the-seed-after-the-190-stable-then-re-enrol-the-bench-devices) (target: 1.9.1).
+   known population. Reversible on dev only; production is untouched. Abandoned by
+   the owner on 2026-12-27 ("Abandonner"): the entry was deleted and dev keeps its accumulated state.
 
 9. **The dev app entry is deleted** ("not useful"): the second package id entry and the
    one that only pointed at it (`dev.canari-emse.fr - the two things that outlived the chantier`, whose

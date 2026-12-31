@@ -82,7 +82,7 @@ Round 7 ids are the owner's own labels; they are distinct from the G1-G7 of the 
 ### 1.1 Spaces
 
 - A **space** is one `formation x campus` pair (D16): `spaces/space.entity.ts:18-34`, five
-  formations x two campuses = **10 rows**, all present since D17 was relaxed. `openedAt` and the
+  formations x two campuses = **10 rows**, all present since D17 was relaxed. `openedAt` (unmapped, stage one of its drop) and the
   "OPEN spaces" wording are vestiges.
 - A **reader's spaces**: campus is theirs, formation one of their cursus formations
   (`isReaderSpaceSql`, `spaces/reader-spaces.ts:88-90`; twin `readerSpaces`, 52-63). Staff get their
@@ -280,7 +280,7 @@ EXISTS (SELECT 1 FROM associations gov_child
   MODERATE reading of content published in an association's name (`bdeModeratesPublisherSql` -> posts,
   comments, lives, live chat lines, reports, the comment bin's publisher set). Personal content stays
   per space (B5), pins stay per space (`posts/space-pins.ts` never read this predicate: a pin is a
-  promotion, not moderation), and the AGENDA stays per space (`holdsBdeAgendaRightOverSql`, until WP-E).
+  promotion, not moderation), and the AGENDA is read per SLICE of the event (`holdsAgendaRightOverEventSql`, WP-E, 4.4).
 - **Audience writes (G8, D1)**: `SpacesService.starBounds` reads three facts at `MANAGE_ASSO` - the
   READ bound (`BDE_SPACE_STANDINGS_SQL`, every BDE the star holds the flag in: its campus), whether it
   governs the entity (the predicate), and the WRITE bound (`ENTITY_GOVERNOR_SPACE_STANDINGS_SQL`: the
@@ -562,54 +562,7 @@ the composer does not offer it).
 
 ## 4. Events validated per space slice (B6, D3, D4)
 
-### 4.1 The model
-
-- **An event's spaces** are the spaces of its ceiling - the union of the organiser's audience and each
-  ACCEPTED co-organiser's (section 5) - narrowed by its own rows if the organiser is an institution.
-- **A slice is the set of the event's spaces under one governor** (2.3); spaces with no governor form
-  the platform admin's slice. **The slices are DERIVED at read time** from the event's spaces and
-  `spaces."bdeAssociationId"`, never stored.
-- **Only the decisions are stored**: `association_calendar_event_decisions(event_id, governor_id |
-  NULL, verdict validated|rejected, decided_by, decided_at, reason)`, unique per `(event_id,
-  governor)`. **A slice with no decision row is pending.** So a partner accepting, an audience edit
-  or a space changing governor produces a pending slice by construction, with no copy to keep in
-  sync; and a decision whose governor no longer has a space in the event is inert.
-- **The event appears in a space once that space's governor has validated it.** Reader rule: a member
-  of the organiser or an accepted co-organiser (D21), OR one of their spaces is among the event's
-  spaces AND its governor's decision is `validated`. Same for the anonymous selection, the `.ics`, a
-  read grant's spaces.
-- **Nothing is auto-validated** (user, 2026-09-14).
-- The governor's queue: events with a space it governs and no decision of it. Under the correlated
-  case (an association under BDE X addressing X's spaces) there is ONE slice, X's: today's single
-  validation.
-
-### 4.2 Changes after a decision (D4, "selon le changement")
-
-| Change | Effect |
-| --- | --- |
-| a DATE moves | every decision row is deleted: every slice back to pending (today's rule, `associations.service.ts:2563-2627`, per slice) |
-| the event's spaces change (an institution's narrowing edited, a partner joins or leaves, a partner's or the organiser's audience edited) | the decisions of governors whose set of spaces in the event CHANGED are deleted; a governor newly reached has none, so is pending; the others stand |
-| a space changes governor | the new governor has no decision: pending in that space, structurally |
-| title, description, poster, form | nothing |
-
-Each deletion of a decision is logged with its cause. **Whenever a slice returns to pending (F7),
-the organiser and every accepted partner are notified with the reason** (the date moved, the
-audience changed, a partner joined or left, the space changed governor), **and so are the validators
-concerned** - the governors left pending (`notifyEventValidatorsOfProposal`,
-`associations.service.ts:2409`, per slice). The reason is a typed cause carried from the write that
-deleted the decision, never a sentence parsed afterwards. A read-time-only change (a governor
-reassigned) is announced by the admin action that made it, with the same two notifications.
-
-### 4.3 The rest
-
-| Topic | Rule |
-| --- | --- |
-| Partly validated | the organiser's and partners' people see one line per slice ("Validé : X - En attente : Y - Refusé : Z, motif"); a reader sees the event only where validated; by link, 404 outside any validated slice and membership |
-| Summary `status` | kept, recomputed in the same transaction: `validated` if any decision is, `rejected` if every slice is rejected, `pending` otherwise; no reader path reads it |
-| Declining, deleting | a governor DECLINES its slice; it never deletes the event (B3) |
-| Breaks (`kind = 'break'`) | declared by a governor's validator on its own spaces: one slice |
-| Existing events (owner's yes) | one decision row per governor the current ceiling reaches, copying the current status when it is `validated` or `rejected` (a pending event gets none): every reader sees exactly what they see today |
-| Cost | the agenda predicate gains a join on the decisions, keyed by `event_id`; `EXPLAIN` owed with WP-E |
+Moved to its own page: **[event-slice-validation](event-slice-validation.md)** - the model (4.1), what a change re-opens (4.2), the rest (4.3) and the WP-E as-built notes (4.4: migration 261, the web view, who reads a refusal reason).
 
 ## 5. Partnerships - co-organised events (D5)
 
@@ -732,9 +685,9 @@ merge on their own.
 | **WP-D1b** | An admin interface to manage the existing campuses and each campus's formations (G5): list, create, rename and retire a campus or a formation, including a formation attached to two campuses. A space is a formation x campus, so what a cross-campus formation means for its spaces (one space per campus, a BDE per space as today) MUST be designed before it is built; reversible choices are taken and written down here, an irreversible one goes to the owner. Built inside WP-D1 as its own step, AFTER the parents list is applied | WP-D1's parents list comes first; the interface edits `spaces` and the formation and campus lists only | needs the spaces model: owner's yes if a schema change |
 | **WP-D2** - **built (2.4, 2026-11-07)** | `holdsBdeFlagOverSql` on the parent (2.4); no parent = admin; parent-bounded audience writes (G8: a BDE reads every audience on its campus and writes only inside its governed spaces; a wider rule is the admin's); deletion of an association or list by its parent BDE (E3) | ships when the owner says the parents are set; closes P1, P5, P9 | none |
 | **WP-R4** - **built with WP-D2 (2.4, 2026-11-07)**; the moderator's edit was already removed (G3) | `MODERATE` scoped (2.4); no BDE moderates an institution's content, only the platform admin (G9) | needs WP-D2; closes P6 | none |
-| **WP-I** | Institution item audience (section 3) | additive; closes P12 | **two tables: owner's yes** |
-| **WP-E** | Events per slice (section 4) and partnerships under it (section 5): the decisions table, the space-governor predicate, both agendas and the `.ics`, per-slice notifications (the validators concerned, and the organiser and partners with the reason, F7), D4's re-opening (replacing WP-Q2's whole-event demotion), `EXPLAIN` | needs WP-D1 (space governors) and, for institutions, WP-I; closes P11, P13 | **one table + the event migration of 4.3: owner's yes** |
-| **WP-R5** | Parent presets; `openedAt` and "OPEN spaces" removed; the stale WP6e line on lists; **the `MANAGE_ASSO` comment (`association-member.entity.ts:20-24`) corrected to say it includes deleting an association or list the BDE governs (E3)** | cosmetics | dropping `openedAt`: owner's yes |
+| **WP-I** - **built as two columns per item, not two tables** (posts: migration 162; events: migration 165, [institution-reach](institution-reach.md#an-institutions-reach-per-calendar-event)) | Institution item audience (section 3) | additive; closes P12 | none: the columns are additive and not held |
+| **WP-E** - **built (4.4, 2026-12-28); migration 261 held for the owner** | Events per slice (section 4) and partnerships under it (section 5): the decisions table, the space-governor predicate, both agendas and the `.ics`, per-slice notifications (the validators concerned, and the organiser and partners with the reason, F7), D4's re-opening (replacing WP-Q2's whole-event demotion), `EXPLAIN` | needs WP-D1 (space governors) and, for institutions, WP-I; closes P11, P13 | **one table + the event migration of 4.3: owner's yes** |
+| **WP-R5** | Parent presets; `openedAt` and "OPEN spaces" removed; the stale WP6e line on lists; **the `MANAGE_ASSO` comment (`association-member.entity.ts:20-24`) corrected to say it includes deleting an association or list the BDE governs (E3)** | cosmetics | dropping `openedAt`: owner's yes; stage one (unmap) built 2026-12-28, stage two (the held DROP COLUMN) waits one release |
 
 Each WP changes its tests (`bde.integration.spec.ts`, `spaces.service.spec.ts`,
 `associations.service.create-default-audience.spec.ts`,
@@ -823,6 +776,97 @@ SELECT
 
 If a re-run ever finds a list with its own Lydia account, WP-L does not disable it on its own: the
 owner decides first, and nothing is deleted automatically.
+
+### WP-D1b as designed (2026-12-24)
+
+The owner revived WP-D1b and settled it ([decisions](decisions/2026-12-24/campuses-and-formations-are-data.md);
+the closure of 2026-12-13 is REVERSED, see [closures](decisions/2026-12-13/backlog-closures-of-2026-12-13.md)).
+Campuses and formations are DATA in the platform settings (platform admin only, journaled); a formation attaches
+to one or more campuses; a space is still one formation x campus pair.
+
+**Tables** (social-service migration 247; core-service reads them through the shared database):
+`campuses(slug PK, label, position)`, `formations(slug PK, label, position)`, `formation_campuses(formation,
+campus)` (the couples), `grid_journal(at, actor, action, formation, campus, detail)`. The `CHECK` constraints of
+071 and 078 on `spaces`, `association_audiences`, `post_audiences` and `read_grants` are replaced by foreign keys:
+formation to `formations`, campus to `campuses`, and the pair to `formation_campuses` (`MATCH SIMPLE`: a rule with
+a NULL formation or campus skips the pair key, which is exactly "a NULL rule is not an exact couple"). A slug is
+immutable (profiles and rules store it); a label is renameable.
+
+**Migrations.** 247 (not held, additive): tables, the TEN existing pairs, the foreign keys. 248 (HELD): the removal of
+the four couples through the same cleanup the screen runs, journaled. core-service 053 (HELD): every `cursus` entry
+gains the `campus` of its account. The held ones rewrite or delete stored data, so the owner merges their approval.
+
+**Cleanup semantics** (`GridService.detach`, ONE transaction, `grid-cleanup.ts`): delete the `association_audiences`
+and `read_grants` rows whose (formation, campus) is EXACTLY the couple (a NULL side is kept), clear the space's
+governor (a `dependency_journal` line, source `grid`), delete the space row, delete the attachment, one
+`grid_journal` line per deletion and one log line each. A poster map attached to the space refuses with a typed 409
+(`GRID_COUPLE_HAS_POSTER_MAP`); nothing else blocks. `GET .../impact` returns the counts the screen confirms.
+
+**D6 amendment** (several couples per person). A cursus entry is `{formation, promo, campus}`; `users.campus` stays the
+HOME campus. The parser fills a missing entry campus from the claim's `campus` (older MiConnect profiles), so a
+stored entry always carries one; 053 backfills the rows already stored. Readers moved to the entry campus:
+`isReaderSpaceSql` and `readerSpaces` (`spaces/reader-spaces.ts`): a reader's spaces are the couples of their
+entries; on the client the agenda (`readerCouples`, `calendar/agendaSelection.ts`) and the admin's profile form (a
+campus select per entry offering only attached couples). Readers still on the legacy column, on purpose: staff campus-wide agenda access (`campusWideReaderCampus`),
+the display of the home campus, form respondent identity and pricing (formation and promo only), the directory.
+The legacy column goes when nothing but the home campus needs it.
+
+**Outside the grid.** An entry whose couple is not attached is KEPT (the account works) and logged
+`[OUTSIDE_GRID]`; it opens no space. The screen counts the accounts with at least one such entry and, separately,
+the students left with no space at all.
+
+**Parity mechanism (revised 2026-12-24 after review: Canari PUSHES, MiConnect never calls Canari).** An enrolment
+that fetched the grid from Canari at run time would make Canari a dependency of every sign-up: Canari down, and nobody
+enrols on Sky, MiGallery, Le Cercle or the wiki either. So the direction is reversed. On every grid write, inside the
+admin's request, Canari writes the grid JSON (the very body of `GET /api/public/campus-grid`, built once by
+`publicGridPayload`) into ONE blueprint-identified authentik object, the group `canari-campus-grid` (its
+`attributes.grid`), through the existing profile-editor service account: social-service `GridPublisher` ->
+core-service `PUT internal/miconnect/campus-grid` -> authentik flow `miconnect-grid-write`
+(`85-campus-grid.yaml`, strict validation policy: exact keys, slug pattern, bounded labels, unique slugs, non-empty,
+attached campuses exist). The three enrolment expressions read that object LOCALLY (no HTTP, no `requests`); an empty
+or missing object logs an accusing error and the campus page shows one disabled "momentanément indisponibles" choice,
+never an empty required radio. A failed push is a typed 502 `GRID_PUSH_FAILED` with a `reason`
+(`not_configured|refused|invalid|upstream|unreachable`): the change stays saved, the screen shows the MiConnect status and a
+"publish again" button (`POST associations/spaces/grid/publish`), the journal records `miconnect_pushed` /
+`miconnect_push_failed`. Canari also pushes once at startup (idempotent), so a deploy reconciles a push lost to an
+outage. The dev estate never writes (it shares production MiConnect): core answers `pushed:false, reason:dev_estate`.
+The daily MiConnect drift job (`campus-grid-drift.sh`, `scheduled.yml`) compares the stored object with the public
+endpoint and reports any difference. The reason it is not "generate the blueprint from the grid": the grid is edited at
+run time by an admin; a generated file is stale the moment he saves. Canari's own profile edit
+(`validateProfileEdit`) refuses an unattached couple from the same tables. THE PARITY TEST
+(`.github/scripts/tests/campus-grid-parity.test.mjs`) feeds the REAL output of `publicGridPayload` and the seed of
+migrations 247/248 through the write policy and the three expressions under python (authentik stubbed), asserting
+that every campus offers exactly its attached formations, every attached couple is accepted, every other refused, no
+expression touches the network, and that a payload shape or seed drift turns it red (mutation-proven). Deferred to a
+reading: authentik evaluating them the same way on production (a scripted probe, see the backlog entry).
+
+**First deploy, a rebuilt MiConnect, and push order (2026-12-24, review).** On the first production deploy that carries
+the grid, social-service starts BEFORE "Apply MiConnect's blueprints", so its start-up push 404s (the write flow does
+not exist yet) and the blueprints then create the group EMPTY. `serve-prod.yml` therefore runs, right after the
+blueprints and before the health check and `prod-released`, ONE step: `infrastructure/deploy/publish-campus-grid.sh`
+(an in-container call of social's `POST internal/grid/publish`, gated on `INTERNAL_SECRET`) and then
+`campus-grid-drift.sh` against the public grid; either failing fails the job. No timer, no retry loop;
+`campus-grid-deploy-order.test.mjs` asserts the order. The dev estate applies no blueprint (it only dry-runs against
+production MiConnect), so it has no such step. A MiConnect REBUILT from its blueprints holds the empty group again:
+what re-pushes the grid is the admin's "publish again" (or the next grid edit), and the morning drift report names the
+gap until then; the daily comparison runs only once the released tree carries `85-campus-grid.yaml`. Two pushes cannot
+land out of order: each one takes a Postgres advisory lock, reads the grid under it and publishes before releasing, so
+the last push to run carries the newest committed grid (no version field in the payload, which stays exactly the public
+document). Canari enforces what MiConnect and core enforce before pushing: at most 12 campuses and 24 formations
+(`GRID_LIMIT_REACHED`), and a label with no tab, control character or U+2028/2029 (`GRID_LABEL_INVALID`); core's 400
+`GRID_PUSH_INVALID` surfaces as its own reason `invalid`. The couple policy reads the campus from the flow plan the session holds (a validation policy is handed only the current page's answers; measured in the CI blueprint job); the formation radio already refuses an unattached couple first. A campus with no attached formation shows "Aucune formation
+n'est proposée sur ce campus", not "indisponibles". The dev seed lists only the six kept couples.
+
+**The screen.** `/admin/platform/campuses` ("Campus et formations"): campuses and formations as lists, each formation's
+attached campuses as toggles, the impact dialog before a detach, the outside-grid counters, the journal. Strings
+through Paraglide, French in tutoiement.
+
+**Hard-coded places removed.** `SPACE_FORMATIONS` / `SPACE_CAMPUSES` (`space.entity.ts`), `FORMATIONS` / `CAMPUSES`
+(core `miconnect-profile.ts`, frontend `miconnectProfile.ts`), the CHECKs, the DTO `@IsIn` lists (`space.dto.ts`,
+`read-grants.dto.ts`), `directory-query.ts`, `respondent-identity.ts`, `pricing/validate.ts`, `public-space.ts`,
+`audience-policy.ts`, `spaceLabel.ts`, `export-labels.ts`, the enrolment blueprint's two lists, the audience grid and the
+agenda filter. The Alumni prompt's "ICM and ISMIN only" list (`alumniLink.ts`) is a product rule about a link, not the
+grid, and stays.
 
 ## 9. Questions for the owner
 

@@ -179,7 +179,7 @@ const SAFE_LOCALS = new Set(
   remove_proposals external unattended unattributed_kept unattributed_dropped left_to_the_app
   channels_dropped parked_files leftovers flags unrecorded winner first_index unreadable_lines
   waiting uncropped lockscreenVisibility importance appSounds vibrate sound done files held_channel
-  hasVideo callEnded unlabelled domain locality bgStatus refusal fingerprint key_fingerprint current stated document dropped_ids declaredGroup serverSaysMentioned kind data_dir db_dir locale groupTag closedAs quiet origin defaultPackage providers viewHandlers chosen pinnedPackage pinnedRule`.split(
+  hasVideo callEnded unlabelled domain locality bgStatus refusal fingerprint key_fingerprint current stated document dropped_ids declaredGroup reaction serverSaysMentioned kind data_dir db_dir locale groupTag closedAs quiet origin defaultPackage providers viewHandlers chosen pinnedPackage pinnedRule`.split(
     /\s+/
   )
 );
@@ -362,6 +362,11 @@ const REVIEWED_GROUPS: [string, string[]][] = [
       'happy_eyeballs.rs|addrs',
       '2x navigation.rs|logged',
       'push_text.rs|language',
+      // `unread_writes_report`'s line: a write count, a literal `why` the two callers spell, and at most
+      // eight group-id prefixes of 8 characters - ids, never a name or message text.
+      'concurrency.rs|line',
+      // `StaleSlot`'s Display: two slot generations and their difference, a fixed phrase around them.
+      'concurrency.rs|stale',
       // A refusal memo's own line: epochs and a fixed phrase (`RefusalMemo`).
       'background.rs|said',
       'page_ring.rs|match &call_id { Some(c) => format!("rings call={c} in the page"), None => "rings no call in the pag',

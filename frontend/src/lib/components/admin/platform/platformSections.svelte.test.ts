@@ -46,13 +46,15 @@ const config = (paymentProvider: Provider = 'disabled') => ({
   callsMode: 'audio',
   livesMode: 'off',
   mailMode: 'off',
-  groupCallsMode: 'off',
   callRelay: 'none',
   mediaMaxMb: 200,
   retentionReelDays: 365,
   retentionLiveReplayDays: 3,
   retentionChatReelDays: 30,
   retentionIdleFileDays: 90,
+  retentionChannelMessageDays: 365,
+  retentionChannelTombstoneDays: 30,
+  retentionNotificationDays: 90,
 });
 
 const json = (body: unknown, status = 200) =>
@@ -315,15 +317,15 @@ describe('platform sections - what a save sends', () => {
     expect(patchBodies()).toEqual([{ mediaMaxMb: 300 }]);
   });
 
-  it('asks no question to reopen lives, but asks to close group calls and mail', async () => {
-    route({ ...config(), groupCallsMode: 'mesh', mailMode: 'on' });
+  it('asks no question to reopen lives, but asks to close mail', async () => {
+    route({ ...config(), mailMode: 'on' });
     await render(FeaturesSection);
-    await pick('group-calls-mode', m.admin_platform_group_calls_mode_off());
+    await pick('mail-mode', m.admin_platform_mail_mode_off());
     await submit();
-    expect(showConfirm).toHaveBeenCalledWith(m.admin_platform_confirm_group_calls(), {
+    expect(showConfirm).toHaveBeenCalledWith(m.admin_platform_confirm_mail(), {
       danger: true,
     });
-    expect(patchBodies()).toEqual([{ groupCallsMode: 'off' }]);
+    expect(patchBodies()).toEqual([{ mailMode: 'off' }]);
   });
 
   it('sends no request at all for a reader who is not a platform administrator', async () => {

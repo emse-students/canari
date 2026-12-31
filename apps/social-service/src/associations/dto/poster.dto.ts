@@ -107,3 +107,22 @@ export class SetPosterEntriesDto {
   @Type(() => PosterEntryDto)
   entries: PosterEntryDto[];
 }
+
+/**
+ * `POST poster/:id/publish`: the published map and the fingerprint of the layout it was built from.
+ * Both are declared only so the global pipe's `whitelist` keeps them and the WAF guard
+ * (`request-body-leaves.spec.ts`) sees a class instead of an untyped body; neither is judged here,
+ * because each has a typed refusal in `PosterService.readPublishBody` and the document is
+ * re-validated field by field by `sanitizePublishedCarte` before anything is stored or served.
+ *
+ * `carte` is JSON TEXT from builds since 1.10.1 (ONE leaf however large the map is) and the object
+ * itself from older builds, whose body the edge WAF refuses above 1000 leaves, so it cannot be
+ * bounded by an array cap: its size is bounded by the 15 MB body parser, and a text is parsed once.
+ */
+export class PublishCarteBodyDto {
+  @IsOptional()
+  carte?: unknown;
+
+  @IsOptional()
+  fingerprint?: unknown;
+}

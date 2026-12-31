@@ -1580,6 +1580,83 @@ describe('raiseReconcile - a burst of unreadable frames is ONE evaluation', () =
   });
 });
 
+/**
+ * A DRAIN THAT OUTRAN THE SESSION'S PROBE SENDER (2026-12-30, a 10161 frame catch-up): the group was
+ * deferred as `no-probe-sender`, `raised` was cleared on the way out, and every further lost frame
+ * re-ran the proof walk and printed two lines for an ask that cannot leave. A group parked for want
+ * of a sender IS raised: further triggers are absorbed and counted, and the total is said once when
+ * the discharge runs.
+ */
+describe('raiseReconcile - a group parked for want of a probe sender', () => {
+  it('opens the proof for a group parked by a caller that opened none, so the discharge probes as incomplete', async () => {
+    setHistoryProbeSender(null);
+    const mls = service();
+    // A recovery or the sweep parks the group with NO frame behind it.
+    await reconcileGroup(mls, GROUP, log);
+    expect(holdsUnrepairedProof(GROUP)).toBe(false);
+
+    await raiseReconcile(mls, GROUP, log);
+    await raiseReconcile(mls, GROUP, log);
+    expect(holdsUnrepairedProof(GROUP)).toBe(true);
+
+    setHistoryProbeSender(probe);
+    await retryDeferredReconciliations(mls, [GROUP], log);
+    expect(probe).toHaveBeenCalledWith(GROUP, { incomplete: true });
+  });
+
+  it('evaluates ONCE for 100 SEQUENTIAL lost frames, then asks ONCE when the sender arrives', async () => {
+    setHistoryProbeSender(null);
+    const mls = service();
+
+    for (let n = 0; n < 100; n++) await raiseReconcile(mls, GROUP, log);
+
+    expect(isReconcileRaised(GROUP)).toBe(true);
+    const said = () => log.mock.calls.flat().join('\n');
+    expect(said().match(/no probe sender yet/g)).toHaveLength(1);
+    expect(mls.sendHistoryRequest).not.toHaveBeenCalled();
+
+    setHistoryProbeSender(probe);
+    await retryDeferredReconciliations(mls, [GROUP], log);
+
+    expect(said().match(/99 further unreadable frame/g)).toHaveLength(1);
+    expect(said()).toContain('one ask now, not 100');
+    expect(probe).toHaveBeenCalledTimes(1);
+    expect(isReconcileRaised(GROUP)).toBe(false);
+  });
+
+  it('is per group: another group parked behind the same missing sender counts on its own', async () => {
+    setHistoryProbeSender(null);
+    const mls = service();
+    for (let n = 0; n < 3; n++) await raiseReconcile(mls, GROUP, log);
+    await raiseReconcile(mls, OTHER, log);
+
+    expect(
+      log.mock.calls
+        .flat()
+        .join('\n')
+        .match(/no probe sender yet/g)
+    ).toHaveLength(2);
+    setHistoryProbeSender(probe);
+    await retryDeferredReconciliations(mls, [GROUP, OTHER], log);
+
+    expect(probe).toHaveBeenCalledTimes(2);
+    expect(log.mock.calls.flat().join('\n')).toContain('2 further unreadable frame');
+  });
+
+  it('does not swallow a trigger once a sender is installed, whatever the discharge owes', async () => {
+    setHistoryProbeSender(null);
+    const mls = service();
+    await raiseReconcile(mls, GROUP, log);
+    setHistoryProbeSender(probe);
+
+    // The deferral is stale (its discharge has not run): a new trigger must flow on, not be absorbed.
+    expect(isReconcileRaised(GROUP)).toBe(false);
+    await raiseReconcile(mls, GROUP, log);
+
+    expect(probe).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('a member that holds nothing we lack - the walk is driven by its ANSWER (HEAL-repair)', () => {
   /**
    * The coin flip measured on 2026-09-08: the server elects a RANDOM online member, one of three
@@ -1617,6 +1694,60 @@ describe('a member that holds nothing we lack - the walk is driven by its ANSWER
     expect(probe).toHaveBeenCalledWith(OTHER, { incomplete: false });
     expect(holdsUnrepairedProof(GROUP)).toBe(true);
     expect(holdsUnrepairedProof(OTHER)).toBe(false);
+  });
+
+  it('an ask for an unreadable frame is not absorbed by the window of a PLAIN ask on the same group', async () => {
+    // Read FAIL 2026-11-17: an exchange about another gap answered "have I already asked", and every
+    // later lost frame logged "not asking again" while the holder was never asked.
+    const mls = elections({ target: W3 }, { target: W1 });
+    const now = Date.now();
+    await reconcileGroup(mls, GROUP, log, now);
+    expect(probe).toHaveBeenLastCalledWith(GROUP, { incomplete: false });
+
+    await raiseReconcile(mls, GROUP, log);
+
+    expect(mls.sendHistoryRequest).toHaveBeenCalledTimes(2);
+    expect(probe).toHaveBeenLastCalledWith(GROUP, { incomplete: true });
+  });
+
+  it('absorbs a plain ask into the window of an ask for an unreadable frame, and a second such ask too', async () => {
+    const mls = elections({ target: W3 }, { target: W1 });
+    await raiseReconcile(mls, GROUP, log);
+    expect(mls.sendHistoryRequest).toHaveBeenCalledTimes(1);
+
+    expect(await reconcileGroup(mls, GROUP, log, Date.now() + 1)).toBe(false);
+    expect(mls.sendHistoryRequest).toHaveBeenCalledTimes(1);
+  });
+
+  it('plain, then proof, then proof again: the third ask is absorbed (the proof window REPLACES the plain one)', async () => {
+    const mls = elections({ target: W3 }, { target: W1 });
+    const now = Date.now();
+    await reconcileGroup(mls, GROUP, log, now);
+    await raiseReconcile(mls, GROUP, log);
+    expect(mls.sendHistoryRequest).toHaveBeenCalledTimes(2);
+
+    expect(await reconcileGroup(mls, GROUP, log, Date.now() + 1)).toBe(false);
+    expect(mls.sendHistoryRequest).toHaveBeenCalledTimes(2);
+  });
+
+  it('a plain ask that FAILS does not delete the window of the proof ask that replaced it', async () => {
+    let failPlain!: (e: Error) => void;
+    const plainFails = new Promise<never>((_, reject) => (failPlain = reject));
+    const mls = elections({ target: W3 });
+    mls.sendHistoryRequest
+      .mockImplementationOnce(() => plainFails)
+      .mockResolvedValue({ target: W1 });
+
+    const plain = reconcileGroup(mls, GROUP, log, Date.now());
+    await flushMacrotask();
+    await raiseReconcile(mls, GROUP, log); // proof ask replaces the plain window
+    failPlain(new Error('offline'));
+    await plain;
+
+    // The proof window is still the one standing: a further proof ask is absorbed.
+    const before = mls.sendHistoryRequest.mock.calls.length;
+    await raiseReconcile(mls, GROUP, log);
+    expect(mls.sendHistoryRequest.mock.calls.length).toBe(before);
   });
 
   it('excludes the member that answered and elects another AT ONCE - no further edge needed', async () => {

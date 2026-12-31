@@ -37,6 +37,7 @@ import com.google.firebase.messaging.FirebaseMessaging
 import fr.emse.canari.bridge.BRIDGE_PORT
 import fr.emse.canari.bridge.PageBridgeCall
 import fr.emse.canari.bridge.PageBridgeMessage
+import fr.emse.canari.bridge.WAKE_SESSION_NONE
 import fr.emse.canari.bridge.answerScript
 import fr.emse.canari.bridge.matchesSignature
 import fr.emse.canari.bridge.pageBridgeMessageAccepted
@@ -67,6 +68,8 @@ import fr.emse.canari.orientation.TurnAbandon
 import fr.emse.canari.orientation.TurnFrameGate
 import fr.emse.canari.orientation.isTurn
 import fr.emse.canari.orientation.isUnrotatedFlip
+import fr.emse.canari.orientation.turnNewDocumentScript
+import fr.emse.canari.orientation.turnPortReaches
 import fr.emse.canari.orientation.turnSizeScript
 import fr.emse.canari.orientation.requestedOrientationFor
 import java.io.File
@@ -439,15 +442,12 @@ class MainActivity : TauriActivity() {
         liveWebView = webView
         pageWebView = webView
         pushForeground(isInForeground)
-        webView.addJavascriptInterface(DeepLinkBridge(), "canariDeepLink")
-        webView.addJavascriptInterface(WakeSessionBridge(), "canariWakes")
-        webView.addJavascriptInterface(ProcessExitBridge(), "canariProcessExit")
         // The six chrome-and-call bridges: ONE web message listener from the app's own origin only
         // (the page API is unchanged, `assets/canari-bridges.js`). `canariCall` is exposed only when the
         // page reads its absence as a build that lost the declaration.
         CallBridge.attach(webView)
         val callBridge = if (CallBridge.serviceDeclared(this)) CallBridge.JsInterface(applicationContext) else null
-        registerPageBridges(webView, callBridge)
+        val portUp = registerPageBridges(webView, callBridge)
         // The new-mail watch (lot 4): the service that keeps its connection off screen, and the
         // native builder of its notifications.
         MailWatchBridge.attach(webView)
@@ -455,7 +455,7 @@ class MainActivity : TauriActivity() {
         // only. A debug build may load the dev server, whose origin is the developer's machine.
         MailWatchBridge.register(webView, applicationContext, mailBridgeOrigins(BuildConfig.DEBUG, BuildConfig.MAIL_DEV_HOST))
         webView.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> applyEdgeExclusions() }
-        holdDrawAcrossTurns(webView)
+        holdDrawAcrossTurns(webView, portUp)
     }
 
     /** The origins the page bridges obey: the app's own (and the dev server in a debug build). */
@@ -477,22 +477,24 @@ class MainActivity : TauriActivity() {
      * for that origin only, so a frame of another origin has neither the objects nor the port. A
      * WebView without `WEB_MESSAGE_LISTENER` or `DOCUMENT_START_SCRIPT` gets NO bridge, and says so at
      * error level: there is no fallback to `addJavascriptInterface`, which would reopen the hole.
+     * Returns whether the port is UP (listener registered), which the turn hold needs: it releases only on a
+     * size report the port carries.
      */
-    private fun registerPageBridges(webView: WebView, callBridge: CallBridge.JsInterface?) {
+    private fun registerPageBridges(webView: WebView, callBridge: CallBridge.JsInterface?): Boolean {
         val listener = WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)
         val documentStart = WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
         Log.i("MainActivity", "page bridges: web message listener=$listener, document start script=$documentStart, call service=${callBridge != null}") // log-safe: three booleans
         if (!listener || !documentStart) {
             secureWithoutBridges("the WebView lacks a feature the bridges need")
-            Log.e("MainActivity", "page bridges: this WebView lacks a feature they need (listener=$listener, documentStart=$documentStart) - canariTheme, canariGestures, canariBack, canariAudio, canariOrientation, canariIme, canariPrivacyScreen, canariCamera, canariDeviceLock and canariCall are NOT registered") // log-safe: two booleans
-            return
+            Log.e("MainActivity", "page bridges: this WebView lacks a feature they need (listener=$listener, documentStart=$documentStart) - canariTheme, canariGestures, canariBack, canariAudio, canariOrientation, canariIme, canariPrivacyScreen, canariCamera, canariDeviceLock, canariDeepLink, canariProcessExit, canariWakes and canariCall are NOT registered") // log-safe: two booleans
+            return false
         }
         val source = try {
             assets.open("canari-bridges.js").bufferedReader().use { it.readText() }
         } catch (e: java.io.IOException) {
             secureWithoutBridges("the shim asset could not be read")
             Log.e("MainActivity", "page bridges: the shim asset could not be read, no bridge is registered: ${e.javaClass.simpleName}") // log-safe: class name only
-            return
+            return false
         }
         pageCallBridge = callBridge
         val origins = pageBridgeOrigins
@@ -504,11 +506,13 @@ class MainActivity : TauriActivity() {
         val names = mutableListOf(
             "canariTheme", "canariGestures", "canariBack", "canariAudio", "canariOrientation",
             "canariIme", "canariPrivacyScreen", "canariCamera", "canariDeviceLock",
+            "canariDeepLink", "canariProcessExit", "canariWakes",
         )
         if (callBridge != null) names += "canariCall"
         WebViewCompat.addDocumentStartJavaScript(webView, pageBridgeScript(source, names), origins)
         registerRingerWatch()
         Log.d("MainActivity", "page bridges registered for ${origins.size} origin rule(s), ${names.size} bridge(s)") // log-safe: two counters
+        return true
     }
 
     /**
@@ -585,6 +589,29 @@ class MainActivity : TauriActivity() {
                 "unlockedAndActive" -> answerDeviceLock(c.id ?: return false, c.nonce ?: return false)
                 else -> return false
             }
+            "canariDeepLink" -> when (c.method) {
+                "claim" -> answerDeepLinkClaim(c.str(0) ?: return false, c.id ?: return false, c.nonce ?: return false)
+                "acknowledge" -> acknowledgeDeepLink(c.str(0) ?: return false)
+                else -> return false
+            }
+            "canariProcessExit" -> when (c.method) {
+                "take" -> answerProcessExit(c.id ?: return false, c.nonce ?: return false)
+                "acknowledge" -> {
+                    Log.d("MainActivity", "canariProcessExit: acknowledged by the page, no verdict left to hand out")
+                    (application as? CanariApplication)?.acknowledgePreviousProcessExit()
+                }
+                else -> return false
+            }
+            "canariWakes" -> when (c.method) {
+                "begin" -> wakeSessionBridge.begin(c.id ?: return false, c.nonce ?: return false)
+                "proven" -> wakeSessionBridge.proven(c.int(0)?.toLong() ?: return false, c.id ?: return false, c.nonce ?: return false)
+                else -> return false
+            }
+            "canariTurn" -> when (c.method) {
+                "size" -> pageReportedSize(c.int(0)?.toLong() ?: return false, c.num(1) ?: return false, c.num(2) ?: return false, c.num(3) ?: return false)
+                "newDocument" -> abandonTurn(TurnAbandon.NEW_DOCUMENT)
+                else -> return false
+            }
             "canariAudio" -> when (c.method) {
                 // The page's first message: it learns the ringer mode now, before any tone asks.
                 "hello" -> pushRingerMode()
@@ -630,21 +657,24 @@ class MainActivity : TauriActivity() {
                 Log.e("MainActivity", "canariCall.isDndRegrantOwed: the read failed, answered false: ${e.javaClass.simpleName}") // log-safe: class name only
                 false
             }
-            runOnUiThread { runOnPage(answerScript(id, nonce, owed)) }
+            runOnUiThread { runOnPage(answerScript(id, nonce, owed), "canariCall.isDndRegrantOwed request $id") }
         }
     }
 
-    /** Evaluates [script] in the live page (UI thread); a page that cannot be told is logged. */
-    private fun runOnPage(script: String) {
+    /**
+     * Evaluates [script] in the live page (UI thread); a page that cannot be told is logged, with [what]
+     * (a request, for an answer) so a lost answer is traceable to the ask it belonged to.
+     */
+    private fun runOnPage(script: String, what: String = "a script") {
         val webView = liveWebView
         if (webView == null) {
-            Log.w("MainActivity", "runOnPage: no page is attached, nothing sent")
+            Log.w("MainActivity", "runOnPage: no page is attached, $what was not delivered") // log-safe: a fixed label and a counter
             return
         }
         try {
             webView.evaluateJavascript(script, null)
         } catch (e: Exception) {
-            Log.w("MainActivity", "runOnPage: not delivered: ${e.javaClass.simpleName}") // log-safe: class name only
+            Log.w("MainActivity", "runOnPage: $what not delivered: ${e.javaClass.simpleName}") // log-safe: a fixed label and a class name
         }
     }
 
@@ -689,6 +719,9 @@ class MainActivity : TauriActivity() {
         }
     }
 
+    /** Whether the page's turn reports travel over the message port (false only in the `CANARI_TURN_LEGACY` measurement build). */
+    private var turnOverPort = true
+
     /** The draw hold across a turn ([TurnFrameGate]); UI thread only. */
     private val turnFrameGate = TurnFrameGate()
 
@@ -706,11 +739,19 @@ class MainActivity : TauriActivity() {
      * answer can come ([TurnAbandon]: a new document, the WebView detached, the activity paused or
      * stopped, the renderer unresponsive) releases at ERROR. No clock anywhere.
      */
-    private fun holdDrawAcrossTurns(webView: WebView) {
-        webView.addJavascriptInterface(TurnBridge(), "canariTurn")
+    private fun holdDrawAcrossTurns(webView: WebView, portUp: Boolean) {
+        val overPort = !BuildConfig.TURN_LEGACY
         val documentStart = WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
+        if (overPort && (!portUp || !documentStart)) {
+            // No port (feature missing, shim asset unreadable), no size report: a held draw could never be released, so it is never held.
+            Log.e("MainActivity", "turn: the message port is not up (up=$portUp, documentStart=$documentStart), a turn is NOT held (the old frame may show)") // log-safe: two booleans
+            return
+        }
+        Log.i("MainActivity", "turn: size reports travel over ${if (overPort) "the message port" else "the legacy JavaScript interface (measurement build)"}") // log-safe: one of two fixed texts
+        turnOverPort = overPort
+        if (!overPort) webView.addJavascriptInterface(TurnBridge(), "canariTurn")
         if (documentStart) {
-            WebViewCompat.addDocumentStartJavaScript(webView, "window.canariTurn&&canariTurn.newDocument();", setOf("*"))
+            WebViewCompat.addDocumentStartJavaScript(webView, turnNewDocumentScript(overPort), setOf("*"))
         }
         val unresponsive = WebViewFeature.isFeatureSupported(WebViewFeature.WEB_VIEW_RENDERER_CLIENT_BASIC_USAGE)
         if (unresponsive) {
@@ -742,14 +783,17 @@ class MainActivity : TauriActivity() {
                 Log.w("MainActivity", "turn: the WebView flipped to ${width}x$height with the display rotation still $rotation - NOT held; a stale frame may show if this was a turn")  // log-safe: a box and a rotation
             }
             lastLayoutRotation = rotation
-            if (turned) {
+            if (turned && turnOverPort && !turnPortReaches(webView.url, pageBridgeOrigins)) {
+                // The page on screen is not on an origin the port serves: its size report would go nowhere.
+                Log.e("MainActivity", "turn: the page on screen is outside the port's origins, this turn is NOT held (the old frame may show)") // log-safe: fixed text
+            } else if (turned) {
                 val turn = turnFrameGate.hold(width, height, System.nanoTime())
                 Log.i("MainActivity", "turn ${turn.number} laid out at ${width}x$height (rotation $rotation): draw held until the page has a frame at that size")  // log-safe: a turn counter, a box and a rotation
-                webView.evaluateJavascript(turnSizeScript(turn.number), null)
+                webView.evaluateJavascript(turnSizeScript(turn.number, turnOverPort), null)
             } else if (turnFrameGate.rebox(width, height)) {
                 val turn = turnFrameGate.held ?: return@addOnLayoutChangeListener
                 Log.i("MainActivity", "turn ${turn.number}: the box moved to ${width}x$height while held - waiting for the page at that size")  // log-safe: a turn counter and a box
-                webView.evaluateJavascript(turnSizeScript(turn.number), null)
+                webView.evaluateJavascript(turnSizeScript(turn.number, turnOverPort), null)
             }
         }
     }
@@ -767,7 +811,8 @@ class MainActivity : TauriActivity() {
     }
 
     /**
-     * `window.canariTurn`: the page's size for a held turn ([turnSizeScript]) and its new documents.
+     * LEGACY, compiled in only by `CANARI_TURN_LEGACY=1` (the measurement build the port is compared against,
+     * deleted with its backlog entry): `window.canariTurn`, the page's size for a held turn ([turnSizeScript]) and its new documents.
      * Typed parameters: the bridge coerces whatever the page passes to numbers before this code runs
      * (a non-finite one never matches a box), so a page can neither put text into a log nor log per call.
      */
@@ -840,24 +885,32 @@ class MainActivity : TauriActivity() {
     }
 
     /**
-     * `window.canariDeepLink`: the process-scoped claim on a launch link (`deepLinkClaims.ts`).
-     * Same registration as the other bridges.
+     * `window.canariDeepLink.claim(url)` (a Promise on the page, `deepLinkClaims.ts`): the process-scoped
+     * claim on a launch link. Answers true the first time this process sees [url]. The claim is an
+     * in-memory compare, so it runs right here on the UI thread, in the ORDER the page posted its
+     * claims (a port keeps message order, which a claim-before-acting caller relies on). The URL is
+     * compared and never logged (a sign-in callback carries a one-time code).
      */
-    private inner class DeepLinkBridge {
-        /**
-         * Whether the page may act on `url`: true the first time this process sees it. The URL is
-         * compared and never logged (a sign-in callback carries a one-time code).
-         */
-        @JavascriptInterface
-        fun claim(url: String): Boolean {
-            val first = launchUrlClaim.claim(url)
-            if (first) {
-                Log.d("MainActivity", "deep-link claim: first sight, the page acts on it")
-            } else {
-                Log.d("MainActivity", "deep-link claim: already acted on in this process, refused")
-            }
-            return first
+    private fun answerDeepLinkClaim(url: String, id: Int, nonce: Int) {
+        val first = launchUrlClaim.unseen(url)
+        if (first) {
+            Log.d("MainActivity", "deep-link claim: first sight, offered to the page (consumed when it acknowledges)")
+        } else {
+            Log.d("MainActivity", "deep-link claim: already acted on in this process, refused")
         }
+        runOnPage(answerScript(id, nonce, first), "canariDeepLink.claim request $id")
+    }
+
+    /**
+     * `canariDeepLink.acknowledge(url)`: the page HOLDS the "first sight" answer and acts on [url], so it
+     * is consumed now. Consuming at the answer instead would lose the link for good when the answer was
+     * dropped (no live WebView, a reload between the post and the answer): the old synchronous return
+     * could not be dropped, so this restores that guarantee. A reload between the answer and this
+     * message can replay the link once, which the page-local claim bounds; a lost link cannot be undone.
+     */
+    private fun acknowledgeDeepLink(url: String) {
+        launchUrlClaim.commit(url)
+        Log.d("MainActivity", "deep-link claim: acknowledged by the page, now a repeat for this process")
     }
 
     /**
@@ -1082,19 +1135,40 @@ class MainActivity : TauriActivity() {
             runOnUiThread {
                 val ok = unlocked && isInForeground
                 Log.d("MainActivity", "canariDeviceLock: unlocked=$unlocked resumed=$isInForeground -> $ok") // log-safe: three booleans
-                runOnPage(answerScript(id, nonce, ok))
+                runOnPage(answerScript(id, nonce, ok), "canariDeviceLock request $id")
             }
         }
     }
 
     /**
-     * `window.canariProcessExit.take()`: the verdict on how the PREVIOUS process died, once per
-     * process (`CanariApplication.takePreviousProcessExitVerdict`), so the page's "ended while on
-     * screen" line accuses only a death in front. Empty when there is none.
+     * `window.canariProcessExit.take()` (a Promise on the page, `appLog.ts`): the verdict on how the
+     * PREVIOUS process died (`CanariApplication.takePreviousProcessExitVerdict`, a PEEK: it is consumed only
+     * when the page calls `acknowledge` after reporting, so a page hidden first leaves it to the next), so
+     * the page's "ended while on screen" line accuses only a death in front. Empty when there is none.
+     * The exit-info read is a system call, so it runs off the UI thread like [answerDeviceLock]; a read
+     * that throws is logged and answered empty (no verdict, the page keeps accusing, as it did without
+     * one), so the Promise never hangs.
      */
-    private inner class ProcessExitBridge {
-        @JavascriptInterface
-        fun take(): String = (application as? CanariApplication)?.takePreviousProcessExitVerdict() ?: ""
+    private fun answerProcessExit(id: Int, nonce: Int) {
+        Log.d("MainActivity", "canariProcessExit: asked, reading the previous exit off the UI thread")
+        val answerEmpty = { why: String ->
+            Log.e("MainActivity", "canariProcessExit: $why, answered empty") // log-safe: a fixed reason
+            runOnPage(answerScript(id, nonce, ""), "canariProcessExit.take request $id")
+        }
+        try {
+            bridgeIo.execute {
+                val verdict = try {
+                    (application as? CanariApplication)?.takePreviousProcessExitVerdict() ?: ""
+                } catch (e: Exception) {
+                    Log.e("MainActivity", "canariProcessExit: the read failed, answered empty: ${e.javaClass.simpleName}") // log-safe: class name only
+                    ""
+                }
+                runOnUiThread { runOnPage(answerScript(id, nonce, verdict), "canariProcessExit.take request $id") }
+            }
+        } catch (e: java.util.concurrent.RejectedExecutionException) {
+            // The executor refused the work: the Promise must still settle, or the previous session's end is never reported.
+            answerEmpty("the read could not be scheduled")
+        }
     }
 
     /**
@@ -1117,40 +1191,89 @@ class MainActivity : TauriActivity() {
          */
         private val begunHold = java.util.concurrent.atomic.AtomicReference<Pair<Long, Long>?>(null)
 
-        @JavascriptInterface
-        fun begin(): Long {
+        /**
+         * `canariWakes.begin()` (a Promise on the page): the session number is read HERE, on the UI thread
+         * that received the message, and the page awaits the answer before it sends its registration, so
+         * the begin always precedes the registration. The hold sequence is a SharedPreferences read, so it
+         * runs off the UI thread. A read that fails answers [WAKE_SESSION_NONE]: the page then sends no
+         * proof and the wake stays held for its replay (never a hang).
+         */
+        fun begin(id: Int, nonce: Int) {
             val sessionCount = foregroundSession.get()
-            val seqCount = HeldFrameWorker.holdSeq(applicationContext)
-            begunHold.updateAndGet { it?.takeIf { (session, _) -> session == sessionCount } ?: (sessionCount to seqCount) }
-            Log.d("MainActivity", "canariWakes.begin: session=$sessionCount holdSeq=$seqCount") // log-safe: two counters
-            return sessionCount
+            Log.d("MainActivity", "canariWakes.begin: asked, session=$sessionCount, reading the hold sequence off the UI thread") // log-safe: a session counter, no content
+            val appContext = applicationContext
+            val answerNone = { why: String ->
+                Log.e("MainActivity", "canariWakes.begin: $why, answered none - the held wakes stay held") // log-safe: a fixed reason
+                runOnPage(answerScript(id, nonce, WAKE_SESSION_NONE), "canariWakes.begin request $id")
+            }
+            try {
+                bridgeIo.execute {
+                    val seqCount = try {
+                        HeldFrameWorker.holdSeq(appContext)
+                    } catch (e: Exception) {
+                        Log.e("MainActivity", "canariWakes.begin: the hold sequence could not be read: ${e.javaClass.simpleName}") // log-safe: class name only
+                        null
+                    }
+                    if (seqCount == null) {
+                        runOnUiThread { answerNone("the hold sequence is unreadable") }
+                        return@execute
+                    }
+                    begunHold.updateAndGet { it?.takeIf { (session, _) -> session == sessionCount } ?: (sessionCount to seqCount) }
+                    Log.d("MainActivity", "canariWakes.begin: session=$sessionCount holdSeq=$seqCount") // log-safe: two counters
+                    runOnUiThread { runOnPage(answerScript(id, nonce, sessionCount), "canariWakes.begin request $id") }
+                }
+            } catch (e: java.util.concurrent.RejectedExecutionException) {
+                answerNone("the read could not be scheduled")
+            }
         }
 
-        @JavascriptInterface
-        fun proven(begun: Long): Boolean = try {
-            val unlocked = !(getSystemService(KEYGUARD_SERVICE) as android.app.KeyguardManager).isDeviceLocked
-            val ok = HeldFrames.sessionProven(begun, foregroundSession.get(), isInForeground, unlocked)
-            val beforeSeq = begunHold.get()?.takeIf { (session, _) -> session == begun }?.second
-            Log.d("MainActivity", "canariWakes.proven: begun=$begun current=${foregroundSession.get()} foreground=$isInForeground unlocked=$unlocked beforeSeq=$beforeSeq -> $ok") // log-safe: counters and booleans
-            if (ok && beforeSeq == null) {
-                Log.e("MainActivity", "canariWakes.proven: no begin() recorded for this session - the held wakes stay held")
+        /**
+         * `canariWakes.proven(begun)` (a Promise<boolean> on the page): the keyguard binder call runs off
+         * the UI thread like [answerDeviceLock], and the session, [isInForeground] and the verdict are read
+         * on the UI thread that delivers the answer, so a pause during the read answers false. A failure
+         * answers false (the wakes stay held), so the Promise never hangs.
+         */
+        fun proven(begun: Long, id: Int, nonce: Int) {
+            Log.d("MainActivity", "canariWakes.proven: asked for session $begun, reading the keyguard off the UI thread") // log-safe: a session counter, no content
+            val appContext = applicationContext
+            val answerFalse = { why: String ->
+                Log.e("MainActivity", "canariWakes.proven: $why - the held wakes stay held") // log-safe: a fixed reason
+                runOnPage(answerScript(id, nonce, false), "canariWakes.proven request $id")
             }
-            if (ok && beforeSeq != null) {
-                val appContext = applicationContext
-                Thread({
-                    try {
-                        HeldFrameWorker.sessionProven(appContext, beforeSeq)
-                    } catch (e: Exception) {
-                        Log.e("MainActivity", "canariWakes.proven: the held envelope wakes were not settled: ${e.javaClass.simpleName}") // log-safe: class name only
+            try {
+                bridgeIo.execute {
+                    val unlocked = deviceUnlocked()
+                    runOnUiThread {
+                        try {
+                            val ok = HeldFrames.sessionProven(begun, foregroundSession.get(), isInForeground, unlocked)
+                            val beforeSeq = begunHold.get()?.takeIf { (session, _) -> session == begun }?.second
+                            Log.d("MainActivity", "canariWakes.proven: begun=$begun current=${foregroundSession.get()} foreground=$isInForeground unlocked=$unlocked beforeSeq=$beforeSeq -> $ok") // log-safe: counters and booleans
+                            if (ok && beforeSeq == null) {
+                                Log.e("MainActivity", "canariWakes.proven: no begin() recorded for this session - the held wakes stay held")
+                            }
+                            if (ok && beforeSeq != null) {
+                                bridgeIo.execute {
+                                    try {
+                                        HeldFrameWorker.sessionProven(appContext, beforeSeq)
+                                    } catch (e: Exception) {
+                                        Log.e("MainActivity", "canariWakes.proven: the held envelope wakes were not settled: ${e.javaClass.simpleName}") // log-safe: class name only
+                                    }
+                                }
+                            }
+                            runOnPage(answerScript(id, nonce, ok), "canariWakes.proven request $id")
+                        } catch (e: Exception) {
+                            answerFalse("the proof could not be read: ${e.javaClass.simpleName}") // log-safe: class name only
+                        }
                     }
-                }, "canari-held-frames-proven").start()
+                }
+            } catch (e: java.util.concurrent.RejectedExecutionException) {
+                answerFalse("the read could not be scheduled")
             }
-            ok
-        } catch (e: Exception) {
-            Log.e("MainActivity", "canariWakes.proven: the proof could not be read - the held wakes stay held: ${e.javaClass.simpleName}") // log-safe: class name only
-            false
         }
     }
+
+    /** The one [WakeSessionBridge]: its `begunHold` must survive between `begin` and `proven`. */
+    private val wakeSessionBridge by lazy { WakeSessionBridge() }
 
     /**
      * THE STATUS AND NAVIGATION BAR ICONS FOLLOW THE PAGE'S THEME, AND THE PAGE IS THE ONLY THING
@@ -1340,6 +1463,8 @@ class MainActivity : TauriActivity() {
      * WebView and any call with it (see `onDestroy`). With
      * a call in the foreground service, Back means "leave the screen", as on every phone app.
      */
+    // Not calling super is the whole point (see above): super would finish the activity and the process.
+    @android.annotation.SuppressLint("MissingSuperCall")
     @Deprecated("Called by WryActivity's back callback; the dispatcher has no other hook for the root case")
     override fun onBackPressed() {
         // A BACK THE PAGE CAN TAKE IS TAKEN BY THE PAGE. Wry calls this only after `canGoBack()` said

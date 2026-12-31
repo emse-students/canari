@@ -48,6 +48,7 @@ mod origin;
 mod p2p;
 mod room_end;
 mod sfu_seats;
+mod socket_ticket;
 mod suspension;
 
 use p2p::{
@@ -230,12 +231,13 @@ fn seat_grace_from(raw: Option<String>) -> std::time::Duration {
 
 /// Query parameters for the WebSocket upgrade endpoint.
 ///
-/// `token`: JWT access token fallback for Tauri Android/mobile, where the WebView
-/// cookie is not sent on cross-origin WebSocket upgrades. Used only when the
-/// `canari_ws_token` cookie is absent (same pattern as chat-gateway).
+/// `token`: parsed only to log a refusal: a `?token=` opens nothing since 2026-12-31, the
+/// credential is a ticket or the `canari_ws_token` cookie (same pattern as chat-gateway).
 #[derive(Deserialize)]
 struct AuthParams {
     token: Option<String>,
+    /// A single-use ticket (`socket_ticket`): read first and alone.
+    ticket: Option<String>,
 }
 
 struct AppState {
@@ -247,6 +249,9 @@ struct AppState {
     /// What an ACCESS token is verified with: core-service's public key, and the HS256 secret only
     /// while the rolling window is open ([`access_token`]).
     access_keys: AccessKeys,
+    /// The Redis the socket ticket's single use and the credential counters are written to. `None`
+    /// when `REDIS_URL` is unset: a ticket is then refused (single use cannot be proven).
+    redis: Option<redis::Client>,
     /// Secret shared with chat-delivery-service to sign and verify room access tokens.
     call_room_secret: String,
     /// How long an away p2p seat waits for its device - see [`DEFAULT_P2P_SEAT_GRACE`].
@@ -1112,17 +1117,30 @@ async fn main() -> anyhow::Result<()> {
         core_suspensions,
         SignalMessage::AccountSuspended,
     ));
-    match std::env::var("REDIS_URL").ok().filter(|v| !v.is_empty()) {
-        Some(url) => suspension::spawn_subscriber(url, suspension.clone()),
-        None => error!(
-            "REDIS_URL is not set - the signalling sockets of a suspended account are NOT closed by its suspension"
-        ),
-    }
+    let redis_client = match std::env::var("REDIS_URL").ok().filter(|v| !v.is_empty()) {
+        Some(url) => {
+            suspension::spawn_subscriber(url.clone(), suspension.clone());
+            match redis::Client::open(url.as_str()) {
+                Ok(client) => Some(client),
+                Err(e) => {
+                    error!("REDIS_URL is not usable for the socket tickets: {e} - every ticket is refused");
+                    None
+                }
+            }
+        }
+        None => {
+            error!(
+                "REDIS_URL is not set - the signalling sockets of a suspended account are NOT closed by its suspension, and no socket ticket is redeemed"
+            );
+            None
+        }
+    };
 
     let state = Arc::new(AppState {
         rooms: DashMap::new(),
         p2p_rooms: DashMap::new(),
         access_keys,
+        redis: redis_client,
         call_room_secret,
         p2p_seat_grace: seat_grace_from(std::env::var("CALL_P2P_SEAT_GRACE_SEC").ok()),
         keepalive: keepalive_from(std::env::var("CALL_KEEPALIVE_MS").ok()),
@@ -1241,47 +1259,98 @@ async fn ws_handler(
         return *refusal;
     }
 
-    // Cookie is preferred (same-origin web); query param is the Tauri mobile fallback.
-    let token = extract_cookie_value(&headers, "canari_ws_token").or_else(|| {
-        params.token.as_deref().map(|t| {
-            info!(
-                "[ws] Using ?token= fallback (Tauri mobile), prefix={}…",
-                t.chars().take(8).collect::<String>()
-            );
-            t.to_string()
-        })
-    });
-
-    let Some(token) = token else {
-        return (StatusCode::UNAUTHORIZED, "Missing auth token").into_response();
-    };
-
-    match state
-        .access_keys
-        .decode_access(&token, access_token::now_secs())
+    // A ticket is read FIRST and ALONE; then the cookie (same-origin web). A `?token=` opens nothing.
+    let credential = socket_ticket::choose_credential(
+        params.ticket.as_deref(),
+        extract_cookie_value(&headers, "canari_ws_token"),
+    );
+    if credential.is_none() && params.token.is_some() {
+        warn!("[ws] upgrade refused: the ?token= query credential is no longer accepted");
+    }
+    let user_id = match authenticate_upgrade(
+        credential,
+        &state.access_keys,
+        state.redis.as_ref(),
+        access_token::now_secs(),
+    )
+    .await
     {
-        Ok(claims) => {
-            let user_id = claims.sub;
-            info!("Authenticated WebSocket upgrade for user {}", user_id);
-            ws.max_message_size(MAX_SIGNAL_MESSAGE_BYTES)
-                .max_frame_size(MAX_SIGNAL_MESSAGE_BYTES)
-                .on_upgrade(move |socket| handle_socket(socket, state, user_id))
+        Ok(user_id) => user_id,
+        Err(refusal) => return refusal,
+    };
+    info!("Authenticated WebSocket upgrade for user {}", user_id);
+    ws.max_message_size(MAX_SIGNAL_MESSAGE_BYTES)
+        .max_frame_size(MAX_SIGNAL_MESSAGE_BYTES)
+        .on_upgrade(move |socket| handle_socket(socket, state, user_id))
+}
+
+/// Decides who an upgrade is, from the credential it carries: a ticket is redeemed (once) against
+/// `ledger`, a token is verified as an ACCESS token. Counts the kind used (best effort, anonymous)
+/// when `ledger` is a Redis client. A refusal is the response to send: 401 for anything the client
+/// presented wrong, 503 when single use cannot be proven (the ledger is down or absent) so the
+/// client's ordinary backoff retries with a fresh ticket.
+async fn authenticate_upgrade<L: socket_ticket::TicketLedger + Counts>(
+    credential: Option<socket_ticket::SocketCredential>,
+    keys: &AccessKeys,
+    ledger: Option<&L>,
+    now: u64,
+) -> Result<String, axum::response::Response> {
+    use socket_ticket::{CredentialKind, SocketCredential, TicketRefusal};
+    let refuse = |status: StatusCode, text: &'static str| (status, text).into_response();
+    match credential {
+        None => Err(refuse(StatusCode::UNAUTHORIZED, "Missing auth token")),
+        Some(SocketCredential::Ticket(ticket)) => {
+            let Some(ledger) = ledger else {
+                error!("[call-ticket] no Redis: a ticket cannot be redeemed, upgrade refused");
+                return Err(refuse(StatusCode::SERVICE_UNAVAILABLE, "Try again"));
+            };
+            match socket_ticket::redeem(&ticket, keys, now, ledger).await {
+                Ok(user_id) => {
+                    ledger.count(CredentialKind::Ticket, now);
+                    Ok(user_id)
+                }
+                Err(TicketRefusal::LedgerDown) => {
+                    Err(refuse(StatusCode::SERVICE_UNAVAILABLE, "Try again"))
+                }
+                Err(_) => Err(refuse(StatusCode::UNAUTHORIZED, "Invalid token")),
+            }
         }
-        Err(TokenRejection::NotAnAccessToken(kind)) => {
-            warn!(
-                "WebSocket upgrade refused: a '{}' token is not an access token",
-                kind
-            );
-            (StatusCode::UNAUTHORIZED, "Invalid token").into_response()
-        }
-        Err(TokenRejection::LegacyWindowClosed) => {
-            warn!("WebSocket upgrade refused: an HS256 access token after the rolling window");
-            (StatusCode::UNAUTHORIZED, "Invalid token").into_response()
-        }
-        Err(TokenRejection::Invalid(e)) => {
-            warn!("WebSocket upgrade refused: token rejected ({:?})", e.kind());
-            (StatusCode::UNAUTHORIZED, "Invalid token").into_response()
-        }
+        Some(SocketCredential::Token(token, kind)) => match keys.decode_access(&token, now) {
+            Ok(claims) => {
+                if let Some(ledger) = ledger {
+                    ledger.count(kind, now);
+                }
+                Ok(claims.sub)
+            }
+            Err(TokenRejection::NotAnAccessToken(kind)) => {
+                warn!(
+                    "WebSocket upgrade refused: a '{}' token is not an access token",
+                    kind
+                );
+                Err(refuse(StatusCode::UNAUTHORIZED, "Invalid token"))
+            }
+            Err(TokenRejection::LegacyWindowClosed) => {
+                warn!("WebSocket upgrade refused: an HS256 access token after the rolling window");
+                Err(refuse(StatusCode::UNAUTHORIZED, "Invalid token"))
+            }
+            Err(TokenRejection::Invalid(e)) => {
+                warn!("WebSocket upgrade refused: token rejected ({:?})", e.kind());
+                Err(refuse(StatusCode::UNAUTHORIZED, "Invalid token"))
+            }
+        },
+    }
+}
+
+/// The best-effort, anonymous count of an upgrade by credential kind: a no-op in a test, a spawned
+/// Redis write in production, so it never delays or blocks the socket.
+trait Counts {
+    fn count(&self, kind: socket_ticket::CredentialKind, now: u64);
+}
+
+impl Counts for redis::Client {
+    fn count(&self, kind: socket_ticket::CredentialKind, now: u64) {
+        let client = self.clone();
+        tokio::spawn(async move { socket_ticket::count_credential(&client, kind, now).await });
     }
 }
 
@@ -3922,6 +3991,156 @@ mod tests {
     use super::*;
     use futures_util::StreamExt as _;
 
+    /// The upgrade decision with no Redis: a set for the ticket ledger, counts recorded in a vec.
+    #[derive(Default)]
+    struct MemLedger {
+        seen: std::sync::Mutex<std::collections::HashSet<String>>,
+        counted: std::sync::Mutex<Vec<socket_ticket::CredentialKind>>,
+        down: bool,
+    }
+
+    impl socket_ticket::TicketLedger for MemLedger {
+        async fn first_use(&self, jti: &str, _ttl: u64) -> Result<bool, String> {
+            if self.down {
+                return Err("down".into());
+            }
+            Ok(self.seen.lock().unwrap().insert(jti.to_string()))
+        }
+    }
+
+    impl Counts for MemLedger {
+        fn count(&self, kind: socket_ticket::CredentialKind, _now: u64) {
+            self.counted.lock().unwrap().push(kind);
+        }
+    }
+
+    const UPGRADE_NOW: u64 = 1_800_000_000;
+
+    fn hs256(body: serde_json::Value) -> String {
+        encode(
+            &Header::default(),
+            &body,
+            &EncodingKey::from_secret(b"test-secret").unwrap(),
+        )
+        .unwrap()
+    }
+
+    fn ticket_credential(jti: &str, sock: &str) -> Option<socket_ticket::SocketCredential> {
+        Some(socket_ticket::SocketCredential::Ticket(hs256(
+            serde_json::json!({
+                "sub": "alice", "exp": UPGRADE_NOW + 30, "type": "ws_ticket", "jti": jti, "sock": sock
+            }),
+        )))
+    }
+
+    async fn decide(
+        credential: Option<socket_ticket::SocketCredential>,
+        ledger: Option<&MemLedger>,
+    ) -> Result<String, StatusCode> {
+        authenticate_upgrade(
+            credential,
+            &AccessKeys::legacy_for_tests("test-secret"),
+            ledger,
+            UPGRADE_NOW,
+        )
+        .await
+        .map_err(|r| r.status())
+    }
+
+    #[tokio::test]
+    async fn a_call_ticket_opens_the_upgrade_once_and_is_counted() {
+        let ledger = MemLedger::default();
+        let c = || ticket_credential("j1", "call");
+        assert_eq!(decide(c(), Some(&ledger)).await.unwrap(), "alice");
+        assert_eq!(
+            decide(c(), Some(&ledger)).await.unwrap_err(),
+            StatusCode::UNAUTHORIZED,
+            "a replay is a 401"
+        );
+        assert_eq!(
+            *ledger.counted.lock().unwrap(),
+            vec![socket_ticket::CredentialKind::Ticket]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_chat_ticket_never_opens_the_call_socket() {
+        let ledger = MemLedger::default();
+        assert_eq!(
+            decide(ticket_credential("j2", "ws"), Some(&ledger))
+                .await
+                .unwrap_err(),
+            StatusCode::UNAUTHORIZED
+        );
+        assert!(
+            ledger.counted.lock().unwrap().is_empty(),
+            "a refused ticket is not counted"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_ticket_with_no_working_ledger_is_a_503_never_a_401() {
+        let down = MemLedger {
+            down: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            decide(ticket_credential("j3", "call"), Some(&down))
+                .await
+                .unwrap_err(),
+            StatusCode::SERVICE_UNAVAILABLE
+        );
+        assert_eq!(
+            decide(ticket_credential("j3", "call"), None)
+                .await
+                .unwrap_err(),
+            StatusCode::SERVICE_UNAVAILABLE
+        );
+    }
+
+    #[tokio::test]
+    async fn a_bad_ticket_never_falls_through_to_the_token_beside_it() {
+        let ledger = MemLedger::default();
+        let credential = socket_ticket::choose_credential(Some("garbage"), None);
+        assert_eq!(
+            decide(credential, Some(&ledger)).await.unwrap_err(),
+            StatusCode::UNAUTHORIZED
+        );
+        assert!(ledger.counted.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_cookie_token_opens_the_upgrade_and_an_access_ticket_in_the_token_slot_does_not() {
+        let ledger = MemLedger::default();
+        let access = hs256(serde_json::json!({ "sub": "alice", "exp": UPGRADE_NOW + 600 }));
+        let ok = Some(socket_ticket::SocketCredential::Token(
+            access,
+            socket_ticket::CredentialKind::Cookie,
+        ));
+        assert_eq!(decide(ok, Some(&ledger)).await.unwrap(), "alice");
+        assert_eq!(
+            *ledger.counted.lock().unwrap(),
+            vec![socket_ticket::CredentialKind::Cookie]
+        );
+        // A ticket lifted from a URL and replayed as `?token=` is no access token.
+        let ticket_as_token = match ticket_credential("j4", "call") {
+            Some(socket_ticket::SocketCredential::Ticket(t)) => Some(
+                socket_ticket::SocketCredential::Token(t, socket_ticket::CredentialKind::Cookie),
+            ),
+            _ => unreachable!(),
+        };
+        assert_eq!(
+            decide(ticket_as_token, Some(&ledger)).await.unwrap_err(),
+            StatusCode::UNAUTHORIZED
+        );
+        assert_eq!(
+            decide(None, Some(&ledger)).await.unwrap_err(),
+            StatusCode::UNAUTHORIZED
+        );
+        // Neither refusal above (a ticket in the token slot, no credential) was counted.
+        assert_eq!(ledger.counted.lock().unwrap().len(), 1);
+    }
+
     /// An empty room, as a first SFU Join creates it.
     fn sfu_room() -> Arc<Room> {
         Arc::new(Room {
@@ -4147,6 +4366,7 @@ mod tests {
             rooms: DashMap::new(),
             p2p_rooms: DashMap::new(),
             access_keys: AccessKeys::legacy_for_tests("test-secret"),
+            redis: None,
             call_room_secret: "secret".to_string(),
             p2p_seat_grace: DEFAULT_P2P_SEAT_GRACE,
             keepalive: std::time::Duration::from_secs(10),
@@ -4542,11 +4762,15 @@ mod tests {
     /// A state with a legacy-window key set (secret `jwt-secret`) and the given suspension, serving `/ws` on a free port.
     async fn serve_calls(
         suspension: Arc<suspension::Suspension<SignalMessage>>,
-    ) -> (Arc<AppState>, impl Fn(&str) -> String) {
+    ) -> (
+        Arc<AppState>,
+        impl Fn(&str) -> tokio_tungstenite::tungstenite::handshake::client::Request,
+    ) {
         let state = Arc::new(AppState {
             rooms: DashMap::new(),
             p2p_rooms: DashMap::new(),
             access_keys: AccessKeys::legacy_for_tests("jwt-secret"),
+            redis: None,
             call_room_secret: "secret".to_string(),
             p2p_seat_grace: DEFAULT_P2P_SEAT_GRACE,
             keepalive: std::time::Duration::from_secs(30),
@@ -4570,7 +4794,14 @@ mod tests {
                 &EncodingKey::from_secret(b"jwt-secret").unwrap(),
             )
             .unwrap();
-            format!("ws://{addr}/ws?token={token}")
+            // The cookie is the credential (a `?token=` is refused since 2026-12-31).
+            use tokio_tungstenite::tungstenite::client::IntoClientRequest as _;
+            let mut request = format!("ws://{addr}/ws").into_client_request().unwrap();
+            request.headers_mut().insert(
+                "cookie",
+                format!("canari_ws_token={token}").parse().unwrap(),
+            );
+            request
         })
     }
 

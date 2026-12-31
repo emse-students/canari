@@ -1,19 +1,26 @@
-## P2 - Social spaces: audience, governance, community locks and moderation journal
+## P2 - Social spaces: audience, governance and community locks
 
 target: 1.12.6
 
 _Consolidated by chantier (owner decision, 14 December 2026): each section below is a former entry of this area, its substance unchanged. Readings that carry the `Reading owed - ` title stay separate entries._
 
-**Narrowed 2026-12-25.** Built and removed from this entry: the institution staff-by-campus door of the
+**Narrowed 2026-12-27.** Built and removed from this entry: the institution staff-by-campus door of the
 association-level surfaces ([institution-reach](../institution-reach.md#an-institution-as-a-whole-opens-to-the-staff-of-its-campuses-owner-2026-11-19-built-2026-12-25)),
 the `MANAGE_ASSO` comment (E3), the community-autonomy wording
 ([decision](../decisions/2026-12-24/communities-are-autonomous.md)), the platform-admin elevation
 ([decision](../decisions/2026-12-24/a-platform-admin-acts-in-an-association-only-once-seated.md)), the homonym rule and
-label ([homonyms](../association-homonyms.md)) and association creation requests
-([requests](../association-creation-requests.md)). The campus and formation settings are in flight in #5330 (WP-D1b).
-**Left, decided, each owner's-yes or held-migration work:** the community journal below; of the reform
-([reform](../spaces-and-audiences-reform.md)) WP-E (events per
-slice, held migration) and WP-R5's `openedAt` drop. The community journal is decided down to its readers and retention ([decision](../decisions/2026-12-25/community-moderation-journal-readers-and-retention.md)): migration 251, held, buildable as written there.
+label ([homonyms](../association-homonyms.md)), association creation requests
+([requests](../association-creation-requests.md)) and the community moderation journal, migration 257
+([journal](../community-moderation-journal.md)). The campus and formation settings are in flight in #5330 (WP-D1b).
+**Built 2026-12-27 and removed:** "Seen up to", one server-side date per account (migration 258, [posts](../frontend/modules/posts.md), register C5).
+**Built 2026-12-28 (draft, migration 261 held):** WP-E, events validated per space slice ([reform 4.4](../event-slice-validation.md#44-as-built-wp-e-2026-12-28)); **the web view of one line per slice built 2026-12-29**. **Built 2026-12-28:** WP-R5's `openedAt` stage one (the column is unmapped from the entity, the admin view and the
+client type; every pair has existed since D17, and the "OPEN spaces" wording left the comments), and the audit of the
+owner's decisions of 2026-12-24 against the tree: campuses and formations are platform settings (#5330), communities
+have no link with associations (the wording is gone, [decision](../decisions/2026-12-24/communities-are-autonomous.md)),
+the homonym rule and label, the elevation rule with the Lydia exception, and BDE rights bounded to the spaces it governs
+(WP-D2, WP-R4) are all built and pinned by tests.
+**Built 2026-12-31:** the party notices of the causes beyond a date move and a partner joining (one key, `event_pending_spaces`, floor 1.12.6, [event-slice-validation](../event-slice-validation.md#44-as-built-wp-e-2026-12-28)); **WP-I is built** (two columns per item, migrations 162 and 165, [institution-reach](../institution-reach.md#an-institutions-reach-per-calendar-event)), not the two tables the reform first drew.
+**Left, blocked:** the **stage two of the `openedAt` drop** (a held `ALTER TABLE spaces DROP COLUMN "openedAt"`). Blocked until the stable carrying stage one (1.12.5) is in production: `migration-drop-column.test.mjs` reads the entity at the `prod-released` tag (still `v1.12.4`, which maps the column) and fails any drop of a column that image still maps, so the file cannot go green before the tag moves. Then build it as migration 268+ with its `canari:hold-for-owner` header (model: 264). **Reading owed, prose, on the first pre-release carrying it:** edit the audience of a validated event reaching two governors' spaces and read the organiser's new "audience changed" row (`event_pending_spaces`) on the Mi 9T; plus the readings of the sections below.
 
 ### CanaReels sent to community salons (RC-8): the salon send path and the salon rows of "Envoyer à..."
 
@@ -40,17 +47,6 @@ which the reel sheet did not list and a salon's camera could not film until the 
 **Built (2026-12-24, [section 23](../frontend/modules/reels-in-chat.md#23-what-the-salon-package-rc-8-built-2026-12-24)):** the client salon send of a reel (a salon attachment, its raw take encoded once, uploaded as `chat-reel`, the file declared on the post), the salon rows of the sheet where the member may post, the salon's own camera, and the download question settled (any signed-in account may fetch the opaque blob, accepted and pinned by a spec).
 
 **Reading owed, on the first pre-release carrying it (Mi 9T and dev web; prose, not a stable gate):** a salon target, and a salon moderator's purge - the steps are the last paragraph of section 23. Left after it: one file shared between the salons, the DMs and the feed of a single press (a salon uploads its own today).
-
-### P2 - a community's own moderation leaves no trace its co-moderators can read
-
-
-_2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and the P1 entries only (owner, 2026-12-10)._
-
-_2026-12-09: moved to 1.10.1 (was 1.9.2; 1.10.0 holds in-flight work only)._
-
-**Decided by the owner, 2026-12-06; readers (current moderators only) and retention (90 days) 2026-12-25, [decision](../decisions/2026-12-25/community-moderation-journal-readers-and-retention.md)** ([open-questions](../open-questions.md#is-a-communitys-own-moderation-journaled---decided-owner-2026-12-06)): yes, a journal per community that its co-moderators read (decision 13 of [moderation-authority](../moderation-authority.md#the-journal-and-the-notice)).
-
-Build: a community's nickname clears and message removals are journaled, for the community's own moderators to read, which needs a place kind the journal does not have (a community) and a fourth peer set (its moderators). Sits beside [the peers' journal](../moderation-and-blocking.md#the-moderation-journal-decision-13). A migration, so held for the owner's approval line unless the lead's delegation covers it.
 
 ### P2 - A post's pictures and videos: the layout from one to many, designed (owner, 2026-11-15)
 
@@ -131,37 +127,3 @@ a list collects through a delegation its receiver accepted, built in
 WP-E and WP-R5, and the owner's decisions (no question left open) - is
 [spaces-and-audiences-reform](../spaces-and-audiences-reform.md). Once it merges every WP is built;
 each migration waits for the owner's hand-merge.
-
-### P3 - "Seen up to": one server-side date per account, for the "Nouveau" badge and a real "unseen" first in Pour toi (owner, 2026-11-10, after 1.6.9)
-
-
-_2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and the P1 entries only (owner, 2026-12-10)._
-
-_2026-12-09: moved to 1.10.1 (was 1.10.0; 1.10.0 holds in-flight work only)._
-
-**Decided by the owner on 2026-11-10 (decision B of the 1.6.9 feed tabs). To build AFTER the
-`1.6.9` stable; not built.**
-
-**What exists.** The "Nouveau" corner badge of the feed is drawn from ONE per-device instant: the
-localStorage key `LAST_SEEN_KEY` (`posts_last_seen_ts`) in `frontend/src/routes/posts/+page.svelte`,
-moved forward by an `IntersectionObserver` as posts scroll into view (`lastSeenTs`, `isNew`). Two
-devices of one account disagree, a reinstall forgets it, and the server knows nothing of it - which
-is why Pour toi's first band is "a followed post under 48 h" and not "a followed post not yet seen"
-([posts](../frontend/modules/posts.md#the-owners-decisions-of-2026-11-10), decision 11).
-
-**What is decided.** ONE date per account on the server - "seen up to" - never a per-post history:
-
-- the client advances it (never backwards) as it does `posts_last_seen_ts` today, and reads it at
-  start, so the badge agrees across the account's devices;
-- Pour toi's first band then becomes "a followed post placed after the reader's seen-up-to date",
-  the date read once per ranking and kept in the snapshot, like `asOf` (`for-you-feed.ts`).
-
-**What the build owes:**
-
-- the column or table (a migration), its write endpoint (monotone: a value below the stored one is
-  ignored, so two devices cannot move it back), and its read with the feed's first page;
-- **one line in the GDPR register** ([register-of-processing](../compliance/register-of-processing.md),
-  row C5: the date a reader last scrolled their feed, kept until the account is erased) and the
-  matching sentence of the privacy policy - both, in the same pull request;
-- the badge read from it on every device, `posts_last_seen_ts` kept only as the offline copy;
-- tests: the monotone write on PostgreSQL, the band computed from the date, two devices converging.

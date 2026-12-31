@@ -1,4 +1,4 @@
-import { guardedStorage, guardedStorageRead } from '$lib/utils/browserStorage';
+import { guardedStorage } from '$lib/utils/browserStorage';
 import { Log } from '$lib/utils/Log';
 import {
   buildAppVersionCheckResult,
@@ -8,7 +8,6 @@ import {
   serverVersionInfoToWire,
   type AppVersionCheckResult,
   type CallsMode,
-  type GroupCallsMode,
   type LivesMode,
   type MailMode,
 } from '$lib/utils/appVersion';
@@ -138,16 +137,6 @@ export function serverCallsMode(): CallsMode {
 }
 
 /**
- * The server's group calls switch as the last `/api/version` answer gave it, `off` before any
- * answer. Reactive like {@link serverCallsMode}. A group conversation shows a call control only when
- * this reads `mesh` AND {@link serverCallsMode} is not `off`: the server refuses a group `initiate`
- * otherwise (403 `GROUP_CALLS_DISABLED`), so the client hides what would be refused.
- */
-export function serverGroupCallsMode(): GroupCallsMode {
-  return lastCheck?.groupCallsMode ?? 'off';
-}
-
-/**
  * The server's kill switch for lives as the last `/api/version` answer gave it, `off` before any
  * answer. Reactive like {@link serverCallsMode}, so the live card and the composer's Live chip hide
  * on the refresh that closes lives. Read through `utils/livesAvailability.ts`, which joins it to
@@ -219,25 +208,10 @@ export function serverRetention(): ServedRetention | null {
 }
 
 /**
- * Whether this estate's gateway takes presence ids in a POST body, as the last `/api/version` answer
- * said - or `null` when no server has ever answered this session, which is "not known", never "no".
- * Read by `presenceStore.ts`, which asks nothing until it is known rather than guessing a route.
- *
- * THE CACHED ANSWER COUNTS. {@link lastCheck} is adopted from the cache only for a BLOCKING verdict
- * (offline, or a probe that failed its whole ladder), so a healthy cache plus one failed probe leaves
- * it `null` - and presence would go dark until the next focus. The cache is the same server's answer,
- * stored by this module, so it is read here whenever no live answer is held.
- */
-export function serverPresencePost(): boolean | null {
-  if (lastCheck && lastCheck.serverVersion !== null) return lastCheck.presencePost;
-  return loadCachedServerInfo()?.presencePost ?? null;
-}
-
-/**
  * Whether this estate serves the background publish queue, as the last `/api/version` answer said -
  * or `null` when no server has ever answered, which is "not known", never "no". Read by
  * `publishQueue.svelte.ts`, which sends nothing until it is `true`. The cached answer counts, for
- * the reason {@link serverPresencePost} gives.
+ * the same reason: the cached answer is the same server's.
  */
 export function serverPublishQueue(): boolean | null {
   if (lastCheck && lastCheck.serverVersion !== null) return lastCheck.publishQueue;

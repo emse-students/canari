@@ -1,6 +1,9 @@
 ## P2 - Reading owed - Android: the kept admission ends admitted, and a clean 3-push herd
 
-target: 1.12.4
+target: 1.12.6
+deferred: 2026-12-27 waits-on-entry:mls-background-admission-of-a-stranded-new-device.md: the admission end cannot be shown before the stale-base slice lands.
+
+_2026-12-27: moved to `1.12.6` by the lead: the admission end of the reading waits on the stale-base slice, which targets 1.12.6 (mls-background-admission-of-a-stranded-new-device.md). Not a regression._
 
 Kept/replayed half PASSED on 2026-12-23 (evidence in [chat-delivery-mls-background-welcome.md](../services/chat-delivery-mls-background-welcome.md#a-request-that-could-not-run-is-kept-never-dropped-2026-12-19)); the admission end waits on the stale-base slice ([entry](mls-background-admission-of-a-stranded-new-device.md)); not a regression.
 
@@ -9,6 +12,8 @@ _2026-12-21: retargeted from `1.12.1` by the lead (not a regression: the mechani
 _2026-12-23: deferred again, to `1.12.3`, by the lead: the rig still has no per-device proxy ([decision](../decisions/2026-12-23/stable-1-12-2-deferred-readings.md)). Not a regression._
 _2026-12-23 (later): the rig gate exists (`tools/cross-client-harness/devfault.mjs`; the per-device proxy was measured NOT to hold the native path). Read in part on the Mi 9T: cold and warm kept-lines PASS, the admission itself is not shown (every replay refused `epoch_mismatch`, the stale-base slice, with or without a fault), the herd check is inconclusive. Evidence in [the mechanism page](../services/chat-delivery-mls-background-welcome.md). What is left: the admission end of (1) and (2), and a clean 3-push herd, both after the stale-base slice._
 _2026-12-25: moved to `1.12.4`, the earliest tier, by the review of #5366: this file was not titled as a reading, so the readings gate (`plan.mjs --owed`) did not see it and its `1.12.5` went unchecked. Not a regression._
+
+_2026-12-27: the three verdicts are judged from a saved logcat by `tools/cross-client-harness/keptadmission.mjs` (`cold`, `warm`, `herd --held N`; the admission itself comes from the server's rows, `--admitted yes|no`). The lead's run is `devfault.mjs on --on-log`, the mint, `devfault.mjs off`, `adb logcat -d -v threadtime`, then the verdict command._
 
 reading-bucket: D
 reading-when: next-alpha

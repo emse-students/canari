@@ -1,0 +1,9 @@
+{
+  "note": "A throwaway ES256 CALL-socket ticket, as core-service signSocketTicket writes it for sock \"call\" (no dev). The private key was discarded; the vector only proves the wire shape call-service redeems.",
+  "algorithm": "ES256",
+  "publicKeySpkiDerBase64": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEK+NxrRHFpLTgUVt7rFKKv1U4ZW+CWkzx4LDFlOV+mUz3/8VtF2uNe0wagP0Vdg4PJHRM3wlLbZjcx7xZ4FgArQ==",
+  "subject": "user-1",
+  "jti": "jti-call-contract-1",
+  "expiresAt": 4102444800,
+  "ticket": "eyJhbGciOiJFUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1c2VyLTEiLCJ0eXBlIjoid3NfdGlja2V0IiwianRpIjoianRpLWNhbGwtY29udHJhY3QtMSIsInNvY2siOiJjYWxsIiwiaWF0Ijo0MTAyNDQ0NzcwLCJleHAiOjQxMDI0NDQ4MDB9.WtXwdbzHQaOap83F1-M_zGmdpLk5Mv41WoGvrgXy8_JwLHpAK0Cp-x--VvPFj48mpl6y4TJrIvxpSXnh44oglw"
+}
