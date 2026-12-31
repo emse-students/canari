@@ -399,6 +399,27 @@ export class MlsCheckpointNotWrittenError extends Error {
   }
 }
 
+/**
+ * A native checkpoint REFUSED by the write's compare-and-swap (`MLS_STATE_STALE` of `state.rs`,
+ * `write_foreground_checkpoint_held`): another writer of `mls.bin` (a background engine) replaced the
+ * file since this process's live manager last read or wrote it, so NOTHING was written and what the
+ * checkpoint carried (a mint's bundles) was taken back natively.
+ *
+ * A TYPE OF ITS OWN, CLASSIFIED AT THE THROW, because its answer differs from every other failed
+ * write: sending the same checkpoint again is refused again, and the way out is to RE-READ the file
+ * (`TauriMlsService.rereadAfterStaleRefusal`, the resume reload, which grades it against the live
+ * manager and adopts its generation). The persister keeps the state dirty and stays quiet: the
+ * native side said it at ERROR where it was decided, and the re-read says what it found.
+ */
+export class MlsStateStaleError extends Error {
+  constructor(readonly cause: unknown) {
+    super(
+      `the MLS checkpoint was refused: mls.bin was replaced by another writer since this state read it - nothing was written: ${String(cause).slice(0, 200)}`
+    );
+    this.name = 'MlsStateStaleError';
+  }
+}
+
 /** A checkpoint refused because the MLS state is handed off: owed after the return, never a failure to report. */
 export function isCheckpointDeferredByHandOff(e: unknown): boolean {
   return e instanceof MlsCheckpointNotWrittenError && e.step === 'handed-off';
@@ -410,7 +431,11 @@ export function isCheckpointDeferredByHandOff(e: unknown): boolean {
  * be stored ({@link MlsCheckpointNotWrittenError}). Anything else is ambiguous.
  */
 export function checkpointWroteNothing(e: unknown): boolean {
-  return e instanceof MlsStateWriteRefusedError || e instanceof MlsCheckpointNotWrittenError;
+  return (
+    e instanceof MlsStateWriteRefusedError ||
+    e instanceof MlsCheckpointNotWrittenError ||
+    e instanceof MlsStateStaleError
+  );
 }
 
 /**

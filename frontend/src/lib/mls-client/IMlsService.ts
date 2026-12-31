@@ -726,6 +726,17 @@ export function isMlsStateNotWritten(error: unknown): boolean {
 }
 
 /**
+ * True when a native checkpoint was REFUSED by the write's compare-and-swap: `mls.bin` was replaced by
+ * another writer since the live manager last read or wrote it, so nothing was written and a mint's
+ * bundles were taken back (`MLS_STATE_STALE` of `state.rs`, read as a code like
+ * {@link isMlsManagerAbsent}, never the sentence after it). The answer is to re-read the file
+ * ({@link IMlsService.reloadStateFromDisk}), never to send the same write again.
+ */
+export function isMlsStateStale(error: unknown): boolean {
+  return isNativeRefusalWithCode(error, 'MLS_STATE_STALE');
+}
+
+/**
  * Thrown by {@link IMlsService.reloadStateFromDisk} when a resume finds no native MLS session under a
  * signed-in session. The loss is already reported (`reportMlsSessionLost`, which ends the session on
  * this device and reopens it at the PIN gate); the type tells the resume sequence to stop rather than
