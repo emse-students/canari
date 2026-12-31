@@ -45,6 +45,16 @@ export const NEUTRAL_PUSH_TITLE = 'Canari';
 export type PushOutcome = { sent: number; failed: number } | null;
 
 /**
+ * The `type` a content-keyed push carries when its caller names none. The device routes a push by
+ * `type` (Android `routePush`, the envelope allowlist `WakeAnswer.ENVELOPE_TYPES`), and the
+ * `contentKey` of a content push is composed by the `social` branch. The neutral referent activity
+ * and the MiGallery new-photos notice named no type, so their envelope wake was fetched and refused
+ * on the phone as `push-without-type` (owner log, 2026-12-31). Decided at this one seam so no
+ * future sender can forget it.
+ */
+export const PUSH_CONTENT_DEFAULT_TYPE = 'social';
+
+/**
  * Fire-and-forget FCM dispatcher.
  * Calls the chat-delivery-service internal endpoint so that Firebase Admin SDK
  * is only initialised in one place (chat-delivery-service).
@@ -108,6 +118,9 @@ export class PushService {
       content.fullPush?.title ?? NEUTRAL_PUSH_TITLE,
       content.fullPush?.body ?? '',
       {
+        // THE KIND, written once here (see PUSH_CONTENT_DEFAULT_TYPE): a content-keyed push with no
+        // `type` is read by no router on the device. A caller's own `type` (form_reminder) wins.
+        type: PUSH_CONTENT_DEFAULT_TYPE,
         // The tap target, written once here: iOS opens only what the payload names (see push-target).
         deepLink: socialDeepLink(data),
         ...data,
