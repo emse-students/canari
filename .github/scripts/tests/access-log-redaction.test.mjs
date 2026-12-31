@@ -31,11 +31,10 @@
  * - THE AUTH SUBREQUEST'S ERROR LOG is at `crit` too (review of #4323): an error in
  *   `/internal/auth/verify` is logged with the client's raw request line, so it would carry every
  *   authenticated route's query.
- * - THE ERROR LOG MUST NOT RECORD A WEBSOCKET REQUEST LINE: the access log's redaction does not
- *   reach it, and it prints the raw request line - query included - for an error on the request
- *   (an upstream reset of an upgraded connection is one). So every location that upgrades a
- *   connection declares its own `error_log` at `crit` or above, which records none of those - and
- *   so does the calendar feed, polled with a bearer subscription token in its query.
+ * - THE SOCKET LOCATIONS' ERROR LOG (2026-12-31): `/api/ws` keeps `crit` (its query can still carry a
+ *   CanaQuiz guest pass); `/api/mail/relay` and `/api/call`, which carry a single-use ticket only, run at
+ *   the server default. The calendar feed, polled with a bearer subscription token in its query, keeps
+ *   its own `error_log` at `crit` or above.
  *
  * Every rule has a case that must be redacted and a near-miss that must stay readable.
  *
@@ -442,9 +441,12 @@ if (serverAt === -1 || accessAt < serverAt || accessAt > firstLocation) {
   fail('the access_log is not declared in the server block before its locations');
 }
 
-// THE WEBSOCKET LOCATIONS' ERROR LOG. A location upgrades a connection when it forwards the
-// `Upgrade` header; its block runs to the next location (none of them nests one).
+// THE WEBSOCKET LOCATIONS' ERROR LOG (2026-12-31). The `?token=` account credential is refused, so
+// `/api/mail/relay` and `/api/call` carry a single-use 30 s ticket only and run at the server default
+// level. `/api/ws` STILL carries a CanaQuiz guest pass (a 12 h bearer) in `?token=`, and the error log
+// prints the raw request line of an upstream reset, so it keeps its own `crit` or above.
 const LOUD_ENOUGH_LEVEL = /^error_log\s+\S+\s+(crit|alert|emerg)\s*;$/;
+const MUST_BE_LOUD = new Set(['/api/ws']);
 const upgrading = [];
 for (let i = 0; i < lines.length; i++) {
   const path = lines[i].match(/^location\s+(?:[=~^*]+\s+)?(\S+)\s*\{$/)?.[1];
@@ -455,15 +457,21 @@ for (let i = 0; i < lines.length; i++) {
   if (!block.some((l) => /^proxy_set_header\s+Upgrade\s+\$http_upgrade\s*;$/.test(l))) continue;
   upgrading.push(path);
   const errorLogs = block.filter((l) => /^error_log\s/.test(l));
-  if (errorLogs.length !== 1 || !LOUD_ENOUGH_LEVEL.test(errorLogs[0])) {
+  if (MUST_BE_LOUD.has(path)) {
+    if (errorLogs.length !== 1 || !LOUD_ENOUGH_LEVEL.test(errorLogs[0])) {
+      fail(
+        `location ${path} upgrades a connection that can carry a guest pass in its query but does not set ` +
+          `its own error_log at crit or above (found: ${errorLogs.join(' | ') || 'none'})`
+      );
+    }
+  } else if (errorLogs.length !== 0) {
     fail(
-      `location ${path} upgrades a connection but does not set its own error_log at crit or above ` +
-        `(found: ${errorLogs.join(' | ') || 'none'}) - the error log would record its request line`
+      `location ${path} sets its own error_log (${errorLogs.join(' | ')}) - it carries a single-use ` +
+        `ticket only, the server default level applies`
     );
   }
 }
-// Not vacuous: the two sockets that carry a credential in their query are both found.
-for (const path of ['/api/ws', '/api/call']) {
+for (const path of ['/api/ws', '/api/call', '/api/mail/relay']) {
   if (!upgrading.includes(path)) {
     fail(`no upgrading location ${path} was found - the check above saw nothing`);
   }

@@ -282,10 +282,9 @@ pub(crate) fn admit_origin(state: &AppState, headers: &HeaderMap) -> Result<(), 
 
 /// Axum handler for `GET /api/ws`.
 ///
-/// Validates the JWT from the `canari_ws_token` cookie.
-/// Falls back to the `?token=` query parameter for Tauri Android/mobile where
-/// the native WebSocket plugin cannot forward WebView cookies.
-/// Returns `401 Unauthorized` if no valid token is found, and `403 Forbidden` before that when the
+/// Validates the JWT from the `canari_ws_token` cookie, or redeems a single-use socket credential.
+/// A `?token=` query is refused since 2026-12-31.
+/// Returns `401 Unauthorized` if no valid credential is found, and `403 Forbidden` before that when the
 /// request names an `Origin` that is not an allowed one.
 pub async fn ws_handler(
     ws: WebSocketUpgrade,
@@ -303,12 +302,9 @@ pub async fn ws_handler(
     // ticket is a 401 and never a reason to try the token beside it. A client that minted one sends it
     // INSTEAD of the access token, so the account's token is in no URL (`crate::socket_ticket`). A
     // refused ticket is a 401 the client answers by minting a new one; an unreachable ledger is a 503.
-    let credential = crate::socket_ticket::choose_credential(
-        params.ticket.as_deref(),
-        socket_cookie(&headers),
-        params.token.as_deref(),
-    );
-    let (token, kind) = match credential {
+    let credential =
+        crate::socket_ticket::choose_credential(params.ticket.as_deref(), socket_cookie(&headers));
+    let (token, kind, from_query) = match credential {
         Some(crate::socket_ticket::SocketCredential::Ticket(ticket)) => {
             let device = params.device_id.clone().unwrap_or_default();
             return match crate::socket_ticket::redeem(
@@ -335,10 +331,24 @@ pub async fn ws_handler(
                 Err(_) => (StatusCode::UNAUTHORIZED, "Invalid parameters").into_response(),
             };
         }
-        Some(crate::socket_ticket::SocketCredential::Token(token, kind)) => (token, kind),
-        None => return (StatusCode::UNAUTHORIZED, "Missing auth token").into_response(),
+        Some(crate::socket_ticket::SocketCredential::Token(token, kind)) => (token, kind, false),
+        // A `?token=` opens ONLY a CanaQuiz guest pass (receive-only, a derived key, no account: a guest
+        // has no cookie and no ticket mint). An ACCOUNT's access token in the query is refused since
+        // 2026-12-31 (legacy-compatibility), below.
+        None => match params.token.clone() {
+            Some(token) => (
+                token,
+                crate::socket_ticket::CredentialKind::GuestQuery,
+                true,
+            ),
+            None => return (StatusCode::UNAUTHORIZED, "Missing auth token").into_response(),
+        },
     };
-    tracing::debug!("[ws] upgrade credential: {}", kind.label());
+    tracing::debug!(
+        "[ws] upgrade credential: {}{}",
+        kind.label(),
+        if from_query { " (query)" } else { "" }
+    );
 
     match decode_socket_claims(
         &token,
@@ -346,7 +356,22 @@ pub async fn ws_handler(
         state.guest_secret.as_bytes(),
         crate::access_token::now_secs(),
     ) {
-        Ok(SocketIdentity::Guest(claims)) => guest_upgrade(ws, state, claims.sub, &params),
+        Ok(SocketIdentity::Guest(claims)) => {
+            if from_query {
+                count_credential_of(
+                    &state,
+                    crate::socket_ticket::AUDIENCE_WS,
+                    crate::socket_ticket::CredentialKind::GuestQuery,
+                );
+            }
+            guest_upgrade(ws, state, claims.sub, &params)
+        }
+        Ok(SocketIdentity::Member(_)) if from_query => {
+            tracing::warn!(
+                "[ws] upgrade refused: an account access token in the ?token= query is no longer accepted"
+            );
+            (StatusCode::UNAUTHORIZED, "Invalid parameters").into_response()
+        }
         Ok(SocketIdentity::Member(claims)) => {
             member_upgrade(ws, state, headers, params, claims.sub)
         }
@@ -1400,7 +1425,7 @@ mod tests {
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         move |user: &str, device: &str| {
             format!(
-                "ws://{addr}/api/ws?token={}&device_id={device}",
+                "ws://{addr}/api/ws?ct={}&device_id={device}",
                 token_of(user)
             )
         }
@@ -1411,12 +1436,10 @@ mod tests {
         origin: Option<&str>,
         listed: crate::origin::UpgradeOrigins,
     ) -> Result<StatusCode, StatusCode> {
-        use tokio_tungstenite::tungstenite::client::IntoClientRequest;
-
         let mut state = state();
         state.upgrade_origins = listed;
         let url = serve(Arc::new(state)).await;
-        let mut request = url("user-1", "device-1").into_client_request().unwrap();
+        let mut request = crate::socket_ticket::cookie_request(&url("user-1", "device-1"));
         if let Some(origin) = origin {
             request
                 .headers_mut()
@@ -1431,6 +1454,46 @@ mod tests {
 
     fn app_only() -> crate::origin::UpgradeOrigins {
         crate::origin::UpgradeOrigins::parse("https://app.example,tauri://localhost")
+    }
+
+    /// THE `?token=` REFUSAL (2026-12-31): a valid access token in the query alone is a 401, while the
+    /// same token in the cookie opens the socket. Fails if the query arm of the chooser comes back.
+    #[tokio::test]
+    async fn a_query_token_alone_opens_nothing_while_the_cookie_opens() {
+        use tokio_tungstenite::tungstenite::Error as WsError;
+
+        let (_logs, captured) = crate::socket_ticket::capture_logs();
+        let url = serve(Arc::new(state())).await;
+        let query_url = url("user-1", "device-1").replace("?ct=", "?token=");
+        match tokio_tungstenite::connect_async(query_url.clone()).await {
+            Err(WsError::Http(answer)) => assert_eq!(answer.status().as_u16(), 401),
+            other => panic!("a ?token= must be a 401, got {:?}", other.map(|_| ())),
+        }
+        // The refusal is SAID: one WARN naming the account token in the query, never its value.
+        let said = String::from_utf8(captured.lock().unwrap().clone()).unwrap();
+        assert!(
+            said.contains("an account access token in the ?token= query is no longer accepted"),
+            "no refusal line: {said}"
+        );
+        assert!(
+            !said.contains(
+                query_url
+                    .split("token=")
+                    .nth(1)
+                    .unwrap()
+                    .split('&')
+                    .next()
+                    .unwrap()
+            )
+        );
+        // A CanaQuiz guest pass in the same query still opens, beside the refused account token.
+        let guest = url_with(&query_url, "qg:player-9", "quiz_guest", "d1");
+        assert!(tokio_tungstenite::connect_async(guest).await.is_ok());
+        assert!(
+            crate::socket_ticket::connect_with_cookie(&url("user-1", "device-1"))
+                .await
+                .is_ok()
+        );
     }
 
     #[tokio::test]
@@ -1502,12 +1565,12 @@ mod tests {
         let state = Arc::new(state);
         let url = serve(state.clone()).await;
 
-        let (_held, answer) = tokio_tungstenite::connect_async(url("user-1", "device-1"))
+        let (_held, answer) = crate::socket_ticket::connect_with_cookie(&url("user-1", "device-1"))
             .await
             .expect("the first socket of the account opens");
         assert_eq!(answer.status(), StatusCode::SWITCHING_PROTOCOLS);
 
-        let refused = tokio_tungstenite::connect_async(url("user-1", "device-2")).await;
+        let refused = crate::socket_ticket::connect_with_cookie(&url("user-1", "device-2")).await;
 
         match refused {
             Err(WsError::Http(answer)) => {
@@ -1524,7 +1587,7 @@ mod tests {
         );
 
         // Another account is not refused by the first one's limit.
-        tokio_tungstenite::connect_async(url("user-2", "device-1"))
+        crate::socket_ticket::connect_with_cookie(&url("user-2", "device-1"))
             .await
             .expect("another account still opens a socket");
     }
@@ -1581,7 +1644,9 @@ mod tests {
         )
         .unwrap();
         let root = base.split('?').next().unwrap();
-        format!("{root}?token={token}&device_id={device}")
+        // A guest pass is the one credential still read from the query (a guest has no cookie).
+        let key = if kind == "quiz_guest" { "token" } else { "ct" };
+        format!("{root}?{key}={token}&device_id={device}")
     }
 
     /// A guest game token opens the receive-only socket: frames routed to its `qg:` subject reach
@@ -1593,10 +1658,14 @@ mod tests {
 
         let state = Arc::new(state());
         let base = serve(state.clone()).await("x", "x");
-        let (mut socket, answer) =
-            tokio_tungstenite::connect_async(url_with(&base, "qg:player-1", "quiz_guest", "d1"))
-                .await
-                .expect("a guest pass opens the game socket");
+        let (mut socket, answer) = crate::socket_ticket::connect_with_cookie(&url_with(
+            &base,
+            "qg:player-1",
+            "quiz_guest",
+            "d1",
+        ))
+        .await
+        .expect("a guest pass opens the game socket");
         assert_eq!(answer.status(), StatusCode::SWITCHING_PROTOCOLS);
 
         let sender = {
@@ -1628,10 +1697,14 @@ mod tests {
 
         let state = Arc::new(state());
         let base = serve(state.clone()).await("x", "x");
-        let (mut socket, _) =
-            tokio_tungstenite::connect_async(url_with(&base, "qg:player-3", "quiz_guest", "d1"))
-                .await
-                .expect("a guest pass opens the game socket");
+        let (mut socket, _) = crate::socket_ticket::connect_with_cookie(&url_with(
+            &base,
+            "qg:player-3",
+            "quiz_guest",
+            "d1",
+        ))
+        .await
+        .expect("a guest pass opens the game socket");
         let payload = serde_json::json!({
             "userIds": ["qg:player-3"],
             "type": "canaquiz.game",
@@ -1659,10 +1732,14 @@ mod tests {
 
         let state = Arc::new(state());
         let base = serve(state.clone()).await("x", "x");
-        let (mut socket, _) =
-            tokio_tungstenite::connect_async(url_with(&base, "qg:player-2", "quiz_guest", "d1"))
-                .await
-                .unwrap();
+        let (mut socket, _) = crate::socket_ticket::connect_with_cookie(&url_with(
+            &base,
+            "qg:player-2",
+            "quiz_guest",
+            "d1",
+        ))
+        .await
+        .unwrap();
         socket
             .send(Wire::Text(r#"{"type":"ping"}"#.into()))
             .await
@@ -1699,7 +1776,8 @@ mod tests {
         let state = Arc::new(state());
         let base = serve(state.clone()).await("x", "x");
         for (sub, kind) in [("user-1", "refresh"), ("user-1", "quiz_guest")] {
-            match tokio_tungstenite::connect_async(url_with(&base, sub, kind, "d1")).await {
+            match crate::socket_ticket::connect_with_cookie(&url_with(&base, sub, kind, "d1")).await
+            {
                 Err(WsError::Http(answer)) => assert_eq!(answer.status(), StatusCode::UNAUTHORIZED),
                 other => panic!("{kind} for {sub} must be a 401, got {other:?}"),
             }
@@ -1749,13 +1827,22 @@ mod tests {
         let state = Arc::new(state());
         let url = serve(state.clone()).await;
         let url = url("user-1", "device-1");
-        let rest = url.strip_prefix("ws://").unwrap();
+        let request = crate::socket_ticket::cookie_request(&url);
+        let cookie = request
+            .headers()
+            .get("cookie")
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .to_string();
+        let rest = request.uri().to_string();
+        let rest = rest.strip_prefix("ws://").unwrap().to_string();
         let (host, path) = rest.split_once('/').unwrap();
 
         let mut link = tokio::net::TcpStream::connect(host).await.unwrap();
         link.write_all(
             format!(
-                "GET /{path} HTTP/1.1\r\nHost: {host}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n"
+                "GET /{path} HTTP/1.1\r\nHost: {host}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nCookie: {cookie}\r\n\r\n"
             )
             .as_bytes(),
         )
@@ -1807,7 +1894,7 @@ mod tests {
 
         let state = Arc::new(state());
         let url = serve(state.clone()).await;
-        let (mut socket, _) = tokio_tungstenite::connect_async(url("user-1", "device-1"))
+        let (mut socket, _) = crate::socket_ticket::connect_with_cookie(&url("user-1", "device-1"))
             .await
             .unwrap();
         socket
@@ -1856,12 +1943,14 @@ mod tests {
 
         let state = Arc::new(state());
         let url = serve(state.clone()).await;
-        let (mut suspended, _) = tokio_tungstenite::connect_async(url("user-1", "device-1"))
-            .await
-            .unwrap();
-        let (mut neighbour, _) = tokio_tungstenite::connect_async(url("user-2", "device-1"))
-            .await
-            .unwrap();
+        let (mut suspended, _) =
+            crate::socket_ticket::connect_with_cookie(&url("user-1", "device-1"))
+                .await
+                .unwrap();
+        let (mut neighbour, _) =
+            crate::socket_ticket::connect_with_cookie(&url("user-2", "device-1"))
+                .await
+                .unwrap();
 
         let ordered =
             crate::state::close_sockets_of_suspended(&state.suspendable_sockets(), "user-1");
@@ -1925,12 +2014,14 @@ mod tests {
 
         let state = Arc::new(state());
         let url = serve(state.clone()).await;
-        let (mut suspended, _) = tokio_tungstenite::connect_async(url("user-1", "device-1"))
-            .await
-            .unwrap();
-        let (mut neighbour, _) = tokio_tungstenite::connect_async(url("user-2", "device-1"))
-            .await
-            .unwrap();
+        let (mut suspended, _) =
+            crate::socket_ticket::connect_with_cookie(&url("user-1", "device-1"))
+                .await
+                .unwrap();
+        let (mut neighbour, _) =
+            crate::socket_ticket::connect_with_cookie(&url("user-2", "device-1"))
+                .await
+                .unwrap();
 
         let client = crate::suspended::CoreSuspensions::new(
             format!("http://{core_addr}"),
@@ -2000,9 +2091,10 @@ mod tests {
         let state = Arc::new(app_state);
         let catchup = state.catchup.clone().unwrap();
         let url = serve(state.clone()).await;
-        let (mut suspended, _) = tokio_tungstenite::connect_async(url("user-1", "device-1"))
-            .await
-            .unwrap();
+        let (mut suspended, _) =
+            crate::socket_ticket::connect_with_cookie(&url("user-1", "device-1"))
+                .await
+                .unwrap();
 
         // The re-subscription's pass: the question fails, nothing closes, the retry is armed.
         let outcome = catchup.run(&state.suspendable_sockets()).await;
@@ -2017,7 +2109,7 @@ mod tests {
         assert_eq!(calls.load(Ordering::SeqCst), 1);
 
         // The next admission is the event that retries it.
-        let (_other, _) = tokio_tungstenite::connect_async(url("user-2", "device-1"))
+        let (_other, _) = crate::socket_ticket::connect_with_cookie(&url("user-2", "device-1"))
             .await
             .unwrap();
         match suspended.next().await {
@@ -2030,7 +2122,7 @@ mod tests {
         assert!(!catchup.is_pending());
 
         // Cleared on success: another admission asks nothing.
-        let (_third, _) = tokio_tungstenite::connect_async(url("user-3", "device-1"))
+        let (_third, _) = crate::socket_ticket::connect_with_cookie(&url("user-3", "device-1"))
             .await
             .unwrap();
         tokio::time::sleep(std::time::Duration::from_millis(200)).await;
@@ -2047,7 +2139,7 @@ mod tests {
 
         let state = Arc::new(state());
         let url = serve(state.clone()).await;
-        let (mut socket, _) = tokio_tungstenite::connect_async(url("user-1", "device-1"))
+        let (mut socket, _) = crate::socket_ticket::connect_with_cookie(&url("user-1", "device-1"))
             .await
             .unwrap();
         socket
@@ -2083,7 +2175,7 @@ mod tests {
         state.frame_limits = limits;
         let state = Arc::new(state);
         let url = serve(state.clone()).await;
-        let (socket, _) = tokio_tungstenite::connect_async(url("user-1", "device-1"))
+        let (socket, _) = crate::socket_ticket::connect_with_cookie(&url("user-1", "device-1"))
             .await
             .expect("the socket opens");
         (socket, state)

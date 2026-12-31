@@ -215,7 +215,11 @@ import {
   type UnackedReason,
 } from '$lib/mls-client/messagePipeline/unackedFrames';
 import { getToken, SessionEndedByDeviceRevocationError } from '$lib/stores/auth';
-import { mintSocketTicketFor, type SocketTicket } from '$lib/mls-client/socketTicket';
+import {
+  mintSocketTicketFor,
+  SocketTicketMintError,
+  type SocketTicket,
+} from '$lib/mls-client/socketTicket';
 import { productionDeliveryApi } from '$lib/mls-client/productionDeliveryApi';
 import {
   GatewayOpenAbandonedError,
@@ -1759,14 +1763,15 @@ export abstract class BaseMlsService implements IMlsService {
   ): Promise<void> {
     const deviceId = this.deviceId;
     // A ticket is bound to the device it was minted for: one that no longer fits (a rotation landed
-    // since) is dropped and the open uses the token, said once.
+    // since) opens NO socket (the token is never a substitute); the typed failure sends the caller's
+    // reconnect path back to a fresh mint under the new id.
     let usableTicket: string | undefined;
     if (ticket && ticket.deviceId === deviceId) {
       usableTicket = ticket.ticket;
     } else if (ticket) {
-      console.warn(
-        '[WS] socket ticket was minted for another device - opening with the query token'
-      );
+      // ONE LINE PER EVENT: this typed failure is accused by whoever receives it (the connect path's
+      // `Gateway connection failed`, the reopen's `FAILED - reported as a lost socket`).
+      return Promise.reject(new SocketTicketMintError('stale-device', 'WS'));
     }
     this.socketDeviceId = deviceId;
     const cleanups: Array<() => void> = [];

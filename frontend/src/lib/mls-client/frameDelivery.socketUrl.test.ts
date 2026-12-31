@@ -61,5 +61,7 @@ describe('the gateway socket URL', () => {
   ])('%s opens its socket through it', (_name, source) => {
     expect(source).toMatch(/gatewaySocketUrl\(/);
     expect(source).not.toMatch(/\/api\/ws\?device_id=/);
+    // A member socket never puts the access token in the URL: the ticket (or the cookie) only.
+    expect(source).toMatch(/gatewaySocketUrl\(\s*\w+,\s*deviceId,\s*undefined,\s*ticket\s*\)/);
   });
 });

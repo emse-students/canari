@@ -22,6 +22,19 @@ export function setFault(why: string) {
 }
 
 /**
+ * Opens the call socket the way the same-origin web client does since the `?token=` query was
+ * refused (2026-12-31): the access token rides the `canari_ws_token` cookie, which the browser sends
+ * on the upgrade (a cookie is scoped to the host, never the port, so the page's origin and the
+ * service's port share it). No ticket: that needs the Redis ledger and the core service, neither of
+ * which this run starts. The cookie is the production path, not a bypass.
+ */
+export function openAuthenticatedSocket(url: string, accessToken: string): WebSocket {
+  note('socket: access token carried in the canari_ws_token cookie');
+  document.cookie = `canari_ws_token=${encodeURIComponent(accessToken)}; path=/; SameSite=Lax`;
+  return new WebSocket(url);
+}
+
+/**
  * Sends one signalling frame on `ws`, or records a fault naming the frame when the socket is not
  * open - the one implementation both pages use (`page.ts`, `group-page.ts`).
  */

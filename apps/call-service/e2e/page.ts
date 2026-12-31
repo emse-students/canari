@@ -30,6 +30,7 @@ import {
   legStats,
   log,
   note,
+  openAuthenticatedSocket,
   sendFrame,
   setFault,
   startWorker,
@@ -185,7 +186,7 @@ async function start(config: E2eConfig) {
   }
   await configureCallAudioSenders(peer, false, note);
 
-  ws = new WebSocket(`${cfg.ws}?token=${encodeURIComponent(cfg.token)}`);
+  ws = openAuthenticatedSocket(cfg.ws, cfg.token);
   ws.onopen = () =>
     send({ type: 'Join', room_id: cfg.roomId, room_token: cfg.roomToken, mode: 'sfu' });
   ws.onmessage = (e) => {

@@ -118,8 +118,10 @@ export const SOCKET_CAPABILITIES = [ADDRESSED_HISTORY_CAPABILITY, JOIN_ASK_CAPAB
 /**
  * The gateway socket URL, built in ONE place for both openers (web and Tauri) so the two cannot
  * declare different capabilities. Every session declares: a tab is a reader of every frame routed
- * to the device, so each one says what it applies. `redacted` is the same URL with the token masked,
- * the only form that may reach a log line. A `ticket` (single-use, `socketTicket.ts`) replaces `token`.
+ * to the device, so each one says what it applies. `redacted` is the same URL with the credential masked,
+ * the only form that may reach a log line. A MEMBER socket carries a `ticket` (single-use,
+ * `socketTicket.ts`) or nothing (the cookie); `token` is for a CanaQuiz GUEST pass only (the gateway
+ * refuses an account's access token in the query since 2026-12-31).
  */
 export function gatewaySocketUrl(
   wsBase: string,
