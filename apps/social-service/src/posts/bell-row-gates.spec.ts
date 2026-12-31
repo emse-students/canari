@@ -55,6 +55,7 @@ describe('BELL_ROW_GATE', () => {
         'event_open',
         'event_pending',
         'event_pending_coorganiser',
+        'event_pending_spaces',
         'event_coorganiser_accepted',
         'event_proposed',
         'event_rejected',

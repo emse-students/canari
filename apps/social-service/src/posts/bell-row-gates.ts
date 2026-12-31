@@ -208,6 +208,8 @@ export const BELL_ROW_GATE: Readonly<Record<NotificationType, BellRowGate>> = {
   event_rejected: roleInTarget(AssociationPermissionFlag.PROPOSE_EVENT),
   event_proposed: validatorRowSql,
   event_pending: eventPartySql,
+  // A validated event whose SPACES changed (an audience, a reach, a governor, a new space): told to the parties.
+  event_pending_spaces: eventPartySql,
   // A partner accepted an event still waiting for validation: told to the parties, like a reopening.
   event_coorganiser_accepted: eventPartySql,
   // Told to the validators (`meta.audience = 'validators'`) and to the parties, under one type.

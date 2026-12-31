@@ -907,6 +907,7 @@ const EVERY_TYPE_THE_SERVER_EMITS = [
   'event_deleted',
   'event_pending',
   'event_pending_coorganiser',
+  'event_pending_spaces',
   'event_coorganiser_accepted',
   'profile_correction_applied',
   'profile_correction_refused',
@@ -1208,5 +1209,23 @@ describe('NotificationRow for the answer on ONE moved session of a series', () =
     expect(refused.textContent).not.toContain(m.notif_event_rejected_text());
     const plain = renderRow({ ...base, meta: { eventId: 'ev-1' }, text: 'Theatre' });
     expect(plain.textContent).toContain(m.notif_event_validated_text());
+  });
+});
+
+describe('NotificationRow for an event returned to the queue by a change of its spaces', () => {
+  it('says the audience changed, not the co-organiser sentence', () => {
+    const row = renderRow({
+      id: 'n-sp',
+      type: 'event_pending_spaces',
+      postId: 'asso-1',
+      actorId: 'u1',
+      actorName: 'Marie',
+      text: 'Gala',
+      read: false,
+      createdAt: new Date().toISOString(),
+      meta: { reason: 'audience_changed' },
+    });
+    expect(row.textContent).toContain(m.notif_event_pending_spaces_text());
+    expect(row.textContent).not.toContain(m.notif_event_pending_coorganiser_text());
   });
 });

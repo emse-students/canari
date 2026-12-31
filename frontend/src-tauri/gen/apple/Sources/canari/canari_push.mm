@@ -1111,6 +1111,11 @@ static void CanariComposeServerNotification(NSDictionary *data, NSString **title
     *body = [NSString stringWithFormat:CanariLocalized(@"notif.event.pending_coorganiser.body"), arg];
     return;
   }
+  if ([key isEqualToString:@"event_pending_spaces"]) {
+    *title = CanariLocalized(@"notif.event.pending_spaces.title");
+    *body = [NSString stringWithFormat:CanariLocalized(@"notif.event.pending_spaces.body"), arg];
+    return;
+  }
   if ([key isEqualToString:@"event_coorganiser_accepted"]) {
     *title = CanariLocalized(@"notif.event.coorganiser_accepted.title");
     *body = [NSString stringWithFormat:CanariLocalized(@"notif.event.coorganiser_accepted.body"), arg];

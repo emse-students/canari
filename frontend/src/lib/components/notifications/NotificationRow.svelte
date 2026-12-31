@@ -214,6 +214,7 @@
     'event_deleted',
     'event_pending',
     'event_pending_coorganiser',
+    'event_pending_spaces',
     'event_coorganiser_accepted',
   ] as const;
   const isEventNotif = $derived((EVENT_TYPES as readonly string[]).includes(notif.type));
@@ -549,7 +550,9 @@
               ? 'bg-accent text-on-accent'
               : notif.type === 'event_rejected'
                 ? 'bg-red-500 text-white'
-                : notif.type === 'event_pending' || notif.type === 'event_pending_coorganiser'
+                : notif.type === 'event_pending' ||
+                    notif.type === 'event_pending_coorganiser' ||
+                    notif.type === 'event_pending_spaces'
                   ? 'bg-accent text-on-accent'
                   : isEventNotif || isCoorganiseNotif || isOpeningNotif
                     ? 'bg-sky-600 text-white'
@@ -673,7 +676,7 @@
         <CalendarX size={glyph} strokeWidth={2.75} />
       {:else if notif.type === 'event_updated'}
         <CalendarCog size={glyph} strokeWidth={2.75} />
-      {:else if notif.type === 'event_pending' || notif.type === 'event_pending_coorganiser'}
+      {:else if notif.type === 'event_pending' || notif.type === 'event_pending_coorganiser' || notif.type === 'event_pending_spaces'}
         <CalendarClock size={glyph} strokeWidth={2.75} />
       {:else if notif.type === 'profile_correction_applied' || notif.type === 'alumni_merge_done'}
         <UserCheck size={glyph} strokeWidth={2.75} />
@@ -855,13 +858,15 @@
                     ? m.notif_event_updated_text()
                     : notif.type === 'event_pending'
                       ? m.notif_event_pending_text()
-                      : notif.type === 'event_pending_coorganiser'
-                        ? notif.meta?.audience === 'validators'
-                          ? m.notif_event_pending_coorganiser_validators_text()
-                          : m.notif_event_pending_coorganiser_text()
-                        : notif.type === 'event_coorganiser_accepted'
-                          ? m.notif_event_coorganiser_accepted_text()
-                          : m.notif_event_deleted_text()}
+                      : notif.type === 'event_pending_spaces'
+                        ? m.notif_event_pending_spaces_text()
+                        : notif.type === 'event_pending_coorganiser'
+                          ? notif.meta?.audience === 'validators'
+                            ? m.notif_event_pending_coorganiser_validators_text()
+                            : m.notif_event_pending_coorganiser_text()
+                          : notif.type === 'event_coorganiser_accepted'
+                            ? m.notif_event_coorganiser_accepted_text()
+                            : m.notif_event_deleted_text()}
         <span class="italic"><EmojiText text={eventTitle} /></span>{#if eventReason}&#32;- <EmojiText
             text={eventReason}
           />{/if}

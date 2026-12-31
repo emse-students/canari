@@ -5032,6 +5032,7 @@
   "notif_event_updated_text": "a modifié ton événement",
   "notif_event_deleted_text": "a supprimé ton événement",
   "notif_event_pending_text": "a changé les dates de ton événement, qui attend une nouvelle validation :",
+  "notif_event_pending_spaces_text": "a un événement validé dont le public a changé, qui attend une nouvelle validation :",
   "notif_event_pending_coorganiser_text": "a accepté de co-organiser ton événement, qui attend une nouvelle validation :",
   "notif_event_pending_coorganiser_validators_text": "a accepté de co-organiser un événement, à valider de nouveau :",
   "notif_event_coorganiser_accepted_text": "a accepté de co-organiser ton événement, toujours en attente de validation :",
