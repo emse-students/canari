@@ -8,9 +8,11 @@ import {
   DB_ACQUIRE_TIMEOUT_MS,
   DB_POOL_MAX,
   PoolExhaustedError,
+  SEND_POOL_MAX,
   classifyAcquireError,
   dbPoolExtra,
   typeOrmPoolOptions,
+  typeOrmSendPoolOptions,
 } from './db-pool';
 
 /** The pool is explicit and bounded (a named send needs one connection, so none can starve it). */
@@ -22,6 +24,16 @@ describe('db pool', () => {
     expect(DB_POOL_MAX).toBeGreaterThan(0);
     expect(DB_ACQUIRE_TIMEOUT_MS).toBeGreaterThan(0);
     expect(extra.options).toBe('-c timezone=UTC');
+  });
+});
+
+describe('the named sends have a pool of their own', () => {
+  it('is a third of the main pool, at least one, with the same bounded acquire', () => {
+    expect(SEND_POOL_MAX).toBe(Math.max(1, Math.floor(DB_POOL_MAX / 3)));
+    expect(SEND_POOL_MAX).toBeLessThan(DB_POOL_MAX);
+    const { extra } = typeOrmSendPoolOptions();
+    expect(extra.max).toBe(SEND_POOL_MAX);
+    expect(extra.connectionTimeoutMillis).toBe(DB_ACQUIRE_TIMEOUT_MS);
   });
 });
 

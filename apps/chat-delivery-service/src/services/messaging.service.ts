@@ -17,7 +17,7 @@ import {
   Inject,
   HttpException,
 } from '@nestjs/common';
-import { InjectRepository } from '@nestjs/typeorm';
+import { InjectRepository, getDataSourceToken } from '@nestjs/typeorm';
 import {
   Repository,
   In,
@@ -26,6 +26,7 @@ import {
   LessThan,
   LessThanOrEqual,
   EntityManager,
+  DataSource,
   IsNull,
   Not,
 } from 'typeorm';
@@ -154,6 +155,7 @@ import {
   type FirstCopy,
   type SentFrameKey,
 } from '../utils/sent-frame-receipt';
+import { SEND_DATASOURCE } from '../utils/db-pool';
 import { type AnsweredAsk, announceJoinAskSettled } from '../utils/join-ask-announce';
 import { addInFlightOf, readPendingMembershipFacts } from '../utils/pending-membership-facts';
 import {
@@ -1390,7 +1392,15 @@ export class MessagingService {
      * ({@link CallsService.onMembersAdmitted}). Optional: a spec that builds this service by hand
      * has no calls to tell.
      */
-    @Optional() private readonly calls?: CallsService
+    @Optional() private readonly calls?: CallsService,
+    /**
+     * The data source whose own small pool serves the named sends' lock connections
+     * ({@link SEND_DATASOURCE}), so a burst of sends never takes the main pool. Optional only for a
+     * spec that builds this service by hand against one data source: the module always provides it.
+     */
+    @Optional()
+    @Inject(getDataSourceToken(SEND_DATASOURCE))
+    private readonly sendSource?: DataSource
   ) {}
 
   /**
@@ -2392,11 +2402,14 @@ export class MessagingService {
     // an unsettled receipt is still running (it cannot take the lock) or gone (it can: a dead
     // process's session, and its locks, ended with it). See `takeSentFrameLock`.
     //
-    // ONE CONNECTION PER NAMED SEND: the lock's own connection also runs the send's queries (every
-    // step of `sendFrame` takes its manager from the lock), so a send never asks the pool for a
-    // second one while it holds the first. No burst can then deadlock the pool, whatever its size: a
-    // send waiting for its connection holds none, and one holding it needs no other. A gate or a
-    // timer would only bound what this makes impossible.
+    // ONE CONNECTION PER NAMED SEND, FROM A POOL OF THEIR OWN: the lock's own connection also runs
+    // the send's queries (every step of `sendFrame` takes its manager from the lock), so a send
+    // holding it asks no second connection of that pool. A send waiting for its connection holds
+    // none and one holding it needs no other, so no burst can deadlock it, whatever its size; and
+    // the pool is the named sends' (`SEND_POOL_MAX`), so a burst never takes the main pool the other
+    // routes use. The one refusal left is that pool's acquire timeout (503 `db_pool_exhausted`).
+    // Not strictly every query: the push for an offline recipient (`sendFcmForQueued`) reads the main
+    // pool, but DETACHED - nothing awaits it while the lock is held, so it forms no hold-and-wait.
     return this.sendNamed(body, authUserIdRaw, parting, named);
   }
 
@@ -2408,7 +2421,7 @@ export class MessagingService {
     named: SentFrameIdentity
   ): Promise<SendMessageResult> {
     const lock = await takeSentFrameLock(
-      this.queuedMessageRepo.manager.connection,
+      this.sendSource ?? this.queuedMessageRepo.manager.connection,
       named.groupId,
       named,
       (e) =>

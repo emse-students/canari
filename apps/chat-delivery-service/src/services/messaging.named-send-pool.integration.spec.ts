@@ -6,7 +6,7 @@
  * none for their work: every lock holder waited on a connection no other holder would give back. A
  * gate (`NamedSendGate`, a third of the pool, then 503 `send_busy`) bounded it. The send now runs on
  * the lock's own connection, so the bound is structural: this suite runs MORE concurrent named sends
- * than the pool has connections (a pool of 3, twelve sends) and every one finishes, deterministically
+ * than the named sends' pool has connections (a pool of 3, twelve sends) and every one finishes, deterministically
  * - no timer in the code under test, the pool's own acquire timeout is only the test's tripwire so a
  * regression fails loudly instead of hanging.
  *
@@ -51,14 +51,18 @@ const maybe = URL ? describe : describe.skip;
 const GROUP = '00000000-0000-4000-8000-0000000000a1';
 const SENDER = { userId: 'sender', deviceId: 'dev-s' };
 const PEER = { userId: 'peer', deviceId: 'dev-p' };
-/** Fewer connections than concurrent sends: the whole point. */
+/** The named sends' pool: fewer connections than concurrent sends, the whole point. */
 const POOL = 3;
+/** The main pool, which a burst of sends must never take. */
+const MAIN_POOL = 4;
 const SENDS = 12;
 
 maybe('a named send runs on its lock connection alone (PostgreSQL)', () => {
   const schema = `nsend_it_${Math.random().toString(36).slice(2, 10)}`;
   let admin: Client;
   let ds: DataSource;
+  /** The named sends' own data source (a pool of {@link POOL}), as the module wires it. */
+  let sendDs: DataSource;
   let service: MessagingService;
   const sets = new Map<string, Set<string>>();
   const setOf = (key: string): Set<string> => {
@@ -97,9 +101,11 @@ maybe('a named send runs on its lock connection alone (PostgreSQL)', () => {
     expire: async () => 1,
   };
 
-  /** The most pool connections busy at once, read at every checkout. */
+  /** The most send-pool connections busy at once, and every checkout of the send pool. */
   let peakBusy = 0;
   let acquired = 0;
+  /** Every checkout of the MAIN pool. */
+  let mainAcquired = 0;
 
   const send = (messageId: string) =>
     service.sendMessage(
@@ -128,55 +134,62 @@ maybe('a named send runs on its lock connection alone (PostgreSQL)', () => {
     admin = new Client({ connectionString: URL });
     await admin.connect();
     await admin.query(`CREATE SCHEMA ${schema}`);
-    ds = new DataSource({
-      type: 'postgres',
-      url: URL,
-      entities: [
-        QueuedMessage,
-        QueuedPayload,
-        KeyPackage,
-        OneTimeKeyPackage,
-        GroupMember,
-        Group,
-        DeviceGroupMembership,
-        PushToken,
-        RevokedDevice,
-        MlsCommitLog,
-        MlsGroupInfo,
-        GroupInvite,
-        GroupMembershipInterval,
-        GroupEnding,
-        EndedFeedCursor,
-        // The rest of what an account erasure deletes, for `deleteUserData` run whole.
-        PinVerifier,
-        DeviceSignatureKey,
-        NotificationPreference,
-        UserDismissedGroup,
-        // The key groups a revoked device held (migration 041), which an erasure deletes too.
-        RevokedDeviceGroup,
-        DeviceRoutesOwed,
-        // One row per named application frame (migration 048): the send route records it, and an erasure deletes it.
-        SentFrameReceipt,
-        // The uninvited-entry count (migration 053): an erasure deletes the account's rows.
-        UninvitedEntry,
-        // The newest visible frame's time (migration 057), swept with a group.
-        GroupLastMessage,
-      ],
-      synchronize: false,
-      uuidExtension: 'pgcrypto',
-      installExtensions: false,
-      extra: {
-        options: `-c search_path=${schema}`,
-        application_name: schema,
-        // The pool under test: smaller than the burst. The acquire timeout is a TRIPWIRE only - with
-        // the send on one connection nothing ever waits on it.
-        max: POOL,
-        connectionTimeoutMillis: 15_000,
-      },
-    });
+    const entities = [
+      QueuedMessage,
+      QueuedPayload,
+      KeyPackage,
+      OneTimeKeyPackage,
+      GroupMember,
+      Group,
+      DeviceGroupMembership,
+      PushToken,
+      RevokedDevice,
+      MlsCommitLog,
+      MlsGroupInfo,
+      GroupInvite,
+      GroupMembershipInterval,
+      GroupEnding,
+      EndedFeedCursor,
+      // The rest of what an account erasure deletes, for `deleteUserData` run whole.
+      PinVerifier,
+      DeviceSignatureKey,
+      NotificationPreference,
+      UserDismissedGroup,
+      // The key groups a revoked device held (migration 041), which an erasure deletes too.
+      RevokedDeviceGroup,
+      DeviceRoutesOwed,
+      // One row per named application frame (migration 048): the send route records it, and an erasure deletes it.
+      SentFrameReceipt,
+      // The uninvited-entry count (migration 053): an erasure deletes the account's rows.
+      UninvitedEntry,
+      // The newest visible frame's time (migration 057), swept with a group.
+      GroupLastMessage,
+    ];
+    const source = (max: number) =>
+      new DataSource({
+        type: 'postgres',
+        url: URL,
+        entities,
+        synchronize: false,
+        uuidExtension: 'pgcrypto',
+        installExtensions: false,
+        extra: {
+          options: `-c search_path=${schema}`,
+          application_name: schema,
+          // The acquire timeout is a TRIPWIRE only: with the send on one connection nothing waits on it.
+          max,
+          connectionTimeoutMillis: 15_000,
+        },
+      });
+    ds = source(MAIN_POOL);
+    sendDs = source(POOL);
     await ds.initialize();
     await ds.synchronize();
-    const pool = (ds.driver as unknown as { master: import('pg').Pool }).master;
+    await sendDs.initialize();
+    const pool = (sendDs.driver as unknown as { master: import('pg').Pool }).master;
+    (ds.driver as unknown as { master: import('pg').Pool }).master.on('acquire', () => {
+      mainAcquired++;
+    });
     pool.on('acquire', () => {
       acquired++;
       peakBusy = Math.max(peakBusy, pool.totalCount - pool.idleCount);
@@ -191,7 +204,9 @@ maybe('a named send runs on its lock connection alone (PostgreSQL)', () => {
       ds.getRepository(MlsCommitLog),
       ds.getRepository(MlsGroupInfo),
       ds.getRepository(RevokedDevice),
-      redis as unknown as Redis
+      redis as unknown as Redis,
+      undefined,
+      sendDs
     );
     await q(`INSERT INTO dm_groups (id, "isGroup", "activeEpoch") VALUES ($1, true, 3)`, [GROUP]);
     for (const who of [SENDER, PEER]) {
@@ -212,10 +227,12 @@ maybe('a named send runs on its lock connection alone (PostgreSQL)', () => {
     await q(`DELETE FROM dm_sent_frame_receipt`);
     peakBusy = 0;
     acquired = 0;
+    mainAcquired = 0;
   });
 
   afterAll(async () => {
     jest.restoreAllMocks();
+    if (sendDs?.isInitialized) await sendDs.destroy();
     if (ds?.isInitialized) await ds.destroy();
     if (!admin) return;
     await admin.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`);
@@ -229,6 +246,12 @@ maybe('a named send runs on its lock connection alone (PostgreSQL)', () => {
 
     expect(SENDS).toBeGreaterThan(POOL);
     for (const r of results) expect(r).toMatchObject({ status: 'processed', queued: 1 });
+    // ONE CHECKOUT PER SEND, exactly: the lock's connection runs the whole send, and nothing else of
+    // it touches the named sends' pool.
+    expect(acquired).toBe(SENDS);
+    // Nothing of a send reaches the main pool but the detached push read of an offline recipient (at
+    // most one per send): a send that fell back to the pool's repositories would take several each.
+    expect(mainAcquired).toBeLessThanOrEqual(SENDS);
     expect(peakBusy).toBeLessThanOrEqual(POOL);
     // Every message has its one queued copy for the peer and a SETTLED receipt: each send ran every
     // step, on the connection that held its lock.
@@ -249,8 +272,53 @@ maybe('a named send runs on its lock connection alone (PostgreSQL)', () => {
     ).toBe(0);
     // Report what a flush of this size cost the pool (read in the test output when run by hand).
     process.stdout.write(
-      `named-send flush: sends=${SENDS} pool=${POOL} checkouts=${acquired} peakBusy=${peakBusy}\n`
+      `named-send flush: sends=${SENDS} pool=${POOL} sendPoolCheckouts=${acquired} peakBusy=${peakBusy}\n`
     );
+  }, 60_000);
+
+  it('a burst of named sends beyond their pool delays no unrelated main-pool query', async () => {
+    // Every connection of the named sends' pool is held by the test, so each send must wait for one.
+    const held = await Promise.all(
+      Array.from({ length: POOL }, async () => {
+        const runner = sendDs.createQueryRunner();
+        await runner.connect();
+        return runner;
+      })
+    );
+    const sendPool = (sendDs.driver as unknown as { master: import('pg').Pool }).master;
+    const mainPool = (ds.driver as unknown as { master: import('pg').Pool }).master;
+    const burst = Array.from({ length: SENDS }, () => send(randomUUID()));
+    const done = Promise.allSettled(burst);
+    let settled = false;
+    void done.then(() => (settled = true));
+    try {
+      // The sends are PARKED on the send pool: read from the pool itself, no sleep.
+      for (let i = 0; i < 200 && sendPool.waitingCount < SENDS; i++)
+        await new Promise((r) => setImmediate(r));
+      expect(sendPool.waitingCount).toBe(SENDS);
+
+      // An unrelated route's reads, on the main pool, answer while the whole burst waits.
+      const started = Date.now();
+      for (let i = 0; i < 20; i++) {
+        await expect(ds.getRepository(Group).find({ where: { id: GROUP } })).resolves.toHaveLength(
+          1
+        );
+      }
+      const elapsed = Date.now() - started;
+      expect(settled).toBe(false);
+      expect(mainPool.waitingCount).toBe(0);
+      process.stdout.write(
+        `isolation: ${SENDS} sends parked on the send pool (waiting=${sendPool.waitingCount}), 20 main-pool reads answered in ${elapsed} ms, main waiting=${mainPool.waitingCount}\n`
+      );
+    } finally {
+      for (const runner of held) await runner.release();
+    }
+    // Freed, the burst completes: nothing was refused, nothing lost.
+    const results = await done;
+    expect(results.every((r) => r.status === 'fulfilled')).toBe(true);
+    expect(
+      await count(`SELECT count(*) AS n FROM queued_message WHERE "groupId" = $1`, [GROUP])
+    ).toBe(SENDS);
   }, 60_000);
 
   it('several sends of ONE messageId at once store it once, whatever the pool', async () => {

@@ -28,6 +28,19 @@ export const DB_POOL_MAX = positiveIntEnv('DB_POOL_MAX', 20);
  */
 export const DB_ACQUIRE_TIMEOUT_MS = positiveIntEnv('DB_ACQUIRE_TIMEOUT_MS', 10_000);
 
+/**
+ * The size of the pool NAMED SENDS take their lock connection from: a third of {@link DB_POOL_MAX}
+ * (at least 1). A named send runs on that one connection for its whole run, so this is also the
+ * number of named sends that run at once; the others wait for a connection of THIS pool and are
+ * refused by its acquire timeout alone. Every other route uses the main pool, which a burst of sends
+ * (an outbox flush after a restart) therefore can never take: isolation by capacity, with no gate,
+ * no queue timer and no 503 of its own (decided 2026-12-31).
+ */
+export const SEND_POOL_MAX = Math.max(1, Math.floor(DB_POOL_MAX / 3));
+
+/** The name of the TypeORM data source holding the named sends' pool (`TypeOrmModule.forRoot({ name })`). */
+export const SEND_DATASOURCE = 'named-sends';
+
 /** The `extra` option of the TypeORM postgres driver (node-postgres pool options). */
 export function dbPoolExtra(): Record<string, unknown> {
   return {
@@ -97,4 +110,9 @@ export const BOUNDED_PG_DRIVER = Object.create(pg, {
 /** The pool options of the TypeORM postgres data source: the sized pool and the typed acquire. */
 export function typeOrmPoolOptions(): { extra: Record<string, unknown>; driver: unknown } {
   return { extra: dbPoolExtra(), driver: BOUNDED_PG_DRIVER };
+}
+
+/** The pool options of the named sends' data source: {@link typeOrmPoolOptions} at {@link SEND_POOL_MAX}. */
+export function typeOrmSendPoolOptions(): { extra: Record<string, unknown>; driver: unknown } {
+  return { extra: { ...dbPoolExtra(), max: SEND_POOL_MAX }, driver: BOUNDED_PG_DRIVER };
 }
