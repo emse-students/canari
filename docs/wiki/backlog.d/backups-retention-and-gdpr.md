@@ -4,13 +4,13 @@ target: 1.12.6
 
 ### P2 - Coherent campus backups: one design, archive encryption, a nightly restore test, one report
 
-Each service grew its own backup, so the guarantees differ. One design for all, decided 2026-12-03 ([decisions](../decisions/owner-decisions-of-2026-12-03.md)); [the map](../infrastructure/every-backup-and-who-holds-its-copy.md). Built (2026-12-25): the Canari archive's offsite copy is encrypted (2026-12-24), and `restore-test.sh` restores the newest Canari archive into a scratch PostgreSQL and checks it, its verdict read by `backup-report.sh` ([backup](../infrastructure/backup.md#the-nightly-restore-test-2026-12-25)). What stays:
+Each service grew its own backup, so the guarantees differ. One design for all, decided 2026-12-03 ([decisions](../decisions/owner-decisions-of-2026-12-03.md)); [the map](../infrastructure/every-backup-and-who-holds-its-copy.md). Built (2026-12-25): the Canari archive's offsite copy is encrypted (2026-12-24), and `restore-test.sh` restores the newest Canari archive into a scratch PostgreSQL and checks it, its verdict read by `backup-report.sh` ([backup](../infrastructure/backup.md#the-nightly-restore-test-2026-12-25)). Built (2026-12-31): the report reads Le Cercle's offsite copy under either name (plain or `.gpg`) and the restore-test verdicts of Le Cercle and Sky; `backup-objects.sh` fails when its offsite mirror fails (it was swallowed). Decisions of 2026-12-31 (lead, owner away, reversible): Sky and Le Cercle reuse Canari's backup public key (one holder); the Sky/NAS half of the report waits for host values passed as env vars. What stays:
 
 - **Schedule the restore test**: install the line of `infrastructure/backup/restore-test.crontab.example` in the production account's crontab (a host action; built and tested 2026-12-27); until then the report prints a NOTICE that it never ran.
 - **Where**: on campus only. No third-party cloud. Immich photos are NOT added (the mirror suffices).
-- **Archive encryption for the other services**: Le Cercle's archive, Sky's and the NAS dumps are not encrypted at rest by this design yet. Backup passwords stay on the servers for now (owner, 2026-12-03).
-- **The restore test for the other services**: Le Cercle's archive and Sky's need their own restore step (their stack and archive layout are theirs); the Canari one is the model.
-- **One unified report**: `backup-report.sh` still reads nothing of Sky and the NAS dumps (it needs Sky's archive name and schedule, read from the host, and a route to the NAS jobs).
+- **Archive encryption for the other services**: built for Le Cercle (!59) and Sky (#241), pending their merge and deploy, with Canari's public key; the NAS dumps are not encrypted at rest by this design yet. Backup passwords stay on the servers for now (owner, 2026-12-03).
+- **The restore test for the other services**: built for Le Cercle (!59) and Sky (#241), pending deploy; schedule them on the host (crontab lines) and set `SKY_BACKUP_DIR` on the production crontab for the report to read Sky's.
+- **One unified report**: `backup-report.sh` still reads nothing of Sky's archive and its NAS copy, nor the NAS dumps (it needs Sky's schedule and NAS path as env vars on the cron line, and a route to the NAS jobs). Blocked on those host values.
 
 Host names and routes stay in the private operations notes; none belongs here.
 
