@@ -23,7 +23,8 @@ vi.mock('$lib/stores/auth', () => ({
 // The ticket mint is a network call of its own (`socketTicket.test.ts`); here only what is handed to
 // `connect` matters.
 const mintTicketMock = vi.hoisted(() => vi.fn());
-vi.mock('$lib/mls-client/socketTicket', () => ({
+vi.mock('$lib/mls-client/socketTicket', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   mintSocketTicketFor: (...args: unknown[]) => mintTicketMock(...args),
 }));
 
@@ -106,7 +107,7 @@ describe('initializeConnection (realistic connect + membership sync)', () => {
     getTokenMock.mockClear();
     getTokenMock.mockResolvedValue('jwt-access-token');
     getIsTabLeaderMock.mockReturnValue(true);
-    mintTicketMock.mockReset().mockResolvedValue(undefined);
+    mintTicketMock.mockReset().mockResolvedValue({ ticket: 't', deviceId: 'd1' });
   });
 
   afterEach(() => {
@@ -204,7 +205,10 @@ describe('initializeConnection (realistic connect + membership sync)', () => {
       onGroupDeletedRemotely,
     });
 
-    expect(mls.connect).toHaveBeenCalledWith('jwt-access-token', 0, undefined);
+    expect(mls.connect).toHaveBeenCalledWith('jwt-access-token', 0, {
+      ticket: 't',
+      deviceId: 'd1',
+    });
     expect(setIsWsConnected).toHaveBeenCalledWith(true);
     expect(mls.generateKeyPackage).toHaveBeenCalledWith('pin1', { fresh: true });
     // Group absent from WASM -> onGroupMissing (recovery seam)

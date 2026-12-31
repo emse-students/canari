@@ -504,7 +504,7 @@ export class TauriMlsService extends BaseMlsService {
    * and a native socket that arrives for an abandoned open is released rather than assigned.
    */
   protected override async openGatewaySocket(open: GatewaySocketOpen): Promise<void> {
-    const { deviceId, token, ticket } = open;
+    const { deviceId, ticket } = open;
     // Unlisten + disconnect before reconnecting so the Close event doesn't trigger disconnectCallback.
     // EVERY SHARED FIELD IS LET GO BEFORE THE AWAIT, never after it: once this open yields, a pause
     // and a resume may have handed `ws` and `wsUnlisten` to a LATER open, and a write here would
@@ -579,11 +579,11 @@ export class TauriMlsService extends BaseMlsService {
       });
     }
 
-    // On Tauri mobile the cookie is not sent cross-origin, so we pass the
-    // Bearer token explicitly in the URL query string.
+    // On Tauri mobile the cookie is not sent cross-origin, so the single-use ticket carries the
+    // credential in the URL query string (the access token never does).
     // Use the same regex as WebMlsService to avoid http:// → wss:// mismatch.
     const wsBase = this.baseUrl.replace(/^https?:/, (m) => (m === 'https:' ? 'wss:' : 'ws:'));
-    const { url: wsUrl, redacted } = gatewaySocketUrl(wsBase, deviceId, token, ticket);
+    const { url: wsUrl, redacted } = gatewaySocketUrl(wsBase, deviceId, undefined, ticket);
     console.log(`[WS] Opening connection → ${redacted}`);
 
     const socket = await connectNativeSocket(

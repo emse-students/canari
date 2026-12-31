@@ -21,12 +21,17 @@ vi.mock('$lib/mls-client/mlsWasmLoader', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   loadAndInitWasm: vi.fn().mockResolvedValue({ tag: 'wasm-client' }),
 }));
-// The ticket mint is a network call of its own (`socketTicket.test.ts`): none minted here, so the open
-// carries the token as it always did.
+// The ticket mint is a network call of its own (`socketTicket.test.ts`): here it answers a ticket bound
+// to the device the service holds when asked, so the open carries a ticket and never the token.
 const mintTicketFor = vi.hoisted(() => vi.fn());
-vi.mock('$lib/mls-client/socketTicket', () => ({
+vi.mock('$lib/mls-client/socketTicket', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   mintSocketTicketFor: (...args: unknown[]) => mintTicketFor(...args),
 }));
+const mintForCurrentDevice = async (mls: { getDeviceId(): string }) => ({
+  ticket: 'tkt-fresh',
+  deviceId: mls.getDeviceId(),
+});
 vi.mock('$lib/stores/auth', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   getToken,
@@ -126,7 +131,7 @@ describe('the gateway socket across a device identity rotation', () => {
     localStorage.clear();
     sessionStorage.clear();
     getToken.mockReset().mockResolvedValue('fresh-token');
-    mintTicketFor.mockReset().mockResolvedValue(undefined);
+    mintTicketFor.mockReset().mockImplementation(mintForCurrentDevice);
     vi.spyOn(console, 'log').mockImplementation(() => {});
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     vi.spyOn(console, 'debug').mockImplementation(() => {});
@@ -148,12 +153,14 @@ describe('the gateway socket across a device identity rotation', () => {
     await flush();
 
     // The reopen is queued: the departure signal on the old socket, then a socket under the NEW id
-    // carrying the token the reopen fetched itself.
+    // carrying the ticket the reopen minted itself.
     expect(old.sent).toContain(JSON.stringify({ type: 'disconnect' }));
     expect(old.closed).toBe(true);
     expect(FakeSocket.all).toHaveLength(2);
     expect(FakeSocket.all[1].deviceId).toBe('web-u-new');
-    expect(new URL(FakeSocket.all[1].url).searchParams.get('token')).toBe('fresh-token');
+    const reopened = new URL(FakeSocket.all[1].url).searchParams;
+    expect(reopened.get('ticket')).toBe('tkt-fresh');
+    expect(reopened.get('token')).toBeNull();
     // Not one delete while the only socket of this document could still carry the old id.
     expect(deleteDevice).not.toHaveBeenCalled();
 
@@ -508,7 +515,7 @@ describe('the single-use socket ticket handed to connect', () => {
     localStorage.clear();
     sessionStorage.clear();
     getToken.mockReset().mockResolvedValue('fresh-token');
-    mintTicketFor.mockReset().mockResolvedValue(undefined);
+    mintTicketFor.mockReset().mockImplementation(mintForCurrentDevice);
     vi.spyOn(console, 'log').mockImplementation(() => {});
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     vi.spyOn(console, 'debug').mockImplementation(() => {});
@@ -533,30 +540,31 @@ describe('the single-use socket ticket handed to connect', () => {
     expect(query.get('token')).toBeNull();
   });
 
-  it('opens with the token, and says so, when the ticket was minted for another device', async () => {
+  it('opens NO socket, and says so, when the ticket was minted for another device', async () => {
     const { svc } = makeService();
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
     const warn = vi.spyOn(console, 'warn');
-    const opened = svc.connect('access-tok', svc.socketFence(), {
-      ticket: 'tkt-1',
-      deviceId: 'web-u-other',
-    });
-    const query = new URL(FakeSocket.all[0].url).searchParams;
-    FakeSocket.all[0].open();
-    await opened;
+    await expect(
+      svc.connect('access-tok', svc.socketFence(), {
+        ticket: 'tkt-1',
+        deviceId: 'web-u-other',
+      })
+    ).rejects.toMatchObject({ name: 'SocketTicketMintError', reason: 'stale-device' });
 
-    expect(query.get('ticket')).toBeNull();
-    expect(query.get('token')).toBe('access-tok');
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining('another device'));
+    expect(FakeSocket.all).toHaveLength(0);
+    // The typed failure is the only record at this layer: its receiver accuses, this site stays silent.
+    expect(error).not.toHaveBeenCalled();
+    expect(warn).not.toHaveBeenCalled();
   });
 
-  it('opens with the token when no ticket was minted', async () => {
+  it('puts no credential in the URL when no ticket was minted: the cookie authenticates', async () => {
     const { svc } = makeService();
     const opened = svc.connect('access-tok', svc.socketFence());
     const query = new URL(FakeSocket.all[0].url).searchParams;
     FakeSocket.all[0].open();
     await opened;
 
-    expect(query.get('token')).toBe('access-tok');
+    expect(query.get('token')).toBeNull();
     expect(query.get('ticket')).toBeNull();
   });
 });

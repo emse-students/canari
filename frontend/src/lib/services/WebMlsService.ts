@@ -454,7 +454,7 @@ export class WebMlsService extends BaseMlsService {
    * `open.onAbandon`, so a pause settles this open at once instead of leaving it to the deadline.
    */
   protected override async openGatewaySocket(open: GatewaySocketOpen): Promise<void> {
-    const { deviceId, token, ticket } = open;
+    const { deviceId, ticket } = open;
     this.clearHeartbeat();
     // Close existing socket before creating a new one
     if (this.ws) {
@@ -514,12 +514,17 @@ export class WebMlsService extends BaseMlsService {
       });
     }
 
-    // Same-origin cookie often works; passing JWT in the query matches Tauri and
-    // fixes upgrades where `canari_ws_token` is not forwarded (proxies, ITP).
+    // The single-use ticket carries the credential; with none the same-origin cookie does. The access
+    // token is never put in the URL.
     const wsUrl = this.baseUrl.replace(/^https?:/, (match) =>
       match === 'https:' ? 'wss:' : 'ws:'
     );
-    const { url: fullWsUrl, redacted: logUrl } = gatewaySocketUrl(wsUrl, deviceId, token, ticket);
+    const { url: fullWsUrl, redacted: logUrl } = gatewaySocketUrl(
+      wsUrl,
+      deviceId,
+      undefined,
+      ticket
+    );
 
     return new Promise((resolve, reject) => {
       console.log(`[WS] Opening connection → ${logUrl}`);

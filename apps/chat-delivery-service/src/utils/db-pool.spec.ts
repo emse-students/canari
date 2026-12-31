@@ -7,14 +7,15 @@ import {
   BoundedPool,
   DB_ACQUIRE_TIMEOUT_MS,
   DB_POOL_MAX,
-  NAMED_SEND_MAX_CONCURRENT,
   PoolExhaustedError,
+  SEND_POOL_MAX,
   classifyAcquireError,
   dbPoolExtra,
   typeOrmPoolOptions,
+  typeOrmSendPoolOptions,
 } from './db-pool';
 
-/** The pool is explicit and bounded, and named sends can never take it whole. */
+/** The pool is explicit and bounded (a named send needs one connection, so none can starve it). */
 describe('db pool', () => {
   it('is explicit and its acquire is bounded, so a full pool refuses instead of hanging', () => {
     const extra = dbPoolExtra();
@@ -24,10 +25,15 @@ describe('db pool', () => {
     expect(DB_ACQUIRE_TIMEOUT_MS).toBeGreaterThan(0);
     expect(extra.options).toBe('-c timezone=UTC');
   });
+});
 
-  it('lets named sends hold at most a third of the pool as locks plus the connections they work on', () => {
-    expect(NAMED_SEND_MAX_CONCURRENT).toBeGreaterThanOrEqual(1);
-    expect(NAMED_SEND_MAX_CONCURRENT * 2).toBeLessThan(DB_POOL_MAX);
+describe('the named sends have a pool of their own', () => {
+  it('is a third of the main pool, at least one, with the same bounded acquire', () => {
+    expect(SEND_POOL_MAX).toBe(Math.max(1, Math.floor(DB_POOL_MAX / 3)));
+    expect(SEND_POOL_MAX).toBeLessThan(DB_POOL_MAX);
+    const { extra } = typeOrmSendPoolOptions();
+    expect(extra.max).toBe(SEND_POOL_MAX);
+    expect(extra.connectionTimeoutMillis).toBe(DB_ACQUIRE_TIMEOUT_MS);
   });
 });
 

@@ -145,11 +145,10 @@ pub async fn redeem(
     }
 }
 
-/// How the socket presented itself, for the count that decides when the query path may be refused.
+/// How the socket presented itself (counted per day; the query token is refused since 2026-12-31).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CredentialKind {
     Ticket,
-    QueryToken,
     Cookie,
 }
 
@@ -158,7 +157,6 @@ impl CredentialKind {
     pub fn label(self) -> &'static str {
         match self {
             CredentialKind::Ticket => "ticket",
-            CredentialKind::QueryToken => "query_token",
             CredentialKind::Cookie => "cookie",
         }
     }
@@ -173,19 +171,13 @@ pub enum SocketCredential {
     Token(String, CredentialKind),
 }
 
-/// Chooses the credential of an upgrade: `ticket` wins, then the cookie, then the query token.
-pub fn choose_credential(
-    ticket: Option<&str>,
-    cookie: Option<String>,
-    query_token: Option<&str>,
-) -> Option<SocketCredential> {
+/// Chooses the credential of an upgrade: `ticket` wins, then the cookie. A `?token=` is no credential
+/// at all (refused since 2026-12-31): the caller answers a 401 and logs it, see `legacy-compatibility`.
+pub fn choose_credential(ticket: Option<&str>, cookie: Option<String>) -> Option<SocketCredential> {
     if let Some(t) = ticket {
         return Some(SocketCredential::Ticket(t.to_string()));
     }
-    if let Some(c) = cookie {
-        return Some(SocketCredential::Token(c, CredentialKind::Cookie));
-    }
-    query_token.map(|t| SocketCredential::Token(t.to_string(), CredentialKind::QueryToken))
+    cookie.map(|c| SocketCredential::Token(c, CredentialKind::Cookie))
 }
 
 /// The UTC date `YYYY-MM-DD` of a unix time (the civil-from-days algorithm, so no date crate is needed).
@@ -427,20 +419,15 @@ mod tests {
 
     #[test]
     fn a_ticket_wins_alone_and_never_falls_through_to_the_token_beside_it() {
-        let chosen = choose_credential(Some("bad"), Some("cookie".into()), Some("query"));
+        let chosen = choose_credential(Some("bad"), Some("cookie".into()));
         assert_eq!(chosen, Some(SocketCredential::Ticket("bad".into())));
         assert_eq!(
-            choose_credential(None, Some("c".into()), Some("q")),
+            choose_credential(None, Some("c".into())),
             Some(SocketCredential::Token("c".into(), CredentialKind::Cookie))
         );
-        assert_eq!(
-            choose_credential(None, None, Some("q")),
-            Some(SocketCredential::Token(
-                "q".into(),
-                CredentialKind::QueryToken
-            ))
-        );
-        assert_eq!(choose_credential(None, None, None), None);
+        // A `?token=` is not a parameter of the choice at all: with no ticket and no cookie there is
+        // no credential, and the caller answers 401.
+        assert_eq!(choose_credential(None, None), None);
     }
 
     #[test]
@@ -451,8 +438,8 @@ mod tests {
             "canari:call-credential:ticket:2026-12-26"
         );
         assert_eq!(
-            counter_key(CredentialKind::QueryToken, 1_798_329_600),
-            "canari:call-credential:query_token:2026-12-27"
+            counter_key(CredentialKind::Cookie, 1_798_329_600),
+            "canari:call-credential:cookie:2026-12-27"
         );
         // A leap day, to pin the calendar arithmetic.
         assert_eq!(utc_day(1_709_164_800), "2024-02-29");

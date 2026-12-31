@@ -7,12 +7,12 @@ import * as path from 'path';
  * THE NO-DEADLOCK RULE, ASSERTED: a transaction body in this service uses ITS OWN manager (the
  * callback's parameter) and never reaches back for a repository, the data source or the outer manager.
  *
- * WHY. A transaction holds one pooled connection. A named send also holds a lock connection
- * (`takeSentFrameLock`), and `NamedSendGate` keeps those to a third of the pool on the proof that a
- * send needs ONE more connection to finish. A body that reads through `this.someRepo` or the outer
- * manager asks the pool for ANOTHER connection while it holds its own: with the pool drained by
- * such bodies, none of them can finish and none ever frees its connection - a deadlock no gate bounds.
- * So the rule is structural, and this reads the sources to hold it.
+ * WHY. A transaction holds one pooled connection. A named send holds a lock connection
+ * (`takeSentFrameLock`) and runs its whole send on that SAME connection (`sendFrame`'s `db`), so it
+ * never needs another. A body that reads through `this.someRepo` or the outer manager asks the pool
+ * for ANOTHER connection while it holds its own: with the pool drained by such bodies, none of them
+ * can finish and none ever frees its connection - a deadlock nothing bounds. So the rule is
+ * structural, and this reads the sources to hold it.
  */
 const SRC = path.resolve(__dirname, '..');
 
@@ -100,5 +100,25 @@ describe('transaction bodies use their own manager only', () => {
     const good = `await manager.transaction(async (tx) => { await tx.query('x'); await tx.getRepository(A).find(); });`;
     const [g] = transactionBodies(good);
     expect(outerReaches(g.param, g.body)).toEqual([]);
+  });
+
+  it('sendFrame reaches the database only through its `db`, never a repository or the outer manager', () => {
+    const source = fs.readFileSync(path.join(SRC, 'services', 'messaging.service.ts'), 'utf8');
+    const start = source.indexOf('private async sendFrame(');
+    const end = source.indexOf('async validateCommit(', start);
+    expect(start).toBeGreaterThan(0);
+    expect(end).toBeGreaterThan(start);
+    const body = source.slice(start, end);
+    // The ONLY allowed mentions: the unnamed send's defaults (it holds no lock connection, so `db`
+    // is undefined and the pool's repositories serve it), and `create`, which builds an entity in
+    // memory and asks the database nothing.
+    const withoutDefault = body
+      .replace(/db \? db\.getRepository\((\w+)\) : this\.\w+Repo\b/g, 'db.getRepository($1)')
+      .replace(/db \?\? this\.queuedMessageRepo\.manager/g, 'db')
+      .replace(/this\.queuedMessageRepo\.create\(/g, 'create(');
+    const reaches = [
+      ...withoutDefault.matchAll(/this\.(\w*[Rr]epo\w*|dataSource|manager|connection)\b/g),
+    ].map((m) => `this.${m[1]}`);
+    expect(reaches).toEqual([]);
   });
 });
