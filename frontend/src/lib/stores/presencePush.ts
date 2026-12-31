@@ -1,6 +1,5 @@
 import { PRESENCE_PUSH_CAPABILITY } from '$lib/mls-client/frameDelivery';
 import { Log } from '$lib/utils/Log';
-import { sanitizeForLog } from '$lib/utils/logSanitize';
 import { detachPresencePush, presenceSink } from './presenceSink';
 
 /**
@@ -60,5 +59,9 @@ export function handlePresencePushFrame(
     sink.applyEdge(msg.userId, msg.online, typeof msg.at === 'number' ? msg.at : undefined);
     return;
   }
-  console.warn(`[presence] unhandled push frame type "${sanitizeForLog(type)}"`);
+  // The frame type comes off the wire, so it is never echoed into the log: its length is enough to
+  // tell an unknown server frame from an empty one.
+  console.warn('[presence] an unhandled push frame type was ignored', {
+    typeLength: typeof type === 'string' ? type.length : -1,
+  });
 }
