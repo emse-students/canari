@@ -1,4 +1,9 @@
-import { sealRoleLabelsState, sealSalonState, sealCommunityState } from './stateGestures';
+import {
+  sealRoleLabelsState,
+  sealSalonState,
+  sealCommunityState,
+  sealNicknameState,
+} from './stateGestures';
 
 const write = vi.fn(async () => 'confirmed');
 vi.mock('./stateWriter', () => ({ writeStateRecord: (...a: unknown[]) => write(...(a as [])) }));
@@ -31,5 +36,27 @@ describe('the state gestures', () => {
   it('seals a community creation at revision 0', () => {
     sealCommunityState(WS, 'BDE', 'bde');
     expect(write).toHaveBeenCalledWith(expect.objectContaining({ basedOnPlainRev: 0 }));
+  });
+
+  it('seals a nickname at the revision and member the plaintext write answered with', () => {
+    const MEMBER = '7c1d2e3f-0a1b-4c5d-8e9f-0123456789ab';
+    sealNicknameState(WS, MEMBER.toUpperCase(), 'Cap', 5);
+    sealNicknameState(WS, MEMBER, null, 6);
+    expect(write).toHaveBeenNthCalledWith(1, {
+      workspaceId: WS,
+      scope: { kind: 'nickname', workspaceId: WS, memberId: MEMBER },
+      content: { kind: 'nickname', nickname: 'Cap' },
+      basedOnPlainRev: 5,
+    });
+    expect(write).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({ content: { kind: 'nickname', nickname: null } })
+    );
+  });
+
+  it('seals nothing from an answer that names no member or no revision (never a guessed 0)', () => {
+    sealNicknameState(WS, undefined, 'Cap', 5);
+    sealNicknameState(WS, '7c1d2e3f-0a1b-4c5d-8e9f-0123456789ab', 'Cap', undefined);
+    expect(write).not.toHaveBeenCalled();
   });
 });

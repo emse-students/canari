@@ -451,7 +451,9 @@ export async function autoHealCommunityState(
   const report = await healCommunityState(workspaceId, deps);
   if (report.stoppedBecause) {
     const owned = pendingStateIntents(userId).some(
-      (i) => i.workspaceId.toLowerCase() === workspaceId.toLowerCase()
+      // A nickname intent is the nickname writer's, never the names heal's retry to wait for.
+      (i) =>
+        i.workspaceId.toLowerCase() === workspaceId.toLowerCase() && i.intent.kind !== 'nickname'
     );
     if (owned) {
       console.info(

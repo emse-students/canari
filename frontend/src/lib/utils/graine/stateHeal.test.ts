@@ -26,9 +26,9 @@ vi.mock('./runtime', () => ({
   requireGraineRuntime: () => ({ userId: runtimeUser }),
 }));
 
-let liveIntents: { workspaceId: string }[] = [];
+let liveIntents: { workspaceId: string; intent?: { kind: string } }[] = [];
 vi.mock('./stateIntentJournal', () => ({
-  pendingStateIntents: () => liveIntents,
+  pendingStateIntents: () => liveIntents.map((i) => ({ intent: { kind: 'community' }, ...i })),
 }));
 
 /**
@@ -445,6 +445,21 @@ describe('the automatic trigger', () => {
     reads = 0;
     expect(await autoHealCommunityState(ws, deps())).toBeNull();
     expect(reads).toBe(0);
+  });
+});
+
+describe('a nickname intent is not the names heal to wait for', () => {
+  it('a stuck nickname intent does not stop the names heal', async () => {
+    // MUTATION: counting nickname intents keeps the mark and the community's names are never healed.
+    const ws = '11111111-0000-4000-8000-0000000000e1';
+    outcomes = ['retry-later'];
+    liveIntents = [{ workspaceId: ws, intent: { kind: 'nickname' } }];
+    expect(await autoHealCommunityState(ws, deps())).toMatchObject({
+      stoppedBecause: 'retry-later',
+    });
+    outcomes = [];
+    liveIntents = [];
+    expect(await autoHealCommunityState(ws, deps())).toMatchObject({ sealed: 4 });
   });
 });
 

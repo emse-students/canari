@@ -4,7 +4,7 @@ import type {
   WorkspaceDetailDto,
   WorkspaceDto,
 } from '$lib/services/ChannelService';
-import type { StateRecordsAnswer } from '$lib/services/ChannelService';
+import type { NicknameRecordsAnswer, StateRecordsAnswer } from '$lib/services/ChannelService';
 import { DEMO_PEOPLE, DEMO_USER } from '../fixtures/people';
 import { DEMO_NOW_MS, minutesAgo } from '../clock';
 import { any, get, post } from '../registry';
@@ -56,6 +56,12 @@ get<StateRecordsAnswer>('/api/channels/workspace/:id/state-records', () => ({
   writerEnabled: false,
   records: [],
   plainRevs: { community: 0, roles: 0, salons: {} },
+}));
+// The sealed nickname records (sealed nicknames, N2): none, writer off, like the names' above.
+get<NicknameRecordsAnswer>('/api/channels/workspaces/:id/nickname-records', () => ({
+  writerEnabled: false,
+  records: [],
+  myPending: [],
 }));
 get('/api/channels/workspaces/key-group-versions', () => ({ items: [] }));
 get('/api/channels/workspaces/:id/distribution-group', () => ({ groupId: null }));
