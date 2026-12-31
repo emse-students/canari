@@ -2,11 +2,9 @@
 /**
  * THE CHAT PAGE'S WIRING OF THE CARRIED SELECTION, run as a real `$effect`: it re-runs when a row is
  * seeded and lands then, without waiting for the map to settle (the 1.8.3 defect waited for the end
- * of the history replay, 17 s to 112 s, and landed over the reader's pick). `MainChatPage` calls
- * exactly this, which the last case pins.
+ * of the history replay, 17 s to 112 s, and landed over the reader's pick). That `MainChatPage` calls
+ * exactly this is pinned by mounting it: `MainChatPage.pendingOpening.svelte.test.ts`.
  */
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
 import { flushSync } from 'svelte';
 import { SvelteMap } from 'svelte/reactivity';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -142,12 +140,5 @@ describe('the chat page follows the carried selection', () => {
     page.conversations.set(KEY, {});
     await afterLanding();
     expect(page.selected).toEqual([]);
-  });
-
-  it('is what MainChatPage calls', () => {
-    page = { stop: () => {} } as never;
-    const source = readFileSync(resolve(__dirname, '../../components/MainChatPage.svelte'), 'utf8');
-    expect(source).toContain('followPendingChatOpening({');
-    expect(source).not.toContain('landPendingChatOpening');
   });
 });
