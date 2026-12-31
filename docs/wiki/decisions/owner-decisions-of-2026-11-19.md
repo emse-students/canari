@@ -64,7 +64,7 @@ Recorded so that no question answered here is asked again. The owner took them i
 
 34. **A post that is not published yet takes no comment** (`1.7.2`, [decision](../moderation-and-blocking.md#a-post-that-is-not-published-yet-takes-no-comment-owner-2026-11-19)).
 35. **An institution reaches the staff of its campuses beyond posts:** its shop, partnerships, directory and lives (`1.8.0`, [entry](../institution-reach.md#an-institution-as-a-whole-opens-to-the-staff-of-its-campuses-owner-2026-11-19-built-2026-12-25), built 2026-12-25).
-36. **The short technical durations and the backups stay constants**, and only the long retentions become settings ([entry](../backlog.d/media-retention-reclaim-and-legacy.md#p2---the-retention-durations-a-sweep-applies-are-not-yet-admin-settings)).
+36. **The short technical durations and the backups stay constants**, and only the long retentions become settings ([entry](../backlog.d/media-retention-reclaim-and-legacy.md#p2---read-the-media-tombstone-setting-on-dev)).
 37. **Everything goes into `1.7.1`, the two held migrations included:** the CanaReels conversion (176) and the removal of Stripe. Each runs on dev through a pre-release before the stable.
 
 38. **`1.8.0` ships in blocks** (`1.8.0`, `1.8.1`, `1.8.2`...), each a stable as soon as its block is ready, in the order of item 6. Nothing waits for the last chantier.
