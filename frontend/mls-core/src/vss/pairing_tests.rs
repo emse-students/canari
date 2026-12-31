@@ -432,7 +432,8 @@ fn the_frozen_fixture_is_what_the_code_still_builds() {
         serde_json::from_str(&std::fs::read_to_string(FIXTURE).unwrap()).unwrap();
     let rebuilt = fixture_json();
     // The identities and the secret are deterministic; the signed entries carry a time, so only their
-    // count and the anchor's length are compared (the bytes are what the frozen file pins).
+    // count and the anchor's length are compared here. The BYTES are pinned by the browser test
+    // (`src/lib/vss/referent/pairing.wasm.test.ts`), which reads the frozen file and believes its anchor.
     for key in ["dispositif", "account", "pc", "secret"] {
         assert_eq!(rebuilt[key], frozen[key], "{key}");
     }

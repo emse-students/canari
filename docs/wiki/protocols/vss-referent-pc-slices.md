@@ -58,13 +58,7 @@
 
 ## Slice 1 built (2026-12-23)
 
-**Built: `VssDevice` in the browser WASM build** (`frontend/mls-wasm/src/vss.rs`): `from_secret` (32 bytes by value, any other
-length is `Malformed`; the Rust-owned copy is zeroed once the keys are derived, the caller zero-fills its own array; the
-derived keys are zeroed on free; a moved `VssKeys` may leave a transient copy, said in the Rustdoc), `id`, `hpke_public`,
-`card(dispositif, account)` with the platform fixed to `PLATFORM_WEB` (3, reserved in `chain.rs`) inside the WASM. It calls
-`referent::device_keys` and `referent::card_bytes` of `mls-core`, the functions the phone apps run, so
-there is one derivation and no second copy. **Unreachable from the web UI**: nothing under `src/` imports it except its
-test; the route is slice 4.
+**Built: `VssDevice` in the browser WASM build** (`frontend/mls-wasm/src/vss.rs`): `from_secret` (32 bytes, any other length is `Malformed`; the derived keys are zeroed on free), `id`, `hpke_public`, `card(dispositif, account)` with the platform fixed to `PLATFORM_WEB` (3) inside the WASM. It calls `referent::device_keys` and `referent::card_bytes` of `mls-core`, the phone apps' own functions: one derivation, no second copy.
 
 **Test 1, as far as slice 1 can hold it**: ONE frozen file, `frontend/mls-core/tests/fixtures/vss-referent-device.json`
 (secret, dispositif, account, platform, id, sealing key, card bytes), read by the native test
@@ -180,7 +174,7 @@ of the shared vectors.
   row would look live to its own second scan: the server cannot tell it from the PC's): it only reads (`joinPairing`, inserts
   nothing) and signs only when the PC's live claim stands. It skips a PC the synced chain already admits, hands back what the
   server lost, checks the chain admits the PC, and posts the same bytes within one call (a 403, 404, 409 or 429 stops; a rescan
-  seals again with a fresh nonce). `cargo check` on the desktop target only; the phone targets and the scan are not read.
+  seals again with a fresh nonce). `cargo check` on the desktop target only; the phone targets and the scan are not read. **Accepted window**: a join racing the claim's expiry can leave an admitted web device; a rescan converges (the PC keeps its device).
 - **PC** (`pcPairing.ts`): claim, THEN the QR, then poll every 3 s; `expired`, `none`, a replaced or taken claim discard `s`
   and draw a new one (three attempts); a failed fetch is never read as expiry; a message none believed keeps polling; the anchor
   is KEPT (`keep`, awaited) BEFORE the acknowledgement deletes the messages. The browser core is held to a frozen fixture

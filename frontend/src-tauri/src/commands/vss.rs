@@ -505,22 +505,10 @@ pub(crate) async fn vss_referent_pc_anchor(
             let mut pending = PENDING_PC
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            let Some(offer) = pending.as_ref() else {
-                log::warn!("[VSS] a PC anchor was asked with no pending offer");
-                return Err(code(VssError::Refused));
-            };
-            if offer.card.id != pc {
-                log::warn!(
-                    "[VSS] a PC anchor was asked for a device that is not the pending offer's"
-                );
-                return Err(code(VssError::Refused));
-            }
+            let offer = pending_for(pending.as_ref(), &pc)?;
             let memory = memory_of(&app, &s.account)?;
             let chain = held_chain(&memory, offer.dispositif)?;
-            if !chain.in_post(&pc) {
-                log::warn!("[VSS] the held chain does not admit the pending PC - nothing sealed");
-                return Err(code(VssError::Refused));
-            }
+            chain_admits(&chain, &pc)?;
             let sealed = pairing::seal_anchor(
                 &offer.secret,
                 &Pairing {
@@ -539,26 +527,63 @@ pub(crate) async fn vss_referent_pc_anchor(
     .await
 }
 
-/// A type 12 act signs exactly the card of the pending PC offer (the one `read_pc_offer` judged): any other
-/// card, or none pending, is refused before anything is built.
-fn bind_pc_card(action: &Value) -> Result<(), String> {
+/// A type 12 act signs exactly the card of the pending PC offer (the one `read_pc_offer` judged), in the
+/// offer's own scheme: any other card, scheme, or none pending, is refused before anything is built.
+fn bind_pc_card_to(
+    offer: Option<&pairing::PcOffer>,
+    dispositif: &DispositifId,
+    action: &Value,
+) -> Result<(), String> {
     if action.get("kind").and_then(Value::as_str) != Some("add-own-web-device") {
         return Ok(());
     }
-    let pending = PENDING_PC
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let bound = match (pending.as_ref(), action.get("card").and_then(Value::as_str)) {
-        (Some(offer), Some(card)) => card == STANDARD.encode(&offer.card_bytes),
+    let bound = match (offer, action.get("card").and_then(Value::as_str)) {
+        (Some(offer), Some(card)) => {
+            offer.dispositif == *dispositif && card == STANDARD.encode(&offer.card_bytes)
+        }
         _ => false,
     };
     if !bound {
         log::warn!(
-            "[VSS] an add-own-web-device act does not carry the pending PC's card - refused"
+            "[VSS] an add-own-web-device act does not carry the pending PC's card and scheme - refused"
         );
         return Err(code(VssError::Refused));
     }
     Ok(())
+}
+
+fn bind_pc_card(dispositif: &DispositifId, action: &Value) -> Result<(), String> {
+    let pending = PENDING_PC
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    bind_pc_card_to(pending.as_ref(), dispositif, action)
+}
+
+/// The pending offer an anchor may be sealed for: one must be pending and its device must be `pc`.
+fn pending_for<'a>(
+    offer: Option<&'a pairing::PcOffer>,
+    pc: &Bytes32,
+) -> Result<&'a pairing::PcOffer, String> {
+    match offer {
+        None => {
+            log::warn!("[VSS] a PC anchor was asked with no pending offer");
+            Err(code(VssError::Refused))
+        }
+        Some(offer) if offer.card.id != *pc => {
+            log::warn!("[VSS] a PC anchor was asked for a device that is not the pending offer's");
+            Err(code(VssError::Refused))
+        }
+        Some(offer) => Ok(offer),
+    }
+}
+
+/// The held chain must admit the PC before anything is sealed for it.
+fn chain_admits(chain: &Chain, pc: &Bytes32) -> Result<(), String> {
+    if chain.in_post(pc) {
+        return Ok(());
+    }
+    log::warn!("[VSS] the held chain does not admit the pending PC - nothing sealed");
+    Err(code(VssError::Refused))
 }
 
 /// Records the chain head scanned from the referent who coopted this device: the first chain this
@@ -706,7 +731,7 @@ pub(crate) async fn vss_referent_chain_write(
     blocking(move || {
         log::debug!("[VSS] vss_referent_chain_write");
         let dispositif = referent::unhex::<16>(&dispositif).map_err(code)?;
-        bind_pc_card(&action)?;
+        bind_pc_card(&dispositif, &action)?;
         with_session(|s| {
             let memory = memory_of(&app, &s.account)?;
             let chain = held_chain(&memory, dispositif)?;
@@ -1016,6 +1041,72 @@ pub(crate) async fn vss_referent_forget(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use mls_core::vss::chain::{ChainAction, DeviceCard, PLATFORM_ANDROID, PLATFORM_WEB};
+
+    const SCHEME: DispositifId = [7; 16];
+
+    /// A PC offer as the phone reads it from a QR, and a chain of the account `root` admitting (or not) that PC.
+    fn pairing_fixture(admit: bool) -> (pairing::PcOffer, Chain) {
+        let root = referent::device_keys(&[1; 32]).unwrap();
+        let pc = referent::device_keys(&[2; 32]).unwrap();
+        let card = referent::card_bytes(&SCHEME, "root", &pc, PLATFORM_WEB);
+        let qr = pairing::pc_qr_text(&SCHEME, &card, &[5; pairing::SECRET_BYTES]);
+        let offer = pairing::read_pc_offer(&qr, "root", &|_| true).unwrap();
+        let genesis =
+            Chain::write_genesis(SCHEME, "T", true, "admin", "root", &root, PLATFORM_ANDROID)
+                .unwrap();
+        let mut chain = Chain::replay(SCHEME, std::slice::from_ref(&genesis)).unwrap();
+        if admit {
+            let device = DeviceCard::new(&SCHEME, "root", &pc, PLATFORM_WEB);
+            let entry = chain
+                .write(&root, &ChainAction::AddOwnWebDevice { device })
+                .unwrap();
+            chain.push(&entry).unwrap();
+        }
+        (offer, chain)
+    }
+
+    fn act(card: &str) -> Value {
+        json!({ "kind": "add-own-web-device", "card": card })
+    }
+
+    #[test]
+    fn the_type_12_act_signs_only_the_pending_offers_card_in_its_scheme() {
+        let (offer, _) = pairing_fixture(false);
+        let own = STANDARD.encode(&offer.card_bytes);
+        assert!(bind_pc_card_to(Some(&offer), &SCHEME, &act(&own)).is_ok());
+        // another card, no card, no pending offer, another scheme: each is refused
+        let other = STANDARD.encode(b"another card");
+        assert_eq!(
+            bind_pc_card_to(Some(&offer), &SCHEME, &act(&other)),
+            Err("refused".into())
+        );
+        assert!(bind_pc_card_to(
+            Some(&offer),
+            &SCHEME,
+            &json!({ "kind": "add-own-web-device" })
+        )
+        .is_err());
+        assert!(bind_pc_card_to(None, &SCHEME, &act(&own)).is_err());
+        assert!(bind_pc_card_to(Some(&offer), &[8; 16], &act(&own)).is_err());
+        // any other act is not this guard's business
+        assert!(bind_pc_card_to(None, &SCHEME, &json!({ "kind": "leave" })).is_ok());
+    }
+
+    #[test]
+    fn an_anchor_is_sealed_only_for_the_pending_pc_the_held_chain_admits() {
+        let (offer, admitting) = pairing_fixture(true);
+        let (_, without) = pairing_fixture(false);
+        let pc = offer.card.id;
+        assert!(pending_for(Some(&offer), &pc).is_ok());
+        assert_eq!(pending_for(None, &pc).err(), Some("refused".into()));
+        assert_eq!(
+            pending_for(Some(&offer), &[9; 32]).err(),
+            Some("refused".into())
+        );
+        assert!(chain_admits(&admitting, &pc).is_ok());
+        assert_eq!(chain_admits(&without, &pc), Err("refused".into()));
+    }
 
     fn temp() -> PathBuf {
         let dir = std::env::temp_dir().join(format!("canari-vss-{}", hex(&random::<8>().unwrap())));
