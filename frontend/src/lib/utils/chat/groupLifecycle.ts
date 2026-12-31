@@ -158,7 +158,8 @@ export async function readStillUserMember(
 ): Promise<boolean | null> {
   const roster = await readGroupUserRoster(mlsService, groupId, log);
   if (roster.kind === 'not-a-member') return false;
-  if (roster.kind === 'unreadable') return null;
+  // A refusal other than "no seat" answers nothing about membership either: unknown, like a failure.
+  if (roster.kind === 'unreadable' || roster.kind === 'refused') return null;
   return roster.members.some((m) => m.userId === userId);
 }
 
@@ -166,12 +167,15 @@ export async function readStillUserMember(
 export type GroupUserRosterReading =
   | { kind: 'members'; members: { userId: string }[] }
   | { kind: 'not-a-member' }
+  | { kind: 'refused'; status: number }
   | { kind: 'unreadable' };
 
 /**
  * Reads the group's user roster ONCE and classifies the answer at the throw: the 403 `NOT_A_MEMBER`
- * (`ApiRefusalError`) is the server's definite "no seat" and is `not-a-member`; anything else (a
- * transport failure, a 5xx, another refusal) answers nothing and is `unreadable`, and says so.
+ * (`ApiRefusalError`) is the server's definite "no seat" and is `not-a-member`; any OTHER refusal below
+ * 500 (a 404, a 401, another 403) is an ANSWER - a status code is one - and is `refused`, carrying the
+ * status: it says nothing about membership, but it must be counted as a pass the server answered. A
+ * transport failure or a 5xx answers nothing and is `unreadable`, and says so.
  */
 export async function readGroupUserRoster(
   mlsService: Pick<IMlsService, 'getGroupUserMembers'>,
@@ -186,6 +190,12 @@ export async function readGroupUserRoster(
         `[MEMBERSHIP] ${groupId.slice(0, 8)}... the group's roster refuses this account (403 NOT_A_MEMBER) - not a member`
       );
       return { kind: 'not-a-member' };
+    }
+    if (e instanceof ApiRefusalError && e.status < 500) {
+      log(
+        `[MEMBERSHIP] ${groupId.slice(0, 8)}... the group's roster refused this account (${e.status}${e.code ? ` ${e.code}` : ''}) - an answer, membership unknown`
+      );
+      return { kind: 'refused', status: e.status };
     }
     log(
       `[MEMBERSHIP] ${groupId.slice(0, 8)}... the group's roster could not be read: ${String(e).slice(0, 120)} - membership unknown`
