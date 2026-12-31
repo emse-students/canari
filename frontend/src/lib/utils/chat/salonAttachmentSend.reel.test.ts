@@ -95,6 +95,11 @@ function deps(over: Partial<SalonAttachmentDeps> = {}): SalonAttachmentDeps {
   };
 }
 
+/** Lets every queued microtask and zero-delay task run: whatever a stale edge would have started has started. */
+async function settle(): Promise<void> {
+  for (let i = 0; i < 10; i++) await new Promise((r) => setTimeout(r, 0));
+}
+
 const start = (id: string, d: SalonAttachmentDeps, extra: object = {}) =>
   startSalonAttachment({
     generation: 1,
@@ -342,7 +347,7 @@ describe('a CanaReel sent to a salon', () => {
     expect(view.edge).toBeNull();
     view.inView = true;
     view.edge?.(true);
-    await new Promise((r) => setTimeout(r, 20));
+    await settle();
     expect(prepareReel).toHaveBeenCalledTimes(2);
   });
 
@@ -355,7 +360,7 @@ describe('a CanaReel sent to a salon', () => {
     cancelSalonAttachment('reel-6c');
     // The last held take is gone: the subscription ended with it.
     expect(view.edge).toBeNull();
-    await new Promise((r) => setTimeout(r, 20));
+    await settle();
     expect(prepareReel).toHaveBeenCalledTimes(1);
     expect(d.upload).not.toHaveBeenCalled();
   });
