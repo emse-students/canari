@@ -7,11 +7,13 @@
   import CanaCharacter from '../CanaCharacter.svelte';
   import AnswerShape from './AnswerShape.svelte';
   import Confetti from './Confetti.svelte';
+  import QuestionImage from './QuestionImage.svelte';
   import { characterFor } from '$lib/canaquiz/gameCharacters';
   import { averageText, scaleBars } from '$lib/canaquiz/scaleView';
   import { sliderBars } from '$lib/canaquiz/sliderView';
   import { getLocale } from '$lib/paraglide/runtime';
   import { cloudWords } from '$lib/canaquiz/wordCloud';
+  import ChoiceImage from './ChoiceImage.svelte';
   import type { GameState, RankedPlayer } from '$lib/canaquiz/gameTypes';
   import {
     ANSWER_SHAPES,
@@ -377,6 +379,7 @@
           <b>{rev ? 0 : seconds}</b>
         </div>
         <div class="pq">{question?.prompt ?? ''}</div>
+        <QuestionImage imageUrl={question?.imageUrl} alt={question?.imageAlt} large />
         <div class="cnt">
           <b>{answered}</b>{answered > 1
             ? m.canaquiz_game_answers_count()
@@ -553,6 +556,7 @@
                 ></span>
               {/if}
               <AnswerShape index={i} />
+              <ChoiceImage imageUrl={question?.choiceImages?.[i]} alt={choice} large />
               <span>{choice}</span>
               {#if rev}
                 <span class="nb">
@@ -586,6 +590,7 @@
           {/each}
         </div>
         <h2>{question?.prompt ?? ''}</h2>
+        <QuestionImage imageUrl={question?.imageUrl} alt={question?.imageAlt} large />
         <p>{question?.body ?? ''}</p>
       </div>
     </div>
