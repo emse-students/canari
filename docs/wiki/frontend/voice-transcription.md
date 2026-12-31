@@ -79,6 +79,10 @@ was tried instead and made base WORSE (33.7 %); an n-gram ban gave the same 28.4
 engine also bounds each chunk's tokens by its length (`maxNewTokensFor`), a bound derived from
 arithmetic and not from a timer.
 
+## Measured again (2026-12-31): TinyASR
+
+Telegram's Apache-2.0 TinyASR beat whisper-small on the same clips (8.1 % against 12.2 %, 36 MB against 266 MB, streaming, runs on Android 10): [voice-transcription-tinyasr](voice-transcription-tinyasr.md). The swap is planned for 1.12.6; nothing here changed yet.
+
 ## Decision
 
 **Ship the web version with `whisper-small`, quantised (q8), on one WebAssembly thread** (owner,

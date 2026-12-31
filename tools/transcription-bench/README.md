@@ -29,3 +29,10 @@ read speech, the audio is deleted with the folder.
 Limits, stated where the numbers are used: read speech is easier than a spontaneous voice note, the
 Opus pass approximates a recorder but is not a phone microphone, and a bench machine's CPU is not a
 phone's.
+
+**TinyASR** (Telegram, Apache-2.0): `bench-tinyasr.html` runs its WebAssembly build over the same clips
+(`server.mjs --tinyasr <dir>` with the `*.wasm` from `github.com/dkaraush/tinyasr/web` and
+`models/{fr-de.tzf,silero_vad.onnx,tinypar.tpar}.gz` in `<dir>/models`), then
+`http://127.0.0.1:8765/tinyasr.html?mode=file|stream&set=wav|wav_opus&name=...`; same `wer.mjs`.
+The native Android run was a throwaway Rust binary over the crate's `Transcription` and `Session`.
+Numbers: [voice-transcription](../../docs/wiki/frontend/voice-transcription-tinyasr.md).

@@ -1,6 +1,6 @@
 ## A "Transcrire" action on voice notes, transcribed on the device only (owner, 2026-12-16)
 
-target: 1.12.5
+target: 1.12.6
 
 **Everything is built; only phone readings and one line remain** (2026-12-28). The transcription runs
 ON THE DEVICE and nowhere else ([decision](../decisions/2026-12-16/video-encode-quality.md)), charter
@@ -28,6 +28,8 @@ manifest files under `/transcription/v2/` (read 2026-12-23, HEAD).
 3. iPhone 12: the speech permission sheet shows the new purpose text once; a short and a long note
    transcribe in airplane mode; a language with no offline model refuses with the same sentence instead
    of working online. A recogniser that stops at the first pause is a slice, not a failure.
+
+**Follow-up measured 2026-12-31 (target 1.12.6): swap the web model to Telegram's TinyASR `fr-de` pack**, Apache-2.0, 8.1 % WER against 12.2 %, a 36 MB kit against 266 MB ([measured](../frontend/voice-transcription-tinyasr.md), [decision](../decisions/2026-12-31/tinyasr-or-whisper.md)). The pull request changes the manifest, the asset builder, a worker engine and the consent text; then a native engine in `tauri-plugin-speech` (Android 10 included), whose pack-delivery question is in the decision. Needs no reading to start; its own readings follow.
 
 **Then:** if the readings pass, delete this entry; if one fails, flip `VOICE_TRANSCRIPTION_COMPILED` back to `false` before the stable.
 The `triggerModelDownload` offer for an uninstalled pack is a later slice, decided after reading 3.
