@@ -137,3 +137,96 @@ fn the_join_epoch_survives_a_save_and_a_heal_keeps_the_first() {
         "unknown is not provably before"
     );
 }
+
+fn persisted(m: &MlsManager) -> PersistedState {
+    from_reader(m.save_state().unwrap().as_slice()).unwrap()
+}
+
+fn reload(user: &str, state: &PersistedState) -> MlsManager {
+    let mut bytes = Vec::new();
+    into_writer(state, &mut bytes).unwrap();
+    MlsManager::load_or_create(user, "dev1", Some(bytes)).expect("reload")
+}
+
+/// A creator holds its group from epoch 0, so a heal of it can never be taken for a first join.
+#[test]
+fn a_creators_group_records_epoch_zero_and_never_demotes() {
+    let gid = "g-creator-epoch";
+    let mut alice = device("alice");
+    alice.create_group(gid.into()).expect("create");
+    assert_eq!(persisted(&alice).joined_epochs.get(gid), Some(&0));
+    assert!(!alice.frame_predates_join(gid, 0));
+}
+
+/// A group held with no record (an older build, or held before the field) is UNKNOWN, and a heal
+/// (forget then re-Welcome) must NOT write the heal's epoch as the first join: the frames lost
+/// between the fork and the heal stay losses.
+#[test]
+fn healing_a_group_with_no_record_does_not_invent_a_first_join() {
+    let gid = "g-heal-unrecorded";
+    let mut alice = device("alice");
+    let mut bob = device("bob");
+    alice.create_group(gid.into()).expect("create");
+    let kp = bob.generate_key_package().unwrap();
+    let (_, welcome, _, _) = alice.add_members_bulk(gid, &[&kp]).expect("add bob");
+    alice.merge_pending_commit_for(gid).expect("merge");
+    let rt = alice.export_ratchet_tree_for(gid).unwrap();
+    bob.process_welcome(welcome.as_deref().unwrap(), Some(&rt))
+        .expect("join");
+
+    // An older build rewrote the state and dropped the field.
+    let mut state = persisted(&bob);
+    state.joined_epochs.clear();
+    let mut bob = reload("bob", &state);
+    assert_eq!(persisted(&bob).joined_epochs.get(gid), Some(&u64::MAX));
+
+    // Alice moves on; bob forks and heals by a fresh Welcome at a later epoch.
+    let kp2 = bob.generate_key_package().unwrap();
+    let carol = device("carol");
+    let kpc = carol.generate_key_package().unwrap();
+    alice.add_members_bulk(gid, &[&kpc]).expect("add carol");
+    alice.merge_pending_commit_for(gid).expect("merge");
+    alice
+        .remove_members_for_devices(gid, &["bob:dev1"])
+        .expect("remove bob");
+    alice.merge_pending_commit_for(gid).expect("merge");
+    let (_, welcome2, _, _) = alice.add_members_bulk(gid, &[&kp2]).expect("re-add bob");
+    alice.merge_pending_commit_for(gid).expect("merge");
+    let rt2 = alice.export_ratchet_tree_for(gid).unwrap();
+    bob.forget_group(gid, 0);
+    bob.process_welcome(welcome2.as_deref().unwrap(), Some(&rt2))
+        .expect("healed");
+    assert_eq!(persisted(&bob).joined_epochs.get(gid), Some(&u64::MAX));
+    assert!(
+        !bob.frame_predates_join(gid, 1),
+        "a pre-heal frame is a loss, not a pre-join frame"
+    );
+}
+
+/// An external join records its epoch only once the server took it: a refused join leaves nothing.
+#[test]
+fn an_external_join_records_at_the_merge_and_a_refusal_leaves_nothing() {
+    let gid = "g-ext-join-epoch";
+    let mut alice = device("alice");
+    alice.create_group(gid.into()).expect("create");
+    let info = alice.export_group_info(gid).expect("info");
+
+    let mut refused = device("bob");
+    refused.join_by_external_commit(&info).expect("stage");
+    assert!(
+        !persisted(&refused).joined_epochs.contains_key(gid),
+        "nothing before the merge"
+    );
+    refused.clear_pending_commit_for(gid).expect("refused");
+    assert!(
+        !persisted(&refused).joined_epochs.contains_key(gid),
+        "a refusal leaves no record"
+    );
+
+    let mut taken = device("carol");
+    taken.join_by_external_commit(&info).expect("stage");
+    taken.merge_pending_commit_for(gid).expect("merge");
+    let epoch = taken.get_epoch(gid).unwrap();
+    assert_eq!(persisted(&taken).joined_epochs.get(gid), Some(&epoch));
+    assert!(taken.frame_predates_join(gid, epoch - 1));
+}

@@ -14,6 +14,9 @@ fn decode_persisted(bytes: &[u8]) -> PersistedState {
 
 fn normalized(mut state: PersistedState) -> PersistedState {
     state.group_ids.sort();
+    // The legacy encoding has no join epochs: its load marks every held group UNKNOWN (never guessed),
+    // so this one field is lossy by design across it and is compared in `frame_before_join.rs`.
+    state.joined_epochs.clear();
     state
 }
 

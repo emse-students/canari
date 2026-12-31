@@ -110,6 +110,7 @@ import type {
 } from '$lib/db/types';
 import { keepPendingMutation, settlePendingFor } from '$lib/utils/chat/pendingMutationStore';
 import { mergeStoredMessage } from '$lib/db/messagePayload';
+import { adoptSharedDeviceLocalRows } from '$lib/utils/chat/deviceLocalAdopt';
 import { isPushPreview } from '$lib/utils/chat/messageMerge';
 import { publishConversationRead, publishReadState } from '$lib/mls-client/tabMessageSync';
 import {
@@ -2487,6 +2488,15 @@ export async function handleSystemEvent(
           ...storedRows.rows.keys(),
           ...storedRows.unreadable,
         ]);
+        // A held row flagged DEVICE-LOCAL that a peer relays by its id is shared: clear the flag so
+        // the next digest describes it and the two stores agree (`deviceLocalAdopt.ts`).
+        await adoptSharedDeviceLocalRows(
+          ctx.storage,
+          convoKey,
+          msgs.map((entry) => entry.id).filter((id) => existingIds.has(id)),
+          ctx.deviceKey(),
+          log
+        );
         // HYGIENE, NOT A CONTROL (user, 2026-10-14: a Remove holds against a later re-add). The
         // answering peer withholds what was sent while a member was out; a message that still
         // reaches us from inside OUR OWN window is dropped here, each one logged. Only the messages

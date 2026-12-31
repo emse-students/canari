@@ -200,9 +200,9 @@ impl MlsManager {
         // THE TREE IS PINNED AT THE MERGE, NOT HERE: it came from a GroupInfo the server served, and
         // a join the server refuses is forgotten. `merge_pending_commit_for` pins it once accepted.
         self.pending_external_joins.insert(group_id.clone());
-        // The group stands at the epoch BEFORE its own commit merges: a lower bound of the join
-        // epoch, so a frame is only ever judged "before the join" when it certainly was.
-        self.record_join_epoch(&group_id, group.epoch().as_u64());
+        // NO JOIN EPOCH IS RECORDED HERE: a join the server refuses is forgotten (`forget_group`),
+        // and a record written now would survive it. `merge_pending_commit_for` records it once the
+        // server took the join.
 
         self.groups.insert(group_id.clone(), group);
         self.mark_state_dirty();
@@ -469,6 +469,10 @@ impl ExternalJoinStanding {
         }
     }
 }
+
+/// The join epoch of a group this device already held before the record existed (or whose record an
+/// older build dropped): its first join is unknown, so no frame is ever judged "before" it.
+pub(crate) const JOIN_EPOCH_UNKNOWN: u64 = u64::MAX;
 
 impl MlsManager {
     /// Records the epoch this device FIRST joined `group_id` at. Later joins (a heal re-joins) change

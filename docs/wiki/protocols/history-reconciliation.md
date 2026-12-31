@@ -3637,7 +3637,14 @@ member added, rename - are `system` rows a new device legitimately restores):
 (`messagePayload.ts`). `readHistoryMessages` drops such rows, and it is the funnel the digest, the state
 key, the diff and every bundle read through, so one filter covers all four (`withoutDeviceLocal`). Rows
 written before the property existed carry no flag and keep their old behaviour until rewritten.
-Tests: `groupActions.deviceLocal.test.ts` (funnel, entries, state key, payload round trip) and the
+**Convergence with a peer that holds the same id unflagged** (an old build, or a copy written before the
+property; the device-added and removal ids are deterministic): this device never describes the id, the peer
+always does, so every exchange would ask for a row already held. When a bundle relays an id this device
+holds flagged, the flag is cleared on the held copy (`adoptSharedDeviceLocalRows`, `deviceLocalAdopt.ts`):
+the peer already holds it, nothing leaks, and the next digest agrees in one exchange whatever the peer's
+build. The uninvited-entry line is flagged too (each device derives it from the commit it observed).
+Tests: `groupActions.deviceLocal.test.ts` (funnel, entries, state key, payload round trip),
+`deviceLocalAdopt.test.ts` (two-device convergence) and the
 writer assertions in `outbox.test.ts`, `removalNotice.test.ts`, `deviceNotices.svelte.test.ts`.
 
 ## A frame sealed before this device joined is INFO, not a loss (2026-12-31)
@@ -3646,10 +3653,12 @@ Under "a new member receives nothing from before their arrival" a past-epoch app
 than the epoch this device first joined at was never ours to read, so `mls-core` (`messaging.rs`) logs it
 once per group at INFO with its reason instead of WARN "unreadable for good". The join epoch is read
 from the group state, never guessed: `PersistedState::joined_epochs` (`state.rs`) records the epoch at
-the FIRST join, by Welcome (`process_welcome`, the Welcome's own epoch) or external commit (the epoch
-before the join's own commit merges, a lower bound so a frame is only judged "before" when it certainly
-was). A heal re-joins and keeps the first record (a frame the device was once entitled to stays a loss);
-only an explicit end of the conversation (`release_held_kind`) drops it. A group held before the field
-has no entry and its past-epoch frames keep logging WARN: unknown is never "provably before". The error
+the FIRST join: a creator records epoch 0, a Welcome its own epoch, an external commit the epoch its
+accepted commit created (recorded at the merge, so a server-refused join leaves nothing). A heal re-joins
+and keeps the first record (a frame the device was once entitled to stays a loss); only an explicit end of
+the conversation (`release_held_kind`) drops it. A group already held with no entry (held before the field,
+or an older build dropped it), and every group awaiting a heal, is marked UNKNOWN (`JOIN_EPOCH_UNKNOWN`)
+at load and at forget, so a heal can never write its own epoch as the "first" join: unknown is never
+"provably before" and keeps logging WARN. Later predates-join frames of a group log at DEBUG. The error
 returned to the caller is unchanged (the loss verdict and recovery ladder do not move), no key material
 is touched. Native and WASM share the crate; test `frame_before_join.rs`.

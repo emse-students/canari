@@ -957,6 +957,21 @@ impl MlsManager {
                         .unwrap_or_default()
                 });
             }
+            // THE FIRST JOIN OF A GROUP ALREADY HELD (or awaiting its heal) IS UNKNOWN, never guessed: a
+            // heal would otherwise write the heal's epoch as the "first" join and demote real losses.
+            let mut joined_epochs = state.joined_epochs;
+            for group_id in groups.keys() {
+                if !pending_external_joins.contains(group_id) {
+                    joined_epochs
+                        .entry(group_id.clone())
+                        .or_insert(crate::welcome::JOIN_EPOCH_UNKNOWN);
+                }
+            }
+            for group_id in state.forgotten_group_min_epochs.keys() {
+                joined_epochs
+                    .entry(group_id.clone())
+                    .or_insert(crate::welcome::JOIN_EPOCH_UNKNOWN);
+            }
             let mut seeded = 0usize;
             for (group_id, group) in &groups {
                 // A GROUP WITH A COMMIT NOT YET MERGED IS NOT A TREE THIS DEVICE ACCEPTED: an external
@@ -1021,7 +1036,7 @@ impl MlsManager {
                 app_ledgers: state.app_ledgers,
                 admission: state.admission,
                 held_kinds,
-                joined_epochs: state.joined_epochs,
+                joined_epochs,
                 predates_join_said: RefCell::default(),
                 mismatch_said: RefCell::default(),
                 // Deliberately NOT `from_loaded(state_bytes)`, which would hand the bytes we just

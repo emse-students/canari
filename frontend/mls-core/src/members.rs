@@ -580,7 +580,12 @@ impl MlsManager {
             log::warn!(
                 "clear_pending_commit_for: {group_id} was an external join not merged - the group is forgotten, its tree never pinned"
             );
+            // The forget marks a held group's first join UNKNOWN; a join never entered has none to keep.
+            let had_record = self.joined_epochs.contains_key(group_id);
             self.forget_group(group_id, 0);
+            if !had_record {
+                self.joined_epochs.remove(group_id);
+            }
             return Ok(());
         }
         let group = self

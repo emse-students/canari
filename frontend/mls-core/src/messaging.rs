@@ -49,7 +49,8 @@ pub(crate) struct MergeObservers<'a> {
 /// True when `msg_epoch` is below the epoch the device first joined the group at. No recorded join
 /// epoch (a group held before the field existed) is never "provably before".
 pub(crate) fn frame_predates_join(joined_epoch: Option<u64>, msg_epoch: u64) -> bool {
-    joined_epoch.is_some_and(|joined| msg_epoch < joined)
+    joined_epoch
+        .is_some_and(|joined| joined != crate::welcome::JOIN_EPOCH_UNKNOWN && msg_epoch < joined)
 }
 
 impl MlsManager {
@@ -388,6 +389,13 @@ impl MlsManager {
                                  group={}",
                                 msg_epoch,
                                 observers.joined_epoch.unwrap_or_default(),
+                                group_id
+                            );
+                        } else {
+                            log::debug!(
+                                "Past-epoch application frame predates this device's join: \
+                                 msg_epoch={} group={}",
+                                msg_epoch,
                                 group_id
                             );
                         }
