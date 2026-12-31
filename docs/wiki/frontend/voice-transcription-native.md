@@ -14,7 +14,8 @@ silent fallback to the network recogniser.
   `RecognizerIntent.EXTRA_AUDIO_SOURCE` (a `ParcelFileDescriptor` of 16-bit PCM, with
   `EXTRA_AUDIO_SOURCE_SAMPLING_RATE` / `_CHANNEL_COUNT` / `_ENCODING`): **API 33 (Android 13)**.
   Below it the recogniser listens to the microphone, which would mean playing the note aloud and
-  recording it back: refused, the action is absent on those phones (`os-too-old`).
+  recording it back: refused. Since 1.12.6 those phones use TinyASR instead
+  ([below](#tinyasr-as-the-phone-engine-where-the-system-has-none-since-1126)); `os-too-old` is now only the answer of a phone with NO engine.
 - Offline only: `SpeechRecognizer.createOnDeviceSpeechRecognizer(context)` (API 31). It never uses the
   network recogniser, which is the point.
 - Language pack: `checkRecognitionSupport(intent, executor, callback)` (API 33) returns
@@ -86,3 +87,42 @@ real answer, and the bench phones decide which is which), and the iPhone 12.
 ## Conditional future work (moved from the backlog, 2026-12-24)
 
 Not backlog items, built only if a reading shows the need: the system language-pack download offer on Android (`triggerModelDownload`), cutting a long note at its silences if the recogniser stops at the first pause, and `SpeechAnalyzer` on iOS 26.
+
+## TinyASR as the phone engine where the system has none (since 1.12.6)
+
+**Who gets which engine, decided in ONE place** (`models::choose_engine`, owner's recommended answer of the
+decision note, [tinyasr-or-whisper](../decisions/2026-12-31/tinyasr-or-whisper.md)): the plugin asks the platform
+(`SpeechPlugin.availability`, Kotlin and Swift unchanged); **the system recogniser wins wherever the platform has one**
+(Android 13+, iOS: no model of ours, no download, the readings above stand); **TinyASR is for the phones without one**
+(Android 12 and earlier), and only while the shipped manifest is a TinyASR kit (the whisper rollback manifest makes
+the native engine vanish, never run something it was not built for). The answer is `{ available, engine }`, the page
+draws the model steps only for `tinyasr`, the log names the engine (`speech: engine for this phone is ...`), and **a
+refusal of the chosen engine is the answer: nothing retries on the other one**. Open for the owner, not built: using TinyASR
+on Android 13+ as well (one engine, one set of numbers) is a one-line change in `choose_engine` plus the readings.
+
+**The engine** (`src/asr.rs`): Telegram's TinyASR, **vendored** under `vendor/tinyasr/` at the commit the packs were measured
+with (the upstream repository is 2 GB of model history, so a git dependency was refused; crates.io 0.1.0 is an older API and
+predates the Apache-2.0 relicence; `VENDORED.md` says how to update). It reads the WAV the page already sends
+(`wav_samples`), pushes 5 s at a time and joins the words like the web's `joinWords`; one thread (0.10 x audio measured on the
+Mi 9T), in a blocking task, one run at a time, no cancel (the page stops waiting, as for the system recogniser). Nothing is
+written to disk for a note. Checked on the host with the REAL packs and clips (`real_engine_transcribes_a_real_clip`, run by
+hand, `--ignored`): an English and a French synthetic clip transcribed word for word; and compiled and linted for
+`aarch64-linux-android` (clippy, with the NDK for `ring`). `rust-version` of the plugin is 1.85 (the crate is edition 2024).
+A debug build of the app would run the engine at opt-level 0, so `[profile.dev.package.tinyasr]` builds it optimised.
+
+**The pack** (`src/kit.rs`): the manifest is **the web's own file** (`assets.manifest.json`, included at compile time), so
+page and phone pin the same sizes and hashes. Downloaded **after the same consent as the web (about 36 MB), never bundled**, from
+`<origin>/transcription/<version>/<path>` where `origin` is named by the page and **checked in Rust against an allowlist of the
+estate's hosts** (a test pins it to the app's CSP); no redirect is followed, no mirror, no third party. Each file is streamed to a
+`.part` file refused past its pinned size, checked by size and SHA-256, and only then **inflated under the web's bound** (8 x
+the compressed size, at least 16 MiB; `inflate_limit`), renamed, and marked by a `.ok` file written last (hash and inflated
+length): a kill mid-way leaves nothing that looks installed. Stored under the app data directory, `speech-kit/<version>/`; an
+older kit version and every `.part` are purged. Five commands carry it (`speech_kit_status`, `_download` with a progress channel and a
+per-download cancel token, `_cancel`, `_remove`), each answering a typed `fault` (`aborted | unsupported | unreachable |
+not-found | integrity | storage`, the web kit's own names) and never a rejection to parse. TLS is `reqwest` with rustls (the stack
+`tauri-plugin-http` already links) on both phones; **iOS is not built here and never chooses TinyASR today** (the system
+recogniser is always available on iOS 16+).
+
+**Not proven by this repository's checks**: a run inside a real Tauri Android build, and the download on a phone's TLS stack.
+Both are the Mi 9T reading ([entry](../backlog.d/reading-owed-android-native-tinyasr-transcription.md)). To rerun the engine
+by hand: see the doc comment of `real_engine_transcribes_a_real_clip` in `asr.rs`.

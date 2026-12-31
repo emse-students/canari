@@ -26,7 +26,7 @@ kit is served from our own origin and checked per file by SHA-256.
 
 - The **1 GiB reported-memory floor** (was 4 GiB) is accepted: the measured peak is about 122 MB of tab memory.
 - The kit downloads **one pack per language** (about 36 MB for French), a second pack only after a fresh consent.
-- The native engine is a separate 1.12.6 slice and holds nothing.
+- The native engine is a separate 1.12.6 slice, built after the web swap ([native](../../frontend/voice-transcription-native.md#tinyasr-as-the-phone-engine-where-the-system-has-none-since-1126)).
 
 ## Recommendation (all reversible)
 
@@ -54,5 +54,5 @@ which gives Android below 13 a transcription). If it measures worse, nothing cha
 The measurement is on the page above: 8.1 % against 12.2 %, so the condition is met on read speech.
 The follow-up pull request is therefore targeted at `1.12.6`, web first, native second. What it still
 owes before the switch moves: the phone-browser and spontaneous-note readings, and a run of the crate
-inside a real Tauri Android build (only a standalone binary ran on the Mi 9T). The web swap is
-built in the follow-up pull request; the native engine is not.
+inside a real Tauri Android build (only a standalone binary ran on the Mi 9T). The web swap and the native engine are built in two
+pull requests; the run inside a real Tauri Android build is the Mi 9T reading that remains.

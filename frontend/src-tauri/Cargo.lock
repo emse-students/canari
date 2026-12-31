@@ -6560,11 +6560,16 @@ dependencies = [
 name = "tauri-plugin-speech"
 version = "0.1.0"
 dependencies = [
+ "flate2",
  "log",
+ "reqwest 0.12.28",
  "serde",
+ "serde_json",
+ "sha2 0.10.9",
  "tauri",
  "tauri-plugin",
  "thiserror 2.0.21",
+ "tinyasr",
 ]
 
 [[package]]
@@ -6881,6 +6886,10 @@ checksum = "2c9d3793400a45f954c52e73d068316d76b6f4e36977e3fcebb13a2721e80237"
 dependencies = [
  "crunchy",
 ]
+
+[[package]]
+name = "tinyasr"
+version = "0.1.0"
 
 [[package]]
 name = "tinystr"

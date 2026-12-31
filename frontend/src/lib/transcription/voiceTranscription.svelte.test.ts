@@ -370,3 +370,38 @@ describe('an engine that keeps no model (the system recogniser)', () => {
     expect(transcribe).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('an engine whose model depends on the phone (managesModel asked asynchronously)', () => {
+  it('offers the removal after a download when the phone says it keeps a model', async () => {
+    const managesModel = vi.fn(async () => true);
+    const status = vi
+      .fn<TranscriptionDeps['kitStatus']>()
+      .mockResolvedValueOnce(MISSING)
+      .mockResolvedValue(READY);
+    const { deps, log } = makeDeps({ managesModel, kitStatus: status });
+    const flow = new VoiceTranscription(NOTE, deps);
+    await flow.start();
+    expect(log.downloads).toBe(1);
+    expect(flow.phase).toBe('done');
+    expect(flow.kitOnDevice).toBe(true);
+    expect(flow.storedBytes).toBe(READY.storedBytes);
+    expect(managesModel).toHaveBeenCalled();
+  });
+
+  it('offers nothing when the phone says it keeps no model', async () => {
+    const { deps } = makeDeps({ managesModel: async () => false });
+    const flow = new VoiceTranscription(NOTE, deps);
+    await flow.load();
+    expect(flow.kitOnDevice).toBe(false);
+    await flow.start();
+    expect(flow.kitOnDevice).toBe(false);
+  });
+
+  it('reads the stored size at load when the phone keeps a model', async () => {
+    const { deps } = makeDeps({ managesModel: async () => true });
+    const flow = new VoiceTranscription(NOTE, deps);
+    await flow.load();
+    expect(flow.kitOnDevice).toBe(true);
+    expect(flow.storedBytes).toBe(READY.storedBytes);
+  });
+});

@@ -3,10 +3,12 @@ import { getLocale } from '$lib/paraglide/runtime';
 import { VOICE_TRANSCRIPTION_COMPILED } from '$lib/features';
 import { showConfirm } from '$lib/stores/confirm.svelte';
 import { isMobileTauriRuntime } from '$lib/utils/appVersion';
+import { coreUrl } from '$lib/utils/apiUrl';
 import { isTauriRuntime } from '$lib/utils/tauriRuntime';
 import { decodeToWhisperSamples } from './audioSamples';
 import { downloadKit, kitEnvironmentFor, kitStatus, removeKit } from './assetStore';
-import { nativeSpeechAvailable, nativeTranscribe } from './nativeSpeech';
+import { nativeKitDownload, nativeKitRemove, nativeKitStatus } from './nativeKit';
+import { nativeSpeechAvailable, nativeSpeechEngine, nativeTranscribe } from './nativeSpeech';
 import { recallTranscript, rememberTranscript } from './transcriptCache';
 import { transcribeSamples } from './transcriber';
 import type { TranscriptionDeps } from './voiceTranscription.svelte';
@@ -103,18 +105,50 @@ export async function nativeTranscriptionAvailable(
   return engine.ask();
 }
 
+/** The phone's side of the model steps, replaceable by a test. */
+export interface PhoneEngine {
+  /** Which engine this phone has: `tinyasr` is the only one with a model of ours. */
+  hasKit: () => Promise<boolean>;
+  status: typeof nativeKitStatus;
+  download: typeof nativeKitDownload;
+  remove: typeof nativeKitRemove;
+  /** The estate origin the pack is fetched from (the plugin refuses any other). */
+  origin: () => string;
+}
+
+const productionPhoneEngine: PhoneEngine = {
+  hasKit: async () => (await nativeSpeechEngine()) === 'tinyasr',
+  status: nativeKitStatus,
+  download: nativeKitDownload,
+  remove: nativeKitRemove,
+  origin: () => new URL(coreUrl()).origin,
+};
+
 /**
- * The production wiring of one note's transcription on a phone: the system's recogniser. There is no
- * model to fetch or consent to (the platform owns its language packs), so the kit steps are
- * answered "nothing to do" and the removal is not offered. The audio is decoded by the web view,
+ * The production wiring of one note's transcription on a phone. The PLUGIN chose the engine
+ * (`nativeSpeechEngine`): with the platform's recogniser there is no model of ours, so the kit steps
+ * answer "nothing to do" and the removal is not offered (the platform owns its language packs); with
+ * TinyASR the phone has a pack to fetch, so the SAME consent, download progress and removal as the web
+ * are drawn, the plugin doing the download and the SHA-256 check. The audio is decoded by the web view,
  * handed to the plugin as a WAV and read there on the device; nothing is sent anywhere.
  */
-export function nativeTranscriptionDeps(noteSrc: () => string): TranscriptionDeps {
+export function nativeTranscriptionDeps(
+  noteSrc: () => string,
+  phone: PhoneEngine = productionPhoneEngine
+): TranscriptionDeps {
   return {
-    kitStatus: async () => ({ ready: true, missing: [], missingBytes: 0, storedBytes: 0 }),
-    downloadKit: async () => undefined,
-    removeKit: async () => undefined,
-    managesModel: false,
+    kitStatus: async (language) =>
+      (await phone.hasKit())
+        ? phone.status(language)
+        : { ready: true, missing: [], missingBytes: 0, storedBytes: 0 },
+    downloadKit: async ({ language, onProgress, signal }) => {
+      if (!(await phone.hasKit())) return;
+      await phone.download({ language, origin: phone.origin(), onProgress, signal });
+    },
+    removeKit: async () => {
+      if (await phone.hasKit()) await phone.remove();
+    },
+    managesModel: () => phone.hasKit(),
     readNote: async () => (await fetch(noteSrc())).arrayBuffer(),
     decode: decodeToWhisperSamples,
     transcribe: async (samples, language, options) => {
@@ -122,7 +156,11 @@ export function nativeTranscriptionDeps(noteSrc: () => string): TranscriptionDep
       return nativeTranscribe(samples, language, options.signal);
     },
     memoryAllows: () => true,
-    askConsent: async () => true,
+    askConsent: (size) =>
+      showConfirm(m.voice_transcribe_consent({ size }), {
+        confirmLabel: m.voice_transcribe_consent_confirm({ size }),
+        cancelLabel: m.voice_transcribe_consent_cancel(),
+      }),
     recall: recallTranscript,
     remember: rememberTranscript,
     language: () => (getLocale() === 'en' ? 'en' : 'fr'),

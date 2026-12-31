@@ -67,6 +67,10 @@ export const ALLOWLIST = [
     'frontend/src-tauri/patches/',
     'vendored third-party plugins and their own changelogs, patched in place',
   ],
+  [
+    'frontend/src-tauri/plugins/tauri-plugin-speech/vendor/',
+    'the TinyASR crate, vendored byte-identical to upstream (some matches are characters its text code trims)',
+  ],
   ['frontend/static/emoji-data-', 'the emoji dataset of an external library: not our annotations'],
   [
     'apps/social-service/src/migrations/025_association_products_cotisations.sql',
