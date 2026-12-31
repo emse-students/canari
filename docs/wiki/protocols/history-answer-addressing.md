@@ -540,6 +540,8 @@ device of the user the Welcome came from (review of #3777, P2-c): the join ask r
 (`noteJoinSolicited`) and `takeAddressedAsk` refuses any other member's device for it, whatever slot
 is free. That user is the delivery envelope's word, as the routing of every addressed answer is.
 
+**An addressed answer from a SIBLING device of the asker's own user may restate the asker's OWN read marks (2026-12-30).** When those marks were among the lost frames, the repaired conversation otherwise turned unread: an addressed answer is add-only, so its state was never merged. The relayer is MLS-verified as the asker's user, so only that user's entries are taken (stamped and server clock), each bounded by the bundle's server time like `boundedServerMarks` (`ownReadMarksOf`); other members' marks and the floor stay refused. Pinned by `systemMessageHandler.bundleAddressing.test.ts`.
+
 **A newcomer the push never reached does not learn the floor - and that is not noise today.** The
 floor rides only the push, so such a newcomer states its `since` from a floor of zero. Nothing moves
 the floor yet (`historyWindow.ts`: it ships worth zero, no member prunes inside the five-year

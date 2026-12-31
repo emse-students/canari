@@ -41,6 +41,11 @@ export const STATE_LEDGER = {
   seenPrefix: 'seen:',
   /** The groups holding a seen ledger, least recently written first (`seenLedgerBounds.ts`). */
   seenIndex: 'seen-index',
+  /**
+   * The queue ids of frames this state already holds the effect of and whose ack may not have
+   * reached the server (`ackOwedLedger.ts`): flushed by the first pull after the state loads.
+   */
+  ackOwed: 'ack-owed',
   /** What each send ratchet's advance this state holds, by `group@epoch` (`sendRatchetLedger.ts`). */
   sendPersisted: 'send-persisted',
   /**

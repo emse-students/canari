@@ -90,9 +90,27 @@ const asked = new Map<string, { until: number; incomplete: boolean }>();
  */
 const raised = new Map<string, { done: Promise<boolean>; absorbed: number }>();
 
-/** Whether a reconcile raised through {@link raiseReconcile} for `groupId` is still being evaluated. */
+/**
+ * How many further triggers each group deferred as `no-probe-sender` absorbed, said once when
+ * {@link retryDeferredReconciliations} discharges the deferral. Without it every lost frame of a
+ * drain that outran the session's probe sender re-ran the proof walk and logged two lines (~550
+ * bytes) for an ask that cannot leave: measured 2026-12-30, one per frame of a 10161 frame drain.
+ */
+const absorbedWhileNoSender = new Map<string, number>();
+
+/** Whether `groupId` is parked because no probe sender is installed yet. */
+function awaitsProbeSender(groupId: string): boolean {
+  // With a sender installed the deferral is stale (its discharge is owed): a trigger flows on.
+  return deferred.get(groupId) === 'no-probe-sender' && sendProbe === null;
+}
+
+/**
+ * Whether a reconcile for `groupId` is already RAISED: being evaluated through {@link raiseReconcile},
+ * or deferred until a probe sender exists (then it is the same ask, parked, and a further trigger
+ * carries nothing new).
+ */
 export function isReconcileRaised(groupId: string): boolean {
-  return raised.has(groupId);
+  return raised.has(groupId) || awaitsProbeSender(groupId);
 }
 
 /**
@@ -110,6 +128,18 @@ export function raiseReconcile(
   if (pending) {
     pending.absorbed++;
     return pending.done;
+  }
+  // DEFERRED FOR WANT OF A PROBE SENDER COUNTS AS RAISED: the ask is parked, the proof and the walk
+  // reopening were done by the trigger that parked it, and nothing can leave until the session
+  // installs its sender, whose discharge (`retryDeferredReconciliations`) is the one ask.
+  if (awaitsProbeSender(groupId)) {
+    // THE FRAME IS STILL THE PROOF: the deferral may have been set by a caller that opened none
+    // (recovery, the sweep), and discharging it then would probe with `incomplete: false` - a false
+    // proof of completeness. Idempotent, and a new loss reopens the walk exactly as an evaluated one.
+    openUnrepairedProof(groupId);
+    reopenWalkOnNewLoss(groupId, log);
+    absorbedWhileNoSender.set(groupId, (absorbedWhileNoSender.get(groupId) ?? 0) + 1);
+    return Promise.resolve(false);
   }
   // THE FRAME IS THE PROOF, so it is recorded before the ask that carries it - and a NEW frame
   // widens the gap every recorded agreement was measured against, so it re-opens the walk.
@@ -1603,8 +1633,16 @@ export async function retryDeferredReconciliations(
     if (!local.has(groupId)) {
       // The group is gone from this device - nothing to reconcile it against.
       deferred.delete(groupId);
+      absorbedWhileNoSender.delete(groupId);
       cancelPeerWait(groupId);
       continue;
+    }
+    const absorbed = absorbedWhileNoSender.get(groupId);
+    if (absorbed !== undefined) {
+      absorbedWhileNoSender.delete(groupId);
+      log(
+        `[HISTORY_RECONCILE] ${groupId.slice(0, 8)}… ${absorbed} further unreadable frame(s) raised the same ask while no probe sender was installed - one ask now, not ${absorbed + 1}`
+      );
     }
     await reconcileGroup(mlsService, groupId, log);
   }
@@ -1764,6 +1802,7 @@ export function forgetGroupReconciliation(groupId: string): void {
   );
   asked.delete(groupId);
   deferred.delete(groupId);
+  absorbedWhileNoSender.delete(groupId);
   cancelPeerWait(groupId);
   coverageStated.delete(groupId);
   electedFor.delete(groupId);
@@ -1777,6 +1816,7 @@ export function resetHistoryReconciliation(): void {
   asked.clear();
   raised.clear();
   deferred.clear();
+  absorbedWhileNoSender.clear();
   cancelPeerWaits();
   coverageStated.clear();
   electedFor.clear();
