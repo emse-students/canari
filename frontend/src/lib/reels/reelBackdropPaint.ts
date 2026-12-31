@@ -60,7 +60,7 @@ export function resetBlackRunsForTest(): void {
 }
 
 /** Whether every pixel of a read is opaque (alpha 255): the engine handed over a picture, not nothing. */
-export function isOpaqueSample(data: ArrayLike<number>): boolean {
+function isOpaqueSample(data: ArrayLike<number>): boolean {
   for (let i = 3; i < data.length; i += 4) {
     if (data[i] !== 255) return false;
   }
