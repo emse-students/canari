@@ -24,9 +24,15 @@ type StateIntentPhase = 'sealed' | 'put' | 'distributed';
 
 /** What a resumed write needs, and nothing secret. */
 export interface StateWriteIntent {
-  kind: StateRecordKind;
+  /** A name's kind, or `nickname` (one member's record, named by the journal key's text). */
+  kind: StateRecordKind | 'nickname';
   /** The salon, for a salon record. */
   channelId?: string;
+  /**
+   * A nickname record only: whether its sealed body is a reset. A CLEAR column the server decides who
+   * may write it by (never the text), kept so a resumed PUT states the same thing the seal did.
+   */
+  isReset?: boolean;
   counter: number;
   sessionId: string;
   basedOnPlainRev: number;
@@ -45,7 +51,8 @@ function isIntent(value: unknown): value is StateWriteIntent {
   if (!value || typeof value !== 'object') return false;
   const i = value as Partial<StateWriteIntent>;
   return (
-    (i.kind === 'community' || i.kind === 'salon' || i.kind === 'roles') &&
+    (i.kind === 'community' || i.kind === 'salon' || i.kind === 'roles' || i.kind === 'nickname') &&
+    (i.isReset === undefined || typeof i.isReset === 'boolean') &&
     typeof i.counter === 'number' &&
     Number.isSafeInteger(i.counter) &&
     typeof i.sessionId === 'string' &&

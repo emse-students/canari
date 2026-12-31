@@ -51,6 +51,32 @@ export function sealSalonState(
   });
 }
 
+/**
+ * A community nickname was written (set, or cleared with `null`): the nickname and the revision the
+ * plaintext write ANSWERED with (`rev`), and the membership row's id the answer names. Sealed exactly
+ * as that answer says, the way a rename is. An answer without them (a server that predates them) is
+ * logged and not sealed: a revision read as 0 would let a stale record outrank the plaintext.
+ */
+export function sealNicknameState(
+  workspaceId: string,
+  memberId: string | undefined,
+  nickname: string | null,
+  plainRev: number | undefined
+): void {
+  if (!memberId || typeof plainRev !== 'number') {
+    console.info(
+      '[STATE] a nickname answer without its member or revision: no sealed record is written'
+    );
+    return;
+  }
+  void writeStateRecord({
+    workspaceId,
+    scope: { kind: 'nickname', workspaceId, memberId: memberId.toLowerCase() },
+    content: { kind: 'nickname', nickname },
+    basedOnPlainRev: plainRev,
+  });
+}
+
 /** A role label changed: the labels and the revision the label write answered with. */
 export function sealRoleLabelsState(
   workspaceId: string,

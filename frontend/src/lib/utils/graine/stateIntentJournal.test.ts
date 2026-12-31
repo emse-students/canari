@@ -39,4 +39,22 @@ describe('the intent journal is compare-and-set on the session', () => {
     expect(saveStateIntent('alice', WS, REC, { ...intent('s1'), phase: 'put' })).toBe(true);
     expect(pendingStateIntents('alice')[0].intent).toMatchObject({ sessionId: 's1', phase: 'put' });
   });
+
+  it('keeps a nickname intent with its isReset column, and drops one with a malformed isReset', () => {
+    const MEMBER = '7c1d2e3f-0a1b-4c5d-8e9f-0123456789ab';
+    const NICK = stateChannelIdOf({ kind: 'nickname', workspaceId: WS, memberId: MEMBER });
+    expect(
+      saveStateIntent('alice', WS, NICK, { ...intent('s1'), kind: 'nickname', isReset: true })
+    ).toBe(true);
+    expect(pendingStateIntents('alice')[0].intent).toMatchObject({
+      kind: 'nickname',
+      isReset: true,
+    });
+    saveStateIntent('alice', WS, NICK, {
+      ...intent('s1'),
+      kind: 'nickname',
+      isReset: 'yes' as never,
+    });
+    expect(pendingStateIntents('alice')).toEqual([]);
+  });
 });

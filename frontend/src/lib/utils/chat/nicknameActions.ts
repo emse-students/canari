@@ -13,6 +13,7 @@ import {
   restateMirroredScope,
 } from '$lib/utils/users/conversationNicknames.svelte';
 import { NICKNAME_TOO_LONG, normalizeNickname } from '$lib/utils/users/nicknameRules';
+import { sealNicknameState } from '$lib/utils/graine/stateGestures';
 import { mayNameMember } from './nicknamePermission';
 
 /**
@@ -128,6 +129,8 @@ export async function saveNickname(
     const entry = await channelService.setCommunityNickname(place.workspaceId, target, nickname);
     eventMarks.set(markKey(place.workspaceId, entry.userId), ++eventCounter);
     applyNickname(communityNicknameScope(place.workspaceId), entry.userId, entry);
+    // Beside the plaintext write, after it answered (off by default: the writer asks the server).
+    sealNicknameState(place.workspaceId, entry.memberId, entry.nickname, entry.rev);
     console.info(
       `[NICKNAME] ${target.slice(0, 8)} ${nickname === null ? 'cleared' : 'set'} in community ${place.workspaceId.slice(0, 8)}`
     );

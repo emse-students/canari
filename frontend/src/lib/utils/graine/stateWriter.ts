@@ -39,7 +39,12 @@ import {
   STATE_NOT_PENDING,
   STATE_SUPERSEDED_PENDING,
   STATE_PLAIN_MOVED,
+  NICKNAME_COUNTER_STALE,
+  NICKNAME_NOT_PENDING,
+  NICKNAME_PLAIN_MOVED,
   channelService,
+  type NicknameRecordPutBody,
+  type NicknameRecordsAnswer,
   type StateRecordKind,
   type StateRecordsAnswer,
 } from '$lib/services/ChannelService';
@@ -74,7 +79,8 @@ import { noteOpenedStateSession, notedStateCounter } from './stateSeedNotes';
 /** What a caller asks for: the record and its new content. `authored` unless the heal says `mirrored`. */
 export interface StateWriteRequest {
   workspaceId: string;
-  scope: NameStateScope;
+  /** A name's record (community, roles, salon) or ONE member's nickname: two tables, one machinery. */
+  scope: StateScope;
   content: StateRecordBody['content'];
   /**
    * The plaintext revision THIS write produced (the server's own answer to the plaintext write, read
@@ -116,6 +122,15 @@ export interface StateWriterDeps {
     getStateRecords(workspaceId: string): Promise<StateRecordsAnswer>;
     putStateRecord: typeof channelService.putStateRecord;
     confirmStateRecord: typeof channelService.confirmStateRecord;
+    /**
+     * The nickname table's three calls (sealed nicknames, N2). Absent where a caller wires only the
+     * names: a nickname write then ends `refused`, logged, never sent to the names' routes.
+     */
+    nicknames?: {
+      getNicknameRecords(workspaceId: string): Promise<NicknameRecordsAnswer>;
+      putNicknameRecord: typeof channelService.putNicknameRecord;
+      confirmNicknameRecord: typeof channelService.confirmNicknameRecord;
+    };
   };
   isLeader: () => boolean;
   /**
@@ -143,7 +158,19 @@ function defaultStateWriterDeps(): StateWriterDeps {
     mls: rt.mlsService,
     storage: rt.storage,
     deviceKey: rt.deviceKey,
-    api: channelService,
+    api: {
+      getStateRecords: (workspaceId) => channelService.getStateRecords(workspaceId),
+      putStateRecord: (workspaceId, body) => channelService.putStateRecord(workspaceId, body),
+      confirmStateRecord: (workspaceId, body) =>
+        channelService.confirmStateRecord(workspaceId, body),
+      nicknames: {
+        getNicknameRecords: (workspaceId) => channelService.getNicknameRecords(workspaceId),
+        putNicknameRecord: (workspaceId, body) =>
+          channelService.putNicknameRecord(workspaceId, body),
+        confirmNicknameRecord: (workspaceId, body) =>
+          channelService.confirmNicknameRecord(workspaceId, body),
+      },
+    },
     isLeader: () => mlsGestureHost().runsHere(),
     readOpened: (workspaceId, answer) => openedFromAnswer(workspaceId, answer),
     handOver: mlsGestureHost().handsOver() ? handStateWriteToLeader : undefined,
@@ -230,6 +257,14 @@ function recordIdentity(scope: NameStateScope): { kind: StateRecordKind; channel
     : { kind: scope.kind };
 }
 
+/** The journal's name of a record's kind (a nickname is its own kind there, carrying no channel id). */
+function intentKindOf(scope: StateScope): {
+  kind: StateRecordKind | 'nickname';
+  channelId?: string;
+} {
+  return scope.kind === 'nickname' ? { kind: 'nickname' } : recordIdentity(scope);
+}
+
 function recordKey(workspaceId: string, scope: StateScope): string {
   return `${workspaceId}|${stateChannelIdOf(scope)}`;
 }
@@ -240,6 +275,120 @@ function currentRowOf(answer: StateRecordsAnswer, scope: NameStateScope) {
       ? r.kind === 'salon' && r.channelId === scope.channelId
       : r.kind === scope.kind
   );
+}
+
+/** What the writer reads of the server about ONE record, whichever table holds it. */
+interface RecordView {
+  writerEnabled: boolean;
+  current: { counter: number; sessionId: string } | null;
+  /** An erased record's counter floor (names only: a nickname row lives and dies with its member). */
+  tombstone: number | null;
+  /** The sessions of the caller's own pending rows of THIS record; undefined = no `myPending` served. */
+  myPending: string[] | undefined;
+  /** The names' whole answer, for the mirrored heal's checks; null for a nickname (it has no heal). */
+  names: StateRecordsAnswer | null;
+}
+
+/**
+ * The ONE seam between the writer's machinery (seed, intent journal, distribution, resume, finalize)
+ * and the table a record lives in. The names and the nicknames differ only here: the routes, the
+ * refusal codes, the body of the PUT, and whether a tombstone or a superseding rename exists.
+ */
+interface RecordWire {
+  codes: {
+    stale: string;
+    notPending: string;
+    plainMoved: string;
+    /** The names' race of two renames; a nickname has none. */
+    superseded: string | null;
+  };
+  view(): Promise<RecordView>;
+  put(intent: StateWriteIntent): Promise<void>;
+  confirm(sessionId: string): Promise<void>;
+}
+
+/** The wire of `scope`'s table, or null when this deps has no route for it (logged by the caller). */
+function wireFor(deps: StateWriterDeps, workspaceId: string, scope: StateScope): RecordWire | null {
+  if (scope.kind === 'nickname') {
+    const api = deps.api.nicknames;
+    if (!api) return null;
+    const memberId = scope.memberId;
+    return {
+      codes: {
+        stale: NICKNAME_COUNTER_STALE,
+        notPending: NICKNAME_NOT_PENDING,
+        plainMoved: NICKNAME_PLAIN_MOVED,
+        superseded: null,
+      },
+      async view() {
+        const answer = await api.getNicknameRecords(workspaceId);
+        const current = answer.records.find((r) => r.memberId.toLowerCase() === memberId);
+        return {
+          writerEnabled: answer.writerEnabled,
+          current: current ? { counter: current.counter, sessionId: current.sessionId } : null,
+          tombstone: null,
+          myPending: answer.myPending
+            ?.filter((p) => p.memberId.toLowerCase() === memberId)
+            .map((p) => p.sessionId),
+          names: null,
+        };
+      },
+      put(intent) {
+        const body: NicknameRecordPutBody = {
+          memberId,
+          counter: intent.counter,
+          sessionId: intent.sessionId,
+          basedOnPlainRev: intent.basedOnPlainRev,
+          // The writer's statement of what the sealed body is: it decides who may write it.
+          isReset: intent.isReset === true,
+          nonce: intent.nonce,
+          ciphertext: intent.ciphertext,
+          signature: intent.signature,
+        };
+        return api.putNicknameRecord(workspaceId, body);
+      },
+      confirm(sessionId) {
+        return api.confirmNicknameRecord(workspaceId, { memberId, sessionId });
+      },
+    };
+  }
+  const record = recordIdentity(scope);
+  return {
+    codes: {
+      stale: STATE_COUNTER_STALE,
+      notPending: STATE_NOT_PENDING,
+      plainMoved: STATE_PLAIN_MOVED,
+      superseded: STATE_SUPERSEDED_PENDING,
+    },
+    async view() {
+      const answer = await deps.api.getStateRecords(workspaceId);
+      const current = currentRowOf(answer, scope);
+      return {
+        writerEnabled: answer.writerEnabled,
+        current: current ? { counter: current.counter, sessionId: current.sessionId } : null,
+        tombstone: tombstoneCounterOf(answer, scope),
+        myPending: answer.myPending
+          ?.filter((p) => p.kind === record.kind && (p.channelId ?? undefined) === record.channelId)
+          .map((p) => p.sessionId),
+        names: answer,
+      };
+    },
+    put(intent) {
+      return deps.api.putStateRecord(workspaceId, {
+        ...record,
+        counter: intent.counter,
+        sessionId: intent.sessionId,
+        basedOnPlainRev: intent.basedOnPlainRev,
+        originHint: intent.originHint,
+        nonce: intent.nonce,
+        ciphertext: intent.ciphertext,
+        signature: intent.signature,
+      });
+    },
+    confirm(sessionId) {
+      return deps.api.confirmStateRecord(workspaceId, { ...record, sessionId });
+    },
+  };
 }
 
 function refusalCode(e: unknown): string | null {
@@ -330,19 +479,26 @@ async function writeOne(
     }
   }
 
-  const answer = await deps.api.getStateRecords(workspaceId);
-  if (!answer.writerEnabled) {
+  const wire = wireFor(deps, workspaceId, scope);
+  if (!wire) {
+    console.error(`[STATE] no route is wired for a ${scope.kind} record: nothing is written`);
+    return 'refused';
+  }
+  if (scope.kind === 'nickname' && origin === 'mirrored') {
+    // A nickname has no heal: its plaintext stays the authority until the readers' step.
+    console.error('[STATE] ACCUSATION: a mirrored nickname record was asked for, refused');
+    return 'refused';
+  }
+  const view = await wire.view();
+  if (!view.writerEnabled) {
     console.info('[STATE] the server writer switch is off: no state record is written');
     return 'writer-off';
   }
-  const current = currentRowOf(answer, scope);
+  const current = view.current;
   if (
     origin === 'mirrored' &&
     !current &&
-    !emptyScopeIsHonest(
-      tombstoneCounterOf(answer, scope),
-      notedStateCounter(deps.userId, workspaceId, stateChannelId)
-    )
+    !emptyScopeIsHonest(view.tombstone, notedStateCounter(deps.userId, workspaceId, stateChannelId))
   ) {
     // THE SERVER OMITTED A ROW THIS DEVICE ONCE OPENED (or served a tombstone under the counter it opened): sealing the plaintext now would put the
     // server's chosen word over a record it hides. Accused once per session and scope.
@@ -355,13 +511,13 @@ async function writeOne(
     }
     return 'refused';
   }
-  if (origin === 'mirrored' && current) {
+  if (origin === 'mirrored' && current && scope.kind !== 'nickname' && view.names) {
     // THE HEAL SEALS WHAT HAS NO RECORD, OR A RECORD BEHIND THE PLAINTEXT (owner, 2026-12-30): one
     // held already and current against it (by a rename, or by another admin's heal a moment ago) is
     // never replaced by the server's plaintext. "Behind" is read from the revision the held record
     // SIGNED, never from the unsigned column, which a server could lower; a record this device could
     // not open is left alone. The server decides again in its insert.
-    const signed = signedRevisionOf(await deps.readOpened(workspaceId, answer), scope);
+    const signed = signedRevisionOf(await deps.readOpened(workspaceId, view.names), scope);
     if (signed === null || signed >= basedOnPlainRev) {
       console.info(
         `[STATE] ${stateChannelId.slice(0, 20)}: a record is already held (counter ${current.counter}, signed revision ${signed ?? 'unopened'}), the mirrored write is skipped`
@@ -375,7 +531,7 @@ async function writeOne(
   const counter =
     Math.max(
       current?.counter ?? 0,
-      tombstoneCounterOf(answer, scope) ?? 0,
+      view.tombstone ?? 0,
       notedStateCounter(deps.userId, workspaceId, stateChannelId),
       counterFloor
     ) + 1;
@@ -432,10 +588,13 @@ async function writeOne(
   const session: StoredGraineSession = { ...draft, v2 };
   await deps.storage.saveGraineSession(session, deps.deviceKey(), deps.isLeader);
   const intent: StateWriteIntent = {
-    ...recordIdentity(scope),
+    ...intentKindOf(scope),
     counter,
     sessionId: draft.sessionId,
     basedOnPlainRev: body.basedOnPlainRev,
+    ...(scope.kind === 'nickname' && content.kind === 'nickname'
+      ? { isReset: content.nickname === null }
+      : {}),
     originHint: origin,
     nonce: sealed.nonce,
     ciphertext: sealed.ciphertext,
@@ -465,14 +624,17 @@ async function resumeIntent(
   console.debug(
     `[STATE] resuming ${stateChannelId.slice(0, 20)} counter ${intent.counter} at phase ${intent.phase}`
   );
-  if (!scope || scope.kind === 'nickname') {
-    // A nickname record has its own writer (its own step): an intent of the names' writer never
-    // names one, so this is an accusation, ended like an intent that names nothing.
-    console.error('[STATE] an intent names no sealed-name record: ended');
+  const wire = scope ? wireFor(deps, workspaceId, scope) : null;
+  if (!scope || !wire) {
+    // An intent that names no record, or one whose table this deps has no route for: nothing can ever
+    // carry it on, so it is ended (its session dropped) and accused, never kept for a year.
+    console.error('[STATE] an intent names no writable state record: ended');
+    queueSessionDrop(deps.userId, intent.sessionId);
     endStateIntent(deps.userId, workspaceId, stateChannelId, intent.sessionId);
+    await dropSession(deps, intent.sessionId);
     return 'refused';
   }
-  const record = recordIdentity(scope);
+  const codes = wire.codes;
   const stored = stateIntentOf(deps.userId, workspaceId, stateChannelId);
   if (stored && stored.sessionId !== intent.sessionId) {
     console.info(
@@ -498,26 +660,17 @@ async function resumeIntent(
   try {
     if (intent.phase === 'sealed') {
       try {
-        await deps.api.putStateRecord(workspaceId, {
-          ...record,
-          counter: intent.counter,
-          sessionId: intent.sessionId,
-          basedOnPlainRev: intent.basedOnPlainRev,
-          originHint: intent.originHint,
-          nonce: intent.nonce,
-          ciphertext: intent.ciphertext,
-          signature: intent.signature,
-        });
+        await wire.put(intent);
       } catch (e) {
-        if (refusalCode(e) === STATE_SUPERSEDED_PENDING) {
+        if (codes.superseded !== null && refusalCode(e) === codes.superseded) {
           // The other administrator's rename sealed a NEWER plaintext revision: this write is the
           // older one of a race, an expected ending, not a fault.
           return await end('lost', 'a newer rename holds the pending row', 'info');
         }
-        if (refusalCode(e) === STATE_COUNTER_STALE) {
+        if (refusalCode(e) === codes.stale) {
           // Our own earlier confirm may have landed (a lost response): the row says whose it is.
-          const answer = await deps.api.getStateRecords(workspaceId);
-          if (currentRowOf(answer, scope)?.sessionId === intent.sessionId) {
+          const view = await wire.view();
+          if (view.current?.sessionId === intent.sessionId) {
             return await finalize(
               deps,
               workspaceId,
@@ -528,7 +681,7 @@ async function resumeIntent(
           }
           const named = e instanceof StateRecordRefusal ? e.currentCounter : null;
           const ended = await end('lost', 'the record moved past this counter');
-          if (named !== null && !currentRowOf(answer, scope)) {
+          if (named !== null && !view.current && scope.kind !== 'nickname') {
             // No current row yet the counter is stale: an erased tombstone holds the floor. A floor
             // from a hostile server (2^53, or past the uint32 range) must not pin the scope: it is
             // accepted only within the server's own step of what this device already knows.
@@ -552,7 +705,7 @@ async function resumeIntent(
       if (!session) return await end('lost', 'the session of the intent is gone');
       // TERMINATION: the pending row the seed is for may be gone (replaced, swept); distributing for it
       // would only keep the intent and its signing secret alive for a record nobody can confirm.
-      const verdict = await serverVerdict(deps, workspaceId, scope, intent.sessionId);
+      const verdict = await serverVerdict(wire, intent.sessionId);
       if (verdict === 'gone')
         return await end('lost', 'the server holds no pending row of this write');
       if (verdict === 'off') return await end('writer-off', 'the server switch is off');
@@ -567,10 +720,10 @@ async function resumeIntent(
       saveStateIntent(deps.userId, workspaceId, stateChannelId, intent);
     }
     try {
-      await deps.api.confirmStateRecord(workspaceId, { ...record, sessionId: intent.sessionId });
+      await wire.confirm(intent.sessionId);
     } catch (e) {
       const code = refusalCode(e);
-      if (code === STATE_NOT_PENDING) {
+      if (code === codes.notPending) {
         if (e instanceof StateRecordRefusal && e.currentSessionId === intent.sessionId) {
           return await finalize(
             deps,
@@ -582,7 +735,7 @@ async function resumeIntent(
         }
         return await end('lost', 'another writer replaced this write');
       }
-      if (code === STATE_PLAIN_MOVED) {
+      if (code === codes.plainMoved) {
         return await end('lost', 'the plaintext moved under the write');
       }
       if (
@@ -613,7 +766,7 @@ async function resumeIntent(
     // A failure that is not a refusal (a network error, a 503, a distribution that cannot happen): kept
     // for a retry, UNLESS the server says writing is off, in which case no retry can ever succeed and
     // the intent ends here, its signing secret dropped (never kept for a year for a switch that is off).
-    const verdict = await serverVerdict(deps, workspaceId, scope, intent.sessionId);
+    const verdict = await serverVerdict(wire, intent.sessionId);
     if (verdict === 'off') {
       return end('writer-off', `the server switch is off (after: ${String(e)})`);
     }
@@ -626,7 +779,7 @@ async function resumeIntent(
       // MONOTONE: at `distributed` the confirm may have committed after the first read, so a `gone`
       // is checked once more against the current row before it may end (and delete) a live session.
       if (intent.phase === 'distributed') {
-        const again = await serverVerdict(deps, workspaceId, scope, intent.sessionId);
+        const again = await serverVerdict(wire, intent.sessionId);
         if (again === 'mine') {
           return finalize(deps, workspaceId, stateChannelId, intent, 'won-by-a-lost-response');
         }
@@ -646,27 +799,20 @@ async function resumeIntent(
  * An unreachable server answers nothing, so nothing is ended on it.
  */
 async function serverVerdict(
-  deps: StateWriterDeps,
-  workspaceId: string,
-  scope: NameStateScope,
+  wire: RecordWire,
   sessionId: string
 ): Promise<'off' | 'gone' | 'alive' | 'mine' | 'unknown'> {
-  let answer: StateRecordsAnswer;
+  let view: RecordView;
   try {
-    answer = await deps.api.getStateRecords(workspaceId);
+    view = await wire.view();
   } catch (e) {
     console.debug(`[STATE] the server's view of a write could not be read: ${String(e)}`);
     return 'unknown';
   }
-  if (!answer.writerEnabled) return 'off';
-  if (!answer.myPending) return 'unknown';
-  if (currentRowOf(answer, scope)?.sessionId === sessionId) return 'mine';
-  const id = recordIdentity(scope);
-  const named = answer.myPending.some(
-    (p) =>
-      p.sessionId === sessionId && p.kind === id.kind && (p.channelId ?? undefined) === id.channelId
-  );
-  return named ? 'alive' : 'gone';
+  if (!view.writerEnabled) return 'off';
+  if (!view.myPending) return 'unknown';
+  if (view.current?.sessionId === sessionId) return 'mine';
+  return view.myPending.includes(sessionId) ? 'alive' : 'gone';
 }
 
 async function dropSession(deps: StateWriterDeps, sessionId: string): Promise<void> {
