@@ -39,6 +39,11 @@ export const EVENT_REOPEN_NOTIFICATION_TYPE: Partial<Record<EventReopenReason, N
   {
     date_moved: 'event_pending',
     coorganiser_joined: 'event_pending_coorganiser',
+    // One sentence for the four space causes: the spaces the event reaches changed.
+    audience_changed: 'event_pending_spaces',
+    reach_changed: 'event_pending_spaces',
+    governor_changed: 'event_pending_spaces',
+    space_added: 'event_pending_spaces',
   };
 
 /** The columns the announcement needs of the event, read AFTER the write has committed. */

@@ -41,8 +41,6 @@ describe('association profiles and rosters and the review cohort', () => {
       undefined as never,
       undefined as never,
       undefined as never,
-      undefined as never,
-      undefined as never,
       { enabled: () => false, tell: async () => 0 } as never
     );
   }

@@ -4,13 +4,6 @@ target: 1.12.6
 
 _Consolidated by chantier (owner decision, 14 December 2026): each section below is a former entry of this area, its substance unchanged. Readings that carry the `Reading owed - ` title stay separate entries._
 
-### P2 - the avatar upload and the association create or edit forms are not owed writes (2026-11-30, trimmed 2026-12-30)
-
-**Found** by the offline audit of 2026-11-30 ([offline](../offline.md) rows 28, 36, 40). Built since: the post edit and delete, the bio edit, the event edit, delete and CREATE (`associations/eventCreateWritesOwed.ts`, kind `event-create`: the device mints the event UUID as the row id, migration 265's claim and tombstone make a replay one row and a late replay of a deleted event a 410; decision of the lead, 2026-12-30, in [offline](../offline.md) row 28), and the profile role-history delete. What is left:
-
-- **The typed fields of the association create and edit forms** are kept on the device (`lib/utils/localDraft.ts`) and SENT only when the member comes back and presses save: they need the server's permission and uniqueness answers, so they keep the draft and say "needs a connection". Kept by design, nothing to build.
-- **The avatar upload** is a file and rides the resumable blob store; it was not built here. It is a SET (latest wins), so it needs no tombstone, but its replay after an account change (a file kept for account A, sent after the device switched to B) needs the owed entry to name the account and drop at a switch, and the file kept in the blob store with a size cap. Question for the owner: a member who loses the link while choosing a picture is told "needs a connection" today; is keeping the picture worth a stored file per account? Recommended: yes, one file per account, replaced by the next choice, deleted when sent.
-
 ### P3 - A leave made while the link is down loses its `memberLeft` notice for good (RM-8, 2026-10-25)
 
 When a member leaves while every request fails, `leaveGroupAndBroadcast`'s notice send throws:

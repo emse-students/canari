@@ -47,8 +47,6 @@ function make(world: World = {}) {
     none,
     none,
     none,
-    none,
-    none,
     { enabled: () => false, tell: async () => 0 } as never // lydiaNotifier
   );
   const insertMembership = jest

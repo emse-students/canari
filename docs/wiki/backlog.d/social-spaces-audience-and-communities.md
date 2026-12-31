@@ -13,16 +13,14 @@ label ([homonyms](../association-homonyms.md)), association creation requests
 ([requests](../association-creation-requests.md)) and the community moderation journal, migration 257
 ([journal](../community-moderation-journal.md)). The campus and formation settings are in flight in #5330 (WP-D1b).
 **Built 2026-12-27 and removed:** "Seen up to", one server-side date per account (migration 258, [posts](../frontend/modules/posts.md), register C5).
-**Built 2026-12-28 (draft, migration 261 held):** WP-E, events validated per space slice ([reform 4.4](../event-slice-validation.md#44-as-built-wp-e-2026-12-28)); **the web view of one line per slice built 2026-12-29** (what stays open: the party notices of the causes beyond a date move and a partner joining, which need one notification type per cause in the three native tables and the client floor). **Built 2026-12-28:** WP-R5's `openedAt` stage one (the column is unmapped from the entity, the admin view and the
+**Built 2026-12-28 (draft, migration 261 held):** WP-E, events validated per space slice ([reform 4.4](../event-slice-validation.md#44-as-built-wp-e-2026-12-28)); **the web view of one line per slice built 2026-12-29**. **Built 2026-12-28:** WP-R5's `openedAt` stage one (the column is unmapped from the entity, the admin view and the
 client type; every pair has existed since D17, and the "OPEN spaces" wording left the comments), and the audit of the
 owner's decisions of 2026-12-24 against the tree: campuses and formations are platform settings (#5330), communities
 have no link with associations (the wording is gone, [decision](../decisions/2026-12-24/communities-are-autonomous.md)),
 the homonym rule and label, the elevation rule with the Lydia exception, and BDE rights bounded to the spaces it governs
 (WP-D2, WP-R4) are all built and pinned by tests.
-**Left, each owner's-yes, held-migration or reading work:** of the reform
-([reform](../spaces-and-audiences-reform.md)) **WP-I** (an institution's per-event audience, two tables, held), and the **stage two of the
-`openedAt` drop** (a held `ALTER TABLE spaces DROP COLUMN "openedAt"`, one release after stage one so no image
-that still maps the column can serve against it); the readings and decisions of the sections below.
+**Built 2026-12-31:** the party notices of the causes beyond a date move and a partner joining (one key, `event_pending_spaces`, floor 1.12.6, [event-slice-validation](../event-slice-validation.md#44-as-built-wp-e-2026-12-28)); **WP-I is built** (two columns per item, migrations 162 and 165, [institution-reach](../institution-reach.md#an-institutions-reach-per-calendar-event)), not the two tables the reform first drew.
+**Left, blocked:** the **stage two of the `openedAt` drop** (a held `ALTER TABLE spaces DROP COLUMN "openedAt"`). Blocked until the stable carrying stage one (1.12.5) is in production: `migration-drop-column.test.mjs` reads the entity at the `prod-released` tag (still `v1.12.4`, which maps the column) and fails any drop of a column that image still maps, so the file cannot go green before the tag moves. Then build it as migration 268+ with its `canari:hold-for-owner` header (model: 264). **Reading owed, prose, on the first pre-release carrying it:** edit the audience of a validated event reaching two governors' spaces and read the organiser's new "audience changed" row (`event_pending_spaces`) on the Mi 9T; plus the readings of the sections below.
 
 ### CanaReels sent to community salons (RC-8): the salon send path and the salon rows of "Envoyer à..."
 
