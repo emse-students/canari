@@ -198,7 +198,8 @@ VoiceTranscript.svelte (under the note)        lib/transcription/
    `assets.manifest.json`, new hashes, bump `version` (a new directory; old cache entries are never
    asked for again).
 4. **Native is built** ([below](voice-transcription-native.md)): the system's offline recogniser on
-   Android 13+ and iOS, dark behind the same switch; its readings are in the backlog entry.
+   Android 13+ and iOS, TinyASR on the phones without one, dark behind the same switch; its readings
+   are in the backlog entries.
 5. **Readings owed** (none taken yet, the full list is the backlog entry's):
    - web on a PHONE browser (Chrome Android, Safari iOS): the 266 MB download over mobile data and
      over Wi-Fi, time of a short and a long note, memory (does the tab survive), a spontaneous

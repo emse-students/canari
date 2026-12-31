@@ -58,7 +58,7 @@ The owner (2026-12-31) took the swap as an exception to the 3 January freeze. Ki
   whisper engine (a separate lazy chunk) and the image serve the 266 MB kit again; also raise
   `MIN_DEVICE_MEMORY_GB` to 4. It is NOT offered to users, and is deleted with the whisper engine once
   the phone readings pass.
-- **Not built: the native engine.** TinyASR inside `tauri-plugin-speech` (Android below 13 gets the action)
-  needs a crate dependency, a Rust-side download with hash check on two TLS stacks, an availability change
-  on both platforms and a run inside a real Tauri build: none of it can be proven by this pull request's
-  checks (no Android or iOS build). It stays the next slice, in the backlog entry.
+- **The native engine** is built in the same release: TinyASR inside `tauri-plugin-speech`, for the phones
+  whose platform has no recogniser that reads a file (Android below 13), with the pack downloaded and
+  hash-checked from Rust. The design, the choices and what was and was not proven are on
+  [voice-transcription-native](voice-transcription-native.md#tinyasr-as-the-phone-engine-where-the-system-has-none-since-1126).

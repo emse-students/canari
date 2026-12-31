@@ -8,14 +8,19 @@ use tauri::{
 #[cfg(mobile)]
 mod mobile;
 
+mod asr;
 mod commands;
 mod error;
+mod kit;
 mod models;
 #[cfg(any(mobile, test))]
 mod temp_audio;
 
 pub use error::{Error, Result};
-pub use models::{SpeechAnswer, SpeechAvailability, SpeechRefusal};
+pub use kit::{KitFault, KitProgress, KitStatus};
+pub use models::{
+    KitAnswer, SpeechAnswer, SpeechAvailability, SpeechCapability, SpeechEngine, SpeechRefusal,
+};
 
 #[cfg(mobile)]
 use mobile::Speech;
@@ -41,7 +46,11 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
     Builder::new("speech")
         .invoke_handler(tauri::generate_handler![
             commands::speech_availability,
-            commands::transcribe
+            commands::transcribe,
+            commands::speech_kit_status,
+            commands::speech_kit_download,
+            commands::speech_kit_cancel,
+            commands::speech_kit_remove
         ])
         .setup(|_app, _api| {
             #[cfg(mobile)]

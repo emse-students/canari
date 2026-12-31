@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   nativeSpeechAvailable,
+  nativeSpeechEngine,
   nativeTranscribe,
   NativeSpeechError,
   readSpeechAnswer,
@@ -46,32 +47,46 @@ describe('readSpeechAnswer', () => {
   });
 });
 
-describe('nativeSpeechAvailable', () => {
-  it('is what the platform says, asked once', async () => {
-    const call = vi.fn(async () => ({ available: true }));
-    expect(await nativeSpeechAvailable(call)).toBe(true);
+describe('nativeSpeechEngine and nativeSpeechAvailable', () => {
+  it('is what the plugin says, asked once, for both questions', async () => {
+    const call = vi.fn(async () => ({ available: true, engine: 'system' }));
+    expect(await nativeSpeechEngine(call)).toBe('system');
     expect(await nativeSpeechAvailable(call)).toBe(true);
     expect(call).toHaveBeenCalledTimes(1);
     expect(call).toHaveBeenCalledWith('plugin:speech|speech_availability');
   });
 
-  it('is false, and logged, when the question fails, and asks again next time', async () => {
+  it('names TinyASR when the plugin chose it', async () => {
+    const call = vi.fn(async () => ({ available: true, engine: 'tinyasr' }));
+    expect(await nativeSpeechEngine(call)).toBe('tinyasr');
+  });
+
+  it('is none, and logged, when the question fails, and asks again next time', async () => {
     expect(
-      await nativeSpeechAvailable(async () => {
+      await nativeSpeechEngine(async () => {
         throw new Error('boom');
       })
-    ).toBe(false);
+    ).toBeNull();
     expect(console.warn).toHaveBeenCalled();
-    const retry = vi.fn(async () => ({ available: true }));
-    expect(await nativeSpeechAvailable(retry)).toBe(true);
+    const retry = vi.fn(async () => ({ available: true, engine: 'tinyasr' }));
+    expect(await nativeSpeechEngine(retry)).toBe('tinyasr');
     expect(retry).toHaveBeenCalledTimes(1);
   });
 
-  it('keeps a definite no, and treats an answer that is not a clear yes as no', async () => {
-    const call = vi.fn(async () => ({ available: 'yes' }));
-    expect(await nativeSpeechAvailable(call)).toBe(false);
-    expect(await nativeSpeechAvailable(call)).toBe(false);
-    expect(call).toHaveBeenCalledTimes(1);
+  it('keeps a definite no, and never guesses an engine nobody named', async () => {
+    const no = vi.fn(async () => ({ available: false, engine: null }));
+    expect(await nativeSpeechEngine(no)).toBeNull();
+    expect(await nativeSpeechAvailable(no)).toBe(false);
+    expect(no).toHaveBeenCalledTimes(1);
+    resetNativeSpeechAvailability();
+    expect(await nativeSpeechEngine(async () => ({ available: true, engine: 'cloud' }))).toBeNull();
+    expect(console.error).toHaveBeenCalled();
+    resetNativeSpeechAvailability();
+    expect(
+      await nativeSpeechEngine(async () => ({ available: 'yes', engine: 'system' }))
+    ).toBeNull();
+    resetNativeSpeechAvailability();
+    expect(await nativeSpeechEngine(async () => ({ available: true }))).toBeNull();
   });
 });
 

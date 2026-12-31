@@ -66,9 +66,10 @@ export interface TranscriptionDeps {
   language: () => string;
   /**
    * Whether the engine keeps a model on the device the user can remove. The system recogniser does
-   * not (its language packs are the system's, in its settings), so the removal is not offered.
+   * not (its language packs are the system's, in its settings), so the removal is not offered. A phone
+   * only knows which engine it has after asking the platform, hence the async form.
    */
-  managesModel?: boolean;
+  managesModel?: boolean | (() => Promise<boolean>);
 }
 
 /** The sentence for a failure. A `switch`, so every call is visible to the Paraglide compiler. */
@@ -146,7 +147,7 @@ export class VoiceTranscription {
         this.text = stored;
         this.phase = 'done';
       }
-      if (this.deps.managesModel !== false) {
+      if (await this.managesModel()) {
         const status = await this.deps.kitStatus(this.deps.language());
         this.storedBytes = status.storedBytes;
         this.kitOnDevice = status.storedBytes > 0;
@@ -154,6 +155,12 @@ export class VoiceTranscription {
     } catch (err) {
       console.warn('[transcription] could not read what is stored', err);
     }
+  }
+
+  /** Whether the engine keeps a removable model (see {@link TranscriptionDeps.managesModel}). */
+  private async managesModel(): Promise<boolean> {
+    const declared = this.deps.managesModel;
+    return typeof declared === 'function' ? declared() : declared !== false;
   }
 
   /** True while something runs that a cancel can stop. */
@@ -211,7 +218,7 @@ export class VoiceTranscription {
               progress.totalBytes > 0 ? progress.loadedBytes / progress.totalBytes : 0;
           },
         });
-        this.kitOnDevice = this.deps.managesModel !== false;
+        this.kitOnDevice = await this.managesModel();
         if (this.kitOnDevice) this.storedBytes = (await this.deps.kitStatus(spoken)).storedBytes;
       }
       this.phase = 'loading';

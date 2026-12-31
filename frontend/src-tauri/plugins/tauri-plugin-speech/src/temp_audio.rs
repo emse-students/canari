@@ -17,7 +17,10 @@ static COUNTER: AtomicU64 = AtomicU64::new(0);
 impl TempAudio {
     /// Writes `bytes` under `dir` (created if missing) with a name no other call shares.
     pub fn write(dir: &Path, bytes: &[u8]) -> std::io::Result<Self> {
-        log::debug!("speech: writing a temporary audio file, {} bytes", bytes.len());
+        log::debug!(
+            "speech: writing a temporary audio file, {} bytes",
+            bytes.len()
+        );
         std::fs::create_dir_all(dir)?;
         let n = COUNTER.fetch_add(1, Ordering::Relaxed);
         let path = dir.join(format!("speech-{}-{n}.wav", std::process::id()));

@@ -18,6 +18,10 @@ pub enum Error {
     #[cfg(mobile)]
     #[error("transcription cache directory unavailable")]
     NoCacheDir,
+    /// The app's data directory (where the kit lives) could not be resolved.
+    #[cfg(mobile)]
+    #[error("speech kit data directory unavailable")]
+    NoDataDir,
     #[cfg(not(mobile))]
     #[error("the system speech recogniser is only available on mobile")]
     Unsupported,

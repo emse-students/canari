@@ -180,3 +180,8 @@ libc = "0.2"
 # (docs/wiki/cicd.md#the-ios-toolchain-is-pinned-xcode-27-since-171).
 [profile.release.build-override]
 strip = false
+
+# TinyASR (`plugins/tauri-plugin-speech/vendor/tinyasr`) is numeric code: at opt-level 0 a one minute note
+# takes minutes, so a debug build of the app builds it optimised (the release profile always is).
+[profile.dev.package.tinyasr]
+opt-level = 3

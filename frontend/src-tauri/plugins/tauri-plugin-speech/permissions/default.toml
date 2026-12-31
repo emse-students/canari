@@ -1,3 +1,10 @@
 [default]
 description = "Default permissions for the plugin"
-permissions = ["allow-speech-availability", "allow-transcribe"]
+permissions = [
+  "allow-speech-availability",
+  "allow-transcribe",
+  "allow-speech-kit-status",
+  "allow-speech-kit-download",
+  "allow-speech-kit-cancel",
+  "allow-speech-kit-remove",
+]

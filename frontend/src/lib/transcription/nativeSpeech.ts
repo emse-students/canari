@@ -3,7 +3,7 @@ import { speechCommand } from '$lib/services/speechCommands';
 import { TranscribeRunError } from './transcriber';
 import { encodeWav16 } from './wav';
 
-/** Why the system recogniser declined: the same set as `SpeechRefusal` in the plugin's `models.rs`. */
+/** Why the phone engine declined: the same set as `SpeechRefusal` in the plugin's `models.rs`. */
 export type NativeSpeechFault =
   | 'language-pack-missing'
   | 'permission-denied'
@@ -19,7 +19,7 @@ const FAULTS: readonly NativeSpeechFault[] = [
   'failed',
 ];
 
-/** A refusal or failure of the system recogniser, typed: the sentence is chosen from `fault`, never from the message. */
+/** A refusal or failure of the phone engine, typed: the sentence is chosen from `fault`, never from the message. */
 export class NativeSpeechError extends Error {
   constructor(
     readonly fault: NativeSpeechFault,
@@ -46,41 +46,59 @@ export function readSpeechAnswer(raw: unknown): string {
   if (answer && typeof answer.text === 'string') return answer.text;
   if (answer && typeof answer.refusal === 'string') {
     const fault = FAULTS.find((f) => f === answer.refusal);
-    if (fault) throw new NativeSpeechError(fault, 'refused by the system recogniser');
+    if (fault) throw new NativeSpeechError(fault, 'refused by the phone engine');
   }
   console.error('[transcription] the speech plugin answered with an unknown shape');
   throw new NativeSpeechError('failed', 'unknown answer shape');
 }
 
-let availability: Promise<boolean> | null = null;
+/** Which engine a phone transcribes with: the platform's recogniser, or TinyASR where it has none. */
+export type NativeSpeechEngine = 'system' | 'tinyasr';
+
+let engineQuestion: Promise<NativeSpeechEngine | null> | null = null;
 
 /**
- * Whether this phone can transcribe a file offline (Android 13+ with the on-device recogniser, iOS).
- * A definite answer is kept for the run of the app; a failure of the question is "no" for that block,
- * logged and NOT kept, so a transient failure never hides the action until the next launch.
+ * The engine this phone transcribes with, or `null` when it cannot at all. The plugin CHOOSES (system
+ * recogniser first, TinyASR where there is none) and this only reads its answer: an answer naming an
+ * engine nobody knows is "none" and logged as an error, never a guess. A definite answer is kept for
+ * the run of the app; a failure of the question is "none" for that block, logged and NOT kept, so a
+ * transient failure never hides the action until the next launch.
  */
-export function nativeSpeechAvailable(call: SpeechInvoke = invoke): Promise<boolean> {
-  if (availability === null) {
-    console.debug('[transcription] asking the system whether it can transcribe offline');
-    availability = call(speechCommand('speechAvailability'))
-      .then((raw) => (raw as { available?: unknown } | null)?.available === true)
+export function nativeSpeechEngine(
+  call: SpeechInvoke = invoke
+): Promise<NativeSpeechEngine | null> {
+  if (engineQuestion === null) {
+    console.debug('[transcription] asking the phone which engine can transcribe offline');
+    engineQuestion = call(speechCommand('speechAvailability'))
+      .then((raw) => {
+        const answer = raw as { available?: unknown; engine?: unknown } | null;
+        if (answer?.available !== true) return null;
+        if (answer.engine === 'system' || answer.engine === 'tinyasr') return answer.engine;
+        console.error('[transcription] the phone named an engine this build does not know');
+        return null;
+      })
       .catch((err) => {
         // A failed question is not an answer: forget it so the next block asks again.
         console.warn('[transcription] the availability question failed, not cached', err);
-        availability = null;
-        return false;
+        engineQuestion = null;
+        return null;
       });
   }
-  return availability;
+  return engineQuestion;
 }
 
-/** Forgets the cached availability (a test starts clean). */
+/** Whether this phone can transcribe a file offline with ANY engine. */
+export async function nativeSpeechAvailable(call: SpeechInvoke = invoke): Promise<boolean> {
+  return (await nativeSpeechEngine(call)) !== null;
+}
+
+/** Forgets the cached engine (a test starts clean). */
 export function resetNativeSpeechAvailability(): void {
-  availability = null;
+  engineQuestion = null;
 }
 
 /**
- * Transcribes samples with the system recogniser, on the device. The audio goes to the plugin as raw
+ * Transcribes samples with the phone's engine, on the device. The audio goes to the plugin as raw
  * bytes of a WAV and never anywhere else. A cancel stops WAITING: the platform call has no abort, so it
  * finishes in the background and its answer is dropped.
  */
@@ -90,7 +108,7 @@ export async function nativeTranscribe(
   signal: AbortSignal,
   call: SpeechInvoke = invoke
 ): Promise<string> {
-  console.debug('[transcription] handing a note to the system recogniser', { language });
+  console.debug('[transcription] handing a note to the phone engine', { language });
   if (signal.aborted) throw new TranscribeRunError('aborted', 'aborted before start');
   const wav = encodeWav16(samples);
   const aborted = new Promise<never>((_, reject) => {

@@ -97,7 +97,8 @@ const DEFERRED = /^deferred: (\d{4}-\d{2}-\d{2}) (hardware-absent|access-missing
  * red, and the fix is one more raise (2026-12-19, #5057 and #5061).
  */
 // Raised 5 -> 6 for the iOS Reduce Transparency reading (reading-owed-ios-reduce-transparency.md).
-export const READING_CEILING = 6;
+// Raised 6 -> 7 for the Mi 9T reading of the native TinyASR engine (reading-owed-android-native-tinyasr-transcription.md).
+export const READING_CEILING = 7;
 
 const VERSION = /^\d+\.\d+\.\d+$/;
 const GROUPS = [

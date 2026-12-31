@@ -37,6 +37,51 @@ pub struct SpeechAvailability {
     pub available: bool,
 }
 
+/// Which engine a phone transcribes with. EXPLICIT and chosen once, by `choose_engine`: the page is
+/// told, the logs name it, and a refusal of the chosen engine is the answer (never a retry on the other).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum SpeechEngine {
+    /// The platform's own offline recogniser (Android 13+, iOS): no model of ours, no download.
+    System,
+    /// Telegram's TinyASR over a hash-pinned pack (`crate::kit`): where the platform has no
+    /// recogniser that reads a file (Android 12 and earlier).
+    Tinyasr,
+}
+
+/// What `speech_availability` answers: whether this phone can transcribe at all, and with which engine.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SpeechCapability {
+    pub available: bool,
+    pub engine: Option<SpeechEngine>,
+}
+
+/// The ONE place the engine is chosen. The system recogniser wins wherever the platform has one (the
+/// owner chose it on 2026-12-16 and it carries no model of ours); TinyASR is for the phones without one,
+/// and only while the shipped manifest is a TinyASR kit (`kit_usable`), so the whisper rollback manifest
+/// makes it vanish rather than run something it was not built for.
+#[cfg_attr(not(mobile), allow(dead_code))]
+pub fn choose_engine(system_available: bool, kit_usable: bool) -> SpeechCapability {
+    let engine = if system_available {
+        Some(SpeechEngine::System)
+    } else if kit_usable {
+        Some(SpeechEngine::Tinyasr)
+    } else {
+        None
+    };
+    SpeechCapability {
+        available: engine.is_some(),
+        engine,
+    }
+}
+
+/// What the kit commands answer: no `fault` is success. A fault is an ANSWER the page types, never a
+/// rejection to parse.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct KitAnswer {
+    pub fault: Option<crate::kit::KitFault>,
+}
+
 /// The longest audio file handed to the recogniser (a 45 minute note at 16 kHz mono, 16 bit). A
 /// bound, so a hostile page cannot fill the cache directory.
 pub const MAX_WAV_BYTES: usize = 90 * 1024 * 1024;
@@ -108,7 +153,7 @@ mod tests {
         b.extend_from_slice(&16u16.to_le_bytes());
         b.extend_from_slice(b"data");
         b.extend_from_slice(&data.to_le_bytes());
-        b.extend(std::iter::repeat(0u8).take(samples * 2));
+        b.extend(std::iter::repeat_n(0u8, samples * 2));
         b
     }
 
@@ -129,9 +174,54 @@ mod tests {
     }
 
     #[test]
+    fn the_engine_is_chosen_once_system_first_and_never_without_a_kit() {
+        assert_eq!(
+            choose_engine(true, true),
+            SpeechCapability {
+                available: true,
+                engine: Some(SpeechEngine::System)
+            }
+        );
+        assert_eq!(
+            choose_engine(true, false),
+            SpeechCapability {
+                available: true,
+                engine: Some(SpeechEngine::System)
+            }
+        );
+        assert_eq!(
+            choose_engine(false, true),
+            SpeechCapability {
+                available: true,
+                engine: Some(SpeechEngine::Tinyasr)
+            }
+        );
+        assert_eq!(
+            choose_engine(false, false),
+            SpeechCapability {
+                available: false,
+                engine: None
+            }
+        );
+        assert_eq!(
+            serde_json::to_string(&SpeechEngine::Tinyasr).unwrap(),
+            "\"tinyasr\""
+        );
+        assert_eq!(
+            serde_json::to_string(&SpeechEngine::System).unwrap(),
+            "\"system\""
+        );
+    }
+
+    #[test]
     fn a_text_answer_round_trips() {
         let parsed: SpeechAnswer = serde_json::from_str(r#"{"text":"bonjour"}"#).unwrap();
-        assert_eq!(parsed, SpeechAnswer::Text { text: "bonjour".into() });
+        assert_eq!(
+            parsed,
+            SpeechAnswer::Text {
+                text: "bonjour".into()
+            }
+        );
     }
 
     #[test]
@@ -149,13 +239,19 @@ mod tests {
         assert_eq!(check_wav(&not_riff), Err("audio is not a WAV file"));
         let mut stereo = wav(100);
         stereo[22] = 2;
-        assert_eq!(check_wav(&stereo), Err("audio is not 16 kHz mono 16 bit PCM"));
+        assert_eq!(
+            check_wav(&stereo),
+            Err("audio is not 16 kHz mono 16 bit PCM")
+        );
         let mut rate = wav(100);
         rate[24] = 0x44;
         assert_eq!(check_wav(&rate), Err("audio is not 16 kHz mono 16 bit PCM"));
         let mut no_data = wav(100);
         no_data[36] = b'L';
-        assert_eq!(check_wav(&no_data), Err("audio has no data chunk where expected"));
+        assert_eq!(
+            check_wav(&no_data),
+            Err("audio has no data chunk where expected")
+        );
     }
 
     #[test]
@@ -170,7 +266,16 @@ mod tests {
         for ok in ["fr", "en", "en-GB", "fr-FR", "zh-Hans-CN"] {
             assert_eq!(check_language(ok), Ok(()), "{ok}");
         }
-        for bad in ["", "f", "FR", "fr_FR", "fr-", "en-GB-\"x", "fr-FR-123456789", "../../x"] {
+        for bad in [
+            "",
+            "f",
+            "FR",
+            "fr_FR",
+            "fr-",
+            "en-GB-\"x",
+            "fr-FR-123456789",
+            "../../x",
+        ] {
             assert!(check_language(bad).is_err(), "{bad}");
         }
     }

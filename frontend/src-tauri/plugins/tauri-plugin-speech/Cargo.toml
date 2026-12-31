@@ -2,9 +2,10 @@
 name = "tauri-plugin-speech"
 version = "0.1.0"
 edition = "2021"
-rust-version = "1.77.2"
+# 1.85, not 1.77: the TinyASR crate below is edition 2024. The toolchain pinned for the repo is 1.97.
+rust-version = "1.85"
 links = "tauri-plugin-speech"
-description = "Transcribes a voice note with the phone's OWN offline speech recogniser (Android SpeechRecognizer on-device, iOS SFSpeechRecognizer on-device). The audio never leaves the device."
+description = "Transcribes a voice note on the device only: the phone's own offline recogniser (Android 13+, iOS) or, where it has none, Telegram's TinyASR run from a hash-pinned pack. The audio never leaves the device."
 license = "Apache-2.0"
 
 [lib]
@@ -14,11 +15,22 @@ path = "src/lib.rs"
 [dependencies]
 tauri = { version = "2" }
 serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 thiserror = "2"
 log = "0.4"
+sha2 = "0.10"
+# The gzip packs of the kit are inflated here, with a bound (`kit::inflate_limit`). The pure-Rust
+# backend: no C, so the Android and iOS builds need nothing more.
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+# The pack download. rustls with the bundled web roots: the stack tauri-plugin-http already links, so
+# no second TLS library enters the phones. 0.12 for the same reason (the version already in the lock).
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+# Telegram's TinyASR (Apache-2.0), VENDORED at the commit whose pack hashes the manifest carries (`vendor/tinyasr/VENDORED.md`:
+# upstream is a 2 GB repository, so a git dependency was not an option). Zero dependencies, no C.
+tinyasr = { path = "vendor/tinyasr" }
 
 [dev-dependencies]
-serde_json = "1"
+tempfile = "3"
 
 [build-dependencies]
 tauri-plugin = { version = "2", features = ["build"] }
