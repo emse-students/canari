@@ -44,7 +44,7 @@ import { COMMIT_POST, closeSeats, deviceIdOf, displayNameOf, observersOf, openSe
 import { errorDetail, finishObserved, record } from '../results.mjs';
 import { composeVerdict, invariantDetail, rowGroupName } from '../rowkit.mjs';
 import { HELD_DEPARTURE_HOLD_MS, NAMED, SALON_ROWS, heldDepartureFlow, accessRaceOwn, intendedLists, kickRaceClosingOwn, kickRaceCycleOwn, kickRaceOrderOwn, kickRaceNarration, kickRaceRefusals, removalBoundOwn, revokeRaceOwn, salonEntitlement, salonNarration, salonRaceRefusal, salonRaceReread, salonRaceRefusals, statusesIn } from '../salonrows.mjs';
-import { PRIVACY_REFUSED_EXCEEDS_ACTOR_NARRATION, atLevels, consoleEntries, consoleLines } from '../watch.mjs';
+import { PRIVACY_REFUSED_EXCEEDS_ACTOR_NARRATION, SEAT_BOOT_NARRATION, atLevels, consoleEntries, consoleLines } from '../watch.mjs';
 
 const argv = process.argv.slice(2);
 const id = argv.includes('--row') ? argv[argv.indexOf('--row') + 1] : null;
@@ -500,7 +500,7 @@ try {
   // THE ROW'S COMMUNITY NARRATES ITSELF on every seat, scoped to its own ids (`salonNarration`); the
   // access race's loser is RM-4's own subject, at `debug` only.
   const scope = out.detail?.workspaceId ? { workspaceId: out.detail.workspaceId, ...communityChannels(out.detail.workspaceId) } : null;
-  const narration = scope ? [...salonNarration(scope), ...(id === 'RM-4' ? [atLevels(['debug'], salonRaceRefusal(scope.channelIds)), atLevels(['debug'], salonRaceReread(scope.channelIds))] : [])] : [];
+  const narration = scope ? [...SEAT_BOOT_NARRATION, ...salonNarration(scope), ...(id === 'RM-4' ? [atLevels(['debug'], salonRaceRefusal(scope.channelIds)), atLevels(['debug'], salonRaceReread(scope.channelIds))] : [])] : [];
   const logs = Object.fromEntries(spec.devices.map((d) => [d, narration]));
   // ... and the manager's panel narrates that same refusal, by its code and at `debug` only: any other
   // code, or the same words at `warn`, stays dirt (alpha.4 rerun, 2026-10-25).
@@ -527,7 +527,8 @@ try {
   await finishObserved(
     id,
     verdict,
-    { ...out.detail, own: out.own ?? [], failures, invariant: invariantDetail(out.invariant ?? null), serverWindowSince: since },
+    // THE ROW'S OWN USERS partition the server window (`serverWindowSubjects`): the shared dev's other traffic in the same minutes (mail rounds, key-package peeks, profile batches of someone else) is reported, never gating.
+    { ...out.detail, own: out.own ?? [], failures, invariant: invariantDetail(out.invariant ?? null), serverWindowSince: since, serverWindowSubjects: spec.devices.map((d) => userOf(seats, d)).filter(Boolean) },
     observers,
     async () => {
       // THE ROW'S COMMUNITY GOES WITH IT, once the verdict is on disk; a failure here is logged, never the row.

@@ -34,6 +34,19 @@ const elsewhere = takeServerWindow(dupReader, 's', [], 'FLOOR-1');
 check('and dirty in FLOOR-1', elsewhere.clean, false);
 check('recorded under outOfRow, with its count', elsewhere.dirt['chat-delivery-service'].outOfRow.count, 1);
 
+// THE ROW'S OWN USERS PARTITION THE WINDOW (RM-5, 2026-12-23: PASS-DIRTY on whatever else ran on the shared
+// dev in the same minutes). A line naming only OTHER users is reported under `foreign` and never gates; a
+// line naming a subject, or nobody, stays ours to explain; with no subjects nothing is foreign.
+const OURS = 'f7a9bb80';
+const theirs = '[X] unclassified chatter for user=afc13486 in a mail round';
+const mine = `[X] unclassified chatter for user=${OURS} in a mail round`;
+const nobody = '[X] unclassified chatter naming nobody';
+const mixed = (lines) => (service) => (service === 'core-service' ? lines : []);
+check('another user\'s unclassified line does not gate a partitioned window', takeServerWindow(mixed([theirs]), 's', [OURS]).clean, true);
+check('the same line gates an unpartitioned window', takeServerWindow(mixed([theirs]), 's', []).clean, false);
+check('a line naming a subject still gates', takeServerWindow(mixed([mine]), 's', [OURS]).clean, false);
+check('a line naming nobody still gates (infrastructure is ours to explain)', takeServerWindow(mixed([nobody]), 's', [OURS]).clean, false);
+
 const down = takeServerWindow(() => {
   throw new Error('docker unreachable');
 }, '2026-10-01T00:00:00.000Z');
