@@ -60,7 +60,7 @@ import { GroupLastMessage } from './entities/group-last-message.entity';
 import { ReportAccusation } from './entities/report-accusation.entity';
 import Redis from 'ioredis';
 import { typeormSynchronize } from './typeorm-synchronize';
-import { typeOrmPoolOptions } from './utils/db-pool';
+import { SEND_DATASOURCE, typeOrmPoolOptions, typeOrmSendPoolOptions } from './utils/db-pool';
 import { ROUTE_PARAMS_GUARD } from './common/route-params';
 
 const RedisProvider: Provider = {
@@ -95,6 +95,42 @@ class RedisShutdown implements OnModuleDestroy {
 }
 
 /** Root NestJS module: wires PostgreSQL via TypeORM, Redis, and all MLS controllers. */
+/** Every entity of the service, shared by the main data source and the named sends' one. */
+const ENTITIES = [
+  QueuedMessage,
+  QueuedPayload,
+  KeyPackage,
+  OneTimeKeyPackage,
+  GroupMember,
+  UserDismissedGroup,
+  Group,
+  PinVerifier,
+  PinResetAttempt,
+  DeviceRoutesOwed,
+  DeviceGroupMembership,
+  PushToken,
+  RevokedDevice,
+  GroupInvite,
+  MlsCommitLog,
+  MlsGroupInfo,
+  DeviceSignatureKey,
+  NotificationPreference,
+  GroupMembershipInterval,
+  SeatEviction,
+  JoinAskPush,
+  RevokedDeviceGroup,
+  PushEnvelope,
+  PushDeliveryDaily,
+  PushWakeDaily,
+  SentFrameReceipt,
+  UninvitedEntry,
+  GroupLastMessage,
+  ReportAccusation,
+  MailCheckRound,
+  GroupEnding,
+  EndedFeedCursor,
+];
+
 @Module({
   imports: [
     ThrottlerModule.forRoot([{ ttl: 60_000, limit: 10 }]),
@@ -105,45 +141,23 @@ class RedisShutdown implements OnModuleDestroy {
         if (!v) throw new Error('POSTGRES_URL is required');
         return v;
       })(),
-      entities: [
-        QueuedMessage,
-        QueuedPayload,
-        KeyPackage,
-        OneTimeKeyPackage,
-        GroupMember,
-        UserDismissedGroup,
-        Group,
-        PinVerifier,
-        PinResetAttempt,
-        DeviceRoutesOwed,
-        DeviceGroupMembership,
-        PushToken,
-        RevokedDevice,
-        GroupInvite,
-        MlsCommitLog,
-        MlsGroupInfo,
-        DeviceSignatureKey,
-        NotificationPreference,
-        GroupMembershipInterval,
-        SeatEviction,
-        JoinAskPush,
-        RevokedDeviceGroup,
-        PushEnvelope,
-        PushDeliveryDaily,
-        PushWakeDaily,
-        SentFrameReceipt,
-        UninvitedEntry,
-        GroupLastMessage,
-        ReportAccusation,
-        MailCheckRound,
-        GroupEnding,
-        EndedFeedCursor,
-      ],
+      entities: ENTITIES,
       synchronize: typeormSynchronize(),
       // The session zone is pinned: see `PG_SESSION_OPTIONS`.
       // The pool is explicit, its acquire is bounded and a timeout is typed where it happens and
       // answers 503 (`typeOrmPoolOptions`).
       ...typeOrmPoolOptions(),
+    }),
+    // THE NAMED SENDS' OWN POOL, on the same database: each named send takes its lock connection here
+    // and runs the whole send on it, so a burst of sends never consumes the main pool the other
+    // routes use. It never builds a schema (the main source does, when asked).
+    TypeOrmModule.forRoot({
+      name: SEND_DATASOURCE,
+      type: 'postgres',
+      url: process.env.POSTGRES_URL,
+      entities: ENTITIES,
+      synchronize: false,
+      ...typeOrmSendPoolOptions(),
     }),
     TypeOrmModule.forFeature([
       QueuedMessage,

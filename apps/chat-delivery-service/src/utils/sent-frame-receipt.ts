@@ -172,9 +172,15 @@ export function sentFrameLockKey(
   return digest.readBigInt64BE(0).toString();
 }
 
-/** A send's hold on its message's advisory lock: `held`, and how to give it back. */
+/**
+ * A send's hold on its message's advisory lock: `held`, how to give it back, and the `manager` of
+ * the connection that holds it - the one the whole send runs its queries on, so that a named send
+ * costs ONE pooled connection and never asks the pool for a second while it holds the first.
+ */
 export interface SentFrameLock {
   held: boolean;
+  /** The lock connection's manager; valid until {@link release}. Absent when the lock is not held. */
+  manager: EntityManager;
   release(): Promise<void>;
 }
 
@@ -215,10 +221,11 @@ export async function takeSentFrameLock(
   }
   if (!held) {
     await runner.release();
-    return { held: false, release: async () => undefined };
+    return { held: false, manager: runner.manager, release: async () => undefined };
   }
   return {
     held: true,
+    manager: runner.manager,
     release: async () => {
       try {
         await runner.query('SELECT pg_advisory_unlock($1::bigint)', [lockKey]);
