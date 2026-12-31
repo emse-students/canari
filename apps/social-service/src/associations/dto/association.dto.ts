@@ -341,6 +341,14 @@ export class RecurrenceRuleDto {
 }
 
 export class CreateAssociationCalendarEventDto {
+  /**
+   * The event's id, minted by the device that filed it (an owed create, migration 265): the row is
+   * written under it, so a resend is one event. Absent: the server mints it, as before.
+   */
+  @IsOptional()
+  @IsUUID('4')
+  id?: string;
+
   @IsString()
   @IsNotEmpty()
   @MaxLength(200)
