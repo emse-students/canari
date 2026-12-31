@@ -4,7 +4,7 @@ import { newGraineSeed, newGraineSessionId } from '$lib/crypto/graine';
 import type { StoredGraineSession } from '$lib/db/types';
 import type { NicknameRecordRowDto, NicknameRecordsAnswer } from '$lib/services/ChannelService';
 import { toBase64 } from '$lib/utils/hex';
-import { heldOpenedNicknames, resetOpenedNicknames } from './openedNicknames';
+import { resetOpenedNicknames } from './openedNicknames';
 import { ERASED_MINTER_MARKER, nicknameAskKey, readOpenedNicknames } from './nicknameReader';
 import { claimStateAsk, pruneStateAsks, resetStateAsks } from './stateReadLedger';
 import { sealStateRecord, type StateRecordBody } from './stateRecord';
@@ -115,12 +115,11 @@ beforeEach(() => {
 });
 
 describe('readOpenedNicknames', () => {
-  it('opens a member record, a reset included, and holds them for the readers', async () => {
+  it('opens a member record, a reset included', async () => {
     answer.records = [await serve(M1, bodyOf('Capitaine', 3)), await serve(M2, bodyOf(null, 4))];
     const opened = await readOpenedNicknames(WS, deps());
     expect(opened?.get(M1)).toEqual({ nickname: 'Capitaine', basedOnPlainRev: 3 });
     expect(opened?.get(M2)).toEqual({ nickname: null, basedOnPlainRev: 4 });
-    expect(heldOpenedNicknames(WS)).toBe(opened);
   });
 
   it('opens a record as that member only: a row served under another member id does not open (SWAP)', async () => {
@@ -199,7 +198,15 @@ describe('readOpenedNicknames', () => {
     expect(await readOpenedNicknames(WS, failing)).toBeNull();
     answer = { writerEnabled: true } as unknown as NicknameRecordsAnswer;
     expect(await readOpenedNicknames(WS, deps())).toBeNull();
-    expect(heldOpenedNicknames(WS)).toBeUndefined();
+  });
+
+  it('keeps the higher counter when two rows name one member, whatever the order of the answer (DUPLICATE)', async () => {
+    const low = await serve(M1, bodyOf('Low'), { counter: 1 });
+    const high = await serve(M1, bodyOf('High'), { counter: 2 });
+    answer.records = [high, low];
+    expect((await readOpenedNicknames(WS, deps()))?.get(M1)?.nickname).toBe('High');
+    answer.records = [low, high];
+    expect((await readOpenedNicknames(WS, deps()))?.get(M1)?.nickname).toBe('High');
   });
 
   it('the writer being off serves no record: an empty map, never an error', async () => {

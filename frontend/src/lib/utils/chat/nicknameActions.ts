@@ -16,6 +16,7 @@ import { NICKNAME_TOO_LONG, normalizeNickname } from '$lib/utils/users/nicknameR
 import { sealNicknameState } from '$lib/utils/graine/stateGestures';
 import {
   checkCarriedText,
+  holdOpenedNicknames,
   heldNicknameIdentity,
   heldOpenedNicknames,
   noteNicknameIdentity,
@@ -181,8 +182,9 @@ export async function loadCommunityNicknames(workspaceId: string): Promise<boole
   const seq = (listReads.get(workspaceId) ?? 0) + 1;
   listReads.set(workspaceId, seq);
   let entries: Awaited<ReturnType<typeof channelService.listCommunityNicknames>>;
-  // The sealed records are read beside the list, in ONE wait: a failure of theirs leaves the
-  // plaintext (said by the reader), and never delays or fails the list itself.
+  // The sealed records are read beside the list but NEVER gate it: the list is applied the moment it
+  // answers (with the records a previous read held), and the records re-resolve it on completion. A
+  // failure or a stall of theirs leaves the plaintext (said by the reader).
   const recordsRead = readOpenedNicknames(workspaceId);
   try {
     entries = await channelService.listCommunityNicknames(workspaceId);
@@ -192,7 +194,6 @@ export async function loadCommunityNicknames(workspaceId: string): Promise<boole
     );
     return false;
   }
-  const opened = await recordsRead;
   if (listReads.get(workspaceId) !== seq) {
     console.debug(
       `[NICKNAME] list of community ${workspaceId.slice(0, 8)} superseded by a later read - dropped`
@@ -203,7 +204,7 @@ export async function loadCommunityNicknames(workspaceId: string): Promise<boole
   const named = new Set<string>();
   for (const entry of entries) {
     named.add(entry.userId.trim().toLowerCase());
-    applyResolved(scope, workspaceId, entry, opened ?? heldOpenedNicknames(workspaceId));
+    applyResolved(scope, workspaceId, entry, heldOpenedNicknames(workspaceId));
   }
   let dropped = 0;
   for (const held of nicknameEntries(scope)) {
@@ -218,6 +219,13 @@ export async function loadCommunityNicknames(workspaceId: string): Promise<boole
   }
   // The notifications' copy outlives this in-memory register across launches: it is restated whole,
   // so what the list no longer names leaves it too (`restateMirroredScope`).
+  restateMirroredScope(scope);
+  const opened = await recordsRead;
+  // THE SAME SEQUENCE GUARDS THE HOLD: an older overlapping read must never overwrite the snapshot a
+  // newer one holds (it would hand the event path records older than the register).
+  if (!opened || listReads.get(workspaceId) !== seq) return true;
+  holdOpenedNicknames(workspaceId, opened);
+  for (const entry of entries) applyResolved(scope, workspaceId, entry, opened);
   restateMirroredScope(scope);
   return true;
 }

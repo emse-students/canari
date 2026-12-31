@@ -35,6 +35,7 @@ import {
   type NicknamePlace,
 } from './nicknameActions';
 import {
+  heldOpenedNicknames,
   holdOpenedNicknames,
   resetOpenedNicknames,
   type OpenedNicknames,
@@ -300,12 +301,8 @@ const listed = (over: Record<string, unknown> = {}) => ({
   memberId: M1,
   ...over,
 });
-/** The reader as wired: it holds what it opened, and answers it. */
-const readsAs = (map: OpenedNicknames) =>
-  readOpenedNicknames.mockImplementation(async (ws: string) => {
-    holdOpenedNicknames(ws, map);
-    return map;
-  });
+/** The reader as wired: it answers what it opened (the action holds it). */
+const readsAs = (map: OpenedNicknames) => readOpenedNicknames.mockResolvedValue(map);
 const opened = (nickname: string | null, basedOnPlainRev: number): OpenedNicknames =>
   new Map([[M1, { nickname, basedOnPlainRev }]]);
 
@@ -360,6 +357,30 @@ describe('the readers move to the device: an opened record names the member wher
     expect(nicknameEntry(scope, 'bob')?.nickname).toBe('Sealed');
     // A newer plaintext write (rev 6) is not yet sealed: its event must show the plaintext.
     applyCommunityNicknameEvent('w1', listed({ rev: 6, nickname: 'Newer', at: 20 }));
+    expect(nicknameEntry(scope, 'bob')?.nickname).toBe('Newer');
+  });
+
+  it('a stalled records read never delays the list: it is applied first, the records re-resolve it on completion', async () => {
+    let answer: (v: OpenedNicknames) => void = () => {};
+    readOpenedNicknames.mockReturnValue(new Promise((r) => (answer = r)));
+    listCommunityNicknames.mockResolvedValue([listed()]);
+    const loading = loadCommunityNicknames('w1');
+    await vi.waitFor(() => expect(nicknameEntry(scope, 'bob')?.nickname).toBe('Plain'));
+    answer(opened('Sealed', 3));
+    expect(await loading).toBe(true);
+    expect(nicknameEntry(scope, 'bob')?.nickname).toBe('Sealed');
+  });
+
+  it('an older overlapping read never overwrites the records a newer one holds (HOLD SEQUENCE)', async () => {
+    let older: (v: OpenedNicknames) => void = () => {};
+    readOpenedNicknames.mockReturnValueOnce(new Promise((r) => (older = r)));
+    readOpenedNicknames.mockResolvedValueOnce(opened('Newer', 5));
+    listCommunityNicknames.mockResolvedValue([listed({ rev: 5 })]);
+    const first = loadCommunityNicknames('w1');
+    expect(await loadCommunityNicknames('w1')).toBe(true);
+    older(opened('Older', 5));
+    await first;
+    expect(heldOpenedNicknames('w1')?.get(M1)?.nickname).toBe('Newer');
     expect(nicknameEntry(scope, 'bob')?.nickname).toBe('Newer');
   });
 

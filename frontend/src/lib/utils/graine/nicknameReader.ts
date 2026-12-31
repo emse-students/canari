@@ -1,8 +1,8 @@
 /**
  * The device's reader of the sealed community NICKNAME records (sealed nicknames, step N3): asks the
  * server for the community's records (`GET workspaces/:id/nickname-records`), opens each with the
- * names' own checks ({@link openSealedRow}), and holds what opened ({@link holdOpenedNicknames}) for
- * the member list, the `workspace.updated` event and the moderators' report comparison.
+ * names' own checks ({@link openSealedRow}), and answers what opened, which the caller holds (under its
+ * own read sequence) for the member list, the `workspace.updated` event and the moderators' report comparison.
  *
  * What differs from the names' reader, each a reason: the table is per MEMBER (a record's place is
  * `state1:nickname:<community>:<member>`), a nickname never has a heal (the plaintext is the
@@ -17,7 +17,7 @@ import { channelService, type NicknameRecordRowDto } from '$lib/services/Channel
 import { noteMissingSeed } from './repair';
 import { requireGraineRuntime, isGraineReady } from './runtime';
 import { pruneStateAsks } from './stateReadLedger';
-import { holdOpenedNicknames, type OpenedNicknames, type OpenedNickname } from './openedNicknames';
+import type { OpenedNicknames, OpenedNickname } from './openedNicknames';
 import { openSealedRow, type StateReaderDeps } from './stateReader';
 
 /** The marker an erased account's records carry as their minter (the server's `[deleted]`). */
@@ -94,8 +94,7 @@ async function openNicknameRow(
 }
 
 /**
- * Reads and opens every current nickname record of a community, and holds the result for the
- * readers. Resolves to null when the records could not be read at all (the plaintext stays the
+ * Reads and opens every current nickname record of a community. Resolves to null when the records could not be read at all (the plaintext stays the
  * authority, said here); never throws. A record that does not open is absent from the map: the
  * plaintext then names that member.
  */
@@ -122,8 +121,23 @@ export async function readOpenedNicknames(
     return null;
   }
   pruneStateAsks(nicknameAskKey(workspaceId), new Set(records.map((r) => r.sessionId)));
-  const opened = new Map<string, OpenedNickname>();
+  // ONE RECORD PER MEMBER: the server serves one current row each. A second row for a member is a
+  // server fault or a lie; the higher counter is kept (a device never goes backwards) and the other
+  // is accused and never opened, so the answer's ORDER decides nothing.
+  const byMember = new Map<string, NicknameRecordRowDto>();
   for (const row of records) {
+    const key = typeof row?.memberId === 'string' ? row.memberId.toLowerCase() : '';
+    const kept = byMember.get(key);
+    if (kept) {
+      console.error(
+        `[STATE] ACCUSATION: two nickname records are served for member ${key.slice(0, 8)} (counters ${kept.counter} and ${row.counter}): the higher is kept`
+      );
+      if (!(row.counter > kept.counter)) continue;
+    }
+    byMember.set(key, row);
+  }
+  const opened = new Map<string, OpenedNickname>();
+  for (const row of byMember.values()) {
     try {
       const one = await openNicknameRow(d, workspaceId, row);
       if (one) opened.set(one.memberId, one.opened);
@@ -136,6 +150,5 @@ export async function readOpenedNicknames(
   console.info(
     `[STATE] community ${workspaceId.slice(0, 8)}: ${records.length} nickname record(s) served, ${opened.size} opened`
   );
-  holdOpenedNicknames(workspaceId, opened);
   return opened;
 }
