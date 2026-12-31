@@ -6439,6 +6439,7 @@
   "reels_carousel_next": "Next photo or video",
   "reels_carousel_position": "{index} of {total}",
   "reels_carousel_counter": "{index}/{total}",
+  "reels_file_chips_label": "Attached files",
   "reels_viewer_load_error": "The next CanaReels could not be loaded.",
   "reels_viewer_crashed": "CanaReels ran into an error and were closed.",
   "reels_rail_label": "CanaReel actions",
@@ -8068,16 +8069,8 @@
   "admin_usage_period_week": "This week",
   "admin_usage_period_month": "This month",
   "admin_usage_days_heading": "People per day, last {days} days",
-  "admin_usage_day_tooltip": [
-    {
-      "declarations": ["input count", "local countPlural = count: plural"],
-      "selectors": ["countPlural"],
-      "match": {
-        "countPlural=one": "{day}: {count} person",
-        "countPlural=other": "{day}: {count} people"
-      }
-    }
-  ],
+  "admin_usage_day_tooltip": "{day}: {range} people",
+  "admin_usage_mean_estimate": "≈ {count}",
   "admin_usage_categories_heading": "By device type",
   "admin_usage_categories_hint": "A person on two device types counts in each, and once in the total.",
   "admin_usage_category_column": "Device type",
@@ -8089,16 +8082,6 @@
   "admin_usage_category_web_desktop": "Web on a computer",
   "admin_usage_category_other": "Older version (undeclared)",
   "admin_usage_versions_heading": "Versions this month",
-  "admin_usage_people_count": [
-    {
-      "declarations": ["input count", "local countPlural = count: plural"],
-      "selectors": ["countPlural"],
-      "match": {
-        "countPlural=one": "{count} person",
-        "countPlural=other": "{count} people"
-      }
-    }
-  ],
   "admin_usage_hours_heading": "Usage hours",
   "admin_usage_hours_hint": "Mean number of people connected in each hour of the week, from {from} to {to}.",
   "admin_usage_hour_tooltip": [
@@ -10010,6 +9993,8 @@
     }
   ],
   "admin_usage_accounts_active_30d": "Active in the last 30 days",
+  "admin_usage_accounts_active_estimate_note": "An estimate, within about 1%, including accounts deleted during the period.",
+  "admin_usage_people_estimate_hint": "These people counts are estimates (a range of about two standard errors): the count never keeps who.",
   "admin_status_services_heading": "Services",
   "admin_status_service_core": "Accounts and sign-in",
   "admin_status_service_social": "Social",

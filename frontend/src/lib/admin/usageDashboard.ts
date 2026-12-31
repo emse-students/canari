@@ -254,3 +254,25 @@ export function headline(view: UsageView): {
     mean: { 7: mean(7), 30: mean(30) },
   };
 }
+
+/** Two standard errors of a Redis HyperLogLog (standard error 0.81%): about 95% of readings fall inside. */
+const HLL_TWO_SIGMA = 0.0162;
+
+/**
+ * The interval a HyperLogLog distinct count most likely hides (about +-2 standard errors).
+ * Every "people" figure of the usage service is an HLL union, so none is exact. It is NOT capped
+ * at the number of accounts that exist: the 30-day figure also counts accounts deleted since.
+ */
+export function hllRange(count: number): { low: number; high: number } {
+  const n = Math.max(0, Number.isFinite(count) ? count : 0);
+  return {
+    low: Math.max(0, Math.round(n * (1 - HLL_TWO_SIGMA))),
+    high: Math.round(n * (1 + HLL_TWO_SIGMA)),
+  };
+}
+
+/** `hllRange` as text: "659 - 681" (plain hyphen), or a single number when the bounds meet. */
+export function formatHllRange(count: number): string {
+  const { low, high } = hllRange(count);
+  return low === high ? String(low) : `${low} - ${high}`;
+}

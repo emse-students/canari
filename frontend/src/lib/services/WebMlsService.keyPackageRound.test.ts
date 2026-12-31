@@ -409,6 +409,8 @@ describe('a key package round whose checkpoint fails', () => {
       checkpointBody: base.checkpointBody,
       sendRatchetsNotDurable: base.sendRatchetsNotDurable,
       stageCheckpointLedgers: base.stageCheckpointLedgers,
+      ackOwedFromState: new Set<string>(),
+      appliedAwaitingAck: new Map<string, number>(),
       // No send counted here, and no IndexedDB in this runtime to read one from.
       emittedForCheckpoint: vi.fn().mockResolvedValue({}),
       holdRowsForExport: base.holdRowsForExport,

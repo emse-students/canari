@@ -11,6 +11,19 @@ import {
   selfConversationIdentity,
 } from '$lib/utils/chat/conversations';
 import { noteGroupTreeChanged } from '$lib/utils/chat/groupTreeMembers';
+import {
+  absorbDuringDrain,
+  closeTallyDrain,
+  describeDrainTally,
+  openTallyDrain,
+  resetDrainTally,
+} from './drainTally';
+import {
+  closeOwnWindowsDrain,
+  openOwnWindowsDrain,
+  readOwnWindowsMemo,
+  resetOwnWindowsMemo,
+} from '$lib/utils/chat/ownWindowsMemo';
 import { decodeAppMessage, type IAppMessage } from '$lib/proto/codec';
 import { recordAuthorship } from '$lib/crypto/messageAuthorship';
 import { canonicalUserId } from '$lib/mls-client/leafIdentity';
@@ -72,6 +85,7 @@ import { noteJoinSolicited, startHistoryAskSession } from '$lib/utils/chat/histo
 import { noteRegisterOwed } from '$lib/utils/chat/registerOwed';
 import { isInsideExclusion, readOwnWithheldWindows } from '$lib/utils/chat/historyEntitlement';
 import { forgetBackgroundJoin, takeBackgroundJoined } from '$lib/utils/chat/backgroundJoins';
+import { whoMarkedFrame } from '$lib/utils/chat/historySeenLedger';
 import {
   hasHistoryFrameBeenConsumed,
   markHistoryFrameConsumed,
@@ -179,38 +193,29 @@ const EPOCH_GAP_ESCALATION_MS = 30_000;
 const noMatchKpFailures = new Map<string, number>();
 
 /**
- * The own-windows read of a group, SHARED by a burst of past-epoch frames: a re-joined device meets
- * one such frame per historical message, and each would otherwise make its own request. One
- * in-flight promise per group; dropped the moment it settles, so no later frame reads a stale answer
- * (no clock, no TTL - the lifetime is the request's own).
+ * The own-windows read of a group, kept for the lifetime of a drain ({@link readOwnWindowsMemo}):
+ * a re-joined device meets one past-epoch frame per historical message, and each would otherwise
+ * make its own request.
  */
-const ownWindowsInFlight = new Map<string, ReturnType<typeof readOwnWithheldWindows>>();
-
 function readOwnWindowsOnce(
   groupId: string,
   userId: string,
   mlsService: MessageHandlerDeps['mlsService'],
   log: (msg: string) => void
 ): ReturnType<typeof readOwnWithheldWindows> {
-  const key = `${userId}|${groupId}`;
-  const held = ownWindowsInFlight.get(key);
-  if (held) {
-    log(
-      `[MLS] ${groupId.slice(0, 8)}… own windows already being read - this frame shares that read`
-    );
-    return held;
-  }
-  const read = readOwnWithheldWindows(
+  return readOwnWindowsMemo(
     groupId,
     userId,
-    { mlsService, log },
-    undefined,
-    'a past-epoch frame is then treated as a loss'
-  ).finally(() => {
-    ownWindowsInFlight.delete(key);
-  });
-  ownWindowsInFlight.set(key, read);
-  return read;
+    () =>
+      readOwnWithheldWindows(
+        groupId,
+        userId,
+        { mlsService, log },
+        undefined,
+        'a past-epoch frame is then treated as a loss'
+      ),
+    log
+  );
 }
 
 /**
@@ -270,6 +275,20 @@ export function setupMessageHandler(handlerDeps: MessageHandlerDeps): void {
   // MLS checkpoint to one flush per window (per drain, per history replay). The UI render buffer registers its own observer in
   // sessionAuth; the two are independent subscribers, no longer multiplexed over one hook.
   mlsService.addBulkIngestObserver(statePersister);
+  // The own-windows memo lives exactly as long as the drain's windows are open.
+  resetOwnWindowsMemo();
+  // And the lines a drain says once instead of once per frame (`drainTally.ts`).
+  resetDrainTally();
+  mlsService.addBulkIngestObserver({
+    onBulkIngestStart: () => {
+      openOwnWindowsDrain();
+      openTallyDrain();
+    },
+    onBulkIngestEnd: () => {
+      closeOwnWindowsDrain();
+      closeTallyDrain((r) => log(describeDrainTally(r)));
+    },
+  });
 
   // Buffer of commits that arrived before their Welcome, replayed once the Welcome lands. No
   // expiry timer: the SYNC_WATCHDOG owns the re-add cadence; the entry is dropped on Welcome, and
@@ -1050,7 +1069,12 @@ async function handleWelcome(args: WelcomeArgs): Promise<boolean> {
             // archive holds the same rows, so a replay walked them later, MLS refused the spent
             // generation and the client called a message it had already displayed a permanent loss.
             // After the await: a throw consumes nothing.
-            noteFrameConsumed(userId, joinedGroupId, msg.content);
+            noteFrameConsumed(
+              userId,
+              joinedGroupId,
+              msg.content,
+              'the buffer replayed after a Welcome'
+            );
             // A buffered commit moves the tree AFTER the Welcome's own note above.
             noteGroupTreeChanged(joinedGroupId, 'a buffered commit replayed after a Welcome');
             if (decBytes) {
@@ -1129,7 +1153,12 @@ async function handleWelcome(args: WelcomeArgs): Promise<boolean> {
             // A frame refused for its sender WAS decrypted: its generation is spent, so it is recorded
             // like one that opened, or the archive replay would later call it a loss.
             if (e instanceof SenderMismatchError) {
-              noteFrameConsumed(userId, joinedGroupId, msg.content);
+              noteFrameConsumed(
+                userId,
+                joinedGroupId,
+                msg.content,
+                'the buffer replayed after a Welcome'
+              );
             } else {
               log(
                 `[MLS] buffered frame for ${joinedGroupId.slice(0, 8)}... not replayed after the Welcome: ${String(e).slice(0, 120)}`
@@ -1467,6 +1496,30 @@ async function handleKnownGroup({
   const fingerprint = frameFingerprint(content);
 
   /**
+   * WHICH PATH ALREADY READ THIS FRAME, or null when none did: both ledgers, the in-memory ring
+   * (this session's live frames) and the durable set (the replay, any earlier session). A frame
+   * already read is a duplicate WHATEVER the withheld windows say, so a past-epoch frame asks this
+   * BEFORE any request is made. The answer names the path that WROTE the mark
+   * (`whoMarkedFrame`): live delivery writes the durable set too, so naming "the archive replay"
+   * for every hit of it sent the reader to the wrong path.
+   */
+  const frameAlreadyReadBy = (): string | null => {
+    const seenLive = hasFrameBeenProcessed(groupId, fingerprint);
+    if (!seenLive && !hasHistoryFrameBeenConsumed(userId, groupId, fingerprint)) return null;
+    return whoMarkedFrame(userId, groupId, fingerprint);
+  };
+  /**
+   * A duplicate is normal and a defect in no path, so it is COUNTED: inside a drain the total per
+   * group is said once when the window closes (`drainTally.ts`), outside one each is its own line.
+   */
+  const sayDuplicate = (reason: string, readBy: string): void => {
+    if (absorbDuringDrain('duplicate-delivery', groupId, readBy, fingerprint)) return;
+    log(
+      `[MLS] Duplicate delivery for ${convoKey.slice(0, 8)}… - silent ACK (${reason}, already read by ${readBy}, frame ${fingerprint})`
+    );
+  };
+
+  /**
    * A frame MLS will never decrypt here, whatever we do locally - and the two situations that
    * produce one are opposites: the same frame delivered twice (benign, drop it), or a frame this
    * device has never read (a real message, lost). The frame's own bytes tell them apart, and
@@ -1494,16 +1547,9 @@ async function handleKnownGroup({
       void raiseReconcile(mlsService, groupId, log);
       return;
     }
-    const seenLive = hasFrameBeenProcessed(groupId, fingerprint);
-    // Named separately from `seenLive` so the log says WHICH path had already read this frame. A
-    // duplicate is normal in both cases and a defect in neither, but "the replay got here first" and
-    // "the server delivered it twice" are different facts about the system, and a line that merges
-    // them sends the next reader to the wrong place.
-    const seenReplay = !seenLive && hasHistoryFrameBeenConsumed(userId, groupId, fingerprint);
-    if (seenLive || seenReplay) {
-      log(
-        `[MLS] Duplicate delivery for ${convoKey.slice(0, 8)}… - silent ACK (${reason}, already read by ${seenLive ? 'live delivery' : 'the archive replay'}, frame ${fingerprint})`
-      );
+    const readBy = frameAlreadyReadBy();
+    if (readBy !== null) {
+      sayDuplicate(reason, readBy);
       return;
     }
     // Deliberately NOT onOutOfSync: the plaintext is unrecoverable here whatever we do locally, and
@@ -1551,6 +1597,10 @@ async function handleKnownGroup({
       );
     }
     void raiseReconcile(mlsService, groupId, log);
+    // NOT MARKED DURABLY: the reconcile request lives in memory only (`unrepaired`, `deferred`), so
+    // the archive replay re-walking this frame in a later session is what raises it again if this
+    // session's request died (nobody elected, the app closed). A durable mark here would destroy the
+    // request and its evidence together.
   };
 
   /**
@@ -1578,7 +1628,7 @@ async function handleKnownGroup({
     if (consumedNoted) return;
     consumedNoted = true;
     noteFrameProcessed(groupId, fingerprint);
-    markHistoryFrameConsumed(userId, groupId, fingerprint);
+    markHistoryFrameConsumed(userId, groupId, fingerprint, 'live delivery');
   };
 
   // ROWS BEFORE RATCHET, THE DECRYPT HALF: an application frame's row is OWED from right before its
@@ -2056,6 +2106,15 @@ async function handleKnownGroup({
     // handshake printed the same line and this whole ladder was unreachable from a value saying
     // nothing had failed (measured on prod 2026-08-11, HEAL-W2).
     if (kind === 'past-epoch-application') {
+      // A FRAME ALREADY READ IS A DUPLICATE WHATEVER THE WINDOWS SAY, and the two local ledgers
+      // answer without a request: asked first, so a catch-up of thousands of such frames makes no
+      // withheld-windows read for any frame it has read (measured 2026-12-30: that read was ~80% of
+      // a 378 s drain).
+      const readBy = frameAlreadyReadBy();
+      if (readBy !== null) {
+        sayDuplicate('past epoch application frame', readBy);
+        return true;
+      }
       // QUEUED INSIDE ONE OF THIS DEVICE'S OWN WITHHELD WINDOWS (the span before it arrived, or a
       // gap while it was out): not a loss, the device was not a member then. A frame from a span it
       // WAS entitled to still reconciles - the windows are the server's own intervals, never a
@@ -2067,6 +2126,10 @@ async function handleKnownGroup({
           log(
             `[MLS] Frame ${deliveryMeta?.queuedMessageId ?? 'without a queue id'} of ${convoKey.slice(0, 8)}… was queued at ${queuedAt}, inside this device's own withheld window - past epoch, not a loss, no reconciliation`
           );
+          // NOT MARKED DURABLY (neither is a genuine loss): a durable fingerprint per excused frame
+          // would take the seen ledger's bounded room (5000 per group, one shared byte budget) and
+          // evict consumed marks of other frames, which later reads as a false loss. The archive
+          // replay excuses these frames itself, with one cached window read per walk.
           return true;
         }
       }
