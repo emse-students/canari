@@ -39,3 +39,14 @@ criterion = { version = "0.8", features = ["html_reports"] }
 name = "mls_perf"
 harness = false
 path = "benches/mls_perf.rs"
+
+# openmls 0.9.2 re-validates the lifetime of every KeyPackage an Add proposal carries against the
+# RECEIVER's clock, when the commit is processed. A package valid when the committer admitted it
+# but elapsed before a member read the commit refused that commit for ever and froze the member at
+# its epoch (production 1.12.4, 2026-12-31). The vendored copy skips that window on the receiving
+# side only; `KeyPackageIn::validate` and the committer's admission are unchanged. The `CANARI
+# PATCH` hunks in `patches/openmls/src`; everything else is the published crate. Consumers
+# (`mls-wasm`, `src-tauri`) name the same path in their own `[patch.crates-io]`. Why:
+# docs/wiki/protocols/mls-protocol.md#a-late-commit-is-not-refused-for-a-lifetime-that-ended-since
+[patch.crates-io]
+openmls = { path = "patches/openmls" }

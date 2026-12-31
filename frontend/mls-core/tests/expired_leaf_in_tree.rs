@@ -221,3 +221,52 @@ fn admission_names_a_key_package_from_the_future_apart_from_an_expired_one() {
     );
     assert_eq!(added, vec![1u32]);
 }
+
+#[test]
+fn a_member_processing_a_late_add_commit_is_not_refused_for_a_lifetime_that_ended_since() {
+    // PRODUCTION 1.12.4, 2026-12-31: a member's web client sat for ever at epoch 1 of a group whose
+    // traffic was at epochs 2-3. The epoch-1 commit ADDED a member whose KeyPackage was valid when
+    // the committer made it and elapsed before THIS member processed the commit (an offline tab,
+    // a push catch-up, a rejoin). openmls re-validated the added package's lifetime against the
+    // RECEIVER's clock (`KeyPackageIn::validate` and `validate_add_proposals`), so every member
+    // who read that commit late was refused it, permanently, and every later epoch was
+    // unreachable (`LifetimeError(Expired { not_after, now })`).
+    //
+    // The decision "may this key material enter the group" is the COMMITTER's, taken once, and
+    // pinned by `admission_still_refuses_an_already_elapsed_key_package`. A commit the group
+    // already accepted is not re-litigated against a clock that moved.
+    let gid = "g-late-add-commit";
+    let mut alice = make_device("alice", "dev4");
+    let mut bob = make_device("bob", "dev4");
+    alice.create_group(gid.to_string()).expect("create_group");
+    let kp_bob = bob.generate_key_package().expect("kp bob");
+    let (_c, welcome, _added, _skipped) = alice.add_members_bulk(gid, &[&kp_bob]).expect("add bob");
+    alice.merge_pending_commit_for(gid).expect("merge bob");
+    let rt = alice.export_ratchet_tree_for(gid).expect("tree");
+    bob.process_welcome(welcome.as_deref().expect("welcome"), Some(&rt))
+        .expect("bob joins");
+
+    // alice adds a member whose package is valid NOW and will elapse in GHOST_GRACE_SECS.
+    let minted_at = unix_now();
+    let ghost = ghost_key_package("ghost:dev4", minted_at - 3600, minted_at + GHOST_GRACE_SECS);
+    let (add_commit, _w, added, skipped) = alice
+        .add_members_bulk(gid, &[&ghost])
+        .expect("add the ghost");
+    assert_eq!(
+        (added.as_slice(), skipped.as_slice()),
+        (&[0u32][..], &[][..]),
+        "the ghost must be admitted while valid - else GHOST_GRACE_SECS is too short here"
+    );
+    alice.merge_pending_commit_for(gid).expect("merge ghost");
+
+    // bob reads the commit only after the package has elapsed.
+    wait_until(minted_at + GHOST_GRACE_SECS);
+    bob.process_incoming_message(gid, &add_commit).expect(
+        "a commit the group accepted must apply, whatever the added package's clock says now",
+    );
+    assert_eq!(
+        bob.get_epoch(gid).expect("bob epoch"),
+        alice.get_epoch(gid).expect("alice epoch"),
+        "bob reaches alice's epoch, so the traffic after it is reachable"
+    );
+}
