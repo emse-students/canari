@@ -1381,14 +1381,14 @@ export function useChannelWorkspaces() {
         existing.id = workspaceSlug;
       }
       existing.workspaceDbId = workspaceId;
-      existing.name = workspace.name;
+      // A FIELD HEARD LIVE AFTER THE LISTING WAS ASKED IS NEWER THAN THE LISTING'S ROW (a role change,
+      // a cover or history change, a rename): the answer predates it, so that field keeps the live value.
+      const heardAfter = (field: string) =>
+        askedAt !== undefined && ledger.fieldHeardSince(workspaceId, field, askedAt);
+      if (!heardAfter('name')) existing.name = workspace.name;
       if (!existing.avatarUserId) {
         existing.avatarUserId = workspace.name || workspaceSlug;
       }
-      // A FIELD HEARD LIVE AFTER THE LISTING WAS ASKED IS NEWER THAN THE LISTING'S ROW (a role change,
-      // a cover or history change): the answer predates it, so that field keeps the live value.
-      const heardAfter = (field: string) =>
-        askedAt !== undefined && ledger.fieldHeardSince(workspaceId, field, askedAt);
       if (workspace.imageMediaId !== undefined && !heardAfter('imageMediaId'))
         existing.imageMediaId = workspace.imageMediaId;
       if (workspace.viewerCanManage !== undefined && !heardAfter('viewerCanManage'))
@@ -3196,12 +3196,13 @@ export function useChannelWorkspaces() {
       const owner = channelWorkspaces.find((ws) =>
         ws.channels.some((ch) => ch.id === channelConversationId)
       );
-      // Sealed against the revision, and with the name, THIS rename produced (the server's answer).
+      // Sealed against the revision THIS rename produced (the server's answer), with the name the
+      // administrator typed (as creation does), never the one the server echoed back.
       if (owner?.workspaceDbId && typeof renamed?.plainRev === 'number') {
         sealSalonState(
           owner.workspaceDbId,
           rawChannelId(channelConversationId),
-          renamed.name,
+          trimmed,
           renamed.plainRev
         );
       } else {
@@ -3244,6 +3245,33 @@ export function useChannelWorkspaces() {
     } catch (error) {
       ctx.log(toUiActionError(m.channel_action_channel_delete(), error));
     }
+  }
+
+  /**
+   * Renames a community (its administrators; owner, 2026-12-30), then seals the new name. The server
+   * moves the name and the community's plaintext revision in ONE statement and answers both, with
+   * the slug (which stays): the sealed record is written against THAT revision and slug, with the typed name, beside the plaintext
+   * (the gesture's rule, `stateGestures.ts`). REJECTS with the API error so the form can say why; the
+   * sidebar entry changes only once the server accepted the name.
+   */
+  async function renameCurrentWorkspace(workspaceDbId: string, newName: string): Promise<void> {
+    const trimmed = newName.trim();
+    console.info(`[WORKSPACE] rename of community ${workspaceDbId.slice(0, 8)} asked`);
+    if (!workspaceDbId || !trimmed) return;
+    const renamed = await service.renameWorkspace(workspaceDbId, trimmed);
+    // Heard before the next await, so a listing already in flight cannot put the old name back.
+    ledger.fieldHeard(workspaceDbId, 'name');
+    if (typeof renamed?.plainRev === 'number' && typeof renamed.slug === 'string') {
+      // The name the administrator typed is sealed (as creation does), not the one the server echoed.
+      sealCommunityState(workspaceDbId, trimmed, renamed.slug, renamed.plainRev);
+    } else {
+      console.info(
+        '[STATE] a community rename answered no revision or slug: no sealed record is written for it'
+      );
+    }
+    channelWorkspaces = channelWorkspaces.map((ws) =>
+      ws.workspaceDbId === workspaceDbId ? { ...ws, name: renamed.name } : ws
+    );
   }
 
   /** Saves a new cover image for a workspace and optimistically updates the local sidebar entry. */
@@ -3522,6 +3550,7 @@ export function useChannelWorkspaces() {
     workspaceId: string;
     imageMediaId?: string;
     historyVisibility?: string;
+    name?: string;
   }) {
     const previous = channelWorkspaces.find(
       (ws) => ws.workspaceDbId === event.workspaceId
@@ -3545,6 +3574,7 @@ export function useChannelWorkspaces() {
       );
     }
     if (event.imageMediaId !== undefined) ledger.fieldHeard(event.workspaceId, 'imageMediaId');
+    if (event.name !== undefined) ledger.fieldHeard(event.workspaceId, 'name');
     if (visibility !== undefined) ledger.fieldHeard(event.workspaceId, 'historyVisibility');
     channelWorkspaces = channelWorkspaces.map((ws) =>
       ws.workspaceDbId === event.workspaceId
@@ -3552,6 +3582,7 @@ export function useChannelWorkspaces() {
             ...ws,
             imageMediaId: event.imageMediaId ?? ws.imageMediaId,
             historyVisibility: visibility ?? ws.historyVisibility,
+            name: event.name ?? ws.name,
           }
         : ws
     );
@@ -3642,6 +3673,7 @@ export function useChannelWorkspaces() {
     deleteCurrentChannel,
     /** Saves a new cover image for a workspace and updates the sidebar entry optimistically. */
     updateCurrentWorkspaceImage,
+    renameCurrentWorkspace,
     /** Applies a drag-and-drop reorder of the sidebar communities and persists it server-side. */
     reorderWorkspaces,
     /** Applies a reorder of one community's salons and persists it for every member. */

@@ -31,7 +31,7 @@ scheme's named referents, anonymously or not, and talk with them.
   No account, address or finer time for an anonymous person; our nginx keeps no line of these requests
   and the routes answer on the canonical name only. The shared host's reverse proxy, managed by the
   school, still writes its access line (address, time, path) for them: an exemption is owed before the
-  first real scheme ([backlog](../backlog.d/vss-reporting-scheme.md)).
+  first real scheme ([backlog](../backlog.md#owed-to-the-user---decisions-rotations-and-one-off-clicks)).
 - `vss_dossier_blobs` (migration 233): attachments as ciphertext in padded equal-size chunks, with a
   random file id, chunk count and index and the week; no name, type or key (inside the sealed report); at
   most five files per dossier; deleted with the dossier (cascade).

@@ -78,17 +78,6 @@ const RENEW_IF_TOKEN =
   "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('expire', KEYS[1], ARGV[2]) else return 0 end";
 
 /**
- * LEGACY - a release that names no token (`legacy-compatibility.md`): deletes the key if this
- * device holds it under ANY acquisition - the bare owner a server before the token wrote (ARGV[1]),
- * or a token value of the same owner (prefix ARGV[2]). It keeps a client that predates the token
- * releasing at all; it is exactly as blind as the release it replaces, and no worse.
- */
-const RELEASE_IF_OWNER_LEGACY =
-  "local v = redis.call('get', KEYS[1]) " +
-  'if v and (v == ARGV[1] or string.sub(v, 1, string.len(ARGV[2])) == ARGV[2]) ' +
-  "then return redis.call('del', KEYS[1]) else return 0 end";
-
-/**
  * What an acquisition answers:
  * - taken: the token to release it with;
  * - refused: how long the key has left to live, in ms (`PTTL`), the server's own fact - so a waiter
@@ -131,8 +120,7 @@ export async function acquireAddLock(
 }
 
 /**
- * Releases the group's add-lock if it is still the acquisition `token` names - or, with no token
- * (a client that predates it), if this device holds it at all (the legacy path).
+ * Releases the group's add-lock if it is still the acquisition `token` names, and only then.
  *
  * `released=false` is not an error: the lock may have expired, been retaken, or never been held. It
  * is logged because it is the only trace an expiry-under-its-holder leaves.
@@ -150,17 +138,15 @@ export async function releaseAddLock(
   logger: Logger,
   holder: AddLockHolder,
   door: AddLockDoor,
-  token?: string,
+  token: string,
   owed?: unknown
 ): Promise<boolean> {
   const owner = addLockOwner(holder.userId, holder.deviceId);
   const key = addLockKey(holder.groupId);
-  const deleted = token
-    ? await redis.eval(RELEASE_IF_TOKEN, 1, key, addLockValue(owner, token))
-    : await redis.eval(RELEASE_IF_OWNER_LEGACY, 1, key, owner, `${owner}#`);
+  const deleted = await redis.eval(RELEASE_IF_TOKEN, 1, key, addLockValue(owner, token));
   const released = deleted === 1;
   logger.log(
-    `[RELEASE_LOCK] group=${holder.groupId} owner=${owner} released=${released} by=${token ? 'token' : 'owner-legacy'} via=${door}${owed === true ? ' owed=true' : ''}`
+    `[RELEASE_LOCK] group=${holder.groupId} owner=${owner} released=${released} by=token via=${door}${owed === true ? ' owed=true' : ''}`
   );
   return released;
 }

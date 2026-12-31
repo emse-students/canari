@@ -1649,7 +1649,7 @@ export async function sendFullHistoryBundle(
     mode === null
       ? 'exclusion windows unreadable'
       : `the push carries the state only - the messages come by the newcomer's own sealed reconciliation`,
-    mode?.mode === 'addressed'
+    mode !== null
   );
 }
 
@@ -1802,7 +1802,6 @@ async function sendBundleChunks(
   }
   let sent = 0;
   let read = false;
-  let addressed = false;
   /** A frame flagged `last: true` has left: the asker's ask is closed. */
   let closed = false;
   for (const [chunkIndex, [i, end]] of ranges.entries()) {
@@ -1822,24 +1821,12 @@ async function sendBundleChunks(
       return { kind: 'sent', count: sent };
     }
     read = true;
-    addressed = chosen.mode === 'addressed';
     if (chosen.kept.length === 0) continue;
     const payload = chosen.kept.map(serializeForBundle);
     const last = end >= selection.length;
     // SEALED TO THE ASK'S KEY (option B): the routing keeps the frame from every other member; the
-    // seal keeps it from them even if the server hands it on. Every ask carries a key since the
-    // floor reached option B (`1.7.0`), so there is no unsealed answer to build - and no broadcast
-    // that a withheld device (`historyWithheld.ts`) could read either.
-    if (!addressed) {
-      // AN ASK IS ANSWERED SEALED AND ADDRESSED, OR NOT AT ALL (review of #3775). The key proves the
-      // asker seals, so a broadcast here could only mean the server said it does not address - and
-      // taking that word would let the server switch the seal off and hand the answer to the whole
-      // group. Nothing is sent in its place.
-      console.error(
-        `[HISTORY_SEAL] ${to} asked with a key in ${groupId.slice(0, 8)}… but the server would broadcast the answer - answering nothing rather than unsealed to every member`
-      );
-      return sent === 0 ? { kind: 'refused' } : { kind: 'sent', count: sent };
-    }
+    // seal keeps it from them even if the server hands it on. Every ask carries a key, so there is no
+    // unsealed answer to build.
     let bytes: Uint8Array;
     try {
       bytes = await sealedBundleFrame(groupId, payload, to, mlsService, {
@@ -1877,7 +1864,7 @@ async function sendBundleChunks(
   // re-read, so when the final range turns out entirely withheld every frame sent said `last: false`
   // and the asker's ask stayed open for good. The byte cap makes that reachable on a short answer
   // (a big last message alone in its range). A closing frame with no message says only "that was all".
-  if (sent > 0 && !closed && addressed) {
+  if (sent > 0 && !closed) {
     log(
       `[HISTORY_BUNDLE] the last chunk of ${groupId.slice(0, 8)}… was withheld whole - closing the answer to ${to} with an empty last frame`
     );
@@ -1898,7 +1885,7 @@ async function sendBundleChunks(
     log(
       `[HISTORY_BUNDLE] Every message selected for ${groupId.slice(0, 8)}… was withheld - no message sent`
     );
-    return { kind: 'withheld-all', addressed };
+    return { kind: 'withheld-all' };
   }
   return { kind: 'sent', count: sent };
 }
@@ -1913,7 +1900,7 @@ async function sendBundleChunks(
  */
 type BundleOutcome =
   | { kind: 'unreadable' }
-  | { kind: 'withheld-all'; addressed: boolean }
+  | { kind: 'withheld-all' }
   | { kind: 'refused' }
   | { kind: 'unaddressable' }
   | { kind: 'sent'; count: number };
@@ -2734,9 +2721,9 @@ export async function sendRegisterAnswer(
     );
   }
   const routing = await readerHistorySelection(groupId, [], { mlsService, log }, userIdOfLeaf(to));
-  if (routing?.mode !== 'addressed') {
+  if (routing === null) {
     log(
-      `[REGISTER] ${to}'s register in ${short}… not answered - ${routing === null ? 'the windows could not be read' : 'the server does not address history answers'}, and a register is never broadcast`
+      `[REGISTER] ${to}'s register in ${short}… not answered - the windows could not be read, and a register is never broadcast`
     );
     return false;
   }

@@ -28,9 +28,6 @@ import {
 export const MAX_SPACE_ITEMS = 50;
 export const MAX_AVAILABILITY_LINES = 200;
 export const MAX_AVAILABILITY_EXCEPTIONS = 100;
-/** What a legacy creation may carry of hours (see {@link LegacyCreateAvailabilityDto}). */
-export const LEGACY_CREATE_LINES_MAX = MAX_AVAILABILITY_LINES;
-export const LEGACY_CREATE_EXCEPTIONS_MAX = 50;
 /**
  * At most this many PERSONAL spaces per account, and resources per space (review of #2006): far
  * above the cases that bound the design (one music room; 14-21 alumni columns), and low enough that
@@ -354,25 +351,6 @@ export class AvailabilityDto {
 }
 
 /**
- * The hours a LEGACY creation carries, capped so the creation body fits the edge WAF's 1000-leaf
- * budget (`request-body-leaves.spec.ts`): lines are the wizard's own `MAX_AVAILABILITY_LINES`, the
- * closures are not sent by any build that sent hours here (the wizard wrote `exceptions: []`).
- */
-export class LegacyCreateAvailabilityDto {
-  @IsArray()
-  @ArrayMaxSize(LEGACY_CREATE_LINES_MAX)
-  @ValidateNested({ each: true })
-  @Type(() => AvailabilityLineDto)
-  lines: AvailabilityLineDto[];
-
-  @IsArray()
-  @ArrayMaxSize(LEGACY_CREATE_EXCEPTIONS_MAX)
-  @ValidateNested({ each: true })
-  @Type(() => AvailabilityExceptionDto)
-  exceptions: AvailabilityExceptionDto[];
-}
-
-/**
  * `POST bookings/spaces` - a new space, personal or of an entity the actor manages (D2, D16).
  * Declared after {@link AvailabilityDto} because it names it as a property type, whose decorator
  * metadata is read when this class is defined.
@@ -387,16 +365,4 @@ export class CreateSpaceDto extends SpaceScalarFieldsDto {
   @IsOptional()
   @IsUUID()
   associationId?: string;
-
-  /**
-   * LEGACY SHAPE (docs/wiki/legacy-compatibility.md, "The first hours inside the space creation"):
-   * the first hours of the space's ONE default column (D44), which builds below the floor that ships
-   * the move send here, written in the creation's own transaction. A current client creates the
-   * space bare and sets the hours with `PUT resources/:id/availability` on the `resourceId` the
-   * creation returns. Absent = the column starts closed, as a column added later does.
-   */
-  @IsOptional()
-  @ValidateNested()
-  @Type(() => LegacyCreateAvailabilityDto)
-  availability?: LegacyCreateAvailabilityDto;
 }

@@ -674,7 +674,7 @@ describe('FormsService - drafts', () => {
     it('check: answers as for an absent form, nobody may submit', async () => {
       await expect(makeService().service.hasSubmission('f1', STRANGER)).resolves.toMatchObject({
         maySubmit: false,
-        pricing: null,
+        cursusSlices: [],
       });
     });
 

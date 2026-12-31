@@ -424,7 +424,7 @@ The form definition arrays (questions, options, rows, payment methods) now carry
 
 ### Changed - a new space's opening hours are saved by a second call, so the creation body fits the edge limit
 
-The creation wizard posts the space, then sets its hours on the new column; builds before this change keep working through a bounded legacy field ([the shim](docs/wiki/legacy-compatibility.md#the-first-hours-inside-the-space-creation-2026-12-26-removal-at-the-floor-carrying-the-two-call-creation), [request bodies](docs/wiki/infrastructure/request-body-ceiling.md)).
+The creation wizard posts the space, then sets its hours on the new column; builds before this change keep working through a bounded legacy field ([the shim](docs/wiki/legacy-compatibility.md#the-sweep-of-2026-12-29-nothing-written-for-an-app-older-than-1124-stays-owner-2026-12-29), [request bodies](docs/wiki/infrastructure/request-body-ceiling.md)).
 
 ### Fixed - the web server could not start after a shared chunk gained a Tauri import
 
@@ -1294,7 +1294,7 @@ A new native plugin (`tauri-plugin-speech`) transcribes a voice note with Androi
 
 ### Changed - a reporting-scheme act refused as void tells the referent which rule broke
 
-The core now crosses the wasm and Tauri boundary as `would-be-void:<rule>` instead of the bare code, so a referent no longer in post, an act that is another referent's, or a proposal already settled each get their own message ([entry](docs/wiki/backlog.d/vss-reporting-scheme.md), [life cycle](docs/wiki/protocols/vss-life-cycle.md)). Older cores that send the bare code keep working.
+The core now crosses the wasm and Tauri boundary as `would-be-void:<rule>` instead of the bare code, so a referent no longer in post, an act that is another referent's, or a proposal already settled each get their own message ([entry](docs/wiki/vss-reporting.md), [life cycle](docs/wiki/protocols/vss-life-cycle.md)). Older cores that send the bare code keep working.
 
 ### Fixed - 31 request bodies the WAF guard could not measure are now declared, and a reel purge of 500 no longer reaches the WAF wall
 
@@ -9702,7 +9702,7 @@ The booking sheet, its "Jusqu'a" stepper, the free slots of the day grid, and th
 
 ### Fixed - the CanaReels viewer shows a followed member's reels across campuses
 
-The viewer read the "Mon espace" feed, filtered by spaces, so a reel seen only as an accepted follower or through a member repost never reached it. It now has its own server list, `feed=reels`, the union of the three tabs; installed apps get it through a server shim ([reels](docs/wiki/frontend/modules/reels.md#the-canareels-entry---an-icon-beside-the-tabs-that-opens-the-viewer-user-2026-10-16), [legacy-compatibility](docs/wiki/legacy-compatibility.md#no-date-yet---kindreel-on-feedall-read-as-the-canareels-viewer-list-2026-11-03)).
+The viewer read the "Mon espace" feed, filtered by spaces, so a reel seen only as an accepted follower or through a member repost never reached it. It now has its own server list, `feed=reels`, the union of the three tabs; installed apps get it through a server shim ([reels](docs/wiki/frontend/modules/reels.md#the-canareels-entry---an-icon-beside-the-tabs-that-opens-the-viewer-user-2026-10-16), [legacy-compatibility](docs/wiki/legacy-compatibility.md#the-sweep-of-2026-12-29-nothing-written-for-an-app-older-than-1124-stays-owner-2026-12-29)).
 
 ### Security - a platform admin no longer bypasses membership on conversation data
 
@@ -11539,7 +11539,7 @@ A sign-in no longer reads as a profile change (and no longer writes an `UPDATE`)
 
 ### Security - core-service redeems a MiConnect code with its PKCE verifier
 
-core-service forwards a client's `code_verifier` to MiConnect and says so in `/api/version` (`oidcPkce`), so the client half can ship after it; it ships first and is never rolled back below this release ([legacy-compatibility](docs/wiki/legacy-compatibility.md#no-date-yet---an-oidc-callback-with-no-pkce-verifier)).
+core-service forwards a client's `code_verifier` to MiConnect and says so in `/api/version` (`oidcPkce`), so the client half can ship after it; it ships first and is never rolled back below this release ([legacy-compatibility](docs/wiki/legacy-compatibility.md#the-sweep-of-2026-12-29-nothing-written-for-an-app-older-than-1124-stays-owner-2026-12-29)).
 
 ### Security - the MiConnect sign-in carries PKCE
 
@@ -12950,7 +12950,7 @@ The association vault and every raw image upload now refuse a body the host fire
 
 ### Fixed - a new client against an older server no longer reports every absent profile as a breach
 
-An answer from `GET /api/users/batch` with no `deleted` field is read the old way (absence = 404, cached, quiet), a dated shim ([legacy-compatibility](docs/wiki/legacy-compatibility.md#no-date-yet---the-profile-batch-answered-without-deleted-by-a-server-older-than-2026-10-18)).
+An answer from `GET /api/users/batch` with no `deleted` field is read the old way (absence = 404, cached, quiet), a dated shim ([legacy-compatibility](docs/wiki/legacy-compatibility.md#the-sweep-of-2026-12-29-nothing-written-for-an-app-older-than-1124-stays-owner-2026-12-29)).
 
 ### Added - a read-only report of the app version each device runs
 

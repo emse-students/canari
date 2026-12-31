@@ -2093,6 +2093,7 @@
         imageMediaId?: string;
         channelsReordered?: boolean;
         historyVisibility?: string;
+        name?: string;
       }) => {
         globalChannels.handleWorkspaceUpdated(event);
         if (event.channelsReordered) {

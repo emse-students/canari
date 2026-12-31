@@ -34,7 +34,7 @@
  * - a device ban whose route drop failed leaves its row owed, and the GC's full walk settles it;
  * - a metadata update is one `UPDATE ... RETURNING` that answers 404 once a purge took the row, and
  *   never writes it back;
- * - a body with no attempt (an older app) still resets unconditionally;
+ * - a body with no attempt is refused with a 400 before anything is touched (the legacy reset is gone);
  * - the migration replays as a no-op.
  *
  * GATED ON `CHAT_DELIVERY_IT_DATABASE_URL`, the one name every chat-delivery integration spec reads.
@@ -47,7 +47,12 @@
 import { createHash, randomBytes, randomUUID } from 'crypto';
 import { readFileSync } from 'fs';
 import { join } from 'path';
-import { InternalServerErrorException, Logger, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  InternalServerErrorException,
+  Logger,
+  NotFoundException,
+} from '@nestjs/common';
 import { Client } from 'pg';
 import { DataSource, EntityManager } from 'typeorm';
 import { SecurityController } from './security.controller';
@@ -120,8 +125,8 @@ maybe('a PIN reset attempt has one fate (PostgreSQL)', () => {
         verifier: string;
       }[]
     )[0]?.verifier;
-  const reset = (userId: string, attempt?: string) =>
-    controller.resetPin(attempt === undefined ? { userId } : { userId, attempt }, userId);
+  const reset = (userId: string, attempt: string) =>
+    controller.resetPin({ userId, attempt }, userId);
   const fence = (userId: string, attempt: string) =>
     controller.fenceResetAttempt({ userId, attempt }, userId);
 
@@ -431,69 +436,58 @@ maybe('a PIN reset attempt has one fate (PostgreSQL)', () => {
    * id, as it does when its request timed out on a slow purge and its fence read `applied`. A
    * device that never re-enrols (`d-other`) is purged, and a revocation recorded then stays.
    */
-  it.each([
-    ['an attempt', true],
-    ['LEGACY: no attempt', false],
-  ])(
-    '%s: a device enrolled the moment the reset commits - a new one, or the asking one again - keeps everything',
-    async (_label, withAttempt) => {
-      const user = withAttempt ? 'u-enrol' : 'u-enrol-legacy';
-      const salt = await withPin(user);
-      const group = randomUUID();
-      await q(`INSERT INTO dm_groups (id, "isGroup", "activeEpoch") VALUES ($1, true, 3)`, [group]);
+  it('a device enrolled the moment the reset commits - a new one, or the asking one again - keeps everything', async () => {
+    const user = 'u-enrol';
+    const salt = await withPin(user);
+    const group = randomUUID();
+    await q(`INSERT INTO dm_groups (id, "isGroup", "activeEpoch") VALUES ($1, true, 3)`, [group]);
+    await enrol(user, 'd-ask', group);
+    await enrol(user, 'd-other', group);
+    await redis.sadd(`group:members:${group}`, `${user}:d-ask`, `${user}:d-other`);
+    const original = ds.manager.transaction.bind(ds.manager) as (
+      ...args: unknown[]
+    ) => Promise<unknown>;
+    const enrolAtCommit = jest.spyOn(ds.manager, 'transaction').mockImplementationOnce((async (
+      ...args: unknown[]
+    ) => {
+      const committed = await original(...args);
+      // The verifier is gone: a new PIN is chosen, two devices enrol under it, one is revoked.
+      await withPin(user, NEW_VERIFIER);
       await enrol(user, 'd-ask', group);
-      await enrol(user, 'd-other', group);
-      await redis.sadd(`group:members:${group}`, `${user}:d-ask`, `${user}:d-other`);
-      const original = ds.manager.transaction.bind(ds.manager) as (
-        ...args: unknown[]
-      ) => Promise<unknown>;
-      const enrolAtCommit = jest.spyOn(ds.manager, 'transaction').mockImplementationOnce((async (
-        ...args: unknown[]
-      ) => {
-        const committed = await original(...args);
-        // The verifier is gone: a new PIN is chosen, two devices enrol under it, one is revoked.
-        await withPin(user, NEW_VERIFIER);
-        await enrol(user, 'd-ask', group);
-        await enrol(user, 'd-new', group);
-        await seedRevocation(user, 'd-stolen');
-        return committed;
-      }) as never);
-      purge.mockClear();
-      try {
-        await expect(
-          controller.resetPin(
-            withAttempt
-              ? { userId: user, attempt: attemptFor(salt), deviceId: 'd-ask' }
-              : { userId: user, deviceId: 'd-ask' },
-            user
-          )
-        ).resolves.toEqual({ ok: true, devicesPurged: 2, outcome: 'applied' });
-      } finally {
-        enrolAtCommit.mockRestore();
-      }
-      // ONE purge of both devices that held a key package at the commit point.
-      expect(purge).toHaveBeenCalledTimes(1);
-      expect([...(purge.mock.calls[0][2] as string[])].sort((a, b) => a.localeCompare(b))).toEqual([
-        'd-ask',
-        'd-other',
-      ]);
-      const left = ['d-ask', 'd-new'];
-      expect(await footprintOf(user)).toEqual({
-        keyPackages: left,
-        oneTimeKeyPackages: left,
-        pushTokens: left,
-        seats: left,
-        queued: left,
-      });
-      // The asking device's seat was written again: its route is kept; the purged one's goes.
-      expect(routesOf(group)).toEqual([`${user}:d-ask`]);
-      // Dropped in the groups the rows named; one row per purged device waits for the GC walk,
-      // the only deleter.
-      expect(await countOf('device_routes_owed', user)).toBe(2);
-      expect(await countOf('revoked_device', user)).toBe(1);
-      expect(await verifierOf(user)).toBe(NEW_VERIFIER);
+      await enrol(user, 'd-new', group);
+      await seedRevocation(user, 'd-stolen');
+      return committed;
+    }) as never);
+    purge.mockClear();
+    try {
+      await expect(
+        controller.resetPin({ userId: user, attempt: attemptFor(salt), deviceId: 'd-ask' }, user)
+      ).resolves.toEqual({ ok: true, devicesPurged: 2, outcome: 'applied' });
+    } finally {
+      enrolAtCommit.mockRestore();
     }
-  );
+    // ONE purge of both devices that held a key package at the commit point.
+    expect(purge).toHaveBeenCalledTimes(1);
+    expect([...(purge.mock.calls[0][2] as string[])].sort((a, b) => a.localeCompare(b))).toEqual([
+      'd-ask',
+      'd-other',
+    ]);
+    const left = ['d-ask', 'd-new'];
+    expect(await footprintOf(user)).toEqual({
+      keyPackages: left,
+      oneTimeKeyPackages: left,
+      pushTokens: left,
+      seats: left,
+      queued: left,
+    });
+    // The asking device's seat was written again: its route is kept; the purged one's goes.
+    expect(routesOf(group)).toEqual([`${user}:d-ask`]);
+    // Dropped in the groups the rows named; one row per purged device waits for the GC walk,
+    // the only deleter.
+    expect(await countOf('device_routes_owed', user)).toBe(2);
+    expect(await countOf('revoked_device', user)).toBe(1);
+    expect(await verifierOf(user)).toBe(NEW_VERIFIER);
+  });
 
   /**
    * THE PURGE IS PART OF THE RESET'S ONE TRANSACTION: a failure on the SECOND device - forced by a
@@ -865,9 +859,11 @@ maybe('a PIN reset attempt has one fate (PostgreSQL)', () => {
     }
   });
 
-  it('LEGACY: a body with no attempt still resets unconditionally', async () => {
+  it('a body with no attempt is refused with a 400 and the PIN stays (the unconditional reset is gone)', async () => {
     await withPin('u-legacy');
-    await expect(reset('u-legacy')).resolves.toMatchObject({ ok: true, outcome: 'applied' });
-    expect(await verifierOf('u-legacy')).toBeUndefined();
+    await expect(
+      controller.resetPin({ userId: 'u-legacy' } as never, 'u-legacy')
+    ).rejects.toBeInstanceOf(BadRequestException);
+    expect(await verifierOf('u-legacy')).toBeDefined();
   });
 });

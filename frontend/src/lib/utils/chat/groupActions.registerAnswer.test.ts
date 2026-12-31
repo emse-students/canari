@@ -163,17 +163,6 @@ describe('sendRegisterAnswer', () => {
     expect((await opened(mlsService, key.secret)).register).toBe('none');
   });
 
-  it('is never broadcast - a server that does not address gets no register at all', async () => {
-    const mlsService = createMlsServiceStub();
-    vi.mocked(mlsService.getAddressedAnswersSupported).mockResolvedValue(false);
-    vi.spyOn(console, 'error').mockImplementation(() => {});
-    const { sent, log } = await answer(mlsService);
-
-    expect(sent).toBe(false);
-    expect(mlsService.sendMessage).not.toHaveBeenCalled();
-    expect(log).toHaveBeenCalledWith(expect.stringContaining('a register is never broadcast'));
-  });
-
   it('is withheld from an unvouched device, and SAID to be: a typed decline, no register', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     const mlsService = createMlsServiceStub();

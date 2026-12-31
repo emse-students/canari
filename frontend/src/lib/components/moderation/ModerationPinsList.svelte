@@ -94,8 +94,6 @@
           // The excerpts are decoration: the list and its unpin still work without them.
           Log.d('ModerationPinsList.loadPins: excerpts unavailable', err);
         }
-        if (posts === null)
-          Log.d('ModerationPinsList.loadPins', 'no batch route, rows without text');
       }
       if (!isCurrent()) return;
       rows = entries.map((e) => ({ ...e, excerpt: excerptOf(posts?.[e.postId]) }));

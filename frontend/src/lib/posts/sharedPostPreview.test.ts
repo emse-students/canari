@@ -209,12 +209,4 @@ describe('fetchSharedPostPreview - the previews of one screen are ONE request', 
     expect(answers.map((a) => a.state)).toEqual(['failed', 'failed']);
     expect(getPost).not.toHaveBeenCalled();
   });
-
-  it('falls back to the single read of each post on a server older than the route', async () => {
-    getPostsByIds.mockResolvedValue(null);
-    getPost.mockImplementation((id: string) => Promise.resolve(post({ id })));
-    const answers = await Promise.all([P1, P2].map((id) => fetchSharedPostPreview(id)));
-    expect(answers.map((a) => a.state)).toEqual(['ready', 'ready']);
-    expect(getPost).toHaveBeenCalledTimes(2);
-  });
 });

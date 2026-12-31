@@ -386,3 +386,4 @@ skip apps/social-service/src/migrations/261_event_decisions_per_space_slice.sql 
 replay apps/social-service/src/migrations/262_retention_expires_at_triggers.sql SET timeout, transaction wrapper, ADD COLUMN IF NOT EXISTS, CREATE INDEX, CREATE OR REPLACE FUNCTION (trigger), DROP TRIGGER IF EXISTS, CREATE TRIGGER
 skip apps/social-service/src/migrations/263_retention_expires_at_backfill.sql UPDATE channel_messages SET is not schema-only
 skip apps/social-service/src/migrations/264_drop_dead_association_objects.sql ALTER TABLE associations is not schema-only
+replay apps/social-service/src/migrations/265_canaquiz_question_images.sql SET timeout, transaction wrapper, CREATE TABLE, CREATE INDEX

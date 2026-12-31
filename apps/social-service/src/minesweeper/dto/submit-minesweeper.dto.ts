@@ -1,17 +1,14 @@
 import { Type, Transform } from 'class-transformer';
 import {
-  ArrayMaxSize,
-  ArrayMinSize,
-  IsArray,
   IsBoolean,
   IsIn,
   IsInt,
+  IsNotEmpty,
   IsOptional,
   IsString,
   MaxLength,
   Max,
   Min,
-  ValidateIf,
   ValidateNested,
 } from 'class-validator';
 import { ACCEPTED_WIN_MS } from '../minesweeper.achievements';
@@ -129,23 +126,18 @@ export class MinesweeperMoveDto {
  * capped window below the server wall-clock (network / generation lag).
  */
 export class SubmitMinesweeperDto {
-  @ValidateIf((o: SubmitMinesweeperDto) => o.packedMoves === undefined)
-  @IsArray()
-  @ArrayMinSize(1)
-  @ArrayMaxSize(20_000)
-  @ValidateNested({ each: true })
-  @Type(() => MinesweeperMoveDto)
-  moves!: MinesweeperMoveDto[];
-
   /**
-   * The log in `movePacking.ts`'s wire form, sent by builds since 1.9.3 in place of `moves` (a 20-40 KB JSON
-   * body was refused by a filter in front of the service). The controller unpacks it into `moves` before
-   * anything reads it; a text that does not unpack is a 400.
+   * The log in `movePacking.ts`'s wire form, the only one a build the floor admits sends (a 20-40 KB JSON
+   * `moves` array was refused by a filter in front of the service). The controller unpacks it into
+   * {@link SubmitMinesweeperDto.moves} before anything reads it; a text that does not unpack is a 400.
    */
-  @IsOptional()
   @IsString()
+  @IsNotEmpty()
   @MaxLength(200_000)
-  packedMoves?: string;
+  packedMoves!: string;
+
+  /** Set by the controller from `packedMoves`; never read from the body (it carries no validator, so the whitelist strips it). */
+  moves!: MinesweeperMoveDto[];
 
   /** Local play timer from first dig to win: the scored time once the log is verified. */
   @Transform(({ value }) => Math.round(Number(value)))
@@ -153,19 +145,6 @@ export class SubmitMinesweeperDto {
   @Min(0)
   @Max(ACCEPTED_WIN_MS)
   claimedDurationMs!: number;
-
-  /**
-   * Measured client RTT for `POST /challenges`, sent by builds up to 1.8.3 and IGNORED since the
-   * scored time is the claimed one. Kept so those builds' submits still validate.
-   */
-  @IsOptional()
-  @Transform(({ value }) =>
-    value === undefined || value === null ? undefined : Math.round(Number(value))
-  )
-  @IsInt()
-  @Min(0)
-  @Max(60_000)
-  challengeRoundTripMs?: number;
 
   /**
    * Whether the client saw something other than the game draw on the board (`domAudit.ts` of the frontend). An

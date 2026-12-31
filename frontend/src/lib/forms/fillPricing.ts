@@ -65,23 +65,13 @@ export const NO_PRICING_SLICE: readonly CursusSlice[] = Object.freeze([
 ]);
 
 /**
- * The slices a fill page totals, from what `/check` or the public read answered. A server older
- * than D32 serves no `cursusSlices`: its single `pricing` and `productGridPrices` ARE the person's
- * whole pricing there (one cursus was all it read), so they are the one slice - logged, since only a
- * rollback window serves such an answer to this page.
+ * The slices a fill page totals, from what `/check` or the public read answered: every distinct
+ * cursus slice (D32), or one empty slice when the server answered none (a form it found none for).
  */
-export function cursusSlicesOf(answer: {
-  cursusSlices?: CursusSlice[] | null;
-  pricing: PricingView | null;
-  productGridPrices?: ProductGridPrices | null;
-}): CursusSlice[] {
-  if (Array.isArray(answer.cursusSlices)) {
-    return answer.cursusSlices.length > 0 ? answer.cursusSlices : [...NO_PRICING_SLICE];
-  }
-  console.warn(
-    '[FORMS] the server serves no cursusSlices (older than D32) - its single slice read'
-  );
-  return [{ pricing: answer.pricing, productGridPrices: answer.productGridPrices ?? {} }];
+export function cursusSlicesOf(answer: { cursusSlices?: CursusSlice[] | null }): CursusSlice[] {
+  return answer.cursusSlices && answer.cursusSlices.length > 0
+    ? answer.cursusSlices
+    : [...NO_PRICING_SLICE];
 }
 
 /** Which group of one answer criterion an answer falls in - `others` when it matches none. */

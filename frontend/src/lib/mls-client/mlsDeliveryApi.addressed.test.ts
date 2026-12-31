@@ -104,29 +104,3 @@ describe('an addressed history answer the server cannot route', () => {
     expect(failure).not.toBeInstanceOf(AddressedUnsupportedError);
   });
 });
-
-describe('whether the server routes addressed history answers', () => {
-  const answering = (body: unknown) =>
-    new MlsDeliveryApi({
-      environment: testServiceEnvironment(),
-      historyUrl: 'https://example.test',
-      getToken: async () => 'token',
-      fetchImpl: vi.fn(
-        async () =>
-          new Response(JSON.stringify(body), {
-            status: 200,
-            headers: { 'content-type': 'application/json' },
-          })
-      ) as unknown as typeof fetch,
-    });
-
-  it('is read from the exclusions answer', async () => {
-    const api = answering({ exclusions: {}, withheld: { me: [] }, addressedAnswers: true });
-    expect(await api.getAddressedAnswersSupported('g1')).toBe(true);
-  });
-
-  it('is false from a server that predates it', async () => {
-    const api = answering({ exclusions: {}, withheld: { me: [] } });
-    expect(await api.getAddressedAnswersSupported('g1')).toBe(false);
-  });
-});

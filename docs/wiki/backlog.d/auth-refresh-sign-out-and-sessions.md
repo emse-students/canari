@@ -22,8 +22,8 @@ verifier but does not say WHICH app receives the redirect: the phone sign-in ret
 (`MOBILE_APP_LINK_HOSTS` in `frontend/src/lib/mobile/appSiteAssociation.ts`, App Links on Android, Universal
 Links on iOS) registered on the providers; then, once `minClientVersion` covers it
 ([the floor rule](../legacy-compatibility.md#the-floor-rule-raised-when-both-stores-serve-the-latest-update-owner-2026-10-24)),
-the custom-scheme redirect comes off the providers and core-service refuses a callback with no verifier
-([legacy-compatibility](../legacy-compatibility.md#no-date-yet---an-oidc-callback-with-no-pkce-verifier)).
+the custom-scheme redirect comes off the providers (core-service already refuses a callback with no verifier, the legacy sweep of 2026-12-29;
+[legacy-compatibility](../legacy-compatibility.md#the-sweep-of-2026-12-29-nothing-written-for-an-app-older-than-1124-stays-owner-2026-12-29)).
 Check first, on the bench phones (no gate sees it), by this procedure, taken as part of the 1.12.4 alpha cut and
 never a `Reading owed - ` entry: (1) add `https://dev.canari-emse.fr/auth/mobile-callback` to the dev providers; (2) on the
 iPhone and the Mi 9T, start a sign-in with that `redirect_uri` and verify `ASWebAuthenticationSession` and the Custom Tab
