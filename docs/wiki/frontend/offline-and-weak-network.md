@@ -1952,3 +1952,5 @@ Read on a phone (1.12.3): after a background pause the WebView reused pooled soc
 **Reusing pooled sockets from before the pause**: not avoidable from JavaScript. `fetch` has no option to drop idle sockets, and neither Android's WebView nor WKWebView exposes the socket pool to the page; no fallback path was invented. The proof above is the detection.
 
 **Reading owed**: Mi 9T, background the app 30 s, foreground, read the log for `[STUCK_READ] condemned` and no 20 s `had no response`.
+
+**No age floor (taken by the lead during the owner's absence, 2026-12-31).** Three reads condemned at about 160 ms on one resume (owner's 1.12.4 log) did not change the rule: a read is condemned on proof only. The re-send now logs `answered <status> N ms after its re-send (condemned after M ms)`; tens of ms means the socket was dead and the condemnation right, about M means the read was only slow. An age floor is considered only once that line shows a real rate of wrong condemnations.
