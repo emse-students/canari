@@ -155,9 +155,13 @@ edge older than the last it applied to that user (`presenceStore.applyPresenceEd
 older gateway is applied as it arrives). Edges are trusted only once push is proven on the socket, and a socket
 that closed or paused detaches push at once (`BaseMlsService`), so presence polls again immediately.
 
-**Where frames land (2026-12-29).** The service runs in a worker (`mlsHost.sharedworker.ts`), whose import graph must never reach a rune store, so the
-socket code talks to `presenceSink.ts` (no page imports) and `presenceStore.ts` registers itself there when the PAGE loads it. In a context with no registered store a
-push frame is dropped with a debug line and the poll keeps answering; forwarding a worker's frames to the page is not built.
+**Where frames land (2026-12-29, worker side 2026-12-31).** The service runs in a worker (`mlsHost.sharedworker.ts`), whose import graph must never reach a rune store, so the
+socket code talks to `presenceSink.ts` (no page imports) and `presenceStore.ts` registers itself there when the PAGE loads it. In a worker the registered sink is
+`PresenceBridge` (`workerPresenceBridge.ts`): it hands each frame to every tab over the port (`presence` message, `PresenceHostEvent`), a tab applies it to its own store
+through `bindHostPresence` (`mlsHostPresence.ts`), and the store's `presence.watch` goes back as `presence-send`. The gateway keeps ONE watch set per connection and a replace cuts the
+other off, so the bridge keeps each tab's list and sends the UNION (cut at 80 ids per frame); a tab that left drops out at the next watch, and a tab that attaches after the hello is
+told push is available when it binds. A socket that refuses a send detaches every tab. The page-side bind is called by the boot wiring of slice 4b
+([mls-shared-worker](../frontend/mls-shared-worker.md)); until the compiled switch turns on, no tab runs the worker.
 
 **The same audience as the poll.** A watch asks `PresenceAudience::visible_to` (the poll's own call) and
 stores only the visible ids; the watch is set BEFORE the snapshot is read, so an edge between the two is
