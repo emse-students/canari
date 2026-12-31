@@ -1,7 +1,11 @@
 import type { BulkIngestPhase, IMlsService } from './IMlsService';
 import { recordMlsSaveStateMs } from './catchupBenchmark';
 import { yieldToMainThread } from '$lib/utils/scheduling/yieldToMainThread';
-import { MlsStateWriteRefusedError, isCheckpointDeferredByHandOff } from '$lib/utils/hex';
+import {
+  MlsStateStaleError,
+  MlsStateWriteRefusedError,
+  isCheckpointDeferredByHandOff,
+} from '$lib/utils/hex';
 import { Log } from '$lib/utils/Log';
 
 /** Configuration for coalesced MLS state persistence. */
@@ -196,8 +200,14 @@ export function createMlsStatePersister(config: MlsStatePersisterConfig): MlsSta
         // A REFUSAL BY THE VERSION GUARD HAS ALREADY BEEN SAID, by the guard, in the one line that
         // names both versions; repeating it here was the second of four lines per refusal.
         // A CHECKPOINT DEFERRED BY THE HAND-OFF is not a failure: the state stays dirty (set above) and
-        // the page writes it after the return; the service said so once.
-        if (!(e instanceof MlsStateWriteRefusedError) && !isCheckpointDeferredByHandOff(e)) {
+        // the page writes it after the return; the service said so once. A STALE REFUSAL by the native
+        // compare-and-swap is the same: said at ERROR where it was decided, and the service re-reads the
+        // file (the state stays dirty and is written after that), so a third line would repeat both.
+        if (
+          !(e instanceof MlsStateWriteRefusedError) &&
+          !(e instanceof MlsStateStaleError) &&
+          !isCheckpointDeferredByHandOff(e)
+        ) {
           if (skippedAtStart > 0) {
             // ACCUSING, AND ONLY HERE: the write that was to cover the skipped drains did not land,
             // so the disk is still behind by every one of them. The next trigger retries it.

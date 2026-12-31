@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { readDesktopInstallerOffer } from '$lib/desktop/desktopInstaller';
   import { Download, Eye, FileText, Lock, Scale, Send } from '@lucide/svelte';
   import Button from '$lib/components/ui/Button.svelte';
   import {
@@ -30,7 +31,11 @@
   let target = $state<UpdateTarget | null>(null);
   let updating = $state(false);
 
+  // The desktop client's offer (flag-gated, web and wide only): read after mount, never on the server.
+  let desktopOffer = $state<ReturnType<typeof readDesktopInstallerOffer>>(null);
+
   onMount(() => {
+    desktopOffer = readDesktopInstallerOffer();
     void refreshAppVersionCheck();
   });
 
@@ -180,6 +185,26 @@
         {m.settings_server_sees_label()}
       </Button>
     </div>
+
+    {#if desktopOffer}
+      <div class="border-cn-border space-y-2 border-t pt-4" data-desktop-app>
+        <p class="text-text-main text-sm font-bold">{m.settings_desktop_app_heading()}</p>
+        <p class="text-text-muted text-xs leading-relaxed">{m.settings_desktop_app_desc()}</p>
+        {#if desktopOffer.os === 'windows'}
+          <p class="text-text-muted text-xs leading-relaxed" data-desktop-app-warning>
+            {m.settings_desktop_app_windows_warning()}
+          </p>
+        {/if}
+        <Button variant="secondary" href={desktopOffer.url} data-desktop-app-download>
+          <Download size={16} />
+          {desktopOffer.os === 'windows'
+            ? m.settings_desktop_app_button_windows()
+            : desktopOffer.os === 'macos'
+              ? m.settings_desktop_app_button_macos()
+              : m.settings_desktop_app_button_linux()}
+        </Button>
+      </div>
+    {/if}
 
     <div class="border-cn-border space-y-2 border-t pt-4">
       <p class="text-text-main text-sm font-bold">{m.settings_about_log_label()}</p>

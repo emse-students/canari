@@ -212,7 +212,8 @@ fn sign_in(
                 claim,
             )?,
             (supplied, _) => {
-                crate::concurrency::while_claim_current(claim, || ()).map_err(|e| e.to_string())?;
+                crate::concurrency::foreground_claims_supplied_state(claim)
+                    .map_err(|e| e.to_string())?;
                 supplied
             }
         };
@@ -638,7 +639,12 @@ fn load_resealed_legacy_state(
     })?;
     let path = data_dir.join("mls.bin");
     match crate::concurrency::while_claim_current(claim, || {
-        crate::concurrency::write_slot_mls_bin(&path, resealed)
+        crate::concurrency::write_slot_mls_bin(&path, resealed).inspect(|()| {
+            // This sign-in wrote the new generation itself: its manager descends from it.
+            crate::concurrency::foreground_adopts_current_slot(
+                "the sign-in re-sealed a legacy state",
+            );
+        })
     }) {
         Ok(Ok(())) => Ok(Some(manager)),
         Ok(Err(e)) => {
@@ -877,7 +883,7 @@ fn forget_and_checkpoint(
     key_packages: &[Vec<u8>],
     ledgers: StagedLedgers,
     key: &[u8; 32],
-    write: impl FnOnce(&[u8]) -> Result<(), String>,
+    write: impl FnOnce(&[u8]) -> Result<(), crate::concurrency::SlotWriteError>,
 ) -> Result<usize, String> {
     let (forgotten, _) = checkpoint_live_manager_with_change(
         manager_state,
@@ -1056,7 +1062,7 @@ fn mint_and_checkpoint(
     ledgers: StagedLedgers,
     now_secs: u64,
     key: &[u8; 32],
-    write: impl FnOnce(&[u8]) -> Result<(), String>,
+    write: impl FnOnce(&[u8]) -> Result<(), crate::concurrency::SlotWriteError>,
 ) -> Result<KeyPackageBatchResult, String> {
     log::debug!(
         "generer_key_packages_et_persister start count={} (batch native path)",
