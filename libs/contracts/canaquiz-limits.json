@@ -17,6 +17,7 @@
   "maxScaleTop": 10,
   "minScaleSpan": 2,
   "maxSlideBodyLength": 500,
+  "maxImageAltLength": 300,
   "minTimeLimitSec": 5,
   "maxTimeLimitSec": 120,
   "defaultTimeLimitSec": 20,
@@ -27,7 +28,8 @@
     "invalid": "CANAQUIZ_INVALID",
     "associationNotYours": "CANAQUIZ_ASSOCIATION_NOT_YOURS",
     "rewriteOwnerOnly": "CANAQUIZ_REWRITE_OWNER_ONLY",
-    "revisionConflict": "CANAQUIZ_REVISION_CONFLICT"
+    "revisionConflict": "CANAQUIZ_REVISION_CONFLICT",
+    "imageNotYours": "CANAQUIZ_IMAGE_NOT_YOURS"
   },
   "reasons": [
     "too_many_questions",
@@ -51,6 +53,8 @@
     "scale_range",
     "scale_label",
     "slide_body",
+    "image_invalid",
+    "image_alt_too_long",
     "config_invalid",
     "title_required",
     "title_too_long",
