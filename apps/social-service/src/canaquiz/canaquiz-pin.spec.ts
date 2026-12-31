@@ -58,13 +58,13 @@ describe('authoring a pin', () => {
   it('keeps a drop pin and a brainstorm worth nothing', () => {
     expect(() =>
       validateQuestion({ kind: 'drop_pin', prompt: 'x', points: 1000, config: { imageUrl: IMAGE } })
-    ).toThrow();
+    ).toThrow(/points_invalid/);
     expect(
       validateQuestion({ kind: 'brainstorm', prompt: 'Ideas?', points: 0, config: {} }).kind
     ).toBe('brainstorm');
     expect(() =>
       validateQuestion({ kind: 'brainstorm', prompt: 'Ideas?', points: 1000, config: {} })
-    ).toThrow();
+    ).toThrow(/points_invalid/);
   });
 });
 

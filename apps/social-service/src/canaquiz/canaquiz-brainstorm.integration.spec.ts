@@ -293,7 +293,7 @@ maybe('CanaQuiz pin and brainstorm against PostgreSQL (migration 267)', () => {
     expect(await gained('bob')).toBe(2000);
     expect(await gained('carol')).toBe(1000);
     const players = await ds.getRepository(QuizPlayer).find({ where: { gameId: id } });
-    expect(players.map((p) => p.points).sort()).toEqual([1000, 1000, 2000]);
+    expect(players.map((p) => p.points).sort((a, b) => a - b)).toEqual([1000, 1000, 2000]);
     // A brainstorm never changes a streak.
     expect(players.every((p) => p.streak === 0)).toBe(true);
     // The ranking follows its reveal, like a scored question.
