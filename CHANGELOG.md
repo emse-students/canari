@@ -448,7 +448,7 @@ The vendored websocket plugin held every send behind one lock, dropped frames re
 
 ### Changed - the in-app log says how long a media request waited for its answer, and when a video's audio holes were restored
 
-A media request that waited more than 3 s for its response head (or was given up on with none) now writes one line, and a video prepared with the audio holes restored says so with the pre-pass time, so one reading on the phone settles the CanaReel that never loads and the sound-sync restore ([backlog entry](docs/wiki/backlog.d/video-sound-sync-and-playback.md)).
+A media request that waited more than 3 s for its response head (or was given up on with none) now writes one line, and a video prepared with the audio holes restored says so with the pre-pass time, so one reading on the phone settles the CanaReel that never loads and the sound-sync restore ([backlog entry](docs/wiki/backlog.d/reading-owed-video-on-the-mi9t.md)).
 
 ### Added - a voice note's transcript can be redone in the other language (still switched off)
 
