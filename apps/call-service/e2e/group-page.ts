@@ -49,6 +49,7 @@ import {
   legStats,
   log,
   note,
+  openAuthenticatedSocket,
   sendFrame,
   setFault,
   startWorker,
@@ -389,7 +390,7 @@ async function start(config: GroupConfig) {
   wh = await keyWorker();
   stream = await navigator.mediaDevices.getUserMedia({ audio: buildCallAudioConstraints() });
   if (cfg.mode === 'sfu') relay = relayLeg();
-  ws = new WebSocket(`${cfg.ws}?token=${encodeURIComponent(cfg.token)}`);
+  ws = openAuthenticatedSocket(cfg.ws, cfg.token);
   ws.onopen = () =>
     send(
       cfg.mode === 'sfu'
