@@ -377,6 +377,8 @@ describe('the readers move to the device: an opened record names the member wher
     readOpenedNicknames.mockResolvedValueOnce(opened('Newer', 5));
     listCommunityNicknames.mockResolvedValue([listed({ rev: 5 })]);
     const first = loadCommunityNicknames('w1');
+    // The older read's list is applied and it now waits on its records, when the newer one starts.
+    await vi.waitFor(() => expect(nicknameEntry(scope, 'bob')?.nickname).toBe('Plain'));
     expect(await loadCommunityNicknames('w1')).toBe(true);
     older(opened('Older', 5));
     await first;
