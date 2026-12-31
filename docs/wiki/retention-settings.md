@@ -63,7 +63,7 @@ slot) are core migration 058's columns, stamped by social-service migration 267'
 the old rows with the old constants. A moved clock (an ask that moves an opening, a rescheduled booking) re-stamps;
 a report is stamped by its first status change out of `pending` and stays NULL while pending. The privacy policy
 renders the four from `/api/version`'s `retention` (the cut row, the booking row, the opening row, the report
-row). [Decision and proof](decisions/retention-expiry-by-trigger.md#second-slice-2026-12-31).
+row). [Decision and proof](decisions/retention-expiry-by-trigger.md#second-slice-2026-12-31-reminders-handled-reports-live-cuts-bookings).
 
 ### Media-service holds the durations it stamps
 
