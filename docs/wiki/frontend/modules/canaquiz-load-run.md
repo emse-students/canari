@@ -35,6 +35,10 @@ opens the locked transaction when the question is over (the locked read re-check
 still close it once). `canaquiz-game.settle.spec.ts` pins it (it fails without the change). The
 re-run on dev needs a pre-release carrying it: re-run the 50 and 100 steps then and replace the table.
 
+**Next suspects if the re-run is still slow at 250 players**, in this order:
+1. Postgres MultiXact / SLRU contention: every answer takes `FOR SHARE` (`pessimistic_read`) on the ONE game row, and many concurrent share-lockers make Postgres build a MultiXact for that row; its SLRU buffers can become the bottleneck. Read `pg_stat_slru` and the `MultiXact*` wait events during the run. The remedy would be to stop share-locking the game row on the answer path (read it plain and rely on the unique answer insert).
+2. The expiry burst: when the question's timer runs out, every answerer and state reader queues ONCE on the write lock of `settle`. It is a single burst per question, but with 250 players it is 250 transactions on one row. `SELECT ... FOR UPDATE SKIP LOCKED` is the option: the settler that does not get the lock knows another is closing the question and returns.
+
 ## The second limit, not yet explained: refused connections from 250 players
 
 In the 250 step, 120 of the 250 answers never got an HTTP answer ("unable to connect" from the tool's

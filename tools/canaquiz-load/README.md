@@ -47,7 +47,6 @@ burst from one address is what the edge bans).
 
 The first result (2026-12-31) is on [canaquiz-load-run](../../docs/wiki/frontend/modules/canaquiz-load-run.md).
 
-
 ## Tests
 
 `bun test tools/canaquiz-load` runs `stats.test.mjs`: the arithmetic that names a limit (percentiles,
