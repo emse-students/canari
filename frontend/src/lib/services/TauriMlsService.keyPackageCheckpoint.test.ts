@@ -96,6 +96,22 @@ describe('TauriMlsService - the key-package writers carry the seen marks of the 
     expect(svc.publishMintedRound).toHaveBeenCalledTimes(1);
   });
 
+  it("a mint asked with '' (biometric) seals under the session key, never the argument", async () => {
+    const svc = makeService(2);
+    svc._deviceKeyB64 = 'k';
+    invoke.mockImplementation(async (cmd: string) => {
+      if (cmd === 'lire_emis') return {};
+      if (cmd === 'generer_key_packages_et_persister') {
+        return { fallback: dated(1), pool_packages: [dated(2), dated(3)] };
+      }
+      return 1;
+    });
+
+    await svc.generateKeyPackageImpl('');
+
+    expect(argsOf('generer_key_packages_et_persister')).toMatchObject({ deviceKeyB64: 'k' });
+  });
+
   it('a forget hands the staged mark to the one native write', async () => {
     const svc = makeService();
     readAFrame();
