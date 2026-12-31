@@ -73,7 +73,7 @@ reading `"createdAt"`, and a trigger that does not raise, each fail the spec.
 
 ## Second slice (2026-12-31): reminders, handled reports, live cuts, bookings
 
-Same mechanism, core 058 (settings) + social 267 (schema, replayable locally) + 268 (backfill, held).
+Same mechanism, core 058 (settings) + social 268 (schema, replayable locally) + 269 (backfill, held).
 
 | Setting | Default | Bounds | Table, clock |
 | --- | --- | --- | --- |
@@ -90,13 +90,13 @@ Same mechanism, core 058 (settings) + social 267 (schema, replayable locally) + 
   the moderation journal keeps its acts `HANDLED_MODERATION_RECORD_DAYS` = 90 days and a report should not vanish
   before the act that answers it; the cut window is never below 90 because the strike ladder reads 90 days of cuts
   (`LIVE_STRIKE_WINDOW_MS`, which stays the constant: a cut still counted is always still kept).
-  `retentionSettingsAgree.test.ts` pins both minimums. The journal itself stays a constant (90) for now.
+  `retentionSettingsAgree.test.ts` pins both minimums. The journal itself stays a constant (90) for now. Confirmed 2026-12-31 (lead, owner away, reversible): the journal stays a constant 90 days and the report window raise-only.
 - **A moved clock re-stamps with the setting in force then** (lead, reversible): a "Me prevenir" ask rewrites
   `"opensAt"` and a reschedule rewrites `"endsAt"`; both are a new opening and a new slot. The `WHEN` clause makes the
   trigger fire only on a real change, so the ask upsert that repeats the same instant keeps its stamp.
 - **WHEN clauses, not branches**, so the functions hold no data-changing word and the file stays replayable locally
   (`migration-class.mjs` learned `BEFORE UPDATE OF <column> ... WHEN (plain comparison)`).
-- **Proof:** `267_retention_expires_at_2.integration.spec.ts` (real PostgreSQL): stamps under a DST session zone, no stored
+- **Proof:** `268_retention_expires_at_2.integration.spec.ts` (real PostgreSQL): stamps under a DST session zone, no stored
   row moved by a setting change, re-stamp on a moved clock only, the pending/handled lifecycle, loud failure without a
   setting (a report handling fails whole), the backfill with the old constants (pending stays NULL, a replay is a
   no-op), and the five sweeps by `"expiresAt"` only. Mutations: a report trigger that restamps on every change, and a
@@ -110,4 +110,4 @@ tombstones - see the backlog entry.
 ## Reversing it
 
 Drop the triggers and functions (the rollback is in migration 262's header), `ALTER ... DROP NOT NULL`
-(263's, 268's), and point the sweeps back at their old clocks. The columns are inert without the triggers.
+(263's, 269's), and point the sweeps back at their old clocks. The columns are inert without the triggers.

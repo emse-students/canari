@@ -173,7 +173,7 @@ maybe('bookings files, retention, poster and export against PostgreSQL (WP-B6)',
     await q(MIGRATION);
     // Applied twice, as a deploy may replay it.
     await q(MIGRATION);
-    // The bookings and blocks are stamped with their expiry by migration 267, as in production.
+    // The bookings and blocks are stamped with their expiry by migration 268, as in production.
     await applyRetentionExpiresAtSlice2(q);
     for (const [id, first] of [
       [ALICE, 'Alice'],

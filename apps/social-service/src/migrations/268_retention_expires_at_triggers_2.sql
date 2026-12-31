@@ -1,4 +1,4 @@
--- Migration 267: "expiresAt" on the remaining swept social tables, STAMPED BY A TRIGGER that reads the
+-- Migration 268: "expiresAt" on the remaining swept social tables, STAMPED BY A TRIGGER that reads the
 -- admin's retention setting (lead, 2026-12-31, reversible; owner, 2026-11-14: "a lowered duration applies
 -- to new content only"; docs/wiki/decisions/retention-expiry-by-trigger.md). The second slice after 262.
 --
@@ -30,7 +30,7 @@
 --
 -- SCHEMA ONLY (no row is read or rewritten): nullable columns, indexes, plpgsql functions and triggers, so the
 -- local replay may run it (`migration-class.mjs` accepts a BEFORE UPDATE OF trigger with a plain WHEN); the
--- old rows are backfilled by migration 268 (held).
+-- old rows are backfilled by migration 269 (held).
 --
 -- ROLLING DEPLOY. The running image never names "expiresAt" and its writes are stamped anyway; its sweeps
 -- keep reading the old clocks until the new image replaces it.

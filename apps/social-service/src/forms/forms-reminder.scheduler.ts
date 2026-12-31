@@ -39,7 +39,7 @@ export const FORM_CASH_EXPIRING_TYPE = 'form_cash_expiring';
 /** The bell row of the one notice before the balance of a payment in two times is due (`balance-reminder.ts`). */
 export const FORM_BALANCE_DUE_TYPE = 'form_balance_due';
 
-/** Retention durations for unbounded-growth data tables (the reminders and the handled reports are stamped by a trigger, migration 267). */
+/** Retention durations for unbounded-growth data tables (the reminders and the handled reports are stamped by a trigger, migration 268). */
 const GC_USER_TAG_GRACE_DAYS = 30;
 const GC_WEBHOOK_DELIVERY_DAYS = 30;
 
@@ -580,7 +580,7 @@ export class FormReminderScheduler {
   /**
    * Weekly (Sunday 04:30) - deletes resolved content reports (reviewed/dismissed) past their "expiresAt",
    * stamped by a trigger at the FIRST status change out of 'pending' (90 days after the handling by
-   * default, migration 267). Pending reports have no "expiresAt" and are kept indefinitely; the
+   * default, migration 268). Pending reports have no "expiresAt" and are kept indefinitely; the
    * status stays in the predicate as a second line, so a report reopened by hand is never taken.
    *
    * THE ONLY RETENTION `content_reports` HAS, since 2026-08-27. It had three, and they disagreed:

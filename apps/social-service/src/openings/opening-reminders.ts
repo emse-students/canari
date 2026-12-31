@@ -398,7 +398,7 @@ export const DUE_OPENINGS_SQL = `SELECT o.id, o.kind, o."targetId", o."userId", 
 
 /**
  * The purge (the scheduler's daily GC): every row past its "expiresAt" - stamped by a trigger from the
- * admin's retention setting, 30 days after the opening by default (migration 267) - told, or left
+ * admin's retention setting, 30 days after the opening by default (migration 268) - told, or left
  * untold because its target never became live again (a form left in draft, an event never
  * re-validated). A target published again later writes its followers anew. Answers ONE row, the
  * told and the never-told counts apart: a never-told count that grows is a target that stayed

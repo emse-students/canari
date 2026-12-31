@@ -58,7 +58,7 @@ describe('the copies of the retention durations', () => {
     read('apps/core-service/src/migrations/058_platform_config_retention_trigger_settings_2.sql');
   const triggers =
     read('apps/social-service/src/migrations/262_retention_expires_at_triggers.sql') +
-    read('apps/social-service/src/migrations/267_retention_expires_at_triggers_2.sql');
+    read('apps/social-service/src/migrations/268_retention_expires_at_triggers_2.sql');
   const core = read('apps/core-service/src/platform/retention.ts');
   const social = read('apps/social-service/src/common/retention-settings.ts');
 

@@ -12,7 +12,7 @@
 --   retention_booking_days           a booking or a booking block, from the end of its slot (365; at least 30).
 --
 -- Each DEFAULT is the value the sweep applied before, so an estate keeps today's behaviour until a
--- global admin moves one at `/admin/platform`. Social-service's migration 267 creates the triggers that
+-- global admin moves one at `/admin/platform`. Social-service's migration 268 creates the triggers that
 -- stamp each row's "expiresAt" from these columns; no sweep reads a setting.
 --
 -- ADDITIVE ONLY: columns with defaults, and CHECKs. A release that predates these columns never reads

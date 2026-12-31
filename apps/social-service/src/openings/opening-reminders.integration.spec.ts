@@ -214,7 +214,7 @@ maybe('opening reminders against PostgreSQL (engagement WP-4)', () => {
     // Applied twice, as a re-run of a deploy would: nothing changes.
     await q(migration('151_opening_reminders.sql'));
     await q(migration('152_opening_reminders_copy_form_reminders.sql'));
-    // The reminders are stamped with their expiry by migration 267, as in production.
+    // The reminders are stamped with their expiry by migration 268, as in production.
     await applyRetentionExpiresAtSlice2(q);
 
     ds = new DataSource({

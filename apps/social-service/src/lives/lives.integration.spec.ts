@@ -546,7 +546,7 @@ maybe('lives against PostgreSQL (migrations 091, 094, 097, 098, 099, 110, 139)',
     await q(CORE_RETENTION);
     await q(CORE_RETENTION);
     await q(`INSERT INTO platform_config (id) VALUES (1)`);
-    // The cuts are stamped with their expiry by migration 267, as in production.
+    // The cuts are stamped with their expiry by migration 268, as in production.
     await applyRetentionExpiresAtSlice2(q);
     // `ContentReport` maps no "expiresAt" (its sweep is raw SQL), so the schema builder would drop this index.
     await q(`DROP INDEX IF EXISTS "IDX_content_reports_expires_at"`);

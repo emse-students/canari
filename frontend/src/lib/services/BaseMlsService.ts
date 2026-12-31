@@ -101,10 +101,12 @@ import {
   sendRatchetKey,
   stagePersisted,
 } from '$lib/mls-client/sendRatchetLedger';
+import { decodeAckOwed, resetAckOwedWarning, stageAckOwed } from '$lib/mls-client/ackOwedLedger';
 import {
   closeStateLedgers,
   hydrateStateLedgers,
   restageStateLedgers,
+  readStateLedger,
   restageWholeStateLedgerView,
   stateLedgersHydrated,
   STATE_LEDGER,
@@ -2506,6 +2508,20 @@ export abstract class BaseMlsService implements IMlsService {
   private durableApplied = 0;
 
   /**
+   * THE ACK-OWED LEDGER'S TWO HALVES ({@link encodeAckOwed}). This session's: the queue ids of frames
+   * this document APPLIED and has not seen acknowledged, with the {@link inboundApplied} count each
+   * was applied at - the next checkpoint writes them into the state it exports, so a tab closed
+   * between that write and the ack loses nothing. And the opened state's: the ids the state
+   * on disk said were owed when it loaded, kept until the first pull's flush acknowledged them.
+   */
+  // NOT CLEARED ON A TAURI RESUME RELOAD (`reload_into` installs a file): that install is guarded
+  // against rewinding this device (`reload_is_monotonic`, `has_unsaved_ratchet_advance`), so the file
+  // holds every frame these ids stand for, and the next checkpoint re-stages them from memory. A
+  // reload that cannot be proven monotonic is refused and installs nothing.
+  private readonly appliedAwaitingAck = new Map<string, number>();
+  private ackOwedFromState = new Set<string>();
+
+  /**
    * Of a drain's ids, the ones that may be acknowledged now - waiting, where one needs it, for the
    * drain's own checkpoint ({@link DrainAckHold}). The rest are withheld: left on the server, noted
    * unacknowledged, and said in ONE line.
@@ -2653,7 +2669,14 @@ export abstract class BaseMlsService implements IMlsService {
         if (ids.length === 0) return;
       }
       try {
-        await this.delivery.ackMessages(ids);
+        const stillOwed = new Set((await this.delivery.ackMessages(ids)) ?? []);
+        // THE LEDGER FORGETS AN ID ONLY ONCE THE SERVER HAS IT: an ack that gave up (persisted for
+        // a retry a tab close would forget) leaves the id in the next checkpoint's ack-owed ledger.
+        for (const id of ids) {
+          if (stillOwed.has(id)) continue;
+          this.appliedAwaitingAck.delete(id);
+          this.ackOwedFromState.delete(id);
+        }
         // One success covers every id a failed attempt had persisted, because the retry merged them
         // into this payload - so the whole set goes, not just the ids named here.
         this.unacknowledged.clear();
@@ -4502,6 +4525,7 @@ export abstract class BaseMlsService implements IMlsService {
           if (acked) {
             ackIds.push(msg.queuedMessageId!);
             ackApplied.set(msg.queuedMessageId!, this.inboundApplied);
+            this.appliedAwaitingAck.set(msg.queuedMessageId!, this.inboundApplied);
             if (msg.isCommit || msg.isWelcome) ackStructural.add(msg.queuedMessageId!);
           } else if (flags.hasQueuedId && cbResult === false) {
             // The handler already recorded WHY, against the group, in `unackedFrames`. Nothing to
@@ -4907,7 +4931,15 @@ export abstract class BaseMlsService implements IMlsService {
       // and so was the drain's ack when `refetchFramesLeftBehind` called straight back in here.
       // Awaiting it is an ORDERING, not a timeout - it resolves the moment the acks land, or once
       // their retries are exhausted, and in that second case the rows really are still owed.
-      const flush = this.announceAck([]);
+      // THE IDS THE OPENED STATE SAYS ITS LAST CHECKPOINT COVERED ride this flush: a tab closed
+      // between that checkpoint and its ack would otherwise have every one of them listed again.
+      const owedByState = [...this.ackOwedFromState];
+      if (owedByState.length > 0) {
+        console.log(
+          `[ACK] ${owedByState.length} id(s) owed by the opened state are acknowledged before this pull lists`
+        );
+      }
+      const flush = this.announceAck(owedByState);
       // WHAT THIS PULL IS ORDERED AFTER, read in the tick the flush was numbered: every ack up to
       // this serial settles before the request leaves, and none issued later is waited for. Read
       // only for a row the SOCKET took in (`PULL_CROSSED_A_LIVE_ACK`); a lower bound for a later
@@ -6129,7 +6161,10 @@ export abstract class BaseMlsService implements IMlsService {
     // describe frames this account has read: carried into it, as `localStorage` carried them across
     // a rotation before they moved into the state. Not the send counts - they describe the ratchets
     // of the device being abandoned (reset below). A rotation inside the load has no view yet.
-    restageWholeStateLedgerView(this.userId, [STATE_LEDGER.sendPersisted]);
+    // The ack-owed ids are the abandoned device's queue: another device id never receives them.
+    restageWholeStateLedgerView(this.userId, [STATE_LEDGER.sendPersisted, STATE_LEDGER.ackOwed]);
+    this.appliedAwaitingAck.clear();
+    this.ackOwedFromState.clear();
     try {
       // ENDS THE DOCUMENT ON REFUSAL, inside the transaction that refuses it: a flight of this
       // document already past its start check must find the latch set at its own put.
@@ -7237,6 +7272,17 @@ export abstract class BaseMlsService implements IMlsService {
     forgetSeenCipherCaches(this.userId);
     hydrateStateLedgers(this.userId, await this.readStateLedgers());
     await adoptLegacyLedgers(this.userId);
+    // THE ROWS THIS STATE ALREADY HOLDS, whose ack the last session may not have finished.
+    this.appliedAwaitingAck.clear();
+    resetAckOwedWarning();
+    this.ackOwedFromState = new Set(
+      decodeAckOwed(readStateLedger(this.userId, STATE_LEDGER.ackOwed), (m) => console.warn(m))
+    );
+    if (this.ackOwedFromState.size > 0) {
+      console.log(
+        `[ACK] the opened state owes ${this.ackOwedFromState.size} acknowledgement(s) its last checkpoint covered - the first pull sends them before it lists`
+      );
+    }
   }
 
   /**
@@ -7659,6 +7705,10 @@ export abstract class BaseMlsService implements IMlsService {
     for (const key of this.sendRatchetsNotDurable()) delete emitted[key];
     stagePersisted(this.userId, emitted);
     stagePendingHistoryMarks(this.userId);
+    // The ids this checkpoint COVERS and no ack has settled travel in the same write
+    // ({@link stageAckOwed}): every id in the map was applied before now, and the rows-before-ratchet
+    // holds of {@link checkpointBody} stored their rows before the export.
+    stageAckOwed(this.userId, [...this.ackOwedFromState, ...this.appliedAwaitingAck.keys()]);
     return takeStagedStateLedgers(this.userId);
   }
 
@@ -10932,7 +10982,7 @@ export abstract class BaseMlsService implements IMlsService {
       // decrypt kept the plaintext before the check refused it; it is handed to nobody, so it is
       // forgotten - through the one forget, so the frames waiting on its room are fetched again.
       if (e instanceof SenderMismatchError) {
-        noteFrameConsumed(this.userId, groupId, ciphertext);
+        noteFrameConsumed(this.userId, groupId, ciphertext, 'a key-group frame');
         noteInboundMlsFrame(false);
         if (keepFingerprint !== undefined) {
           this.forgetKeptDistributionFrame(groupId, keepFingerprint);
@@ -10949,7 +10999,7 @@ export abstract class BaseMlsService implements IMlsService {
     // rather than a known fix - and the direction it can be wrong in is the safe one: a recorded
     // consumption can only ever prevent a false claim of loss about bytes this device really did
     // read. Not recording is what cost TAB-3b its accusations. See {@link noteFrameConsumed}.
-    noteFrameConsumed(this.userId, groupId, ciphertext);
+    noteFrameConsumed(this.userId, groupId, ciphertext, 'a key-group frame');
     return plaintext;
   }
 

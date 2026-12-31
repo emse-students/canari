@@ -97,7 +97,7 @@ const mustSkip = {
 };
 for (const [name, sql] of Object.entries(mustSkip)) check(classify(sql).kind === 'other', `${name} is skipped`);
 const mustReplay = {
-  'a BEFORE UPDATE OF trigger with a plain WHEN (migration 267)': 'CREATE TRIGGER t BEFORE UPDATE OF "a" ON users FOR EACH ROW WHEN (OLD."a" IS DISTINCT FROM NEW."a") EXECUTE FUNCTION g();',
+  'a BEFORE UPDATE OF trigger with a plain WHEN (migration 268)': 'CREATE TRIGGER t BEFORE UPDATE OF "a" ON users FOR EACH ROW WHEN (OLD."a" IS DISTINCT FROM NEW."a") EXECUTE FUNCTION g();',
   'a trigger function, its drop-and-create trigger (migration 262)': "CREATE OR REPLACE FUNCTION stamp() RETURNS trigger LANGUAGE plpgsql AS $f$ BEGIN RETURN NEW; END $f$; DROP TRIGGER IF EXISTS trg ON t; CREATE TRIGGER trg BEFORE INSERT ON t FOR EACH ROW EXECUTE FUNCTION stamp();",
   'a table, an index and a column': 'CREATE TABLE IF NOT EXISTS t (a int); CREATE UNIQUE INDEX IF NOT EXISTS i ON t (a); ALTER TABLE t ADD COLUMN IF NOT EXISTS b int NOT NULL DEFAULT 0;',
   'a wrapped table': 'BEGIN; CREATE TABLE IF NOT EXISTS t (a int); COMMIT;',

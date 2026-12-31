@@ -14,7 +14,7 @@ const TAG = '[BOOKING_RETENTION]';
 
 // THE PLATFORM MAXIMUM AGE OF A BOOKING (D19, D23): one year after its slot by default, an admin setting
 // (`retentionBookingDays`) STAMPED onto "expiresAt" by a trigger when the row is written or its slot
-// moves (migration 267); the sweep reads "expiresAt" only. Everything older goes - the history row, its
+// moves (migration 268); the sweep reads "expiresAt" only. Everything older goes - the history row, its
 // participants, a block - so the frozen history (D15) is bounded, and with it the names it keeps of
 // deleted accounts.
 

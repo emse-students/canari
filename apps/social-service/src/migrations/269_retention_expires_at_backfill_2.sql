@@ -1,4 +1,4 @@
--- Migration 268: backfill "expiresAt" on the rows that predate migration 267's triggers, then tighten the
+-- Migration 269: backfill "expiresAt" on the rows that predate migration 268's triggers, then tighten the
 -- columns where the row always has one (lead, 2026-12-31, reversible;
 -- docs/wiki/decisions/retention-expiry-by-trigger.md).
 -- canari:hold-for-owner: it rewrites every row of five tables (a backfill) and tightens three columns

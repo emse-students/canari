@@ -2424,7 +2424,7 @@ export class LivesService implements OnModuleDestroy {
     return affected;
   }
 
-  /** Deletes the cuts past their "expiresAt" - the record's whole lifetime, stamped at the cut (migration 267; 90 days by default). */
+  /** Deletes the cuts past their "expiresAt" - the record's whole lifetime, stamped at the cut (migration 268; 90 days by default). */
   async pruneCuts(): Promise<number> {
     const [, affected] = (await this.db.query(
       // The column alone on its side, so `IDX_live_cuts_expires_at` serves the predicate.

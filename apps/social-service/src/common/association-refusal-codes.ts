@@ -193,6 +193,9 @@ export const ASSOCIATION_REFUSALS = {
   COORGANISER_CALLER_REQUIRED: [403, 'A co-organiser change needs a caller'],
   DELEGATION_NOT_TO_YOU_FORBIDDEN: [403, 'This association does not delegate its payments to you'],
   DOCUMENT_REVIEWER_REQUIRED: [403, 'Document reviewer access required'],
+  EVENT_ID_TAKEN: [409, 'This event id is already taken'],
+  EVENT_DELETED: [410, 'This event was deleted'],
+  EVENT_REJECTED_BY_MODERATION: [410, 'This event was rejected by moderation'],
   EVENT_FILING_FORBIDDEN: [403, 'You may not file events for this association'],
   EVENT_TARGET_VALIDATE_REQUIRED: [
     403,

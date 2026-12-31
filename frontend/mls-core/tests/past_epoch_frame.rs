@@ -125,3 +125,57 @@ fn a_stale_handshake_stays_silent() {
         "a stale handshake has no payload and no diagnosis"
     );
 }
+
+/// A SPENT GENERATION IS SPENT AT ANY EPOCH WE STILL HOLD (2026-12-30, a 10161 frame catch-up).
+///
+/// The same application frame processed twice with a commit between the two reads: the epoch it names
+/// is still inside `max_past_epochs`, so the second read opens the frame and finds its ratchet
+/// position consumed. It was classified "past epoch application frame" (`msg_epoch < group_epoch`,
+/// tested first), which sent the frontend down the past-epoch arm - a withheld-windows request and a
+/// loss verdict - for a frame it had already read. The classification is made at the throw, from the
+/// error's TYPE, before the epoch comparison.
+#[test]
+fn a_frame_read_twice_across_one_commit_is_a_spent_generation_not_a_past_epoch() {
+    let (mut alice, mut bob, gid) = pair_in_group("g-spent-at-held-epoch");
+
+    let frame = alice.send_message(&gid, b"read once").expect("encrypt");
+    let first = bob
+        .process_incoming_message(&gid, &frame)
+        .expect("the first read decrypts");
+    assert_eq!(first.as_deref(), Some(b"read once".as_ref()));
+
+    // One commit: epoch 1 is behind but still held, so the second read opens the frame.
+    let commit = advance_one_epoch(&mut alice, &gid, "charlie");
+    bob.process_incoming_message(&gid, &commit)
+        .expect("bob applies the commit");
+
+    let err = bob
+        .process_incoming_message(&gid, &frame)
+        .expect_err("a spent generation must be refused");
+
+    assert_eq!(
+        err.decrypt_kind(),
+        DecryptErrorKind::SecretReuse,
+        "a spent generation is spent at any held epoch: got {err:?}"
+    );
+    assert!(
+        !err.to_string().contains("past epoch application frame"),
+        "it must not wear the past-epoch marker: {err}"
+    );
+}
+
+/// The other side of the same classification: a frame whose epoch secrets are really gone is still a
+/// past-epoch frame (its error is not a spent generation), so the new arm cannot swallow it.
+#[test]
+fn a_frame_never_read_whose_epoch_is_gone_is_still_a_past_epoch_frame() {
+    let (mut alice, mut bob, gid) = pair_in_group("g-gone-not-spent");
+    let stranded = alice.send_message(&gid, b"never read").expect("encrypt");
+    for newcomer in ["charlie", "dave", "erin"] {
+        let commit = advance_one_epoch(&mut alice, &gid, newcomer);
+        bob.process_incoming_message(&gid, &commit).expect("commit");
+    }
+    let err = bob
+        .process_incoming_message(&gid, &stranded)
+        .expect_err("gone");
+    assert_eq!(err.decrypt_kind(), DecryptErrorKind::PastEpochApplication);
+}

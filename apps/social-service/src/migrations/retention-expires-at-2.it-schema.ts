@@ -2,7 +2,7 @@ import { readFileSync } from 'fs';
 import { join } from 'path';
 
 /**
- * THE SCHEMA A SPEC NEEDS FOR THE SECOND SLICE OF TRIGGER-STAMPED EXPIRIES (migration 267): the sweeps of
+ * THE SCHEMA A SPEC NEEDS FOR THE SECOND SLICE OF TRIGGER-STAMPED EXPIRIES (migration 268): the sweeps of
  * the opening reminders, the handled reports, the live cuts and the bookings delete by "expiresAt", which
  * only the migration's triggers write. A spec that builds one of those tables by hand therefore applies
  * the migration for real, after this helper has made sure everything the file names exists:
@@ -32,5 +32,5 @@ export async function applyRetentionExpiresAtSlice2(q: (sql: string) => Promise<
     "endsAt" timestamptz NOT NULL)`);
   await q(`CREATE TABLE IF NOT EXISTS booking_blocks (id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     "endsAt" timestamptz NOT NULL)`);
-  await q(readFileSync(join(dir, '267_retention_expires_at_triggers_2.sql'), 'utf8'));
+  await q(readFileSync(join(dir, '268_retention_expires_at_triggers_2.sql'), 'utf8'));
 }

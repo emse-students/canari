@@ -1,7 +1,7 @@
 /// <reference types="jest" />
 
 /**
- * MIGRATIONS 267 + 268 AGAINST A REAL POSTGRESQL: the triggers that stamp "expiresAt" on the opening
+ * MIGRATIONS 268 + 269 AGAINST A REAL POSTGRESQL: the triggers that stamp "expiresAt" on the opening
  * reminders, the handled reports, the live cuts and the bookings (and blocks) from the admin's retention
  * settings, the backfill of the old rows, and the sweeps that read only "expiresAt"
  * (docs/wiki/decisions/retention-expiry-by-trigger.md, the second slice after 262).
@@ -10,7 +10,7 @@
  * run (and counted, never skipped) by the `test-social-integration` job in `ci.yml`. Works in a
  * throwaway schema with hand-written tables holding only the columns the triggers and sweeps touch.
  *
- *   SOCIAL_IT_DATABASE_URL=postgres://user:pass@localhost:5432/db bun run test -- 267_retention_expires_at_2
+ *   SOCIAL_IT_DATABASE_URL=postgres://user:pass@localhost:5432/db bun run test -- 268_retention_expires_at_2
  */
 import { readFileSync } from 'fs';
 import { join } from 'path';
@@ -24,14 +24,14 @@ import { BookingRetentionScheduler } from '../bookings/booking-retention.schedul
 const URL = process.env.SOCIAL_IT_DATABASE_URL;
 const maybe = URL ? describe : describe.skip;
 
-const TRIGGERS = readFileSync(join(__dirname, '267_retention_expires_at_triggers_2.sql'), 'utf8');
-const BACKFILL = readFileSync(join(__dirname, '268_retention_expires_at_backfill_2.sql'), 'utf8');
+const TRIGGERS = readFileSync(join(__dirname, '268_retention_expires_at_triggers_2.sql'), 'utf8');
+const BACKFILL = readFileSync(join(__dirname, '269_retention_expires_at_backfill_2.sql'), 'utf8');
 
 const DAY = 86_400_000;
 const T0 = '2026-01-01T00:00:00.000Z';
 const plus = (iso: string, days: number): number => Date.parse(iso) + days * DAY;
 
-maybe('migrations 267 and 268: expiresAt is stamped by a trigger, against PostgreSQL', () => {
+maybe('migrations 268 and 269: expiresAt is stamped by a trigger, against PostgreSQL', () => {
   jest.setTimeout(60_000);
   const schema = `it_267_${Date.now()}`;
   let client: Client;
@@ -106,7 +106,7 @@ maybe('migrations 267 and 268: expiresAt is stamped by a trigger, against Postgr
   });
   afterEach(() => jest.restoreAllMocks());
 
-  it('migration 267 alone leaves the old rows NULL (the file reads and rewrites nothing)', async () => {
+  it('migration 268 alone leaves the old rows NULL (the file reads and rewrites nothing)', async () => {
     expect(await expiry('opening_reminders', uuid(1))).toBeNull();
     expect(await expiry('bookings', uuid(6))).toBeNull();
   });
@@ -220,7 +220,7 @@ maybe('migrations 267 and 268: expiresAt is stamped by a trigger, against Postgr
     await client.query(`DELETE FROM content_reports WHERE id = '${uuid(52)}'`);
   });
 
-  it('migration 268 backfills with the OLD constants (never the current setting), then NOT NULL; pending stays NULL; a replay is a no-op', async () => {
+  it('migration 269 backfills with the OLD constants (never the current setting), then NOT NULL; pending stays NULL; a replay is a no-op', async () => {
     await setDays(999, 999, 999, 999);
     await client.query(`SET TimeZone = 'Europe/Paris'`);
     await client.query(BACKFILL);

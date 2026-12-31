@@ -17,7 +17,7 @@ import type { LiveCutReason, LiveEndReason } from '../live.constants';
 @Entity('live_cuts')
 @Index('live_cuts_broadcaster_idx', ['broadcasterId', 'cutAt'])
 @Index('live_cuts_cut_at_idx', ['cutAt'])
-// The sweep deletes by "expiresAt" (migration 267).
+// The sweep deletes by "expiresAt" (migration 268).
 @Index('IDX_live_cuts_expires_at', ['expiresAt'])
 @Check('live_cuts_strike', `strike >= 1`)
 @Check('live_cuts_reason', `reason IN ('spam', 'harassment', 'inappropriate', 'other')`)
@@ -75,9 +75,9 @@ export class LiveCut {
   strike: number;
 
   /**
-   * When the sweep deletes this cut (migration 267): STAMPED BY A DATABASE TRIGGER from the admin's retention
+   * When the sweep deletes this cut (migration 268): STAMPED BY A DATABASE TRIGGER from the admin's retention
    * setting, so a changed duration moves no stored row. Never written by the app (`insert: false`), and nullable here only so a `synchronize`d dev schema, which has no trigger,
-   * still accepts a row; migration 268 makes it NOT NULL.
+   * still accepts a row; migration 269 makes it NOT NULL.
    */
   @Column({ type: 'timestamptz', nullable: true, insert: false, update: false })
   expiresAt: Date | null;

@@ -388,5 +388,6 @@ skip apps/social-service/src/migrations/263_retention_expires_at_backfill.sql UP
 skip apps/social-service/src/migrations/264_drop_dead_association_objects.sql ALTER TABLE associations is not schema-only
 replay apps/social-service/src/migrations/265_canaquiz_question_images.sql SET timeout, transaction wrapper, CREATE TABLE, CREATE INDEX
 replay apps/social-service/src/migrations/266_sealed_nickname_records.sql SET timeout, CREATE TABLE, CREATE INDEX
-replay apps/social-service/src/migrations/267_retention_expires_at_triggers_2.sql SET timeout, transaction wrapper, ADD COLUMN IF NOT EXISTS, CREATE INDEX, CREATE OR REPLACE FUNCTION (trigger), DROP TRIGGER IF EXISTS, CREATE TRIGGER
-skip apps/social-service/src/migrations/268_retention_expires_at_backfill_2.sql UPDATE opening_reminders SET is not schema-only
+skip apps/social-service/src/migrations/267_event_client_ids.sql a function body names UPDATE, not schema-only
+replay apps/social-service/src/migrations/268_retention_expires_at_triggers_2.sql SET timeout, transaction wrapper, ADD COLUMN IF NOT EXISTS, CREATE INDEX, CREATE OR REPLACE FUNCTION (trigger), DROP TRIGGER IF EXISTS, CREATE TRIGGER
+skip apps/social-service/src/migrations/269_retention_expires_at_backfill_2.sql UPDATE opening_reminders SET is not schema-only

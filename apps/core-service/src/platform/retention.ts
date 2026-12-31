@@ -62,7 +62,7 @@ export const RETENTION_SETTINGS = [
     minDays: 1,
     maxDays: 3650,
   },
-  // The four below are STAMPED BY A DATABASE TRIGGER too (social-service migration 267).
+  // The four below are STAMPED BY A DATABASE TRIGGER too (social-service migration 268).
   {
     key: 'retentionOpeningReminderDays',
     column: 'retention_opening_reminder_days',

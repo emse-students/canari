@@ -58,8 +58,8 @@ keys are published in `/api/version`'s `retention` and rendered by the privacy p
 
 `retentionOpeningReminderDays` (30, from the opening instant), `retentionHandledReportDays` (90, never below 90,
 from the HANDLING), `retentionLiveCutDays` (90, never below 90) and `retentionBookingDays` (365, from the end of the
-slot) are core migration 058's columns, stamped by social-service migration 267's triggers on
-`opening_reminders`, `content_reports`, `live_cuts`, `bookings` and `booking_blocks`; migration 268 (held) backfills
+slot) are core migration 058's columns, stamped by social-service migration 268's triggers on
+`opening_reminders`, `content_reports`, `live_cuts`, `bookings` and `booking_blocks`; migration 269 (held) backfills
 the old rows with the old constants. A moved clock (an ask that moves an opening, a rescheduled booking) re-stamps;
 a report is stamped by its first status change out of `pending` and stays NULL while pending. The privacy policy
 renders the four from `/api/version`'s `retention` (the cut row, the booking row, the opening row, the report
