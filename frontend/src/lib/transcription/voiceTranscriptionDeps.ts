@@ -5,7 +5,7 @@ import { showConfirm } from '$lib/stores/confirm.svelte';
 import { isMobileTauriRuntime } from '$lib/utils/appVersion';
 import { isTauriRuntime } from '$lib/utils/tauriRuntime';
 import { decodeToWhisperSamples } from './audioSamples';
-import { downloadKit, kitStatus, removeKit } from './assetStore';
+import { downloadKit, kitEnvironmentFor, kitStatus, removeKit } from './assetStore';
 import { nativeSpeechAvailable, nativeTranscribe } from './nativeSpeech';
 import { recallTranscript, rememberTranscript } from './transcriptCache';
 import { transcribeSamples } from './transcriber';
@@ -17,7 +17,7 @@ import { createVoiceTranscribeWorker } from './workerFactory';
  *
  * Not on the native shells: there the system's offline recogniser is the path (owner decision of
  * 2026-12-16, `docs/wiki/frontend/voice-transcription.md`), asked through
- * {@link nativeTranscriptionAvailable}, never the 250 MB model inside a phone's web view. Arguments
+ * {@link nativeTranscriptionAvailable}, never the model inside a phone's web view. Arguments
  * are explicit so a test states the engine it means.
  */
 export function voiceTranscriptionAvailable(
@@ -45,11 +45,11 @@ export function voiceTranscriptionAvailable(
 }
 
 /**
- * The smallest `navigator.deviceMemory` (GiB, a coarse hint capped at 8) the model is offered on: the
- * runtime holds about 250 MB of model files plus the buffers of a 30 second window, a few hundred MB
- * more on top of the page itself. Below it the page says so instead of letting the tab die.
+ * The smallest `navigator.deviceMemory` (GiB, a coarse hint capped at 8) the model is offered on: TinyASR
+ * holds about 120 MB of wasm memory for a run (measured 2026-12-31), so only a device reporting less than
+ * 1 GiB is refused. The whisper-small rollback needed 4 GiB; raise this with it if the manifest is rolled back.
  */
-const MIN_DEVICE_MEMORY_GB = 4;
+const MIN_DEVICE_MEMORY_GB = 1;
 
 /** What the browser reports, or `null` when it does not say (Firefox, Safari: nothing to refuse on). */
 function deviceMemoryGb(): number | null {
@@ -65,8 +65,8 @@ export function memoryAllows(reportedGb: number | null): boolean {
 /** The production wiring of one note's transcription: the page's own cache, worker, dialog and local copy. */
 export function productionTranscriptionDeps(noteSrc: () => string): TranscriptionDeps {
   return {
-    kitStatus: () => kitStatus(),
-    downloadKit: (options) => downloadKit(options),
+    kitStatus: (language) => kitStatus(kitEnvironmentFor(language)),
+    downloadKit: ({ language, ...options }) => downloadKit(options, kitEnvironmentFor(language)),
     removeKit: () => removeKit(),
     readNote: async () => (await fetch(noteSrc())).arrayBuffer(),
     decode: decodeToWhisperSamples,
@@ -111,7 +111,7 @@ export async function nativeTranscriptionAvailable(
  */
 export function nativeTranscriptionDeps(noteSrc: () => string): TranscriptionDeps {
   return {
-    kitStatus: async () => ({ ready: true, missing: [], missingBytes: 0 }),
+    kitStatus: async () => ({ ready: true, missing: [], missingBytes: 0, storedBytes: 0 }),
     downloadKit: async () => undefined,
     removeKit: async () => undefined,
     managesModel: false,

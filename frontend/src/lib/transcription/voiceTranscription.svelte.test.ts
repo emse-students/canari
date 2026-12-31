@@ -11,11 +11,12 @@ import {
 } from './voiceTranscription.svelte';
 
 const NOTE = { conversationId: 'c1', messageId: 'm1' };
-const READY: KitStatus = { ready: true, missing: [], missingBytes: 0 };
+const READY: KitStatus = { ready: true, missing: [], missingBytes: 0, storedBytes: 36_000_000 };
 const MISSING: KitStatus = {
   ready: false,
   missing: [{ path: 'a', bytes: 5_000_000, sha256: 'x' }],
   missingBytes: 5_000_000,
+  storedBytes: 0,
 };
 
 function makeDeps(over: Partial<TranscriptionDeps> = {}) {
@@ -155,6 +156,36 @@ describe('VoiceTranscription', () => {
     expect(log.consent).toHaveLength(1);
     expect(log.consent[0]).toMatch(/4[.,]\d+|5/);
     expect(log.downloads).toBe(1);
+    expect(flow.phase).toBe('done');
+  });
+
+  it('asks the status and downloads for the language of the run, and a second language asks again with its own size', async () => {
+    const asked: string[] = [];
+    const downloaded: string[] = [];
+    const SECOND_PACK: KitStatus = {
+      ready: false,
+      missing: [{ path: 'tinyasr/en-es-it-pt.tzf.gz', bytes: 32_201_841, sha256: 'x' }],
+      missingBytes: 32_201_841,
+      storedBytes: 36_000_000,
+    };
+    const { deps, log } = makeDeps({
+      kitStatus: async (language) => {
+        asked.push(language);
+        return language === 'en' ? SECOND_PACK : READY;
+      },
+      downloadKit: async ({ language }) => {
+        downloaded.push(language);
+      },
+    });
+    const flow = new VoiceTranscription(NOTE, deps);
+    await flow.start();
+    expect(log.consent).toHaveLength(0);
+    expect(asked).toEqual(['fr']);
+    await flow.start('en');
+    expect(asked).toContain('en');
+    expect(log.consent).toHaveLength(1);
+    expect(log.consent[0]).toMatch(/3[01][.,]\d+/);
+    expect(downloaded).toEqual(['en']);
     expect(flow.phase).toBe('done');
   });
 

@@ -6,13 +6,14 @@
 //
 //   model files   downloaded from Hugging Face at the manifest's pinned commit (a BUILD-time
 //                 request from the CI runner; no user's browser ever calls that host)
-//   runtime wasm  copied from the exact onnxruntime-web the lockfile installed in frontend/node_modules
+//   TinyASR wasm  downloaded from the engine repository at the manifest's pinned commit (github)
+//   ort wasm      (rollback manifest only) copied from the onnxruntime-web the lockfile installed
 //
 // A file already in <dir> that matches the manifest is KEPT (the CI restores the directory from a
 // cache keyed by the manifest, so a release downloads nothing and needs no node_modules).
 //
 // THE TREE IS DETERMINISTIC: every file and directory gets the fixed epoch and mode of lib.mjs, so
-// the Docker layer built from it has the same digest on every release (it is 266 MB: a layer that
+// the Docker layer built from it has the same digest on every release (it was 266 MB, now about 68 MB: a layer that
 // changed would be pushed and pulled again each time). `kit.test.mjs` asserts it.
 //
 // --hf-mirror <dir> reads the model files from a local folder laid out as <dir>/<repo>/<file>
@@ -22,6 +23,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   fetchPinned,
+  githubRawUrl,
   huggingFaceUrl,
   KIT_DIR_MODE,
   KIT_EPOCH_SECONDS,
@@ -55,6 +57,12 @@ async function bytesOf(entry) {
   if (source.kind === 'huggingface') {
     if (mirror) return new Uint8Array(await readFile(join(mirror, source.repo, source.file)));
     const url = huggingFaceUrl(source);
+    console.log('fetch', url);
+    return fetchPinned(url, entry);
+  }
+  if (source.kind === 'github') {
+    if (mirror) return new Uint8Array(await readFile(join(mirror, source.repo, source.file)));
+    const url = githubRawUrl(source);
     console.log('fetch', url);
     return fetchPinned(url, entry);
   }
