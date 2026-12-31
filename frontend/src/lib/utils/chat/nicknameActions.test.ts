@@ -17,6 +17,11 @@ vi.mock('$lib/services/ChannelService', () => ({
   },
 }));
 
+const sealNicknameState = vi.fn();
+vi.mock('$lib/utils/graine/stateGestures', () => ({
+  sealNicknameState: (...a: unknown[]) => sealNicknameState(...a),
+}));
+
 import {
   applyCommunityNicknameEvent,
   loadCommunityNicknames,
@@ -41,6 +46,7 @@ beforeEach(() => {
   isBlockedWith.mockReset();
   isBlockedWith.mockResolvedValue(false);
   setCommunityNickname.mockReset();
+  sealNicknameState.mockReset();
   listCommunityNicknames.mockReset();
   vi.spyOn(console, 'warn').mockImplementation(() => {});
   vi.spyOn(console, 'info').mockImplementation(() => {});
@@ -170,6 +176,27 @@ describe('saveNickname in a community', () => {
     expect(await saveNickname(place(true), 'me', 'bob', 'Capitaine')).toBe('saved');
     expect(setCommunityNickname).toHaveBeenCalledWith('w1', 'bob', 'Capitaine');
     expect(nicknameEntry(scope, 'bob')?.reportSubject).toBe('row@42');
+  });
+
+  it('seals the nickname beside the plaintext write, from what the server answered', async () => {
+    // MUTATION: dropping the call (or sealing the typed text) leaves no sealed record, or the wrong one.
+    setCommunityNickname.mockResolvedValue({
+      userId: 'bob',
+      nickname: 'Capitaine',
+      setBy: 'me',
+      at: 42,
+      rev: 5,
+      memberId: 'row1',
+      reportSubject: 'row1@42',
+    });
+    await saveNickname(place(true), 'me', 'bob', '  Capitaine ');
+    expect(sealNicknameState).toHaveBeenCalledWith('w1', 'row1', 'Capitaine', 5);
+  });
+
+  it('seals nothing when the write is refused', async () => {
+    setCommunityNickname.mockRejectedValueOnce(new ApiRefusalError(403, 'USER_BLOCKED', 'no'));
+    await saveNickname(place(true), 'me', 'bob', 'X');
+    expect(sealNicknameState).not.toHaveBeenCalled();
   });
 
   it('does not offer a member a write the server would refuse, but lets them clear their own', async () => {
