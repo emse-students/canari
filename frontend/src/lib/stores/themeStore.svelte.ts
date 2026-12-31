@@ -5,11 +5,16 @@
  * `canari-theme`. In `system` mode the active theme follows the OS
  * `prefers-color-scheme` media query **and updates live** when the OS theme
  * changes - in a browser and on Android; in the iOS app the query reports the window style this
- * store itself set (see `colorSchemeIsOwnCommand`), so it is read at start only. Applies the theme by
- * setting `data-theme` on `<html>`.
+ * store itself set (see `colorSchemeIsOwnCommand`), so the shell carries the SCREEN's style instead
+ * (`canari:system-theme`, below). Applies the theme by setting `data-theme` on `<html>`.
  */
 
 const THEME_KEY = 'canari-theme';
+
+/** The `CustomEvent` the iOS shell dispatches on `window` (detail `{ dark }`): the PHONE's style, from the screen's trait collection, which the window override never touches. */
+export const SYSTEM_THEME_EVENT = 'canari:system-theme';
+/** The value the shell also leaves on `window` (boolean), for a page that attaches after the first event. */
+export const SYSTEM_THEME_GLOBAL = '__canariSystemDark';
 
 /** User-facing preference. `system` defers to the OS and tracks live changes. */
 export type ThemePreference = 'dark' | 'light' | 'system';
@@ -80,6 +85,7 @@ function applyToDocument(dark: boolean): void {
 let preference = $state<ThemePreference>('system');
 let isDark = $state(false);
 let osListenerAttached = false;
+let nativeThemeDetach: (() => void) | null = null;
 
 /**
  * Attaches (once) a listener on the OS media query that only updates the theme when the
@@ -107,6 +113,50 @@ function attachOsListener(): void {
   });
 }
 
+/**
+ * Reads the `dark` flag of a `canari:system-theme` detail; null when it is not a boolean (the
+ * caller logs and ignores it).
+ */
+export function parseSystemTheme(detail: unknown): boolean | null {
+  const dark = (detail as { dark?: unknown } | null | undefined)?.dark;
+  return typeof dark === 'boolean' ? dark : null;
+}
+
+/** Follows the phone's style as the iOS shell reports it, in the `system` preference only. */
+function followNativeSystemTheme(dark: boolean): void {
+  if (preference !== 'system') {
+    console.debug(
+      `[theme] native system theme ${dark ? 'dark' : 'light'} ignored: preference is ${preference}`
+    );
+    return;
+  }
+  if (dark === isDark) return;
+  console.debug(`[theme] phone theme switched live -> ${dark ? 'dark' : 'light'}`);
+  isDark = dark;
+  applyToDocument(dark);
+}
+
+/**
+ * Follows the iOS shell's `canari:system-theme`: reads the value it already left on the window
+ * (shell and page may come in either order), then every event. The only live source of the phone's
+ * theme on iOS, where `prefers-color-scheme` echoes the window the store itself set. Returns the detach.
+ */
+export function attachNativeSystemTheme(win: Window = window): () => void {
+  console.debug('[theme] following the native system theme');
+  const known = (win as unknown as Record<string, unknown>)[SYSTEM_THEME_GLOBAL];
+  if (typeof known === 'boolean') followNativeSystemTheme(known);
+  const listener = (event: Event) => {
+    const dark = parseSystemTheme((event as CustomEvent).detail);
+    if (dark === null) {
+      console.warn(`[theme] ${SYSTEM_THEME_EVENT} carried no boolean - ignored`);
+      return;
+    }
+    followNativeSystemTheme(dark);
+  };
+  win.addEventListener(SYSTEM_THEME_EVENT, listener);
+  return () => win.removeEventListener(SYSTEM_THEME_EVENT, listener);
+}
+
 export const themeStore = {
   /** Whether dark mode is currently active (resolved from the preference). */
   get isDark(): boolean {
@@ -127,6 +177,9 @@ export const themeStore = {
     isDark = resolveIsDark(preference);
     applyToDocument(isDark);
     attachOsListener();
+    if (!nativeThemeDetach && typeof window !== 'undefined') {
+      nativeThemeDetach = attachNativeSystemTheme(window);
+    }
   },
 
   /** Sets an explicit preference (`dark` | `light` | `system`), applies and persists it. */

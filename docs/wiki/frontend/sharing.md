@@ -304,11 +304,8 @@ picture NOT yet cached shows the initials until the fetch lands (seconds; the pr
 after the departure, in which case the next departure completes it). A shortcut the
 member PINNED from the launcher menu cannot be removed by any app: it is disabled at the next
 publish or clear that drops it, and the launcher decides whether its label stays. iOS: its own
-half, [below](#share-suggestions-ios---lot-s5), **which has the same gap**: a donated
-`INSendMessageIntent` carries a `speakableGroupName` and no `INImage` (see its first lines), so the
-iOS suggestions show no photo either. Not fixed here (it needs an image per donation through
-`INInteraction`/`setImage(_:forParameterNamed:)` and a cached file the extension can read); planned in
-[its backlog entry](../backlog.d/ios-native-share-theme-glass-and-traces.md#p3---the-ios-share-suggestions-carry-no-photo-2026-11-20).
+half, [below](#share-suggestions-ios---lot-s5), which had the same gap and now donates an
+`INImage` per suggestion (read owed, [entry](../backlog.d/reading-owed-ios-share-sheet-stale-alpha-tile.md)).
 
 **The late picture, pinned by a JVM test (2026-11-22, `1.7.3-alpha.6`).** No test account has a profile photo and a
 sign-out would drop the shared bench seat's state, so the upgrade is `ShareTargetsUpgradeTest.kt` over
@@ -332,8 +329,14 @@ and the picker still opens**. What differs is only what the platform holds.
   `publish_share_targets` / `clear_share_targets` commands, which no longer refuse iOS): one
   `INInteraction` per target, OUTGOING, wrapping an `INSendMessageIntent` whose
   `conversationIdentifier` is the Android shortcut id `c:<conversation id>` and whose
-  `speakableGroupName` is the name; no recipients and no image (Apple's own example donates a group
-  name alone; the avatar is out of reach here, as on Android). Each carries the group identifier
+  `speakableGroupName` is the name; no recipients. **Each carries an `INImage`** on that parameter
+  (`setImage(_:forParameterNamed:)`; the page's `avatar` now reaches Swift): the file the
+  notification extension caches in the App Group (`avatar_<id>.jpg` for a person,
+  `assologo_<id>.jpg` for a public media object, its 24 h window, the same 40-character id), else for
+  a media object ONE unauthenticated fetch of `/api/media/public/<id>.webp` into that cache, else the
+  indigo initials disc (192 px, letter ratio 0.4, the twin of `CanariInitialsImagePath`). A person's
+  photo therefore appears only once the extension or the app cached it: the plugin holds no push
+  secret to fetch it. Before this, the sheet drew empty grey circles (`1.8.0-alpha.3`). Each carries the group identifier
   `fr.emse.canari.share-suggestions`, and is donated oldest first so the most recent is the last
   the system learns. The targets are validated with Android's bounds (`c:` prefix, 200 for the id,
   100 for the label).

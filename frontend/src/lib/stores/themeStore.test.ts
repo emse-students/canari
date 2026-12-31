@@ -1,7 +1,12 @@
 // @vitest-environment happy-dom
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { themeStore } from './themeStore.svelte';
+import {
+  attachNativeSystemTheme,
+  parseSystemTheme,
+  SYSTEM_THEME_EVENT,
+  themeStore,
+} from './themeStore.svelte';
 
 /** OS dark-mode flag driven by the test, read by the matchMedia stub. */
 let osDark = false;
@@ -158,5 +163,49 @@ describe('themeStore', () => {
   it('ne fait rien sans shell natif (navigateur)', () => {
     delete (window as any).webkit;
     expect(() => themeStore.setPreference('dark')).not.toThrow();
+  });
+});
+
+describe('the iOS shell carries the phone theme (canari:system-theme)', () => {
+  const fire = (detail: unknown) =>
+    window.dispatchEvent(new CustomEvent(SYSTEM_THEME_EVENT, { detail }));
+
+  it('parses only a boolean flag', () => {
+    expect(parseSystemTheme({ dark: true })).toBe(true);
+    expect(parseSystemTheme({ dark: false })).toBe(false);
+    expect(parseSystemTheme({ dark: 'yes' })).toBeNull();
+    expect(parseSystemTheme(null)).toBeNull();
+  });
+
+  it("follows a live switch in the 'system' preference", () => {
+    const detach = attachNativeSystemTheme(window);
+    themeStore.setPreference('system');
+    expect(themeStore.isDark).toBe(false);
+    fire({ dark: true });
+    expect(themeStore.isDark).toBe(true);
+    expect(document.documentElement.dataset.theme).toBe('dark');
+    fire({ dark: false });
+    expect(document.documentElement.dataset.theme).toBe('light');
+    detach();
+  });
+
+  it('ignores the phone under an explicit preference, and a malformed detail', () => {
+    const detach = attachNativeSystemTheme(window);
+    themeStore.setPreference('light');
+    fire({ dark: true });
+    expect(themeStore.isDark).toBe(false);
+    themeStore.setPreference('system');
+    fire({ dark: 'x' });
+    expect(themeStore.isDark).toBe(false);
+    detach();
+  });
+
+  it('reads the value the shell left on the window before the page attached', () => {
+    themeStore.setPreference('system');
+    (window as any).__canariSystemDark = true;
+    const detach = attachNativeSystemTheme(window);
+    expect(themeStore.isDark).toBe(true);
+    delete (window as any).__canariSystemDark;
+    detach();
   });
 });
