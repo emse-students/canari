@@ -275,6 +275,11 @@ export const ACCOUNT_ERASURE_COVERAGE: Record<string, ErasureDisposition> = {
   // owner becomes `[deleted]` and the row stays.
   'quizzes.ownerId': { action: 'anonymise' },
   'quiz_questions.config': NO_ACCOUNT('the prompt, choices and answers of a quiz question'),
+  // The images of a quiz's questions (migration 265): public assets uploaded by their author. The
+  // media service deletes the blobs the account owned; here the rows go and the questions that
+  // showed them lose the picture (`quiz_question_images*` statements, the answers' pictures included), so no quiz points at a
+  // deleted image. The quiz itself stays, like a form.
+  'quiz_question_images.uploaderId': { action: 'delete' },
   // A played game (migration 211). The player rows of an erased account GO (their answers cascade, so
   // the pseudonym, the typed answers and the points leave with them); the host of a game becomes
   // `[deleted]` and the game stays until its 30-day sweep.
@@ -1118,6 +1123,81 @@ export const ERASURE_ROW_STATEMENTS: readonly ErasureStatement[] = [
     sql: `UPDATE submissions SET "paymentSettledBy" = $2 WHERE "paymentSettledBy" = $1`,
   },
   { label: 'forms', sql: `UPDATE forms SET "ownerId" = $2 WHERE "ownerId" = $1` },
+  // The pictures the account uploaded for quiz questions: first the questions (and the frozen
+  // questions of a game not yet swept) stop showing them, then the rows go - the media service
+  // deletes the blobs the account owned (`removeAllOwnedBy`). Idempotent: a second run finds no row.
+  {
+    label: 'quiz_question_images_in_questions',
+    sql: `UPDATE quiz_questions
+             SET config = (config - 'imageUrl') - 'imageAlt'
+           WHERE config ->> 'imageUrl' IN (
+             SELECT '/api/media/public/' || "mediaId"::text
+               FROM quiz_question_images WHERE "uploaderId" = $1)`,
+  },
+  {
+    label: 'quiz_question_images_in_games',
+    sql: `UPDATE quiz_games g
+             SET questions = (
+               SELECT COALESCE(jsonb_agg(
+                        CASE WHEN e #>> '{config,imageUrl}' IN (
+                               SELECT '/api/media/public/' || "mediaId"::text
+                                 FROM quiz_question_images WHERE "uploaderId" = $1)
+                             THEN jsonb_set(e, '{config}', ((e -> 'config') - 'imageUrl') - 'imageAlt')
+                             ELSE e END
+                        ORDER BY ord), '[]'::jsonb)
+                 FROM jsonb_array_elements(g.questions) WITH ORDINALITY AS t(e, ord))
+           WHERE g.questions @> ANY (
+             SELECT jsonb_build_array(jsonb_build_object('config', jsonb_build_object(
+                      'imageUrl', '/api/media/public/' || "mediaId"::text)))
+               FROM quiz_question_images WHERE "uploaderId" = $1)`,
+  },
+  // The same for the picture of an answer choice (`config.answers[].imageUrl`, no alternative of its own).
+  {
+    label: 'quiz_question_images_in_answers',
+    sql: `UPDATE quiz_questions
+             SET config = jsonb_set(config, '{answers}', (
+               SELECT COALESCE(jsonb_agg(
+                        CASE WHEN a ->> 'imageUrl' IN (
+                               SELECT '/api/media/public/' || "mediaId"::text
+                                 FROM quiz_question_images WHERE "uploaderId" = $1)
+                             THEN a - 'imageUrl' ELSE a END
+                        ORDER BY ord), '[]'::jsonb)
+                 FROM jsonb_array_elements(config -> 'answers') WITH ORDINALITY AS t(a, ord)))
+           WHERE jsonb_typeof(config -> 'answers') = 'array'
+             AND EXISTS (
+               SELECT 1 FROM jsonb_array_elements(config -> 'answers') AS x(a)
+                WHERE a ->> 'imageUrl' IN (
+                  SELECT '/api/media/public/' || "mediaId"::text
+                    FROM quiz_question_images WHERE "uploaderId" = $1))`,
+  },
+  {
+    label: 'quiz_question_images_in_game_answers',
+    sql: `UPDATE quiz_games g
+             SET questions = (
+               SELECT COALESCE(jsonb_agg(
+                        CASE WHEN jsonb_typeof(e #> '{config,answers}') = 'array' THEN
+                          jsonb_set(e, '{config,answers}', (
+                            SELECT COALESCE(jsonb_agg(
+                                     CASE WHEN a ->> 'imageUrl' IN (
+                                            SELECT '/api/media/public/' || "mediaId"::text
+                                              FROM quiz_question_images WHERE "uploaderId" = $1)
+                                          THEN a - 'imageUrl' ELSE a END
+                                     ORDER BY aord), '[]'::jsonb)
+                              FROM jsonb_array_elements(e #> '{config,answers}')
+                                   WITH ORDINALITY AS u(a, aord)))
+                        ELSE e END
+                        ORDER BY ord), '[]'::jsonb)
+                 FROM jsonb_array_elements(g.questions) WITH ORDINALITY AS t(e, ord))
+           WHERE g.questions @> ANY (
+             SELECT jsonb_build_array(jsonb_build_object('config', jsonb_build_object(
+                      'answers', jsonb_build_array(jsonb_build_object(
+                        'imageUrl', '/api/media/public/' || "mediaId"::text)))))
+               FROM quiz_question_images WHERE "uploaderId" = $1)`,
+  },
+  {
+    label: 'quiz_question_images',
+    sql: `DELETE FROM quiz_question_images WHERE "uploaderId" = $1`,
+  },
   { label: 'quizzes', sql: `UPDATE quizzes SET "ownerId" = $2 WHERE "ownerId" = $1` },
   { label: 'quiz_players', sql: `DELETE FROM quiz_players WHERE "userId" = $1` },
   { label: 'quiz_games', sql: `UPDATE quiz_games SET "hostId" = $2 WHERE "hostId" = $1` },

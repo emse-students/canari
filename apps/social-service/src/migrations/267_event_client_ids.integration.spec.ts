@@ -1,7 +1,7 @@
 /// <reference types="jest" />
 
 /**
- * MIGRATION 265 AGAINST A REAL POSTGRESQL: deleting an event row stamps the tombstone of its claim
+ * MIGRATION 267 AGAINST A REAL POSTGRESQL: deleting an event row stamps the tombstone of its claim
  * (and only a claimed event has one), deleting an association forgets the claims naming it, and a
  * second run is a no-op.
  *
@@ -16,15 +16,15 @@ import { Client } from 'pg';
 const URL = process.env.SOCIAL_IT_DATABASE_URL;
 const maybe = URL ? describe : describe.skip;
 
-const MIGRATION = readFileSync(join(__dirname, '265_event_client_ids.sql'), 'utf8');
+const MIGRATION = readFileSync(join(__dirname, '267_event_client_ids.sql'), 'utf8');
 
 const ASSO = '11111111-1111-4111-8111-111111111111';
 const CLAIMED = '22222222-2222-4222-8222-222222222222';
 const SERVER_MINTED = '33333333-3333-4333-8333-333333333333';
 
-maybe('migration 265 tombstones a deleted event, against PostgreSQL', () => {
+maybe('migration 267 tombstones a deleted event, against PostgreSQL', () => {
   jest.setTimeout(60_000);
-  const schema = `it_265_${Date.now()}`;
+  const schema = `it_267_${Date.now()}`;
   let client: Client;
 
   beforeAll(async () => {

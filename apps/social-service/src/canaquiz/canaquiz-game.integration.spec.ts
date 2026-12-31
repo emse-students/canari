@@ -27,6 +27,14 @@ import { QuizPlayer } from './entities/quiz-player.entity';
 import { QuizQuestion } from './entities/quiz-question.entity';
 import { Quiz } from './entities/quiz.entity';
 
+/** These specs never carry an image: the images service is a no-op (its SQL has its own integration spec). */
+const noImages = {
+  claimForSave: async () => [],
+  bindToQuiz: async () => undefined,
+  releaseUncited: async () => undefined,
+  upload: async () => ({ imageUrl: '' }),
+};
+
 const URL = process.env.SOCIAL_IT_DATABASE_URL;
 const maybe = URL ? describe : describe.skip;
 
@@ -144,7 +152,8 @@ maybe('CanaQuiz live game against PostgreSQL (migration 211)', () => {
       ds.getRepository(Quiz),
       ds.getRepository(QuizQuestion),
       ds,
-      associations as never
+      associations as never,
+      noImages as never
     );
     games = new CanaquizGameService(
       ds.getRepository(Quiz),

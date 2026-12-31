@@ -8,7 +8,7 @@ const logger = new Logger('EventClaim');
  * STATE (the claim row of the id and the primary key of the event), never by a time window or a
  * content match. The same rule as a queued comment's (`posts/comment-client-id.ts`), for the app's
  * owed event create: the member files an event with no connection, the device keeps it with the
- * UUID it minted and sends it again until an answer arrives (migration 265).
+ * UUID it minted and sends it again until an answer arrives (migration 267).
  *
  * THE CLAIM names the owner association and the writer: a replay needs both, anything else is a 409.
  * It is written in the SAME transaction as the event. `deletedAt` is stamped by a trigger when the

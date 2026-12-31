@@ -5780,7 +5780,7 @@ ${rejectionReason}`
     // never reaches B.
     const targetId = callerOpts?.isBde && dto.targetAssocId ? dto.targetAssocId : associationId;
     // A REPLAY OF A CREATE THAT LANDED answers first, before any right, reach or form is judged: the
-    // organiser may have lost the right since, and the event is already there (migration 265).
+    // organiser may have lost the right since, and the event is already there (migration 267).
     if (dto.id) {
       const landed = await this.findLandedCreate(dto.id, targetId, userId);
       if (landed) {
@@ -5858,7 +5858,7 @@ ${rejectionReason}`
         if (linkedFormId)
           await this.assertFormBelongsToAssociation(linkedFormId, targetId, manager);
         const repo = manager.getRepository(AssociationCalendarEvent);
-        // AN OWED CREATE'S RESEND IS ONE EVENT (migration 265): the claim of the device's id is written
+        // AN OWED CREATE'S RESEND IS ONE EVENT (migration 267): the claim of the device's id is written
         // here, in the event's own transaction, and an event that landed on a first attempt is returned
         // as it is, with nothing announced twice.
         if (dto.id) {

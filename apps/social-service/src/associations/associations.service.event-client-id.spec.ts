@@ -2,7 +2,7 @@ import { ConflictException, GoneException } from '@nestjs/common';
 import { AssociationsService } from './associations.service';
 
 /**
- * AN OWED EVENT CREATE SENT TWICE IS ONE EVENT (migration 265, `event-client-id.ts`). The service's
+ * AN OWED EVENT CREATE SENT TWICE IS ONE EVENT (migration 267, `event-client-id.ts`). The service's
  * part: the claim is written in the event's own transaction, the row is saved UNDER the device's id,
  * a replay returns the stored event and neither saves nor announces again, and a tombstoned or
  * foreign id is refused before any row is written. Same stand-in shape as

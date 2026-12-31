@@ -1,4 +1,4 @@
--- Migration 265 : the id an owed (offline) event create is sent under (2026-12-30).
+-- Migration 267 : the id an owed (offline) event create is sent under (2026-12-30).
 --
 -- docs/wiki/services/social-service-posts.md is the sibling statement for comments (migration 199);
 -- this one is docs/wiki/offline.md, "An event create is an owed write". The app keeps an event the
