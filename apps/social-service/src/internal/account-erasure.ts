@@ -243,6 +243,10 @@ export const ACCOUNT_ERASURE_COVERAGE: Record<string, ErasureDisposition> = {
   // theirs; the setter's id is replaced, so "set by" names nobody. The TARGET's erasure removes the
   // membership row above, nickname included.
   'channel_members.nicknameSetBy': { action: 'anonymise' },
+  // The sealed nickname record's minter (migration 266): the record is about its TARGET and stays
+  // with the target's membership (it cascades with it); the minter's id is replaced, and the reader
+  // then relies on the session's endorsement alone.
+  'sealed_nickname_records.minterUserId': { action: 'anonymise' },
 
   // -- Rows that belong to other people too, or are accounting records: anonymised -------------
   'purchase_records.userId': { action: 'anonymise' },
@@ -1289,6 +1293,10 @@ export const ERASURE_ROW_STATEMENTS: readonly ErasureStatement[] = [
   {
     label: 'channel_workspaces',
     sql: `UPDATE channel_workspaces SET "createdBy" = $2 WHERE "createdBy" = $1`,
+  },
+  {
+    label: 'sealed_nickname_minters',
+    sql: `UPDATE sealed_nickname_records SET "minterUserId" = $2 WHERE "minterUserId" = $1`,
   },
   {
     label: 'channel_member_nickname_setters',

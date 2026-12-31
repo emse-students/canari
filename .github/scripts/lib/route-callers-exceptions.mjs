@@ -182,6 +182,19 @@ export const EXCEPTIONS = [
     reason:
       'the pairing mailbox of a referent PC, built ahead of slice 4, which draws the QR and scans it',
   })),
+  // --- the sealed community nickname records, built ahead of the device writers (nicknames N2) ---
+  ...[
+    'GET /api/channels/workspaces/:workspaceId/nickname-records',
+    'PUT /api/channels/workspaces/:workspaceId/nickname-records',
+    'POST /api/channels/workspaces/:workspaceId/nickname-records/confirm',
+  ].map((route) => ({
+    route,
+    category: 'built-ahead',
+    callerSlice: 'N2 (the device writers) of docs/wiki/protocols/sealed-nicknames.md',
+    evidence: { file: 'docs/wiki/backlog.d/sealed-state-nicknames-second-step.md', includes: `\`${route}\`` },
+    reason:
+      'the server half of the sealed nickname writers, off by its own switch and built ahead of the client writers that will call it',
+  })),
   // --- a caller exists, but assembles the path where a text scan cannot join it ---
   {
     route: 'POST /api/forms/:id/close',
