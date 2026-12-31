@@ -72,6 +72,7 @@ describe('notificationHref', () => {
       'event_updated',
       'event_pending',
       'event_pending_coorganiser',
+      'event_pending_spaces',
       'event_coorganiser_accepted',
     ]) {
       expect(
@@ -160,7 +161,7 @@ describe('notificationHref', () => {
 
   it('gives every known type a destination, bar the two resolved by slug', () => {
     // Compared with a hand-written count so a type removed from the set cannot pass silently.
-    expect(KNOWN_NOTIFICATION_TYPES.size).toBe(70);
+    expect(KNOWN_NOTIFICATION_TYPES.size).toBe(71);
     // The live moderation notices go nowhere: a cut live is deleted when it ends, and a suspension
     // or a withdrawal has no page. Nor does a community's reported nickname: no route opens its
     // "Modifier les pseudos" (owner, 2026-12-01).

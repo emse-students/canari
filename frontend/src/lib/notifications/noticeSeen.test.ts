@@ -78,6 +78,7 @@ const SEEN_ON_PAGE = [
   'event_deleted',
   'event_pending',
   'event_pending_coorganiser',
+  'event_pending_spaces',
   'event_coorganiser_accepted',
   'event_open',
   'event_reminder',
