@@ -23,7 +23,6 @@ import {
   In,
   Raw,
   MoreThanOrEqual,
-  LessThan,
   LessThanOrEqual,
   EntityManager,
   IsNull,
@@ -655,7 +654,6 @@ interface WelcomeSeat {
   enrolledByCommit?: boolean;
 }
 
-const COMMIT_LOG_RETENTION_MS = 365 * 24 * 60 * 60 * 1000;
 /**
  * Thrown inside the advance's transaction when the commit would strand frames still queued for its
  * own committer ({@link MessagingService.judgeQueueAgainstCommit}): the transaction rolls back and the
@@ -5075,16 +5073,16 @@ export class MessagingService {
    * keep only the last {@link COMMIT_LOG_MAX_PER_GROUP} epochs behind each group's activeEpoch).
    */
   async pruneExpiredCommitLog(): Promise<number> {
-    const cutoff = new Date(Date.now() - COMMIT_LOG_RETENTION_MS);
-    const byAge = await this.commitLogRepo.delete({
-      createdAt: LessThan(cutoff),
-    });
+    // By "expiresAt", stamped at the recording from the admin's setting (365 days by default, migration 248).
+    const [, agedOut] = (await this.commitLogRepo.query(
+      `DELETE FROM mls_commit_log WHERE "expiresAt" < now()`
+    )) as [unknown, number];
     await this.commitLogRepo.query(
       `DELETE FROM mls_commit_log c USING dm_groups g
        WHERE c."groupId" = g.id AND c."baseEpoch" < g."activeEpoch" - $1`,
       [COMMIT_LOG_MAX_PER_GROUP]
     );
-    const deleted = byAge.affected ?? 0;
+    const deleted = agedOut;
     if (deleted > 0) {
       this.logger.log(`[CRON] pruneExpiredCommitLog: deleted ${deleted} aged commit(s)`);
     }

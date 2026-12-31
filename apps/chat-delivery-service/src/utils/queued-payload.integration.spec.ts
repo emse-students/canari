@@ -540,10 +540,10 @@ maybe('a key-group frame stored once, against PostgreSQL', () => {
       `SELECT id FROM queued_payload ORDER BY "createdAt" LIMIT 1`
     );
     const past = new Date(Date.now() - RETENTION_WINDOW_MS - 60_000);
-    await ds.query(`UPDATE queued_message SET "createdAt" = $1 WHERE "payloadId" = $2`, [
-      past,
-      oldPayload.id,
-    ]);
+    await ds.query(
+      `UPDATE queued_message SET "createdAt" = $1, "expiresAt" = $2 WHERE "payloadId" = $3`,
+      [past, past, oldPayload.id]
+    );
 
     await (
       app as unknown as { cleanupExpiredQueuedMessages(): Promise<void> }

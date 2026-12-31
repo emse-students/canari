@@ -42,6 +42,8 @@ const FIELD_LABELS: Record<PlatformFieldKey, () => string> = {
   retentionHandledReportDays: m.admin_platform_retention_handled_report_label,
   retentionLiveCutDays: m.admin_platform_retention_live_cut_label,
   retentionBookingDays: m.admin_platform_retention_booking_label,
+  retentionQueuedMessageDays: m.admin_platform_retention_queued_message_label,
+  retentionCommitLogDays: m.admin_platform_retention_commit_log_label,
 };
 
 /** The pickers whose option labels name a mode value. */

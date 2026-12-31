@@ -35,6 +35,10 @@ export interface RetentionDays {
   liveCutDays: number;
   /** A booking or a booking block, from the end of its slot. */
   bookingDays: number;
+  /** An undelivered conversation message, from its sending (never below 90: the device liveness window). */
+  queuedMessageDays: number;
+  /** An MLS commit kept for catch-up replay, from its recording (never below 90). */
+  commitLogDays: number;
 }
 
 /** The value each column is created with (core migrations 025 and 057). */
@@ -50,6 +54,8 @@ export const RETENTION_DEFAULTS: Readonly<RetentionDays> = {
   handledReportDays: 90,
   liveCutDays: 90,
   bookingDays: 365,
+  queuedMessageDays: 90,
+  commitLogDays: 365,
 };
 
 const KEYS = Object.keys(RETENTION_DEFAULTS) as (keyof RetentionDays)[];
@@ -86,6 +92,13 @@ export const RETENTION_ADMIN_SETTINGS = [
   { key: 'retentionHandledReportDays', publicKey: 'handledReportDays', minDays: 90, maxDays: 3650 },
   { key: 'retentionLiveCutDays', publicKey: 'liveCutDays', minDays: 90, maxDays: 3650 },
   { key: 'retentionBookingDays', publicKey: 'bookingDays', minDays: 30, maxDays: 3650 },
+  {
+    key: 'retentionQueuedMessageDays',
+    publicKey: 'queuedMessageDays',
+    minDays: 90,
+    maxDays: 3650,
+  },
+  { key: 'retentionCommitLogDays', publicKey: 'commitLogDays', minDays: 90, maxDays: 3650 },
 ] as const satisfies readonly {
   key: string;
   publicKey: keyof RetentionDays;

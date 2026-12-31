@@ -91,6 +91,21 @@ export const RETENTION_SETTINGS = [
     minDays: 30,
     maxDays: 3650,
   },
+  // Chat-delivery's two (migration 248 of that service).
+  {
+    key: 'retentionQueuedMessageDays',
+    column: 'retention_queued_message_days',
+    defaultDays: 90,
+    minDays: 90,
+    maxDays: 3650,
+  },
+  {
+    key: 'retentionCommitLogDays',
+    column: 'retention_commit_log_days',
+    defaultDays: 365,
+    minDays: 90,
+    maxDays: 3650,
+  },
 ] as const;
 
 /** The name of one retention setting, as the admin API and `PlatformConfigPublic` spell it. */
@@ -115,6 +130,8 @@ export type PublicRetention = {
   handledReportDays: number;
   liveCutDays: number;
   bookingDays: number;
+  queuedMessageDays: number;
+  commitLogDays: number;
 };
 
 /** The public shape of {@link RetentionDays}. */
@@ -131,5 +148,7 @@ export function publicRetention(days: RetentionDays): PublicRetention {
     handledReportDays: days.retentionHandledReportDays,
     liveCutDays: days.retentionLiveCutDays,
     bookingDays: days.retentionBookingDays,
+    queuedMessageDays: days.retentionQueuedMessageDays,
+    commitLogDays: days.retentionCommitLogDays,
   };
 }

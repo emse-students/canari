@@ -102,10 +102,20 @@ Same mechanism, core 058 (settings) + social 268 (schema, replayable locally) + 
   no-op), and the five sweeps by `"expiresAt"` only. Mutations: a report trigger that restamps on every change, and a
   booking sweep reading `"endsAt"`, each fail the spec.
 
+## Third slice (2026-12-31): chat-delivery's queued frames and commit log
+
+Chat-delivery shares the database, so the same trigger reads `platform_config`: core 058 (two more columns), chat-delivery
+248 (schema, replayable locally) + 249 (backfill, held). `retentionQueuedMessageDays` 90 (90-3650, **raise-only**: a device
+with no key package for `RETENTION_WINDOW_MS` = 90 days is reset for a re-invite, and a frame dropped sooner would leave a
+live device behind; pinned by `retentionSettingsAgree.test.ts`) on `queued_message`, from `"createdAt"`;
+`retentionCommitLogDays` 365 (90-3650) on `mls_commit_log`. No new index on `queued_message` (hot table; its sweep read an
+unindexed `"createdAt"` before). Proof: `248_retention_expires_at.integration.spec.ts` (stamp under a DST zone, no stored
+row moved, loud failure, backfill with the old constants, the commit-log sweep by `"expiresAt"` only; mutation: a sweep
+reading `"createdAt"` fails it) and the existing queued-payload retention spec, which now ages `"expiresAt"`.
+
 ## Left, one pull request each
 
-chat-delivery (queued MLS messages 90 d, stale devices, commit log 365 d, push tokens 90 d) and the media
-tombstones - see the backlog entry.
+chat-delivery's stale devices, push tokens and group history stream, and the media tombstones - see the backlog entry.
 
 ## Reversing it
 

@@ -62,8 +62,16 @@ slot) are core migration 058's columns, stamped by social-service migration 268'
 `opening_reminders`, `content_reports`, `live_cuts`, `bookings` and `booking_blocks`; migration 269 (held) backfills
 the old rows with the old constants. A moved clock (an ask that moves an opening, a rescheduled booking) re-stamps;
 a report is stamped by its first status change out of `pending` and stays NULL while pending. The privacy policy
-renders the four from `/api/version`'s `retention` (the cut row, the booking row, the opening row, the report
-row). [Decision and proof](decisions/retention-expiry-by-trigger.md#second-slice-2026-12-31-reminders-handled-reports-live-cuts-bookings).
+renders the four. [Decision and proof](decisions/retention-expiry-by-trigger.md#second-slice-2026-12-31-reminders-handled-reports-live-cuts-bookings).
+
+### Two of chat-delivery's, the same way (2026-12-31)
+
+`retentionQueuedMessageDays` (90, never below 90) and `retentionCommitLogDays` (365, at least 90) are core 058's
+columns, stamped by chat-delivery migration 248's triggers on `queued_message` and `mls_commit_log` (249, held,
+backfills). **Left on constants, with the reason:** the stale-device reset, the push-token and key-package windows
+(a LIVENESS clock re-armed by each key-package publish, not a stamp at creation; question in the backlog entry),
+the Redis group history stream (trimmed per write, no row), and the receipts and last-message times, which keep
+the constant 90 days (a receipt only dedupes a quick resend).
 
 ### Media-service holds the durations it stamps
 
@@ -254,7 +262,7 @@ on the item at creation; "sweep" = the job computes "now minus N" each run.
 | 20 | Bookings and booking blocks | 1 year after the slot | **SETTING since 2026-12-31** (`retentionBookingDays`) | stamp | yes |
 | 21 | Birthday change window / notice | 30 d / up to 300 d | `BIRTHDAY_CHANGE_WINDOW_DAYS`, `BIRTHDAY_NOTICE_EVERY_DAYS` | sweep | yes |
 | 22 | Guest payment hold | 30 min | `PENDING_PAYMENT_HOLD_SECONDS` | sweep | yes |
-| 23 | Queued MLS messages, sent-frame receipts | 90 d (deleted on delivery before) | `RETENTION_WINDOW_MS` (chat-delivery `retention.constants.ts`) | sweep | yes |
+| 23 | Queued MLS messages | 90 d (deleted on delivery before) | **SETTING since 2026-12-31** (`retentionQueuedMessageDays`, trigger-stamped, never below 90: the device liveness window). Sent-frame receipts and last-message times keep the constant `RETENTION_WINDOW_MS` | stamp | yes |
 | 24 | Redis group history stream | 90 d + 8000 entries | same | per write | yes |
 | 25 | Stale devices (no republished key package) | 90 d | same | sweep | no |
 | 26 | Key package lifetime | 84 d | `KEY_PACKAGE_LIFETIME_DAYS` | stamp | no |

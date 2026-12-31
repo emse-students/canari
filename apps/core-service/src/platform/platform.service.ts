@@ -562,5 +562,7 @@ function toPublic(row: PlatformConfig): PlatformConfigPublic {
     retentionHandledReportDays: row.retentionHandledReportDays,
     retentionLiveCutDays: row.retentionLiveCutDays,
     retentionBookingDays: row.retentionBookingDays,
+    retentionQueuedMessageDays: row.retentionQueuedMessageDays,
+    retentionCommitLogDays: row.retentionCommitLogDays,
   };
 }
