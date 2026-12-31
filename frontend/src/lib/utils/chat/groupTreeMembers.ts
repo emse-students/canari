@@ -55,6 +55,13 @@ const membersByGroup = new SvelteMap<string, readonly string[]>();
  * would put a departed member back on the label until the next commit.
  */
 const latestRead = new Map<string, number>();
+/**
+ * The groups whose last read found this device NOT holding them - an ordinary state (a newcomer
+ * before its Welcome, a group being re-joined), never a fault. A draw that finds one held now asks
+ * for the read again ({@link ensureGroupTreeMembers}): the question is a synchronous fact, so it
+ * costs no WASM read and cannot loop, unlike a failed read of a held group, which waits for an event.
+ */
+const askedWhileUnheld = new Set<string>();
 let readSeq = 0;
 let reader: GroupTreeReader | null = null;
 
@@ -66,6 +73,7 @@ export function bindGroupTreeReader(next: GroupTreeReader | null): void {
   reader = next;
   membersByGroup.clear();
   latestRead.clear();
+  askedWhileUnheld.clear();
 }
 
 /** The user ids `groupId`'s tree held at the last read, or `undefined` when it was never read. */
@@ -86,11 +94,13 @@ export async function refreshGroupTreeMembers(groupId: string, why: string): Pro
     // Asked, not learned by failing: no read is attempted. The group stays recorded as seen, so the
     // Welcome that installs it (`noteGroupTreeChanged`) reads it then.
     membersByGroup.delete(groupId);
+    askedWhileUnheld.add(groupId);
     console.debug(
-      `[GROUP_LABEL] ${groupId.slice(0, 8)}... tree not read after ${why} - this device does not hold it; the label stays generic`
+      `[GROUP_LABEL] ${groupId.slice(0, 8)}... tree not read after ${why} - this device does not hold it; the label stays generic until it does`
     );
     return;
   }
+  askedWhileUnheld.delete(groupId);
   let identities: string[];
   try {
     identities = await reader.read(groupId);
@@ -125,7 +135,21 @@ export async function refreshGroupTreeMembers(groupId: string, why: string): Pro
 
 /** Reads `groupId`'s tree once, when no read was ever asked for it - a group drawn before any commit. */
 export function ensureGroupTreeMembers(groupId: string): void {
-  if (!reader || latestRead.has(groupId)) return;
+  if (!reader) return;
+  if (latestRead.has(groupId)) {
+    // A GROUP ASKED WHILE NOT HELD, HELD NOW: the install that made it held told nobody (a Welcome
+    // handled elsewhere, a background join, a re-add), and the label would stay generic until a
+    // reload. The held fact is synchronous and pure, so asking it from a draw is safe; the read it
+    // queues is the same deferred one as a first sight, and the mark is spent so it queues once.
+    if (askedWhileUnheld.has(groupId) && reader.holds(groupId)) {
+      askedWhileUnheld.delete(groupId);
+      console.debug(
+        `[GROUP_LABEL] ${groupId.slice(0, 8)}... held since it was last asked - the tree read is queued`
+      );
+      queueMicrotask(() => void refreshGroupTreeMembers(groupId, 'held after being asked'));
+    }
+    return;
+  }
   // THE READ IS DEFERRED A MICROTASK, because this is called from `$derived` readers
   // ({@link unnamedGroupLabelOf}, {@link unnamedGroupFaceIds}, {@link isStaleMemberName}) and
   // `refreshGroupTreeMembers` writes the reactive map before its first await (a group this device
