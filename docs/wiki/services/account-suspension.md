@@ -208,8 +208,7 @@ was the admin (`CORE_ERASURE_STATEMENTS`).
   however many days they came, and the daily sets already live 40 days, so **no state was added and no clock
   decides**: the window is a list of days (`readActivePeople`, `usage/usage-read.ts`). See
   [usage-dashboard](../usage-dashboard.md).
-  The page shows it as a range (about two standard errors) and states that deleted accounts are included, because it
-  can exceed the exact account total.
+  Shown as a range, deleted accounts included.
 - **A tile per service**, `GET /api/users/admin/service-health` (global admin): core-service asks its own database, the
   others answer their liveness route over the Docker network, each probe on its own with a 2.5 s bound; a failed probe
   is a measured `ok: false`, logged, never an absent tile. `/admin/status` draws them, and says "not measured" when
