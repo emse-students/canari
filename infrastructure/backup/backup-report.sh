@@ -122,10 +122,12 @@ cron_var() {
 verdict_facts() {
   local pre="$1" f="$2" st="absent" ep=0 ar="" de=""
   if [ -r "$f" ]; then
-    st="$(sed -n 's/^status=//p' "$f")"
-    ep="$(sed -n 's/^epoch=//p' "$f")"
-    ar="$(sed -n 's/^archive=//p' "$f")"
-    de="$(sed -n 's/^detail=//p' "$f")"
+    # ONLY THE FIRST line of each key, control characters dropped: a duplicated key or a planted
+    # `::error::` line in a value cannot reach the report.
+    st="$(sed -n '/^status=/{s///p;q}' "$f" | tr -d '\000-\037')"
+    ep="$(sed -n '/^epoch=/{s///p;q}' "$f" | tr -d '\000-\037')"
+    ar="$(sed -n '/^archive=/{s///p;q}' "$f" | tr -d '\000-\037')"
+    de="$(sed -n '/^detail=/{s///p;q}' "$f" | tr -d '\000-\037')"
     case "$st" in ok | failed) : ;; *) st="unreadable" ;; esac
     case "$ep" in '' | *[!0-9]*) ep=0 ;; esac
   fi
@@ -133,6 +135,18 @@ verdict_facts() {
   printf '%s_epoch=%q\n' "$pre" "$ep"
   printf '%s_archive=%q\n' "$pre" "$ar"
   printf '%s_detail=%q\n' "$pre" "$de"
+}
+
+# `cercle_offsite_read HOST PATH ARCHIVE SIZE` prints "PLAIN GPG": the offsite size of the plain name
+# and of the encrypted one (Le Cercle !59). The `.gpg` name is only asked when the plain copy is not
+# whole, and never on an unreachable host; GPG is then empty. A word (absent, unreachable) when no size.
+cercle_offsite_read() {
+  local host="$1" path="$2" archive="$3" size="$4" plain gpg=""
+  plain="$(remote "stat -c %s $(printf '%q' "$path/$archive") 2>/dev/null || echo absent" "$host")"
+  if [ "$plain" != "$size" ] && [ "$plain" != "unreachable" ]; then
+    gpg="$(remote "stat -c %s $(printf '%q' "$path/$archive.gpg") 2>/dev/null || echo absent" "$host")"
+  fi
+  printf '%s %s\n' "$plain" "$gpg"
 }
 
 # `remote CMD [HOST]` runs CMD on the offsite host (BACKUP_SSH_HOST by default); prints
@@ -293,12 +307,7 @@ gather() {
     if [ -n "$c_host" ] && [ -z "$c_path" ]; then
       c_offsite="no-path"
     elif [ -n "$c_host" ]; then
-      c_offsite="$(remote "stat -c %s $(printf '%q' "$c_path/$c_archive") 2>/dev/null || echo absent" "$c_host")"
-      # The encrypted name (Le Cercle !59): only asked when the plain one is not whole, never on an
-      # unreachable host.
-      if [ "$c_offsite" != "$c_size" ] && [ "$c_offsite" != "unreachable" ]; then
-        c_offsite_gpg="$(remote "stat -c %s $(printf '%q' "$c_path/$c_archive.gpg") 2>/dev/null || echo absent" "$c_host")"
-      fi
+      read -r c_offsite c_offsite_gpg <<<"$(cercle_offsite_read "$c_host" "$c_path" "$c_archive" "$c_size")"
     fi
   fi
 
@@ -345,7 +354,7 @@ gather() {
   {
     verdict_facts rt "$BACKUP_DIR/restore-test.result"
     verdict_facts cercle_rt "$c_dir/restore-test.result"
-    printf 'sky_configured=%q\n' "$([ -n "$sky_dir" ] && echo yes || echo no)"
+    printf 'sky_configured=%q\n' "$(if [ -z "$sky_dir" ]; then echo no; elif [[ "$sky_dir" != /* ]]; then echo relative; else echo yes; fi)"
     verdict_facts sky_rt "$sky_file"
     hypervisor_mirror_facts
   } >>"$out"
@@ -497,6 +506,10 @@ judge() {
       failed) finding "the restore test of ${ar:-an archive} FAILED at $(at "$ep") on ${host}: ${de:-no detail} - that archive does not restore" ;;
       ok)
         printf '    restore test: %s restored at %s\n' "${ar:-?}" "$(at "$ep")"
+        if [ "$ep" -gt "$now_epoch" ]; then
+          finding "the restore test of ${ar:-an archive} on ${host} claims $(at "$ep"), in the future - a clock or a forged result, so it proves nothing"
+          return 0
+        fi
         [ $((now_epoch - ep)) -le "$rt_window" ] ||
           finding "the last successful restore test of ${ar:-an archive} on ${host} was $(at "$ep") - over 36 h ago, so the newest archive is not proven to restore"
         ;;
@@ -507,8 +520,10 @@ judge() {
   restore_verdict "Le Cercle's" "$cercle_rt_state" "$cercle_rt_epoch" "$cercle_rt_archive" "$cercle_rt_detail" "${cercle_dir}/restore-test.result"
   if [ "$sky_configured" = "yes" ]; then
     restore_verdict "Sky's" "$sky_rt_state" "$sky_rt_epoch" "$sky_rt_archive" "$sky_rt_detail" "Sky's sky-restore-test.result"
+  elif [ "$sky_configured" = "relative" ]; then
+    finding "SKY_BACKUP_DIR is not an absolute path - Sky's restore test cannot be read"
   else
-    printf 'NOTICE: SKY_BACKUP_DIR is empty - the Sky restore test is NOT checked.\n'
+    printf "NOTICE: Sky's restore test is NOT checked: set SKY_BACKUP_DIR=<Sky's backup directory> on this report's cron line (see docs/wiki/infrastructure/backup.md).\n"
   fi
 
   # --- the hypervisor's dump mirror (a root script there, 04:30, into the offsite host) ---

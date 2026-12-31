@@ -420,9 +420,12 @@ if [ "$(verdict "$(facts_for 'sky_configured=yes' 'sky_rt_state=absent')")" = "0
 else
   fail "a never-run Sky restore test was a finding"
 fi
+
+expect "a restore test dated in the future proves nothing" "in the future" 'cercle_rt_state=ok' "cercle_rt_epoch=$((NOW + 3600))"
+expect "a relative SKY_BACKUP_DIR is a finding" "not an absolute path" 'sky_configured=relative'
 case "$(text_of "$(facts_for 'sky_configured=no')")" in
-  *"SKY_BACKUP_DIR is empty"*) pass "no SKY_BACKUP_DIR prints a NOTICE, not an error" ;;
-  *) fail "an unset SKY_BACKUP_DIR was silent" ;;
+  *"set SKY_BACKUP_DIR=<Sky's backup directory> on this report's cron line"*) pass "the unset SKY_BACKUP_DIR notice says what to do" ;;
+  *) fail "the unset notice is not an action" ;;
 esac
 
 # verdict_facts, on real files
@@ -442,6 +445,40 @@ vf_is "verdict_facts reads an ok verdict" "$VF/ok" "ok|1765000000|sky-backup-1.t
 vf_is "verdict_facts zeroes a non-numeric epoch" "$VF/bad" "failed|0||boom"
 vf_is "verdict_facts calls an unknown status unreadable" "$VF/odd" "unreadable|1||"
 vf_is "verdict_facts calls a missing file absent" "$VF/none" "absent|0||"
+printf 'status=ok\nstatus=failed\nepoch=5\nepoch=6\ndetail=a\n::error::injected\ndetail=b\n' >"$VF/dup"
+vf_is "verdict_facts takes the first line of a key only, and no other line" "$VF/dup" "ok|5||a"
+
+# the Le Cercle offsite lookup of gather, against a fake ssh that logs its command lines
+cat >"$TMP/bin/ssh" <<'FAKE'
+#!/bin/sh
+printf '%s\n' "$*" >>"$FAKE_SSH_LOG"
+case "$*" in
+  *.gpg*) printf '%s\n' "${FAKE_GPG_ANSWER:-absent}" ;;
+  *) cat "$FAKE_SSH_OUT" ;;
+esac
+exit "${FAKE_SSH_RC:-0}"
+FAKE
+chmod +x "$TMP/bin/ssh"
+cor() { # PLAIN_ANSWER RC GPG_ANSWER -> "PLAIN GPG"
+  : >"$TMP/ssh.log"
+  printf '%s\n' "$1" >"$TMP/ssh.out"
+  ( PATH="$TMP/bin:$PATH" FAKE_SSH_OUT="$TMP/ssh.out" FAKE_SSH_RC="$2" FAKE_GPG_ANSWER="$3" FAKE_SSH_LOG="$TMP/ssh.log" \
+    cercle_offsite_read u@h /off cercle-backup-1.tar.gz 100 )
+}
+cor_out="$(cor 100 0 999)"
+if [ "$cor_out" = "100 " ] && ! grep -q '\.gpg' "$TMP/ssh.log"; then
+  pass "a whole plain copy asks nothing about the .gpg name"
+else fail "plain whole: $cor_out $(cat "$TMP/ssh.log")"; fi
+cor_out="$(cor absent 0 321)"
+if [ "$cor_out" = "absent 321" ] && grep -q 'stat -c %s /off/cercle-backup-1.tar.gz.gpg' "$TMP/ssh.log"; then
+  pass "an absent plain copy stats the .gpg name"
+else fail "gpg lookup: $cor_out $(cat "$TMP/ssh.log")"; fi
+cor_out="$(cor 7 0 321)"
+if [ "$cor_out" = "7 321" ]; then pass "a plain copy of another size also stats the .gpg name"; else fail "other size: $cor_out"; fi
+cor_out="$(cor unreachable 255 321)"
+if [ "$cor_out" = "unreachable " ] && [ "$(grep -c . "$TMP/ssh.log")" = 1 ]; then
+  pass "an unreachable host skips the .gpg lookup (one ssh call only)"
+else fail "unreachable: '$cor_out' $(cat "$TMP/ssh.log")"; fi
 
 printf '\n'
 if [ "$FAIL" -ne 0 ]; then
