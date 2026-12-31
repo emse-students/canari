@@ -8880,6 +8880,7 @@
   "canaquiz_pin_results_inside": "Dans la zone : {inside}, en dehors : {outside}",
   "canaquiz_pin_results_pins": "Épingles plantées : {count}",
   "canaquiz_pin_reveal": "{inside} dans la zone, {outside} en dehors",
+  "canaquiz_pin_reveal_drop_one": "1 épingle plantée",
   "canaquiz_pin_reveal_drop": "{count} épingles plantées",
   "canaquiz_pin_sent_drop": "Ton épingle est sur le tableau.",
   "canaquiz_pin_wait": "Touchez l'image sur votre téléphone",

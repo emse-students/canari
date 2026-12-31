@@ -28,29 +28,25 @@ BEGIN;
 ALTER TABLE quiz_games ADD COLUMN IF NOT EXISTS "phase" varchar(8) NULL;
 
 CREATE TABLE IF NOT EXISTS quiz_ideas (
-  "id"            uuid         PRIMARY KEY DEFAULT gen_random_uuid(),
-  "gameId"        uuid         NOT NULL,
+  "id"            uuid         PRIMARY KEY DEFAULT uuid_generate_v4(),
+  "gameId"        uuid         NOT NULL REFERENCES quiz_games ("id") ON DELETE CASCADE,
   "questionIndex" int          NOT NULL,
-  "playerId"      uuid         NOT NULL,
+  "playerId"      uuid         NOT NULL REFERENCES quiz_players ("id") ON DELETE CASCADE,
   "text"          varchar(100) NOT NULL,
   "groupId"       int          NOT NULL DEFAULT 0,
   "hiddenAt"      timestamptz  NULL,
-  "createdAt"     timestamptz  NOT NULL DEFAULT now(),
-  CONSTRAINT quiz_ideas_gameId_fkey FOREIGN KEY ("gameId") REFERENCES quiz_games ("id") ON DELETE CASCADE,
-  CONSTRAINT quiz_ideas_playerId_fkey FOREIGN KEY ("playerId") REFERENCES quiz_players ("id") ON DELETE CASCADE
+  "createdAt"     timestamptz  NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS quiz_ideas_game_question ON quiz_ideas ("gameId", "questionIndex");
 CREATE INDEX IF NOT EXISTS quiz_ideas_player ON quiz_ideas ("playerId");
 
 CREATE TABLE IF NOT EXISTS quiz_idea_votes (
-  "id"            uuid        PRIMARY KEY DEFAULT gen_random_uuid(),
-  "gameId"        uuid        NOT NULL,
+  "id"            uuid        PRIMARY KEY DEFAULT uuid_generate_v4(),
+  "gameId"        uuid        NOT NULL REFERENCES quiz_games ("id") ON DELETE CASCADE,
   "questionIndex" int         NOT NULL,
-  "playerId"      uuid        NOT NULL,
+  "playerId"      uuid        NOT NULL REFERENCES quiz_players ("id") ON DELETE CASCADE,
   "groupId"       int         NOT NULL,
-  "createdAt"     timestamptz NOT NULL DEFAULT now(),
-  CONSTRAINT quiz_idea_votes_gameId_fkey FOREIGN KEY ("gameId") REFERENCES quiz_games ("id") ON DELETE CASCADE,
-  CONSTRAINT quiz_idea_votes_playerId_fkey FOREIGN KEY ("playerId") REFERENCES quiz_players ("id") ON DELETE CASCADE
+  "createdAt"     timestamptz NOT NULL DEFAULT now()
 );
 CREATE UNIQUE INDEX IF NOT EXISTS quiz_idea_votes_player_group
   ON quiz_idea_votes ("gameId", "questionIndex", "playerId", "groupId");

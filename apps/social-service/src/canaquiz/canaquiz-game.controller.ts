@@ -6,7 +6,6 @@ import {
   Headers,
   HttpCode,
   Param,
-  ParseUUIDPipe,
   Post,
   Query,
   UseGuards,
@@ -30,7 +29,7 @@ import {
  * CanaQuiz live game (slice 2). Same lock as authoring: 404 for everyone while `CANAQUIZ_ENABLED` is
  * off. Host routes answer 404 to anyone who does not host the game.
  */
-@RouteParams({ id: 'uuid', playerId: 'uuid' })
+@RouteParams({ id: 'uuid', playerId: 'uuid', ideaId: 'uuid' })
 @Controller('canaquiz')
 @UseGuards(CanaquizEnabledGuard, NginxAuthGuard)
 export class CanaquizGameController {
@@ -133,7 +132,7 @@ export class CanaquizGameController {
   editIdea(
     @Headers('x-user-id') userId: string,
     @Param('id') id: string,
-    @Param('ideaId', ParseUUIDPipe) ideaId: string,
+    @Param('ideaId') ideaId: string,
     @Body() dto: EditIdeaDto
   ) {
     return this.games.editIdea(id, userId, ideaId, dto);

@@ -8880,6 +8880,7 @@
   "canaquiz_pin_results_inside": "Inside the area: {inside}, outside: {outside}",
   "canaquiz_pin_results_pins": "Pins dropped: {count}",
   "canaquiz_pin_reveal": "{inside} inside the area, {outside} outside",
+  "canaquiz_pin_reveal_drop_one": "1 pin dropped",
   "canaquiz_pin_reveal_drop": "{count} pins dropped",
   "canaquiz_pin_sent_drop": "Your pin is on the board.",
   "canaquiz_pin_wait": "Tap the image on your phone",

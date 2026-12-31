@@ -32,7 +32,7 @@ export function phoneStep(
 }
 
 /** Length of a text as a person counts it: an emoji is one character, not two. */
-export function ideaLength(text: string): number {
+function ideaLength(text: string): number {
   return [...text].length;
 }
 

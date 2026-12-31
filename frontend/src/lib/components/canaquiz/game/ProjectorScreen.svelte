@@ -520,7 +520,11 @@
                 outside: game.reveal?.counts?.[1] ?? 0,
               })}
             {:else}
-              {m.canaquiz_pin_reveal_drop({ count: game.reveal?.pins?.length ?? 0 })}
+              {#if (game.reveal?.pins?.length ?? 0) === 1}
+                {m.canaquiz_pin_reveal_drop_one()}
+              {:else}
+                {m.canaquiz_pin_reveal_drop({ count: game.reveal?.pins?.length ?? 0 })}
+              {/if}
             {/if}
           </div>
         {:else}
