@@ -22,12 +22,24 @@ vi.mock('$lib/utils/graine/stateGestures', () => ({
   sealNicknameState: (...a: unknown[]) => sealNicknameState(...a),
 }));
 
+const readOpenedNicknames = vi.fn();
+vi.mock('$lib/utils/graine/nicknameReader', () => ({
+  readOpenedNicknames: (...a: unknown[]) => readOpenedNicknames(...a),
+}));
+
 import {
   applyCommunityNicknameEvent,
+  checkReportedNickname,
   loadCommunityNicknames,
   saveNickname,
   type NicknamePlace,
 } from './nicknameActions';
+import {
+  heldOpenedNicknames,
+  holdOpenedNicknames,
+  resetOpenedNicknames,
+  type OpenedNicknames,
+} from '$lib/utils/graine/openedNicknames';
 import {
   NICKNAME_CLOCK_SKEW_MS,
   applyNickname,
@@ -48,6 +60,9 @@ beforeEach(() => {
   setCommunityNickname.mockReset();
   sealNicknameState.mockReset();
   listCommunityNicknames.mockReset();
+  readOpenedNicknames.mockReset();
+  readOpenedNicknames.mockResolvedValue(null);
+  resetOpenedNicknames();
   vi.spyOn(console, 'warn').mockImplementation(() => {});
   vi.spyOn(console, 'info').mockImplementation(() => {});
 });
@@ -273,5 +288,148 @@ describe('the community register is fed by the list and the event, merged by dat
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
     applyCommunityNicknameEvent('w1', { nickname: 'X' });
     expect(error).toHaveBeenCalled();
+  });
+});
+
+const M1 = '11111111-1111-4111-8111-111111111111';
+const listed = (over: Record<string, unknown> = {}) => ({
+  userId: 'bob',
+  nickname: 'Plain',
+  setBy: 'mod',
+  at: 10,
+  rev: 3,
+  memberId: M1,
+  ...over,
+});
+/** The reader as wired: it answers what it opened (the action holds it). */
+const readsAs = (map: OpenedNicknames) => readOpenedNicknames.mockResolvedValue(map);
+const opened = (nickname: string | null, basedOnPlainRev: number): OpenedNicknames =>
+  new Map([[M1, { nickname, basedOnPlainRev }]]);
+
+describe('the readers move to the device: an opened record names the member where it is not behind', () => {
+  it('the list shows the opened record when its revision is at or above the plaintext revision', async () => {
+    listCommunityNicknames.mockResolvedValue([listed()]);
+    readsAs(opened('Sealed', 3));
+    expect(await loadCommunityNicknames('w1')).toBe(true);
+    expect(nicknameEntry(scope, 'bob')?.nickname).toBe('Sealed');
+  });
+
+  it('the plaintext stays where the record is behind the revision (a plaintext-only change passed it)', async () => {
+    listCommunityNicknames.mockResolvedValue([listed()]);
+    readsAs(opened('Sealed', 2));
+    await loadCommunityNicknames('w1');
+    expect(nicknameEntry(scope, 'bob')?.nickname).toBe('Plain');
+  });
+
+  it('a sealed reset names the member as having no nickname', async () => {
+    listCommunityNicknames.mockResolvedValue([listed()]);
+    readsAs(opened(null, 4));
+    await loadCommunityNicknames('w1');
+    expect(nicknameEntry(scope, 'bob')?.nickname).toBeNull();
+  });
+
+  it('an entry of a server without revision or member id never lets a record speak (OLD SERVER)', async () => {
+    listCommunityNicknames.mockResolvedValue([listed({ rev: undefined, memberId: undefined })]);
+    readsAs(opened('Sealed', 99));
+    await loadCommunityNicknames('w1');
+    expect(nicknameEntry(scope, 'bob')?.nickname).toBe('Plain');
+  });
+
+  it('with no record read (writer off, no runtime, a failed read) the plaintext shows (MISSING RECORD)', async () => {
+    listCommunityNicknames.mockResolvedValue([listed()]);
+    readOpenedNicknames.mockResolvedValue(null);
+    await loadCommunityNicknames('w1');
+    expect(nicknameEntry(scope, 'bob')?.nickname).toBe('Plain');
+  });
+
+  it('a record that differs from a plaintext this device already held at the same date replaces it, whatever the order of letters', async () => {
+    // "Zed" outranks "Sealed" in the register's tie rule: the held plaintext would win without the release.
+    applyCommunityNicknameEvent('w1', listed({ nickname: 'Zed' }));
+    listCommunityNicknames.mockResolvedValue([listed({ nickname: 'Zed' })]);
+    readsAs(opened('Sealed', 3));
+    await loadCommunityNicknames('w1');
+    expect(nicknameEntry(scope, 'bob')?.nickname).toBe('Sealed');
+  });
+
+  it('the event is resolved against the records the last read held: a record above wins, one behind does not (REVISION RACE)', () => {
+    holdOpenedNicknames('w1', opened('Sealed', 5));
+    applyCommunityNicknameEvent('w1', listed({ rev: 5, nickname: 'Plain' }));
+    expect(nicknameEntry(scope, 'bob')?.nickname).toBe('Sealed');
+    // A newer plaintext write (rev 6) is not yet sealed: its event must show the plaintext.
+    applyCommunityNicknameEvent('w1', listed({ rev: 6, nickname: 'Newer', at: 20 }));
+    expect(nicknameEntry(scope, 'bob')?.nickname).toBe('Newer');
+  });
+
+  it('a stalled records read never delays the list: it is applied first, the records re-resolve it on completion', async () => {
+    let answer: (v: OpenedNicknames) => void = () => {};
+    readOpenedNicknames.mockReturnValue(new Promise((r) => (answer = r)));
+    listCommunityNicknames.mockResolvedValue([listed()]);
+    const loading = loadCommunityNicknames('w1');
+    await vi.waitFor(() => expect(nicknameEntry(scope, 'bob')?.nickname).toBe('Plain'));
+    answer(opened('Sealed', 3));
+    expect(await loading).toBe(true);
+    expect(nicknameEntry(scope, 'bob')?.nickname).toBe('Sealed');
+  });
+
+  it('an older overlapping read never overwrites the records a newer one holds (HOLD SEQUENCE)', async () => {
+    let older: (v: OpenedNicknames) => void = () => {};
+    readOpenedNicknames.mockReturnValueOnce(new Promise((r) => (older = r)));
+    readOpenedNicknames.mockResolvedValueOnce(opened('Newer', 5));
+    listCommunityNicknames.mockResolvedValue([listed({ rev: 5 })]);
+    const first = loadCommunityNicknames('w1');
+    // The older read's list is applied and it now waits on its records, when the newer one starts.
+    await vi.waitFor(() => expect(nicknameEntry(scope, 'bob')?.nickname).toBe('Plain'));
+    expect(await loadCommunityNicknames('w1')).toBe(true);
+    older(opened('Older', 5));
+    await first;
+    expect(heldOpenedNicknames('w1')?.get(M1)?.nickname).toBe('Newer');
+    expect(nicknameEntry(scope, 'bob')?.nickname).toBe('Newer');
+  });
+
+  it('an event before any read shows the plaintext', () => {
+    applyCommunityNicknameEvent('w1', listed());
+    expect(nicknameEntry(scope, 'bob')?.nickname).toBe('Plain');
+  });
+});
+
+describe('the moderators compare a carried text with the opened record', () => {
+  const item = (over: Record<string, unknown> = {}) => ({
+    userId: 'bob',
+    nickname: 'Carried',
+    textSource: 'reporter' as const,
+    ...over,
+  });
+
+  it('a text the server holds needs no comparison', () => {
+    expect(checkReportedNickname('w1', item({ textSource: 'server' }))).toBeNull();
+    expect(checkReportedNickname('w1', item({ nickname: null }))).toBeNull();
+  });
+
+  it('confirmed when the sealed text equals the carried one, differs when it does not, unchecked with no record or a record behind', async () => {
+    listCommunityNicknames.mockResolvedValue([listed({ nickname: null })]);
+    readsAs(opened('Carried', 3));
+    await loadCommunityNicknames('w1');
+    expect(checkReportedNickname('w1', item())).toEqual({ verdict: 'confirmed' });
+    expect(checkReportedNickname('w1', item({ nickname: 'Invented' }))).toEqual({
+      verdict: 'differs',
+      recordNickname: 'Carried',
+    });
+    holdOpenedNicknames('w1', opened('Carried', 2));
+    expect(checkReportedNickname('w1', item())).toEqual({
+      verdict: 'unchecked',
+      why: 'record-behind',
+    });
+    holdOpenedNicknames('w1', new Map());
+    expect(checkReportedNickname('w1', item())).toEqual({
+      verdict: 'unchecked',
+      why: 'no-record',
+    });
+  });
+
+  it('unchecked when this device never learned the member row (no list read yet)', () => {
+    expect(checkReportedNickname('w1', item())).toEqual({
+      verdict: 'unchecked',
+      why: 'no-identity',
+    });
   });
 });
