@@ -22,6 +22,8 @@ interface PublicQuestion {
   timeLimitSec: number;
   multi?: boolean;
   choices?: string[];
+  /** Parallel to `choices`: each answer's public image route or null; absent when no answer has one. */
+  choiceImages?: (string | null)[];
   /** Ordering: the items in the order they are SHOWN; an answer lists positions in this list. */
   items?: string[];
   /** Slider: the bounds the thumb moves within. */
@@ -32,6 +34,9 @@ interface PublicQuestion {
   maxLabel?: string;
   nps?: boolean;
   body?: string | null;
+  /** The question's image (a public media route) and its text alternative. */
+  imageUrl?: string;
+  imageAlt?: string;
 }
 
 /** What a question turned out to be, shown at the reveal. */

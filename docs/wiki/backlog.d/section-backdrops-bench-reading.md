@@ -1,12 +1,12 @@
-## P3 - section backdrops: scroll cost on the bench phone, and iOS Reduce Transparency
+## P3 - section backdrops: bench readings (Discussions scroll, iPhone top-bar glass)
 
 target: 1.12.5
 
-The backdrops are built ([section-backdrops](../frontend/section-backdrops.md)); what is left:
+Nothing is left to build ([section-backdrops](../frontend/section-backdrops.md)). The Feed was read on the Mi 9T on
+2026-12-20 ([numbers](../frontend/section-backdrops.md#reading-procedure-for-the-bench-phones-the-lead-next-pre-release)):
+13.8 % janky on versus 8.5 % off. Left, both the lead's, on an installed pre-release:
 
-- The Feed was read on the Mi 9T on 2026-12-20 ([numbers](../frontend/section-backdrops.md#reading-procedure-for-the-bench-phones-the-lead-next-pre-release)):
-  13.8 % janky on versus 8.5 % off. Left: a long Discussions thread, setting on versus off, and the
-  iPhone 12 pass of the top-bar glass.
-- iOS WebKit exposes no `prefers-reduced-transparency` and no bridge reads the Reduce Transparency
-  option, so an iPhone with it on still draws the backdrop. A small native message (like
-  `canariTheme`) would carry it into `backdropStore.svelte.ts`.
+- A long Discussions thread on the Mi 9T, "Fonds decores" on versus off, the same `gfxinfo` procedure.
+- The iPhone 12 pass of the top-bar glass (the procedure on the page above).
+
+The iOS Reduce Transparency reading is [its own entry](reading-owed-ios-reduce-transparency.md).

@@ -60,9 +60,7 @@ The neutral patterns are a bell, a person, a magnifier, a compass and a book.
 - **Off** (setting off, reduced motion, reduced transparency): the layer is not rendered and the
   attribute is absent. `app.css` repeats the two media queries (layer `display: none`, surfaces
   opaque) so the first frame, before the script runs, already honours them. `prefers-contrast: more`
-  is not read; iOS WebKit exposes neither `prefers-reduced-transparency` nor a native bridge exists
-  for its Reduce Transparency option, so an iPhone with it on still shows the backdrop until a bridge
-  is written ([backlog](../backlog.d/section-backdrops-bench-reading.md)).
+  is not read. iOS WebKit exposes no `prefers-reduced-transparency`, so a native bridge carries that option ([below](#reduce-transparency-on-ios)).
 - **Cross-fade**: `transition:fade|global` on the keyed layer, duration `backdropFadeMs`: 200 ms
   from 48 rem of width, 0 on a phone and under reduced motion. Opacity only.
 - **A phone draws the tint and NO pattern** (owner, 2026-12-19, [decision](../decisions/2026-12-19/backdrop-tint-only-on-phone.md)): the patterns blinked when changing screens.
@@ -188,3 +186,9 @@ A pattern's strokes are fully opaque (`stroke: var(--bd-ink)`) and the fade is `
 Read on dev (2026-12-22, `1.12.2-alpha.4`, desktop web, light and dark): the five motifs of each of the nine sections were captured one by one with the page content hidden. Every glyph is whole (the communities `users` pair, the gear, the coin, the question mark, the gamepad included), strokes are one uniform opacity where lines cross (the `#`, the paper plane, the star), and the computed opacity sits on the `svg` root (0.55 light, 0.26 dark).
 
 Per-motif compositing layers (an `opacity` below 1 makes each motif svg its own layer) were NOT re-measured for jank: the motifs are desktop-only, five per page, static. Depth in the learning-path scenery is carried by SHADE (an opaque `color-mix` of the ink toward `--cn-bg`), never by a per-shape alpha. Credits: this repo has no third-party credits page (only `LICENSE`), so the Lucide paths (ISC) are credited in the header of `backdropMotifs.ts`.
+
+## Reduce Transparency on iOS
+
+WebKit on iOS has no `prefers-reduced-transparency` (elsewhere `backdropStore.svelte.ts` watches the query and `app.css` repeats it). The shell pushes UIKit's `UIAccessibilityIsReduceTransparencyEnabled` instead, like Dynamic Type (`CanariPublishReduceTransparency`, `canari_ios.mm`): `window.__canariReduceTransparency` plus a `canari:reduce-transparency` event (`detail {enabled}`), at every page load and activation and on the status-change notification. A push, not a pull handler: the window global makes the order of shell and page irrelevant.
+
+`attachNativeReducedTransparency` reads the global, then listens; `parseReduceTransparency` takes only a real boolean. The flag is OR-ed with the media query into `backdropsActive`. Tests: `backdropStore.svelte.test.ts`; the native half is verified by compiling, the iPhone reading is [its entry](../backlog.d/reading-owed-ios-reduce-transparency.md).
