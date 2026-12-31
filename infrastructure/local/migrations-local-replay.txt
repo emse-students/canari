@@ -387,3 +387,4 @@ skip apps/social-service/src/migrations/263_retention_expires_at_backfill.sql UP
 skip apps/social-service/src/migrations/264_drop_dead_association_objects.sql ALTER TABLE associations is not schema-only
 replay apps/social-service/src/migrations/265_canaquiz_question_images.sql SET timeout, transaction wrapper, CREATE TABLE, CREATE INDEX
 replay apps/social-service/src/migrations/266_sealed_nickname_records.sql SET timeout, CREATE TABLE, CREATE INDEX
+replay apps/social-service/src/migrations/267_canaquiz_brainstorm.sql SET timeout, transaction wrapper, ADD COLUMN IF NOT EXISTS, CREATE TABLE, CREATE INDEX

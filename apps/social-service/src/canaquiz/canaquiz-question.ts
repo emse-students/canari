@@ -9,7 +9,10 @@ import {
   CANAQUIZ_MAX_ORDER_ITEMS,
   CANAQUIZ_MAX_SCALE_LABEL_LENGTH,
   CANAQUIZ_MAX_SCALE_TOP,
+  CANAQUIZ_MAX_PIN_RATIO,
   CANAQUIZ_MAX_SLIDER_SPAN,
+  CANAQUIZ_MIN_PIN_RADIUS,
+  CANAQUIZ_MIN_PIN_RATIO,
   CANAQUIZ_MAX_PROMPT_LENGTH,
   CANAQUIZ_MAX_QUESTIONS,
   CANAQUIZ_MAX_SLIDE_BODY_LENGTH,
@@ -274,6 +277,35 @@ export function validateQuestion(input: QuestionInput): ValidQuestion {
       normalised = { min: lo, max: hi, correct, margin };
       break;
     }
+    case 'pin': {
+      // The correct area is a circle: centre and radius as shares of the image (the radius of its
+      // WIDTH), and `ratio` (height over width) so the server can measure a distance without the
+      // picture. The image is the base of the question, so it is mandatory.
+      const { cx, cy, r, ratio } = config;
+      if (![cx, cy, r, ratio].every((v) => typeof v === 'number' && Number.isFinite(v))) {
+        throw questionRefusal('config_invalid');
+      }
+      if (
+        (cx as number) < 0 ||
+        (cx as number) > 1 ||
+        (cy as number) < 0 ||
+        (cy as number) > 1 ||
+        (r as number) < CANAQUIZ_MIN_PIN_RADIUS ||
+        (r as number) > 1 ||
+        (ratio as number) < CANAQUIZ_MIN_PIN_RATIO ||
+        (ratio as number) > CANAQUIZ_MAX_PIN_RATIO
+      ) {
+        throw questionRefusal('pin_area');
+      }
+      if (canaquizImageId(config.imageUrl) === null) throw questionRefusal('pin_image');
+      normalised = { cx, cy, r, ratio };
+      break;
+    }
+    case 'drop_pin':
+      // Everyone pins the image, so the image is the question and is mandatory.
+      if (canaquizImageId(config.imageUrl) === null) throw questionRefusal('pin_image');
+      normalised = {};
+      break;
     case 'scale': {
       // A scale runs from 0 or 1 up to at most 10; an NPS scale is exactly 0 to 10. The labels
       // under the two ends are optional.
@@ -299,6 +331,7 @@ export function validateQuestion(input: QuestionInput): ValidQuestion {
     }
     case 'open_answer':
     case 'word_cloud':
+    case 'brainstorm':
       // Nothing to configure: the prompt is the question and the players type a word (a cloud and an open answer have no key).
       normalised = {};
       break;

@@ -46,6 +46,10 @@ export class QuizGame {
   @Column({ type: 'varchar', length: 20, default: 'lobby' })
   status: CanaquizGameStatus;
 
+  /** The step of an open brainstorm question (collect, group, vote); null for every other question (migration 267). */
+  @Column({ type: 'varchar', length: 8, nullable: true })
+  phase: 'collect' | 'group' | 'vote' | null;
+
   /** The question in play; -1 in the lobby. */
   @Column({ type: 'int', default: -1 })
   currentIndex: number;

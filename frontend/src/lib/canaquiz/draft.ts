@@ -45,8 +45,14 @@ export function blankQuestion(kind: QuestionKind): QuestionDraft {
         points: 0,
         config: { min: 1, max: 5, minLabel: '', maxLabel: '', nps: false },
       };
+    case 'pin':
+      // The circle starts in the middle; the editor sets `ratio` from the image once it is chosen.
+      return { ...base, config: { cx: 0.5, cy: 0.5, r: 0.1, ratio: 1 } };
+    case 'drop_pin':
+      return { ...base, points: 0, config: {} };
     case 'open_answer':
     case 'word_cloud':
+    case 'brainstorm':
       return { ...base, points: 0, config: {} };
     case 'slide':
       return { ...base, points: 0, config: { body: '' } };

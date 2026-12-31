@@ -6,6 +6,7 @@ import {
   Headers,
   HttpCode,
   Param,
+  ParseUUIDPipe,
   Post,
   Query,
   UseGuards,
@@ -17,6 +18,7 @@ import { CanaquizGameService } from './canaquiz-game.service';
 import {
   AnswerDto,
   CreateGameDto,
+  EditIdeaDto,
   HideTypedTextDto,
   JoinGameDto,
   NextDto,
@@ -123,6 +125,18 @@ export class CanaquizGameController {
     @Body() dto: HideTypedTextDto
   ) {
     return this.games.hideTypedText(id, userId, dto.questionIndex, dto.text);
+  }
+
+  /** Host, brainstorm group step: moves an idea to another group, or hides it. */
+  @Post('games/:id/ideas/:ideaId')
+  @HttpCode(200)
+  editIdea(
+    @Headers('x-user-id') userId: string,
+    @Param('id') id: string,
+    @Param('ideaId', ParseUUIDPipe) ideaId: string,
+    @Body() dto: EditIdeaDto
+  ) {
+    return this.games.editIdea(id, userId, ideaId, dto);
   }
 
   @Post('games/:id/end')

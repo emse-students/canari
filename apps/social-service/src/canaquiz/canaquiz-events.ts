@@ -25,6 +25,8 @@ export type CanaquizGameEvent =
       /** Per player: what each earned and the streak after this question (scored questions only change it). */
       results: { playerId: string; correct: boolean | null; gained: number; streak: number }[];
     }
+  /** A brainstorm moved to its next step (group, vote); every client refetches its own state. */
+  | { type: 'brainstorm.phase'; gameId: string; index: number; phase: 'group' | 'vote' }
   /** The host hid or showed again a pseudonym or a typed text; every client refetches its own state. */
   | { type: 'moderation.changed'; gameId: string }
   | { type: 'ranking.published'; gameId: string; index: number; top: RankedPlayer[] }
