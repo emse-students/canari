@@ -11,3 +11,7 @@ construction (the server lists none afterwards) and validates a package once per
 one is cached by id). A debounced republish is logged as such and the next connection decides again.
 Why and when it goes: [the entry](../backlog.d/dm-marker-signed-in-the-group-context.md),
 [legacy-compatibility](../legacy-compatibility.md#2026-12-26---groups-marked-with-the-conversation-kind-are-held-back-until-every-client-advertises-the-capability).
+
+## The empty device key is a value (2026-12-31)
+
+The remint once returned early when the held device key was empty. Biometric unlock on Android and iOS holds `''` in the WebView on purpose (the native layer resolves the key from the keystore), so the remint never ran on the apps: 21 warnings in six days on one phone, 54/54 legacy packages every connection. The guard is gone; `''` is passed to `republishKeyMaterial` like `externalJoin` already does. Native devices now remint at their next connection, which matters because the server stops serving legacy-format prekeys after the 1.12.5 stable: a device that never reminted would have been left with an empty pool.
