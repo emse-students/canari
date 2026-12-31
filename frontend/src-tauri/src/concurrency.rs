@@ -90,7 +90,7 @@ pub(crate) fn checkpoint_ordering_is_free() -> bool {
 pub(crate) fn checkpoint_live_manager(
     manager_state: &Mutex<Option<mls_core::MlsManager>>,
     key: &[u8; 32],
-    write: impl FnOnce(&[u8]) -> Result<(), String>,
+    write: impl FnOnce(&[u8]) -> Result<(), SlotWriteError>,
 ) -> Result<usize, String> {
     checkpoint_live_manager_with_change(manager_state, key, |_| Ok(()), |_, ()| {}, write)
         .map(|((), len)| len)
@@ -108,14 +108,83 @@ pub(crate) enum CheckpointFailure {
     BeforeExport(String),
     /// The export, the seal or the write failed; `undo` ran when the manager was still there.
     NotWritten(String),
+    /// The write was REFUSED because `mls.bin` moved since this process's live manager last loaded,
+    /// wrote or graded it ([`StaleSlot`]): nothing was written, and the change was undone exactly as
+    /// for [`Self::NotWritten`]. A TYPE of its own because the caller's answer differs: re-read the
+    /// file (the resume reload), never try the same write again.
+    Stale(StaleSlot),
 }
 
 impl CheckpointFailure {
-    /// The plain message, for a caller that does not distinguish the two.
+    /// The plain message, for a caller that does not distinguish the kinds. A stale refusal leads
+    /// with its code ([`crate::state::MLS_STATE_STALE`]), the token the app reads.
     pub(crate) fn into_message(self) -> String {
         match self {
             Self::BeforeExport(e) | Self::NotWritten(e) => e,
+            Self::Stale(stale) => stale.to_error_string(),
         }
+    }
+}
+
+/// Why a foreground write of `mls.bin` failed, CLASSIFIED WHERE IT IS DECIDED: the file's generation
+/// moved under it ([`StaleSlot`]), or the write itself failed (an I/O error, a poisoned lock).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum SlotWriteError {
+    /// The compare-and-swap refused: another writer replaced the file since this process's live
+    /// manager last read or wrote it. Nothing was written.
+    Stale(StaleSlot),
+    /// Anything else, said in prose for the log.
+    Failed(String),
+}
+
+impl From<String> for SlotWriteError {
+    fn from(e: String) -> Self {
+        Self::Failed(e)
+    }
+}
+
+impl From<&str> for SlotWriteError {
+    fn from(e: &str) -> Self {
+        Self::Failed(e.to_string())
+    }
+}
+
+impl std::fmt::Display for SlotWriteError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Stale(stale) => stale.fmt(f),
+            Self::Failed(e) => f.write_str(e),
+        }
+    }
+}
+
+/// The generation token that made [`write_foreground_checkpoint_held`] refuse: the generation of
+/// `mls.bin` this process's live manager descends from (`seen`) and the one the file is at now
+/// (`current`). Every slot write by ANY writer of the process (a background engine, the legacy
+/// re-seal, `save_mls_state`) moves `current` by one, so `current - seen` counts the writes the
+/// live manager never read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct StaleSlot {
+    pub seen: u64,
+    pub current: u64,
+}
+
+impl StaleSlot {
+    /// The error string that crosses the Tauri boundary: the code first, never the sentence after.
+    pub(crate) fn to_error_string(self) -> String {
+        format!("{}: {}", crate::state::MLS_STATE_STALE, self)
+    }
+}
+
+impl std::fmt::Display for StaleSlot {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "mls.bin is at generation {} and this process's live manager descends from generation {} - {} write(s) by another writer were never read; nothing was written",
+            self.current,
+            self.seen,
+            self.current.saturating_sub(self.seen)
+        )
     }
 }
 
@@ -137,7 +206,7 @@ pub(crate) fn checkpoint_live_manager_with_change<T>(
     key: &[u8; 32],
     change: impl FnOnce(&mut mls_core::MlsManager) -> Result<T, String>,
     undo: impl FnOnce(&mls_core::MlsManager, &T),
-    write: impl FnOnce(&[u8]) -> Result<(), String>,
+    write: impl FnOnce(&[u8]) -> Result<(), SlotWriteError>,
 ) -> Result<(T, usize), CheckpointFailure> {
     let _ordered = foreground_checkpoint_lock();
     let started = std::time::Instant::now();
@@ -159,7 +228,7 @@ pub(crate) fn checkpoint_live_manager_with_change<T>(
     };
     let exported = started.elapsed();
     let written = mls_core::MlsManager::encrypt_state_blob_with_key(&plain, key)
-        .map_err(|e| e.to_string())
+        .map_err(|e| SlotWriteError::Failed(e.to_string()))
         .and_then(|sealed| {
             drop(plain);
             write(&sealed).map(|()| sealed)
@@ -174,7 +243,7 @@ pub(crate) fn checkpoint_live_manager_with_change<T>(
                 Ok(lock) => match lock.as_ref() {
                     Some(manager) => {
                         if ratchet_was_unsaved {
-                            restore_ratchet_flag_after_failed_write(manager, &e);
+                            restore_ratchet_flag_after_failed_write(manager, &e.to_string());
                         }
                         undo(manager, &changed);
                     }
@@ -186,7 +255,10 @@ pub(crate) fn checkpoint_live_manager_with_change<T>(
                     "[MLS] checkpoint failed ({e}) and the manager lock is poisoned - the ratchet flag stays DOWN over a file that is behind, and what the change made (a mint's bundles) was NOT taken back"
                 ),
             }
-            return Err(CheckpointFailure::NotWritten(e));
+            return Err(match e {
+                SlotWriteError::Stale(stale) => CheckpointFailure::Stale(stale),
+                SlotWriteError::Failed(e) => CheckpointFailure::NotWritten(e),
+            });
         }
     };
     // The file now holds everything the export held; what a frame decrypted after the export adds is
@@ -567,12 +639,34 @@ pub(crate) fn foreground_load_mls_bin_claimed(
     path: &std::path::Path,
     claim: SessionClaim,
 ) -> Result<Option<Vec<u8>>, String> {
-    while_claim_current(claim, || match std::fs::read(path) {
-        Ok(b) => Ok(Some(b)),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(format!("read mls.bin: {e}")),
+    while_claim_current(claim, || {
+        let read = match std::fs::read(path) {
+            Ok(b) => Ok(Some(b)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(format!("read mls.bin: {e}")),
+        };
+        // THE MANAGER BUILT FROM THESE BYTES DESCENDS FROM THIS GENERATION, read in the same hold as
+        // the bytes: a write landing between this read and the install moves the slot past it, and
+        // the first checkpoint is then refused instead of writing over what it never read.
+        if read.is_ok() {
+            foreground_adopts_current_slot("the sign-in read mls.bin");
+        }
+        read
     })
     .map_err(|e| e.to_string())?
+}
+
+/// The sign-in whose caller SUPPLIED the state bytes (the old-PIN recovery, the migration retry):
+/// the same claim check as [`foreground_load_mls_bin_claimed`], and the generation adopted at this
+/// moment. The bytes were read earlier by the caller and cannot say which generation they were, so
+/// this is the honest limit of the token: a write between that earlier read and this call is not
+/// seen. No background engine writes meanwhile (the selection marked the process warm first).
+pub(crate) fn foreground_claims_supplied_state(
+    claim: SessionClaim,
+) -> Result<(), SessionSuperseded> {
+    while_claim_current(claim, || {
+        foreground_adopts_current_slot("the sign-in was handed its state bytes");
+    })
 }
 
 /// Reads `mls.bin` for the FOREGROUND manager about to be built from it: marks the foreground
@@ -836,9 +930,9 @@ pub(crate) fn mls_bin_digest(bytes: &[u8]) -> [u8; 32] {
 /// send batch is re-encrypted at the next drain; a background Welcome's stage, already in the file,
 /// is settled by the foreground.
 ///
-/// **THIS GUARDS THE BACKGROUND HALF ONLY.** The foreground's checkpoint
-/// ([`write_mls_state_blob`]) is a blind write, so a live manager that never loaded what a
-/// background engine wrote writes over it (docs/wiki/backlog.md, WP-CHECKPOINT-CAS).
+/// **THIS GUARDS THE BACKGROUND HALF.** The foreground's checkpoint compares a generation token of
+/// its own ([`write_foreground_checkpoint_held`], docs/wiki/protocols/mls-state-write-token.md), so a
+/// live manager that never read what a background engine wrote is refused instead of writing over it.
 #[cfg(any(target_os = "android", target_os = "ios", test))]
 pub(crate) fn background_write_mls_bin_if_unchanged(
     path: &std::path::Path,
@@ -1002,6 +1096,7 @@ mod slot_file {
         follow: impl FnOnce(&std::path::Path),
     ) -> Result<(), String> {
         write_mls_bin_atomically(slot, data)?;
+        super::note_slot_written();
         match slot.parent() {
             Some(data_dir) => follow(data_dir),
             None => log::error!(
@@ -1013,9 +1108,202 @@ mod slot_file {
 }
 use slot_file::write_slot_mls_bin_then;
 
+/// The slot's WRITE TOKEN: two counters, one in the file's name and one in the live manager's.
+///
+/// - the **slot generation**: how many times this process has written `mls.bin`, by ANY writer. Bumped
+///   by [`write_slot_mls_bin`] after the atomic write lands (the one door every write goes through,
+///   which is what makes the count complete). Read and compared only under [`mls_bin_write_lock`],
+///   where every writer takes it.
+/// - the **seen generation**: the one the LIVE manager descends from. Set where it loads the file (the
+///   sign-in), where a resume reload installs or grades the file, and where its own checkpoint lands.
+///
+/// **THEY ARE THE WRITE TOKEN OF THE FOREGROUND CHECKPOINT'S COMPARE-AND-SWAP** (the background writers
+/// already compare the DIGEST of what they loaded; [`background_write_mls_bin_compare_and_swap`]). A
+/// counter and not a digest here because the foreground's question is "has anyone written since I last
+/// read or wrote", which a counter answers without reading and hashing an 8 MB file at every
+/// checkpoint. It is per PROCESS and not durable, on purpose: every writer of the slot lives in this
+/// process (the Android and iOS engines are JNI and in-process calls), and a new process starts with no
+/// live manager, whose load records the generation it read.
+///
+/// ONE COUNTER PER PROCESS, AND PER TEST THREAD UNDER `cfg(test)`: the unit tests of this crate run in
+/// parallel threads of one process and many write a slot of their own, which would move a shared counter
+/// under a test that asserts on it. The semantics are the same; only the storage differs.
+mod slot_token {
+    mod cells {
+        #[cfg(not(test))]
+        use std::sync::atomic::{AtomicU64, Ordering};
+        #[cfg(not(test))]
+        static SLOT: AtomicU64 = AtomicU64::new(0);
+        #[cfg(not(test))]
+        static SEEN: AtomicU64 = AtomicU64::new(0);
+        #[cfg(test)]
+        thread_local! {
+            static SLOT: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+            static SEEN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+        }
+
+        pub(super) fn slot() -> u64 {
+            #[cfg(not(test))]
+            {
+                SLOT.load(Ordering::SeqCst)
+            }
+            #[cfg(test)]
+            {
+                SLOT.with(std::cell::Cell::get)
+            }
+        }
+        pub(super) fn set_slot(v: u64) {
+            #[cfg(not(test))]
+            SLOT.store(v, Ordering::SeqCst);
+            #[cfg(test)]
+            SLOT.with(|c| c.set(v));
+        }
+        pub(super) fn seen() -> u64 {
+            #[cfg(not(test))]
+            {
+                SEEN.load(Ordering::SeqCst)
+            }
+            #[cfg(test)]
+            {
+                SEEN.with(std::cell::Cell::get)
+            }
+        }
+        pub(super) fn set_seen(v: u64) -> u64 {
+            #[cfg(not(test))]
+            {
+                SEEN.swap(v, Ordering::SeqCst)
+            }
+            #[cfg(test)]
+            {
+                SEEN.with(|c| c.replace(v))
+            }
+        }
+    }
+
+    /// The slot's current generation.
+    pub(super) fn current() -> u64 {
+        cells::slot()
+    }
+
+    /// Counts one write of the slot and returns the new generation. The caller holds the write lock.
+    pub(super) fn bump() -> u64 {
+        let next = cells::slot() + 1;
+        cells::set_slot(next);
+        next
+    }
+
+    /// The generation the live manager descends from.
+    pub(super) fn seen() -> u64 {
+        cells::seen()
+    }
+
+    /// Sets the generation the live manager descends from and returns the previous one.
+    pub(super) fn adopt(generation: u64) -> u64 {
+        cells::set_seen(generation)
+    }
+}
+
+/// Records one write of the slot. The caller holds [`mls_bin_write_lock`].
+fn note_slot_written() {
+    let generation = slot_token::bump();
+    log::debug!("[MLS] mls.bin written - slot generation {generation}");
+}
+
+/// The slot's current generation, for a reader that holds [`mls_bin_write_lock`] and reads the file
+/// in the same hold: the pair (bytes, generation) is then consistent, which is what a load or a
+/// reload needs to record.
+pub(crate) fn slot_generation_held() -> u64 {
+    slot_token::current()
+}
+
+/// Declares that the live manager now descends from generation `generation` of the slot - the one a
+/// load, a reload or a write read or made UNDER THE SAME HOLD of [`mls_bin_write_lock`]. `why` is
+/// said once per change, never per tick.
+///
+/// A manager that adopts a generation it did NOT read would disarm the compare-and-swap, so the
+/// callers are the few places that read the bytes themselves: the sign-in's claimed read, the resume
+/// reload (installing the file, or grading it before the live state is persisted over it), and the
+/// foreground write that just made the new generation.
+pub(crate) fn foreground_adopts_slot_generation(generation: u64, why: &str) -> u64 {
+    let previous = slot_token::adopt(generation);
+    if previous != generation {
+        log::debug!(
+            "[MLS] the live manager now descends from mls.bin generation {generation} (was {previous}): {why}"
+        );
+    }
+    previous
+}
+
+/// The ERROR line owed when the live state is KEPT over a file that moved since the live manager last
+/// read it: `None` when the generation read is the one the manager already descended from (nothing
+/// unread), otherwise the sentence naming how many writes of another writer the persist will erase and
+/// the groups the live manager holds (prefixes, at most eight). Pure, so a test asserts the text.
+pub(crate) fn unread_writes_report(
+    previous: u64,
+    generation: u64,
+    why: &str,
+    groups: &[String],
+) -> Option<String> {
+    if previous == generation {
+        return None;
+    }
+    let count = generation.abs_diff(previous);
+    let mut shown: Vec<String> = groups
+        .iter()
+        .take(8)
+        .map(|g| g.chars().take(8).collect())
+        .collect();
+    if groups.len() > shown.len() {
+        shown.push(format!("+{} more", groups.len() - shown.len()));
+    }
+    Some(format!(
+        "[MLS] persisting the live state over {count} write(s) by another writer it never read ({why}); groups held {shown:?}. A same-epoch ratchet advance on both sides cannot be merged: what the other writer sent or decrypted since is erased, and a send re-issuing one of its generations is dropped by peers as secret reuse."
+    ))
+}
+
+/// [`foreground_adopts_slot_generation`] for the two places that KEEP THE LIVE STATE over a file they
+/// have just read and graded (an epoch regression, a live-ahead refusal): the informed overwrite is
+/// allowed, but when the file moved since the manager last read it ([`unread_writes_report`]) the
+/// persist erases another writer's work, so it is said at ERROR - the discriminator a debug line
+/// threw away. `groups` are the group ids the live manager holds. Returns the previous generation.
+pub(crate) fn foreground_adopts_over_unread_writes(
+    generation: u64,
+    why: &str,
+    groups: &[String],
+) -> u64 {
+    let previous = foreground_adopts_slot_generation(generation, why);
+    if let Some(line) = unread_writes_report(previous, generation, why, groups) {
+        log::error!("{line}");
+        #[cfg(test)]
+        LAST_UNREAD_REPORT.with(|c| *c.borrow_mut() = Some(line));
+    }
+    previous
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The last ERROR line [`foreground_adopts_over_unread_writes`] said on this test thread, so a
+    /// wiring test can assert that a call site reaches it (reverting the call to a plain adoption fails it).
+    static LAST_UNREAD_REPORT: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Takes (and clears) the line [`foreground_adopts_over_unread_writes`] last said on this thread.
+#[cfg(test)]
+pub(crate) fn take_unread_report_for_test() -> Option<String> {
+    LAST_UNREAD_REPORT.with(|c| c.borrow_mut().take())
+}
+
+/// Adopts the slot's CURRENT generation for the caller that wrote or read it in the hold it is in.
+pub(crate) fn foreground_adopts_current_slot(why: &str) {
+    foreground_adopts_slot_generation(slot_generation_held(), why);
+}
+
 /// Writes the MLS state to `{app_data_dir}/mls.bin` under the global lock, refreshing the
-/// foreground guard.
-pub(crate) fn write_mls_state_blob(app: &tauri::AppHandle, data: &[u8]) -> Result<(), String> {
+/// foreground guard - AS A COMPARE-AND-SWAP ([`write_foreground_checkpoint_held`]).
+pub(crate) fn write_mls_state_blob(
+    app: &tauri::AppHandle,
+    data: &[u8],
+) -> Result<(), SlotWriteError> {
     let data_dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
     std::fs::create_dir_all(&data_dir).map_err(|e| e.to_string())?;
     // A foreground write proves the foreground is alive: refresh the guard so background engines
@@ -1024,7 +1312,42 @@ pub(crate) fn write_mls_state_blob(app: &tauri::AppHandle, data: &[u8]) -> Resul
     let _guard = mls_bin_write_lock()
         .lock()
         .map_err(|_| "mls_bin write lock poisoned".to_string())?;
-    write_slot_mls_bin(&data_dir.join("mls.bin"), data)
+    write_foreground_checkpoint_held(&data_dir.join("mls.bin"), data)
+}
+
+/// The foreground checkpoint's write: REFUSED unless the file is still at the generation the live
+/// manager descends from ([`foreground_adopts_slot_generation`]). The caller holds
+/// [`mls_bin_write_lock`], the lock every writer of the slot takes, so the compare and the write are
+/// one step.
+///
+/// **WHY A COMPARE-AND-SWAP AND NOT THE GUARD'S DEADLINE.** The deadline and the in-flight counter
+/// keep a background engine OUT of the file while the page is active; they say nothing about the
+/// opposite order. After a refused resume reload (`EpochRegression`, `LiveAhead`) the live state
+/// is persisted, and a background engine's same-epoch ratchet advance in the file - a send or a decrypt
+/// inside an epoch the live manager does not hold - is erased by a blind write. `mls-core` exposes no
+/// per-group generation to compare, so the whole slot carries the token ([`slot_token`]).
+///
+/// **A REFUSAL WRITES NOTHING AND IS NEVER RETRIED AS IT STANDS.** It is a typed [`SlotWriteError::Stale`]:
+/// the checkpoint undoes its change and restores the ratchet flag (`checkpoint_live_manager_with_change`),
+/// and the app answers by RE-READING the file (the resume reload, which grades it against the live
+/// manager and adopts its generation). The same write sent again would be refused again.
+pub(crate) fn write_foreground_checkpoint_held(
+    slot: &std::path::Path,
+    data: &[u8],
+) -> Result<(), SlotWriteError> {
+    let seen = slot_token::seen();
+    let current = slot_token::current();
+    if seen != current {
+        let stale = StaleSlot { seen, current };
+        log::error!(
+            "[MLS] foreground checkpoint REFUSED (compare-and-swap): {stale}. A background engine or another writer replaced the file under the live manager; the state is re-read before anything is written over it."
+        );
+        return Err(SlotWriteError::Stale(stale));
+    }
+    write_slot_mls_bin(slot, data)?;
+    // The generation this very write made: the live manager wrote it, so it descends from it.
+    foreground_adopts_current_slot("a foreground checkpoint landed");
+    Ok(())
 }
 
 /// Fixtures shared by every test module that exercises the process-global locks above.
@@ -1575,7 +1898,7 @@ mod tests {
         );
 
         checkpoint_live_manager(&manager, &CKPT_KEY, |sealed| {
-            std::fs::write(&path, sealed).map_err(|e| e.to_string())
+            std::fs::write(&path, sealed).map_err(|e| SlotWriteError::from(e.to_string()))
         })
         .unwrap();
         let mut on_disk = mls_core::MlsManager::load_with_key(
@@ -1818,5 +2141,293 @@ mod tests {
             refused.starts_with(crate::state::MLS_MANAGER_ABSENT),
             "{refused}"
         );
+    }
+
+    // ---- the foreground checkpoint's compare-and-swap (WP: a write token the page and the engines both check) ----
+
+    /// A directory of the test's own, so no other test's slot is touched.
+    fn cas_dir(tag: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("canari-cas-{tag}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// The page's checkpoint write, as `write_mls_state_blob` runs it: under the write lock.
+    fn page_writes(slot: &std::path::Path, data: &[u8]) -> Result<(), SlotWriteError> {
+        let _guard = mls_bin_write_lock().lock().unwrap();
+        write_foreground_checkpoint_held(slot, data)
+    }
+
+    /// A background engine's write over what it loaded, the page being away.
+    fn engine_writes(
+        slot: &std::path::Path,
+        loaded: &[u8],
+        data: &[u8],
+    ) -> Result<(), BackgroundWriteRefused> {
+        background_write_mls_bin_if_unchanged(slot, &mls_bin_digest(loaded), data)
+    }
+
+    /// The page re-reads the file: the one gesture that lets its next write land.
+    fn page_rereads() {
+        let _guard = mls_bin_write_lock().lock().unwrap();
+        foreground_adopts_current_slot("test: the page re-read the file");
+    }
+
+    /// THE RACE THIS ENTRY EXISTS FOR, TWO WRITERS WITH INTERLEAVED GENERATIONS. The page loads the
+    /// slot, checkpoints, and goes to the background; an engine writes a same-epoch ratchet advance;
+    /// the page's NEXT checkpoint must not overwrite it. Fails without the compare-and-swap: the page's
+    /// older bytes land over the engine's.
+    #[test]
+    fn a_foreground_checkpoint_never_overwrites_what_an_engine_wrote_since_the_page_read_the_file()
+    {
+        let _s = serialise();
+        mark_foreground_inactive();
+        set_live_ahead_of_file(false, "test start");
+        let dir = cas_dir("interleaved");
+        let slot = dir.join("mls.bin");
+
+        write_slot_mls_bin(&slot, b"loaded at sign-in").unwrap();
+        page_rereads();
+        page_writes(&slot, b"page checkpoint 1").expect("the page owns the file it just read");
+        page_writes(&slot, b"page checkpoint 2").expect("and the one it wrote itself");
+
+        // The page leaves; an engine loads checkpoint 2 and advances a ratchet inside the epoch.
+        engine_writes(&slot, b"page checkpoint 2", b"engine advance 1").unwrap();
+
+        let refused = page_writes(&slot, b"page checkpoint 3 (older than the engine)")
+            .expect_err("the engine's write is a generation the page never read");
+        let SlotWriteError::Stale(stale) = refused else {
+            panic!("a refusal by the token is TYPED, never a failure: {refused:?}")
+        };
+        assert_eq!(
+            stale.current,
+            stale.seen + 1,
+            "one write the page never read"
+        );
+        assert_eq!(
+            std::fs::read(&slot).unwrap(),
+            b"engine advance 1",
+            "the refused write wrote NOTHING"
+        );
+
+        // Never retried as it stands: the same write is refused again until the file is re-read.
+        assert!(matches!(
+            page_writes(&slot, b"page checkpoint 3 (older than the engine)"),
+            Err(SlotWriteError::Stale(_))
+        ));
+        page_rereads();
+        page_writes(&slot, b"page checkpoint 4").expect("after the re-read the write lands");
+        assert_eq!(std::fs::read(&slot).unwrap(), b"page checkpoint 4");
+
+        // Interleaved again, in the other order: the engine's loaded digest is now stale, so ITS
+        // compare-and-swap refuses, and the page's own write still lands (the engine wrote nothing).
+        assert!(engine_writes(&slot, b"engine advance 1", b"engine advance 2").is_err());
+        page_writes(&slot, b"page checkpoint 5").expect("a refused engine moved no generation");
+
+        // Three engine writes the page never read are counted, not collapsed to one.
+        engine_writes(&slot, b"page checkpoint 5", b"e1").unwrap();
+        engine_writes(&slot, b"e1", b"e2").unwrap();
+        engine_writes(&slot, b"e2", b"e3").unwrap();
+        let Err(SlotWriteError::Stale(stale)) = page_writes(&slot, b"page 6") else {
+            panic!("refused")
+        };
+        assert_eq!(stale.current - stale.seen, 3);
+        assert_eq!(std::fs::read(&slot).unwrap(), b"e3");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// A LOAD RECORDS THE GENERATION IT READ: a write landing after the sign-in's read - before the
+    /// install, or at any time before the first checkpoint - refuses that checkpoint. Fails if the
+    /// claimed read does not adopt (the manager then descends from nothing and the first write is
+    /// either always refused or never).
+    #[test]
+    fn the_sign_in_reads_the_generation_it_descends_from() {
+        let _s = serialise();
+        forget_live_manager_for_test();
+        mark_foreground_inactive();
+        let dir = cas_dir("sign-in");
+        let slot = dir.join("mls.bin");
+        write_slot_mls_bin(&slot, b"state before the sign-in").unwrap();
+        write_slot_mls_bin(&slot, b"state at the sign-in").unwrap();
+
+        let claim = {
+            let _guard = mls_bin_write_lock().lock().unwrap();
+            claim_foreground_session_held()
+        };
+        let read = foreground_load_mls_bin_claimed(&slot, claim).unwrap();
+        assert_eq!(read.as_deref(), Some(&b"state at the sign-in"[..]));
+        page_writes(&slot, b"first checkpoint").expect("nothing moved since the read");
+
+        // A second sign-in's read, then a write the manager never saw.
+        let claim = {
+            let _guard = mls_bin_write_lock().lock().unwrap();
+            claim_foreground_session_held()
+        };
+        foreground_load_mls_bin_claimed(&slot, claim).unwrap();
+        {
+            let _guard = mls_bin_write_lock().lock().unwrap();
+            write_slot_mls_bin(&slot, b"written between the read and the install").unwrap();
+        }
+        assert!(matches!(
+            page_writes(&slot, b"first checkpoint of the manager"),
+            Err(SlotWriteError::Stale(_))
+        ));
+        forget_live_manager_for_test();
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// THE SUPPLIED-BYTES SIGN-IN ADOPTS THE CURRENT GENERATION, and that is its honest limit: the bytes
+    /// were read earlier by the caller, so a write between that read and this call is not seen. A write
+    /// AFTER it is, and refuses the first checkpoint. Fails if the supplied-state door adopts nothing
+    /// (the first checkpoint would then always be refused after a sign-in with supplied bytes).
+    #[test]
+    fn the_supplied_bytes_sign_in_adopts_the_current_generation() {
+        let _s = serialise();
+        forget_live_manager_for_test();
+        mark_foreground_inactive();
+        let dir = cas_dir("supplied");
+        let slot = dir.join("mls.bin");
+        write_slot_mls_bin(&slot, b"state the caller read").unwrap();
+        assert!(
+            matches!(
+                page_writes(&slot, b"before any claim"),
+                Err(SlotWriteError::Stale(_))
+            ),
+            "precondition: the manager descends from nothing of this slot"
+        );
+        let claim = {
+            let _guard = mls_bin_write_lock().lock().unwrap();
+            claim_foreground_session_held()
+        };
+        foreground_claims_supplied_state(claim).unwrap();
+        page_writes(&slot, b"first checkpoint").expect("adopted at the claim");
+        {
+            let _guard = mls_bin_write_lock().lock().unwrap();
+            write_slot_mls_bin(&slot, b"an engine write after the claim").unwrap();
+        }
+        assert!(matches!(
+            page_writes(&slot, b"second checkpoint"),
+            Err(SlotWriteError::Stale(_))
+        ));
+        forget_live_manager_for_test();
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// THE DISCRIMINATOR OF THE INFORMED OVERWRITE: keeping the live state over a file that moved since
+    /// the manager last read it is reported with how many writes it erases; keeping it over the
+    /// generation it already descends from is not. Fails if the report is dropped or always on.
+    #[test]
+    fn keeping_the_live_state_over_unread_writes_is_reported_with_their_count() {
+        let _s = serialise();
+        let groups = vec!["0123456789abcdef".to_string(), "g2".to_string()];
+        assert_eq!(unread_writes_report(4, 4, "why", &groups), None);
+        let line = unread_writes_report(4, 7, "the refused reload", &groups).expect("moved");
+        assert!(
+            line.contains("over 3 write(s) by another writer it never read"),
+            "{line}"
+        );
+        assert!(
+            line.contains("01234567") && !line.contains("89abcdef"),
+            "{line}"
+        );
+        assert!(line.contains("\"g2\""), "{line}");
+        let many: Vec<String> = (0..11).map(|i| format!("group-{i:03}")).collect();
+        let line = unread_writes_report(0, 1, "why", &many).unwrap();
+        assert!(line.contains("+3 more"), "{line}");
+
+        // Through the adoption itself: an engine write the page never read makes the previous
+        // generation differ from the one read; a second adoption of the same one does not.
+        forget_live_manager_for_test();
+        let dir = cas_dir("unread");
+        let slot = dir.join("mls.bin");
+        write_slot_mls_bin(&slot, b"loaded").unwrap();
+        page_rereads();
+        engine_writes(&slot, b"loaded", b"e1").unwrap();
+        engine_writes(&slot, b"e1", b"e2").unwrap();
+        let read = {
+            let _guard = mls_bin_write_lock().lock().unwrap();
+            slot_generation_held()
+        };
+        let previous = foreground_adopts_over_unread_writes(read, "test", &groups);
+        assert_eq!(read - previous, 2, "two writes the manager never read");
+        let again = foreground_adopts_over_unread_writes(read, "test", &groups);
+        assert_eq!(again, read, "already descended from it: nothing unread");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// THE WHOLE CHECKPOINT, NOT ONLY THE WRITE: a refused write is a typed `Stale` failure, the
+    /// change it carried is undone, the ratchet flag the export cleared is raised again (so a reload
+    /// refuses the older file and a background engine keeps out), nothing reached the file, and the
+    /// string the app reads leads with the code. Fails without the token (the write lands and there is
+    /// no failure to classify).
+    #[test]
+    fn a_refused_checkpoint_is_typed_undone_and_leaves_the_manager_ahead() {
+        let _s = serialise();
+        mark_foreground_inactive();
+        set_live_ahead_of_file(false, "test start");
+        let dir = cas_dir("typed");
+        let slot = dir.join("mls.bin");
+        write_slot_mls_bin(&slot, b"loaded").unwrap();
+        page_rereads();
+        engine_writes(&slot, b"loaded", b"engine advance").unwrap();
+
+        let (mut alice, bob, gid) = joined_pair("cas-typed");
+        let frame = alice.send_message(&gid, b"spent here").unwrap();
+        let mut bob = bob;
+        bob.process_incoming_message(&gid, &frame).unwrap();
+        assert!(bob.has_unsaved_ratchet_advance(), "precondition");
+        let manager = Mutex::new(Some(bob));
+        let undone = std::cell::Cell::new(false);
+
+        let failed = checkpoint_live_manager_with_change(
+            &manager,
+            &CKPT_KEY,
+            |_| Ok::<(), String>(()),
+            |_, ()| undone.set(true),
+            |sealed| page_writes(&slot, sealed),
+        );
+        let Err(CheckpointFailure::Stale(stale)) = failed else {
+            panic!("a refusal by the token is its own failure kind: {failed:?}")
+        };
+        assert_eq!(stale.current, stale.seen + 1);
+        assert!(
+            undone.get(),
+            "the change is undone as for any unwritten checkpoint"
+        );
+        assert!(
+            manager
+                .lock()
+                .unwrap()
+                .as_ref()
+                .unwrap()
+                .has_unsaved_ratchet_advance(),
+            "the export cleared the flag for a file that never received it: raised again"
+        );
+        assert!(
+            live_manager_ahead_of_file(),
+            "background writers keep out too"
+        );
+        assert_eq!(std::fs::read(&slot).unwrap(), b"engine advance");
+
+        // The string form the app reads: the code first.
+        let refused =
+            checkpoint_live_manager(&manager, &CKPT_KEY, |sealed| page_writes(&slot, sealed))
+                .unwrap_err();
+        assert!(
+            refused.starts_with(&format!("{}:", crate::state::MLS_STATE_STALE)),
+            "{refused}"
+        );
+        // And a failure that is NOT the token keeps its own kind.
+        page_rereads();
+        let failed = checkpoint_live_manager_with_change(
+            &manager,
+            &CKPT_KEY,
+            |_| Ok::<(), String>(()),
+            |_, ()| {},
+            |_| Err(SlotWriteError::Failed("disk full".into())),
+        );
+        assert!(matches!(failed, Err(CheckpointFailure::NotWritten(_))));
+        set_live_ahead_of_file(false, "test end");
+        std::fs::remove_dir_all(&dir).ok();
     }
 }
