@@ -148,6 +148,9 @@ export function toConversationMeta(
     // the row holds", never as 0: the store migration wrote it, and only it.
     ...(typeof convo.localReadSeed === 'number' ? { localReadSeed: convo.localReadSeed } : {}),
     imageMediaId: convo.imageMediaId ?? null,
+    // The picture's key material and date are written with its id, so a restart still opens it.
+    ...(convo.imageRef ? { imageRef: convo.imageRef } : {}),
+    ...(convo.imageAt !== undefined ? { imageAt: convo.imageAt } : {}),
     awaitingAdmission: convo.awaitingAdmission === true,
     ...(convo.neutralPlaceholder === true ? { neutralPlaceholder: true as const } : {}),
     // "Mes notes" says what it is on its row: nothing else there could (no peer, no name).
@@ -847,6 +850,10 @@ export interface ConversationRowSpec {
   nameSync?: Conversation['nameSync'];
   /** See {@link Conversation.localReadSeed}; only a number is carried, absent keeps `existing`'s. */
   localReadSeed?: Conversation['localReadSeed'];
+  /** See {@link Conversation.imageRef}; read only beside `imageAt` or an unchanged `imageMediaId`. */
+  imageRef?: Conversation['imageRef'];
+  /** See {@link Conversation.imageAt}; a spec carrying it dates the picture it names. */
+  imageAt?: Conversation['imageAt'];
   /** See {@link Conversation.awaitingAdmission}; absent keeps what `existing` holds. */
   awaitingAdmission?: Conversation['awaitingAdmission'];
   /** See {@link Conversation.neutralPlaceholder}; `false` CLEARS it, absent keeps what `existing` holds. */
@@ -884,7 +891,25 @@ export function buildConversationRow(spec: ConversationRowSpec): Conversation {
   const conversationType = isChannel ? 'channel' : (identity.conversationType ?? 'group');
   // `??` WOULD BE WRONG HERE. `imageMediaId: null` is a site SAYING this conversation has no
   // avatar, and `null ?? existing` silently restores the one it was replacing.
-  const imageMediaId = spec.imageMediaId !== undefined ? spec.imageMediaId : existing?.imageMediaId;
+  // A DATED PICTURE IS NOT A SITE'S TO REPLACE, as a dated name is not: once an MLS frame stated this
+  // group's picture, only a later statement changes it (`groupImage.ts`). A site rebuilding the row
+  // from the server's list carries an undated id (null for an encrypted picture), which it beats by
+  // definition - so the id, key material and date are kept TOGETHER from `existing`.
+  const keepsDatedImage =
+    conversationType === 'group' && spec.imageAt === undefined && existing?.imageAt !== undefined;
+  const imageMediaId = keepsDatedImage
+    ? existing?.imageMediaId
+    : spec.imageMediaId !== undefined
+      ? spec.imageMediaId
+      : existing?.imageMediaId;
+  const sameImage = (imageMediaId ?? null) === (existing?.imageMediaId ?? null);
+  const imageRef = keepsDatedImage
+    ? existing?.imageRef
+    : (spec.imageRef ?? (sameImage ? existing?.imageRef : undefined));
+  const imageAt =
+    conversationType === 'group'
+      ? (spec.imageAt ?? (keepsDatedImage || sameImage ? existing?.imageAt : undefined))
+      : undefined;
   const lastMessageAt = spec.lastMessageAt ?? existing?.lastMessageAt;
   const serverLastMessageAt = spec.serverLastMessageAt ?? existing?.serverLastMessageAt;
   const hasRealMessage = spec.hasRealMessage ?? existing?.hasRealMessage;
@@ -927,6 +952,8 @@ export function buildConversationRow(spec: ConversationRowSpec): Conversation {
     conversationType,
     ...(directPeerId ? { directPeerId } : {}),
     ...(imageMediaId !== undefined ? { imageMediaId } : {}),
+    ...(imageRef ? { imageRef } : {}),
+    ...(imageAt !== undefined ? { imageAt } : {}),
     ...(lastMessageAt !== undefined ? { lastMessageAt } : {}),
     ...(serverLastMessageAt !== undefined ? { serverLastMessageAt } : {}),
     ...(hasRealMessage !== undefined ? { hasRealMessage } : {}),
@@ -1625,7 +1652,10 @@ export interface LoadConversationsContext {
 export function restoredConversationRow(
   meta: ConversationMeta,
   userId: string,
-  prev?: Pick<Conversation, 'name' | 'imageMediaId' | 'conversationType' | 'directPeerId'>
+  prev?: Pick<
+    Conversation,
+    'name' | 'imageMediaId' | 'imageRef' | 'imageAt' | 'conversationType' | 'directPeerId'
+  >
 ): Conversation {
   // "MES NOTES" IS READ FROM ITS ROW, NEVER FROM ITS NAME: it has none, and a legacy 1:1 with a
   // malformed self-only name would parse the same way.
@@ -1668,7 +1698,15 @@ export function restoredConversationRow(
       displayName: resolvedName,
       directPeerId: prev?.directPeerId ?? identity.directPeerId,
     },
-    imageMediaId: prev?.imageMediaId ?? meta.imageMediaId ?? null,
+    // The id, its key material and its date come from ONE side: the live row when it holds a picture
+    // (it may be newer than the store's), the stored row otherwise.
+    ...(prev?.imageMediaId
+      ? { imageMediaId: prev.imageMediaId, imageRef: prev.imageRef, imageAt: prev.imageAt }
+      : {
+          imageMediaId: meta.imageMediaId ?? null,
+          imageRef: meta.imageRef,
+          imageAt: meta.imageAt,
+        }),
     // Seed from DB so the sidebar can sort before messages are loaded.
     lastMessageAt: meta.updatedAt,
     // The conversation-level state, restored from the row it was written to. This seed is the
@@ -1804,12 +1842,17 @@ export async function loadExistingConversations(ctx: LoadConversationsContext) {
   // not stored in ConversationMeta and would otherwise flash away on every login.
   const snapshot = new SvelteMap<
     string,
-    Pick<Conversation, 'name' | 'imageMediaId' | 'conversationType' | 'directPeerId'>
+    Pick<
+      Conversation,
+      'name' | 'imageMediaId' | 'imageRef' | 'imageAt' | 'conversationType' | 'directPeerId'
+    >
   >();
   for (const [key, conv] of ctx.conversations.entries()) {
     snapshot.set(key, {
       name: conv.name,
       imageMediaId: conv.imageMediaId,
+      imageRef: conv.imageRef,
+      imageAt: conv.imageAt,
       conversationType: conv.conversationType,
       directPeerId: conv.directPeerId,
     });

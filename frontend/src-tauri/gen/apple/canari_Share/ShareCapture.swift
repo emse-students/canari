@@ -85,6 +85,7 @@ final class ShareCapture {
     static let rootPrefixes: [(String, RootHolding, RootAtSignOut)] = [
         ("avatar_", .mirror, .kept),
         ("assologo_", .mirror, .kept),
+        ("sealedgroup_", .mirror, .removed),
     ]
     /// The store's one quarantine generation - Rust's `SUPERSEDED_DIR`.
     static let supersededDirName = ".superseded"

@@ -3,6 +3,14 @@ import { galleryCommand } from '$lib/services/galleryCommands';
 import { isAndroidTauriRuntime } from '$lib/utils/appVersion';
 import { Log } from '$lib/utils/Log';
 import type { Conversation } from '$lib/types';
+import { mediaUrl } from '$lib/utils/apiUrl';
+import { toBase64 } from '$lib/utils/hex';
+import {
+  acquireDecryptedMediaBlobUrl,
+  releaseDecryptedMediaBlobUrl,
+} from '$lib/utils/mediaBlobCache';
+import { mediaRefOfGroupImage } from '$lib/utils/chat/groupImageRefs.svelte';
+import type { GroupImageRef } from '$lib/utils/chat/groupImage';
 
 /**
  * The picture of each group, stated to the native notification path (2026-12-15).
@@ -31,6 +39,56 @@ export function heldGroupPictures(
     pictures[id] = media;
   }
   return pictures;
+}
+
+/**
+ * The key material of each ENCRYPTED group picture, by media id (owner, 2026-12-30). The server
+ * serves such a picture to nobody, so the notification path cannot fetch it: the page, which holds
+ * the key, decrypts it and hands the native side the bytes ({@link cacheSealedGroupPictures}).
+ */
+export function sealedGroupPictures(
+  conversations: Iterable<[string, Conversation]>
+): Record<string, GroupImageRef> {
+  const sealed: Record<string, GroupImageRef> = {};
+  for (const [, row] of conversations) {
+    if ((row.conversationType ?? 'group') !== 'group') continue;
+    const media = row.imageMediaId?.trim();
+    if (!media || !MEDIA_ID.test(media) || !row.imageRef) continue;
+    sealed[media] = row.imageRef;
+  }
+  return sealed;
+}
+
+/** Media ids whose decrypted bytes this process already handed to native (restated each launch). */
+const cachedSealed = new Set<string>();
+
+/**
+ * Decrypts each encrypted group picture the native cache was not handed yet, and hands it the
+ * bytes - BEFORE the group -> media id statement, so the first push after it finds the picture.
+ * One picture failing is logged and left for the next change; it never stops the others. Android
+ * only (iOS draws no group image in its notifications).
+ */
+export async function cacheSealedGroupPictures(
+  sealed: Record<string, GroupImageRef>
+): Promise<void> {
+  if (!isAndroidTauriRuntime()) return;
+  for (const [mediaId, ref] of Object.entries(sealed)) {
+    if (cachedSealed.has(mediaId)) continue;
+    const mediaRef = mediaRefOfGroupImage(mediaId, ref);
+    let held = false;
+    try {
+      const url = await acquireDecryptedMediaBlobUrl(mediaRef, mediaUrl(), undefined, 'background');
+      held = true;
+      const bytes = new Uint8Array(await (await fetch(url)).arrayBuffer());
+      await invoke(galleryCommand('cacheGroupPicture'), { mediaId, data: toBase64(bytes) });
+      cachedSealed.add(mediaId);
+      Log.d('GroupPictures', `handed an encrypted group picture to native (${bytes.length} bytes)`);
+    } catch (err) {
+      console.error('[group-pictures] an encrypted picture was not handed to native', err);
+    } finally {
+      if (held) releaseDecryptedMediaBlobUrl(mediaRef);
+    }
+  }
 }
 
 /** The signature last stated, or null when the native side holds nothing known. */
@@ -80,6 +138,7 @@ export function publishGroupPictures(pictures: Record<string, string>): Promise<
 export function forgetStatedGroupPictures(): void {
   generation++;
   lastStated = null;
+  cachedSealed.clear();
   Log.d('GroupPictures', 'statement state reset after the erase');
 }
 
@@ -87,5 +146,6 @@ export function forgetStatedGroupPictures(): void {
 export function resetGroupPicturesStateForTests(): void {
   lastStated = null;
   generation = 0;
+  cachedSealed.clear();
   chain = Promise.resolve();
 }

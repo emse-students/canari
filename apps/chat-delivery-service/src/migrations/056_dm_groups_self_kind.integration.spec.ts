@@ -92,6 +92,8 @@ const PRE_056_TABLE = `
     id uuid PRIMARY KEY,
     name varchar NULL,
     "imageMediaId" varchar(255) NULL,
+    "imageSealed" boolean NOT NULL DEFAULT false,
+    "imageAt" bigint NULL,
     "createdBy" varchar(255) NULL,
     "isGroup" boolean NOT NULL DEFAULT false,
     "distributionWorkspaceId" uuid NULL,

@@ -5149,6 +5149,7 @@
   "community_join_btn": "Join the community",
   "group_join_page_title": "Join a group",
   "group_rename_failed": "The group could not be renamed. Try again.",
+  "group_image_failed": "The group photo could not be changed. Try again.",
   "group_rename_failed_clock": "The group could not be renamed: this device's clock looks wrong. Check the date and time, then try again.",
   "group_rename_pending": "The new name is on its way: the connection did not confirm it, it will be sent again at the next connection.",
   "group_join_error_fallback": "Failed to join the group",

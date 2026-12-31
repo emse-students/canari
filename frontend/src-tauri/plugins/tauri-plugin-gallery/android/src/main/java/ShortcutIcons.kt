@@ -78,6 +78,19 @@ object ShortcutIcons {
         fun fetch(context: Context, avatar: Avatar): Bitmap?
 
         /**
+         * Writes [bytes], an already DECRYPTED picture the page holds the key of, under its own name
+         * (never the public cache's: a sign-out removes it). Local file work only. False when not written.
+         */
+        fun store(context: Context, avatar: Avatar, bytes: ByteArray): Boolean
+
+        /**
+         * Deletes the decrypted copy of [avatar] ([store]): the picture it was kept for was replaced,
+         * removed or left, and bytes in clear stay on the phone no longer than they are shown. Local
+         * file work only; absent is fine.
+         */
+        fun discardSealed(context: Context, avatar: Avatar)
+
+        /**
          * The circular initials disc of [label], at the size of a fetched picture so the two sit
          * alike on the adaptive canvas - the disc every notification falls back to.
          */

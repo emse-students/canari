@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { SealedGroupPicture } from '$lib/utils/chat/groupActions';
   import { leavesPath } from '$lib/navigation/leavesPath';
   import Input from '$lib/components/ui/Input.svelte';
   import Button from '$lib/components/ui/Button.svelte';
@@ -221,7 +222,7 @@
     /** Callback to rename the group conversation. */
     onGroupRename?: (name: string) => void;
     /** Callback to set the group avatar (uploaded media-service id). */
-    onGroupSetImage?: (mediaId: string) => void;
+    onGroupSetImage?: (picture: SealedGroupPicture) => void;
     /** Callback to delete the group conversation. */
     onGroupDelete?: () => void;
     /** Deletes "Mes notes" after a confirmation (its header's one action besides search and media). */

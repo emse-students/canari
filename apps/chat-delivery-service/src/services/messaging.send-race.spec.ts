@@ -3,7 +3,8 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { BadRequestException, GoneException, ServiceUnavailableException } from '@nestjs/common';
 import { getRepositoryToken } from '@nestjs/typeorm';
-import { MessagingService, NOTE_LAST_MESSAGE_SQL } from './messaging.service';
+import { MessagingService, NAMED_SEND_GATE, NOTE_LAST_MESSAGE_SQL } from './messaging.service';
+import { NAMED_SEND_MAX_CONCURRENT, NAMED_SEND_QUEUE_TIMEOUT_MS } from '../utils/db-pool';
 import { QueuedMessage } from '../entities/queued-message.entity';
 import { QueuedPayload } from '../entities/queued-payload.entity';
 import { GroupMember } from '../entities/group-member.entity';
@@ -635,6 +636,58 @@ describe('MessagingService - a send cannot outlive its group', () => {
         service as unknown as { deliverQueuedFrame: () => Promise<boolean> },
         'deliverQueuedFrame'
       );
+
+    // THE GATE'S WIRING (third review): a named send holds a lock connection and needs a second, so
+    // at most a third of the pool's worth run at once; the others wait, then get 503 send_busy.
+    describe('the places for named sends', () => {
+      afterEach(() => {
+        jest.useRealTimers();
+      });
+
+      it('with every place taken, a named send waits then is refused 503 send_busy, and takes none', async () => {
+        const held: Array<() => void> = [];
+        for (let i = 0; i < NAMED_SEND_MAX_CONCURRENT; i++)
+          held.push(await NAMED_SEND_GATE.enter());
+        jest.useFakeTimers();
+        const refused = sendId(MSG).then(
+          () => null,
+          (e: unknown) => e
+        );
+        await jest.advanceTimersByTimeAsync(NAMED_SEND_QUEUE_TIMEOUT_MS + 1);
+        const err = await refused;
+        expect(err).toBeInstanceOf(ServiceUnavailableException);
+        expect((err as ServiceUnavailableException).getResponse()).toEqual(
+          expect.objectContaining({ error: 'send_busy' })
+        );
+        expect(warnings.find((w) => w.includes('SEND_BUSY'))).toContain(GROUP);
+        expect(committed).toEqual([]);
+        expect(NAMED_SEND_GATE.inUse).toBe(NAMED_SEND_MAX_CONCURRENT);
+        held.forEach((leave) => leave());
+        expect(NAMED_SEND_GATE.inUse).toBe(0);
+      });
+
+      it('a send that waited for a place runs once one is freed', async () => {
+        const held: Array<() => void> = [];
+        for (let i = 0; i < NAMED_SEND_MAX_CONCURRENT; i++)
+          held.push(await NAMED_SEND_GATE.enter());
+        const waiting = sendId(MSG);
+        held.pop()!();
+        await expect(waiting).resolves.toMatchObject({ status: 'processed' });
+        held.forEach((leave) => leave());
+        expect(NAMED_SEND_GATE.inUse).toBe(0);
+      });
+
+      it('the place is given back when the send THROWS', async () => {
+        groups[GROUP] = { id: GROUP, deletedAt: new Date('2026-11-13T09:00:00.000Z') };
+        await expect(sendId(MSG)).rejects.toBeInstanceOf(GoneException);
+        expect(NAMED_SEND_GATE.inUse).toBe(0);
+      });
+
+      it('and when it succeeds', async () => {
+        await sendId(MSG);
+        expect(NAMED_SEND_GATE.inUse).toBe(0);
+      });
+    });
 
     it('queues, appends and delivers the first send once', async () => {
       const deliver = deliveries();

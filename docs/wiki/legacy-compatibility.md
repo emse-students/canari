@@ -143,6 +143,10 @@ measured backfill.
 | The `X-Canari-Client-Version` floor of `/api/lives`, the `join-ask-1` gate, the send ledger's no-epoch parse, the plaintext native cache reader, the device-notice marker, the `klipy_cid` drop | floor (older state on a device) | **KEPT**: they touch MLS state, native code, the lives rig or data at rest on a device, which a floor does not retire; each stays regardless, as the `1.6.6` pass already ruled |
 | A group invite link with no name in its fragment, the carte directory line with no roster, a `notepad` row, live segments, the historical Lydia account, the old-format salon rows | step 3 of sealed names, a roster backfill, a drain count, rows | **KEPT**: conditions beyond the floor, or a shape at rest |
 
+### A group picture set by a client older than the sealed pictures stays public (2026-12-30, removal at the floor carrying the reader)
+
+A group picture is encrypted from `1.12.6` ([sealed group pictures](protocols/sealed-group-pictures.md)); floor `1.12.4` cannot open one, so a picture it set (`imageSealed` false) stays public and its write is accepted. That legacy PATCH (no `frame`) is stamped now and, by the list's `imageAt`, replaces new devices' dated pictures through discovery. **Removal:** once `minClientVersion` passes the release carrying the reader, delete the public setter branch (`setGroupImage` without `sealed`), then drop `imageSealed` once no public picture remains.
+
 ### An older social service strips the offline event id (2026-12-30)
 
 **Shim:** during a rolling deploy an older social service drops the client-minted `id` of an offline event create, so a resend after a lost reply can make a second event ([event-offline-create](event-offline-create.md)).

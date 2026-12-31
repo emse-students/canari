@@ -64,13 +64,16 @@ import { testServiceEnvironment } from '$lib/mls-client/mlsServiceEnvironment.te
 abstract class SendSeamHarness extends BaseMlsService {
   /** Everything the seam did, in the order it did it - the assertion subject. */
   readonly trace: string[] = [];
+  /** The arguments of every post the seam made, to pin what it hands the delivery API. */
+  readonly posts: unknown[][] = [];
   encryptCalls = 0;
 
   constructor() {
     super('web', testServiceEnvironment());
     // The seam posts through the delivery API; stub just the one method it reaches.
     (this as unknown as { delivery: unknown }).delivery = {
-      postApplicationMessage: async () => {
+      postApplicationMessage: async (...args: unknown[]) => {
+        this.posts.push(args);
         this.trace.push('post');
         ledgerTrace.push('post');
       },
@@ -182,6 +185,24 @@ describe('BaseMlsService.sendMessage - the one seam every send passes through', 
     const svc = new FakeMlsService();
     await svc.sendMessage('g1', new Uint8Array([9]));
     expect(ledgerTrace).toEqual(['ledger', 'post']);
+  });
+
+  // THE ID THE SERVER KEEPS ITS RECEIPT BY: it went missing once (`_messageId`, never read), so no
+  // receipt was ever written and every sealed group picture statement was refused. It must reach
+  // the post as the FOURTH argument, through `emitFrame`.
+  it('hands the caller messageId to the post as its fourth argument', async () => {
+    const svc = new FakeMlsService();
+    await svc.sendMessage('g1', new Uint8Array([9]), 'frame-1', DELIVERY.transport);
+    expect(svc.posts).toHaveLength(1);
+    expect(svc.posts[0][0]).toBe('g1');
+    expect(svc.posts[0][2]).toBe(DELIVERY.transport);
+    expect(svc.posts[0][3]).toBe('frame-1');
+  });
+
+  it('names nothing when the caller gave no id', async () => {
+    const svc = new FakeMlsService();
+    await svc.sendMessage('g1', new Uint8Array([9]));
+    expect(svc.posts[0][3]).toBeUndefined();
   });
 
   it('defaults to the visible delivery when a caller passes none', async () => {
