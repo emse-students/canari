@@ -120,6 +120,9 @@ describe('the gateway socket across a device identity rotation', () => {
   beforeEach(() => {
     FakeSocket.all = [];
     vi.stubGlobal('WebSocket', FakeSocket);
+    // The presence poll that a watched user and a detached push start is a network call of its own:
+    // answered 503 (no usable answer, the map stays), never sent for real.
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(null, { status: 503 })));
     localStorage.clear();
     sessionStorage.clear();
     getToken.mockReset().mockResolvedValue('fresh-token');
