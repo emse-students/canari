@@ -10002,6 +10002,8 @@
     }
   ],
   "admin_usage_accounts_active_30d": "Active in the last 30 days",
+  "admin_usage_accounts_active_estimate_note": "An estimate, within about 1%, including accounts deleted during the period.",
+  "admin_usage_people_estimate_hint": "These people counts are estimates (a range of about two standard errors): the count never keeps who.",
   "admin_status_services_heading": "Services",
   "admin_status_service_core": "Accounts and sign-in",
   "admin_status_service_social": "Social",

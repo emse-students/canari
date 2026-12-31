@@ -10002,6 +10002,8 @@
     }
   ],
   "admin_usage_accounts_active_30d": "Actifs ces 30 derniers jours",
+  "admin_usage_accounts_active_estimate_note": "Estimation à environ 1 % près, comptes supprimés pendant la période compris.",
+  "admin_usage_people_estimate_hint": "Ces nombres de personnes sont des estimations (fourchette à environ 2 écarts types) : le comptage ne retient jamais qui.",
   "admin_status_services_heading": "Services",
   "admin_status_service_core": "Comptes et connexion",
   "admin_status_service_social": "Social",

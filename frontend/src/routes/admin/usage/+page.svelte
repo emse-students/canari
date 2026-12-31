@@ -21,6 +21,7 @@
     hourMapMax,
     headline,
     peopleSeries,
+    formatHllRange,
     versionsOf,
     USAGE_RANGES,
     type UsagePeriod,
@@ -212,9 +213,14 @@
           {loading
             ? m.common_loading_label()
             : view?.active30d
-              ? view.active30d.people
+              ? formatHllRange(view.active30d.people)
               : notMeasured}
         </p>
+        {#if view?.active30d}
+          <p class="text-text-muted mt-1 text-xs" data-testid="usage-accounts-active-note">
+            {m.admin_usage_accounts_active_estimate_note()}
+          </p>
+        {/if}
       </div>
     </div>
     <h3 class="text-text-main mt-5 mb-1 text-sm font-semibold">
@@ -289,7 +295,7 @@
             class="text-text-main mt-1 text-4xl font-semibold tabular-nums"
             data-testid="usage-people-{tile.id}"
           >
-            {tile.period?.people.all ?? 0}
+            {formatHllRange(tile.period?.people.all ?? 0)}
           </p>
           <p
             class="text-text-muted border-cn-border mt-3 border-t pt-2 text-sm tabular-nums"
@@ -307,6 +313,9 @@
       })}
     </p>
     <p class="text-text-muted mt-1 text-xs">{m.admin_usage_headline_hint()}</p>
+    <p class="text-text-muted mt-1 text-xs" data-testid="usage-people-estimate">
+      {m.admin_usage_people_estimate_hint()}
+    </p>
   </section>
 
   <!-- People per day: one series, so the title names it and no legend is drawn -->
@@ -432,7 +441,7 @@
           >
             <span class="text-text-main font-mono">{v.version}</span>
             <span class="text-text-muted tabular-nums">
-              {m.admin_usage_people_count({ count: v.people })}
+              {formatHllRange(v.people)}
             </span>
           </li>
         {/each}
@@ -531,7 +540,7 @@
           >
             <span class="text-text-main">{monthFmt.format(asDate(mo.start))}</span>
             <span class="text-text-muted tabular-nums">
-              {m.admin_usage_people_count({ count: mo.people.all })}
+              {formatHllRange(mo.people.all)}
             </span>
           </li>
         {/each}

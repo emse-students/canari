@@ -134,7 +134,7 @@ it('shows the distinct people of today, this week and this month, and asks socia
   );
   expect(target.querySelector('[data-testid="usage-people-week"]')?.textContent?.trim()).toBe('5');
   expect(target.querySelector('[data-testid="usage-people-month"]')?.textContent?.trim()).toBe(
-    '42'
+    '41 - 43'
   );
   expect(apiFetch).toHaveBeenCalledWith('https://social.test/api/admin/usage');
   expect(target.querySelectorAll('[data-testid="usage-day-bar"]')).toHaveLength(2);
@@ -326,9 +326,11 @@ it('draws the account total, the people active in the last 30 days and the month
   );
   await vi.waitFor(() =>
     expect(target.querySelector('[data-testid="usage-accounts-active"]')?.textContent?.trim()).toBe(
-      '57'
+      '56 - 58'
     )
   );
+  expect(target.querySelector('[data-testid="usage-accounts-active-note"]')).not.toBeNull();
+  expect(target.querySelector('[data-testid="usage-people-estimate"]')).not.toBeNull();
   expect(apiFetch).toHaveBeenCalledWith('https://core.test/api/users/admin/account-totals');
   expect(target.querySelectorAll('[data-testid="bar-chart-columns"] > div')).toHaveLength(1);
 });
@@ -407,7 +409,7 @@ it('does not say "not measured" for the active people while the usage figures ar
   const active = () => target.querySelector('[data-testid="usage-accounts-active"]')!.textContent!;
   expect(active()).not.toMatch(/non mesur|not measured/);
   release();
-  await vi.waitFor(() => expect(active().trim()).toBe('57'));
+  await vi.waitFor(() => expect(active().trim()).toBe('56 - 58'));
 });
 
 it('says "not measured" for the 30-day figure when the server sent none, never a zero', async () => {

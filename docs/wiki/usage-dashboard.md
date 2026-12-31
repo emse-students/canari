@@ -262,3 +262,7 @@ a full one would mislead. Live connected devices stay on `/admin/status`: a diff
 - `frontend/src/routes/admin/usage/page.svelte.test.ts` (the tiles from the server's figures, no
   identifier drawn, a failed read is an error and never a zero, a reader who is not a platform admin
   is sent back without a request); `adminSections.test.ts` (the page is listed for global admins only).
+
+### Every people figure is a range (2026-12-31)
+
+All `people` figures (today, week, month, versions, the 30-day union) are HyperLogLog counts: no id is stored (register C31), so none is exact (standard error 0.81%). The page shows `round(N*0.9838)` - `round(N*1.0162)` (about two standard errors, `hllRange` in `lib/admin/usageDashboard.ts`), a single number when the bounds meet (small N). The range is NOT capped at "Comptes existants": the 30-day union also counts accounts deleted inside the window, so it can legitimately exceed the exact total (owner read 665 existing next to 670 active as a bug). A muted line says so.
