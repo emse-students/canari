@@ -15,10 +15,11 @@ vi.mock('@tauri-apps/api/core', async () => ({
 }));
 vi.mock('@tauri-apps/plugin-http', () => ({ fetch: vi.fn() }));
 vi.mock('@tauri-apps/plugin-websocket', () => ({ default: { connect: vi.fn() } }));
-// The ticket mint is a network call of its own (`socketTicket.test.ts`): none minted here, so the open
-// carries the token as it always did.
+// The ticket mint is a network call of its own (`socketTicket.test.ts`): a ticket is minted for the device
+// the service holds, so the open carries a ticket.
 const mintTicketFor = vi.hoisted(() => vi.fn());
-vi.mock('$lib/mls-client/socketTicket', () => ({
+vi.mock('$lib/mls-client/socketTicket', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   mintSocketTicketFor: (...args: unknown[]) => mintTicketFor(...args),
 }));
 vi.mock('$lib/stores/auth', async (importOriginal) => ({
@@ -77,7 +78,10 @@ describe('TauriMlsService - the native socket across a rotation and a pause', ()
   beforeEach(() => {
     NativeWebSocket.connect.mockReset();
     getToken.mockReset().mockResolvedValue('fresh-token');
-    mintTicketFor.mockReset().mockResolvedValue(undefined);
+    mintTicketFor.mockReset().mockImplementation(async (mls: { getDeviceId(): string }) => ({
+      ticket: 'tkt-fresh',
+      deviceId: mls.getDeviceId(),
+    }));
     localStorage.clear();
     vi.spyOn(console, 'log').mockImplementation(() => {});
     vi.spyOn(console, 'warn').mockImplementation(() => {});

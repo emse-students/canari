@@ -48,9 +48,9 @@ new mint, never a replay. The mail relay shares the gateway's `redeem`, so it ha
 The caller that fetches the access token (`initializeConnection`, and the reopen a device-identity
 rotation asks for) mints right after, pairs the ticket with the device it was minted for, and hands it to
 `connect`. The open sends the ticket INSTEAD of the token when it still fits the device (a rotation between
-the mint and the open drops it, with a warning). **The ticket is sent whenever a mint succeeds; the query
-token only when the mint failed - and since 2026-12-31 every server REFUSES that token (401, one WARN), so a failed mint
-ends in a retry with a fresh mint, never in a socket** (a status, a transport error, a body with no ticket: one WARN, then the open
+the mint and the open drops it, with a warning). **The ticket is sent whenever a mint succeeds; a failed mint
+throws a typed `SocketTicketMintError` (one ERROR) and opens NO socket - since 2026-12-31 every server REFUSES a `?token=`
+(401, one WARN), so the caller's own reconnect path retries the mint** (a status, a transport error, a body with no ticket: one WARN, then the open
 uses `?token=` as before; never a sign-out). There is NO retry with the token after the gateway refuses a
 ticket: a fall-through would make the ticket a second door and hide a broken mint. Two consequences, accepted:
 
@@ -79,11 +79,15 @@ line on both sides.
 ## The `?token=` refusal (2026-12-31)
 
 `choose_credential` of the gateway (`/api/ws`, `/api/mail/relay`) and of call-service (`/api/call`) takes a ticket, then the
-cookie, and nothing else: a `?token=` alone is no credential, so the upgrade answers 401 `Missing auth token` and logs one
-WARN. `socketCredentialsOf` (core-service) no longer reads `token`, since no socket would honour it. The sockets'
+cookie, and nothing else: a `?token=` alone is no credential, so the upgrade answers 401 and logs one WARN. **One exception,
+on `/api/ws` only: a CanaQuiz GUEST pass** (receive-only, a derived key, no account; a guest has no cookie and no ticket
+mint) still opens from `?token=`; an account's access token there is refused like the others. The guest pass is in the
+request line of the sockets' error log, a receive-only game credential the error log may now hold. `socketCredentialsOf` (core-service) no longer reads `token`, since no socket would honour it. The sockets'
 nginx locations carry no `error_log` of their own any more: their query holds a 30 s single-use ticket only (the
-calendar feed and the auth subrequest keep `crit`). The client's fall back to `?token=` on a failed mint is dead code
-that only produces the 401 above (removal listed in the backlog).
+calendar feed and the auth subrequest keep `crit`). The client no longer falls back to `?token=` on a failed mint
+(`socketTicket.ts`: `SocketTicketMintError`, reasons `status`, `no-ticket`, `transport`, `stale-device`): the chat socket, the
+mail relay and the call socket open nothing, and the existing reconnect, mail ladder and call resume retry the mint. A ticket
+minted for a device a rotation has since replaced is the same typed failure.
 
 ## Never logged
 
@@ -124,6 +128,5 @@ attempt's own deadline and never extends it. The ES256 wire shape is pinned by
 
 ## What is not built yet
 
-The client still falls back to `?token=` on a failed mint (the sites listed in the
-[backlog](../backlog.d/auth-refresh-sign-out-and-sessions.md)); the servers answer it 401. The phone measurement (a ticket
+The phone measurement (a ticket
 round trip on a weak link) is owed; its outcome decides nothing but whether `Sec-WebSocket-Protocol` is ever worth building.

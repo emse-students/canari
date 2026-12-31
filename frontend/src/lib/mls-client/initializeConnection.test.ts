@@ -106,7 +106,7 @@ describe('initializeConnection (realistic connect + membership sync)', () => {
     getTokenMock.mockClear();
     getTokenMock.mockResolvedValue('jwt-access-token');
     getIsTabLeaderMock.mockReturnValue(true);
-    mintTicketMock.mockReset().mockResolvedValue(undefined);
+    mintTicketMock.mockReset().mockResolvedValue({ ticket: 't', deviceId: 'd1' });
   });
 
   afterEach(() => {
@@ -204,7 +204,10 @@ describe('initializeConnection (realistic connect + membership sync)', () => {
       onGroupDeletedRemotely,
     });
 
-    expect(mls.connect).toHaveBeenCalledWith('jwt-access-token', 0, undefined);
+    expect(mls.connect).toHaveBeenCalledWith('jwt-access-token', 0, {
+      ticket: 't',
+      deviceId: 'd1',
+    });
     expect(setIsWsConnected).toHaveBeenCalledWith(true);
     expect(mls.generateKeyPackage).toHaveBeenCalledWith('pin1', { fresh: true });
     // Group absent from WASM -> onGroupMissing (recovery seam)

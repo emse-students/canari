@@ -32,9 +32,7 @@ production providers, ship the client using it, and later drop the custom scheme
 
 ### P3 - the WebSocket credential moves out of the URL (design improvement, 2026-11-13)
 
-**Built 2026-12-26 to 2026-12-31:** the single-use ticket for `/api/ws`, `/api/mail/relay` and `/api/call`, and the REFUSAL of
-`?token=` by the three servers ([socket-ticket](../services/socket-ticket.md)). **Left:** (1) the client's fall back to
-`?token=` on a failed mint is dead code that only meets the 401: drop it in `socketTicket.ts` (`callSocketQuery`, the three
-"opening with the query token" branches), `BaseMlsService.ts`, `CallService.ts`, `relayTransport.ts` and `frameDelivery.ts`
-with their tests, so a failed mint retries the mint; (2) the measurement on both bench phones of a ticket round trip on a
-weak link, taken with the 1.12.4 alpha (`Sec-WebSocket-Protocol` is built only if it shows the round trip too slow).
+**Built 2026-12-26 to 2026-12-31:** the single-use ticket for `/api/ws`, `/api/mail/relay` and `/api/call`, the REFUSAL of
+`?token=` by the three servers, and the client half (a failed mint is a typed `SocketTicketMintError`, no socket, no token in
+the URL; [socket-ticket](../services/socket-ticket.md)). **Left:** the measurement on both bench phones of a ticket round
+trip on a weak link, taken with the 1.12.4 alpha (`Sec-WebSocket-Protocol` is built only if it shows the round trip too slow).

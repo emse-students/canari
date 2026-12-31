@@ -304,7 +304,7 @@ pub async fn ws_handler(
     // refused ticket is a 401 the client answers by minting a new one; an unreachable ledger is a 503.
     let credential =
         crate::socket_ticket::choose_credential(params.ticket.as_deref(), socket_cookie(&headers));
-    let (token, kind) = match credential {
+    let (token, kind, from_query) = match credential {
         Some(crate::socket_ticket::SocketCredential::Ticket(ticket)) => {
             let device = params.device_id.clone().unwrap_or_default();
             return match crate::socket_ticket::redeem(
@@ -331,18 +331,20 @@ pub async fn ws_handler(
                 Err(_) => (StatusCode::UNAUTHORIZED, "Invalid parameters").into_response(),
             };
         }
-        Some(crate::socket_ticket::SocketCredential::Token(token, kind)) => (token, kind),
-        None => {
-            // `?token=` is refused since 2026-12-31 (legacy-compatibility): only a ticket or the cookie opens.
-            if params.token.is_some() {
-                tracing::warn!(
-                    "[ws] upgrade refused: the ?token= query credential is no longer accepted"
-                );
-            }
-            return (StatusCode::UNAUTHORIZED, "Missing auth token").into_response();
-        }
+        Some(crate::socket_ticket::SocketCredential::Token(token, kind)) => (token, kind, false),
+        // A `?token=` opens ONLY a CanaQuiz guest pass (receive-only, a derived key, no account: a guest
+        // has no cookie and no ticket mint). An ACCOUNT's access token in the query is refused since
+        // 2026-12-31 (legacy-compatibility), below.
+        None => match params.token.clone() {
+            Some(token) => (token, crate::socket_ticket::CredentialKind::Cookie, true),
+            None => return (StatusCode::UNAUTHORIZED, "Missing auth token").into_response(),
+        },
     };
-    tracing::debug!("[ws] upgrade credential: {}", kind.label());
+    tracing::debug!(
+        "[ws] upgrade credential: {}{}",
+        kind.label(),
+        if from_query { " (query)" } else { "" }
+    );
 
     match decode_socket_claims(
         &token,
@@ -351,6 +353,12 @@ pub async fn ws_handler(
         crate::access_token::now_secs(),
     ) {
         Ok(SocketIdentity::Guest(claims)) => guest_upgrade(ws, state, claims.sub, &params),
+        Ok(SocketIdentity::Member(_)) if from_query => {
+            tracing::warn!(
+                "[ws] upgrade refused: an account access token in the ?token= query is no longer accepted"
+            );
+            (StatusCode::UNAUTHORIZED, "Invalid parameters").into_response()
+        }
         Ok(SocketIdentity::Member(claims)) => {
             member_upgrade(ws, state, headers, params, claims.sub)
         }
@@ -1602,7 +1610,9 @@ mod tests {
         )
         .unwrap();
         let root = base.split('?').next().unwrap();
-        format!("{root}?ct={token}&device_id={device}")
+        // A guest pass is the one credential still read from the query (a guest has no cookie).
+        let key = if kind == "quiz_guest" { "token" } else { "ct" };
+        format!("{root}?{key}={token}&device_id={device}")
     }
 
     /// A guest game token opens the receive-only socket: frames routed to its `qg:` subject reach
