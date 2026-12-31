@@ -1,8 +1,19 @@
 import { Logger } from '@nestjs/common';
 import { describePushFailure, PUSH_CONTENT_DEFAULT_TYPE, PushService } from './push.service';
 
+const ORIGINAL_SECRET = process.env.INTERNAL_SECRET;
+
+/** Puts INTERNAL_SECRET back as the run found it, so no spec leaks it to the next. */
+function restoreSecret(): void {
+  if (ORIGINAL_SECRET === undefined) delete process.env.INTERNAL_SECRET;
+  else process.env.INTERNAL_SECRET = ORIGINAL_SECRET;
+}
+
 describe('PushService failure line', () => {
-  afterEach(() => jest.restoreAllMocks());
+  afterEach(() => {
+    jest.restoreAllMocks();
+    restoreSecret();
+  });
 
   it('names a timeout and the budget it ran out of, inside one line', () => {
     const timeout = new DOMException('The operation timed out.', 'TimeoutError');
@@ -47,7 +58,10 @@ describe('PushService failure line', () => {
 });
 
 describe('PushService.notifyContentOutcome kind', () => {
-  afterEach(() => jest.restoreAllMocks());
+  afterEach(() => {
+    jest.restoreAllMocks();
+    restoreSecret();
+  });
 
   /** The data map chat-delivery receives for one content push. */
   async function sentData(data: Record<string, string>): Promise<Record<string, string>> {
