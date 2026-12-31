@@ -152,6 +152,9 @@ export interface KitStatus {
 export async function kitStatus(env: KitEnvironment = defaultEnvironment()): Promise<KitStatus> {
   console.debug('[transcription] kit status asked');
   const cache = await env.openCache();
+  // An older kit version (the 266 MB whisper one) is dropped as soon as the status is asked, so a
+  // user who never transcribes again does not keep it: the status is read whenever a note is drawn.
+  await purgeStale(cache, env);
   const needed = new Set(neededOf(env).map((file) => file.path));
   const missing: TranscriptionAsset[] = [];
   let storedBytes = 0;

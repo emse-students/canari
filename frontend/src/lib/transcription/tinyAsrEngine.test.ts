@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { assetOfPath, TRANSCRIPTION_PACKS, TRANSCRIPTION_WASM } from './assets';
 import {
+  isOutOfMemory,
   joinWords,
   runTinyAsr,
   TINYASR_PUSH_SAMPLES,
@@ -10,7 +11,9 @@ import {
 import type { TranscribeEvent, TranscribeRequest } from './whisperProtocol';
 
 /** A fake of the C API: a flat heap, a script of word batches to hand back per push. */
-function fakeExports(script: { load?: number; file?: number; words?: string[][] } = {}) {
+function fakeExports(
+  script: { load?: number; file?: number; words?: string[][]; paraError?: string } = {}
+) {
   const memory = new WebAssembly.Memory({ initial: 256 });
   let next = 1024;
   const calls: string[] = [];
@@ -29,8 +32,11 @@ function fakeExports(script: { load?: number; file?: number; words?: string[][] 
       calls.push('load');
       return script.load ?? 7;
     },
-    tinyasr_set_para: () => {
+    tinyasr_set_para: (_m, _p, _l, err) => {
       calls.push('para');
+      if (script.paraError) {
+        new Uint8Array(memory.buffer).set(new TextEncoder().encode(`${script.paraError}\0`), err);
+      }
       return 1;
     },
     tinyasr_file_new: (_m, languagePtr) => {
@@ -95,6 +101,17 @@ beforeEach(() => {
   vi.spyOn(console, 'error').mockImplementation(() => undefined);
 });
 afterEach(() => vi.restoreAllMocks());
+
+describe('isOutOfMemory', () => {
+  it('knows the typed signal, the one untyped trap wording, and nothing else', () => {
+    expect(isOutOfMemory(new RangeError('x'))).toBe(true);
+    expect(isOutOfMemory(new WebAssembly.RuntimeError('Out of memory: Cannot allocate'))).toBe(
+      true
+    );
+    expect(isOutOfMemory(new WebAssembly.RuntimeError('unreachable'))).toBe(false);
+    expect(isOutOfMemory(new Error('out of memory'))).toBe(false);
+  });
+});
 
 describe('joinWords', () => {
   it('puts a space between words except where the engine says the word is attached', () => {
@@ -206,6 +223,30 @@ describe('runTinyAsr', () => {
       type: 'error',
       fault: 'memory',
     });
+  });
+
+  it('warns and still transcribes when the punctuation model is refused', async () => {
+    const { ex } = fakeExports({ paraError: 'bad para', words: [['[{"text":"a"}]']] });
+    const events = await run(deps(ex).d, request(100));
+    expect(events.at(-1)).toEqual({ type: 'done', text: 'a' });
+    expect(console.warn).toHaveBeenCalledWith(
+      expect.stringContaining('punctuation model was refused'),
+      'bad para'
+    );
+  });
+
+  it('bounds each inflation by the size of its compressed file', async () => {
+    const { ex } = fakeExports({ words: [['[{"text":"a"}]']] });
+    const limits: number[] = [];
+    const { d } = deps(ex, {
+      gunzip: async (bytes, max) => {
+        limits.push(max);
+        return new Uint8Array(bytes.byteLength);
+      },
+    });
+    await run(d, request(100));
+    expect(limits).toHaveLength(3);
+    for (const limit of limits) expect(limit).toBeGreaterThanOrEqual(16 * 1024 * 1024);
   });
 
   it('never reaches for a file the manifest does not own', async () => {

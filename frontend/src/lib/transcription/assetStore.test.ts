@@ -211,6 +211,22 @@ describe('downloadKit', () => {
   });
 });
 
+describe('an older kit version', () => {
+  it('is purged by the status itself, so it is not kept for a user who never downloads again', async () => {
+    const a = await assetOf('m/a.json', 'alpha-content');
+    const { env, store } = setup([a], {});
+    const old = [
+      `${ORIGIN}/transcription/v2/whisper-small/onnx/encoder_model_quantized.onnx`,
+      `${ORIGIN}/transcription/v2/ort/ort-wasm-simd-threaded.wasm`,
+    ];
+    for (const key of old) store.set(key, enc('stale-266-MB'));
+    const status = await kitStatus(env);
+    for (const key of old) expect(store.has(key)).toBe(false);
+    expect(status.storedBytes).toBe(0);
+    expect(status.ready).toBe(false);
+  });
+});
+
 describe('a kit scoped to a language', () => {
   const fr = TRANSCRIPTION_PACKS.fr;
   const en = TRANSCRIPTION_PACKS.en;

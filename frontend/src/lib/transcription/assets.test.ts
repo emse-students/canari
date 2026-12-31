@@ -4,6 +4,7 @@ import {
   assetsForLanguage,
   engineOfManifest,
   kitBytesForLanguage,
+  TRANSCRIPTION_LARGEST_DOWNLOAD_BYTES,
   packPathOfLanguage,
   TRANSCRIPTION_ENGINE,
   TRANSCRIPTION_PACKS,
@@ -74,6 +75,9 @@ describe('what a language needs', () => {
     }
     expect(kitBytesForLanguage('fr')).toBeGreaterThan(35_000_000);
     expect(kitBytesForLanguage('fr')).toBeLessThan(40_000_000);
+    expect(TRANSCRIPTION_LARGEST_DOWNLOAD_BYTES).toBe(
+      Math.max(...Object.keys(TRANSCRIPTION_PACKS).map(kitBytesForLanguage))
+    );
     expect(kitBytesForLanguage('en')).toBeLessThan(TRANSCRIPTION_TOTAL_BYTES - 30_000_000);
   });
 });

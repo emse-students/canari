@@ -111,3 +111,11 @@ export function assetPathOfUrl(url: string, origin: string): string | null {
 export function assetOfPath(path: string): TranscriptionAsset | undefined {
   return TRANSCRIPTION_ASSETS.find((file) => file.path === path);
 }
+
+/**
+ * The biggest first download any language asks for (languages read from the manifest's packs): what
+ * the "not enough room" sentence names. A kit with no packs is needed whole.
+ */
+export const TRANSCRIPTION_LARGEST_DOWNLOAD_BYTES: number = Object.keys(TRANSCRIPTION_PACKS).length
+  ? Math.max(...Object.keys(TRANSCRIPTION_PACKS).map(kitBytesForLanguage))
+  : TRANSCRIPTION_TOTAL_BYTES;

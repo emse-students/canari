@@ -4,6 +4,7 @@ import {
   TRANSCRIPTION_VAD_PATH,
   TRANSCRIPTION_WASM,
 } from './assets';
+import { inflateLimit } from './gunzip';
 import type { TranscribeEvent, TranscribeRequest } from './whisperProtocol';
 
 /** The C-style surface of TinyASR's WebAssembly build that this engine calls (`web/wasm/src/lib.rs` upstream). */
@@ -46,7 +47,7 @@ export interface TinyAsrEngineDeps {
   /** A kit file's bytes from the device's cache, or `null`. */
   readKitBytes: (path: string) => Promise<ArrayBuffer | null>;
   /** Inflates a gzip file. */
-  gunzip: (bytes: ArrayBuffer) => Promise<Uint8Array>;
+  gunzip: (bytes: ArrayBuffer, maxBytes: number) => Promise<Uint8Array>;
   /** Whether the platform can run this WebAssembly module (the relaxed-SIMD build needs a recent engine). */
   wasmValid: (bytes: ArrayBuffer) => boolean;
   /** Instantiates the module with the one import it has (a clock, in seconds). */
@@ -83,6 +84,19 @@ export const browserWasm: Pick<TinyAsrEngineDeps, 'wasmValid' | 'instantiate'> =
     return instance.exports as unknown as TinyAsrExports;
   },
 };
+
+/**
+ * Whether a failure of the run is the device running out of memory. A `RangeError` is the typed
+ * signal (the JavaScript API refusing to allocate or grow a memory). The Rust side, though, answers a
+ * failed allocation by aborting, which WebAssembly surfaces as a `RuntimeError` ("unreachable") with no
+ * type that says why; the only signal the engines give for the ones they raise themselves is the
+ * wording "out of memory". That text is read HERE and nowhere else, as a last resort for an untyped
+ * trap: a trap saying anything else is a plain `runtime` failure.
+ */
+export function isOutOfMemory(err: unknown): boolean {
+  if (err instanceof RangeError) return true;
+  return err instanceof WebAssembly.RuntimeError && /out of memory/i.test(err.message);
+}
 
 /**
  * Transcribes `request.samples` with TinyASR and reports through `emit`. Never throws: every outcome is
@@ -154,9 +168,9 @@ export async function runTinyAsr(
     };
 
     const [model, vad, para] = await Promise.all([
-      deps.gunzip(packBytes),
-      deps.gunzip(vadBytes),
-      deps.gunzip(paraBytes),
+      deps.gunzip(packBytes, inflateLimit(packBytes.byteLength)),
+      deps.gunzip(vadBytes, inflateLimit(vadBytes.byteLength)),
+      deps.gunzip(paraBytes, inflateLimit(paraBytes.byteLength)),
     ]);
     const modelAt = put(model);
     const vadAt = put(vad);
@@ -171,7 +185,20 @@ export async function runTinyAsr(
       return;
     }
     const paraAt = put(para);
-    ex.tinyasr_set_para(handle, paraAt[0], paraAt[1], errBuffer(), ERR_BYTES);
+    const paraErr = errBuffer();
+    const paraResult = ex.tinyasr_set_para(handle, paraAt[0], paraAt[1], paraErr, ERR_BYTES);
+    const paraDetail = read0(paraErr);
+    // Punctuation is a quality step, not a precondition: without it the words still come out. The
+    // engine reports a failure through its error buffer, so that is what is read (the return value
+    // is only logged: upstream documents no meaning for it).
+    if (paraDetail) {
+      console.warn(
+        '[transcription] the punctuation model was refused, text will be unpunctuated',
+        paraDetail
+      );
+    } else {
+      console.debug('[transcription] punctuation model set', paraResult);
+    }
 
     const lang = put(new TextEncoder().encode(`${request.language}\0`));
     const fileErr = errBuffer();
@@ -227,7 +254,7 @@ export async function runTinyAsr(
   } catch (err) {
     const reason = err instanceof Error ? err.name : 'unknown';
     // A WebAssembly allocation that cannot be satisfied is a RangeError: the device cannot hold the model.
-    const fault = err instanceof RangeError ? 'memory' : 'runtime';
+    const fault = isOutOfMemory(err) ? 'memory' : 'runtime';
     console.error('[transcription] the runtime failed', { fault, reason });
     emit({ type: 'error', fault, detail: reason });
   }

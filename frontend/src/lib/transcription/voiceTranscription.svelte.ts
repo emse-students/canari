@@ -1,6 +1,6 @@
 import { m } from '$lib/paraglide/messages';
 import { formatFileSize } from '$lib/utils/fileSize';
-import { kitBytesForLanguage } from './assets';
+import { TRANSCRIPTION_LARGEST_DOWNLOAD_BYTES } from './assets';
 import {
   TranscriptionKitError,
   type KitProgress,
@@ -82,7 +82,7 @@ export function failureMessage(failure: TranscriptionFailure): string {
       return m.voice_transcribe_error_integrity();
     case 'storage':
       return m.voice_transcribe_error_storage({
-        size: formatFileSize(Math.max(...['fr', 'en'].map(kitBytesForLanguage))),
+        size: formatFileSize(TRANSCRIPTION_LARGEST_DOWNLOAD_BYTES),
       });
     case 'unsupported':
       return m.voice_transcribe_error_unsupported();
