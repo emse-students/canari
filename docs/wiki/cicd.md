@@ -4385,6 +4385,8 @@ The same markers feed the "an approver who pushed does not count" rule. More tha
 status that cannot be read, fail closed (`::error::`). The step judges this once and hands `exempt`,
 `lineage_lost` and its head to the arming step. The App key lives only in the `automerge-app` environment (main, `release/v*`, tags `v*`, which only admins and the App may create: two rulesets); every job that mints the token declares it, asserted by `app-token-environment.test.mjs`, and the two rulesets by the morning `arming-bypass` job (`release-ref-rulesets.sh`). Reasoning and limits:
 [decisions](decisions/2026-12-19/admins-arm-their-own-pull-requests.md).
+
+**Updating a branch from main disarms it (2026-12-31).** `gh pr update-branch` makes GitHub push a web-flow merge commit, which carries no `Branch lineage` check run, so the head reads `lineage_lost` and auto-merge stays off even with `CI passed` green. The re-vouch is `gh pr ready N --undo` then `gh pr ready N`; the draft run that toggle starts fails `CI passed` by design, so read the next full run, not that one.
 **No account name is written in the workflow** (owner, 2026-12-19, "Je n'aime pas le fait de hardcoder des trucs").
 
 The label name and the roles live ONCE, in the workflow's top-level `env` (`READY_LABEL`, `MAINTAINER_ROLES`), inside a

@@ -1,8 +1,9 @@
 ## P2 - Reading owed - iOS: the header pill of a named group draws its picture
 
-target: 1.12.5
+target: 1.12.6
 deferred: 2026-12-27 owner-decision: owner, 2026-12-27, "Reporter encore a la 1.12.5" (not a regression).
 deferred: 2026-12-27 hardware-absent: the bench iPhone is not detected over USB, so no iOS reading can be taken.
+deferred: 2026-12-31 hardware-absent: the bench iPhone is still not detected over USB on 2026-12-31 (usbmux lists no device), and the stable moves to 2027-01-01 by owner decision; no iOS reading can be taken before it.
 
 _2026-12-27: moved to `1.12.5` owner, 2026-12-27: "Reporter encore à la 1.12.5" (the bench iPhone is not detected). Not a regression._
 
