@@ -8060,16 +8060,8 @@
   "admin_usage_period_week": "Cette semaine",
   "admin_usage_period_month": "Ce mois",
   "admin_usage_days_heading": "Personnes par jour, {days} derniers jours",
-  "admin_usage_day_tooltip": [
-    {
-      "declarations": ["input count", "local countPlural = count: plural"],
-      "selectors": ["countPlural"],
-      "match": {
-        "countPlural=one": "{day} : {count} personne",
-        "countPlural=other": "{day} : {count} personnes"
-      }
-    }
-  ],
+  "admin_usage_day_tooltip": "{day} : {range} personnes",
+  "admin_usage_mean_estimate": "≈ {count}",
   "admin_usage_categories_heading": "Par type d'appareil",
   "admin_usage_categories_hint": "Une personne sur deux types d'appareils compte dans chacun, une seule fois au total.",
   "admin_usage_category_column": "Type d'appareil",

@@ -272,9 +272,10 @@ it('gives the order of magnitude of the day, the week and the month with the las
     target.querySelector(`[data-testid="${id}"]`)?.textContent?.replace(/s+/g, ' ').trim();
   expect(text('usage-previous-today')).toContain('3');
   expect(text('usage-previous-week')).toContain('20');
-  expect(text('usage-previous-month')).toContain('40');
+  expect(text('usage-previous-month')).toContain('39 - 41');
   // The mean of the days that HAVE a row among the last 7: only 2026-11-22 (3 people).
-  expect(text('usage-mean')).toContain('3');
+  expect(text('usage-mean')).toContain('\u2248 3');
+  expect(target.querySelector('[data-testid="usage-chart-estimate"]')).not.toBeNull();
   expect(headline(answer.body as UsageView)).toEqual({
     now: { day: 5, week: 5, month: 42 },
     previous: { day: 3, week: 20, month: 40 },
