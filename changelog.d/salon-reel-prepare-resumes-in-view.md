@@ -1,1 +1,0 @@
-### Fixed - a CanaReel sent to a salon whose encode the app leaving the screen stopped is prepared again by itself on the return, with no Retry to find ([reels-in-chat](docs/wiki/frontend/modules/reels-in-chat.md#23-what-the-salon-package-rc-8-built-2026-12-24))
