@@ -90,19 +90,23 @@ SET, so the same event published twice, before or after activation, writes the s
 `iosTopInsetOwner.test.ts`.
 **Read on the iPhone 12 on `1.7.1-alpha.3`**, steps 1, 2 and 4 in [S9](../device-verification.md) and the launch from a push in [S10](../device-verification.md).
 
-#### The system theme on iOS is read at start only
+#### The system theme on iOS follows the phone live (native trait posts it)
 
 **The window override makes `prefers-color-scheme` the page's own echo (2026-10-19).** WKWebView's
 media query follows the window's style, so once `themeStore` has posted a theme the query reports
 THAT, not the phone. It was proved by a defect: the camera's `holdNativeBar('dark')` turned a
 light-theme app dark, and kept it dark after the camera closed
 ([reels](modules/reels.md#the-tab-c5)). The store now ignores a change of the query once a theme
-has reached the iOS shell (`colorSchemeIsOwnCommand`). **What that leaves, and what it always was:**
-in the `system` preference the iOS app takes the phone's theme at START and does not follow a
-live switch made while it runs - the pinned override already hid every such switch from the page
-since 2026-09-30; only the app's own echoes ever arrived. Following it live needs the OS's style
-from something the override does not touch (the screen's trait collection, posted to the page by
-native) - a P3 in [backlog](../backlog.d/ios-native-share-theme-glass-and-traces.md#p3---ios-the-system-theme-does-not-follow-a-live-switch-of-the-phones-theme-2026-10-19).
+has reached the iOS shell (`colorSchemeIsOwnCommand`). **Following the phone live (built 2026-12-31, read owed):** the override hides the OS style from the
+page's query, so native says it instead. `CanariPublishSystemTheme` (`canari_ios.mm`) reads the
+SCREEN's `traitCollection.userInterfaceStyle` - a window override never touches it - and dispatches
+`canari:system-theme` (detail `{dark}`) plus `window.__canariSystemDark`. It runs on a scene trait
+change (`registerForTraitChanges`, iOS 17+), at every activation (Control Center fires
+`didBecomeActive`; the only path on iOS 16) and after every page load. `themeStore`
+(`attachNativeSystemTheme`) follows it in the `system` preference only and ignores it under an
+explicit `dark` or `light`; `colorSchemeIsOwnCommand` still discards the query's echo.
+Pinned from source (`iosSystemTheme.test.ts`) and by `themeStore.test.ts`; the phone is the judge
+([reading](../backlog.d/reading-owed-ios-share-photo-live-theme-and-sender.md)).
 
 **The form accessory bar is removed** (up/down arrows and a check, ~45 pt above every keyboard):
 `CanariHideKeyboardAccessoryBar` swaps the WebKit content view's class for a subclass whose

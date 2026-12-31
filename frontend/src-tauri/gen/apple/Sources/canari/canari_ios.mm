@@ -122,6 +122,8 @@ static void CanariSetupFirebaseIfAvailable(void) {
 static void CanariPublishSafeAreaInsets(void);
 static void CanariPublishDynamicType(void);
 static void CanariPublishReduceTransparency(void);
+static void CanariPublishSystemTheme(void);
+static void CanariObserveSystemTheme(void);
 static void CanariPublishForeground(NSString *_Nullable opening);
 static void CanariPublishActive(void);
 
@@ -1707,6 +1709,7 @@ static void CanariRegisterCallPageHandlers(NSString *where) {
     CanariPublishSafeAreaInsets();
     CanariPublishDynamicType();
     CanariPublishReduceTransparency();
+    CanariPublishSystemTheme();
     CanariPublishForeground(nil);
     CanariPublishActive();
   }
@@ -1728,6 +1731,7 @@ static void CanariEnsureLoadObserver(WKWebView *webView, NSString *where) {
     CanariPublishSafeAreaInsets();
     CanariPublishDynamicType();
     CanariPublishReduceTransparency();
+    CanariPublishSystemTheme();
     CanariPublishForeground(nil);
     CanariPublishActive();
   }
@@ -1961,6 +1965,65 @@ static void CanariPublishDynamicType(void) {
     published = bodyPt;
     NSLog(@"[CanariIOS] Dynamic Type body published to the page: %.1f pt (%@)", bodyPt,
           [UIApplication sharedApplication].preferredContentSizeCategory);
+  }
+}
+
+/// THE PHONE'S OWN THEME, as `canari:system-theme` (detail `{dark}`) and `window.__canariSystemDark`,
+/// read by `themeStore.svelte.ts`. WHY NATIVE SAYS IT: `CanariApplyTheme` sets the WINDOW's
+/// `overrideUserInterfaceStyle`, and WKWebView's `prefers-color-scheme` follows the window, so the
+/// page's query only echoes its own last command and a live switch of the phone never reached it.
+/// The SCREEN's trait collection is not touched by a window override: it is the phone's style.
+/// Sent on the change (scene trait observer, iOS 17+), at every activation (a switch made from
+/// Control Center fires `didBecomeActive`, and iOS 16 has no observer) and after every page load.
+/// The page ignores it outside the `system` preference.
+static void CanariPublishSystemTheme(void) {
+  static int published = -1;
+  WKWebView *webView = CanariFindWebView();
+  if (webView == nil) {
+    return;  // the page load publishes it
+  }
+  BOOL dark = [UIScreen mainScreen].traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark;
+  NSString *flag = dark ? @"true" : @"false";
+  NSString *js = [NSString
+      stringWithFormat:@"window.__canariSystemDark=%@;"
+                        "window.dispatchEvent(new CustomEvent('canari:system-theme',{detail:{dark:%@}}));",
+                       flag, flag];
+  [webView evaluateJavaScript:js
+            completionHandler:^(__unused id result, NSError *error) {
+              if (error != nil) {
+                NSLog(@"[CanariIOS] ERROR system theme not delivered to the page: %@", CanariErrorReason(error));
+              }
+            }];
+  if ((int)dark != published) {
+    published = (int)dark;
+    NSLog(@"[CanariIOS] system theme published to the page: %@", dark ? @"dark" : @"light");
+  }
+}
+
+/// Registers, once, for a change of the window scene's interface style (iOS 17+): the scene's traits
+/// are the screen's, not the window's override. Below iOS 17 the activation publish is the only path.
+static void CanariObserveSystemTheme(void) {
+  static BOOL registered = NO;
+  if (registered) {
+    return;
+  }
+  WKWebView *webView = CanariFindWebView();
+  UIWindowScene *scene = webView.window.windowScene;
+  if (scene == nil) {
+    NSLog(@"[CanariIOS] system theme observer waits: no window scene yet");
+    return;
+  }
+  if (@available(iOS 17.0, *)) {
+    registered = YES;
+    [scene registerForTraitChanges:@[ [UITraitUserInterfaceStyle class] ]
+                       withHandler:^(__unused id<UITraitEnvironment> env, __unused UITraitCollection *previous) {
+                         NSLog(@"[CanariIOS] scene interface style changed");
+                         CanariPublishSystemTheme();
+                       }];
+    NSLog(@"[CanariIOS] listening for the phone's interface style");
+  } else {
+    registered = YES;
+    NSLog(@"[CanariIOS] no trait observer below iOS 17: the phone's theme is read at each activation");
   }
 }
 
@@ -2336,6 +2399,8 @@ static void CanariOnDidBecomeActive(__unused NSNotification *note) {
   CanariApplyWebViewTransparency();
   CanariObserveDocumentScrollRange();
   CanariObserveTheme();
+  CanariObserveSystemTheme();
+  CanariPublishSystemTheme();
   CanariPublishReduceTransparency();
   CanariObserveDeviceVolume();
   CanariObserveOrientation();

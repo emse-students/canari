@@ -451,6 +451,41 @@ describe('the conversation suggestions (lot S5, the iOS twin of Android sharing 
     );
   });
 
+  it('gives every donation an INImage on the group-name parameter, from the extension cache first', () => {
+    expect(suggestions).toContain(
+      'intent.setImage(image, forParameterNamed: \\.speakableGroupName)'
+    );
+    // The same cache files the notification extension writes, and the same App Group.
+    const nse = read(resolve(APPLE, 'canari_NSE/NotificationService.swift'));
+    expect(capture(suggestions, /static let appGroupId = "([^"]+)"/)).toBe(
+      capture(nse, /private static let appGroupId = "([^"]+)"/)
+    );
+    expect(suggestions).toContain('return "avatar_\\(safe).jpg"');
+    expect(suggestions).toContain('return "assologo_\\(safe).jpg"');
+    expect(nse).toContain('"avatar_\\(sanitizeFilename(userId)).jpg"');
+    expect(nse).toContain('"assologo_\\(safe).jpg"');
+    expect(suggestions).toContain('if safe.count >= 40 { break }');
+    // Order: the cache, then one public fetch (media only), then the initials disc.
+    const body = capture(
+      suggestions,
+      /private static func image\(for target: Target\)([\s\S]*?)\n {2}\}\n/
+    );
+    expect(body.indexOf('cachedPicture')).toBeLessThan(body.indexOf('fetchPublicMedia'));
+    expect(body.indexOf('fetchPublicMedia')).toBeLessThan(body.indexOf('initialsImage'));
+    expect(body).toContain('avatar.kind == "media"');
+  });
+
+  it("draws the initials disc with the app's recipe, and the page's avatar reaches Swift", () => {
+    const push = read(resolve(APPLE, 'Sources/canari/canari_push.mm'));
+    expect(push).toMatch(/kCanariInitialsSize = 192/);
+    expect(capture(suggestions, /static let initialsSize: CGFloat = (\d+)/)).toBe('192');
+    expect(push).toMatch(/kCanariInitialsLetterRatio = 0\.4/);
+    expect(suggestions).toContain('static let initialsLetterRatio: CGFloat = 0.4');
+    expect(suggestions).toContain('0x63 / 255.0, green: 0x66 / 255.0, blue: 0xf1 / 255.0');
+    expect(plugin).toMatch(/let avatar: ShareTargetAvatarArg\?/);
+    expect(plugin).toContain('ShareSuggestions.Avatar(kind: $0.kind, id: $0.id)');
+  });
+
   it('deletes by its own group identifier - before every publish and at every clear', () => {
     // The suggestions' publish and clear delete ONE group, never `deleteAll`, which would take what
     // the system learned of the app beyond the suggestions. Only the SIGN-OUT's erase

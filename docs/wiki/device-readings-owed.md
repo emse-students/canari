@@ -33,8 +33,8 @@ Purpose: where "what is still unread on a device" is recorded, and the checks la
 | Emoji picker (iPhone) and emoji setting (both), I light-theme enrolment sheet, X scroll after edge swipe, W composer stands still (iPhone step 3, Mi 9T 4-5), DT double tap like | [UI](device-checks-ui.md) | per check |
 | CR, RV, RR CanaReels camera, rule and rail; M PDF in a post, M-bis several documents; VoIP ring as video; Y watching a live; VQ call video ladder; LIVE-B1; CALL-L1 | [media and calls](device-checks-media-calls.md) | both phones |
 
-Two entries of [backlog.d](backlog.d/README.md) carry their own owed readings: the share-suggestion erase on the iPhone
-([ios-native-share-theme-glass-and-traces](backlog.d/ios-native-share-theme-glass-and-traces.md)) and the media fan, save and information
+Two entries of [backlog.d](backlog.d/README.md) carry their own owed readings: the share-suggestion photos, live theme and sender on the iPhone
+([reading-owed-ios-share-photo-live-theme-and-sender](backlog.d/reading-owed-ios-share-photo-live-theme-and-sender.md)) and the media fan, save and information
 buttons plus the card zone on both phones ([social-spaces-audience-and-communities](backlog.d/social-spaces-audience-and-communities.md)).
 
 ## What the bench can never settle (closed with a reason, a test named)

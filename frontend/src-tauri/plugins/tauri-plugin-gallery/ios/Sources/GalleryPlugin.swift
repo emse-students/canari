@@ -146,10 +146,16 @@ class GalleryPlugin: Plugin {
     }
   }
 
+  class ShareTargetAvatarArg: Decodable {
+    let kind: String
+    let id: String
+  }
+
   class ShareTargetArg: Decodable {
     let id: String
     let label: String
     let link: String
+    let avatar: ShareTargetAvatarArg?
   }
 
   class PublishShareTargetsArgs: Decodable {
@@ -162,7 +168,9 @@ class GalleryPlugin: Plugin {
     let args = try invoke.parseArgs(PublishShareTargetsArgs.self)
     GalleryLog.log.notice(
       "[GalleryPlugin] publishShareTargets: \(args.targets.count, privacy: .public) target(s)")
-    let targets = args.targets.map { ShareSuggestions.Target(id: $0.id, label: $0.label) }
+    let targets = args.targets.map { ShareSuggestions.Target(
+        id: $0.id, label: $0.label,
+        avatar: $0.avatar.map { ShareSuggestions.Avatar(kind: $0.kind, id: $0.id) }) }
     ShareSuggestions.publish(targets) { outcome in
       switch outcome {
       case .success(let published):
