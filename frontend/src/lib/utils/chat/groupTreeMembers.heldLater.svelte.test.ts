@@ -18,7 +18,7 @@ import { bindGroupTreeReader, unnamedGroupLabelOf } from './groupTreeMembers';
 afterEach(() => bindGroupTreeReader(null));
 
 const settle = async () => {
-  await new Promise((r) => setTimeout(r, 5));
+  await new Promise((r) => setTimeout(r, 0));
   flushSync();
 };
 
