@@ -1262,6 +1262,24 @@ export class CanaquizGameService {
    * answerer, and by a gateway timer later: it is idempotent (a closed question is left alone).
    */
   async settle(gameId: string): Promise<void> {
+    // Cheap, UNLOCKED look first: nearly every call (each answer, each state read) finds the question
+    // still open or no question at all, and taking the game row's write lock for that serialised a
+    // whole room's answers behind one another (measured on dev, 2026-12-31: 100 simultaneous answers
+    // took 17 s, p95). Only an expired question pays for the lock, and the locked read below
+    // re-checks, so two settlers still close it exactly once.
+    const peek = await this.gameRepo.findOne({
+      where: { id: gameId },
+      select: { id: true, status: true, questionClosesAt: true },
+    });
+    if (
+      !peek ||
+      peek.status !== 'question' ||
+      !peek.questionClosesAt ||
+      this.clock.now() <= peek.questionClosesAt.getTime()
+    ) {
+      return;
+    }
+    this.logger.debug(`[CANAQUIZ] settle: question of game ${gameId.slice(0, 8)} is over, locking`);
     const events: CanaquizGameEvent[] = [];
     await this.dataSource.transaction(async (m) => {
       const game = await m

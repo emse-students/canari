@@ -2,7 +2,7 @@
 
 target: 1.12.6
 
-Designed with the owner on 2026-11-19 ([decisions](../decisions/owner-decisions-of-2026-11-19.md)). **Built:** slices 1 to 4 (moderation, results, the ordering, slider, word cloud, open answer, scale, pin, drop-pin and brainstorm types, the account-bound characters, the question image and one image per answer choice) and the load tool of slice 5 ([module page](../frontend/modules/canaquiz.md), [pin and brainstorm](../frontend/modules/canaquiz-pin-brainstorm.md), [load tool](../../../tools/canaquiz-load/README.md)). The pin circle, the brainstorm steps and the load steps were decided on the recommended option by the lead during the owner's absence, 2026-12-31 ([decision](../decisions/2026-12-31/canaquiz-pin-and-brainstorm.md)). **Left, readings only:** the load RUN against dev, which names the first limit hit (the tool is written; the lead runs it), the readings that close it (the question and answer images, a pin question and a brainstorm on a phone and on the projector, the erased author's quiz), a look at the art on a phone, and the production switch (below).
+Designed with the owner on 2026-11-19 ([decisions](../decisions/owner-decisions-of-2026-11-19.md)). **Built:** slices 1 to 4 (moderation, results, the ordering, slider, word cloud, open answer, scale, pin, drop-pin and brainstorm types, the account-bound characters, the question image and one image per answer choice) and the load tool of slice 5 ([module page](../frontend/modules/canaquiz.md), [pin and brainstorm](../frontend/modules/canaquiz-pin-brainstorm.md), [load tool](../../../tools/canaquiz-load/README.md)). The pin circle, the brainstorm steps and the load steps were decided on the recommended option by the lead during the owner's absence, 2026-12-31 ([decision](../decisions/2026-12-31/canaquiz-pin-and-brainstorm.md)). **Load run taken 2026-12-31** ([measurement](../frontend/modules/canaquiz-load-run.md)): the first limit is the answer path (answers serialised on the game row lock, p95 3.8 s at 50 players, 16.7 s at 100); the fix is in the same PR and is owed a RE-RUN of the 50 and 100 steps on dev from the next pre-release, a 250 re-run to explain 120 refused connections, and the 500 step with the per-address join bound lifted. **Left, readings only:** those re-runs, the readings that close it (the question and answer images, a pin question and a brainstorm on a phone and on the projector, the erased author's quiz), a look at the art on a phone, and the production switch (below).
 It is a live quiz built the Canari way: a host runs it, the players answer from their phones, they
 score on correctness and speed, and a ranking shows between the questions. **It is our own
 design**: no other product's name, branding, layout or look is reused.
@@ -81,7 +81,7 @@ re-engagement push, and a player is notified only of a game they joined.
 **Slicing plan** (each slice names its tests):
 
 4. **The question types**: all built (pin, drop pin and brainstorm are the last, see the page above).
-5. **Load measurement.** The tool is built (`tools/canaquiz-load`); the run on dev, in steps 50, 100, 250 and 500, and its result (the first limit hit) are owed. A READING for the lead, not code.
+5. **Load measurement.** Taken once (reading 1, 2026-12-31, [result](../frontend/modules/canaquiz-load-run.md)); the lock fix is built, its re-run on dev is the reading owed.
 
 **Closed when** a game with each question type has been played end to end on dev:
 - by a member and by a guest;

@@ -13,7 +13,7 @@
  * The token comes from the environment only (never argv, which shows in process lists), and nothing
  * here prints it.
  */
-import { firstLimit, limitsHit, summarize } from './stats.mjs';
+import { failedCall, firstLimit, limitsHit, summarize } from './stats.mjs';
 
 const GAME_FRAME = 'canaquiz.game';
 
@@ -35,14 +35,22 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 /** `fetch` with a JSON body and a bearer; returns `{ ok, status, body, ms }` and never throws on a status. */
 async function call(base, path, { method = 'GET', body, bearer } = {}) {
   const started = performance.now();
-  const res = await fetch(`${base}${path}`, {
-    method,
-    headers: {
-      ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
-      ...(bearer ? { Authorization: `Bearer ${bearer}` } : {}),
-    },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
+  let res;
+  try {
+    res = await fetch(`${base}${path}`, {
+      method,
+      headers: {
+        ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
+        ...(bearer ? { Authorization: `Bearer ${bearer}` } : {}),
+      },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  } catch (err) {
+    // A transport failure is a MEASUREMENT (the server or the edge dropped the call), never a
+    // reason to lose the whole step: it is counted as a failed call with status 0.
+    log(`${method} ${path}: transport failure: ${String(err)}`);
+    return failedCall(performance.now() - started);
+  }
   let parsed = null;
   try {
     parsed = await res.json();

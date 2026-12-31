@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { firstLimit, limitsHit, percentile, summarize } from './stats.mjs';
+import { failedCall, firstLimit, limitsHit, percentile, summarize } from './stats.mjs';
 
 const held = (players) => ({
   players,
@@ -57,5 +57,14 @@ describe('the verdict of a step', () => {
     const steps = [held(50), held(100), { ...held(250), joined: 200, sockets: 200 }, held(500)];
     expect(firstLimit(steps)?.players).toBe(250);
     expect(firstLimit([held(50)])).toBeNull();
+  });
+});
+
+describe('failedCall', () => {
+  it('is a status-0 failure that carries a typed code, so a dropped request is counted, not thrown', () => {
+    const r = failedCall(12);
+    expect(r.ok).toBe(false);
+    expect(r.status).toBe(0);
+    expect(r.body.code).toBe('TRANSPORT_FAILURE');
   });
 });

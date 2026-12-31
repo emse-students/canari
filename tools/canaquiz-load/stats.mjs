@@ -61,3 +61,8 @@ export function firstLimit(steps, thresholds = DEFAULT_THRESHOLDS) {
   }
   return null;
 }
+
+/** The result `call` returns when the request never got an HTTP answer: counted as a failure (status 0). */
+export function failedCall(ms) {
+  return { ok: false, status: 0, body: { code: 'TRANSPORT_FAILURE' }, ms };
+}
