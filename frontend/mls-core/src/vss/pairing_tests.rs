@@ -427,6 +427,23 @@ fn fixture_json() -> serde_json::Value {
 }
 
 #[test]
+fn the_frozen_fixture_is_what_the_code_still_builds() {
+    let frozen: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(FIXTURE).unwrap()).unwrap();
+    let rebuilt = fixture_json();
+    // The identities and the secret are deterministic; the signed entries carry a time, so only their
+    // count and the anchor's length are compared (the bytes are what the frozen file pins).
+    for key in ["dispositif", "account", "pc", "secret"] {
+        assert_eq!(rebuilt[key], frozen[key], "{key}");
+    }
+    assert_eq!(
+        rebuilt["entries"].as_array().unwrap().len(),
+        frozen["entries"].as_array().unwrap().len()
+    );
+    assert_eq!(rebuilt["head"]["length"], frozen["head"]["length"]);
+}
+
+#[test]
 #[ignore = "writes the frozen fixture"]
 fn write_the_pairing_fixture() {
     std::fs::write(

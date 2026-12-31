@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { VssError } from '../engine';
 
 const m = vi.hoisted(() => ({
-  claim: vi.fn(),
+  join: vi.fn(),
   post: vi.fn(),
   pcOffer: vi.fn(),
   pcAnchor: vi.fn(),
@@ -17,7 +17,7 @@ const m = vi.hoisted(() => ({
   readScheme: vi.fn(),
 }));
 vi.mock('./pairingMailbox', () => ({
-  claimPairing: m.claim,
+  joinPairing: m.join,
   postPairing: m.post,
   isMailboxAnswer: (e: unknown) => (e as { answer?: boolean })?.answer === true,
 }));
@@ -48,7 +48,7 @@ beforeEach(() => {
   vi.spyOn(console, 'debug').mockImplementation(() => {});
   vi.spyOn(console, 'warn').mockImplementation(() => {});
   m.pcOffer.mockResolvedValue({ dispositif: HEX, address: 'ad', card: 'Y2FyZA==', pc: PC });
-  m.claim.mockResolvedValue('joined');
+  m.join.mockResolvedValue(true);
   m.readScheme.mockResolvedValue({ chain: ['e1'] });
   m.writeTeamAct.mockResolvedValue('entry');
   m.append.mockResolvedValue({ length: 2 });
@@ -60,29 +60,28 @@ beforeEach(() => {
 describe('the phone adds a PC', () => {
   it('claims, signs the type 12 act, appends, syncs, seals the new head and posts it', async () => {
     await addScannedPc('qr', [HEX]);
-    expect(m.claim).toHaveBeenCalledWith('ad');
+    expect(m.join).toHaveBeenCalledWith('ad');
     expect(m.writeTeamAct).toHaveBeenCalledWith(HEX, {
       kind: 'add-own-web-device',
       card: 'Y2FyZA==',
     });
-    expect(m.pcAnchor).toHaveBeenCalledWith({ length: 2, hash: 'bb'.repeat(32) });
+    expect(m.pcAnchor).toHaveBeenCalledWith(PC);
     expect(m.post).toHaveBeenCalledTimes(1);
     // claim BEFORE any signature
-    expect(m.claim.mock.invocationCallOrder[0]).toBeLessThan(
+    expect(m.join.mock.invocationCallOrder[0]).toBeLessThan(
       m.writeTeamAct.mock.invocationCallOrder[0]
     );
   });
 
-  it.each(['claimed', 'replaced-expired', 'taken'])(
-    'signs nothing when the claim answers %s (no PC is waiting)',
-    async (answer) => {
-      m.claim.mockResolvedValue(answer);
+  it('signs nothing when no live claim stands, however often it is scanned', async () => {
+    m.join.mockResolvedValue(false);
+    for (let scan = 0; scan < 2; scan++) {
       await expect(addScannedPc('qr', [HEX])).rejects.toMatchObject({ code: 'refused' });
-      expect(m.writeTeamAct).not.toHaveBeenCalled();
-      expect(m.append).not.toHaveBeenCalled();
-      expect(m.post).not.toHaveBeenCalled();
     }
-  );
+    expect(m.writeTeamAct).not.toHaveBeenCalled();
+    expect(m.append).not.toHaveBeenCalled();
+    expect(m.post).not.toHaveBeenCalled();
+  });
 
   it('does not sign again a PC the chain already admits: it only seals and posts', async () => {
     m.syncTeam.mockReset().mockResolvedValueOnce(team(true));

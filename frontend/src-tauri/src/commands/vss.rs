@@ -29,7 +29,7 @@ use std::sync::Mutex;
 
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
-use mls_core::vss::chain::{Chain, DispositifId, Head};
+use mls_core::vss::chain::{Chain, DispositifId};
 use mls_core::vss::codec::{is_canonical_account, Bytes32};
 use mls_core::vss::dossier::Dossier;
 use mls_core::vss::keys::{random, Secret32, VssKeys};
@@ -489,14 +489,18 @@ pub(crate) async fn vss_referent_pc_offer(
     .await
 }
 
-/// Seals the head of the chain this phone just extended for the pending PC, under its `s`, with a fresh
-/// nonce: the base64 message to post. The caller keeps these bytes and resends them on a retry; a
-/// different head is a new call. The pending offer is dropped once sealed.
+/// Seals, for the pending PC and under its `s`, the head of the chain THIS PHONE HOLDS, with a fresh nonce: the
+/// base64 message to post. `pc` (hex) must be the pending offer's own id, and the held chain must admit that
+/// device: the head is never the WebView's word. The caller keeps these bytes and resends them on a retry; the
+/// pending offer is dropped once sealed.
 #[tauri::command]
-pub(crate) async fn vss_referent_pc_anchor(length: u32, hash: String) -> Result<String, String> {
+pub(crate) async fn vss_referent_pc_anchor(
+    app: tauri::AppHandle,
+    pc: String,
+) -> Result<String, String> {
     blocking(move || {
         log::debug!("[VSS] vss_referent_pc_anchor");
-        let hash = referent::unhex::<32>(&hash).map_err(code)?;
+        let pc = referent::unhex::<32>(&pc).map_err(code)?;
         with_session(|s| {
             let mut pending = PENDING_PC
                 .lock()
@@ -505,14 +509,26 @@ pub(crate) async fn vss_referent_pc_anchor(length: u32, hash: String) -> Result<
                 log::warn!("[VSS] a PC anchor was asked with no pending offer");
                 return Err(code(VssError::Refused));
             };
+            if offer.card.id != pc {
+                log::warn!(
+                    "[VSS] a PC anchor was asked for a device that is not the pending offer's"
+                );
+                return Err(code(VssError::Refused));
+            }
+            let memory = memory_of(&app, &s.account)?;
+            let chain = held_chain(&memory, offer.dispositif)?;
+            if !chain.in_post(&pc) {
+                log::warn!("[VSS] the held chain does not admit the pending PC - nothing sealed");
+                return Err(code(VssError::Refused));
+            }
             let sealed = pairing::seal_anchor(
                 &offer.secret,
                 &Pairing {
                     dispositif: &offer.dispositif,
-                    pc: &offer.card.id,
+                    pc: &pc,
                     account: &s.account,
                 },
-                &Head { length, hash },
+                &chain.head(),
             )
             .map(|m| STANDARD.encode(m))
             .map_err(code)?;
@@ -521,6 +537,28 @@ pub(crate) async fn vss_referent_pc_anchor(length: u32, hash: String) -> Result<
         })
     })
     .await
+}
+
+/// A type 12 act signs exactly the card of the pending PC offer (the one `read_pc_offer` judged): any other
+/// card, or none pending, is refused before anything is built.
+fn bind_pc_card(action: &Value) -> Result<(), String> {
+    if action.get("kind").and_then(Value::as_str) != Some("add-own-web-device") {
+        return Ok(());
+    }
+    let pending = PENDING_PC
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let bound = match (pending.as_ref(), action.get("card").and_then(Value::as_str)) {
+        (Some(offer), Some(card)) => card == STANDARD.encode(&offer.card_bytes),
+        _ => false,
+    };
+    if !bound {
+        log::warn!(
+            "[VSS] an add-own-web-device act does not carry the pending PC's card - refused"
+        );
+        return Err(code(VssError::Refused));
+    }
+    Ok(())
 }
 
 /// Records the chain head scanned from the referent who coopted this device: the first chain this
@@ -668,6 +706,7 @@ pub(crate) async fn vss_referent_chain_write(
     blocking(move || {
         log::debug!("[VSS] vss_referent_chain_write");
         let dispositif = referent::unhex::<16>(&dispositif).map_err(code)?;
+        bind_pc_card(&action)?;
         with_session(|s| {
             let memory = memory_of(&app, &s.account)?;
             let chain = held_chain(&memory, dispositif)?;

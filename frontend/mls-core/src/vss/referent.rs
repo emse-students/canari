@@ -431,7 +431,8 @@ pub fn chain_action(chain: &Chain, request: &Value) -> Result<ChainAction, VssEr
             device: card("card")?.1,
         },
         // The PC's own device, admitted by wire type 12 only: the card is the one the phone scanned in the
-        // PC's QR (`pairing::read_pc_offer` judged it), and `check_new_device` refuses a non-web card here.
+        // PC's QR (`pairing::read_pc_offer` judged it; the Tauri command binds the act to that very card), and
+        // `check_new_device` refuses a non-web card here.
         "add-own-web-device" => ChainAction::AddOwnWebDevice {
             device: card("card")?.1,
         },

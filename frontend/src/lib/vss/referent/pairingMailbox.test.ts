@@ -21,7 +21,22 @@ beforeEach(() => {
 });
 
 describe('the pairing mailbox client', () => {
+  it('joins only a live claim, with a read that never claims', async () => {
+    apiFetch.mockResolvedValueOnce(answer(200, { state: 'live', messages: [] }));
+    expect(await mailbox.joinPairing('ab')).toBe(true);
+    apiFetch.mockResolvedValueOnce(answer(200, { state: 'none', messages: [] }));
+    expect(await mailbox.joinPairing('ab')).toBe(false);
+    apiFetch.mockResolvedValueOnce(answer(200, { state: 'expired', messages: [] }));
+    expect(await mailbox.joinPairing('ab')).toBe(false);
+    // never the claim route
+    expect(apiFetch.mock.calls.map((c) => c[0]).some((u: string) => u.endsWith('/claim'))).toBe(
+      false
+    );
+  });
+
   it('tells an answer from a transport failure', async () => {
+    apiFetch.mockResolvedValueOnce(answer(429, {}));
+    expect(mailbox.isMailboxAnswer(await mailbox.readPairing('ab').catch((e) => e))).toBe(true);
     apiFetch.mockResolvedValueOnce(answer(404, { code: 'not-claimed' }));
     const err = await mailbox.postPairing('ab', new Uint8Array([1])).catch((e) => e);
     expect(mailbox.isMailboxAnswer(err)).toBe(true);
@@ -36,11 +51,6 @@ describe('the pairing mailbox client', () => {
     expect(await mailbox.claimPairing('ab')).toBe('claimed');
     apiFetch.mockResolvedValueOnce(answer(200, { state: 'replaced-expired' }));
     expect(await mailbox.claimPairing('ab')).toBe('replaced-expired');
-    apiFetch.mockResolvedValueOnce(answer(200, { state: 'joined' }));
-    expect(await mailbox.claimPairing('ab')).toBe('joined');
-    apiFetch.mockResolvedValueOnce(answer(200, { state: 'something-new' }));
-    // an unknown state is never read as a live claim: a phone signs only on `joined`
-    expect(await mailbox.claimPairing('ab')).toBe('claimed');
     apiFetch.mockResolvedValueOnce(answer(409, { code: 'pairing-taken' }));
     expect(await mailbox.claimPairing('ab')).toBe('taken');
     expect(apiFetch.mock.calls[0][0]).toBe('/api/vss/pairing/ab/claim');

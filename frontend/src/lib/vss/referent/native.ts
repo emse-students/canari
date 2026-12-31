@@ -323,6 +323,8 @@ export interface PcOffer {
 export const pcOffer = (text: string, serves: string[]) =>
   call<PcOffer>('vss_referent_pc_offer', { text, serves });
 
-/** Seals the head of the extended chain for the pending PC under its `s`; the message to post, base64. */
-export const pcAnchor = (head: { length: number; hash: string }) =>
-  call<string>('vss_referent_pc_anchor', head);
+/**
+ * Seals the head of the chain this phone HOLDS for the pending PC (`pc`, hex, must be the offer's) under its
+ * `s`; the message to post, base64. The native side refuses unless that chain admits the PC.
+ */
+export const pcAnchor = (pc: string) => call<string>('vss_referent_pc_anchor', { pc });

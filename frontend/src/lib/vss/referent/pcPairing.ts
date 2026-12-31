@@ -58,7 +58,7 @@ export type PairingOutcome =
   | { kind: 'anchored'; anchor: Anchor }
   | {
       kind: 'discarded';
-      why: 'expired' | 'none' | 'taken' | 'joined' | 'replaced-expired' | 'aborted';
+      why: 'expired' | 'none' | 'taken' | 'replaced-expired' | 'aborted';
     };
 
 function zero(bytes: Uint8Array): void {
@@ -107,10 +107,16 @@ async function poll(
 ): Promise<PairingOutcome> {
   while (!signal.aborted) {
     let read: MailboxRead | null = null;
+    let throttled = false;
     try {
       read = await deps.read(address);
     } catch (e) {
-      Log.w('VSS', `pc pairing: a read failed in transport, asked again: ${String(e)}`);
+      // A 429 is the server's answer asking for room: wait longer, never hammer it at the usual cadence.
+      throttled = (e as { status?: number } | null)?.status === 429;
+      Log.w(
+        'VSS',
+        `pc pairing: a read ${throttled ? 'was throttled, backing off' : 'failed in transport, asked again'}: ${String(e)}`
+      );
     }
     if (read && read.state !== 'live') return { kind: 'discarded', why: read.state };
     if (read && read.messages.length > 0) {
@@ -145,7 +151,7 @@ async function poll(
         return { kind: 'anchored', anchor };
       }
     }
-    await deps.sleep(PAIRING_POLL_MS, signal);
+    await deps.sleep(throttled ? PAIRING_POLL_MS * 4 : PAIRING_POLL_MS, signal);
   }
   return { kind: 'discarded', why: 'aborted' };
 }

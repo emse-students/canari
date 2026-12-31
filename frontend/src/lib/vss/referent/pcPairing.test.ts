@@ -180,6 +180,15 @@ describe('the PC pairing', () => {
     expect(r.calls.filter((c) => c.startsWith('show'))).toEqual(['show qr1', 'show qr2']);
   });
 
+  it('backs off longer on a 429, never at the usual cadence', async () => {
+    const r = rig();
+    r.reads.push(Object.assign(new Error('throttled'), { status: 429 }), live(1));
+    r.chooses.push({ length: 2, hash: 'cd' });
+    const out = await runPcPairing(r.deps, r.controller.signal);
+    expect(out.kind).toBe('anchored');
+    expect(r.sleeps).toEqual([PAIRING_POLL_MS * 4]);
+  });
+
   it('stays anchored when the acknowledgement fails in transport', async () => {
     const r = rig();
     r.reads.push(live(1));

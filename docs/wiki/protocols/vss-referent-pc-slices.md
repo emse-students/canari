@@ -133,7 +133,7 @@ Server only, in social-service, behind `VssEnabledGuard`, then `NginxAuthGuard`,
   only that account posts, reads or acknowledges: another account's claim is 409 `pairing-taken` (also when two claim in
   the same instant: the loser of the unique index), its post is 403 `not-your-mailbox`, a post to an unclaimed or
   expired address is 404 `not-claimed`, its read is `none` and its acknowledgement removes nothing. The codes do tell claimed from not claimed; harmless, since the address is 256 bits only the QR reveals.
-- **Expiry is an answer, not a client clock**: a read says `live`, `expired` (the account's own, not yet swept) or `none`; a claim says `claimed` (fresh), `joined` (the account's live claim stood) or `replaced-expired` (the PC's anchor may be lost); another account's claim is 409 `pairing-taken` until the sweep. The phone signs only on `joined`.
+- **Expiry is an answer, not a client clock**: a read says `live`, `expired` (the account's own, not yet swept) or `none`; only the PC claims: `claimed` or `replaced-expired` (its anchor may be lost); another account's claim is 409 `pairing-taken` until the sweep.
 - **Expiry is durable state, not a timer**: a pairing ends at its owner row's `expiresAt` (about ten minutes after the
   claim, database clock), every read filters on it, so an expired pairing is refused with no sweep having run. The daily
   sweep (04:25) and every claim of the same address only reclaim room; nothing depends on them.
@@ -174,12 +174,13 @@ of the shared vectors.
   `PcOffer.card_bytes` (the phone signs the bytes it judged). Mutation: take the first head, and the choose test fails.
 - **Browser core**: `vss_pair_new_secret`, `vss_pair_address`, `vss_pair_qr`, `vss_pair_choose_anchor`; `pairing.wasm.test.ts`
   holds the address to the native frozen value.
-- **Phone**: `vss_referent_pc_offer` keeps the offer and `s` NATIVE (never in the WebView, dropped at the seal or the lock);
-  `vss_referent_pc_anchor(length, hash)` seals for it with a fresh nonce. `phonePairing.ts` claims and **signs only on `joined`**
-  (the server now says `joined` for this account's live claim, `claimed` for a fresh one: a stale QR finds nobody and signs
-  nothing, since a device admitted with no PC to anchor is refused forever), skips signing a PC the synced chain already
-  admits, hands back what the server lost, checks the chain admits the PC before sealing, and posts the SAME bytes (up to
-  three times; a 404, 403 or 409 is an answer and stops). `cargo check` on the desktop target only; the phone targets and the scan are not read.
+- **Phone**: `vss_referent_pc_offer` keeps the offer and `s` NATIVE (never in the WebView, dropped at the seal or the lock).
+  `vss_referent_pc_anchor(pc)` refuses a `pc` that is not the pending offer's and a held chain that does not admit it, and
+  seals the HELD chain's head; the type 12 act is bound to the pending offer's card. `phonePairing.ts` NEVER claims (a phone's
+  row would look live to its own second scan: the server cannot tell it from the PC's): it only reads (`joinPairing`, inserts
+  nothing) and signs only when the PC's live claim stands. It skips a PC the synced chain already admits, hands back what the
+  server lost, checks the chain admits the PC, and posts the same bytes within one call (a 403, 404, 409 or 429 stops; a rescan
+  seals again with a fresh nonce). `cargo check` on the desktop target only; the phone targets and the scan are not read.
 - **PC** (`pcPairing.ts`): claim, THEN the QR, then poll every 3 s; `expired`, `none`, a replaced or taken claim discard `s`
   and draw a new one (three attempts); a failed fetch is never read as expiry; a message none believed keeps polling; the anchor
   is KEPT (`keep`, awaited) BEFORE the acknowledgement deletes the messages. The browser core is held to a frozen fixture

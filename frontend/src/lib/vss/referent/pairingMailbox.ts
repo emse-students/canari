@@ -12,22 +12,20 @@ import { socialUrl } from '$lib/utils/apiUrl';
 import { Log } from '$lib/utils/Log';
 
 /**
- * What a claim answered:
- * - `joined`: this account's LIVE claim already stood, so the PC that opened it is waiting. The ONLY answer
- *   on which a phone signs.
- * - `claimed`: this call opened a fresh claim (a PC claims before it draws its QR; a phone scanning a stale
- *   QR finds the PC gone). No PC is waiting.
+ * What a claim answered. ONLY THE PC CLAIMS: a claim inserts a row, and the server cannot tell the PC's row from
+ * a phone's of the same account, so a phone that claimed would leave a live row a second scan then "joins".
+ * - `claimed`: a fresh claim (or a reloaded PC's own live one).
  * - `replaced-expired`: it replaced this account's expired pairing: the PC's anchor may be lost.
  * - `taken`: another account's address (409 `pairing-taken`): the secret is dead.
  */
-export type ClaimOutcome = 'claimed' | 'joined' | 'replaced-expired' | 'taken';
+export type ClaimOutcome = 'claimed' | 'replaced-expired' | 'taken';
 
 /**
- * Whether a refusal is the server's ANSWER (404 `not-claimed`, 403 `not-your-mailbox`, 409 `mailbox-full`,
- * `pairing-taken`): repeating the same request cannot change it, unlike a failed fetch.
+ * Whether a refusal is the server's ANSWER (403, 404, 409 and 429 `Too Many Requests`): repeating the same
+ * request at once cannot change it, unlike a failed fetch. A 429 asks for a back-off, not a retry.
  */
 export function isMailboxAnswer(e: unknown): boolean {
-  return e instanceof ApiRefusalError && [403, 404, 409].includes(e.status);
+  return e instanceof ApiRefusalError && [403, 404, 409, 429].includes(e.status);
 }
 
 /** What a read answered: the server's own word on expiry, never a client clock. */
@@ -68,12 +66,9 @@ export async function claimPairing(address: string): Promise<ClaimOutcome> {
       method: 'POST',
     });
     const body: { state?: string } = await res.json();
-    if (body.state === 'replaced-expired' || body.state === 'joined') {
-      Log.d('VSS', `pairing: the claim answered ${body.state}`);
-      return body.state;
-    }
-    if (body.state !== 'claimed') {
-      Log.w('VSS', 'pairing: an unknown claim state is read as a fresh claim (nobody waiting)');
+    if (body.state === 'replaced-expired') {
+      Log.d('VSS', 'pairing: the claim replaced an expired pairing');
+      return 'replaced-expired';
     }
     return 'claimed';
   } catch (e) {
@@ -83,6 +78,19 @@ export async function claimPairing(address: string): Promise<ClaimOutcome> {
     }
     throw e;
   }
+}
+
+/**
+ * The phone's JOIN, which never creates a row: true only when a LIVE claim of this account already stands
+ * (the PC opened it, since a phone never does). A read of an absent or expired address is `none` or `expired`,
+ * and inserts nothing, so a stale QR scanned twice finds nobody both times.
+ */
+export async function joinPairing(address: string): Promise<boolean> {
+  Log.d('VSS', "pairing: looking for the PC's live claim");
+  const read = await readPairing(address);
+  if (read.state !== 'live')
+    Log.w('VSS', `pairing: no live claim (${read.state}) - the PC is not waiting`);
+  return read.state === 'live';
 }
 
 /** Leaves one sealed message (the phone). The same bytes again are kept once, so a retry resends them. */
