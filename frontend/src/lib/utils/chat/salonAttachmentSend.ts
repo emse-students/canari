@@ -353,6 +353,8 @@ export function retrySalonAttachment(messageId: string): void {
     item.deps.log(`[MEDIA] retry of ${messageId.slice(0, 8)}… ignored: an attempt is running`);
     return;
   }
+  // A Retry during the hold prepares now: the next in-view edge must not prepare it a second time.
+  releaseHeld(messageId);
   forgetOwedSalonWrite(owedKey(messageId));
   item.deps.log(`[MEDIA] salon attachment ${messageId.slice(0, 8)}… retried by its author`);
   patchUpload(messageId, { phase: 'queued', loaded: item.furthest, total: 0 });
@@ -404,7 +406,7 @@ function releaseSession(
 }
 
 function forget(item: Attachment): void {
-  viewHeld.delete(item.messageId);
+  releaseHeld(item.messageId);
   attachments.delete(item.messageId);
   setUploadOwner(item.messageId, null);
   clearUpload(item.messageId);
@@ -423,10 +425,22 @@ function endedSession(item: Attachment, when: string): boolean {
   return true;
 }
 
+/** Takes `messageId` out of the hold; the view subscription ends with the last held take. */
+function releaseHeld(messageId: string): void {
+  if (!viewHeld.delete(messageId)) return;
+  if (viewHeld.size === 0) {
+    offViewEdge?.();
+    offViewEdge = null;
+  }
+}
+
 /**
  * A preparation the app leaving the view stopped is not a failure: the row waits ("queued", no Retry
  * to find) and is prepared again when the app is back in view. Already back in view when the stop
- * lands (read late): prepared again at once, behind the attempt that is ending. TERMINATION: the new
+ * lands (read late): prepared again at once, behind the attempt that is ending. This is the SAME
+ * "hold until `onAppViewChange(true)`, once" as the DM outbox's `holdForView` / `resumeViewHeld`
+ * (outbox.ts): a later extraction would share one `createViewHold(onResume)` owning the held set,
+ * the single subscription and the once-per-edge release. TERMINATION: the new
  * preparation runs in view, where only another leave of the view can interrupt it again.
  */
 function holdForView(item: Attachment): void {
@@ -454,6 +468,7 @@ function resumeViewHeld(): void {
   viewHeld.clear();
   offViewEdge?.();
   offViewEdge = null;
+  if (ids.length === 0) return;
   console.info(`[MEDIA] back in view: preparing ${ids.length} interrupted reel take(s) again`);
   for (const messageId of ids) {
     const item = attachments.get(messageId);

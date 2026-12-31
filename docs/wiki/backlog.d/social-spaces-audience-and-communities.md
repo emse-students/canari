@@ -19,9 +19,9 @@ post ([posts](../frontend/modules/posts.md#one-viewer-for-every-post-canareels-o
 ### Blocked: stage two of the `openedAt` drop (held migration)
 
 A held `ALTER TABLE spaces DROP COLUMN "openedAt"`, migration 268+ with its `canari:hold-for-owner` header (model: 264).
-Blocked until the stable carrying stage one (1.12.5) is in production: `migration-drop-column.test.mjs` reads the entity
-at the `prod-released` tag (still `v1.12.4`, which maps the column) and fails any drop of a column that image still maps.
-Build it the day that tag moves.
+Waits until the `prod-released` tag is a release that no longer maps `openedAt` (the first is the stable cut from 1.12.5 or later; read `git tag --points-at prod-released`):
+`migration-drop-column.test.mjs` reads the entity at that tag and fails any drop of a column the tagged image still maps.
+Build it the day the tag names such a release.
 
 ### CanaReels sent to community salons (RC-8): the salon send path and the salon rows of "Envoyer à..."
 

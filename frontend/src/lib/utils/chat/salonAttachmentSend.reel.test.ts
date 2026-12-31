@@ -45,6 +45,7 @@ import { UploadAbortedError } from '$lib/utils/uploadXhr';
 import {
   cancelSalonAttachment,
   forgetSalonAttachments,
+  retrySalonAttachment,
   startSalonAttachment,
   type SalonAttachmentDeps,
 } from './salonAttachmentSend';
@@ -323,6 +324,28 @@ describe('a CanaReel sent to a salon', () => {
     expect(prepareReel).toHaveBeenCalledTimes(2);
   });
 
+  it('a Retry during the hold prepares at once, and the return to the view prepares it no second time', async () => {
+    view.inView = false;
+    // The Retry's own preparation parks the row (an ordinary failure): it stays registered, so a stale
+    // hold would be prepared AGAIN by the next in-view edge.
+    const prepareReel = vi
+      .fn()
+      .mockRejectedValueOnce(new OutboxPrepareInterruptedError())
+      .mockRejectedValue(new Error('encoder broke'));
+    const d = deps({ prepareReel });
+    start('reel-6d', d);
+    await vi.waitFor(() => expect(view.edge).not.toBeNull());
+    retrySalonAttachment('reel-6d');
+    await vi.waitFor(() => expect(prepareReel).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(d.refused).toHaveBeenCalled());
+    // The hold ended with the Retry: the subscription is gone.
+    expect(view.edge).toBeNull();
+    view.inView = true;
+    view.edge?.(true);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(prepareReel).toHaveBeenCalledTimes(2);
+  });
+
   it('a cancel while the take waits for the view drops it: the edge prepares nothing', async () => {
     view.inView = false;
     const prepareReel = vi.fn().mockRejectedValue(new OutboxPrepareInterruptedError());
@@ -330,8 +353,8 @@ describe('a CanaReel sent to a salon', () => {
     start('reel-6c', d);
     await vi.waitFor(() => expect(view.edge).not.toBeNull());
     cancelSalonAttachment('reel-6c');
-    view.inView = true;
-    view.edge!(true);
+    // The last held take is gone: the subscription ended with it.
+    expect(view.edge).toBeNull();
     await new Promise((r) => setTimeout(r, 20));
     expect(prepareReel).toHaveBeenCalledTimes(1);
     expect(d.upload).not.toHaveBeenCalled();
