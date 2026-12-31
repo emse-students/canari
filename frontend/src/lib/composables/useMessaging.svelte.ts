@@ -2953,6 +2953,7 @@ export function useMessaging() {
     const proofFields = {
       ...(options.authorship ? { authorship: options.authorship } : {}),
       ...(options.restoredUnverified ? { restoredUnverified: true } : {}),
+      ...(options.deviceLocal ? { deviceLocal: true } : {}),
     };
 
     const dupIdx = convo.messages.findIndex((m) => m.id === newMsg.id);

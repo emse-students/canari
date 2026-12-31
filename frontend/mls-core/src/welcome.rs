@@ -200,6 +200,9 @@ impl MlsManager {
         // THE TREE IS PINNED AT THE MERGE, NOT HERE: it came from a GroupInfo the server served, and
         // a join the server refuses is forgotten. `merge_pending_commit_for` pins it once accepted.
         self.pending_external_joins.insert(group_id.clone());
+        // The group stands at the epoch BEFORE its own commit merges: a lower bound of the join
+        // epoch, so a frame is only ever judged "before the join" when it certainly was.
+        self.record_join_epoch(&group_id, group.epoch().as_u64());
 
         self.groups.insert(group_id.clone(), group);
         self.mark_state_dirty();
@@ -409,6 +412,7 @@ impl MlsManager {
         );
 
         self.hold_kind(&group_id, group.extensions());
+        self.record_join_epoch(&group_id, welcome_epoch);
         self.groups.insert(group_id.clone(), group);
         self.mark_state_dirty();
 
@@ -463,5 +467,34 @@ impl ExternalJoinStanding {
             Self::FurtherDevice => "further-device",
             Self::NoLeafOfUser => "no-leaf-of-user",
         }
+    }
+}
+
+impl MlsManager {
+    /// Records the epoch this device FIRST joined `group_id` at. Later joins (a heal re-joins) change
+    /// nothing: what a device could read before its first join is the question, and a re-join
+    /// forgets frames the device once was entitled to. Durable device state, not a clock.
+    pub(crate) fn record_join_epoch(&mut self, group_id: &str, epoch: u64) {
+        if self.joined_epochs.contains_key(group_id) {
+            log::debug!(
+                "record_join_epoch: group {} already has its first join epoch, kept",
+                group_id.get(..8).unwrap_or(group_id)
+            );
+            return;
+        }
+        log::debug!(
+            "record_join_epoch: group {} first joined at epoch {}",
+            group_id.get(..8).unwrap_or(group_id),
+            epoch
+        );
+        self.joined_epochs.insert(group_id.to_string(), epoch);
+        self.mark_state_dirty();
+    }
+
+    /// True when `msg_epoch` is below the epoch this device first joined `group_id` at, read from
+    /// the recorded join epoch. A group with no record (held before the field existed) answers
+    /// false: unknown is never "provably before".
+    pub fn frame_predates_join(&self, group_id: &str, msg_epoch: u64) -> bool {
+        crate::messaging::frame_predates_join(self.joined_epochs.get(group_id).copied(), msg_epoch)
     }
 }

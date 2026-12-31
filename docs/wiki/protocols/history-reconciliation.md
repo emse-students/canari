@@ -3622,3 +3622,34 @@ Settings > About carries "Comprendre le chiffrement" (`/settings/chiffrement`), 
 `docs/user-guide/chiffrement-et-historique.md` the way the charter and "Ce que voit le serveur" are
 rendered: imported raw, French only (a translation would be a second text to keep in step), only the
 label and title through Paraglide. The guide still says nothing of history seals (owner, 2026-11-19).
+
+## A device-local row is never described, pulled or relayed (2026-12-31)
+
+Charter principle 1 (your messages are yours): a row only THIS device may hold must not enter another
+member's timeline. Four writers produce such rows as `system` notices - the outbox's send-failure and
+edge-blocked lines (`outbox.ts`), the removal notice (`removalNotice.ts`), the device-notice contact line
+(`writeContactLines`). Before, they entered the digest, the diff pushed them to every peer lacking them,
+and they landed unverified in other members' timelines.
+
+The rule is a PROPERTY of the row, carried at the write and not guessed from the sender (shared notices -
+member added, rename - are `system` rows a new device legitimately restores):
+`AddMessageToChatOptions.deviceLocal` becomes `StoredMessage.deviceLocal`, sealed in the row payload
+(`messagePayload.ts`). `readHistoryMessages` drops such rows, and it is the funnel the digest, the state
+key, the diff and every bundle read through, so one filter covers all four (`withoutDeviceLocal`). Rows
+written before the property existed carry no flag and keep their old behaviour until rewritten.
+Tests: `groupActions.deviceLocal.test.ts` (funnel, entries, state key, payload round trip) and the
+writer assertions in `outbox.test.ts`, `removalNotice.test.ts`, `deviceNotices.svelte.test.ts`.
+
+## A frame sealed before this device joined is INFO, not a loss (2026-12-31)
+
+Under "a new member receives nothing from before their arrival" a past-epoch application frame older
+than the epoch this device first joined at was never ours to read, so `mls-core` (`messaging.rs`) logs it
+once per group at INFO with its reason instead of WARN "unreadable for good". The join epoch is read
+from the group state, never guessed: `PersistedState::joined_epochs` (`state.rs`) records the epoch at
+the FIRST join, by Welcome (`process_welcome`, the Welcome's own epoch) or external commit (the epoch
+before the join's own commit merges, a lower bound so a frame is only judged "before" when it certainly
+was). A heal re-joins and keeps the first record (a frame the device was once entitled to stays a loss);
+only an explicit end of the conversation (`release_held_kind`) drops it. A group held before the field
+has no entry and its past-epoch frames keep logging WARN: unknown is never "provably before". The error
+returned to the caller is unchanged (the loss verdict and recovery ladder do not move), no key material
+is touched. Native and WASM share the crate; test `frame_before_join.rs`.

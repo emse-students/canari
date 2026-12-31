@@ -40,6 +40,16 @@ pub(crate) struct MergeObservers<'a> {
     /// Each classified group's admission policy (`crate::admission`), asked before an external
     /// commit is merged.
     pub(crate) admission: &'a HashMap<String, AdmissionPolicy>,
+    /// The epoch this device first joined the group at (`MlsManager::joined_epochs`), when recorded.
+    pub(crate) joined_epoch: Option<u64>,
+    /// Groups whose "frame predates the join" reason was already said this session.
+    pub(crate) predates_said: &'a RefCell<std::collections::HashSet<String>>,
+}
+
+/// True when `msg_epoch` is below the epoch the device first joined the group at. No recorded join
+/// epoch (a group held before the field existed) is never "provably before".
+pub(crate) fn frame_predates_join(joined_epoch: Option<u64>, msg_epoch: u64) -> bool {
+    joined_epoch.is_some_and(|joined| msg_epoch < joined)
 }
 
 impl MlsManager {
@@ -182,6 +192,8 @@ impl MlsManager {
                 own: (self.credential.identity(), self.keypair.public()),
                 graine_runs: &mut self.graine_runs,
                 admission: &self.admission,
+                joined_epoch: self.joined_epochs.get(group_id).copied(),
+                predates_said: &self.predates_join_said,
             },
         )
     }
@@ -210,6 +222,8 @@ impl MlsManager {
             own: (self.credential.identity(), self.keypair.public()),
             graine_runs: &mut self.graine_runs,
             admission: &self.admission,
+            joined_epoch: self.joined_epochs.get(group_id).copied(),
+            predates_said: &self.predates_join_said,
         };
         messages
             .iter()
@@ -360,14 +374,33 @@ impl MlsManager {
                         );
                         return Ok(None);
                     }
-                    log::warn!(
-                        "Past-epoch application frame, unreadable for good: msg_epoch={} \
-                         group_epoch={} group={} err={:?}",
-                        msg_epoch,
-                        group_epoch,
-                        group_id,
-                        e
-                    );
+                    if frame_predates_join(observers.joined_epoch, msg_epoch.as_u64()) {
+                        // Sealed before this device joined: under the no-past-for-new-members
+                        // decision it was never ours to read, so it is no loss. Said once per group.
+                        if observers
+                            .predates_said
+                            .borrow_mut()
+                            .insert(group_id.to_string())
+                        {
+                            log::info!(
+                                "Past-epoch application frame predates this device's join, not a \
+                                 loss (no history for a new member): msg_epoch={} joined_at={} \
+                                 group={}",
+                                msg_epoch,
+                                observers.joined_epoch.unwrap_or_default(),
+                                group_id
+                            );
+                        }
+                    } else {
+                        log::warn!(
+                            "Past-epoch application frame, unreadable for good: msg_epoch={} \
+                             group_epoch={} group={} err={:?}",
+                            msg_epoch,
+                            group_epoch,
+                            group_id,
+                            e
+                        );
+                    }
                     // The underlying OpenMLS error is deliberately NOT embedded: it carries markers
                     // (`WrongEpoch`, an Aead failure) that the shared classifiers test for, and a
                     // wrapper holding two markers makes their ORDER a decision rather than a fact.
