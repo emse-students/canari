@@ -3,8 +3,7 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { BadRequestException, GoneException, ServiceUnavailableException } from '@nestjs/common';
 import { getRepositoryToken } from '@nestjs/typeorm';
-import { MessagingService, NAMED_SEND_GATE, NOTE_LAST_MESSAGE_SQL } from './messaging.service';
-import { NAMED_SEND_MAX_CONCURRENT, NAMED_SEND_QUEUE_TIMEOUT_MS } from '../utils/db-pool';
+import { MessagingService, NOTE_LAST_MESSAGE_SQL } from './messaging.service';
 import { QueuedMessage } from '../entities/queued-message.entity';
 import { QueuedPayload } from '../entities/queued-payload.entity';
 import { GroupMember } from '../entities/group-member.entity';
@@ -85,6 +84,10 @@ describe('MessagingService - a send cannot outlive its group', () => {
   let unlockFails: boolean;
   /** Every query runner a send opened, to see how each one ended. */
   let runners: Array<{ release: jest.Mock; releasePostgresConnection: jest.Mock }>;
+  /** What a named send ran on its lock's connection, and how many transactions went to the pool's manager. */
+  let runnerQueries: string[];
+  let poolTransactions: number;
+  let poolQueries: string[];
   /** The stream entries those appends wrote, as `XRANGE` returns them. */
   let historyEntries: Array<[string, string[]]>;
 
@@ -190,6 +193,9 @@ describe('MessagingService - a send cannot outlive its group', () => {
     advisoryLocks = new Set();
     unlockFails = false;
     runners = [];
+    runnerQueries = [];
+    poolTransactions = 0;
+    poolQueries = [];
 
     // The transaction the fix runs in. `getRepository` hands back the two repositories it uses, and
     // both record what they were asked - the Group read so the test can see the lock, the queue
@@ -256,9 +262,25 @@ describe('MessagingService - a send cannot outlive its group', () => {
             .map((r) => ({ ...r }))
       ),
       manager: {
-        transaction: jest.fn(transaction),
-        query: jest.fn(async (sql: string, params: unknown[]) => receiptQuery(sql, params)),
-        getRepository: jest.fn(() => queuedRepo),
+        transaction: jest.fn(async (cb: (m: unknown) => Promise<unknown>) => {
+          poolTransactions++;
+          return transaction(cb);
+        }),
+        query: jest.fn(async (sql: string, params: unknown[]) => {
+          poolQueries.push(sql);
+          if (sql === NOTE_LAST_MESSAGE_SQL) {
+            lastMessageNotes.push((params[1] as Date).getTime());
+            return [];
+          }
+          return receiptQuery(sql, params);
+        }),
+        getRepository: jest.fn((entity: unknown) =>
+          entity === DeviceGroupMembership
+            ? deviceGroupRepo
+            : entity === KeyPackage
+              ? keyPackageRepo
+              : queuedRepo
+        ),
         // ONE dedicated connection per runner, a session whose advisory locks are its own.
         connection: {
           createQueryRunner: jest.fn(() => {
@@ -281,6 +303,26 @@ describe('MessagingService - a send cannot outlive its group', () => {
                 }
                 throw new Error(`unexpected runner query: ${sql}`);
               }),
+              // THE MANAGER OF THE LOCK'S CONNECTION: a named send runs every query on it, so it
+              // answers what the pool's manager answers and records that the send used IT.
+              manager: {
+                transaction: jest.fn(transaction),
+                query: jest.fn(async (sql: string, params: unknown[]) => {
+                  runnerQueries.push(sql);
+                  if (sql === NOTE_LAST_MESSAGE_SQL) {
+                    lastMessageNotes.push((params[1] as Date).getTime());
+                    return [];
+                  }
+                  return receiptQuery(sql, params);
+                }),
+                getRepository: jest.fn((entity: unknown) =>
+                  entity === DeviceGroupMembership
+                    ? deviceGroupRepo
+                    : entity === KeyPackage
+                      ? keyPackageRepo
+                      : queuedRepo
+                ),
+              },
               release: jest.fn(async () => undefined),
               // The pool destroys the client: the session ends, and its locks with it.
               releasePostgresConnection: jest.fn(async () => {
@@ -323,6 +365,7 @@ describe('MessagingService - a send cannot outlive its group', () => {
             transaction: jest.fn(transaction),
             query: jest.fn(async (sql: string, params: unknown[]) => {
               if (sql !== NOTE_LAST_MESSAGE_SQL) throw new Error(`unexpected group query: ${sql}`);
+              poolQueries.push(sql);
               lastMessageNotes.push((params[1] as Date).getTime());
               return [];
             }),
@@ -637,56 +680,17 @@ describe('MessagingService - a send cannot outlive its group', () => {
         'deliverQueuedFrame'
       );
 
-    // THE GATE'S WIRING (third review): a named send holds a lock connection and needs a second, so
-    // at most a third of the pool's worth run at once; the others wait, then get 503 send_busy.
-    describe('the places for named sends', () => {
-      afterEach(() => {
-        jest.useRealTimers();
-      });
+    // ONE CONNECTION PER NAMED SEND: the whole send runs on the lock's connection.
+    it('runs every query of a named send on the lock connection, none on the pool', async () => {
+      const res = await sendId(MSG);
 
-      it('with every place taken, a named send waits then is refused 503 send_busy, and takes none', async () => {
-        const held: Array<() => void> = [];
-        for (let i = 0; i < NAMED_SEND_MAX_CONCURRENT; i++)
-          held.push(await NAMED_SEND_GATE.enter());
-        jest.useFakeTimers();
-        const refused = sendId(MSG).then(
-          () => null,
-          (e: unknown) => e
-        );
-        await jest.advanceTimersByTimeAsync(NAMED_SEND_QUEUE_TIMEOUT_MS + 1);
-        const err = await refused;
-        expect(err).toBeInstanceOf(ServiceUnavailableException);
-        expect((err as ServiceUnavailableException).getResponse()).toEqual(
-          expect.objectContaining({ error: 'send_busy' })
-        );
-        expect(warnings.find((w) => w.includes('SEND_BUSY'))).toContain(GROUP);
-        expect(committed).toEqual([]);
-        expect(NAMED_SEND_GATE.inUse).toBe(NAMED_SEND_MAX_CONCURRENT);
-        held.forEach((leave) => leave());
-        expect(NAMED_SEND_GATE.inUse).toBe(0);
-      });
-
-      it('a send that waited for a place runs once one is freed', async () => {
-        const held: Array<() => void> = [];
-        for (let i = 0; i < NAMED_SEND_MAX_CONCURRENT; i++)
-          held.push(await NAMED_SEND_GATE.enter());
-        const waiting = sendId(MSG);
-        held.pop()!();
-        await expect(waiting).resolves.toMatchObject({ status: 'processed' });
-        held.forEach((leave) => leave());
-        expect(NAMED_SEND_GATE.inUse).toBe(0);
-      });
-
-      it('the place is given back when the send THROWS', async () => {
-        groups[GROUP] = { id: GROUP, deletedAt: new Date('2026-11-13T09:00:00.000Z') };
-        await expect(sendId(MSG)).rejects.toBeInstanceOf(GoneException);
-        expect(NAMED_SEND_GATE.inUse).toBe(0);
-      });
-
-      it('and when it succeeds', async () => {
-        await sendId(MSG);
-        expect(NAMED_SEND_GATE.inUse).toBe(0);
-      });
+      expect(res.queued).toBe(1);
+      expect(poolTransactions).toBe(0);
+      expect(poolQueries).toEqual([]);
+      expect(runners).toHaveLength(1);
+      expect(runnerQueries.length).toBeGreaterThanOrEqual(2);
+      expect(runnerQueries).toContain(NOTE_LAST_MESSAGE_SQL);
+      expect(runnerQueries.some((q) => q.includes('SET "settled" = true'))).toBe(true);
     });
 
     it('queues, appends and delivers the first send once', async () => {
