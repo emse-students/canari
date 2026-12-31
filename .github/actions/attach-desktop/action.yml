@@ -22,6 +22,16 @@ runs:
         path: desktop-out
         merge-multiple: true
 
+    # A STABLE ALSO CARRIES VERSION-LESS NAMES (`Canari_windows.setup.exe`...), the ones the web app's
+    # download line links under `releases/latest/download/` (docs/wiki/desktop-app.md#the-web-apps-line).
+    # Never for a pre-release: `latest` must not be able to resolve to one.
+    - name: Add the stable's version-less aliases
+      if: inputs.manifest == 'true'
+      shell: bash
+      env:
+        VERSION: ${{ inputs.version }}
+      run: bash .github/scripts/desktop-stable-aliases.sh desktop-out "$VERSION"
+
     # `--clobber` makes a re-run idempotent; attaching a file needs no release update.
     - name: Attach to the release
       shell: bash
