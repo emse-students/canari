@@ -18,6 +18,8 @@ import { Workspace } from './entities/workspace.entity';
 import { WorkspaceInvite } from './entities/workspace-invite.entity';
 import { DistributionDeparture } from './entities/distribution-departure.entity';
 import { SealedStateRecord } from './entities/sealed-state-record.entity';
+import { SealedNicknameRecord } from './entities/sealed-nickname-record.entity';
+import { SealedNicknameWriterService } from './sealed-nickname-writer.service';
 import { SealedStateService } from './sealed-state.service';
 import { SealedStateWriterService } from './sealed-state-writer.service';
 import { SealedStateSweepScheduler } from './sealed-state-sweep.scheduler';
@@ -34,6 +36,7 @@ import { SealedStateSweepScheduler } from './sealed-state-sweep.scheduler';
       ChannelMessageFanout,
       WorkspaceInvite,
       SealedStateRecord,
+      SealedNicknameRecord,
     ]),
     HttpModule,
   ],
@@ -46,6 +49,7 @@ import { SealedStateSweepScheduler } from './sealed-state-sweep.scheduler';
     CommunityJournalService,
     SealedStateService,
     SealedStateWriterService,
+    SealedNicknameWriterService,
     SealedStateSweepScheduler,
   ],
   exports: [ChannelService],
