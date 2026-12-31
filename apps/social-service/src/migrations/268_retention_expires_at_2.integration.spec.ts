@@ -222,6 +222,17 @@ maybe('migrations 268 and 269: expiresAt is stamped by a trigger, against Postgr
     const stamped = (await expiry('content_reports', uuid(42)))!;
     expect(Math.abs(stamped - (Date.now() + 500 * DAY))).toBeLessThan(60_000);
 
+    // The SAME status written again (reviewedAt still NULL) is no new decision: nothing re-stamps, even with
+    // a raised setting (pins the IS DISTINCT FROM guard of the status trigger).
+    await client.query(
+      `INSERT INTO content_reports (id, status) VALUES ('${uuid(44)}', 'reviewed')`
+    );
+    const first = await expiry('content_reports', uuid(44));
+    await setDays(30, 3000, 90, 365);
+    await client.query(`UPDATE content_reports SET status = 'reviewed' WHERE id = '${uuid(44)}'`);
+    expect(await expiry('content_reports', uuid(44))).toBe(first);
+    await setDays(30, 500, 90, 365);
+
     // A report inserted already handled is stamped by the insert.
     await client.query(
       `INSERT INTO content_reports (id, status, "reviewedAt") VALUES ('${uuid(43)}', 'reviewed', '${T0}')`

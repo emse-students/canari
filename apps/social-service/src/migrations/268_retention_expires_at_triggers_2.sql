@@ -42,50 +42,7 @@
 -- Idempotent: IF NOT EXISTS, CREATE OR REPLACE, and a DROP TRIGGER IF EXISTS before each CREATE.
 --
 -- ROLLBACK. An older image never reads the columns:
---   -- The RE-STAMP functions (a moved clock, a changed decision): same arithmetic, never shorter than what is stored.
-CREATE OR REPLACE FUNCTION restamp_opening_reminder_expires_at() RETURNS trigger
-LANGUAGE plpgsql AS $fn$
-DECLARE
-  days integer;
-BEGIN
-  SELECT retention_opening_reminder_days INTO days FROM platform_config WHERE id = 1;
-  IF days IS NULL OR days < 1 THEN
-    RAISE EXCEPTION 'retention: platform_config.retention_opening_reminder_days is missing or unusable (%), refusing an opening reminder that would never expire', days;
-  END IF;
-  NEW."expiresAt" := GREATEST(OLD."expiresAt", ((NEW."opensAt" AT TIME ZONE 'UTC') + make_interval(days => days)) AT TIME ZONE 'UTC');
-  RETURN NEW;
-END
-$fn$;
-
-CREATE OR REPLACE FUNCTION restamp_content_report_expires_at() RETURNS trigger
-LANGUAGE plpgsql AS $fn$
-DECLARE
-  days integer;
-BEGIN
-  SELECT retention_handled_report_days INTO days FROM platform_config WHERE id = 1;
-  IF days IS NULL OR days < 1 THEN
-    RAISE EXCEPTION 'retention: platform_config.retention_handled_report_days is missing or unusable (%), refusing a handled report that would never expire', days;
-  END IF;
-  NEW."expiresAt" := GREATEST(OLD."expiresAt", ((COALESCE(NEW."reviewedAt", now()) AT TIME ZONE 'UTC') + make_interval(days => days)) AT TIME ZONE 'UTC');
-  RETURN NEW;
-END
-$fn$;
-
-CREATE OR REPLACE FUNCTION restamp_booking_expires_at() RETURNS trigger
-LANGUAGE plpgsql AS $fn$
-DECLARE
-  days integer;
-BEGIN
-  SELECT retention_booking_days INTO days FROM platform_config WHERE id = 1;
-  IF days IS NULL OR days < 1 THEN
-    RAISE EXCEPTION 'retention: platform_config.retention_booking_days is missing or unusable (%), refusing a booking that would never expire', days;
-  END IF;
-  NEW."expiresAt" := GREATEST(OLD."expiresAt", ((NEW."endsAt" AT TIME ZONE 'UTC') + make_interval(days => days)) AT TIME ZONE 'UTC');
-  RETURN NEW;
-END
-$fn$;
-
-DROP TRIGGER IF EXISTS trg_opening_reminders_expires_at ON opening_reminders;
+--   DROP TRIGGER IF EXISTS trg_opening_reminders_expires_at ON opening_reminders;
 --   DROP TRIGGER IF EXISTS trg_opening_reminders_moved ON opening_reminders;
 --   DROP TRIGGER IF EXISTS trg_content_reports_expires_at ON content_reports;
 --   DROP TRIGGER IF EXISTS trg_content_reports_handled ON content_reports;
@@ -178,6 +135,49 @@ BEGIN
     RAISE EXCEPTION 'retention: platform_config.retention_booking_days is missing or unusable (%), refusing a booking that would never expire', days;
   END IF;
   NEW."expiresAt" := ((NEW."endsAt" AT TIME ZONE 'UTC') + make_interval(days => days)) AT TIME ZONE 'UTC';
+  RETURN NEW;
+END
+$fn$;
+
+-- The RE-STAMP functions (a moved clock, a changed decision): same arithmetic, never shorter than what is stored.
+CREATE OR REPLACE FUNCTION restamp_opening_reminder_expires_at() RETURNS trigger
+LANGUAGE plpgsql AS $fn$
+DECLARE
+  days integer;
+BEGIN
+  SELECT retention_opening_reminder_days INTO days FROM platform_config WHERE id = 1;
+  IF days IS NULL OR days < 1 THEN
+    RAISE EXCEPTION 'retention: platform_config.retention_opening_reminder_days is missing or unusable (%), refusing an opening reminder that would never expire', days;
+  END IF;
+  NEW."expiresAt" := GREATEST(OLD."expiresAt", ((NEW."opensAt" AT TIME ZONE 'UTC') + make_interval(days => days)) AT TIME ZONE 'UTC');
+  RETURN NEW;
+END
+$fn$;
+
+CREATE OR REPLACE FUNCTION restamp_content_report_expires_at() RETURNS trigger
+LANGUAGE plpgsql AS $fn$
+DECLARE
+  days integer;
+BEGIN
+  SELECT retention_handled_report_days INTO days FROM platform_config WHERE id = 1;
+  IF days IS NULL OR days < 1 THEN
+    RAISE EXCEPTION 'retention: platform_config.retention_handled_report_days is missing or unusable (%), refusing a handled report that would never expire', days;
+  END IF;
+  NEW."expiresAt" := GREATEST(OLD."expiresAt", ((COALESCE(NEW."reviewedAt", now()) AT TIME ZONE 'UTC') + make_interval(days => days)) AT TIME ZONE 'UTC');
+  RETURN NEW;
+END
+$fn$;
+
+CREATE OR REPLACE FUNCTION restamp_booking_expires_at() RETURNS trigger
+LANGUAGE plpgsql AS $fn$
+DECLARE
+  days integer;
+BEGIN
+  SELECT retention_booking_days INTO days FROM platform_config WHERE id = 1;
+  IF days IS NULL OR days < 1 THEN
+    RAISE EXCEPTION 'retention: platform_config.retention_booking_days is missing or unusable (%), refusing a booking that would never expire', days;
+  END IF;
+  NEW."expiresAt" := GREATEST(OLD."expiresAt", ((NEW."endsAt" AT TIME ZONE 'UTC') + make_interval(days => days)) AT TIME ZONE 'UTC');
   RETURN NEW;
 END
 $fn$;

@@ -11,7 +11,7 @@
 --   live_cuts          "cutAt" + 90 days
 --   bookings, booking_blocks   "endsAt" + 1 year (a calendar year, the old `BOOKING_MAX_AGE` = '1 year': 366 days
 --                      across a 29 February; the setting's default for NEW rows is 365 days)
--- Only rows still NULL are touched, so a replay changes nothing, and a row the trigger stamped between 267
+-- Only rows still NULL are touched, so a replay changes nothing, and a row the trigger stamped between 268
 -- and this file keeps its stamp.
 --
 -- SIZE AND LOCKS. One UPDATE per table, in this transaction. `lock_timeout` refuses to wait on a hot table
