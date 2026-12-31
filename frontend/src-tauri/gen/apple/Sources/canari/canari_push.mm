@@ -399,6 +399,33 @@ static void CanariPushSecretErase(void) {
   }
 }
 
+/// The `error` the server types a refused PushSecret with (`PUSH_SECRET_REJECTED` in
+/// `push-secret.guard.ts`): the whole of the 403's meaning, read as a type and never from its prose.
+static NSString *const kPushSecretRejectedError = @"push_secret_rejected";
+
+/// True when `status`/`body` is the server's typed refusal of THIS device's push secret. A 403 with
+/// another `error` (a sender being re-added, a policy refusal) is not one: it says nothing of the secret.
+static BOOL CanariIsPushSecretRefusal(NSInteger status, NSData *_Nullable body) {
+  if (status != 403 || body.length == 0) {
+    return NO;
+  }
+  id json = [NSJSONSerialization JSONObjectWithData:body options:0 error:nil];
+  return [json isKindOfClass:[NSDictionary class]] &&
+         [((NSDictionary *)json)[@"error"] isEqual:kPushSecretRejectedError];
+}
+
+/// A typed refusal of the push secret, said and acted on: the stored secret is erased, as a sign-out
+/// erases it, so every later request of the run finds none and stops (the callers already treat an
+/// absent secret as "nothing to send") instead of presenting a dead secret again. The next
+/// registration writes a new one; a pending file the page wrote meanwhile is read first, so a secret
+/// replaced under the call is not lost.
+static void CanariPushSecretRefused(NSString *where) {
+  NSLog(@"[CanariPush] ERROR %@: the server refused this device's push secret (push_secret_rejected) - "
+        @"the run stops and the stored secret is erased until the next registration",
+        where);
+  CanariPushSecretErase();
+}
+
 static bool CanariPushSecretStore(NSString *secret) {
   if (secret.length == 0) {
     return false;
@@ -1195,12 +1222,15 @@ static NSString *_Nullable CanariFetchProtoFromBackend(NSString *queuedMessageId
 
       dispatch_semaphore_t sem = dispatch_semaphore_create(0);
       __block NSString *protoResult = nil;
+      __block BOOL refused = NO;
       [[[NSURLSession sharedSession] dataTaskWithRequest:req
                                        completionHandler:^(NSData *data, NSURLResponse *response,
                                                            NSError *error) {
                                          if (error == nil && data != nil) {
                                            NSHTTPURLResponse *http = (NSHTTPURLResponse *)response;
-                                           if (http.statusCode == 200) {
+                                           if (CanariIsPushSecretRefusal(http.statusCode, data)) {
+                                             refused = YES;
+                                           } else if (http.statusCode == 200) {
                                              id json = [NSJSONSerialization JSONObjectWithData:data
                                                                                        options:0
                                                                                          error:nil];
@@ -1226,6 +1256,11 @@ static NSString *_Nullable CanariFetchProtoFromBackend(NSString *queuedMessageId
       }
       if (protoResult != nil) {
         return protoResult;
+      }
+      if (refused) {
+        // A typed refusal is an ANSWER about the secret: the second attempt would present it again.
+        CanariPushSecretRefused(@"fetchProto");
+        return nil;
       }
     } @catch (NSException *ex) {
       NSLog(@"[CanariPush] fetchProto exception: %@", ex.reason);
@@ -1273,13 +1308,16 @@ static NSString *_Nullable CanariFetchCommitsFromBackend(NSString *groupId, long
 
     dispatch_semaphore_t sem = dispatch_semaphore_create(0);
     __block NSString *commitsJson = nil;
+    __block BOOL refused = NO;
     [[[NSURLSession sharedSession]
         dataTaskWithRequest:req
           completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
             if (error == nil && data != nil) {
               NSHTTPURLResponse *http = (NSHTTPURLResponse *)response;
               // NestJS @Post returns 201 by default; accept both.
-              if (http.statusCode == 200 || http.statusCode == 201) {
+              if (CanariIsPushSecretRefusal(http.statusCode, data)) {
+                refused = YES;
+              } else if (http.statusCode == 200 || http.statusCode == 201) {
                 id json = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
                 if ([json isKindOfClass:[NSDictionary class]]) {
                   id commits = ((NSDictionary *)json)[@"commits"];
@@ -1307,6 +1345,9 @@ static NSString *_Nullable CanariFetchCommitsFromBackend(NSString *groupId, long
     // timeoutInterval, and only fires if the completion handler itself never ran.
     if (dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, 6 * NSEC_PER_SEC)) != 0) {
       NSLog(@"[CanariPush] fetchCommits: 6s safety timeout fired, dataTask completion handler never returned");
+    }
+    if (refused) {
+      CanariPushSecretRefused(@"fetchCommits");
     }
     return commitsJson;
   } @catch (NSException *ex) {
@@ -2067,6 +2108,9 @@ static NSData *_Nullable CanariHttpRequest(NSString *method, NSURL *url, NSStrin
   dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, 12 * NSEC_PER_SEC));
   if (outStatus != nil) {
     *outStatus = (int)statusCode;
+  }
+  if (secret.length > 0 && CanariIsPushSecretRefusal(statusCode, responseData)) {
+    CanariPushSecretRefused([NSString stringWithFormat:@"%@ %@", method, url.path]);
   }
   return responseData;
 }
@@ -3445,20 +3489,40 @@ static void CanariHoldQuickReply(NSString *replyId, void (^completion)(void)) {
 }
 
 /// The sealed line of one reply addressed to `accountId`, or nil (said) - no cache key.
+static NSString *CanariSealQuickReplyFields(NSDictionary *fields);
+
 static NSString *CanariSealQuickReply(NSString *replyId, NSString *accountId, NSString *groupId,
                                       NSString *text, long long notifiedAt) {
   long long repliedAt = (long long)([[NSDate date] timeIntervalSince1970] * 1000.0);
-  NSError *err = nil;
-  NSData *json = [NSJSONSerialization dataWithJSONObject:@{
+  return CanariSealQuickReplyFields(@{
     @"replyId" : replyId,
     @"accountId" : accountId,
     @"groupId" : groupId,
     @"text" : text,
     @"notifiedAt" : @(notifiedAt),
     @"repliedAt" : @(repliedAt)
-  }
-                                                 options:0
-                                                   error:&err];
+  });
+}
+
+/// The sealed line of a READ MARK addressed to `accountId`: the same file and the same seal as a
+/// reply, told apart by `"kind":"read"` (a line with no `kind` is a reply, so the file stays readable
+/// by the build before). `at` is the watermark: the notification's own `sentAt`, never a clock.
+static NSString *CanariSealReadMark(NSString *markId, NSString *accountId, NSString *groupId,
+                                    long long at) {
+  return CanariSealQuickReplyFields(@{
+    @"replyId" : markId,
+    @"kind" : @"read",
+    @"accountId" : accountId,
+    @"groupId" : groupId,
+    @"at" : @(at),
+    @"notifiedAt" : @(at)
+  });
+}
+
+/// Serialises and seals one line of `pending_quick_replies.ndjson`, or nil (said).
+static NSString *CanariSealQuickReplyFields(NSDictionary *fields) {
+  NSError *err = nil;
+  NSData *json = [NSJSONSerialization dataWithJSONObject:fields options:0 error:&err];
   if (json == nil) {
     NSLog(@"[CanariPush] ERROR the quick reply could not be serialised (%@)", CanariErrorReason(err));
     return nil;
@@ -3530,6 +3594,33 @@ static void CanariHandQuickReplyToPage(NSString *recipientId, NSString *groupId,
         @"(group=%@), the response held until it is settled",
         replyId, groupId);
   CanariTellPage(@"canari:quick-reply", @"quick reply", @"at its next mount");
+}
+
+/**
+ * Hands a "mark as read" to the PAGE, which sends the watermark through its own outbox
+ * (`$lib/mobile/quickReplyDrain`): while the foreground guard holds, the native encrypt is refused
+ * and the entry it queued in `outbox_pending.ndjson` was erased by the page's next mirror - the peers
+ * never learned the read (the twin of the reply's hand-off, `CanariHandQuickReplyToPage`).
+ *
+ * NO HOLD AND NO ACKNOWLEDGEMENT: a read mark is the "max" of a monotone instant, so a lost one is
+ * only a later one and the user is shown no notice; the line is durable (sealed, appended) and the
+ * page takes it when it runs. A line that could not be written is SAID (ERROR) and the local mark
+ * stays (`CanariAppendReadWatermark`, written by the caller). Returns NO when nothing was handed over.
+ */
+static BOOL CanariHandMarkReadToPage(NSString *recipientId, NSString *groupId, long long at) {
+  NSString *markId = [[NSUUID UUID] UUIDString];
+  NSString *sealed = CanariSealReadMark(markId, recipientId, groupId, at);
+  if (sealed == nil || !CanariAppendQuickReplyLine(sealed)) {
+    NSLog(@"[CanariPush] ERROR the read mark of group=%@ could not be handed to the page - it stays "
+          @"local only, the peers will not hear of it",
+          groupId);
+    return NO;
+  }
+  NSLog(@"[CanariPush] handleMarkReadAction: the page holds the MLS state - read mark %@ handed to "
+        @"it (group=%@ at=%lld)",
+        markId, groupId, at);
+  CanariTellPage(@"canari:quick-reply", @"read mark", @"at its next mount");
+  return YES;
 }
 
 /// A notification reply: handed to the page when it holds the MLS state, sent natively otherwise.
@@ -3607,7 +3698,8 @@ static void CanariHandleQuickReplyAction(NSString *recipientId, NSString *groupI
  * response completed before it let iOS suspend the relaunched app with the removal still queued -
  * the read went out and the banner stayed (review of #3583).
  */
-static void CanariHandleMarkReadAction(NSString *groupId, long long sentAt, void (^done)(void)) {
+static void CanariHandleMarkReadAction(NSString *recipientId, NSString *groupId, long long sentAt,
+                                       void (^done)(void)) {
   if (groupId.length == 0) {
     NSLog(@"[CanariPush] ERROR mark read: the notification names no conversation - nothing done");
     done();
@@ -3618,6 +3710,26 @@ static void CanariHandleMarkReadAction(NSString *groupId, long long sentAt, void
   CanariCancelConversationNotification(groupId, ^{
     dispatch_group_leave(removal);
   });
+  // ROUTED ON THE FACT THE REFUSAL READS, like the reply (`CanariHandleQuickReplyAction`): while the
+  // foreground guard holds a native encrypt would only be refused, and the page - running - sends the
+  // mark; released, the native drain is the sender. With no push context at all while the page holds
+  // a manager, the page is the only one that can send. A notification that names no recipient cannot
+  // be handed over (the take is per account) and takes the native path, said.
+  BOOL guardHolds = canari_ios_foreground_guard_holds();
+  BOOL noContextPageHolds = CanariLoadPushContext() == nil && canari_ios_page_holds_mls();
+  NSLog(@"[CanariPush] handleMarkReadAction: route %@ (foreground guard %@)",
+        (guardHolds || noContextPageHolds) ? @"PAGE" : @"NATIVE", guardHolds ? @"held" : @"released");
+  if ((guardHolds || noContextPageHolds) && sentAt > 0 && recipientId.length > 0) {
+    // The local mark first, as the native path writes it: the banner's own read state.
+    CanariAppendReadWatermark(groupId, sentAt);
+    if (CanariHandMarkReadToPage(recipientId, groupId, sentAt)) {
+      dispatch_group_notify(removal, dispatch_get_main_queue(), done);
+      return;
+    }
+  } else if (guardHolds || noContextPageHolds) {
+    NSLog(@"[CanariPush] ERROR mark read: the page holds the state but the notification names no "
+          @"recipient or no sentAt - the native path is tried, and is refused while the guard holds");
+  }
   CanariSendReadWatermark(groupId, sentAt);
   dispatch_group_notify(removal, dispatch_get_main_queue(), done);
 }
@@ -4498,14 +4610,77 @@ static void CanariShowMessageNotification(NSString *senderName, NSString *groupN
                               mentionsMe ? kCanariSoundMention : kCanariSoundMessage);
 }
 
-static void CanariRefreshTokenOnBackend(CanariPushContext *ctx, NSString *secret, NSString *token) {
-  NSURL *url = [NSURL URLWithString:[NSString stringWithFormat:@"%@/api/mls/push/refresh-token", ctx.baseUrl]];
-  if (url == nil) {
+// --- Push tokens the server CONFIRMED (2026-12-31) ----------------------------------------------
+//
+// `refresh-token` used to be sent by every path that SAW a token - the FCM delegate, the launch-time
+// fetch, the account-switch deletion, each PushKit credential callback - so an unchanged token went
+// out 3-4 times a launch (3 084 `[PUSH_REFRESH]` a day from 182 devices), and each one raced the
+// WebView's `/register`, which mints a new secret on every call: the loser presented a dead secret
+// (13 `reason=mismatch` a day, all iOS). The answer to both is one durable fact: the last token the
+// server ANSWERED 2xx for, per transport, in `fcm_token_confirmed.txt` / `voip_token_confirmed.txt`.
+// A fresh token equal to it is not sent. Written by this file on a 2xx of `refresh-token` and by the
+// page's `store_push_secret` on a 2xx of `/register` (`push.rs`, `write_confirmed_tokens`: the SAME
+// three-line format). The line names the account and the device as well as the token, so another
+// account's registration never matches it: a sign-out or an account switch needs no deletion and can
+// never make the next account's registration be skipped. Never a clock; it answers "does the server
+// already hold this token for this account" and nothing else.
+static NSString *const kFcmTokenConfirmedFileName = @"fcm_token_confirmed.txt";
+static NSString *const kVoipTokenConfirmedFileName = @"voip_token_confirmed.txt";
+
+/// The confirmation line: user id, device id and token, one per line (Rust twin: `confirmed_line`).
+static NSString *CanariTokenConfirmationLine(CanariPushContext *ctx, NSString *token) {
+  return [NSString stringWithFormat:@"%@\n%@\n%@", ctx.userId, ctx.deviceId, token];
+}
+
+/// True when the server already confirmed `token` for this account and device in `fileName`.
+static BOOL CanariTokenAlreadyConfirmed(NSString *fileName, CanariPushContext *ctx, NSString *token) {
+  NSString *dir = CanariTauriDataDir();
+  if (dir == nil) {
+    return NO;
+  }
+  NSString *held = [NSString stringWithContentsOfFile:[dir stringByAppendingPathComponent:fileName]
+                                             encoding:NSUTF8StringEncoding
+                                                error:nil];
+  return held != nil && [held isEqualToString:CanariTokenConfirmationLine(ctx, token)];
+}
+
+/// Records that the server answered 2xx for `token`. A failed write is said: the cost is one more
+/// request at the next launch, never a skipped one.
+static void CanariConfirmToken(NSString *fileName, CanariPushContext *ctx, NSString *token) {
+  NSString *dir = CanariTauriDataDir();
+  if (dir == nil) {
     return;
   }
-  NSDictionary *payload = @{@"userId" : ctx.userId, @"deviceId" : ctx.deviceId, @"token" : token};
+  NSError *err = nil;
+  if (![CanariTokenConfirmationLine(ctx, token)
+          writeToFile:[dir stringByAppendingPathComponent:fileName]
+           atomically:YES
+             encoding:NSUTF8StringEncoding
+                error:&err]) {
+    NSLog(@"[CanariPush] WARN the confirmed token %@ was not recorded (%@) - it is sent again next time",
+          fileName, CanariErrorReason(err));
+  }
+}
+
+/// Sends `token` (`field` is `token` for FCM, `voipToken` for PushKit) to `refresh-token` UNLESS the
+/// server already confirmed it, and records the confirmation on a 2xx. Every outcome is said: a typed
+/// refusal of the secret erases it (`CanariPushSecretRefused`), any other status is a WARN with its
+/// code - this request used to have no completion handler and was silent in every case.
+static void CanariRefreshTokenOnBackend(CanariPushContext *ctx, NSString *secret, NSString *field,
+                                        NSString *token, NSString *confirmedFile) {
+  if (CanariTokenAlreadyConfirmed(confirmedFile, ctx, token)) {
+    NSLog(@"[CanariPush] refresh-token %@: unchanged, the server already holds it - not sent", field);
+    return;
+  }
+  NSURL *url = [NSURL URLWithString:[NSString stringWithFormat:@"%@/api/mls/push/refresh-token", ctx.baseUrl]];
+  if (url == nil) {
+    NSLog(@"[CanariPush] ERROR refresh-token %@: the URL does not parse", field);
+    return;
+  }
+  NSDictionary *payload = @{@"userId" : ctx.userId, @"deviceId" : ctx.deviceId, field : token};
   NSData *body = [NSJSONSerialization dataWithJSONObject:payload options:0 error:nil];
   if (body == nil) {
+    NSLog(@"[CanariPush] ERROR refresh-token %@: the body could not be serialised", field);
     return;
   }
   NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:url];
@@ -4514,7 +4689,25 @@ static void CanariRefreshTokenOnBackend(CanariPushContext *ctx, NSString *secret
   [req setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
   [req setValue:[NSString stringWithFormat:@"PushSecret %@", secret] forHTTPHeaderField:@"Authorization"];
   req.timeoutInterval = 5.0;
-  [[[NSURLSession sharedSession] dataTaskWithRequest:req] resume];
+  [[[NSURLSession sharedSession]
+      dataTaskWithRequest:req
+        completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
+          NSInteger status = [response isKindOfClass:[NSHTTPURLResponse class]]
+                                 ? ((NSHTTPURLResponse *)response).statusCode
+                                 : 0;
+          if (error != nil) {
+            NSLog(@"[CanariPush] WARN refresh-token %@: transport failure (%@) - sent again next time",
+                  field, CanariErrorReason(error));
+          } else if (CanariIsPushSecretRefusal(status, data)) {
+            CanariPushSecretRefused([@"refresh-token " stringByAppendingString:field]);
+          } else if (status >= 200 && status < 300) {
+            CanariConfirmToken(confirmedFile, ctx, token);
+            NSLog(@"[CanariPush] refresh-token %@: HTTP %ld - confirmed", field, (long)status);
+          } else {
+            NSLog(@"[CanariPush] WARN refresh-token %@: HTTP %ld - not confirmed, sent again next time",
+                  field, (long)status);
+          }
+        }] resume];
 }
 
 // --- Incoming-call ring: PushKit VoIP + CallKit (WP-XP-5) --------------------
@@ -5114,23 +5307,7 @@ static void CanariPersistVoipToken(NSString *hexToken) {
     NSLog(@"[CanariCallKit] voip token persisted, registration deferred (no ctx/secret yet)");
     return;
   }
-  NSURL *url = [NSURL
-      URLWithString:[NSString stringWithFormat:@"%@/api/mls/push/refresh-token", ctx.baseUrl]];
-  if (url == nil) {
-    return;
-  }
-  NSDictionary *payload =
-      @{@"userId" : ctx.userId, @"deviceId" : ctx.deviceId, @"voipToken" : hexToken};
-  NSData *body = [NSJSONSerialization dataWithJSONObject:payload options:0 error:nil];
-  NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:url];
-  req.HTTPMethod = @"POST";
-  req.HTTPBody = body;
-  [req setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
-  [req setValue:[NSString stringWithFormat:@"PushSecret %@", secret]
-      forHTTPHeaderField:@"Authorization"];
-  req.timeoutInterval = 5.0;
-  [[[NSURLSession sharedSession] dataTaskWithRequest:req] resume];
-  NSLog(@"[CanariCallKit] voip token registered on backend");
+  CanariRefreshTokenOnBackend(ctx, secret, @"voipToken", hexToken, kVoipTokenConfirmedFileName);
 }
 
 @interface CanariVoipPushDelegate : NSObject <PKPushRegistryDelegate>
@@ -6334,6 +6511,11 @@ static void CanariHandleWakeBackgroundFrame(NSDictionary *data, void (^done)(UIB
           NSInteger status = [response isKindOfClass:[NSHTTPURLResponse class]]
                                  ? ((NSHTTPURLResponse *)response).statusCode
                                  : 0;
+          if (CanariIsPushSecretRefusal(status, body)) {
+            CanariPushSecretRefused(@"PUSH_WAKE fetch");
+            done(UIBackgroundFetchResultFailed);
+            return;
+          }
           if (error != nil || body == nil || status != 200) {
             NSLog(@"[CanariPush] [PUSH_WAKE] ERROR fetch failed stage=%@ status=%ld - nothing acted on",
                   error != nil ? @"transport" : @"http", (long)status);
@@ -6567,7 +6749,7 @@ static void CanariPersistFcmToken(NSString *fcmToken) {
   CanariPushContext *ctx = CanariLoadPushContext();
   NSString *secret = ctx != nil ? CanariRetrievePushSecret() : nil;
   if (ctx != nil && secret != nil) {
-    CanariRefreshTokenOnBackend(ctx, secret, fcmToken);
+    CanariRefreshTokenOnBackend(ctx, secret, @"token", fcmToken, kFcmTokenConfirmedFileName);
   }
 }
 
@@ -7225,13 +7407,16 @@ static BOOL CanariSettleAnnouncedInFront(NSDictionary *userInfo,
     NSString *groupId =
         [userInfo[@"groupId"] isKindOfClass:[NSString class]] ? userInfo[@"groupId"] : @"";
     long long notifiedAt = CanariNotifiedSentAt(userInfo);
+    NSString *recipientId = [userInfo[kCanariRecipientKey] isKindOfClass:[NSString class]]
+                                ? userInfo[kCanariRecipientKey]
+                                : @"";
     // The work (file writes, the outbox drain's network round trip) stays off main; the response is
     // completed back ON MAIN. Called from the global queue it aborted the app relaunched in the
     // background - "Call must be made on main thread" - after the read had already gone out. The
     // action calls it once both halves are done, the notification's removal included.
     void (^finish)(void) = CanariFinishOnMain(completionHandler, @"mark read");
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-      CanariHandleMarkReadAction(groupId, notifiedAt, finish);
+      CanariHandleMarkReadAction(recipientId, groupId, notifiedAt, finish);
     });
     return;
   }

@@ -129,6 +129,32 @@ class NotificationService: UNNotificationServiceExtension {
   /// which reads the delivered list anyway): removed once this run's banner, claimed after the
   /// page's, is handed over. A page banner covering other messages too is never removed.
   private var pageTwinIds: [String] = []
+  /// The server answered a typed 403 `push_secret_rejected` to a request of THIS run: the secret this
+  /// extension holds is dead, so no later PushSecret request of the run is sent (`syncRequest`).
+  /// Per run, under `refusalLock`; the next registration writes a new secret and the next push
+  /// starts clean.
+  private var pushSecretRefused = false
+  private let refusalLock = NSLock()
+  /// The `error` the server types a refused PushSecret with (`PUSH_SECRET_REJECTED` in
+  /// `push-secret.guard.ts`).
+  static let pushSecretRejectedError = "push_secret_rejected"
+
+  /// True when `status`/`body` are the server's typed refusal of this device's push secret: a 403
+  /// whose JSON `error` is `push_secret_rejected`. Read as a TYPE, never from the prose; any other 403
+  /// (a policy refusal) says nothing about the secret.
+  static func isPushSecretRefusal(status: Int, body: Data) -> Bool {
+    guard status == 403, !body.isEmpty,
+      let json = try? JSONSerialization.jsonObject(with: body) as? [String: Any]
+    else { return false }
+    return (json["error"] as? String) == pushSecretRejectedError
+  }
+
+  /// True from the moment a salon push CLAIMED a mention (the server's `mentioned`) until the blind-banner
+  /// rule has been applied to the sound (`handleChannelMessage`). If iOS ends the run's time in
+  /// between, the content handed back still carries the server's mention trill for a mention nothing
+  /// proved: `serviceExtensionTimeWillExpire` applies the rule itself (2026-12-31). Under `deliveryLock`.
+  private var mentionSoundUnproven = false
+
   /// Orders `finish` against `serviceExtensionTimeWillExpire`, which iOS calls on ANOTHER thread
   /// while the decrypt may still be running: the content is handed back exactly once.
   private let deliveryLock = NSLock()
@@ -138,6 +164,9 @@ class NotificationService: UNNotificationServiceExtension {
     withContentHandler contentHandler: @escaping (UNNotificationContent) -> Void
   ) {
     self.contentHandler = contentHandler
+    refusalLock.lock()
+    pushSecretRefused = false
+    refusalLock.unlock()
     let trace = NseOutcomeLog.Trace(kind: Self.string(request.content.userInfo["type"]) ?? "message")
     self.trace = trace
     let mutable = request.content.mutableCopy() as? UNMutableNotificationContent
@@ -775,7 +804,16 @@ class NotificationService: UNNotificationServiceExtension {
     deliveryLock.lock()
     let handler = contentHandler
     contentHandler = nil
+    let takeBackMention = mentionSoundUnproven
+    mentionSoundUnproven = false
     deliveryLock.unlock()
+    // THE BLIND-BANNER RULE, APPLIED AT THE EXPIRY TOO: a salon push the server called a mention whose
+    // open did not finish in time is a blind banner, and its mention trill is the server's claim,
+    // not a proof - the message trill replaces it, as `handleChannelMessage` does when it ends blind.
+    if takeBackMention, let content = bestAttemptContent {
+      NseLog.log.notice("[CanariNSE] time expired before the mention was proved - the mention sound is taken back")
+      content.sound = UNNotificationSound(named: UNNotificationSoundName(Self.messageSoundFile))
+    }
     // `contentHandler` is cleared HERE as well: the decrypt is still running on the other thread,
     // and its own `finish` would otherwise hand a second content to a handler already answered.
     if let handler = handler, let content = bestAttemptContent {
@@ -3138,6 +3176,9 @@ class NotificationService: UNNotificationServiceExtension {
     // the server cannot read it - and that scan is impossible anyway when the ciphertext was too
     // large to inline, where this flag still holds.
     let serverSaysMentioned = Self.string(userInfo["mentioned"]) == "true"
+    deliveryLock.lock()
+    mentionSoundUnproven = serverSaysMentioned
+    deliveryLock.unlock()
 
     guard !channelId.isEmpty else {
       NseLog.log.notice("[CanariNSE] handleChannelMessage: channelId missing")
@@ -3227,6 +3268,10 @@ class NotificationService: UNNotificationServiceExtension {
     if serverSaysMentioned, !mentionsMe {
       content.sound = UNNotificationSound(named: UNNotificationSoundName(Self.messageSoundFile))
     }
+    // The rule is applied: an expiry from here on has nothing left to take back.
+    deliveryLock.lock()
+    mentionSoundUnproven = false
+    deliveryLock.unlock()
     if body == nil, !senderId.isEmpty || serverSaysMentioned {
       NseLog.log.notice(
         "[CanariNSE] handleChannelMessage: blind banner -> no author, no mention (server named sender=\(senderId.prefix(8), privacy: .public) mentioned=\(serverSaysMentioned, privacy: .public)) channel=\(channelId, privacy: .public)"
@@ -4243,6 +4288,17 @@ class NotificationService: UNNotificationServiceExtension {
     cachePolicy: URLRequest.CachePolicy = .useProtocolCachePolicy
   ) -> (Data, Int)? {
     guard let url = URL(string: urlStr) else { return nil }
+    if secret != nil {
+      refusalLock.lock()
+      let refused = pushSecretRefused
+      refusalLock.unlock()
+      if refused {
+        // The server already said this run's secret is dead: asking again only costs a request and a
+        // WARN on its side. Not a transport failure - the caller sees nil and its own absent-answer path.
+        NseLog.log.notice("[CanariNSE] PushSecret request not sent: the secret was refused earlier in this run")
+        return nil
+      }
+    }
     var req = URLRequest(url: url, cachePolicy: cachePolicy)
     req.httpMethod = method
     if let secret = secret {
@@ -4264,6 +4320,14 @@ class NotificationService: UNNotificationServiceExtension {
     }
     task.resume()
     _ = sem.wait(timeout: .now() + 6.0)
+    if secret != nil, let (body, status) = result,
+      Self.isPushSecretRefusal(status: status, body: body)
+    {
+      refusalLock.lock()
+      pushSecretRefused = true
+      refusalLock.unlock()
+      NseLog.log.error("[CanariNSE] ERROR the server refused this device's push secret (push_secret_rejected) - the run sends no further PushSecret request")
+    }
     return result
   }
 

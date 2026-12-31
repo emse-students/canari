@@ -1,0 +1,3 @@
+### Fixed - iOS and Android "mark as read" over the open app reaches the peers, and the iOS push refresh stops racing the registration
+
+"Marquer comme lu" on a banner while the app is open is handed to the page (it was refused natively and erased), the native `refresh-token` is sent only for a token the server has not confirmed (3 084 refreshes and 13 secret mismatches a day), the iOS callers stop on the typed 403 `push_secret_rejected`, and the extension's expiry takes back an unproven mention sound ([mobile](docs/wiki/frontend/mobile.md#mark-as-read-over-the-open-app-goes-to-the-page-too-2026-12-31)).

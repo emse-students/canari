@@ -450,6 +450,24 @@ let registrationInFlight: {
 let pushUnavailableReported = false;
 
 /**
+ * The tokens a registration the server ANSWERED carried, handed to `store_push_secret` so the iOS
+ * native `refresh-token` does not send them again (`canari_push.mm`, "Push tokens the server
+ * CONFIRMED"): the launch's native refresh then has nothing to say and cannot race this registration,
+ * which mints a new secret on every call. Named by account and device, so another account's
+ * registration never matches. Null off iOS (Android's native refresh is its own).
+ */
+export function confirmedTokensOf(
+  platform: string,
+  userId: string,
+  deviceId: string,
+  fcm: string,
+  voip: string | null
+): { userId: string; deviceId: string; fcm: string; voip: string | null } | null {
+  if (platform !== 'ios') return null;
+  return { userId, deviceId, fcm, voip: voip || null };
+}
+
+/**
  * Reads the FCM token via the Rust `get_fcm_token` command (reads fcm_token.txt).
  * Polls every 500 ms for up to 30 s to let MainActivity.onCreate complete
  * the asynchronous Firebase call.
@@ -760,7 +778,10 @@ export async function startPushService(
       heldMailCheck = typeof data?.mailCheck === 'boolean' ? data.mailCheck : null;
       if (pushSecret) {
         try {
-          await invoke('store_push_secret', { secret: pushSecret });
+          await invoke('store_push_secret', {
+            secret: pushSecret,
+            confirmed: confirmedTokensOf(platform, accountId, deviceId, pushToken, voipToken),
+          });
         } catch (err) {
           throw new PushSecretNotStoredError(err);
         }

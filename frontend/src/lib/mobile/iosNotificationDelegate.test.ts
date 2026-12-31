@@ -524,12 +524,44 @@ describe('a reply is sealed and names its account (review of #2843, A2)', () => 
   it('stamps the account and seals the line before it touches the disk', () => {
     const s = body('static NSString *CanariSealQuickReply(');
     expect(s).toContain('@"accountId" : accountId');
-    expect(s).toContain('canari_native_seal_quick_reply_line(');
+    expect(body('static NSString *CanariSealQuickReplyFields(NSDictionary *fields) {')).toContain(
+      'canari_native_seal_quick_reply_line('
+    );
     expect(ffiRs).toContain('crate::native_cache::Purpose::QuickReply');
     // The hand-over writes only what the seal returned.
     const h = body('static void CanariHandQuickReplyToPage(');
     expect(h).toContain('CanariSealQuickReply(replyId, recipientId, groupId, text, notifiedAt)');
     expect(h).not.toContain('NSJSONSerialization');
+  });
+});
+
+describe('mark as read over the open app is handed to the page (2026-12-31)', () => {
+  it('seals a `read` line that names the recipient, the group and the watermark', () => {
+    const s = body('static NSString *CanariSealReadMark(');
+    expect(s).toContain('@"kind" : @"read"');
+    expect(s).toContain('@"accountId" : accountId');
+    expect(s).toContain('@"at" : @(at)');
+    // The same seal and the same file as a reply: one hand-off, not a second one.
+    expect(s).toContain('CanariSealQuickReplyFields(');
+    const h = body('static BOOL CanariHandMarkReadToPage(');
+    expect(h).toContain('CanariAppendQuickReplyLine(sealed)');
+    expect(h).toContain('@"canari:quick-reply"');
+    // No hold: a read mark is monotone, a lost one is only a later one.
+    expect(h).not.toContain('CanariHoldQuickReply');
+  });
+
+  it('routes on the foreground guard like the reply, and keeps the native path otherwise', () => {
+    const a = body('static void CanariHandleMarkReadAction(');
+    expect(a).toContain('canari_ios_foreground_guard_holds()');
+    expect(a).toContain('CanariHandMarkReadToPage(recipientId, groupId, sentAt)');
+    expect(a).toContain('CanariSendReadWatermark(groupId, sentAt);');
+    // The local mark is written before the hand-off, as the native path writes it.
+    expect(a.indexOf('CanariAppendReadWatermark(groupId, sentAt);')).toBeGreaterThan(-1);
+    expect(a.indexOf('CanariAppendReadWatermark(groupId, sentAt);')).toBeLessThan(
+      a.indexOf('CanariHandMarkReadToPage(')
+    );
+    // The recipient comes from the notification's own userInfo, never the push context.
+    expect(push).toContain('CanariHandleMarkReadAction(recipientId, groupId, notifiedAt, finish);');
   });
 });
 

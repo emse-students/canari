@@ -38,6 +38,7 @@ import {
   deleteMessage,
   setMessagePinned,
   setConversationNickname,
+  sendNativeReadWatermark,
 } from '$lib/utils/chat/messaging';
 import { applySalonEchoChange } from '$lib/utils/chat/salonEcho';
 import { mediaPlaceholder } from '$lib/utils/chat/mediaPlaceholder';
@@ -6366,6 +6367,39 @@ export function useMessaging() {
   }
 
   /**
+   * Queues a read mark handed over by the notification action over the open app
+   * (`quickReplyDrain.ts`, `kind: "read"`) as this account's own read mark of `targetName`, on the
+   * clock the notification carries (the server's on Android, the author's on iOS). `gone` for a removed conversation, `not-queued` while
+   * it is not loaded or the queue refused (a later take retries), `queued` once the outbox owns it.
+   */
+  async function sendReadMarkTo(
+    at: number,
+    serverAt: number,
+    targetName: string,
+    ctx: MessagingContext
+  ): Promise<'queued' | 'not-queued' | 'gone'> {
+    ctx.log(`[READ] sendReadMarkTo: ${targetName.slice(0, 8)} at=${at} serverAt=${serverAt}`);
+    const convo = ctx.conversations.get(targetName);
+    if (convo?.lifecycle === 'removed') return 'gone';
+    if (!convo) {
+      if (!ctx.storage) return 'not-queued';
+      try {
+        const stored = await ctx.storage.getConversation(targetName);
+        if (stored?.lifecycle === 'removed') return 'gone';
+      } catch (e) {
+        ctx.log(`[READ] sendReadMarkTo: the conversation row could not be read: ${String(e)}`);
+      }
+      return 'not-queued';
+    }
+    try {
+      return (await sendNativeReadWatermark(convo.id, at, serverAt)) ? 'queued' : 'gone';
+    } catch (e) {
+      ctx.log(`[READ] sendReadMarkTo: the outbox refused the read mark: ${String(e)}`);
+      return 'not-queued';
+    }
+  }
+
+  /**
    * What this account's store HOLDS of message `messageId`, read from disk and never from memory:
    * a quick reply whose acknowledgement was lost is settled from it (`quickReplyDrain.ts`). Throws
    * when there is no store or it cannot be read - nothing may then be called lost.
@@ -6446,6 +6480,8 @@ export function useMessaging() {
     sendTextTo,
     /** What the store holds of one message: a quick reply's settlement after a lost acknowledgement. */
     heldAs,
+    /** Queues the read mark a notification's "mark as read" handed over (the author-clock frame). */
+    sendReadMarkTo,
     /** Validates and enqueues files (with image compression) for the next send. */
     handleFilesSelected,
     /** Queues a raw reel take to several conversations at once (RC-12's send-to sheet). */

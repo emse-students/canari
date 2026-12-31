@@ -349,6 +349,9 @@ describe('channel push payload contract (social-service writer vs the three nati
       'if serverSaysMentioned, !mentionsMe {',
       'if body == nil, !senderId.isEmpty || serverSaysMentioned {',
       'mentioned=\\(serverSaysMentioned, privacy: .public)',
+      // The claim is only RECORDED here, so the extension's expiry can apply the same rule when the
+      // open does not finish in time (`mentionSoundUnproven`, cleared where the rule is applied).
+      'mentionSoundUnproven = serverSaysMentioned',
     ]);
     onlyThrough(swiftChannelOnly, /\blet mentionsMe\b|\bfetchAvatar\(|\bmentionAuthorLine\(/g, [
       'let mentionsMe = attribution.mentionsMe',

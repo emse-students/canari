@@ -22,6 +22,14 @@
  *   notification response until then, and tells the user what is not sent (H1). A line that cannot
  *   be read is acknowledged lost at once, never left to run out the background time.
  *
+ * A READ MARK TRAVELS THE SAME WAY (2026-12-31): "Marquer comme lu" on a banner over the open app met
+ * the same refusal, and its watermark was erased by the page's next mirror rewrite. The delegate
+ * appends a line with `"kind":"read"` (a line with NO `kind` is a reply, so the file stays readable
+ * by the build before) naming the recipient account, the conversation and the watermark `at`; this
+ * take sends it through `QuickReplySender.sendRead`. It holds no notification response and is never
+ * acknowledged: a read mark is a monotone instant, a lost one is only a later one. A line of an
+ * unknown `kind` is dropped and said at ERROR.
+ *
  * ANDROID HANDS A REPLY OVER TOO, while the foreground guard holds (`CanariNotificationActionReceiver`,
  * `handReplyToPage`): the native encrypt would be refused there, and a reply left in the outbox
  * mirror sat queued until the app went to the background. Its receiver RECORDS the reply and draws it
@@ -53,6 +61,22 @@ export const RETURN_QUICK_REPLIES_COMMAND = 'return_pending_quick_replies';
 export const ACKNOWLEDGE_QUICK_REPLY_COMMAND = 'acknowledge_quick_reply';
 export const UNCLAIMED_QUICK_REPLIES_COMMAND = 'unclaimed_quick_replies';
 
+/** A read mark the native side handed over: "the user read `groupId` up to `at`". */
+export interface NativeReadMark {
+  /** The native side's id for the line, for the log only: a read mark is never acknowledged. */
+  markId: string;
+  groupId: string;
+  /** The watermark: the notification's own `sentAt` (the author's clock), never this device's. */
+  at: number;
+  /** The server's time of that message when the notification carried it (Android), else 0 (iOS). */
+  serverAt: number;
+}
+
+/** What one line of the file says, once its `kind` is read. */
+export type NativeHandoff =
+  | { kind: 'reply'; reply: NativeQuickReply }
+  | { kind: 'read'; mark: NativeReadMark };
+
 export interface NativeQuickReply {
   /**
    * The native side's id for this reply, which its acknowledgement names - and the MESSAGE ID its
@@ -77,6 +101,10 @@ export interface NativeQuickReply {
  */
 export type QuickReplyOutcome = 'sent' | 'failed' | 'pending' | 'returned' | 'lost';
 
+/** What the session's read-mark send answers: queued (the outbox owns it), not queued (a later take
+ * retries it), or its conversation `gone` (removed - never retried). */
+export type SendReadMark = (mark: NativeReadMark) => Promise<'queued' | 'not-queued' | 'gone'>;
+
 /** What the session's send answers: how the queue settled it, that it was not queued (a later take
  * retries it - a conversation not installed here yet among them), or that its conversation is
  * `gone` (removed - never retried). */
@@ -89,6 +117,8 @@ export interface QuickReplySender {
   accountId: string;
   /** Sends the reply under `reply.replyId` as its message id. */
   send: SendQuickReply;
+  /** Queues a read mark the native side handed over, as the session's own read mark. */
+  sendRead: SendReadMark;
   /**
    * What the page HOLDS DURABLY of the message `replyId` names: its outbox entry (`pending`, or
    * `failed` when parked for the member), its message row (`sent`, or `failed` with an unsent
@@ -170,6 +200,52 @@ export function parseNativeQuickReply(line: string): NativeQuickReply | null {
     text: r.text.trim(),
     notifiedAt: typeof r.notifiedAt === 'number' ? r.notifiedAt : 0,
     repliedAt: typeof r.repliedAt === 'number' ? r.repliedAt : 0,
+  };
+}
+
+/**
+ * Reads one line's `kind`: `reply` when absent (the file of the build before), `read`, or null for
+ * any other value (said at ERROR by the caller, which drops it). A line that is not JSON is read as a
+ * reply: its own parse says so and settles it lost.
+ */
+export function lineKindOf(line: string): 'reply' | 'read' | null {
+  try {
+    const parsed = JSON.parse(line) as { kind?: unknown } | null;
+    const kind = parsed?.kind;
+    if (kind === undefined || kind === 'reply') return 'reply';
+    return kind === 'read' ? 'read' : null;
+  } catch {
+    // Not JSON: the reply parse says so and settles it lost, as it always did.
+    return 'reply';
+  }
+}
+
+/** One READ line as the native side writes it, or null (said) when it is not one. */
+export function parseNativeReadMark(line: string): NativeReadMark | null {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(line);
+  } catch (e) {
+    appendLog(`[QuickReply] ERROR a native read mark is not JSON - dropped: ${String(e)}`);
+    return null;
+  }
+  const r = (parsed ?? {}) as Record<string, unknown>;
+  if (typeof r.groupId !== 'string' || !r.groupId) {
+    appendLog('[QuickReply] ERROR a native read mark names no conversation - dropped');
+    return null;
+  }
+  if (typeof r.at !== 'number' || !Number.isFinite(r.at) || r.at <= 0) {
+    appendLog('[QuickReply] ERROR a native read mark carries no watermark - dropped');
+    return null;
+  }
+  return {
+    markId: typeof r.replyId === 'string' ? r.replyId : '',
+    groupId: r.groupId,
+    at: r.at,
+    serverAt:
+      typeof r.serverAt === 'number' && Number.isFinite(r.serverAt) && r.serverAt > 0
+        ? r.serverAt
+        : 0,
   };
 }
 
@@ -272,6 +348,28 @@ async function sendOne(
   }
 }
 
+/** Queues one read mark and answers how it ended; a throw is `not-queued`, said. */
+async function sendReadOne(
+  current: QuickReplySender,
+  mark: NativeReadMark
+): Promise<'queued' | 'not-queued' | 'gone'> {
+  try {
+    const outcome = await current.sendRead(mark);
+    appendLog(`[QuickReply] read mark ${mark.markId || '(no id)'} for ${mark.groupId}: ${outcome}`);
+    if (outcome === 'gone') {
+      appendLog(
+        `[QuickReply] ERROR the read mark for ${mark.groupId} has no conversation to go to - dropped`
+      );
+    }
+    return outcome;
+  } catch (e) {
+    appendLog(
+      `[QuickReply] ERROR the read mark for ${mark.groupId} threw before any write: ${String(e)}`
+    );
+    return 'not-queued';
+  }
+}
+
 /**
  * Claims the account's waiting lines. Every id claimed is in {@link handling} before the claim
  * resolves to anyone, so a sweep that waited for the takes in flight never weighs one of them.
@@ -321,9 +419,25 @@ export async function drainNativeQuickReplies(why: string, announced = false): P
   }
   if (lines.length === 0) return;
   appendLog(`[QuickReply] ${why}: ${lines.length} native reply(ies) taken`);
-  const notQueued: { line: string; reply: NativeQuickReply }[] = [];
+  const notQueued: { line: string; reply: NativeQuickReply | null }[] = [];
   try {
     for (const line of lines) {
+      const kind = lineKindOf(line);
+      if (kind === null) {
+        // Unknown kind or unreadable: nothing here can say whether a hold waits on it, so it is
+        // dropped and said - never acknowledged lost (that would draw a notice for a mark).
+        appendLog(
+          `[QuickReply] ERROR a native line of an unknown kind - dropped: ${replyIdOf(line) || '(no id)'}`
+        );
+        continue;
+      }
+      if (kind === 'read') {
+        const mark = parseNativeReadMark(line);
+        if (!mark) continue;
+        const queued = await sendReadOne(current, mark);
+        if (queued === 'not-queued') notQueued.push({ line, reply: null });
+        continue;
+      }
       const reply = parseNativeQuickReply(line);
       if (!reply) {
         // UNREADABLE IS LOST, AND SAID AT ONCE: the native hold of it would otherwise run to iOS's
@@ -362,6 +476,10 @@ export async function drainNativeQuickReplies(why: string, announced = false): P
       );
     }
     for (const { reply } of notQueued) {
+      if (!reply) {
+        // A read mark: no hold, no acknowledgement, no notice - the put-back (or its loss) is said above.
+        continue;
+      }
       if (!putBack) {
         await settleLost(current.tell, reply.replyId, reply);
         continue;

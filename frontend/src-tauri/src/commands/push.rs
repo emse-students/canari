@@ -1926,6 +1926,27 @@ impl QuickReplyOutcome {
     }
 }
 
+/// What one line of `pending_quick_replies.ndjson` asks of the page: a reply to send, or a read mark
+/// (`CanariHandleMarkReadAction` over an app whose page holds the MLS state). The `kind` field says
+/// which; a line WITHOUT one is a reply, so a file written by the build before stays readable.
+#[cfg(any(target_os = "ios", target_os = "android", test))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum QuickReplyKind {
+    Reply,
+    Read,
+}
+
+/// The kind of one opened line: `read` is a read mark; absent or `reply` is a reply. Any other value
+/// is read as a reply HERE (the native side cares only whether to tell a loss) and refused, said at
+/// ERROR, by the page's take, which owns the line.
+#[cfg(any(target_os = "ios", target_os = "android", test))]
+pub(crate) fn quick_reply_kind(value: &serde_json::Value) -> QuickReplyKind {
+    match value.get("kind").and_then(|k| k.as_str()) {
+        Some("read") => QuickReplyKind::Read,
+        _ => QuickReplyKind::Reply,
+    }
+}
+
 /// Opens one sealed line: its plaintext and the account it names, or `None` when it cannot be read
 /// (a foreign key, a plaintext line - no build ever wrote this file in the clear - or no account).
 #[cfg(any(target_os = "ios", target_os = "android", test))]
@@ -2028,6 +2049,14 @@ pub(crate) fn take_quick_replies_in(
             continue;
         }
         other_account += 1;
+        if quick_reply_kind(&value) == QuickReplyKind::Read {
+            // A read mark holds no notification response and shows no notice (a lost mark is only a
+            // later one: the merge is `max`), so nobody is told - but it is said.
+            log::warn!(
+                "[QUICK_REPLY] another account's read mark dropped - never sent by this one"
+            );
+            continue;
+        }
         match value.get("replyId").and_then(|r| r.as_str()) {
             Some(reply_id) if !reply_id.is_empty() => {
                 tell_quick_reply_settled(reply_id, QuickReplyOutcome::Lost);
@@ -2709,6 +2738,46 @@ mod quick_reply_tests {
         );
         // Gone, not waiting for account A: the next take of A finds nothing either.
         assert!(take_quick_replies_in(&dir, &KEY, "a").is_empty());
+    }
+
+    fn read_line(account: &str, group: &str) -> String {
+        format!(
+            "{{\"replyId\":\"m-{group}\",\"accountId\":\"{account}\",\"groupId\":\"{group}\",\"kind\":\"read\",\"at\":7}}"
+        )
+    }
+
+    #[test]
+    fn a_line_without_a_kind_is_a_reply_and_read_is_a_read_mark() {
+        let reply_value: serde_json::Value = serde_json::from_str(&reply("me", "g")).unwrap();
+        let read_value: serde_json::Value = serde_json::from_str(&read_line("me", "g")).unwrap();
+        assert_eq!(quick_reply_kind(&reply_value), QuickReplyKind::Reply);
+        assert_eq!(quick_reply_kind(&read_value), QuickReplyKind::Read);
+    }
+
+    #[test]
+    fn a_read_mark_is_taken_by_its_account_with_its_kind_intact() {
+        let dir = temp_dir("read-mark");
+        append_quick_replies_in(&dir, &KEY, &[read_line("me", "g1")]).unwrap();
+        assert_eq!(
+            take_quick_replies_in(&dir, &KEY, "me"),
+            vec![read_line("me", "g1")]
+        );
+    }
+
+    #[test]
+    fn another_accounts_read_mark_is_dropped_and_nobody_is_told_it_is_lost() {
+        let _serial = LISTENER_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        TOLD.lock().unwrap().clear();
+        set_quick_reply_ack_listener(Some(record));
+        let dir = temp_dir("read-mark-account");
+        append_quick_replies_in(&dir, &KEY, &[read_line("a", "g1"), reply("a", "g2")]).unwrap();
+        assert!(take_quick_replies_in(&dir, &KEY, "b").is_empty());
+        set_quick_reply_ack_listener(None);
+        // The reply holds a notification response and is told lost; the read mark holds none.
+        assert_eq!(
+            *TOLD.lock().unwrap(),
+            vec![("r-g2".to_string(), QuickReplyOutcome::Lost as i32)]
+        );
     }
 
     #[test]
@@ -3642,7 +3711,11 @@ pub(crate) fn write_push_secret(
 /// notification extension's copy in the App Group too - see `write_push_secret` for why both are
 /// written here and not left to a lifecycle transition.
 #[tauri::command]
-pub(crate) fn store_push_secret(secret: String, app: tauri::AppHandle) -> Result<(), String> {
+pub(crate) fn store_push_secret(
+    secret: String,
+    confirmed: Option<ConfirmedPushTokens>,
+    app: tauri::AppHandle,
+) -> Result<(), String> {
     #[cfg(any(target_os = "android", target_os = "ios"))]
     {
         let data_dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
@@ -3650,6 +3723,13 @@ pub(crate) fn store_push_secret(secret: String, app: tauri::AppHandle) -> Result
         {
             let group = crate::app_group::app_group_dir();
             write_push_secret(&data_dir, group.as_deref().ok(), &secret)?;
+            if let Some(confirmed) = &confirmed {
+                // Best effort and SAID: a confirmation that was not written costs one more
+                // `refresh-token` at the next launch, never a registration.
+                if let Err(e) = write_confirmed_tokens(&data_dir, confirmed) {
+                    log::warn!("[PushSecret] the confirmed tokens were not recorded: {e}");
+                }
+            }
             if let Err(e) = group {
                 log::error!(
                     "[PushSecret] no App Group container - the notification extension keeps a \
@@ -3659,11 +3739,75 @@ pub(crate) fn store_push_secret(secret: String, app: tauri::AppHandle) -> Result
             }
         }
         #[cfg(target_os = "android")]
-        write_push_secret(&data_dir, None, &secret)?;
+        {
+            let _ = &confirmed;
+            write_push_secret(&data_dir, None, &secret)?;
+        }
     }
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     {
-        let _ = (secret, app);
+        let _ = (secret, confirmed, app);
+    }
+    Ok(())
+}
+
+/// What the page's `/register` told the server, handed over with the secret that answered it: the
+/// server now holds these tokens for this account and device, so the native `refresh-token` need not
+/// send them again (`canari_push.mm`, "Push tokens the server CONFIRMED"). `voip` is None when the
+/// registration carried none.
+#[cfg_attr(not(any(target_os = "ios", test)), allow(dead_code))]
+#[derive(Debug, Clone, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ConfirmedPushTokens {
+    pub user_id: String,
+    pub device_id: String,
+    pub fcm: String,
+    pub voip: Option<String>,
+}
+
+/// File of the last FCM token the server confirmed (`canari_push.mm`: `kFcmTokenConfirmedFileName`).
+#[cfg_attr(not(any(target_os = "ios", test)), allow(dead_code))]
+pub(crate) const FCM_TOKEN_CONFIRMED_FILE: &str = "fcm_token_confirmed.txt";
+/// File of the last PushKit token the server confirmed (`kVoipTokenConfirmedFileName`).
+#[cfg_attr(not(any(target_os = "ios", test)), allow(dead_code))]
+pub(crate) const VOIP_TOKEN_CONFIRMED_FILE: &str = "voip_token_confirmed.txt";
+
+/// The confirmation line, the SAME three lines the native side compares against
+/// (`CanariTokenConfirmationLine`): user id, device id, token. Naming the account and the device is
+/// what lets a sign-out or an account switch need no deletion - another account's registration never
+/// equals it.
+#[cfg_attr(not(any(target_os = "ios", test)), allow(dead_code))]
+pub(crate) fn confirmed_line(user_id: &str, device_id: &str, token: &str) -> String {
+    format!("{user_id}\n{device_id}\n{token}")
+}
+
+/// Records the tokens a registration the server answered carried, one temp-and-rename file each.
+/// Empty tokens are not written (a confirmation of nothing would match nothing, and say so).
+#[cfg_attr(not(any(target_os = "ios", test)), allow(dead_code))]
+pub(crate) fn write_confirmed_tokens(
+    data_dir: &std::path::Path,
+    confirmed: &ConfirmedPushTokens,
+) -> Result<(), String> {
+    log::debug!(
+        "[PushSecret] recording the confirmed tokens (fcm: {}, voip: {})",
+        !confirmed.fcm.is_empty(),
+        confirmed.voip.is_some()
+    );
+    let write = |name: &str, token: &str| -> Result<(), String> {
+        let target = data_dir.join(name);
+        let tmp = data_dir.join(format!("{name}.tmp"));
+        std::fs::write(
+            &tmp,
+            confirmed_line(&confirmed.user_id, &confirmed.device_id, token),
+        )
+        .and_then(|()| std::fs::rename(&tmp, &target))
+        .map_err(|e| format!("write {name}: {e}"))
+    };
+    if !confirmed.fcm.is_empty() {
+        write(FCM_TOKEN_CONFIRMED_FILE, &confirmed.fcm)?;
+    }
+    if let Some(voip) = confirmed.voip.as_deref().filter(|v| !v.is_empty()) {
+        write(VOIP_TOKEN_CONFIRMED_FILE, voip)?;
     }
     Ok(())
 }
@@ -4447,7 +4591,11 @@ mod graine_mirror_tests {
 
 #[cfg(test)]
 mod push_secret_tests {
-    use super::{write_push_secret, EXTENSION_PUSH_SECRET_FILE, PENDING_PUSH_SECRET_FILE};
+    use super::{
+        confirmed_line, write_confirmed_tokens, write_push_secret, ConfirmedPushTokens,
+        EXTENSION_PUSH_SECRET_FILE, FCM_TOKEN_CONFIRMED_FILE, PENDING_PUSH_SECRET_FILE,
+        VOIP_TOKEN_CONFIRMED_FILE,
+    };
 
     fn dir(tag: &str) -> std::path::PathBuf {
         let dir = std::env::temp_dir().join(format!("push-secret-{tag}-{}", std::process::id()));
@@ -4477,6 +4625,37 @@ mod push_secret_tests {
         assert_eq!(read(&group, EXTENSION_PUSH_SECRET_FILE), "second");
         // Temp + rename leaves nothing beside the file the extension reads.
         assert_eq!(std::fs::read_dir(&group).unwrap().count(), 1);
+    }
+
+    fn confirmed(voip: Option<&str>) -> ConfirmedPushTokens {
+        ConfirmedPushTokens {
+            user_id: "u1".into(),
+            device_id: "d1".into(),
+            fcm: "fcm-token".into(),
+            voip: voip.map(str::to_string),
+        }
+    }
+
+    #[test]
+    fn the_confirmation_line_is_user_device_token_on_three_lines() {
+        // The native side compares against this exact shape (`CanariTokenConfirmationLine`).
+        assert_eq!(confirmed_line("u1", "d1", "t"), "u1\nd1\nt");
+    }
+
+    #[test]
+    fn a_registration_records_the_tokens_it_sent() {
+        let app = dir("confirmed");
+        write_confirmed_tokens(&app, &confirmed(Some("voip-token"))).unwrap();
+        assert_eq!(read(&app, FCM_TOKEN_CONFIRMED_FILE), "u1\nd1\nfcm-token");
+        assert_eq!(read(&app, VOIP_TOKEN_CONFIRMED_FILE), "u1\nd1\nvoip-token");
+    }
+
+    #[test]
+    fn a_registration_without_a_voip_token_records_no_voip_confirmation() {
+        let app = dir("confirmed-no-voip");
+        write_confirmed_tokens(&app, &confirmed(None)).unwrap();
+        assert!(app.join(FCM_TOKEN_CONFIRMED_FILE).exists());
+        assert!(!app.join(VOIP_TOKEN_CONFIRMED_FILE).exists());
     }
 
     #[test]

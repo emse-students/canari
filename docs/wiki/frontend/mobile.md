@@ -1181,10 +1181,9 @@ Notification Center over an open app was lost. The fix:
   activity's next front edge (`canari:foreground`), since an Android WebView never changes
   visibility. Lock order: `HandedQuickReplyStore.LOCK`, then the Rust file lock or
   `READ_ELSEWHERE.lock`; never under `OUTBOX_LOCK`, and Rust tells Kotlin only outside its file lock.
-  Not done on Android: the read watermark of the answer (as on iOS's page path), and mark-as-read
-  from a banner over the open app, which still queues natively (the
-  [backlog entry](../backlog.d/ios-native-push-extension-and-share.md#p2---ios-mark-as-read-from-a-banner-over-an-open-app-is-refused-and-its-watermark-erased) names both
-  platforms' shared cause). Tests: `QuickReplyRouteTest` (the route, the settlements, the sweep's
+  Not done on Android: the read watermark of the answer (as on iOS's page path). Mark-as-read from a
+  banner over the open app is handed to the page too since 2026-12-31
+  ([below](#mark-as-read-over-the-open-app-goes-to-the-page-too-2026-12-31)). Tests: `QuickReplyRouteTest` (the route, the settlements, the sweep's
   selection), `androidQuickReplyHandoff.test.ts` (the route on the guard, the line written, recorded
   and drawn sending before the page is told, the settlement wiring), the Android cases of
   `quickReplyDrain.test.ts` (the sweep before any take), and `an_android_hand_over_*` and
@@ -1376,9 +1375,9 @@ Notification Center over an open app was lost. The fix:
   `accountLocalWipe.test.ts` (the deletion step), and `quick_reply_tests` in `commands/push.rs`
   (sealed on disk, another account's line dropped and told lost, a deleted account losing only its
   own lines, the outcome codes reaching the listener).
-- **Mark-as-read from the banner over an open app is still native.** Its watermark goes through the
-  same outbox mirror, so the same refusal and erasure apply to it. It is OPEN
-  ([backlog](../backlog.d/ios-native-push-extension-and-share.md#p2---ios-mark-as-read-from-a-banner-over-an-open-app-is-refused-and-its-watermark-erased)).
+- **Mark-as-read from the banner over an open app was native, and is the page's since 2026-12-31**
+  ([below](#mark-as-read-over-the-open-app-goes-to-the-page-too-2026-12-31)): its watermark went
+  through the same outbox mirror, so the same refusal and erasure applied to it.
 - **A notification response is completed ON THE MAIN THREAD (2026-11-15).** Read on the iPhone 12
   (TestFlight `1.6.12-alpha.2`): "Marquer comme lu" from a KILLED app did all its work - the
   conversation's notification cleared, the badge at 0, the watermark at the sender's instant drained -
@@ -1409,6 +1408,39 @@ Source-shape tests: `iosNotificationDelegate.test.ts`.
 - the remote-push `willPresentNotification` (foreground arrival handling and its presentation answer);
 - the reply and mark-as-read quick actions from the banner;
 - the share banner's tap.
+
+#### "Mark as read" over the open app goes to the page too (2026-12-31)
+
+The twin of the quick reply. `CanariHandleMarkReadAction` (iOS) and `handleMarkRead` (Android, a
+direct conversation only: a salon's read state is a server row) used to queue the watermark in the
+native outbox and drain it natively; with the foreground guard held that encrypt is refused and the
+page's next mirror rewrite erased the entry, so peers never learned the read. Now the SAME fact the
+reply reads decides, before anything is queued (`canari_ios_foreground_guard_holds`, `QuickReplyRoute`;
+the backlog brief of 2026-11-12 named `canari_ios_page_holds_mls`, superseded by the guard of
+2026-11-30; with no push context at all while the page holds a manager the page is the only sender):
+
+- **PAGE**: ONE sealed line is appended to `pending_quick_replies.ndjson` - the same file, seal
+  (`Purpose::QuickReply`) and event (`canari:quick-reply`) as a reply - with `"kind":"read"`, the
+  notification's `recipientId` as `accountId`, the `groupId`, and the watermark: `at` (the
+  notification's `sentAt`, never a clock) and `serverAt` (Android only, else 0). **A line with no
+  `kind` is a reply**, so the file stays readable by the build before. The local read mark is written
+  first, as the native path writes it.
+- **NATIVE**, guard released: today's path, unchanged.
+- The page's take routes a `read` line to `QuickReplySender.sendRead` -> `sendReadMarkTo` ->
+  `sendNativeReadWatermark`, which queues the frame the native builder would have built
+  (`build_read_watermark_app_message(at, serverAt)`): the server-clock frame when `serverAt > 0`,
+  else the older `{at}` frame on the author's clock. It is NOT `sendReadWatermark` (the backlog
+  entry's word): that frame says `serverAt = at`, and a receiver REFUSES a server-clock mark above the
+  server's own time for the frame, which an author-clock `sentAt` can be.
+- **No hold, no acknowledgement, no notice.** A read mark is a monotone instant (merge `max`), so a
+  lost one is only a later one; nothing waits on the page, and the take drops another account's line
+  with a WARN and tells nobody (a reply's loss is told to its hold). A line of an unknown `kind` is
+  dropped at ERROR (`lineKindOf`); one the queue could not take is put back; one for a removed
+  conversation is dropped, said.
+- Pinned by `quickReplyDrain.test.ts` (the `read` line, no `kind`, an unknown `kind`, put-back),
+  `iosNotificationDelegate.test.ts` and `androidQuickReplyHandoff.test.ts` (the native seams, by
+  source), `outbox.test.ts` (the two frames) and the Rust take tests (`push.rs`).
+- **Owed**: [the iPhone reading](../backlog.d/reading-owed-ios-native-handoff-and-token-confirmation.md).
 
 #### What each notification names as its tap target, and who routes it (2026-10-05)
 
@@ -6212,6 +6244,42 @@ send made from a merely backgrounded app authenticated with an invalidated secre
 while a KILLED app worked perfectly - FCM starts a fresh process, `onCreate` migrates the file, and
 the Keystore is valid again. That asymmetry is why the defect survived a passing measurement; see
 [check K](../device-checks-push.md#k-notification-quick-reply).
+
+### The launch race and the 3 084 refreshes are closed together (2026-12-31)
+
+The race above (13 `reason=mismatch` a day, all iOS, 2026-11-13) was the native launch refresh
+presenting the secret of the previous `/register` after the WebView's own `/register` had replaced
+it; and the same refresh was sent 3-4 times a launch with an unchanged token (3 084 `[PUSH_REFRESH]`
+a day from 182 devices). The server cannot keep the stored secret across a re-register (it stores a
+hash, so it cannot return the raw one), so the closing is "no overlap": `refresh-token` is sent only
+for a token the server has not CONFIRMED. The fact is durable and answers one question, never a clock:
+`fcm_token_confirmed.txt` / `voip_token_confirmed.txt` in the app data dir hold `userId\ndeviceId\ntoken`,
+written on a 2xx of `refresh-token` (`CanariRefreshTokenOnBackend`, the one path of both transports -
+it used to have no completion handler and was silent) and by `store_push_secret` on a 2xx of the page's
+`/register` (`write_confirmed_tokens`, the same format, pinned by `iosPushSecretRefusal.test.ts`). The
+line names the account and the device, so a sign-out or an account switch needs NO deletion and can
+never make the next registration be skipped. What stays: a token that ROTATED while the app was killed
+is still sent (it differs from the confirmed one), and may still race the WebView's registration - the
+rare case this does not remove. **Owed**: [the iPhone reading](../backlog.d/reading-owed-ios-native-handoff-and-token-confirmation.md),
+then a production count after the stable: `[PUSH_REFRESH]` per iOS device per day falls from ~17 to the
+rotation rate, and `grep -c 'reason=mismatch'` over a day reads ~0 on iOS.
+
+### The iOS callers stop on the typed 403 `push_secret_rejected` (2026-12-31)
+
+The server types a refused PushSecret (`PUSH_SECRET_REJECTED`, `push-secret.guard.ts`) and Android's
+drain stops on it. iOS now does at every caller: `canari_push.mm` reads the typed `error` of a 403
+(`CanariIsPushSecretRefusal`) in `fetch-proto` (no second attempt), the commit catch-up, the wake fetch,
+`refresh-token` and every `CanariHttpRequest` that carries a secret, and on one it ERASES the stored
+secret as a sign-out does (`CanariPushSecretRefused`): every later request of the run finds none and
+stops, and the next registration writes a new one (a pending file the page wrote meanwhile is read
+first, so a replaced secret is not lost). The notification extension keeps no Keychain, so `syncRequest`
+sets a per-run flag on the typed refusal and sends no further request carrying a secret
+(`NotificationService.isPushSecretRefusal`, `PushSecretRefusalTests.swift`). Another 403 (a sender
+being re-added) says nothing of the secret and is not read as one. **Owed**: the production count of
+`reason=no_stored_secret session=live` by `build=` over a day, and whether one device repeats.
+
+The extension's expiry also applies the salon blind-banner rule now: a mention the server claimed and
+the open did not prove in time loses the server's mention trill (`mentionSoundUnproven`).
 
 **A failed background send owns the notification it came from.** Android consumes the `RemoteInput`
 when the action fires and draws a spinner it never resolves, so `handleReply`'s failure branch
