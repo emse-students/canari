@@ -57,7 +57,7 @@ was removed in the pull request of that day with its test, and deploys only to a
 | A form with pages, a confirmation message or date and time questions seen by a build that cannot draw them (a note, no code) | floor `1.12.4` | **NOTE DELETED**: every build the floor admits draws them |
 | `SEALED_NICKNAME_WRITER_ENABLED` | floor at the first build holding N1 (`1.12.4`) | **KEPT OFF, nothing to flip yet**: the table and the writers (N2) are not built ([backlog](backlog.d/sealed-state-nicknames-second-step.md)); the floor condition is met, so N2 may ship with the switch on |
 | The `next` mode of a recurring event for a client that did not ask for sessions (`seriesModeOf`, `calendar-series-read.ts`, the two feed routes, the month sheets) | floor `1.12.4` | **DUE, NOT YET BUILT**: the floor half is met; the removal changes the default of two routes and their integration specs, so it is its own pull request ([entry below](#2026-12-24---a-recurring-event-is-served-as-its-next-session-to-a-client-that-did-not-ask-for-sessions)) |
-| Rows whose condition names a measured silence (`[LEGACY]` lines for a week), a date still ahead, or a census (the form-export words, the anonymous cursus join, `packedMoves`, the group-name push, the access-token HS256 arm, `my-scheduled`, the WebSocket query token, `KEY_PACKAGE_KIND_FILTER`, `CONVERSATION_KIND_MARKER_OPEN`, the pin register) | floor AND a reading or a date | **KEPT**: the floor half is met for those whose first stable is at most `1.12.4`; the other half is not read (no production log access from a pull request) |
+| Rows whose condition names a measured silence (`[LEGACY]` lines for a week), a date still ahead, or a census (the form-export words, the anonymous cursus join, `packedMoves`, the group-name push, the access-token HS256 arm, `my-scheduled`, `KEY_PACKAGE_KIND_FILTER`, `CONVERSATION_KIND_MARKER_OPEN`, the pin register) | floor AND a reading or a date | **KEPT**: the floor half is met for those whose first stable is at most `1.12.4`; the other half is not read (no production log access from a pull request) |
 
 ### The sweep of 2026-12-29: nothing written for an app older than `1.12.4` stays (owner, 2026-12-29)
 
@@ -80,6 +80,8 @@ BASE_ACCESS_REVISION_INVALID`); `GET /api/posts/my-scheduled`; `kind=reel` read 
 than the client (`getPostsByIds` null branch, the revoked-leaves `404`, the profile batch without `deleted`, the presence `GET` and the
 `presencePost` read, the exclusions answered without `withheld` or `addressedAnswers` and the broadcast history modes they fed, the
 association page's `404` catch); the `canari_post_feed_kind` drop and `forgetLegacyAdmissionFreeze` (one-shot key removals already run by `1.12.4`).
+
+**A, removed 2026-12-31: the WebSocket `?token=` query credential** (the row that waited on the floor and a census of the `query_token` counters). Production serves `minClientVersion` `1.12.4`, read from `GET /api/version`, and the census half is waived by the owner's standing order of 2026-12-30: *"supprimer tout ce qui est vieux, quitte a laisser sur le cote ceux qui ont des versions anciennes de l'app, qui ne sont plus supportees de toute facon"*. `/api/ws`, `/api/mail/relay` and `/api/call` now take a ticket or the cookie and answer a bare `?token=` 401 ([socket-ticket](services/socket-ticket.md#the-token-refusal-2026-12-31)); the sockets' nginx `error_log` returns to the default; `socketCredentialsOf` drops its `token` arm.
 
 **A, due and NOT built here** (each its own pull request, with the reason): the server's `GET /api/presence?users=` (`get_presence`,
 `LegacyGetTally`, `PresenceQuery`, the route's `get(...)`, the nginx `/api/presence?query-redacted` rule and its test; Rust, compiled
@@ -433,19 +435,6 @@ SELECT count(*) FROM lives WHERE "liveKey" IS NOT NULL;
 ---
 
 ## The diary
-
-### The WebSocket query token (2026-12-26, refused once the floor covers tickets)
-
-**What:** `/api/ws` still accepts the access token in `?token=` (and the `canari_ws_token` cookie), beside the
-single-use `?ticket=` a client that has the mint sends instead ([socket ticket](services/socket-ticket.md)). Builds
-without the mint send the token; a build with it sends the token only when the mint failed.
-**Target date: 2027-02-01 (an estimate, moved by the floor, never by the calendar).**
-**Removal:** once `minClientVersion` is at the first release carrying the client mint (read from
-`GET /api/version` on both estates, never inferred; [the floor rule](#the-floor-rule-raised-when-both-stores-serve-the-latest-update-owner-2026-10-24)) AND the gateway's
-`canari:ws-credential:query_token:<day>` counters ([socket ticket](services/socket-ticket.md#the-measured-number)) have
-fallen, for the 7 days before, to the rate of failed mints the clients WARN about: make `choose_credential` read the cookie only on `/api/ws` and answer a `?token=`
-401, drop the `token` arm of `socketCredentialsOf` for it, and return the `/api/ws` and `/api/call` error log to the
-server default ([logging](infrastructure/logging.md#the-error-log-of-a-websocket-location), the mail relay and the call socket carry tickets since 2026-12-27; the call socket counts under `canari:call-credential:<kind>:<day>`). Not built: the refusal is dated, not written.
 
 ### Access tokens signed HS256 (2026-12-24, code removed from 2027-01-07)
 

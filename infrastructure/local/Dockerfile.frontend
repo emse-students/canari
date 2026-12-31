@@ -790,11 +790,8 @@ server {\n\
     }\n\
     \n\
     location /api/ws {\n\
-    # THE ERROR LOG MUST NOT RECORD A WEBSOCKET REQUEST LINE: the short-lived socket credential rides\n\
-    # in the query, and the redaction of the access log ($logged_request_uri) does not reach the error\n\
-    # log, which prints the raw request line (an upstream reset of an upgraded connection is an\n\
-    # `error` naming it). `crit` records only what stops nginx itself - docs/wiki/infrastructure/logging.md.\n\
-    error_log /var/log/nginx/error.log crit;\n\
+    # No own error_log: the query carries a single-use ticket only (the ?token= credential is refused\n\
+    # since 2026-12-31), so the server default level applies - docs/wiki/infrastructure/logging.md.\n\
     auth_request /internal/auth/verify;\n\
     auth_request_set $user_id $upstream_http_x_user_id;\n\
     auth_request_set $user_logged_in $upstream_http_x_logged_in;\n\
@@ -822,13 +819,12 @@ server {\n\
     \n\
     # THE MAIL RELAY (docs/wiki/mail-client-transport.md): a WebSocket the gateway pipes to the school\n\
     # mailbox, ciphertext only. Authenticated like /api/ws (the gateway reads the token itself and\n\
-    # checks the origin), so the same lines, the same error_log rule and the same 120 s bound - which\n\
+    # checks the origin), so the same lines and the same 120 s bound - which\n\
     # the gateway never reaches: it ends a connection silent for 90 s itself, with its own close\n\
     # code, and the client opens a new one when it next has something to send. Its opens are rate\n\
     # limited per address (zone mail_relay, above). Exact match: it widens nothing. Off on the gateway (404) unless\n\
     # MAIL_RELAY_ENABLED is set there.\n\
     location = /api/mail/relay {\n\
-    error_log /var/log/nginx/error.log crit;\n\
     limit_req zone=mail_relay burst=100 nodelay;\n\
     limit_req_status 429;\n\
     limit_req_log_level warn;\n\
@@ -963,11 +959,8 @@ server {\n\
     }\n\
     \n\
     location /api/call {\n\
-    # THE ERROR LOG MUST NOT RECORD A WEBSOCKET REQUEST LINE: the short-lived socket credential rides\n\
-    # in the query, and the redaction of the access log ($logged_request_uri) does not reach the error\n\
-    # log, which prints the raw request line (an upstream reset of an upgraded connection is an\n\
-    # `error` naming it). `crit` records only what stops nginx itself - docs/wiki/infrastructure/logging.md.\n\
-    error_log /var/log/nginx/error.log crit;\n\
+    # No own error_log: the query carries a single-use ticket only (the ?token= credential is refused\n\
+    # since 2026-12-31), so the server default level applies - docs/wiki/infrastructure/logging.md.\n\
     auth_request /internal/auth/verify;\n\
     auth_request_set $user_id $upstream_http_x_user_id;\n\
     auth_request_set $user_logged_in $upstream_http_x_logged_in;\n\

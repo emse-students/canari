@@ -9,7 +9,7 @@
 // What it admits, in order. The REQUEST is refused before the upgrade, as an HTTP status:
 //   - the switch is on (`MAIL_RELAY_ENABLED`, off by default, D12), or 404;
 //   - the page's origin, exactly as `/api/ws` (`crate::origin`), or 403;
-//   - an ACCESS token, exactly as `/api/ws` (cookie, else `?token=`), or 401.
+//   - an ACCESS token, exactly as `/api/ws` (cookie, or a ticket; `?token=` is refused), or 401.
 // The ACCOUNT is refused AFTER the upgrade, with a close code (`close_code`), because a browser
 // cannot read the status of a refused upgrade - every refusal would reach the page as one 1006:
 //   - a place under the caps below (connections held, new connections per minute, bytes over the
@@ -969,7 +969,6 @@ pub async fn mail_relay_handler(
     let credential = crate::socket_ticket::choose_credential(
         params.ticket.as_deref(),
         crate::handlers::socket_cookie(&headers),
-        params.token.as_deref(),
     );
     let account = match credential {
         Some(crate::socket_ticket::SocketCredential::Ticket(ticket)) => {
@@ -1027,7 +1026,14 @@ pub async fn mail_relay_handler(
                 }
             }
         }
-        None => return (StatusCode::UNAUTHORIZED, "Missing auth token").into_response(),
+        None => {
+            if params.token.is_some() {
+                tracing::warn!(
+                    "[mail-relay] refused: the ?token= query credential is no longer accepted"
+                );
+            }
+            return (StatusCode::UNAUTHORIZED, "Missing auth token").into_response();
+        }
     };
     let short = log_name(&account, params.cid.as_deref());
 

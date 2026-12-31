@@ -231,13 +231,12 @@ fn seat_grace_from(raw: Option<String>) -> std::time::Duration {
 
 /// Query parameters for the WebSocket upgrade endpoint.
 ///
-/// `token`: JWT access token fallback for Tauri Android/mobile, where the WebView
-/// cookie is not sent on cross-origin WebSocket upgrades. Used only when the
-/// `canari_ws_token` cookie is absent (same pattern as chat-gateway).
+/// `token`: parsed only to log a refusal: a `?token=` opens nothing since 2026-12-31, the
+/// credential is a ticket or the `canari_ws_token` cookie (same pattern as chat-gateway).
 #[derive(Deserialize)]
 struct AuthParams {
     token: Option<String>,
-    /// A single-use ticket (`socket_ticket`) INSTEAD of the token: read first and alone.
+    /// A single-use ticket (`socket_ticket`): read first and alone.
     ticket: Option<String>,
 }
 
@@ -1260,13 +1259,14 @@ async fn ws_handler(
         return *refusal;
     }
 
-    // A ticket is read FIRST and ALONE; then the cookie (same-origin web); then the query token
-    // (the Tauri mobile fallback, which the ticket replaces).
+    // A ticket is read FIRST and ALONE; then the cookie (same-origin web). A `?token=` opens nothing.
     let credential = socket_ticket::choose_credential(
         params.ticket.as_deref(),
         extract_cookie_value(&headers, "canari_ws_token"),
-        params.token.as_deref(),
     );
+    if credential.is_none() && params.token.is_some() {
+        warn!("[ws] upgrade refused: the ?token= query credential is no longer accepted");
+    }
     let user_id = match authenticate_upgrade(
         credential,
         &state.access_keys,
@@ -1315,36 +1315,29 @@ async fn authenticate_upgrade<L: socket_ticket::TicketLedger + Counts>(
                 Err(_) => Err(refuse(StatusCode::UNAUTHORIZED, "Invalid token")),
             }
         }
-        Some(SocketCredential::Token(token, kind)) => {
-            if kind == CredentialKind::QueryToken {
-                info!("[ws] Using ?token= fallback (Tauri mobile)");
+        Some(SocketCredential::Token(token, kind)) => match keys.decode_access(&token, now) {
+            Ok(claims) => {
+                if let Some(ledger) = ledger {
+                    ledger.count(kind, now);
+                }
+                Ok(claims.sub)
             }
-            match keys.decode_access(&token, now) {
-                Ok(claims) => {
-                    if let Some(ledger) = ledger {
-                        ledger.count(kind, now);
-                    }
-                    Ok(claims.sub)
-                }
-                Err(TokenRejection::NotAnAccessToken(kind)) => {
-                    warn!(
-                        "WebSocket upgrade refused: a '{}' token is not an access token",
-                        kind
-                    );
-                    Err(refuse(StatusCode::UNAUTHORIZED, "Invalid token"))
-                }
-                Err(TokenRejection::LegacyWindowClosed) => {
-                    warn!(
-                        "WebSocket upgrade refused: an HS256 access token after the rolling window"
-                    );
-                    Err(refuse(StatusCode::UNAUTHORIZED, "Invalid token"))
-                }
-                Err(TokenRejection::Invalid(e)) => {
-                    warn!("WebSocket upgrade refused: token rejected ({:?})", e.kind());
-                    Err(refuse(StatusCode::UNAUTHORIZED, "Invalid token"))
-                }
+            Err(TokenRejection::NotAnAccessToken(kind)) => {
+                warn!(
+                    "WebSocket upgrade refused: a '{}' token is not an access token",
+                    kind
+                );
+                Err(refuse(StatusCode::UNAUTHORIZED, "Invalid token"))
             }
-        }
+            Err(TokenRejection::LegacyWindowClosed) => {
+                warn!("WebSocket upgrade refused: an HS256 access token after the rolling window");
+                Err(refuse(StatusCode::UNAUTHORIZED, "Invalid token"))
+            }
+            Err(TokenRejection::Invalid(e)) => {
+                warn!("WebSocket upgrade refused: token rejected ({:?})", e.kind());
+                Err(refuse(StatusCode::UNAUTHORIZED, "Invalid token"))
+            }
+        },
     }
 }
 
@@ -4108,9 +4101,7 @@ mod tests {
     #[tokio::test]
     async fn a_bad_ticket_never_falls_through_to_the_token_beside_it() {
         let ledger = MemLedger::default();
-        let access = hs256(serde_json::json!({ "sub": "alice", "exp": UPGRADE_NOW + 600 }));
-        let credential =
-            socket_ticket::choose_credential(Some("garbage"), None, Some(access.as_str()));
+        let credential = socket_ticket::choose_credential(Some("garbage"), None);
         assert_eq!(
             decide(credential, Some(&ledger)).await.unwrap_err(),
             StatusCode::UNAUTHORIZED
@@ -4119,26 +4110,23 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_token_still_opens_the_upgrade_and_an_access_ticket_in_the_token_slot_does_not() {
+    async fn a_cookie_token_opens_the_upgrade_and_an_access_ticket_in_the_token_slot_does_not() {
         let ledger = MemLedger::default();
         let access = hs256(serde_json::json!({ "sub": "alice", "exp": UPGRADE_NOW + 600 }));
         let ok = Some(socket_ticket::SocketCredential::Token(
             access,
-            socket_ticket::CredentialKind::QueryToken,
+            socket_ticket::CredentialKind::Cookie,
         ));
         assert_eq!(decide(ok, Some(&ledger)).await.unwrap(), "alice");
         assert_eq!(
             *ledger.counted.lock().unwrap(),
-            vec![socket_ticket::CredentialKind::QueryToken]
+            vec![socket_ticket::CredentialKind::Cookie]
         );
         // A ticket lifted from a URL and replayed as `?token=` is no access token.
         let ticket_as_token = match ticket_credential("j4", "call") {
-            Some(socket_ticket::SocketCredential::Ticket(t)) => {
-                Some(socket_ticket::SocketCredential::Token(
-                    t,
-                    socket_ticket::CredentialKind::QueryToken,
-                ))
-            }
+            Some(socket_ticket::SocketCredential::Ticket(t)) => Some(
+                socket_ticket::SocketCredential::Token(t, socket_ticket::CredentialKind::Cookie),
+            ),
             _ => unreachable!(),
         };
         assert_eq!(
@@ -4774,7 +4762,10 @@ mod tests {
     /// A state with a legacy-window key set (secret `jwt-secret`) and the given suspension, serving `/ws` on a free port.
     async fn serve_calls(
         suspension: Arc<suspension::Suspension<SignalMessage>>,
-    ) -> (Arc<AppState>, impl Fn(&str) -> String) {
+    ) -> (
+        Arc<AppState>,
+        impl Fn(&str) -> tokio_tungstenite::tungstenite::handshake::client::Request,
+    ) {
         let state = Arc::new(AppState {
             rooms: DashMap::new(),
             p2p_rooms: DashMap::new(),
@@ -4803,7 +4794,14 @@ mod tests {
                 &EncodingKey::from_secret(b"jwt-secret").unwrap(),
             )
             .unwrap();
-            format!("ws://{addr}/ws?token={token}")
+            // The cookie is the credential (a `?token=` is refused since 2026-12-31).
+            use tokio_tungstenite::tungstenite::client::IntoClientRequest as _;
+            let mut request = format!("ws://{addr}/ws").into_client_request().unwrap();
+            request.headers_mut().insert(
+                "cookie",
+                format!("canari_ws_token={token}").parse().unwrap(),
+            );
+            request
         })
     }
 

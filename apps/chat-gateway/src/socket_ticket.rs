@@ -155,11 +155,10 @@ pub async fn redeem(
     }
 }
 
-/// How the socket presented itself, for the count that decides when the query path may be refused.
+/// How the socket presented itself (counted per day; the query token is refused since 2026-12-31).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CredentialKind {
     Ticket,
-    QueryToken,
     Cookie,
 }
 
@@ -168,7 +167,6 @@ impl CredentialKind {
     pub fn label(self) -> &'static str {
         match self {
             CredentialKind::Ticket => "ticket",
-            CredentialKind::QueryToken => "query_token",
             CredentialKind::Cookie => "cookie",
         }
     }
@@ -183,19 +181,13 @@ pub enum SocketCredential {
     Token(String, CredentialKind),
 }
 
-/// Chooses the credential of an upgrade: `ticket` wins, then the cookie, then the query token.
-pub fn choose_credential(
-    ticket: Option<&str>,
-    cookie: Option<String>,
-    query_token: Option<&str>,
-) -> Option<SocketCredential> {
+/// Chooses the credential of an upgrade: `ticket` wins, then the cookie. A `?token=` is no credential
+/// at all (refused since 2026-12-31): the caller answers a 401 and logs it, see `legacy-compatibility`.
+pub fn choose_credential(ticket: Option<&str>, cookie: Option<String>) -> Option<SocketCredential> {
     if let Some(t) = ticket {
         return Some(SocketCredential::Ticket(t.to_string()));
     }
-    if let Some(c) = cookie {
-        return Some(SocketCredential::Token(c, CredentialKind::Cookie));
-    }
-    query_token.map(|t| SocketCredential::Token(t.to_string(), CredentialKind::QueryToken))
+    cookie.map(|c| SocketCredential::Token(c, CredentialKind::Cookie))
 }
 
 /// Seconds a day's counter is kept: 40 days, long enough to read a month and the week around it.
@@ -246,6 +238,54 @@ pub async fn count_credential(
     if let Err(e) = counted {
         tracing::warn!("[ws-ticket] credential count lost: {e}");
     }
+}
+
+/// Test support: the sockets refuse a `?token=` since 2026-12-31 and read the access token from the
+/// `canari_ws_token` cookie, so a test URL carries it as `?ct=<token>` and this moves it into the
+/// header of the handshake. Nothing in the server reads `ct`.
+#[cfg(test)]
+pub(crate) fn cookie_request(
+    url: &str,
+) -> tokio_tungstenite::tungstenite::handshake::client::Request {
+    use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+    let (base, query) = url.split_once('?').unwrap_or((url, ""));
+    let mut cookie = None;
+    let mut rest = Vec::new();
+    for pair in query.split('&').filter(|p| !p.is_empty()) {
+        match pair.strip_prefix("ct=") {
+            Some(value) => cookie = Some(value.to_string()),
+            None => rest.push(pair),
+        }
+    }
+    let target = if rest.is_empty() {
+        base.to_string()
+    } else {
+        format!("{base}?{}", rest.join("&"))
+    };
+    let mut request = target.into_client_request().unwrap();
+    if let Some(token) = cookie {
+        request.headers_mut().insert(
+            "cookie",
+            format!("canari_ws_token={token}").parse().unwrap(),
+        );
+    }
+    request
+}
+
+/// Test support: `connect_async` over [`cookie_request`].
+#[cfg(test)]
+pub(crate) async fn connect_with_cookie(
+    url: &str,
+) -> Result<
+    (
+        tokio_tungstenite::WebSocketStream<
+            tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
+        >,
+        tokio_tungstenite::tungstenite::handshake::client::Response,
+    ),
+    tokio_tungstenite::tungstenite::Error,
+> {
+    tokio_tungstenite::connect_async(cookie_request(url)).await
 }
 
 #[cfg(test)]
@@ -470,26 +510,21 @@ mod tests {
 
     #[test]
     fn a_ticket_wins_alone_and_never_falls_through_to_the_token_beside_it() {
-        let chosen = choose_credential(Some("bad"), Some("cookie".into()), Some("query"));
+        let chosen = choose_credential(Some("bad"), Some("cookie".into()));
         assert_eq!(chosen, Some(SocketCredential::Ticket("bad".into())));
-        let chosen = choose_credential(Some("bad"), None, Some("valid-access-token"));
+        let chosen = choose_credential(Some("bad"), None);
         assert_eq!(chosen, Some(SocketCredential::Ticket("bad".into())));
     }
 
     #[test]
-    fn without_a_ticket_the_cookie_wins_over_the_query_token() {
+    fn without_a_ticket_only_the_cookie_is_a_credential() {
         assert_eq!(
-            choose_credential(None, Some("c".into()), Some("q")),
+            choose_credential(None, Some("c".into())),
             Some(SocketCredential::Token("c".into(), CredentialKind::Cookie))
         );
-        assert_eq!(
-            choose_credential(None, None, Some("q")),
-            Some(SocketCredential::Token(
-                "q".into(),
-                CredentialKind::QueryToken
-            ))
-        );
-        assert_eq!(choose_credential(None, None, None), None);
+        // A `?token=` is not a parameter of the choice at all: with no ticket and no cookie there is
+        // no credential, and the caller answers 401.
+        assert_eq!(choose_credential(None, None), None);
     }
 
     #[test]
@@ -500,8 +535,8 @@ mod tests {
             "canari:ws-credential:ticket:2026-12-26"
         );
         assert_eq!(
-            counter_key(AUDIENCE_WS, CredentialKind::QueryToken, 1_798_329_600),
-            "canari:ws-credential:query_token:2026-12-27"
+            counter_key(AUDIENCE_WS, CredentialKind::Cookie, 1_798_329_600),
+            "canari:ws-credential:cookie:2026-12-27"
         );
         assert_eq!(
             counter_key(AUDIENCE_WS, CredentialKind::Cookie, 1_798_329_600),

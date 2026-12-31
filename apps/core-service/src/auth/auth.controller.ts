@@ -1766,7 +1766,7 @@ export class AuthController {
     res.set('X-Global-Admin', 'false');
     res.set('X-Session-Id', '');
 
-    // A SOCKET CREDENTIAL (cookie or `?token=`) IS READ ON EVERY REQUEST, WHATEVER HEADERS IT CARRIES:
+    // A SOCKET CREDENTIAL (cookie or `?ticket=`) IS READ ON EVERY REQUEST, WHATEVER HEADERS IT CARRIES:
     // the chat gateway and the call service take the identity ONLY from the cookie or the query, so a
     // junk `Authorization`, or a live bearer of ANOTHER account, must not hide a suspended account's
     // socket credential. Read ONLY to refuse a suspended account (nginx matches its locations on the
