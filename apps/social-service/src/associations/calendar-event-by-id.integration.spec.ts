@@ -190,9 +190,7 @@ maybe('one agenda event by id against PostgreSQL', () => {
       none,
       none,
       ds.getRepository(Form),
-      none,
       redis,
-      none,
       none,
       none,
       { enabled: () => false, tell: async () => 0 } as never

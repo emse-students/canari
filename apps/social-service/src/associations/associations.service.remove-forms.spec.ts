@@ -81,11 +81,9 @@ function makeService(
     undefined as never, // docRepo
     undefined as never, // reviewerGrantRepo
     undefined as never, // postRepo
-    { count } as never, // formRepo
-    undefined as never, // productRepo
+    { count } as never, // productRepo
     redis as never, // redis
     httpService as never, // httpService
-    undefined as never, // notifications
     undefined as never, // userTagService
     { enabled: () => false, tell: async () => 0 } as never // lydiaNotifier
   );

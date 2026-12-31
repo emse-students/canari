@@ -54,11 +54,9 @@ describe('AssociationsService.findCalendarEventByLinkedPost feed shape', () => {
       undefined as never, // docRepo
       undefined as never, // reviewerGrantRepo
       postRepo as never,
-      undefined as never, // formRepo
       undefined as never, // productRepo
       undefined as never, // redis
       undefined as never, // httpService
-      undefined as never, // notifications
       undefined as never, // userTagService
       { enabled: () => false, tell: async () => 0 } as never // lydiaNotifier
     );

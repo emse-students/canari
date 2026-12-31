@@ -80,9 +80,7 @@ maybe('an association member write against PostgreSQL', () => {
       unused,
       unused,
       unused,
-      unused,
       redis,
-      unused,
       unused,
       unused,
       { enabled: () => false, tell: async () => 0 } as never // lydiaNotifier

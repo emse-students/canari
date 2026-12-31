@@ -558,11 +558,9 @@ maybe('one campus with two BDEs, against PostgreSQL', () => {
         unused, // docRepo
         unused, // reviewerGrantRepo
         unused, // postRepo
-        unused, // formRepo
         unused, // productRepo
         unused, // redis
         unused, // httpService
-        unused, // notifications
         unused, // userTagService
         { enabled: () => false, tell: async () => 0 } as never // lydiaNotifier
       );

@@ -56,8 +56,6 @@ function makeService(opts: { claim?: Row | null; stored?: Row | null }) {
     undefined as never,
     undefined as never,
     undefined as never,
-    undefined as never,
-    undefined as never,
     { enabled: () => false, tell: async () => 0 } as never
   );
   const notify = jest.fn().mockResolvedValue(undefined);
