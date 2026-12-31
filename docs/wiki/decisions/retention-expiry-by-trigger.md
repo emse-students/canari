@@ -131,7 +131,7 @@ applies, the one this page's chat-delivery section names as the alternative to a
 - **A rolling deploy (lead, reversible).** A relay answer or a notice body with NO `mediaTombstoneDays` (a social-service
   that predates it) is read as 90 at WARN, never refused: refusing it would 503 every conversation upload until
   social-service rolls. A present but unusable value is an error like the others. Core's reading of what media holds
-  requires the field (an older media-service reads as malformed, shown, for the deploy window only).
+  requires the field (an older media-service reads as malformed, shown, for the deploy window only). **An old media-service replica beside a new one** ignores the stamp and trims a stamped tombstone at 90 days from its purge until it rolls: only a shorter re-upload window, for the deploy.
 - **Bounds 1-3650, no floor** (lead, reversible): nothing else counts on the tombstone. A tombstone trimmed while its
   delete is still owed is never trimmed (`deletePending`), and an object left without an index entry is the orphan
   reconciler's. A shorter window only shortens how long a device may re-upload an expired media

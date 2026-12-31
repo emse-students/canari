@@ -4195,12 +4195,23 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
    */
   tombstoneDays(): number | undefined {
     const held = mediaRetention.snapshot();
-    if (held) return held.values.mediaTombstoneDays;
-    this.logger.warn(
-      '[RETENTION] a tombstone is written with no tombstone window held (the retention read has not succeeded): it keeps the legacy 90 days'
-    );
+    if (held) {
+      this.unheldTombstoneWarned = false;
+      return held.values.mediaTombstoneDays;
+    }
+    // ONCE while nothing is held, never per tombstone: a sweep or an erasure writes many in a row, and the
+    // outage itself is already accused by the holder.
+    if (!this.unheldTombstoneWarned) {
+      this.unheldTombstoneWarned = true;
+      this.logger.warn(
+        '[RETENTION] tombstones are written with no tombstone window held (the retention read has not succeeded): they keep the legacy 90 days; said once until a window is held'
+      );
+    }
     return undefined;
   }
+
+  /** Whether the "no window held" WARN of {@link tombstoneDays} was already said since a window was last held. */
+  private unheldTombstoneWarned = false;
 
   /**
    * What a NEW file of `retentionClass` is stamped with, from the durations in force now: an

@@ -133,6 +133,10 @@ describe('a tombstone carries the window in force at its PURGE, and the sweep re
     (service as unknown as { logger: unknown }).logger = { warn };
     jest.spyOn(mediaRetention, 'snapshot').mockReturnValue(null);
     expect(service.tombstoneDays()).toBeUndefined();
+    expect(service.tombstoneDays()).toBeUndefined();
+    expect(service.tombstoneDays()).toBeUndefined();
+    // Once, not per tombstone.
+    expect(warn).toHaveBeenCalledTimes(1);
     expect(warn).toHaveBeenCalledWith(expect.stringContaining('no tombstone window held'));
   });
 
@@ -537,5 +541,31 @@ describe('RetentionBootstrap - the boot read is awaited before the routes listen
     await boot;
     expect(done).toBe(true);
     refresh.mockRestore();
+  });
+});
+
+describe('the legacy 90 read from an old relay lasts only until a relay answers with the field', () => {
+  const realFetch = global.fetch;
+  afterEach(() => {
+    global.fetch = realFetch;
+    jest.restoreAllMocks();
+  });
+
+  it('a later answer WITH mediaTombstoneDays replaces the held legacy window', async () => {
+    jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    const bodies = [
+      { chatReelDays: 14, idleFileDays: 60 },
+      { chatReelDays: 14, idleFileDays: 60, mediaTombstoneDays: 30 },
+    ];
+    global.fetch = jest.fn(() =>
+      Promise.resolve(new Response(JSON.stringify(bodies.shift()), { status: 200 }))
+    ) as typeof fetch;
+    const logger = { log: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() };
+    const holder = new MediaRetentionHolder(fetchMediaRetention, logger);
+
+    await holder.refresh('boot');
+    expect(holder.require().mediaTombstoneDays).toBe(90);
+    await holder.refresh('notice');
+    expect(holder.require().mediaTombstoneDays).toBe(30);
   });
 });
