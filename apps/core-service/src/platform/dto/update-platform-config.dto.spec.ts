@@ -101,6 +101,10 @@ describe('UpdatePlatformConfigDto retention durations and the upload ceiling', (
     ['retentionChannelMessageDays', 365, 3650],
     ['retentionChannelTombstoneDays', 1, 365],
     ['retentionNotificationDays', 1, 3650],
+    ['retentionOpeningReminderDays', 1, 365],
+    ['retentionHandledReportDays', 90, 3650],
+    ['retentionLiveCutDays', 90, 3650],
+    ['retentionBookingDays', 30, 3650],
     ['mediaMaxMb', 10, 1000],
   ])('%s accepts %d to %d days and nothing else', async (key, min, max) => {
     const errorsFor = (value: unknown) =>

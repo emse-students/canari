@@ -226,8 +226,10 @@ export const LIVE_CUT_DETAILS_MAX = 500;
 const DAY_MS = 24 * 60 * 60_000;
 
 /**
- * How long a cut is KEPT (`live_cuts`): 90 days, the owner's decision of 2026-10-20 (register row
- * C20). Deleted by the live sweep past it; an account erasure deletes the account's at once.
+ * How long a cut is KEPT (`live_cuts`) BY DEFAULT, and the FLOOR of the admin setting `retentionLiveCutDays`:
+ * 90 days, the owner's decision of 2026-10-20 (register row C20). The row's "expiresAt" is stamped at the cut
+ * from that setting (migration 267, never below this) and the live sweep deletes by it; an account erasure
+ * deletes the account's at once.
  */
 export const LIVE_CUT_RETENTION_MS = 90 * DAY_MS;
 

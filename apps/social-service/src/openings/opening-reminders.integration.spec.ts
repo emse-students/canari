@@ -14,6 +14,7 @@
  *
  *   SOCIAL_IT_DATABASE_URL=postgres://user:pass@localhost:5432/scratch bun run test -- opening-reminders.integration
  */
+import { applyRetentionExpiresAtSlice2 } from '../migrations/retention-expires-at-2.it-schema';
 import { eventSliceSetupSql } from '../spaces/event-slices.it-fixture';
 import { readFileSync } from 'fs';
 import { join } from 'path';
@@ -213,6 +214,8 @@ maybe('opening reminders against PostgreSQL (engagement WP-4)', () => {
     // Applied twice, as a re-run of a deploy would: nothing changes.
     await q(migration('151_opening_reminders.sql'));
     await q(migration('152_opening_reminders_copy_form_reminders.sql'));
+    // The reminders are stamped with their expiry by migration 267, as in production.
+    await applyRetentionExpiresAtSlice2(q);
 
     ds = new DataSource({
       type: 'postgres',
@@ -789,7 +792,7 @@ maybe('opening reminders against PostgreSQL (engagement WP-4)', () => {
                   ('form', $1, $4, now() - interval '1 day', 'asked', true)`,
           [FORM, ASKER, FAN, FAN_ASKER]
         );
-        const purged = await q(PURGE_STALE_OPENINGS_SQL, [30]);
+        const purged = await q(PURGE_STALE_OPENINGS_SQL);
         expect(purged.rows).toEqual([{ told: 1, untold: 1 }]);
         expect(await rows()).toEqual([`form:${FAN_ASKER}:asked:false/true`]);
       });

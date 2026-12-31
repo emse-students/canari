@@ -28,6 +28,10 @@ const CONFIG: PlatformConfig = {
   retentionChannelMessageDays: 365,
   retentionChannelTombstoneDays: 30,
   retentionNotificationDays: 90,
+  retentionOpeningReminderDays: 30,
+  retentionHandledReportDays: 90,
+  retentionLiveCutDays: 90,
+  retentionBookingDays: 365,
 };
 
 describe('changedOwnedFields', () => {

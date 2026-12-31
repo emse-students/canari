@@ -56,6 +56,7 @@ import {
 import type { BookingExportLabels } from './booking-export';
 import { ACTIVITY_DUMP_SQL, settledFlag, untilWaiting } from '../common/lock-wait.it-fixture';
 import { takeLogged } from '../common/testing/integration-log-guard.it-fixture';
+import { applyRetentionExpiresAtSlice2 } from '../migrations/retention-expires-at-2.it-schema';
 
 const URL = process.env.SOCIAL_IT_DATABASE_URL;
 const maybe = URL ? describe : describe.skip;
@@ -172,6 +173,8 @@ maybe('bookings files, retention, poster and export against PostgreSQL (WP-B6)',
     await q(MIGRATION);
     // Applied twice, as a deploy may replay it.
     await q(MIGRATION);
+    // The bookings and blocks are stamped with their expiry by migration 267, as in production.
+    await applyRetentionExpiresAtSlice2(q);
     for (const [id, first] of [
       [ALICE, 'Alice'],
       [BOB, 'Bob'],

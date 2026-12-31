@@ -71,13 +71,43 @@ nothing; the backfill uses the old constants and is a replay no-op; each sweep d
 only (an old `createdAt` with a future expiry stays; a fresh row past its expiry goes). Mutations: a sweep
 reading `"createdAt"`, and a trigger that does not raise, each fail the spec.
 
+## Second slice (2026-12-31): reminders, handled reports, live cuts, bookings
+
+Same mechanism, core 058 (settings) + social 267 (schema, replayable locally) + 268 (backfill, held).
+
+| Setting | Default | Bounds | Table, clock |
+| --- | --- | --- | --- |
+| `retentionOpeningReminderDays` | 30 | 1-365 | `opening_reminders`, from `"opensAt"` (re-stamped when it moves) |
+| `retentionHandledReportDays` | 90 | 90-3650 | `content_reports`, from the handling (`"reviewedAt"`, else the change) |
+| `retentionLiveCutDays` | 90 | 90-3650 | `live_cuts`, from `"cutAt"` |
+| `retentionBookingDays` | 365 | 30-3650 | `bookings` and `booking_blocks`, from `"endsAt"` (re-stamped when it moves) |
+
+- **Handled reports (lead, reversible, 2026-12-29, built here):** an `UPDATE` trigger on the FIRST status change out
+  of `pending` (`BEFORE UPDATE OF status ... WHEN OLD.status = 'pending' AND NEW.status <> 'pending'`), the same
+  stamping function as the insert of an already handled report; the column stays NULL while pending. The sweep
+  keeps `status IN ('reviewed','dismissed')` as a second line, so a report reopened by hand is never taken.
+- **Raise-only floors, on purpose (lead, reversible, 2026-12-31).** The handled-report window is never below 90 because
+  the moderation journal keeps its acts `HANDLED_MODERATION_RECORD_DAYS` = 90 days and a report should not vanish
+  before the act that answers it; the cut window is never below 90 because the strike ladder reads 90 days of cuts
+  (`LIVE_STRIKE_WINDOW_MS`, which stays the constant: a cut still counted is always still kept).
+  `retentionSettingsAgree.test.ts` pins both minimums. The journal itself stays a constant (90) for now.
+- **A moved clock re-stamps with the setting in force then** (lead, reversible): a "Me prevenir" ask rewrites
+  `"opensAt"` and a reschedule rewrites `"endsAt"`; both are a new opening and a new slot. The `WHEN` clause makes the
+  trigger fire only on a real change, so the ask upsert that repeats the same instant keeps its stamp.
+- **WHEN clauses, not branches**, so the functions hold no data-changing word and the file stays replayable locally
+  (`migration-class.mjs` learned `BEFORE UPDATE OF <column> ... WHEN (plain comparison)`).
+- **Proof:** `267_retention_expires_at_2.integration.spec.ts` (real PostgreSQL): stamps under a DST session zone, no stored
+  row moved by a setting change, re-stamp on a moved clock only, the pending/handled lifecycle, loud failure without a
+  setting (a report handling fails whole), the backfill with the old constants (pending stays NULL, a replay is a
+  no-op), and the five sweeps by `"expiresAt"` only. Mutations: a report trigger that restamps on every change, and a
+  booking sweep reading `"endsAt"`, each fail the spec.
+
 ## Left, one pull request each
 
 chat-delivery (queued MLS messages 90 d, stale devices, commit log 365 d, push tokens 90 d) and the media
-tombstones; then the remaining social sweeps (handled reports and opening reminders need a stamp at the
-HANDLING, an `UPDATE` trigger, which is a separate question) - see the backlog entry.
+tombstones - see the backlog entry.
 
 ## Reversing it
 
 Drop the triggers and functions (the rollback is in migration 262's header), `ALTER ... DROP NOT NULL`
-(263's), and point the sweeps back at `"createdAt"`. The columns are inert without the triggers.
+(263's, 268's), and point the sweeps back at their old clocks. The columns are inert without the triggers.
