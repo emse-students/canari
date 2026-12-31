@@ -6601,13 +6601,13 @@ export abstract class BaseMlsService implements IMlsService {
       }
     }
     if (legacy === 0) return;
+    // THE KEY IS WHATEVER BOOT PASSED, INCLUDING '' IN BIOMETRIC MODE (the native layer resolves it
+    // from the keystore): an empty string is not "no key", so there is no guard on it. Precedent: the
+    // NoMatchingKeyPackage republish (setupMessageHandler.ts, `republishKeyMaterial(deps.deviceKey())`)
+    // already runs with '' on every biometric phone, and the native mint seals under its session
+    // key, never the argument. A guard here
+    // made the remint never run on Android and iOS (owner's 1.12.4 logs: 21 warnings in six days).
     const deviceKey = this.currentDeviceKeyB64;
-    if (!deviceKey) {
-      console.warn(
-        `[MLS] remint: ${legacy}/${published.length} published prekey(s) predate the conversation-kind type but no device key is held yet; retried next connection`
-      );
-      return;
-    }
     console.log(
       `[MLS] remint: ${legacy}/${published.length} published prekey(s) predate the conversation-kind type - purging and minting a fresh pool`
     );

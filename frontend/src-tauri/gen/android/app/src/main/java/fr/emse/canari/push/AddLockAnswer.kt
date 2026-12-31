@@ -18,7 +18,7 @@ sealed interface AddLockAnswer {
     /** The server granted the lock; [token] names this acquisition (null from a server that predates it). */
     data class Acquired(val token: String?) : AddLockAnswer
 
-    /** The server answered 201 and said the lock is held by another holder. Never retried on a clock: the Welcome request is left to the foreground. */
+    /** The server answered 201 and said the lock is held by another holder. Never retried on a clock: another member (the lock winner) answers the request, and a refusal by a shut phone re-wakes the group on release (`renotifyAfterRelease`). */
     data object Held : AddLockAnswer
 
     /** The server answered with another HTTP status: an answer about the request, repeating it repeats it. */
