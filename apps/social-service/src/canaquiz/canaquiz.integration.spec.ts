@@ -19,6 +19,14 @@ import { CanaquizService } from './canaquiz.service';
 import { QuizQuestion } from './entities/quiz-question.entity';
 import { Quiz } from './entities/quiz.entity';
 
+/** These specs never carry an image: the images service is a no-op (its SQL has its own integration spec). */
+const noImages = {
+  claimForSave: async () => [],
+  bindToQuiz: async () => undefined,
+  releaseUncited: async () => undefined,
+  upload: async () => ({ imageUrl: '' }),
+};
+
 const URL = process.env.SOCIAL_IT_DATABASE_URL;
 const maybe = URL ? describe : describe.skip;
 
@@ -63,7 +71,8 @@ maybe('CanaQuiz authoring against PostgreSQL (migration 208)', () => {
       ds.getRepository(Quiz),
       ds.getRepository(QuizQuestion),
       ds,
-      associations as never
+      associations as never,
+      noImages as never
     );
   });
 

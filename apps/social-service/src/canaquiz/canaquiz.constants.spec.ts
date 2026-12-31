@@ -28,6 +28,7 @@ describe('canaquiz constants', () => {
     expect(c.CANAQUIZ_MIN_SCALE_SPAN).toBe(contract.minScaleSpan);
     expect(c.CANAQUIZ_MAX_SLIDE_BODY_LENGTH).toBe(contract.maxSlideBodyLength);
     expect(c.CANAQUIZ_MIN_TIME_LIMIT_SEC).toBe(contract.minTimeLimitSec);
+    expect(c.CANAQUIZ_MAX_IMAGE_ALT_LENGTH).toBe(contract.maxImageAltLength);
     expect(c.CANAQUIZ_MAX_TIME_LIMIT_SEC).toBe(contract.maxTimeLimitSec);
     expect(c.CANAQUIZ_DEFAULT_TIME_LIMIT_SEC).toBe(contract.defaultTimeLimitSec);
     expect([...c.CANAQUIZ_POINTS_STEPS]).toEqual(contract.pointsSteps);
@@ -38,5 +39,6 @@ describe('canaquiz constants', () => {
     expect(c.CANAQUIZ_ASSOCIATION_NOT_YOURS).toBe(contract.codes.associationNotYours);
     expect(c.CANAQUIZ_REWRITE_OWNER_ONLY).toBe(contract.codes.rewriteOwnerOnly);
     expect(c.CANAQUIZ_REVISION_CONFLICT).toBe(contract.codes.revisionConflict);
+    expect(c.CANAQUIZ_IMAGE_NOT_YOURS).toBe(contract.codes.imageNotYours);
   });
 });
