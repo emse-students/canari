@@ -2238,8 +2238,8 @@ Once the user swipes the app away on iOS:
 - Visible (`mutable-content`) alert pushes still arrive and wake the NSE
 - Background state-sync only resumes on next app open
 - The new-mail watch's periodic `mail_check` push (a silent one) stops too: a swiped-away iPhone gets
-  no new-mail notice until it is opened again. The alert-based path B, filtered by the NSE, is what
-  lifts it ([mail-client-transport](../mail-client-transport.md#path-b---the-notification-filter-designed-not-built))
+  no new-mail notice until it is opened again. The alert-based path B, filtered by the NSE, would have
+  lifted it; Apple refused the entitlement and it is abandoned, so this is a closed known limit ([mail-client-transport](../mail-client-transport.md#path-b---the-notification-filter-abandoned-2026-12-31))
 
 Android has no equivalent restriction.
 
