@@ -39,3 +39,14 @@ kit is served from our own origin and checked per file by SHA-256.
 3. **Keep whisper-small until (1) passes on a phone.** Not recommended to keep it afterwards.
 
 Not in this note: other languages (the 75 packs exist; the app offers fr and en, and `en-es-it-pt` is 32 MB).
+
+## Owner decision of 2026-12-31 (relayed by the lead), and what the measurement says
+
+**If TinyASR measures at least as well as whisper-small q8 in French, the swap ships in 1.12.6 as an
+exception to the 3 January freeze (web, and native through the Tauri shell if the crate runs there,
+which gives Android below 13 a transcription). If it measures worse, nothing changes.**
+The measurement is on the page above: 8.1 % against 12.2 %, so the condition is met on read speech.
+The follow-up pull request is therefore targeted at `1.12.6`, web first, native second. What it still
+owes before the switch moves: the phone-browser and spontaneous-note readings, and a run of the crate
+inside a real Tauri Android build (only a standalone binary ran on the Mi 9T). Nothing is flipped or
+swapped by this pull request.
