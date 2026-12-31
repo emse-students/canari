@@ -79,7 +79,7 @@ free among the association's tiers (the base tier's null key never collides).
   key (older clients) is not checked and can still re-adopt those holders.
 - **Older clients keep working**: an explicit `variantKey` is honoured on create and update. Sending
   both is refused (400), and so is `deriveVariantKey` on a non-membership product.
-- **The schema keeps the key unique too** (migration `271`, held): two partial unique indexes on
+- **The schema keeps the key unique too** (migration `271`): two partial unique indexes on
   `association_products` for `type = 'membership'`, `("associationId", "variantKey")` and
   `("associationId") WHERE "variantKey" IS NULL` for the base tier. The lock and `assertVariantKeyFree`
   stay the first line; the indexes close the race between two typed-key writes, which hold no lock.

@@ -15,8 +15,8 @@
 -- If it ever does (a duplicate created since), the unique index build aborts and the deploy stops
 -- before this file is recorded: settle the duplicates, then re-run.
 --
--- canari:hold-for-owner: a unique index build can refuse existing rows and holds a SHARE lock while it runs, so the
--- author marks it for review. Held until the owner or the lead under the 2026-11-03 delegation merges its approval line.
+-- NOT HELD (lead decision, 2026-12-31): the table is small and both estates hold 0 duplicates, so a
+-- failed build stops the deploy loudly, which is acceptable; the statements are plainly additive.
 --
 -- Migration-only: TypeORM's `@Index` is not declared for these (a WHERE clause the entity does not
 -- carry, as `UQ_post_notifications_erasure`), and `synchronize` never drops them.

@@ -115,6 +115,7 @@ import {
 import {
   assertCotisationStemFree,
   stemCollidesElsewhere,
+  tierKeyTakenRefusal,
   TIER_BASE_UNIQUE_INDEX,
   TIER_KEY_UNIQUE_INDEX,
   TIER_TAG_NAME_TAKEN,
@@ -1527,7 +1528,7 @@ export class ProductsService {
     // the partial unique indexes of migration 271 refuse the second, answered as the same typed
     // refusal the check gives (`guardTierKeyRace`).
     return this.guardTierKeyRace(
-      dto.type === 'membership' ? (dto.variantKey ?? null) : undefined,
+      dto.type === 'membership' && !deriveVariantKey ? (dto.variantKey ?? null) : undefined,
       () => this.saveCreated(product, asso, associationId, dto.name, deriveVariantKey)
     );
   }
@@ -2105,16 +2106,11 @@ export class ProductsService {
       const base = violatesUniqueIndex(err, TIER_BASE_UNIQUE_INDEX);
       if (!named && !base) throw err;
       this.logger.warn(
-        `[COTISATION] tier key ${named ? `"${variantKey ?? '?'}"` : 'of the base tier'} refused by the unique index: ` +
+        `[COTISATION] tier key ${named ? `"${variantKey ?? 'derived'}"` : 'of the base tier'} refused by the unique index: ` +
           'a concurrent write claimed it first'
       );
       throw new BadRequestException(
-        named
-          ? associationRefusal(
-              'TIER_VARIANT_EXISTS',
-              `Tier "${variantKey ?? ''}" already exists for this association`
-            )
-          : associationRefusal('TIER_BASE_EXISTS')
+        named ? tierKeyTakenRefusal(variantKey ?? undefined) : tierKeyTakenRefusal(null)
       );
     }
   }
@@ -2153,14 +2149,7 @@ export class ProductsService {
       (p) => p.id !== exceptProductId && (p.variantKey ?? null) === variantKey
     );
     if (clash) {
-      throw new BadRequestException(
-        variantKey
-          ? associationRefusal(
-              'TIER_VARIANT_EXISTS',
-              `Tier "${variantKey}" already exists for this association`
-            )
-          : associationRefusal('TIER_BASE_EXISTS')
-      );
+      throw new BadRequestException(tierKeyTakenRefusal(variantKey));
     }
   }
 

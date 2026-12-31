@@ -1,4 +1,5 @@
 import { ConflictException, Logger } from '@nestjs/common';
+import { associationRefusal } from '../common/association-refusal-codes';
 import type { EntityManager } from 'typeorm';
 import { cotisationStem, cotisationStemsCollide } from './cotisation-tag.util';
 
@@ -114,3 +115,20 @@ export async function assertCotisationStemFree(
  */
 export const TIER_KEY_UNIQUE_INDEX = 'UQ_association_products_membership_tier_key';
 export const TIER_BASE_UNIQUE_INDEX = 'UQ_association_products_membership_base_tier';
+
+/**
+ * The typed 400 for a tier key another membership product already holds, ONE meaning for the
+ * application check (`assertVariantKeyFree`) and the race guard (`guardTierKeyRace`): `null` is the
+ * base tier (`TIER_BASE_EXISTS`); ANY string, an empty one included, is a named key
+ * (`TIER_VARIANT_EXISTS`, as the unique index treats it); `undefined` is a key the caller does not
+ * know (derived under the lock), answered with a generic sentence.
+ */
+export function tierKeyTakenRefusal(variantKey: string | null | undefined) {
+  if (variantKey === null) return associationRefusal('TIER_BASE_EXISTS');
+  return associationRefusal(
+    'TIER_VARIANT_EXISTS',
+    variantKey === undefined
+      ? 'A tier with this identifier already exists for this association'
+      : `Tier "${variantKey}" already exists for this association`
+  );
+}

@@ -1107,6 +1107,45 @@ describe('ProductsService cotisation gating/pricing and Cercle re-gating', () =>
       }
     });
 
+    // ONE meaning for a typed '' key: a NAMED key (as the unique index treats it), so the application
+    // check and the race guard answer the same code; a derived key the guard does not know gets a
+    // generic sentence, never `Tier ""`.
+    it("answers a typed '' key with the same code in the check and in the race guard", async () => {
+      const check = makeService();
+      check.assoRepo.findOne.mockResolvedValue(asso({ cotisationMode: 'lifetime' }));
+      check.productRepo.find.mockResolvedValue([{ id: 'p1', variantKey: '' }]);
+      await expect(
+        check.service.create('asso1', { name: 'Blank', type: 'membership', variantKey: '' }, false)
+      ).rejects.toMatchObject({ response: { code: 'TIER_VARIANT_EXISTS' } });
+
+      const race = makeService();
+      race.assoRepo.findOne.mockResolvedValue(asso({ cotisationMode: 'lifetime' }));
+      race.productRepo.save.mockRejectedValueOnce(
+        uniqueViolation('UQ_association_products_membership_tier_key')
+      );
+      await expect(
+        race.service.create('asso1', { name: 'Blank', type: 'membership', variantKey: '' }, false)
+      ).rejects.toMatchObject({ response: { code: 'TIER_VARIANT_EXISTS' } });
+    });
+
+    it('names no key in the refusal of a derived-key create that loses the race', async () => {
+      const { service, assoRepo, productRepo } = makeService();
+      assoRepo.findOne.mockResolvedValue(asso({ cotisationMode: 'lifetime' }));
+      productRepo.save.mockRejectedValueOnce(
+        uniqueViolation('UQ_association_products_membership_tier_key')
+      );
+      const err = await service
+        .create('asso1', { name: 'Gold', type: 'membership', deriveVariantKey: true }, false)
+        .then(
+          () => null,
+          (e: unknown) => e
+        );
+      const body = (err as BadRequestException).getResponse() as { code: string; message: string };
+      expect(body.code).toBe('TIER_VARIANT_EXISTS');
+      expect(body.message).not.toContain('""');
+      expect(body.message).not.toContain('?');
+    });
+
     it('lets any other database error through untouched (a different unique index is not a tier key)', async () => {
       const { service, assoRepo, productRepo } = makeService();
       assoRepo.findOne.mockResolvedValue(asso({ cotisationMode: 'lifetime' }));

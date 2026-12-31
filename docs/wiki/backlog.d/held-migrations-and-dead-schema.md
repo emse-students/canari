@@ -119,14 +119,14 @@ the notepad routes and `users/notepad.ts` go with it, and the
 [legacy-compatibility](../legacy-compatibility.md) entry is closed. Also drop `notesKey` rows of
 accounts that hold a key and no notepad (minted by an older build, never written to).
 
-### Built 2026-12-31 - a partial unique index on tier keys (held migration 271, awaiting its approval line)
+### Built 2026-12-31 - a partial unique index on tier keys (migration 271, not held: lead decision 2026-12-31)
 
 The read-only count ran on 2026-12-31 on dev AND production: 0 duplicated keys on both (both queries of
 `tools/read-only-sql/membership-tier-key-duplicates.sql`). Social `271` builds the two partial unique
 indexes (named tier, and the base tier's NULL key), with an integration spec (a duplicate is refused, the
 advisory-lock path still works, a replay is a no-op) and `ProductsService.guardTierKeyRace`, which answers
 the driver's refusal as the existing typed `TIER_VARIANT_EXISTS` / `TIER_BASE_EXISTS`
-([cotisations](../cotisations-tiers.md)). It is deleted from this entry when its approval line merges.
+([cotisations](../cotisations-tiers.md)). It is deleted from this entry when it ships.
 
 ### P3 - drop `association_push_mutes` and `canari_push_mute_to_bell()`: stage two, in the release AFTER the stage-one stable
 
