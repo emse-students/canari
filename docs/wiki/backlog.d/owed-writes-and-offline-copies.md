@@ -16,8 +16,6 @@ forms, kept on the device (`lib/utils/localDraft.ts`) but SENT only when the mem
 save (they need the server's permission and uniqueness answers, so they keep the draft and say "needs a
 connection").
 
-**Left (2026-12-31):** the event CREATE is built in PR #5552 (device-minted ids, migration 267 with tombstones); it leaves this entry when that merges.
-
 **The avatar upload is not a gap (decision 2026-12-31, reversible, taken on the recommended option by the lead for the absent owner):** the app has no profile-picture upload. The photo is chosen at MiGallery (`avatarChoice/api.ts` sets none or auto) and nothing calls `updateMyProfile({ avatarMediaId })`, so there is nothing to queue. Should an in-app upload ever be built, the rule is fixed: it rides the resumable blob store, the account id is checked at replay, and a replay under another account is refused with a typed, logged error. See [offline](../offline.md) row 40.
 
 ### P3 - A leave made while the link is down loses its `memberLeft` notice for good (RM-8, 2026-10-25)
