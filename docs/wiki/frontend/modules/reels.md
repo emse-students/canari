@@ -971,7 +971,7 @@ keep their own warn / error lines with their class; this line is info whatever t
 reader swiping past a reel before its frame is ordinary - the stage and the time are the evidence.
 Pinned by `reelViewOutcome.test.ts`, `ReelSlide.svelte.test.ts` (one line on leaving, none for a
 neighbour) and `segmentedMediaStream.test.ts` (the progress). The candidate causes of "never loads"
-and the reading that will separate them: [backlog](../../backlog.d/video-sound-sync-and-playback.md#p2---a-canareel-that-never-loads-owner-android-168-2026-11-09-the-outcome-line-is-built-the-cause-is-owed-one-reading).
+and the reading that will separate them: [backlog](../../backlog.d/reading-owed-video-on-the-mi9t.md).
 
 **The wait for a response head has its own line** (`utils/mediaHeadLog.ts`, called from
 `requestMedia` in `mediaBlobCache.ts`). A media GET that had no head when its holder left used to

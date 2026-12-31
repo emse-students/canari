@@ -502,7 +502,7 @@ like the theme: not per account, not wiped by a sign-out.
   on return to view. **The limit**: `outputVolume` is delivered reliably only while the audio session
   is active (WebKit, for playback); native code NEVER calls `setActive` (it would fight the call
   category), so a paused video may show a stale glyph until its first `play`. Shape pinned by
-  `iosDeviceVolume.test.ts`; the reading is in the backlog entry `video-sound-sync-and-playback`.
+  `iosDeviceVolume.test.ts`; the readings are in the backlog entries `reading-owed-video-on-the-mi9t` and `reading-owed-ios-video-device-volume`.
 - **One volume LEVEL, and a desktop slider** (owner, 2026-11-11). `videoSound.level` is the last
   NON-ZERO level in (0, 1], stored under `canari-video-volume` (every read and write in try/catch) and
   applied to every video's `volume` (`VideoPlayer`'s effect, `LiveViewer`'s, `followVideoSound` for
@@ -538,7 +538,7 @@ like the theme: not per account, not wiped by a sign-out.
     chat video. Tests: `volumeSlider.svelte.test.ts`, `volumeSlider.twoPlayers.svelte.test.ts`.
 - **Not yet: the device volume.** No WebView exposes the system volume; following it (the struck
   glyph at volume 0, as Instagram does) needs a native bridge on each phone - owed in
-  [backlog](../../backlog.d/video-sound-sync-and-playback.md#p3---the-video-speaker-follows-the-device-volume-both-producers-built-owed-the-phones-readings).
+  [backlog](../../backlog.d/reading-owed-video-on-the-mi9t.md).
 - Tests: `videoSound.svelte.test.ts`.
 
 ## Loudness
