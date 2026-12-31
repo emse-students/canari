@@ -59,7 +59,8 @@ vi.mock('$lib/stores/auth', () => ({
 // The ticket mint is a network call of its own (`socketTicket.test.ts`); here only what is handed to
 // `connect` matters.
 const mintTicketMock = vi.hoisted(() => vi.fn());
-vi.mock('$lib/mls-client/socketTicket', () => ({
+vi.mock('$lib/mls-client/socketTicket', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   mintSocketTicketFor: (...args: unknown[]) => mintTicketMock(...args),
 }));
 
@@ -132,6 +133,27 @@ describe('a handshake started before anything awaits it', () => {
     await expect(startGatewayHandshake(deps)).resolves.toBe(failure);
 
     expect(connect).not.toHaveBeenCalled();
+  });
+
+  it('schedules exactly ONE reconnect when the login handshake cannot mint, and the next attempt mints again', async () => {
+    const { SocketTicketMintError } = await import('$lib/mls-client/socketTicket');
+    const connect = vi.fn().mockResolvedValue(undefined);
+    const { deps } = makeDeps(connect);
+    mintTicketMock.mockRejectedValueOnce(new SocketTicketMintError('status', 'WS', 503));
+
+    const started = startGatewayHandshake(deps);
+    await expect(openGatewayConnection(deps, started)).resolves.toBe(false);
+
+    // No socket, no token fallback, and the ladder (not the watchdog) owns the retry.
+    expect(connect).not.toHaveBeenCalled();
+    expect(deps.scheduleReconnect).toHaveBeenCalledOnce();
+
+    // The reconnect path is `openGatewayConnection` with no handshake: it mints a fresh ticket.
+    mintTicketMock.mockClear();
+    await expect(openGatewayConnection(deps)).resolves.toBe(true);
+    expect(mintTicketMock).toHaveBeenCalledOnce();
+    expect(connect).toHaveBeenCalledWith('jwt-access-token', 0, defaultTicket);
+    expect(deps.scheduleReconnect).toHaveBeenCalledOnce();
   });
 
   it('opens the socket without being awaited', async () => {

@@ -23,7 +23,8 @@ vi.mock('$lib/stores/auth', () => ({
 // The ticket mint is a network call of its own (`socketTicket.test.ts`); here only what is handed to
 // `connect` matters.
 const mintTicketMock = vi.hoisted(() => vi.fn());
-vi.mock('$lib/mls-client/socketTicket', () => ({
+vi.mock('$lib/mls-client/socketTicket', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   mintSocketTicketFor: (...args: unknown[]) => mintTicketMock(...args),
 }));
 
