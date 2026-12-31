@@ -9,7 +9,8 @@
 --   content_reports    HANDLED rows only (status reviewed or dismissed): COALESCE("reviewedAt","createdAt") + 90 days;
 --                      ("createdAt" is a UTC wall clock without zone, so both sides are brought to it); a pending row keeps NULL
 --   live_cuts          "cutAt" + 90 days
---   bookings, booking_blocks   "endsAt" + 1 year (365 days, the old `BOOKING_MAX_AGE`)
+--   bookings, booking_blocks   "endsAt" + 1 year (a calendar year, the old `BOOKING_MAX_AGE` = '1 year': 366 days
+--                      across a 29 February; the setting's default for NEW rows is 365 days)
 -- Only rows still NULL are touched, so a replay changes nothing, and a row the trigger stamped between 267
 -- and this file keeps its stamp.
 --
@@ -38,10 +39,10 @@ UPDATE live_cuts
    SET "expiresAt" = (("cutAt" AT TIME ZONE 'UTC') + make_interval(days => 90)) AT TIME ZONE 'UTC'
  WHERE "expiresAt" IS NULL;
 UPDATE bookings
-   SET "expiresAt" = (("endsAt" AT TIME ZONE 'UTC') + make_interval(days => 365)) AT TIME ZONE 'UTC'
+   SET "expiresAt" = (("endsAt" AT TIME ZONE 'UTC') + interval '1 year') AT TIME ZONE 'UTC'
  WHERE "expiresAt" IS NULL;
 UPDATE booking_blocks
-   SET "expiresAt" = (("endsAt" AT TIME ZONE 'UTC') + make_interval(days => 365)) AT TIME ZONE 'UTC'
+   SET "expiresAt" = (("endsAt" AT TIME ZONE 'UTC') + interval '1 year') AT TIME ZONE 'UTC'
  WHERE "expiresAt" IS NULL;
 
 ALTER TABLE opening_reminders ALTER COLUMN "expiresAt" SET NOT NULL;

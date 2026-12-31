@@ -11,14 +11,9 @@
 --                                    reads the last 90 days of cuts, `LIVE_STRIKE_WINDOW_MS`).
 --   retention_booking_days           a booking or a booking block, from the end of its slot (365; at least 30).
 --
---   retention_queued_message_days    a queued MLS frame, from its enqueue (90; never below 90: a device is
---                                    treated as gone after 90 days without a key package, and a frame dropped
---                                    sooner would leave a LIVE device behind).
---   retention_commit_log_days        an MLS commit of the replay log, from its recording (365; at least 90).
---
 -- Each DEFAULT is the value the sweep applied before, so an estate keeps today's behaviour until a
--- global admin moves one at `/admin/platform`. Social-service's migration 268 and chat-delivery's
--- migration 248 create the triggers that stamp each row's "expiresAt" from these columns; no sweep reads a setting.
+-- global admin moves one at `/admin/platform`. Social-service's migration 268 creates the triggers that
+-- stamp each row's "expiresAt" from these columns; no sweep reads a setting.
 --
 -- ADDITIVE ONLY: columns with defaults, and CHECKs. A release that predates these columns never reads
 -- them, so a rollback is safe. Idempotent: the deploy ledger replays a file whose predecessor failed.
@@ -36,11 +31,6 @@ ALTER TABLE platform_config
 ALTER TABLE platform_config
   ADD COLUMN IF NOT EXISTS retention_booking_days INTEGER NOT NULL DEFAULT 365;
 
-ALTER TABLE platform_config
-  ADD COLUMN IF NOT EXISTS retention_queued_message_days INTEGER NOT NULL DEFAULT 90;
-ALTER TABLE platform_config
-  ADD COLUMN IF NOT EXISTS retention_commit_log_days INTEGER NOT NULL DEFAULT 365;
-
 ALTER TABLE platform_config DROP CONSTRAINT IF EXISTS "CHK_platform_config_retention_opening_reminder_days";
 ALTER TABLE platform_config
   ADD CONSTRAINT "CHK_platform_config_retention_opening_reminder_days"
@@ -57,13 +47,5 @@ ALTER TABLE platform_config DROP CONSTRAINT IF EXISTS "CHK_platform_config_reten
 ALTER TABLE platform_config
   ADD CONSTRAINT "CHK_platform_config_retention_booking_days"
   CHECK (retention_booking_days BETWEEN 30 AND 3650);
-ALTER TABLE platform_config DROP CONSTRAINT IF EXISTS "CHK_platform_config_retention_queued_message_days";
-ALTER TABLE platform_config
-  ADD CONSTRAINT "CHK_platform_config_retention_queued_message_days"
-  CHECK (retention_queued_message_days BETWEEN 90 AND 3650);
-ALTER TABLE platform_config DROP CONSTRAINT IF EXISTS "CHK_platform_config_retention_commit_log_days";
-ALTER TABLE platform_config
-  ADD CONSTRAINT "CHK_platform_config_retention_commit_log_days"
-  CHECK (retention_commit_log_days BETWEEN 90 AND 3650);
 
 COMMIT;

@@ -110,13 +110,4 @@ export class QueuedMessage {
 
   @CreateDateColumn()
   createdAt: Date;
-
-  /**
-   * When the sweep deletes this frame (migration 248): STAMPED BY A DATABASE TRIGGER at the insert from the admin's
-   * retention setting, so a changed duration moves no stored row. Never written by the app (`insert: false`),
-   * and nullable here only so a `synchronize`d dev schema, which has no trigger, still accepts a row; migration
-   * 249 makes it NOT NULL.
-   */
-  @Column({ type: 'timestamptz', nullable: true, insert: false, update: false })
-  expiresAt: Date | null;
 }

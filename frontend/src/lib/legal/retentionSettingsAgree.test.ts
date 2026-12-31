@@ -34,8 +34,6 @@ const COLUMNS: Record<keyof typeof RETENTION_DEFAULTS, string> = {
   handledReportDays: 'retention_handled_report_days',
   liveCutDays: 'retention_live_cut_days',
   bookingDays: 'retention_booking_days',
-  queuedMessageDays: 'retention_queued_message_days',
-  commitLogDays: 'retention_commit_log_days',
 };
 
 /**
@@ -51,8 +49,6 @@ const TRIGGER_STAMPED = [
   'handledReportDays',
   'liveCutDays',
   'bookingDays',
-  'queuedMessageDays',
-  'commitLogDays',
 ];
 
 describe('the copies of the retention durations', () => {
@@ -62,8 +58,7 @@ describe('the copies of the retention durations', () => {
     read('apps/core-service/src/migrations/058_platform_config_retention_trigger_settings_2.sql');
   const triggers =
     read('apps/social-service/src/migrations/262_retention_expires_at_triggers.sql') +
-    read('apps/social-service/src/migrations/268_retention_expires_at_triggers_2.sql') +
-    read('apps/chat-delivery-service/src/migrations/248_retention_expires_at_triggers.sql');
+    read('apps/social-service/src/migrations/268_retention_expires_at_triggers_2.sql');
   const core = read('apps/core-service/src/platform/retention.ts');
   const social = read('apps/social-service/src/common/retention-settings.ts');
 
@@ -116,17 +111,7 @@ describe('the copies of the retention durations', () => {
     expect(live).toContain('LIVE_STRIKE_WINDOW_MS = LIVE_CUT_RETENTION_MS');
   });
 
-  it('the queued frame window can only be raised: its minimum is the device liveness window', () => {
-    const min = RETENTION_ADMIN_SETTINGS.find((x) => x.publicKey === 'queuedMessageDays')!.minDays;
-    const constants = read('apps/chat-delivery-service/src/retention.constants.ts');
-    expect(constants).toContain(`RETENTION_WINDOW_MS = ${min} * 24 * 60 * 60 * 1000;`);
-  });
-
   it('the sweeps delete by expiresAt only, and read no duration', () => {
-    const delivery = read('apps/chat-delivery-service/src/app.controller.ts');
-    const messaging = read('apps/chat-delivery-service/src/services/messaging.service.ts');
-    expect(delivery).toContain('DELETE FROM queued_message WHERE "expiresAt" < now()');
-    expect(messaging).toContain('DELETE FROM mls_commit_log WHERE "expiresAt" < now()');
     const live = read('apps/social-service/src/lives/lives.service.ts');
     const bookings = read('apps/social-service/src/bookings/booking-retention.scheduler.ts');
     const openings = read('apps/social-service/src/openings/opening-reminders.ts');

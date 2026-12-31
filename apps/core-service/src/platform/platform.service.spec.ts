@@ -87,8 +87,6 @@ describe('PlatformService', () => {
       retentionHandledReportDays: 90,
       retentionLiveCutDays: 90,
       retentionBookingDays: 365,
-      retentionQueuedMessageDays: 90,
-      retentionCommitLogDays: 365,
       mediaMaxMb: 200,
     };
     expect(service.isAccessBlockedByMaintenance(config, false)).toBe(true);
@@ -116,8 +114,6 @@ describe('PlatformService', () => {
       retentionHandledReportDays: 90,
       retentionLiveCutDays: 90,
       retentionBookingDays: 365,
-      retentionQueuedMessageDays: 90,
-      retentionCommitLogDays: 365,
       mediaMaxMb: 200,
     };
     expect(service.isAccessBlockedByMaintenance(config, false)).toBe(false);
@@ -149,8 +145,6 @@ describe('PlatformService', () => {
       retentionHandledReportDays: 90,
       retentionLiveCutDays: 90,
       retentionBookingDays: 365,
-      retentionQueuedMessageDays: 90,
-      retentionCommitLogDays: 365,
       mediaMaxMb: 200,
     });
 
@@ -229,8 +223,6 @@ describe('PlatformService', () => {
       retentionHandledReportDays: 90,
       retentionLiveCutDays: 90,
       retentionBookingDays: 365,
-      retentionQueuedMessageDays: 90,
-      retentionCommitLogDays: 365,
       mediaMaxMb: 200,
     };
     repo.findOne.mockResolvedValue(existing);
@@ -310,8 +302,6 @@ describe('PlatformService', () => {
         retentionHandledReportDays: 90,
         retentionLiveCutDays: 90,
         retentionBookingDays: 365,
-        retentionQueuedMessageDays: 90,
-        retentionCommitLogDays: 365,
         mediaMaxMb: 200,
       };
       repo.findOne.mockResolvedValue(existing);
@@ -399,8 +389,6 @@ describe('PlatformService', () => {
         retentionHandledReportDays: 90,
         retentionLiveCutDays: 90,
         retentionBookingDays: 365,
-        retentionQueuedMessageDays: 90,
-        retentionCommitLogDays: 365,
         mediaMaxMb: 200,
       };
       repo.findOne.mockResolvedValue(existing);
@@ -473,8 +461,6 @@ describe('PlatformService', () => {
       retentionHandledReportDays: 90,
       retentionLiveCutDays: 90,
       retentionBookingDays: 365,
-      retentionQueuedMessageDays: 90,
-      retentionCommitLogDays: 365,
       mediaMaxMb: 200,
     };
     repo.findOne.mockResolvedValue(existing);
@@ -511,8 +497,6 @@ describe('PlatformService', () => {
       retentionHandledReportDays: 90,
       retentionLiveCutDays: 90,
       retentionBookingDays: 365,
-      retentionQueuedMessageDays: 90,
-      retentionCommitLogDays: 365,
       mediaMaxMb: 200,
     };
     repo.findOne.mockResolvedValue(existing);
@@ -698,8 +682,6 @@ describe('PlatformService', () => {
       retentionHandledReportDays: 90,
       retentionLiveCutDays: 90,
       retentionBookingDays: 365,
-      retentionQueuedMessageDays: 90,
-      retentionCommitLogDays: 365,
       mediaMaxMb: 200,
     });
   });

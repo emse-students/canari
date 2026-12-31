@@ -33,6 +33,14 @@ import type { DueCashReminder } from './cash-reminder';
 import type { DueBalanceReminder } from './balance-reminder';
 import { HANDLED_MODERATION_RECORD_DAYS } from '../moderation/moderation-journal';
 
+/**
+ * How many rows a raw `DELETE` removed, as TypeORM's PostgreSQL driver answers it: `[rows, count]`, never the
+ * `{ rowCount }` of the bare `pg` client (reading that one made every GC line below silent). Any other shape counts as 0.
+ */
+export function deletedCount(res: unknown): number {
+  return Array.isArray(res) && typeof res[1] === 'number' ? res[1] : 0;
+}
+
 /** The bell type of the one notice before a cash hold expires (`cash-reminder.ts`). */
 export const FORM_CASH_EXPIRING_TYPE = 'form_cash_expiring';
 
@@ -489,10 +497,10 @@ export class FormReminderScheduler {
   @Cron('0 3 * * *')
   async purgeOldPostNotifications() {
     try {
-      const res: { rowCount?: number } = await this.reminderRepo.manager.query(
+      const res = await this.reminderRepo.manager.query(
         `DELETE FROM post_notifications WHERE "expiresAt" < NOW()`
       );
-      const deleted = res.rowCount ?? 0;
+      const deleted = deletedCount(res);
       if (deleted > 0)
         this.logger.log(`[GC] post_notifications: ${deleted} deleted (past their expiresAt)`);
     } catch (e) {
@@ -536,13 +544,13 @@ export class FormReminderScheduler {
   @Cron('30 3 * * *')
   async purgeExpiredUserTags() {
     try {
-      const res: { rowCount?: number } = await this.reminderRepo.manager.query(
+      const res = await this.reminderRepo.manager.query(
         `DELETE FROM user_tags
          WHERE "expiresAt" IS NOT NULL
            AND "expiresAt" < NOW() - make_interval(days => $1)`,
         [GC_USER_TAG_GRACE_DAYS]
       );
-      const deleted = res.rowCount ?? 0;
+      const deleted = deletedCount(res);
       if (deleted > 0)
         this.logger.log(
           `[GC] user_tags: ${deleted} deleted (expired > ${GC_USER_TAG_GRACE_DAYS} days ago)`
@@ -561,13 +569,13 @@ export class FormReminderScheduler {
   @Cron('0 4 * * 0')
   async purgeDeliveredWebhooks() {
     try {
-      const res: { rowCount?: number } = await this.reminderRepo.manager.query(
+      const res = await this.reminderRepo.manager.query(
         `DELETE FROM webhook_deliveries
          WHERE status = 'delivered'
            AND "createdAt" < NOW() - make_interval(days => $1)`,
         [GC_WEBHOOK_DELIVERY_DAYS]
       );
-      const deleted = res.rowCount ?? 0;
+      const deleted = deletedCount(res);
       if (deleted > 0)
         this.logger.log(
           `[GC] webhook_deliveries: ${deleted} deleted (older than ${GC_WEBHOOK_DELIVERY_DAYS} days)`
@@ -596,12 +604,12 @@ export class FormReminderScheduler {
   @Cron('30 4 * * 0')
   async purgeResolvedContentReports() {
     try {
-      const res: { rowCount?: number } = await this.reminderRepo.manager.query(
+      const res = await this.reminderRepo.manager.query(
         `DELETE FROM content_reports
          WHERE status IN ('reviewed', 'dismissed')
            AND "expiresAt" < NOW()`
       );
-      const deleted = res.rowCount ?? 0;
+      const deleted = deletedCount(res);
       if (deleted > 0)
         this.logger.log(
           `[GC] content_reports: ${deleted} deleted (past their expiresAt, stamped at the handling)`
@@ -620,11 +628,11 @@ export class FormReminderScheduler {
   @Cron('35 4 * * 0')
   async purgeModerationJournal() {
     try {
-      const res: { rowCount?: number } = await this.reminderRepo.manager.query(
+      const res = await this.reminderRepo.manager.query(
         `DELETE FROM moderation_journal WHERE "createdAt" < NOW() - make_interval(days => $1)`,
         [HANDLED_MODERATION_RECORD_DAYS]
       );
-      const deleted = res.rowCount ?? 0;
+      const deleted = deletedCount(res);
       if (deleted > 0)
         this.logger.log(
           `[GC] moderation_journal: ${deleted} deleted (acts older than ${HANDLED_MODERATION_RECORD_DAYS} days)`

@@ -160,6 +160,27 @@ maybe('migrations 268 and 269: expiresAt is stamped by a trigger, against Postgr
     expect(await expiry('bookings', uuid(32))).toBe(plus(later, 200));
   });
 
+  it('a re-stamp NEVER shortens a row: a lowered setting then a moved clock keeps the older expiry', async () => {
+    await setDays(100, 90, 90, 100);
+    await client.query(
+      `INSERT INTO opening_reminders (id, "opensAt") VALUES ('${uuid(61)}', '${T0}')`
+    );
+    await client.query(`INSERT INTO bookings (id, "endsAt") VALUES ('${uuid(62)}', '${T0}')`);
+    await client.query(`INSERT INTO booking_blocks (id, "endsAt") VALUES ('${uuid(63)}', '${T0}')`);
+    await setDays(5, 90, 90, 5);
+    const later = '2026-01-11T00:00:00.000Z';
+    await client.query(
+      `UPDATE opening_reminders SET "opensAt" = '${later}' WHERE id = '${uuid(61)}'`
+    );
+    await client.query(`UPDATE bookings SET "endsAt" = '${later}' WHERE id = '${uuid(62)}'`);
+    await client.query(`UPDATE booking_blocks SET "endsAt" = '${later}' WHERE id = '${uuid(63)}'`);
+    // later + 5 days is BEFORE T0 + 100 days: the stored instant stays.
+    expect(await expiry('opening_reminders', uuid(61))).toBe(plus(T0, 100));
+    expect(await expiry('bookings', uuid(62))).toBe(plus(T0, 100));
+    expect(await expiry('booking_blocks', uuid(63))).toBe(plus(T0, 100));
+    await setDays(30, 90, 90, 365);
+  });
+
   it('a report has NO expiry while pending; the FIRST status change out of pending stamps it from the handling', async () => {
     await setDays(30, 100, 90, 365);
     await client.query(`INSERT INTO content_reports (id) VALUES ('${uuid(41)}')`);
@@ -170,10 +191,30 @@ maybe('migrations 268 and 269: expiresAt is stamped by a trigger, against Postgr
     );
     expect(await expiry('content_reports', uuid(41))).toBe(plus(T0, 100));
 
-    // A later status change (reviewed -> dismissed) and a raised setting move nothing.
+    // A changed decision (reviewed -> dismissed) is a new handling: reviewReport sets reviewedAt, and the
+    // clock restarts from it with the setting now in force.
     await setDays(30, 500, 90, 365);
-    await client.query(`UPDATE content_reports SET status = 'dismissed' WHERE id = '${uuid(41)}'`);
-    expect(await expiry('content_reports', uuid(41))).toBe(plus(T0, 100));
+    const redecided = '2026-01-31T00:00:00.000Z';
+    await client.query(
+      `UPDATE content_reports SET status = 'dismissed', "reviewedAt" = '${redecided}' WHERE id = '${uuid(41)}'`
+    );
+    expect(await expiry('content_reports', uuid(41))).toBe(plus(redecided, 500));
+    // The same decision written again with a new reviewedAt restarts it too (reviewedAt alone moved).
+    const again = '2026-02-10T00:00:00.000Z';
+    await client.query(
+      `UPDATE content_reports SET "reviewedAt" = '${again}' WHERE id = '${uuid(41)}'`
+    );
+    expect(await expiry('content_reports', uuid(41))).toBe(plus(again, 500));
+    // A lowered setting never SHORTENS an existing expiry, even on a re-decision.
+    await setDays(30, 90, 90, 365);
+    await client.query(
+      `UPDATE content_reports SET status = 'reviewed', "reviewedAt" = '${T0}' WHERE id = '${uuid(41)}'`
+    );
+    expect(await expiry('content_reports', uuid(41))).toBe(plus(again, 500));
+    // An unrelated column write moves nothing.
+    await client.query(`UPDATE content_reports SET "createdAt" = now() WHERE id = '${uuid(41)}'`);
+    expect(await expiry('content_reports', uuid(41))).toBe(plus(again, 500));
+    await setDays(30, 500, 90, 365);
 
     // With no reviewedAt the instant of the change is the clock.
     await client.query(`INSERT INTO content_reports (id) VALUES ('${uuid(42)}')`);
@@ -222,6 +263,12 @@ maybe('migrations 268 and 269: expiresAt is stamped by a trigger, against Postgr
 
   it('migration 269 backfills with the OLD constants (never the current setting), then NOT NULL; pending stays NULL; a replay is a no-op', async () => {
     await setDays(999, 999, 999, 999);
+    // A booking ending across a 29 February: the old sweep read endsAt + a calendar year (366 days here).
+    await client.query(`SET session_replication_role = replica`);
+    await client.query(
+      `INSERT INTO bookings (id, "endsAt") VALUES ('${uuid(81)}', '2027-06-01T00:00:00.000Z')`
+    );
+    await client.query(`SET session_replication_role = origin`);
     await client.query(`SET TimeZone = 'Europe/Paris'`);
     await client.query(BACKFILL);
     await client.query(`SET TimeZone = 'UTC'`);
@@ -233,6 +280,7 @@ maybe('migrations 268 and 269: expiresAt is stamped by a trigger, against Postgr
     expect(await expiry('live_cuts', uuid(5))).toBe(plus(T0, 90));
     expect(await expiry('bookings', uuid(6))).toBe(plus(T0, 365));
     expect(await expiry('booking_blocks', uuid(7))).toBe(plus(T0, 365));
+    expect(await expiry('bookings', uuid(81))).toBe(Date.parse('2028-06-01T00:00:00.000Z'));
     // A row the trigger stamped before the backfill keeps its own stamp.
     expect(await expiry('live_cuts', uuid(12))).toBe(plus(T0, 100));
 
@@ -290,7 +338,7 @@ maybe('migrations 268 and 269: expiresAt is stamped by a trigger, against Postgr
       manager: {
         query: async (sql: string, params?: unknown[]) => {
           const res = await client.query(sql, params);
-          return { rowCount: res.rowCount };
+          return [res.rows, res.rowCount ?? 0];
         },
       },
     };

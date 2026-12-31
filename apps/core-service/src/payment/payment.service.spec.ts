@@ -24,8 +24,6 @@ function makeService(paymentProvider: 'lydia' | 'disabled') {
     retentionHandledReportDays: 90,
     retentionLiveCutDays: 90,
     retentionBookingDays: 365,
-    retentionQueuedMessageDays: 90,
-    retentionCommitLogDays: 365,
     mediaMaxMb: 200,
   };
   const platformService = {
@@ -79,8 +77,6 @@ describe('PaymentService provider selection', () => {
       retentionHandledReportDays: 90,
       retentionLiveCutDays: 90,
       retentionBookingDays: 365,
-      retentionQueuedMessageDays: 90,
-      retentionCommitLogDays: 365,
       mediaMaxMb: 200,
     };
     const platformService = {

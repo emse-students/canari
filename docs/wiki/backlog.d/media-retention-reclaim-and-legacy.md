@@ -26,13 +26,13 @@ The mechanisms shipped dark ([media-service](../services/media-reclaim-and-erasu
 
 ### P2 - the retention durations a sweep applies are not yet admin settings
 
-Owner, 2026-11-14: every retention duration becomes a platform admin setting, the privacy policy rendering the values in force, a lowered duration applying to new content only. Thirteen are built ([retention-settings](../retention-settings.md)): four stamped by their service at creation, and nine of social-service and chat-delivery (salon messages, salon message traces, in-app notifications, then the four below, then queued frames and the commit log) stamped by a database trigger ([decision](../decisions/retention-expiry-by-trigger.md), lead, 2026-12-29; held migration 263 awaits its approval line and a deep review).
+Owner, 2026-11-14: every retention duration becomes a platform admin setting, the privacy policy rendering the values in force, a lowered duration applying to new content only. Eleven are built ([retention-settings](../retention-settings.md)): four stamped by their service at creation, and seven of social-service (salon messages, salon message traces, in-app notifications, then the four below) stamped by a database trigger ([decision](../decisions/retention-expiry-by-trigger.md), lead, 2026-12-29; held migration 263 awaits its approval line and a deep review).
 
 The four social sweeps are built (2026-12-31, held migration 269 awaits its approval line: opening reminders, handled reports from their handling, live cuts, bookings and blocks; [decision](../decisions/retention-expiry-by-trigger.md#second-slice-2026-12-31-reminders-handled-reports-live-cuts-bookings)). Left, one pull request each, the same mechanism (an `expiresAt` column, a `BEFORE INSERT` trigger reading a `platform_config` column, a backfill with the old constant, the sweep reading only `expiresAt`):
 
 - **The media tombstones** (media-service index, 90 d after purge).
 
-Constants by decision ([decisions](../decisions/owner-decisions-of-2026-11-19.md)): TTLs of seconds to hours, organiser-chosen per-form and per-space durations, backups.
+Constants by decision ([decisions](../decisions/owner-decisions-of-2026-11-19.md)): TTLs of seconds to hours, organiser-chosen per-form and per-space durations, backups. Also constants, [lead, 2026-12-31](../decisions/retention-expiry-by-trigger.md#chat-delivery-keeps-its-constant-windows-lead-owner-away-reversible-2026-12-31): chat-delivery queued frames, the MLS commit log and the stale-device, push-token and key-package windows.
 
 ### P3 - after the legacy index import was dropped (2026-12-26): the orphan volumes and the non-root data volume
 

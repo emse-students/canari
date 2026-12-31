@@ -184,14 +184,6 @@ export class PlatformConfig {
   @Column({ name: 'retention_booking_days', type: 'int', default: 365 })
   retentionBookingDays!: number;
 
-  /** A queued MLS frame (migration 058), from its enqueue. Trigger-stamped by chat-delivery. Never below 90: the device liveness window. */
-  @Column({ name: 'retention_queued_message_days', type: 'int', default: 90 })
-  retentionQueuedMessageDays!: number;
-
-  /** An MLS commit of the replay log (migration 058), from its recording. Trigger-stamped by chat-delivery. */
-  @Column({ name: 'retention_commit_log_days', type: 'int', default: 365 })
-  retentionCommitLogDays!: number;
-
   /**
    * The largest file an upload may carry, in MB, measured on the ciphertext (migration 049; owner,
    * 2026-12-14). A CEILING, not a target. Read per request by media-service through social-service's

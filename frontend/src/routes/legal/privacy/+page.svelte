@@ -1270,14 +1270,7 @@
           </tr>
           <tr>
             <td>Messages privés en attente de remise (chiffrés)</td>
-            <td>
-              Supprimés dès la remise à l'appareil ; sinon,
-              {durationLabel(retention.days.queuedMessageDays)} au plus
-            </td>
-          </tr>
-          <tr>
-            <td>Journal chiffré des changements d'une conversation (pour rattraper un appareil)</td>
-            <td>{durationLabel(retention.days.commitLogDays)} au plus</td>
+            <td>Supprimés dès la remise à l'appareil, 90 jours au plus</td>
           </tr>
           <tr>
             <td>Historique chiffré d'une conversation sur le serveur</td>

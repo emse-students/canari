@@ -1933,8 +1933,6 @@
   "admin_platform_retention_handled_report_label": "Signalements traités (depuis la réponse du modérateur, 90 jours au moins)",
   "admin_platform_retention_live_cut_label": "Coupures de live par la modération (depuis la coupure, 90 jours au moins)",
   "admin_platform_retention_booking_label": "Réservations et indisponibilités (depuis la fin du créneau)",
-  "admin_platform_retention_queued_message_label": "Messages de conversation non remis (depuis l'envoi, 90 jours au moins)",
-  "admin_platform_retention_commit_log_label": "Journal des changements de groupe servant à rattraper un appareil (depuis le changement, 90 jours au moins)",
   "admin_platform_retention_idle_media_label": "Fichiers de conversation et médias de publications supprimées (depuis la dernière consultation)",
   "admin_platform_retention_bounds": "De {min} à {max} jours.",
   "admin_platform_retention_not_applied": "Pas encore appliqué aux fichiers : le service des fichiers donne encore aux nouveaux fichiers de conversation les durées d'avant.",

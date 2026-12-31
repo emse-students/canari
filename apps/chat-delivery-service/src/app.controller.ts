@@ -551,7 +551,7 @@ export class AppController implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
-   * Delete queued messages past their "expiresAt" (90 days after the enqueue by default), then every shared payload no delivery
+   * Delete queued messages older than MESSAGE_RETENTION_MS, then every shared payload no delivery
    * record references any more.
    *
    * THE COLLECTOR RUNS HERE, AFTER the retention delete, and it is the only collector: an ACK, a
@@ -561,14 +561,12 @@ export class AppController implements OnModuleInit, OnModuleDestroy {
    * predicate instead of one per deleting path (`collectUnreferencedPayloads`).
    */
   private async cleanupExpiredQueuedMessages() {
-    // The frames go by their own "expiresAt" (stamped at the enqueue from the admin's setting, 90 days by
-    // default, migration 248). The receipts and the last-message times below keep the constant window.
     const expiry = new Date(Date.now() - AppController.MESSAGE_RETENTION_MS);
-    const [, deletedFrames] = (await this.queuedMessageRepo.manager.query(
-      `DELETE FROM queued_message WHERE "expiresAt" < now()`
-    )) as [unknown, number];
-    if (deletedFrames > 0) {
-      this.logger.log(`[CRON] cleanupExpiredQueuedMessages: deleted ${deletedFrames} message(s)`);
+    const result = await this.queuedMessageRepo.delete({
+      createdAt: LessThan(expiry),
+    });
+    if (result.affected && result.affected > 0) {
+      this.logger.log(`[CRON] cleanupExpiredQueuedMessages: deleted ${result.affected} message(s)`);
     }
     // The receipts that answer a resend under one messageId (migration 048) age out with the copies
     // they stand for: past this window there is no queued copy left to duplicate.

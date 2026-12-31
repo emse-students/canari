@@ -82,10 +82,15 @@ Same mechanism, core 058 (settings) + social 268 (schema, replayable locally) + 
 | `retentionLiveCutDays` | 90 | 90-3650 | `live_cuts`, from `"cutAt"` |
 | `retentionBookingDays` | 365 | 30-3650 | `bookings` and `booking_blocks`, from `"endsAt"` (re-stamped when it moves) |
 
-- **Handled reports (lead, reversible, 2026-12-29, built here):** an `UPDATE` trigger on the FIRST status change out
-  of `pending` (`BEFORE UPDATE OF status ... WHEN OLD.status = 'pending' AND NEW.status <> 'pending'`), the same
-  stamping function as the insert of an already handled report; the column stays NULL while pending. The sweep
-  keeps `status IN ('reviewed','dismissed')` as a second line, so a report reopened by hand is never taken.
+- **Handled reports (lead, reversible, 2026-12-29, built here):** the first status change out of `pending` stamps
+  the row (insert of an already handled report too); the column stays NULL while pending. **A changed decision
+  restarts the clock** (deep review, 2026-12-31): `reviewReport` allows a new decision and sets `"reviewedAt"`, and
+  the old sweep counted from it, so two triggers (`BEFORE UPDATE OF status`, `BEFORE UPDATE OF "reviewedAt"`, each
+  with a plain `WHEN`) re-stamp from the new `"reviewedAt"`. The sweep keeps `status IN ('reviewed','dismissed')`.
+- **A re-stamp never shortens a row (deep review, 2026-12-31):** every re-stamp is `GREATEST(OLD."expiresAt", computed)`,
+  so lowering a setting and then moving a clock cannot delete content earlier than it was promised.
+- **The booking backfill adds a calendar year** (`interval '1 year'`, 366 days across a 29 February), as the old sweep did.
+- **A sweep reads the DELETE count as TypeORM returns it** (`[rows, count]`, `deletedCount()`), so its log line is true.
 - **Raise-only floors, on purpose (lead, reversible, 2026-12-31).** The handled-report window is never below 90 because
   the moderation journal keeps its acts `HANDLED_MODERATION_RECORD_DAYS` = 90 days and a report should not vanish
   before the act that answers it; the cut window is never below 90 because the strike ladder reads 90 days of cuts
@@ -99,23 +104,12 @@ Same mechanism, core 058 (settings) + social 268 (schema, replayable locally) + 
 - **Proof:** `268_retention_expires_at_2.integration.spec.ts` (real PostgreSQL): stamps under a DST session zone, no stored
   row moved by a setting change, re-stamp on a moved clock only, the pending/handled lifecycle, loud failure without a
   setting (a report handling fails whole), the backfill with the old constants (pending stays NULL, a replay is a
-  no-op), and the five sweeps by `"expiresAt"` only. Mutations: a report trigger that restamps on every change, and a
+  no-op), and the five sweeps by `"expiresAt"` only. Mutations: a report trigger that restamps on every change, a re-stamp without GREATEST, and a
   booking sweep reading `"endsAt"`, each fail the spec.
 
-## Third slice (2026-12-31): chat-delivery's queued frames and commit log
+## Chat-delivery keeps its constant windows (lead, owner away, reversible, 2026-12-31)
 
-Chat-delivery shares the database, so the same trigger reads `platform_config`: core 058 (two more columns), chat-delivery
-248 (schema, replayable locally) + 249 (backfill, held). `retentionQueuedMessageDays` 90 (90-3650, **raise-only**: a device
-with no key package for `RETENTION_WINDOW_MS` = 90 days is reset for a re-invite, and a frame dropped sooner would leave a
-live device behind; pinned by `retentionSettingsAgree.test.ts`) on `queued_message`, from `"createdAt"`;
-`retentionCommitLogDays` 365 (90-3650) on `mls_commit_log`. No new index on `queued_message` (hot table; its sweep read an
-unindexed `"createdAt"` before). Proof: `248_retention_expires_at.integration.spec.ts` (stamp under a DST zone, no stored
-row moved, loud failure, backfill with the old constants, the commit-log sweep by `"expiresAt"` only; mutation: a sweep
-reading `"createdAt"` fails it) and the existing queued-payload retention spec, which now ages `"expiresAt"`.
-
-## Decided (lead, owner away, reversible, 2026-12-31): the liveness windows stay constants
-
-The stale-device reset, push tokens and key packages are a LIVENESS window re-armed by each key-package publish, not a duration stamped at creation: it stays a constant 90 days (`RETENTION_WINDOW_MS`), like the 84-day key-package lifetime, and the Redis group history stream, trimmed per write, follows it. A shorter window would reset live devices for a re-invite. To make it adjustable later, stamp `"expiresAt"` and re-stamp it in the key-package publish.
+A first build stamped chat-delivery's queued frames and MLS commit log by a trigger reading `platform_config`, and was withdrawn after the deep review. Why it stays out: (1) the trigger made EVERY send and EVERY commit, the hottest insert path of the platform, depend on a cross-service read of `platform_config` (a fresh database refuses sends until core has booted, and any core DDL on that table stalls messaging); (2) migrations sort by path, so chat-delivery 248 would run before core 058 and every send and commit would fail in between; (3) raising the queued-frame window above 90 days breaks the constant 90-day receipts and last-message windows that stand for those frames. So the queued frames (90 d), the commit log (365 d), and the liveness windows (stale-device reset, push tokens, key packages, the Redis history stream that follows them: 90 d, like the 84-day key-package lifetime, a protocol timeout and not a duration stamped at creation) all stay constants. To revisit: a read held in memory by the service (the media-service pattern) rather than a trigger.
 
 ## Left, one pull request each
 

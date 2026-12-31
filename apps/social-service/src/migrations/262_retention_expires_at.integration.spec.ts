@@ -270,7 +270,7 @@ maybe('migrations 262 and 263: expiresAt is stamped by a trigger, against Postgr
       manager: {
         query: async (sql: string) => {
           const res = await client.query(sql);
-          return { rowCount: res.rowCount };
+          return [res.rows, res.rowCount ?? 0];
         },
       },
     };

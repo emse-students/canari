@@ -32,8 +32,6 @@ const CONFIG: PlatformConfig = {
   retentionHandledReportDays: 90,
   retentionLiveCutDays: 90,
   retentionBookingDays: 365,
-  retentionQueuedMessageDays: 90,
-  retentionCommitLogDays: 365,
 };
 
 describe('changedOwnedFields', () => {
