@@ -67,6 +67,10 @@ export const ALLOWLIST = [
     'frontend/src-tauri/patches/',
     'vendored third-party plugins and their own changelogs, patched in place',
   ],
+  [
+    'frontend/mls-core/patches/',
+    'the vendored openmls crate, patched in place: upstream prose, not our annotations',
+  ],
   ['frontend/static/emoji-data-', 'the emoji dataset of an external library: not our annotations'],
   [
     'apps/social-service/src/migrations/025_association_products_cotisations.sql',

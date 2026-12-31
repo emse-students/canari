@@ -2100,9 +2100,9 @@ Measured on production 2026-09-11: `Lifetime { not_before: 1781347172, not_after
 one member's device, elapsed six days earlier, refusing rung 2 of the recovery ladder for a
 conversation whose other participants were all present and healthy.
 
-**What is NOT dropped.** `validate_leaf_node` (`openmls-0.8.1/src/group/public_group/validation.rs`)
-forces `LeafNodeLifetimePolicy::Verify`, so every Add proposal still refuses an expired KeyPackage,
-as does `add_members_bulk`'s own `KeyPackageIn::validate` before OpenMLS ever sees it - that one
+**What is NOT dropped.** Admission. (Until 2026-12-31 an Add proposal read out of a commit was ALSO re-checked by every receiver on its own clock, which froze late readers for ever: that is dropped too, [late-add-commit-lifetime](late-add-commit-lifetime.md).) `validate_leaf_node` (`openmls-0.8.1/src/group/public_group/validation.rs`)
+forces `LeafNodeLifetimePolicy::Verify` for an Update or an update path, and an Add is refused
+at admission by `add_members_bulk`'s own `KeyPackageIn::validate` before OpenMLS ever sees it - that one
 reports the refusal by index in `skipped` rather than failing the batch. Admission is where the
 question "may this key material enter a group" is actually decided; the tree check only re-took that
 decision, epochs later, against a clock that had moved, and billed the refusal to a member who had

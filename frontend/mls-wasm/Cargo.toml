@@ -28,3 +28,11 @@ zeroize = "1"
 # (docs/wiki/cicd.md#the-ios-toolchain-is-pinned-xcode-27-since-171).
 [profile.release.build-override]
 strip = false
+
+# The receiving side of an Add proposal does not re-check the added KeyPackage's lifetime window
+# (a late commit froze a member for ever, production 1.12.4). The vendored crate is
+# `mls-core`'s and the same one every consumer names - see the `[patch.crates-io]` in
+# `../mls-core/Cargo.toml`.
+# Why: docs/wiki/protocols/late-add-commit-lifetime.md
+[patch.crates-io]
+openmls = { path = "../mls-core/patches/openmls" }
