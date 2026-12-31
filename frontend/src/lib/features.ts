@@ -91,6 +91,19 @@ export const CALLS_ENABLED = CALLS_COMPILED || deployEnvironment() === 'developm
 export const CALLS_VIDEO_ENABLED = CALLS_ENABLED;
 
 /**
+ * The web app's offer of the desktop client: one line in the Menu and a block in Settings, on a wide
+ * screen, in a browser only (`desktop/desktopInstaller.ts`).
+ *
+ * **OFF** (owner, 2026-12-30: the offer waits "apres le stable du 9/01"): the desktop updater is
+ * first read end to end at 1.12.6 (an installed stable taking the next stable by itself), and a client
+ * offered to everyone before that would be one nobody has seen update. **Turn it on** with a one-line
+ * commit once that reading passes AND the stable release carries the version-less installer aliases
+ * (`desktop-stable-aliases.sh`); the lead flips it. Entry:
+ * docs/wiki/backlog.d/a-desktop-app-for-windows-macos-and-linux.md.
+ */
+export const DESKTOP_APP_PROMO_COMPILED = false;
+
+/**
  * Lives, client side - ONE switch for both halves of WP-L5: watching (the LIVE card at the top of
  * the feed, the full-screen viewer) and broadcasting (the composer's "Live" chip, the pre-live and
  * broadcast screens) - `components/live/`, `lib/live/`.

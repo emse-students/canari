@@ -21,6 +21,7 @@
   import { fetchBureauLiveChatReports } from '$lib/moderation/api';
   import { dashboardHubGroups } from '$lib/navigation/dashboardSections';
   import { Log } from '$lib/utils/Log';
+  import { readDesktopInstallerOffer } from '$lib/desktop/desktopInstaller';
   import { m } from '$lib/paraglide/messages';
 
   // THE MENU, the app's one hub (`dashboardSections.ts` is the table). Identity, the campus and
@@ -33,6 +34,8 @@
   let isReviewer = $state(false);
   let bureauLiveChatPending = $state(0);
   let probesSettled = $state(false);
+  // Read after mount (the server render knows no window), so hydration never disagrees.
+  let desktopAppOffer = $state(false);
   // The managed organisations, the CanaQuiz switch and the referent seat come from `menuFacts`:
   // warmed at session start and kept from the last session, so they are ALREADY HELD on this first
   // frame and the rows they decide are drawn with it, not inserted when a request answers.
@@ -43,6 +46,7 @@
 
   onMount(() => {
     Log.d('dashboard', 'mount: probing memberships, admin tier and reviewer access');
+    desktopAppOffer = readDesktopInstallerOffer() !== null;
     void Promise.allSettled([
       // Reviewer access is independent of association status (external school/MDE staff).
       getReviewerAccess().then((v) => (isReviewer = v)),
@@ -90,6 +94,7 @@
         memberships: menuManaged(),
         menuFactsKnown: menuFactsKnown(),
         probesSettled,
+        desktopAppOffer,
         signingOut: signOut.busy,
       },
       { signOut: () => void signOut.run() }
