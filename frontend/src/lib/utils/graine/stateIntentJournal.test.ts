@@ -56,5 +56,8 @@ describe('the intent journal is compare-and-set on the session', () => {
       isReset: 'yes' as never,
     });
     expect(pendingStateIntents('alice')).toEqual([]);
+    // A nickname intent with NO isReset is malformed too: the PUT must never default it to false.
+    saveStateIntent('alice', WS, NICK, { ...intent('s1'), kind: 'nickname' });
+    expect(pendingStateIntents('alice')).toEqual([]);
   });
 });

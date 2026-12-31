@@ -233,6 +233,46 @@ describe('writing a nickname record', () => {
     expect(sessions.size).toBe(0);
   });
 
+  it('refuses a nickname scope that names another community than the request, before anything is minted', async () => {
+    // MUTATION: without the check a record is sealed and distributed on the wrong community's key group.
+    const OTHER_WS = '1a2b3c4d-1c2d-4e7f-8a90-123456789abc';
+    expect(await writeStateRecord({ ...request, workspaceId: OTHER_WS }, deps())).toBe('refused');
+    expect(calls).toEqual([]);
+    expect(sessions.size).toBe(0);
+    expect(pendingStateIntents('carol')).toEqual([]);
+  });
+
+  it('a names write with the nickname routes also wired never calls a nickname route', async () => {
+    const d = deps();
+    const touched: string[] = [];
+    d.api.nicknames = {
+      getNicknameRecords: async () => {
+        touched.push('get');
+        return answer;
+      },
+      putNicknameRecord: async () => void touched.push('put'),
+      confirmNicknameRecord: async () => void touched.push('confirm'),
+    };
+    d.api.getStateRecords = async () => ({
+      writerEnabled: true,
+      records: [],
+      plainRevs: { community: 0, roles: 0, salons: {} },
+    });
+    d.api.putStateRecord = async () => void calls.push('names-put');
+    d.api.confirmStateRecord = async () => void calls.push('names-confirm');
+    await writeStateRecord(
+      {
+        workspaceId: WS,
+        scope: { kind: 'community', workspaceId: WS },
+        content: { kind: 'community', name: 'BDE', slug: 'bde' },
+        basedOnPlainRev: 0,
+      },
+      d
+    );
+    expect(calls).toContain('names-put');
+    expect(touched).toEqual([]);
+  });
+
   it('refuses a mirrored nickname write: a nickname has no heal', async () => {
     expect(await writeStateRecord({ ...request, origin: 'mirrored' }, deps())).toBe('refused');
     expect(calls).toEqual([]);

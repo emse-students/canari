@@ -413,6 +413,12 @@ export function writeStateRecord(
         );
         return 'refused';
       }
+      if (request.scope.kind === 'nickname' && request.scope.workspaceId !== request.workspaceId) {
+        console.error(
+          '[STATE] ACCUSATION: a nickname write names another community than its scope: refused, nothing is sealed'
+        );
+        return 'refused';
+      }
       if (!d.isLeader() && d.handOver) {
         console.info('[STATE] this tab is a follower: the record write goes to the leader tab');
         return await d.handOver(request);
@@ -906,7 +912,7 @@ async function resumeAll(d: StateWriterDeps): Promise<number> {
     }
     const intents = pendingStateIntents(d.userId);
     console.debug(`[STATE] resume: ${intents.length} unended write(s)`);
-    for (const { workspaceId, stateChannelId } of intents) {
+    for (const { workspaceId, stateChannelId, intent } of intents) {
       const scope = stateScopeOf(stateChannelId);
       const key = scope ? recordKey(workspaceId, scope) : `${workspaceId}|${stateChannelId}`;
       await serialize(key, async () => {
@@ -917,7 +923,8 @@ async function resumeAll(d: StateWriterDeps): Promise<number> {
         }
         return resumeIntent(d, workspaceId, stateChannelId, fresh);
       });
-      if (!stateIntentOf(d.userId, workspaceId, stateChannelId))
+      // The heal frees a community's walk for ITS (names) intents only.
+      if (intent.kind !== 'nickname' && !stateIntentOf(d.userId, workspaceId, stateChannelId))
         intentEnded?.(d.userId, workspaceId);
     }
     return intents.length;
