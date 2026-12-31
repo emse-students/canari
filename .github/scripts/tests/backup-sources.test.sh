@@ -161,5 +161,38 @@ for compose in docker-compose.prod.yml docker-compose.dev.yml local/docker-compo
   fi
 done
 
+echo "a failed offsite mirror fails the run (it was swallowed: 'rsync && log' under set -e)"
+cat >"$TMP/bin/ssh" <<'EOS'
+#!/bin/sh
+exit 0
+EOS
+cat >"$TMP/bin/rsync" <<'EOS'
+#!/bin/sh
+exit "${RSYNC_STUB_EXIT:-0}"
+EOS
+chmod +x "$TMP/bin/ssh" "$TMP/bin/rsync"
+mirror_run() {
+  RSYNC_STUB_EXIT="$1" DOCKER_LOG="$TMP/docker2.log" PATH="$TMP/bin:$PATH" \
+    BACKUP_SSH_HOST=offsite-stub BACKUP_SSH_PATH=/offsite \
+    BACKUP_DIR="$TMP/state/backups" RESTIC_REPO_DIR="$TMP/state/repo" \
+    RESTIC_CACHE_DIR="$TMP/state/cache" RESTIC_PASSWORD_FILE="$TMP/state/pw" \
+    CANARI_COMPOSE_PROJECT="proj" \
+    bash "$TMP/repo/infrastructure/backup/backup-objects.sh" >"$TMP/mirror.log" 2>&1
+}
+mirror_run 1
+status=$?
+if [ "$status" -ne 0 ] && grep -q 'ERROR offsite mirror failed' "$TMP/mirror.log" && ! grep -q 'Done' "$TMP/mirror.log"; then
+  pass "an rsync exiting 1 ends the run non-zero with the failure line and no Done"
+else
+  fail "a failed rsync mirror was swallowed (exit $status): $(tail -3 "$TMP/mirror.log")"
+fi
+mirror_run 0
+status=$?
+if [ "$status" -eq 0 ] && grep -q 'Offsite mirror complete' "$TMP/mirror.log"; then
+  pass "an rsync exiting 0 completes the run"
+else
+  fail "a good mirror failed the run (exit $status)"
+fi
+
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

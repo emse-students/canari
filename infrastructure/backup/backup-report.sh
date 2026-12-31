@@ -31,12 +31,21 @@
 #   | hypervisor mirror empty, or a file over 30 h old | the hypervisor's dumps stopped arriving  |
 #   | restore test failed, or last ran over 36 h ago   | the newest archive does not restore      |
 #   | restore test never ran                           | a NOTICE: nothing proves a restore works |
+#   | Le Cercle's or Sky's restore test, same rows     | the same four readings, per service      |
 #
 # LE CERCLE SHARES THIS CRONTAB (its 04:15 line runs its own deployed `backup.sh`), so it shares
 # this report: its offsite copy failed 36 nights in a row (2026-10-30 to 2026-12-03) because its line
 # inherited the crontab-wide BACKUP_SSH_HOST without a BACKUP_SSH_PATH, and nothing read its log.
 # Its variables are read as cron hands them to THAT line - the crontab-wide ones, then the line's own
 # `VAR=value` prefix - never from Canari's backup-config.sh or .env, which its script never sees.
+#
+# LE CERCLE'S OFFSITE COPY IS ENCRYPTED SINCE ITS !59 (cercle-backup-<stamp>.tar.gz.gpg): the check
+# accepts the plain name at the plain size (before !59 lands) OR a `.gpg` name of a non-zero size
+# other than the plain one (after), so the report is right on both sides of the deploy.
+# SKY'S RESTORE TEST (Sky #241, `sky-restore-test.result` in Sky's backup directory) is read like
+# Canari's. Sky is not in this crontab's scripts, so its directory comes from the cron line's
+# environment: SKY_BACKUP_DIR; unset, the report prints a NOTICE and skips it. Sky's archive and its
+# NAS copy are NOT read yet (the next slice: they need Sky's schedule and the NAS path as values).
 #
 # WHEN "LAST NIGHT" IS, is read from the crontab that schedules the scripts, never written here: a
 # schedule moved there cannot leave this report judging the old hour.
@@ -105,6 +114,25 @@ cron_var() {
       found = 1
     }
     END { if (has) print val; else print "<unset>" }'
+}
+
+# `verdict_facts PREFIX FILE` prints the facts of a restore-test verdict file (key=value: epoch,
+# archive, status, detail): state is absent (no file), ok, failed or unreadable (any other status).
+# Shared by Canari's, Le Cercle's and Sky's, which write the same format.
+verdict_facts() {
+  local pre="$1" f="$2" st="absent" ep=0 ar="" de=""
+  if [ -r "$f" ]; then
+    st="$(sed -n 's/^status=//p' "$f")"
+    ep="$(sed -n 's/^epoch=//p' "$f")"
+    ar="$(sed -n 's/^archive=//p' "$f")"
+    de="$(sed -n 's/^detail=//p' "$f")"
+    case "$st" in ok | failed) : ;; *) st="unreadable" ;; esac
+    case "$ep" in '' | *[!0-9]*) ep=0 ;; esac
+  fi
+  printf '%s_state=%q\n' "$pre" "$st"
+  printf '%s_epoch=%q\n' "$pre" "$ep"
+  printf '%s_archive=%q\n' "$pre" "$ar"
+  printf '%s_detail=%q\n' "$pre" "$de"
 }
 
 # `remote CMD [HOST]` runs CMD on the offsite host (BACKUP_SSH_HOST by default); prints
@@ -254,7 +282,7 @@ gather() {
   [ "$c_host" != "<unset>" ] || c_host=""
   c_path="$(cron_var "$tab" "$c_script" BACKUP_SSH_PATH)"
   [ "$c_path" != "<unset>" ] || c_path=""
-  local c_archive="" c_epoch=0 c_size=0 c_members="" c_offsite="disabled"
+  local c_archive="" c_epoch=0 c_size=0 c_members="" c_offsite="disabled" c_offsite_gpg=""
   c_archive="$(find "$c_dir" -maxdepth 1 -name 'cercle-backup-*.tar.gz' -type f -printf '%f\n' 2>/dev/null | sort | tail -1)"
   if [ -n "$c_archive" ]; then
     local c_stamp="${c_archive#cercle-backup-}"
@@ -266,28 +294,23 @@ gather() {
       c_offsite="no-path"
     elif [ -n "$c_host" ]; then
       c_offsite="$(remote "stat -c %s $(printf '%q' "$c_path/$c_archive") 2>/dev/null || echo absent" "$c_host")"
+      # The encrypted name (Le Cercle !59): only asked when the plain one is not whole, never on an
+      # unreachable host.
+      if [ "$c_offsite" != "$c_size" ] && [ "$c_offsite" != "unreachable" ]; then
+        c_offsite_gpg="$(remote "stat -c %s $(printf '%q' "$c_path/$c_archive.gpg") 2>/dev/null || echo absent" "$c_host")"
+      fi
     fi
   fi
 
-  # THE NIGHTLY RESTORE TEST's verdict (restore-test.sh writes it beside the archives): when the
-  # newest archive last restored into a scratch database, and whether it did. Absent = never run.
-  local rt_state="absent" rt_epoch=0 rt_archive="" rt_detail="" rt_file="$BACKUP_DIR/restore-test.result"
-  if [ -r "$rt_file" ]; then
-    rt_state="$(sed -n 's/^status=//p' "$rt_file")"
-    rt_epoch="$(sed -n 's/^epoch=//p' "$rt_file")"
-    rt_archive="$(sed -n 's/^archive=//p' "$rt_file")"
-    rt_detail="$(sed -n 's/^detail=//p' "$rt_file")"
-    case "$rt_state" in ok | failed) : ;; *) rt_state="unreadable" ;; esac
-    case "$rt_epoch" in '' | *[!0-9]*) rt_epoch=0 ;; esac
-  fi
+  # THE NIGHTLY RESTORE TESTS' verdicts (each restore-test.sh writes one beside its archives): when
+  # the newest archive last restored into a scratch database, and whether it did. Absent = never run.
+  # Sky's directory is a value of the cron environment (SKY_BACKUP_DIR), never written here.
+  local sky_dir="${SKY_BACKUP_DIR-}" sky_file=""
+  [ -z "$sky_dir" ] || sky_file="$sky_dir/sky-restore-test.result"
 
   {
     printf 'host=%q\n' "$(hostname)"
     printf 'now_epoch=%q\n' "$now"
-    printf 'rt_state=%q\n' "$rt_state"
-    printf 'rt_epoch=%q\n' "$rt_epoch"
-    printf 'rt_archive=%q\n' "$rt_archive"
-    printf 'rt_detail=%q\n' "$rt_detail"
     printf 'backup_dir=%q\n' "$BACKUP_DIR"
     printf 'backup_cron=%q\n' "${b_min:+$b_min $b_hour}"
     printf 'backup_daily=%q\n' "$b_daily"
@@ -317,8 +340,15 @@ gather() {
     printf 'cercle_archive_size=%q\n' "$c_size"
     printf 'cercle_members=%q\n' "$c_members"
     printf 'cercle_offsite_size=%q\n' "$c_offsite"
+    printf 'cercle_offsite_gpg_size=%q\n' "$c_offsite_gpg"
   } >"$out"
-  hypervisor_mirror_facts >>"$out"
+  {
+    verdict_facts rt "$BACKUP_DIR/restore-test.result"
+    verdict_facts cercle_rt "$c_dir/restore-test.result"
+    printf 'sky_configured=%q\n' "$([ -n "$sky_dir" ] && echo yes || echo no)"
+    verdict_facts sky_rt "$sky_file"
+    hypervisor_mirror_facts
+  } >>"$out"
 }
 
 # -------------------------------------------------------------------------------------------------
@@ -338,6 +368,16 @@ judge() {
   rt_epoch="${rt_epoch:-0}"
   rt_archive="${rt_archive:-}"
   rt_detail="${rt_detail:-}"
+  cercle_rt_state="${cercle_rt_state:-absent}"
+  cercle_rt_epoch="${cercle_rt_epoch:-0}"
+  cercle_rt_archive="${cercle_rt_archive:-}"
+  cercle_rt_detail="${cercle_rt_detail:-}"
+  sky_configured="${sky_configured:-no}"
+  sky_rt_state="${sky_rt_state:-absent}"
+  sky_rt_epoch="${sky_rt_epoch:-0}"
+  sky_rt_archive="${sky_rt_archive:-}"
+  sky_rt_detail="${sky_rt_detail:-}"
+  cercle_offsite_gpg_size="${cercle_offsite_gpg_size:-}"
 
   at() { if [ "$1" -gt 0 ]; then date -d "@$1" '+%Y-%m-%d %H:%M %Z'; else printf 'never'; fi; }
   finding() { printf '::error::%s\n' "$1"; findings=$((findings + 1)); }
@@ -432,23 +472,44 @@ judge() {
       disabled | "$cercle_archive_size") : ;;
       no-path) finding "Le Cercle's crontab line has an offsite host but no BACKUP_SSH_PATH on ${host} - its offsite copy fails every night" ;;
       unreachable) finding "the offsite host cannot be reached from ${host} - ${cercle_archive} may be the only copy" ;;
-      *) finding "${cercle_archive} offsite is '${cercle_offsite_size}' against ${cercle_archive_size} bytes here - one disk holds Le Cercle's only whole copy" ;;
+      *)
+        # Encrypted since Le Cercle !59: the .gpg copy is whole when it is there, non-zero, and not the
+        # plain archive's size (a copy the same size as the plain one was never encrypted).
+        case "$cercle_offsite_gpg_size" in
+          '' | *[!0-9]*) finding "${cercle_archive} offsite is '${cercle_offsite_size}' against ${cercle_archive_size} bytes here (encrypted copy: '${cercle_offsite_gpg_size:-not looked up}') - one disk holds Le Cercle's only whole copy" ;;
+          *)
+            if [ "$cercle_offsite_gpg_size" -eq 0 ] || [ "$cercle_offsite_gpg_size" -eq "$cercle_archive_size" ]; then
+              finding "${cercle_archive}.gpg offsite is ${cercle_offsite_gpg_size} bytes against ${cercle_archive_size} here - empty or not encrypted, one disk holds Le Cercle's only whole copy"
+            fi
+            ;;
+        esac
+        ;;
     esac
   fi
 
-  # --- the nightly restore test (restore-test.sh): the newest archive restored into a scratch database ---
-  # Its own cron line follows the archive's; 36 h tolerates one missed night before it is a finding.
-  local rt_window=$((36 * 3600))
-  case "$rt_state" in
-    absent) printf 'NOTICE: the nightly restore test has never run on %s - no archive is yet PROVEN to restore.\n' "${host}" ;;
-    failed) finding "the restore test of ${rt_archive:-an archive} FAILED at $(at "$rt_epoch") on ${host}: ${rt_detail:-no detail} - that archive does not restore" ;;
-    ok)
-      printf '    restore test: %s restored at %s\n' "${rt_archive:-?}" "$(at "$rt_epoch")"
-      [ $((now_epoch - rt_epoch)) -le "$rt_window" ] ||
-        finding "the last successful restore test on ${host} was $(at "$rt_epoch") - over 36 h ago, so the newest archive is not proven to restore"
-      ;;
-    *) finding "the restore test result on ${host} is unreadable - read ${backup_dir}/restore-test.result" ;;
-  esac
+  # --- the nightly restore tests (restore-test.sh): the newest archive restored into a scratch database ---
+  # Each has its own cron line after the archive's; 36 h tolerates one missed night before a finding.
+  # `restore_verdict WHO STATE EPOCH ARCHIVE DETAIL FILE` judges one verdict, the same words for all.
+  restore_verdict() {
+    local who="$1" st="$2" ep="$3" ar="$4" de="$5" file="$6" rt_window=$((36 * 3600))
+    case "$st" in
+      absent) printf 'NOTICE: %s nightly restore test has never run on %s - no archive is yet PROVEN to restore.\n' "$who" "${host}" ;;
+      failed) finding "the restore test of ${ar:-an archive} FAILED at $(at "$ep") on ${host}: ${de:-no detail} - that archive does not restore" ;;
+      ok)
+        printf '    restore test: %s restored at %s\n' "${ar:-?}" "$(at "$ep")"
+        [ $((now_epoch - ep)) -le "$rt_window" ] ||
+          finding "the last successful restore test of ${ar:-an archive} on ${host} was $(at "$ep") - over 36 h ago, so the newest archive is not proven to restore"
+        ;;
+      *) finding "the restore test result on ${host} is unreadable - read ${file}" ;;
+    esac
+  }
+  restore_verdict "the" "$rt_state" "$rt_epoch" "$rt_archive" "$rt_detail" "${backup_dir}/restore-test.result"
+  restore_verdict "Le Cercle's" "$cercle_rt_state" "$cercle_rt_epoch" "$cercle_rt_archive" "$cercle_rt_detail" "${cercle_dir}/restore-test.result"
+  if [ "$sky_configured" = "yes" ]; then
+    restore_verdict "Sky's" "$sky_rt_state" "$sky_rt_epoch" "$sky_rt_archive" "$sky_rt_detail" "Sky's sky-restore-test.result"
+  else
+    printf 'NOTICE: SKY_BACKUP_DIR is empty - the Sky restore test is NOT checked.\n'
+  fi
 
   # --- the hypervisor's dump mirror (a root script there, 04:30, into the offsite host) ---
   # Each container's newest dump is mirrored every night, so ANY file older than the window is a
