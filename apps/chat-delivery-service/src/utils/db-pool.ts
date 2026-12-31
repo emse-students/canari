@@ -28,18 +28,6 @@ export const DB_POOL_MAX = positiveIntEnv('DB_POOL_MAX', 20);
  */
 export const DB_ACQUIRE_TIMEOUT_MS = positiveIntEnv('DB_ACQUIRE_TIMEOUT_MS', 10_000);
 
-/**
- * How many NAMED sends may run at once: a third of the pool. A named send holds its message's lock
- * on a connection of its own for its whole run (`takeSentFrameLock`) and needs a second one to do
- * its work, so N sends hold up to 2N connections; capped at a third, a burst (an outbox flush after
- * a restart) can never take the pool whole, whatever else is running, and the sends that wait are
- * answered 503 `send_busy` rather than hung.
- */
-export const NAMED_SEND_MAX_CONCURRENT = Math.max(1, Math.floor(DB_POOL_MAX / 3));
-
-/** How long a named send waits for a place before it is refused (ms). */
-export const NAMED_SEND_QUEUE_TIMEOUT_MS = positiveIntEnv('NAMED_SEND_QUEUE_TIMEOUT_MS', 5_000);
-
 /** The `extra` option of the TypeORM postgres driver (node-postgres pool options). */
 export function dbPoolExtra(): Record<string, unknown> {
   return {
