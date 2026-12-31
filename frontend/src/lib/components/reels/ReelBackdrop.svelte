@@ -70,6 +70,8 @@
   /** The frame callback in flight, cancelled on a source change and on cleanup. */
   let pending: { video: HTMLVideoElement; source: unknown; handle: number } | null = null;
   let blankReads = 0;
+  /** What the latest unpainted read was: told apart at the end of a chain (`black` or `blank`). */
+  let lastRead: string | null = null;
 
   function sourceOf(media: HTMLVideoElement | HTMLImageElement): unknown {
     return (media instanceof HTMLVideoElement && media.srcObject) || media.currentSrc || null;
@@ -94,7 +96,8 @@
         return true;
       }
       console.debug(`[reel-backdrop] not painted: ${result}`);
-      return result !== 'blank';
+      lastRead = result;
+      return result !== 'blank' && result !== 'black';
     } catch (error) {
       if (!warned) console.warn('[reel-backdrop] the frame could not be sampled', error);
       warned = true;
@@ -116,6 +119,7 @@
       return;
     }
     blankReads = 0;
+    lastRead = null;
     const onFrame = () => {
       const chain = pending;
       if (!chain || chain.source !== source) return;
@@ -130,7 +134,15 @@
         return;
       }
       if (!done) {
-        console.warn(`[reel-backdrop] ${BLANK_READS} blank reads: the backdrop stays dark`);
+        if (lastRead === 'black') {
+          // Presented frames, read OPAQUE and black: the video itself is dark here. The dark
+          // backdrop is the right one, nothing is wrong (a nothing-read, alpha 0, is the warning).
+          console.debug(
+            `[reel-backdrop] ${BLANK_READS} reads of a black picture: the backdrop stays dark`
+          );
+        } else {
+          console.warn(`[reel-backdrop] ${BLANK_READS} blank reads: the backdrop stays dark`);
+        }
         settledSource = source;
       }
       pending = null;

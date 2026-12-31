@@ -141,6 +141,25 @@ it('retries a blank read on the next presented frame, a bounded number of times'
   expect(fake.pendingFrames()).toBe(0);
 });
 
+it('a run of OPAQUE black reads is a dark video: retried like a blank, never warned', () => {
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  paint.mockReturnValue('black');
+  const fake = fakeVideo();
+  setup(true, fake.video);
+  for (let i = 0; i < 10; i++) fake.present();
+  expect(paint).toHaveBeenCalledTimes(5);
+  expect(warn).not.toHaveBeenCalled();
+});
+
+it('a run of reads that returned NOTHING (alpha 0) is still warned', () => {
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  paint.mockReturnValue('blank');
+  const fake = fakeVideo();
+  setup(true, fake.video);
+  for (let i = 0; i < 10; i++) fake.present();
+  expect(warn).toHaveBeenCalledWith(expect.stringContaining('5 blank reads'));
+});
+
 it('gives a new source its own full count after the old one ran out', () => {
   paint.mockReturnValue('blank');
   const fake = fakeVideo({ src: { id: 'front' } });

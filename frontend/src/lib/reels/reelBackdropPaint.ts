@@ -29,14 +29,24 @@ export function backdropSampleSize(
 /**
  * What a paint did. `no-size`: the media has no picture size yet. `no-context`: the engine gave no
  * 2D context. `blank`: the read came back with no picture at all (every pixel 0, as a video read
- * before its frame is really presented can on WKWebView) and `target` was left untouched.
+ * before its frame is really presented can on WKWebView) and `target` was left untouched. `black`: the
+ * same, but every pixel is OPAQUE black - a picture was read and it is dark (a fade-in, a night shot),
+ * so a backdrop left dark is the right answer, not a failure.
  */
-export type BackdropPaintResult = 'painted' | 'no-size' | 'no-context' | 'blank';
+export type BackdropPaintResult = 'painted' | 'no-size' | 'no-context' | 'blank' | 'black';
 
 /** Whether a read holds no picture: every channel of every pixel is 0 except, at most, alpha. */
 export function isBlankSample(data: ArrayLike<number>): boolean {
   for (let i = 0; i < data.length; i += 4) {
     if (data[i] !== 0 || data[i + 1] !== 0 || data[i + 2] !== 0) return false;
+  }
+  return true;
+}
+
+/** Whether every pixel of a read is opaque (alpha 255): the engine handed over a picture, not nothing. */
+export function isOpaqueSample(data: ArrayLike<number>): boolean {
+  for (let i = 3; i < data.length; i += 4) {
+    if (data[i] !== 255) return false;
   }
   return true;
 }
@@ -89,7 +99,7 @@ export function readBackdropSample(
   ctx.drawImage(media, 0, 0, width, height);
   // A dozen pixels across: reading them back costs nothing next to the media read above.
   const data = ctx.getImageData(0, 0, width, height).data;
-  if (isBlankSample(data)) return 'blank';
+  if (isBlankSample(data)) return isOpaqueSample(data) ? 'black' : 'blank';
   return { canvas, width, height, mean: meanColour(data) };
 }
 
