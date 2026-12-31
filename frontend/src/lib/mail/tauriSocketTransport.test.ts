@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { Channel } from '@tauri-apps/api/core';
 import {
   MAX_NATIVE_WRITE_BYTES,
+  describeNativeEnd,
   nativeEnd,
   tauriSocketTransport,
   type NativeSocketBridge,
@@ -86,6 +87,19 @@ describe('nativeEnd', () => {
       kind: 'failed',
       detail: 'read_failed: reset',
     });
+  });
+});
+
+describe('describeNativeEnd', () => {
+  it('names the failure by its OS class, in clear, where the detail prose is redacted', () => {
+    expect(describeNativeEnd({ reason: 'read_failed', detail: 'x', kind: 'TimedOut' })).toBe(
+      'read_failed (TimedOut)'
+    );
+    expect(describeNativeEnd({ reason: 'write_failed', detail: 'x', kind: 'BrokenPipe' })).toBe(
+      'write_failed (BrokenPipe)'
+    );
+    expect(describeNativeEnd({ reason: 'read_failed', detail: 'x' })).toContain('older native');
+    expect(describeNativeEnd({ reason: 'peer_closed' })).toBe('peer_closed');
   });
 });
 

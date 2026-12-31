@@ -10,6 +10,7 @@ import { flushSync, mount, unmount } from 'svelte';
 import {
   EXPOSURE_MAX_SAMPLES,
   EXPOSURE_SAMPLE_STRIDE,
+  resetBlackRunsForTest,
   type BackdropPaintResult,
 } from '$lib/reels/reelBackdropPaint';
 
@@ -26,6 +27,7 @@ vi.mock('$lib/reels/reelBackdropPaint', async (orig) => ({
 import ReelBackdrop from './ReelBackdrop.svelte';
 
 beforeEach(() => {
+  resetBlackRunsForTest();
   paint.mockReset();
   paint.mockReturnValue('painted');
   read.mockReset();
@@ -139,6 +141,32 @@ it('retries a blank read on the next presented frame, a bounded number of times'
   // Given up for this source: another `playing` does not start a new chain.
   fake.video.dispatchEvent(new Event('playing'));
   expect(fake.pendingFrames()).toBe(0);
+});
+
+it('a run of OPAQUE black reads is warned ONCE per session, named apart from blank; later runs are counted', () => {
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  const debug = vi.spyOn(console, 'debug').mockImplementation(() => {});
+  paint.mockReturnValue('black');
+  for (let run = 0; run < 2; run++) {
+    const fake = fakeVideo({ src: { id: `v${run}` } });
+    setup(true, fake.video);
+    for (let i = 0; i < 10; i++) fake.present();
+  }
+  expect(paint).toHaveBeenCalledTimes(10);
+  const warned = warn.mock.calls.map(String);
+  expect(warned).toHaveLength(1);
+  expect(warned[0]).toContain('5 opaque-black reads');
+  expect(warned[0]).not.toContain('blank reads');
+  expect(debug.mock.calls.map(String).join('\n')).toContain('run 2 of the session');
+});
+
+it('a run of reads that returned NOTHING (alpha 0) is still warned', () => {
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  paint.mockReturnValue('blank');
+  const fake = fakeVideo();
+  setup(true, fake.video);
+  for (let i = 0; i < 10; i++) fake.present();
+  expect(warn).toHaveBeenCalledWith(expect.stringContaining('5 blank reads'));
 });
 
 it('gives a new source its own full count after the old one ran out', () => {
