@@ -337,36 +337,14 @@ async fn answer_presence(
         }
     };
     for user in readable {
-        let pattern = format!("user:online:{}:*", user);
-        // Use SCAN with COUNT hint instead of KEYS to avoid blocking Redis.
-        let mut cursor: u64 = 0;
-        let mut found = false;
-        loop {
-            match redis::cmd("SCAN")
-                .arg(cursor)
-                .arg("MATCH")
-                .arg(&pattern)
-                .arg("COUNT")
-                .arg(100u64)
-                .query_async::<(u64, Vec<String>)>(&mut con)
-                .await
-            {
-                Ok((next_cursor, keys)) => {
-                    if !keys.is_empty() {
-                        found = true;
-                        break;
-                    }
-                    cursor = next_cursor;
-                    if cursor == 0 {
-                        break; // full scan complete, nothing found
-                    }
-                }
-                Err(e) => {
-                    tracing::warn!("[presence] SCAN failed for {} - answering 503: {}", user, e);
-                    return unavailable("Presence store unavailable");
-                }
+        // The one SCAN (never KEYS) both this read and the push snapshot make.
+        let found = match crate::presence_push::user_is_online(&mut con, user).await {
+            Ok(found) => found,
+            Err(e) => {
+                tracing::warn!("[presence] SCAN failed for {} - answering 503: {}", user, e);
+                return unavailable("Presence store unavailable");
             }
-        }
+        };
         presence.insert(user.clone(), found);
     }
 

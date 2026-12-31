@@ -11,6 +11,7 @@ itself ([chat-gateway](chat-gateway.md)) or the distinct-people dashboard ([usag
 | What | Where |
 | --- | --- |
 | Presence handlers, admin routes, legacy GET tally | `apps/chat-gateway/src/presence.rs` |
+| Presence push: hello, watch set, edges | `apps/chat-gateway/src/presence_push.rs` |
 | Who may see whom (calls the two services) | `apps/chat-gateway/src/audience.rs` |
 | Session capabilities, presence write and leave scripts | `apps/chat-gateway/src/addressing.rs` |
 | Census, sampler, series scripts | `apps/chat-gateway/src/census.rs` |
@@ -127,7 +128,59 @@ the script trims against it and refuses a minute more than one interval from it 
 at WARN), and reads are bounded to Redis's now. A minute nobody sampled is a gap (`null`); nothing is
 interpolated, and an unreadable Redis answers 503, never an empty census.
 
-**The phone polls presence every 10 s and that stands**: a push needs a presence TRANSITION event, and the gateway emits none (the key is set on connect, refreshed elsewhere, deleted in three places and expires by TTL with no event). Replacing the poll needs an event on every online/offline edge of a USER (a device leaving while another stays is no edge), a per-connection watch set checked against the same audience, and a client that keeps polling until the gateway proves it pushes; none is built. There is no time-based cache in front of the audience lookups: a 10 s poll behind a 5-10 s cache would be a clock deciding what a member sees after leaving.
+### Presence push (decision 2026-12-29, lead, reversible)
+
+The phone used to poll every 10 s over a live WebSocket. A TTL expiry has no event, so the push is
+built beside the poll, never in place of it. Charter: principle 3 (attention), 7 (simplicity).
+
+| Piece | Name | Where |
+| --- | --- | --- |
+| Capability the client declares | `presence-push-1` in `caps=` (not in `KNOWN_CAPABILITIES`: no service addresses by it) | `addressing.rs` `SessionCaps.presence_push`, `frameDelivery.ts` |
+| The bit, from the gateway | `{"type":"gateway.hello","capabilities":["presence-push-1"]}`, queued at admission, only to a socket that declared | `handlers.rs` |
+| Client watch | `{"type":"presence.watch","users":[...],"add"?:true}`: no `add` replaces the set, `add` unites; at most 80 ids per frame (the inbound frame limit is 4 KiB), at most 999 per answer | `presence_push.rs` `handle_watch` |
+| Gateway answer | `{"type":"presence.snapshot","ok":bool,"asked":[...],"users":{id:bool}}`; an asked id absent from `users` is hidden, never offline; `ok:false` = audience or Redis unavailable | same |
+| Edge | `{"type":"presence.edge","userId":"...","online":bool,"at":int}` to each local watcher of that user | `deliver_edge` |
+| Cross-process bus | Redis channel `presence:edges`, payload `{userId,online,at}`; every gateway process subscribes | `subscribers.rs` |
+
+**An edge is a USER's, not a device's.** The online edge is published at connect when no
+`user:online:{user}:*` key existed before this device wrote its own (read before the write); the offline
+edge is published from `leave_session` (every path that retires a session) when no such key is left after
+the leave script. A device leaving while another stays is no edge. Both reads are one `SCAN`
+(`user_is_online`, shared with the poll). **Not an edge:** a key that expires (a crashed process) and a
+refresh after an expiry; the watch re-send below heals both. **Edge order is decided at the cause:** each
+edge carries `at`, Redis `TIME` in microseconds, taken AFTER the presence write for an online edge and BEFORE
+the `SCAN` for an offline one (`edge_clock`). An offline edge decided on an empty `SCAN` and published late,
+after the user came back, so carries a stamp below the online edge that overtook it, and the client ignores an
+edge older than the last it applied to that user (`presenceStore.applyPresenceEdge`; an unstamped edge from an
+older gateway is applied as it arrives). Edges are trusted only once push is proven on the socket, and a socket
+that closed or paused detaches push at once (`BaseMlsService`), so presence polls again immediately.
+
+**Where frames land (2026-12-29).** The service runs in a worker (`mlsHost.sharedworker.ts`), whose import graph must never reach a rune store, so the
+socket code talks to `presenceSink.ts` (no page imports) and `presenceStore.ts` registers itself there when the PAGE loads it. In a context with no registered store a
+push frame is dropped with a debug line and the poll keeps answering; forwarding a worker's frames to the page is not built.
+
+**The same audience as the poll.** A watch asks `PresenceAudience::visible_to` (the poll's own call) and
+stores only the visible ids; the watch is set BEFORE the snapshot is read, so an edge between the two is
+delivered and may repeat the snapshot, and it is PUT BACK to its previous value if that read fails (an
+`ok:false` frame stores nothing). **The server enforces the audience itself:** every 60 s
+(`WATCH_RECHECK_SECS`, the client's resync cadence) `recheck_watches` re-asks `visible_to` once per viewer for
+every stored watch and drops the ids no longer visible, with no client frame involved, so a removed or banned
+viewer stops receiving edges within a minute. The question is cut in chunks of 999 (the audience services
+refuse more), the stored set is capped at 999 (a watch frame that would pass it is refused, `ok:false`, nothing
+stored), and only the ids snapshotted at the start of a round are judged. **It fails closed per viewer**
+(charter principle 1): a viewer whose audience cannot be established has their watched ids dropped, so their
+next resync answers `ok:false` and the client falls back to HTTP, which answers 503 during an outage. The loop
+is supervised (a panic is logged and it restarts) and the map lock is never unwrapped.
+
+**The client keeps polling until the gateway proves it pushes.** The hello attaches the socket; the FIRST
+`ok` snapshot proves it; until then the 10 s HTTP poll runs. Proven, the interval sends the watch again every
+6th tick (`PUSH_RESYNC_TICKS`, a count of ticks, not a second timer) and polls nothing. A socket that refuses a
+send, an `ok:false` snapshot, a watchlist over 999 ids or a gateway whose hello lacks the capability all mean
+HTTP. No hello (an older gateway) means HTTP for ever: [legacy-compatibility](../legacy-compatibility.md).
+Frames are handled before the MLS inbound gate (a dot waits for no restore).
+
+There is no time-based cache in front of the audience lookups: a poll behind a 5-10 s cache would be a clock
+deciding what a member sees after leaving.
 
 **The admin page** polls live (10 s) and history (60 s) only while the tab is visible. Version line colours
 take the slot of their place counted from the OLDEST shown version (`buildSeries`), so a new release repaints

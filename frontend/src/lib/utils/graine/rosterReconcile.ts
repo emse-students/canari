@@ -1,4 +1,4 @@
-import type { ChannelService } from '$lib/services/ChannelService';
+import type { ChannelService, PrefetchedKeyGroupRead } from '$lib/services/ChannelService';
 import { scopeKey, scopeLabel, type DistributionScope } from '$lib/mls-client/distributionScope';
 import { isGraineReady, requireGraineRuntime } from './runtime';
 import { persistMlsStateAfterMutation } from '$lib/utils/chat/groupActions';
@@ -154,15 +154,26 @@ export interface RosterPassReport {
   converged?: true;
 }
 
+/**
+ * The load's own bulk key-group read for ONE community, bound to it by the walk that holds the
+ * handle (`CommunityBootReads.takeKeyGroupRead`). Carried only into that walk's own pass: no
+ * service-wide slot another caller could reach.
+ */
+export type TakeBulkKeyGroupRead = (groupId: string) => Promise<PrefetchedKeyGroupRead | null>;
+
 /** {@link reconcileDistributionGroupRoster}, with the pass's {@link RosterPassReport}. Same lane. */
 export function reconcileDistributionGroupRosterReported(
   channelService: ChannelService,
   scope: DistributionScope,
-  log: (message: string) => void = () => {}
+  log: (message: string) => void = () => {},
+  takeBulk?: TakeBulkKeyGroupRead
 ): Promise<RosterPassReport> {
   const key = scopeKey(scope);
   const lane = passes.get(key) ?? { tail: Promise.resolve(), waiting: null };
-  if (lane.waiting) {
+  // A pass that carries a bulk source may settle "nothing to do" from an answer read before it. A
+  // caller WITHOUT one (a removal, a departure) needs the live roster, so it never shares that
+  // pass: it queues its own, which reads live.
+  if (lane.waiting && (!lane.waiting.bulk || takeBulk)) {
     log(
       `[GRAINE] ${scopeLabel(scope)}: a roster pass is already waiting to read - sharing it rather than queuing another`
     );
@@ -176,9 +187,9 @@ export function reconcileDistributionGroupRosterReported(
   const pass: Promise<RosterPassReport> = lane.tail.then(() => {
     // Started: it reads from here on, so a caller arriving now needs the pass after it.
     if (lane.waiting?.pass === pass) lane.waiting = null;
-    return withdrawUnlessConverged(scope, reconcileOnce(channelService, scope, fanOut));
+    return withdrawUnlessConverged(scope, reconcileOnce(channelService, scope, fanOut, takeBulk));
   });
-  lane.waiting = { pass, logs };
+  lane.waiting = { pass, logs, bulk: !!takeBulk };
   const tail = pass.then(
     () => undefined,
     () => undefined
@@ -201,7 +212,12 @@ const passes = new Map<
   string,
   {
     tail: Promise<void>;
-    waiting: { pass: Promise<RosterPassReport>; logs: Array<(message: string) => void> } | null;
+    waiting: {
+      pass: Promise<RosterPassReport>;
+      logs: Array<(message: string) => void>;
+      /** Whether the pass was given a bulk source; only a caller with one may share it. */
+      bulk: boolean;
+    } | null;
   }
 >();
 
@@ -233,7 +249,9 @@ function withdrawUnlessConverged(
 async function reconcileOnce(
   channelService: ChannelService,
   scope: DistributionScope,
-  log: (message: string) => void
+  log: (message: string) => void,
+  takeBulk?: TakeBulkKeyGroupRead,
+  readLive = false
 ): Promise<RosterPassReport> {
   const unknown: RosterPassReport = { removedUserIds: [], heldUserIds: null };
   if (!isGraineReady()) return unknown;
@@ -252,6 +270,7 @@ async function reconcileOnce(
 
   let leafIdentities: string[] | null = null;
   let rosterUserIds: string[];
+  let prefetched: PrefetchedKeyGroupRead | null = null;
   // A ledger write that failed is no convergence: a skipped pass would stop its in-session retry.
   let admissionRecorded = true;
   try {
@@ -264,7 +283,14 @@ async function reconcileOnce(
     // strictly smaller set, and reading the community's for a salon would re-authorise, at every
     // pass, every leaf the salon had just removed.
     if (scope.kind === 'workspace') {
-      const rows = await channelService.listWorkspaceMembers(scope.workspaceId);
+      // THE LOAD'S BULK READ, when this pass is the first on its community and the server answered
+      // one (weak-network audit C5): the roster and the revocation listing it carries replace two
+      // serial requests. ONLY A PASS GIVEN A SOURCE takes one - the load's own walk, through its
+      // handle; a removal or a departure passes none and reads live. A pass that must confirm a
+      // destructive decision reads live too.
+      prefetched = readLive || !takeBulk ? null : await takeBulk(groupId);
+      const rows =
+        prefetched?.members ?? (await channelService.listWorkspaceMembers(scope.workspaceId));
       rosterUserIds = rows.map((m) => m.userId);
       admissionRecorded = await recordAdmissionState(scope.workspaceId, groupId, rows, log);
     } else {
@@ -308,7 +334,9 @@ async function reconcileOnce(
       mlsService,
       userId,
       groupId,
-      candidates
+      candidates,
+      prefetched?.revokedLeaves ?? undefined,
+      readLive
     ));
   } catch (e) {
     // Not "none revoked": an unanswered question removes nobody by device this pass, and says so.
@@ -317,6 +345,21 @@ async function reconcileOnce(
     );
     revokedLeaves = [];
     revocationAnswered = false;
+  }
+
+  if (prefetched && (diff.strayUserIds.length > 0 || revokedLeaves.length > 0)) {
+    // A DESTRUCTIVE DECISION IS NEVER TAKEN FROM A BULK ANSWER. It was read before this pass's tree
+    // read, so a member admitted since would read as a stray and a leaf as one to remove; the only
+    // outcome the bulk answer may settle is "nothing to do". That answer can be older than a
+    // departure, and then it MISSES a removal: which is why only the load's own walk carries one
+    // (a removal or a departure pass has no bulk source and reads live, so the departure that
+    // matters is never settled from it), and the departure committer's own live pass repairs what
+    // the walk missed. When the bulk answer names something to remove, the pass runs again on the
+    // live routes, which decide exactly as before the bulk read existed.
+    log(
+      `[GRAINE] ${scopeLabel(scope)}: the bulk key-group read names ${diff.strayUserIds.length} stray user(s) and ${revokedLeaves.length} revoked leaf/leaves - confirming on the live routes before removing anything`
+    );
+    return reconcileOnce(channelService, scope, log, takeBulk, true);
   }
 
   if (diff.strayUserIds.length === 0 && revokedLeaves.length === 0) {
@@ -466,18 +509,29 @@ const revokedLeafAnswers = new Map<string, { asked: string; revoked: string[] }>
  * what the request threw: an unanswered question is never recorded as "none revoked".
  */
 async function askRevokedLeaves(
-  mlsService: { getRevokedLeaves(groupId: string, identities: string[]): Promise<string[]> },
+  mlsService: {
+    getRevokedLeaves(
+      groupId: string,
+      identities: string[],
+      prefetched?: { revoked?: unknown; held?: unknown }
+    ): Promise<string[]>;
+  },
   userId: string,
   groupId: string,
-  candidates: string[]
+  candidates: string[],
+  prefetched?: { revoked?: unknown; held?: unknown },
+  readLive = false
 ): Promise<{ revoked: string[]; reused: boolean }> {
   if (candidates.length === 0) return { revoked: [], reused: false };
   const key = `${canonicalUserId(userId)}|${groupId}`;
   const asked = [...candidates].sort().join('\n');
   const last = revokedLeafAnswers.get(key);
   // Said in the pass's own outcome line, not a line of its own: one per key group per pass is noise.
-  if (last?.asked === asked) return { revoked: last.revoked, reused: true };
-  const revoked = await mlsService.getRevokedLeaves(groupId, candidates);
+  // NEVER on a confirming pass: its whole point is an answer read now, not the one that sent it here.
+  if (!readLive && last?.asked === asked) return { revoked: last.revoked, reused: true };
+  const revoked = prefetched
+    ? await mlsService.getRevokedLeaves(groupId, candidates, prefetched)
+    : await mlsService.getRevokedLeaves(groupId, candidates);
   revokedLeafAnswers.set(key, { asked, revoked });
   return { revoked, reused: false };
 }

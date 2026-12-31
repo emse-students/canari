@@ -985,9 +985,10 @@ export function useChannelWorkspaces() {
     const version = await bootReads.keyGroupVersion(workspaceId);
     assertListingSession(session, `the key-group version of ${workspaceId}`);
     if (goneSinceRequest()) return;
-    await ensureCommunityDistributionGroup(mls, service, workspaceId, ctx.log, version).catch(
-      (e: unknown) => leaveKeyGroupToMainTab(e, `the key group of ${workspaceId}`, ctx.log)
-    );
+    // THIS WALK'S OWN BULK READ rides into its own roster pass through the handle, and nowhere else.
+    await ensureCommunityDistributionGroup(mls, service, workspaceId, ctx.log, version, (groupId) =>
+      bootReads.takeKeyGroupRead(workspaceId, groupId)
+    ).catch((e: unknown) => leaveKeyGroupToMainTab(e, `the key group of ${workspaceId}`, ctx.log));
   }
 
   /**

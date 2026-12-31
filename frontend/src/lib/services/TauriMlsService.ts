@@ -11,6 +11,7 @@ import { tauriHistorySealEngine } from '$lib/mls-client/tauriHistorySealEngine';
 import type { HistorySealEngine } from '$lib/crypto/historySeal';
 import { getClientAppVersion } from '$lib/utils/appVersion';
 import { isChannelEventFrame, isHeartbeatFrame } from '$lib/mls-client/channelEventTypes';
+import { handlePresencePushFrame, isPresencePushFrame } from '$lib/stores/presencePush';
 import { invoke } from '@tauri-apps/api/core';
 import { markPersisterDirtyForStructuralChange } from '$lib/mls-client/mlsStatePersisterRegistry';
 import {
@@ -643,6 +644,17 @@ export class TauriMlsService extends BaseMlsService {
           // The transport's keepalive, not a message. Parity with `WebMlsService`, through the one
           // predicate both clients ask - see `isHeartbeatFrame`.
           if (isHeartbeatFrame(msgType)) return;
+          // Presence push: applied at once, never held behind the MLS inbound gate. A closed
+          // socket rejects the send, which is how the store learns to poll again.
+          if (isPresencePushFrame(msgType)) {
+            handlePresencePushFrame(parsed, (frame) =>
+              socket.send(frame).then(
+                () => true,
+                () => false
+              )
+            );
+            return;
+          }
           await this.deliverFrame(parsed, msgType);
         } catch (e) {
           console.error('[WS RCV] Failed to process WebSocket message:', e);

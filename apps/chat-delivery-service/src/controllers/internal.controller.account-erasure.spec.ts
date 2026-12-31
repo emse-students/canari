@@ -286,7 +286,8 @@ describe('InternalController - DELETE internal/users/:userId (account erasure)',
       repos.invite as never,
       repos.interval as never,
       redis as never,
-      messagingService as never
+      messagingService as never,
+      {} as never
     );
     return {
       controller,

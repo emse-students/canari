@@ -9,7 +9,10 @@ import {
 import { ChannelApiError, type ChannelService } from '$lib/services/ChannelService';
 import { persistMlsStateAfterMutation } from '$lib/utils/chat/groupActions';
 import { releaseRequestsHeldForKeyGroup, requestCommunityHistory } from './repair';
-import { reconcileDistributionGroupRosterReported } from './rosterReconcile';
+import {
+  reconcileDistributionGroupRosterReported,
+  type TakeBulkKeyGroupRead,
+} from './rosterReconcile';
 import {
   convergedPassCanBeSkipped,
   convergenceTicket,
@@ -108,7 +111,8 @@ function ensureDistributionGroupReported(
   mlsService: IMlsService,
   channelService: ChannelService,
   scope: DistributionScope,
-  log: (message: string) => void
+  log: (message: string) => void,
+  takeBulk?: TakeBulkKeyGroupRead
 ): { outcome: Promise<JoinOutcome>; shared: boolean } {
   const key = scopeLabel(scope);
   const running = inFlight.get(key);
@@ -116,7 +120,7 @@ function ensureDistributionGroupReported(
     log(`[GRAINE] ${key}: a join is already in flight for this scope - awaiting it`);
     return { outcome: running, shared: true };
   }
-  const attempt = joinDistributionGroup(mlsService, channelService, scope, log)
+  const attempt = joinDistributionGroup(mlsService, channelService, scope, log, takeBulk)
     .then(
       (outcome) => {
         // A JOIN THAT DID NOT CONVERGE WITHDRAWS ITS SCOPE'S RECORD HERE, whoever asked for it (a
@@ -149,7 +153,8 @@ async function joinDistributionGroup(
   mlsService: IMlsService,
   channelService: ChannelService,
   scope: DistributionScope,
-  log: (message: string) => void
+  log: (message: string) => void,
+  takeBulk?: TakeBulkKeyGroupRead
 ): Promise<JoinOutcome> {
   const notHeld: JoinOutcome = { held: false, converged: false };
   const heldNotConverged: JoinOutcome = { held: true, converged: false };
@@ -220,7 +225,7 @@ async function joinDistributionGroup(
       log(
         `[GRAINE] could not re-read the distribution group of ${scopeLabel(scope)} (${String(e)}) - keeping the one this device holds`
       );
-      await reconcileRoster(channelService, scope, log);
+      await reconcileRoster(channelService, scope, log, takeBulk);
       askForHistory(scope, log);
       return heldNotConverged;
     }
@@ -318,7 +323,7 @@ async function joinDistributionGroup(
     // answerer was offline would never ask again if the ask lived only on the joining branch, and
     // the request is exactly what decides whether it is needed.
     await republishStaleBase(mlsService, ref, scope, log);
-    const rosterAgrees = await reconcileRoster(channelService, scope, log);
+    const rosterAgrees = await reconcileRoster(channelService, scope, log, takeBulk);
     askForHistory(scope, log);
     return { held: true, converged: currentAndUsable && rosterAgrees };
   }
@@ -401,7 +406,7 @@ async function joinDistributionGroup(
     return notHeld;
   }
 
-  await reconcileRoster(channelService, scope, log);
+  await reconcileRoster(channelService, scope, log, takeBulk);
   askForHistory(scope, log);
   return heldNotConverged;
 }
@@ -620,14 +625,20 @@ export function ensureCommunityDistributionGroup(
    * that converges is recorded against it. Absent (every caller but a load, or a server without the
    * route): the full pass, as always.
    */
-  version: KeyGroupVersion | null = null
+  version: KeyGroupVersion | null = null,
+  /**
+   * The load's own bulk key-group read of this community (`CommunityBootReads.takeKeyGroupRead`),
+   * bound to it. Carried into this walk's roster pass ONLY; absent for every other caller.
+   */
+  takeBulk?: TakeBulkKeyGroupRead
 ): Promise<boolean> {
   return ensureVersionedDistributionGroup(
     mlsService,
     channelService,
     workspaceScope(workspaceId),
     log,
-    version
+    version,
+    takeBulk
   );
 }
 
@@ -643,7 +654,8 @@ async function ensureVersionedDistributionGroup(
   channelService: ChannelService,
   scope: DistributionScope,
   log: (message: string) => void,
-  version: KeyGroupVersion | null
+  version: KeyGroupVersion | null,
+  takeBulk?: TakeBulkKeyGroupRead
 ): Promise<boolean> {
   // TAKEN BEFORE ANYTHING ELSE: a pass of any caller that fails to converge from here on refuses
   // this load's record (`recordKeyGroupConvergence`).
@@ -661,7 +673,8 @@ async function ensureVersionedDistributionGroup(
     mlsService,
     channelService,
     scope,
-    log
+    log,
+    takeBulk
   );
   const result = await outcome;
   // A pass that did not converge has already withdrawn the record (in the join, and in the roster
@@ -733,10 +746,16 @@ async function persistDistributionTreeChange(
 async function reconcileRoster(
   channelService: ChannelService,
   scope: DistributionScope,
-  log: (message: string) => void
+  log: (message: string) => void,
+  takeBulk?: TakeBulkKeyGroupRead
 ): Promise<boolean> {
   try {
-    const report = await reconcileDistributionGroupRosterReported(channelService, scope, log);
+    const report = await reconcileDistributionGroupRosterReported(
+      channelService,
+      scope,
+      log,
+      takeBulk
+    );
     return report.converged === true;
   } catch (e) {
     log(`[GRAINE] roster reconciliation failed for ${scopeLabel(scope)}: ${String(e)}`);

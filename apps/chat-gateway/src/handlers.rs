@@ -764,6 +764,21 @@ async fn handle_socket(
             // ── Set initial presence key ───────────────────────────────
             // With this session's declaration in the device's sessions hash (crate::addressing);
             // presence itself is the key's existence.
+            //
+            // THE ONLINE EDGE IS READ BEFORE THE WRITE: it is the USER's first device (a second
+            // device is no edge). A failed read assumes "already online" - no edge is better than
+            // a false one, and the watchers' next watch resyncs (crate::presence_push).
+            let was_online = match crate::presence_push::user_is_online(&mut con, &user_id).await {
+                Ok(v) => v,
+                Err(e) => {
+                    tracing::warn!(
+                        "[presence-push] could not read whether {} was online: {} - no online edge",
+                        user_id,
+                        e
+                    );
+                    true
+                }
+            };
             if let Err(e) = crate::addressing::write_session(
                 &mut con,
                 &conn_key,
@@ -784,6 +799,8 @@ async fn handle_socket(
                     conn_key,
                     PRESENCE_TTL_SECS
                 );
+                // The edge is stamped AFTER the write above (`presence_push::edge_clock`).
+                crate::presence_push::publish_online_edge(&mut con, &user_id, was_online).await;
             }
             note_client(&mut con, &conn_key, &client, &usage).await;
 
@@ -846,6 +863,21 @@ async fn handle_socket(
             None
         }
     };
+
+    // THE CAPABILITY BIT: a socket that declared presence push is told this gateway honours it. The
+    // hello is queued ahead of every other frame the send task relays; an older gateway sends none,
+    // which is how the client knows to keep polling (docs/wiki/services/chat-gateway-presence.md).
+    if declared.presence_push {
+        // DEBUG: one line per socket connect, and the capability bit is visible to the client as
+        // the hello frame itself; a hello that could not be queued is the warn below.
+        tracing::debug!("[presence-push] hello sent to {}:{}", user_id, device_id);
+        if tx.try_send(crate::presence_push::hello_frame()).is_err() {
+            tracing::warn!(
+                "[presence-push] hello not queued for {} - the client polls",
+                conn_key
+            );
+        }
+    }
 
     // ── Send task: relay outbound frames + heartbeat ping ────────────────
     // Ping every PING_INTERVAL_SECS. The client is declared dead after
@@ -1095,6 +1127,25 @@ async fn handle_socket(
                             }
                             retired if is_retired_frame(retired) => {
                                 handle_retired_frame(&user_id, &device_id, &frame);
+                            }
+                            crate::presence_push::WATCH_FRAME => {
+                                if declared.presence_push {
+                                    crate::presence_push::handle_watch(
+                                        &state,
+                                        &tx_for_dispatch,
+                                        conn_id,
+                                        &user_id,
+                                        &json,
+                                    )
+                                    .await;
+                                } else {
+                                    tracing::warn!(
+                                        "[presence-push] watch from {}:{} which did not declare {} - IGNORED",
+                                        user_id,
+                                        device_id,
+                                        crate::presence_push::CAPABILITY
+                                    );
+                                }
                             }
                             "typing" => {
                                 let conn = WsConn {

@@ -69,6 +69,9 @@ pub const UNDECLARED: &str = "-";
 pub struct SessionCaps {
     pub addressed_history: bool,
     pub join_ask: bool,
+    /// The socket understands the presence push frames ([`crate::presence_push::CAPABILITY`]). Not
+    /// among [`KNOWN_CAPABILITIES`]: no other service addresses by it, so it is not recorded in Redis.
+    pub presence_push: bool,
 }
 
 impl SessionCaps {
@@ -79,6 +82,7 @@ impl SessionCaps {
         SessionCaps {
             addressed_history: named(ADDRESSED_HISTORY_CAPABILITY),
             join_ask: named(JOIN_ASK_CAPABILITY),
+            presence_push: named(crate::presence_push::CAPABILITY),
         }
     }
 
@@ -275,8 +279,10 @@ pub async fn leave_session(
         .arg(ttl_secs)
         .arg(PRESENCE_OLDER_GATEWAY)
         .invoke_async::<i64>(con)
-        .await
-        .map(|_| ())
+        .await?;
+    // A session left: tell the watchers when it was the user's last device (no edge otherwise).
+    crate::presence_push::publish_offline_edge_if_none(con, conn_key).await;
+    Ok(())
 }
 
 /// The two scripts against a REAL Redis - their whole point is atomicity and expiry, which no fake
@@ -296,10 +302,12 @@ mod redis_it {
     const HISTORY: SessionCaps = SessionCaps {
         addressed_history: true,
         join_ask: false,
+        presence_push: false,
     };
     const NONE: SessionCaps = SessionCaps {
         addressed_history: false,
         join_ask: false,
+        presence_push: false,
     };
 
     /// Review of #2442: a session declaring BOTH capabilities leaves the history value byte-identical
@@ -312,6 +320,7 @@ mod redis_it {
         let both = SessionCaps {
             addressed_history: true,
             join_ask: true,
+            presence_push: false,
         };
 
         assert!(

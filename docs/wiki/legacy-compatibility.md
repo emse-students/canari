@@ -1776,3 +1776,11 @@ SELECT count(*) FROM users u WHERE jsonb_typeof(u.cursus) = 'array'
 ## The separate Welcome request of a foreground Add (removal condition)
 
 **Site:** `POST mls/welcome` (`sendWelcome`, `BaseMlsService.sendWelcomeConsuming`) after an accepted foreground Add. **Why kept:** a build before the one that sends `welcome` inside `POST mls/commit` ([the foreground Add](services/chat-delivery-mls-background-welcome.md#the-foreground-add-rides-the-same-door-1126)) still stores its Welcome only that way, and the server that accepts the inline field shipped one stable BEFORE the client that sends it (an old server answers an untyped 400 to the field). A bulk Add of several devices shares one Welcome and keeps the request too. **What it does for an inline Welcome:** finds the stored row by its payload, repairs a differing tree, answers the delivery state. **Removal condition:** `minClientVersion` at or above the first stable that sends the inline Welcome (`INLINE_WELCOME_ENABLED`, [switch-on entry](backlog.d/mls-inline-welcome-client-switch-on.md)), and no earlier than 2027-02-01; the request then stays only for the bulk shape.
+
+## No date yet - the 10 s presence poll without presence push (2026-12-29)
+
+A gateway without `presence-push-1` sends no hello: the poll stays. **Retired when** both gateways serve it. [Detail](services/chat-gateway-presence.md).
+
+## 2027-02-15 - the per-community key-group reads, for a server without `key-group-reads` (2026-12-29)
+
+An older server (404) makes each pass read its own routes. **Retired when** one stable shipped with the route; drop this entry, never the live confirmation in `reconcileOnce`. [Detail](decisions/2026-12-29/slow-links-c5-bulk-key-group-read.md#the-shim-in-full).

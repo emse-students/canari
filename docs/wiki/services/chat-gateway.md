@@ -22,6 +22,7 @@ Presence, the addressing capabilities and the admin census are on
 | Origin rule of an upgrade | `apps/chat-gateway/src/origin.rs` |
 | Redis pub/sub loop (`chat:messages`, `chat:channel_events`, `chat:account_suspended`) | `apps/chat-gateway/src/subscribers.rs` |
 | Inbound frames (`typing`, `disconnect`, retired frames) | `apps/chat-gateway/src/ws_dispatch.rs` |
+| Presence push (`presence.watch`, hello, edges) | `apps/chat-gateway/src/presence_push.rs`, [presence](chat-gateway-presence.md) |
 | Per-connection frame census and limits | `apps/chat-gateway/src/frame_census.rs` |
 | Repeat counter for logs | `apps/chat-gateway/src/log_repeat.rs` |
 | Mail relay | `apps/chat-gateway/src/mail_relay.rs` |

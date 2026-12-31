@@ -876,6 +876,7 @@ maybe('a link join waits for a member admission (PostgreSQL)', () => {
         null as never,
         null as never,
         redis as unknown as Redis,
+        null as never,
         null as never
       );
       Object.defineProperty(internal, 'secret', { value: 'it-secret', writable: true });

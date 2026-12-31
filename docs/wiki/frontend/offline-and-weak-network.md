@@ -467,7 +467,7 @@ composer. That is `login()` and the MLS session, which this package was not to t
 verified without a signed-in device (the rig here is unauthenticated). **It is the biggest remaining
 win after W1** (the list could appear when the JS ends, ~23 s on Slow 3G now, instead of when the WASM,
 the socket and the replay have all finished) and it should be its own package with its own
-`localReady` design review.
+`localReady` design review - written 2026-12-29, not built: [local-ready-boot-design](local-ready-boot-design.md).
 
 ## 11. WP-OFF-5 shipped: a deadline, a slow state, and lanes
 
