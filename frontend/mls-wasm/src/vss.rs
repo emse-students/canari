@@ -12,6 +12,7 @@ use base64::{engine::general_purpose::STANDARD, Engine as _};
 use mls_core::vss::chain::{Chain, Exclusions, Head, Pin, PLATFORM_WEB};
 use mls_core::vss::dossier::{identity_bytes, Author, Dossier};
 use mls_core::vss::keys::{DepositorSecrets, FollowUpCode, VssKeys};
+use mls_core::vss::pairing::{self, Pairing, SECRET_BYTES};
 use mls_core::vss::pcstore::{Context, PcKey, PC_PRF_INPUT};
 use mls_core::vss::referent::{card_bytes, device_keys, state_view};
 use mls_core::vss::{work, VssError};
@@ -578,4 +579,69 @@ impl VssPcKey {
     pub fn close(&mut self) {
         self.0.close();
     }
+}
+
+fn pair_secret(secret: Vec<u8>) -> Result<Zeroizing<[u8; SECRET_BYTES]>, JsValue> {
+    let secret = Zeroizing::new(secret);
+    let fixed = <&[u8; SECRET_BYTES]>::try_from(secret.as_slice()).map_err(|_| {
+        log::error!("[VSS] a pairing secret is not {SECRET_BYTES} bytes - refused");
+        refused(VssError::Malformed)
+    })?;
+    Ok(Zeroizing::new(*fixed))
+}
+
+/// Draws the pairing secret `s` (16 bytes) the PC shows only in its QR. `s` LIVES THROUGH THE WHOLE POLL (the
+/// anchor opens under it): the caller zero-fills its array when the pairing ends, whatever the outcome. The
+/// core's own array is zeroed at once; the `Vec` that crosses to JavaScript is a plain copy whose transient
+/// image in the WASM memory only the module's memory dropping clears (as for [`VssDevice`]).
+#[wasm_bindgen]
+pub fn vss_pair_new_secret() -> Result<Vec<u8>, JsValue> {
+    log::debug!("[VSS] vss_pair_new_secret");
+    pairing::new_secret().map(|s| s.to_vec()).map_err(refused)
+}
+
+/// The mailbox address of `s`, hex: the only thing of the pairing the server sees.
+#[wasm_bindgen]
+pub fn vss_pair_address(secret: Vec<u8>) -> Result<String, JsValue> {
+    log::debug!("[VSS] vss_pair_address");
+    let s = pair_secret(secret)?;
+    pairing::address(&s).map(|a| hex(&a)).map_err(refused)
+}
+
+/// The text of the PC's QR: its card (`VssDevice::card`) and `s`.
+#[wasm_bindgen]
+pub fn vss_pair_qr(dispositif: &str, card: Vec<u8>, secret: Vec<u8>) -> Result<String, JsValue> {
+    log::debug!("[VSS] vss_pair_qr");
+    let s = pair_secret(secret)?;
+    Ok(pairing::pc_qr_text(&unhex(dispositif)?, &card, &s))
+}
+
+/// The PC's decision on what its mailbox served: the longest head (`{ length, hash }`) of the messages
+/// that open under `s` for this place AND that the served `entries` hold with this PC admitted. `refused`
+/// when none does, and the PC then keeps nothing.
+#[wasm_bindgen]
+pub fn vss_pair_choose_anchor(
+    secret: Vec<u8>,
+    dispositif: &str,
+    pc: &str,
+    account: &str,
+    entries: Vec<String>,
+    messages: Vec<String>,
+) -> Result<JsValue, JsValue> {
+    log::debug!("[VSS] vss_pair_choose_anchor");
+    let s = pair_secret(secret)?;
+    let dispositif = unhex(dispositif)?;
+    let pc = unhex(pc)?;
+    let head = pairing::choose_anchor(
+        &s,
+        &Pairing {
+            dispositif: &dispositif,
+            pc: &pc,
+            account,
+        },
+        &entries_of(entries)?,
+        &entries_of(messages)?,
+    )
+    .map_err(refused)?;
+    to_js(&json!({ "length": head.length, "hash": hex(&head.hash) }))
 }
