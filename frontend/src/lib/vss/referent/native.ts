@@ -145,6 +145,8 @@ export type TeamAct =
   | { kind: 'add-referent'; card: string }
   | { kind: 'confirm-referent'; account: string }
   | { kind: 'add-own-device'; card: string }
+  /** A PC's card as `pcOffer` returned it: wire type 12, the only road a PC is admitted by. */
+  | { kind: 'add-own-web-device'; card: string }
   | { kind: 'remove-own-device'; device: string }
   | { kind: 'leave' }
   | { kind: 'publish-form'; hash: string }
@@ -301,3 +303,31 @@ export const forgetLedger = (dispositif: string, note: string[]) =>
  */
 export const dropDossiers = (dispositif: string, dropping: string[], releasing: string[]) =>
   call<number>('vss_referent_drop_dossiers', { dispositif, dropping, releasing });
+
+/** What the phone learns from a PC's QR once every check passed (the card's own text is never shown). */
+export interface PcOffer {
+  dispositif: string;
+  /** The mailbox address, hex. */
+  address: string;
+  /** The card as the `add-own-web-device` act takes it. */
+  card: string;
+  /** The PC's device id, hex. */
+  pc: string;
+  /** `s`, hex: kept by the screen only until the anchor is posted. */
+  secret: string;
+}
+
+/**
+ * Reads the QR a PC shows with every check of the design: a PC card (never a plain one), platform `web`,
+ * THIS account, and one of the schemes this phone serves (`serves`, hex ids).
+ */
+export const pcOffer = (text: string, serves: string[]) =>
+  call<PcOffer>('vss_referent_pc_offer', { text, serves });
+
+/** Seals the head of the extended chain for the PC under `s`; the message to post, base64. */
+export const pcAnchor = (
+  dispositif: string,
+  secret: string,
+  pc: string,
+  head: { length: number; hash: string }
+) => call<string>('vss_referent_pc_anchor', { dispositif, secret, pc, ...head });

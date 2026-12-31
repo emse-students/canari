@@ -29,11 +29,12 @@ use std::sync::Mutex;
 
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
-use mls_core::vss::chain::{Chain, DispositifId};
+use mls_core::vss::chain::{Chain, DispositifId, Head};
 use mls_core::vss::codec::{is_canonical_account, Bytes32};
 use mls_core::vss::dossier::Dossier;
 use mls_core::vss::keys::{random, Secret32, VssKeys};
 use mls_core::vss::notes::Notes;
+use mls_core::vss::pairing::{self, Pairing};
 use mls_core::vss::referent::{self, Reconciled};
 use mls_core::vss::VssError;
 use serde_json::{json, Value};
@@ -441,6 +442,73 @@ pub(crate) async fn vss_referent_read_card(
             .map_err(|_| code(VssError::Malformed))?;
         let (account, card) = referent::read_card(&dispositif, &bytes).map_err(code)?;
         Ok(json!({ "account": account, "device": hex(&card.id), "platform": card.platform }))
+    })
+    .await
+}
+
+/// Reads the QR a PC shows, with every check the design lists (`pairing::read_pc_offer`): a PC card
+/// (never a plain one), platform `web`, THIS account, a scheme this phone serves (`serves`, hex ids).
+/// Answers what the next steps need and nothing of the card's own text: `{ dispositif, address, card,
+/// pc, secret }`. `card` goes back unchanged into the `add-own-web-device` act; `secret` is `s`, kept
+/// by the screen only until the anchor is posted.
+#[tauri::command]
+pub(crate) async fn vss_referent_pc_offer(
+    text: String,
+    serves: Vec<String>,
+) -> Result<Value, String> {
+    blocking(move || {
+        log::debug!("[VSS] vss_referent_pc_offer");
+        with_session(|s| {
+            let served: BTreeSet<DispositifId> = serves
+                .iter()
+                .filter_map(|d| referent::unhex::<16>(d).ok())
+                .collect();
+            let offer =
+                pairing::read_pc_offer(&text, &s.account, &|d| served.contains(d)).map_err(code)?;
+            let address = pairing::address(&offer.secret).map_err(code)?;
+            Ok(json!({
+                "dispositif": hex(&offer.dispositif),
+                "address": hex(&address),
+                "card": STANDARD.encode(&offer.card_bytes),
+                "pc": hex(&offer.card.id),
+                "secret": hex(&*offer.secret),
+            }))
+        })
+    })
+    .await
+}
+
+/// Seals the head of the chain this phone just extended for the PC, under `s`, with a fresh nonce:
+/// the base64 message to post. The caller keeps these bytes and resends them on a retry; a different
+/// head is a new call.
+#[tauri::command]
+pub(crate) async fn vss_referent_pc_anchor(
+    dispositif: String,
+    secret: String,
+    pc: String,
+    length: u32,
+    hash: String,
+) -> Result<String, String> {
+    blocking(move || {
+        log::debug!("[VSS] vss_referent_pc_anchor");
+        let dispositif = referent::unhex::<16>(&dispositif).map_err(code)?;
+        let secret = referent::unhex::<{ pairing::SECRET_BYTES }>(&secret).map_err(code)?;
+        let pc = referent::unhex::<32>(&pc).map_err(code)?;
+        let hash = referent::unhex::<32>(&hash).map_err(code)?;
+        with_session(|s| {
+            let head = Head { length, hash };
+            pairing::seal_anchor(
+                &secret,
+                &Pairing {
+                    dispositif: &dispositif,
+                    pc: &pc,
+                    account: &s.account,
+                },
+                &head,
+            )
+            .map(|m| STANDARD.encode(m))
+            .map_err(code)
+        })
     })
     .await
 }

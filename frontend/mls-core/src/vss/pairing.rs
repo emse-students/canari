@@ -154,6 +154,41 @@ pub fn open_anchor(
     Ok(Head { length, hash })
 }
 
+/// The PC's whole decision on what the mailbox served: opens every message (the server picks the order,
+/// and a stranger may have left bytes that open nothing) and takes the LONGEST head that
+/// [`accept_anchor`] believes. A message that does not open or is not believed is skipped and logged;
+/// none believed is [`VssError::Refused`], and the PC then keeps nothing (`not-anchored`).
+pub fn choose_anchor(
+    secret: &[u8; SECRET_BYTES],
+    pairing: &Pairing,
+    entries: &[Vec<u8>],
+    messages: &[Vec<u8>],
+) -> Result<Head, VssError> {
+    log::debug!(
+        "[VSS] pairing::choose_anchor ({} messages, {} entries)",
+        messages.len(),
+        entries.len()
+    );
+    let mut best: Option<Head> = None;
+    for (i, message) in messages.iter().enumerate() {
+        let head = match open_anchor(secret, pairing, message) {
+            Ok(head) => head,
+            Err(e) => {
+                log::warn!("[VSS] mailbox message {i} skipped: {}", e.code());
+                continue;
+            }
+        };
+        if let Err(e) = accept_anchor(*pairing.dispositif, entries, &head, pairing.pc) {
+            log::warn!("[VSS] mailbox message {i} is not believed: {}", e.code());
+            continue;
+        }
+        if best.as_ref().is_none_or(|b| head.length > b.length) {
+            best = Some(head);
+        }
+    }
+    best.ok_or(VssError::Refused)
+}
+
 /// Believes an anchor only when `entries` (what the server served) hold it AND the PC was admitted AT the
 /// anchor: it replays the PREFIX the head names, so a later removal is NOT judged here (an anchor grants no
 /// keys; the caller judges the FULL served chain, which sees the removal). A head the served chain does
@@ -197,6 +232,9 @@ pub struct PcOffer {
     pub dispositif: DispositifId,
     pub account: String,
     pub card: DeviceCard,
+    /// The card as the chain's requests carry it (`lp(account) || card`): what `chain_action` reads, so
+    /// the phone signs the very bytes it judged and never a rebuilt copy.
+    pub card_bytes: Vec<u8>,
     pub secret: Zeroizing<[u8; SECRET_BYTES]>,
 }
 
@@ -252,6 +290,7 @@ pub fn read_pc_offer(
         dispositif,
         account,
         card,
+        card_bytes: bytes,
         secret,
     })
 }

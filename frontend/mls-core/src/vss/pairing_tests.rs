@@ -3,8 +3,8 @@
 use super::VssError;
 use super::chain::{Chain, ChainAction, DeviceCard, Head, PLATFORM_WEB};
 use super::pairing::{
-    Pairing, SECRET_BYTES, accept_anchor, address, derive, open_anchor, pc_qr_text, read_pc_offer,
-    seal_anchor, seal_with_nonce,
+    Pairing, SECRET_BYTES, accept_anchor, address, choose_anchor, derive, open_anchor, pc_qr_text,
+    read_pc_offer, seal_anchor, seal_with_nonce,
 };
 use super::tests::{DISPOSITIF, World, keys};
 
@@ -309,4 +309,71 @@ fn a_qr_value_has_one_spelling() {
             "dispositif {bad_d}"
         );
     }
+}
+
+#[test]
+fn the_pc_takes_the_longest_believed_head_and_skips_the_rest() {
+    let root = keys();
+    let mut w = World::new(&root);
+    let pc = keys();
+    w.act(
+        &root,
+        ChainAction::AddOwnWebDevice {
+            device: pc_card("root", &pc),
+        },
+    );
+    let admitted = w.chain.head();
+    // a later, believed head: the phone did something else after admitting the PC
+    w.act(&root, ChainAction::PublishForm { hash: [3; 32] });
+    let id = pc.id();
+    let p = pairing(&id, "root");
+    let early = seal_anchor(&S, &p, &admitted).unwrap();
+    let late = seal_anchor(&S, &p, &w.chain.head()).unwrap();
+    // a message of a stranger (another secret) and an anchor the chain does not hold
+    let stranger = seal_anchor(&[9; SECRET_BYTES], &p, &admitted).unwrap();
+    let phantom = seal_anchor(
+        &S,
+        &p,
+        &Head {
+            length: 2,
+            hash: [7; 32],
+        },
+    )
+    .unwrap();
+    let served = [phantom, stranger, early.clone(), late];
+    let got = choose_anchor(&S, &p, &w.entries, &served).unwrap();
+    assert_eq!(got, w.chain.head());
+    // order does not matter: the server picks it
+    let reversed: Vec<Vec<u8>> = served.iter().rev().cloned().collect();
+    assert_eq!(choose_anchor(&S, &p, &w.entries, &reversed).unwrap(), got);
+    // only unbelieved messages: the PC keeps nothing
+    assert_eq!(
+        choose_anchor(&S, &p, &w.entries, &served[..2]),
+        Err(VssError::Refused)
+    );
+    assert_eq!(
+        choose_anchor(&S, &p, &w.entries, &[]),
+        Err(VssError::Refused)
+    );
+}
+
+#[test]
+fn a_phone_signs_a_pc_card_as_type_12_and_nothing_else_does() {
+    use super::referent::chain_action;
+    use base64::Engine;
+    let root = keys();
+    let w = World::new(&root);
+    let pc = keys();
+    let card = |platform: u8| {
+        let bytes = super::referent::card_bytes(&DISPOSITIF, "root", &pc, platform);
+        serde_json::json!({
+            "kind": "add-own-web-device",
+            "card": base64::engine::general_purpose::STANDARD.encode(bytes),
+        })
+    };
+    let action = chain_action(&w.chain, &card(PLATFORM_WEB)).unwrap();
+    assert!(matches!(action, ChainAction::AddOwnWebDevice { .. }));
+    // the same request kind carrying a phone card is built, then refused by the chain's own rule
+    let phone = chain_action(&w.chain, &card(1)).unwrap();
+    w.refused(&root, phone);
 }
