@@ -22,6 +22,7 @@ import {
   stateLedgerKeys,
   STATE_LEDGER,
 } from '$lib/mls-client/stateLedgers';
+import { ACK_OWED_MAX_BYTES } from '$lib/mls-client/ackOwedLedger';
 import { keptFramesBytes } from '$lib/mls-client/keptKeyGroupFrames';
 
 /** Fingerprints kept per group. The busiest measured conversation held 2 073; this leaves 2.4x. */
@@ -56,7 +57,7 @@ const CBOR_STRING_HEADER_BYTES = 5;
  * THE MOST THEY MAY TAKE, NOT WHAT THEY ALWAYS GET: the key-group frames kept until handled
  * (`keptKeyGroupFrames.ts`) come out of it first - see {@link seenLedgersBudgetNow}.
  */
-const SEEN_LEDGERS_BYTE_BUDGET = APP_LEDGERS_BYTE_BUDGET - 64 * 1024;
+export const SEEN_LEDGERS_BYTE_BUDGET = APP_LEDGERS_BYTE_BUDGET - 64 * 1024 - ACK_OWED_MAX_BYTES;
 
 /**
  * What the seen ledgers may take NOW: {@link SEEN_LEDGERS_BYTE_BUDGET} less the key-group frames the

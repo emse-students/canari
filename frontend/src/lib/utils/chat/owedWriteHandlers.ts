@@ -66,6 +66,7 @@ import {
   OWED_ROLE_HISTORY_DELETE,
 } from '$lib/profile/roleHistoryDeleteOwed';
 import { deliverEventEdit, OWED_EVENT_EDIT } from '$lib/associations/eventEditWritesOwed';
+import { deliverEventCreate, OWED_EVENT_CREATE } from '$lib/associations/eventCreateWritesOwed';
 
 /** Owed kind of a salon edit; target is the edited message id. */
 export const OWED_SALON_EDIT = 'salon-edit';
@@ -283,6 +284,11 @@ const eventEdit: OwedHandler = async (entry: OwedWrite, userId: string) => {
   await deliverEventEdit(entry, userId);
 };
 
+const eventCreate: OwedHandler = async (entry: OwedWrite, userId: string) => {
+  assertSessionIs(userId);
+  await deliverEventCreate(entry, userId);
+};
+
 const reactionNotice: OwedHandler = async (entry: OwedWrite, userId: string) => {
   assertSessionIs(userId);
   await deliverReactionNotice(entry);
@@ -317,6 +323,7 @@ export function registerOwedWriteHandlers(): void {
   registerOwedHandler(OWED_EVENT_DELETE, eventDelete);
   registerOwedHandler(OWED_ROLE_HISTORY_DELETE, roleHistoryDelete);
   registerOwedHandler(OWED_EVENT_EDIT, eventEdit);
+  registerOwedHandler(OWED_EVENT_CREATE, eventCreate);
   registerOwedHandler(OWED_REACTION_NOTICE, reactionNotice);
   registerOwedHandler(OWED_COMMENT_LIKE, commentLike);
   registerOwedHandler(OWED_COMMENT_EDIT, commentEdit);
