@@ -32,7 +32,7 @@ Presence, the addressing capabilities and the admin census are on
 
 | Method | Path | Auth | Answer |
 | --- | --- | --- | --- |
-| GET | `/api/ws` | access token (cookie or `?token=`) | WebSocket upgrade |
+| GET | `/api/ws` | access token (cookie) or single-use `?ticket=` | WebSocket upgrade |
 | GET | `/api/mail/relay` | same token, or a `?ticket=` (`sock: mail`) | the mail relay; 404 unless `MAIL_RELAY_ENABLED` |
 | POST | `/api/presence` | access token | presence of the asked users the caller may see |
 | GET | `/api/presence?users=` | access token | legacy form of the same answer |
@@ -44,9 +44,9 @@ nginx runs `auth_request` before the HTTP routes; the gateway also verifies the 
 
 ### WebSocket authentication
 
-The token is read from the `canari_ws_token` cookie, else from `?token=` (a native socket cannot
-forward the WebView's cookies) by `choose_credential`. A client may send a single-use `?ticket=` instead, redeemed once in
-Redis ([socket-ticket](socket-ticket.md)). A missing or invalid token is a `401`.
+The token is read from the `canari_ws_token` cookie by `choose_credential`. A native socket (it cannot
+forward the WebView's cookies) sends a single-use `?ticket=` instead, redeemed once in
+Redis ([socket-ticket](socket-ticket.md)). A `?token=` is refused since 2026-12-31. A missing or invalid credential is a `401`.
 `decode_socket_claims` accepts two kinds:
 
 - an ACCESS token (ES256 under core-service's public key, or HS256 with `JWT_SECRET` only inside the rolling window, [access tokens](../access-token-keys.md); `type` claim absent or `access`): the member socket.

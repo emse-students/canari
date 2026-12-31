@@ -215,7 +215,11 @@ import {
   type UnackedReason,
 } from '$lib/mls-client/messagePipeline/unackedFrames';
 import { getToken, SessionEndedByDeviceRevocationError } from '$lib/stores/auth';
-import { mintSocketTicketFor, type SocketTicket } from '$lib/mls-client/socketTicket';
+import {
+  mintSocketTicketFor,
+  SocketTicketMintError,
+  type SocketTicket,
+} from '$lib/mls-client/socketTicket';
 import { productionDeliveryApi } from '$lib/mls-client/productionDeliveryApi';
 import {
   GatewayOpenAbandonedError,
@@ -1759,14 +1763,15 @@ export abstract class BaseMlsService implements IMlsService {
   ): Promise<void> {
     const deviceId = this.deviceId;
     // A ticket is bound to the device it was minted for: one that no longer fits (a rotation landed
-    // since) is dropped and the open uses the token, said once.
+    // since) opens NO socket (the token is never a substitute); the typed failure sends the caller's
+    // reconnect path back to a fresh mint under the new id.
     let usableTicket: string | undefined;
     if (ticket && ticket.deviceId === deviceId) {
       usableTicket = ticket.ticket;
     } else if (ticket) {
-      console.warn(
-        '[WS] socket ticket was minted for another device - opening with the query token'
-      );
+      // ONE LINE PER EVENT: this typed failure is accused by whoever receives it (the connect path's
+      // `Gateway connection failed`, the reopen's `FAILED - reported as a lost socket`).
+      return Promise.reject(new SocketTicketMintError('stale-device', 'WS'));
     }
     this.socketDeviceId = deviceId;
     const cleanups: Array<() => void> = [];
@@ -6988,8 +6993,12 @@ export abstract class BaseMlsService implements IMlsService {
     }
   }
 
-  async setGroupImage(groupId: string, mediaId: string | null): Promise<void> {
-    return this.delivery.setGroupImage(groupId, mediaId);
+  async setGroupImage(
+    groupId: string,
+    mediaId: string | null,
+    options?: { sealed?: boolean; frame?: string }
+  ): Promise<void> {
+    return this.delivery.setGroupImage(groupId, mediaId, options);
   }
 
   async deleteGroupOnServer(
@@ -12486,7 +12495,7 @@ export abstract class BaseMlsService implements IMlsService {
   async sendMessage(
     groupId: string,
     messageBytes: Uint8Array,
-    _messageId?: string,
+    messageId?: string,
     frameDelivery: FrameDelivery = DELIVERY.visible
   ): Promise<SentFrame> {
     // A FOLLOWER TAB NEVER EMITS (`refusesCommitsHere`, the fact that refuses its commits and its
@@ -12529,7 +12538,7 @@ export abstract class BaseMlsService implements IMlsService {
     const emit = () =>
       runAsEpochSend(
         groupId,
-        () => this.emitFrame(groupId, messageBytes, frameDelivery),
+        () => this.emitFrame(groupId, messageBytes, frameDelivery, messageId),
         this.catchUpPassage
       );
     let sent: SentFrame;
@@ -12606,7 +12615,8 @@ export abstract class BaseMlsService implements IMlsService {
   private async emitFrame(
     groupId: string,
     messageBytes: Uint8Array,
-    frameDelivery: FrameDelivery
+    frameDelivery: FrameDelivery,
+    messageId?: string
   ): Promise<SentFrame> {
     // THE WINDOW THE CATCH-UP GATE COUNTS ends here: it began as this frame passed the gate and
     // registered (`catchUpPassage`), and it closes at the counted advance. Only the burn and the
@@ -12649,7 +12659,12 @@ export abstract class BaseMlsService implements IMlsService {
     // on the phone - to buy a guarantee that is already held, so the trade is refused.
     scheduleOutboundMlsPersist();
     const proto = toBase64(encryptedBytes);
-    const receivedAt = await this.delivery.postApplicationMessage(groupId, proto, frameDelivery);
+    const receivedAt = await this.delivery.postApplicationMessage(
+      groupId,
+      proto,
+      frameDelivery,
+      messageId
+    );
     return { sealed: encryptedBytes, authorProof, receivedAt };
   }
   abstract processIncomingMessage(

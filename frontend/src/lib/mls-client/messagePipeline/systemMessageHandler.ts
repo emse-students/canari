@@ -132,6 +132,17 @@ import {
   withRestatedGroupName,
 } from '$lib/utils/chat/groupName';
 import {
+  applyGroupImageFrame,
+  boundedRestatedGroupImage,
+  GROUP_IMAGE_REFUSAL_TEXT,
+  GROUP_IMAGE_SKIP_TEXT,
+  restatementNeedsServerWord,
+  serverPictureStatementOf,
+  withRestatedGroupImage,
+  type ServerPictureStatement,
+} from '$lib/utils/chat/groupImage';
+import { rememberGroupImageRef } from '$lib/utils/chat/groupImageRefs.svelte';
+import {
   answerOutrankedStatement,
   backfillRenameAuthor,
   settleOwedAnswerByRead,
@@ -1644,13 +1655,34 @@ export async function handleSystemEvent(
   }
 
   if (event === 'groupImageChanged') {
-    const imageMediaId =
-      typeof data.imageMediaId === 'string' && data.imageMediaId ? data.imageMediaId : null;
-    conversations.set(convoKey, { ...convo, imageMediaId });
-    if (storage) await saveConversation(convoKey);
+    // THE PICTURE'S RULE IS THE NAME'S (`groupImage.ts`): dated by the server's acceptance of this
+    // frame, bounded by its signed `sentAt`, and applied only when newer than the picture held - a
+    // replay page read after a live frame no longer walks a picture back. A frame that carries an
+    // `image` names an ENCRYPTED picture, its key material inside this MLS content.
+    const outcome = applyGroupImageFrame(convo, data, deliveryMeta?.queuedCreatedAt, sentAt);
+    const where = `photo statement by ${senderNorm.slice(0, 8)}`;
+    if ('row' in outcome) {
+      conversations.set(convoKey, outcome.row);
+      if (outcome.row.imageMediaId && outcome.row.imageRef) {
+        rememberGroupImageRef(convoKey, outcome.row.imageMediaId, outcome.row.imageRef);
+      }
+      if (storage) await saveConversation(convoKey);
+      log(
+        `🖼️ Group photo changed by ${senderNorm} (media=${outcome.row.imageMediaId ?? 'null'}, ${outcome.row.imageRef ? 'sealed' : 'public'}, dated ${outcome.row.imageAt})`
+      );
+    } else if ('refused' in outcome) {
+      // Never applied: a picture nobody can date or open is not one to draw. The notice below is the
+      // fact that a member sent the frame, and stays.
+      console.error(
+        `[GROUP_IMAGE] REFUSED the ${where} in ${convoKey.slice(0, 8)}…: ${GROUP_IMAGE_REFUSAL_TEXT[outcome.refused]}`
+      );
+    } else {
+      log(
+        `[GROUP_IMAGE] ${where} in ${convoKey.slice(0, 8)}… not applied: ${GROUP_IMAGE_SKIP_TEXT[outcome.skipped]}`
+      );
+    }
     const text = await visibleNoticeContent('groupImageChanged', data, senderNorm);
     if (text) await writeNotice(text, messageId);
-    log(`🖼️ Group photo changed by ${senderNorm} (media=${imageMediaId ?? 'null'})`);
     return true;
   }
 
@@ -2350,6 +2382,53 @@ export async function handleSystemEvent(
           } else if (named) {
             log(
               `[GROUP_NAME] name ${senderNorm.slice(0, 8)}'s ${how} restates for ${convoKey.slice(0, 8)}… not taken: ${GROUP_NAME_SKIP_TEXT[named.skipped]}`
+            );
+          }
+        }
+      }
+      // THE GROUP'S DATED PICTURE rides the same two bundles as its name, bounded and taken by the same
+      // rule: a member admitted after the last picture frame was never sent it, and the server names
+      // no encrypted picture (`groupImage.ts`).
+      if ((joinPush || registerAnswer) && bundleState?.groupImage !== undefined) {
+        const how = joinPush ? 'join push' : 'register answer';
+        const restated = boundedRestatedGroupImage(
+          bundleState.groupImage,
+          deliveryMeta?.queuedCreatedAt
+        );
+        if ('refused' in restated) {
+          console.error(
+            `[GROUP_IMAGE] REFUSED the picture ${senderNorm.slice(0, 8)}'s ${how} restates for ${convoKey.slice(0, 8)}…: ${GROUP_IMAGE_REFUSAL_TEXT[restated.refused]}`
+          );
+        } else {
+          const held = conversations.get(convoKey);
+          let server: ServerPictureStatement | null = null;
+          let readable = true;
+          if (held && restatementNeedsServerWord(held, restated.kept)) {
+            const asked = await serverPictureStatementOf(mlsService, userId, convoKey);
+            if (asked === 'failed') {
+              // Nothing is taken on an unchecked word, and the register stays owed to be asked again.
+              stateTaken = false;
+              readable = false;
+            } else server = asked;
+          }
+          const taken =
+            held && readable ? withRestatedGroupImage(held, restated.kept, server) : null;
+          if (taken && 'row' in taken) {
+            conversations.set(convoKey, taken.row);
+            if (taken.row.imageMediaId && taken.row.imageRef) {
+              rememberGroupImageRef(convoKey, taken.row.imageMediaId, taken.row.imageRef);
+            }
+            await saveConversation?.(convoKey).catch((e: unknown) => {
+              log(
+                `[GROUP_IMAGE] picture of ${convoKey.slice(0, 8)}… taken from the ${how} but not persisted: ${String(e)}`
+              );
+            });
+            log(
+              `[GROUP_IMAGE] picture of ${convoKey.slice(0, 8)}… dated ${restated.kept.at} taken from ${senderNorm.slice(0, 8)}'s ${how}`
+            );
+          } else if (taken) {
+            log(
+              `[GROUP_IMAGE] picture ${senderNorm.slice(0, 8)}'s ${how} restates for ${convoKey.slice(0, 8)}… not taken: ${GROUP_IMAGE_SKIP_TEXT[taken.skipped]}`
             );
           }
         }

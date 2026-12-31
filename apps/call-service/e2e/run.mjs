@@ -165,6 +165,21 @@ const serviceGone = new Promise((_, reject) => {
 });
 serviceGone.catch(() => {});
 
+/**
+ * The run's stand-in for core-service's suspension question (`/api/internal/users/suspended-among`):
+ * nobody in this run is suspended. It gives the service the wiring production has, so its boot
+ * accuses nothing missing; the question itself is only ever asked on a catch-up.
+ */
+const CORE_SECRET = randomBytes(16).toString('hex');
+const coreStub = Bun.serve({
+  port: 0,
+  hostname: '127.0.0.1',
+  fetch(req) {
+    if (req.headers.get('x-internal-secret') !== CORE_SECRET) return new Response('no', { status: 401 });
+    return Response.json({ suspendedIds: [] });
+  },
+});
+
 /** Starts the service; `pageOrigin` is the one origin its socket upgrades may name. */
 function startService(pageOrigin) {
   const env = {
@@ -174,6 +189,8 @@ function startService(pageOrigin) {
     RUST_LOG: 'info',
     NO_COLOR: '1',
     JWT_SECRET,
+    CORE_SERVICE_URL: `http://127.0.0.1:${coreStub.port}`,
+    INTERNAL_SECRET: CORE_SECRET,
     // The run signs its members HS256, which only the rolling window still honours (access_token.rs).
     ACCESS_TOKEN_LEGACY_HS256_LOCAL_FOREVER: '1',
     CALL_ROOM_SECRET: ROOM_SECRET,
@@ -503,8 +520,8 @@ async function statesOf(ask, users) {
 function joinAsExtra(port, origin, roomId, groupId, mode, seats) {
   const user = `e2e-extra-${randomUUID()}`;
   const token = hs256({ sub: user, exp: exp() }, JWT_SECRET);
-  const ws = new WebSocket(`ws://127.0.0.1:${port}/ws?token=${encodeURIComponent(token)}`, {
-    headers: { Origin: origin },
+  const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`, {
+    headers: { Origin: origin, Cookie: `canari_ws_token=${encodeURIComponent(token)}` },
   });
   return new Promise((resolve, reject) => {
     ws.onopen = () =>
@@ -814,6 +831,7 @@ async function main() {
       await closeChrome(side, { live, keep: KEEP, log: say });
     service?.kill('SIGKILL');
     server.stop(true);
+    coreStub.stop(true);
     if (KEEP) {
       writeFileSync(join(OUT, 'call-service.log'), serviceLog.join('\n'));
       say(`kept: ${OUT}`);

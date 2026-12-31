@@ -25,6 +25,7 @@ vi.mock('$lib/utils/users/displayName', () => ({
 }));
 
 import GroupAvatar from './GroupAvatar.svelte';
+import { syncGroupImageRefs } from '$lib/utils/chat/groupImageRefs.svelte';
 import { birthdaysToday } from '$lib/birthdays/birthdaysToday.svelte';
 
 // The image is asked for when the avatar is near the screen; with no observer it is, at once.
@@ -43,6 +44,8 @@ async function render(props: Record<string, unknown>) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  // The rows were read into the key registry: a picture without a key is a public one.
+  syncGroupImageRefs([]);
   faceIds.mockReturnValue(['ann', 'bob']);
   api.fetchBirthdaysToday.mockResolvedValue({ date: '2026-11-08', userIds: [] });
 });

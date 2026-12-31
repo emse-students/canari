@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { SealedGroupPicture } from '$lib/utils/chat/groupActions';
   import { fromAction } from 'svelte/attachments';
   import EmojiText from '$lib/components/shared/EmojiText.svelte';
   import {
@@ -72,7 +73,7 @@
     /** Callback to rename the group. */
     onGroupRename?: (name: string) => void;
     /** Callback to set the group avatar (uploaded media-service id). */
-    onGroupSetImage?: (mediaId: string) => void;
+    onGroupSetImage?: (picture: SealedGroupPicture) => void;
     /** Callback to delete the group conversation. */
     onGroupDelete?: () => void;
     /**

@@ -18,6 +18,7 @@ import { UninvitedEntry } from '../entities/uninvited-entry.entity';
 import { GroupLastMessage } from '../entities/group-last-message.entity';
 import { takeSeatLock } from './seat-eviction';
 import { recordGroupDeletions } from './group-endings';
+import { releaseSealedImage } from './group-avatar-media';
 
 /** How many Redis keys one `DEL` carries, so a large reap never spreads one huge argument list. */
 const REDIS_DEL_CHUNK = 500;
@@ -254,10 +255,11 @@ export async function tombstoneGroups(
 ): Promise<GroupOwnedRowCounts> {
   if (groupIds.length === 0) return noRowsRemoved();
 
-  const counts = await manager.transaction((tx) =>
+  const { counts, sealedImages } = await manager.transaction((tx) =>
     tombstoneInTransaction(tx, groupIds, releaseDistributionScope)
   );
   await deleteGroupRedisKeys(redis, groupIds);
+  await releaseEndedSealedImages(sealedImages);
   return counts;
 }
 
@@ -290,11 +292,13 @@ export async function tombstoneGroupsIf(
       await takeSeatLock(tx, groupId);
       if (await confirm(tx, groupId)) ended.push(groupId);
     }
-    if (ended.length === 0) return { counts: noRowsRemoved(), ended };
-    return { counts: await tombstoneInTransaction(tx, ended, false), ended };
+    if (ended.length === 0) return { counts: noRowsRemoved(), ended, sealedImages: [] as string[] };
+    const done = await tombstoneInTransaction(tx, ended, false);
+    return { counts: done.counts, ended, sealedImages: done.sealedImages };
   });
   if (result.ended.length > 0) await deleteGroupRedisKeys(redis, result.ended);
-  return result;
+  await releaseEndedSealedImages(result.sealedImages);
+  return { counts: result.counts, ended: result.ended };
 }
 
 /** The SQL half of a tombstone, inside the caller's transaction `tx`. */
@@ -302,7 +306,17 @@ async function tombstoneInTransaction(
   tx: EntityManager,
   groupIds: string[],
   releaseDistributionScope: boolean
-): Promise<GroupOwnedRowCounts> {
+): Promise<{ counts: GroupOwnedRowCounts; sealedImages: string[] }> {
+  // The ENCRYPTED pictures of the ended groups, read before the column is dropped: they are private
+  // objects no public delete queue applies to, so each is released to the idle clock afterwards.
+  const sealedRows: Array<{ imageMediaId?: unknown }> =
+    (await tx.query(
+      'SELECT "imageMediaId" FROM "dm_groups" WHERE "id" = ANY($1) AND "imageSealed" = true',
+      [groupIds]
+    )) ?? [];
+  const sealedImages = sealedRows
+    .map((r) => r.imageMediaId)
+    .filter((id): id is string => typeof id === 'string' && id.length > 0);
   await tx.getRepository(Group).update(
     { id: In(groupIds) },
     {
@@ -310,6 +324,7 @@ async function tombstoneInTransaction(
       // The avatar is cited by nothing once its group ends: dropping the column is what lets the
       // daily reclaim (social-service) find the stored image and delete it (owner, 2026-12-09).
       imageMediaId: null,
+      imageSealed: false,
       ...(releaseDistributionScope
         ? { distributionWorkspaceId: null, distributionChannelId: null }
         : {}),
@@ -318,7 +333,15 @@ async function tombstoneInTransaction(
   // The endings feed is written BEFORE the roster goes: it is where "who was a member" is read from.
   await recordGroupDeletions(tx, groupIds);
   // SOFT, always: the tombstone stays, so the per-user dismissal markers stay with it.
-  return deleteGroupOwnedRows(tx, groupIds, { groupRowSurvives: true });
+  return {
+    counts: await deleteGroupOwnedRows(tx, groupIds, { groupRowSurvives: true }),
+    sealedImages,
+  };
+}
+
+/** Releases the sealed pictures of groups that just ended, once the transaction has committed. */
+async function releaseEndedSealedImages(ids: string[]): Promise<void> {
+  for (const id of ids) await releaseSealedImage(id, null);
 }
 
 /**

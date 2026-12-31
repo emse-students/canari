@@ -3293,21 +3293,31 @@ export class CallService {
             };
           });
 
-    // A single-use ticket INSTEAD of the access token in the URL (docs/wiki/services/socket-ticket.md):
-    // the mint success sends the ticket, a failed mint (one WARN from the mint) the query token as
-    // before, and no token at all leaves the canari_ws_token cookie (same-origin web) to authenticate.
-    // Never a retry with the token after the server refuses a ticket.
+    // A single-use ticket in the URL (docs/wiki/services/socket-ticket.md); no token at all leaves the
+    // canari_ws_token cookie (same-origin web) to authenticate. A FAILED MINT opens no socket: it is
+    // thrown (typed, one ERROR from the mint) to the caller's own retry, and the access token is never
+    // put in the URL. Never a retry with the token after the server refuses a ticket.
     let query = '';
+    let token: string | undefined;
     try {
       // Bounded by the attempt's deadline too: a deadline that fires here skips the mint entirely.
-      const token = await withinDeadline(Promise.resolve(getToken()), expired);
-      const ticket =
-        token && !attemptExpired
-          ? await withinDeadline(mintCallSocketTicket(token, fetch, attemptTimeoutMs), expired)
-          : undefined;
-      query = callSocketQuery(ticket, token);
+      token = await withinDeadline(Promise.resolve(getToken()), expired);
     } catch {
       appendLog('[Call] signalling WS: no in-memory token, relying on canari_ws_token cookie');
+    }
+    if (token && !attemptExpired) {
+      let ticket: string | undefined;
+      try {
+        ticket = await withinDeadline(
+          mintCallSocketTicket(token, fetch, attemptTimeoutMs),
+          expired
+        );
+      } catch (e) {
+        window.clearTimeout(attemptTimer);
+        appendLog('[Call] signalling WS not opened - the socket ticket could not be minted');
+        throw e;
+      }
+      query = callSocketQuery(ticket);
     }
     // The call may have ended during that await (a hangup, a resume racing one, or the ended
     // summary - where the room id still matches): opening a socket now would seat a device in a
@@ -3320,7 +3330,7 @@ export class CallService {
     }
 
     // A deadline that passed while the credential was being prepared fails the attempt HERE: a socket
-    // built now would carry the access token in a URL that can no longer be used.
+    // built now would carry a ticket in a URL that can no longer be used.
     if (attemptExpired) {
       window.clearTimeout(attemptTimer);
       appendLog('[Call] signalling WS not opened - the resume attempt deadline passed first');
@@ -3329,7 +3339,7 @@ export class CallService {
 
     const wsUrl = `${wsBase}/api/call${query}`;
     appendLog(
-      `[Call] connecting signalling WebSocket${query.startsWith('?ticket=') ? ' (ticket in query)' : query ? ' (token in query)' : ' (cookie auth)'}`
+      `[Call] connecting signalling WebSocket${query ? ' (ticket in query)' : ' (cookie auth)'}`
     );
 
     return new Promise<void>((resolve, reject) => {

@@ -230,6 +230,7 @@ preselection, never a destination by itself.
   the Swift handler stays only as the registered command's answer and is unreachable). A sign-out
   erase bumps a generation: a statement queued before it is dropped (logged), and an in-flight one
   does not mark its set as stated. The prefetch queues a media id once while it is pending.
+  An ENCRYPTED group picture (2026-12-30, [sealed group pictures](../protocols/sealed-group-pictures.md)) is never served, so the prefetch cannot fetch it: the page decrypts it and hands the bytes over first (`cache_group_picture`, `cacheSealedGroupPictures`, `GroupPictures.store`), into the file a fetched picture lands in, then states the group to media id map.
 - **A salon never publishes a conversation shortcut** (2026-11-01), though its notification takes
   the group shape since then: the cap above is shared, a busy salon posting one per message would
   evict the DMs' shortcuts and these suggestions, and the sheet offers conversations, not salons.

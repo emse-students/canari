@@ -11,6 +11,7 @@ Built ([re-upload](../services/media-retention.md#re-upload-after-a-retention-pu
 Runbook: [Switching on the reconciler and the classification pass](../runbooks/media-reclaim-switch-on.md). `MEDIA_ORPHAN_RECLAIM_APPLY` and `MEDIA_CLASSIFY_APPLY` are unblocked. One item still gates ONLY `MEDIA_DELETE_OUTBOX_APPLY` and `MEDIA_RECLAIM_APPLY`:
 
 - (c) `setGroupImage` is built (2026-12-29): a citation pin BEFORE the write, reaped from the group rows ([protocol](../services/media-reclaim-and-erasure.md#reclaiming-public-images-and-vault-documents-deletes-are-reliable)); its dev reading is the outbox drain read below.
+  From 2026-12-30 a NEW group picture is sealed ([protocol](../protocols/sealed-group-pictures.md)): no public pin, class `archive` kept before the row is written, released to `ephemeral` on replace, removal and tombstone; the pin path above remains for pictures older clients set. Read on dev: a picture set, replaced and removed leaves its object `ephemeral` and swept by the pass.
 - **(e) Per-table scan cost**: the generic reference scan casts every non-`bytea` column to text and runs one query per table (sequential scan, unmeasured, can run minutes). Measure on production's first dry run (the pass logs per-table timings) or scan once per batch.
 
 Documented residual of (g): the reconciler registers an object no entry names as ownerless, unclassified and private; an account erasure cannot reach it, only the idle sweep once a class is decided.

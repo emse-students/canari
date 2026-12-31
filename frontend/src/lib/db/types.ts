@@ -1,4 +1,5 @@
 import type { NameSync } from '$lib/utils/chat/groupName';
+import type { GroupImageRef } from '$lib/utils/chat/groupImage';
 // ---------------------------------------------------------------------------
 // Shared types and the IStorage interface for Canari's local message store.
 // ---------------------------------------------------------------------------
@@ -99,6 +100,10 @@ export interface ConversationMeta {
    * so group photos appeared seconds after people's (which need no id). `null` = no photo.
    */
   imageMediaId?: string | null;
+  /** `Conversation.imageRef`: the key material of an encrypted group picture. Absent: none or public. */
+  imageRef?: GroupImageRef;
+  /** `Conversation.imageAt`: the server time of the statement that set the picture. Absent: undated. */
+  imageAt?: number;
   /**
    * This account's seat in the group is an invitation-link ask no member has answered yet, as the
    * server's conversation list last said (`deviceMembership.awaitingAdmission`). A NEVER-ADMITTED

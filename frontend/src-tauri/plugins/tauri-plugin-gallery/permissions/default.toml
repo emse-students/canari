@@ -17,4 +17,5 @@ permissions = [
   "allow-clear-share-targets",
   "allow-clear-conversation-shortcuts",
   "allow-publish-group-pictures",
+  "allow-cache-group-picture",
 ]

@@ -78,7 +78,17 @@ const DEVICE_CONTEXT_KEYS: [&str; 3] = ["userId", "deviceId", "locale"];
 )]
 const REMOVED_STEMS: [&str; 3] = ["group_names", "channel_names", "seen_posts"];
 
-/// Removes from `dir` every entry a [`REMOVED_STEMS`] stem covers.
+/// The prefixes of `backup_exclusion::OURS_PREFIXES` a sign-out removes: the decrypted copy of an
+/// encrypted group picture (`sealedgroup_<id>.jpg`, Android `filesDir`), the account's own picture in
+/// clear. The public
+/// icon caches (`avatar_`, `assologo_`) are kept. Held equal to the table by the test that walks it.
+#[cfg_attr(
+    not(any(target_os = "android", target_os = "ios", test)),
+    allow(dead_code)
+)]
+const REMOVED_PREFIXES: [&str; 1] = ["sealedgroup_"];
+
+/// Removes from `dir` every entry a [`REMOVED_STEMS`] stem or a [`REMOVED_PREFIXES`] prefix covers.
 #[cfg_attr(
     not(any(target_os = "android", target_os = "ios", test)),
     allow(dead_code)
@@ -100,11 +110,31 @@ fn remove_declared_removed_names(dir: &std::path::Path, removed: &mut usize, fai
                 || name
                     .strip_prefix(s)
                     .is_some_and(|rest| rest.starts_with('.'))
-        });
+        }) || REMOVED_PREFIXES.iter().any(|p| name.starts_with(p));
         if covered && !name.ends_with(".lock") {
             crate::commands::storage::remove_entry(&entry.path(), removed, failures);
         }
     }
+}
+
+/// Android only: the decrypted group pictures are written by Kotlin into `Context.filesDir`, which is
+/// `<data dir>/files` - NOT the data directory Tauri calls `app_data_dir()` (`Context.dataDir`,
+/// `MlsContextLoader.tauriDataDir`). The removal above never reaches them, so this one does.
+#[cfg_attr(not(any(target_os = "android", test)), allow(dead_code))]
+fn remove_declared_removed_names_in_files_dir(
+    data_dir: &std::path::Path,
+    removed: &mut usize,
+    failures: &mut usize,
+) {
+    let files_dir = data_dir.join("files");
+    if !files_dir.is_dir() {
+        log::debug!(
+            "[PushEnd] no files directory under the data directory, nothing to strip there"
+        );
+        return;
+    }
+    log::debug!("[PushEnd] stripping the Android files directory");
+    remove_declared_removed_names(&files_dir, removed, failures);
 }
 
 /// Writes both marks and strips this account's push material from `data_dir` (and from
@@ -193,6 +223,8 @@ fn end_push_registration_files_then(
         };
         remove_declared_removed_names(dir, &mut removed, &mut failures);
     }
+    #[cfg(target_os = "android")]
+    remove_declared_removed_names_in_files_dir(data_dir, &mut removed, &mut failures);
     if let Some(dir) = extension_dir {
         // The extension's secret. NOT its context: the strip above made that copy the stripped
         // file, inside the context lock - removing it here, after the lock, deleted the copy of a
@@ -622,9 +654,10 @@ fn completed(done: bool) -> &'static str {
 mod tests {
     use super::{
         clear_signed_out_mark, end_push_registration_files, end_push_registration_files_then,
-        notification_erase_owed_in, settle_notification_erase_in, sign_out_cause_label,
-        DELETION_OWED_FILE, FCM_TOKEN_FILE, NOTIFICATION_ERASE_OWED_FILE, REMOVED_STEMS,
-        SIGNED_OUT_FILE, VOIP_TOKEN_FILE,
+        notification_erase_owed_in, remove_declared_removed_names_in_files_dir,
+        settle_notification_erase_in, sign_out_cause_label, DELETION_OWED_FILE, FCM_TOKEN_FILE,
+        NOTIFICATION_ERASE_OWED_FILE, REMOVED_PREFIXES, REMOVED_STEMS, SIGNED_OUT_FILE,
+        VOIP_TOKEN_FILE,
     };
 
     /// A known cause prints as itself; anything else prints `unknown`, never the caller's text.
@@ -782,6 +815,35 @@ mod tests {
         let mut coded = REMOVED_STEMS.to_vec();
         coded.sort_unstable();
         assert_eq!(declared, coded);
+        // And the prefixes it removes ARE the table's `Removed` ones: a decrypted group picture
+        // never survives a sign-out, an icon cache always does.
+        let declared_prefixes: Vec<&str> = OURS_PREFIXES
+            .iter()
+            .filter(|(_, _, at)| *at == AtSignOut::Removed)
+            .map(|(p, _, _)| *p)
+            .collect();
+        assert_eq!(declared_prefixes, REMOVED_PREFIXES.to_vec());
+    }
+
+    /// The decrypted group pictures live in `<data dir>/files` on Android (Kotlin's `filesDir`): the
+    /// sign-out strips THAT directory too, and only the account's pictures in clear - the public icon
+    /// caches stay.
+    #[test]
+    fn a_sign_out_strips_the_decrypted_group_pictures_of_the_android_files_dir() {
+        let data = dir("files-dir");
+        let files = data.join("files");
+        std::fs::create_dir_all(&files).unwrap();
+        std::fs::write(files.join("sealedgroup_abc.jpg"), b"x").unwrap();
+        std::fs::write(files.join("avatar_u1.jpg"), b"x").unwrap();
+        let (mut removed, mut failures) = (0usize, 0usize);
+        remove_declared_removed_names_in_files_dir(&data, &mut removed, &mut failures);
+        assert_eq!((removed, failures), (1, 0));
+        assert!(!files.join("sealedgroup_abc.jpg").exists());
+        assert!(files.join("avatar_u1.jpg").exists());
+        // No files directory (desktop, a fresh install) is nothing to do, not a failure.
+        let bare = dir("files-dir-bare");
+        remove_declared_removed_names_in_files_dir(&bare, &mut removed, &mut failures);
+        assert_eq!(failures, 0);
     }
 
     /// A sign-in landing once the strip has released the context lock keeps the extension's copy

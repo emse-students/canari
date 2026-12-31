@@ -95,6 +95,7 @@ object survives and a failed delete is retried.
   that tombstoned first makes the pin refuse, a pin first makes the reservation refuse. Nothing is healed after
   the fact (the old cite, write, cite again, revert is gone). A release answering "not held" means the reaper
   took the pin, so the write is taken back (403).
+- **Sealed group pictures** (2026-12-30, [protocol](../protocols/sealed-group-pictures.md)). A sealed picture is never public: no public pin, no public queue. The setter keeps the object in class `archive` (`internal/retention-class`) BEFORE the row is written; a replaced or removed picture, and a group tombstone (after its commit), release it to `ephemeral`. The ids stay the reclaim's currency, the server never needs the key.
 - **Abandoned pins: bounded writer, margin, revert as the backstop.** A request that dies between pin and
   release leaves a pin. The writer's lifetime is bounded by construction (`group-avatar-media.ts`): BEGIN and
   the pin call fall inside a 10 s start budget (checked inside the write's transaction with `performance.now()`,

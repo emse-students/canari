@@ -1785,9 +1785,32 @@ export async function discoverMissingGroups(params: {
     if (!g.isGroup) continue;
     const convo = conversations.get(g.groupId);
     if (!convo) continue;
+    // A PICTURE A FRAME STATED IS NOT THE LIST'S TO OVERWRITE, except by a NEWER one. The server
+    // names no encrypted picture, so its list says null for a group whose members hold one, and the
+    // row it still holds between a frame and its PATCH is the OLDER public picture: either would erase
+    // the frame's picture, which then never comes back (the frame is its only carrier). So a row a
+    // frame dated (or sealed) yields only to a public picture the list DATES later than its own
+    // statement - an older client's set, which the device missed. Undated rows follow the list, as
+    // they always did (`groupImage.ts`).
     const nextImage = g.imageMediaId ?? null;
+    if (convo.imageAt !== undefined || convo.imageRef) {
+      const listAt = typeof g.imageAt === 'number' ? g.imageAt : null;
+      const newer = listAt !== null && listAt > (convo.imageAt ?? 0);
+      if (nextImage === null || !newer) {
+        if (nextImage !== null && (convo.imageMediaId ?? null) !== nextImage) {
+          log(
+            `[DISCOVERY] the list names a public picture of "${g.groupId.slice(0, 8)}" that is not newer than the dated one this device holds: kept`
+          );
+        }
+        continue;
+      }
+      log(
+        `[DISCOVERY] the list dates a public picture of "${g.groupId.slice(0, 8)}" after the one this device holds: replaced`
+      );
+    }
     if ((convo.imageMediaId ?? null) !== nextImage) {
-      conversations.set(g.groupId, { ...convo, imageMediaId: nextImage });
+      const { imageRef: _sealed, imageAt: _at, ...rest } = convo;
+      conversations.set(g.groupId, { ...rest, imageMediaId: nextImage });
       // Persisted, so the next start draws it from the local row rather than waiting for this list.
       if (saveConversation) {
         await saveConversation(g.groupId).catch((e) =>

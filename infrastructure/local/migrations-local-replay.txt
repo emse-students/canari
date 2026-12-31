@@ -77,6 +77,7 @@ replay apps/chat-delivery-service/src/migrations/243_key_package_composed_titles
 skip apps/chat-delivery-service/src/migrations/244_drop_queued_message_content.sql ALTER TABLE queued_message is not schema-only
 skip apps/chat-delivery-service/src/migrations/245_drop_push_token_wake_capable.sql ALTER TABLE push_token is not schema-only
 skip apps/chat-delivery-service/src/migrations/247_drop_queued_message_recipient_device_index.sql DO $$ is not schema-only
+replay apps/chat-delivery-service/src/migrations/249_dm_groups_image_sealed.sql SET timeout, ADD COLUMN IF NOT EXISTS
 replay apps/core-service/src/migrations/001_user_notes.sql ADD COLUMN IF NOT EXISTS
 replay apps/core-service/src/migrations/002_user_notes_encrypted.sql ADD COLUMN IF NOT EXISTS
 skip apps/core-service/src/migrations/003_auth_sessions.sql a function body names DELETE, not schema-only
