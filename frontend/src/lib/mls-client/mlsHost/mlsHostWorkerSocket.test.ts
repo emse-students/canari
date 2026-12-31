@@ -932,8 +932,10 @@ describe('presence push over the ports (the worker has the socket, the tabs have
     const workerSink = bridge.sink();
     const hello = () =>
       workerSink.attach({
-        send: (f) => {
+        // Async like a real socket write: the interleaving test needs a send that yields.
+        send: async (f) => {
           if (!accept) return false;
+          await Promise.resolve();
           socketSent.push(f);
           return true;
         },
@@ -1025,6 +1027,34 @@ describe('presence push over the ports (the worker has the socket, the tabs have
     expect(frames.map((f) => f.users.length)).toEqual([80, 80, 10]);
     expect(frames[0].add).toBeUndefined();
     expect(frames[1].add).toBe(true);
+  });
+
+  it('two tabs sending long watches at once never interleave their replace/add sequences', async () => {
+    const { connection, attach, hello, socketSent } = await rig();
+    const second = await attach(TAB_B, 'tab-2');
+    hello();
+    const ids = Array.from({ length: 170 }, (_, i) => `u${i}`);
+    actAs(TAB, () => connection.sendPresence(watch(ids)));
+    actAs(TAB_B, () => second.sendPresence(watch(['c'])));
+    for (let i = 0; i < 12; i++) await settle();
+    // A replace (no add) starts a run, its adds follow it directly: the run of the first tab is
+    // [replace, add, add] and only then the second's [replace, add, add] of the union.
+    const adds = socketSent.map((f) => JSON.parse(f).add === true);
+    expect(adds.slice(0, 3)).toEqual([false, true, true]);
+    expect(adds.slice(3)).toEqual([false, true, true]);
+  });
+
+  it('a worker proved gone detaches the tab store at once, and a later listener is not told push is on', async () => {
+    const { connection, hello } = await rig();
+    const page = pageSink();
+    bindHostPresence(connection, () => page.sink);
+    hello();
+    for (let i = 0; i < 3; i++) await settle();
+    (connection as unknown as { workerGone(): void }).workerGone();
+    expect(page.told).toEqual(['attach', 'detach:the worker is gone']);
+    const late = pageSink();
+    bindHostPresence(connection, () => late.sink);
+    expect(late.told).toEqual([]);
   });
 
   it('a socket that refuses the watch detaches every tab, with the reason', async () => {

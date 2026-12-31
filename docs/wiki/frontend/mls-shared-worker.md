@@ -463,7 +463,7 @@ Each is a draft pull request of its own, adversarially reviewed as MLS code.
       **Plus** (the 23 page modules were 4a's, DONE: [4a](mls-shared-worker-service-environment.md)) the tabs
       APPLYING the effects the worker reports; `connect` with a mirrored fence and the
       token; the reconnect owner and the registrations as worker events; the typed-error allowlist (gate
-      5); the tab installing `portSignalTransport` at each attach; the flush at "every tab hidden"; and the
+      5); the tab installing `portSignalTransport` at each attach; each tab calling `bindHostPresence(connection)` at attach (the worker side of presence push is built, [chat-gateway-presence](../services/chat-gateway-presence.md)), with the browser reading of presence push through the worker once the switch is on (a web tab shows a change without waiting for the 10 s poll); the flush at "every tab hidden"; and the
       `hello` or call that makes a worker out of the race re-elect (a call from a single tab is the
       event, already handled); and the persister in the worker (open gate: none exists there, so every
       close accuses).

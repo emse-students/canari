@@ -315,6 +315,8 @@ export class MlsHostConnection {
       `[MLS-HOST] the worker is gone (alive lock granted); ${this.pending.size} call(s) open`
     );
     this.settleAll({ ok: false, refusal: 'worker-gone', detail: 'the worker died; may have run' });
+    // The worker's socket died with it: push is over, and the stores must poll again at once.
+    if (this.presenceAttached) this.deliverPresence({ t: 'detach', reason: 'the worker is gone' });
     this.deps.onWorkerGone?.();
   }
 

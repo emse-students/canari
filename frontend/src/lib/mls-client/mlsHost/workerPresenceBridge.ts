@@ -25,6 +25,8 @@ export class PresenceBridge {
   /** The gateway socket that said it pushes, or `null` (no hello yet, or it went). */
   private socket: { send(frame: string): boolean | Promise<boolean> } | null = null;
   private readonly watches = new Map<TabKey, Set<string>>();
+  /** The send in progress (or the last one): a new one starts behind it. */
+  private sending: Promise<boolean> = Promise.resolve(true);
 
   constructor(private readonly deps: PresenceBridgeDeps) {}
 
@@ -79,7 +81,10 @@ export class PresenceBridge {
     for (const id of users) mine.add(id);
     this.watches.set(tab, mine);
     this.deps.log(`[MLS-HOST] a tab watches ${mine.size} user(s), add=${parsed.add === true}`);
-    return this.sendUnion();
+    // ONE SEND AT A TIME: two tabs' chunked replace/add sequences must never interleave on the socket.
+    const run = this.sending.then(() => this.sendUnion());
+    this.sending = run.catch(() => false);
+    return run;
   }
 
   /** A tab left: its ids drop out of the union, which the socket is told at the next watch. */
