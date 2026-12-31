@@ -365,7 +365,6 @@ where
                     }
                 }
                 Err(e) => {
-                    log::debug!("[MAIL-SOCKET] read failed: {:?}", e.kind());
                     break MailSocketEnd::ReadFailed {
                         detail: e.to_string(),
                         kind: format!("{:?}", e.kind()),
@@ -375,7 +374,6 @@ where
             order = orders.recv() => match order {
                 Some(Order::Write(bytes)) => {
                     if let Err(e) = tx.write_all(&bytes).await {
-                        log::debug!("[MAIL-SOCKET] write failed: {:?}", e.kind());
                         break MailSocketEnd::WriteFailed {
                             detail: e.to_string(),
                             kind: format!("{:?}", e.kind()),

@@ -34,6 +34,7 @@
     EXPOSURE_MAX_SAMPLES,
     EXPOSURE_SAMPLE_STRIDE,
     exposureSettled,
+    noteBlackRun,
     paintBlurredBackdrop,
     readBackdropSample,
   } from '$lib/reels/reelBackdropPaint';
@@ -135,11 +136,19 @@
       }
       if (!done) {
         if (lastRead === 'black') {
-          // Presented frames, read OPAQUE and black: the video itself is dark here. The dark
-          // backdrop is the right one, nothing is wrong (a nothing-read, alpha 0, is the warning).
-          console.debug(
-            `[reel-backdrop] ${BLANK_READS} reads of a black picture: the backdrop stays dark`
-          );
+          // Presented frames, read OPAQUE and black: a dark video, OR a surface-backed decode the
+          // canvas cannot read (an Android WebView quirk) - nothing here tells them apart, so the
+          // first run of the session is a warning and the rest are counted.
+          const runs = noteBlackRun();
+          if (runs === 1) {
+            console.warn(
+              `[reel-backdrop] ${BLANK_READS} opaque-black reads: a dark video or a surface-backed decode the canvas cannot read; the backdrop stays dark`
+            );
+          } else {
+            console.debug(
+              `[reel-backdrop] ${BLANK_READS} opaque-black reads (run ${runs} of the session): the backdrop stays dark`
+            );
+          }
         } else {
           console.warn(`[reel-backdrop] ${BLANK_READS} blank reads: the backdrop stays dark`);
         }

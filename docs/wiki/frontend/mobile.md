@@ -6952,9 +6952,11 @@ Six lines read against `main`. Fixed or made to say more: items 1, 2, 4, 5. Expl
    so none was silent. The rejection now accuses only when the context is still the live one AND the
    video still plays through it; otherwise it is one debug line. A video that does play keeps its route.
 2. **`[reel-backdrop] N blank reads`** (`ReelBackdrop.svelte`). A genuinely dark video (a fade-in, a night
-   shot) reads as all-black on presented frames and the dark backdrop is the right answer. The read now
-   tells OPAQUE black (`black`, a picture was read: debug) from alpha 0 (`blank`, the engine handed over
-   nothing: still the warning). Both are retried on the same five presented frames as before.
+   shot) reads as all-black on presented frames, but so can a surface-backed decode the canvas cannot read
+   (an Android WebView quirk), and nothing tells them apart. The read now tells OPAQUE black (`black`) from
+   alpha 0 (`blank`, nothing read: the `blank reads` warning). Both are retried on the same five presented
+   frames. A `black` run is warned ONCE per session ("5 opaque-black reads: a dark video or a
+   surface-backed decode ..."), later runs are debug lines with the running count.
 3. **`[DEVICE_NOTICE] a key of this account this device never kept ... (first-sight | pinned)`**: expected,
    not a defect. It is the 2026-12-24 own-device record ([own-device fingerprints](../protocols/own-device-fingerprints.md))
    doing its job: a key of the owner's own account that the baselined local record does not hold alerts
@@ -6968,7 +6970,8 @@ Six lines read against `main`. Fixed or made to say more: items 1, 2, 4, 5. Expl
    `commands/mail_socket.rs`). The detail is the OS error's prose, redacted by the stored log. The native
    end now also carries `kind`, the `io::ErrorKind` class (`TimedOut` is the keepalive's verdict on a dead
    path, `ConnectionReset` a peer that dropped), and the line reads `ended: read_failed (TimedOut)`. A
-   build older than this one sends no `kind` and says so.
+   build older than this one sends no `kind` and says so: ONLY NEW NATIVE BUILDS name the OS error, older
+   builds still log the redacted line.
 5. **`[STUCK_READ] condemned GET ... after 157 ms`** (`utils/trackedFetchCore.ts`). By the 2026-12-26
    decision ([weak network, 14](offline-and-weak-network.md)) the proof is a later request's head, with no
    timer and no age floor, and the page itself names this cost: a heavy GET ahead of faster neighbours is

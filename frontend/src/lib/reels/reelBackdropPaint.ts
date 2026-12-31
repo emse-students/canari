@@ -43,6 +43,22 @@ export function isBlankSample(data: ArrayLike<number>): boolean {
   return true;
 }
 
+let blackRuns = 0;
+
+/**
+ * Counts one finished run of opaque-black reads this session and returns the running count: the
+ * caller says the FIRST at warn (a dark video, or a surface-backed decode the canvas cannot read)
+ * and the rest at debug with this count.
+ */
+export function noteBlackRun(): number {
+  return ++blackRuns;
+}
+
+/** Forgets the session's count, for a test. */
+export function resetBlackRunsForTest(): void {
+  blackRuns = 0;
+}
+
 /** Whether every pixel of a read is opaque (alpha 255): the engine handed over a picture, not nothing. */
 export function isOpaqueSample(data: ArrayLike<number>): boolean {
   for (let i = 3; i < data.length; i += 4) {
