@@ -88,7 +88,7 @@ function positiveNumber(v: unknown): v is number {
 }
 
 /** Reads the `image` object of a frame: all of it valid, or nothing. */
-export function readGroupImageRef(raw: unknown): GroupImageRef | null {
+function readGroupImageRef(raw: unknown): GroupImageRef | null {
   if (!raw || typeof raw !== 'object') return null;
   const r = raw as Record<string, unknown>;
   if (typeof r.key !== 'string' || !KEY_HEX.test(r.key)) return null;
