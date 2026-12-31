@@ -47,6 +47,11 @@ export function countJsonLeaves(value: unknown, stopAfter = Number.POSITIVE_INFI
   return leaves;
 }
 
+/** True when `value`, sent as a JSON body, stays within {@link JSON_BODY_LEAF_BUDGET}. */
+export function fitsLeafBudget(value: unknown): boolean {
+  return countJsonLeaves(value, JSON_BODY_LEAF_BUDGET) <= JSON_BODY_LEAF_BUDGET;
+}
+
 /**
  * The one key of a PACKED body: `{ packedJson: "<the original body, stringified>" }` is a single leaf
  * however large the body is. The social and chat-delivery services unwrap it before any validation
