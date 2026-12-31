@@ -106,3 +106,11 @@ export async function assertCotisationStemFree(
     message: "This name would make the cotisation's tags coincide with another association's",
   });
 }
+
+/**
+ * The partial unique indexes of migration 271: one on `("associationId", "variantKey")` for a named
+ * membership tier, one on `("associationId")` for the base tier (a NULL key, which a unique index
+ * never compares). Their names are what `ProductsService.guardTierKeyRace` reads from a driver error.
+ */
+export const TIER_KEY_UNIQUE_INDEX = 'UQ_association_products_membership_tier_key';
+export const TIER_BASE_UNIQUE_INDEX = 'UQ_association_products_membership_base_tier';

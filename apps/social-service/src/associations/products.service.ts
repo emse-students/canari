@@ -115,6 +115,8 @@ import {
 import {
   assertCotisationStemFree,
   stemCollidesElsewhere,
+  TIER_BASE_UNIQUE_INDEX,
+  TIER_KEY_UNIQUE_INDEX,
   TIER_TAG_NAME_TAKEN,
 } from './cotisation-namespace';
 import {
@@ -1521,9 +1523,26 @@ export class ProductsService {
           `(provider=${paymentTarget.provider} delegated=${paymentTarget.delegated}) - it goes on sale by itself once they are`
       );
     }
+    // A typed-key create holds no tier lock, so two of them can both pass `assertVariantKeyFree`:
+    // the partial unique indexes of migration 271 refuse the second, answered as the same typed
+    // refusal the check gives (`guardTierKeyRace`).
+    return this.guardTierKeyRace(
+      dto.type === 'membership' ? (dto.variantKey ?? null) : undefined,
+      () => this.saveCreated(product, asso, associationId, dto.name, deriveVariantKey)
+    );
+  }
+
+  /** The save at the end of `create`: a derived-key tier, a gated product under the association lock, or a plain row. */
+  private async saveCreated(
+    product: AssociationProduct,
+    asso: Association,
+    associationId: string,
+    name: string,
+    deriveVariantKey: boolean
+  ) {
     if (deriveVariantKey && asso.cotisationMode) {
       return this.toSafeProduct(
-        await this.saveTierWithDerivedKey(product, asso.slug, asso.cotisationMode, dto.name)
+        await this.saveTierWithDerivedKey(product, asso.slug, asso.cotisationMode, name)
       );
     }
     if (product.membersOnly && (product.requiredTags ?? []).length === 0) {
@@ -1845,93 +1864,96 @@ export class ProductsService {
     // the tiers only after both, so none can derive the OLD tag and write it after the rename. It
     // takes no buyer lock, so it cannot deadlock against them. The product, the sibling links and
     // the tag names are all read INSIDE, after the lock.
-    return this.productRepo.manager.transaction(async (manager) => {
-      await lockAssociationTiers(manager, associationId);
-      if (turnsGateOn) {
-        await lockAndAssertMembersOnlyGateable(
-          manager,
-          associationId,
-          true,
-          nextTags ?? null,
-          this.logger,
-          'product'
-        );
-      }
-      this.logger.debug(`[COTISATION] tier retag holds association=${associationId.slice(0, 8)}`);
-      const current = await manager.findOne(AssociationProduct, {
-        where: { id: productId, associationId },
-      });
-      if (!current) throw new NotFoundException(associationRefusal('PRODUCT_NOT_FOUND'));
-      const retagging = await this.planTierRetag(current, dto.variantKey ?? null, manager);
-      await applyEdits(current, manager);
-      current.grantedTagName = retagging.newTagName;
-      current.tagExpiresAt = retagging.newExpiresAt;
-      // A sibling's `memberPriceTag` names this tier by its key: re-pointed in the same transaction,
-      // or the preferential price of a rise silently stops applying.
-      const linkedIds = (await manager.find(AssociationProduct, { where: { associationId } }))
-        .filter(
-          (p) =>
-            p.id !== current.id &&
-            p.memberPriceTag &&
-            linkedTierKey(p.memberPriceTag, retagging.slug, [retagging.oldVariantKey]) !== undefined
-        )
-        .map((p) => p.id);
-      const saved = await manager.save(AssociationProduct, current);
-      if (linkedIds.length > 0) {
-        await manager.update(
-          AssociationProduct,
-          { id: In(linkedIds) },
-          { memberPriceTag: retagging.newTagName }
-        );
+    return this.guardTierKeyRace(dto.variantKey ?? null, () =>
+      this.productRepo.manager.transaction(async (manager) => {
+        await lockAssociationTiers(manager, associationId);
+        if (turnsGateOn) {
+          await lockAndAssertMembersOnlyGateable(
+            manager,
+            associationId,
+            true,
+            nextTags ?? null,
+            this.logger,
+            'product'
+          );
+        }
+        this.logger.debug(`[COTISATION] tier retag holds association=${associationId.slice(0, 8)}`);
+        const current = await manager.findOne(AssociationProduct, {
+          where: { id: productId, associationId },
+        });
+        if (!current) throw new NotFoundException(associationRefusal('PRODUCT_NOT_FOUND'));
+        const retagging = await this.planTierRetag(current, dto.variantKey ?? null, manager);
+        await applyEdits(current, manager);
+        current.grantedTagName = retagging.newTagName;
+        current.tagExpiresAt = retagging.newExpiresAt;
+        // A sibling's `memberPriceTag` names this tier by its key: re-pointed in the same transaction,
+        // or the preferential price of a rise silently stops applying.
+        const linkedIds = (await manager.find(AssociationProduct, { where: { associationId } }))
+          .filter(
+            (p) =>
+              p.id !== current.id &&
+              p.memberPriceTag &&
+              linkedTierKey(p.memberPriceTag, retagging.slug, [retagging.oldVariantKey]) !==
+                undefined
+          )
+          .map((p) => p.id);
+        const saved = await manager.save(AssociationProduct, current);
+        if (linkedIds.length > 0) {
+          await manager.update(
+            AssociationProduct,
+            { id: In(linkedIds) },
+            { memberPriceTag: retagging.newTagName }
+          );
+          this.logger.log(
+            `[COTISATION] re-pointed ${linkedIds.length} preferential price link(s) to tier ${current.id.slice(0, 8)}`
+          );
+        }
+        await this.assertRetagNameFree(associationId, retagging, manager);
+        const result: { affected?: number | null } = await manager
+          .createQueryBuilder()
+          .update('user_tags')
+          .set({ tagName: retagging.newTagName, expiresAt: retagging.newExpiresAt })
+          .where('"issuingAssocId" = :assocId AND "tagName" = :oldTag', {
+            assocId: associationId,
+            oldTag: retagging.oldTagName,
+          })
+          .execute();
         this.logger.log(
-          `[COTISATION] re-pointed ${linkedIds.length} preferential price link(s) to tier ${current.id.slice(0, 8)}`
+          `[COTISATION] retagged tier ${current.id.slice(0, 8)}: "${retagging.oldTagName}" -> "${retagging.newTagName}" (${result.affected ?? 0} cotisant tag(s) migrated)`
         );
-      }
-      await this.assertRetagNameFree(associationId, retagging, manager);
-      const result: { affected?: number | null } = await manager
-        .createQueryBuilder()
-        .update('user_tags')
-        .set({ tagName: retagging.newTagName, expiresAt: retagging.newExpiresAt })
-        .where('"issuingAssocId" = :assocId AND "tagName" = :oldTag', {
-          assocId: associationId,
-          oldTag: retagging.oldTagName,
-        })
-        .execute();
-      this.logger.log(
-        `[COTISATION] retagged tier ${current.id.slice(0, 8)}: "${retagging.oldTagName}" -> "${retagging.newTagName}" (${result.affected ?? 0} cotisant tag(s) migrated)`
-      );
-      // The forms that grant the OLD key follow the tier to its new one, in this same commit (owner,
-      // 2026-11-01): left behind they would rank the tier `unranked`, refuse every new answer and
-      // end one in flight `paid_not_granted`. Under the exclusive association lock, so a form saved
-      // meanwhile names the key it was validated against.
-      // Their unpublished revisions follow too (`followRetagInRevisions`): read which are built on
-      // the form as it stands, before it changes.
-      const atBase = await revisionsAtBase(manager, associationId);
-      const updated: unknown[] = await manager.query(
-        `UPDATE forms SET "cotisationVariantKey" = $3
+        // The forms that grant the OLD key follow the tier to its new one, in this same commit (owner,
+        // 2026-11-01): left behind they would rank the tier `unranked`, refuse every new answer and
+        // end one in flight `paid_not_granted`. Under the exclusive association lock, so a form saved
+        // meanwhile names the key it was validated against.
+        // Their unpublished revisions follow too (`followRetagInRevisions`): read which are built on
+        // the form as it stands, before it changes.
+        const atBase = await revisionsAtBase(manager, associationId);
+        const updated: unknown[] = await manager.query(
+          `UPDATE forms SET "cotisationVariantKey" = $3
           WHERE "associationId" = $1 AND "grantsCotisation"
             AND "cotisationVariantKey" IS NOT DISTINCT FROM $2
         RETURNING id`,
-        [associationId, retagging.oldVariantKey, dto.variantKey ?? null]
-      );
-      // TypeORM answers an UPDATE ... RETURNING with `[rows, affected]`.
-      const forms = (Array.isArray(updated[0]) ? updated[0] : updated) as Array<{ id: string }>;
-      await followRetagInRevisions(
-        manager,
-        associationId,
-        forms.map((f) => f.id),
-        atBase,
-        retagging.oldVariantKey ?? null,
-        dto.variantKey ?? null
-      );
-      if (forms.length > 0) {
-        this.logger.log(
-          `[COTISATION] retag of tier ${current.id.slice(0, 8)}: ${forms.length} form(s) granting ` +
-            `"${retagging.oldVariantKey ?? 'base'}" now grant "${dto.variantKey ?? 'base'}"`
+          [associationId, retagging.oldVariantKey, dto.variantKey ?? null]
         );
-      }
-      return this.toSafeProduct(saved);
-    });
+        // TypeORM answers an UPDATE ... RETURNING with `[rows, affected]`.
+        const forms = (Array.isArray(updated[0]) ? updated[0] : updated) as Array<{ id: string }>;
+        await followRetagInRevisions(
+          manager,
+          associationId,
+          forms.map((f) => f.id),
+          atBase,
+          retagging.oldVariantKey ?? null,
+          dto.variantKey ?? null
+        );
+        if (forms.length > 0) {
+          this.logger.log(
+            `[COTISATION] retag of tier ${current.id.slice(0, 8)}: ${forms.length} form(s) granting ` +
+              `"${retagging.oldVariantKey ?? 'base'}" now grant "${dto.variantKey ?? 'base'}"`
+          );
+        }
+        return this.toSafeProduct(saved);
+      })
+    );
   }
 
   /**
@@ -2061,6 +2083,39 @@ export class ProductsService {
         code: MEMBER_PRICE_TAG_NOT_A_TIER,
         message: 'memberPriceTag must name another cotisation tier of this association',
       });
+    }
+  }
+
+  /**
+   * Runs a save that may write a membership tier and answers the schema's refusal of a duplicate
+   * tier key (the partial unique indexes of migration 271) as the typed refusal
+   * `assertVariantKeyFree` gives: the application check and the lock cover the common case, the
+   * index covers the race between two typed-key writes. The constraint name is read from the driver
+   * error beside its SQLSTATE, never from its message. `variantKey` is undefined for a product
+   * that is not a membership tier.
+   */
+  private async guardTierKeyRace<T>(
+    variantKey: string | null | undefined,
+    save: () => Promise<T>
+  ): Promise<T> {
+    try {
+      return await save();
+    } catch (err) {
+      const named = violatesUniqueIndex(err, TIER_KEY_UNIQUE_INDEX);
+      const base = violatesUniqueIndex(err, TIER_BASE_UNIQUE_INDEX);
+      if (!named && !base) throw err;
+      this.logger.warn(
+        `[COTISATION] tier key ${named ? `"${variantKey ?? '?'}"` : 'of the base tier'} refused by the unique index: ` +
+          'a concurrent write claimed it first'
+      );
+      throw new BadRequestException(
+        named
+          ? associationRefusal(
+              'TIER_VARIANT_EXISTS',
+              `Tier "${variantKey ?? ''}" already exists for this association`
+            )
+          : associationRefusal('TIER_BASE_EXISTS')
+      );
     }
   }
 

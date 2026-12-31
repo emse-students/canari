@@ -9,6 +9,9 @@
 -- The scope is the application's: every membership product of an association, active or not,
 -- compared byte for byte, the base tier's NULL included (GROUP BY groups NULLs together).
 --
+-- RESULT 2026-12-31: both queries returned 0 on dev and on production; migration 271 builds the
+-- indexes (apps/social-service/src/migrations/271_membership_tier_key_unique.sql).
+--
 -- Run on dev first, then on production with the owner. It writes nothing. 0 rows in the first
 -- query means the migration can be written as proposed; any row is a duplicate to settle first.
 -- Run inside a read-only transaction so a slip cannot write:

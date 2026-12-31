@@ -80,6 +80,13 @@ free among the association's tiers (the base tier's null key never collides).
   key (older clients) is not checked and can still re-adopt those holders.
 - **Older clients keep working**: an explicit `variantKey` is honoured on create and update. Sending
   both is refused (400), and so is `deriveVariantKey` on a non-membership product.
+- **The schema keeps the key unique too** (migration `271`, held): two partial unique indexes on
+  `association_products` for `type = 'membership'`, `("associationId", "variantKey")` and
+  `("associationId") WHERE "variantKey" IS NULL` for the base tier. The lock and `assertVariantKeyFree`
+  stay the first line; the indexes close the race between two typed-key writes, which hold no lock.
+  `ProductsService.guardTierKeyRace` answers the driver's refusal (SQLSTATE `23505` plus the index name,
+  never the message) as the same `TIER_VARIANT_EXISTS` / `TIER_BASE_EXISTS` 400. Both estates held 0
+  duplicates on 2026-12-31 (`tools/read-only-sql/membership-tier-key-duplicates.sql`).
 - **A label edit never changes the key**: `update` changes it only when `variantKey` itself is sent
   (`planTierRetag`).
 - **The client reads a CAPABILITY before offering creation** (`GET .../cotisation-options` answers
