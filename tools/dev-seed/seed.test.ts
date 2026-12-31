@@ -361,6 +361,22 @@ const CHECK_PREDICATES: Record<string, CheckPredicate> = {
     sql: 'retention_notification_days BETWEEN 1 AND 3650',
     holds: daysWithin('retention_notification_days', 1, 3650),
   },
+  CHK_platform_config_retention_opening_reminder_days: {
+    sql: 'retention_opening_reminder_days BETWEEN 1 AND 365',
+    holds: daysWithin('retention_opening_reminder_days', 1, 365),
+  },
+  CHK_platform_config_retention_handled_report_days: {
+    sql: 'retention_handled_report_days BETWEEN 90 AND 3650',
+    holds: daysWithin('retention_handled_report_days', 90, 3650),
+  },
+  CHK_platform_config_retention_live_cut_days: {
+    sql: 'retention_live_cut_days BETWEEN 90 AND 3650',
+    holds: daysWithin('retention_live_cut_days', 90, 3650),
+  },
+  CHK_platform_config_retention_booking_days: {
+    sql: 'retention_booking_days BETWEEN 30 AND 3650',
+    holds: daysWithin('retention_booking_days', 30, 3650),
+  },
   CHK_platform_config_media_max_mb: {
     sql: 'media_max_mb BETWEEN 10 AND 1000',
     holds: daysWithin('media_max_mb', 10, 1000),

@@ -12,12 +12,11 @@ const BATCH = 100;
 
 const TAG = '[BOOKING_RETENTION]';
 
-/**
- * THE PLATFORM MAXIMUM AGE OF A BOOKING (D19, D23): one year after its slot, as a constant nobody
- * adjusts. Everything older goes - the history row, its participants, a block - so the frozen
- * history (D15) is bounded, and with it the names it keeps of deleted accounts.
- */
-export const BOOKING_MAX_AGE = '1 year';
+// THE PLATFORM MAXIMUM AGE OF A BOOKING (D19, D23): one year after its slot by default, an admin setting
+// (`retentionBookingDays`) STAMPED onto "expiresAt" by a trigger when the row is written or its slot
+// moves (migration 268); the sweep reads "expiresAt" only. Everything older goes - the history row, its
+// participants, a block - so the frozen history (D15) is bounded, and with it the names it keeps of
+// deleted accounts.
 
 /** What one run did, returned for the test and summarised in the log. */
 export interface BookingRetentionReport {
@@ -49,8 +48,8 @@ export interface BookingRetentionReport {
  *    (`purgeUnsent`).
  * 3. The ANSWERS, the same `retentionDays` after the slot's end (D18: "purged with the file, one
  *    rule to explain"): `answers` NULL, `answersPurgedAt` set. The booking row stays (D15).
- * 4. THE MAXIMUM AGE (D19): every booking and every block that ENDED more than {@link BOOKING_MAX_AGE}
- *    ago is deleted - its participants with it (their foreign key cascades), its files back to pass 2.
+ * 4. THE MAXIMUM AGE (D19): every booking and every block that is past its "expiresAt" (the end of
+ *    its slot plus the admin's setting, a year by default) is deleted - its participants with it (their foreign key cascades), its files back to pass 2.
  *
  * ONE CLOCK, THE DATABASE'S, read once per run and handed to every predicate and to the re-check
  * `purgeExpiredFiles` makes before it deletes (the forms' scheduler's rule). Retention is counted in
@@ -179,7 +178,7 @@ export class BookingRetentionScheduler {
     return report;
   }
 
-  /** Deletes, batch by batch, the rows of `table` that ENDED more than the maximum age before `now`. */
+  /** Deletes, batch by batch, the rows of `table` past their "expiresAt" at `now`. */
   private async deleteOlderThanMaxAge(
     table: 'bookings' | 'booking_blocks',
     now: Date
@@ -190,11 +189,11 @@ export class BookingRetentionScheduler {
         `WITH gone AS (
            DELETE FROM ${table} WHERE id IN (
              SELECT id FROM ${table}
-              WHERE "endsAt" <= $1::timestamptz - $2::interval
-              LIMIT $3)
+              WHERE "expiresAt" <= $1::timestamptz
+              LIMIT $2)
            RETURNING id)
          SELECT count(*)::int AS n FROM gone`,
-        [now, BOOKING_MAX_AGE, BATCH]
+        [now, BATCH]
       )) as Array<{ n: number }>;
       total += n;
       if (n < BATCH) return total;

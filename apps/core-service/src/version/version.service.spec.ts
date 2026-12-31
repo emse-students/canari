@@ -28,6 +28,10 @@ describe('VersionService', () => {
       retentionChannelMessageDays: 365,
       retentionChannelTombstoneDays: 30,
       retentionNotificationDays: 90,
+      retentionOpeningReminderDays: 30,
+      retentionHandledReportDays: 90,
+      retentionLiveCutDays: 90,
+      retentionBookingDays: 365,
       mediaMaxMb: 200,
     }),
   } as unknown as PlatformService;
@@ -88,6 +92,10 @@ describe('VersionService', () => {
       channelMessageDays: 365,
       channelTombstoneDays: 30,
       notificationDays: 90,
+      openingReminderDays: 30,
+      handledReportDays: 90,
+      liveCutDays: 90,
+      bookingDays: 365,
     });
   });
 

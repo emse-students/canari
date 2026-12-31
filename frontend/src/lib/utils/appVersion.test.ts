@@ -110,6 +110,10 @@ describe('parseServerVersionInfo', () => {
       channelMessageDays: 365,
       channelTombstoneDays: 30,
       notificationDays: 90,
+      openingReminderDays: 30,
+      handledReportDays: 90,
+      liveCutDays: 90,
+      bookingDays: 365,
     };
     const info = parseServerVersionInfo({ version: '1.6.13', retention });
     expect(info?.retention).toEqual(retention);

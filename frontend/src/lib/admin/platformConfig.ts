@@ -40,6 +40,10 @@ export const PLATFORM_OWNED_FIELDS = {
     'retentionChannelMessageDays',
     'retentionChannelTombstoneDays',
     'retentionNotificationDays',
+    'retentionOpeningReminderDays',
+    'retentionHandledReportDays',
+    'retentionLiveCutDays',
+    'retentionBookingDays',
   ],
 } as const satisfies Record<string, readonly PlatformFieldKey[]>;
 

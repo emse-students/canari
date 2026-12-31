@@ -224,3 +224,10 @@ apps/social-service/src/migrations/263_retention_expires_at_backfill.sql fc8d12b
 # not in this file). It runs on dev through the next pre-release, with its backup, before any stable
 # ships it. Any edit holds it again.
 apps/social-service/src/migrations/267_event_client_ids.sql bf15888e41654de6608ac7fe6641f0245d49730158c09ea68b6d37d01f6cebc6
+
+# 269 backfills "expiresAt" on the five retention tables with each table's old constant (bookings
+# interval '1 year'), only where it is NULL, then sets NOT NULL; it deletes and shortens nothing and
+# replays as a no-op. Approved by the lead under the owner's 2026-11-03 delegation, after two
+# adversarial reviews (2026-12-31: 269 sound; the 268 splice they found was fixed first). It runs on
+# dev through the next pre-release, with its backup, before any stable ships it. Any edit holds it again.
+apps/social-service/src/migrations/269_retention_expires_at_backfill_2.sql 520d2f4ef243033e3795456da112418e1f7c5ee40dffaa14324533866f5a9a06

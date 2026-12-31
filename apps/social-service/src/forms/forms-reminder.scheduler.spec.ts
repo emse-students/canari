@@ -1,6 +1,6 @@
 import { Logger } from '@nestjs/common';
 import { DUE_HEADS_UP_SQL } from '../openings/opening-reminders';
-import { FormReminderScheduler } from './forms-reminder.scheduler';
+import { FormReminderScheduler, deletedCount } from './forms-reminder.scheduler';
 
 /**
  * The 5-minute tick reads at Lydia the online answers whose request has ended (the reconciliation),
@@ -343,7 +343,7 @@ describe('FormReminderScheduler.checkReminders - the push carries the facts of t
  */
 describe('FormReminderScheduler.purgeDeliveredWebhooks', () => {
   it('deletes delivered rows only, never parked or failed ones', async () => {
-    const query = jest.fn(async (_sql: string, _params: unknown[]) => ({ rowCount: 0 }));
+    const query = jest.fn(async (_sql: string, _params: unknown[]) => [[], 0]);
     const scheduler = new FormReminderScheduler(
       { manager: { query } } as never,
       {} as never,
@@ -355,5 +355,35 @@ describe('FormReminderScheduler.purgeDeliveredWebhooks', () => {
     const sql = String(query.mock.calls[0][0]);
     expect(sql).toMatch(/status = 'delivered'/);
     expect(sql).not.toMatch(/parked|failed/);
+  });
+});
+
+/**
+ * The GC counts come from TypeORM's `[rows, count]` answer (review of #5571): reading `rowCount` made the
+ * handled-reports line, and four others, silent.
+ */
+describe('FormReminderScheduler GC lines read the [rows, count] answer', () => {
+  it('deletedCount reads the second element and nothing else', () => {
+    expect(deletedCount([[], 3])).toBe(3);
+    expect(deletedCount({ rowCount: 3 })).toBe(0);
+    expect(deletedCount(undefined)).toBe(0);
+  });
+
+  it('purgeResolvedContentReports logs the number it deleted, by expiresAt and never a pending row', async () => {
+    const log = jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+    const query = jest.fn(async (_sql: string) => [[], 3]);
+    const scheduler = new FormReminderScheduler(
+      { manager: { query } } as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never
+    );
+    await scheduler.purgeResolvedContentReports();
+    const sql = String(query.mock.calls[0][0]);
+    expect(sql).toMatch(/status IN \('reviewed', 'dismissed'\)/);
+    expect(sql).toMatch(/"expiresAt" < NOW\(\)/);
+    expect(log).toHaveBeenCalledWith(expect.stringContaining('content_reports: 3 deleted'));
+    log.mockRestore();
   });
 });
