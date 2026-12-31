@@ -75,6 +75,7 @@ import {
 } from '../internal/account-erasure';
 import { createModerationJournal } from '../common/testing/moderation-journal.it-fixture';
 import { applyReportCarryMigration } from '../common/testing/report-carry.it-fixture';
+import { applyRetentionExpiresAtSlice2 } from '../migrations/retention-expires-at-2.it-schema';
 
 const URL = process.env.SOCIAL_IT_DATABASE_URL;
 /** The usage dashboard's daily count (`usage/usage-activity.ts`): the metrics it was told of. */
@@ -545,6 +546,10 @@ maybe('lives against PostgreSQL (migrations 091, 094, 097, 098, 099, 110, 139)',
     await q(CORE_RETENTION);
     await q(CORE_RETENTION);
     await q(`INSERT INTO platform_config (id) VALUES (1)`);
+    // The cuts are stamped with their expiry by migration 268, as in production.
+    await applyRetentionExpiresAtSlice2(q);
+    // `ContentReport` maps no "expiresAt" (its sweep is raw SQL), so the schema builder would drop this index.
+    await q(`DROP INDEX IF EXISTS "IDX_content_reports_expires_at"`);
     // The posts columns a replay is written with and read through (`publishReplay`, the post rule
     // `readPostOpenVerdict` asks), and the three tables that rule reads beside the live's.
     await q(`CREATE TABLE posts (id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -4230,13 +4235,13 @@ maybe('lives against PostgreSQL (migrations 091, 094, 097, 098, 099, 110, 139)',
       expect(await body(lives.ingest(ALICE, live.id, 2, segment(2)))).toMatchObject(CUT);
     });
 
-    it('keeps a cut 90 days (owner, 2026-10-20), then the sweep deletes it', async () => {
+    it('keeps a cut until its expiresAt (90 days from the cut by default, owner 2026-10-20), then the sweep deletes it', async () => {
       const live = await start();
       await lives.cut(MOD, live.id, { reason: 'spam' });
-      await q(`UPDATE live_cuts SET "cutAt" = now() - interval '89 days 23 hours'`);
+      await q(`UPDATE live_cuts SET "expiresAt" = now() + interval '1 hour'`);
       await sweeper.sweepOnce();
       expect(await q(`SELECT 1 FROM live_cuts`)).toHaveLength(1);
-      await q(`UPDATE live_cuts SET "cutAt" = now() - interval '90 days'`);
+      await q(`UPDATE live_cuts SET "expiresAt" = now()`);
       await expect(sweeper.sweepOnce()).resolves.toMatchObject({ cutsPruned: 1 });
       expect(await q(`SELECT 1 FROM live_cuts`)).toEqual([]);
     });
@@ -4244,7 +4249,7 @@ maybe('lives against PostgreSQL (migrations 091, 094, 097, 098, 099, 110, 139)',
     it('a throw in the start prune does not skip the cut prune', async () => {
       const live = await start();
       await lives.cut(MOD, live.id, { reason: 'spam' });
-      await q(`UPDATE live_cuts SET "cutAt" = now() - interval '90 days'`);
+      await q(`UPDATE live_cuts SET "expiresAt" = now()`);
       const spy = jest.spyOn(lives, 'pruneStarts').mockRejectedValueOnce(new Error('boom'));
       try {
         await expect(sweeper.sweepOnce()).resolves.toMatchObject({ cutsPruned: 1 });
@@ -5114,10 +5119,11 @@ maybe('lives against PostgreSQL (migrations 091, 094, 097, 098, 099, 110, 139)',
     };
     /** Moves every cut of `who` back by SQL, relative to the database clock. */
     const ageCuts = (who: string, interval: string) =>
-      q(`UPDATE live_cuts SET "cutAt" = "cutAt" - $2::interval WHERE "broadcasterId" = $1`, [
-        who,
-        interval,
-      ]);
+      q(
+        `UPDATE live_cuts SET "cutAt" = "cutAt" - $2::interval, "expiresAt" = "expiresAt" - $2::interval
+          WHERE "broadcasterId" = $1`,
+        [who, interval]
+      );
     /** Three cuts on record: two, then the 30-day suspension run (rows moved back), then a third. */
     const threeAbuses = async (who: string) => {
       await abuse(who);

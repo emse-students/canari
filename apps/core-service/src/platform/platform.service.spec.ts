@@ -83,6 +83,10 @@ describe('PlatformService', () => {
       retentionChannelMessageDays: 365,
       retentionChannelTombstoneDays: 30,
       retentionNotificationDays: 90,
+      retentionOpeningReminderDays: 30,
+      retentionHandledReportDays: 90,
+      retentionLiveCutDays: 90,
+      retentionBookingDays: 365,
       mediaMaxMb: 200,
     };
     expect(service.isAccessBlockedByMaintenance(config, false)).toBe(true);
@@ -106,6 +110,10 @@ describe('PlatformService', () => {
       retentionChannelMessageDays: 365,
       retentionChannelTombstoneDays: 30,
       retentionNotificationDays: 90,
+      retentionOpeningReminderDays: 30,
+      retentionHandledReportDays: 90,
+      retentionLiveCutDays: 90,
+      retentionBookingDays: 365,
       mediaMaxMb: 200,
     };
     expect(service.isAccessBlockedByMaintenance(config, false)).toBe(false);
@@ -133,6 +141,10 @@ describe('PlatformService', () => {
       retentionChannelMessageDays: 365,
       retentionChannelTombstoneDays: 30,
       retentionNotificationDays: 90,
+      retentionOpeningReminderDays: 30,
+      retentionHandledReportDays: 90,
+      retentionLiveCutDays: 90,
+      retentionBookingDays: 365,
       mediaMaxMb: 200,
     });
 
@@ -207,6 +219,10 @@ describe('PlatformService', () => {
       retentionChannelMessageDays: 365,
       retentionChannelTombstoneDays: 30,
       retentionNotificationDays: 90,
+      retentionOpeningReminderDays: 30,
+      retentionHandledReportDays: 90,
+      retentionLiveCutDays: 90,
+      retentionBookingDays: 365,
       mediaMaxMb: 200,
     };
     repo.findOne.mockResolvedValue(existing);
@@ -282,6 +298,10 @@ describe('PlatformService', () => {
         retentionChannelMessageDays: 365,
         retentionChannelTombstoneDays: 30,
         retentionNotificationDays: 90,
+        retentionOpeningReminderDays: 30,
+        retentionHandledReportDays: 90,
+        retentionLiveCutDays: 90,
+        retentionBookingDays: 365,
         mediaMaxMb: 200,
       };
       repo.findOne.mockResolvedValue(existing);
@@ -365,6 +385,10 @@ describe('PlatformService', () => {
         retentionChannelMessageDays: 365,
         retentionChannelTombstoneDays: 30,
         retentionNotificationDays: 90,
+        retentionOpeningReminderDays: 30,
+        retentionHandledReportDays: 90,
+        retentionLiveCutDays: 90,
+        retentionBookingDays: 365,
         mediaMaxMb: 200,
       };
       repo.findOne.mockResolvedValue(existing);
@@ -433,6 +457,10 @@ describe('PlatformService', () => {
       retentionChannelMessageDays: 365,
       retentionChannelTombstoneDays: 30,
       retentionNotificationDays: 90,
+      retentionOpeningReminderDays: 30,
+      retentionHandledReportDays: 90,
+      retentionLiveCutDays: 90,
+      retentionBookingDays: 365,
       mediaMaxMb: 200,
     };
     repo.findOne.mockResolvedValue(existing);
@@ -465,6 +493,10 @@ describe('PlatformService', () => {
       retentionChannelMessageDays: 365,
       retentionChannelTombstoneDays: 30,
       retentionNotificationDays: 90,
+      retentionOpeningReminderDays: 30,
+      retentionHandledReportDays: 90,
+      retentionLiveCutDays: 90,
+      retentionBookingDays: 365,
       mediaMaxMb: 200,
     };
     repo.findOne.mockResolvedValue(existing);
@@ -646,6 +678,10 @@ describe('PlatformService', () => {
       retentionChannelMessageDays: 365,
       retentionChannelTombstoneDays: 30,
       retentionNotificationDays: 90,
+      retentionOpeningReminderDays: 30,
+      retentionHandledReportDays: 90,
+      retentionLiveCutDays: 90,
+      retentionBookingDays: 365,
       mediaMaxMb: 200,
     });
   });

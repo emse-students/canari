@@ -1394,8 +1394,8 @@
           <tr>
             <td>Coupure d'un direct par la modération</td>
             <td>
-              90 jours ; elle compte pendant ce délai dans les sanctions des conditions
-              d'utilisation
+              {durationLabel(retention.days.liveCutDays)} ; elle compte dans les sanctions des conditions
+              d'utilisation pendant 90 jours
             </td>
           </tr>
           <tr>
@@ -1487,7 +1487,7 @@
           </tr>
           <tr>
             <td>Réservations (créneau, nom affiché, participants)</td>
-            <td>Supprimées un an après la fin du créneau</td>
+            <td>Supprimées {durationLabel(retention.days.bookingDays)} après la fin du créneau</td>
           </tr>
           <tr>
             <td>Jeton de notification</td>
@@ -1518,13 +1518,13 @@
           <tr>
             <td>Ouvertures à vous signaler (« Me prévenir », associations suivies)</td>
             <td>
-              30 jours après l'ouverture, ou dès que vous appuyez sur « Ne plus me prévenir », ou à
-              la suppression de votre compte
+              {durationLabel(retention.days.openingReminderDays)} après l'ouverture, ou dès que vous appuyez
+              sur « Ne plus me prévenir », ou à la suppression de votre compte
             </td>
           </tr>
           <tr>
             <td>Signalements</td>
-            <td>90 jours après leur traitement</td>
+            <td>{durationLabel(retention.days.handledReportDays)} après leur traitement</td>
           </tr>
           <tr>
             <td>Texte d'un pseudo de communauté signalé (porté par le signalement)</td>

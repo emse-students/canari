@@ -168,6 +168,22 @@ export class PlatformConfig {
   @Column({ name: 'retention_notification_days', type: 'int', default: 90 })
   retentionNotificationDays!: number;
 
+  /** An opening reminder (migration 058), from its opening instant. Trigger-stamped, like the three above. */
+  @Column({ name: 'retention_opening_reminder_days', type: 'int', default: 30 })
+  retentionOpeningReminderDays!: number;
+
+  /** A handled content report (migration 058), from its handling. Never below 90: the moderation journal's window. */
+  @Column({ name: 'retention_handled_report_days', type: 'int', default: 90 })
+  retentionHandledReportDays!: number;
+
+  /** A live staff cut (migration 058), from the cut. Never below 90: the strike ladder reads 90 days of cuts. */
+  @Column({ name: 'retention_live_cut_days', type: 'int', default: 90 })
+  retentionLiveCutDays!: number;
+
+  /** A booking or a booking block (migration 058), from the end of its slot. */
+  @Column({ name: 'retention_booking_days', type: 'int', default: 365 })
+  retentionBookingDays!: number;
+
   /**
    * The largest file an upload may carry, in MB, measured on the ciphertext (migration 049; owner,
    * 2026-12-14). A CEILING, not a target. Read per request by media-service through social-service's

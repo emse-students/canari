@@ -558,5 +558,9 @@ function toPublic(row: PlatformConfig): PlatformConfigPublic {
     retentionChannelMessageDays: row.retentionChannelMessageDays,
     retentionChannelTombstoneDays: row.retentionChannelTombstoneDays,
     retentionNotificationDays: row.retentionNotificationDays,
+    retentionOpeningReminderDays: row.retentionOpeningReminderDays,
+    retentionHandledReportDays: row.retentionHandledReportDays,
+    retentionLiveCutDays: row.retentionLiveCutDays,
+    retentionBookingDays: row.retentionBookingDays,
   };
 }

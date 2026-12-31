@@ -36,7 +36,6 @@ import {
   LIVE_CHAT_REPORT_MAX_KEEP_MS,
   LIVE_CUT_DETAILS_MAX,
   LIVE_CUT_REASONS,
-  LIVE_CUT_RETENTION_MS,
   LIVE_INGEST_MAX_CONCURRENT,
   LIVE_KEY_HEX_RE,
   LIVE_ARRIVALS_PER_POLL,
@@ -2425,12 +2424,11 @@ export class LivesService implements OnModuleDestroy {
     return affected;
   }
 
-  /** Deletes the cuts older than {@link LIVE_CUT_RETENTION_MS} - the record's whole lifetime. */
+  /** Deletes the cuts past their "expiresAt" - the record's whole lifetime, stamped at the cut (migration 268; 90 days by default). */
   async pruneCuts(): Promise<number> {
     const [, affected] = (await this.db.query(
-      // The column alone on its side, so `live_cuts_cut_at_idx` serves the predicate.
-      `DELETE FROM live_cuts WHERE "cutAt" <= now() - $1::float8 * interval '1 millisecond'`,
-      [LIVE_CUT_RETENTION_MS]
+      // The column alone on its side, so `IDX_live_cuts_expires_at` serves the predicate.
+      `DELETE FROM live_cuts WHERE "expiresAt" <= now()`
     )) as [unknown, number];
     if (affected > 0) this.logger.log(`[LIVE_GC] ${affected} cut(s) past their retention deleted`);
     return affected;

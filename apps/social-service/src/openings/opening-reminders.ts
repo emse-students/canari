@@ -357,7 +357,7 @@ export interface DueOpening {
  * archived association: claimed, told nothing - an archived association pushes nothing, an ask
  * included, as Reservations and the forms hide it). NOT selected: a target not live YET (a form
  * back in draft, an event back in validation) - left for the tick after it is live again, and
- * bounded by the 30-day purge of rows whose opening is that old (`PURGE_STALE_OPENINGS_SQL`).
+ * bounded by the purge of rows past their "expiresAt" (30 days after the opening by default) (`PURGE_STALE_OPENINGS_SQL`).
  */
 export const DUE_OPENINGS_SQL = `SELECT o.id, o.kind, o."targetId", o."userId", o.origin,
          (COALESCE(t.live, false) AND NOT ${associationArchivedSql('t."associationId"')}) AS "targetLive",
@@ -397,7 +397,8 @@ export const DUE_OPENINGS_SQL = `SELECT o.id, o.kind, o."targetId", o."userId", 
    ORDER BY o."opensAt"`;
 
 /**
- * The 30-day purge (the scheduler's daily GC): every row whose opening is that old - told, or left
+ * The purge (the scheduler's daily GC): every row past its "expiresAt" - stamped by a trigger from the
+ * admin's retention setting, 30 days after the opening by default (migration 268) - told, or left
  * untold because its target never became live again (a form left in draft, an event never
  * re-validated). A target published again later writes its followers anew. Answers ONE row, the
  * told and the never-told counts apart: a never-told count that grows is a target that stayed
@@ -405,7 +406,7 @@ export const DUE_OPENINGS_SQL = `SELECT o.id, o.kind, o."targetId", o."userId", 
  */
 export const PURGE_STALE_OPENINGS_SQL = `WITH purged AS (
     DELETE FROM opening_reminders
-     WHERE "opensAt" < now() - make_interval(days => $1)
+     WHERE "expiresAt" < now()
     RETURNING "notifiedOnOpen")
   SELECT (count(*) FILTER (WHERE "notifiedOnOpen"))::int AS told,
          (count(*) FILTER (WHERE NOT "notifiedOnOpen"))::int AS untold
