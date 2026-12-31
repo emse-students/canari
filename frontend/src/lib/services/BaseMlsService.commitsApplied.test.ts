@@ -23,3 +23,20 @@ describe('BaseMlsService.notifyCommitsApplied', () => {
     expect(order).toEqual(['tree', 'replan']);
   });
 });
+
+describe('BaseMlsService.notifyConversationAvailable', () => {
+  it('tells the page the group is there, so a label drawn before it was held is completed', () => {
+    const fake = {
+      environment: { groupTreeChanged: vi.fn() },
+      refetchFramesLeftBehind: vi.fn(),
+      replanOwedInvitationsIn: vi.fn(),
+    };
+
+    BaseMlsService.prototype.notifyConversationAvailable.call(fake as never, 'g-2');
+
+    expect(fake.environment.groupTreeChanged).toHaveBeenCalledExactlyOnceWith(
+      'g-2',
+      'conversation available'
+    );
+  });
+});
