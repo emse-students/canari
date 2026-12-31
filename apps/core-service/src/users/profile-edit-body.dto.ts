@@ -8,13 +8,21 @@ import { BoundedArray, BoundedString, NestedEach, StrictBody } from '../common/l
  * keeps its typed per-field refusals. Strict: a key outside the set is refused and logged by name.
  */
 
-/** One cursus entry: `{ formation, promo }`. */
+/**
+ * One cursus entry: `{ formation, promo, campus }`. `campus` is the grid campus the couple is followed on
+ * (D6 amended 2026-12-24); the client's `CursusEntry` sends it and the 1.12.4 strict body refused it.
+ * Its grid membership is checked by `validateProfileEdit`, the pipe only bounds it.
+ */
 export class CursusEntryBodyDto {
   @IsOptional()
   formation?: unknown;
 
   @IsOptional()
   promo?: unknown;
+
+  @IsOptional()
+  @BoundedString(256)
+  campus?: unknown;
 }
 StrictBody()(CursusEntryBodyDto);
 
