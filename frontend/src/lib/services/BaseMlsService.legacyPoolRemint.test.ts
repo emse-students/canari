@@ -96,12 +96,13 @@ describe('remintLegacyOneTimePool', () => {
     expect(warn).toHaveBeenCalledWith(expect.stringContaining('could not be read'));
   });
 
-  it('waits for a device key rather than purging without one, and logs it', async () => {
+  it('reminting runs in biometric mode, where the held device key is the empty string', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const { ctx, republishKeyMaterial } = makeCtx({ deviceKey: '' });
     await remint(ctx, [legacy(1)]);
-    expect(republishKeyMaterial).not.toHaveBeenCalled();
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining('no device key'));
+    expect(republishKeyMaterial).toHaveBeenCalledTimes(1);
+    expect(republishKeyMaterial).toHaveBeenCalledWith('');
+    expect(warn).not.toHaveBeenCalledWith(expect.stringContaining('no device key'));
   });
 
   it('a refused or failed remint is logged and leaves the next connection to decide again', async () => {

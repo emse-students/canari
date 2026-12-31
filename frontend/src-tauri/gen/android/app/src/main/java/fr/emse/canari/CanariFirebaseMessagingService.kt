@@ -7135,7 +7135,12 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
             is BackgroundWelcomeAnswer.LockStep.Held -> AddLockHold(step.token)
             is BackgroundWelcomeAnswer.LockStep.NotHeld -> {
                 val end = AdmissionHold.afterLockStep(step, ctx.userId)
-                val next = if (end is AdmissionHold.End.Hold) "kept for a replay by the next event" else "not retried, left to the foreground"
+                val next = when {
+                    end is AdmissionHold.End.Hold -> "kept for a replay by the next event"
+                    // A HELD LOCK IS ANOTHER MEMBER'S ADD IN FLIGHT (every member's phone is woken for one request, one wins the lock): it answers the request, or its release re-wakes the group for a refused one. Said so, since "left to the foreground" read as a request nobody answers.
+                    step.answer is AddLockAnswer.Held -> "not retried, another holder is adding (the winner answers; a refusal by a shut phone re-wakes the group on release)"
+                    else -> "not retried, left to the foreground"
+                }
                 Log.w(TAG, "processWelcomeRequestBackground: add-lock not acquired for group=${ConversationRef.of(groupId)} (${step.answer}) -> $next") // log-safe: AddLockAnswer holds an HTTP status or an exception class name, never content
                 return end
             }
