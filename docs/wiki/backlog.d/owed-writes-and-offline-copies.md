@@ -14,9 +14,11 @@ and [offline](../offline.md)). The event delete and the profile role-history del
 idempotent, so not code-only: a held migration), and the typed fields of the association create and edit
 forms, kept on the device (`lib/utils/localDraft.ts`) but SENT only when the member comes back and presses
 save (they need the server's permission and uniqueness answers, so they keep the draft and say "needs a
-connection"). An avatar upload is a file and rides the resumable blob store.
+connection").
 
-**Left, and blocked on a design question (2026-12-29):** the event CREATE. Recommended answer: the device mints the event's UUID and sends it as the row id (the primary key makes a replay one row, no new column), plus a tombstone table like `comment_client_ids` (migration 199) so that an event the organiser deleted or moderation removed answers 410 to a late replay instead of coming back; held migration (trigger on delete, as 199). Question for the owner: is a tombstone table per created event acceptable, or is "a replay after a delete may resurrect the event" tolerable? The avatar upload waits for the same decision on how a profile picture replays after an account change.
+**Left (2026-12-31):** the event CREATE is built in PR #5552 (device-minted ids, migration 267 with tombstones); it leaves this entry when that merges.
+
+**The avatar upload is not a gap (decision 2026-12-31, reversible, taken on the recommended option by the lead for the absent owner):** the app has no profile-picture upload. The photo is chosen at MiGallery (`avatarChoice/api.ts` sets none or auto) and nothing calls `updateMyProfile({ avatarMediaId })`, so there is nothing to queue. Should an in-app upload ever be built, the rule is fixed: it rides the resumable blob store, the account id is checked at replay, and a replay under another account is refused with a typed, logged error. See [offline](../offline.md) row 40.
 
 ### P3 - A leave made while the link is down loses its `memberLeft` notice for good (RM-8, 2026-10-25)
 
