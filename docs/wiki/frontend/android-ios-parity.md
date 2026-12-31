@@ -90,7 +90,7 @@ SET, so the same event published twice, before or after activation, writes the s
 `iosTopInsetOwner.test.ts`.
 **Read on the iPhone 12 on `1.7.1-alpha.3`**, steps 1, 2 and 4 in [S9](../device-verification.md) and the launch from a push in [S10](../device-verification.md).
 
-#### The system theme on iOS follows the phone live (native trait posts it)
+#### The system theme on iOS is read at start only
 
 **The window override makes `prefers-color-scheme` the page's own echo (2026-10-19).** WKWebView's
 media query follows the window's style, so once `themeStore` has posted a theme the query reports
