@@ -49,6 +49,7 @@ key THIS DEVICE already kept.
    friction).
 3. Alert only on the owner alert path, not on the contact line, whose 7-day window is unchanged.
 4. The expert view lists what this device KEPT, not a side-by-side with the server's list.
+5. The baseline does not widen to devices idle beyond the server list's 30 days (taken by the lead during the owner's absence, 2026-12-31): a `pinned` alert for such a device is the intended signal, and the rule changes only after one confirmed false `pinned` case.
 
 ## Known limits
 
