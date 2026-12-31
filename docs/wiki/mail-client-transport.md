@@ -2320,8 +2320,8 @@ ready, remembered mailbox with the device key held, under the canonical address)
 [decisions](decisions/owner-decisions-of-2026-11-29.md)):** Canari never writes to the member's
 Partage mailbox and no third party sits in the mail path, so lot 5 is refused. Android keeps lot 4b,
 which is instant. The iPhone gets two paths: **(A)**, built here, a periodic silent push that wakes the
-app to check; **(B)**, later, an alert push filtered by the notification service extension once Apple
-grants the entitlement the owner is requesting (designed below, not built).
+app to check; **(B)**, an alert push filtered by the notification service extension, abandoned 2026-12-31 when Apple
+refused the entitlement (design kept below, never built).
 
 **Why the iPhone needs a push at all.** iOS freezes a backgrounded app, so lot 4's watcher cannot
 hold the wait set open there, and the `BGAppRefreshTask` runs only when the system decides. A silent
@@ -2540,7 +2540,7 @@ FCM call, and **one answer handled per token**:
 
 The rule "idempotence comes from durable state, termination from a proof - never from a clock" is
 about a clock standing in for a FACT (a timeout guessing that a peer is gone). **This cadence is the
-product**: how often an iPhone may look, the latency the owner accepted for path A until path B. It
+product**: how often an iPhone may look, the latency the owner accepted for path A, now final (path B abandoned 2026-12-31). It
 decides nothing about mail: what is new is still the device's durable cursor, and "has anything
 changed" still the mailbox's answer, so a round that is late, lost or doubled costs latency or one
 empty check - never a missed or a doubled notice ("never twice" is lot 4's cursor-before-notice
@@ -2550,8 +2550,8 @@ the answer is "more or less latency", which is exactly what it was chosen for.
 ### What it cannot do
 
 - **A force-quit app gets nothing** ([mobile](frontend/mobile.md#force-quit-constraint)): iOS
-  delivers no silent push to an app the user swiped away until it is opened again. Path B is the
-  answer.
+  delivers no silent push to an app the user swiped away until it is opened again. Path B was
+  the answer and is abandoned (2026-12-31): this is the known iOS limit.
 - **"Every ten minutes" is what is SENT, not what is woken.** iOS budgets background pushes: Apple
   documents that it may throttle or drop them (Low Power Mode, a device that rarely opens the app) and
   advises two or three an hour; we send six. How many of them wake the phone is the reading owed
@@ -2600,9 +2600,11 @@ background frame type=mail_check` and `[CanariMail] push check ended: page-done`
 over about two hours (Apple advises two or three background pushes an hour; we send six), and the
 server's `mailCheck` still `true` after a cold launch woken by a push.
 
-### Path B - the notification filter (designed, not built)
+### Path B - the notification filter (abandoned, 2026-12-31)
 
-Once Apple grants the `com.apple.developer.usernotifications.filtering` entitlement (the owner is
+**ABANDONED 2026-12-31: Apple refused the entitlement** ([decision](decisions/2026-12-31/apple-refused-the-notification-filtering-entitlement.md)). Path A (the periodic silent push, throttled, nothing after a force-quit) is the shipped iOS limit and the design below is kept only as the record of what was not built.
+
+Had Apple granted the `com.apple.developer.usernotifications.filtering` entitlement (the owner is
 requesting it), the server sends each subscribed iPhone an **alert** push instead - `mutable-content:
 1`, `apns-push-type: alert`, a generic body, the same collapse id - and the notification service
 extension (`canari_NSE`) checks the mailbox itself: it opens the sealed password (the extension
@@ -2611,8 +2613,7 @@ either **rewrites** the notification with the new mail's sender and subject or *
 filtering entitlement is what lets an extension deliver nothing). Unlike a silent push, an alert
 reaches the extension after a force-quit and is not throttled as background work. It needs: the
 cursor and the sealed copy in the App Group container, the Zimbra delta in the extension (Swift or the
-Rust FFI the extension already links), and the subscription column reused as it is. Planned in
-[the backlog entry](backlog.d/ios-native-push-extension-and-share.md#ios-new-mail-notices-through-the-notification-filter-path-b-once-apple-grants-the-entitlement).
+Rust FFI the extension already links), and the subscription column reused as it is. Never planned further.
 
 ## Markdown and typeface in the composer (2026-12-10)
 

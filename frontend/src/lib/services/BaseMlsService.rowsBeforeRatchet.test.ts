@@ -48,6 +48,8 @@ function makeCtx(observers: unknown[], overrides: Record<string, unknown> = {}) 
     unprovenSendRatchets: new Set(),
     sendRatchetsNotDurable: BaseMlsService.prototype['sendRatchetsNotDurable'],
     stageCheckpointLedgers: BaseMlsService.prototype['stageCheckpointLedgers'],
+    ackOwedFromState: new Set<string>(),
+    appliedAwaitingAck: new Map<string, number>(),
     emittedForCheckpoint: BaseMlsService.prototype['emittedForCheckpoint'],
     holdRowsForExport: BaseMlsService.prototype['holdRowsForExport'],
     checkpointBody: BaseMlsService.prototype['checkpointBody'],

@@ -6430,6 +6430,7 @@
   "reels_carousel_next": "Photo ou vidéo suivante",
   "reels_carousel_position": "{index} sur {total}",
   "reels_carousel_counter": "{index}/{total}",
+  "reels_file_chips_label": "Fichiers joints",
   "reels_viewer_load_error": "Les CanaReels suivants n'ont pas pu être chargés.",
   "reels_viewer_crashed": "Les CanaReels ont rencontré une erreur et ont été fermés.",
   "reels_rail_label": "Actions du CanaReel",
@@ -8068,16 +8069,8 @@
   "admin_usage_period_week": "Cette semaine",
   "admin_usage_period_month": "Ce mois",
   "admin_usage_days_heading": "Personnes par jour, {days} derniers jours",
-  "admin_usage_day_tooltip": [
-    {
-      "declarations": ["input count", "local countPlural = count: plural"],
-      "selectors": ["countPlural"],
-      "match": {
-        "countPlural=one": "{day} : {count} personne",
-        "countPlural=other": "{day} : {count} personnes"
-      }
-    }
-  ],
+  "admin_usage_day_tooltip": "{day} : {range} personnes",
+  "admin_usage_mean_estimate": "≈ {count}",
   "admin_usage_categories_heading": "Par type d'appareil",
   "admin_usage_categories_hint": "Une personne sur deux types d'appareils compte dans chacun, une seule fois au total.",
   "admin_usage_category_column": "Type d'appareil",
@@ -8089,16 +8082,6 @@
   "admin_usage_category_web_desktop": "Web sur ordinateur",
   "admin_usage_category_other": "Ancienne version (non déclarée)",
   "admin_usage_versions_heading": "Versions ce mois-ci",
-  "admin_usage_people_count": [
-    {
-      "declarations": ["input count", "local countPlural = count: plural"],
-      "selectors": ["countPlural"],
-      "match": {
-        "countPlural=one": "{count} personne",
-        "countPlural=other": "{count} personnes"
-      }
-    }
-  ],
   "admin_usage_hours_heading": "Heures d'utilisation",
   "admin_usage_hours_hint": "Personnes connectées en moyenne à chaque heure de la semaine, du {from} au {to}.",
   "admin_usage_hour_tooltip": [
@@ -10010,6 +9993,8 @@
     }
   ],
   "admin_usage_accounts_active_30d": "Actifs ces 30 derniers jours",
+  "admin_usage_accounts_active_estimate_note": "Estimation à environ 1 % près, comptes supprimés pendant la période compris.",
+  "admin_usage_people_estimate_hint": "Ces nombres de personnes sont des estimations (fourchette à environ 2 écarts types) : le comptage ne retient jamais qui.",
   "admin_status_services_heading": "Services",
   "admin_status_service_core": "Comptes et connexion",
   "admin_status_service_social": "Social",
@@ -10210,6 +10195,9 @@
   "event_edit_not_applied": "Ta modification de l'événement « {title} » n'a pas pu être appliquée.",
   "event_edit_stale": "Ta modification de l'événement « {title} » n'a pas été appliquée : l'événement a changé entre-temps.",
   "event_edit_gone": "Ta modification de l'événement « {title} » n'a pas été appliquée : l'événement n'existe plus.",
+  "event_create_owed": "Événement conservé : il sera envoyé dès le retour du réseau.",
+  "event_create_not_applied": "Ton événement « {title} » n'a pas pu être créé.",
+  "event_create_gone": "Ton événement « {title} » n'a pas été créé : il a été supprimé ou refusé entre-temps.",
   "calendar_error_event_edit_stale": "Cet événement a changé depuis que tu l'as ouvert. Ferme ce formulaire et rouvre l'événement.",
   "calendar_error_event_gone": "Cet événement n'existe plus."
 }

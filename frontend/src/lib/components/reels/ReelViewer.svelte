@@ -164,10 +164,11 @@
 
   /**
    * Touches on these belong to them: the player's bar seeks, a button is pressed, and an EXPANDED
-   * caption scrolls its own text (`ReelSlide`) - a swipe there must not turn the reel.
+   * caption scrolls its own text (`ReelSlide`) - a swipe there must not turn the reel. So does the
+   * file chips' box, which scrolls itself past 30% of the screen (`ReelFileChips`).
    */
   const NOT_A_GESTURE =
-    'button, [data-video-controls], [data-reel-caption-open], [data-reel-rail], [data-comments-drawer]';
+    'button, [data-video-controls], [data-reel-caption-open], [data-reel-file-chips], [data-reel-rail], [data-comments-drawer]';
 
   // WHATEVER PLAYS BEHIND THE VIEWER STOPS WHEN IT OPENS, not when its first player mounts (owner,
   // 2026-11-06): held from the first line, released on destroy, which brings the feed's video back.
@@ -1077,6 +1078,12 @@
     if (e.defaultPrevented || list.settling || list.commentsFor || list.shareFor || infoOpen)
       return;
     if (scrollOpenCaption(e)) return;
+    // Focus in the file chips' box: up and down scroll it natively, they never page the reel.
+    if (
+      (e.key === 'ArrowDown' || e.key === 'ArrowUp') &&
+      (e.target as HTMLElement | null)?.closest?.('[data-reel-file-chips]')
+    )
+      return;
     if (e.key === 'ArrowDown' || e.key === 'PageDown') {
       e.preventDefault();
       go('next');

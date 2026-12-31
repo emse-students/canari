@@ -5,7 +5,7 @@
  * the `jsonb` arithmetic says what `full-screen-post-sql.ts` claims. The cases are the client's
  * (`frontend/src/lib/reels/fullScreenPost.test.ts`): one picture in, one picture with a legacy
  * row's `mimeType` only in, a video, two pictures, a file, text alone, a picture with a poll and a
- * picture with a form out; a linked calendar event out; a link in the text IN (owner, 2026-11-06,
+ * picture with a form out; a video with a file IN (owner, 2026-12-30), a post of files alone out; a linked calendar event out; a link in the text IN (owner, 2026-11-06,
  * the only rule since the older switches went on 2026-11-11); a column holding JSON `null` or a
  * scalar read as empty, never raising.
  *
@@ -108,7 +108,7 @@ maybe('the one-picture clause against PostgreSQL', () => {
       JSON.stringify([JSON.parse(clip)[0], picture]),
     ]);
     // Carousels (2026-11-06): several pictures and videos, with every exclusion of the single rule,
-    // a file or an audio among them, a legacy element typed by its mime alone, and the size bounds.
+    // a file or an audio among them (now chips), a legacy element typed by its mime alone, and the size bounds.
     const video = JSON.parse(clip)[0];
     const many = (n: number) => JSON.stringify(Array.from({ length: n }, () => picture));
     const carousels: Array<[string, string, string | null]> = [
@@ -143,6 +143,32 @@ maybe('the one-picture clause against PostgreSQL', () => {
         markdown,
       ]);
     }
+    // Files among the media (owner, 2026-12-30): in with at least one picture or video, chips on
+    // the page; out when nothing visual is left, or when the attachments pass the cap in total.
+    const file = { type: 'file', mediaId: 'f', mimeType: 'text/html' };
+    const mixed: Array<[string, unknown[]]> = [
+      ['video-and-file', [video, file]],
+      ['file-then-picture', [file, picture]],
+      ['picture-video-and-file', [picture, video, file]],
+      ['picture-and-audio', [picture, { type: 'audio', mediaId: 'a', mimeType: 'audio/ogg' }]],
+      ['picture-and-untyped-unknown', [picture, { mediaId: 'x' }]],
+      ['two-files', [file, file]],
+      ['file-and-audio', [file, { type: 'audio', mediaId: 'a', mimeType: 'audio/ogg' }]],
+      [
+        'picture-and-files-too-many',
+        [picture, ...Array.from({ length: CAROUSEL_MAX_MEDIA }, () => file)],
+      ],
+    ];
+    for (const [id, images] of mixed) {
+      await client.query(`INSERT INTO posts (id, images) VALUES ($1, $2)`, [
+        id,
+        JSON.stringify(images),
+      ]);
+    }
+    await client.query(
+      `INSERT INTO posts (id, images, polls) VALUES ('video-file-and-poll', $1, '[{"id":"p"}]')`,
+      [JSON.stringify([video, file])]
+    );
     const two = JSON.stringify([picture, video]);
     await client.query(
       `INSERT INTO posts (id, images, polls) VALUES ('carousel-and-poll', $1, '[{"id":"p"}]')`,
@@ -167,7 +193,7 @@ maybe('the one-picture clause against PostgreSQL', () => {
     await client.end();
   });
 
-  it('keeps exactly the full-screen posts: one or 2..10 pictures and videos, a link allowed, nothing else', async () => {
+  it('keeps exactly the full-screen posts: 1..10 attachments with at least one picture or video, files and a link allowed, nothing else', async () => {
     const res = await client.query<{ id: string }>(
       `SELECT id FROM posts WHERE ${FULL_SCREEN_POST_SQL} ORDER BY id`
     );
@@ -181,6 +207,15 @@ maybe('the one-picture clause against PostgreSQL', () => {
         'picture-and-caption',
         'picture-scalar-polls',
         'video-and-caption',
+        // A page with files among its media: the files are chips (owner, 2026-12-30).
+        'carousel-and-audio',
+        'carousel-and-file',
+        'carousel-untyped-unknown',
+        'file-then-picture',
+        'picture-and-audio',
+        'picture-and-untyped-unknown',
+        'picture-video-and-file',
+        'video-and-file',
         // A carousel: 2..10 pictures and videos.
         'carousel-legacy-mime',
         'carousel-max',
@@ -216,10 +251,11 @@ maybe('the one-picture clause against PostgreSQL', () => {
       'carousel-and-poll',
       'carousel-and-form',
       'carousel-and-attached-form',
-      'carousel-and-file',
-      'carousel-and-audio',
-      'carousel-untyped-unknown',
       'carousel-too-many',
+      'picture-and-files-too-many',
+      'two-files',
+      'file-and-audio',
+      'video-file-and-poll',
       'one-file',
       'text-only',
       'nulls',

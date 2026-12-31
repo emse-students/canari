@@ -1,5 +1,5 @@
 /**
- * A POST WHOSE ONLY CONTENT IS ONE PICTURE OR ONE VIDEO, as a clause over the `posts` row - what the
+ * A POST WITH AT LEAST ONE PICTURE OR VIDEO (files allowed since 2026-12-30), as a clause over the `posts` row - what the
  * CanaReels list adds to the reels (`GET /api/posts?kind=reel&multiMedia=true`). Pictures since
  * 2026-10-19 (user: photos in CanaReels, as on Instagram); a video not filmed with the Canari camera,
  * a post of SEVERAL pictures and videos (the carousel pages) and a post with a LINK in its text (the
@@ -7,9 +7,10 @@
  * `singlePhotos`, `singleMedia` and `withLinks` each kept a narrower list for the clients that sent
  * them, and `minClientVersion` 1.6.6 left none of those clients (docs/wiki/legacy-compatibility.md).
  *
- * Exactly one attachment (`images` is the stored column of `media`), and that attachment a
- * picture (or a video): its `type`, or - for a row stored before `type` existed - its `mimeType`,
- * the same reading as the client's `resolveMediaType`.
+ * One to ten attachments (`images` is the stored column of `media`), at least one a picture or a
+ * video: its `type`, or - for a row stored before `type` existed - its `mimeType`, the same reading
+ * as the client's `resolveMediaType`. The others (files, audio) are chips under the caption (owner,
+ * 2026-12-30, principle 7: nothing hidden).
  *
  * A VIDEO POST NEVER EXPIRES: only a reel (or a live replay) row has an `expiresAt`, and the
  * live-row clause (`posts."expiresAt" IS NULL OR ...`) leaves a plain post alone, so the video of a feed post
@@ -31,36 +32,26 @@
 const arrayLength = (column: string) =>
   `(CASE WHEN jsonb_typeof(${column}) = 'array' THEN jsonb_array_length(${column}) ELSE 0 END)`;
 
-/** The one attachment is of this `type` (`image`, `video`), by its `type` or its legacy `mimeType`. */
-const attachmentIs = (type: 'image' | 'video') =>
-  `(posts.images->0->>'type' = '${type}'
-             OR (posts.images->0->>'type' IS NULL AND posts.images->0->>'mimeType' LIKE '${type}/%'))`;
-
 /** What the post says apart from its media: nothing a full-screen page would drop. */
 const NOTHING_ELSE_SQL = `AND ${arrayLength('posts.polls')} = 0
            AND ${arrayLength('posts.forms')} = 0
            AND posts."attachedFormId" IS NULL
            AND posts."linkedCalendarEventId" IS NULL`;
 
-/** One picture OR one video, nothing else. */
-const SINGLE_MEDIA_POST_SQL = `${arrayLength('posts.images')} = 1
-           AND (${attachmentIs('image')} OR ${attachmentIs('video')})
-           ${NOTHING_ELSE_SQL}`;
-
 /**
- * The most attachments a carousel page draws: Instagram's carousel cap. A post with more stays a
- * card in the feed (owner's request of 2026-11-06, the lead's bound).
+ * The most attachments a page carries (pictures, videos and files together): Instagram's carousel
+ * cap. A post with more stays a card in the feed (owner's request of 2026-11-06, the lead's bound).
  */
 export const CAROUSEL_MAX_MEDIA = 10;
 
 /**
- * Every attachment is a picture or a video, by its `type` or its legacy `mimeType`. A `CASE`, not
- * an `AND` after the length test: `jsonb_array_elements` RAISES on a scalar, and only `CASE`
- * promises PostgreSQL evaluates the guard first.
+ * At least one attachment is a picture or a video, by its `type` or its legacy `mimeType`. A
+ * `CASE`, not an `AND` after the length test: `jsonb_array_elements` RAISES on a scalar, and only
+ * `CASE` promises PostgreSQL evaluates the guard first.
  */
-const EVERY_ATTACHMENT_IS_VISUAL_SQL = `(CASE WHEN jsonb_typeof(posts.images) = 'array' THEN NOT EXISTS (
+const SOME_ATTACHMENT_IS_VISUAL_SQL = `(CASE WHEN jsonb_typeof(posts.images) = 'array' THEN EXISTS (
              SELECT 1 FROM jsonb_array_elements(posts.images) AS attachment
-             WHERE NOT COALESCE(
+             WHERE COALESCE(
                attachment->>'type' IN ('image', 'video')
                OR (attachment->>'type' IS NULL
                    AND (attachment->>'mimeType' LIKE 'image/%' OR attachment->>'mimeType' LIKE 'video/%')),
@@ -68,20 +59,21 @@ const EVERY_ATTACHMENT_IS_VISUAL_SQL = `(CASE WHEN jsonb_typeof(posts.images) = 
            ) ELSE false END)`;
 
 /**
- * Two to {@link CAROUSEL_MAX_MEDIA} attachments, every one a picture or a video, nothing else: the
- * carousel pages of the `multiMedia=true` list (owner, 2026-11-06: a post of several photos and
- * videos in CanaReels, swiped left and right as on Instagram). A file or an audio among them keeps
- * the whole post out - a page draws pictures and videos only.
+ * One to {@link CAROUSEL_MAX_MEDIA} attachments, AT LEAST ONE a picture or a video, nothing else
+ * (owner, 2026-12-30: "Medias en plein ecran, fichiers en pastilles"). One visual is a single page,
+ * several a carousel; a file or an audio among them no longer keeps the post out, the page draws it
+ * as a chip under the caption (`ReelFileChips`). The cap counts every attachment, files included.
  */
-const MULTI_MEDIA_POST_SQL = `${arrayLength('posts.images')} BETWEEN 2 AND ${CAROUSEL_MAX_MEDIA}
-           AND ${EVERY_ATTACHMENT_IS_VISUAL_SQL}
+const FULL_SCREEN_ATTACHMENTS_SQL = `${arrayLength('posts.images')} BETWEEN 1 AND ${CAROUSEL_MAX_MEDIA}
+           AND ${SOME_ATTACHMENT_IS_VISUAL_SQL}
            ${NOTHING_ELSE_SQL}`;
 
 /**
  * The non-reel posts the CanaReels list adds to the reels: the single pages and the carousel pages,
- * a link in the text allowed. Poll, form, attached form and linked event keep a post out.
+ * a link in the text and files among the media allowed. Poll, form, attached form and linked event
+ * keep a post out.
  */
-export const FULL_SCREEN_POST_SQL = `((${SINGLE_MEDIA_POST_SQL}) OR (${MULTI_MEDIA_POST_SQL}))`;
+export const FULL_SCREEN_POST_SQL = `(${FULL_SCREEN_ATTACHMENTS_SQL})`;
 
 /**
  * The one mode left, `carousel-links` (the name every cache key already carries): the CanaReels
