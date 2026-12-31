@@ -1,6 +1,6 @@
 import { m } from '$lib/paraglide/messages';
 import { formatFileSize } from '$lib/utils/fileSize';
-import { TRANSCRIPTION_TOTAL_BYTES } from './assets';
+import { kitBytesForLanguage } from './assets';
 import {
   TranscriptionKitError,
   type KitProgress,
@@ -35,8 +35,11 @@ export type TranscriptionFailure =
 
 /** What the flow needs from the outside; the production wiring is `voiceTranscriptionDeps.ts`. */
 export interface TranscriptionDeps {
-  kitStatus: () => Promise<KitStatus>;
+  /** What is stored and what `language` still needs. */
+  kitStatus: (language: string) => Promise<KitStatus>;
   downloadKit: (options: {
+    /** The language the run is for: only its pack and the shared files are fetched. */
+    language: string;
     onProgress: (progress: KitProgress) => void;
     signal: AbortSignal;
   }) => Promise<void>;
@@ -78,7 +81,9 @@ export function failureMessage(failure: TranscriptionFailure): string {
     case 'integrity':
       return m.voice_transcribe_error_integrity();
     case 'storage':
-      return m.voice_transcribe_error_storage({ size: formatFileSize(TRANSCRIPTION_TOTAL_BYTES) });
+      return m.voice_transcribe_error_storage({
+        size: formatFileSize(Math.max(...['fr', 'en'].map(kitBytesForLanguage))),
+      });
     case 'unsupported':
       return m.voice_transcribe_error_unsupported();
     case 'decode':
@@ -122,6 +127,8 @@ export class VoiceTranscription {
   failure = $state<TranscriptionFailure | null>(null);
   /** The model is stored on this device: the removal is offered. */
   kitOnDevice = $state(false);
+  /** Bytes of the model stored on this device (every language), what the removal frees. */
+  storedBytes = $state(0);
 
   private abort: AbortController | null = null;
 
@@ -139,7 +146,11 @@ export class VoiceTranscription {
         this.text = stored;
         this.phase = 'done';
       }
-      this.kitOnDevice = this.deps.managesModel !== false && (await this.deps.kitStatus()).ready;
+      if (this.deps.managesModel !== false) {
+        const status = await this.deps.kitStatus(this.deps.language());
+        this.storedBytes = status.storedBytes;
+        this.kitOnDevice = status.storedBytes > 0;
+      }
     } catch (err) {
       console.warn('[transcription] could not read what is stored', err);
     }
@@ -181,7 +192,8 @@ export class VoiceTranscription {
     const controller = new AbortController();
     this.abort = controller;
     try {
-      const status = await this.deps.kitStatus();
+      const spoken = language ?? this.deps.language();
+      const status = await this.deps.kitStatus(spoken);
       if (!status.ready) {
         this.phase = 'asking';
         const agreed = await this.deps.askConsent(formatFileSize(status.missingBytes));
@@ -192,6 +204,7 @@ export class VoiceTranscription {
         }
         this.phase = 'downloading';
         await this.deps.downloadKit({
+          language: spoken,
           signal: controller.signal,
           onProgress: (progress) => {
             this.fraction =
@@ -199,6 +212,7 @@ export class VoiceTranscription {
           },
         });
         this.kitOnDevice = this.deps.managesModel !== false;
+        if (this.kitOnDevice) this.storedBytes = (await this.deps.kitStatus(spoken)).storedBytes;
       }
       this.phase = 'loading';
       this.fraction = 0;
@@ -209,7 +223,6 @@ export class VoiceTranscription {
         console.warn('[transcription] the note could not be prepared', err);
         throw err instanceof AudioDecodeError ? err : new AudioDecodeError('unreadable note');
       }
-      const spoken = language ?? this.deps.language();
       console.debug(
         '[transcription] transcribing in',
         spoken,
@@ -257,6 +270,7 @@ export class VoiceTranscription {
     try {
       await this.deps.removeKit();
       this.kitOnDevice = false;
+      this.storedBytes = 0;
     } catch (err) {
       console.warn('[transcription] the model could not be removed', err);
     }

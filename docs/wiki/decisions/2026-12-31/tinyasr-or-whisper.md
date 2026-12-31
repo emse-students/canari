@@ -22,6 +22,12 @@ kit is served from our own origin and checked per file by SHA-256.
 - **Not shown**: a spontaneous voice note (still the reading owed), a phone browser, the crate inside an
   actual Tauri Android build, iOS, the pack's training-data overlap with the test clips.
 
+## Decisions of the lead (owner away, reversible), 2026-12-31
+
+- The **1 GiB reported-memory floor** (was 4 GiB) is accepted: the measured peak is about 122 MB of tab memory.
+- The kit downloads **one pack per language** (about 36 MB for French), a second pack only after a fresh consent.
+- The native engine is a separate 1.12.6 slice and holds nothing.
+
 ## Recommendation (all reversible)
 
 1. **Swap the web model to the TinyASR `fr-de` kit.** Better, 7 times lighter, faster, streaming: it

@@ -5,7 +5,7 @@ import { showConfirm } from '$lib/stores/confirm.svelte';
 import { isMobileTauriRuntime } from '$lib/utils/appVersion';
 import { isTauriRuntime } from '$lib/utils/tauriRuntime';
 import { decodeToWhisperSamples } from './audioSamples';
-import { downloadKit, kitStatus, removeKit } from './assetStore';
+import { downloadKit, kitEnvironmentFor, kitStatus, removeKit } from './assetStore';
 import { nativeSpeechAvailable, nativeTranscribe } from './nativeSpeech';
 import { recallTranscript, rememberTranscript } from './transcriptCache';
 import { transcribeSamples } from './transcriber';
@@ -65,8 +65,8 @@ export function memoryAllows(reportedGb: number | null): boolean {
 /** The production wiring of one note's transcription: the page's own cache, worker, dialog and local copy. */
 export function productionTranscriptionDeps(noteSrc: () => string): TranscriptionDeps {
   return {
-    kitStatus: () => kitStatus(),
-    downloadKit: (options) => downloadKit(options),
+    kitStatus: (language) => kitStatus(kitEnvironmentFor(language)),
+    downloadKit: ({ language, ...options }) => downloadKit(options, kitEnvironmentFor(language)),
     removeKit: () => removeKit(),
     readNote: async () => (await fetch(noteSrc())).arrayBuffer(),
     decode: decodeToWhisperSamples,
@@ -111,7 +111,7 @@ export async function nativeTranscriptionAvailable(
  */
 export function nativeTranscriptionDeps(noteSrc: () => string): TranscriptionDeps {
   return {
-    kitStatus: async () => ({ ready: true, missing: [], missingBytes: 0 }),
+    kitStatus: async () => ({ ready: true, missing: [], missingBytes: 0, storedBytes: 0 }),
     downloadKit: async () => undefined,
     removeKit: async () => undefined,
     managesModel: false,

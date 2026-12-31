@@ -1,7 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   assetOfPath,
+  assetsForLanguage,
   engineOfManifest,
+  kitBytesForLanguage,
   packPathOfLanguage,
   TRANSCRIPTION_ENGINE,
   TRANSCRIPTION_PACKS,
@@ -50,6 +52,29 @@ describe('the kit manifest', () => {
 
   it('names the exact sum of its files, which is what the consent says', () => {
     expect(TRANSCRIPTION_TOTAL_BYTES).toBe(TRANSCRIPTION_ASSETS.reduce((n, f) => n + f.bytes, 0));
+  });
+});
+
+describe('what a language needs', () => {
+  it('leaves out the packs of the other languages, so French is about 36 MB and not 69', () => {
+    const fr = assetsForLanguage(TRANSCRIPTION_ASSETS, 'fr').map((f) => f.path);
+    expect(fr).toContain(TRANSCRIPTION_PACKS.fr);
+    expect(fr).not.toContain(TRANSCRIPTION_PACKS.en);
+    const en = assetsForLanguage(TRANSCRIPTION_ASSETS, 'en').map((f) => f.path);
+    expect(en).toContain(TRANSCRIPTION_PACKS.en);
+    expect(en).not.toContain(TRANSCRIPTION_PACKS.fr);
+    for (const shared of [
+      TRANSCRIPTION_VAD_PATH,
+      TRANSCRIPTION_PUNCTUATION_PATH,
+      TRANSCRIPTION_WASM.simd,
+      TRANSCRIPTION_WASM.relaxed,
+    ]) {
+      expect(fr).toContain(shared);
+      expect(en).toContain(shared);
+    }
+    expect(kitBytesForLanguage('fr')).toBeGreaterThan(35_000_000);
+    expect(kitBytesForLanguage('fr')).toBeLessThan(40_000_000);
+    expect(kitBytesForLanguage('en')).toBeLessThan(TRANSCRIPTION_TOTAL_BYTES - 30_000_000);
   });
 });
 

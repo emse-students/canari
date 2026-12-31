@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { TRANSCRIPTION_KIT_BASE, type TranscriptionAsset } from './assets';
+import { TRANSCRIPTION_KIT_BASE, TRANSCRIPTION_PACKS, type TranscriptionAsset } from './assets';
 import {
   downloadKit,
   kitStatus,
@@ -208,6 +208,50 @@ describe('downloadKit', () => {
     expect(error).toBeInstanceOf(TranscriptionKitError);
     expect(error.fault).toBe('aborted');
     expect(store.size).toBe(0);
+  });
+});
+
+describe('a kit scoped to a language', () => {
+  const fr = TRANSCRIPTION_PACKS.fr;
+  const en = TRANSCRIPTION_PACKS.en;
+
+  it('requires and fetches only that language pack and the shared files, then only the other pack later', async () => {
+    const shared = await assetOf('tinyasr/silero_vad.onnx.gz', 'vad-bytes');
+    const packFr = await assetOf(fr, 'french-pack');
+    const packEn = await assetOf(en, 'english-pack-longer');
+    const files = {
+      'tinyasr/silero_vad.onnx.gz': 'vad-bytes',
+      [fr]: 'french-pack',
+      [en]: 'english-pack-longer',
+    };
+    const first = setup([shared, packFr, packEn], files);
+    first.env.language = 'fr';
+    const before = await kitStatus(first.env);
+    expect(before.ready).toBe(false);
+    expect(before.missing.map((f) => f.path)).toEqual([shared.path, fr]);
+    await downloadKit({}, first.env);
+    expect(first.fetched).toEqual([
+      `${TRANSCRIPTION_KIT_BASE}${shared.path}`,
+      `${TRANSCRIPTION_KIT_BASE}${fr}`,
+    ]);
+    const after = await kitStatus(first.env);
+    expect(after.ready).toBe(true);
+    expect(after.storedBytes).toBe(shared.bytes + packFr.bytes);
+
+    // The same device, English: not ready, only the English pack is missing.
+    const second = setup([shared, packFr, packEn], files, { openCache: first.env.openCache });
+    second.env.language = 'en';
+    const need = await kitStatus(second.env);
+    expect(need.ready).toBe(false);
+    expect(need.missing.map((f) => f.path)).toEqual([en]);
+    expect(need.missingBytes).toBe(packEn.bytes);
+    await downloadKit({}, second.env);
+    expect(second.fetched).toEqual([`${TRANSCRIPTION_KIT_BASE}${en}`]);
+    // Both packs are kept (the purge only drops files of an older kit), and the status counts both.
+    expect(first.store.has(new URL(`${TRANSCRIPTION_KIT_BASE}${fr}`, ORIGIN).href)).toBe(true);
+    expect((await kitStatus(second.env)).storedBytes).toBe(
+      shared.bytes + packFr.bytes + packEn.bytes
+    );
   });
 });
 

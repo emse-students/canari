@@ -41,8 +41,8 @@ export interface TinyAsrExports {
 
 /** What the worker hands the engine: the page-side facts and the platform pieces a test replaces. */
 export interface TinyAsrEngineDeps {
-  /** Is every kit file stored on this device? Asked BEFORE anything runs: the answer is a fact, not a failed fetch. */
-  kitReady: () => Promise<boolean>;
+  /** Is every kit file this language needs stored on this device? Asked BEFORE anything runs: the answer is a fact, not a failed fetch. */
+  kitReady: (language: string) => Promise<boolean>;
   /** A kit file's bytes from the device's cache, or `null`. */
   readKitBytes: (path: string) => Promise<ArrayBuffer | null>;
   /** Inflates a gzip file. */
@@ -108,7 +108,7 @@ export async function runTinyAsr(
     emit({ type: 'error', fault: 'runtime', detail: `language ${request.language}` });
     return;
   }
-  if (!(await deps.kitReady())) {
+  if (!(await deps.kitReady(request.language))) {
     console.warn('[transcription] the kit is not stored on this device');
     emit({ type: 'error', fault: 'kit-missing', detail: 'kit not stored' });
     return;

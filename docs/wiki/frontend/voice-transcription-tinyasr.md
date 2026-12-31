@@ -40,7 +40,7 @@ the reading owed. Telegram's own FLEURS French figure is 8.8 %, which these 8.1 
 
 The owner (2026-12-31) took the swap as an exception to the 3 January freeze. Kit **v3**, engine `tinyasr`:
 
-- **Kit** (`assets.manifest.json`, **68.9 MB**, 6 files, each pinned by size and SHA-256 and re-verified
+- **Kit** (`assets.manifest.json`, 6 files, **68.9 MB in all but about 36 MB per language**, each pinned by size and SHA-256 and re-verified
   against the upstream bytes on 2026-12-31): the `fr-de` pack (French), the `en-es-it-pt` pack (English;
   no single pack holds both French and English, hence 68.9 MB and not 36), the Silero VAD, the
   punctuation model, and both WebAssembly builds (relaxed SIMD, chosen only when the browser validates
@@ -52,7 +52,7 @@ The owner (2026-12-31) took the swap as an exception to the 3 January freeze. Ki
   progress bar moves; the pack follows the language the page passes (`fr` or `en`; any other is a
   typed `runtime` failure, never a guess). Same events as the whisper engine, so the page is unchanged.
   The memory floor drops from 4 GiB to 1 GiB reported (a run holds about 120 MB). A French user downloads
-  both packs once; splitting the kit per language is the cheaper next step if 69 MB is judged heavy.
+  only the pack of the language in use: `assetsForLanguage` scopes the status, the consent size and the download to the shared files (VAD, punctuation, wasm) plus that pack, so French is about 36 MB. Switching language later fetches the other pack (32 MB) after a fresh consent; both packs are kept, the removal action frees all of them, and every file stays pinned by SHA-256.
 - **Rollback**: `tools/transcription-assets/rollback/whisper-small-v2.manifest.json` is the whisper
   manifest (`engine: whisper`, kit `v2`). Copying it over `assets.manifest.json` makes the worker load the
   whisper engine (a separate lazy chunk) and the image serve the 266 MB kit again; also raise

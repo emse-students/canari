@@ -1,5 +1,5 @@
 import { TRANSCRIPTION_ENGINE } from '$lib/transcription/assets';
-import { kitStatus, readKitFile } from '$lib/transcription/assetStore';
+import { kitEnvironmentFor, kitStatus, readKitFile } from '$lib/transcription/assetStore';
 import { gunzipBytes } from '$lib/transcription/gunzip';
 import { browserWasm, runTinyAsr } from '$lib/transcription/tinyAsrEngine';
 import type { TranscribeEvent, TranscribeRequest } from '$lib/transcription/whisperProtocol';
@@ -27,7 +27,7 @@ workerScope.onmessage = async (event: MessageEvent<TranscribeRequest>) => {
   }
   await runTinyAsr(
     {
-      kitReady: async () => (await kitStatus()).ready,
+      kitReady: async (language) => (await kitStatus(kitEnvironmentFor(language))).ready,
       readKitBytes: async (path) => (await readKitFile(path))?.arrayBuffer() ?? null,
       gunzip: gunzipBytes,
       ...browserWasm,

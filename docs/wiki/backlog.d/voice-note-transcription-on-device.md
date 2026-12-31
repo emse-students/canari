@@ -4,7 +4,7 @@ target: 1.12.6
 
 The transcription runs ON THE DEVICE and nowhere else ([decision](../decisions/2026-12-16/video-encode-quality.md)),
 charter principle 1 ([principes](../../principes.md)). **The web engine is Telegram's TinyASR since
-`1.12.6`** (owner, 2026-12-31, an exception to the freeze: 8.1 % WER against 12.2 %, kit `v3` of 68.9 MB
+`1.12.6`** (owner, 2026-12-31, an exception to the freeze: 8.1 % WER against 12.2 %, kit `v3`, about 36 MB per language
 against 266 MB, Apache-2.0; [what shipped](../frontend/voice-transcription-tinyasr.md#what-shipped-in-1126),
 [decision](../decisions/2026-12-31/tinyasr-or-whisper.md)). whisper-small is the manifest rollback only
 (`tools/transcription-assets/rollback/`), not offered to users. The phones use the system recogniser
@@ -14,7 +14,7 @@ before the stable.
 
 **Readings owed (the lead takes them the day the alpha is installed)**
 
-a. **Web on a phone browser with TinyASR** (Chrome Android, Safari iOS): the 69 MB download, a short and a
+a. **Web on a phone browser with TinyASR** (Chrome Android, Safari iOS): the 36 MB download (French pack; the English pack is fetched on its own after a fresh consent), a short and a
    long note in French and an English one (the other pack), memory (does the tab survive), a spontaneous
    note's accuracy (the bench was read speech), cancel, offline after the download, removing the model, a
    note deleted for everyone loses its text; Safari: a webm note is refused as `decode`, an m4a is

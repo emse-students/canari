@@ -43,13 +43,32 @@ export function engineOfManifest(value: string): TranscriptionEngine {
 export const TRANSCRIPTION_ENGINE: TranscriptionEngine = engineOfManifest(manifest.engine);
 
 /** Kit path of the speech pack for each language the app offers (TinyASR packs cover several languages each). */
-export const TRANSCRIPTION_PACKS: Readonly<Record<string, string>> = manifest.packs;
+export const TRANSCRIPTION_PACKS: Readonly<Record<string, string>> = manifest.packs ?? {};
 /** Kit paths of the two WebAssembly builds, the faster one needing relaxed SIMD. */
 export const TRANSCRIPTION_WASM = manifest.wasm;
 /** Kit path of the voice-activity model. */
 export const TRANSCRIPTION_VAD_PATH: string = manifest.vad;
 /** Kit path of the punctuation model. */
 export const TRANSCRIPTION_PUNCTUATION_PATH: string = manifest.punctuation;
+
+/**
+ * The files a run in `language` needs: everything the kit holds EXCEPT the packs of the other
+ * languages, so a French user fetches the French pack and the shared files only (about 36 MB), and
+ * English later fetches just its own pack. A kit with no packs (the whisper rollback) is needed whole.
+ */
+export function assetsForLanguage(
+  assets: readonly TranscriptionAsset[],
+  language: string
+): TranscriptionAsset[] {
+  const own = packPathOfLanguage(language);
+  const others = new Set(Object.values(TRANSCRIPTION_PACKS).filter((path) => path !== own));
+  return assets.filter((file) => !others.has(file.path));
+}
+
+/** Bytes of {@link assetsForLanguage}: what the first consent for that language names. */
+export function kitBytesForLanguage(language: string): number {
+  return assetsForLanguage(TRANSCRIPTION_ASSETS, language).reduce((sum, f) => sum + f.bytes, 0);
+}
 
 /** The pack that hears `language` (ISO 639-1), or `null` when the kit has none: the caller types the failure. */
 export function packPathOfLanguage(language: string): string | null {
