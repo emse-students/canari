@@ -259,7 +259,7 @@ maybe('a named send runs on its lock connection alone (PostgreSQL)', () => {
     const outcomes = await Promise.allSettled(Array.from({ length: 6 }, () => send(id)));
 
     const answered = outcomes.filter(
-      (o): o is PromiseFulfilledResult<{ queued: number }> => o.status === 'fulfilled'
+      (o): o is PromiseFulfilledResult<Awaited<ReturnType<typeof send>>> => o.status === 'fulfilled'
     );
     const refused = outcomes.filter((o): o is PromiseRejectedResult => o.status === 'rejected');
     // Exactly one send did the work; the others met its lock (503 send_in_flight, the sender retries)
