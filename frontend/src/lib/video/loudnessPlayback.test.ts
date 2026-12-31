@@ -476,6 +476,44 @@ describe('LoudnessAudio - the wiring', () => {
     error.mockRestore();
   });
 
+  it('a resume() refused because the LAST routed video unmounted meanwhile is no silent video', async () => {
+    const { contexts, mount } = setup();
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { video, handle } = mount(LOUD);
+    video.unmuteAndPlay();
+    video.pause();
+    const [ctx] = contexts;
+    ctx.state = 'suspended';
+    let refuse: (e: unknown) => void = () => {};
+    ctx.resume.mockImplementationOnce(() => new Promise<void>((_, reject) => (refuse = reject)));
+    video.play();
+    expect(ctx.resume).toHaveBeenCalledTimes(1);
+    // The reel is swiped past: the last routed element is released and the context closed.
+    handle.destroy();
+    expect(ctx.close).toHaveBeenCalled();
+    refuse(new DOMException('AudioContext is closed.', 'InvalidStateError'));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(error).not.toHaveBeenCalled();
+    error.mockRestore();
+  });
+
+  it('a resume() refused while a routed video still plays through the live context IS said', async () => {
+    const { contexts, mount } = setup();
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { video, handle } = mount(LOUD);
+    video.unmuteAndPlay();
+    video.pause();
+    const [ctx] = contexts;
+    ctx.state = 'suspended';
+    ctx.resume.mockImplementationOnce(() =>
+      Promise.reject(new DOMException('refused', 'InvalidStateError'))
+    );
+    video.play();
+    await vi.waitFor(() => expect(error.mock.calls.flat().join(' ')).toContain('refused resume()'));
+    handle.destroy();
+    error.mockRestore();
+  });
+
   it('a STREAM on WebKit is never routed: attenuation only, said once', () => {
     const { contexts, mount } = setup({ webkit: true });
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
