@@ -31,6 +31,7 @@ import { dropGroupState } from './dropGroupState';
 import { holdsGroupState } from './groupUsability';
 import { wasJoinedInBackground } from './backgroundJoins';
 import { readWelcomeOwedFromRow, type WelcomeOwedReading } from './welcomeOwed';
+import { clearUnresolvedPasses, noteUnresolvedPass } from './unresolvedRetries';
 import { getTabLeadership } from '$lib/mls-client/tabLeader';
 import { classifyOwnUninvitedEntry, reportOwnUninvitedEntry } from '$lib/mls-client/uninvitedEntry';
 import { isNeverAdmitted } from './admissionState';
@@ -1472,8 +1473,13 @@ function classifyOwnSeat(
       console.error(
         `[READD] ${groupId.slice(0, 8)}... this device's pending row lacks welcomeQueued or addInFlight - the server did not answer the question it always answers`
       );
+      // R-E11: THE SERVER ANSWERED AND THE ANSWER SAYS NOTHING, so the watchdog skips this pass and asks
+      // again for ever. The count is durable (it outlives a cold start) and only reported
+      // (`unresolvedRetries.ts`); a transport failure never reaches this line, it is no dead end.
+      noteUnresolvedPass(deps.userId, groupId, 'seat-unreadable');
       return null;
     }
+    clearUnresolvedPasses(deps.userId, groupId, 'seat-unreadable');
     if (reading === 'awaiting-admission') {
       deps.log(
         `[READD] ${groupId.slice(0, 8)}... invitation-link seat awaiting a member's admission - ` +
