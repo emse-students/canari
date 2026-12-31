@@ -1878,6 +1878,11 @@ It is behind the same switch as the rest (`CHAT_REEL_WRITER_ENABLED`).
   a minute of video) but needs a salon send to adopt the outbox take's upload, which a salon, with no outbox
   row, cannot yet do.
 
+**Decision of 2026-12-31, taken by the lead during the owner's absence (reversible):** the file stays the salon's own. ONE
+file shared between a salon, a DM and the feed is not built: a salon's file is purged alone by its moderator (15.4), and charter
+principle 1 (the messages are the member's own) and 7 (simplicity) both weigh against a shared blob whose delete reaches other
+conversations. The cost is one more upload of a minute of video per target.
+
 **The readings (Mi 9T on a pre-release, and dev web), a salon target and a salon moderator's purge read
 as a tombstone in a DM:** on a build carrying this, with a rig community of two members and a salon each
 may write in, (1) film from the salon's own camera: the bubble draws at once as a reel tile with its ring,

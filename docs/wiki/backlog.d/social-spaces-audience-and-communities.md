@@ -3,7 +3,7 @@
 target: 1.12.6
 
 _Trimmed 2026-12-31: every code item of this area is built, and the sections below keep only a blocked item,
-readings and questions. The built work lives on the wiki pages below._
+readings. The built work lives on the wiki pages below._
 
 Built and removed: the institution staff-by-campus door ([institution-reach](../institution-reach.md)), the
 `MANAGE_ASSO` comment, community autonomy ([decision](../decisions/2026-12-24/communities-are-autonomous.md)), the
@@ -30,9 +30,7 @@ Built ([section 23](../frontend/modules/reels-in-chat.md#23-what-the-salon-packa
 - **Reading owed**, on the first pre-release carrying it (Mi 9T and dev web; prose, not a stable gate): with a rig community
   of two members and a writable salon each, run the five steps of the last paragraph of section 23 and write the result in it,
   plus one step: background the app during a salon take's preparation, return, the bubble resumes without a Retry.
-- **Question for the owner: one file for a salon, a DM and the feed of one press** (15.1, 15.5). It saves one upload of a minute
-  of video but breaks the decided rule that a salon's file is its own, so a moderator's purge ends that salon's file only.
-  Recommended: leave it, and strike the item.
+- One file for a salon, a DM and the feed: closed 2026-12-31, the salon's file stays its own ([decision](../frontend/modules/reels-in-chat.md#23-what-the-salon-package-rc-8-built-2026-12-24)).
 
 ### P2 - A post's pictures and videos: the layout from one to many, designed (owner, 2026-11-15)
 
@@ -43,13 +41,7 @@ The one viewer, the counter, the dots and the save are built ([posts](../fronten
   same place; the rail's save (a picture lands in the gallery or Downloads, a video in the gallery) and the information button
   (publisher, date, name, size, pixels), closed by its X and by Back; plus the card zone (a lone link, a lone PDF, the combined
   post), feed and post page.
-- **Question for the owner: the layout in the feed.** Decision 26 of 2026-11-19 says "a carousel with a counter"; the 2026-10-05
-  grid (1 / 2 / 3 / 4 / "+N") is still what the feed draws, and the viewer is already the carousel. Recommended: keep the grid in
-  the feed and the carousel in the viewer (what is built). Alternative: a swipeable feed carousel with a counter. Also
-  unanswered: the first picture's shape setting the block or a fixed 4:5, and a video cell's poster, duration badge and autoplay.
-- **Question for the owner: the duplicate paths left by the unification** (decisions of 2026-11-26): `PostHeader` against the
-  `ReelSlide` author line, `PostActions` against `ReelActionRail`. Both already share their helpers; folding them means redrawing
-  the feed card. Recommended: leave them (a card and a full screen are different surfaces) and strike the item.
+- Layout in the feed and the duplicate header/action paths: closed 2026-12-31, nothing to build ([decisions](../frontend/modules/posts.md#decisions-of-2026-12-31-taken-by-the-lead-during-the-owners-absence-reversible)).
 
 ### P2 - governance follows reach: an association reaching two BDEs' spaces is governed by either (proposal written 2026-11-02)
 

@@ -14,13 +14,11 @@ four apps now has a typed body except the one below. **Done 2026-12-27:** the fo
 `PATCH bookings/spaces/:id` is on the packed allowlist (it was an `over` debt hidden as unbounded).
 **Done 2026-12-30:** the client always sends the poster layout and carte as text, and the server's
 object `layout` is an `exemptProperties` entry removed with the floor ([legacy-compatibility](../legacy-compatibility.md#poster-layout-and-carte-the-object-forms-the-server-still-reads-removal-condition)).
-**Left:** the `over` entry `SpaceSettingsDto`, whose recorded worst case is only a safety ceiling (the packed
-route bounds it tighter; its question list is `FormItemDto`, whose ceilings were shrunk with the form
-definition's, so its recorded count dropped with them, but the number of questions per space was not
-measured). **`CreateFormDto` is tightened (2026-12-29):** items 110 and rows 55 just above the product rules (the
-editor keeps its typed 400), options 55 just above a 50-tick multi-select (production maxima 19 / 10 / 5 over all 44 forms), still an `over` entry because even that worst case
-is far above 1000 leaves (it travels the packed envelope), so its line stays with the lower count.
-Each fix deletes its baseline line, and the guard fails if a line is left
+**Closed 2026-12-31 (lead decision, reversible):** `SpaceSettingsDto` and `CreateFormDto` stay `over` entries by construction
+(50 questions at `FormItemDto`'s ceilings), bounded by the packed envelope `SPACE_UPDATE_MAX_LEAVES`; a read-only production
+count found 6 booking spaces with at most 0 questions, so there is no measured number to tighten `MAX_SPACE_ITEMS` to
+([request-body-ceiling](../infrastructure/request-body-ceiling.md)). `CreateFormDto` was tightened on 2026-12-29 (items 110, rows 55,
+options 55). Each fix deletes its baseline line, and the guard fails if a line is left
 behind. Mechanism and rule: [request-body-ceiling](../infrastructure/request-body-ceiling.md).
 
 ### P3 - what the production log read of the `1.7.0` stable day left unexplained: one line remains (2026-11-18)
@@ -46,5 +44,4 @@ remains._
 **Line 3 - core-service: `CORS DENIED origin "null"`**, once. [nginx](../infrastructure/nginx.md) explains how
 a `no-referrer` page makes a non-GET carry `Origin: null` and says WebKit and Firefox were never
 measured - this is probably that. The line now names its request (method and path, 2026-12-17), so the next
-one names its page. **Owed: that measurement on WebKit and Firefox (a POST from the `no-referrer` receipt
-page)**, which needs those browsers.
+one names its page. **Owed: one POST from the `no-referrer` receipt page on WebKit (Safari or the bench iPhone) and on Firefox, then read the core-service log for `CORS DENIED origin "null"`. The line names method and path, so it shows whether the page is the receipt page.**
