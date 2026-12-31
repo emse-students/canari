@@ -230,3 +230,49 @@ fn an_external_join_records_at_the_merge_and_a_refusal_leaves_nothing() {
     assert_eq!(persisted(&taken).joined_epochs.get(gid), Some(&epoch));
     assert!(taken.frame_predates_join(gid, epoch - 1));
 }
+
+/// `forget_group` with no minimum epoch still leaves a key, so an older build that rewrites the state
+/// and drops `joined_epochs` cannot lose the UNKNOWN mark: the load loop over the forgotten groups
+/// writes it back, and the later heal never invents a first join.
+#[test]
+fn a_forgotten_group_keeps_its_unknown_mark_across_an_older_build_rewrite() {
+    let gid = "g-forgotten-unknown";
+    let mut alice = device("alice");
+    let mut bob = device("bob");
+    alice.create_group(gid.into()).expect("create");
+    let kp = bob.generate_key_package().unwrap();
+    let (_, welcome, _, _) = alice.add_members_bulk(gid, &[&kp]).expect("add bob");
+    alice.merge_pending_commit_for(gid).expect("merge");
+    let rt = alice.export_ratchet_tree_for(gid).unwrap();
+    bob.process_welcome(welcome.as_deref().unwrap(), Some(&rt))
+        .expect("join");
+
+    bob.forget_group(gid, 0);
+    let mut state = persisted(&bob);
+    assert!(
+        state.forgotten_group_min_epochs.contains_key(gid),
+        "a key even at 0"
+    );
+    state.joined_epochs.clear(); // the older build's rewrite
+    let bob = reload("bob", &state);
+    assert_eq!(persisted(&bob).joined_epochs.get(gid), Some(&u64::MAX));
+}
+
+/// An orphan group recovered from storage by `create_group` was held in an earlier session: its first
+/// join is UNKNOWN, never recorded as a creation.
+#[test]
+fn an_orphan_recovered_from_storage_is_marked_unknown() {
+    let gid = "g-orphan-unknown";
+    let mut alice = device("alice");
+    alice.create_group(gid.into()).expect("create");
+    let mut state = persisted(&alice);
+    state.group_ids.clear(); // storage keeps the group, the manager does not load it
+    state.joined_epochs.clear();
+    let mut alice = reload("alice", &state);
+    assert!(alice.get_known_groups().is_empty());
+    let err = alice
+        .create_group(gid.into())
+        .expect_err("GroupAlreadyExists");
+    assert!(format!("{err:?}").contains("GroupAlreadyExists"), "{err:?}");
+    assert_eq!(persisted(&alice).joined_epochs.get(gid), Some(&u64::MAX));
+}

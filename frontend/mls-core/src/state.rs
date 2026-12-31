@@ -94,11 +94,14 @@ pub struct PersistedState {
     /// its next write.
     #[serde(default)]
     pub held_kinds: HashMap<String, Vec<u8>>,
-    /// The epoch each group was FIRST joined at by this device, by Welcome or external commit
-    /// (`MlsManager::record_join_epoch`). A frame sealed under an earlier epoch predates the
-    /// membership, so its loss is no loss (no past for a new member). `#[serde(default)]`: a group
-    /// held before the field has no entry and its past-epoch frames keep logging as losses. A build
-    /// that predates the field ignores it on read and drops it on its next write.
+    /// The epoch each group was FIRST joined at by this device: 0 for a creator, the Welcome's epoch,
+    /// or the epoch an accepted external commit created (`MlsManager::record_join_epoch`). A frame
+    /// sealed under an earlier epoch predates the membership, so its loss is no loss (no past for a
+    /// new member). `JOIN_EPOCH_UNKNOWN` (`u64::MAX`) marks a group already held, or awaiting a heal,
+    /// with no record: the load and `forget_group` write it, and it never demotes anything.
+    /// `#[serde(default)]`: a state without the field loads every held group as UNKNOWN. A build that
+    /// predates the field ignores it on read and drops it on its next write; the next load marks the
+    /// held and forgotten groups UNKNOWN again.
     #[serde(default)]
     pub joined_epochs: HashMap<String, u64>,
 }

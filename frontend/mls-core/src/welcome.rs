@@ -496,8 +496,9 @@ impl MlsManager {
     }
 
     /// True when `msg_epoch` is below the epoch this device first joined `group_id` at, read from
-    /// the recorded join epoch. A group with no record (held before the field existed) answers
-    /// false: unknown is never "provably before".
+    /// the recorded join epoch (0 for a creator). A group with no record, or marked
+    /// `JOIN_EPOCH_UNKNOWN` (held before the field existed, or its record dropped by an older build),
+    /// answers false: unknown is never "provably before".
     pub fn frame_predates_join(&self, group_id: &str, msg_epoch: u64) -> bool {
         crate::messaging::frame_predates_join(self.joined_epochs.get(group_id).copied(), msg_epoch)
     }

@@ -23,9 +23,6 @@ export async function adoptSharedDeviceLocalRows(
   log: (message: string) => void
 ): Promise<string[]> {
   if (!storage || heldIds.length === 0) return [];
-  log(
-    `[HISTORY_BUNDLE] adoptSharedDeviceLocalRows: checking ${heldIds.length} held id(s) in ${conversationId.slice(0, 8)}...`
-  );
   try {
     const changed = await storage.mergeMessages(
       conversationId,

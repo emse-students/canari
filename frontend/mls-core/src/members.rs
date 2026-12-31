@@ -582,9 +582,13 @@ impl MlsManager {
             );
             // The forget marks a held group's first join UNKNOWN; a join never entered has none to keep.
             let had_record = self.joined_epochs.contains_key(group_id);
+            let had_key = self.forgotten_group_min_epochs.contains_key(group_id);
             self.forget_group(group_id, 0);
             if !had_record {
                 self.joined_epochs.remove(group_id);
+            }
+            if !had_key {
+                self.forgotten_group_min_epochs.remove(group_id);
             }
             return Ok(());
         }

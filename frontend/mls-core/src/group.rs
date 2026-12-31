@@ -326,6 +326,12 @@ impl MlsManager {
         if min_epoch > 0 {
             self.forgotten_group_min_epochs
                 .insert(group_id.to_string(), min_epoch);
+        } else {
+            // A key even at 0 (no constraint): the forgotten group is what an older build's rewrite
+            // cannot lose track of, so the load still marks its first join UNKNOWN.
+            self.forgotten_group_min_epochs
+                .entry(group_id.to_string())
+                .or_insert(0);
         }
         self.delete_group_from_storage(group_id);
         log::info!(
