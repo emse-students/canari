@@ -45,8 +45,7 @@ burst from one address is what the edge bans).
 - The gateway's guest socket pool (2,000, `MAX_GUEST_CONNECTIONS`).
 - The social-service's state read (every frame makes each client refetch its own scoped state).
 
-The result, once taken, goes to the wiki page [canaquiz](../../docs/wiki/frontend/modules/canaquiz.md)
-and the entry's slice 5 is closed.
+The first result (2026-12-31) is on [canaquiz-load-run](../../docs/wiki/frontend/modules/canaquiz-load-run.md).
 
 ## Tests
 
