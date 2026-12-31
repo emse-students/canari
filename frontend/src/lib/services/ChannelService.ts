@@ -65,6 +65,13 @@ export interface CommunityNicknameDto {
   setBy: string;
   /** Epoch ms on the server's clock. */
   at: number;
+  /**
+   * The clear revision of this nickname (every write bumps it): what a sealed record is written
+   * against. Absent from a server that predates it, read as unknown and never as 0.
+   */
+  rev?: number;
+  /** The membership row's id (the sealed record's member). Absent from a server that predates it. */
+  memberId?: string;
   reportSubject: string;
 }
 
@@ -501,6 +508,47 @@ export const STATE_NOT_PENDING = 'sealed_state_not_pending';
 /** The PUT lost the race of two renames: a pending row at a NEWER plaintext revision holds the scope. */
 export const STATE_SUPERSEDED_PENDING = 'sealed_state_superseded_pending';
 export const STATE_PLAIN_MOVED = 'sealed_state_plain_moved';
+
+/**
+ * A community nickname record as `GET workspaces/:id/nickname-records` serves it (sealed nicknames,
+ * N2): ciphertext and the clear columns only, one per member row.
+ */
+export interface NicknameRecordRowDto {
+  memberId: string;
+  counter: number;
+  sessionId: string;
+  minterUserId: string;
+  basedOnPlainRev: number;
+  isReset: boolean;
+  nonce: string;
+  ciphertext: string;
+  signature: string;
+}
+
+/** The nickname table's answer: the writer switch, the current records, the caller's own pending rows. */
+export interface NicknameRecordsAnswer {
+  writerEnabled: boolean;
+  records: NicknameRecordRowDto[];
+  /** The caller's OWN pending rows (no ciphertext): what a resumed write checks it still has a row for. */
+  myPending?: { memberId: string; counter: number; sessionId: string }[];
+}
+
+/** The body of a nickname record write (base64 parts); the minter is never named, the server takes the caller. */
+export interface NicknameRecordPutBody {
+  memberId: string;
+  counter: number;
+  sessionId: string;
+  basedOnPlainRev: number;
+  isReset: boolean;
+  nonce: string;
+  ciphertext: string;
+  signature: string;
+}
+
+/** The nickname writer's typed refusals, by `code` (the names' three, in the nickname table's words). */
+export const NICKNAME_COUNTER_STALE = 'sealed_nickname_counter_stale';
+export const NICKNAME_NOT_PENDING = 'sealed_nickname_not_pending';
+export const NICKNAME_PLAIN_MOVED = 'sealed_nickname_plain_moved';
 
 export class ChannelApiError extends ApiRefusalError {
   constructor(status: number, code: string | null, message: string) {
@@ -1248,6 +1296,36 @@ export class ChannelService {
   ): Promise<void> {
     const res = await this.fetchWithAuth(
       `${this.baseUrl}/api/channels/workspace/${encodeURIComponent(workspaceId)}/state-records/confirm`,
+      { method: 'POST', body: JSON.stringify(body) }
+    );
+    await this.handleStateWriteError(res);
+  }
+
+  /** The sealed nickname records of a community with the writer switch (sealed nicknames, N2). */
+  async getNicknameRecords(workspaceId: string): Promise<NicknameRecordsAnswer> {
+    const res = await this.fetchWithAuth(
+      `${this.baseUrl}/api/channels/workspaces/${encodeURIComponent(workspaceId)}/nickname-records`
+    );
+    await this.handleError(res);
+    return res.json() as Promise<NicknameRecordsAnswer>;
+  }
+
+  /** Records a sealed nickname record as `pending` (never served until confirmed). */
+  async putNicknameRecord(workspaceId: string, body: NicknameRecordPutBody): Promise<void> {
+    const res = await this.fetchWithAuth(
+      `${this.baseUrl}/api/channels/workspaces/${encodeURIComponent(workspaceId)}/nickname-records`,
+      { method: 'PUT', body: JSON.stringify(body) }
+    );
+    await this.handleStateWriteError(res);
+  }
+
+  /** Promotes the writer's `pending` nickname record to `current`, once its seed is distributed. */
+  async confirmNicknameRecord(
+    workspaceId: string,
+    body: { memberId: string; sessionId: string }
+  ): Promise<void> {
+    const res = await this.fetchWithAuth(
+      `${this.baseUrl}/api/channels/workspaces/${encodeURIComponent(workspaceId)}/nickname-records/confirm`,
       { method: 'POST', body: JSON.stringify(body) }
     );
     await this.handleStateWriteError(res);
