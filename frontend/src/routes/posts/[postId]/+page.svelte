@@ -3,7 +3,7 @@
   import EmptyState from '$lib/components/shared/EmptyState.svelte';
   import PageContainer from '$lib/components/layout/PageContainer.svelte';
   import PageHeader from '$lib/components/layout/PageHeader.svelte';
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import { goto, afterNavigate } from '$app/navigation';
   import type { PostEntity } from '$lib/posts/api';
   import PostCard from '$lib/components/posts/PostCard.svelte';
@@ -89,8 +89,14 @@
       .catch((e: unknown) => Log.d('postPage', `the share sheet did not load: ${String(e)}`));
   }
 
+  // DEPENDS ON THE POST ID ONLY: `markPostRead` reads and writes the store's own `$state`, so called
+  // bare it made this effect depend on its own write and re-run forever (effect_update_depth_exceeded,
+  // 1.12.4). The id is read here; the call runs untracked.
+  const openedPostId = $derived(post?.id);
   $effect(() => {
-    if (post) void postNotifStore.markPostRead(post.id);
+    const id = openedPostId;
+    if (!id) return;
+    void untrack(() => postNotifStore.markPostRead(id));
   });
 </script>
 

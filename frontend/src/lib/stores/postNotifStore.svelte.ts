@@ -270,8 +270,22 @@ export const postNotifStore = {
       console.warn('[postNotifStore] markPostRead: no signed-in account - nothing marked');
       return;
     }
-    notifications = notifications.map((n) => (n.postId === postId ? { ...n, read: true } : n));
-    persist();
+    // IDEMPOTENT FROM DURABLE STATE: rows of this post that are all read already mean the server
+    // was owed this exact write when they were marked (the owed ledger keeps it until delivered), so
+    // a repeat rewrites nothing, persists nothing and owes nothing. A post with NO row here (the
+    // list not answered yet) still owes one write: the server may hold unread rows we cannot see.
+    const rows = notifications.filter((n) => n.postId === postId);
+    const hasUnread = rows.some((n) => !n.read);
+    if (rows.length > 0 && !hasUnread) {
+      console.debug(
+        `[postNotifStore] markPostRead ${postId.slice(0, 8)}: nothing unread - skipped`
+      );
+      return;
+    }
+    if (hasUnread) {
+      notifications = notifications.map((n) => (n.postId === postId ? { ...n, read: true } : n));
+      persist();
+    }
     const result = await tapBellPostRead(owner, postId);
     console.log(`[postNotifStore] markPostRead ${postId.slice(0, 8)}: server ${result}`);
   },
