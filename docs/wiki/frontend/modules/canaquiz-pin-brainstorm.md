@@ -18,7 +18,7 @@ Two kinds over the question's own image ([images](canaquiz-images.md)), which is
 
 ## Brainstorm (slice 4, ninth part)
 
-One question in three steps run by the HOST, stored in `quiz_games."phase"` (migration 267, additive): `collect`, `group`, `vote`; the game's `status` stays `question` through all three, then `reveal`, `ranking`.
+One question in three steps run by the HOST, stored in `quiz_games."phase"` (migration 270, additive): `collect`, `group`, `vote`; the game's `status` stays `question` through all three, then `reveal`, `ranking`.
 
 - **Authoring.** No config: the prompt and the time limit only (worth 0: the reward is fixed, below). Refused with points above 0 (`points_invalid`).
 - **Collect** (timed, with the 3-2-1 count). A player sends `{ ideas: string[] }` ONCE: 1 to 5 texts of at most 100 characters (counted in code points); blanks and punctuation-only texts are dropped, a repeat by the same player is kept once (`judgeIdeas`). Idempotent through the usual `quiz_answers` row (a second send is `duplicate`). The ideas are rows of `quiz_ideas`. Nobody sees an idea during this step (the host sees a count; a player sees their own). The step ends on the timer or when the host presses next.

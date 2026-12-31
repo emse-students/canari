@@ -3,7 +3,7 @@ import { QuizGame } from './quiz-game.entity';
 import { QuizPlayer } from './quiz-player.entity';
 
 /**
- * One idea of a brainstorm question (migration 267). `groupId` is the group the idea sits in: drawn by
+ * One idea of a brainstorm question (migration 270). `groupId` is the group the idea sits in: drawn by
  * the server when the collect step closes, moved by the host in the group step. A hidden idea reaches
  * no list, no vote and no result.
  */

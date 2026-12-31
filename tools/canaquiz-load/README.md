@@ -52,3 +52,11 @@ and the entry's slice 5 is closed.
 
 `bun test tools/canaquiz-load` runs `stats.test.mjs`: the arithmetic that names a limit (percentiles,
 the verdict of a step, the first limit). The network half is not unit-tested: its proof is the run.
+
+## A case to time on purpose
+
+Closing a brainstorm's collect step groups the ideas inside the host's write lock, and the grouping
+(`autoGroup`) compares distinct ideas pairwise, so it is quadratic in the number of DISTINCT ideas.
+A room of 500 players each sending 5 different ideas (2,500) is the case to time: run a brainstorm
+as the first question of a quiz at the 500 step and read how long the host's `next` takes. It is
+kept as it is until a measurement says otherwise.

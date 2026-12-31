@@ -1,5 +1,5 @@
 /**
- * THE PIN QUESTIONS AND THE BRAINSTORM AGAINST A REAL POSTGRESQL (migrations 211 to 216, 267).
+ * THE PIN QUESTIONS AND THE BRAINSTORM AGAINST A REAL POSTGRESQL (migrations 211 to 216, 270).
  *
  * A pin is scored on the server clock like a slider; a drop pin is shown and never scored; a
  * brainstorm walks collect, group (the host moves and hides ideas) and vote, then pays the authors of
@@ -65,7 +65,7 @@ const QUESTIONS = [
   q('brainstorm', {}, 0, 20),
 ];
 
-maybe('CanaQuiz pin and brainstorm against PostgreSQL (migration 267)', () => {
+maybe('CanaQuiz pin and brainstorm against PostgreSQL (migration 270)', () => {
   const schema = `canaquiz_bs_it_${Math.random().toString(36).slice(2, 10)}`;
   let admin: Client;
   let ds: DataSource;
@@ -92,7 +92,7 @@ maybe('CanaQuiz pin and brainstorm against PostgreSQL (migration 267)', () => {
       '214_canaquiz_game_access.sql',
       '215_canaquiz_player_removed_character.sql',
       '216_canaquiz_moderation.sql',
-      '267_canaquiz_brainstorm.sql',
+      '270_canaquiz_brainstorm.sql',
     ]) {
       const sql = readFileSync(join(__dirname, '..', 'migrations', file), 'utf8');
       await ds.query(sql);
@@ -316,6 +316,50 @@ maybe('CanaQuiz pin and brainstorm against PostgreSQL (migration 267)', () => {
     const s = await games.stateFor(id, 'host');
     expect(s.status).toBe('reveal');
     expect(s.reveal?.brainstorm?.top).toHaveLength(1);
+  });
+
+  it('keeps a player to 3 votes when two disjoint sends race, and keeps a hidden mark when the idea moves', async () => {
+    const id = await toBrainstorm();
+    clock.advance(1000);
+    await ideas(id, 'carol', [
+      'alpha one',
+      'bravo two',
+      'charlie three',
+      'delta four',
+      'echo five',
+    ]);
+    clock.advance(50);
+    await ideas(id, 'bob', ['foxtrot six', 'golf seven', 'hotel eight']);
+    let s = await games.next(id, 'host', 'question');
+    const all = (s.brainstorm?.groups ?? []).flatMap((g) => g.ideas);
+    // Hide one idea, then move it WITHOUT a hidden field: it stays hidden (and keeps its mark).
+    const hotel = all.find((i) => i.text === 'hotel eight');
+    await games.editIdea(id, 'host', hotel?.ideaId as string, { hidden: true });
+    const [{ hiddenAt: before }] = await ds.query(
+      'SELECT "hiddenAt" FROM quiz_ideas WHERE id = $1',
+      [hotel?.ideaId]
+    );
+    clock.advance(5000);
+    await games.editIdea(id, 'host', hotel?.ideaId as string, { groupId: null });
+    const [{ hiddenAt: after }] = await ds.query(
+      'SELECT "hiddenAt" FROM quiz_ideas WHERE id = $1',
+      [hotel?.ideaId]
+    );
+    expect(after).toEqual(before);
+    await games.next(id, 'host', 'question');
+    const choices = (await games.stateFor(id, 'alice')).brainstorm?.choices ?? [];
+    expect(choices).toHaveLength(7);
+    const ids = choices.map((c) => c.groupId);
+    const sent = await Promise.all([
+      games.answer(id, 'alice', 0, { groups: ids.slice(0, 3) }),
+      games.answer(id, 'alice', 0, { groups: ids.slice(3, 6) }),
+    ]);
+    expect(sent.filter((r) => !r.duplicate)).toHaveLength(1);
+    expect(sent.filter((r) => r.duplicate)).toHaveLength(1);
+    const aliceId = (
+      await ds.getRepository(QuizPlayer).findOneByOrFail({ gameId: id, userId: 'alice' })
+    ).id;
+    expect(await ds.getRepository(QuizIdeaVote).count({ where: { playerId: aliceId } })).toBe(3);
   });
 
   it('removes ideas and votes with the game, the 30-day sweep and an erased player included', async () => {

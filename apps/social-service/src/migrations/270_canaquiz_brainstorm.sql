@@ -1,4 +1,4 @@
--- Migration 267: CanaQuiz brainstorm question (backlog entry canaquiz-a-live-quiz-anyone-can-run, 2026-12-31).
+-- Migration 270: CanaQuiz brainstorm question (backlog entry canaquiz-a-live-quiz-anyone-can-run, 2026-12-31).
 --
 -- See docs/wiki/frontend/modules/canaquiz-pin-brainstorm.md.
 --

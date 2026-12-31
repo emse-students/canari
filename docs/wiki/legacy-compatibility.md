@@ -143,6 +143,12 @@ measured backfill.
 | The `X-Canari-Client-Version` floor of `/api/lives`, the `join-ask-1` gate, the send ledger's no-epoch parse, the plaintext native cache reader, the device-notice marker, the `klipy_cid` drop | floor (older state on a device) | **KEPT**: they touch MLS state, native code, the lives rig or data at rest on a device, which a floor does not retire; each stays regardless, as the `1.6.6` pass already ruled |
 | A group invite link with no name in its fragment, the carte directory line with no roster, a `notepad` row, live segments, the historical Lydia account, the old-format salon rows | step 3 of sealed names, a roster backfill, a drain count, rows | **KEPT**: conditions beyond the floor, or a shape at rest |
 
+### An older social service strips the offline event id (2026-12-30)
+
+**Shim:** during a rolling deploy an older social service drops the client-minted `id` of an offline event create, so a resend after a lost reply can make a second event ([event-offline-create](event-offline-create.md)).
+
+**Removal:** nothing to delete; the window ends with the first stable carrying migration 265.
+
 ### The feed address forwards a search link to `/search` (2026-12-08)
 
 **Shim:** `frontend/src/routes/posts/+page.ts` `load` forwards `/posts?q=<words>` (the URL the SEO
@@ -1755,10 +1761,9 @@ A production rollback below the release that carries `reasonShown` (core migrati
 
 The unpaged admin list was replaced by the keyset page `GET /api/users/admin/people` ([core-service](services/core-service.md)). An installed build up to `1.9.0` still calls `admin/list`, so its `/admin/people` screen answers 404 and shows its error state. Decision: **no shim** - the screen is for global administrators only (a handful of accounts that update with the app), the old route returned every account in one body, which is what the paging exists to stop, and nothing else calls it. Nothing to retire later: the entry only records why an old admin build shows an error until it is updated.
 
-## Poster layout and carte sent as text when over the leaf budget (removal condition)
+## Poster layout and carte: the object forms the server still reads (removal condition)
 
-`updatePosterProject` and `publishPosterProject` (`associations/api.ts`) send the plain `layout` / `carte` object when the body fits the edge WAF's leaf budget, and `layoutText` / a carte string only above it ([json-body-leaf-budget](frontend/json-body-leaf-budget.md)). The object-first order exists because a stable reaches the stores before production deploys: an older social service ignores `layoutText` (the save is lost silently) and answers 400 to a carte text. **Removal:** when the social service that reads `layoutText` and the carte text has been in production for a full stable cycle and the store floor is at or above the first build carrying the client change ([the floor rule](#the-floor-rule-raised-when-both-stores-serve-the-latest-update-owner-2026-10-24)), the object-first branch and `fitsLeafBudget` may go and the client may always send text. Until then both shapes stay.
-
+**Since 2026-12-30** `updatePosterProject` and `publishPosterProject` (`associations/api.ts`) ALWAYS send the layout as `layoutText` and the carte as a JSON string (one leaf each, [json-body-leaf-budget](frontend/json-body-leaf-budget.md)): the object-first order, the `fitsLeafBudget` test and the echo check (`PosterLayoutNotSavedError`, for a server that ignored `layoutText`) are gone, because every estate has read `layoutText` since `1.10.1`. **What stays on the server**: `UpdatePosterProjectDto.layout` (a plain object, an `exemptProperties` entry of `request-body-leaves.baseline.json`, at most 1000 leaves because the WAF refuses more) and the object form of `carte` in `PosterService.readCarteDocument`, for builds up to `1.12.4`, which sent the objects when the body fitted. **Removal:** the first stable after the floor reaches the release carrying the client change; then delete the `layout` property (its baseline line goes with it) and the object branch of `readCarteDocument`, and `layoutText` may be renamed.
 
 ## Packed request bodies when over the leaf budget (removal condition)
 

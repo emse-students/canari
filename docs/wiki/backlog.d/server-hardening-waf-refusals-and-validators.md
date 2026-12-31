@@ -12,8 +12,9 @@ four apps now has a typed body except the one below. **Done 2026-12-27:** the fo
 (`CreateFormDto.items`, `paymentMethods`, `FormItemDto.options`, `rows`) carry ceilings, the draft
 `document` is an exempt free document on a packed route, `PosterController.publish` has a class, and
 `PATCH bookings/spaces/:id` is on the packed allowlist (it was an `over` debt hidden as unbounded).
-**Left:** `UpdatePosterProjectDto.layout` (builds before 1.10.1 still send the object, so it cannot be
-bounded until they are gone); the `over` entry `SpaceSettingsDto`, whose recorded worst case is only a safety ceiling (the packed
+**Done 2026-12-30:** the client always sends the poster layout and carte as text, and the server's
+object `layout` is an `exemptProperties` entry removed with the floor ([legacy-compatibility](../legacy-compatibility.md#poster-layout-and-carte-the-object-forms-the-server-still-reads-removal-condition)).
+**Left:** the `over` entry `SpaceSettingsDto`, whose recorded worst case is only a safety ceiling (the packed
 route bounds it tighter; its question list is `FormItemDto`, whose ceilings were shrunk with the form
 definition's, so its recorded count dropped with them, but the number of questions per space was not
 measured). **`CreateFormDto` is tightened (2026-12-29):** items 110 and rows 55 just above the product rules (the

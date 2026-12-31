@@ -915,6 +915,10 @@ export class CanaquizGameService {
     if (game.phase === 'vote') {
       const groupIds = judgeVotes(raw);
       if (!groupIds) throw invalid('votes do not fit');
+      // Serialise this player's votes on THEIR row: answer() holds only a shared game lock, so two
+      // concurrent sends of disjoint groups would both pass the read below and exceed 3 votes. The
+      // row lock makes the second wait, then see the first's votes and be a duplicate.
+      await m.query(`SELECT 1 FROM quiz_players WHERE "id" = $1 FOR UPDATE`, [player.id]);
       const voted = await m
         .getRepository(QuizIdeaVote)
         .exists({ where: { gameId: game.id, questionIndex, playerId: player.id } });
@@ -1089,14 +1093,12 @@ export class CanaquizGameService {
           });
         }
       }
+      // `hiddenAt` is touched only when the host sent `hidden`: moving a hidden idea keeps its mark.
       await m.query(
-        `UPDATE quiz_ideas SET "groupId" = $3, "hiddenAt" = $4 WHERE "id" = $1 AND "gameId" = $2`,
-        [
-          idea.id,
-          game.id,
-          groupId,
-          hasHidden ? (edit.hidden === true ? this.now() : null) : idea.hidden ? this.now() : null,
-        ]
+        `UPDATE quiz_ideas SET "groupId" = $3,
+           "hiddenAt" = CASE WHEN $4::boolean THEN $5::timestamptz ELSE "hiddenAt" END
+         WHERE "id" = $1 AND "gameId" = $2`,
+        [idea.id, game.id, groupId, hasHidden, edit.hidden === true ? this.now() : null]
       );
       this.logger.log(
         `[CANAQUIZ] idea ${idea.id.slice(0, 8)} of game ${game.id.slice(0, 8)} edited (group ${groupId}${hasHidden ? `, hidden=${String(edit.hidden === true)}` : ''})`

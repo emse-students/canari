@@ -2,7 +2,7 @@ import { Column, Entity, Index, JoinColumn, ManyToOne, PrimaryGeneratedColumn } 
 import { QuizGame } from './quiz-game.entity';
 import { QuizPlayer } from './quiz-player.entity';
 
-/** One vote of a player for a group of a brainstorm question (migration 267), at most 3 per player. */
+/** One vote of a player for a group of a brainstorm question (migration 270), at most 3 per player. */
 @Entity('quiz_idea_votes')
 @Index('quiz_idea_votes_player_group', ['gameId', 'questionIndex', 'playerId', 'groupId'], {
   unique: true,

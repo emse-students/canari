@@ -83,6 +83,7 @@
   import { videoSound } from '$lib/stores/videoSound.svelte';
   import { landscapeZones } from './landscapeLayout';
   import ReelMediaPane from './ReelMediaPane.svelte';
+  import ReelFileChips from './ReelFileChips.svelte';
   import ReplayPane from './ReplayPane.svelte';
   import { saveReplayFlow } from '$lib/live/replaySaveFlow';
   import DoubleTapHeart from '$lib/components/posts/DoubleTapHeart.svelte';
@@ -95,6 +96,7 @@
     fullScreenMediaKindOf,
     fullScreenMediaListOf,
     fullScreenMediaOf,
+    fullScreenFilesOf,
     viewerPageOf,
   } from '$lib/reels/fullScreenPost';
   import { carouselMediaRole } from '$lib/reels/reelViewerNav';
@@ -305,6 +307,8 @@
     height: panes[visibleIndex]?.ref.height,
   });
   const authorHref = $derived(postAuthorHref(post));
+  /** The files and audio of the post: chips under the caption (owner, 2026-12-30). */
+  const files = $derived(fullScreenFilesOf(post));
   /** As on the post card: "Anonyme" is the name, the author the reader was served is a small line. */
   const revealed = $derived(revealedPostAuthor(post));
   /** As on the post card: "Republie par X" beside the time (user, 2026-10-24). */
@@ -638,6 +642,11 @@
         </Button>
       {/if}
     {/if}
+    <ReelFileChips
+      {files}
+      deferred={!active}
+      postInfo={{ senderName: authorName, sentAt: post.publishedAt }}
+    />
   </div>
 {/snippet}
 

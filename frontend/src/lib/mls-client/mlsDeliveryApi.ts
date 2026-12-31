@@ -1498,9 +1498,13 @@ export class MlsDeliveryApi {
     );
   }
 
-  /** ACKs queue message ids with retry/backoff and sessionStorage persistence. */
-  async ackMessages(messageIds: string[]): Promise<void> {
-    await ackMessagesWithRetry(
+  /**
+   * ACKs queue message ids with retry/backoff and sessionStorage persistence.
+   *
+   * @returns the ids still owed after the attempt (persisted for retry), empty when all landed
+   */
+  async ackMessages(messageIds: string[]): Promise<string[]> {
+    return ackMessagesWithRetry(
       this.historyUrl,
       await this.auth({ 'Content-Type': 'application/json' }),
       { userId: this.userId, deviceId: this.deviceId, messageIds }
