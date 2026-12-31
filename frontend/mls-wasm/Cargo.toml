@@ -33,5 +33,6 @@ strip = false
 # (a late commit froze a member for ever, production 1.12.4). The vendored crate is
 # `mls-core`'s and the same one every consumer names - see the `[patch.crates-io]` in
 # `../mls-core/Cargo.toml`.
+# Why: docs/wiki/protocols/late-add-commit-lifetime.md
 [patch.crates-io]
 openmls = { path = "../mls-core/patches/openmls" }

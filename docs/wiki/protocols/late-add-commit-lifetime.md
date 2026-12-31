@@ -53,8 +53,12 @@ Three `CANARI PATCH` hunks, receiving side only:
 
 **Admission is untouched and is the only gate**: every `add_members*` path in `mls-core` validates
 each package with `KeyPackageIn::validate` first and reports an elapsed or not-yet-valid one by
-index in `skipped` (`members.rs`). The committer's own path never reaches the patched check with a
-package it did not validate.
+index in `skipped` (`members.rs`). The patched check is also reached on the committer side:
+`validate_add_proposals` runs when a commit is built (`commit_builder.rs`, the proposal store is
+consumed by default), so a stored by-reference Add whose package has since elapsed can be swept
+into an honest commit unchecked. That gains an attacker nothing beyond committing the package
+himself (a ghost leaf for a package he holds), and admission is unchanged: the `members.rs` add
+paths call the public validate, which still refuses an elapsed package.
 
 Pinned by `mls-core/tests/expired_leaf_in_tree.rs`
 (`a_member_processing_a_late_add_commit_is_not_refused_for_a_lifetime_that_ended_since`): bob joins,
@@ -68,7 +72,13 @@ half.
 No rejoin is needed once the fix is in the build: the commits are on the server and the gap path
 (`[GAP] replay`) fetches and applies them in order; it failed only on the refused commit. The next
 reconcile of the group (open, focus, queued message) replays epochs 1->3. Not read on a device
-yet; the plan's reading is a web tab stuck on this error loading the fixed build.
+yet: [reading owed](../backlog.d/reading-owed-late-add-commit-lifetime.md), a web tab stuck on this
+error loading the fixed build.
+
+Native differs: a device that hit the refusal on 0.9.1 may have consumed the handshake generation
+of that commit before failing, so its replay can hit `SecretReuseError` and wait for the stuck-gap
+re-Welcome (rung 2) instead of recovering with no rejoin. The web client keeps no such state across
+the failure and recovers by itself.
 
 ## Lifetimes and the window
 

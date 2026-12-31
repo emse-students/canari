@@ -116,8 +116,8 @@ tauri-plugin-dialog = { path = "patches/tauri-plugin-dialog" }
 # openmls 0.9.2 re-checks, against the RECEIVER's clock, the lifetime of every KeyPackage an Add
 # proposal carries, so a member who read a commit after an added package elapsed was refused it for
 # ever (production 1.12.4, 2026-12-31). The vendored copy, `mls-core`'s, skips that window on the
-# receiving side only - the `CANARI PATCH` hunks in `src`; everything else is the published crate.
-# Why: docs/wiki/protocols/mls-protocol.md#a-late-commit-is-not-refused-for-a-lifetime-that-ended-since
+# receiving side only - the `CANARI PATCH` hunks in `src`; the library sources are the published crate
+# (tests, benches and examples are not vendored). Why: docs/wiki/protocols/late-add-commit-lifetime.md
 openmls = { path = "../mls-core/patches/openmls" }
 
 # The native iOS tab bar - Liquid Glass on iOS 26 (docs/wiki/frontend/mobile.md#the-native-ios-tab-bar).
