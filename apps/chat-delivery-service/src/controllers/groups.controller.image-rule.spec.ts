@@ -84,7 +84,15 @@ describe('setGroupImage through the real ownership and claim helpers', () => {
     ).toEqual(['citation-pin:pin', 'citation-pin:release']);
     expect(calls[0].body).toMatchObject({ mediaIds: [IMAGE], ownerId: OWNER });
     expect(calls[1].body.token).toBe(calls[0].body.token);
-    expect(update).toHaveBeenCalledWith(expect.anything(), { id: GROUP }, { imageMediaId: IMAGE });
+    expect(update).toHaveBeenCalledWith(
+      expect.anything(),
+      { id: GROUP },
+      {
+        imageMediaId: IMAGE,
+        imageSealed: false,
+        imageAt: expect.any(String),
+      }
+    );
   });
 
   it('a member who did not upload it is refused with a 403 and nothing is written', async () => {
@@ -94,7 +102,10 @@ describe('setGroupImage through the real ownership and claim helpers', () => {
     expect(update).not.toHaveBeenCalled();
   });
 
-  const revertCall = [{ id: GROUP, imageMediaId: IMAGE }, { imageMediaId: null }];
+  const revertCall = [
+    { id: GROUP, imageMediaId: IMAGE },
+    { imageMediaId: null, imageSealed: false, imageAt: null },
+  ];
 
   it('a pin that is not held is taken back: the row is reverted and the answer is a 403', async () => {
     releaseBody = () => ({ ok: true, status: 200, json: async () => ({ released: [] }) });

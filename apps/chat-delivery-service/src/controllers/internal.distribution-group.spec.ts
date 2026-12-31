@@ -686,6 +686,7 @@ describe('InternalController - the community distribution group', () => {
           distributionWorkspaceId: null,
           distributionChannelId: null,
           imageMediaId: null,
+          imageSealed: false,
         }
       );
     });

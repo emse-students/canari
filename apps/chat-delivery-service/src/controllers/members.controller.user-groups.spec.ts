@@ -124,6 +124,50 @@ describe('MembersController.getUserGroups - the distribution group is not a conv
 
   afterEach(() => jest.restoreAllMocks());
 
+  // THE PICTURE'S DATE AND STATEMENT (2026-12-30): a device keeps a picture a frame dated unless the
+  // list dates a public one later, and checks a register answer's restatement against the server's
+  // own statement. A sealed id is never the public `imageMediaId`.
+  it('serves the picture statement: the date as a number, a sealed id only as the statement id', async () => {
+    const SEALED = {
+      ...ORDINARY,
+      id: 'g-sealed',
+      imageMediaId: 'sealed-1',
+      imageSealed: true,
+      imageAt: '1798658303229',
+    };
+    const PUBLIC = {
+      ...ORDINARY,
+      id: 'g-public',
+      imageMediaId: 'pub-1',
+      imageSealed: false,
+      imageAt: '1798658303000',
+    };
+    const UNDATED = { ...ORDINARY, id: 'g-undated', imageMediaId: 'old', imageAt: null };
+    groupMemberRepo.find.mockResolvedValue(
+      ['g-sealed', 'g-public', 'g-undated'].map((groupId) => ({ groupId, userId: 'u1' }))
+    );
+    groupRepo.find.mockResolvedValue([SEALED, PUBLIC, UNDATED]);
+
+    const got = await controller.getUserGroups('u1', 'u1');
+    const by = (id: string) => got.find((g) => g.groupId === id);
+
+    expect(by('g-sealed')).toMatchObject({
+      imageMediaId: null,
+      imageAt: 1798658303229,
+      imageStatementId: 'sealed-1',
+    });
+    expect(by('g-public')).toMatchObject({
+      imageMediaId: 'pub-1',
+      imageAt: 1798658303000,
+      imageStatementId: 'pub-1',
+    });
+    expect(by('g-undated')).toMatchObject({
+      imageMediaId: 'old',
+      imageAt: null,
+      imageStatementId: null,
+    });
+  });
+
   it("names no group, and keeps a DM's canonical key (sealed names, slice C)", async () => {
     const DM = { ...ORDINARY, id: 'g-dm', name: 'u1::u2', isGroup: false };
     groupMemberRepo.find.mockResolvedValue([

@@ -86,6 +86,13 @@ struct PublishGroupPicturesPayload {
     pictures: std::collections::HashMap<String, String>,
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CacheGroupPicturePayload {
+    media_id: String,
+    data: String,
+}
+
 /// How many group pictures the platform holds after a statement (`publish_group_pictures`).
 #[derive(Serialize, Deserialize)]
 pub struct GroupPicturesHeld {
@@ -209,6 +216,19 @@ impl<R: Runtime> Gallery<R> {
             .run_mobile_plugin(
                 "publishGroupPictures",
                 PublishGroupPicturesPayload { pictures },
+            )
+            .map_err(Into::into)
+    }
+
+    pub fn cache_group_picture(
+        &self,
+        media_id: String,
+        data: String,
+    ) -> crate::Result<GroupPicturesHeld> {
+        self.0
+            .run_mobile_plugin(
+                "cacheGroupPicture",
+                CacheGroupPicturePayload { media_id, data },
             )
             .map_err(Into::into)
     }

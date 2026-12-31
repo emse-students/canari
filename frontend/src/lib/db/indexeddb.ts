@@ -2,6 +2,7 @@ import { ConversationRefusedError, isRowRefusal, RowRefusedError } from './rowWr
 import { drainStoreWork, markStoreClosing, markStoreOpen } from './backgroundStoreWork';
 import { IdbConnection, type IdbVersionChangeAnswer } from './idbConnection';
 import { nameRankFields, nameSyncField, parseNameSync } from '$lib/utils/chat/groupName';
+import { groupImageFields, parseImageRef } from '$lib/utils/chat/groupImage';
 import { encryptData, decryptData, PayloadUnreadableError } from '../encryption';
 import { appendLog } from '$lib/utils/sessionLog';
 import { LocalizedError } from '$lib/utils/localizedError';
@@ -1081,6 +1082,8 @@ export class IndexedDbStorage implements IStorage {
       hasRealMessage,
       admittedAt,
       neutralPlaceholder,
+      imageRef,
+      imageAt,
       ...rest
     } = r;
     const positive = (v: unknown): v is number =>
@@ -1113,6 +1116,8 @@ export class IndexedDbStorage implements IStorage {
       ...(positive(admittedAt) ? { admittedAt } : {}),
       // Only an explicit `true` is the marker.
       ...(neutralPlaceholder === true ? { neutralPlaceholder: true as const } : {}),
+      // The encrypted picture's key material and date, validated on the way out like the rest.
+      ...groupImageFields(r.imageMediaId, parseImageRef(imageRef), imageAt),
     };
   }
 
