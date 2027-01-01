@@ -587,6 +587,8 @@ services:
       # Lydia (WP-LYDIA-1) - which provider is actually live is an admin-editable platform_config
       # setting, not env-driven; these are only the credentials, read by whichever provider is active.
       LYDIA_ENV: ${LYDIA_ENV:-production}
+      # Read a number's rights before a new cashier add (off unless 1, docs/wiki/frontend/modules/payments.md).
+      LYDIA_CASHIER_PRECHECK: ${LYDIA_CASHIER_PRECHECK:-0}
       FORM_URL: http://mesh:3014
       FORM_SERVICE_URL: http://mesh:3014
       # chat-delivery through the mesh: the code's default names it directly, around its rotation.

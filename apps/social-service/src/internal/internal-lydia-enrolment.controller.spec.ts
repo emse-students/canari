@@ -88,12 +88,27 @@ describe('a released cashier claim asks the departures again (claim-released)', 
     expect(afterCashierClaimReleased).toHaveBeenCalledTimes(3);
   });
 
+  it('a release forgets the trace BEFORE it frees the claim', async () => {
+    const order: string[] = [];
+    const controller = new InternalLydiaCashiersController({
+      settleDepartures: jest.fn(async () => undefined),
+      discardAddAttempt: jest.fn(async () => void order.push('trace')),
+      release: jest.fn(async () => {
+        order.push('claim');
+        return true;
+      }),
+    } as unknown as LydiaCashiersService);
+    await controller.release(SECRET, ASSO, { claimToken: TOKEN });
+    expect(order).toEqual(['trace', 'claim']);
+  });
+
   it('the cashier record, release and removal record ask once each', async () => {
     const settleDepartures = jest.fn(async () => undefined);
     const controller = new InternalLydiaCashiersController({
       settleDepartures,
       record: jest.fn(async () => ({})),
       release: jest.fn(async () => true),
+      discardAddAttempt: jest.fn(async () => undefined),
       recordRevoke: jest.fn(async () => undefined),
     } as unknown as LydiaCashiersService);
     await controller.record(SECRET, ASSO, { claimToken: TOKEN });

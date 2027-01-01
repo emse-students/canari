@@ -17,6 +17,7 @@ import {
 import type { LydiaCashierNumber, LydiaCashierView } from '../associations/lydia-cashiers-list';
 import { claimTokenOf } from '../associations/lydia-cashier-claim';
 import {
+  CashierAddAttemptBodyDto,
   CashierAddClaimBodyDto,
   CashierRecordBodyDto,
   CashierRoleClaimBodyDto,
@@ -73,11 +74,34 @@ export class InternalLydiaCashiersController {
     @Headers('x-internal-secret') headerSecret: string,
     @Param('id') id: string,
     @Body() body: CashierAddClaimBodyDto
-  ): Promise<{ vendorToken: string; claimToken: string }> {
+  ): Promise<{ vendorToken: string; claimToken: string; attempted: boolean }> {
     assertInternalSecret(headerSecret);
     const userId = text(body?.userId);
     if (!userId) throw new BadRequestException(internalAreaRefusal('USER_ID_REQUIRED'));
     return this.cashiers.claimAdd(id, { userId, phone: text(body?.phone), role: text(body?.role) });
+  }
+
+  /**
+   * The trace of an add core is about to send (`LydiaCashiersService.recordAddAttempt`), with
+   * whether Lydia read the number as holding nothing first (`readDone`).
+   */
+  @Post(':id/lydia-cashier-add-attempt')
+  @HttpCode(200)
+  @Header('Cache-Control', 'no-store')
+  async addAttempt(
+    @Headers('x-internal-secret') headerSecret: string,
+    @Param('id') id: string,
+    @Body() body: CashierAddAttemptBodyDto
+  ): Promise<{ ok: true }> {
+    assertInternalSecret(headerSecret);
+    await this.cashiers.recordAddAttempt(id, {
+      vendorToken: body?.vendorToken,
+      userId: body?.userId,
+      phone: body?.phone,
+      claimToken: body?.claimToken,
+      readDone: body?.readDone,
+    });
+    return { ok: true };
   }
 
   /** The checks and claim before a role change; answers the cashier's number for the re-add. */
@@ -160,7 +184,12 @@ export class InternalLydiaCashiersController {
   ): Promise<{ ok: true; released: boolean }> {
     assertInternalSecret(headerSecret);
     try {
-      return { ok: true, released: await this.cashiers.release(id, claimTokenOrThrow(body)) };
+      const claimToken = claimTokenOrThrow(body);
+      // Core releases over this route only for an outcome that changed nothing at Lydia. The trace
+      // goes BEFORE the claim: once released, a new claim must not meet it.
+      await this.cashiers.discardAddAttempt(id, claimToken);
+      const released = await this.cashiers.release(id, claimToken);
+      return { ok: true, released };
     } finally {
       this.afterRelease(id);
     }

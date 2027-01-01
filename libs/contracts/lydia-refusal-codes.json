@@ -19,6 +19,8 @@
     "cashierRevokeUnconfirmed": "LYDIA_CASHIER_REVOKE_UNCONFIRMED",
     "cashierReadbackInvalid": "LYDIA_CASHIER_READBACK_INVALID",
     "cashierRemovalPrecondition": "LYDIA_CASHIER_REMOVAL_PRECONDITION",
+    "cashierNumberHasRights": "LYDIA_CASHIER_NUMBER_HAS_RIGHTS",
+    "cashierPrecheckUnreadable": "LYDIA_CASHIER_PRECHECK_UNREADABLE",
     "responsableNumberChangeForbidden": "LYDIA_RESPONSABLE_NUMBER_CHANGE_FORBIDDEN",
     "responsableHandoverDisabled": "LYDIA_RESPONSABLE_HANDOVER_DISABLED",
     "responsableHandoverHeirCashierRemoved": "LYDIA_RESPONSABLE_HANDOVER_HEIR_CASHIER_REMOVED",

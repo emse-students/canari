@@ -117,6 +117,9 @@ maybe('Lydia cashiers: rows, numbers and one claim (PostgreSQL)', () => {
     // Migration 260 (a cashier row that outlives its person's erasure): twice, idempotent.
     await admin.query(migration('260_lydia_cashier_detached_on_erasure.sql'));
     await admin.query(migration('260_lydia_cashier_detached_on_erasure.sql'));
+    // Migration 277 (the trace of an add sent and never recorded): twice, idempotent.
+    await admin.query(migration('277_lydia_cashier_add_attempts.sql'));
+    await admin.query(migration('277_lydia_cashier_add_attempts.sql'));
     // The bridge's table (lydia-account-bridge.ts), read by every Lydia path: twice, idempotent.
     await admin.query(migration('167_lydia_account_bridge.sql'));
     await admin.query(migration('167_lydia_account_bridge.sql'));
@@ -167,6 +170,7 @@ maybe('Lydia cashiers: rows, numbers and one claim (PostgreSQL)', () => {
   /** A clean association: no cashier, no claim, and a CONFIRMED Responsable. */
   const reset = async () => {
     await ds.query(`DELETE FROM lydia_cashiers`);
+    await ds.query(`DELETE FROM lydia_cashier_add_attempts`);
     await ds.query(
       `UPDATE associations SET "lydiaResponsableStartedAt" = NULL, "lydiaCashierClaimToken" = NULL
         WHERE id = $1`,
@@ -360,6 +364,23 @@ maybe('Lydia cashiers: rows, numbers and one claim (PostgreSQL)', () => {
       'error',
       /^\[LYDIA-CASHIER\] role change on [0-9a-f-]{36} NOT recorded: the row no longer holds the number Lydia was asked about$/
     );
+  });
+
+  it('a traced add is a retry after its claim is gone, and its record ends the trace (real SQL)', async () => {
+    await reset();
+    const ask = { userId: 'member-2', phone: '+33600000002', role: 'vendeur' };
+    const first = await cashiers.claimAdd(ASSO, ask);
+    await cashiers.recordAddAttempt(ASSO, {
+      ...ask,
+      vendorToken: VENDOR,
+      claimToken: first.claimToken,
+      readDone: true,
+    });
+    await cashiers.release(ASSO, first.claimToken);
+    const retry = await cashiers.claimAdd(ASSO, ask);
+    expect(retry.attempted).toBe(true);
+    await recordUnder(retry.claimToken, ask.userId, ask.phone);
+    await expect(ds.query(`SELECT 1 FROM lydia_cashier_add_attempts`)).resolves.toHaveLength(0);
   });
 
   it('the claim check reads the real column and the uuid cast: held under its token, not under another, not once released', async () => {

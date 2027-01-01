@@ -3,6 +3,7 @@ import { LYDIA_REFUND_NO_KEY } from './lydia-refund';
 import axios from 'axios';
 import {
   LydiaPaymentProvider,
+  type LydiaCashierAddOptions,
   type LydiaCashierRemoval,
   type LydiaCashierRole,
   checkoutRequestInvalid,
@@ -59,8 +60,12 @@ export class PaymentService {
   private readonly logger = new Logger(PaymentService.name);
 
   constructor(private readonly platformService: PlatformService) {
-    this.lydiaProvider = new LydiaPaymentProvider({ LYDIA_ENV: process.env.LYDIA_ENV }, () =>
-      this.vault.providerPair()
+    this.lydiaProvider = new LydiaPaymentProvider(
+      {
+        LYDIA_ENV: process.env.LYDIA_ENV,
+        LYDIA_CASHIER_PRECHECK: process.env.LYDIA_CASHIER_PRECHECK,
+      },
+      () => this.vault.providerPair()
     );
   }
 
@@ -89,16 +94,17 @@ export class PaymentService {
 
   /**
    * Adds a cashier with exactly the rights of `role` and reads them back
-   * (`LydiaPaymentProvider.addCashier`, lot 3). Like the Responsable's add, independent of which
+   * (`LydiaPaymentProvider.addCashier`, lot 3; `options` says whether the number is read first, and what runs before the add is sent). Like the Responsable's add, independent of which
    * provider is ACTIVE.
    */
   async addLydiaCashier(
     associationId: string,
     vendorToken: string,
     phone: string,
-    role: LydiaCashierRole
+    role: LydiaCashierRole,
+    options: LydiaCashierAddOptions & { number: 'new' | 'tracked' }
   ): Promise<void> {
-    return this.lydiaProvider.addCashier(associationId, vendorToken, phone, role);
+    return this.lydiaProvider.addCashier(associationId, vendorToken, phone, role, options);
   }
 
   /**

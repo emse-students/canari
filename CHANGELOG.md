@@ -6861,7 +6861,7 @@ When a member leaves or is removed, their Tresorier or Vendeur numbers are remov
 
 ### Fixed - a Lydia cashier's number has one spelling, and a cashier who left gets no new role
 
-From the review of the cashier gate's flip: a French number typed with its trunk 0 (`+330...`) is refused by the servers and rewritten by the app, a role change re-checks that the person is still a member, and an unconfirmed cashier is worded "remove it, then add it again". What remains (an add binds the person and not the number, and does not read the number first) is planned for 1.7.1 ([entry](docs/wiki/backlog.d/forms-payments-and-shop.md#p2---a-lydia-cashier-add-binds-the-person-and-not-the-number-and-overwrites-a-number-lydia-already-knows)).
+From the review of the cashier gate's flip: a French number typed with its trunk 0 (`+330...`) is refused by the servers and rewritten by the app, a role change re-checks that the person is still a member, and an unconfirmed cashier is worded "remove it, then add it again". What remains (an add binds the person and not the number, and does not read the number first) is planned for 1.7.1 ([entry](docs/wiki/backlog.d/forms-payments-and-shop.md#p2---a-lydia-cashier-add-binds-the-person-and-not-the-number)).
 
 ### Added - a payout manager can add a Lydia Vendeur or Tresorier, and change a role or the Responsable's number
 

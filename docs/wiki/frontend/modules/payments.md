@@ -1148,17 +1148,17 @@ the admin's screen. A role change re-checks membership (`LYDIA_CASHIER_NOT_A_MEM
 - **An add refused after Lydia answered is an accepted residual.** `LYDIA_CASHIER_CLAIM_LOST`,
   `LYDIA_BUSINESS_CHANGED` or a lost race on the one-live-row index after Lydia replied leave rights at
   Lydia with no row and no "Retirer"; it is logged at ERROR and the recovery is to re-add the same
-  member and number (the add replaces, the record then exists) and remove it. Not worth a heal job: it
-  needs a platform admin's claim clear or a Business change in the same seconds.
+  member and number (the add replaces - the trace below lets it through - and the record then exists)
+  and remove it. Not worth a heal job: it needs a platform admin's claim clear or a Business change in
+  the same seconds.
 
-**What the gate does not cover yet** (owed in 1.7.1:
-[entry](../../backlog.d/forms-payments-and-shop.md#p2---a-lydia-cashier-add-binds-the-person-and-not-the-number-and-overwrites-a-number-lydia-already-knows)): the member check
-binds the person, not the number typed, while the cashier notice is off; an add does not read the
-number first, so a number Lydia lists outside Canari has its rights replaced - blocked on telling a
-never-added number from an unreadable answer (measured on dev 2026-11-18: `getpermission` answers
-`status: error`, `code: 1`, "Parametre manquant" for a never-added number, and no known number was
-available as a control). A French number typed with its trunk 0 (`+330...`) is refused by every
-server check and rewritten by the client, so one line has one spelling for the number-in-use check.
+**A NEW add reads the number first, behind `LYDIA_CASHIER_PRECHECK`** (2027-01-01; a role change and the Responsable's step do not). The switch is OFF unless exactly `1` (a GitHub variable per environment, mode logged once at boot): off, a new add is sent without a read, as before, and the attempt trace below is written all the same. On: `LydiaPaymentProvider.assertNumberHoldsNothing` reads `business/getpermission` (8 s, `LYDIA_PRECHECK_TIMEOUT_MS`) BEFORE `business/addcashier`: any `access_*` at `"1"`, documented or not, is the typed 409 `LYDIA_CASHIER_NUMBER_HAS_RIGHTS` (a co-manager added in the Lydia console would have had its rights REPLACED), and nothing changes. A refused Business token stays `LYDIA_BUSINESS_TOKEN_REJECTED`. Anything else - an error answer, a malformed one, no answer - is the typed 502 `LYDIA_CASHIER_PRECHECK_UNREADABLE` (fail closed, the claim released, nothing sent), said once at ERROR as `[LYDIA-CASHIER-PRECHECK]` with Lydia's code; count that tag in core-service's logs.
+
+**What a never-added number answers is NOT measured**, which is why the switch is off. The one dev record (2026-11-18) is `status: error`, code `1`, "Parametre manquant", which the read refuses: if that is what Lydia says for every unknown number, every new add is refused. The reading is [owed](../../backlog.d/forms-payments-and-shop.md), taken with the read-only probe `lydia-getpermission-probe.ts` inside the core-service container: `bun dist/payment/lydia-getpermission-probe.js <associationId> <+number>`, on a non-bridged association (the probe reads the active Business, the add the managed one).
+
+**An add sent and never recorded can be retried** (migration 277, `lydia_cashier_add_attempts`). If `addcashier` takes effect and no row follows (no answer from Lydia, social failing the record, `LYDIA_CASHIER_CLAIM_LOST`, `LYDIA_BUSINESS_CHANGED`), the same number would read Canari's own rights and be refused for ever. So, before the add is sent (after the read showed nothing held, when the read is on), core has social write the sealed number for that Business (`lydia-cashier-add-attempt`, under the claim); the trace is the member's AND the number's and keeps `readDone`. A claim answers `attempted`, and the add skips the read and overwrites, only for that same member and number with `readDone` true: a trace written while the switch was off, or another member's, is read again, and ONE rule covers another member: any add of theirs for the number, read or not, switch on or off, downgrades my trace to `readDone` false in the same transaction (kept, never deleted), so my retry reads again. The trace is not written at the claim, so a number holding console rights never has one. It is deleted when the number is recorded by any path (cashier add or role change, the Responsable step, a number change, a hand-over), when Lydia refused it with a typed code (release route, that claim's own trace only, before the claim is released), with the account, or after 30 days (the daily sweep). A newer core with an older social-service gets a 404 on the attempt step, sends nothing and logs `[LYDIA-CASHIER-ATTEMPT-ROUTE-MISSING]`. Recovery for an unanswered add: a platform admin clears the claim (`lydia-enrolment-clear`), then the same member and number are added again.
+
+**What the read does not cover.** The Responsable's step (first enrolment, number change, hand-over) does not read, so it replaces the rights of a number listed only in the Lydia console. The member check still binds the person, not the number typed, while the cashier notice is unread; a French number typed with its trunk 0 (`+330...`) is refused by every server check and rewritten by the client.
 
 **Removing** (`.../:cashierId/revoke`, body `{ number: 'current' | 'previous' }`): social-service checks
 and claims (`lydia-cashier-revoke-claim`) and hands core what the call needs, opened server-side only.
@@ -1265,9 +1265,7 @@ pre-releases already out cannot draw it, and a floor compares the version core o
    (signature, rights format, Business token) releases the claim - nothing changed at Lydia. No usable
    answer (`LYDIA_UNREACHABLE`) KEEPS it: the add may have happened, and every next attempt is
    `LYDIA_CASHIER_IN_FLIGHT` until a global admin who checked clears it (`lydia-enrolment-clear`, the
-   same as an unknown add of lot 2). Not tracking that number is deliberate: Lydia answers `getpermission`
-   for a never-added number with an error (dev, 2026-11-18), so the removal of a number Lydia never added
-   could never be confirmed.
+   same as an unknown add of lot 2). Not tracking that number is deliberate: Lydia answered `getpermission` for a never-added number with an error on dev (2026-11-18), so the removal of a number Lydia never added could not be confirmed.
 3. **Record** (`lydia-responsable-handover`, `recordHandover`), ONE transaction under the claim token
    (`LYDIA_CASHIER_CLAIM_LOST` otherwise, nothing written), the Business re-read
    (`LYDIA_BUSINESS_CHANGED`), the heir's membership, `MANAGE_PAYOUT_ACCOUNT` and own cashier row
@@ -1365,7 +1363,7 @@ is live (`LYDIA_CASHIERS_LIVE`, above). An erasure of the Responsable removes th
 (`revokeBeforeErasure`), but their CURRENT number stays live at Lydia - the Business needs a manager, and
 no other Responsable number exists to remove it with: Lydia keeps listing it with every right, under no
 row, until a platform admin enrols a new Responsable and removes it in the Lydia Pro app. That is the
-p2 entry's item 6 ([p2](../../backlog.d/forms-payments-and-shop.md#p2---a-lydia-cashier-add-binds-the-person-and-not-the-number-and-overwrites-a-number-lydia-already-knows)),
+p2 entry's item 6 ([p2](../../backlog.d/forms-payments-and-shop.md#p2---a-lydia-cashier-add-binds-the-person-and-not-the-number)),
 and the hand-over does not change it.
 
 **The screen** (`LydiaCashiersSection.svelte`): "Transférer le rôle" on the Responsable's row

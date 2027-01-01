@@ -1255,6 +1255,8 @@ describe('the Lydia codes core-service answers follow the shared contract (lot 2
       cashierRevokeUnconfirmed: provider.LYDIA_CASHIER_REVOKE_UNCONFIRMED,
       cashierReadbackInvalid: provider.LYDIA_CASHIER_READBACK_INVALID,
       cashierRemovalPrecondition: provider.LYDIA_CASHIER_REMOVAL_PRECONDITION,
+      cashierNumberHasRights: provider.LYDIA_CASHIER_NUMBER_HAS_RIGHTS,
+      cashierPrecheckUnreadable: provider.LYDIA_CASHIER_PRECHECK_UNREADABLE,
       responsableNumberChangeForbidden: LYDIA_RESPONSABLE_NUMBER_CHANGE_FORBIDDEN,
       responsableHandoverDisabled: provider.LYDIA_RESPONSABLE_HANDOVER_DISABLED,
       responsableHandoverHeirCashierRemoved: LYDIA_RESPONSABLE_HANDOVER_HEIR_CASHIER_REMOVED,

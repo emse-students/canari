@@ -31,6 +31,7 @@ import {
   LYDIA_RESPONSABLE_HANDOVER_ENABLED,
   LYDIA_UNREACHABLE,
   LydiaCashierAddedUnconfirmedException,
+  type LydiaCashierAddOptions,
   type LydiaCashierRole,
 } from './lydia-payment-provider';
 import { RouteParams } from '../common/route-params';
@@ -140,6 +141,33 @@ export class LydiaCashiersController {
   }
 
   /**
+   * Has social-service keep the trace of an add about to be sent. A 404 here is an OLDER
+   * social-service without the route (rolling deploy): said apart, since every new add then fails.
+   */
+  private async keepAddAttempt(
+    associationId: string,
+    body: {
+      vendorToken: string;
+      userId: string;
+      phone: string;
+      claimToken: string;
+      readDone: boolean;
+    }
+  ): Promise<void> {
+    try {
+      await this.ops.socialStep(associationId, 'lydia-cashier-add-attempt', body);
+    } catch (err: unknown) {
+      if (err instanceof HttpException && err.getStatus() === 404) {
+        this.logger.error(
+          `[LYDIA-CASHIER-ATTEMPT-ROUTE-MISSING] Lydia cashiers of ${associationId}: social-service ` +
+            'answered 404 to the attempt step, so the add was not sent - is it older than core?'
+        );
+      }
+      throw err;
+    }
+  }
+
+  /**
    * Adds a member as a Tresorier or a Vendeur (body `{ userId, phone, role }`, phone E.164, never
    * logged): social-service checks and claims, Lydia adds the role's EXACT rights with its SMS,
    * the read-back must match exactly; then the row is recorded - confirmed, or UNCONFIRMED once
@@ -167,11 +195,33 @@ export class LydiaCashiersController {
         message: 'The phone number must be written +33...',
       });
     }
-    const { vendorToken, claimToken } = await this.ops.socialStep<{
+    const { vendorToken, claimToken, attempted } = await this.ops.socialStep<{
       vendorToken: string;
       claimToken: string;
+      attempted?: boolean;
     }>(associationId, 'lydia-cashier-add-claim', { userId, phone, role });
-    const confirmed = await this.addAtLydia(associationId, vendorToken, phone, role, claimToken);
+    // An add Canari already sent and never recorded may have left ITS OWN rights on the number:
+    // reading them back would refuse the retry for ever, so it overwrites (a repeat add replaces).
+    const confirmed = await this.addAtLydia(
+      associationId,
+      vendorToken,
+      phone,
+      role,
+      claimToken,
+      attempted === true
+        ? { number: 'tracked' }
+        : {
+            number: 'new',
+            beforeAdd: (readDone) =>
+              this.keepAddAttempt(associationId, {
+                vendorToken,
+                userId,
+                phone,
+                claimToken,
+                readDone,
+              }),
+          }
+    );
     const data = await this.ops.socialStep<{ cashier: unknown }>(
       associationId,
       'lydia-cashier',
@@ -221,7 +271,8 @@ export class LydiaCashiersController {
       pre.vendorToken,
       pre.phone,
       role,
-      pre.claimToken
+      pre.claimToken,
+      { number: 'tracked' }
     );
     const data = await this.ops.socialStep<{ cashier: unknown }>(
       associationId,
@@ -254,10 +305,11 @@ export class LydiaCashiersController {
     vendorToken: string,
     phone: string,
     role: Exclude<LydiaCashierRole, 'responsable'>,
-    claimToken: string
+    claimToken: string,
+    options: LydiaCashierAddOptions & { number: 'new' | 'tracked' }
   ): Promise<true | LydiaCashierAddedUnconfirmedException> {
     try {
-      await this.paymentService.addLydiaCashier(associationId, vendorToken, phone, role);
+      await this.paymentService.addLydiaCashier(associationId, vendorToken, phone, role, options);
       return true;
     } catch (err: unknown) {
       if (err instanceof LydiaCashierAddedUnconfirmedException) {

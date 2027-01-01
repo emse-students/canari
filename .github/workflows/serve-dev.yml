@@ -208,6 +208,7 @@ jobs:
           DEV_ANDROID_APP_LINK_SHA256: ${{ secrets.DEV_ANDROID_APP_LINK_SHA256 }}
           # A feature switch, a GitHub VARIABLE of this environment (var: row; unset = off), bare name in both estates.
           PUSH_DEVICE_COMPOSED_TITLES: ${{ vars.PUSH_DEVICE_COMPOSED_TITLES }}
+          LYDIA_CASHIER_PRECHECK: ${{ vars.LYDIA_CASHIER_PRECHECK }}
           PIN_VERIFIER_WRITE_HASHED: ${{ vars.PIN_VERIFIER_WRITE_HASHED }}
           DEV_ANDROID_UPLOAD_KEY_SHA256: ${{ secrets.DEV_ANDROID_UPLOAD_KEY_SHA256 }}
           DEV_SERVICE_ACCOUNT_USER_ID: ${{ secrets.DEV_SERVICE_ACCOUNT_USER_ID }}

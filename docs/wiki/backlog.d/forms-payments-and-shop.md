@@ -33,7 +33,7 @@ The owner asked whether a payment could stay inside Canari. Today "Payer" hands 
 - **What it would take**: a Tauri plugin opening a Custom Tab / `SFSafariViewController` (none is used today; a community plugin or a small native one of ours, Kotlin + Swift), a call site in `navigateExternal`'s place for the three checkouts (form, public form, shop), and a phone reading on both platforms of a card payment and a Lydia-app payment through it. The read-on-resume of 2026-11-13 stays: it is what tells the payer where the payment stands whatever brought them back.
 - **Decided YES (owner, 2026-12-12): build it in 1.10.2**, raised from P3 to P2 ([decision](../decisions/2026-12-12/the-owner-answers-of-2026-12-12.md)). **Built (2026-12-12)**, see [forms](../frontend/modules/forms.md#lydias-payer-page-opens-inside-the-app-2026-12-12): Custom Tab on Android, `SFSafariViewController` on iOS, one plugin. **What stays open: the phone reading on both platforms** (a card payment and a Lydia-app payment through it, the iOS sheet's Done and its closing on the payment's return); delete this entry when it is taken.
 
-### P2 - a Lydia cashier add binds the person and not the number, and overwrites a number Lydia already knows
+### P2 - a Lydia cashier add binds the person and not the number
 
 Found by the adversarial review of the 1.7.1 flip of the cashier gate
 ([payments](../frontend/modules/payments.md#the-cashiers-enrolment-lot-3)). No direct exploit: every
@@ -48,17 +48,10 @@ who leaves kept the row and Lydia's rights - is BUILT with the flip
    so the member whose name is used is told in the app (its reading is owed) as well as by Lydia's SMS to the number. The audit line names
    the member and the manager. The notice flip
    closes it once read.
-2. **An add never reads the number first.** `business/addcashier` REPLACES the rights of a number Lydia
-   already lists (a co-manager added in the Lydia console, unknown to Canari): adding it as Vendeur
-   would leave it `access_collect` only, recorded CONFIRMED. The fix is a `getpermission` read before
-   an add, refusing a number that holds any right with a typed 409 - **blocked on a control
-   measurement**. Measured on dev against homologation (2026-11-18, read-only): `getpermission` for
-   two never-added numbers answers HTTP 200 `{"status":"error","code":"1","message":"Parametre
-   manquant"}` - not `error: "0"` with every right at 0, so the fail-closed parser would refuse every
-   add. Whether a KNOWN number on the same Business answers differently could not be measured: the dev
-   estate holds no cashier row. Owed: the same read for a number Lydia lists on that Business (add a
-   fictional number on homologation, read, remove); the read-before-add then treats exactly the
-   never-added answer as "unknown to Lydia" and anything else unreadable as a refusal.
+2. **A new add reads the number first** and a retry of an add Canari sent is allowed
+   ([payments](../frontend/modules/payments.md#the-cashiers-enrolment-lot-3)). What a never-added number
+   answers is a reading owed (below). The Responsable's
+   step still does not read.
 7. **A departed Responsable has no in-app successor.** The card says "a new Responsable is needed,
    contact a platform administrator", but a platform administrator cannot set another person as
    Responsable on the same Business (`LYDIA_RESPONSABLE_ALREADY_SET`). Either an admin "replace the
@@ -85,6 +78,20 @@ Also done in 1.7.1 from the same review: a French number keeping its trunk 0 (`+
 every server check and rewritten by the client, so one line has one spelling for the one-number-one-row
 check; the unconfirmed-cashier wording says "remove it, then add it again" instead of a retry that does
 not exist.
+
+### Reading owed - what Lydia answers `getpermission` for a number never added to a Business (1.12.6)
+
+The read before a new cashier add ([payments](../frontend/modules/payments.md#the-cashiers-enrolment-lot-3))
+refuses whatever it cannot read, so it ships OFF (`LYDIA_CASHIER_PRECHECK`). The only dev record for a
+never-added number (2026-11-18, two numbers) is `status: error` "Parametre manquant"; nothing proves that
+an unknown number reads as 0 rights.
+**The lead's, once this is deployed on dev (target 1.12.6):** once, inside dev's core-service container,
+for a NON-BRIDGED association with a Lydia Business (on a bridge the probe reads another Business than
+the add) and a fictional number never added to it:
+`bun dist/payment/lydia-getpermission-probe.js <associationId> <+number>`. Read-only; record the printed
+line here. Set the variable `LYDIA_CASHIER_PRECHECK=1` (dev, then production) ONLY if it says
+`answered: 0 right(s) held`, and delete this section. Anything else (in particular `Lydia code 1`): the
+switch stays off and the read is changed first.
 
 ### Reading owed - an anonymous form's answer copy in "Mes notes" (built 2026-12-29)
 
