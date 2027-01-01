@@ -846,6 +846,42 @@ impl MlsManager {
     }
     // --- A. INITIALIZATION (Load or Create) ---
 
+    /**
+     * Gives a HELD group the message padding once, on load: a group made before the padding persisted
+     * `padding_size = 0` and would send unpadded for ever. Idempotent (a group already padded is left
+     * alone, nothing is written), and a STATE WRITE when it acts, so it says so. A failure is logged and
+     * the group keeps working unpadded: the size is a privacy property, never a reason to lose a group.
+     */
+    ///
+    /// Returns whether a configuration was written. It says nothing per group on the quiet path (a push
+    /// decrypt loads every group): the caller prints ONE summary line per load, and only a failure is
+    /// said per group.
+    fn apply_message_padding(
+        provider: &OpenMlsRustCrypto,
+        group: &mut MlsGroup,
+        group_id: &str,
+    ) -> bool {
+        let padded = match crate::group::padded_configuration(group.configuration()) {
+            Ok(Some(padded)) => padded,
+            Ok(None) => return false,
+            Err(e) => {
+                log::warn!(
+                    "apply_message_padding: group={group_id} config unreadable, left unpadded: {e}"
+                );
+                return false;
+            }
+        };
+        match group.set_configuration(provider.storage(), &padded) {
+            Ok(()) => true,
+            Err(e) => {
+                log::warn!(
+                    "apply_message_padding: group={group_id} could not store the padding, left unpadded: {e:?}"
+                );
+                false
+            }
+        }
+    }
+
     pub fn load_or_create(
         user_id: &str,
         device_id: &str,
@@ -915,16 +951,29 @@ impl MlsManager {
 
             // 3. Restore the groups
             let mut groups = HashMap::new();
+            let mut padded_now = 0usize;
             for gid_bytes in state.group_ids {
                 let group_id = GroupId::from_slice(&gid_bytes);
 
                 // Load using the provider
-                if let Some(group) = MlsGroup::load(provider.storage(), &group_id)
+                if let Some(mut group) = MlsGroup::load(provider.storage(), &group_id)
                     .map_err(|e| MlsError::OpenMls(format!("{:?}", e)))?
                 {
                     let group_id_str = String::from_utf8_lossy(&gid_bytes).to_string();
+                    if Self::apply_message_padding(&provider, &mut group, &group_id_str) {
+                        padded_now += 1;
+                    }
                     groups.insert(group_id_str, group);
                 }
+            }
+            if padded_now > 0 {
+                // A STATE WRITE, said once per load in which it acted: the next save carries the padded
+                // configurations. A read-only push load never saves, so it can say this again on the
+                // next load until a foreground save has persisted them.
+                log::info!(
+                    "load_or_create: message padding applied to {padded_now} of {} held group(s)",
+                    groups.len()
+                ); // log-safe: two counts of groups, no content
             }
 
             let mut device_trust = crate::device_trust::DeviceTrust::from_persisted(

@@ -161,9 +161,8 @@ describe('PushController - the wake-up push', () => {
     it('stores a declared version, capped at the highest this server serves', async () => {
       await controller.registerPushToken({ ...body, wakeVersion: 2 }, 'user-1', SID);
       await controller.registerPushToken({ ...body, wakeVersion: 7 }, 'user-1', SID);
-      for (const [row] of pushTokenRepo.upsert.mock.calls) {
-        expect(row).toMatchObject({ wakeVersion: 2 });
-      }
+      const stored = pushTokenRepo.upsert.mock.calls.map(([row]) => row.wakeVersion);
+      expect(stored).toEqual([2, 3]);
     });
 
     it('stores 0 for an unreadable version, and accuses it', async () => {

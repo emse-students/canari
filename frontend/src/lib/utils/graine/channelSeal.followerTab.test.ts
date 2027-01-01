@@ -41,6 +41,7 @@ vi.mock('$lib/utils/chat/tabCommitDelegation', () => ({ delegateCommitToLeader }
 const postSealedChannelMessage = vi.hoisted(() => vi.fn());
 vi.mock('$lib/utils/chat/channelPost', () => ({ postSealedChannelMessage }));
 
+import { padToBucket } from './payloadPadding';
 import {
   GraineSealHandoverRefusedError,
   salonSealExecutors,
@@ -86,8 +87,9 @@ describe('sealChannelMessage in a follower tab', () => {
     const op = delegateCommitToLeader.mock.calls[0][0];
     expect(op).toMatchObject({ kind: 'seal-salon-message', channelId: 'abcdef123456' });
     expect(op.payload.cipherText).not.toBe(toBase64(payload));
-    // The leader opens exactly what was written.
-    expect(await openHandedOver(op.payload)).toEqual(payload);
+    // The leader opens exactly what was written: the payload, rounded to a bucket once (padding is
+    // idempotent, so the leader's own pass adds nothing).
+    expect(await openHandedOver(op.payload)).toEqual(padToBucket(payload));
     expect(reserveOutboundSlot).not.toHaveBeenCalled();
     expect(mirrorGraineSeed).not.toHaveBeenCalled();
   });

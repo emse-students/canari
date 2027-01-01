@@ -44,12 +44,45 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+describe('a server older than frameRings (rollback window)', () => {
+  const stated = { ...notice, frameRings: true };
+  const bodies = () =>
+    h.apiFetch.mock.calls.map((c) => JSON.parse(String(c[1]?.body)) as Record<string, unknown>);
+
+  it('sends the notice again without frameRings when the strict body refuses it, so the author is rung', async () => {
+    h.apiFetch
+      .mockImplementationOnce(() => answered(400))
+      .mockImplementationOnce(() => answered(201));
+    expect(await owePushToAuthor(ME, stated)).toBe('sent');
+    expect(bodies()[0].frameRings).toBe(true);
+    expect('frameRings' in bodies()[1]).toBe(false);
+    expect(listOwedWrites(ME)).toEqual([]);
+  });
+
+  it('does not retry a refusal of a notice that never stated it, nor loop on a second refusal', async () => {
+    h.apiFetch.mockImplementation(() => answered(400));
+    await owePushToAuthor(ME, notice);
+    expect(h.apiFetch).toHaveBeenCalledTimes(1);
+    h.apiFetch.mockReset().mockImplementation(() => answered(400));
+    await owePushToAuthor(ME, { ...stated, messageId: 'm2' });
+    expect(h.apiFetch).toHaveBeenCalledTimes(2);
+  });
+});
+
 describe('the push to the author of a reacted message', () => {
   it('goes at once online', async () => {
     h.apiFetch.mockImplementation(() => answered(201));
     expect(await owePushToAuthor(ME, notice)).toBe('sent');
     expect(h.apiFetch).toHaveBeenCalledTimes(1);
     expect(listOwedWrites(ME)).toEqual([]);
+  });
+
+  it('keeps the emoji to key the owed write and never puts it on the wire', async () => {
+    h.apiFetch.mockImplementation(() => answered(201));
+    await owePushToAuthor(ME, { ...notice, emoji: '\u{1f525}' });
+    const sent = String(h.apiFetch.mock.calls[0][1]?.body);
+    expect(sent).not.toContain('\u{1f525}');
+    expect(sent).not.toContain('emoji');
   });
 
   it('is kept with no network and sent ONCE after a kill', async () => {

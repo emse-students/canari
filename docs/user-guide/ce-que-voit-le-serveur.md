@@ -42,20 +42,35 @@ chiffrement.
 ## Ce que le serveur voit toujours, même d'une conversation chiffrée
 
 - Qui a un compte : nom, prénom, promo et formation, puisque l'annuaire en a besoin.
-- Les **noms des groupes de discussion** et la liste de leurs membres : c'est ce qui permet
-  d'acheminer les messages et d'écrire le titre d'une notification.
-- **Quand** un message est envoyé, **par quel appareil**, et sa **taille**.
+- La **liste des membres** de chaque groupe de discussion : c'est ce qui permet d'acheminer les
+  messages. Le serveur ne voit plus le nom d'un groupe : il est dans le groupe lui-même, et ton
+  téléphone écrit le titre de la notification.
+- **Quand** un message est envoyé, **par quel appareil**, et sa **taille**. Les messages envoyés
+  par une appli à jour (à partir de la version 1.12.6) ont une taille arrondie par paliers de 256
+  octets : un « j'aime » et un texte court se ressemblent. Ceux d'une appli plus ancienne gardent
+  leur taille exacte.
 - Pour un appel : qui appelle qui, à quelle heure et pour combien de temps, mais jamais ce qui s'y
   dit.
 - Ton **adresse IP**, comme tout site : le serveur et le service d'appel la voient, et elle sert à
   mettre en relation les deux appareils d'un appel.
-- **La notification d'une réaction** reçue dans une conversation privée : la réaction elle-même est
-  chiffrée, mais la notification qui part vers Google ou Apple porte l'émoji et le nom de la
-  personne, en clair, en passant par le serveur.
+- **Qu'une réaction a été faite**, dans une conversation privée : le serveur sait qui a réagi au
+  message de qui, pour réveiller le téléphone de l'auteur, mais **jamais l'émoji**, qui voyage chiffré
+  dans le message. Google et Apple ne reçoivent qu'un numéro d'enveloppe, sans nom ni émoji. Dans un
+  salon, la notification d'une réaction ne porte pas l'émoji non plus.
 - Quand tu **ouvres un lien**, l'adresse peut être envoyée à Google Safe Browsing pour vérifier
   qu'elle n'est pas dangereuse.
 - Une adresse web partagée dans une conversation, **si** un aperçu de lien est demandé : le serveur
   va la chercher pour l'afficher.
+
+## Pourquoi le reste reste visible
+
+Le serveur voit l'annuaire, qui est dans quel groupe, les horaires, les publications, les
+formulaires, les directs et les documents des associations. Ce n'est pas un oubli : le cacher
+casserait ce que tu attends de Canari. La modération a besoin de lire ce qui est signalé, les
+paiements des associations ont besoin de leurs clés, et la récupération d'un compte ou d'un document
+quand une équipe change a besoin que le serveur ne soit pas aveugle. Chaque fois qu'une donnée peut
+devenir illisible pour lui sans rien casser, Canari le fait : c'est ce qui a été fait pour les
+messages, les réactions et les noms.
 
 ## Pour aller plus loin
 

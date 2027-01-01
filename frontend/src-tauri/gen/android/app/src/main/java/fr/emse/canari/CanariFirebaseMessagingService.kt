@@ -158,6 +158,12 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
          * otherwise reads as; the page's own write keeps it (`NATIVE_VERDICTS`, `outbox_mirror.rs`).
          */
         val unsendableCause: String? = null,
+        /**
+         * Only a reaction placement: the author whose devices the frame rings (a clear hint, the emoji
+         * stays sealed). Sent as `notifyUserId` so a reaction drained from here rings its author's
+         * devices exactly as the foreground flush does (`deliveryForOutboxEntry`).
+         */
+        val notifyUserId: String? = null,
     )
 
     companion object {
@@ -3106,7 +3112,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                     prospects.add(prospect)
                     continue
                 }
-                val answer = sendQueuedMessagePush(ctx, secret, entry.groupId, ciphertext, entry.id, entry.silent, entry.durable)
+                val answer = sendQueuedMessagePush(ctx, secret, entry.groupId, ciphertext, entry.id, entry.silent, entry.durable, entry.notifyUserId)
                 if (answer is QueuedSendAnswer.Outcome.Sent) {
                     val receivedAt = answer.receivedAt
                     val sent = SentOutboxId(entry.id, receivedAt)
@@ -3240,6 +3246,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
             messageId: String,
             silent: Boolean,
             durable: Boolean,
+            notifyUserId: String? = null,
         ): QueuedSendAnswer.Outcome {
             return try {
                 val url = URL("${ctx.baseUrl}/api/mls/push/send")
@@ -3251,6 +3258,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                     put("messageId", messageId)
                     put("silent", silent)
                     put("durable", durable)
+                    notifyUserId?.let { put("notifyUserId", it) }
                 }.toString()
                 val conn = (url.openConnection() as HttpURLConnection).apply {
                     connectTimeout = 10_000
@@ -3489,6 +3497,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                             o.optBoolean("unsendable", false),
                             o.optString("owner").takeIf { it.isNotEmpty() },
                             unsendableCause = o.optString("unsendableCause").takeIf { it.isNotEmpty() },
+                            notifyUserId = o.optString("notifyUserId").takeIf { it.isNotEmpty() },
                         )
                     } catch (e: Exception) {
                         null
@@ -3506,6 +3515,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
             if (e.unsendable) put("unsendable", true)
             if (e.unsendable) e.unsendableCause?.let { put("unsendableCause", it) }
             e.owner?.let { put("owner", it) }
+            e.notifyUserId?.let { put("notifyUserId", it) }
         }
 
         /** Rewrites the outbox mirror with the remaining entries (deletes the file if empty). */
@@ -4071,7 +4081,13 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                     // like a group message ([ConversationShape]); a direct one keeps the actor's name.
                     groupName = groupName,
                     declaredGroup = declaredGroup,
-                    body = appLocaleContext(this).getString(R.string.notif_reaction_body, emoji),
+                    // No emoji = a push from a reactor that predates the sealed emoji, or a salon: the server
+                    // never reads it (2026-12-30), so the sentence names the reaction without it.
+                    body = if (emoji.isEmpty()) {
+                        appLocaleContext(this).getString(R.string.notif_reaction_body_plain)
+                    } else {
+                        appLocaleContext(this).getString(R.string.notif_reaction_body, emoji)
+                    },
                     largeIcon = largeIcon,
                     groupId = groupId,
                     channel = CHANNEL_MESSAGES,
@@ -5640,6 +5656,13 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         // The name statement the plaintext carried (`groupRenamed` or `groupNamed`), as Rust read it
         // (`proto_fields::name_statement_of`), or null: the push teaches the names copy ([groupTitle]).
         val nameStatementJson: String? = null,
+        // A REACTION (`type == "reaction"`), as Rust read it from the frame (`proto_fields.rs`): drawn through
+        // the reaction path, never as a message. `reactionAt` is the reactor's own instant, the stamp the
+        // WebView trigger uses too; `reactionTargetAuthor` is the author the reactor claims (empty from a
+        // reactor predating the field).
+        val reactionEmoji: String = "",
+        val reactionAt: Long = 0L,
+        val reactionTargetAuthor: String = "",
     )
 
     override fun onNewToken(token: String) {
@@ -6310,6 +6333,73 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
     }
 
     /**
+     * Draws a woken REACTION frame through the reaction path ([showReactionNotification]: the
+     * conversation's own banner, a line stamped with the reaction's instant so the WebView trigger's copy
+     * of the same reaction is one line), and nothing else: no cache row, no unread, no reply action.
+     *
+     * WHEN THE FRAME COULD NOT BE DECRYPTED (the fetch said `reactionNotice`) the plain sentence is drawn,
+     * with no emoji: the author learns somebody reacted (the essential is never lost), where the generic
+     * "new message" line would say a message arrived, which is false; the app's drain reads the frame and
+     * its live trigger then draws the real one, as a second line (the plain one carries the server time). A foreground yield draws nothing: the
+     * foreground holds the frame.
+     *
+     * @return the instant of the reaction, 0 when nothing was drawn
+     */
+    private fun presentReactionFrame(
+        data: Map<String, String>,
+        silent: Boolean,
+        outcome: PushDecrypt,
+        decrypted: DecryptedMessage?,
+    ): Long {
+        val frame = MlsFrameFields.of(data)
+        val groupId = frame.groupId
+        val yielded = outcome is PushDecrypt.Yielded
+        if (silent || yielded) {
+            Log.d(TAG, "presentReactionFrame: nothing drawn (silent=$silent yielded=$yielded) group=${ConversationRef.of(groupId)}") // log-safe: two booleans and a hashed conversation reference
+            return 0L
+        }
+        if (groupId.isEmpty()) {
+            Log.w(TAG, "presentReactionFrame: no groupId - nothing to attach it to, dropped")
+            return 0L
+        }
+        val pushCtx = MlsContextLoader.loadPushContext(this)
+        val myUserId = pushCtx?.userId
+        val target = decrypted?.reactionTargetAuthor.orEmpty()
+        if (target.isNotEmpty() && myUserId == null) {
+            // NOT "another author": the push context could not be read, so the frame's claim cannot be
+            // compared. The server named this account, so it is drawn; the cause is said.
+            Log.w(TAG, "presentReactionFrame: no push context - the target author is not checked, drawn group=${ConversationRef.of(groupId)}")
+        } else if (target.isNotEmpty() && !target.equals(myUserId, ignoreCase = true)) {
+            // The hint is a clear claim of the sender; the frame's own claim is the one that decides, so a
+            // reaction to somebody else's message never draws on this phone.
+            Log.w(TAG, "presentReactionFrame: the reaction targets another author -> nothing drawn group=${ConversationRef.of(groupId)}")
+            return 0L
+        }
+        // A frame that could not be decrypted keeps what presentFrame owes it: a refusal enqueues the
+        // pending-DB sweep (the app's drain reads the frame), exactly as for a message.
+        if (decrypted == null && outcome is PushDecrypt.Refused && !frame.queuedMessageId.isNullOrEmpty()) {
+            enqueueRefusedFrameWorker()
+        }
+        // THE LINE'S INSTANT: the reaction's own when decrypted, else the frame's server time (never 0, which
+        // would stamp every undecryptable frame as one). TWO LINES CAN APPEAR: the plain line carries the
+        // server time and the real one (the app's drain, then the WebView trigger) the reaction's own
+        // instant, so they do not merge. A frame stopped by the network or the lock is NOT held for a
+        // replay as a message is: the plain line already tells the author, and the app's drain reads it.
+        val at = decrypted?.reactionAt ?: frame.pushServerAt
+        val groupName = if (frame.isGroup == true) heldGroupName(groupId, "[REACTION_GROUP]") ?: "" else ""
+        Log.d(TAG, "presentReactionFrame: group=${ConversationRef.of(groupId)} decrypted=${decrypted != null} actor=${frame.senderId.take(8)}")
+        showReactionNotification(
+            groupId, frame.senderId, frame.senderName, decrypted?.reactionEmoji.orEmpty(),
+            at, groupName = groupName, declaredGroup = frame.isGroup,
+        )
+        // Woken by this incoming frame: send the pending outgoing messages, as every drawn push does.
+        pushCtx?.let { drainCtx ->
+            maybeNotifyPendingSync(drainOutboxBackground(this, this, drainCtx))
+        }
+        return at
+    }
+
+    /**
      * Everything an MLS frame owes once its outcome is known: key material absorbed, the banner
      * posted - the real text or the generic line - the cache row written, and a frame the network
      * refused held for its replay ([HeldFrameWorker]).
@@ -6363,6 +6453,27 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         if (decrypted?.type == "call_control") {
             if (decrypted.callEnded) cancelIncomingCallNotification(this, decrypted.callId ?: "")
             Log.d(TAG, "call_control: suppressed (ended=${decrypted.callEnded})")
+            return 0L
+        }
+
+        // A REACTION FRAME IS NOT A MESSAGE (owner, 2026-12-30). The server wakes the author's devices on a
+        // reaction frame it cannot read, naming the account in a clear hint, so this lands here as a visible
+        // wake: it is drawn as a REACTION line of the conversation's banner, never as an alerting message
+        // line, never cached (`writeFcmCache` is for messages: a reaction has no row to cache) and never
+        // counted unread. The server's fetch says `reactionNotice` so that a frame that FAILED to decrypt
+        // is still known for what it is.
+        if (decrypted?.type == "reaction") {
+            return presentReactionFrame(data, silent, outcome, decrypted)
+        }
+        if (data["reactionNotice"] == "true") {
+            // THE HINT IS A SENDER'S CLEAR CLAIM, NEVER WHAT DRAWS: only a frame that REALLY failed to
+            // decrypt takes the plain line (nothing else says what it was). A frame that decrypted into
+            // anything but a reaction - a text, or one with nothing to render - draws NOTHING here, or a
+            // member could make this phone draw a fake "X reacted" or a text past the Messages switch.
+            val failedToDecrypt = decrypted == null &&
+                outcome !is PushDecrypt.NothingToRender && outcome !is PushDecrypt.Yielded
+            if (failedToDecrypt) return presentReactionFrame(data, silent, outcome, null)
+            Log.w(TAG, "reactionNotice hint on a frame that is not a reaction (decrypted=${decrypted != null}) -> nothing drawn group=${ConversationRef.of(groupId)}") // log-safe: a boolean and a hashed conversation reference
             return 0L
         }
 
@@ -9070,6 +9181,9 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
             treeMembersJson = json.optJSONArray("treeMembers")?.toString(),
             treeMembersError = json.optString("treeMembersError").takeIf { it.isNotEmpty() },
             nameStatementJson = json.optJSONObject("nameStatement")?.toString(),
+            reactionEmoji = json.optString("reactionEmoji"),
+            reactionAt = json.optLong("reactionAt", 0L),
+            reactionTargetAuthor = json.optString("reactionTargetAuthor"),
         ))
     }
 

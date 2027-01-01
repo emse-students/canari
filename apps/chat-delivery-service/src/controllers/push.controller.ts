@@ -1889,6 +1889,9 @@ export class PushController {
       senderDeviceId: deviceId,
       silent: body.silent ?? false,
       durable: body.durable,
+      // The hint of a reaction placement, as on `POST /mls/send`: the same stored fact decides who
+      // rings, whichever path sent the frame.
+      ...(body.notifyUserId ? { notifyUserId: body.notifyUserId } : {}),
       // THE ID A RESEND REPEATS. A native drain reads an answer past its 10 s read timeout as a
       // failure and sends the same message again under this id, a fresh ciphertext each time; the
       // service stores it once and answers the repeat with the first copy's receive time
