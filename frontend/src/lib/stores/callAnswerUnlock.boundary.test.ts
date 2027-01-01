@@ -55,7 +55,7 @@ describe('the root layout mounts nothing of the account while the hold stands', 
     expect(layout).toMatch(/\{#if [^}]*!heldForCall\}\s*<AppSidebar \/>/);
     expect(layout).toMatch(/\{#if [^}]*!heldForCall\}\s*<Navbar \/>/);
     expect(layout).toMatch(/const showBottomNav = \$derived\([^)]*!heldForCall\s*\)/);
-    expect(layout).toMatch(/<NativeTabBar\s+visible=\{[^}]*!heldForCall\}/);
+    expect(layout).toMatch(/<NativeTabBar\s+visible=\{[^}]*!heldForCall\s*\}/);
   });
 
   it('no announcement or guided tour is drawn over the keypad', () => {
@@ -125,7 +125,7 @@ describe('the shell keeps its keypad while the hold stands', () => {
 
   it('the keypad offers no reset and no "stay signed in" over a live session', () => {
     expect(shell).toContain('showStaySignedIn={showStaySignedIn && !appLockHeldForCall()}');
-    expect(shell).toMatch(/onForgotPinReset=\{!appLockHeldForCall\(\) &&/);
+    expect(shell).toMatch(/onForgotPinReset=\{\s*!appLockHeldForCall\(\) &&/);
   });
 
   it('the call is drawn as a bar under the keypad', () => {
@@ -133,13 +133,13 @@ describe('the shell keeps its keypad while the hold stands', () => {
   });
 
   it('the keypad cannot be left while held: no close, so no "delete my account" link', () => {
-    expect(shell).toMatch(/onClose=\{appLockHeldForCall\(\)\s*\? undefined/);
+    expect(shell).toMatch(/onClose=\{\s*appLockHeldForCall\(\)\s*\? undefined/);
     const modal = readSource('src/lib/components/auth/PinModal.svelte');
     expect(modal).toMatch(/\{#if onClose\}\s*<a\s+href="\/profile"/);
   });
 
   it('no device restart and no PIN recovery is offered over a held session', () => {
-    expect(shell).toContain('onRestartDevice={!appLockHeldForCall() &&');
+    expect(shell).toMatch(/onRestartDevice=\{\s*!appLockHeldForCall\(\) &&/);
     expect(shell).toContain('onRecoverPin={canRecoverPin && !appLockHeldForCall()');
   });
 
@@ -221,7 +221,7 @@ describe('S5: the surfaces outside the page render are each classified', () => {
     MobileHeader:
       /\{#if [^}]*!heldForCall\}\s*<Navbar \/>\s*\{#if !isMobileConvoOpen[^}]*\}\s*<MobileHeader/,
     BottomNav: /const showBottomNav = \$derived\([^)]*!heldForCall\s*\)/,
-    NativeTabBar: /<NativeTabBar\s+visible=\{[^}]*!heldForCall\}/,
+    NativeTabBar: /<NativeTabBar\s+visible=\{[^}]*!heldForCall\s*\}/,
     AnnouncementModal: /\{#if !heldForCall\}\s*<AnnouncementModal/,
     GuideOverlay: /\{#if !heldForCall\}\s*<AnnouncementModal \/>[\s\S]*?<GuideOverlay/,
     PublishQueueBanner: /\{#if !heldForCall\}\s*<PublishQueueBanner/,

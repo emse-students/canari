@@ -94,6 +94,7 @@ describe('a released cashier claim asks the departures again (claim-released)', 
       settleDepartures,
       record: jest.fn(async () => ({})),
       release: jest.fn(async () => true),
+      discardAddAttempt: jest.fn(async () => undefined),
       recordRevoke: jest.fn(async () => undefined),
     } as unknown as LydiaCashiersService);
     await controller.record(SECRET, ASSO, { claimToken: TOKEN });

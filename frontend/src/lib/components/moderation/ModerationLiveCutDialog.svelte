@@ -120,7 +120,8 @@
           rows="3"
           maxlength={LIVE_CUT_DETAILS_MAX}
           class="border-cn-border text-text-main bg-cn-surface w-full resize-y rounded-xl border px-3 py-2.5 text-sm outline-none"
-          data-live-cut-details></textarea>
+          data-live-cut-details
+        ></textarea>
       </label>
     {:else}
       <p class="text-text-main text-sm leading-relaxed" data-live-cut-confirm>

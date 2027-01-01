@@ -163,7 +163,29 @@ describe('LydiaCashiersService - the checks, with a mocked database', () => {
     const asso: Asso = { vendorToken: 'vendor-1', claimed: false, token: null, ...opts.asso };
     const live = () => rows.filter((r) => !r.removedAt);
     const byId = (id: unknown) => rows.find((r) => r.id === id && !r.removedAt);
+    /** `lydia_cashier_add_attempts` (migration 276). */
+    const attempts: Array<{ id: string; phoneSealed: string; claimToken: string }> = [];
     const query = jest.fn(async (sql: string, params: unknown[] = []): Promise<unknown> => {
+      if (sql.includes('SELECT id, "phoneSealed" FROM lydia_cashier_add_attempts')) return attempts;
+      if (sql.includes('INSERT INTO lydia_cashier_add_attempts')) {
+        attempts.push({
+          id: `t${attempts.length + 1}`,
+          phoneSealed: params[3] as string,
+          claimToken: params[4] as string,
+        });
+        return [];
+      }
+      if (sql.includes('DELETE FROM lydia_cashier_add_attempts')) {
+        const gone = sql.includes('"claimToken" = $2')
+          ? attempts.filter((a) => a.claimToken === params[1])
+          : attempts.filter(
+              (a) =>
+                (params[0] as string[] | number) instanceof Array &&
+                (params[0] as string[]).includes(a.id)
+            );
+        for (const a of gone) attempts.splice(attempts.indexOf(a), 1);
+        return [];
+      }
       if (sql.includes('WHERE a.id = $1 FOR UPDATE OF a')) {
         return [
           {
@@ -295,7 +317,7 @@ describe('LydiaCashiersService - the checks, with a mocked database', () => {
       (opts.notifier ?? { tellAdded: jest.fn() }) as never,
       httpService as never
     );
-    return { service, query, httpService, asso };
+    return { service, query, httpService, asso, attempts };
   }
   const writes = (query: jest.Mock) =>
     query.mock.calls.filter(([sql]) => /UPDATE lydia_cashiers|INSERT/.test(String(sql)));
@@ -323,8 +345,74 @@ describe('LydiaCashiersService - the checks, with a mocked database', () => {
   it('an add of a member is claimed in the locking transaction and answers the Business and a token', async () => {
     const { service, asso } = make([responsable()]);
     const claim = await service.claimAdd(ASSO, add);
-    expect(claim).toEqual({ vendorToken: 'vendor-1', claimToken: asso.token });
+    expect(claim).toEqual({ vendorToken: 'vendor-1', claimToken: asso.token, attempted: false });
     expect(claim.claimToken).toMatch(/^[0-9a-f-]{36}$/);
+  });
+
+  describe('the trace of an add sent and never recorded (migration 276)', () => {
+    const trace = (claimToken: string) => ({
+      vendorToken: 'vendor-1',
+      userId: add.userId,
+      phone: add.phone,
+      claimToken,
+    });
+
+    it('a claim alone leaves no trace: a number holding console rights is never remembered', async () => {
+      const { service, asso, attempts } = make([responsable()]);
+      await service.claimAdd(ASSO, add);
+      await service.release(ASSO, asso.token!);
+      expect(attempts).toHaveLength(0);
+      await expect(service.claimAdd(ASSO, add)).resolves.toMatchObject({ attempted: false });
+    });
+
+    it('a traced add whose claim an admin cleared is a retry; another number is not', async () => {
+      const { service, asso, attempts } = make([responsable()]);
+      const first = await service.claimAdd(ASSO, add);
+      await service.recordAddAttempt(ASSO, trace(first.claimToken));
+      expect(attempts).toHaveLength(1);
+      expect(attempts[0].phoneSealed).not.toContain(add.phone);
+      asso.claimed = false;
+      asso.token = null;
+      const retry = await service.claimAdd(ASSO, add);
+      expect(retry.attempted).toBe(true);
+      // The retry is refused by Lydia (typed): the FIRST claim's trace stays.
+      await service.discardAddAttempt(ASSO, retry.claimToken);
+      expect(attempts).toHaveLength(1);
+      await service.release(ASSO, retry.claimToken);
+      await expect(
+        service.claimAdd(ASSO, { ...add, phone: '+33600000009' })
+      ).resolves.toMatchObject({ attempted: false });
+    });
+
+    it('an add Lydia refused discards its own trace', async () => {
+      const { service, attempts } = make([responsable()]);
+      const { claimToken } = await service.claimAdd(ASSO, add);
+      await service.recordAddAttempt(ASSO, trace(claimToken));
+      await service.discardAddAttempt(ASSO, claimToken);
+      expect(attempts).toHaveLength(0);
+    });
+
+    it('no trace is written under a claim that was cleared: nothing will be sent', async () => {
+      const { service, attempts } = make([responsable()]);
+      await service.claimAdd(ASSO, add);
+      await expect(service.recordAddAttempt(ASSO, trace(TOKEN))).rejects.toMatchObject({
+        response: { code: LYDIA_CASHIER_CLAIM_LOST },
+      });
+      expect(attempts).toHaveLength(0);
+    });
+
+    it('the record of the add ends the trace', async () => {
+      const { service, attempts } = make([responsable()]);
+      const { claimToken } = await service.claimAdd(ASSO, add);
+      await service.recordAddAttempt(ASSO, trace(claimToken));
+      await service.record(ASSO, {
+        ...trace(claimToken),
+        role: 'vendeur',
+        addedByUserId: 'u1',
+        confirmed: true,
+      });
+      expect(attempts).toHaveLength(0);
+    });
   });
 
   it('a non-member, a member already a cashier, and a number already used are each refused, typed, nothing claimed', async () => {

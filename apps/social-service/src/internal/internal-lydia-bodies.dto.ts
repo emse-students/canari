@@ -25,6 +25,21 @@ export class CashierAddClaimBodyDto {
   role?: unknown;
 }
 
+/** `{ vendorToken, userId, phone, claimToken }`: the trace of an add core is about to send. */
+export class CashierAddAttemptBodyDto {
+  @IsOptional()
+  vendorToken?: unknown;
+
+  @IsOptional()
+  userId?: unknown;
+
+  @IsOptional()
+  phone?: unknown;
+
+  @IsOptional()
+  claimToken?: unknown;
+}
+
 /** `{ cashierId, role }`: the checks and claim before a role change. */
 export class CashierRoleClaimBodyDto {
   @IsOptional()

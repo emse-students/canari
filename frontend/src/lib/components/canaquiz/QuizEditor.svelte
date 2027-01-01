@@ -314,7 +314,8 @@
           <Textarea
             value={String(q.config.body ?? '')}
             oninput={(e: Event) =>
-              (q.config = { ...q.config, body: (e.currentTarget as HTMLTextAreaElement).value })}
+              (q.config = { ...q.config, body: (e.currentTarget as HTMLTextAreaElement).value })
+            }
             label={m.canaquiz_field_slide_body()}
             rows={3}
           />
@@ -394,13 +395,21 @@
         {:else if q.kind === 'slider'}
           <p class="text-text-muted text-sm">{m.canaquiz_slider_hint()}</p>
           <div class="grid grid-cols-2 gap-2">
-            {#each [['min', m.canaquiz_slider_min()], ['max', m.canaquiz_slider_max()], ['correct', m.canaquiz_slider_correct()], ['margin', m.canaquiz_slider_margin()]] as const as [key, label] (key)}
+            {#each
+              [
+                ['min', m.canaquiz_slider_min()],
+                ['max', m.canaquiz_slider_max()],
+                ['correct', m.canaquiz_slider_correct()],
+                ['margin', m.canaquiz_slider_margin()],
+              ] as const as [key, label] (key)
+            }
               <Input
                 type="number"
                 {label}
                 value={String(q.config[key] ?? '')}
                 oninput={(e: Event) =>
-                  setSliderField(q, key, (e.currentTarget as HTMLInputElement).value)}
+                  setSliderField(q, key, (e.currentTarget as HTMLInputElement).value)
+                }
               />
             {/each}
           </div>
@@ -416,7 +425,8 @@
                     itemsOf(q).map((t, k) =>
                       k === j ? (e.currentTarget as HTMLInputElement).value : t
                     )
-                  )}
+                  )
+                }
                 placeholder={m.canaquiz_item_placeholder({ n: j + 1 })}
               />
               <Button
@@ -429,7 +439,8 @@
                   setItems(
                     q,
                     itemsOf(q).filter((_, k) => k !== j)
-                  )}
+                  )
+                }
               >
                 <Trash2 size={16} />
               </Button>
@@ -469,7 +480,8 @@
                       (e.currentTarget as HTMLInputElement).value.trim() === ''
                         ? Number.NaN
                         : Number((e.currentTarget as HTMLInputElement).value),
-                  })}
+                  })
+                }
               />
             </div>
           {/if}
@@ -478,13 +490,15 @@
               label={m.canaquiz_scale_min_label()}
               value={String(q.config.minLabel ?? '')}
               oninput={(e: Event) =>
-                setScale(q, { minLabel: (e.currentTarget as HTMLInputElement).value })}
+                setScale(q, { minLabel: (e.currentTarget as HTMLInputElement).value })
+              }
             />
             <Input
               label={m.canaquiz_scale_max_label()}
               value={String(q.config.maxLabel ?? '')}
               oninput={(e: Event) =>
-                setScale(q, { maxLabel: (e.currentTarget as HTMLInputElement).value })}
+                setScale(q, { maxLabel: (e.currentTarget as HTMLInputElement).value })
+              }
             />
           </div>
         {:else if q.kind === 'open_answer'}
@@ -505,7 +519,8 @@
                     acceptedOf(q).map((t, k) =>
                       k === j ? (e.currentTarget as HTMLInputElement).value : t
                     )
-                  )}
+                  )
+                }
                 placeholder={m.canaquiz_accepted_placeholder({ n: j + 1 })}
               />
               <Button
@@ -518,7 +533,8 @@
                   setAccepted(
                     q,
                     acceptedOf(q).filter((_, k) => k !== j)
-                  )}
+                  )
+                }
               >
                 <Trash2 size={16} />
               </Button>

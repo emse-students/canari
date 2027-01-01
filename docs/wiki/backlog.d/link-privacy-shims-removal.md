@@ -1,4 +1,4 @@
-## P3 - Remove the two link-privacy shims once the floor reaches 1.12.6
+## P3 - Remove two old link-privacy routes once every phone is on 1.12.6 or later
 
 target: 1.12.7
 

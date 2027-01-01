@@ -1,4 +1,4 @@
-## P2 - Media service: reclaim, retention, re-upload and the legacy volumes
+## P2 - Media storage: read the clean-up on dev, then switch the delete and reclaim jobs on
 
 target: 1.12.6
 
@@ -18,7 +18,7 @@ Documented residual of (g): the reconciler registers an object no entry names as
 
 ### P2 - media reclaim: read the dry-runs on dev, then flip the four switches and run the reclassification
 
-The mechanisms shipped dark ([media-service](../services/media-reclaim-and-erasure.md#reclaiming-public-images-and-vault-documents-deletes-are-reliable)). Left, all the lead's to take the day the pre-release is on dev:
+The mechanisms shipped dark ([media-service](../services/media-reclaim-and-erasure.md#reclaiming-public-images-and-vault-documents-deletes-are-reliable)). Left, all the lead's to take the day the pre-release is on dev (the three `*_APPLY` switches are flipped on dev on `1.12.6-alpha.1` or later, lead decision 2027-01-01; backups and Lydia have nothing buildable):
 
 - Read one outbox drain on dev (a delete that fails, then recovers; a group picture set while a drain runs: the row logs `pinned by a writer, retried`) and the `[MEDIA_RECLAIM]` and orphan report lines: the counts must look like garbage, never like the index.
 - Read one dry-run drain page: the queue is paged by a cursor, so repeated runs cover every queued row.
@@ -33,5 +33,5 @@ Built, the last of the retention durations ([retention-settings](../retention-se
 
 Built: the import code, the `media_meta` mounts (three compose files) and the backup scripts' `media_meta` archive are gone; the boot refuses a database with no `import` mark; restore tolerates old archives ([media state](../services/media-state-postgres.md#moving-the-state-to-postgres-owner-2026-12-05)). Left, the lead's, on dev then production once a release carries this and its backup ran once without the member:
 
-- Remove the orphan named volumes `media_meta`, `live_segments` and `media_upload_sessions` (owner said yes for the last two, 2026-12-07; `media_meta` is NOT yet approved: the lead asks the owner first, the legacy index being the only copy of pre-Postgres rows if the import ever needs redoing from a backup): ONLY those three names (an allowlist), each after `docker volume inspect` shows no container using it. Never a data volume.
+- Remove the orphan named volumes `media_meta`, `live_segments` and `media_upload_sessions` (owner said yes for the last two, 2026-12-07; `media_meta` is NOT approved and is parked as a question in [open-questions](../open-questions.md#decision-owed---remove-the-orphan-media_meta-volume-parked-2027-01-01), the legacy index being the only copy of pre-Postgres rows if the import ever needs redoing from a backup): ONLY those three names (an allowlist), each after `docker volume inspect` shows no container using it. Never a data volume.
 - The media-service image can now run non-root with no legacy volume; the one open ownership step is the data volume the service WRITES to (see the root-images entry), a one-time re-own by the deploy, not by the service.

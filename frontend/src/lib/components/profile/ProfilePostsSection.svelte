@@ -202,7 +202,8 @@
           console.error(
             `[PROFILE_POSTS] card ${post.id} failed to draw - the list keeps the others:`,
             e
-          )}
+          )
+        }
       >
         <PostCard {post} currentUserId={userId} onDelete={() => dropPost(post.id)} />
         {#snippet failed(_error, reset)}

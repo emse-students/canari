@@ -76,9 +76,13 @@
     {#if hit.snippet}
       <span class="text-text-main line-clamp-1 block {lineClass}" data-search-snippet>
         {#each pieces as piece, i (i)}
-          {#if piece.marked}<mark class="bg-accent/30 text-text-main rounded-sm">
+          {#if piece.marked}
+            <mark class="bg-accent/30 text-text-main rounded-sm">
               {piece.text}
-            </mark>{:else}{piece.text}{/if}
+            </mark>
+          {:else}
+            {piece.text}
+          {/if}
         {/each}
       </span>
     {/if}

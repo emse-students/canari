@@ -309,8 +309,10 @@
     size="compact"
     icon
     onclick={() => toggle(sub.id)}
-    disabled={!reviewable &&
-      panelAddsNothing(answered, drawn, (itemId) => clippedCells.has(cellKey(sub.id, itemId)))}
+    disabled={
+      !reviewable &&
+      panelAddsNothing(answered, drawn, (itemId) => clippedCells.has(cellKey(sub.id, itemId)))
+    }
     aria-expanded={expanded[sub.id] === true}
     aria-label={expanded[sub.id] ? m.form_list_answers_hide() : m.form_list_answers_show()}
     title={expanded[sub.id] ? m.form_list_answers_hide() : m.form_list_answers_show()}
@@ -347,7 +349,7 @@
     <p class="text-text-muted text-xs">{m.form_list_answers_none()}</p>
   {:else}
     <dl class="grid gap-x-6 gap-y-3 sm:grid-cols-2">
-      {#each answered as { item, text, comment = "" } (item.id)}
+      {#each answered as { item, text, comment = '' } (item.id)}
         {@const file = liveFile(sub, item)}
         <div class={text.length > 80 || comment.length > 80 ? 'sm:col-span-2' : ''}>
           <dt class="text-text-muted text-2xs font-semibold whitespace-pre-line">
@@ -500,11 +502,13 @@
         {#if expanded[sub.id]}
           <tr>
             <td
-              colspan={columns.length +
+              colspan={
+                columns.length +
                 identityColumns.length +
                 (cursusSource ? 1 : 0) +
                 (requiresPayment ? 6 : 4) -
-                (anonymous ? 1 : 0)}
+                (anonymous ? 1 : 0)
+              }
               class="bg-cn-border/10 px-3 py-3"
             >
               {@render answersPanel(sub)}

@@ -172,9 +172,11 @@
       data-swipe-action={side}
     >
       <span class="flex items-center gap-2 {armed ? '' : 'opacity-60'}">
-        {#if offset > 0}<look.Icon size={20} />{look.label}{:else}{look.label}<look.Icon
-            size={20}
-          />{/if}
+        {#if offset > 0}
+          <look.Icon size={20} />{look.label}
+        {:else}
+          {look.label}<look.Icon size={20} />
+        {/if}
       </span>
     </div>
   {/if}
@@ -270,12 +272,11 @@
         >
           <span class="text-text-main {unread ? 'font-bold' : 'font-medium'}" data-mail-row-subject>
             {subject}
-          </span>{#if conversation.fragment}<span
-              class="text-text-muted font-normal"
-              data-mail-row-fragment
-            >
+          </span>{#if conversation.fragment}
+            <span class="text-text-muted font-normal" data-mail-row-fragment>
               &nbsp;·&nbsp;{conversation.fragment}
-            </span>{/if}
+            </span>
+          {/if}
         </span>
         {#if conversation.flags.attachment}
           <Paperclip

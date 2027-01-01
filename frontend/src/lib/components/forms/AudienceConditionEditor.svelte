@@ -88,9 +88,11 @@
       onValueChange={(v) => setMode(v === 'notHolds' ? 'notHolds' : 'holds')}
     />
     <CheckboxGroup
-      label={mode === 'notHolds'
-        ? m.form_condition_not_cotisation_label()
-        : m.form_condition_cotisation_label()}
+      label={
+        mode === 'notHolds'
+          ? m.form_condition_not_cotisation_label()
+          : m.form_condition_cotisation_label()
+      }
       options={[
         { value: '*', label: m.form_criterion_any_tier() },
         ...tiers.map((t) => ({ value: t.variantKey ?? TIER_BASE, label: t.name })),

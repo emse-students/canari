@@ -131,7 +131,7 @@
       {#if item.badge && item.badge > 0}
         <span
           class="text-2xs rounded-full px-1.5 py-0.5 font-bold {item.badgeClass ??
-            'bg-black/10 dark:bg-white/15'}"
+          'bg-black/10 dark:bg-white/15'}"
         >
           {item.badge}
         </span>

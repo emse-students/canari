@@ -1,6 +1,6 @@
 import axios from 'axios';
 import { fixedLydiaCredentials } from '../testing/lydia-credentials';
-import { BadRequestException, Logger } from '@nestjs/common';
+import { BadRequestException, HttpException, Logger } from '@nestjs/common';
 import { readFileSync } from 'fs';
 import { join } from 'path';
 import {
@@ -1309,6 +1309,60 @@ describe('LydiaPaymentProvider - cashier roles and removal (lot 3)', () => {
         withKey().addCashier('asso-1', 'vendor-1', PHONE, 'vendeur')
       ).rejects.toMatchObject({ response: { code: LYDIA_CASHIER_PRECHECK_UNREADABLE } });
       expect(paths().some((p) => p.includes('addcashier'))).toBe(false);
+    });
+
+    it('the trace hook runs between the read and the add; a throw there sends nothing', async () => {
+      mockedAxios.post.mockResolvedValueOnce(addReading([]));
+      const beforeAdd = jest.fn(async () => {
+        expect(paths()).toHaveLength(1);
+        throw new Error('no trace');
+      });
+      await expect(
+        withKey().addCashier('asso-1', 'vendor-1', PHONE, 'vendeur', { beforeAdd })
+      ).rejects.toThrow('no trace');
+      expect(beforeAdd).toHaveBeenCalled();
+      expect(paths().some((p) => p.includes('addcashier'))).toBe(false);
+    });
+
+    it('the trace hook never runs for a number that holds a right', async () => {
+      mockedAxios.post.mockResolvedValueOnce(addReading(['access_collect']));
+      const beforeAdd = jest.fn();
+      await expect(
+        withKey().addCashier('asso-1', 'vendor-1', PHONE, 'vendeur', { beforeAdd })
+      ).rejects.toBeInstanceOf(HttpException);
+      expect(beforeAdd).not.toHaveBeenCalled();
+    });
+
+    it("Lydia's error 1 on the read is ONE error line, tagged, with Lydia's code", async () => {
+      const error = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+      mockedAxios.post.mockResolvedValueOnce({
+        data: { status: 'error', code: '1', message: 'Parametre manquant' },
+      });
+      await expect(
+        withKey().addCashier('asso-1', 'vendor-1', PHONE, 'vendeur')
+      ).rejects.toMatchObject({ response: { code: LYDIA_CASHIER_PRECHECK_UNREADABLE } });
+      expect(error).toHaveBeenCalledTimes(1);
+      expect(error.mock.calls[0][0]).toContain('[LYDIA-CASHIER-PRECHECK]');
+      expect(error.mock.calls[0][0]).toContain('Lydia code 1');
+    });
+
+    it.each(['102', '103'])(
+      'a refused Business token (%s) stays what it is, not an unreadable number',
+      async (code) => {
+        mockedAxios.post.mockResolvedValueOnce({ data: { error: code } });
+        await expect(
+          withKey().addCashier('asso-1', 'vendor-1', PHONE, 'vendeur')
+        ).rejects.toMatchObject({ response: { code: 'LYDIA_BUSINESS_TOKEN_REJECTED' } });
+        expect(paths()).toHaveLength(1);
+      }
+    );
+
+    it('the read has its own short bound, well under the proxy timeout', async () => {
+      mockedAxios.post.mockResolvedValueOnce(addReading(['access_collect']));
+      await expect(
+        withKey().addCashier('asso-1', 'vendor-1', PHONE, 'vendeur')
+      ).rejects.toBeInstanceOf(HttpException);
+      expect(mockedAxios.post.mock.calls[0][2]).toMatchObject({ timeout: 8_000 });
     });
 
     it('a re-add of a tracked number (a role change) does not read first', async () => {

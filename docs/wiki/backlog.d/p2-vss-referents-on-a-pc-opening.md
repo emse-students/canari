@@ -1,4 +1,4 @@
-## P2 - VSS referents on a PC: the gesture and the web opening
+## P2 - Recovery helpers on a computer: two passkey checks, then the pairing screens and web opening
 
 target: 1.12.6
 
@@ -31,7 +31,7 @@ routes have callers, so their `built-ahead` declarations are gone. Details: [sli
    bullet and promise of [vss-reporting](../vss-reporting.md#what-we-promise-and-what-we-do-not), and the in-app privacy text.
 4. **The e2e round trip** browser to phone through the mailbox (test of the slices page).
 
-**Reading owed, gating 3**: [the PC reading](p2-pc-reading-before-opening.md) (Windows Hello with Chrome, Touch ID with Safari).
+**Reading owed, gating 3 (the former PC-reading entry, merged here 2027-01-01)**: the key store of slice 2 ([slices](../protocols/vss-referent-pc-slices.md#slice-2-built-2026-12-24-the-pc-key-store)) is unreachable code with a typed no-PRF refusal and no fallback, so it merged without this reading (lead, 2026-12-24, reversible). On the lead's bench, Windows Hello with Chrome, and Touch ID with Safari, each create a passkey with the PRF extension and return an output at an assertion; note for each whether the creation's backup flags say the passkey is synced, and write both into the slices page. Needs the person at a PC and a Mac: not a reading the lead can take alone.
 **Refused until `1.12.3`'s stable, which carries slice 0, has served dev and both stores** (it has).
 
 _2026-12-25: the first entry (slices 0 to 3 and 5, target `1.12.3`) was deleted: all five slices are built and `1.12.3` shipped._

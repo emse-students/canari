@@ -1,4 +1,4 @@
-## P2 - a salon reaction's notice rides its own row, with no emoji at the server
+## P2 - Salon reactions: notify through their own row, with no emoji at the server
 
 target: 1.12.7
 

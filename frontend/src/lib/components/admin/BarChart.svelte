@@ -62,7 +62,7 @@
                 <div
                   class="w-full rounded-t-lg"
                   style="height: {percents[i]}%; background-color: {bar.color ??
-                    'var(--chart-series-1)'}"
+                  'var(--chart-series-1)'}"
                 ></div>
               {/if}
             </div>
@@ -93,7 +93,7 @@
                   <div
                     class="h-full rounded-full"
                     style="width: {percents[i]}%; background-color: {bar.color ??
-                      'var(--chart-series-1)'}"
+                    'var(--chart-series-1)'}"
                   ></div>
                 {/if}
               </div>
@@ -104,7 +104,10 @@
     </div>
     <table class="sr-only">
       <thead>
-        <tr><th>{columnLabels.name}</th><th>{columnLabels.value}</th></tr>
+        <tr>
+          <th>{columnLabels.name}</th>
+          <th>{columnLabels.value}</th>
+        </tr>
       </thead>
       <tbody>
         {#each bars as bar (bar.key)}

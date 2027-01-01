@@ -3,6 +3,7 @@ import { LYDIA_REFUND_NO_KEY } from './lydia-refund';
 import axios from 'axios';
 import {
   LydiaPaymentProvider,
+  type LydiaCashierAddOptions,
   type LydiaCashierRemoval,
   type LydiaCashierRole,
   checkoutRequestInvalid,
@@ -89,7 +90,7 @@ export class PaymentService {
 
   /**
    * Adds a cashier with exactly the rights of `role` and reads them back
-   * (`LydiaPaymentProvider.addCashier`, lot 3; `options.number` says whether the number is new to Canari, so read first, or one it tracks). Like the Responsable's add, independent of which
+   * (`LydiaPaymentProvider.addCashier`, lot 3; `options` says whether the number is read first, and what runs before the add is sent). Like the Responsable's add, independent of which
    * provider is ACTIVE.
    */
   async addLydiaCashier(
@@ -97,7 +98,7 @@ export class PaymentService {
     vendorToken: string,
     phone: string,
     role: LydiaCashierRole,
-    options: { number: 'new' | 'tracked' }
+    options: LydiaCashierAddOptions & { number: 'new' | 'tracked' }
   ): Promise<void> {
     return this.lydiaProvider.addCashier(associationId, vendorToken, phone, role, options);
   }

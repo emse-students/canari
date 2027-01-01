@@ -218,7 +218,8 @@
                   <p class="text-text-muted mt-0.5 text-xs">
                     {modeLabel(card.claimMode)}
                     {#if card.claimMode === 'code_pool'}
-                      · {m.asso_partnership_claimed_count({
+                      ·
+                      {m.asso_partnership_claimed_count({
                         claimed: card.claimedCount,
                         total: card.totalCodes,
                       })}

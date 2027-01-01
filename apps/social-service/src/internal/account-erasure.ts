@@ -369,6 +369,9 @@ export const ACCOUNT_ERASURE_COVERAGE: Record<string, ErasureDisposition> = {
   // (docs/wiki/account-erasure.md).
   'lydia_cashiers.userId': { action: 'detach' },
   'lydia_cashiers.addedByUserId': { action: 'anonymise' },
+  // Migration 276: the sealed number of an add Canari sent and never recorded, named after the member
+  // it was for. It goes with the account.
+  'lydia_cashier_add_attempts.userId': { action: 'delete' },
   'poster_projects.createdBy': { action: 'anonymise' },
   'workspace_invites.createdBy': { action: 'anonymise' },
   'channel_workspaces.createdBy': { action: 'anonymise' },
@@ -858,6 +861,10 @@ export const ERASURE_ROW_STATEMENTS: readonly ErasureStatement[] = [
            WHERE "userId" = $1 AND "removedAt" IS NULL AND role <> 'responsable'`,
   },
   { label: 'lydia_cashiers', sql: `DELETE FROM lydia_cashiers WHERE "userId" = $1` },
+  {
+    label: 'lydia_cashier_add_attempts',
+    sql: `DELETE FROM lydia_cashier_add_attempts WHERE "userId" = $1`,
+  },
   // Migration 265's claim of an owed event create: emptied, the row stays (id unique, retired once
   // the event is deleted). No post lock is involved, unlike the comment claims below.
   {

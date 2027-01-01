@@ -297,7 +297,9 @@
         <span>{m.canaquiz_game_question_of({ n: game.index + 1, total: game.questionCount })}</span>
         {#if brainstormTimed}<b>{m.canaquiz_game_seconds({ s: seconds })}</b>{/if}
       </div>
-      {#if brainstormTimed}<div class="pbar"><i style="width:{fraction * 100}%"></i></div>{/if}
+      {#if brainstormTimed}
+        <div class="pbar"><i style="width:{fraction * 100}%"></i></div>
+      {/if}
       {#if layout.phoneShowsText}
         <h2 class="qt">{question?.prompt}</h2>
       {/if}
@@ -488,19 +490,25 @@
         {:else if result?.correct}
           <h2>{m.canaquiz_game_right()}</h2>
           <div class="gain {calm ? '' : 'pop'}">+{result.gained}</div>
-          {#if result.streak >= 2}<div class="pill">
+          {#if result.streak >= 2}
+            <div class="pill">
               {m.canaquiz_game_streak_pill({ n: result.streak })}
-            </div>{/if}
-          {#if result.answerMs != null}<p class="hint">
+            </div>
+          {/if}
+          {#if result.answerMs != null}
+            <p class="hint">
               {m.canaquiz_game_answered_in({
                 s: (result.answerMs / 1000).toFixed(1).replace('.', ','),
               })}
-            </p>{/if}
+            </p>
+          {/if}
         {:else}
           <h2>{me?.answered ? m.canaquiz_game_wrong() : m.canaquiz_game_timeout()}</h2>
-          {#if correctText}<div class="pill">
+          {#if correctText}
+            <div class="pill">
               {m.canaquiz_game_right_answer({ answers: correctText })}
-            </div>{/if}
+            </div>
+          {/if}
         {/if}
         {#if game.reveal?.pins}
           <PinStage

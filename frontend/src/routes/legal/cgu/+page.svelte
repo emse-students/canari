@@ -36,7 +36,35 @@
     <h2>1. Définitions</h2>
     <p>Pour la bonne compréhension des présentes conditions :</p>
     <dl class="legal-terms">
-      {#each [['Le Service', "L'application Canari (mobile Android et iOS, bureau Windows/macOS/Linux, web) et ses serveurs."], ["L'Éditeur", "L'association étudiante Rootz, affiliée à l'École des Mines de Saint-Étienne."], ["L'Utilisateur", "Toute personne disposant d'un compte MiConnect valide lié à l'École des Mines de Saint-Étienne (EMSE)."], ['MLS', 'Messaging Layer Security (RFC 9420) - protocole de chiffrement de bout en bout utilisé pour les messages privés.'], ['Association', 'Groupe ou organisation étudiante créé au sein de la plateforme.'], ['Contenu', 'Tout texte, image, fichier ou média publié ou envoyé via le Service par un Utilisateur.'], ['Direct', "Vidéo diffusée en temps réel par un Utilisateur via le Service, avec son chat et ses réactions (« live » dans l'application)."]] as [terme, def], i (i)}
+      {#each
+        [
+          [
+            'Le Service',
+            "L'application Canari (mobile Android et iOS, bureau Windows/macOS/Linux, web) et ses serveurs.",
+          ],
+          [
+            "L'Éditeur",
+            "L'association étudiante Rootz, affiliée à l'École des Mines de Saint-Étienne.",
+          ],
+          [
+            "L'Utilisateur",
+            "Toute personne disposant d'un compte MiConnect valide lié à l'École des Mines de Saint-Étienne (EMSE).",
+          ],
+          [
+            'MLS',
+            'Messaging Layer Security (RFC 9420) - protocole de chiffrement de bout en bout utilisé pour les messages privés.',
+          ],
+          ['Association', 'Groupe ou organisation étudiante créé au sein de la plateforme.'],
+          [
+            'Contenu',
+            'Tout texte, image, fichier ou média publié ou envoyé via le Service par un Utilisateur.',
+          ],
+          [
+            'Direct',
+            "Vidéo diffusée en temps réel par un Utilisateur via le Service, avec son chat et ses réactions (« live » dans l'application).",
+          ],
+        ] as [terme, def], i (i)
+      }
         <div>
           <dt>{terme}</dt>
           <dd>{def}</dd>
@@ -50,9 +78,9 @@
     <h2>2. Âge minimum et accès</h2>
     <p>
       L'accès au Service est réservé aux membres de la communauté EMSE titulaires d'un compte
-      institutionnel valide. <strong>
-        L'utilisation du Service est interdite aux personnes de moins de 15 ans.
-      </strong> L'accès s'effectue exclusivement via MiConnect, le service de connexion des associations
+      institutionnel valide.
+      <strong>L'utilisation du Service est interdite aux personnes de moins de 15 ans.</strong>
+      L'accès s'effectue exclusivement via MiConnect, le service de connexion des associations
       (relié au CAS de l'École) ; Canari ne traite ni ne stocke aucun mot de passe.
     </p>
     <p>
@@ -95,7 +123,22 @@
       </p>
     </div>
     <dl class="legal-terms">
-      {#each [['Confidentialité persistante', "Le protocole MLS garantit que la compromission d'une clé ne compromet pas les messages passés."], ['Synchronisation multi-appareils', 'Chacun de vos appareils rejoint vos conversations chiffrées ; une sauvegarde chiffrée par votre code PIN permet de restaurer votre historique.'], ['Médias', 'Les fichiers et images partagés en privé sont chiffrés côté client avant upload. Le serveur stocke uniquement les données chiffrées.']] as [titre, desc], i (i)}
+      {#each
+        [
+          [
+            'Confidentialité persistante',
+            "Le protocole MLS garantit que la compromission d'une clé ne compromet pas les messages passés.",
+          ],
+          [
+            'Synchronisation multi-appareils',
+            'Chacun de vos appareils rejoint vos conversations chiffrées ; une sauvegarde chiffrée par votre code PIN permet de restaurer votre historique.',
+          ],
+          [
+            'Médias',
+            'Les fichiers et images partagés en privé sont chiffrés côté client avant upload. Le serveur stocke uniquement les données chiffrées.',
+          ],
+        ] as [titre, desc], i (i)
+      }
         <div>
           <dt>{titre}</dt>
           <dd>{desc}</dd>
@@ -124,9 +167,8 @@
       <li>Ne pas tenter de déchiffrer les communications d'autres utilisateurs</li>
       <li>Ne pas diffuser de logiciels malveillants ou de liens frauduleux</li>
       <li>
-        Signaler toute faille de sécurité découverte à <a href="mailto:bureau@rootz-emse.fr">
-          bureau@rootz-emse.fr
-        </a> plutôt que de l'exploiter
+        Signaler toute faille de sécurité découverte à
+        <a href="mailto:bureau@rootz-emse.fr">bureau@rootz-emse.fr</a> plutôt que de l'exploiter
       </li>
     </ul>
     <p>
@@ -156,8 +198,8 @@
     <h3>Signalement de contenu</h3>
     <p>
       Si vous observez un contenu ou un comportement contraire aux présentes CGU, vous pouvez le
-      signaler directement depuis l'application via le bouton <em>" Signaler "</em> présent sur chaque
-      publication. Vous pouvez également contacter l'équipe de modération par e-mail :
+      signaler directement depuis l'application via le bouton <em>" Signaler "</em> présent sur
+      chaque publication. Vous pouvez également contacter l'équipe de modération par e-mail :
     </p>
     <div class="legal-block">
       <p>
@@ -180,9 +222,9 @@
       <div>
         <dt>Masquage automatique</dt>
         <dd>
-          Dès qu'un post accumule <strong>5 signalements distincts</strong> (de 5 utilisateurs différents),
-          il est automatiquement masqué des fils d'actualité et placé en file de révision. L'auteur ne
-          reçoit pas de notification à ce stade.
+          Dès qu'un post accumule <strong>5 signalements distincts</strong> (de 5 utilisateurs
+          différents), il est automatiquement masqué des fils d'actualité et placé en file de
+          révision. L'auteur ne reçoit pas de notification à ce stade.
         </dd>
       </div>
       <div>
@@ -190,9 +232,9 @@
         <dd>
           Un modérateur (membre du BDE disposant du droit MODERATE, ou administrateur global)
           examine le contenu masqué et décide de le <strong>restaurer</strong> si le signalement est
-          infondé, ou de le <strong>supprimer</strong> s'il viole les CGU. Dans ce dernier cas, l'auteur
-          peut également être restreint (muté) : il conserve l'accès en lecture mais ne peut plus publier,
-          commenter ou réagir.
+          infondé, ou de le <strong>supprimer</strong> s'il viole les CGU. Dans ce dernier cas,
+          l'auteur peut également être restreint (muté) : il conserve l'accès en lecture mais ne
+          peut plus publier, commenter ou réagir.
         </dd>
       </div>
     </dl>
@@ -235,18 +277,18 @@
         <dd>
           Un direct d'au moins 30 secondes devient une rediffusion : ses 3 dernières heures au plus
           restent visibles, par le même public que le direct, pendant la durée indiquée dans la
-          <a href="/legal/privacy#retention">{m.legal_privacy_link()} §6</a> (3 jours par défaut), puis
-          elle est supprimée, avec ses commentaires. Le temps qu'il lui reste est affiché. Le chat n'est
-          pas rediffusé : il est supprimé quand la rediffusion est publiée, peu après la fin du direct.
-          Une rediffusion ne peut être ni republiée ni repartagée dans un fil ; ceux qui peuvent la voir
-          peuvent l'enregistrer sur leur appareil, comme un CanaReel. Vous pouvez la supprimer à tout
-          moment (au nom d'une association, toute personne qui peut publier en son nom). Si l'ensemble
-          des rediffusions dépasse l'espace qui leur est réservé, les plus anciennes sont supprimées avant
-          leur terme. Un direct coupé par la modération, ou arrêté par la suppression de votre compte,
-          n'en laisse pas, et la suppression de votre compte met fin à vos rediffusions, y compris celles
-          diffusées au nom d'une association. L'Éditeur peut désactiver les rediffusions : un direct lancé
-          ensuite n'est plus enregistré et tout est supprimé à sa fin. Rien n'empêche toutefois un spectateur
-          de filmer son écran.
+          <a href="/legal/privacy#retention">{m.legal_privacy_link()} §6</a> (3 jours par défaut),
+          puis elle est supprimée, avec ses commentaires. Le temps qu'il lui reste est affiché. Le
+          chat n'est pas rediffusé : il est supprimé quand la rediffusion est publiée, peu après la
+          fin du direct. Une rediffusion ne peut être ni republiée ni repartagée dans un fil ; ceux
+          qui peuvent la voir peuvent l'enregistrer sur leur appareil, comme un CanaReel. Vous
+          pouvez la supprimer à tout moment (au nom d'une association, toute personne qui peut
+          publier en son nom). Si l'ensemble des rediffusions dépasse l'espace qui leur est réservé,
+          les plus anciennes sont supprimées avant leur terme. Un direct coupé par la modération, ou
+          arrêté par la suppression de votre compte, n'en laisse pas, et la suppression de votre
+          compte met fin à vos rediffusions, y compris celles diffusées au nom d'une association.
+          L'Éditeur peut désactiver les rediffusions : un direct lancé ensuite n'est plus enregistré
+          et tout est supprimé à sa fin. Rien n'empêche toutefois un spectateur de filmer son écran.
         </dd>
       </div>
       <div>
@@ -293,13 +335,15 @@
         <dt>Sanctions</dt>
         <dd>
           Une coupure reste inscrite 90 jours. La première vaut avertissement. La deuxième dans ce
-          délai, et chacune des suivantes, <strong>
+          délai, et chacune des suivantes,
+          <strong>
             suspend votre droit de lancer un direct pendant 30 jours à compter de la coupure
           </strong>. À partir de la troisième, la modération peut aussi vous
           <strong>retirer ce droit</strong>
-          jusqu'à ce qu'elle vous le rende. Une coupure d'un direct diffusé au nom d'une association compte
-          pour vous. Ces mesures ne concernent que les directs ; les mesures de la section 5 restent possibles,
-          et un compte restreint (muté) ne peut ni lancer un direct, ni écrire ni réagir dans un chat.
+          jusqu'à ce qu'elle vous le rende. Une coupure d'un direct diffusé au nom d'une association
+          compte pour vous. Ces mesures ne concernent que les directs ; les mesures de la section 5
+          restent possibles, et un compte restreint (muté) ne peut ni lancer un direct, ni écrire ni
+          réagir dans un chat.
         </dd>
       </div>
     </dl>
@@ -310,8 +354,8 @@
       direct, suspension ou retrait du droit de lancer un direct) peut faire l'objet d'un recours
       par e-mail à
       <a href="mailto:bureau@rootz-emse.fr">bureau@rootz-emse.fr</a>
-      en précisant l'objet du litige. L'association Rootz s'engage à examiner les recours dans un délai
-      raisonnable et à motiver sa réponse.
+      en précisant l'objet du litige. L'association Rootz s'engage à examiner les recours dans un
+      délai raisonnable et à motiver sa réponse.
     </p>
   </section>
 
@@ -344,9 +388,10 @@
     <p>
       Certaines fonctionnalités de Canari (billetterie événements, formulaires payants) impliquent
       des transactions financières traitées par <strong>Lydia</strong>
-      (prestataire de paiement français, présenté dans l'application sous le nom « Paiement Canari »).
-      En effectuant un paiement, vous acceptez également les conditions d'utilisation de ce prestataire,
-      affichées sur sa page de paiement. Canari ne stocke jamais vos coordonnées bancaires.
+      (prestataire de paiement français, présenté dans l'application sous le nom « Paiement Canari
+      »). En effectuant un paiement, vous acceptez également les conditions d'utilisation de ce
+      prestataire, affichées sur sa page de paiement. Canari ne stocke jamais vos coordonnées
+      bancaires.
     </p>
 
     <h3>Politique de remboursement</h3>
@@ -362,9 +407,9 @@
       <div>
         <dt>Formulaires payants</dt>
         <dd>
-          Remboursement possible sur demande à <a href="mailto:bureau@rootz-emse.fr">
-            bureau@rootz-emse.fr
-          </a> dans les 14 jours suivant le paiement, sous réserve que la prestation n'ait pas débuté.
+          Remboursement possible sur demande à
+          <a href="mailto:bureau@rootz-emse.fr">bureau@rootz-emse.fr</a> dans les 14 jours suivant
+          le paiement, sous réserve que la prestation n'ait pas débuté.
         </dd>
       </div>
       <div>
@@ -410,8 +455,8 @@
         <a href="mailto:bureau@rootz-emse.fr">bureau@rootz-emse.fr</a>
       </p>
       <p class="legal-fineprint">
-        Objet : <em>" Suppression compte Canari "</em> - depuis l'adresse e-mail liée à votre compte EMSE.
-        Délai de traitement : 30 jours au plus.
+        Objet : <em>" Suppression compte Canari "</em> - depuis l'adresse e-mail liée à votre compte
+        EMSE. Délai de traitement : 30 jours au plus.
       </p>
     </div>
 
@@ -494,11 +539,11 @@
     <p>
       L'association Rootz se réserve le droit de modifier les présentes CGU à tout moment. En cas de
       modification substantielle, vous serez notifié par une notification dans l'application au
-      moins <strong>15 jours avant</strong> l'entrée en vigueur des changements. La date de " Dernière
-      mise à jour " en haut de cette page reflète la version en vigueur. La poursuite de l'utilisation
-      du Service après cette date vaut acceptation des nouvelles conditions. Si vous refusez les nouvelles
-      conditions, vous devez cesser d'utiliser le Service et demander la suppression de votre compte (section
-      9).
+      moins <strong>15 jours avant</strong> l'entrée en vigueur des changements. La date de "
+      Dernière mise à jour " en haut de cette page reflète la version en vigueur. La poursuite de
+      l'utilisation du Service après cette date vaut acceptation des nouvelles conditions. Si vous
+      refusez les nouvelles conditions, vous devez cesser d'utiliser le Service et demander la
+      suppression de votre compte (section 9).
     </p>
   </section>
 

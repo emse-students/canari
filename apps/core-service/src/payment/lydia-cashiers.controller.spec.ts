@@ -142,6 +142,7 @@ describe('LydiaCashiersController - adding and changing a role (the gate as ship
     ).resolves.toEqual({ ok: true, cashier: { id: ROW } });
     expect(addLydiaCashier).toHaveBeenCalledWith(ASSO, 'vendor-1', PHONE, 'vendeur', {
       number: 'new',
+      beforeAdd: expect.any(Function),
     });
     expect(postsTo('/lydia-cashier')[0][1]).toEqual({
       vendorToken: 'vendor-1',
@@ -191,6 +192,61 @@ describe('LydiaCashiersController - adding and changing a role (the gate as ship
       }).addCashier(ASSO, { userId: 'u2', phone: PHONE, role: 'vendeur' }, req)
     ).rejects.toBeInstanceOf(HttpException);
     expect(postsTo('/lydia-cashier-release')).toHaveLength(0);
+  });
+
+  it.each([
+    [409, 'LYDIA_CASHIER_NUMBER_HAS_RIGHTS'],
+    [502, 'LYDIA_CASHIER_PRECHECK_UNREADABLE'],
+  ])(
+    'the read-before-add refusal (%s %s) releases the claim and records nothing',
+    async (status, code) => {
+      social({ '/lydia-cashier-add-claim': { vendorToken: 'vendor-1', claimToken: TOKEN } });
+      await expect(
+        make({
+          addLydiaCashier: jest.fn().mockRejectedValue(new HttpException({ code }, status)),
+        }).addCashier(ASSO, { userId: 'u2', phone: PHONE, role: 'vendeur' }, req)
+      ).rejects.toMatchObject({ status, response: { code } });
+      expect(postsTo('/lydia-cashier-release')[0][1]).toEqual({ claimToken: TOKEN });
+      expect(postsTo('/lydia-cashier')).toHaveLength(0);
+    }
+  );
+
+  it('the trace of a new add is written by social under the claim, when the provider asks for it', async () => {
+    social({
+      '/lydia-cashier-add-claim': { vendorToken: 'vendor-1', claimToken: TOKEN, attempted: false },
+      '/lydia-cashier': { cashier: { id: ROW } },
+    });
+    const addLydiaCashier = jest.fn(async (...args: unknown[]) => {
+      expect(postsTo('/lydia-cashier-add-attempt')).toHaveLength(0);
+      await (args[4] as { beforeAdd: () => Promise<void> }).beforeAdd();
+    });
+    await make({ addLydiaCashier }).addCashier(
+      ASSO,
+      { userId: 'u2', phone: PHONE, role: 'vendeur' },
+      req
+    );
+    expect(postsTo('/lydia-cashier-add-attempt')[0][1]).toEqual({
+      vendorToken: 'vendor-1',
+      userId: 'u2',
+      phone: PHONE,
+      claimToken: TOKEN,
+    });
+  });
+
+  it('a retry of an add Canari already sent and never recorded overwrites: no read first', async () => {
+    social({
+      '/lydia-cashier-add-claim': { vendorToken: 'vendor-1', claimToken: TOKEN, attempted: true },
+      '/lydia-cashier': { cashier: { id: ROW } },
+    });
+    const addLydiaCashier = jest.fn().mockResolvedValue(undefined);
+    await make({ addLydiaCashier }).addCashier(
+      ASSO,
+      { userId: 'u2', phone: PHONE, role: 'vendeur' },
+      req
+    );
+    expect(addLydiaCashier).toHaveBeenCalledWith(ASSO, 'vendor-1', PHONE, 'vendeur', {
+      number: 'tracked',
+    });
   });
 
   it('a role change re-adds the SAME number with the new role and records it on the row', async () => {

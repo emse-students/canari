@@ -116,6 +116,8 @@ apply_copy_strips() {
   # is a property of a secret). "vendorToken" is NOT NULL, so it is blanked rather than nulled.
   # Guarded on the table: a dump taken before migration 118 reached production has none.
   "$sql" "DO \$\$ BEGIN IF to_regclass('lydia_cashiers') IS NOT NULL THEN UPDATE lydia_cashiers SET \"phoneSealed\" = NULL, \"vendorToken\" = '' WHERE \"phoneSealed\" IS NOT NULL OR \"vendorToken\" <> ''; END IF; END \$\$;" "$database"
+  # Migration 276: an add attempt holds a sealed phone and a Business token; the whole row goes.
+  "$sql" "DO \$\$ BEGIN IF to_regclass('lydia_cashier_add_attempts') IS NOT NULL THEN DELETE FROM lydia_cashier_add_attempts; END IF; END \$\$;" "$database"
   # Migration 119: the claim's token (the copy holds no claim, like the marker above) and a
   # Responsable's OTHER number, sealed like `phoneSealed`. Guarded on the columns: a dump taken
   # before migration 119 reached production has neither.
@@ -138,7 +140,7 @@ apply_copy_strips() {
   # The platform's Lydia flux ledger (migration 168, lydia-contract-flux.ts): the vendor tokens of the
   # Businesses Canari enrolled, the same live identifiers. Emptied with them. Guarded on the table.
   "$sql" "DO \$\$ BEGIN IF to_regclass('lydia_enrolled_businesses') IS NOT NULL THEN DELETE FROM lydia_enrolled_businesses; END IF; END \$\$;" "$database"
-  printf '%s   payment identifiers cleared: 23 columns across associations, purchase_records, submissions, product_checkouts, lydia_cashiers, lydia_refunds; lydia_account_bridges and lydia_enrolled_businesses emptied\n' "$prefix"
+  printf '%s   payment identifiers cleared: 23 columns across associations, purchase_records, submissions, product_checkouts, lydia_cashiers, lydia_refunds; lydia_account_bridges, lydia_enrolled_businesses and lydia_cashier_add_attempts emptied\n' "$prefix"
 
   # (c) platform_config.payment_provider is left ALONE: it is `lydia` or `disabled`, and the copy
   # keeps the source's choice. With the identifiers above stripped no association is onboarded, so

@@ -197,9 +197,9 @@
           class="ui-icon-button shrink-0 rounded-full {call.isVideoOff
             ? 'text-white hover:bg-white/15'
             : 'text-cn-ink bg-white hover:bg-white/90'}"
-          aria-label={call.isVideoOff
-            ? m.call_enable_camera_label()
-            : m.call_disable_camera_label()}
+          aria-label={
+            call.isVideoOff ? m.call_enable_camera_label() : m.call_disable_camera_label()
+          }
           aria-pressed={!call.isVideoOff}
           data-testid="call-banner-camera"
           onclick={toggleCamera}

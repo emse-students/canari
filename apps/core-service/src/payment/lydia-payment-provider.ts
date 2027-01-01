@@ -99,6 +99,29 @@ export const LYDIA_ONBOARDING_STEP_TIMEOUT_MS = {
  */
 export const LYDIA_REMOVAL_STEP_TIMEOUT_MS = 8_000;
 
+/**
+ * The bound of the `getpermission` read before a new cashier add: a read that is not the add, made in
+ * front of two more Lydia calls behind a {@link PAYMENTS_PROXY_READ_TIMEOUT_MS} nginx timeout.
+ */
+export const LYDIA_PRECHECK_TIMEOUT_MS = 8_000;
+
+/** The log tag of a new add refused because the read before it was unusable; one ERROR each. */
+export const LYDIA_PRECHECK_TAG = '[LYDIA-CASHIER-PRECHECK]';
+
+/** What a cashier add is for, and what runs once Lydia read the number as holding nothing. */
+export interface LydiaCashierAddOptions {
+  /**
+   * `'new'` (default): read the number first and refuse one that holds a right. `'tracked'`: no read
+   * - a role change, an add Canari already sent and never recorded, and the Responsable's step.
+   */
+  number?: 'new' | 'tracked';
+  /**
+   * Awaited between the read and `business/addcashier` of a `'new'` add: where the durable trace of
+   * the attempt is written. A throw means nothing is sent.
+   */
+  beforeAdd?: () => Promise<void>;
+}
+
 /** nginx's `proxy_read_timeout` on `/api/payments` (its 60 s default; Dockerfile.frontend sets none). */
 export const PAYMENTS_PROXY_READ_TIMEOUT_MS = 60_000;
 
@@ -435,6 +458,11 @@ export function cashierRightsDifference(
 export interface LydiaCashierRemoval {
   verified: boolean;
   held: number | null;
+}
+
+/** `callerReports`: the caller writes the one accusing line, so the call's own is not written. */
+interface CashierCallOptions {
+  callerReports?: boolean;
 }
 
 /** The typed `code` of an HttpException, or its class name - for a log line, never a branch. */
@@ -896,18 +924,20 @@ export class LydiaPaymentProvider implements PaymentProvider {
     vendorToken: string,
     phone: string
   ): Promise<void> {
-    // The Responsable's step is a repeat by design (resend, number change, hand-over promotion):
-    // the number may already hold rights that Canari granted, so no read-before-add here.
+    // The Responsable's step does NOT read first, so it is not guarded against a number listed in the
+    // Lydia console: a resend or a promoted cashier holds rights Canari granted, but a first
+    // enrolment, a number change or a hand-over to a number Canari never added would replace them.
     await this.addCashier(associationId, vendorToken, phone, 'responsable', { number: 'tracked' });
   }
 
   /**
    * The read BEFORE a new cashier add: `business/addcashier` replaces the rights of a number Lydia
    * already lists, so a number holding ANY `access_*` right (documented or not) is refused with the
-   * typed 409 `LYDIA_CASHIER_NUMBER_HAS_RIGHTS`. A number unknown to the Business reads as 0 rights
-   * (homologation 2026-10-31) and passes. Anything that cannot be read or trusted - an error
-   * answer, a malformed one, no answer - is the typed 502 `LYDIA_CASHIER_PRECHECK_UNREADABLE`:
-   * fail closed, at ERROR, and nothing was sent to add anyone.
+   * typed 409 `LYDIA_CASHIER_NUMBER_HAS_RIGHTS`. Anything that cannot be read or trusted - an error
+   * answer (Lydia's error 1 included), a malformed one, no answer - is the typed 502
+   * `LYDIA_CASHIER_PRECHECK_UNREADABLE`: fail closed, nothing was sent to add anyone, and said ONCE
+   * at ERROR under {@link LYDIA_PRECHECK_TAG} with Lydia's code, so it can be counted in the logs.
+   * A refused Business token (102/103) is rethrown as `LYDIA_BUSINESS_TOKEN_REJECTED`.
    */
   async assertNumberHoldsNothing(
     associationId: string,
@@ -920,12 +950,23 @@ export class LydiaPaymentProvider implements PaymentProvider {
     );
     let reading: LydiaCashierReading;
     try {
-      reading = await this.readCashierReading(associationId, vendorToken, phone);
+      reading = await this.readCashierReading(
+        associationId,
+        vendorToken,
+        phone,
+        LYDIA_PRECHECK_TIMEOUT_MS,
+        { callerReports: true }
+      );
     } catch (err: unknown) {
       const code = typedCode(err);
+      // Already accused by `cashierCall` with what to do about it: a token, not a number.
+      if (code === LYDIA_BUSINESS_TOKEN_REJECTED) throw err;
+      const answer = err instanceof HttpException ? err.getResponse() : undefined;
+      const detail = (answer ?? {}) as { providerCode?: unknown; message?: unknown };
       this.logger.error(
-        `[LYDIA-CASHIER] association ${associationId}: the read before an add is unusable ` +
-          `(${code}) - add refused, nothing sent`
+        `${LYDIA_PRECHECK_TAG} association ${associationId}: the read before an add is unusable ` +
+          `(${code}, Lydia code ${typeof detail.providerCode === 'string' ? detail.providerCode : 'none'}: ` +
+          `${typeof detail.message === 'string' ? detail.message : 'no detail'}) - add refused, nothing sent`
       );
       throw new BadGatewayException({
         code: LYDIA_CASHIER_PRECHECK_UNREADABLE,
@@ -966,22 +1007,22 @@ export class LydiaPaymentProvider implements PaymentProvider {
    * the role's set (502 `LYDIA_CASHIER_RIGHTS_INCOMPLETE`) or none - is
    * `LydiaCashierAddedUnconfirmedException`. The phone is never logged, only its last two digits.
    *
-   * `options.number` says what the add is for. `'new'` (the default: the number is new to Canari)
-   * first reads the number's rights ({@link assertNumberHoldsNothing}) and refuses, before any
-   * change, a number that already holds one (409 `LYDIA_CASHIER_NUMBER_HAS_RIGHTS`) or whose read
-   * cannot be trusted (502 `LYDIA_CASHIER_PRECHECK_UNREADABLE`). `'tracked'` is a re-add of a
-   * number Canari itself added (a role change): it holds rights by design, no pre-read.
+   * `options` ({@link LydiaCashierAddOptions}): a `'new'` add (the default) first reads the number's
+   * rights ({@link assertNumberHoldsNothing}) and refuses, before any change, a number that already
+   * holds one (409 `LYDIA_CASHIER_NUMBER_HAS_RIGHTS`) or whose read cannot be trusted (502
+   * `LYDIA_CASHIER_PRECHECK_UNREADABLE`), then awaits `beforeAdd`. A `'tracked'` add skips both.
    */
   async addCashier(
     associationId: string,
     vendorToken: string,
     phone: string,
     role: LydiaCashierRole,
-    options: { number?: 'new' | 'tracked' } = {}
+    options: LydiaCashierAddOptions = {}
   ): Promise<void> {
     const { providerToken, key } = await this.cashierKeyOrThrow(associationId, phone);
     if ((options.number ?? 'new') === 'new') {
       await this.assertNumberHoldsNothing(associationId, vendorToken, phone);
+      await options.beforeAdd?.();
     }
     const wanted = LYDIA_CASHIER_ROLE_PERMISSIONS[role];
     const signed: Record<string, string> = {
@@ -1128,23 +1169,27 @@ export class LydiaPaymentProvider implements PaymentProvider {
     associationId: string,
     vendorToken: string,
     phone: string,
-    timeoutMs: number = LYDIA_CALL_TIMEOUT_MS
+    timeoutMs: number = LYDIA_CALL_TIMEOUT_MS,
+    options: CashierCallOptions = {}
   ): Promise<LydiaCashierReading> {
     await this.cashierKeyOrThrow(associationId, phone);
     const answer = await this.cashierCall(
       associationId,
       'business/getpermission',
       { vendor_token: vendorToken, cashier_phone: phone },
-      timeoutMs
+      timeoutMs,
+      options
     );
     let reading: LydiaCashierReading;
     try {
       reading = parseCashierReading(answer);
     } catch (err: unknown) {
-      this.logger.error(
-        `[LYDIA-CASHIER] association ${associationId}: phone ending ${phone.slice(-2)} - ` +
-          `${err instanceof HttpException ? String((err.getResponse() as { message?: unknown }).message) : 'unreadable'}`
-      );
+      if (!options.callerReports) {
+        this.logger.error(
+          `[LYDIA-CASHIER] association ${associationId}: phone ending ${phone.slice(-2)} - ` +
+            `${err instanceof HttpException ? String((err.getResponse() as { message?: unknown }).message) : 'unreadable'}`
+        );
+      }
       throw err;
     }
     this.logger.debug(
@@ -1205,7 +1250,8 @@ export class LydiaPaymentProvider implements PaymentProvider {
     associationId: string,
     path: 'business/addcashier' | 'business/getpermission' | 'business/removecashier',
     fields: Record<string, string>,
-    timeoutMs: number = LYDIA_CALL_TIMEOUT_MS
+    timeoutMs: number = LYDIA_CALL_TIMEOUT_MS,
+    options: CashierCallOptions = {}
   ): Promise<Record<string, unknown>> {
     try {
       const answered = await this.postForm<Record<string, unknown>>(
@@ -1250,7 +1296,7 @@ export class LydiaPaymentProvider implements PaymentProvider {
       }
       if (providerCode && !providerCode.startsWith('http-')) {
         // Another Lydia code: an answer, but not one this call knows. Said, never guessed.
-        this.logger.error(`${tag} refused with error ${providerCode}`);
+        if (!options.callerReports) this.logger.error(`${tag} refused with error ${providerCode}`);
         throw new BadGatewayException({
           code: PAYMENT_PROVIDER_REFUSED,
           providerCode,
@@ -1258,11 +1304,11 @@ export class LydiaPaymentProvider implements PaymentProvider {
         });
       }
       // No usable answer (transport, a timeout, a 5xx or an HTML 500, a 4xx): a retry is safe,
-      // since a repeat add replaces the rights.
-      this.logger.error(`${tag} got no usable answer`);
+      // since a repeat add replaces the rights (a new add keeps a trace of itself for that).
+      if (!options.callerReports) this.logger.error(`${tag} got no usable answer`);
       throw new ServiceUnavailableException({
         code: LYDIA_UNREACHABLE,
-        message: 'Lydia could not be reached; trying again is safe',
+        message: 'Lydia could not be reached',
       });
     }
   }

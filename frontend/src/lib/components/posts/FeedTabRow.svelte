@@ -245,9 +245,11 @@
           ontransitioncancel={() => (settled = null)}
           style:width="{pill.w}px"
           style:transform="translateX({pill.x}px)"
-          style:transition={pillAnimated
-            ? 'transform var(--motion-slow) var(--motion-ease-out), width var(--motion-slow) var(--motion-ease-out)'
-            : 'none'}
+          style:transition={
+            pillAnimated
+              ? 'transform var(--motion-slow) var(--motion-ease-out), width var(--motion-slow) var(--motion-ease-out)'
+              : 'none'
+          }
         ></span>
       {/if}
       {#each FEED_TABS as tab (tab.feed)}

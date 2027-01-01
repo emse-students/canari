@@ -210,9 +210,9 @@
           title={SKIN_TONE_LABELS[option]()}
         >
           <EmojiText
-            text={option === 0
-              ? TONE_SWATCH
-              : `${TONE_SWATCH}${String.fromCodePoint(0x1f3fa + option)}`}
+            text={
+              option === 0 ? TONE_SWATCH : `${TONE_SWATCH}${String.fromCodePoint(0x1f3fa + option)}`
+            }
             {emojiStyle}
           />
         </Button>

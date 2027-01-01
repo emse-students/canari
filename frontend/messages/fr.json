@@ -3277,6 +3277,7 @@
   "asso_lydia_cashier_err_removal_refused": "Lydia ne permet pas ce retrait pour le moment : rien n'a été retiré. Contacte un administrateur de la plateforme.",
   "asso_lydia_cashier_err_number_has_rights": "Ce numéro a déjà des droits sur la caisse Lydia de l'association (ajouté depuis la console Lydia ?). Rien n'a été modifié : demande à un administrateur de la plateforme de le retirer côté Lydia, puis réessaie.",
   "asso_lydia_cashier_err_precheck_unreadable": "Lydia n'a pas pu vérifier ce numéro : rien n'a été ajouté. Réessaie dans un instant, puis contacte un administrateur de la plateforme si cela persiste.",
+  "asso_lydia_cashier_err_unreachable": "Lydia n'a pas répondu : le changement a pu être appliqué ou non. Réessaie dans un instant ; si Canari répond qu'une autre opération sur les caissiers est en cours, demande à un administrateur de la plateforme de la débloquer, puis refais la même opération avec le même numéro.",
   "asso_lydia_cashier_err_interrupted": "L'opération a été interrompue entre-temps. Recharge la page et vérifie la liste des caissiers.",
   "asso_lydia_cashier_err_number_changed": "Ce numéro a changé entre-temps. Recharge la page et recommence.",
   "asso_lydia_activate_app": "Installe l'application Lydia Pro et connecte-toi avec le numéro se terminant par ··{phoneEnd} : le SMS de Lydia t'y invite.",

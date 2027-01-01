@@ -78,7 +78,7 @@ export function lydiaCashierErrorText(err: unknown): string {
       case LYDIA_RESPONSABLE_REFUSAL.NOT_CONFIGURED:
         return m.asso_lydia_cashier_err_not_configured();
       case LYDIA_RESPONSABLE_REFUSAL.UNREACHABLE:
-        return m.asso_lydia_resp_err_unreachable();
+        return m.asso_lydia_cashier_err_unreachable();
       case LYDIA_RESPONSABLE_REFUSAL.RIGHTS_INCOMPLETE:
         return m.asso_lydia_cashier_err_rights();
       case LYDIA_RESPONSABLE_REFUSAL.SIGNATURE_REFUSED:

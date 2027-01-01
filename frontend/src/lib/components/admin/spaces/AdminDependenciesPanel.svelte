@@ -235,9 +235,7 @@
 {#snippet familyChildren(rows: DependencyEntity[])}
   {#each subgroups(rows) as sub (sub.key)}
     <div class="border-cn-border mt-1 ml-3 border-l pl-3" data-subgroup={sub.key}>
-      <h4 class="text-text-muted text-xs font-semibold">
-        {sub.title} ({sub.rows.length})
-      </h4>
+      <h4 class="text-text-muted text-xs font-semibold">{sub.title} ({sub.rows.length})</h4>
       <ul class="divide-cn-border/70 divide-y">
         {#each sub.rows as child (child.id)}
           {@render row(child, true)}
@@ -250,9 +248,7 @@
 {#snippet group(title: string, rows: DependencyEntity[], editable: boolean)}
   {#if rows.length > 0}
     <div>
-      <h4 class="text-text-muted text-xs font-semibold">
-        {title} ({rows.length})
-      </h4>
+      <h4 class="text-text-muted text-xs font-semibold">{title} ({rows.length})</h4>
       <ul class="divide-cn-border/70 divide-y">
         {#each rows as entity (entity.id)}
           {@render row(entity, editable)}

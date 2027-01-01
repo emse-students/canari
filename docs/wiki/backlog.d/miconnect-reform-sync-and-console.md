@@ -1,8 +1,6 @@
-## P2 - MiConnect: profile reform, sync in every service and the console
+## P2 - School accounts: finish the profile reform, sync every site from the login provider, and the admin console
 
 target: 1.12.7
-
-_Consolidated by chantier (owner decision, 14 December 2026): each section below is a former entry of this area, its substance unchanged. Readings that carry the `Reading owed - ` title stay separate entries._
 
 ### The MiConnect profile reform - WP5 is next (decided 2026-09-29, re-read 2026-11-11)
 

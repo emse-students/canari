@@ -777,18 +777,24 @@
               ? ''
               : 'bg-white/15'}"
             aria-pressed={call.noiseSuppression.enabled}
-            aria-label={call.noiseSuppression.enabled
-              ? m.call_noise_suppression_disable_label()
-              : m.call_noise_suppression_enable_label()}
-            title={call.noiseSuppression.enabled
-              ? m.call_noise_suppression_disable_label()
-              : m.call_noise_suppression_enable_label()}
+            aria-label={
+              call.noiseSuppression.enabled
+                ? m.call_noise_suppression_disable_label()
+                : m.call_noise_suppression_enable_label()
+            }
+            title={
+              call.noiseSuppression.enabled
+                ? m.call_noise_suppression_disable_label()
+                : m.call_noise_suppression_enable_label()
+            }
             data-testid="call-noise-suppression"
             onclick={toggleNoiseSuppression}
           >
-            {#if call.noiseSuppression.enabled}<AudioLines size={22} />{:else}<AudioLinesOff
-                size={22}
-              />{/if}
+            {#if call.noiseSuppression.enabled}
+              <AudioLines size={22} />
+            {:else}
+              <AudioLinesOff size={22} />
+            {/if}
           </Button>
         {/if}
         {#if showSwitch}
@@ -964,10 +970,11 @@
         <div class="flex w-full max-w-xs items-start justify-between">
           {#snippet declineIcon()}<PhoneOff size={28} />{/snippet}
           {#snippet acceptIcon()}
-            {#if ringHasVideo}<Video size={28} class="fill-current" />{:else}<Phone
-                size={28}
-                class="fill-current"
-              />{/if}
+            {#if ringHasVideo}
+              <Video size={28} class="fill-current" />
+            {:else}
+              <Phone size={28} class="fill-current" />
+            {/if}
           {/snippet}
           {@render control(
             'call-decline',
@@ -1010,7 +1017,11 @@
           <!-- The switch gates turning the camera ON, never OFF: the mode can drop to audio mid-call,
                and a control that vanished then would leave a running camera nobody can stop. -->
           <!-- An AUDIO group call has no camera at all: its seats were counted for voices (WP-GC2). -->
-          {#if (callVideoAvailable(serverCallsMode()) && !(call.isGroupCall && !callService.hasVideo)) || !call.isVideoOff}
+          {#if
+            (callVideoAvailable(serverCallsMode()) &&
+              !(call.isGroupCall && !callService.hasVideo)) ||
+            !call.isVideoOff
+          }
             {#snippet videoIcon()}
               {#if call.isVideoOff}<VideoOff size={26} />{:else}<Video size={26} />{/if}
             {/snippet}

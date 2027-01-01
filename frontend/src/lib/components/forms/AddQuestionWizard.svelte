@@ -141,9 +141,11 @@
   {open}
   {title}
   showTitleBar={false}
-  maxWidth={draft?.type === PRODUCT_GRID_TYPE || (draft && isMatrixType(draft.type))
-    ? 'max-w-3xl'
-    : 'max-w-lg'}
+  maxWidth={
+    draft?.type === PRODUCT_GRID_TYPE || (draft && isMatrixType(draft.type))
+      ? 'max-w-3xl'
+      : 'max-w-lg'
+  }
   footerEdge
   onClose={onCancel}
 >

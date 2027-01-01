@@ -41,7 +41,8 @@
                 <p class="text-text-main truncate text-sm font-bold">{inner}</p>
                 <p class="text-text-muted mt-0.5 text-xs">
                   {member.level ? `Promo ${member.level}` : ''}{#if member.kind === 'adoption'}
-                    · {m.profile_public_sponsorship_adoption()}{/if}
+                    · {m.profile_public_sponsorship_adoption()}
+                  {/if}
                 </p>
               </div>
             </svelte:element>

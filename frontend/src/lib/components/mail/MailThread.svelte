@@ -669,9 +669,9 @@
                       variant="bare"
                       class="bg-cn-surface-alt text-text-muted hover:text-text-main flex h-6 items-center justify-center rounded-full px-3"
                       title={quoteShown ? m.mail_compose_quote_hide() : m.mail_compose_quote_show()}
-                      aria-label={quoteShown
-                        ? m.mail_compose_quote_hide()
-                        : m.mail_compose_quote_show()}
+                      aria-label={
+                        quoteShown ? m.mail_compose_quote_hide() : m.mail_compose_quote_show()
+                      }
                       aria-expanded={quoteShown}
                       data-mail-quote-toggle
                       onclick={() => toggleQuote(message.id)}
@@ -704,10 +704,13 @@
                             onclick={() =>
                               void (openable
                                 ? openAttachment(message, index)
-                                : download(message, index))}
-                            aria-label={openable
-                              ? m.mail_attachment_open({ name: attachment.filename })
-                              : m.mail_attachment_download({ name: attachment.filename })}
+                                : download(message, index))
+                            }
+                            aria-label={
+                              openable
+                                ? m.mail_attachment_open({ name: attachment.filename })
+                                : m.mail_attachment_download({ name: attachment.filename })
+                            }
                             data-mail-attachment={openable ? 'open' : 'save'}
                           >
                             <span

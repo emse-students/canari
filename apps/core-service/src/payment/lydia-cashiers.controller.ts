@@ -31,6 +31,7 @@ import {
   LYDIA_RESPONSABLE_HANDOVER_ENABLED,
   LYDIA_UNREACHABLE,
   LydiaCashierAddedUnconfirmedException,
+  type LydiaCashierAddOptions,
   type LydiaCashierRole,
 } from './lydia-payment-provider';
 import { RouteParams } from '../common/route-params';
@@ -167,17 +168,32 @@ export class LydiaCashiersController {
         message: 'The phone number must be written +33...',
       });
     }
-    const { vendorToken, claimToken } = await this.ops.socialStep<{
+    const { vendorToken, claimToken, attempted } = await this.ops.socialStep<{
       vendorToken: string;
       claimToken: string;
+      attempted?: boolean;
     }>(associationId, 'lydia-cashier-add-claim', { userId, phone, role });
+    // An add Canari already sent and never recorded may have left ITS OWN rights on the number:
+    // reading them back would refuse the retry for ever, so it overwrites (a repeat add replaces).
     const confirmed = await this.addAtLydia(
       associationId,
       vendorToken,
       phone,
       role,
       claimToken,
-      'new'
+      attempted === true
+        ? { number: 'tracked' }
+        : {
+            number: 'new',
+            beforeAdd: async () => {
+              await this.ops.socialStep(associationId, 'lydia-cashier-add-attempt', {
+                vendorToken,
+                userId,
+                phone,
+                claimToken,
+              });
+            },
+          }
     );
     const data = await this.ops.socialStep<{ cashier: unknown }>(
       associationId,
@@ -229,7 +245,7 @@ export class LydiaCashiersController {
       pre.phone,
       role,
       pre.claimToken,
-      'tracked'
+      { number: 'tracked' }
     );
     const data = await this.ops.socialStep<{ cashier: unknown }>(
       associationId,
@@ -263,12 +279,10 @@ export class LydiaCashiersController {
     phone: string,
     role: Exclude<LydiaCashierRole, 'responsable'>,
     claimToken: string,
-    number: 'new' | 'tracked'
+    options: LydiaCashierAddOptions & { number: 'new' | 'tracked' }
   ): Promise<true | LydiaCashierAddedUnconfirmedException> {
     try {
-      await this.paymentService.addLydiaCashier(associationId, vendorToken, phone, role, {
-        number,
-      });
+      await this.paymentService.addLydiaCashier(associationId, vendorToken, phone, role, options);
       return true;
     } catch (err: unknown) {
       if (err instanceof LydiaCashierAddedUnconfirmedException) {

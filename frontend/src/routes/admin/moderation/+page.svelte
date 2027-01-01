@@ -673,19 +673,19 @@
         else if (tab === 'muted') void loadMuted();
         // The pins tab reads its own list when a space is chosen; it has nothing to refresh here.
       }}
-      disabled={loadingReports ||
-        loadingHidden ||
-        loadingMuted ||
-        loadingWithdrawn ||
-        loadingJournal}
+      disabled={
+        loadingReports || loadingHidden || loadingMuted || loadingWithdrawn || loadingJournal
+      }
       class="ui-icon-button border-cn-border text-text-muted hover:text-text-main rounded-xl border transition-colors disabled:opacity-40"
       aria-label={m.moderation_refresh()}
     >
       <RefreshCw
         size={18}
-        class={loadingReports || loadingHidden || loadingMuted || loadingWithdrawn || loadingJournal
-          ? 'animate-spin'
-          : ''}
+        class={
+          loadingReports || loadingHidden || loadingMuted || loadingWithdrawn || loadingJournal
+            ? 'animate-spin'
+            : ''
+        }
       />
     </Button>
   {/snippet}
@@ -946,7 +946,8 @@
                         report.reporterId,
                         displayNameFor(report.reporterId),
                         report.id
-                      )}
+                      )
+                    }
                     disabled={processingId === report.id}
                     title={m.moderation_mute_reporter_hint()}
                   >
@@ -964,7 +965,8 @@
                         report.reportedUserId!,
                         displayNameFor(report.reportedUserId!),
                         report.id
-                      )}
+                      )
+                    }
                     disabled={processingId === report.id}
                     title={m.moderation_mute_author_hint()}
                   >
@@ -974,7 +976,12 @@
                 {/if}
                 <!-- The bio is the person's own text: only a report about the PERSON offers its
                      erasure, to the same reach as the mute (decision 16). -->
-                {#if report.status === 'pending' && report.contentType === 'user' && report.reportedUserId && report.canMuteReportedUser === true}
+                {#if
+                  report.status === 'pending' &&
+                  report.contentType === 'user' &&
+                  report.reportedUserId &&
+                  report.canMuteReportedUser === true
+                }
                   <Button
                     requiresServer
                     variant="danger-outline"
@@ -1177,9 +1184,11 @@
               <div class="flex items-center gap-1.5" data-hidden-author>
                 <Avatar userId={post.authorId} size="xs" />
                 <span
-                  class={post.associationId
-                    ? 'text-text-muted text-xs'
-                    : 'text-text-main text-xs font-medium'}
+                  class={
+                    post.associationId
+                      ? 'text-text-muted text-xs'
+                      : 'text-text-main text-xs font-medium'
+                  }
                 >
                   {names[post.authorId] ?? post.authorId.slice(0, 8) + '…'}
                 </span>
@@ -1253,7 +1262,8 @@
                     kind: 'delete-mute-hidden',
                     contentId: post.id,
                     authorId: post.authorId!,
-                  })}
+                  })
+                }
                 disabled={processingId === post.id}
                 title={m.moderation_delete_mute_hint()}
               >
@@ -1387,21 +1397,27 @@
 
 <ModerationActReasonDialog
   open={actReasonTarget !== null}
-  title={actReasonTarget?.kind === 'hide'
-    ? m.moderation_act_reason_hide_title()
-    : actReasonTarget?.kind === 'delete-comment'
-      ? m.moderation_act_reason_delete_comment_title()
-      : m.moderation_act_reason_delete_post_title()}
-  description={actReasonTarget?.kind === 'hide'
-    ? ''
-    : actReasonTarget?.kind === 'delete-mute-hidden'
-      ? m.moderation_delete_mute_hint()
+  title={
+    actReasonTarget?.kind === 'hide'
+      ? m.moderation_act_reason_hide_title()
       : actReasonTarget?.kind === 'delete-comment'
-        ? m.moderation_delete_comment_confirm()
-        : m.moderation_delete_post_confirm()}
-  confirmLabel={actReasonTarget?.kind === 'hide'
-    ? m.moderation_act_reason_hide_confirm()
-    : m.common_delete_button()}
+        ? m.moderation_act_reason_delete_comment_title()
+        : m.moderation_act_reason_delete_post_title()
+  }
+  description={
+    actReasonTarget?.kind === 'hide'
+      ? ''
+      : actReasonTarget?.kind === 'delete-mute-hidden'
+        ? m.moderation_delete_mute_hint()
+        : actReasonTarget?.kind === 'delete-comment'
+          ? m.moderation_delete_comment_confirm()
+          : m.moderation_delete_post_confirm()
+  }
+  confirmLabel={
+    actReasonTarget?.kind === 'hide'
+      ? m.moderation_act_reason_hide_confirm()
+      : m.common_delete_button()
+  }
   danger={actReasonTarget !== null && actReasonTarget.kind !== 'hide'}
   error={actReasonError}
   loading={actReasonLoading}

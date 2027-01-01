@@ -1037,9 +1037,9 @@
     flipAllowed={lensFlipAllowed(capture)}
     paused={capture.kind === 'review' || leaving}
     deferOpen={picking}
-    onreopen={galleryAlwaysAnswers
-      ? undefined
-      : () => endPicking('none, the member reopened the camera')}
+    onreopen={
+      galleryAlwaysAnswers ? undefined : () => endPicking('none, the member reopened the camera')
+    }
     {onBeforeRelease}
     {onclose}
     onvolumekey={onVolumeKey}
@@ -1149,21 +1149,25 @@
         {clip}
         {limits}
         deps={publishDeps}
-        chatTake={chatTake
-          ? {
-              id: chatTake.id,
-              endWait: chatTake.host.endWait,
-              // Queued: the publish queue owns the take's wait now (15.5), not this screen's teardown.
-              onQueued: () => (chatTake = null),
-            }
-          : null}
+        chatTake={
+          chatTake
+            ? {
+                id: chatTake.id,
+                endWait: chatTake.host.endWait,
+                // Queued: the publish queue owns the take's wait now (15.5), not this screen's teardown.
+                onQueued: () => (chatTake = null),
+              }
+            : null
+        }
         onclose={closePublish}
-        composer={rules.fromComposer
-          ? {
-              start: composerStart,
-              onpublished: publishedFromComposer,
-            }
-          : undefined}
+        composer={
+          rules.fromComposer
+            ? {
+                start: composerStart,
+                onpublished: publishedFromComposer,
+              }
+            : undefined
+        }
         onpublishedHere={destination === 'chat' ? leaveWithTake : undefined}
       />
     {:else if chatPath && chatTarget && clip.blob.type.startsWith('video/')}
@@ -1187,9 +1191,11 @@
         ondiscard={() => void discardFromReview()}
         onedit={() => (editorOpen = true)}
         soundRemoval={rules.soundRemoval}
-        nextLabel={destination === 'chat' && clip.blob.type.startsWith('video/')
-          ? m.reel_chat_send()
-          : m.reels_review_add()}
+        nextLabel={
+          destination === 'chat' && clip.blob.type.startsWith('video/')
+            ? m.reel_chat_send()
+            : m.reels_review_add()
+        }
         onnext={() => handBack(clip.blob, clip.poster)}
       />
     {:else}

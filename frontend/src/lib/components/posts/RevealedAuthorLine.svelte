@@ -46,9 +46,9 @@
 
 <span
   class="text-2xs flex min-w-0 items-center gap-1 font-medium {className}"
-  title={under === 'association'
-    ? m.post_association_writer_hint()
-    : m.post_anonymous_revealed_hint()}
+  title={
+    under === 'association' ? m.post_association_writer_hint() : m.post_anonymous_revealed_hint()
+  }
   data-revealed-author={userId}
 >
   <Glyph size={11} strokeWidth={2.5} class="shrink-0" aria-hidden="true" />
