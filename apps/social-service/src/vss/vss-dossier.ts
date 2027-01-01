@@ -318,13 +318,13 @@ export class VssDossier {
   }
 
   /** Whether a head is a point of this log; null when it is longer than what is held. */
-  private contains(length: number, hash: Hex): boolean | null {
+  contains(length: number, hash: Hex): boolean | null {
     if (length > this.length) return null;
     return length > 0 && this.hashes[length - 1] === hash;
   }
 
   /** Who this main log excluded once its first `length` entries were in. */
-  private excludedAt(length: number): Exclusions {
+  excludedAt(length: number): Exclusions {
     const found = this.exclusions.filter(([at]) => at <= length).pop();
     return found?.[1] ?? { accounts: new Set(), kept: new Set() };
   }
