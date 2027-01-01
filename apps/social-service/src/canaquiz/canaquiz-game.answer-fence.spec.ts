@@ -109,6 +109,12 @@ describe('CanaquizGameService.answer fence', () => {
     expect(oneCalls[0][3]).toBe('user-1');
   });
 
+  it('an id typed in upper case takes the same fence as the closers', async () => {
+    const { service, oneCalls } = harness({ ...openGame });
+    await service.answer('ABCDEF01-ABCD-ABCD-ABCD-ABCDEF012345', 'user-1', 0, { value: true });
+    expect(oneCalls[0][0]).toBe('canaquiz-answers:abcdef01-abcd-abcd-abcd-abcdef012345');
+  });
+
   it('a guest is named by player id, a member by account id', async () => {
     const { service, oneCalls } = harness({ ...openGame });
     await service.answer(openGame.id, { guestPlayerId: 'p-guest' }, 0, { value: true });

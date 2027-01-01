@@ -164,7 +164,8 @@ function build(scene: Scene = {}) {
                 save: async (x: object) => ({ ...x, id: GAME_ID }),
               }
             : manager.getRepository(e),
-        query: async () => [[], 0],
+        // A SELECT answers rows (no stale game to retire); an UPDATE answers [rows, count].
+        query: async (sql: string) => (sql.trimStart().startsWith('SELECT') ? [] : [[], 0]),
       }),
   };
   const quizRepo = {

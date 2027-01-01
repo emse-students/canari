@@ -182,10 +182,12 @@ function actorLabel(who: GameActor): string {
 
 /**
  * The advisory key of a game's ANSWER FENCE: one text per game, hashed to 64 bits by Postgres. A
- * collision between two games would only make them share a fence (slower, never wrong).
+ * collision between two games would only make them share a fence (slower, never wrong). Lower-cased:
+ * Postgres reads a uuid in any case but hashes the TEXT, so an id as typed in a URL must not open a
+ * second fence beside the closers'.
  */
 function fenceKey(gameId: string): string {
-  return `canaquiz-answers:${gameId}`;
+  return `canaquiz-answers:${gameId.toLowerCase()}`;
 }
 
 /**
