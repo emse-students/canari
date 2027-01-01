@@ -300,10 +300,19 @@ export class CanaquizGameService {
   /** Closes the games nobody touched for a long time, so their codes are free again. */
   private async retireStaleGames(m: EntityManager, now: Date): Promise<void> {
     const cutoff = new Date(now.getTime() - CANAQUIZ_STALE_GAME_MS);
+    // A closer like any other: the exclusive answer fence of each game, taken in id order (no two
+    // retirements can deadlock), then the same predicate is re-checked by the UPDATE itself.
+    const stale = await m.query(
+      `SELECT "id" FROM quiz_games WHERE "status" <> 'finished' AND "updatedAt" < $1 ORDER BY "id"`,
+      [cutoff]
+    );
+    const ids: string[] = Array.isArray(stale) ? stale.map((r: { id: string }) => r.id) : [];
+    if (ids.length === 0) return;
+    for (const id of ids) await lockAnswersExclusive(m, id);
     const res = await m.query(
       `UPDATE quiz_games SET "status" = 'finished', "finishedAt" = $1, "updatedAt" = $1
-       WHERE "status" <> 'finished' AND "updatedAt" < $2`,
-      [now, cutoff]
+       WHERE "id" = ANY($3::uuid[]) AND "status" <> 'finished' AND "updatedAt" < $2`,
+      [now, cutoff, ids]
     );
     const n = Array.isArray(res) ? (res[1] as number) : 0;
     if (n) this.logger.log(`[CANAQUIZ] ${n} stale game(s) closed to free their codes`);

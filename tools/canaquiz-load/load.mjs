@@ -94,7 +94,10 @@ function openSocket(base, gameId, guest, index) {
       log(`guest ${index}: socket error`);
       done(false);
     };
-    ws.onclose = (event) => log(`guest ${index}: socket closed (code ${event.code})`);
+    // Only an abnormal close is news: the run's own teardown closes every socket with 1000.
+    ws.onclose = (event) => {
+      if (event.code !== 1000) log(`guest ${index}: socket closed (code ${event.code})`);
+    };
     ws.onmessage = (event) => {
       try {
         const frame = JSON.parse(String(event.data));

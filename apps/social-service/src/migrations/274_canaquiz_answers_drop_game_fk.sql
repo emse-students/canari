@@ -7,7 +7,8 @@
 -- `quiz_games` row, and a room's simultaneous answers (100 players answer in the same second) make many
 -- holders of that ONE row lock: a MultiXact each, queued on its SLRU. The answer path of the service no
 -- longer locks the game row itself (it takes a shared advisory "answer fence" instead); this constraint
--- was the last thing that still did, on every insert.
+-- was the last thing that still did, on every ANSWER insert. NOT covered: brainstorm ideas and votes
+-- (`quiz_ideas`, `quiz_idea_votes`) still reference the game row; a follow-up if they queue too.
 --
 -- WHAT IS LOST, AND WHY NOTHING IS. `quiz_answers."gameId"` stays a NOT NULL column with its unique
 -- index; only the constraint goes. Deleting a game still removes its answers: `quiz_answers_playerId_fkey`

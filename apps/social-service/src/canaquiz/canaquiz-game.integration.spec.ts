@@ -410,6 +410,21 @@ maybe('CanaQuiz live game against PostgreSQL (migration 211)', () => {
     expect(stored[0]).toMatchObject({ playerId: alice.playerId, correct: true });
   });
 
+  /**
+   * Resolves once some backend waits for an advisory lock it was not granted: the parked transaction is
+   * READ from `pg_locks`, so the check holds on a slow runner (no sleep decides anything).
+   */
+  async function untilParked(): Promise<void> {
+    for (let i = 0; i < 400; i++) {
+      const r = await admin.query(
+        `SELECT count(*)::int AS n FROM pg_locks WHERE locktype = 'advisory' AND NOT granted`
+      );
+      if (r.rows[0].n > 0) return;
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    throw new Error('no transaction ever waited on the answer fence');
+  }
+
   it('stores every answer of a room that answers at once, and lets the closer count them all', async () => {
     const quiz = await authoring.create('host', { title: 'Culture', questions: QUESTIONS });
     const game = await games.createGame('host', quiz.id);
@@ -453,7 +468,7 @@ maybe('CanaQuiz live game against PostgreSQL (migration 211)', () => {
         done = true;
       });
     // Liveness only (no wall clock asserted): the answer is parked on the fence, not refused yet.
-    await new Promise((resolve) => setTimeout(resolve, 300));
+    await untilParked();
     expect(done).toBe(false);
     await closer.query(`UPDATE quiz_games SET status = 'reveal' WHERE id = $1`, [game.gameId]);
     await closer.commitTransaction();
@@ -481,7 +496,7 @@ maybe('CanaQuiz live game against PostgreSQL (migration 211)', () => {
     const closing = games.settle(game.gameId).then(() => {
       closed = true;
     });
-    await new Promise((resolve) => setTimeout(resolve, 300));
+    await untilParked();
     expect(closed).toBe(false); // the exclusive fence waits for the holder
     await holder.commitTransaction();
     await holder.release();

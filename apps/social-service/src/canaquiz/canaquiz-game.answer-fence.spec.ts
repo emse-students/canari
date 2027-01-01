@@ -100,7 +100,7 @@ describe('CanaquizGameService.answer fence', () => {
     expect(trail).toContain(`insert:${QuizAnswer.name}`);
   });
 
-  it('a hundred concurrent answers each enter the fence shared and none row-locks the game', async () => {
+  it('each of 100 concurrent answers takes the shared fence and none takes a row lock on the game', async () => {
     const { service, trail } = harness({ ...openGame });
     const results = await Promise.all(
       Array.from({ length: 100 }, () => service.answer(openGame.id, 'user-1', 0, { value: true }))

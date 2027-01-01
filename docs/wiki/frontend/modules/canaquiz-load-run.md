@@ -59,7 +59,7 @@ Dropping only the first would have left the second.
 - Migration 274 (HELD, a constraint drop) removes `quiz_answers_gameId_fkey`. Deleting a game still
   removes its answers through `quiz_players` (cascade). The service is correct with or without it; the
   measured gain is owed to both. Brainstorm ideas and votes keep their foreign keys (one send per player per
-  step, far fewer rows); if the brainstorm steps show the same queue, the same drop applies.
+  step, far fewer rows); if the brainstorm steps show the same queue, the same drop applies (follow-up: `quiz_ideas` and `quiz_idea_votes`). `retireStaleGames` also takes the exclusive fence per game, in id order.
 - Tests: `canaquiz-game.answer-fence.spec.ts` (no lock clause on the game read, 100 concurrent answers, order
   of the closer's locks; it fails with `pessimistic_read` restored) and three cases of
   `canaquiz-game.integration.spec.ts` against Postgres (40 simultaneous answers all stored and scored, an
