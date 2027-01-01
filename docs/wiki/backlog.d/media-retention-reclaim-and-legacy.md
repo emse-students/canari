@@ -4,7 +4,7 @@ target: 1.12.6
 
 ### P2 - read the media re-upload on dev
 
-Built ([re-upload](../services/media-retention.md#re-upload-after-a-retention-purge)); the lead reads it the day its pre-release is on dev: purge a test media by retention, reopen it from a device holding the copy (the original message shows it again), then reopen a manually deleted one (it stays gone). Left unbuilt there: a restore of a copy over one request (8 MiB), by a session route.
+Built ([re-upload](../services/media-retention.md#re-upload-after-a-retention-purge)); the lead reads it the day its pre-release is on dev: purge a test media by retention, reopen it from a device holding the copy (the original message shows it again), then reopen a manually deleted one (it stays gone). A restore of a copy over one request (8 MiB) is dropped, lead, 2027-01-01 ([decisions](../decisions/2027-01-01/the-leads-decisions-of-2027-01-01.md)).
 
 ### P2 - Media deletes: the pre-flip checklist, what is left before `MEDIA_DELETE_OUTBOX_APPLY`
 
