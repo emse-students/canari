@@ -3694,7 +3694,9 @@ export abstract class BaseMlsService implements IMlsService {
       await this.joinBootPull().listed;
       return;
     }
-    await this.pendingPullInFlight?.catch(() => {});
+    await this.pendingPullInFlight?.catch(
+      swallowed('PENDING', 'the pull a group replay barrier waits for, its own caller reports it')
+    );
     if (this.mailboxListedOnThisLink() || this.userId === UNRESOLVED_USER_ID) return;
     if (listed.onLink === this.linkGeneration && !this.pendingPullInFlight && !this.owedPull) {
       return;
