@@ -86,7 +86,8 @@ refuses whatever it cannot read, so it ships OFF (`LYDIA_CASHIER_PRECHECK`). The
 never-added number (2026-11-18, two numbers) is `status: error` "Parametre manquant"; nothing proves that
 an unknown number reads as 0 rights.
 **The lead's, once this is deployed on dev (target 1.12.6):** once, inside dev's core-service container,
-for an association with a Lydia Business and a fictional number never added to it:
+for a NON-BRIDGED association with a Lydia Business (on a bridge the probe reads another Business than
+the add) and a fictional number never added to it:
 `bun dist/payment/lydia-getpermission-probe.js <associationId> <+number>`. Read-only; record the printed
 line here. Set the variable `LYDIA_CASHIER_PRECHECK=1` (dev, then production) ONLY if it says
 `answered: 0 right(s) held`, and delete this section. Anything else (in particular `Lydia code 1`): the

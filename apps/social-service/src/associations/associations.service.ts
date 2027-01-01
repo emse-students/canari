@@ -100,6 +100,7 @@ import {
   lockAssociation,
   numberHeldBy,
   writeClaim,
+  endAddAttempts,
 } from './lydia-cashier-claim';
 import {
   LYDIA_ENROLMENT_IN_FLIGHT,
@@ -9074,6 +9075,13 @@ ${rejectionReason}`
           );
           result = { cashierId: inserted[0].id, removeOther: false, kept: 'a new row' };
         }
+        // A cashier add of this number that left no row is now moot: the Responsable row tracks it.
+        await endAddAttempts(
+          (sql, params) => manager.query(sql, params),
+          id,
+          vendorToken,
+          (sealedTrace) => this.lydiaResponsablePhoneMatches(id, sealedTrace, phone)
+        );
         await clearClaim((s, p) => manager.query(s, p), id, claimToken);
         return result;
       });

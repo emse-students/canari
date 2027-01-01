@@ -82,8 +82,8 @@ export class InternalLydiaCashiersController {
   }
 
   /**
-   * The trace of an add core is about to send (`LydiaCashiersService.recordAddAttempt`): Lydia read
-   * the number as holding nothing.
+   * The trace of an add core is about to send (`LydiaCashiersService.recordAddAttempt`), with
+   * whether Lydia read the number as holding nothing first (`readDone`).
    */
   @Post(':id/lydia-cashier-add-attempt')
   @HttpCode(200)
@@ -99,6 +99,7 @@ export class InternalLydiaCashiersController {
       userId: body?.userId,
       phone: body?.phone,
       claimToken: body?.claimToken,
+      readDone: body?.readDone,
     });
     return { ok: true };
   }
@@ -184,9 +185,10 @@ export class InternalLydiaCashiersController {
     assertInternalSecret(headerSecret);
     try {
       const claimToken = claimTokenOrThrow(body);
-      const released = await this.cashiers.release(id, claimToken);
-      // Core releases over this route only for an outcome that changed nothing at Lydia.
+      // Core releases over this route only for an outcome that changed nothing at Lydia. The trace
+      // goes BEFORE the claim: once released, a new claim must not meet it.
       await this.cashiers.discardAddAttempt(id, claimToken);
+      const released = await this.cashiers.release(id, claimToken);
       return { ok: true, released };
     } finally {
       this.afterRelease(id);

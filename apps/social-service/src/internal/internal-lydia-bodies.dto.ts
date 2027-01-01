@@ -28,6 +28,9 @@ export class CashierAddClaimBodyDto {
 /** `{ vendorToken, userId, phone, claimToken }`: the trace of an add core is about to send. */
 export class CashierAddAttemptBodyDto {
   @IsOptional()
+  readDone?: unknown;
+
+  @IsOptional()
   vendorToken?: unknown;
 
   @IsOptional()

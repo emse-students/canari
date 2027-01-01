@@ -127,7 +127,7 @@ export interface LydiaCashierAddOptions {
    * Awaited right before `business/addcashier` of a `'new'` add, after the read when there is one: where the durable trace of
    * the attempt is written. A throw means nothing is sent.
    */
-  beforeAdd?: () => Promise<void>;
+  beforeAdd?: (readDone: boolean) => Promise<void>;
 }
 
 /** nginx's `proxy_read_timeout` on `/api/payments` (its 60 s default; Dockerfile.frontend sets none). */
@@ -1048,7 +1048,7 @@ export class LydiaPaymentProvider implements PaymentProvider {
           `[LYDIA-CASHIER] association ${associationId}: no read before the add (switch off)`
         );
       }
-      await options.beforeAdd?.();
+      await options.beforeAdd?.(this.readBeforeAdd);
     }
     const wanted = LYDIA_CASHIER_ROLE_PERMISSIONS[role];
     const signed: Record<string, string> = {

@@ -6,7 +6,9 @@
 -- failed), the retry of the same number would read the rights Canari itself granted and be refused for
 -- ever. This table is the durable fact "Canari sent an add for this number on this Business": it is
 -- written BEFORE the add is sent and AFTER the read when the read is on (`LYDIA_CASHIER_PRECHECK`), so
--- a number the read found held never has a row. The row goes when the add is recorded, when Lydia
+-- a number the read found held never has a row. `readDone` says whether that read ran: only a row
+-- written after a read that showed nothing held lets a retry OF THE SAME MEMBER skip the read, so a
+-- row written while the switch was off never does. The row goes when the number is recorded, when Lydia
 -- refused it (nothing changed), with the account (erasure), or after 30 days (the daily sweep).
 --
 -- THE NUMBER IS SEALED like `lydia_cashiers."phoneSealed"` (never stored in clear, never logged).
@@ -14,7 +16,9 @@
 -- ADDITIVE: one new table, no row of another table touched.
 --
 -- ROLLING DEPLOY. An older image never names the table. An older core with this social image never
--- writes an attempt, and behaves as before.
+-- writes an attempt, and behaves as before. A NEWER core with an OLDER social image gets a 404 on the
+-- attempt route: the add is not sent and core says `[LYDIA-CASHIER-ATTEMPT-ROUTE-MISSING]` at ERROR,
+-- until social-service is rolled too.
 --
 -- ROLLBACK: `DROP TABLE IF EXISTS lydia_cashier_add_attempts;` (a lost row only makes one retry
 -- answer 409 "this number already holds rights", removed from the Lydia console).
@@ -30,6 +34,7 @@ CREATE TABLE IF NOT EXISTS lydia_cashier_add_attempts (
   "userId" character varying NOT NULL,
   "phoneSealed" text NOT NULL,
   "claimToken" uuid NOT NULL,
+  "readDone" boolean NOT NULL DEFAULT false,
   "attemptedAt" timestamp with time zone NOT NULL DEFAULT now()
 );
 

@@ -1321,7 +1321,7 @@ describe('LydiaPaymentProvider - cashier roles and removal (lot 3)', () => {
       await expect(
         reading().addCashier('asso-1', 'vendor-1', PHONE, 'vendeur', { beforeAdd })
       ).rejects.toThrow('no trace');
-      expect(beforeAdd).toHaveBeenCalled();
+      expect(beforeAdd).toHaveBeenCalledWith(true);
       expect(paths().some((p) => p.includes('addcashier'))).toBe(false);
     });
 
@@ -1401,6 +1401,7 @@ describe('LydiaPaymentProvider - cashier roles and removal (lot 3)', () => {
         { beforeAdd }
       );
       expect(beforeAdd).toHaveBeenCalledTimes(1);
+      expect(beforeAdd).toHaveBeenCalledWith(false);
       expect(paths()[0]).toContain('addcashier');
       expect(paths()).toHaveLength(2);
     });

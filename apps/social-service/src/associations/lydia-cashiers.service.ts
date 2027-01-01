@@ -47,6 +47,8 @@ import {
   lockAssociation,
   numberHeldBy,
   writeClaim,
+  addAttemptsOfNumber,
+  endAddAttempts,
 } from './lydia-cashier-claim';
 import { bridgeJoinSql, managedVendorTokenSql } from './lydia-account-bridge';
 import { AssociationPermissionFlag } from './entities/association-member.entity';
@@ -680,7 +682,10 @@ export class LydiaCashiersService implements OnModuleInit, LydiaCashierDeparture
         );
         throw conflict(LYDIA_CASHIER_PHONE_IN_USE, 'This number already is a cashier number');
       }
-      const attempted = (await this.addAttemptsFor(manager, id, vendor, input.phone)).length > 0;
+      // Only this member's own trace whose read showed nothing held lets the retry skip the read.
+      const attempted = (await this.addAttemptsFor(manager, id, vendor, input.phone)).some(
+        (trace) => trace.userId === input.userId && trace.readDone
+      );
       if (attempted) {
         this.logger.log(
           `[LYDIA-CASHIER] add on ${sanitizeLog(id)}: Canari already sent an add for this number ` +
@@ -693,25 +698,24 @@ export class LydiaCashiersService implements OnModuleInit, LydiaCashierDeparture
     return { vendorToken, claimToken, attempted };
   }
 
-  /**
-   * The ids of the add attempts (`lydia_cashier_add_attempts`, migration 277) of this Business whose
-   * sealed number is `phone`. A seal that does not open matches nothing: the retry is then refused by
-   * the read before the add, the safe side (`open` says so at ERROR).
-   */
-  private async addAttemptsFor(
-    manager: EntityManager,
-    id: string,
-    vendorToken: string,
-    phone: string
-  ): Promise<string[]> {
-    const rows = (await manager.query(
-      `SELECT id, "phoneSealed" FROM lydia_cashier_add_attempts
-        WHERE "associationId" = $1 AND "vendorToken" = $2`,
-      [id, vendorToken]
-    )) as Array<{ id: string; phoneSealed: string }>;
-    return rows
-      .filter((row) => this.open(id, row.phoneSealed, 'an add attempt') === phone)
-      .map((row) => row.id);
+  /** {@link addAttemptsOfNumber} inside a transaction; a seal that does not open matches nothing. */
+  private addAttemptsFor(manager: EntityManager, id: string, vendorToken: string, phone: string) {
+    return addAttemptsOfNumber(
+      (sql, params) => manager.query(sql, params),
+      id,
+      vendorToken,
+      (sealed) => this.open(id, sealed, 'an add attempt') === phone
+    );
+  }
+
+  /** {@link endAddAttempts} inside a record's transaction. */
+  private endAttempts(manager: EntityManager, id: string, vendorToken: string, phone: string) {
+    return endAddAttempts(
+      (sql, params) => manager.query(sql, params),
+      id,
+      vendorToken,
+      (sealed) => this.open(id, sealed, 'an add attempt') === phone
+    );
   }
 
   /**
@@ -720,18 +724,26 @@ export class LydiaCashiersService implements OnModuleInit, LydiaCashierDeparture
    * (`LYDIA_CASHIER_CLAIM_LOST` otherwise, `LYDIA_BUSINESS_CHANGED` if the Business moved). It is what
    * lets a retry of an add that left no row overwrite the rights Canari itself granted. Written here and
    * not at the claim: a claim is taken before the read, and a number holding console rights must never
-   * be traced. An existing trace of the number keeps its own claim token, so a later refused retry
-   * cannot discard it. A failure throws: the add is then not sent. The phone is never logged.
+   * be traced. A trace is the member's AND the number's (`readDone` says whether the read ran). An
+   * existing one keeps its own claim token, so a later refused retry cannot discard it - except that a
+   * read which now showed nothing held upgrades an unread trace and takes it over. A failure throws: the add is then not sent. The phone is never logged.
    */
   async recordAddAttempt(
     id: string,
-    input: { vendorToken: unknown; userId: unknown; phone: unknown; claimToken: unknown }
+    input: {
+      vendorToken: unknown;
+      userId: unknown;
+      phone: unknown;
+      claimToken: unknown;
+      readDone?: unknown;
+    }
   ): Promise<void> {
     const text = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
     const vendorToken = text(input.vendorToken);
     const userId = text(input.userId);
     const phone = text(input.phone);
     const claimToken = requiredClaimToken(input.claimToken);
+    const readDone = input.readDone === true;
     this.logger.debug(`[LYDIA-CASHIER] add attempt asked on ${sanitizeLog(id)}`);
     if (!vendorToken || !userId || !E164_RE.test(phone)) {
       this.logger.warn(`[LYDIA-CASHIER] add attempt refused on ${sanitizeLog(id)}: malformed body`);
@@ -747,12 +759,32 @@ export class LydiaCashiersService implements OnModuleInit, LydiaCashierDeparture
     }
     await this.assoRepo.manager.transaction(async (manager: EntityManager) => {
       await this.lockForRecord(manager, id, vendorToken, claimToken, 'add attempt');
-      if ((await this.addAttemptsFor(manager, id, vendorToken, phone)).length > 0) return;
+      const mine = (await this.addAttemptsFor(manager, id, vendorToken, phone)).filter(
+        (trace) => trace.userId === userId
+      );
+      if (mine.length > 0) {
+        if (!readDone || mine.some((trace) => trace.readDone)) return;
+        await manager.query(
+          `UPDATE lydia_cashier_add_attempts
+              SET "readDone" = true, "claimToken" = $2::uuid, "attemptedAt" = now()
+            WHERE id = ANY($1::uuid[])`,
+          [mine.map((trace) => trace.id), claimToken]
+        );
+        this.logger.log(`[LYDIA-CASHIER] add attempt on ${sanitizeLog(id)} now read as clean`);
+        return;
+      }
       await manager.query(
         `INSERT INTO lydia_cashier_add_attempts
-           ("associationId", "vendorToken", "userId", "phoneSealed", "claimToken")
-         VALUES ($1, $2, $3, $4, $5)`,
-        [id, vendorToken, userId, sealSecret(LYDIA_CASHIER_PHONE_PURPOSE, id, phone), claimToken]
+           ("associationId", "vendorToken", "userId", "phoneSealed", "claimToken", "readDone")
+         VALUES ($1, $2, $3, $4, $5, $6)`,
+        [
+          id,
+          vendorToken,
+          userId,
+          sealSecret(LYDIA_CASHIER_PHONE_PURPOSE, id, phone),
+          claimToken,
+          readDone,
+        ]
       );
       this.logger.log(
         `[LYDIA-CASHIER] add attempt kept on ${sanitizeLog(id)} (phone ending ${phone.slice(-2)})`
@@ -1096,6 +1128,7 @@ export class LydiaCashiersService implements OnModuleInit, LydiaCashierDeparture
             )) as Array<{ id: string }>
           )[0].id;
         const done = async (r: HandoverRecordResult) => {
+          await this.endAttempts(manager, id, vendorToken, phone);
           await clearClaim((s, p) => manager.query(s, p), id, claimToken);
           return r;
         };
@@ -1341,15 +1374,9 @@ export class LydiaCashiersService implements OnModuleInit, LydiaCashierDeparture
             ]
           );
           rowId = inserted[0].id;
-          // The row tracks the number now; the trace of the attempt has done its work.
-          const done = await this.addAttemptsFor(manager, id, vendorToken, phone);
-          if (done.length > 0) {
-            await manager.query(
-              `DELETE FROM lydia_cashier_add_attempts WHERE id = ANY($1::uuid[])`,
-              [done]
-            );
-          }
         }
+        // The row tracks the number now; the traces of it have done their work.
+        await this.endAttempts(manager, id, vendorToken, phone);
         await clearClaim((s, p) => manager.query(s, p), id, claimToken);
       });
     } catch (err: unknown) {

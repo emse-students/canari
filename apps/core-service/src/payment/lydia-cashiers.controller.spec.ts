@@ -218,7 +218,7 @@ describe('LydiaCashiersController - adding and changing a role (the gate as ship
     });
     const addLydiaCashier = jest.fn(async (...args: unknown[]) => {
       expect(postsTo('/lydia-cashier-add-attempt')).toHaveLength(0);
-      await (args[4] as { beforeAdd: () => Promise<void> }).beforeAdd();
+      await (args[4] as { beforeAdd: (read: boolean) => Promise<void> }).beforeAdd(true);
     });
     await make({ addLydiaCashier }).addCashier(
       ASSO,
@@ -230,7 +230,28 @@ describe('LydiaCashiersController - adding and changing a role (the gate as ship
       userId: 'u2',
       phone: PHONE,
       claimToken: TOKEN,
+      readDone: true,
     });
+  });
+
+  it('an older social-service without the attempt route (404) is said apart, and nothing is sent', async () => {
+    social({
+      '/lydia-cashier-add-claim': { vendorToken: 'vendor-1', claimToken: TOKEN, attempted: false },
+      '/lydia-cashier-add-attempt': { status: 404, refusal: { message: 'Cannot POST' } },
+    });
+    const error = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    const addLydiaCashier = jest.fn(async (...args: unknown[]) => {
+      await (args[4] as { beforeAdd: (read: boolean) => Promise<void> }).beforeAdd(false);
+    });
+    await expect(
+      make({ addLydiaCashier }).addCashier(
+        ASSO,
+        { userId: 'u2', phone: PHONE, role: 'vendeur' },
+        req
+      )
+    ).rejects.toMatchObject({ status: 404 });
+    expect(String(error.mock.calls)).toContain('[LYDIA-CASHIER-ATTEMPT-ROUTE-MISSING]');
+    expect(postsTo('/lydia-cashier')).toHaveLength(0);
   });
 
   it('a retry of an add Canari already sent and never recorded overwrites: no read first', async () => {

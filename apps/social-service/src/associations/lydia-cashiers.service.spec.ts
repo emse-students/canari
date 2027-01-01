@@ -164,14 +164,31 @@ describe('LydiaCashiersService - the checks, with a mocked database', () => {
     const live = () => rows.filter((r) => !r.removedAt);
     const byId = (id: unknown) => rows.find((r) => r.id === id && !r.removedAt);
     /** `lydia_cashier_add_attempts` (migration 277). */
-    const attempts: Array<{ id: string; phoneSealed: string; claimToken: string }> = [];
+    const attempts: Array<{
+      id: string;
+      userId: string;
+      phoneSealed: string;
+      claimToken: string;
+      readDone: boolean;
+    }> = [];
     const query = jest.fn(async (sql: string, params: unknown[] = []): Promise<unknown> => {
-      if (sql.includes('SELECT id, "phoneSealed" FROM lydia_cashier_add_attempts')) return attempts;
+      if (sql.includes('FROM lydia_cashier_add_attempts') && sql.startsWith('SELECT')) {
+        return attempts;
+      }
+      if (sql.includes('UPDATE lydia_cashier_add_attempts')) {
+        for (const a of attempts.filter((t) => (params[0] as string[]).includes(t.id))) {
+          a.readDone = true;
+          a.claimToken = params[1] as string;
+        }
+        return [];
+      }
       if (sql.includes('INSERT INTO lydia_cashier_add_attempts')) {
         attempts.push({
           id: `t${attempts.length + 1}`,
+          userId: params[2] as string,
           phoneSealed: params[3] as string,
           claimToken: params[4] as string,
+          readDone: params[5] as boolean,
         });
         return [];
       }
@@ -355,6 +372,53 @@ describe('LydiaCashiersService - the checks, with a mocked database', () => {
       userId: add.userId,
       phone: add.phone,
       claimToken,
+      readDone: true,
+    });
+    /** An admin clears the claim: the add's answer never came back. */
+    const clear = (asso: { claimed: boolean; token: string | null }) => {
+      asso.claimed = false;
+      asso.token = null;
+    };
+
+    it('a trace written without a read never skips the read; a later clean read upgrades it', async () => {
+      const { service, asso, attempts } = make([responsable()]);
+      const first = await service.claimAdd(ASSO, add);
+      await service.recordAddAttempt(ASSO, { ...trace(first.claimToken), readDone: false });
+      clear(asso);
+      const second = await service.claimAdd(ASSO, add);
+      expect(second.attempted).toBe(false);
+      await service.recordAddAttempt(ASSO, trace(second.claimToken));
+      expect(attempts).toHaveLength(1);
+      expect(attempts[0]).toMatchObject({ readDone: true, claimToken: second.claimToken });
+      clear(asso);
+      await expect(service.claimAdd(ASSO, add)).resolves.toMatchObject({ attempted: true });
+    });
+
+    it("another member's add of the same number is read again", async () => {
+      const { service, asso, attempts } = make([responsable()]);
+      const first = await service.claimAdd(ASSO, add);
+      await service.recordAddAttempt(ASSO, trace(first.claimToken));
+      clear(asso);
+      const other = await service.claimAdd(ASSO, { ...add, userId: 'u9' });
+      expect(other.attempted).toBe(false);
+      await service.recordAddAttempt(ASSO, { ...trace(other.claimToken), userId: 'u9' });
+      expect(attempts.map((a) => a.userId)).toEqual([add.userId, 'u9']);
+    });
+
+    it("the record of a number ends every member's trace of it", async () => {
+      const { service, asso, attempts } = make([responsable()]);
+      const first = await service.claimAdd(ASSO, add);
+      await service.recordAddAttempt(ASSO, trace(first.claimToken));
+      clear(asso);
+      const other = await service.claimAdd(ASSO, { ...add, userId: 'u9' });
+      await service.record(ASSO, {
+        ...trace(other.claimToken),
+        userId: 'u9',
+        role: 'vendeur',
+        addedByUserId: 'u1',
+        confirmed: true,
+      });
+      expect(attempts).toHaveLength(0);
     });
 
     it('a claim alone leaves no trace: a number holding console rights is never remembered', async () => {
@@ -1047,6 +1111,10 @@ describe('LydiaCashiersService.recordHandover - the record, with an SQL-routed d
         return permissions === null ? [] : [{ permissions }];
       }
       if (sql.includes('SELECT name FROM associations')) return [{ name: 'BDE' }];
+      if (sql.includes('FROM lydia_cashier_add_attempts') && sql.startsWith('SELECT')) {
+        const phoneSealed = sealSecret(LYDIA_CASHIER_PHONE_PURPOSE, ASSO_ID, HEIR);
+        return [{ id: 'trace-heir', userId: 'heir-user', phoneSealed, readDone: true }];
+      }
       writes.push({ sql, params });
       if (sql.includes('INSERT INTO lydia_cashiers')) return [{ id: 'row-new' }];
       if (sql.includes('RETURNING id')) return [{ id: ASSO_ID }];
@@ -1077,6 +1145,16 @@ describe('LydiaCashiersService.recordHandover - the record, with an SQL-routed d
     return { record, writes, tellResponsable, outside };
   }
   const PAYOUT = 1 << 9;
+
+  it.each([true, false])(
+    'a recorded hand-over (confirmed %s) ends the trace of the number',
+    async (confirmed) => {
+      const { record, writes } = made(PAYOUT);
+      await record(confirmed);
+      const gone = writes.find((w) => w.sql.includes('DELETE FROM lydia_cashier_add_attempts'));
+      expect(gone?.params).toEqual([['trace-heir']]);
+    }
+  );
 
   it('handed over: the notice carries the name read UNDER the lock - nothing after the commit can fail the answer', async () => {
     const { record, tellResponsable, outside } = made(PAYOUT);

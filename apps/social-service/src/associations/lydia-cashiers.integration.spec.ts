@@ -374,6 +374,7 @@ maybe('Lydia cashiers: rows, numbers and one claim (PostgreSQL)', () => {
       ...ask,
       vendorToken: VENDOR,
       claimToken: first.claimToken,
+      readDone: true,
     });
     await cashiers.release(ASSO, first.claimToken);
     const retry = await cashiers.claimAdd(ASSO, ask);

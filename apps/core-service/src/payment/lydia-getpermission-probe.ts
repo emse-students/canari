@@ -1,9 +1,13 @@
 /**
  * READ-ONLY PROBE: what Lydia's `business/getpermission` answers for one number on an association's
- * Business (backlog `reading-owed-lydia-getpermission-never-added-number`). Run inside the deployed
+ * Business (backlog `forms-payments-and-shop`). Run inside the deployed
  * core-service container, which has the vault and social-service routes:
  *
  *   bun dist/payment/lydia-getpermission-probe.js <associationId> <+33...>
+ *
+ * RUN IT ON A NON-BRIDGED ASSOCIATION: it reads the association's ACTIVE Business, while a cashier
+ * add uses the one the managers MANAGE (social-service `managedVendorTokenSql`); the two differ only
+ * on a bridge.
  *
  * It prints ONE line: the typed code and Lydia's code, or how many rights the number holds. Never a
  * token, never the number. Nothing is written anywhere.
@@ -45,7 +49,9 @@ export async function probeGetpermission(
 async function main(): Promise<void> {
   const [associationId, phone] = process.argv.slice(2);
   if (!associationId || !phone) {
-    process.stderr.write('usage: lydia-getpermission-probe <associationId> <+number>\n');
+    process.stderr.write(
+      'usage: lydia-getpermission-probe <associationId of a NON-BRIDGED association> <+number>\n'
+    );
     process.exit(2);
   }
   // The provider's own lines name the association and two digits; the probe prints only its verdict.
