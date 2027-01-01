@@ -515,53 +515,6 @@ Two shapes, and the choice is the user's:
 started - it is a real work package, and NOTIF-12 records the current behaviour rather than failing
 on it, so nothing here blocks the campaign.
 
-### ~~QUESTION - a reconciler's SILENCE means both "we agree" and "nobody answered", and only one of them is safe to escalate on~~
-
-**ANSWERED 2026-11-17, by a fourth option.** The agreeing responder acks only when the ask carries the
-asker's proof of incompleteness (`incomplete: true` on the probe, answered by `history_cannot_repair`),
-so the ack costs nothing on the common path and the walk past an agreeing member advances on an
-answer rather than on a silence ([history-reconciliation](protocols/history-reconciliation.md#the-fix-the-walk-advances-on-an-answer-built-2026-11-17)).
-The text below is kept for why the other options were not taken.
-
-Split out of the responder P1 on 2026-09-08, when that entry closed on its measurement. **The defect
-is fixed and measured; what is left is a design choice nobody has made**, which is why it belongs
-here rather than in [backlog](backlog.md).
-
-`escalateReconciliation` rotates to another member when a device can PROVE it is incomplete - it
-holds a frame it can never read. That proof is what gates the escalation, and the gate exists
-because the observation it would otherwise act on is ambiguous: a responder that stays quiet because
-it holds the same history and a responder that is frozen produce **the identical silence**. A device
-with no local proof of a gap cannot tell them apart, so it cannot escalate on silence alone.
-
-**The obvious answer costs the saving the mechanism was built for.** Making the agreeing responder
-ACK would disambiguate it immediately - one frame per group per ask - and that is exactly the traffic
-the state-key comparison exists to avoid. So the question is a trade, not an oversight:
-
-- is one ack per group per ask affordable at the population's real ask rate, measured rather than
-  assumed?
-- or is there a cheaper discriminator - the server already knows whether it forwarded to anybody
-  (`no_peer_online`, `excludedOnline`), and that is a fact about REACHABILITY the asker currently
-  never sees?
-
-**Nothing should be written until one of those is measured.** The second looks cheaper and needs no
-new frame, but it answers a different question - "was anyone reachable" is not "did the reachable one
-agree" - and conflating them is the shape this repository keeps paying for.
-
-**ONE HALF OF THE TRADE IS NOW MEASURED, 2026-09-08, AND A THIRD OPTION APPEARED WITH IT.** The
-saving is not free: HEAL-repair heals three times in ten, and the arithmetic is the election's - three
-online members, one of which holds the messages, twenty requests routed 10 / 7 / 3 across them
-([backlog](backlog.md)). So the question is no longer *is one ack per group per ask affordable*; it
-is *is it more expensive than seven failed repairs in ten*.
-
-And the third option needs no new frame at all. The asker in that measurement DID hold local proof of
-its own incompleteness - frames it has and cannot read, the same proof `escalateReconciliation` is
-gated on - and the walk stopped anyway, because a responder that agrees on the state key answers with
-its COVERAGE, and adequate coverage is signalled by silence. So the termination is not being taken on
-an ambiguous silence at all: it is taken on a well-formed answer whose meaning, *I cover what you
-asked*, is being read as *and therefore you are complete*. Refusing to terminate while the local proof
-stands costs nothing and adds no traffic. Whether it is sufficient - whether the walk then reaches the
-holder rather than merely re-asking the same agreeing peers - is the part still owed a measurement.
-
 ### QUESTION - why did the user's PC join Mineurchestre's key group twice on 2026-09-25?
 
 **Raised 2026-09-29, when the defect it caused was closed.** Rejoining a key group with the same key pair removes the device's own first leaf. That is how the PC's salon went blank ([channel-encryption §22.2](protocols/channel-encryption.md#222-a-key-group-held-with-its-own-leaf-removed-is-not-held---fixed-2026-09-29)). Since `v0.18.30`, a device in that state re-joins as soon as it loads, so the consequence is repaired. The cause of the double join is not. The candidates are the "externalJoin FAILED to checkpoint - a reload before the next write would rejoin" warning, or two tabs joining before the leader lock settled. **What would settle it**: a second commit from one device on one key group within minutes, read from `mls_commit_log` (`senderDeviceId`, `baseEpoch`, `createdAt`), together with that device's console from the same load.
