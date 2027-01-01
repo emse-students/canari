@@ -784,8 +784,24 @@ export class AppController implements OnModuleInit, OnModuleDestroy {
         })
       : [];
     const awaitingSeats = new Set(awaitingRows.map((r) => `${r.userId}\0${r.groupId}`));
-    const stranded = unwelcomed.filter((p) => !awaitingSeats.has(`${p.userId}\0${p.groupId}`));
-    const awaitingAnswer = unwelcomed.length - stranded.length;
+    const notAwaitingAnswer = unwelcomed.filter(
+      (p) => !awaitingSeats.has(`${p.userId}\0${p.groupId}`)
+    );
+    const awaitingAnswer = unwelcomed.length - notAwaitingAnswer.length;
+
+    // A FURTHER DEVICE OF A MEMBER WAITING FOR ONE OF THAT MEMBER'S DEVICES TO COME ONLINE wears the
+    // footprint of a stranded seat (pending, no Welcome, no add in flight, no admission), and the
+    // device already knows which it is: its ask says so (`furtherDeviceAskedAt`). Counted apart, so
+    // what remains can be read as defects again. A KICKED seat is never counted apart: a kick
+    // promised a re-add, and whatever the device asked since, the Add that threw is a defect.
+    const furtherDevicesAwaiting = notAwaitingAnswer.filter(
+      (p) => p.kickedAt === null && p.furtherDeviceAskedAt !== null
+    );
+    const stranded = notAwaitingAnswer.filter((p) => !furtherDevicesAwaiting.includes(p));
+    this.logger.debug(
+      `[CRON] reportStrandedDeviceMemberships: ${furtherDevicesAwaiting.length} further device seat(s) ` +
+        `counted apart as awaiting a member's device, ${stranded.length} left to classify`
+    );
 
     // THE SECOND PARTITION, AND IT IS THE ONE THAT NAMES A DEFECT NOTHING ELSE REPORTS. Every row
     // above holds a seat with no Welcome, and two opposite causes wear that: a device
@@ -804,6 +820,7 @@ export class AppController implements OnModuleInit, OnModuleDestroy {
       `[CRON] reportStrandedDeviceMemberships: ${pending.length} pending membership(s) past the ` +
         `window - ${pending.length - unwelcomed.length} awaiting a queued Welcome, ` +
         `${awaitingAnswer} awaiting a member's answer to an invitation link, ` +
+        `${furtherDevicesAwaiting.length} further device(s) awaiting a member's device, ` +
         `${neverAdded.length} never added, ${kicked.length} kicked with no re-add`
     );
     const { fresh, known } = await this.settleStrandedDevices(stranded);

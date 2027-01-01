@@ -9,10 +9,6 @@ Background: [the trade-off](../protocols/mls-availability-no-holder.md#the-secur
 Owner, 2026-11-19: a seal is lifted ONLY once seals are counted and honest users are shown to reach them
 ([decisions](../decisions/owner-decisions-of-2026-11-19.md)); the user guide does not mention seals.
 
-- The hourly stranded report cannot tell a further device waiting for a member's device to come online from
-  a stranded one (both are a `pending` seat with no Welcome, no add in flight, no admission). Record the
-  `further_device` fact the device already knows (e.g. on the `welcome_request`, per seat) so the count can
-  be read as defects again.
 - A seal is for good and an honest user can reach one (native device-event queue of 512 overflowing while the
   app stays closed; an ordinary sign-out or account switch can seal too). Owed: a weekly count of the seal
   ERROR lines by cause. Design option NOT built: lift once every leaf added at or after the overflow epoch
