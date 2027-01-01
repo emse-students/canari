@@ -5,6 +5,10 @@ import {
   type MlsQueuedMessage,
 } from './mlsPerGroupScheduler';
 import { flushMacrotask } from '../../test/flush';
+import {
+  noteUnackedFrame,
+  resetUnackedFrames,
+} from '$lib/mls-client/messagePipeline/unackedFrames';
 
 function msg(
   groupId: string,
@@ -622,6 +626,118 @@ describe('MlsPerGroupScheduler', () => {
 
       expect(scheduler.isGroupIdle('group-a')).toBe(true);
       await expect(scheduler.waitUntilGroupIdle('group-a')).resolves.toBeUndefined();
+    });
+
+    /**
+     * THE REPLAY'S BARRIER (`welcomesToo`): a Welcome is tagged with its envelope's group, but the
+     * group it installs is read out of it, so a barrier scoped to group X cannot tell whether a
+     * Welcome waiting under group Y replaces X. It waits for every Welcome, and only for Welcomes.
+     */
+    it('with welcomesToo, waits for a Welcome queued under ANOTHER group, and for no other frame', async () => {
+      const scheduler = new MlsPerGroupScheduler('web');
+      scheduler.enqueue(msg('group-y', 'w', { isWelcome: true }));
+      scheduler.enqueue(msg('group-y', 'y1'));
+
+      expect(scheduler.isGroupIdle('group-x')).toBe(true);
+      expect(scheduler.isGroupIdle('group-x', true)).toBe(false);
+
+      let scoped = false;
+      let replay = false;
+      void scheduler.waitUntilGroupIdle('group-x').then(() => (scoped = true));
+      const waiting = scheduler.waitUntilGroupIdle('group-x', true).then(() => (replay = true));
+      await flushMacrotask();
+      // The plain wait (no Welcome arm) is not held; the replay's is.
+      expect(scoped).toBe(true);
+      expect(replay).toBe(false);
+
+      await scheduler.drain(async () => {});
+      await waiting;
+      expect(replay).toBe(true);
+    });
+
+    it('with welcomesToo, does not resolve while the Welcome being applied is in flight', async () => {
+      const scheduler = new MlsPerGroupScheduler('web');
+      scheduler.enqueue(msg('group-y', 'w', { isWelcome: true }));
+
+      let sawIdleInside: boolean | null = null;
+      await scheduler.drain(async () => {
+        // Out of its bucket and not yet applied: the window a bucket-only check would miss.
+        sawIdleInside = scheduler.isGroupIdle('group-x', true);
+      });
+
+      expect(sawIdleInside).toBe(false);
+      expect(scheduler.isGroupIdle('group-x', true)).toBe(true);
+    });
+
+    it('with welcomesToo, stays busy for a SECOND Welcome of the group after the first closed its window', async () => {
+      const scheduler = new MlsPerGroupScheduler('web');
+      scheduler.enqueue(msg('group-y', 'w1', { isWelcome: true }));
+      scheduler.enqueue(msg('group-y', 'w2', { isWelcome: true }));
+
+      const seen: boolean[] = [];
+      await scheduler.drain(async (m) => {
+        // The first Welcome ends the buffering window, as its handler does; the second is in flight
+        // with no window left to say so.
+        if (m.ciphertext[0] === 'w'.charCodeAt(0))
+          scheduler.releaseWelcomeBuffer('group-y', 'done');
+        seen.push(scheduler.isGroupIdle('group-x', true));
+      });
+
+      expect(seen).toEqual([false, false]);
+    });
+
+    it('with welcomesToo, holds a group the Welcome named (or with frames left behind) until the DRAIN ends', async () => {
+      noteUnackedFrame('group-u', 'unknown-group');
+      const scheduler = new MlsPerGroupScheduler('web');
+      scheduler.enqueue(msg('group-y', 'w', { isWelcome: true }));
+      scheduler.enqueue(msg('group-z', 'z1'));
+
+      const during: Record<string, boolean> = {};
+      let count = 0;
+      await scheduler.drain(async (m) => {
+        count += 1;
+        if (m.isWelcome) scheduler.releaseWelcomeBuffer('group-y', 'done');
+        else {
+          during.named = scheduler.isGroupIdle('group-y', true);
+          during.ledger = scheduler.isGroupIdle('group-u', true);
+          // Neither named nor in the ledger: the hold does not apply to it.
+          during.other = scheduler.isGroupIdle('group-x', true);
+        }
+      });
+
+      expect(count).toBe(2);
+      expect(during).toEqual({ named: false, ledger: false, other: true });
+      expect(scheduler.isGroupIdle('group-y', true)).toBe(true);
+      expect(scheduler.isGroupIdle('group-u', true)).toBe(true);
+      resetUnackedFrames();
+    });
+
+    it('with welcomesToo, holds every group for the drain end after an UNTAGGED Welcome (its group is unknown)', async () => {
+      const scheduler = new MlsPerGroupScheduler('web');
+      scheduler.enqueue({ ...msg('group-y', 'w', { isWelcome: true }), groupId: undefined });
+      scheduler.enqueue(msg('group-z', 'z1'));
+
+      let during: boolean | null = null;
+      await scheduler.drain(async (m) => {
+        if (!m.isWelcome) during = scheduler.isGroupIdle('group-x', true);
+      });
+
+      expect(during).toBe(false);
+      expect(scheduler.isGroupIdle('group-x', true)).toBe(true);
+    });
+
+    it('with welcomesToo, counts a Welcome of a LEADING group out once it is picked', async () => {
+      const scheduler = new MlsPerGroupScheduler('web');
+      const release = scheduler.leadGroup('group-y');
+      scheduler.enqueue(msg('group-y', 'w', { isWelcome: true }));
+      expect(scheduler.isGroupIdle('group-x', true)).toBe(false);
+
+      await scheduler.drain(async (m) => {
+        if (m.isWelcome) scheduler.releaseWelcomeBuffer('group-y', 'done');
+      });
+      release();
+
+      expect(scheduler.isGroupIdle('group-x', true)).toBe(true);
     });
 
     it('does not strand a group whose frame THREW - the key is cleared either way', async () => {

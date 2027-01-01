@@ -113,6 +113,7 @@ maybe('CanaQuiz live game against PostgreSQL (migration 211)', () => {
       '215_canaquiz_player_removed_character.sql',
       '216_canaquiz_moderation.sql',
       '270_canaquiz_brainstorm.sql',
+      '274_canaquiz_answers_drop_game_fk.sql',
     ]) {
       const sql = readFileSync(join(__dirname, '..', 'migrations', file), 'utf8');
       await ds.query(sql);
@@ -407,6 +408,102 @@ maybe('CanaQuiz live game against PostgreSQL (migration 211)', () => {
     const stored = await rows(game.gameId, 0);
     expect(stored).toHaveLength(1);
     expect(stored[0]).toMatchObject({ playerId: alice.playerId, correct: true });
+  });
+
+  /**
+   * Resolves once some backend waits for an advisory lock it was not granted: the parked transaction is
+   * READ from `pg_locks`, so the check holds on a slow runner (no sleep decides anything).
+   */
+  async function untilParked(): Promise<void> {
+    for (let i = 0; i < 400; i++) {
+      const r = await admin.query(
+        `SELECT count(*)::int AS n FROM pg_locks WHERE locktype = 'advisory' AND NOT granted`
+      );
+      if (r.rows[0].n > 0) return;
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    throw new Error('no transaction ever waited on the answer fence');
+  }
+
+  it('stores every answer of a room that answers at once, and lets the closer count them all', async () => {
+    const quiz = await authoring.create('host', { title: 'Culture', questions: QUESTIONS });
+    const game = await games.createGame('host', quiz.id);
+    const ids = Array.from({ length: 40 }, (_, i) => `u${i}`);
+    await ds.query(`INSERT INTO users (id, "displayName") SELECT x, x FROM unnest($1::text[]) x`, [
+      ids,
+    ]);
+    for (const id of ids) await games.join(id, game.code, id);
+    await begin(game.gameId);
+    const results = await Promise.all(
+      ids.map((id) => games.answer(game.gameId, id, 0, { value: true }))
+    );
+    expect(results.every((r) => r.accepted && !r.duplicate)).toBe(true);
+    expect(await rows(game.gameId, 0)).toHaveLength(40);
+    await step(game.gameId); // the host closes: every stored answer is scored
+    const scored = await ds.query(
+      `SELECT count(*)::int AS n FROM quiz_players WHERE "gameId" = $1 AND "points" > 0`,
+      [game.gameId]
+    );
+    expect(scored[0].n).toBe(40);
+  });
+
+  it('an answer behind a closer waits for its COMMIT, then sees the closed question and is refused', async () => {
+    const { game } = await newGame();
+    await begin(game.gameId);
+    // The closer, by hand: the exclusive fence, then the state change, held open.
+    const closer = ds.createQueryRunner();
+    await closer.connect();
+    await closer.startTransaction();
+    await closer.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [
+      `canaquiz-answers:${game.gameId}`,
+    ]);
+    let done = false;
+    const late = games
+      .answer(game.gameId, 'alice', 0, { value: true })
+      .then(
+        (r) => ({ r }),
+        (e: unknown) => ({ e })
+      )
+      .finally(() => {
+        done = true;
+      });
+    // Liveness only (no wall clock asserted): the answer is parked on the fence, not refused yet.
+    await untilParked();
+    expect(done).toBe(false);
+    await closer.query(`UPDATE quiz_games SET status = 'reveal' WHERE id = $1`, [game.gameId]);
+    await closer.commitTransaction();
+    await closer.release();
+    const out = await late;
+    expect(out).toMatchObject({ e: { response: { code: 'CANAQUIZ_QUESTION_CLOSED' } } });
+    expect(await rows(game.gameId, 0)).toHaveLength(0);
+  });
+
+  it('a closer waits for an answer already in flight and then counts it', async () => {
+    const { game } = await newGame();
+    await begin(game.gameId);
+    const holder = ds.createQueryRunner();
+    await holder.connect();
+    await holder.startTransaction();
+    await holder.query('SELECT pg_advisory_xact_lock_shared(hashtextextended($1, 0))', [
+      `canaquiz-answers:${game.gameId}`,
+    ]);
+    // Several shared holders never queue on each other.
+    await Promise.all(
+      [1, 2, 3].map((i) => games.answer(game.gameId, i === 1 ? 'alice' : 'bob', 0, { value: true }))
+    );
+    clock.advance(60_000); // the question's timer is over: the next call to settle closes it
+    let closed = false;
+    const closing = games.settle(game.gameId).then(() => {
+      closed = true;
+    });
+    await untilParked();
+    expect(closed).toBe(false); // the exclusive fence waits for the holder
+    await holder.commitTransaction();
+    await holder.release();
+    await closing;
+    expect(closed).toBe(true);
+    const state = await ds.query(`SELECT status FROM quiz_games WHERE id = $1`, [game.gameId]);
+    expect(state[0].status).toBe('reveal');
   });
 
   it('tells the host once per STORED answer (a duplicate or a refusal says nothing)', async () => {

@@ -4826,8 +4826,10 @@ account, `canari_graine_history_held_nothing:v1:<userId>`) as `{groupId, epoch, 
 - A member offline and never asked keeps the ask open (parked on presence, as before). A member
   `spent` but not `exhausted` (its other tree devices offline), or our own other devices offline,
   is filed against the epoch for the session and asked at the next start that sees such a device
-  online - not parked, because the presence waiter watches USERS and that user is online (backlog,
-  "Four things the offline cold start fix left open").
+  online. **Our own other device offline is parked since 2027-01-01** (lead, during the owner's absence):
+  the want is kept and woken by the gateway's own-device edge (`presence.own.edge`, a push, never a poll,
+  [presence](../services/chat-gateway-presence.md#our-own-other-devices-decision-2027-01-01-taken-by-the-lead-during-the-owners-absence)),
+  then asked again through an ordinary election (reason `own-device-online`). Test: `repair.test.ts`.
 - **A roster member with NO leaf on a known tree** (never signed in, or no device on the key group)
   holds nothing sealed to it: skipped, never parked on, and counted as answered for FINAL. A leaf
   naming no device keeps its member on the tree (never `exhausted`, never leafless). An unreadable

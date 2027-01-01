@@ -4,6 +4,7 @@
   import { forgetPostComposerMedia } from '$lib/posts/postComposerDraft';
   import { takeKeyGroupPushJoins } from '$lib/utils/graine/keyGroupPushJoins';
   import { noteServerTime } from '$lib/utils/chat/serverClock';
+  import { refreshMemberNickname } from '$lib/utils/chat/nicknameActions';
   import { noteSalonStreamState } from '$lib/utils/chat/salonUnread';
   import { createLiveStreamProofEdge } from '$lib/utils/chat/liveStreamProofEdge';
   import { createLiveStreamGapEdge } from '$lib/utils/chat/liveStreamGapEdge';
@@ -2142,7 +2143,16 @@
       // THE RECORD WRITE IS THE TRIGGER of the re-read of the sealed names (sealed-names E2): a
       // rename's `channel.updated` precedes its record, this frame follows it. Coalesced inside
       // `refreshOpenedNames` (one read in flight, one queued), so a burst of writes is never a storm.
-      onStateRecordWritten: (event: { workspaceId: string; kind: string }) => {
+      onStateRecordWritten: (event: { workspaceId: string; kind: string; memberId?: string }) => {
+        if (event.kind === 'nickname') {
+          // ONE member's record: a targeted read, never the whole table (the event carries the id).
+          void refreshMemberNickname(
+            event.workspaceId,
+            event.memberId ?? '',
+            'a nickname state record was written'
+          );
+          return;
+        }
         void globalChannels.refreshOpenedNames(
           channelsCtx(),
           { workspaceDbId: event.workspaceId },
@@ -3773,14 +3783,16 @@
 <PinModal
   open={showPinModal}
   onSubmit={handlePinSubmit}
-  onClose={appLockHeldForCall()
-    ? undefined
-    : () => {
-        forgetPinSaltAhead('keypad closed', appendLog);
-        showPinModal = false;
-        _loginInProgress = false;
-        globalSession.isLoginInProgress = false;
-      }}
+  onClose={
+    appLockHeldForCall()
+      ? undefined
+      : () => {
+          forgetPinSaltAhead('keypad closed', appendLog);
+          showPinModal = false;
+          _loginInProgress = false;
+          globalSession.isLoginInProgress = false;
+        }
+  }
   onSignOut={handlePinSignOut}
   onBiometricRequest={handleBiometricFromModal}
   showBiometricButton={biometricConfigured}
@@ -3791,32 +3803,35 @@
   isLoading={pinLoading}
   loadingStep={pinStep}
   isFirstSetup={isFirstPinSetup}
-  onForgotPinReset={!appLockHeldForCall() &&
-  offersForgotPinReset({
-    otherAccountState: deviceHoldsOtherAccount,
-    keyReadRefused,
-    restartOffered,
-    resealOwedElsewhere: resealOwedInOtherTab,
-  })
-    ? handlePinReset
-    : undefined}
-  resetWithheldNotice={deviceHoldsOtherAccount
-    ? m.auth_pin_reset_blocked_other_account()
-    : keyReadRefused
-      ? m.auth_pin_reset_withheld_key_unreadable()
-      : ''}
+  onForgotPinReset={
+    !appLockHeldForCall() &&
+    offersForgotPinReset({
+      otherAccountState: deviceHoldsOtherAccount,
+      keyReadRefused,
+      restartOffered,
+      resealOwedElsewhere: resealOwedInOtherTab,
+    })
+      ? handlePinReset
+      : undefined
+  }
+  resetWithheldNotice={
+    deviceHoldsOtherAccount
+      ? m.auth_pin_reset_blocked_other_account()
+      : keyReadRefused
+        ? m.auth_pin_reset_withheld_key_unreadable()
+        : ''
+  }
   onRecoverPin={canRecoverPin && !appLockHeldForCall() ? handleOpenRecover : undefined}
-  onRestartDevice={!appLockHeldForCall() &&
-  restartOffered &&
-  !deviceHoldsOtherAccount &&
-  !keyReadRefused
-    ? () =>
-        void restartThisDevice(
-          globalSession.userId || currentUserId() || '',
-          null,
-          'asked at the gate, the saved state opens under no key'
-        )
-    : undefined}
+  onRestartDevice={
+    !appLockHeldForCall() && restartOffered && !deviceHoldsOtherAccount && !keyReadRefused
+      ? () =>
+          void restartThisDevice(
+            globalSession.userId || currentUserId() || '',
+            null,
+            'asked at the gate, the saved state opens under no key'
+          )
+      : undefined
+  }
   gateNotice={pinGateNotice}
   onGateRetry={pinGateRetry ?? undefined}
 />

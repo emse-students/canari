@@ -82,7 +82,7 @@ export class CanaquizGameController {
   @Post('games/:id/next')
   @HttpCode(200)
   next(@Headers('x-user-id') userId: string, @Param('id') id: string, @Body() dto: NextDto) {
-    return this.games.next(id, userId, dto.from);
+    return this.games.next(id, userId, dto.from, dto.phase);
   }
 
   /** Host: closes or reopens the lobby to NEW players (a player who is in may always come back). */

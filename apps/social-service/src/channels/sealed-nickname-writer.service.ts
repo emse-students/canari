@@ -27,6 +27,8 @@ import { ChannelMember } from './entities/channel-member.entity';
 import { ChannelRole } from './entities/channel-role.entity';
 import { SealedNicknameRecord } from './entities/sealed-nickname-record.entity';
 import { memberCanModerate } from './moderation-grant';
+import { RedisService } from '../common/redis';
+import { announceNicknameRecordWritten } from './sealed-state-audience';
 
 /** The most a writer may raise a record's counter in one write: a bound on burning the uint32 range. */
 /** PostgreSQL SQLSTATE of a foreign-key violation: the member row vanished under the INSERT. */
@@ -94,7 +96,8 @@ export class SealedNicknameWriterService {
 
   constructor(
     @InjectRepository(SealedNicknameRecord)
-    private readonly records: Repository<SealedNicknameRecord>
+    private readonly records: Repository<SealedNicknameRecord>,
+    private readonly redis: RedisService
   ) {}
 
   /**
@@ -286,6 +289,16 @@ export class SealedNicknameWriterService {
         currentCounter: result.staleAgainst,
       });
     }
+    // THE RECORD WRITE IS THE SIGNAL (N4 preparation): a nickname is sealed AFTER its plaintext write
+    // answered, so nothing else tells a peer a record now exists. Ids only, after the commit, to every
+    // member; never fails the confirm.
+    await announceNicknameRecordWritten(
+      this.logger,
+      this.redis,
+      this.records.manager,
+      workspaceId,
+      memberId
+    );
     return result;
   }
 
@@ -295,15 +308,22 @@ export class SealedNicknameWriterService {
    * Read in one `REPEATABLE READ` transaction so a confirm committing between the two reads cannot
    * show the old current row and no pending row. A non-member is refused.
    */
-  async list(workspaceId: string, userId: string) {
+  async list(workspaceId: string, userId: string, onlyMemberId?: string) {
     const caller = userId.trim().toLowerCase();
-    this.logger.debug(`[NICKNAME-STATE] list workspace=${workspaceId.slice(0, 8)}`);
+    // A TARGETED READ (the record-written signal names ONE member): only that member's rows, so a
+    // write costs one row to every peer, never the community's whole table.
+    const only = onlyMemberId === undefined ? undefined : this.parseMemberId(onlyMemberId);
+    this.logger.debug(
+      `[NICKNAME-STATE] list workspace=${workspaceId.slice(0, 8)} member=${only ? only.slice(0, 8) : 'all'}`
+    );
     const out = await this.records.manager.transaction('REPEATABLE READ', async (em) => {
       const member = await em
         .getRepository(ChannelMember)
         .findOne({ where: { workspaceId, userId: caller } });
       if (!member) return null;
-      const rows = await em.getRepository(SealedNicknameRecord).find({ where: { workspaceId } });
+      const rows = await em
+        .getRepository(SealedNicknameRecord)
+        .find({ where: only ? { workspaceId, memberId: only } : { workspaceId } });
       return { rows };
     });
     if (!out) {

@@ -2176,6 +2176,11 @@ async function clearAuthUnderway(
   clearPersistedPendingAcks();
   // And a PIN salt asked for a keypad this session will never submit.
   forgetPinSaltAhead('signed out', alog);
+  // And a link preview being fetched, or kept ready, for a draft of the account that left (dynamic: this
+  // module is imported by `apiFetch`, which this store imports).
+  void import('$lib/linkPreview/senderLinkPreview')
+    .then((m) => m.resetComposePreviews())
+    .catch((e: unknown) => alog(`link preview reset on sign-out failed: ${String(e)}`));
   // And the decrypted file the last share out of Canari left in the cache (phone apps).
   void discardSharedOut('signed out');
   // And a share INTO Canari still waiting: it must never land in the account signed in next.

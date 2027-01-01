@@ -1100,7 +1100,13 @@
            read as "tap to play" on a video that was only loading (owner, 2026-10-31). -->
     {/if}
 
-    {#if (variant !== 'feed' || !feedAutoplayPermitted()) && paused && !holding && !transportPopping && (minimal ? autoplayRefused : frameReady)}
+    {#if
+      (variant !== 'feed' || !feedAutoplayPermitted()) &&
+      paused &&
+      !holding &&
+      !transportPopping &&
+      (minimal ? autoplayRefused : frameReady)
+    }
       <!-- The one big target while nothing plays; the bar below repeats it for the keyboard. The
            minimal player draws it on a decided outcome only, with or without a first frame; the
            feed's only when the reader's "Lecture automatique des vidéos" keeps it from starting

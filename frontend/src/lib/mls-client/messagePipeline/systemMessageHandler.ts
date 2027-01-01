@@ -23,6 +23,7 @@ import {
   receivedNoticeTime,
   visibleNoticeContent,
 } from '$lib/utils/chat/visibleNotices';
+import { isRedrawableNoticeEvent } from '$lib/utils/chat/restoredAuthorship';
 import { editSupersedes } from '$lib/utils/chat/editPrecedence';
 import { clearMessageControlRefusals } from '$lib/utils/chat/controlRefusals.svelte';
 import { markQuoteParentDeleted } from '$lib/utils/chat/deletedQuoteParents.svelte';
@@ -180,7 +181,9 @@ export interface SystemEventContext extends MessageHandlerDeps {
   /**
    * The event frame's own author proof, as mls-core verified it (`recordAuthorship`). Kept on the
    * row an `edit_message` or `delete_message` changes, so a history bundle can prove the change to a
-   * device that never saw this frame. Absent for an unsigned frame (an older sender).
+   * device that never saw this frame - and on the notice row a visible event draws, so a restoring
+   * device verifies the signed event and redraws the sentence. Absent for an unsigned frame (an
+   * older sender).
    */
   authorship?: RecordedAuthorship;
   /** Persist MLS state to storage immediately (used when group membership changes). */
@@ -969,6 +972,7 @@ export async function handleSystemEvent(
     messageId,
     sentAt,
     deliveryMeta,
+    authorship,
   } = ctx;
 
   /**
@@ -1001,6 +1005,11 @@ export async function handleSystemEvent(
       isSystem: true,
       messageId: id,
       ...dated,
+      // THE FRAME'S OWN SIGNATURE STAYS WITH ITS ROW: a bundle relays it, and a device restoring the
+      // notice verifies the signed event and redraws the sentence itself (`vetRestoredNotice`).
+      // Only a notice the frame itself can vouch for: drawn by an event the device can redraw, under
+      // the frame's own id. A card or a derived id carries none (it could only ever read as forged).
+      ...(authorship && id === messageId && isRedrawableNoticeEvent(event) ? { authorship } : {}),
     });
   };
 

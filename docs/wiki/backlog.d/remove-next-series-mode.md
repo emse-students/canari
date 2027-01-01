@@ -1,4 +1,4 @@
-## P3 - Remove the recurring-event `next` mode once the floor passes `1.12.5`
+## P3 - Remove the old "next" mode of recurring events once phones are on 1.12.5 or later
 
 target: 1.12.6
 

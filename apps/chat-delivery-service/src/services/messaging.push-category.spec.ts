@@ -89,6 +89,36 @@ describe('MessagingService - notification categories', () => {
       expect(fcmSend).toHaveBeenCalledTimes(1);
     });
 
+    it('sends a wakeBelow push only to the devices under that wake version, and never forwards the key', async () => {
+      pushTokenRepo.find.mockResolvedValue([
+        {
+          id: 1,
+          userId: 'u1',
+          deviceId: 'old',
+          token: 't-old',
+          platform: 'android',
+          wakeVersion: 2,
+        },
+        {
+          id: 2,
+          userId: 'u1',
+          deviceId: 'new',
+          token: 't-new',
+          platform: 'android',
+          wakeVersion: 3,
+        },
+      ]);
+      const r = await service.sendPushToUser('u1', 't', 'b', {
+        type: 'social',
+        contentKey: 'social_comment',
+        wakeBelow: '3',
+      });
+      expect(r).toEqual({ sent: 1, failed: 0 });
+      expect(fcmSend).toHaveBeenCalledTimes(1);
+      expect(fcmSend.mock.calls[0][0].token).toBe('t-old');
+      expect(JSON.stringify(fcmSend.mock.calls[0][0])).not.toContain('wakeBelow');
+    });
+
     it('does not send a push whose category is switched off, and reads no token', async () => {
       disabledRow = { disabledCategories: ['posts'] };
       const r = await service.sendPushToUser('u1', 't', 'b', {

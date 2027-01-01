@@ -39,7 +39,11 @@
   let { text, onOwnBubble = false, everyoneHonoured = true }: Props = $props();
 </script>
 
-{#each splitTextWithMentions(text) as part, index (`${index}-${part.type}-${'userId' in part ? part.userId : part.value}`)}
+{#each
+  splitTextWithMentions(
+    text
+  ) as part, index (`${index}-${part.type}-${'userId' in part ? part.userId : part.value}`)
+}
   {#if part.type === 'mention'}
     <MessageMentionChip userId={part.userId} {onOwnBubble} />
   {:else if part.type === 'everyone' && everyoneHonoured}

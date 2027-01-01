@@ -390,7 +390,7 @@ describe('setupMessageHandler (MLS inbound + channel events)', () => {
     expect(vi.mocked(forgetBackgroundJoin).mock.calls).toEqual([[groupId]]);
   });
 
-  it('a Welcome delivered with no envelope group id leaves no install mark - the drain reads none', async () => {
+  it('a Welcome delivered with no envelope group id is noted under the INSTALLED group id - the drain reads it for an untagged Welcome', async () => {
     const deps = baseDeps();
     const mls = deps.mlsService as any;
     mls.processWelcome = vi.fn().mockResolvedValue(groupId);
@@ -405,7 +405,7 @@ describe('setupMessageHandler (MLS inbound + channel events)', () => {
     await onMsg('peer-user', new Uint8Array([1, 2]), undefined, true);
 
     expect(mls.processWelcome).toHaveBeenCalled();
-    expect(mls.noteWelcomeInstalled).not.toHaveBeenCalled();
+    expect(mls.noteWelcomeInstalled.mock.calls).toEqual([[groupId]]);
   });
 
   /**

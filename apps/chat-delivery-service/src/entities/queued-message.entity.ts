@@ -100,6 +100,16 @@ export class QueuedMessage {
   addressed: boolean;
 
   /**
+   * True when the sender named THIS row's account as the one a reaction frame rings (`notifyUserId`,
+   * a clear hint that never carries the emoji). The server cannot read the frame, so this is the only
+   * way a later fetch (`GET /mls/push/wake`) knows the frame is a reaction notice: its switch is the
+   * Reactions one, not Messages, and a device that cannot decrypt it draws the plain sentence
+   * (migration 248, docs/wiki/protocols/content-free-push-2026-12.md).
+   */
+  @Column({ type: 'boolean', default: false })
+  reactionNotice: boolean;
+
+  /**
    * Whether a delivery of this row (its live publish, or its push) RAN and committed - claimed by
    * the transaction that publishes it, so a second delivery of the same row waits for the first and
    * then publishes nothing (`claimQueuedDelivery`, migration 058). Only a Welcome's delivery reads

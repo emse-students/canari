@@ -1,4 +1,4 @@
-## P2 - Automatic device cross-signing through a PIN-unlocked account key (b)
+## P2 - Vouch for a new device automatically with the PIN-unlocked account key (after sealed names)
 
 target: 1.12.6
 

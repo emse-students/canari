@@ -113,7 +113,8 @@
             >
               <span class="text-text-main block truncate font-semibold">{target.name}</span>
               <span class="text-text-muted block truncate text-xs">
-                {target.username} - {m.alumni_duplicates_promos({
+                {target.username} -
+                {m.alumni_duplicates_promos({
                   promos: target.promos.join(', '),
                 })}
                 {#if target.email}- {target.email}{/if}

@@ -585,6 +585,16 @@
     );
   });
   let firstLink = $derived(!mediaRef && !isDeleted ? extractFirstUrl(textContent) : null);
+  /**
+   * The preview its sender sealed into the message (`TextMsg.link_preview`). A message that carries the
+   * field has DECIDED: when the preview is of another link than the one drawn (an edit that moved it
+   * and an older client that did not carry the marker over), the card shows the bare address - never
+   * the reader's own fetch, which is what the sealed preview exists to end.
+   */
+  let sealedPreview = $derived.by(() => {
+    if (envelope.kind !== 'text' || !envelope.linkPreview || !firstLink) return undefined;
+    return envelope.linkPreview.url === firstLink ? envelope.linkPreview : { url: firstLink };
+  });
   let textSegments = $derived(splitTextWithLinks(textContent));
   // Link-only message (no surrounding text, not a GIF) - also renders naked
   const isLinkOnly = $derived.by(() => {
@@ -1252,6 +1262,24 @@
      envelope with `isSystem` false is a system row too): the last-visible measure, the scroll
      anchors and the growth observer look rows up by it. A system row without one hid every row after
      it from the measure (Mi 9T, 2026-11-25). -->
+<!-- The "unverified" marker of a restored row, for the rows that are not an ordinary bubble (a system
+     sentence, an invitation card): the same marker and string as a bubble's (`MessageMetadata`). -->
+{#snippet unverifiedMark()}
+  {#if restoredUnverified}
+    <div class="w-full [&>div]:justify-center">
+      <MessageMetadata
+        {nicknameScope}
+        isEdited={false}
+        {restoredUnverified}
+        isOwn={false}
+        isLastOwn={false}
+        isReadReceiptAnchor={false}
+        readBy={[]}
+      />
+    </div>
+  {/if}
+{/snippet}
+
 {#if effectiveSystem}
   {#if channelInvite}
     <!-- Channel invite card with Join button -->
@@ -1273,7 +1301,9 @@
           />
         </div>
         <span class="text-fade text-xs font-bold">{channelInvite.channelName}</span>
-        {#if channelInvite.workspaceName && channelInvite.workspaceName !== channelInvite.channelName}
+        {#if
+          channelInvite.workspaceName && channelInvite.workspaceName !== channelInvite.channelName
+        }
           <span class="text-text-muted text-fade text-xs font-medium">
             · {channelInvite.workspaceName}
           </span>
@@ -1282,12 +1312,15 @@
       <p class="text-text-muted text-xs leading-relaxed">
         {#if channelInvite.invitedName}
           {m.msg_channel_invite_sent_description({ member: channelInvite.invitedName })}
-        {:else if channelInvite.inviterName}
+        {:else if channelInvite.inviterName && !restoredUnverified}
           {m.msg_channel_invite_description_by({ inviter: channelInvite.inviterName })}
         {:else}
           {m.msg_channel_invite_description()}
         {/if}
       </p>
+      <!-- A RESTORED CARD NOTHING PROVES is visibly unverified and never names an inviter: the group
+           did not vouch for it. The Join action stays (the server authorizes the join). -->
+      {@render unverifiedMark()}
       {#if !channelInvite.invitedName}
         <Button size="compact" onclick={() => onJoinChannel?.(channelInvite.channelId)}>
           <Building2 size={12} strokeWidth={3} />
@@ -1301,6 +1334,7 @@
       class="text-text-muted max-w-md text-center text-xs {shouldAnimate ? 'animate-rise-in' : ''}"
     >
       <span><EmojiText text={textContent} /></span>
+      {@render unverifiedMark()}
       {#if callNotConnected && onCallBack}
         <Button variant="soft" class="ml-1" onclick={() => onCallBack?.()}>
           <Phone size={12} strokeWidth={2.5} />
@@ -1532,9 +1566,11 @@
                   {reelPurgedAt}
                   {conversationId}
                   {everyoneHonoured}
-                  onReelPurged={onReelPurged
-                    ? (at, openedFrom) => onReelPurged(messageId, at, openedFrom)
-                    : undefined}
+                  onReelPurged={
+                    onReelPurged
+                      ? (at, openedFrom) => onReelPurged(messageId, at, openedFrom)
+                      : undefined
+                  }
                   onNear={() => (isNearViewport = true)}
                   onLeave={() => {
                     // Gone far from the screen with the bytes still on the way: abandon them (dropped
@@ -1548,8 +1584,10 @@
                   {upload}
                   uploadFailed={uploadFailed || retiredForGroup}
                   {uploadFailedLabel}
-                  onCancelUpload={uploadCancelOf(messageId) ??
-                    (onDeleteOne ? () => onDeleteOne(messageId) : undefined)}
+                  onCancelUpload={
+                    uploadCancelOf(messageId) ??
+                    (onDeleteOne ? () => onDeleteOne(messageId) : undefined)
+                  }
                   onRetryUpload={() => retryUpload(messageId)}
                 />
               {:else}
@@ -1558,6 +1596,7 @@
                   {searchTerm}
                   {isDeleted}
                   {firstLink}
+                  {sealedPreview}
                   jumbo={isEmojiOnly}
                   onOwnBubble={isOwn}
                   {everyoneHonoured}
@@ -1595,18 +1634,22 @@
               onDownload={downloadAction}
               onReact={onReact ? (emoji) => onReact!(messageId, emoji) : undefined}
               userReactions={userOwnReactions}
-              onToggleEmojiPicker={!isDeleted && onReact
-                ? () => {
-                    emojiPickerOrigin = emojiPickerOrigin ? null : 'toolbar';
-                  }
-                : undefined}
+              onToggleEmojiPicker={
+                !isDeleted && onReact
+                  ? () => {
+                      emojiPickerOrigin = emojiPickerOrigin ? null : 'toolbar';
+                    }
+                  : undefined
+              }
               {canModerate}
               onEdit={canEdit ? startEdit : undefined}
-              onDelete={!isDeleted && (isOwn || canModerate) && onDelete
-                ? () => {
-                    showDeleteModal = true;
-                  }
-                : undefined}
+              onDelete={
+                !isDeleted && (isOwn || canModerate) && onDelete
+                  ? () => {
+                      showDeleteModal = true;
+                    }
+                  : undefined
+              }
               {pinned}
               onPin={!isDeleted && onTogglePin ? () => onTogglePin!(messageId) : undefined}
             />
@@ -1690,48 +1733,58 @@
           showMobileActions = false;
           emojiPickerOrigin = 'sheet';
         }}
-        onReply={onReply && !isDeleted
-          ? () => {
-              onReply!(messageId);
-              showMobileActions = false;
-            }
-          : undefined}
+        onReply={
+          onReply && !isDeleted
+            ? () => {
+                onReply!(messageId);
+                showMobileActions = false;
+              }
+            : undefined
+        }
         onForward={forwardAction && !isDeleted ? () => forwardAction!(messageId) : undefined}
         {pinned}
-        onPin={!isDeleted && onTogglePin
-          ? () => {
-              onTogglePin!(messageId);
-              showMobileActions = false;
-            }
-          : undefined}
-        onCopy={textContent && !isDeleted
-          ? () => {
-              void copyText(textContent, { what: 'text' });
-              showMobileActions = false;
-              if (
-                settings.vibrationsEnabled &&
-                typeof navigator !== 'undefined' &&
-                'vibrate' in navigator
-              ) {
-                navigator.vibrate(8);
+        onPin={
+          !isDeleted && onTogglePin
+            ? () => {
+                onTogglePin!(messageId);
+                showMobileActions = false;
               }
-            }
-          : undefined}
+            : undefined
+        }
+        onCopy={
+          textContent && !isDeleted
+            ? () => {
+                void copyText(textContent, { what: 'text' });
+                showMobileActions = false;
+                if (
+                  settings.vibrationsEnabled &&
+                  typeof navigator !== 'undefined' &&
+                  'vibrate' in navigator
+                ) {
+                  navigator.vibrate(8);
+                }
+              }
+            : undefined
+        }
         onShare={shareAction}
-        onDownload={downloadAction
-          ? () => {
-              downloadAction();
-              showMobileActions = false;
-            }
-          : undefined}
+        onDownload={
+          downloadAction
+            ? () => {
+                downloadAction();
+                showMobileActions = false;
+              }
+            : undefined
+        }
         onEdit={canEdit ? startEdit : undefined}
         {canModerate}
-        onDelete={!isDeleted && (isOwn || canModerate) && onDelete
-          ? () => {
-              showDeleteModal = true;
-              showMobileActions = false;
-            }
-          : undefined}
+        onDelete={
+          !isDeleted && (isOwn || canModerate) && onDelete
+            ? () => {
+                showDeleteModal = true;
+                showMobileActions = false;
+              }
+            : undefined
+        }
         onClose={() => {
           showMobileActions = false;
         }}

@@ -46,7 +46,8 @@
         placeholder={m.admin_suspension_reason_placeholder()}
         data-testid="suspension-reason"
         class="border-cn-border text-text-main placeholder:text-text-placeholder bg-cn-surface min-h-[6rem] w-full resize-y rounded-xl border px-3 py-2.5 text-sm outline-none"
-        disabled={loading}></textarea>
+        disabled={loading}
+      ></textarea>
     </label>
     <div class="flex justify-end gap-2 pt-1">
       <Button variant="ghost" onclick={onClose} disabled={loading}>

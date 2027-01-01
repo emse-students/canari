@@ -531,7 +531,8 @@
                       {formatFileSize(row.bytes)} &middot;
                       {m.admin_storage_mls_table_live({
                         size: formatFileSize(row.liveBytes),
-                      })} &middot;
+                      })}
+                      &middot;
                       {m.admin_storage_mls_table_rows({ rows: row.rows })}
                     </span>
                   </div>

@@ -53,12 +53,12 @@
       {@attach fromAction(guideAnchor, () => 'chat.new')}
       onclick={onOpenNewChat}
       class="ui-icon-button text-text-main bg-cn-surface rounded-full border border-white/45 transition-colors hover:bg-black/5 dark:border-white/10 dark:hover:bg-black/40"
-      title={activeSidebarTab === 'channels'
-        ? m.chat_new_channel_title()
-        : m.chat_new_discussion_title()}
-      aria-label={activeSidebarTab === 'channels'
-        ? m.chat_new_channel_label()
-        : m.chat_new_discussion_label()}
+      title={
+        activeSidebarTab === 'channels' ? m.chat_new_channel_title() : m.chat_new_discussion_title()
+      }
+      aria-label={
+        activeSidebarTab === 'channels' ? m.chat_new_channel_label() : m.chat_new_discussion_label()
+      }
     >
       <Plus size={16} />
     </Button>
@@ -98,7 +98,8 @@
       value={searchQuery}
       placeholder={m.chat_list_search_placeholder()}
       oninput={(e: Event & { currentTarget: HTMLInputElement }) =>
-        onSearchQueryChange(e.currentTarget.value)}
+        onSearchQueryChange(e.currentTarget.value)
+      }
       onclear={() => {
         Log.d('SIDEBAR', 'conversation filter cleared');
         onSearchQueryChange('');

@@ -323,7 +323,8 @@
                   data-testid="poll-voters-info"
                   onpointerover={(e: PointerEvent) =>
                     e.pointerType === 'mouse' &&
-                    showVoterTooltip(option.id, option.votes, e.currentTarget as HTMLElement)}
+                    showVoterTooltip(option.id, option.votes, e.currentTarget as HTMLElement)
+                  }
                   onpointerout={(e: PointerEvent) => {
                     // Moving onto the icon inside the button is not leaving it.
                     if (!(e.currentTarget as HTMLElement).contains(e.relatedTarget as Node | null))

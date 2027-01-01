@@ -2,6 +2,7 @@ import type { Logger } from '@nestjs/common';
 import type { EntityManager } from 'typeorm';
 import {
   STATE_WRITTEN_EVENT,
+  announceNicknameRecordWritten,
   announceStateRecordWritten,
   stateRecordAudience,
 } from './sealed-state-audience';
@@ -127,5 +128,78 @@ describe('announceStateRecordWritten - the real outcome', () => {
         null
       )
     ).toBe('failed');
+  });
+});
+
+describe('announceNicknameRecordWritten - the nickname signal', () => {
+  const warn = jest.fn();
+  const logger = { debug: jest.fn(), log: jest.fn(), warn } as unknown as Logger;
+  const em = (rows: unknown[]) =>
+    ({
+      getRepository: () => ({ find: async () => rows, findOne: async () => null }),
+    }) as unknown as EntityManager;
+
+  it('publishes the member id and kind nickname, never a text, to every member', async () => {
+    const publish = jest.fn().mockResolvedValue(true);
+    const outcome = await announceNicknameRecordWritten(
+      logger,
+      { publishChannelEvent: publish },
+      em(members),
+      'ws-1',
+      'member-9'
+    );
+    expect(outcome).toBe('published');
+    // MUTATION: a different kind, or a text in the frame, fails here.
+    expect(publish).toHaveBeenCalledWith(
+      STATE_WRITTEN_EVENT,
+      { workspaceId: 'ws-1', kind: 'nickname', memberId: 'member-9' },
+      ['admin', 'reader', 'plain']
+    );
+  });
+
+  it('says failed, and logs NOT SENT, when Redis could not send', async () => {
+    const outcome = await announceNicknameRecordWritten(
+      logger,
+      { publishChannelEvent: jest.fn().mockResolvedValue(false) },
+      em(members),
+      'ws-1',
+      'member-9'
+    );
+    expect(outcome).toBe('failed');
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('NOT SENT'));
+  });
+
+  it('logs and swallows a thrown audience read', async () => {
+    const bad = {
+      getRepository: () => ({
+        find: async () => {
+          throw new Error('db gone');
+        },
+      }),
+    } as unknown as EntityManager;
+    expect(
+      await announceNicknameRecordWritten(
+        logger,
+        { publishChannelEvent: jest.fn() },
+        bad,
+        'ws-1',
+        'member-9'
+      )
+    ).toBe('failed');
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('FAILED'));
+  });
+
+  it('tells nobody, and warns, for an empty community', async () => {
+    const publish = jest.fn();
+    expect(
+      await announceNicknameRecordWritten(
+        logger,
+        { publishChannelEvent: publish },
+        em([]),
+        'ws-1',
+        'member-9'
+      )
+    ).toBe('nobody');
+    expect(publish).not.toHaveBeenCalled();
   });
 });

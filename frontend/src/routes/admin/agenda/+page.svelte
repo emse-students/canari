@@ -250,7 +250,7 @@
               {#if isNeutralEvent(ev)}
                 <span data-event-neutral>{m.calendar_neutral_label()}</span>
                 {#if ownerKnown(ev)}
-                  <span class="text-text-muted"> · </span>
+                  <span class="text-text-muted">·</span>
                 {/if}
               {/if}
               {#if ownerKnown(ev)}
@@ -264,7 +264,7 @@
                 </a>
               {/if}
               {#each ev.coOwners ?? [] as co (co.associationId)}
-                <span class="text-text-muted"> · </span>
+                <span class="text-text-muted">·</span>
                 <a href="/associations/{encodeURIComponent(co.slug)}" class="hover:underline">
                   {co.name}
                 </a>

@@ -95,12 +95,20 @@
     style="fill: var(--color-pic-tunic)"
     points="46,146 66,134 134,134 154,146 150,240 50,240"
   ></polygon>
-  <polygon style="fill: var(--color-pic-tunic-lit)" points="100,134 134,134 154,146 150,240 100,240"
+  <polygon
+    style="fill: var(--color-pic-tunic-lit)"
+    points="100,134 134,134 154,146 150,240 100,240"
   ></polygon>
 
   <polygon style="fill: var(--color-pic-lapel)" points="98,139 130,145 91,214"></polygon>
   <polygon style="fill: var(--color-pic-lapel-shade)" points="113,142 130,145 91,214"></polygon>
-  <line style="stroke: var(--color-pic-ink)" x1="98" y1="139" x2="91" y2="214" stroke-width="1.4"
+  <line
+    style="stroke: var(--color-pic-ink)"
+    x1="98"
+    y1="139"
+    x2="91"
+    y2="214"
+    stroke-width="1.4"
   ></line>
   <circle style="fill: var(--color-pic-gold)" cx="63" cy="152" r="3.6"></circle>
   <circle style="fill: var(--color-pic-gold)" cx="66" cy="168" r="3.6"></circle>
@@ -157,7 +165,10 @@
     opacity={point}
   ></polygon>
   <circle style="fill: var(--color-pic-skin)" cx="200" cy="86" r="9" opacity={point}></circle>
-  <polygon style="fill: var(--color-pic-skin)" points="197,78 201,62 207,63 205,80" opacity={point}
+  <polygon
+    style="fill: var(--color-pic-skin)"
+    points="197,78 201,62 207,63 205,80"
+    opacity={point}
   ></polygon>
 
   <line
@@ -170,9 +181,15 @@
     stroke-linecap="round"
     opacity={flag}
   ></line>
-  <polygon style="fill: var(--color-pic-flag)" points="194,16 194,44 218,30" opacity={flag}
+  <polygon
+    style="fill: var(--color-pic-flag)"
+    points="194,16 194,44 218,30"
+    opacity={flag}
   ></polygon>
-  <polygon style="fill: var(--color-pic-flag-shade)" points="194,30 194,44 218,30" opacity={flag}
+  <polygon
+    style="fill: var(--color-pic-flag-shade)"
+    points="194,30 194,44 218,30"
+    opacity={flag}
   ></polygon>
   <polygon
     style="fill: var(--color-pic-sleeve); stroke: var(--color-pic-sleeve)"
@@ -217,7 +234,9 @@
     stroke-width="2.6"
   ></circle>
 
-  <polygon style="fill: var(--color-pic-skin-neck)" points="88,112 112,112 112,128 88,128"
+  <polygon
+    style="fill: var(--color-pic-skin-neck)"
+    points="88,112 112,112 112,128 88,128"
   ></polygon>
   <polygon style="fill: var(--color-pic-tunic)" points="74,124 126,124 130,142 70,142"></polygon>
   <ellipse
@@ -272,18 +291,27 @@
     style="fill: var(--color-pic-skin)"
     points="66,62 134,62 136,96 120,118 100,124 80,118 64,96"
   ></polygon>
-  <polygon style="fill: var(--color-pic-skin-shade)" points="100,62 134,62 136,96 120,118 100,124"
+  <polygon
+    style="fill: var(--color-pic-skin-shade)"
+    points="100,62 134,62 136,96 120,118 100,124"
   ></polygon>
   <polygon style="fill: var(--color-pic-skin-neck)" points="64,80 58,84 60,94 65,96"></polygon>
   <polygon style="fill: var(--color-pic-skin-ear)" points="136,80 142,84 140,94 135,96"></polygon>
-  <polygon style="fill: var(--color-pic-hair)" points="64,68 80,68 75,74 69,80 64,84 63,76"
+  <polygon
+    style="fill: var(--color-pic-hair)"
+    points="64,68 80,68 75,74 69,80 64,84 63,76"
   ></polygon>
   <polygon
     style="fill: var(--color-pic-hair-shade)"
     points="136,68 120,68 125,74 131,80 136,84 137,76"
   ></polygon>
   <circle style="fill: var(--color-pic-blush)" cx="82" cy="104" r="5" opacity={face.blush}></circle>
-  <circle style="fill: var(--color-pic-blush)" cx="118" cy="104" r="5" opacity={face.blush}
+  <circle
+    style="fill: var(--color-pic-blush)"
+    cx="118"
+    cy="104"
+    r="5"
+    opacity={face.blush}
   ></circle>
   <path
     style="stroke: var(--color-pic-hair)"
@@ -312,7 +340,13 @@
     fill-opacity="0.3"
     stroke-width="2.2"
   ></rect>
-  <line style="stroke: var(--color-pic-iron)" x1="97" y1="86" x2="103" y2="86" stroke-width="2.2"
+  <line
+    style="stroke: var(--color-pic-iron)"
+    x1="97"
+    y1="86"
+    x2="103"
+    y2="86"
+    stroke-width="2.2"
   ></line>
   <path
     style="stroke: var(--color-pic-pupil)"
@@ -373,7 +407,9 @@
   <polygon style="fill: var(--color-pic-gold-shade)" points="100,52 136,52 136,62 100,62"></polygon>
   <polygon style="fill: var(--color-pic-ink)" points="60,62 140,62 132,71 68,71"></polygon>
   <polygon style="fill: var(--color-pic-cap-top)" points="68,14 132,14 133,24 67,24"></polygon>
-  <polygon style="fill: var(--color-pic-cap-top-shade)" points="100,14 132,14 133,24 100,24"
+  <polygon
+    style="fill: var(--color-pic-cap-top-shade)"
+    points="100,14 132,14 133,24 100,24"
   ></polygon>
   <polygon style="fill: var(--color-pic-gold)" points="67,24 133,24 133.3,27 66.7,27"></polygon>
 </svg>

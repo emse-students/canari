@@ -147,9 +147,11 @@
         <RefreshCw size={16} class="mr-1.5" />{m.common_retry_button()}
       </Button>
     {/if}
-    {#if dossier.lost}<p class="text-red-err text-sm" role="alert">
+    {#if dossier.lost}
+      <p class="text-red-err text-sm" role="alert">
         {m.vss_ref_server_lost()}
-      </p>{/if}
+      </p>
+    {/if}
     {#if dossier.view?.forked}
       <p class="text-red-err text-sm" role="alert">{m.vss_ref_forked()}</p>
     {/if}
@@ -229,9 +231,11 @@
       >
         <h2 class="text-text-main font-bold">{m.vss_ref_notes_title()}</h2>
         <InfoTip label={m.vss_info_label()} text={m.vss_ref_notes_hint()} />
-        {#if notes.lost}<p class="text-red-err text-sm" role="alert">
+        {#if notes.lost}
+          <p class="text-red-err text-sm" role="alert">
             {m.vss_ref_server_lost()}
-          </p>{/if}
+          </p>
+        {/if}
         {#if notes.view?.forked}
           <p class="text-red-err text-sm" role="alert">{m.vss_ref_forked()}</p>
         {/if}

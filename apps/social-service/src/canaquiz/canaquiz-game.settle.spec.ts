@@ -66,7 +66,10 @@ describe('CanaquizGameService.settle lock discipline', () => {
   function withLockedRow(peeked: Record<string, unknown>, locked: Record<string, unknown> | null) {
     const save = jest.fn().mockResolvedValue(undefined);
     const lockedFind = jest.fn().mockResolvedValue(locked);
-    const manager = { getRepository: () => ({ findOne: lockedFind, save }) };
+    const manager = {
+      getRepository: () => ({ findOne: lockedFind, save }),
+      query: jest.fn().mockResolvedValue([]),
+    };
     const transaction = jest.fn(async (cb: (m: unknown) => Promise<void>) => cb(manager));
     const gameRepo = { findOne: jest.fn().mockResolvedValue(peeked) };
     const stub = {} as never;

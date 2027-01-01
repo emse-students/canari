@@ -1,4 +1,4 @@
-## Infrastructure: image pins, root images, advisories and dated shims
+## P3 - Server images: pin the login provider image and clear the dated exceptions by the end of January
 
 target: 1.12.6
 

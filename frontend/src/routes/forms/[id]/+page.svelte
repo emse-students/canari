@@ -1975,7 +1975,8 @@
     class="shrink-0"
     requiresServer={!preview}
     aria-describedby="form-needs-connection"
-    disabled={preview ||
+    disabled={
+      preview ||
       submitting ||
       isNotOpenYet ||
       isClosed ||
@@ -1984,7 +1985,8 @@
           (formFull && !joinOffered) ||
           !maySubmit ||
           priceUnavailable ||
-          onlinePaymentPaused))}
+          onlinePaymentPaused))
+    }
     loading={submitting}
     onclick={() => void handleSubmit()}
   >
@@ -2511,7 +2513,8 @@
                 seatLabels={seatLabelsFor(item)}
                 error={questionError(item)}
                 onUploadingChange={(busy) =>
-                  setUploadBusy(uploadingFiles, item.id, busy, () => (uploadWaitRefused = false))}
+                  setUploadBusy(uploadingFiles, item.id, busy, () => (uploadWaitRefused = false))
+                }
               />
             {/if}
             <!-- A question that set the price stays as answered: no top-up, no partial refund - said
@@ -2606,7 +2609,12 @@
 
 <!-- ── Submit bar: sits at the end by default, sticks for good once earned ── -->
 <!-- Hidden while one of several answers is READ: nothing is sent from there, "Fermer" goes back. -->
-{#if form && !loading && !(shownAnswer && !submitted) && (onLastPage || (submitted && !editing) || showsOrderBar)}
+{#if
+  form &&
+  !loading &&
+  !(shownAnswer && !submitted) &&
+  (onLastPage || (submitted && !editing) || showsOrderBar)
+}
   <!-- `position: sticky`, never `fixed`: .page-scroll-wrap (the ancestor this bar renders
        inside) has `will-change: transform` (app.css, for swipe-nav-between-tabs), which makes
        it the containing block for `position: fixed` descendants - and on real mobile browsers,

@@ -130,6 +130,7 @@ export function createMlsServiceStub(
     // Not destroyed by default: `openGatewayConnection` reads it outside its `try`.
     isDestroyed: () => false,
     waitForMessageQueueIdle: vi.fn().mockResolvedValue(undefined),
+    waitForGroupReplayBarrier: vi.fn().mockResolvedValue(undefined),
     getLocalGroups: vi.fn().mockReturnValue([]),
     heldGroupsKnown: vi.fn().mockReturnValue(true),
     notifyConversationAvailable: vi.fn(),

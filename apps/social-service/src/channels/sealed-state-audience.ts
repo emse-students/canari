@@ -109,3 +109,47 @@ export async function announceStateRecordWritten(
     return 'failed';
   }
 }
+
+/**
+ * Announces that a member's sealed NICKNAME record was written (N4 preparation, 2027-01-01): the
+ * same frame as a names record with `kind: 'nickname'` and the member's id, IDS ONLY (never the
+ * text, a counter or a ciphertext). The audience is every member of the community, exactly who the
+ * list serves a nickname to. Called only after the confirm committed, which only happens while
+ * `SEALED_NICKNAME_WRITER_ENABLED` is on; BEST EFFORT like {@link announceStateRecordWritten}: a
+ * failure is logged and never reaches the writer, the record is current and the next list names it.
+ *
+ * @returns what happened, the one source of the log line saying so
+ */
+export async function announceNicknameRecordWritten(
+  logger: Logger,
+  redis: StateEventPublisher,
+  em: EntityManager,
+  workspaceId: string,
+  memberId: string
+): Promise<AnnounceOutcome> {
+  const where = `workspace=${workspaceId.slice(0, 8)} member=${memberId.slice(0, 8)}`;
+  logger.debug(`[NICKNAME-STATE] announce written ${where}`);
+  try {
+    const audience = await loadStateRecordAudience(em, workspaceId, 'community', null);
+    if (audience.length === 0) {
+      logger.warn(`[NICKNAME-STATE] announce written: nobody to tell ${where}`);
+      return 'nobody';
+    }
+    const sent = await redis.publishChannelEvent(
+      STATE_WRITTEN_EVENT,
+      { workspaceId, kind: 'nickname', memberId },
+      audience
+    );
+    if (!sent) {
+      logger.warn(
+        `[NICKNAME-STATE] announce written NOT SENT ${where}: the publish failed, peers converge at their next list`
+      );
+      return 'failed';
+    }
+    logger.log(`[NICKNAME-STATE] announced ${where} to ${audience.length} member(s)`);
+    return 'published';
+  } catch (e) {
+    logger.warn(`[NICKNAME-STATE] announce written FAILED ${where}: ${String(e)}`);
+    return 'failed';
+  }
+}

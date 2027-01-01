@@ -171,8 +171,10 @@ export interface MessageHandlerDeps {
    */
   onStateRecordWritten?: (event: {
     workspaceId: string;
-    kind: 'community' | 'roles' | 'salon';
+    kind: 'community' | 'roles' | 'salon' | 'nickname';
     channelId?: string;
+    /** A `nickname` record's member row (the names' kinds carry none). */
+    memberId?: string;
   }) => void;
   onChannelMessageDeleted?: (event: {
     channelId: string;

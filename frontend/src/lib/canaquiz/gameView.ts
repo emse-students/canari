@@ -242,6 +242,8 @@ export function phoneView(state: GameState, elapsedSinceFetchMs = 0): PhoneView 
 /** The host's next move from a state: what the button says and the `from` the server demands. */
 export function hostNext(state: GameState): {
   from: GameState['status'];
+  /** A brainstorm only: the step the screen shows, so a tap on a step the game left is refused. */
+  phase?: NonNullable<GameState['brainstorm']>['phase'];
   label: 'start' | 'reveal' | 'ranking' | 'next' | 'finish' | 'group' | 'vote';
 } {
   switch (state.status) {
@@ -253,6 +255,7 @@ export function hostNext(state: GameState): {
         const phase = state.brainstorm?.phase;
         return {
           from: 'question',
+          ...(phase ? { phase } : {}),
           label: phase === 'collect' ? 'group' : phase === 'group' ? 'vote' : 'reveal',
         };
       }

@@ -664,9 +664,11 @@
       {gridFault}
       transmittedFields={transmittedFieldsOf(identityChoices, { isPublic, anonymous })}
       onPricedGridAdded={() =>
-        applyMultipleSubmissions(multipleSubmissionsAfterGridAdded(multipleSubmissions()))}
+        applyMultipleSubmissions(multipleSubmissionsAfterGridAdded(multipleSubmissions()))
+      }
       onPricedGridGone={() =>
-        applyMultipleSubmissions(multipleSubmissionsAfterGridGone(multipleSubmissions(), items))}
+        applyMultipleSubmissions(multipleSubmissionsAfterGridGone(multipleSubmissions(), items))
+      }
       {reveal}
       imageUploadFn={async (file) => (await uploadFormItemImage(createdId, file)).imageUrl}
     />

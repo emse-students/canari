@@ -1,4 +1,4 @@
-## P2 - History reconciliation, Graine repair and restored history
+## P2 - Message history repair: withheld history, repeated history requests, slow restores and a few unexplained log lines
 
 target: 1.12.6
 
@@ -9,13 +9,10 @@ Background: [the trade-off](../protocols/mls-availability-no-holder.md#the-secur
 Owner, 2026-11-19: a seal is lifted ONLY once seals are counted and honest users are shown to reach them
 ([decisions](../decisions/owner-decisions-of-2026-11-19.md)); the user guide does not mention seals.
 
-- The hourly stranded report cannot tell a further device waiting for a member's device to come online from
-  a stranded one (both are a `pending` seat with no Welcome, no add in flight, no admission). Record the
-  `further_device` fact the device already knows (e.g. on the `welcome_request`, per seat) so the count can
-  be read as defects again.
 - A seal is for good and an honest user can reach one (native device-event queue of 512 overflowing while the
-  app stays closed; an ordinary sign-out or account switch can seal too). Owed: a weekly count of the seal
-  ERROR lines by cause. Design option NOT built: lift once every leaf added at or after the overflow epoch
+  app stays closed; an ordinary sign-out or account switch can seal too). The weekly count by cause is built
+  (`tools/seal-count`, the `seal-count` job of `scheduled.yml`, [no-holder](../protocols/mls-availability-no-holder.md)):
+  **the first run was read 2027-01-01** (workflow run 53136158361): 0 seal lines over 168 h in production, which proves nothing about the devices by its own note (seal lines are client-side). **Lead decision 2027-01-01: no client-side seal counter** (charter principle 3); seals are counted by the harness and by a device log through the same script, whenever one is read. Design option NOT built: lift once every leaf added at or after the overflow epoch
   has left the tree or been vouched for.
 - An honest device flagged during the rollout withholds the devices of people it later adds, until another
   member's Add lifts it (no tap lifts one since 2026-10-31).
@@ -90,14 +87,6 @@ is not covered by a plain ask's window), [history-reconciliation](../protocols/h
 election missed the holder the asker logs `holds nothing ... electing another` then `a repair landed`. A run
 ending on `every reachable member (n) holds nothing` while the holder is online is a FAIL.
 
-### P2 - a missing seed minted by our own other device: the presence waiter is still owed
-
-Built 2026-12-27: ourselves are elected only when presence names a device of ours (`ownDeviceReachable`,
-[channel-encryption 4.5](../protocols/channel-encryption.md#45-a-missing-seed-is-requested-and-said-out-loud)),
-with the test in `repair.test.ts`. **Still owed:** a presence waiter that wakes on OUR OTHER device coming
-back (`whenAnyComesOnline` keys on user ids and our own user is always online through this device, so it
-needs per-device presence); until then the row waits for the next start.
-
 ### P2 - Graine rotates on every key-group epoch, so a growing community mints a seed per message (measured 2026-10-21)
 
 Production measure 2026-10-21: 845 sessions for 1 698 messages, 458 seeds in the largest community's first
@@ -116,13 +105,10 @@ Owed:
 
 ### P3 - what the 1.4.1 dev campaign left unexplained or noisy
 
-- **Restored notices carry no proof and no mark** (`[AUTHORSHIP] ... carry no author proof`): every one is a
-  `sender 'system'` row. Device-local rows are built (`deviceLocal`, [history-reconciliation](../protocols/history-reconciliation.md#a-device-local-row-is-never-described-pulled-or-relayed-2026-12-31)); shared notices a new device legitimately
-  restores (member added/removed, rename, picture, Join cards, `channel_invitation`) need the event frame's
-  verified authorship stored on the row and a notice verdict in `restoredAuthorship.ts` that verifies the
-  signed system frame and redraws the text locally (`visibleNoticeContent`). Decide whether the unverified
-  mark shows on system rows (`ChatMessageGroups.svelte`). Do not lower the log level; split the count into
-  notices and messages.
+- **Restored notices** are built (2027-01-01, [history-reconciliation](../protocols/history-reconciliation.md)): the
+  frame's proof is kept on a redrawable notice, verified and the sentence redrawn locally; an unprovable notice is
+  kept MARKED unverified, never shown as unmarked relayed prose (deep review). Left: the ACTING device's own notice row carries no proof (`sendFrameFromThisTab` returns none), so only a
+  member's copy proves it.
 - **The rig's own probe lines** (JOIN_*, WELCOME_REQ, DISCOVERY, 409/400/403 probes, DEVICE_KEY, refresh
   lines of a minted device) are not declared as expected by the ADM and DEV rows: one harness allowlist PR.
   **Blocked on:** the exact lines. The allowlist is `ROW_RULES` in `tools/cross-client-harness/srvlog.mjs`,

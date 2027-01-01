@@ -254,7 +254,10 @@
           <!-- A STICKY DAY HEADING where the day group changes (Material 3, Outlook "Today /
                Yesterday"): the list is newest first, so a group is one run. The row keeps its own date. -->
           {@const group = mailDayGroup(conversation.date, now)}
-          {#if headed && (index === 0 || group !== mailDayGroup(store.conversations[index - 1].date, now))}
+          {#if
+            headed &&
+            (index === 0 || group !== mailDayGroup(store.conversations[index - 1].date, now))
+          }
             <li class="bg-cn-surface sticky top-0 z-10" data-mail-day-group={group}>
               <h3 class="text-text-muted px-4 py-1.5 text-xs font-bold">
                 {mailDayGroupLabel(group)}

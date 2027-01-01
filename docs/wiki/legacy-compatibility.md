@@ -55,7 +55,7 @@ was removed in the pull request of that day with its test, and deploys only to a
 | `COMMUNITY_INVITE_NAME_WRITER_ENABLED` (the named community link) | floor past the build that reads the named form (`1.12.2`) | **FLIPPED to `true`** (the parameter stays, so a test or a caller can still ask for the bare grant); the server's preview naming the community goes with sealed names E3, not the floor |
 | The native `?: data["title"]` and `?: data["body"]` arms of a social push (Android `showSimpleNotification`, `canari_push.mm`) | the server sends the neutral title and no sentence, and the floor is `1.12.4` | **REMOVED**; **compiled by CI only, not run on a device**. The NSE keeps the title the OS delivers when a payload has no `contentKey` (logged) |
 | A form with pages, a confirmation message or date and time questions seen by a build that cannot draw them (a note, no code) | floor `1.12.4` | **NOTE DELETED**: every build the floor admits draws them |
-| `SEALED_NICKNAME_WRITER_ENABLED` | floor at the first build holding N1 (`1.12.4`) | **KEPT OFF until the lead's dev reading**: the table, the writers (N2) and the readers (N3) are built ([backlog](backlog.d/sealed-state-nicknames-second-step.md)); the floor condition is met, so the switch may be flipped |
+| `SEALED_NICKNAME_WRITER_ENABLED` | floor at the first build holding N1 (`1.12.4`) **AND, since 2027-01-01, at the first build handling the nickname record signal (`>= 1.12.6`)**: a build before it logs `workspace.state.written` with `kind: 'nickname'` at error and never re-reads | **KEPT OFF until the lead's dev reading AND that floor**: the table, the writers (N2), the readers (N3) and the signal with its re-seal and authority check (N4 preparation) are built ([backlog](backlog.d/sealed-state-nicknames-second-step.md)) |
 | The `next` mode of a recurring event for a client that did not ask for sessions (`seriesModeOf`, `calendar-series-read.ts`, the two feed routes, the month sheets) | floor `1.12.4` | **DUE, NOT YET BUILT**: the floor half is met; the removal changes the default of two routes and their integration specs, so it is its own pull request ([entry below](#2026-12-24---a-recurring-event-is-served-as-its-next-session-to-a-client-that-did-not-ask-for-sessions)) |
 | Rows whose condition names a measured silence (`[LEGACY]` lines for a week), a date still ahead, or a census (the form-export words, the anonymous cursus join, `packedMoves`, the group-name push, the access-token HS256 arm, `my-scheduled`, `KEY_PACKAGE_KIND_FILTER`, `CONVERSATION_KIND_MARKER_OPEN`, the pin register) | floor AND a reading or a date | **KEPT**: the floor half is met for those whose first stable is at most `1.12.4`; the other half is not read (no production log access from a pull request) |
 
@@ -446,7 +446,24 @@ SELECT count(*) FROM lives WHERE "liveKey" IS NOT NULL;
 
 ## The diary
 
-### Access tokens signed HS256 (2026-12-24, code removed from 2027-01-07)
+### The link-safety check by full URL, and the reader-fetched preview (2026-12-30)
+
+Two shims keep a build below `1.12.6` working while the privacy change of 2026-12-30 ships
+([wiki](services/chat-delivery-link-privacy.md#link-safety-by-partial-hash-owner-2026-12-30)):
+
+1. `GET /api/mls/link-safety?url=` (`getLinkSafety`, `checkSafeBrowsing`) takes the full address and sends it to
+   Google's Lookup API. A `1.12.6` client calls `POST /api/mls/link-safety/hashes` and never this route.
+   **Removal condition:** `minClientVersion` at or past `1.12.6`, read from `GET /api/version` on both estates;
+   then delete the route, `checkSafeBrowsing`, `safeBrowsingCache`, their specs and the access-log redaction case.
+2. A text or reply with NO `link_preview` field (a message from before, or from a build below `1.12.6`) draws
+   its card by asking `GET /api/mls/link-preview` itself (`LinkPreviewCard`, `sealed` absent). **Removal
+   condition (lead, under the owner's 2026-12-29 "remove everything old"): `minClientVersion` at or past `1.12.6`**,
+   planned with the `1.12.7` stable (2027-01-16); no date-based rule. Then a chat message with no preview field
+   draws the BARE HOST card with no fetch: `MessageBubble` passes `{ url }` when the envelope carries no field,
+   and the chat reader branch of `LinkPreviewCard` goes. The route itself stays (the sender's compose-time fetch
+   and the feed's public posts call it), so no route-callers exception is needed for it.
+
+### Access tokens signed HS256 (2026-12-24, code removed from 2027-01-08)
 
 **What:** until 2026-12-24 every access token was HS256 under the shared `JWT_SECRET`; it is ES256 now, signed by
 core-service alone ([access token keys](access-token-keys.md)). For the rolling migration every verifier (core-service's
@@ -1783,3 +1800,9 @@ A gateway without `presence-push-1` sends no hello: the poll stays. **Retired wh
 ## 2027-02-15 - the per-community key-group reads, for a server without `key-group-reads` (2026-12-29)
 
 An older server (404) makes each pass read its own routes. **Retired when** one stable shipped with the route; drop this entry, never the live confirmation in `reconcileOnce`. [Detail](decisions/2026-12-29/slow-links-c5-bulk-key-group-read.md#the-shim-in-full).
+
+## `notify-reaction` still accepts an `emoji` it ignores (2026-12-30, removal condition)
+
+A `1.12.4` build still sends the emoji; the route ignores it (never stored, logged or forwarded). A `1.12.4` author sees a double space where the emoji was until the floor reaches `1.12.6`; a device below wake version 3 is served by this route. [Full text](protocols/reaction-notice-2026-12.md).
+
+**Retired when** the floor reaches the release carrying this change (then `addReaction` stops owing the push, `WAKE_BELOW_DATA_KEY` goes) AND [salon reactions](backlog.d/salon-reactions-on-the-device.md) have their own frame. **Removal.** Delete `NotifyReactionBodyDto.emoji` and the `*_plain` strings (Kotlin, Swift, `canari_push.mm`).

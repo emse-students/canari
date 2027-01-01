@@ -374,8 +374,9 @@
         <EditCollectionTab
           {asso}
           showLydia={kindHasBlock(asso.type, 'lydia') && mayOpenEditBlock('lydia', rights)}
-          showDelegation={kindHasBlock(asso.type, 'delegation') &&
-            mayOpenEditBlock('delegation', rights)}
+          showDelegation={
+            kindHasBlock(asso.type, 'delegation') && mayOpenEditBlock('delegation', rights)
+          }
           canReadPurchases={rights.purchases}
           onLydiaChanged={(complete) => {
             if (asso) asso = { ...asso, lydiaOnboardingComplete: complete };

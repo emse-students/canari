@@ -237,8 +237,19 @@ describe('which screen a state calls for', () => {
     }
   );
 
+  it('carries the brainstorm step the host saw, so a tap on a step the game left is refused', () => {
+    const bq = { ...question, kind: 'brainstorm' } as unknown as GameState['question'];
+    const at = (phase: 'collect' | 'group' | 'vote') =>
+      hostNext(state({ status: 'question', question: bq, brainstorm: { phase } }));
+    expect(at('collect')).toMatchObject({ phase: 'collect', label: 'group' });
+    expect(at('group')).toMatchObject({ phase: 'group', label: 'vote' });
+    expect(at('vote')).toMatchObject({ phase: 'vote', label: 'reveal' });
+    expect(hostNext(state({ status: 'question', question })).phase).toBeUndefined();
+  });
+
   it('carries the state the host saw as `from`, so a stale tap is refused by the server', () => {
     expect(hostNext(state({ status: 'reveal' })).from).toBe('reveal');
+    expect(hostNext(state({ status: 'reveal' })).phase).toBeUndefined();
     expect(hostNext(state({ status: 'ranking', index: 1, questionCount: 3 })).label).toBe('next');
     expect(hostNext(state({ status: 'ranking', index: 2, questionCount: 3 })).label).toBe('finish');
     expect(hostNext(state({ status: 'question', question })).label).toBe('reveal');

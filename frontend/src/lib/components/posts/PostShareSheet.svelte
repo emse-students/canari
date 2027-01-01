@@ -147,7 +147,8 @@
                 onclick={() =>
                   act((id) => {
                     if (sendPostLinkInApp(id, cand.conversation.id)) onSentInApp?.();
-                  })}
+                  })
+                }
                 aria-label={m.post_share_send_to({ name: cand.label })}
                 class="flex w-full flex-col items-center gap-1.5 rounded-xl px-1 py-1 text-center transition-colors hover:bg-black/5 dark:hover:bg-white/5"
               >
@@ -203,7 +204,8 @@
             act((id) => {
               const write = toggleMyRepost(id, repostedByMe);
               void write.then((reposted) => onRepostChange?.(id, reposted));
-            })}
+            })
+          }
         >
           <span class={ACTION_DISC}><Repeat2 size={20} strokeWidth={2.25} /></span>
           {repostedByMe ? m.post_repost_undo_label() : m.post_repost_label()}

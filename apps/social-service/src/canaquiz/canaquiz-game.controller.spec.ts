@@ -26,6 +26,7 @@ describe('CanaquizGameController', () => {
     await controller.access('u2', '123456');
     await controller.access('u2', undefined as never);
     await controller.next('u1', 'game', { from: 'reveal' });
+    await controller.next('u1', 'game', { from: 'question', phase: 'group' });
     await controller.answer('u2', 'game', { questionIndex: 0, answer: { value: true } });
     expect(service.createGame).toHaveBeenCalledWith('u1', 'quiz', 'phones', {
       guestsAllowed: true,
@@ -36,7 +37,8 @@ describe('CanaquizGameController', () => {
     expect(service.join).toHaveBeenCalledWith('u2', '123456', 'Zo');
     expect(service.accessOf).toHaveBeenNthCalledWith(1, 'u2', '123456');
     expect(service.accessOf).toHaveBeenNthCalledWith(2, 'u2', '');
-    expect(service.next).toHaveBeenCalledWith('game', 'u1', 'reveal');
+    expect(service.next).toHaveBeenNthCalledWith(1, 'game', 'u1', 'reveal', undefined);
+    expect(service.next).toHaveBeenNthCalledWith(2, 'game', 'u1', 'question', 'group');
     expect(service.answer).toHaveBeenCalledWith('game', 'u2', 0, { value: true });
   });
 });

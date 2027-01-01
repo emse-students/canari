@@ -1542,7 +1542,8 @@
                       oninput={(e) =>
                         patchDecoration(selectedTextDeco.id, {
                           content: e.currentTarget.value,
-                        })}
+                        })
+                      }
                       rows="2"
                       class="border-cn-border text-text-main w-full resize-y rounded-lg border bg-transparent px-2 py-1.5 text-sm"
                     ></textarea>
@@ -1566,7 +1567,8 @@
                         onchange={(e) =>
                           patchDecoration(selectedTextDeco.id, {
                             bold: e.currentTarget.checked,
-                          })}
+                          })
+                        }
                         class="accent-accent"
                       />
                       {m.carte_deco_bold()}
@@ -1576,7 +1578,13 @@
 
                 {#if selectedTextDeco}
                   <div class="flex flex-wrap items-center gap-1.5">
-                    {#each [{ v: 'left', icon: TextAlignStart, label: m.carte_align_left() }, { v: 'center', icon: TextAlignCenter, label: m.carte_align_center() }, { v: 'right', icon: TextAlignEnd, label: m.carte_align_right() }] as opt (opt.v)}
+                    {#each
+                      [
+                        { v: 'left', icon: TextAlignStart, label: m.carte_align_left() },
+                        { v: 'center', icon: TextAlignCenter, label: m.carte_align_center() },
+                        { v: 'right', icon: TextAlignEnd, label: m.carte_align_right() },
+                      ] as opt (opt.v)
+                    }
                       <Button
                         variant="bare"
                         type="button"
@@ -1584,7 +1592,8 @@
                         onclick={() =>
                           patchDecoration(selectedTextDeco.id, {
                             align: opt.v as 'left' | 'center' | 'right',
-                          })}
+                          })
+                        }
                         class="inline-flex items-center justify-center rounded-lg border px-2 py-1 transition-colors
  {selectedTextDeco.align === opt.v
                           ? 'border-accent-icon bg-accent/15 text-cn-dark'
@@ -1648,7 +1657,8 @@
                       onclick={() =>
                         patchBubble(selectedBubble.assoId, {
                           colorOverride: null,
-                        })}
+                        })
+                      }
                       class="text-text-muted hover:text-text-main underline"
                     >
                       {m.carte_panel_color_reset()}
@@ -1694,7 +1704,8 @@
                         onclick={() =>
                           patchBubble(selectedBubble.assoId, {
                             logoShape: ls.key,
-                          })}
+                          })
+                        }
                         class="flex h-8 w-8 items-center justify-center border p-1 transition-colors {selectedBubble.logoShape ===
                         ls.key
                           ? 'border-accent-icon text-accent-text'
@@ -1924,13 +1935,15 @@
                                   maxlength={120}
                                   aria-label={m.carte_zone_rename({ label: zone.label })}
                                   onblur={(e: FocusEvent & { currentTarget: HTMLInputElement }) =>
-                                    void renameZone(zone, e.currentTarget.value)}
+                                    void renameZone(zone, e.currentTarget.value)
+                                  }
                                   density="compact"
                                   class="min-w-0 flex-1 font-bold"
                                 />
                                 <span class="text-text-muted shrink-0 text-xs">
-                                  {group.items.filter((a) => classified.on.has(a.id)).length}/{group
-                                    .items.length}
+                                  {group.items.filter((a) => classified.on.has(a.id)).length}/{
+                                    group.items.length
+                                  }
                                 </span>
                                 <Button
                                   variant="ghost"
@@ -1969,7 +1982,8 @@
                                   onchange={(e) =>
                                     void writeEntries([
                                       { associationId: asso.id, enabled: e.currentTarget.checked },
-                                    ])}
+                                    ])
+                                  }
                                   class="accent-accent size-4 shrink-0 cursor-pointer"
                                 />
                                 <span
@@ -1993,7 +2007,8 @@
                                       onValueChange={(v) =>
                                         void writeEntries([
                                           { associationId: asso.id, zoneId: v || null },
-                                        ])}
+                                        ])
+                                      }
                                       label={m.carte_asso_zone({ name: asso.name })}
                                     />
                                   </div>

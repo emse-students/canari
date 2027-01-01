@@ -41,7 +41,8 @@
         ? m.canaquiz_brainstorm_reveal_gained({ n: gained })
         : m.canaquiz_brainstorm_reveal_no_gain()}
     </p>
-  {:else}
+  {:else if reveal.top.length > 0}
+    <!-- Points are paid only for a voted group: the hint would contradict "nobody voted". -->
     <p class="hint">{m.canaquiz_brainstorm_reveal_hint()}</p>
   {/if}
 </div>

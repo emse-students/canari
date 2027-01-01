@@ -1,9 +1,8 @@
-## P2 - UI homogeneity: desktop shell and the dark-mode placeholder strength (what is left)
+## P2 - Screen layout: three readings left (mail screen, occurrence editor, phone dialogs)
 
 target: 1.12.6
 deferred: 2026-12-29 access-missing: no school mailbox on any bench account, so the mail screen never mounts on dev (item 1).
 
-_Consolidated by chantier (owner decision, 14 December 2026). The settings master-detail, the muted-text, contrast and tu guards, the one back arrow, the one empty state, the native "tu" strings and the forms files' muted text are shipped (2026-12-24: the allowlist of faded elements is down to two decorative ones). What follows is only what is left; the decisions are in
 [the batch page](../decisions/2026-12-17/ui-layout-batch.md)._
 
 ### P2 - dark mode and the desktop grid: the readings that are left
@@ -19,7 +18,7 @@ Read 2026-12-29 on `1.12.5-alpha.2` (dev, a bench test account with fictional da
 composer: each reads as a hint beside typed text). The poll composer and the republish dialog PASSED on the web (centred dialog from
 `sm`, edge to edge at 390 px). Those lines are deleted from this entry.
 
-**Still owed:**
+**Still owed (read on 1.12.6-alpha.6, the lead, with the bench seat of `tools/dev-seed/bench.ts`, a reversible dev write the lead may do; item 1 stays deferred, no school mailbox on a bench account):**
 
 1. Mail compose and search, web and phone: the bench account has no school mail address on dev, so the mail screen never mounts.
    Needs an account that has one (deferred above).

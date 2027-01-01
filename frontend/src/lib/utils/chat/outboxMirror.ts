@@ -46,7 +46,7 @@ import {
   isServerFailureTerminal,
   ownRowOfQueuedText,
 } from '$lib/utils/chat/outbox';
-import { decodeAppMessage } from '$lib/proto/codec';
+import { decodeAppMessage, linkPreviewFromProto } from '$lib/proto/codec';
 import { fromBase64, toBase64 } from '$lib/utils/hex';
 import { isTauriRuntime } from '$lib/utils/openExternal';
 import { isAndroidTauriRuntime } from '$lib/utils/appVersion';
@@ -99,6 +99,12 @@ export interface OutboxMirrorEntry {
    * both are kept by this side's write until its queue holds them.
    */
   owner?: 'page';
+  /**
+   * Only a reaction placement: the author whose devices the frame rings (a clear hint, the emoji
+   * stays sealed), as `deliveryForOutboxEntry` derives it. The native drains send it as
+   * `notifyUserId`, so a reaction sent from the background rings exactly like a foreground one.
+   */
+  notifyUserId?: string;
 }
 
 /** Project a queued entry to its mirror form, or null if it cannot be mirrored (media, no proto). */
@@ -127,7 +133,7 @@ export function toMirrorEntry(entry: OutboxEntry): OutboxMirrorEntry | null {
       : entry;
   const proto = buildOutboxProto(mirrored);
   if (!proto) return null;
-  const { silent, durable } = deliveryForOutboxEntry(entry);
+  const { silent, durable, notifyUserId } = deliveryForOutboxEntry(entry);
   return {
     id: entry.id,
     groupId: entry.conversationId,
@@ -135,6 +141,7 @@ export function toMirrorEntry(entry: OutboxEntry): OutboxMirrorEntry | null {
     sentAt: entry.sentAt,
     silent,
     durable,
+    ...(notifyUserId ? { notifyUserId } : {}),
   };
 }
 
@@ -359,6 +366,17 @@ interface AdoptedMirrorEntry {
 }
 
 /**
+ * The preview a mirrored text or reply carried, as the outbox entry keeps it - so the entry the flusher
+ * re-encodes is byte for byte the frame the native side queued.
+ */
+function mirroredLinkPreview(
+  raw: Parameters<typeof linkPreviewFromProto>[0]
+): Pick<OutboxEntry, 'linkPreview'> {
+  const linkPreview = linkPreviewFromProto(raw);
+  return linkPreview ? { linkPreview } : {};
+}
+
+/**
  * Rebuild a real outbox entry (and the local message it should have left) from a mirror line.
  * Returns null when the proto cannot be understood, which is the one case worth a log: the entry
  * would otherwise be dropped silently by the next mirror rewrite, exactly the bug being fixed.
@@ -429,6 +447,7 @@ export function adoptMirrorEntry(
       kind: 'reply',
       text: app.reply.content ?? '',
       replyTo,
+      ...mirroredLinkPreview(app.reply.linkPreview),
     };
     return { outbox, message: ownRowOfQueuedText(outbox, userId) };
   }
@@ -439,6 +458,7 @@ export function adoptMirrorEntry(
       kind: 'text',
       text: app.text.content ?? '',
       ...(app.text.forwarded ? { forwarded: true as const } : {}),
+      ...mirroredLinkPreview(app.text.linkPreview),
     };
     return { outbox, message: ownRowOfQueuedText(outbox, userId) };
   }

@@ -3,6 +3,7 @@
   import GifEmbed from './GifEmbed.svelte';
   import AppLink from '../shared/AppLink.svelte';
   import LinkPreviewCard from './LinkPreviewCard.svelte';
+  import type { LinkPreviewRef } from '$lib/linkPreview/linkPreviewRef';
   import SharedPostCard from './SharedPostCard.svelte';
   import { parseCanariLinkTarget } from '$lib/utils/canariLinkPreviewFormat';
   import MessageInlineText from './MessageInlineText.svelte';
@@ -21,6 +22,11 @@
     isDeleted: boolean;
     /** First HTTP URL in the text, used to show a link preview card below the message. */
     firstLink: string | null;
+    /**
+     * The preview the SENDER sealed into the message for `firstLink`. When set the card fetches nothing:
+     * no server learns who read the link. Absent on an old message, whose card still asks for it.
+     */
+    sealedPreview?: LinkPreviewRef;
     /** Jumbomoji: an emoji-only message (see MessageBubble's `isEmojiOnly`) renders larger. */
     jumbo?: boolean;
     /** True inside the sender's own (accent-filled) bubble: a mention then takes the bubble's colour. */
@@ -34,6 +40,7 @@
     searchTerm,
     isDeleted,
     firstLink,
+    sealedPreview,
     jumbo = false,
     onOwnBubble = false,
     everyoneHonoured = true,
@@ -72,7 +79,12 @@
             <AppLink href={segment.value} />
           {/if}
         {:else}
-          {#each splitWithHighlight(segment.value, normalizedSearchTerm) as part, pIndex (`${pIndex}-${part.text}`)}
+          {#each
+            splitWithHighlight(
+              segment.value,
+              normalizedSearchTerm
+            ) as part, pIndex (`${pIndex}-${part.text}`)
+          }
             {#if part.hit}
               <mark class="bg-accent/20 rounded px-0.5 text-inherit">
                 <EmojiText text={part.text} />
@@ -98,7 +110,7 @@
     {#if parseCanariLinkTarget(firstLink)?.kind === 'post'}
       <SharedPostCard url={firstLink} standalone={isLinkOnly} />
     {:else}
-      <LinkPreviewCard url={firstLink} standalone={isLinkOnly} />
+      <LinkPreviewCard url={firstLink} standalone={isLinkOnly} sealed={sealedPreview} />
     {/if}
   </div>
 {/if}

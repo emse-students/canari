@@ -672,9 +672,9 @@
   asides unnamed, assistive technology announced two indistinguishable "complementary" regions.
 -->
 <aside
-  aria-label={viewMode === 'communities'
-    ? m.nav_communities_landmark()
-    : m.nav_conversations_landmark()}
+  aria-label={
+    viewMode === 'communities' ? m.nav_communities_landmark() : m.nav_conversations_landmark()
+  }
   class="sidebar-panel bg-cn-surface flex h-full border-r border-white/50 dark:border-white/10 {viewMode ===
   'communities'
     ? 'flex-row'
@@ -720,9 +720,9 @@
                 },
               }))}
               aria-haspopup={onMarkCommunityRead ? 'menu' : undefined}
-              aria-expanded={onMarkCommunityRead
-                ? railMenu?.workspaceId === workspace.id
-                : undefined}
+              aria-expanded={
+                onMarkCommunityRead ? railMenu?.workspaceId === workspace.id : undefined
+              }
               class="relative h-12 w-12 shrink-0 overflow-hidden rounded-2xl transition-all duration-200 select-none [-webkit-touch-callout:none] {selectedCommunityWorkspaceId ===
               workspace.id
                 ? 'ring-accent-icon ring-offset-cn-bg ring-2 ring-offset-2'
@@ -735,9 +735,11 @@
                 onSelectCommunity?.(workspace.id);
               }}
               title={workspace.name}
-              aria-label={hasUnread
-                ? `${workspace.name}, ${m.sidebar_community_unread_label()}`
-                : workspace.name}
+              aria-label={
+                hasUnread
+                  ? `${workspace.name}, ${m.sidebar_community_unread_label()}`
+                  : workspace.name
+              }
             >
               <GroupAvatar
                 id={workspace.id}
@@ -1017,22 +1019,25 @@
                     type="button"
                     data-channel-row={channel.name}
                     onkeydown={(e) =>
-                      canReorderChannels && handleChannelKeydown(e, currentWorkspace, channel)}
+                      canReorderChannels && handleChannelKeydown(e, currentWorkspace, channel)
+                    }
                     aria-keyshortcuts={canReorderChannels ? 'Alt+ArrowUp Alt+ArrowDown' : undefined}
                     aria-describedby={canReorderChannels ? 'channel-reorder-hint' : undefined}
                     onclick={() => activateChannelRow(channel)}
                     aria-current={selectedChannelId === channel.id ? 'true' : undefined}
-                    aria-label={unjoined
-                      ? m.chat_channel_join_as_admin_aria({ name: channel.name })
-                      : `${
-                          channel.isPrivate
-                            ? `${m.chat_channel_private_label()} ${channel.name}`
-                            : channel.name
-                        }${
-                          unreadCount
-                            ? `, ${m.chat_unread_messages_label({ count: unreadCount })}`
-                            : ''
-                        }`}
+                    aria-label={
+                      unjoined
+                        ? m.chat_channel_join_as_admin_aria({ name: channel.name })
+                        : `${
+                            channel.isPrivate
+                              ? `${m.chat_channel_private_label()} ${channel.name}`
+                              : channel.name
+                          }${
+                            unreadCount
+                              ? `, ${m.chat_unread_messages_label({ count: unreadCount })}`
+                              : ''
+                          }`
+                    }
                     class="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left transition-colors pointer-coarse:min-h-11 {selectedChannelId ===
                     channel.id
                       ? 'text-text-main bg-[color-mix(in_srgb,var(--accent)_16%,transparent)]'

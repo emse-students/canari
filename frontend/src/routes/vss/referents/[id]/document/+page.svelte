@@ -174,9 +174,11 @@
         {#each Object.keys(names) as account (account)}
           <Input
             bind:value={names[account]}
-            label={serverNames[account]
-              ? m.vss_ref_doc_name_label({ name: serverNames[account] })
-              : account.slice(0, 8)}
+            label={
+              serverNames[account]
+                ? m.vss_ref_doc_name_label({ name: serverNames[account] })
+                : account.slice(0, 8)
+            }
             maxlength={80}
           />
         {/each}

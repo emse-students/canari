@@ -53,7 +53,8 @@
 {#snippet resultPost(post: PostEntity, onRemoved: () => void)}
   <svelte:boundary
     onerror={(e) =>
-      console.error(`[SEARCH] post ${post.id} failed to draw - the results keep the others:`, e)}
+      console.error(`[SEARCH] post ${post.id} failed to draw - the results keep the others:`, e)
+    }
   >
     <PostCard {post} currentUserId={userId} onDelete={onRemoved} />
     {#snippet failed()}

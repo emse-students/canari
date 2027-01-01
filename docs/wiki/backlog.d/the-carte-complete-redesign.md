@@ -1,4 +1,4 @@
-## P3 - the carte de la vie asso: a complete redesign of the editor, the canvas and the model (owner, 2026-11-08)
+## P3 - Redesign the association map (carte): waiting for the owner's brief
 
 target: 1.12.7
 

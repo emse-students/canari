@@ -312,6 +312,8 @@ export function attachPresencePush(port: PresencePushPort): void {
   lastEdgeAt.clear();
   ticksSinceWatch = 0;
   void sendWatch();
+  // A wait for our own other device survives a socket: the new one is asked afresh.
+  void sendOwnWatch();
 }
 
 /** Push failed or the socket went: back to the poll, with the reason on the line. */
@@ -379,6 +381,7 @@ async function presenceTick(): Promise<void> {
   if (pushPort && pushProven) {
     ticksSinceWatch += 1;
     if (ticksSinceWatch < PUSH_RESYNC_TICKS) return;
+    void sendOwnWatch();
     if (await sendWatch()) return;
   } else if (pushPort) {
     void sendWatch();
@@ -441,6 +444,108 @@ export function applyPresenceEdge(userId: string, online: boolean, at?: number):
   applyAnswer({ [userId]: online }, [userId]);
 }
 
+// ---------------------------------------------------------------------------------------------
+// OUR OWN OTHER DEVICES (lead decision 2027-01-01, docs/wiki/protocols/channel-encryption.md 4.5):
+// a missing seed minted by another device of ours is asked of that device only while it is online.
+// `whenAnyComesOnline` watches USERS and our own user is always online through THIS device, so the
+// wait is a PUSH, never a poll: the gateway tells this socket when another device of the account
+// goes up (`presence.own.edge`) and answers who is up now on a watch (`presence.own.snapshot`).
+// Without push on the socket nothing is sent and the wait ends at the next start, said in the log.
+// ---------------------------------------------------------------------------------------------
+
+/** One waiter for "another device of ours came online", armed by {@link whenOwnDeviceComesOnline}. */
+interface OwnDeviceWaiter {
+  selfDeviceId: string;
+  fn: () => void;
+  /**
+   * Woken by an UP EDGE only, never by a snapshot: a waiter whose owner already acted on the devices
+   * the last snapshot showed (it re-asked and the roster still said offline) would otherwise be woken
+   * again by every resync snapshot, for ever. One wake per up-edge generation is what terminates it.
+   */
+  edgeOnly: boolean;
+}
+const ownDeviceWaiters = new Set<OwnDeviceWaiter>();
+
+/** Asks the gateway which of our other devices are online, and to tell us when one comes up. */
+async function sendOwnWatch(): Promise<void> {
+  const port = pushPort;
+  if (!port || ownDeviceWaiters.size === 0) return;
+  try {
+    if (!(await port.send(JSON.stringify({ type: 'presence.own.watch' })))) {
+      detachPresencePush('the socket would not carry the own-device watch');
+    }
+  } catch (err) {
+    detachPresencePush(`the own-device watch was not sent: ${String(err)}`);
+  }
+}
+
+/**
+ * Calls `fn` ONCE when another device of this account (anything but `selfDeviceId`) is online, then
+ * detaches. Returns a cancel function. A device already online at registration fires it (the
+ * gateway's snapshot answers the watch), so a device that came up between the caller's roster read
+ * and this call is never missed.
+ *
+ * NO POLL: with no push socket nothing is sent, the waiter is kept and the watch goes out when a
+ * socket attaches; if none ever does, the row waits for the next start, as before.
+ *
+ * `edgeOnly` (a re-park after a wake that changed nothing) ignores snapshots: only a NEW up edge
+ * wakes it, so wake, re-ask, re-park is bounded by the devices' own comings and goings.
+ */
+export function whenOwnDeviceComesOnline(
+  selfDeviceId: string,
+  fn: () => void,
+  opts: { edgeOnly?: boolean } = {}
+): () => void {
+  const waiter: OwnDeviceWaiter = { selfDeviceId, fn, edgeOnly: opts.edgeOnly === true };
+  ownDeviceWaiters.add(waiter);
+  if (pushPort) {
+    Log.d('presence', 'waiting for our other device over the push socket');
+    void sendOwnWatch();
+  } else {
+    Log.d(
+      'presence',
+      'waiting for our other device - no push socket yet, the watch goes out on attach'
+    );
+  }
+  return () => {
+    ownDeviceWaiters.delete(waiter);
+  };
+}
+
+/** Fires every waiter whose own device is not the one named, once each (`null`: a snapshot). */
+function fireOwnDeviceWaiters(deviceId: string | null): void {
+  for (const waiter of Array.from(ownDeviceWaiters)) {
+    if (deviceId !== null && deviceId === waiter.selfDeviceId) continue;
+    if (deviceId === null && waiter.edgeOnly) continue;
+    ownDeviceWaiters.delete(waiter);
+    try {
+      waiter.fn();
+    } catch (err) {
+      console.warn('Own-device waiter threw', err);
+    }
+  }
+}
+
+/** A `presence.own.snapshot`: the other devices of the account online now (the gateway excludes ours). */
+function applyOwnDeviceSnapshot(snapshot: { ok: boolean; devices: string[] }): void {
+  if (!snapshot.ok) {
+    Log.d('presence', 'the gateway could not answer the own-device watch - waiting for an edge');
+    return;
+  }
+  const others = snapshot.devices;
+  if (others.length > 0) {
+    console.info(`[presence] ${others.length} other device(s) of ours online - waking the waiters`);
+    fireOwnDeviceWaiters(null);
+  }
+}
+
+/** A `presence.own.edge`: one device of the account went up or down. Only an UP edge wakes a waiter. */
+function applyOwnDeviceEdge(deviceId: string, online: boolean): void {
+  if (!online) return;
+  console.info('[presence] one of our other devices came online - waking the waiters');
+  fireOwnDeviceWaiters(deviceId);
+}
+
 /** Isolated per listener: one throwing subscriber must not swallow the notification for the rest. */
 function notifyCameOnline(userIds: string[]): void {
   for (const fn of cameOnlineListeners) {
@@ -457,6 +562,7 @@ export function resetPresenceForTests(): void {
   peerIdsToPoll.clear();
   watchHolds.clear();
   cameOnlineListeners.clear();
+  ownDeviceWaiters.clear();
   inFlight = null;
   pushPort = null;
   pushProven = false;
@@ -478,4 +584,6 @@ registerPresenceSink({
   detach: detachPresencePush,
   applySnapshot: applyPresenceSnapshot,
   applyEdge: applyPresenceEdge,
+  applyOwnSnapshot: applyOwnDeviceSnapshot,
+  applyOwnEdge: applyOwnDeviceEdge,
 });

@@ -279,7 +279,8 @@
           ? m.alumni_duplicates_alumni_email({ email: a.email })
           : m.alumni_duplicates_email({ email: a.email })
         : m.alumni_duplicates_no_email()}
-      - {a.lastLogin
+      -
+      {a.lastLogin
         ? m.alumni_duplicates_last_login({ date: day(a.lastLogin) })
         : m.alumni_duplicates_never_logged_in()}
     </p>

@@ -266,12 +266,17 @@
         ][f.kind]});animation-duration:{f.duration}s;animation-delay:{f.delay}s"
         fill="currentColor"
       >
-        {#if f.kind === 0}<polygon points="12,3 22,20 2,20" />
-        {:else if f.kind === 1}<polygon points="12,2 22,12 12,22 2,12" />
-        {:else if f.kind === 2}<circle cx="12" cy="12" r="9.5" />
-        {:else}<polygon
+        {#if f.kind === 0}
+          <polygon points="12,3 22,20 2,20" />
+        {:else if f.kind === 1}
+          <polygon points="12,2 22,12 12,22 2,12" />
+        {:else if f.kind === 2}
+          <circle cx="12" cy="12" r="9.5" />
+        {:else}
+          <polygon
             points="12,2 14.9,8.6 22,9.3 16.6,14 18.2,21 12,17.3 5.8,21 7.4,14 2,9.3 9.1,8.6"
-          />{/if}
+          />
+        {/if}
       </svg>
     {/each}
   </div>
@@ -405,7 +410,8 @@
             <div class="typedl">
               {#each typedList as t, i (t.text)}
                 <span class:good={t.correct} style="animation-delay:{i * 0.08}s">
-                  {#if onHideText}<Button
+                  {#if onHideText}
+                    <Button
                       variant="bare"
                       class="pv-text-hide"
                       title={m.canaquiz_game_hide_text()}
@@ -415,7 +421,10 @@
                       }}
                     >
                       {t.text} · {t.count}
-                    </Button>{:else}{t.text} · {t.count}{/if}
+                    </Button>
+                  {:else}
+                    {t.text} · {t.count}
+                  {/if}
                 </span>
               {/each}
             </div>
@@ -432,7 +441,8 @@
             <div class="typedl openl">
               {#each typedList as t, i (t.text)}
                 <span style="animation-delay:{i * 0.08}s">
-                  {#if onHideText}<Button
+                  {#if onHideText}
+                    <Button
                       variant="bare"
                       class="pv-text-hide"
                       title={m.canaquiz_game_hide_text()}
@@ -442,7 +452,10 @@
                       }}
                     >
                       {t.text}
-                    </Button>{:else}{t.text}{/if}
+                    </Button>
+                  {:else}
+                    {t.text}
+                  {/if}
                 </span>
               {/each}
             </div>
@@ -457,7 +470,8 @@
             <div class="typedl cloud">
               {#each cloudList as w, i (w.text)}
                 <span data-size={w.size} style="animation-delay:{i * 0.05}s;font-size:{w.size}cqw">
-                  {#if onHideText}<Button
+                  {#if onHideText}
+                    <Button
                       variant="bare"
                       class="pv-text-hide"
                       title={m.canaquiz_game_hide_text()}
@@ -467,7 +481,10 @@
                       }}
                     >
                       {w.text}
-                    </Button>{:else}{w.text}{/if}
+                    </Button>
+                  {:else}
+                    {w.text}
+                  {/if}
                 </span>
               {/each}
             </div>
@@ -596,10 +613,9 @@
               <span>{choice}</span>
               {#if rev}
                 <span class="nb">
-                  {#if question?.kind !== 'poll' && correctSet.has(i)}<Check
-                      size={22}
-                      strokeWidth={3}
-                    />{/if}
+                  {#if question?.kind !== 'poll' && correctSet.has(i)}
+                    <Check size={22} strokeWidth={3} />
+                  {/if}
                   {counts?.[i] ?? 0}
                 </span>
               {/if}
@@ -662,9 +678,11 @@
             />
             <span>{nameOf(p)}</span>
             {#if stage >= 2 && upBy(p) > 0}<span class="up">▲ {upBy(p)}</span>{/if}
-            {#if p.streak >= 2}<span class="up">
+            {#if p.streak >= 2}
+              <span class="up">
                 {m.canaquiz_game_row_streak({ n: p.streak })}
-              </span>{/if}
+              </span>
+            {/if}
             <span class="gain" style="animation-delay:{0.3 + slot * 0.12}s">+{p.gain ?? 0}</span>
             {#if stage >= 2 && slot > 0}
               <span class="up">

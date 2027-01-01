@@ -2,6 +2,7 @@
    Keep in sync with fr.lproj/Localizable.strings and with canari_NSE/*.lproj, which is a separate
    bundle and therefore a separate copy. See the French file for why. */
 "notif.reaction.body" = "reacted %@ to your message";
+"notif.reaction.body.plain" = "reacted to your message";
 "notif.message.from" = "New message from %@";
 "notif.message.new" = "New message";
 "notif.group.unnamed" = "Group conversation";

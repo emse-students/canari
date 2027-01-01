@@ -1,4 +1,4 @@
-## P3 - drop `platform_config.call_answer_unlock_mode` and `checkpoint_skip_mode` and their CHECKs
+## P3 - Delete two unused database columns (call answer and checkpoint switches) in a held migration
 
 target: 1.12.7
 

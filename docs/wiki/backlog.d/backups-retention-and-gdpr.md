@@ -1,4 +1,4 @@
-## P2 - Backups, erasure and the GDPR register
+## P2 - Backups and data protection: schedule the restore test, finish backups of the other services, and the open privacy-register items
 
 target: 1.12.6
 
@@ -8,9 +8,11 @@ Each service grew its own backup, so the guarantees differ. One design for all, 
 
 - **Schedule the restore test**: install the line of `infrastructure/backup/restore-test.crontab.example` in the production account's crontab (a host action; built and tested 2026-12-27); until then the report prints a NOTICE that it never ran.
 - **Where**: on campus only. No third-party cloud. Immich photos are NOT added (the mirror suffices).
-- **Archive encryption for the other services**: built for Le Cercle (!59) and Sky (#241), pending their merge and deploy, with Canari's public key; the NAS dumps are not encrypted at rest by this design yet. Backup passwords stay on the servers for now (owner, 2026-12-03).
+- **Archive encryption for the other services**: built for Sky (#241, MERGED 2026-12-31; its repository variable `BACKUP_GPG_RECIPIENT_PUB` is set, a Sky release needs the owner's yes or his autonomy grant) and Le Cercle (!59, green; merging to its `main` DEPLOYS production, so it waits for the owner's yes), with Canari's public key; the NAS dumps are not encrypted at rest by this design yet. Backup passwords stay on the servers for now (owner, 2026-12-03).
 - **The restore test for the other services**: built for Le Cercle (!59) and Sky (#241), pending deploy; schedule them on the host (crontab lines) and set `SKY_BACKUP_DIR` on the production crontab for the report to read Sky's.
 - **One unified report**: `backup-report.sh` still reads nothing of Sky's archive and its NAS copy, nor the NAS dumps (it needs Sky's schedule and NAS path as env vars on the cron line, and a route to the NAS jobs). Blocked on those host values.
+
+**Next PR (Canari, after Sky's release):** `backup-report.sh` reads `sky-restore-test.result` and the `.gpg` on the NAS, and the wiki map rows say "encrypted, restore test built (Sky #241)". Le Cercle's host steps after its deploy: the public key present for the crontab account, the `infrastructure/backup/` directory refreshed, the restore-test cron line at 04:45, one decrypt drill. Lead decisions 2026-12-31 (reversible): Sky and Le Cercle reuse Canari's key (one holder); the Sky/NAS half of the report waits for host values passed as environment variables on the cron line (no host in the repository).
 
 Host names and routes stay in the private operations notes; none belongs here.
 

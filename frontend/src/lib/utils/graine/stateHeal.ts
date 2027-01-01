@@ -331,11 +331,12 @@ async function healOnce(workspaceId: string, deps: StateHealDeps): Promise<State
       outcome === 'not-leader' ||
       outcome === 'writer-off' ||
       outcome === 'key-group-unavailable' ||
-      outcome === 'retry-later'
+      outcome === 'retry-later' ||
+      outcome === 'earlier-unended'
     ) {
       // None of these changes on the next scope: stop, and the next listing of the community retries.
       console.warn(`[STATE_HEAL] stopped at ${label}: ${outcome}`);
-      report.stoppedBecause = outcome;
+      report.stoppedBecause = outcome === 'earlier-unended' ? 'retry-later' : outcome;
       report.skipped = missing.length - report.sealed;
       return report;
     } else {

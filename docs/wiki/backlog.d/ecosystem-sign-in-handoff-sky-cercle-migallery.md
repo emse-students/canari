@@ -1,8 +1,8 @@
-## P2 - Ecosystem sign-in handoff to Sky, Le Cercle and MiGallery
+## P2 - One-tap sign-in to Sky, Le Cercle and MiGallery: production readings and the MiGallery notice switch
 
 target: 1.12.6
 
-Nothing is left to BUILD. The handoff is built and its flags are ON for MiGallery, Sky and Le Cercle
+Nothing is left to BUILD (the stale sentences about N2 and MiGallery's `/cgu` are gone: merged, MiGallery #548, #549, #555). The handoff is built and its flags are ON for MiGallery, Sky and Le Cercle
 (`libs/contracts/ecosystem-sites.json`; mechanism in [sessions](../sessions.md#the-sign-in-handoff-to-the-miconnect-sites-2026-11-08)).
 MiGallery's half of the notices (N2, its `/cgu` and the ledger) is merged (MiGallery #548, #549, #555); its contract is
 [canari-notices](https://github.com/emse-students/MiGallery/blob/main/docs/wiki/canari-notices.md) and Canari's side is

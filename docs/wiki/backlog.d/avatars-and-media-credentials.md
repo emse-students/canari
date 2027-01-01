@@ -1,4 +1,4 @@
-## P2 - Avatars: signed URLs and one MiGallery key per purpose
+## P2 - Avatars: refuse unsigned avatar requests once old apps are gone, and give each MiGallery use its own key
 
 target: 1.12.6
 

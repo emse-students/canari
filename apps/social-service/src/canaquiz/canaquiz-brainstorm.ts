@@ -208,3 +208,19 @@ export function brainstormReveal(
     })),
   };
 }
+
+/**
+ * Whether a host's "next" was tapped on a screen the game has already left. `from` is the status the
+ * screen showed; `phase` is the brainstorm step it showed, sent by newer clients only. With no `phase`
+ * (an older client) only the status is compared, as before; with one, a step that moved on (a timer
+ * closed the collect step, say) makes the tap stale, so it can never skip the step nobody looked at.
+ */
+export function hostViewIsStale(
+  from: string,
+  phase: string | undefined,
+  status: string,
+  gamePhase: string | null
+): boolean {
+  if (from !== status) return true;
+  return phase !== undefined && phase !== (gamePhase ?? '');
+}

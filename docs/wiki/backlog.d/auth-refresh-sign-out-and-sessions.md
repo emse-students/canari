@@ -1,8 +1,6 @@
-## P2 - Auth: credential-less refresh, sign-out, rotation and the sign-in return path
+## P2 - Sign-in and sessions: two unexplained refresh failures, the mobile sign-in return link, and a socket ticket timing
 
 target: 1.12.6
-
-_Consolidated by chantier (owner decision, 14 December 2026): each section below is a former entry of this area, its substance unchanged. Readings that carry the `Reading owed - ` title stay separate entries._
 
 ### P2 - Two KILL-2 cases the 60 s rotation floor does not cover, unexplained (2026-10-25)
 

@@ -1,8 +1,6 @@
-## P2 - Alumni: merge across the sites, duplicate notices and directory
+## P2 - Alumni account merges: the production secret, two old merges to repair, and the phone readings
 
 target: 1.12.6
-
-_Consolidated by chantier (owner decision, 14 December 2026). What remains is production readings by the lead, work in the other repositories, and three Canari items that each wait on a fact this repository does not hold. The design and as-built are in [profiles-and-access](../alumni-merge.md). Swept 2026-12-24: the "vous" register of `auth_*` and `guide_*` was already converted and is held by `frenchVoice.test.ts`; the pre-tick of the student box is built (`20-enrollment.yaml`, asserted by `test-enrollment-flow.py`)._
 
 ### The Alumni duplicate admin notice, owed on both phones (a reading for 1.8.3; owner, 2026-11-26)
 
@@ -51,4 +49,4 @@ What the first-connection pass ([texts](../infrastructure/miconnect-sign-in-path
 
 ### P2 - Read the `alumni_merge_done` push on the Mi 9T (the iOS reading is deferred)
 
-Built with its native keys on both platforms (compiled only by the store builds). Lead reading, on the next alpha installed on the Mi 9T, a test account that is the TARGET of a merge row closed on dev (a reversible dev write): ONE push "Comptes rattachés" (no name) rings; its tap opens `/notifications`, where the "alumni merge done" row sits; a build below `1.12.4` gets no push (the floor). **iOS**: deferred to the next alpha once the bench iPhone is back (owner's standing rule: Android suffices); the NSE and `canari_push.mm` mappings are read on a device then. Delete this entry once the Android leg is read (and open an iOS-only line if the iPhone leg is still owed).
+Built with its native keys on both platforms (compiled only by the store builds). Lead reading, on the next alpha installed on the Mi 9T, a test account that is the TARGET of a merge row closed on dev (a reversible dev write): ONE push "Comptes rattachés" (no name) rings; its tap opens `/notifications`, where the "alumni merge done" row sits; a build below `1.12.4` gets no push (the floor). **iOS**: taken on 2027-01-02, when the bench iPhone is plugged back in (owner, 2027-01-01); the NSE and `canari_push.mm` mappings are read on a device then. Delete this entry once the Android leg is read (and open an iOS-only line if the iPhone leg is still owed).

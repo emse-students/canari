@@ -1,8 +1,6 @@
-## P2 - Offline: owed writes, cached copies and cold start
+## P2 - Offline: things written with no network (leave notice, presence), and cached copies
 
 target: 1.12.6
-
-_Consolidated by chantier (owner decision, 14 December 2026): each section below is a former entry of this area, its substance unchanged. Readings that carry the `Reading owed - ` title stay separate entries._
 
 ### P3 - A leave made while the link is down loses its `memberLeft` notice for good (RM-8, 2026-10-25)
 
@@ -16,20 +14,14 @@ roster change and the leaver's leaf goes at their next connection (`strayLeaves.
 the owed exit carries the notice and its replay sends it before the server step, or the exit
 replay produces the notice. RM-8 names the line as expected, in that row only, until then. The
 online cousin of this is the GRP-6 entry below (a 403 race), whose fix is ordering.
-Re-read 2026-11-11: still real - `pendingGroupExits.ts` carries no notice. Re-read again 2026-12-11. **Not built in 1.12.6, and why:** the notice is an MLS application frame, so carrying it means encrypting it BEFORE the local state is dropped and sending that ciphertext later into an epoch the others may have left (or committing the leaver's state to keep it); that is an MLS design change for the deep review, not an offline-queue edit.
+Re-read 2026-11-11: still real - `pendingGroupExits.ts` carries no notice. Re-read again 2026-12-11. **Lead decision 2027-01-01 (reversible): the design goes to a deep review first (the notice encrypted at leave time and stored in the pending exit), target 1.12.7.** **Not built in 1.12.6, and why:** the notice is an MLS application frame, so carrying it means encrypting it BEFORE the local state is dropped and sending that ciphertext later into an epoch the others may have left (or committing the leaver's state to keep it); that is an MLS design change for the deep review, not an offline-queue edit.
 
 ### P3 - what the offline cold start fix still leaves open (Mi 9T, `v1.2.9-alpha.1`, 2026-10-15; re-read 2026-11-11)
 
 Item (c) of
 [offline-and-weak-network section 15](../frontend/offline-and-weak-network.md#15-an-offline-cold-start-sends-nothing-it-knows-will-fail-2026-10-15)
-is still true on `main` ((b) and (d) shipped in 1.12.6, WP-HOLD-NOTHING in #2027; its bench reading is a row of
-[the readings owed](../plan.md#readings-owed)). It needs a per-device presence feed the server exposes only through the member listing (`?presence=1`), which only the repair's own passes request: a waiter driven by those refreshes would fire on no event of its own, so it is not built. Question for the owner: a per-device presence signal needs either a poll of the roster (a timer, against the rule that idempotence never comes from a clock) or a server push of `onlineDevices` changes on the socket. Recommended: the socket push, one frame per device up or down for the account's own devices only.
-
-- **(c) Nothing re-asks our OWN other devices when one comes online.** `repair.ts` files the history
-  as unanswerable for the epoch when only our own devices hold the group and none is online.
-  `whenAnyComesOnline` watches USERS, and our own user is always online, so it would fire at once.
-  The fix is a per-device presence waiter; the roster already carries `onlineDevices`. Until then the
-  next start re-reads presence.
+had (b) and (d) shipped in 1.12.6 and WP-HOLD-NOTHING in #2027 (its bench reading is a row of
+[the readings owed](../plan.md#readings-owed)). Item (c) is built (2027-01-01, a socket push of the account's own devices' edges: [presence](../services/chat-gateway-presence.md#our-own-other-devices-decision-2027-01-01-taken-by-the-lead-during-the-owners-absence)); **owed**, on a pre-release: with the Mi 9T's other device (a web tab) closed, a missing seed minted there logs `waiting for it to come online`, and opening the tab logs `our other device came online - asking again`.
 
 Reading owed (prose, on the first alpha holding it): on the Mi 9T in airplane mode, (1) follow an association and kill the app, (2) open the bell and read its rows, (3) switch two notification categories off in the settings; reconnect each time and see the server hold the follow, the read rows (badge gone on the web too) and the latest set of categories, with "Tes choix seront enregistrés dès que la connexion revient" shown while owed.
 

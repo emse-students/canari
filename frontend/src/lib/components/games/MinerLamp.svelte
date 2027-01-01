@@ -24,7 +24,13 @@
   class="shrink-0 {className}"
   data-lit={lit}
 >
-  <circle style="stroke: var(--color-pic-iron)" cx="20" cy="5" r="3" fill="none" stroke-width="1.8"
+  <circle
+    style="stroke: var(--color-pic-iron)"
+    cx="20"
+    cy="5"
+    r="3"
+    fill="none"
+    stroke-width="1.8"
   ></circle>
   <ellipse style="fill: var(--color-pic-metal-dark)" cx="20" cy="10" rx="11" ry="2.5"></ellipse>
   <polygon style="fill: var(--color-pic-metal)" points="11,10 29,10 30,32 10,32"></polygon>

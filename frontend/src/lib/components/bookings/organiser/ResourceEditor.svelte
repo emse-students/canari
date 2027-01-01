@@ -227,9 +227,11 @@
   </div>
 
   <div
-    class={hidden
-      ? 'border-cn-border bg-cn-surface order-first rounded-2xl border p-3 sm:p-4'
-      : 'border-cn-border/60 border-t pt-4'}
+    class={
+      hidden
+        ? 'border-cn-border bg-cn-surface order-first rounded-2xl border p-3 sm:p-4'
+        : 'border-cn-border/60 border-t pt-4'
+    }
   >
     <AvailabilityEditor
       {spaceId}

@@ -1,8 +1,8 @@
-## P2 - Slow and weak links: local-first, uploads, captive portals and streaming
+## P2 - Slow connections: open the app from local data first, upload resilience, captive portals
 
 target: 1.12.6
 
-_Consolidated by chantier (owner decision, 14 December 2026): each section below is a former entry of this area. Readings that carry the `Reading owed - ` title stay separate entries._
+_2027-01-01 (deep review): the WP-W3 `localReady` design is approved with changes and is not buildable until the design page names every exit of the phase ([decisions](../decisions/2027-01-01/the-leads-decisions-of-2027-01-01.md))._
 
 ### P2 - sending several photos or videos is slow on a bad network, and the send stops when the app goes to the background
 

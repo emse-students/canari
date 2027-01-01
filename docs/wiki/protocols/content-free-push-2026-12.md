@@ -64,6 +64,10 @@ Two readers of the retired `push_mode` are gone (WP-W7, first half):
 
 **What is NOT built, and why:** `GET /api/version` still publishes `push.mode` as the constant `wake`, because a build before `1.12.4` renders its privacy page from it; the constant goes when the estate's `minClientVersion` is at or above `1.12.4` (a configuration the lead turns, not code). Dropping `push_token."wakeCapable"` is its own migration (chat-delivery 245, [legacy-compatibility](../legacy-compatibility.md)). The call rings and the welcome request stay ids-only (N2), and the welcome request still goes ids-only to a token below version 2 (it carries no name).
 
+## The server no longer reads a reaction's emoji (2026-12-30)
+
+Moved to [reaction-notice-2026-12](reaction-notice-2026-12.md) (page budget): the emoji stays in the sealed frame, a clear `notifyUserId` hint names the author to wake, `queued_message.reactionNotice` (migration 248) carries it to the fetch, wake version 3 is the capability, and an older device keeps the emoji-less `notify-reaction`.
+
 ## 16. An envelope always carries a `type` (2026-12-31)
 
 An owner log showed `[PUSH_WAKE] fetch FAILED ... stage=push-without-type`: the server answered `200 push` for an envelope whose data map had no `type`, and the phone (`WakeAnswer.classify`) refuses it, correctly: a type outside `ENVELOPE_TYPES` would fall through `routePush` into the MLS decrypt ladder. The side that was wrong is the sender. Two social-service pushes named none: the neutral referent activity (`quietActivityContent`) and the MiGallery new-photos notice, both content-keyed (`contentKey`) and both composed by the device's `social` branch. `PushService.notifyContentOutcome` now writes `type: 'social'` first (`PUSH_CONTENT_DEFAULT_TYPE`), so a caller's own `type` (`form_reminder`) still wins and no future content sender can forget it. The client stays strict: a typeless frame is an accusation, not a shape to accept.

@@ -836,9 +836,9 @@
       pollActive={includePoll}
       onTogglePoll={() => (includePoll = !includePoll)}
       formActive={includeForm}
-      onToggleForm={post.anonymous && !post.attachedFormId
-        ? undefined
-        : () => (includeForm = !includeForm)}
+      onToggleForm={
+        post.anonymous && !post.attachedFormId ? undefined : () => (includeForm = !includeForm)
+      }
       bind:scheduledAt
     >
       {#snippet action()}
@@ -852,9 +852,11 @@
         <Button
           type="button"
           class="shrink-0"
-          disabled={saving ||
+          disabled={
+            saving ||
             reachPending ||
-            (!markdown.trim() && (reel || (existingMedia.length === 0 && newFiles.length === 0)))}
+            (!markdown.trim() && (reel || (existingMedia.length === 0 && newFiles.length === 0)))
+          }
           loading={saving}
           onclick={submitEdit}
         >

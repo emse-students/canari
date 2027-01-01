@@ -152,3 +152,45 @@ describe('slice E2c - the salon names the native push title is composed from', (
     );
   });
 });
+
+describe('ChatBackgroundService - the nickname record signal (N4 preparation)', () => {
+  it('a written NICKNAME record re-reads the nicknames, coalesced, and never the names', () => {
+    const written = handlerOf('onStateRecordWritten', 900);
+    // MUTATION: dropping the branch sends a nickname event to the names' re-read.
+    expect(written).toMatch(
+      /if \(event\.kind === 'nickname'\) \{[^}]*void refreshMemberNickname\(\s*event\.workspaceId,\s*event\.memberId/
+    );
+  });
+});
+
+describe('a community leaving the device ends its nickname machinery (N4 preparation)', () => {
+  it('forgetWorkspaceRepairState forgets the roster, the wanted re-seals and the list read state', () => {
+    const repair = read('src/lib/utils/graine/repair.ts');
+    const at = repair.indexOf('export function forgetWorkspaceRepairState(');
+    // The WHOLE function: up to its closing brace at column 0.
+    const body = repair.slice(at, repair.indexOf('\n}\n', at));
+    // MUTATION: dropping a call leaves a left community's roster or in-flight list read alive.
+    for (const call of [
+      'forgetOpenedNicknames(workspaceId)',
+      'forgetCommunityRoster(workspaceId)',
+      'forgetWantedNicknamesOf(workspaceId)',
+      'forgetNicknameListState(workspaceId)',
+    ]) {
+      expect(body).toContain(call);
+    }
+  });
+});
+
+describe('sign-out ends the nickname machinery of the account (N4 preparation)', () => {
+  it('clearUserLocally resets the wanted re-seals, the records, the rosters and the list read state', () => {
+    const user = read('src/lib/stores/user.ts');
+    for (const call of [
+      'resetWantedNicknames();',
+      'resetOpenedNicknames();',
+      'resetCommunityRoster();',
+      'resetNicknameListState();',
+    ]) {
+      expect(user).toContain(call);
+    }
+  });
+});

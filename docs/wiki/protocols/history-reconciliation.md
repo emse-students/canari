@@ -1565,6 +1565,37 @@ Two of these are corrections, not restatements of today's behaviour - see
 which is exactly what the floor is for: pruning below it is invisible to the merge, and pruning above
 it is forbidden.
 
+### A restored notice is verified from its signed frame and redrawn locally (2027-01-01, taken by the lead during the owner's absence)
+
+A notice row (sender `system`: member added/removed/left, rename, picture, history grant) has no author of
+its own, so every one used to be restored MARKED `restoredUnverified`. Now the live handler keeps the
+frame's own author proof on the row it writes (`writeNotice` passes `authorship`), a bundle relays it, and
+`vetRestoredNotice` (`restoredAuthorship.ts`) checks it: the SIGNER is the actor, the signed id must be the
+row's, the event must be one that draws a notice, and the sentence is REDRAWN from the signed event
+(`visibleNoticeContentKnown`, ids kept in the row so the renderer names them live) - the relayer's text is
+never read. The redraw reuses the live acceptance predicates at frame level (a departure only from its
+leaver, a rename and a photo through `readRenameFrame` / `readGroupImageFrame`, a grant through
+`parseHistoryGrant`): a signed frame every device refused live is unprovable. The halves that need the
+held conversation (a rename that would not change the name, a photo older than the one held) run where the
+event is APPLIED, not at vetting.
+
+**THE RULE (deep review, 2027-01-01): an unprovable notice NEVER shows the relayer's prose unmarked.** A
+relayer chooses whether to send a proof, so "no proof" cannot be a way to be believed: a notice with no
+proof (an older sender, the acting device's own row, which MLS never hands back), one this device cannot
+check, or one whose valid signature does not match the row (another id, an event that draws no notice) is
+kept and MARKED `restoredUnverified`, exactly as before notices carried a proof. Only a signature that
+does not hold is refused as forged. The proof stays ONLY on a notice the frame itself can vouch for
+(`isRedrawableNoticeEvent` and the row id equal to the frame's): a channel invitation card (derived id),
+a `groupNamed` notice and a `groupDeleted` notice carry none, so an honest relay of them reads as
+unverified, never as a forgery. **The mark is DRAWN on every branch** (deep review, round 3): a system sentence,
+an invitation card and a user-sender row whose content is a system envelope all show the same marker and
+string as an ordinary bubble (`MessageBubble.svelte`'s `unverifiedMark`, fed by `ChatMessageGroups`); an
+unverified card never names an inviter (the Join action stays, the server authorizes it). A grant is checked
+against the SIGNING device, as live. Not built: the acting device's own row carries no proof
+(`sendFrameFromThisTab` returns none), so only a member's copy proves. Tests:
+`restoredAuthorship.test.ts` (the three attacks: a forged system row, a real notice stripped of its proof
+and rewritten, a forged message relabelled as system), `systemMessageHandler.noticeTime.test.ts`.
+
 ### Restored history carries its author's signature (2026-10-22)
 
 A `history_bundle` is written by whichever member answered, and until this change every field in it

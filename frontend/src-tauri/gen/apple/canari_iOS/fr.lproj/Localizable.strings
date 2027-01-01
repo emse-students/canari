@@ -10,6 +10,7 @@
 
    The Android twin is app/src/main/res/values/strings.xml. */
 "notif.reaction.body" = "a réagi %@ à ton message";
+"notif.reaction.body.plain" = "a réagi à ton message";
 "notif.message.from" = "Nouveau message de %@";
 "notif.message.new" = "Nouveau message";
 "notif.group.unnamed" = "Conversation de groupe";
