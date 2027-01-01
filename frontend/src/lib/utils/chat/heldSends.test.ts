@@ -30,7 +30,7 @@ describe('the held-send queue', () => {
     ]) {
       q.hold(held(what, { target, run: (t) => void ran.push(`${what}>${t}`) }));
     }
-    const { sent } = await q.release();
+    const { sent } = await q.release().done;
     expect(ran).toEqual(['a>g1', 'b>g2', 'c>g1']);
     expect(sent.map((h) => h.what)).toEqual(['a', 'b', 'c']);
     expect(q.size).toBe(0);
@@ -43,7 +43,7 @@ describe('the held-send queue', () => {
     const sizes: number[] = [];
     q.hold(held('a', { run: () => first.closed }));
     q.hold(held('b', { target: 'g2', run: () => void ran.push('b') }));
-    const released = q.release({ onSettled: () => sizes.push(q.size) });
+    const released = q.release({ onSettled: () => sizes.push(q.size) }).done;
     await Promise.resolve();
     await Promise.resolve();
     expect(ran, 'b overtook a').toEqual([]);
@@ -67,12 +67,15 @@ describe('the held-send queue', () => {
     await Promise.resolve();
     await Promise.resolve();
     expect(ran, 'the second release overlapped the first').toEqual(['a']);
+    // Only the first call started it: a joiner must not report the result a second time.
+    expect([one.started, two.started]).toEqual([true, false]);
+    expect(two.done).toBe(one.done);
     first.open();
-    await Promise.all([one, two]);
+    await one.done;
     expect(ran).toEqual(['a', 'b']);
     // The next hold gets a release of its own.
     q.hold(held('c', { run: () => void ran.push('c') }));
-    await q.release();
+    await q.release().done;
     expect(ran).toEqual(['a', 'b', 'c']);
   });
 
@@ -88,7 +91,7 @@ describe('the held-send queue', () => {
       })
     );
     q.hold(held('good', { run: () => void ran.push('good') }));
-    await q.release({ onError: (h) => errors.push(h.what) });
+    await q.release({ onError: (h) => errors.push(h.what) }).done;
     expect(errors).toEqual(['bad']);
     expect(ran).toEqual(['good']);
   });
@@ -99,7 +102,7 @@ describe('the held-send queue', () => {
     const ran: string[] = [];
     q.hold(held('a', { run: (_t, keep) => keep?.(done.closed) }));
     q.hold(held('b', { run: () => void ran.push('b') }));
-    await q.release();
+    await q.release().done;
     expect(ran).toEqual(['b']);
     expect(q.size).toBe(1);
     done.open();
@@ -114,7 +117,7 @@ describe('the held-send queue', () => {
     const discard = (what: string) => () => void discarded.push(what);
     q.hold(held('running', { run: () => staging.closed, discard: discard('running') }));
     q.hold(held('behind', { run: () => void ran.push('behind'), discard: discard('behind') }));
-    const released = q.release();
+    const released = q.release().done;
     await Promise.resolve();
     await Promise.resolve();
     expect(q.drop().map((h) => h.what)).toEqual(['behind']);
@@ -138,7 +141,7 @@ describe('the held-send queue', () => {
       });
     q.hold(own('first', () => void (ran.push('first'), (signedIn = false))));
     q.hold(own('second', () => void ran.push('second')));
-    const { sent, expired } = await q.release();
+    const { sent, expired } = await q.release().done;
     expect(ran).toEqual(['first']);
     expect(sent.map((h) => h.what)).toEqual(['first']);
     expect(expired.map((h) => h.what)).toEqual(['second']);

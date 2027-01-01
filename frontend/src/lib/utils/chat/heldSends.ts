@@ -60,6 +60,14 @@ export interface HeldSendRelease {
   expired: HeldSend[];
 }
 
+/** One {@link HeldSendQueue.release} call. */
+export interface HeldSendReleaseCall {
+  /** True when this call started the release; false when it joined the one running. */
+  started: boolean;
+  /** The result of that release, the same for every call on it. */
+  done: Promise<HeldSendRelease>;
+}
+
 /** What a release tells its caller while it runs. */
 export interface HeldSendHooks {
   /** A hold's run threw; the rest still go. */
@@ -79,10 +87,11 @@ export interface HeldSendQueue {
   hold(send: HeldSend): void;
   /**
    * Runs the waiting sends in the order they were held, each into ITS OWN target, including those
-   * held meanwhile. A call made while one is running JOINS it (its hooks are the first caller's).
+   * held meanwhile. A call made while one is running JOINS it (its hooks are the first caller's),
+   * and says so: only the starting call may report the result, or it is reported once per call.
    * A failure of one is reported to `onError` and never stops the rest.
    */
-  release(hooks?: HeldSendHooks): Promise<HeldSendRelease>;
+  release(hooks?: HeldSendHooks): HeldSendReleaseCall;
   /**
    * Empties the queue and returns the sends NOT STARTED, discarded: they will never run. One already
    * running cannot be called back and is not reported as unsent.
@@ -149,8 +158,9 @@ export function createHeldSendQueue(): HeldSendQueue {
       queue.push({ send, started: false });
     },
     release(hooks = {}) {
-      running ??= drain(hooks);
-      return running;
+      if (running) return { started: false, done: running };
+      running = drain(hooks);
+      return { started: true, done: running };
     },
     drop() {
       const unstarted = queue.filter((e) => !e.started).map((e) => e.send);

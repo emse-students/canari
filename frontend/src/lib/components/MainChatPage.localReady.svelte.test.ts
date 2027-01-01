@@ -14,7 +14,7 @@ import {
 import { sidebarProbe, chatAreaProbe } from '../../test/sidebarProbe';
 import { useLoadBounds } from '../../test/loadBound';
 import { incomingShare } from '$lib/stores/incomingShare.svelte';
-import { toastStore } from '$lib/stores/toast.svelte';
+import { showToast, toastStore } from '$lib/stores/toast.svelte';
 import { m } from '$lib/paraglide/messages';
 import { MessageWrittenError } from '$lib/utils/chat/messageWrittenError';
 
@@ -335,6 +335,36 @@ describe('MainChatPage at localReady', () => {
     page.fakes.goLive();
     await page.settle();
     expect(callsOf('handleSendChat'), 'a hold ran under another session').toHaveLength(1);
+    expect(toastStore.current?.message).toBe(m.chat_send_held_not_sent({ count: 1 }));
+  });
+
+  // Each settle re-runs the release effect, and leaving the page asks again: both only JOIN.
+  it('a release joined while it runs reports its expired holds once', async () => {
+    await landingThenTap();
+    const resolvers: Array<() => void> = [];
+    fakeSend(() => new Promise<boolean>((r) => resolvers.push(() => r(true))));
+    await type('first');
+    await type('second');
+    await type('third');
+    page.fakes.goLive();
+    await page.settle();
+    const { appendLog } = await import('$lib/stores/globalChatSingleton.svelte');
+    vi.mocked(appendLog).mockClear();
+    const linesWith = (part: string) =>
+      vi.mocked(appendLog).mock.calls.filter(([line]) => String(line).includes(part));
+    const marker = showToast('marker', 'info')!;
+    // The first send is done, the second is running and the third waits: the effect joins here.
+    resolvers[0]();
+    await page.settle();
+    signOut.generation += 1;
+    page.destroyPage();
+    resolvers[1]();
+    await vi.waitFor(() => expect(linesWith('NOT sent')).toHaveLength(1));
+    await page.settle();
+    expect(linesWith('NOT sent')).toHaveLength(1);
+    expect(linesWith('session up - sending')).toEqual([]);
+    expect(linesWith('chat page left with')).toEqual([]);
+    expect(toastStore.current?.id, 'more than one toast').toBe(marker + 1);
     expect(toastStore.current?.message).toBe(m.chat_send_held_not_sent({ count: 1 }));
   });
 

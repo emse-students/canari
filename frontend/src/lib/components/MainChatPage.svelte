@@ -31,6 +31,7 @@
   import { restoreFailedDraft } from '$lib/utils/chat/draftRestore';
   import { holdRestoredText } from '$lib/utils/chat/editSession.svelte';
   import { createHeldSendQueue, type HeldSend } from '$lib/utils/chat/heldSends';
+  import { refuseLockedAttachment } from '$lib/utils/chat/lockedAttachmentRefusal';
   import { isAppActive, onAppActiveChange } from '$lib/utils/appForeground';
   import { isMobileTauriRuntime } from '$lib/utils/appVersion';
   import { createResumeReadGate } from '$lib/utils/chat/resumeOpening.svelte';
@@ -1495,21 +1496,26 @@
     );
   }
 
-  /** Releases the held texts (or joins the release running), and says what expired. */
-  function releaseHeld() {
-    void heldSends
-      .release({
-        onError: (h, e) =>
-          log(`[LANDING_PREVIEW] held send (${h.what}) threw on release: ${String(e)}`),
-        onSettled: () => (heldTargets = heldSends.targets()),
-      })
-      .then(({ expired }) =>
-        reportUnsent(
-          expired,
-          'the session that held them ended during the release',
-          m.chat_send_held_not_sent({ count: expired.length })
-        )
-      );
+  /**
+   * Releases the held texts. Only the call that STARTS the release writes `startLine` and reports
+   * what expired: a call joining a running one adds nothing, or each would report it again.
+   */
+  function releaseHeld(startLine: (count: number) => string) {
+    const count = heldSends.waiting;
+    const { started, done } = heldSends.release({
+      onError: (h, e) =>
+        log(`[LANDING_PREVIEW] held send (${h.what}) threw on release: ${String(e)}`),
+      onSettled: () => (heldTargets = heldSends.targets()),
+    });
+    if (!started) return;
+    log(startLine(count));
+    void done.then(({ expired }) =>
+      reportUnsent(
+        expired,
+        'the session that held them ended during the release',
+        m.chat_send_held_not_sent({ count: expired.length })
+      )
+    );
   }
 
   // The landing preview is kept while a send is held on it (`landingPreviewDiscard.ts`).
@@ -1525,10 +1531,10 @@
       if (up) {
         // Running already: the count falls as each hold settles.
         if (heldSends.waiting === 0) return;
-        log(
-          `[LANDING_PREVIEW] session up - sending ${heldSends.waiting} held send(s), each into its own conversation`
+        releaseHeld(
+          (count) =>
+            `[LANDING_PREVIEW] session up - sending ${count} held send(s), each into its own conversation`
         );
-        releaseHeld();
         return;
       }
       if (previewing) return;
@@ -1562,10 +1568,9 @@
       // With the session up nothing held is dropped: what has not started is released from here,
       // rather than assuming a release already owns it.
       if (heldSends.waiting > 0) {
-        log(
-          `[LANDING_PREVIEW] chat page left with ${heldSends.waiting} held send(s) - released now`
+        releaseHeld(
+          (count) => `[LANDING_PREVIEW] chat page left with ${count} held send(s) - released now`
         );
-        releaseHeld();
       }
       return;
     }
@@ -1739,9 +1744,7 @@
    */
   function refusedBeforeSession(what: string): boolean {
     if (session.isLoggedIn) return false;
-    console.warn(`[SEND] ${what} refused before the session is up: its control should be disabled`);
-    log(`[SEND] ${what} refused before the session is up`);
-    showToast(m.chat_attach_available_soon(), 'error');
+    refuseLockedAttachment(what, log);
     return true;
   }
 

@@ -76,6 +76,7 @@
   import { portal } from '$lib/actions/portal';
   import { Log } from '$lib/utils/Log';
   import { keyboardMediaTarget } from '$lib/utils/keyboardMedia';
+  import { refuseLockedAttachment } from '$lib/utils/chat/lockedAttachmentRefusal';
   import { publishComposerHeight } from '$lib/utils/chat/composerHeight';
   import type { PendingMediaFile } from '$lib/media';
   import type { VideoPreparationState } from '$lib/video/videoPreparationState.svelte';
@@ -274,8 +275,13 @@
    */
   let cameraOpen = $state(false);
 
-  /** Where a picked, dropped or pasted file goes: nowhere while attachments are disabled. */
-  const takeFiles = $derived(attachmentsLocked ? undefined : onFilesSelected);
+  /** A file offered while attachments are locked is refused and said, never ignored. */
+  function refuseFiles(files: File[]) {
+    refuseLockedAttachment(`${files.length} offered file(s)`, appendLog);
+  }
+
+  /** Where a picked, dropped or pasted file goes. */
+  const takeFiles = $derived(attachmentsLocked ? refuseFiles : onFilesSelected);
 
   /** A photo taken with the in-app camera: sent exactly like one picked from the library. */
   function onCameraCapture(file: File) {
@@ -936,7 +942,8 @@
     accept: (file) => {
       if (isEditing || !takeFiles) return false;
       takeFiles([file]);
-      return true;
+      // Locked: the refusal has its own toast, which the dispatcher must not replace.
+      return attachmentsLocked ? 'said' : true;
     },
   }}
 >

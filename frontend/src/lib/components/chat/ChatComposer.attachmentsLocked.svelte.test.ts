@@ -3,16 +3,28 @@
  * BEFORE `mlsReady` ONLY TEXT CAN BE SENT (it is held, `heldSends.ts`): the composer's attach and
  * voice controls are disabled, with a hint, and no picked file leaves the component.
  */
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 import ChatComposer from './ChatComposer.svelte';
+import { adoptTransitionAnimations } from '../../../test/adoptTransitionAnimations';
 import { m } from '$lib/paraglide/messages';
+import { dismissToast, toastStore } from '$lib/stores/toast.svelte';
+import { dispatchKeyboardMedia } from '$lib/utils/keyboardMedia';
+
+// The phone apps' "+" exists only on glass chrome; off, the composer is the website's.
+const env = vi.hoisted(() => ({ app: false }));
+vi.mock('$lib/mobile/glassChrome', () => ({ usesGlassChrome: () => env.app }));
 
 const mounted: (() => void)[] = [];
+const originalMatchMedia = window.matchMedia;
 
 afterEach(() => {
   while (mounted.length) mounted.pop()!();
   document.body.innerHTML = '';
+  if (toastStore.current) dismissToast(toastStore.current.id);
+  env.app = false;
+  window.matchMedia = originalMatchMedia;
+  vi.restoreAllMocks();
 });
 
 function mountComposer(attachmentsLocked: boolean) {
@@ -52,6 +64,92 @@ function pickInto(target: HTMLElement) {
   flushSync();
 }
 
+// The menu fades; happy-dom rejects a cancelled animation, see the helper.
+afterAll(adoptTransitionAnimations());
+
+const picture = new File([new Uint8Array([1])], 'p.png', { type: 'image/png' });
+
+/** A transfer shaped like the browser's, carrying one picture. */
+const transfer = () => ({
+  files: [picture],
+  items: [],
+  types: ['Files'],
+  getData: () => '',
+  dropEffect: 'none',
+});
+
+/** Dispatches a paste or a drop carrying a picture on `el`. */
+function carry(el: Element, type: 'paste' | 'drop') {
+  const event = new Event(type, { bubbles: true, cancelable: true });
+  Object.defineProperty(event, type === 'paste' ? 'clipboardData' : 'dataTransfer', {
+    value: transfer(),
+  });
+  el.dispatchEvent(event);
+  flushSync();
+}
+
+function expectRefused(onFilesSelected: ReturnType<typeof vi.fn>) {
+  expect(toastStore.current?.message).toBe(m.chat_attach_available_soon());
+  expect(onFilesSelected).not.toHaveBeenCalled();
+}
+
+const editorOf = (target: HTMLElement) =>
+  target.querySelector<HTMLElement>('[contenteditable="true"]')!;
+
+describe('a file offered to a locked composer', () => {
+  beforeEach(() => void vi.spyOn(console, 'warn').mockImplementation(() => {}));
+
+  it('pasted into the editor is refused and said', () => {
+    const { target, onFilesSelected } = mountComposer(true);
+    carry(editorOf(target), 'paste');
+    expectRefused(onFilesSelected);
+  });
+
+  it('dropped on the editor is refused and said', () => {
+    const { target, onFilesSelected } = mountComposer(true);
+    carry(editorOf(target), 'drop');
+    expectRefused(onFilesSelected);
+  });
+
+  it('dropped on the composer panel is refused and said', () => {
+    const { target, onFilesSelected } = mountComposer(true);
+    carry(target.querySelector('.chat-composer-panel')!, 'drop');
+    expectRefused(onFilesSelected);
+  });
+
+  it('finds no entry in the native "+" menu, and its inputs refuse what they are handed', () => {
+    env.app = true;
+    window.matchMedia = ((query: string) => ({
+      matches: true,
+      media: query,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    })) as unknown as typeof window.matchMedia;
+    const { target, onFilesSelected } = mountComposer(true);
+    const plus = target.querySelector<HTMLButtonElement>(
+      `button[aria-label="${m.chat_composer_add_label()}"]`
+    );
+    expect(plus, 'no native "+"').not.toBeNull();
+    plus!.click();
+    flushSync();
+    expect(document.querySelectorAll('[role="menuitem"]')).toHaveLength(0);
+    const input = target.querySelector<HTMLInputElement>('input[data-attach-source]')!;
+    Object.defineProperty(input, 'files', { value: [picture] });
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+    expectRefused(onFilesSelected);
+  });
+
+  it('committed by the keyboard is refused with the same words, not the keyboard ones', () => {
+    const { target, onFilesSelected } = mountComposer(true);
+    const outcome = dispatchKeyboardMedia(
+      { mime: 'image/gif', name: 'g.gif', data: btoa('x') },
+      editorOf(target)
+    );
+    expect(outcome).toBe('refused');
+    expectRefused(onFilesSelected);
+  });
+});
+
 describe('a composer whose attachments are locked', () => {
   it('disables attach, poll and voice, says why, and drops a picked file', () => {
     const { target, onFilesSelected } = mountComposer(true);
@@ -61,8 +159,9 @@ describe('a composer whose attachments are locked', () => {
     expect(target.querySelector('[data-attach-locked-hint]')?.textContent?.trim()).toBe(
       m.chat_attach_available_soon()
     );
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
     pickInto(target);
-    expect(onFilesSelected).not.toHaveBeenCalled();
+    expectRefused(onFilesSelected);
   });
 
   it('is an ordinary composer once unlocked', () => {
