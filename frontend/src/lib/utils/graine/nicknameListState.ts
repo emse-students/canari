@@ -16,7 +16,7 @@ const saidDiverges = new Set<string>();
 const ws = (workspaceId: string): string => workspaceId.toLowerCase();
 
 /** The key of a member's event mark (and of a divergence said). */
-export const markKey = (workspaceId: string, userId: string): string =>
+const markKey = (workspaceId: string, userId: string): string =>
   `${ws(workspaceId)}|${userId.trim().toLowerCase()}`;
 
 /** Bumps a member's mark: a live event touched them. */

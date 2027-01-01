@@ -183,13 +183,21 @@ maybe('the sealed nickname writer against PostgreSQL', () => {
   });
 
   it('a targeted list serves only the named member, and refuses a malformed member id', async () => {
-    await write('moderator', targetMember);
-    await write('moderator', otherMember);
-    expect((await writer.list(WS, 'other')).records).toHaveLength(2);
-    // MUTATION: ignoring the member filter serves both rows.
-    const one = await writer.list(WS, 'other', targetMember);
-    expect(one.records.map((r) => r.memberId)).toEqual([targetMember]);
-    await expect(writer.list(WS, 'other', 'not-a-uuid')).rejects.toMatchObject({ status: 400 });
+    // A member of its own, so no earlier or later test's counters are touched (the database is shared
+    // by the file's tests); the target already holds a current record from the first test.
+    const members = ds.getRepository(ChannelMember);
+    const fresh = (await members.save(members.create({ workspaceId: WS, userId: 'fresh' }))).id;
+    try {
+      await write('moderator', fresh);
+      expect((await writer.list(WS, 'other')).records.length).toBeGreaterThanOrEqual(2);
+      // MUTATION: ignoring the member filter serves every row.
+      const one = await writer.list(WS, 'other', fresh);
+      expect(one.records.map((r) => r.memberId)).toEqual([fresh]);
+      await expect(writer.list(WS, 'other', 'not-a-uuid')).rejects.toMatchObject({ status: 400 });
+      warned(1); // the refusal's own warn line
+    } finally {
+      await members.delete({ id: fresh });
+    }
   });
 
   it('keeps one current row per member, replacing it on a higher counter', async () => {

@@ -47,7 +47,7 @@ import type { CommunityRoster } from './communityRoster';
 import type { OpenedNickname, OpenedNicknames } from './openedNicknames';
 
 /** The permissions that grant moderation: the server's `MODERATION_GRANTING_PERMISSIONS`. */
-export const MODERATION_GRANTING_PERMISSIONS = [
+const MODERATION_GRANTING_PERMISSIONS = [
   'channel.moderate',
   'channel.manage',
   'workspace.manage',
