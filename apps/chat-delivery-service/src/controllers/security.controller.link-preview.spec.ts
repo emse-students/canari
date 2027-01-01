@@ -21,6 +21,7 @@ import { PinVerifier } from '../entities/pin-verifier.entity';
 import { RevokedDevice } from '../entities/revoked-device.entity';
 import { HeaderAuthGuard } from '../guards/header-auth.guard';
 import { MessagingService } from '../services/messaging.service';
+import { PinVerifierHasher } from '../utils/pin-verifier-hash';
 
 jest.mock('../utils/url-guard', () => {
   const actual = jest.requireActual('../utils/url-guard');
@@ -104,6 +105,7 @@ describe('SecurityController - getLinkPreview classifies what it could not do', 
         { provide: getRepositoryToken(PinVerifier), useValue: {} },
         { provide: getRepositoryToken(RevokedDevice), useValue: {} },
         { provide: MessagingService, useValue: {} },
+        { provide: PinVerifierHasher, useValue: {} },
       ],
     })
       .overrideGuard(ThrottlerGuard)

@@ -208,6 +208,7 @@ jobs:
           DEV_ANDROID_APP_LINK_SHA256: ${{ secrets.DEV_ANDROID_APP_LINK_SHA256 }}
           # A feature switch, a GitHub VARIABLE of this environment (var: row; unset = off), bare name in both estates.
           PUSH_DEVICE_COMPOSED_TITLES: ${{ vars.PUSH_DEVICE_COMPOSED_TITLES }}
+          PIN_VERIFIER_WRITE_HASHED: ${{ vars.PIN_VERIFIER_WRITE_HASHED }}
           DEV_ANDROID_UPLOAD_KEY_SHA256: ${{ secrets.DEV_ANDROID_UPLOAD_KEY_SHA256 }}
           DEV_SERVICE_ACCOUNT_USER_ID: ${{ secrets.DEV_SERVICE_ACCOUNT_USER_ID }}
           # Push, iOS half. Available on dev on purpose: what stops a test notification reaching a
@@ -222,6 +223,8 @@ jobs:
           DEV_LIVE_KEY_ENCRYPTION_SECRET: ${{ secrets.DEV_LIVE_KEY_ENCRYPTION_SECRET }}
           # Signs the viewer-bound avatar token. Dev's OWN value, so a dev token opens nothing in prod.
           DEV_AVATAR_TOKEN_SECRET: ${{ secrets.DEV_AVATAR_TOKEN_SECRET }}
+          # Keys the at-rest hash of every PIN verifier. Dev's OWN value.
+          DEV_PIN_VERIFIER_PEPPER: ${{ secrets.DEV_PIN_VERIFIER_PEPPER }}
           # Keys the digest of a member's school address. Dev's OWN value: production's digests,
           # copied with its rows, then match nothing here until each account signs in on dev.
           DEV_SCHOOL_MAIL_DIGEST_KEY: ${{ secrets.DEV_SCHOOL_MAIL_DIGEST_KEY }}

@@ -107,6 +107,7 @@ describe('throttle keys', () => {
     [MessagingController, 'reportSenderMismatch'],
     [MessagingController, 'reportUninvitedEntry'],
     [MessagingController, 'reportIntegrityFinding'],
+    [SecurityController, 'changePin'],
   ] as const)('%p.%s counts per proven user, after the session guard', (controller, method) => {
     expect(guardsOf(controller, method)).toEqual([HeaderAuthGuard, UserThrottlerGuard]);
   });

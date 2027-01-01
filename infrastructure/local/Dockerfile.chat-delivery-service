@@ -42,6 +42,10 @@ COPY --from=builder /app/apps/chat-delivery-service/dist ./dist
 COPY --from=prod-deps /app/apps/chat-delivery-service/node_modules ./node_modules
 COPY --from=builder /app/apps/chat-delivery-service/package.json ./
 
+# THE ARGON2 MODULE IS NATIVE (one binary per platform), and only this base image can say whether
+# its musl one loads: a missing one fails the build here instead of the service at its first boot.
+RUN bun -e "require('@node-rs/argon2')"
+
 # THE ZONE IS PINNED, not inherited from the base image: zone-less `timestamp` columns are read back in
 # the PROCESS's zone, so a reader agrees with the writer only while this is UTC (see social-service).
 ENV TZ=UTC
