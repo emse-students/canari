@@ -282,6 +282,8 @@ pub async fn leave_session(
         .await?;
     // A session left: tell the watchers when it was the user's last device (no edge otherwise).
     crate::presence_push::publish_offline_edge_if_none(con, conn_key).await;
+    // And the device's own edge, for the account's other sockets (`presence.own.watch`).
+    crate::presence_push::publish_device_offline_if_gone(con, conn_key).await;
     Ok(())
 }
 

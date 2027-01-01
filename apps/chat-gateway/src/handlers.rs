@@ -801,6 +801,8 @@ async fn handle_socket(
                 );
                 // The edge is stamped AFTER the write above (`presence_push::edge_clock`).
                 crate::presence_push::publish_online_edge(&mut con, &user_id, was_online).await;
+                // The device's own edge, for the account's other sockets (`presence.own.watch`).
+                crate::presence_push::publish_device_online(&mut con, &conn_key).await;
             }
             note_client(&mut con, &conn_key, &client, &usage).await;
 
@@ -1141,6 +1143,25 @@ async fn handle_socket(
                                 } else {
                                     tracing::warn!(
                                         "[presence-push] watch from {}:{} which did not declare {} - IGNORED",
+                                        user_id,
+                                        device_id,
+                                        crate::presence_push::CAPABILITY
+                                    );
+                                }
+                            }
+                            crate::presence_push::OWN_WATCH_FRAME => {
+                                if declared.presence_push {
+                                    crate::presence_push::handle_own_watch(
+                                        &state,
+                                        &tx_for_dispatch,
+                                        conn_id,
+                                        &user_id,
+                                        &device_id,
+                                    )
+                                    .await;
+                                } else {
+                                    tracing::warn!(
+                                        "[presence-push] own watch from {}:{} which did not declare {} - IGNORED",
                                         user_id,
                                         device_id,
                                         crate::presence_push::CAPABILITY

@@ -150,7 +150,9 @@ export type PresenceHostEvent =
   | { t: 'attach' }
   | { t: 'detach'; reason: string }
   | { t: 'snapshot'; ok: boolean; asked: string[]; users: Record<string, boolean> }
-  | { t: 'edge'; userId: string; online: boolean; at?: number };
+  | { t: 'edge'; userId: string; online: boolean; at?: number }
+  | { t: 'own-snapshot'; ok: boolean; devices: string[] }
+  | { t: 'own-edge'; deviceId: string; online: boolean };
 
 /** The operations a tab may call. Grows with the slices. */
 export type MlsHostOp = 'describe' | 'mls';

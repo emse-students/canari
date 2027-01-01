@@ -3,7 +3,7 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { Logger } from '@nestjs/common';
-import { AppController } from './app.controller';
+import { AppController, STRANDED_SIBLING_CHUNK } from './app.controller';
 import { QueuedMessage } from './entities/queued-message.entity';
 import { KeyPackage } from './entities/key-package.entity';
 import { OneTimeKeyPackage } from './entities/one-time-key-package.entity';
@@ -84,7 +84,8 @@ describe('AppController - reportStrandedDeviceMemberships', () => {
     deviceId: string,
     groupId: string,
     updatedAt: Date,
-    kickedAt: Date | null = null
+    kickedAt: Date | null = null,
+    furtherDeviceAskedAt: Date | null = null
   ) => ({
     userId: 'u1',
     deviceId,
@@ -92,6 +93,7 @@ describe('AppController - reportStrandedDeviceMemberships', () => {
     status: 'pending' as const,
     updatedAt,
     kickedAt,
+    furtherDeviceAskedAt,
   });
 
   /** Invoke the private cron body the same way the scheduler does. */
@@ -171,6 +173,87 @@ describe('AppController - reportStrandedDeviceMemberships', () => {
     const line = warn.mock.calls[0][0] as string;
     expect(line).toContain('tauri-stranded@g1');
     expect(line).toContain('no Welcome ever queued');
+  });
+
+  /** The pending query answers `rows`; the sibling query (`status: 'active'`) answers `active`. */
+  const answerWith = (rows: unknown[], active: unknown[] = []) =>
+    deviceGroupRepo.find.mockImplementation((opts: { where: unknown }) =>
+      Promise.resolve(Array.isArray(opts.where) ? active : rows)
+    );
+  const activeSeat = (deviceId: string, groupId: string) => ({
+    userId: 'u1',
+    deviceId,
+    groupId,
+    status: 'active' as const,
+  });
+
+  it('counts a further device that asked apart, and names only the seats no ask explains', async () => {
+    answerWith(
+      [
+        pending('further-waiting', 'g1', new Date(), null, new Date()),
+        pending('tauri-stranded', 'g2', new Date()),
+      ],
+      [activeSeat('sibling-phone', 'g1')]
+    );
+    welcomeBuilder.getRawMany.mockResolvedValue([]);
+
+    await run();
+
+    expect(log).toHaveBeenCalledWith(
+      expect.stringContaining("1 further device(s) awaiting a member's device")
+    );
+    expect(log).toHaveBeenCalledWith(expect.stringContaining('1 never added'));
+    expect(warn).toHaveBeenCalledTimes(1);
+    const line = warn.mock.calls[0][0] as string;
+    expect(line).toContain('tauri-stranded@g2');
+    expect(line).not.toContain('further-waiting');
+  });
+
+  it('does not trust the ask alone: no other ACTIVE seat of the member in the group leaves it stranded', async () => {
+    // Asked as a further device, but the member has no active seat here (the ask is the device's word).
+    answerWith([pending('liar', 'g1', new Date(), null, new Date())], [activeSeat('liar', 'g1')]);
+    welcomeBuilder.getRawMany.mockResolvedValue([]);
+
+    await run();
+
+    expect(log).toHaveBeenCalledWith(
+      expect.stringContaining("0 further device(s) awaiting a member's device")
+    );
+    expect(log).toHaveBeenCalledWith(expect.stringContaining('1 never added'));
+    expect(warn.mock.calls.some((c) => String(c[0]).includes('liar@g1'))).toBe(true);
+  });
+
+  it('looks the sibling seats up in bounded chunks, never one statement for every asker', async () => {
+    const askers = Array.from({ length: STRANDED_SIBLING_CHUNK * 2 + 1 }, (_, i) =>
+      pending(`asker-${i}`, `g${i}`, new Date(), null, new Date())
+    );
+    answerWith(askers, []);
+    welcomeBuilder.getRawMany.mockResolvedValue([]);
+
+    await run();
+
+    const siblingCalls = deviceGroupRepo.find.mock.calls.filter(([opts]) =>
+      Array.isArray(opts.where)
+    );
+    expect(siblingCalls).toHaveLength(3);
+    for (const [opts] of siblingCalls) {
+      expect(opts.where.length).toBeLessThanOrEqual(STRANDED_SIBLING_CHUNK);
+    }
+  });
+
+  it('never counts a KICKED seat apart, whatever it asked since: the Add that threw is a defect', async () => {
+    deviceGroupRepo.find.mockResolvedValue([
+      pending('kicked-asker', 'g1', new Date(), new Date(), new Date()),
+    ]);
+    welcomeBuilder.getRawMany.mockResolvedValue([]);
+
+    await run();
+
+    expect(log).toHaveBeenCalledWith(
+      expect.stringContaining("0 further device(s) awaiting a member's device")
+    );
+    expect(error).toHaveBeenCalledTimes(1);
+    expect(error.mock.calls[0][0]).toContain('kicked-asker@g1');
   });
 
   it('counts a seat awaiting a member answer to an invitation link apart, and names it nowhere as stranded', async () => {

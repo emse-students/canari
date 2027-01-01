@@ -70,6 +70,9 @@ import {
  * Thin lifecycle controller: Firebase init, DB migration helpers, and cron jobs.
  * All route handlers have been moved to focused sub-controllers.
  */
+/** Seats looked up per statement when the stranded report checks for an active sibling seat. */
+export const STRANDED_SIBLING_CHUNK = 200;
+
 @Controller()
 export class AppController implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(AppController.name);
@@ -784,8 +787,57 @@ export class AppController implements OnModuleInit, OnModuleDestroy {
         })
       : [];
     const awaitingSeats = new Set(awaitingRows.map((r) => `${r.userId}\0${r.groupId}`));
-    const stranded = unwelcomed.filter((p) => !awaitingSeats.has(`${p.userId}\0${p.groupId}`));
-    const awaitingAnswer = unwelcomed.length - stranded.length;
+    const notAwaitingAnswer = unwelcomed.filter(
+      (p) => !awaitingSeats.has(`${p.userId}\0${p.groupId}`)
+    );
+    const awaitingAnswer = unwelcomed.length - notAwaitingAnswer.length;
+
+    // A FURTHER DEVICE OF A MEMBER WAITING FOR ONE OF THAT MEMBER'S DEVICES TO COME ONLINE wears the
+    // footprint of a stranded seat (pending, no Welcome, no add in flight, no admission), and the
+    // device already knows which it is: its ask says so (`furtherDeviceAskedAt`). Counted apart, so
+    // what remains can be read as defects again. A KICKED seat is never counted apart: a kick
+    // promised a re-add, and whatever the device asked since, the Add that threw is a defect.
+    // THE ASK IS THE DEVICE'S WORD, so it is not trusted alone: a further device is one of a member
+    // that holds ANOTHER ACTIVE seat in the same group, which the server knows. A seat that asked as
+    // a further device with no active sibling on record stays in the report as a defect.
+    const askers = notAwaitingAnswer.filter(
+      (p) => p.kickedAt === null && p.furtherDeviceAskedAt !== null
+    );
+    // CHUNKED: the asker population is small by construction but not bounded, and one OR per seat in
+    // a single statement is not a query to leave unbounded.
+    const siblings: DeviceGroupMembership[] = [];
+    for (let i = 0; i < askers.length; i += STRANDED_SIBLING_CHUNK) {
+      siblings.push(
+        ...(await this.deviceGroupRepo.find({
+          where: askers.slice(i, i + STRANDED_SIBLING_CHUNK).map((p) => ({
+            userId: p.userId,
+            groupId: p.groupId,
+            status: 'active' as const,
+          })),
+          select: { userId: true, groupId: true, deviceId: true, status: true },
+        }))
+      );
+    }
+    const furtherDevicesAwaiting = askers.filter((p) =>
+      siblings.some(
+        (o) =>
+          o.status === 'active' &&
+          o.userId === p.userId &&
+          o.groupId === p.groupId &&
+          o.deviceId !== p.deviceId
+      )
+    );
+    if (askers.length !== furtherDevicesAwaiting.length) {
+      this.logger.warn(
+        `[CRON] reportStrandedDeviceMemberships: ${askers.length - furtherDevicesAwaiting.length} seat(s) asked as a further device ` +
+          'but the member has no other ACTIVE seat in the group - left in the report as stranded'
+      );
+    }
+    const stranded = notAwaitingAnswer.filter((p) => !furtherDevicesAwaiting.includes(p));
+    this.logger.debug(
+      `[CRON] reportStrandedDeviceMemberships: ${furtherDevicesAwaiting.length} further device seat(s) ` +
+        `counted apart as awaiting a member's device, ${stranded.length} left to classify`
+    );
 
     // THE SECOND PARTITION, AND IT IS THE ONE THAT NAMES A DEFECT NOTHING ELSE REPORTS. Every row
     // above holds a seat with no Welcome, and two opposite causes wear that: a device
@@ -804,6 +856,7 @@ export class AppController implements OnModuleInit, OnModuleDestroy {
       `[CRON] reportStrandedDeviceMemberships: ${pending.length} pending membership(s) past the ` +
         `window - ${pending.length - unwelcomed.length} awaiting a queued Welcome, ` +
         `${awaitingAnswer} awaiting a member's answer to an invitation link, ` +
+        `${furtherDevicesAwaiting.length} further device(s) awaiting a member's device, ` +
         `${neverAdded.length} never added, ${kicked.length} kicked with no re-add`
     );
     const { fresh, known } = await this.settleStrandedDevices(stranded);

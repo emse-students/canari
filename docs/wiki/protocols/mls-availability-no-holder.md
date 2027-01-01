@@ -404,8 +404,21 @@ on 2026-10-04 to build nothing for the one-holder case unless its count rises.
   KeyPackage for 90 days (`detectStaleDevices`). A conversation whose every device died last month
   reads as fully held. The house's own liveness clock is `KeyPackage.createdAt` (the comment on `detectStaleDevices`,
   `app.controller.ts:386-401`), and the report does not read it.
-- **It does not see F1.** A further device waiting with a `pending` seat and no Welcome looks like any
-  stranded seat to `reportStrandedDeviceMemberships`, which cannot tell the two apart. Since D1 a
+- **Seals are counted (2027-01-01, lead during the owner's absence).** `tools/seal-count/count.mjs` counts
+  `[HISTORY_WITHHELD] ... sealed` lines by cause (`device-events-dropped`, `device-event-undecided`,
+  `too-many-withheld`, `too-many-departed`, `other`); `scheduled.yml`'s `seal-count` job (Mondays, the
+  self-hosted runner) feeds it a week of the estate's container logs through
+  `infrastructure/deploy/seal-count-report.sh`. The lines are written by the CLIENT, so zero there means none
+  reached a server log. **NO PATH CARRIES A CLIENT CONSOLE LINE INTO A CONTAINER LOG**, so that job reads
+  zero unless such a path is added, and says so in its output; the real count is a device's own log through
+  the same script by hand (`bun logs.mjs --device W1 --raw | bun tools/seal-count/count.mjs`). The counter
+  STREAMS its input (a week of logs is never read whole). **Lead decision 2027-01-01 (owner absent,
+  reversible): no client-side seal counter; seals are counted by harness and device log only (charter
+  principle 3).** The owner's rule stands: a seal is lifted only once seals are
+  counted and honest users are shown to reach them. Test: `tools/seal-count/count.test.mjs`.
+- **It sees F1 since 2026-12-31.** A further device waiting with a `pending` seat and no Welcome looked like any
+  stranded seat to `reportStrandedDeviceMemberships`; its ask (`selfJoinIfNobody`) now stamps the seat
+  (`furtherDeviceAskedAt`) and the report counts those apart ([reports](../services/chat-delivery-mls-reports.md#stranded-seats)). Since D1 a
   further device waits only while a member device is online to add it, so a `pending` seat with no
   Welcome is again a defect or an ask nobody answered.
 - **It counts users, so it cannot see an iOS-only or web-only holder that never reopens** (G2): that

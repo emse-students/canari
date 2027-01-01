@@ -3963,12 +3963,15 @@ export class MessagingService {
               })
               .orIgnore()
               .execute();
-            await m
-              .getRepository(DeviceGroupMembership)
-              .update(
-                { userId: a.userId, deviceId: a.deviceId, groupId, status: 'pending' as const },
-                { admittedAtEpoch: baseEpoch + 1, kickedAt: null, skippedReason: null }
-              );
+            await m.getRepository(DeviceGroupMembership).update(
+              { userId: a.userId, deviceId: a.deviceId, groupId, status: 'pending' as const },
+              {
+                admittedAtEpoch: baseEpoch + 1,
+                kickedAt: null,
+                skippedReason: null,
+                furtherDeviceAskedAt: null,
+              }
+            );
             // ITS ADMISSION, guarded on `pending` like `admittedAtEpoch`: a kicked seat is pending, so
             // its re-add moves the floor past the commits made while it was out; an `active` seat a
             // commit merely declares cannot have its floor raised by that declaration.
@@ -4005,7 +4008,7 @@ export class MessagingService {
                   groupId,
                   status: 'pending' as const,
                 },
-                { skippedReason: null }
+                { skippedReason: null, furtherDeviceAskedAt: null }
               );
               // The Welcome this commit carries admits its target with this advance, declared or not -
               // a pending seat only, as for `admits`.
@@ -7211,6 +7214,7 @@ export class MessagingService {
           kickedAt: null,
           admittedAtEpoch: null,
           skippedReason: null,
+          furtherDeviceAskedAt: null,
         })
         .where('"userId" = :userId AND "deviceId" = :deviceId AND "groupId" = :groupId', {
           userId,
@@ -7656,6 +7660,7 @@ export class MessagingService {
         admittedAtEpoch: null,
         // The Add that refused its package is answered: the reason means nothing now.
         skippedReason: null,
+        furtherDeviceAskedAt: null,
       },
       { conflictPaths: ['deviceId', 'groupId'] }
     );
@@ -7793,6 +7798,7 @@ export class MessagingService {
         admittedAtEpoch: null,
         // A skip reason answers the Add that refused the package; a demoted seat awaits another.
         skippedReason: null,
+        furtherDeviceAskedAt: null,
         // A KICK ends the admission too: the leaf is out of the tree, so the device is answered no
         // commit time until the Add that answers the kick records a new one (`commitFloorOf`). A
         // demotion with no kick (the cron, a self-report) leaves the leaf - and the floor - alone.
@@ -8307,6 +8313,10 @@ export class MessagingService {
       );
     }
 
+    if (body.selfJoinIfNobody === true) {
+      await this.noteFurtherDeviceAsk(groupId, requesterUserId, requesterDeviceId, traceId);
+    }
+
     if (body.spentWelcomeId) {
       await this.acknowledgeSpentWelcome(
         groupId,
@@ -8629,6 +8639,42 @@ export class MessagingService {
         `[WELCOME_REQ][${traceId}] seat of ${who} in group=${groupId} unreadable - the ask is put to a member, and the gate judges the Add: ${String(e)}`
       );
       return null;
+    }
+  }
+
+  /**
+   * Records that a FURTHER DEVICE of a member asked for its admission (`selfJoinIfNobody`: its served
+   * tree holds a leaf of its account and none of its own), on its still-`pending` seat - the fact
+   * `reportStrandedDeviceMemberships` needs to count a device waiting for a member's device apart
+   * from a stranded one ({@link DeviceGroupMembership.furtherDeviceAskedAt}).
+   *
+   * BEST EFFORT: the ask itself is answered whatever this write does, so a failure is logged and the
+   * seat is simply counted by the report as before.
+   */
+  private async noteFurtherDeviceAsk(
+    groupId: string,
+    requesterUserId: string,
+    requesterDeviceId: string,
+    traceId: string
+  ): Promise<void> {
+    this.logger.debug(
+      `[WELCOME_REQ][${traceId}] further device ask group=${groupId} device=${cutDeviceId(requesterDeviceId)}`
+    );
+    try {
+      await this.deviceGroupRepo.update(
+        {
+          userId: canonicalUserId(requesterUserId),
+          deviceId: requesterDeviceId,
+          groupId,
+          status: 'pending' as const,
+        },
+        { furtherDeviceAskedAt: new Date() }
+      );
+    } catch (e) {
+      this.logger.warn(
+        `[WELCOME_REQ][${traceId}] could not record the further-device ask group=${groupId} ` +
+          `device=${cutDeviceId(requesterDeviceId)}: ${e instanceof Error ? e.message : String(e)}`
+      );
     }
   }
 

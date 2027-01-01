@@ -51,7 +51,7 @@ on:
     # Daily, and TWO jobs read this one. Did the last stable release actually reach both stores? And
     # does a Dependabot cargo pull request need its committed lockfiles completed?
     - cron: '0 9 * * *'
-    # Mondays, and THREE jobs read this one (the third: `deployed-images`). Ask what the cargo directories Dependabot cannot reach
+    # Mondays, and FOUR jobs read this one (the third: `deployed-images`; the fourth: `seal-count`). Ask what the cargo directories Dependabot cannot reach
     # are behind on, and whether upstream released past a vendored fork. The dev copy
     # from production read this slot too until 2026-10-16; its successor, `dev-reset`, has no clock.
     # Adding a job here means editing this line too: a schedule serves whichever `if:` names it, and
@@ -71,7 +71,7 @@ on:
         description: 'Which one to run by hand'
         type: choice
         default: all
-        options: [all, hosts, backups, log-retention, resolver, drift, miconnect-preflight, analysis, alerts, arming-bypass, caches, ghcr-cleanup, upstream, dev-reset, stores, cargo-unreachable, vendored-upstream, cargo-lock-refresh, sfu-probe, deployed-images, server-release, macos-rerun]
+        options: [all, hosts, backups, log-retention, resolver, drift, miconnect-preflight, analysis, alerts, arming-bypass, caches, ghcr-cleanup, upstream, dev-reset, stores, cargo-unreachable, vendored-upstream, cargo-lock-refresh, sfu-probe, deployed-images, server-release, macos-rerun, seal-count]
       upstream_targets:
         description: "upstream only: replace the probed targets (name|url lines) - for a drill; with dry_run unchecked it really opens and closes issues"
         type: string
@@ -1325,6 +1325,40 @@ jobs:
 
       - name: Compare each vendored fork with crates.io
         run: bash .github/scripts/vendored-upstream-report.sh
+
+  # ═══════════════════════════════════════════════════════════════════════════════════════════════
+  # HOW MANY HISTORY SEALS, AND OF WHICH CAUSE? (lead decision 2027-01-01, owner 2026-11-19)
+  #
+  # A seal of a conversation's history is for good, and the owner lifts one ONLY once seals are
+  # counted and honest users are shown to reach them. The count by cause is `tools/seal-count`. The
+  # lines are written by the CLIENT, so this reads what the estate's containers logged over the last
+  # week: zero means none reached a server log, never that no honest device was sealed (a device's
+  # own log goes through the same script by hand). A red run means a log could not be read.
+  #
+  # ON THE SELF-HOSTED RUNNER because the containers are the local daemon's, as for `resolver`.
+  # docs/wiki/protocols/mls-availability-no-holder.md, "8. Measurement: what the hourly report says, and what it cannot see".
+  # ═══════════════════════════════════════════════════════════════════════════════════════════════
+  seal-count:
+    name: History seals by cause, last week
+    if: >
+      github.event.schedule == '0 4 * * 1' ||
+      (github.event_name == 'workflow_dispatch' &&
+      contains(fromJSON('["all", "seal-count"]'), inputs.job))
+    runs-on: self-hosted
+    timeout-minutes: 15
+    # Its own group, at the job level, for the reason `hosts` gives.
+    concurrency:
+      group: seal-count
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: .bun-version
+
+      - name: Count the seal lines of the last week by cause
+        run: bash infrastructure/deploy/seal-count-report.sh
 
   # ═══════════════════════════════════════════════════════════════════════════════════════════════
   # A DEPENDABOT CARGO BUMP THAT IS INCOMPLETE BY CONSTRUCTION, COMPLETED (WP-RUST-LOCK-AUTOMERGE)
