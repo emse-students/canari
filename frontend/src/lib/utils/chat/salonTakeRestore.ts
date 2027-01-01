@@ -9,6 +9,7 @@
  */
 import { isSalonAttachmentWriting, readSalonTakeEntries } from './salonAttachmentBlob';
 import {
+  giveUpUnsentSalonMessage,
   recordUnsentSalonText,
   unsentSalonEntries,
   wasSalonEntryCleared,
@@ -54,6 +55,23 @@ async function restore(userId: string, log: (line: string) => void): Promise<num
   const stored = new Set(records.map((r) => r.id));
   // One entry per message; the PREPARED file (it names a `blobId`) wins over its raw take.
   const best = new Map<string, UnsentSalonText>();
+  // A message GIVEN UP is never resumed: its records go, and its ledger entry with them (the kill may
+  // have lost that removal too).
+  const cancelled = new Set<string>();
+  for (const { meta } of records) {
+    try {
+      const entry = JSON.parse(meta) as UnsentSalonText & { cancelled?: boolean };
+      if (entry?.cancelled && entry.messageId) cancelled.add(entry.messageId);
+    } catch {
+      // Reported by the loop below, which reads the same record.
+      console.debug('[SALON-UNSENT] unreadable record while looking for cancelled takes');
+    }
+  }
+  // Giving it up also makes the loop below skip it (`wasSalonEntryCleared`).
+  for (const messageId of cancelled) {
+    log(`[SALON-UNSENT] take ${messageId.slice(0, 8)}... was cancelled: dropped, not resumed`);
+    giveUpUnsentSalonMessage(userId, messageId);
+  }
   for (const { id, meta } of records) {
     try {
       const entry = JSON.parse(meta) as UnsentSalonText;

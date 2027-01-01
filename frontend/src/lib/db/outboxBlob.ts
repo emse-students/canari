@@ -322,6 +322,22 @@ export class OutboxBlobStore {
     }
   }
 
+  /**
+   * Rewrites the `meta` of `id`'s record in ONE strict transaction. A record that is absent, or
+   * carries no meta, is left as it is.
+   */
+  async updateMeta(id: string, change: (meta: string) => string): Promise<void> {
+    const tx = await this.connection.transaction(STORE, 'readwrite', { durability: 'strict' });
+    const done = idbCommitted(tx);
+    const store = tx.objectStore(STORE);
+    const req = store.get(id);
+    req.onsuccess = () => {
+      const record = req.result as BlobRecord | undefined;
+      if (record?.meta !== undefined) store.put({ ...record, meta: change(record.meta) });
+    };
+    await done;
+  }
+
   /** Remove `id`'s blob. Absent is success. */
   async delete(id: string): Promise<void> {
     const tx = await this.transaction('readwrite');

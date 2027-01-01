@@ -206,4 +206,47 @@ describe('a kept take after a kill that lost the localStorage ledger', () => {
     expect(await restoreSalonTakesFromBlobStore(USER, vi.fn())).toBe(0);
     endSalonAttachmentWrite(USER, 'cold-9');
   });
+
+  // LAST in the file: it resets the module registry to get a new page life.
+  it.each(['while its file is being kept', 'once it is recorded'])(
+    'cancelled %s with a delete that fails: a cold start uploads and delivers nothing',
+    async (when) => {
+      const id = `cold-${when.length}`;
+      const deps = {
+        log: vi.fn(),
+        withdraw: vi.fn(),
+        gate: vi.fn(() => new Promise(() => {})),
+        upload: vi.fn(),
+        deliver: vi.fn(),
+        notKept: vi.fn(),
+        release: vi.fn(),
+      } as unknown as SalonAttachmentDeps;
+      const broken = vi
+        .spyOn(OutboxBlobStore.prototype, 'delete')
+        .mockRejectedValue(new Error('delete refused'));
+      startSalonAttachment({ ...take(id), generation: 0, deps });
+      if (when === 'once it is recorded') await vi.waitFor(() => expect(ledger()).toHaveLength(1));
+      const beforeCancel = localStorage.getItem(ACCOUNT_KEY.salonUnsentFiles(USER));
+      cancelSalonAttachment(id);
+      await vi.waitFor(async () => {
+        const store = new OutboxBlobStore(USER);
+        const records = await store.listMeta();
+        await store.close();
+        expect(records.map((r) => JSON.parse(r.meta).cancelled)).toEqual([true]);
+      });
+      kill();
+      // The kill may lose the ledger REMOVAL as well.
+      if (beforeCancel) localStorage.setItem(ACCOUNT_KEY.salonUnsentFiles(USER), beforeCancel);
+
+      // A NEW page life: nothing in memory remembers the cancel, only the record does.
+      vi.resetModules();
+      const restarted = await import('./salonTakeRestore');
+      const ledgerAfter = await import('./salonUnsent');
+      expect(await restarted.restoreSalonTakesFromBlobStore(USER, vi.fn())).toBe(0);
+      expect(await ledgerAfter.takeOrphanedSalonTexts(USER, null, new Set())).toEqual([]);
+      expect(deps.upload).not.toHaveBeenCalled();
+      expect(deps.deliver).not.toHaveBeenCalled();
+      broken.mockRestore();
+    }
+  );
 });

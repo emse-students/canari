@@ -1875,10 +1875,16 @@ It is behind the same switch as the rest (`CHAT_REEL_WRITER_ENABLED`).
   store names and the ledger does not. It runs BEFORE the resume reads the ledger and BEFORE the orphan blob sweep, which runs on any route and
   would otherwise delete a take older than its grace that only `/chat` would have restored; a restore that could not be established sweeps
   nothing. A prepared `:p` file wins over its raw take, also over a ledger entry still naming a raw file that is gone. Not restored: a take whose
-  file is still being kept, or one this page life already forgot (sent, cancelled). Forgetting an entry drops both files, and a cancel during the
-  write drops the file itself. A copy of a take cancelled in the last instants before a kill may come back: the server answers a repeated client id
-  with the row it holds. **Two tabs:** one tab may restore a take a sibling is still recording, and both send it under the same client id; the
-  server deduplicates it, so no code arbitrates. Boot line to read on a device: `[SALON-UNSENT] take <id> was missing from the ledger (lost to a
+  file is still being kept, or one this page life already forgot (sent, cancelled). Forgetting an entry drops both files. A take GIVEN UP (cancel,
+  discard, sign-out during its write) has no row on the server, so nothing there would stop a resend: its record is first marked `cancelled` in
+  one strict transaction, and a restore deletes a marked record (and any ledger entry a kill kept) instead of resuming it. A failed or
+  interrupted delete is then harmless. A take that was SENT and restored anyway is answered by the server with the row it holds for that
+  client id; that holds for sent takes only. **Two tabs:** one tab may restore a take a sibling is still recording, and both send it under the same client id; the
+  server deduplicates it, so no code arbitrates. **Known limits:** `listMeta` reads every stored
+  record, bytes included, one at a time (once per account and page life), since an index would need a schema version. Under a full quota the
+  restore cannot write the ledger entry, so it answers "not established" and the orphan sweep is skipped until space returns; the
+  `cancelled` mark rewrites the record and may be refused the same way (logged as an error). A kill before the mark commits leaves the
+  take as it was before the cancel. Boot line to read on a device: `[SALON-UNSENT] take <id> was missing from the ledger (lost to a
   kill) - restored from the blob store`. The key sits in the IndexedDB record as it already sat in the ledger in the clear (see the blob store
   header). Tests: `salonAttachmentSend.coldStart.test.ts` (real blob store and ledger, the kill simulated by wiping `localStorage`). The
   DM/group path is not affected (its row is in the SQL/IndexedDB outbox).

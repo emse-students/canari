@@ -88,6 +88,27 @@ export async function readSalonAttachment(
   }
 }
 
+/**
+ * Deletes a file the member GAVE UP (cancel, discard, sign-out during its write). Its record is first
+ * marked `cancelled`, durably: if the delete then fails, or a kill lands before it, a restore deletes
+ * the record and never sends it. The server holds no row for such a take, so nothing else would.
+ */
+export async function cancelKeptSalonFile(userId: string, blobId: string): Promise<void> {
+  const store = new OutboxBlobStore(userId);
+  try {
+    await store.updateMeta(blobId, (meta) =>
+      JSON.stringify({ ...(JSON.parse(meta) as object), cancelled: true })
+    );
+  } catch (error) {
+    console.error(
+      `[SALON-UNSENT] ${blobId.slice(0, 8)}... NOT marked cancelled - a failed delete would let it be sent: ${String(error)}`
+    );
+  } finally {
+    await store.close();
+  }
+  await dropSalonAttachment(userId, blobId);
+}
+
 /** Deletes the kept file of `messageId`; a failure is logged and left to the boot sweep. */
 export async function dropSalonAttachment(userId: string, messageId: string): Promise<void> {
   const store = new OutboxBlobStore(userId);

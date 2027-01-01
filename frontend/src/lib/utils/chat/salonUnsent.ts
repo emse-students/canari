@@ -29,7 +29,7 @@
 import { ACCOUNT_KEY } from '$lib/utils/accountLocalKeys';
 import type { OutboxMediaPayload } from '$lib/db/types';
 import type { LinkPreviewRef } from '$lib/linkPreview/linkPreviewRef';
-import { dropSalonAttachment } from './salonAttachmentBlob';
+import { cancelKeptSalonFile, dropSalonAttachment } from './salonAttachmentBlob';
 
 const OWNER_LOCK_PREFIX = 'canari.salon-unsent.owner.';
 
@@ -247,6 +247,26 @@ export function wasSalonEntryCleared(messageId: string): boolean {
 /** Forgets one entry: the server answered, or the member gave the message up. */
 export function clearUnsentSalonText(userId: string, messageId: string): void {
   clearUnsentSalonTexts(userId, [messageId]);
+}
+
+/**
+ * Forgets a message the member GAVE UP, as opposed to one the server holds: its kept files (if it is a
+ * take) are marked cancelled before they go, with or without a ledger entry - a take cancelled while
+ * its file is being written has none yet.
+ */
+export function giveUpUnsentSalonMessage(userId: string, messageId: string): void {
+  const held = readAll(userId).find((e) => e.messageId === messageId);
+  const files = new Set([
+    held?.attachment?.blobId ?? messageId,
+    messageId,
+    preparedSalonBlobId(messageId),
+  ]);
+  for (const file of files) {
+    void cancelKeptSalonFile(userId, file).catch((e: unknown) =>
+      console.warn(`[SALON-UNSENT] file of ${messageId.slice(0, 8)}... not dropped: ${String(e)}`)
+    );
+  }
+  clearUnsentSalonText(userId, messageId);
 }
 
 /**

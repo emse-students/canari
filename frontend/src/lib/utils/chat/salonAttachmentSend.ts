@@ -52,7 +52,7 @@ import { refusalStatus } from '$lib/utils/apiRefusal';
 import type { SalonGateOutcome } from '$lib/utils/graine/salonSendGate';
 import { forgetOwedSalonWrite, oweSalonWrite } from './salonOwed';
 import {
-  clearUnsentSalonText,
+  giveUpUnsentSalonMessage,
   recordSalonAttachmentUpload,
   recordUnsentSalonText,
   preparedSalonBlobId,
@@ -61,6 +61,7 @@ import {
 import { OutboxBlobWriteError } from '$lib/db/outboxBlob';
 import {
   dropSalonAttachment,
+  cancelKeptSalonFile,
   endSalonAttachmentWrite,
   keepSalonAttachment,
 } from './salonAttachmentBlob';
@@ -286,7 +287,12 @@ async function keepForRestart(item: Attachment): Promise<void> {
   const { deps, messageId, userId } = item;
   let wroteBlob = false;
   try {
-    const blobKeyB64 = await keepSalonAttachment(userId, messageId, item.file, entryJson(item));
+    const blobKeyB64 = await keepSalonAttachment(
+      userId,
+      messageId,
+      item.file,
+      liveEntryJson(item, item)
+    );
     wroteBlob = true;
     // The member may have cancelled while the file was written: nothing is left to keep.
     if (attachments.get(messageId) !== item) {
@@ -294,7 +300,7 @@ async function keepForRestart(item: Attachment): Promise<void> {
         `[MEDIA] ${messageId.slice(0, 8)}… cancelled while its file was kept - entry not written, file dropped`
       );
       // Its record carries the entry: left behind, the next start would restore and POST it.
-      await dropSalonAttachment(userId, item.blobId);
+      await cancelKeptSalonFile(userId, item.blobId);
       return;
     }
     if (!recordLedgerEntry(item, blobKeyB64)) {
@@ -356,6 +362,16 @@ export function salonTakeEntryOf(input: SalonTakeEntryInput, blobKeyB64: string)
 /** The same entry as JSON, the copy committed with the blob. */
 const entryJson = (input: SalonTakeEntryInput) => (blobKeyB64: string) =>
   JSON.stringify(salonTakeEntryOf(input, blobKeyB64));
+
+/**
+ * The record written with an attachment's bytes, marked `cancelled` when the attachment was given up
+ * before the write's transaction was made: a kill before the later mark then still never sends it.
+ */
+const liveEntryJson = (item: Attachment, input: SalonTakeEntryInput) => (blobKeyB64: string) =>
+  JSON.stringify({
+    ...salonTakeEntryOf(input, blobKeyB64),
+    ...(attachments.get(item.messageId) !== item ? { cancelled: true } : {}),
+  });
 
 /** Writes (or rewrites) the ledger entry that names the kept file, for the item as it stands now. */
 function recordLedgerEntry(item: Attachment, blobKeyB64: string): boolean {
@@ -433,9 +449,9 @@ export async function abandonSalonTake(
 ): Promise<void> {
   log(`[MEDIA] salon take ${messageId.slice(0, 8)}... abandoned before it started: ${why}`);
   keptAtTap.delete(messageId);
-  clearUnsentSalonText(userId, messageId);
+  giveUpUnsentSalonMessage(userId, messageId);
   try {
-    await dropSalonAttachment(userId, messageId);
+    await cancelKeptSalonFile(userId, messageId);
   } catch (error) {
     console.warn(
       `[MEDIA] ${messageId.slice(0, 8)}... abandoned take's file not dropped (the boot sweep will): ${String(error)}`
@@ -474,7 +490,7 @@ export function cancelSalonAttachment(messageId: string): void {
   item.deps.log(`[MEDIA] salon attachment ${messageId.slice(0, 8)}… cancelled by its author`);
   forget(item);
   // Nothing of it is owed any more: its entry and its kept file go.
-  clearUnsentSalonText(item.userId, messageId);
+  giveUpUnsentSalonMessage(item.userId, messageId);
   releaseSession(item, item.upload, 'the member cancelled the attachment');
   item.control?.abort('cancel');
   item.deps.withdraw();
@@ -802,14 +818,14 @@ async function replaceKeptFile(item: Attachment): Promise<void> {
       userId,
       preparedId,
       item.file,
-      entryJson({ ...item, blobId: preparedId })
+      liveEntryJson(item, { ...item, blobId: preparedId })
     );
     wroteBlob = true;
     if (attachments.get(messageId) !== item) {
       deps.log(
         `[MEDIA] ${messageId.slice(0, 8)}… cancelled while its prepared file was kept - dropping that blob`
       );
-      await dropSalonAttachment(userId, preparedId);
+      await cancelKeptSalonFile(userId, preparedId);
       return;
     }
     item.blobId = preparedId;

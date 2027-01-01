@@ -64,6 +64,7 @@ import {
 import type { SalonEchoChange } from './salonEcho';
 import {
   clearUnsentSalonText,
+  giveUpUnsentSalonMessage,
   countUnavailableAnswer,
   recordUnsentSalonText,
   resetUnavailableAnswers,
@@ -905,6 +906,8 @@ export function discardSalonSend(messageId: string, userId: string): void {
   salonSends.delete(messageId);
   endServerHold(messageId);
   releaseSalonTurn(messageId, send?.deps ?? { log: appendLog }, 'given up by its author');
+  // Given up, not answered: a kept file is marked so no later start sends it.
+  giveUpUnsentSalonMessage(userId, messageId);
   clearSalonSendRecord(userId, messageId);
 }
 

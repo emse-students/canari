@@ -17,6 +17,7 @@ const h = vi.hoisted(() => ({
 vi.mock('./salonAttachmentBlob', () => ({
   keepSalonAttachment: h.keep,
   dropSalonAttachment: h.drop,
+  cancelKeptSalonFile: h.drop,
   endSalonAttachmentWrite: h.end,
   readSalonAttachment: vi.fn(),
 }));
