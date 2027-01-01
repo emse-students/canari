@@ -25,6 +25,7 @@ import {
   type OpenedNicknames,
 } from '$lib/utils/graine/openedNicknames';
 import { readOpenedNicknames } from '$lib/utils/graine/nicknameReader';
+import { authorizeOpenedNicknames } from '$lib/utils/graine/nicknameAuthority';
 import { mayNameMember } from './nicknamePermission';
 
 /**
@@ -220,10 +221,14 @@ export async function loadCommunityNicknames(workspaceId: string): Promise<boole
   // The notifications' copy outlives this in-memory register across launches: it is restated whole,
   // so what the list no longer names leaves it too (`restateMirroredScope`).
   restateMirroredScope(scope);
-  const opened = await recordsRead;
+  const read = await recordsRead;
+  if (!read || listReads.get(workspaceId) !== seq) return true;
+  // WHO MAY HAVE WRITTEN IT (N4 preparation): only records whose minter was the member resetting or a
+  // current moderator are applied; the others leave the plaintext naming the member.
+  const opened = await authorizeOpenedNicknames(workspaceId, read, entries);
   // THE SAME SEQUENCE GUARDS THE HOLD: an older overlapping read must never overwrite the snapshot a
   // newer one holds (it would hand the event path records older than the register).
-  if (!opened || listReads.get(workspaceId) !== seq) return true;
+  if (listReads.get(workspaceId) !== seq) return true;
   holdOpenedNicknames(workspaceId, opened);
   for (const entry of entries) applyResolved(scope, workspaceId, entry, opened);
   restateMirroredScope(scope);
@@ -318,4 +323,40 @@ export function checkReportedNickname(
     `[NICKNAME] report of ${item.userId.slice(0, 8)}: the carried text is ${check.verdict}${check.verdict === 'unchecked' ? ` (${check.why})` : ''}`
   );
   return check;
+}
+
+/** Per community: a nickname re-read in flight, and whether one more is owed (see below). */
+const nicknameRefreshRuns = new Map<string, { queued: boolean }>();
+
+/**
+ * Re-reads a community's nicknames, and with them its sealed records, when the server SIGNALLED a
+ * nickname record was written (`workspace.state.written`, `kind: 'nickname'`, N4 preparation): a
+ * nickname is sealed after its plaintext write answered, so nothing else tells this device a record
+ * now exists. COALESCED like the names' re-read: one read in flight per community and at most one
+ * queued, so a burst of writes costs two reads, not one each. Never throws; not awaited by callers.
+ */
+export async function refreshCommunityNicknames(workspaceId: string, why: string): Promise<void> {
+  const running = nicknameRefreshRuns.get(workspaceId);
+  if (running) {
+    running.queued = true;
+    console.debug(
+      `[NICKNAME] ${why}: a re-read of community ${workspaceId.slice(0, 8)} is running, one more is queued`
+    );
+    return;
+  }
+  const run = { queued: false };
+  nicknameRefreshRuns.set(workspaceId, run);
+  try {
+    do {
+      run.queued = false;
+      console.info(
+        `[NICKNAME] ${why}: re-reading the nicknames of community ${workspaceId.slice(0, 8)}`
+      );
+      await loadCommunityNicknames(workspaceId);
+    } while (run.queued);
+  } catch (e) {
+    console.warn(`[NICKNAME] re-read of community ${workspaceId.slice(0, 8)} failed: ${String(e)}`);
+  } finally {
+    nicknameRefreshRuns.delete(workspaceId);
+  }
 }

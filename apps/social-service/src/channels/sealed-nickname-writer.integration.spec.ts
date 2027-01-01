@@ -58,6 +58,7 @@ maybe('the sealed nickname writer against PostgreSQL', () => {
   let admin: Client;
   let ds: DataSource;
   let writer: SealedNicknameWriterService;
+  const publish = jest.fn().mockResolvedValue(true);
   const q = (sql: string, params: unknown[] = []) => ds.query(sql, params);
 
   const WS = '00000000-0000-4000-8000-0000000002a1';
@@ -122,7 +123,9 @@ maybe('the sealed nickname writer against PostgreSQL', () => {
     await q(
       `CREATE TABLE user_moderation ("userId" varchar(255) PRIMARY KEY, "isMuted" boolean NOT NULL DEFAULT false)`
     );
-    writer = new SealedNicknameWriterService(ds.getRepository(SealedNicknameRecord));
+    writer = new SealedNicknameWriterService(ds.getRepository(SealedNicknameRecord), {
+      publishChannelEvent: publish,
+    } as never);
 
     await q(
       `INSERT INTO channel_workspaces (id, name, slug, "createdBy") VALUES ($1, 'W', 'w', 'owner')`,
@@ -152,6 +155,7 @@ maybe('the sealed nickname writer against PostgreSQL', () => {
   });
 
   it('a moderator writes a record: pending first, current once confirmed, served to a member', async () => {
+    publish.mockClear();
     const b = body(targetMember);
     await writer.put(WS, 'moderator', b);
     expect(await rows()).toMatchObject([
@@ -167,6 +171,13 @@ maybe('the sealed nickname writer against PostgreSQL', () => {
     const served = await writer.list(WS, 'other');
     expect(served.writerEnabled).toBe(true);
     expect(served.records).toMatchObject([{ memberId: targetMember, counter: 1, isReset: false }]);
+    // The confirm announced the record, ids only (a pending PUT announces nothing).
+    // MUTATION: dropping the announce in `confirm` fails this.
+    expect(publish).toHaveBeenCalledWith(
+      'workspace.state.written',
+      { workspaceId: WS, kind: 'nickname', memberId: targetMember },
+      expect.arrayContaining(['moderator', 'other'])
+    );
   });
 
   it('keeps one current row per member, replacing it on a higher counter', async () => {

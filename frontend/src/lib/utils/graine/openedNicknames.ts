@@ -13,6 +13,10 @@ export interface OpenedNickname {
   /** `null` is a RESET: the member has no nickname. */
   nickname: string | null;
   basedOnPlainRev: number;
+  /** Who minted the record (the row's clear column, vouched by the session's endorsement); checked by `authorizeOpenedNicknames`. */
+  minterUserId?: string;
+  /** The record's clear reset flag, which the reader already checked against the sealed text. */
+  isReset?: boolean;
 }
 
 /** A community's opened nickname records, by membership row id (lower case). */

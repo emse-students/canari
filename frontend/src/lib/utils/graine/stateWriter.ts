@@ -924,8 +924,12 @@ async function resumeAll(d: StateWriterDeps): Promise<number> {
         return resumeIntent(d, workspaceId, stateChannelId, fresh);
       });
       // The heal frees a community's walk for ITS (names) intents only.
-      if (intent.kind !== 'nickname' && !stateIntentOf(d.userId, workspaceId, stateChannelId))
-        intentEnded?.(d.userId, workspaceId);
+      if (!stateIntentOf(d.userId, workspaceId, stateChannelId)) {
+        if (intent.kind !== 'nickname') intentEnded?.(d.userId, workspaceId);
+        else if (scope?.kind === 'nickname') {
+          nicknameIntentEnded?.(d.userId, workspaceId, scope.memberId);
+        }
+      }
     }
     return intents.length;
   } catch (e) {
@@ -940,6 +944,18 @@ let intentEnded: IntentEndedListener | null = null;
 /** The heal asks to be told when the resume ENDS a write of a community (it frees the community's walk). */
 export function setStateIntentEndedListener(listener: IntentEndedListener | null): void {
   intentEnded = listener;
+}
+
+type NicknameIntentEndedListener = (userId: string, workspaceId: string, memberId: string) => void;
+let nicknameIntentEnded: NicknameIntentEndedListener | null = null;
+
+/**
+ * The nickname gesture asks to be told when the resume ENDS a write of a member's nickname record: a
+ * newer edit made while that earlier write was unended got `retry-later` and is sealed then, from the
+ * latest plaintext answer (N4 preparation). One listener; a null clears it.
+ */
+export function setNicknameIntentEndedListener(listener: NicknameIntentEndedListener | null): void {
+  nicknameIntentEnded = listener;
 }
 
 let resumeInstalled = false;

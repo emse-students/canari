@@ -118,8 +118,18 @@ describe('readOpenedNicknames', () => {
   it('opens a member record, a reset included', async () => {
     answer.records = [await serve(M1, bodyOf('Capitaine', 3)), await serve(M2, bodyOf(null, 4))];
     const opened = await readOpenedNicknames(WS, deps());
-    expect(opened?.get(M1)).toEqual({ nickname: 'Capitaine', basedOnPlainRev: 3 });
-    expect(opened?.get(M2)).toEqual({ nickname: null, basedOnPlainRev: 4 });
+    expect(opened?.get(M1)).toEqual({
+      nickname: 'Capitaine',
+      basedOnPlainRev: 3,
+      minterUserId: 'carol',
+      isReset: false,
+    });
+    expect(opened?.get(M2)).toEqual({
+      nickname: null,
+      basedOnPlainRev: 4,
+      minterUserId: 'carol',
+      isReset: true,
+    });
   });
 
   it('opens a record as that member only: a row served under another member id does not open (SWAP)', async () => {

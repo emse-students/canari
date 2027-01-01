@@ -15,7 +15,10 @@ function makeService(query: jest.Mock = jest.fn()) {
   const touched = jest.fn();
   const manager = new Proxy({ query }, { get: (t, k) => (k === 'query' ? query : touched) });
   const repo = { manager } as unknown as Repository<SealedNicknameRecord>;
-  return { service: new SealedNicknameWriterService(repo), touched };
+  return {
+    service: new SealedNicknameWriterService(repo, { publishChannelEvent: jest.fn() } as never),
+    touched,
+  };
 }
 
 const MEMBER = '00000000-0000-4000-8000-0000000000a1';

@@ -11,7 +11,12 @@ import { openStateRecord } from './stateRecord';
 import { stateChannelIdOf, type StateScope } from './stateScope';
 import { notedStateCounter } from './stateSeedNotes';
 import { pendingStateIntents, stateIntentOf } from './stateIntentJournal';
-import { resumeStateWrites, writeStateRecord, type StateWriterDeps } from './stateWriter';
+import {
+  resumeStateWrites,
+  setNicknameIntentEndedListener,
+  writeStateRecord,
+  type StateWriterDeps,
+} from './stateWriter';
 
 /**
  * The writer of a sealed NICKNAME record (sealed nicknames, N2): the names' machinery pointed at the
@@ -316,6 +321,27 @@ describe('a lost reply and a crash', () => {
     expect(putBodies).toHaveLength(1);
     expect(calls.filter((c) => c === 'confirm')).toHaveLength(2);
     expect(pendingStateIntents('carol')).toEqual([]);
+  });
+
+  it('a newer edit meeting an unended earlier write waits (retry-later), and the resume that ENDS the earlier one says so, with the member (N4 preparation)', async () => {
+    const ended = vi.fn();
+    setNicknameIntentEndedListener(ended);
+    try {
+      confirmFails = () => new Error('network down');
+      expect(await writeStateRecord(request, deps())).toBe('retry-later');
+      expect(await writeStateRecord(request, deps())).toBe('retry-later');
+      expect(ended).not.toHaveBeenCalled();
+      confirmFails = null;
+      await resumeStateWrites(deps());
+      // MUTATION: dropping the listener call in the resume leaves the newer edit unsealed for good.
+      expect(ended).toHaveBeenCalledWith(
+        'carol',
+        WS,
+        request.scope.kind === 'nickname' ? request.scope.memberId : ''
+      );
+    } finally {
+      setNicknameIntentEndedListener(null);
+    }
   });
 
   it('ends a plaintext-moved confirm as lost and drops the secret', async () => {

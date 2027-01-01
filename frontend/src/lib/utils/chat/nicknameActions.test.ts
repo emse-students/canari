@@ -10,10 +10,13 @@ vi.mock('$lib/users/blocks', () => ({
 }));
 const setCommunityNickname = vi.fn();
 const listCommunityNicknames = vi.fn();
+/** The community's detail: one moderator, minter of the records these tests open. */
+const getWorkspaceDetailById = vi.fn();
 vi.mock('$lib/services/ChannelService', () => ({
   channelService: {
     setCommunityNickname: (...a: unknown[]) => setCommunityNickname(...a),
     listCommunityNicknames: (...a: unknown[]) => listCommunityNicknames(...a),
+    getWorkspaceDetailById: (...a: unknown[]) => getWorkspaceDetailById(...a),
   },
 }));
 
@@ -31,6 +34,7 @@ import {
   applyCommunityNicknameEvent,
   checkReportedNickname,
   loadCommunityNicknames,
+  refreshCommunityNicknames,
   saveNickname,
   type NicknamePlace,
 } from './nicknameActions';
@@ -61,6 +65,14 @@ beforeEach(() => {
   sealNicknameState.mockReset();
   listCommunityNicknames.mockReset();
   readOpenedNicknames.mockReset();
+  getWorkspaceDetailById.mockReset();
+  getWorkspaceDetailById.mockResolvedValue({
+    members: [
+      { userId: 'mod', roleIds: ['r1'] },
+      { userId: 'bob', roleIds: [] },
+    ],
+    roles: [{ id: 'r1', name: 'Moderateur', permissions: ['channel.moderate'] }],
+  });
   readOpenedNicknames.mockResolvedValue(null);
   resetOpenedNicknames();
   vi.spyOn(console, 'warn').mockImplementation(() => {});
@@ -304,7 +316,7 @@ const listed = (over: Record<string, unknown> = {}) => ({
 /** The reader as wired: it answers what it opened (the action holds it). */
 const readsAs = (map: OpenedNicknames) => readOpenedNicknames.mockResolvedValue(map);
 const opened = (nickname: string | null, basedOnPlainRev: number): OpenedNicknames =>
-  new Map([[M1, { nickname, basedOnPlainRev }]]);
+  new Map([[M1, { nickname, basedOnPlainRev, minterUserId: 'mod', isReset: nickname === null }]]);
 
 describe('the readers move to the device: an opened record names the member where it is not behind', () => {
   it('the list shows the opened record when its revision is at or above the plaintext revision', async () => {
@@ -431,5 +443,44 @@ describe('the moderators compare a carried text with the opened record', () => {
       verdict: 'unchecked',
       why: 'no-identity',
     });
+  });
+});
+
+describe('N4 preparation: a record is applied only where its minter may have written it', () => {
+  it('a record minted by someone who is no moderator leaves the plaintext (a demoted writer)', async () => {
+    listCommunityNicknames.mockResolvedValue([listed()]);
+    // MUTATION: removing authorizeOpenedNicknames from loadCommunityNicknames shows "Sealed" here.
+    readsAs(
+      new Map([
+        [M1, { nickname: 'Sealed', basedOnPlainRev: 3, minterUserId: 'demoted', isReset: false }],
+      ])
+    );
+    await loadCommunityNicknames('w1');
+    expect(nicknameEntry(scope, 'bob')?.nickname).toBe('Plain');
+  });
+
+  it('a held snapshot never carries a refused record to the event path', async () => {
+    listCommunityNicknames.mockResolvedValue([listed()]);
+    readsAs(
+      new Map([
+        [M1, { nickname: 'Sealed', basedOnPlainRev: 3, minterUserId: 'demoted', isReset: false }],
+      ])
+    );
+    await loadCommunityNicknames('w1');
+    expect(heldOpenedNicknames('w1')?.size).toBe(0);
+  });
+});
+
+describe('refreshCommunityNicknames - the coalesced re-read on a nickname record signal', () => {
+  it('costs two list reads for a burst, never one each', async () => {
+    let release: (v: unknown[]) => void = () => {};
+    listCommunityNicknames.mockReturnValueOnce(new Promise((r) => (release = r)));
+    listCommunityNicknames.mockResolvedValue([]);
+    const first = refreshCommunityNicknames('w9', 'test');
+    for (let i = 0; i < 5; i++) void refreshCommunityNicknames('w9', 'test');
+    release([]);
+    await first;
+    // MUTATION: calling loadCommunityNicknames per event makes this 6.
+    expect(listCommunityNicknames).toHaveBeenCalledTimes(2);
   });
 });

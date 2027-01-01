@@ -23,11 +23,15 @@ Third step of [sealed nicknames](sealed-nicknames.md#the-order-of-the-steps-the-
 
 **A limit, stated:** the member id and revision the comparison uses come from the server's LAST statement (a list entry or an event), so "the report names the version shown" is assumed, not proved: a server that serves a stale or steered revision can make a record look current or behind. The check is evidence for a moderator, never a verdict; `unchecked` is the honest answer when the device cannot tell.
 
-## What N4 must still settle (found while building N3)
+## N4 preparation (built 2027-01-01)
 
-- **A device learns of a record only at a list read.** A nickname is sealed AFTER its plaintext write answered, and nothing announces the record (the names have `workspace.state.written`). While the plaintext is served this loses nothing; once it is not, N4 needs a record-written signal or a re-read on a revision the held records do not reach.
-- **A reader-side authority check.** The device checks who minted a record only against the session's endorsement, never that this author MAY write that record at that revision (a self-write is a reset only, a moderator anything). While the plaintext is served that costs nothing; before N4 drops it, a reader must refuse a record whose minter was neither the member (reset) nor a moderator at that revision, or a stale demoted writer's record would name people.
-- The two items already named in [the entry](../backlog.d/sealed-state-nicknames-second-step.md): `assertReportableNickname` and the nickname heal.
+[Decision](../decisions/2027-01-01/n4-preparation-and-the-e3-schedule.md), taken by the lead during the owner's absence. Three parts, all inert while `SEALED_NICKNAME_WRITER_ENABLED` is off:
+
+- **The record-written signal.** `SealedNicknameWriterService.confirm` publishes `workspace.state.written` with `{ workspaceId, kind: 'nickname', memberId }` (`announceNicknameRecordWritten`, ids only, every member, best effort after the commit). The client hands it to `refreshCommunityNicknames` (coalesced: one list read in flight, one queued), which re-reads the list and the records. **Old clients** log an unknown `kind` at error and drop the frame; that cannot happen before the switch is flipped, and the lead flips it past the floor.
+- **The re-seal.** `sealNicknameState` keeps the latest plaintext answer per member as the wanted nickname; a `retry-later` leaves it wanted and `resumeStateWrites` tells the gesture when it ENDS an earlier nickname write (`setNicknameIntentEndedListener`), which seals the wanted one then. One seal per end, never a loop, never a timer; a wanted nickname of another account is dropped.
+- **The authority check** (`nicknameAuthority.ts`, applied by `loadCommunityNicknames` before the records are held). A record is applied only if its minter is the member and the record is a reset, a current moderator, or the erased marker. **Weaker than a roles history, on purpose:** the sealed roles record carries labels, never grants, so moderators are read from the community detail answer served now, not as they stood at the record's revision. Costs, accepted: a moderator demoted after an honest write has that record refused (the member shows no nickname until a current moderator or the member rewrites it: a name is lost, never forged); a server lying about roles can make its chosen account look like a moderator, which it can already do today by serving the plaintext; an unreadable moderator list refuses every record a self-reset does not cover (fail closed). A roles history is the answer if either cost shows.
+
+**Still for N4 itself:** `assertReportableNickname` and the journal's `hadNickname` (the entry), then the server stops serving the plaintext behind E3's floor.
 
 ## Tests
 

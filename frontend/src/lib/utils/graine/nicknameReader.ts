@@ -89,7 +89,12 @@ async function openNicknameRow(
   if (!body || body.content.kind !== 'nickname') return null;
   return {
     memberId,
-    opened: { nickname: body.content.nickname, basedOnPlainRev: body.basedOnPlainRev },
+    opened: {
+      nickname: body.content.nickname,
+      basedOnPlainRev: body.basedOnPlainRev,
+      minterUserId: row.minterUserId,
+      isReset: row.isReset,
+    },
   };
 }
 

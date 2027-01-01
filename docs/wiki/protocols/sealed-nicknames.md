@@ -8,13 +8,13 @@ A nickname lives in the membership row (`channel_members.nickname`, `nicknameSet
 
 Every server-side reader of the TEXT, enumerated from `origin/main` (2026-12-27):
 
-| Reader | What it does | Moves in |
-| --- | --- | --- |
-| `CommunityNicknamesService.list` (`GET workspaces/:id/nicknames`) | serves every member's nickname to the community's members | the readers' step |
-| the `workspace.updated` event of `announce` | carries the entry, text included, to the members' sockets | the readers' step |
-| `listReports` (`GET .../nickname-reports`) | the reported version's text, to the community's moderators | **this step: the report carries the text** |
-| `nicknamePreviews` (the platform admin's queue) | the same, to the platform admin | **this step** |
-| `writeNickname` | writes it | the writers' step |
+| Reader                                                            | What it does                                               | Moves in                                   |
+| ----------------------------------------------------------------- | ---------------------------------------------------------- | ------------------------------------------ |
+| `CommunityNicknamesService.list` (`GET workspaces/:id/nicknames`) | serves every member's nickname to the community's members  | the readers' step                          |
+| the `workspace.updated` event of `announce`                       | carries the entry, text included, to the members' sockets  | the readers' step                          |
+| `listReports` (`GET .../nickname-reports`)                        | the reported version's text, to the community's moderators | **this step: the report carries the text** |
+| `nicknamePreviews` (the platform admin's queue)                   | the same, to the platform admin                            | **this step**                              |
+| `writeNickname`                                                   | writes it                                                  | the writers' step                          |
 
 Nothing else reads it: the push notices of a reported nickname are content-free (`communityNicknameReportContent`), and a nickname shown in a notification is composed on the device from its own copy.
 
@@ -73,7 +73,7 @@ Until N4 the server reads every nickname exactly as before. N1 changes nothing t
 - **Off means nothing is written.** The writer reads the nickname list first (`writerEnabled`); off, it mints no seed and journals nothing. A refusal while on (typed 409) ends or wins by the names' rules: a not-pending confirm naming this session, or a stale PUT against a current row of this session, is a WIN after a lost reply and never a second record.
 - **What is not sealed (by design, until N3):** the platform admin's clear of a reported nickname and a departing member's row change the plaintext without a device, so no record follows; N3's rule (the opened record wins only where its `basedOnPlainRev` is at or above the revision) already ignores a record the plaintext has passed.
 
-- **What N4 must not ship without (review of 2026-12-31).** A newer edit of a member made while an earlier write of the SAME member is still live returns `retry-later`, and nothing retries it: the names have the heal, the nicknames have none. The plaintext is the authority until N4, so this loses nothing today; at N4 it would. N4 must not ship without a nickname heal or a re-seal from the latest answer.
+- **The re-seal N4 needed (review of 2026-12-31) is built (2027-01-01):** a newer edit that met an unended earlier write is sealed from the latest answer when that write ends ([readers page](sealed-nicknames-readers.md#n4-preparation-built-2027-01-01)).
 - **Mixed versions.** A build that predates N2 reads a journaled `nickname` intent as malformed and drops it. The risk is covered by the switch staying off until `minClientVersion` carries N2. A nickname intent without `isReset` is malformed on every build, accused, and never defaulted. A nickname intent never counts as the names heal's retry to wait for, and the resume never frees the names heal's walk for one.
 
 ## Tests of N2 (device writers)

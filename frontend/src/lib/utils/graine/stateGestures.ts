@@ -13,7 +13,8 @@
  * happens only when the server's switch says so.
  */
 
-import { writeStateRecord } from './stateWriter';
+import { isGraineReady, requireGraineRuntime } from './runtime';
+import { setNicknameIntentEndedListener, writeStateRecord } from './stateWriter';
 
 /**
  * A community was created (`plainRev` 0: nothing was written before it) or renamed (the name, slug
@@ -69,12 +70,89 @@ export function sealNicknameState(
     );
     return;
   }
-  void writeStateRecord({
+  const member = memberId.toLowerCase();
+  const wanted: WantedNickname = {
     workspaceId,
-    scope: { kind: 'nickname', workspaceId, memberId: memberId.toLowerCase() },
-    content: { kind: 'nickname', nickname },
-    basedOnPlainRev: plainRev,
+    memberId: member,
+    nickname,
+    plainRev,
+    userId: isGraineReady() ? requireGraineRuntime('seal a nickname').userId : undefined,
+  };
+  // THE LATEST ANSWER WINS: a newer edit replaces a wanted one that has not been sealed yet.
+  wantedNicknames.set(wantedKey(workspaceId, member), wanted);
+  void sealWantedNickname(wanted);
+}
+
+/** What the latest plaintext answer said a member's nickname is, still to be sealed. */
+interface WantedNickname {
+  workspaceId: string;
+  memberId: string;
+  nickname: string | null;
+  plainRev: number;
+  /** The account that made the edit; a write for another account is refused by the writer. */
+  userId?: string;
+}
+
+const wantedNicknames = new Map<string, WantedNickname>();
+const wantedKey = (workspaceId: string, memberId: string) =>
+  `${workspaceId.toLowerCase()}|${memberId.toLowerCase()}`;
+
+/**
+ * Seals a wanted nickname. A `retry-later` (an earlier write of the SAME member is still unended, or
+ * the transport failed) keeps it wanted: the names have a heal, the nicknames have none, so the
+ * re-seal is done from the latest plaintext answer the moment the earlier write ENDS
+ * ({@link resealNicknameAfterEnd}), never by a timer and never in a loop. Any other outcome ends it.
+ */
+async function sealWantedNickname(wanted: WantedNickname): Promise<void> {
+  const key = wantedKey(wanted.workspaceId, wanted.memberId);
+  console.debug(`[STATE] sealing the wanted nickname of member ${wanted.memberId.slice(0, 8)}`);
+  const outcome = await writeStateRecord({
+    workspaceId: wanted.workspaceId,
+    scope: { kind: 'nickname', workspaceId: wanted.workspaceId, memberId: wanted.memberId },
+    content: { kind: 'nickname', nickname: wanted.nickname },
+    basedOnPlainRev: wanted.plainRev,
+    ...(wanted.userId ? { expectedUserId: wanted.userId } : {}),
   });
+  if (wantedNicknames.get(key) !== wanted) return; // a newer edit owns the member now
+  if (outcome === 'retry-later') {
+    console.info(
+      `[STATE] the nickname of member ${wanted.memberId.slice(0, 8)} is kept to be sealed when the earlier write ends`
+    );
+    return;
+  }
+  wantedNicknames.delete(key);
+}
+
+/**
+ * The resume ENDED a nickname write of this member: the wanted nickname, if one waits, is sealed now,
+ * from the latest plaintext answer. Exported for the tests; wired below.
+ */
+export function resealNicknameAfterEnd(
+  userId: string,
+  workspaceId: string,
+  memberId: string
+): Promise<void> {
+  const key = wantedKey(workspaceId, memberId);
+  const wanted = wantedNicknames.get(key);
+  if (!wanted) return Promise.resolve();
+  if (wanted.userId && wanted.userId !== userId) {
+    console.warn('[STATE] a wanted nickname of another account is dropped, not sealed');
+    wantedNicknames.delete(key);
+    return Promise.resolve();
+  }
+  console.info(
+    `[STATE] the earlier write ended: sealing the wanted nickname of ${memberId.slice(0, 8)}`
+  );
+  return sealWantedNickname(wanted);
+}
+
+setNicknameIntentEndedListener((userId, workspaceId, memberId) => {
+  void resealNicknameAfterEnd(userId, workspaceId, memberId);
+});
+
+/** Forgets every wanted nickname (tests, sign-out). */
+export function resetWantedNicknames(): void {
+  wantedNicknames.clear();
 }
 
 /** A role label changed: the labels and the revision the label write answered with. */

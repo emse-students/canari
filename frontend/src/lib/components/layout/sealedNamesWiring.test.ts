@@ -152,3 +152,13 @@ describe('slice E2c - the salon names the native push title is composed from', (
     );
   });
 });
+
+describe('ChatBackgroundService - the nickname record signal (N4 preparation)', () => {
+  it('a written NICKNAME record re-reads the nicknames, coalesced, and never the names', () => {
+    const written = handlerOf('onStateRecordWritten', 900);
+    // MUTATION: dropping the branch sends a nickname event to the names' re-read.
+    expect(written).toMatch(
+      /if \(event\.kind === 'nickname'\) \{\s*void refreshCommunityNicknames\(event\.workspaceId,/
+    );
+  });
+});

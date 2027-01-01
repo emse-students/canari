@@ -27,6 +27,8 @@ import { ChannelMember } from './entities/channel-member.entity';
 import { ChannelRole } from './entities/channel-role.entity';
 import { SealedNicknameRecord } from './entities/sealed-nickname-record.entity';
 import { memberCanModerate } from './moderation-grant';
+import { RedisService } from '../common/redis';
+import { announceNicknameRecordWritten } from './sealed-state-audience';
 
 /** The most a writer may raise a record's counter in one write: a bound on burning the uint32 range. */
 /** PostgreSQL SQLSTATE of a foreign-key violation: the member row vanished under the INSERT. */
@@ -94,7 +96,8 @@ export class SealedNicknameWriterService {
 
   constructor(
     @InjectRepository(SealedNicknameRecord)
-    private readonly records: Repository<SealedNicknameRecord>
+    private readonly records: Repository<SealedNicknameRecord>,
+    private readonly redis: RedisService
   ) {}
 
   /**
@@ -286,6 +289,16 @@ export class SealedNicknameWriterService {
         currentCounter: result.staleAgainst,
       });
     }
+    // THE RECORD WRITE IS THE SIGNAL (N4 preparation): a nickname is sealed AFTER its plaintext write
+    // answered, so nothing else tells a peer a record now exists. Ids only, after the commit, to every
+    // member; never fails the confirm.
+    await announceNicknameRecordWritten(
+      this.logger,
+      this.redis,
+      this.records.manager,
+      workspaceId,
+      memberId
+    );
     return result;
   }
 
