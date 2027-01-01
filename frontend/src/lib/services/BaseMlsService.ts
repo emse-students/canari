@@ -4809,8 +4809,11 @@ export abstract class BaseMlsService implements IMlsService {
             if (groupId) this.messageScheduler.releaseWelcomeBuffer(groupId, 'Welcome failed');
             // And the install mark is read here too - ONCE, whatever happened: a handler that threw
             // after installing announces nothing, and its mark left behind would make the next
-            // redelivery look like a fresh join. The register owed is durable and asks anyway.
+            // redelivery look like a fresh join. The register owed is durable and asks anyway. An
+            // UNTAGGED Welcome noted the INSTALLED group's id (`handleWelcome`), read and cleared by
+            // the success branch; the throw clears the set the same way, so none is left behind.
             if (groupId) this.welcomesInstalled.delete(groupId);
+            else this.welcomesInstalled.clear();
           } else {
             const exFlags = {
               isWelcome: msg.isWelcome,

@@ -550,6 +550,29 @@ describe('waitForGroupReplayBarrier', () => {
     resetUnackedFrames();
   });
 
+  it('leaves no install mark behind when an UNTAGGED Welcome installed and then threw', async () => {
+    const real = makeService();
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    poke(real, {
+      userId: 'user-a',
+      isWsOpen: () => true,
+      mailboxEmptiedByAPull: true,
+      messageCallback: vi.fn().mockImplementation(async () => {
+        // `handleWelcome` noted the installed group, then something after the install threw.
+        (real as unknown as { noteWelcomeInstalled(g: string): void }).noteWelcomeInstalled('g-u');
+        throw new Error('after the install');
+      }),
+      delivery: { ackMessages: vi.fn(), pullPendingMessagesJson: vi.fn() },
+    });
+    (real as unknown as { enqueueMessage(m: unknown, c: 'live'): void }).enqueueMessage(
+      { senderId: 'peer', ciphertext: new Uint8Array([1]), isWelcome: true, isCommit: false },
+      'live'
+    );
+    await turns();
+
+    expect((real as unknown as { welcomesInstalled: Set<string> }).welcomesInstalled.size).toBe(0);
+  });
+
   it('takes the WHOLE-mailbox barrier for a key group, whose frames change other conversations', async () => {
     poke(svc, { isDistributionGroup: (id: string) => id === 'k-1' });
     const whole = vi.fn().mockResolvedValue(undefined);
