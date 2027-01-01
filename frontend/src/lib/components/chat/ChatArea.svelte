@@ -157,6 +157,8 @@
      * them pending rather than lost and does not type them again. Empty when nothing waits.
      */
     heldNotice?: string;
+    /** Attach, camera, poll and voice-note controls are disabled: the session is not up yet. */
+    attachmentsLocked?: boolean;
     /** Current value of the composer text area (controlled). */
     messageText: string;
     /** Whether the active conversation is a community channel. */
@@ -368,6 +370,7 @@
     localPreview = false,
     composerLocked = false,
     heldNotice = '',
+    attachmentsLocked = false,
     messageText,
     isChannel = false,
     onMessageChange,
@@ -2976,6 +2979,7 @@
             chatView ? { id: chatView.conversation.id, name: chatView.displayName } : null
           }
           {onSendVoiceNote}
+          {attachmentsLocked}
           {pendingFiles}
           {onRemovePendingFile}
           {photoHd}

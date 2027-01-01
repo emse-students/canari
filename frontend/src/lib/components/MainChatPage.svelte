@@ -30,7 +30,7 @@
   import { recordUnsentSalonText } from '$lib/utils/chat/salonUnsent';
   import { restoreFailedDraft } from '$lib/utils/chat/draftRestore';
   import { holdRestoredText } from '$lib/utils/chat/editSession.svelte';
-  import { createHeldSendQueue, type HeldSend, type HeldSendLane } from '$lib/utils/chat/heldSends';
+  import { createHeldSendQueue, type HeldSend } from '$lib/utils/chat/heldSends';
   import { isAppActive, onAppActiveChange } from '$lib/utils/appForeground';
   import { isMobileTauriRuntime } from '$lib/utils/appVersion';
   import { createResumeReadGate } from '$lib/utils/chat/resumeOpening.svelte';
@@ -1440,7 +1440,6 @@
     // A dropped queue (the preview withdrawn) hands the text back like a refused send.
     whenSessionUp(
       `text (${text.length} chars)`,
-      'text',
       (target, keepCounted) => sendTextNow(text, target, onRefused, keepCounted),
       onRefused
         ? () => {
@@ -1452,24 +1451,19 @@
   }
 
   /**
-   * Sends made while the page shows a LOCAL PREVIEW (F1), held until the session is up - the queue
-   * and why it exists are `heldSends.ts` (two lanes, and a hold counted until it settles). The page
-   * adds what a queue cannot know: the count is SHOWN while anything is unsettled (so nobody retypes it), and a held send that does not go - the login
-   * ended without a session, the page was left - is said out loud on a toast (which outlives this
-   * page and the redirect to /login) and in the log. EVERY KIND (text, picked files, voice note,
-   * share) is released into its OWN target conversation when the session is up, whatever is
-   * selected by then: one mechanism, `heldSends.release`, and `msgCtxFor(target)` for the sends.
+   * Texts sent while the page shows a LOCAL PREVIEW (F1), held until the session is up - the queue
+   * and why it holds only text are `heldSends.ts` (files, voice notes and shares wait for `mlsReady`,
+   * disabled). The page adds what a queue cannot know: the count is SHOWN while anything is unsettled
+   * (so nobody retypes it), and a held send that does not go - the login ended without a session, the
+   * page was left - is said out loud on a toast (which outlives this page and the redirect to /login)
+   * and in the log. Each is released into its OWN target conversation when the session is up,
+   * whatever is selected by then: `heldSends.release`, and `msgCtxFor(target)` for the send.
    */
   const heldSends = createHeldSendQueue();
   let heldTargets = $state<Array<string | null>>([]);
   const heldCount = $derived(heldTargets.length);
 
-  function whenSessionUp(
-    what: string,
-    lane: HeldSendLane,
-    run: HeldSend['run'],
-    discard?: () => void
-  ) {
+  function whenSessionUp(what: string, run: HeldSend['run'], discard?: () => void) {
     if (session.isLoggedIn) {
       void run(convs.selectedContact);
       return;
@@ -1480,7 +1474,6 @@
     heldSends.hold({
       what,
       target: convs.selectedContact,
-      lane,
       run,
       discard,
       // An account not named yet (a rail preview adopted at router-ready, before the login sets the
@@ -1502,6 +1495,23 @@
     );
   }
 
+  /** Releases the held texts (or joins the release running), and says what expired. */
+  function releaseHeld() {
+    void heldSends
+      .release({
+        onError: (h, e) =>
+          log(`[LANDING_PREVIEW] held send (${h.what}) threw on release: ${String(e)}`),
+        onSettled: () => (heldTargets = heldSends.targets()),
+      })
+      .then(({ expired }) =>
+        reportUnsent(
+          expired,
+          'the session that held them ended during the release',
+          m.chat_send_held_not_sent({ count: expired.length })
+        )
+      );
+  }
+
   // The landing preview is kept while a send is held on it (`landingPreviewDiscard.ts`).
   $effect(() => {
     convs.noteLandingHolds(heldTargets);
@@ -1518,17 +1528,7 @@
         log(
           `[LANDING_PREVIEW] session up - sending ${heldSends.waiting} held send(s), each into its own conversation`
         );
-        void heldSends.release({
-          onError: (h, e) =>
-            log(`[LANDING_PREVIEW] held send (${h.what}) threw on release: ${String(e)}`),
-          onSettled: () => (heldTargets = heldSends.targets()),
-          onExpired: (expired) =>
-            reportUnsent(
-              expired,
-              'the session that held them ended during the release',
-              m.chat_send_held_not_sent({ count: expired.length })
-            ),
-        });
+        releaseHeld();
         return;
       }
       if (previewing) return;
@@ -1559,12 +1559,13 @@
   onDestroy(() => {
     convs.noteLandingHolds([]);
     if (session.isLoggedIn) {
-      // With the session up a release owns every hold and goes on without the page (the toast
-      // would be false): said in the log, never dropped.
-      if (heldSends.size > 0) {
+      // With the session up nothing held is dropped: what has not started is released from here,
+      // rather than assuming a release already owns it.
+      if (heldSends.waiting > 0) {
         log(
-          `[LANDING_PREVIEW] chat page left with ${heldSends.size} held send(s) still being prepared - they go on`
+          `[LANDING_PREVIEW] chat page left with ${heldSends.waiting} held send(s) - released now`
         );
+        releaseHeld();
       }
       return;
     }
@@ -1588,7 +1589,12 @@
    * Sends `text` into `target`, and resolves once it is handed to the durable queue (outbox or salon
    * ledger) or refused - not when it is delivered: a held release waits on this, and a salon's
    * delivery may not settle. A salon ledger that REFUSED the write is not durable: a held text then
-   * goes back to its draft at once and stays counted until the send settles (`keepCounted`).
+   * stays counted until the send settles (`keepCounted`), and goes back to its draft only if the
+   * send answers a refusal or throws - never while it may still be delivered (the drafts live in
+   * memory only, so an early give-back only risks posting twice).
+   *
+   * `keepCounted` also says this is a HELD release: such a text takes no staged file (`files: []`),
+   * so what it sends never depends on what happened to be staged when the session came up.
    */
   function sendTextNow(
     text: string,
@@ -1612,17 +1618,29 @@
       if (!durable) {
         ledgerRefused = true;
         if (keepCounted) {
-          log('[SEND] the held text is in memory only (ledger refused) - given back to its draft');
-          giveBack();
+          log('[SEND] the held text is in memory only (ledger refused) - counted until it settles');
           keepCounted(done);
         }
       }
       markEnqueued();
     };
     void messaging
-      .handleSendChat(msgCtxFor(target), text, { onEnqueued })
+      .handleSendChat(
+        msgCtxFor(target),
+        text,
+        keepCounted ? { onEnqueued, files: [] } : { onEnqueued }
+      )
       .then((delivered) => {
-        if (delivered === false) giveBack();
+        if (delivered !== false) return;
+        giveBack();
+        // A HELD text was typed a while ago, maybe into a conversation no longer on screen: said.
+        if (keepCounted) {
+          reportUnsent(
+            [{ what: 'text' }],
+            'refused at release',
+            m.chat_send_held_not_sent({ count: 1 })
+          );
+        }
       })
       .catch((e: unknown) => {
         // A MESSAGE THAT EXISTS AND IS DURABLE is not given back: a second Send would post it twice.
@@ -1690,33 +1708,41 @@
    * to the next account's composer (the same guard as {@link stageShare}).
    */
   function handleFilesSelected(files: File[]) {
-    whenSessionUp(`${files.length} file(s)`, 'prep', (target) => {
-      // Staged in the conversation they were picked in, not in whatever is selected at release.
-      const ctx = msgCtxFor(target);
-      const generation = signOutGeneration();
-      const stillWanted = () => signOutGeneration() === generation;
-      // The same pick-time vetting as the post composers: a video too long is refused here, and a
-      // reduced encode is told once (a file the native picker encoded is not told again).
-      // Returned: a release waits for the staging before the next hold (`heldSends.release`).
-      return (pickChain = pickChain
-        .then(() => vetPickedFiles(files, new MediaService()))
-        .then((kept) => {
-          if (!stillWanted()) {
-            log(
-              `[SEND] ${files.length} picked file(s) dropped: signed out during the pick vetting`
-            );
-            return;
-          }
-          if (kept.length === 0) {
-            log(`[SEND] ${files.length} picked file(s) all refused at pick`);
-            return;
-          }
-          return messaging.handleFilesSelected(kept, ctx, { stillWanted });
-        })
-        .catch((e: unknown) => {
-          log(`[SEND] pick vetting threw, the files were NOT queued: ${String(e)}`);
-        }));
-    });
+    if (refusedBeforeSession(`${files.length} picked file(s)`)) return;
+    // Staged in the conversation they were picked in, read now, not after the vetting's awaits.
+    const ctx = msgCtxFor(convs.selectedContact);
+    const generation = signOutGeneration();
+    const stillWanted = () => signOutGeneration() === generation;
+    // The same pick-time vetting as the post composers: a video too long is refused here, and a
+    // reduced encode is told once (a file the native picker encoded is not told again).
+    pickChain = pickChain
+      .then(() => vetPickedFiles(files, new MediaService()))
+      .then((kept) => {
+        if (!stillWanted()) {
+          log(`[SEND] ${files.length} picked file(s) dropped: signed out during the pick vetting`);
+          return;
+        }
+        if (kept.length === 0) {
+          log(`[SEND] ${files.length} picked file(s) all refused at pick`);
+          return;
+        }
+        return messaging.handleFilesSelected(kept, ctx, { stillWanted });
+      })
+      .catch((e: unknown) => {
+        log(`[SEND] pick vetting threw, the files were NOT queued: ${String(e)}`);
+      });
+  }
+
+  /**
+   * Files, voice notes and shares are never held (`heldSends.ts`): their controls are disabled until
+   * `mlsReady`. A path that reaches here anyway is refused and said, never dropped in silence.
+   */
+  function refusedBeforeSession(what: string): boolean {
+    if (session.isLoggedIn) return false;
+    console.warn(`[SEND] ${what} refused before the session is up: its control should be disabled`);
+    log(`[SEND] ${what} refused before the session is up`);
+    showToast(m.chat_attach_available_soon(), 'error');
+    return true;
   }
 
   /**
@@ -1728,12 +1754,13 @@
    * nothing ever received.
    */
   function handleSendVoiceNote(file: File, loudness: MediaLoudness | null) {
-    whenSessionUp('a voice note', 'prep', (target) => {
-      return messaging.sendVoiceNote(file, msgCtxFor(target), loudness).catch((e: unknown) => {
+    if (refusedBeforeSession('a voice note')) return;
+    void messaging
+      .sendVoiceNote(file, msgCtxFor(convs.selectedContact), loudness)
+      .catch((e: unknown) => {
         convs.sendError = m.chat_send_error_generic();
         log(`[SEND] sendVoiceNote threw - the recording was NOT queued: ${String(e)}`);
       });
-    });
   }
 
   // ─── A share from another app lands in the composer of the conversation it was sent to ────────
@@ -1744,6 +1771,8 @@
   $effect(() => {
     const target = incomingShare.target;
     const selected = convs.selectedContact;
+    // Before `mlsReady` the share waits in its store (erased by a sign-out): it is never held.
+    if (!session.isLoggedIn) return;
     if (!target || !selected) return;
     if (resolveConversationKey(convs.conversations, target) !== selected) return;
     untrack(() => {
@@ -1760,20 +1789,9 @@
       // one at a time, each staged before the next is read, under the composer's own ceiling.
       const files = share.files;
       const destination = selected;
-      // THE SESSION THE SHARE WAS TAKEN IN, read NOW - not after a held send or a network round
-      // trip, either of which a sign-out can fall inside (`stageSharedFiles`, `stillWanted`).
-      const generation = signOutGeneration();
-      whenSessionUp(
-        `a share of ${files.length} file(s)`,
-        'prep',
-        () => stageShare(files, destination, generation),
-        // Held, then never run: its copies are this share's to delete.
-        () =>
-          void discardSharedFiles(
-            files.map((f) => f.path),
-            'held share not sent'
-          )
-      );
+      // THE SESSION THE SHARE WAS TAKEN IN, read NOW - not after a round trip a sign-out can fall
+      // inside (`stageSharedFiles`, `stillWanted`).
+      void stageShare(files, destination, signOutGeneration());
     });
   });
 
@@ -2169,6 +2187,7 @@
           {composerLocked}
           {nicknameScope}
           heldNotice={heldCount > 0 ? m.chat_send_held({ count: heldCount }) : ''}
+          attachmentsLocked={!session.isLoggedIn}
           {messageText}
           isChannel={isSelectedChannel ?? false}
           imageMediaId={activeConversation?.imageMediaId ?? null}

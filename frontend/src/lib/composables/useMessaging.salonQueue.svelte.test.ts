@@ -149,6 +149,16 @@ describe('the enqueued signal of a salon send the ledger refused', () => {
   });
 });
 
+describe('a send with nowhere to go', () => {
+  it('answers false, so the caller gives the text back', async () => {
+    const { useMessaging } = await import('./useMessaging.svelte');
+    const none = makeContext(false);
+    expect(await useMessaging().handleSendChat(none, 'nowhere', { files: [] })).toBe(false);
+    const unselected = { ...makeContext(), selectedContact: null } as never;
+    expect(await useMessaging().handleSendChat(unselected, 'nowhere', { files: [] })).toBe(false);
+  });
+});
+
 describe('a salon send while offline', () => {
   it('is HELD as pending, seals nothing, and goes on the reconnect under its client id', async () => {
     connectivity.notifyServerUnreachable('test');

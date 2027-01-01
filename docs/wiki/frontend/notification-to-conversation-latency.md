@@ -222,7 +222,7 @@ preview starts before `await getToken()`. On the biometric path it starts once t
 released the key.
 
 **A reply typed during the preview is held, and the save-before-send rule is kept.** `MainChatPage`
-holds a send (text, files, voice note) until `isLoggedIn` turns true, then sends it through the
+holds a TEXT (files, voice notes and shares are disabled until then) until `isLoggedIn` turns true, then sends it through the
 normal path. That path is `saveMessageWithOutboxEntry`: the echo and the outbox entry are written
 in one transaction before anything leaves. `registerOutbox` runs in the same synchronous run that
 sets `isLoggedIn`, so the released send always finds the outbox controller (a source guard pins

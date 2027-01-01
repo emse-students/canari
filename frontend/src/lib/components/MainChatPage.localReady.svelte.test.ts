@@ -28,11 +28,9 @@ vi.doMock(
 const stageSharedFiles = vi.hoisted(() =>
   vi.fn(async (..._args: unknown[]) => ({ staged: 0, lost: 0, tooLarge: [] }))
 );
-// A preparation that never ends: the upload-limit fetch or the re-encode behind a picked file.
-const vetting = vi.hoisted(() => ({ hangs: false }));
 vi.doMock('$lib/video/videoDurationLimit', async (importOriginal) => ({
   ...(await importOriginal<typeof import('$lib/video/videoDurationLimit')>()),
-  vetPickedFiles: async (files: File[]) => (vetting.hangs ? new Promise<File[]>(() => {}) : files),
+  vetPickedFiles: async (files: File[]) => files,
 }));
 vi.doMock('$lib/media', async (importOriginal) => {
   const actual = await importOriginal<typeof import('$lib/media')>();
@@ -83,7 +81,6 @@ describe('MainChatPage at localReady', () => {
   beforeEach(() => {
     sidebarProbe.props = {};
     sidebarProbe.mounted = false;
-    vetting.hangs = false;
     vi.spyOn(console, 'warn').mockImplementation(() => {});
   });
   afterEach(() => page?.unmount());
@@ -198,8 +195,8 @@ describe('MainChatPage at localReady', () => {
   const targetOf = (call: { args: unknown[] }, at: number) =>
     (call.args[at] as { selectedContact: string | null }).selectedContact;
 
-  // THE SAME FOUR CASES FOR EVERY KIND OF HELD SEND (blocker 2 and its gap): held on the landing
-  // thread, a tile tap moves the selection, MLS comes up - it goes into ITS OWN conversation.
+  // A HELD TEXT: held on the landing thread, a tile tap moves the selection, MLS comes up - it goes
+  // into ITS OWN conversation.
   it('a TEXT held on the landing thread is sent into the landing conversation, never the selected one', async () => {
     const t = await landingThenTap();
     page.fakes.drafts.set('landing', 'hello from the landing');
@@ -214,33 +211,32 @@ describe('MainChatPage at localReady', () => {
     expect(page.fakes.drafts.get('landing'), 'a sent text came back as a draft').toBe('');
   });
 
-  it('PICKED FILES held on the landing thread are staged in the landing conversation', async () => {
-    const t = await landingThenTap();
+  // ONLY TEXT IS HELD: attachments are disabled before `mlsReady` (`heldSends.ts`).
+  it('disables the attach and voice controls of the landing composer until MLS is ready', async () => {
+    await landingThenTap();
+    expect(chatAreaProbe.props.attachmentsLocked).toBe(true);
+    page.fakes.goLive();
+    await page.settle();
+    expect(chatAreaProbe.props.attachmentsLocked).toBe(false);
+  });
+
+  it('a file or a voice note reaching the page before mlsReady is refused and said, never held', async () => {
+    await landingThenTap();
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
     const file = new File(['x'], 'p.jpg', { type: 'image/jpeg' });
     (chatAreaProbe.props.onFilesSelected as (files: File[]) => void)([file]);
+    (chatAreaProbe.props.onSendVoiceNote as (f: File, l: null) => void)(file, null);
     await page.settle();
-    expect(callsOf('handleFilesSelected'), 'staged before MLS was ready').toHaveLength(0);
-    await t.tapOtherThenGoLive();
+    expect(toastStore.current?.message).toBe(m.chat_attach_available_soon());
+    expect(chatAreaProbe.props.heldNotice).toBe('');
+    page.fakes.goLive();
     await page.settle();
-    const staged = callsOf('handleFilesSelected');
-    expect(staged).toHaveLength(1);
-    expect(targetOf(staged[0], 1), 'the files went to the selected conversation').toBe('landing');
+    expect(callsOf('handleFilesSelected')).toEqual([]);
+    expect(callsOf('sendVoiceNote')).toEqual([]);
   });
 
-  it('a VOICE NOTE held on the landing thread is sent into the landing conversation', async () => {
-    const t = await landingThenTap();
-    const note = new File(['x'], 'v.m4a', { type: 'audio/mp4' });
-    (chatAreaProbe.props.onSendVoiceNote as (f: File, l: null) => void)(note, null);
-    await page.settle();
-    expect(callsOf('sendVoiceNote')).toHaveLength(0);
-    await t.tapOtherThenGoLive();
-    const sent = callsOf('sendVoiceNote');
-    expect(sent).toHaveLength(1);
-    expect(targetOf(sent[0], 1), 'the note went to the selected conversation').toBe('landing');
-  });
-
-  it('a SHARE held on the landing thread is staged in the landing conversation', async () => {
-    const t = await landingThenTap();
+  it('a share waits in its store until MLS is ready, then is staged in its conversation', async () => {
+    await landingThenTap();
     incomingShare.offer({
       text: '',
       files: [{ path: 'shared/a.jpg', name: 'a.jpg', mime: 'image/jpeg', size: 1 }],
@@ -248,12 +244,11 @@ describe('MainChatPage at localReady', () => {
     incomingShare.chooseTarget('landing');
     await page.settle();
     expect(stageSharedFiles, 'staged before MLS was ready').not.toHaveBeenCalled();
-    await t.tapOtherThenGoLive();
+    expect(chatAreaProbe.props.heldNotice, 'a share was held').toBe('');
+    page.fakes.goLive();
     await page.settle();
     expect(stageSharedFiles).toHaveBeenCalledTimes(1);
-    expect(stageSharedFiles.mock.calls[0][1], 'the share went to the selected conversation').toBe(
-      'landing'
-    );
+    expect(stageSharedFiles.mock.calls[0][1]).toBe('landing');
   });
 
   it('a tile tap with NOTHING held ends the landing preview, as before', async () => {
@@ -291,19 +286,40 @@ describe('MainChatPage at localReady', () => {
     );
   });
 
-  it('a text whose delivery never settles does not hold back the voice note behind it', async () => {
-    await landingThenTap({ deliveryNeverSettles: true });
-    page.fakes.drafts.set('landing', 'stuck salon text');
+  type Opts = { onEnqueued?: (durable: boolean) => void };
+  const type = async (text: string) => {
+    page.fakes.drafts.set('landing', text);
     (chatAreaProbe.props.onSend as () => void)();
-    const note = new File(['x'], 'v.m4a', { type: 'audio/mp4' });
-    (chatAreaProbe.props.onSendVoiceNote as (f: File, l: null) => void)(note, null);
     await page.settle();
+  };
+  /** Replaces the fake send; `calls` still records what it was given. */
+  function fakeSend(send: (opts: Opts) => Promise<boolean>) {
+    const record = page.fakes.messaging.handleSendChat as (...a: unknown[]) => Promise<boolean>;
+    page.fakes.messaging.handleSendChat = (...args: unknown[]) => {
+      void record(...args);
+      return send(args[2] as Opts);
+    };
+  }
+  const filesOf = (call: { args: unknown[] }) => (call.args[2] as { files?: unknown[] }).files;
+
+  it('held texts go in typed order, a delivery that never settles holding back none', async () => {
+    await landingThenTap({ deliveryNeverSettles: true });
+    await type('one');
+    await type('two');
     page.fakes.goLive();
     await page.settle();
-    expect(callsOf('handleSendChat')).toHaveLength(1);
-    expect(callsOf('sendVoiceNote'), 'the note waited for the delivery of the text').toHaveLength(
-      1
-    );
+    expect(callsOf('handleSendChat').map((c) => c.args[1])).toEqual(['one', 'two']);
+  });
+
+  it('a held text takes no staged file; a send made with the session up does', async () => {
+    await landingThenTap();
+    await type('held');
+    page.fakes.goLive();
+    await page.settle();
+    await type('live');
+    const [heldCall, liveCall] = callsOf('handleSendChat');
+    expect(filesOf(heldCall)).toEqual([]);
+    expect(filesOf(liveCall)).toBeUndefined();
   });
 
   it('a sign-out in the middle of a release does not run the later holds', async () => {
@@ -314,58 +330,44 @@ describe('MainChatPage at localReady', () => {
       signOut.generation += 1;
       return realSend(...args);
     };
-    page.fakes.drafts.set('landing', 'first');
-    (chatAreaProbe.props.onSend as () => void)();
-    const note = new File(['x'], 'v.m4a', { type: 'audio/mp4' });
-    (chatAreaProbe.props.onSendVoiceNote as (f: File, l: null) => void)(note, null);
-    await page.settle();
+    await type('first');
+    await type('second');
     page.fakes.goLive();
     await page.settle();
-    expect(callsOf('handleSendChat')).toHaveLength(1);
-    expect(callsOf('sendVoiceNote'), 'a hold ran under another session').toEqual([]);
+    expect(callsOf('handleSendChat'), 'a hold ran under another session').toHaveLength(1);
     expect(toastStore.current?.message).toBe(m.chat_send_held_not_sent({ count: 1 }));
   });
 
-  type Opts = { onEnqueued?: (durable: boolean) => void };
-  const type = async (text: string) => {
-    page.fakes.drafts.set('landing', text);
-    (chatAreaProbe.props.onSend as () => void)();
-    await page.settle();
-  };
-  const pickVideo = () =>
-    (chatAreaProbe.props.onFilesSelected as (files: File[]) => void)([
-      new File(['x'], 'v.mp4', { type: 'video/mp4' }),
-    ]);
-  /** Replaces the fake send; `calls` still records what it was given. */
-  function fakeSend(send: (opts: Opts) => Promise<boolean>) {
-    const record = page.fakes.messaging.handleSendChat as (...a: unknown[]) => Promise<boolean>;
-    page.fakes.messaging.handleSendChat = (...args: unknown[]) => {
-      void record(...args);
-      return send(args[2] as Opts);
-    };
-  }
-
-  it('a text held behind a file that never finishes preparing is queued, the file still counted', async () => {
+  it('leaving the page after the session ended reports only the hold that had not started', async () => {
     await landingThenTap();
-    vetting.hangs = true;
-    pickVideo();
-    await type('after the video');
-    page.fakes.goLive();
-    await page.settle();
-    expect(callsOf('handleSendChat'), 'the text waited for the preparation').toHaveLength(1);
-    expect(chatAreaProbe.props.heldNotice).toBe(m.chat_send_held({ count: 1 }));
-  });
-
-  it('leaving the page after the session ended reports a hold still preparing', async () => {
-    await landingThenTap();
-    vetting.hangs = true;
-    pickVideo();
-    await page.settle();
+    let resolve: () => void = () => {};
+    fakeSend(() => new Promise<boolean>((r) => (resolve = () => r(true))));
+    await type('running');
+    await type('waiting');
     page.fakes.goLive();
     await page.settle();
     page.fakes.endSession();
     await page.settle();
     page.unmount();
+    expect(toastStore.current?.message).toBe(m.chat_send_held_not_sent({ count: 1 }));
+    resolve();
+  });
+
+  it('leaving the page as the session comes up releases the holds nobody had started', async () => {
+    await landingThenTap();
+    await type('still here');
+    page.fakes.goLive();
+    page.destroyPage();
+    await vi.waitFor(() => expect(callsOf('handleSendChat')).toHaveLength(1));
+  });
+
+  it('a held text refused at release goes back to its draft and is said', async () => {
+    await landingThenTap();
+    fakeSend(async () => false);
+    await type('no conversation');
+    page.fakes.goLive();
+    await page.settle();
+    expect(page.fakes.drafts.get('landing')).toBe('no conversation');
     expect(toastStore.current?.message).toBe(m.chat_send_held_not_sent({ count: 1 }));
   });
 
@@ -380,7 +382,7 @@ describe('MainChatPage at localReady', () => {
     expect(page.fakes.drafts.get('landing'), 'a second Send would post it twice').toBe('');
   });
 
-  it('a held text the salon ledger refused goes back to its draft and stays counted', async () => {
+  it('a held text the salon ledger refused is NOT given back while it may still be delivered', async () => {
     await landingThenTap();
     fakeSend((opts) => {
       opts.onEnqueued?.(false);
@@ -389,8 +391,22 @@ describe('MainChatPage at localReady', () => {
     await type('only in memory');
     page.fakes.goLive();
     await page.settle();
-    expect(page.fakes.drafts.get('landing')).toBe('only in memory');
+    expect(page.fakes.drafts.get('landing'), 'a second Send would post it twice').toBe('');
     expect(chatAreaProbe.props.heldNotice).toBe(m.chat_send_held({ count: 1 }));
+  });
+
+  it('a held text the ledger refused and the send then refuses goes back to its draft', async () => {
+    await landingThenTap();
+    fakeSend(async (opts) => {
+      await Promise.resolve();
+      opts.onEnqueued?.(false);
+      return false;
+    });
+    await type('refused twice');
+    page.fakes.goLive();
+    await page.settle();
+    expect(page.fakes.drafts.get('landing')).toBe('refused twice');
+    expect(chatAreaProbe.props.heldNotice).toBe('');
   });
 
   it('a throw after a refused ledger write gives the text back: nothing durable holds it', async () => {

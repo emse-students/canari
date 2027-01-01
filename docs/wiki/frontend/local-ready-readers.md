@@ -45,12 +45,12 @@ controller before `mlsReady`), `queueSalonSend`, "Mes notes", `startNewConversat
 - A text held on the landing thread that a tile tap orphans comes back to ITS conversation's draft, never dropped.
 - A thread opened at `localReady` zeroes no badge and publishes no read; the session coming up acknowledges the open one.
 - The empty state waits for the local half's answer; the network half re-reads a seeded page when the replay is skipped.
-- A release runs two lanes: texts, in their typed order, each to its durable enqueue; files, voice notes and shares, in theirs, each to its staging. Neither waits for delivery, which may not settle on a salon gate.
-- **Accepted: a text may land before a slower file picked before it.** A preparation (an upload-limit fetch with no timeout, a video re-encode) may take any time, and a text waiting behind it lived in memory only (principle 2: the text is durable at once). Such a text takes no file still being prepared: the file is staged afterwards in that conversation's composer.
-- A held send stays counted until it has settled. A text the salon ledger refused to write is given back to its draft and stays counted while it is sent; if it is delivered, the draft copy remains.
-- A held send belongs to the session it was held in: after a sign-out it is dropped, NOT given back (the late draft writer refuses the next account); the toast counts it.
-- The landing preview is kept only for a hold that targets its own row, whose drawn page then survives the rebuild.
+- **Only TEXT is held at `localReady`** (lead's decision, 2027-01-01, reversible). Attach, camera, drop, paste, poll and voice note on the landing composer are disabled until `mlsReady` with the hint "Available in a moment"; an incoming share waits in its store. A GIF is a URL in a text and stays. Reason: holding files beside texts made what a text carried depend on disk and network speed, and could leave a staged photo unseen (determinism), and a text waiting behind a preparation lived in memory only (principle 2: the essential is never lost).
+- Held texts run in typed order, one release at a time, each up to its durable enqueue, never delivery, which may not settle on a salon gate. A held text takes no staged file.
+- A held send stays counted until it has settled. A text the salon ledger refused to write stays counted while it is sent, and goes back to its draft only if the send is refused or throws: the drafts live in memory only, so an early give-back would only risk posting twice.
+- A held text refused at release (no conversation, a refusal) goes back to its draft and is said by a toast. Leaving the page with the session up releases what has not started.
+- A held send belongs to the session it was held in: after a sign-out an unstarted one is dropped, NOT given back (the late draft writer refuses the next account); the toast counts it.
 
 **Known limit:** a second notification tapped before `mlsReady` replaces the preview and drops what is
-held on the first one. It is said (toast) and the texts return to their draft; files are not re-staged.
+held on the first one. It is said (toast) and the texts return to their draft.
 

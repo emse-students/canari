@@ -358,6 +358,11 @@ export interface MountedChatPage {
    * (an effect calling a seam the fakes lack): a missing fake fails the test that met it.
    */
   unmount(): void;
+  /**
+   * Destroys the page alone, the singletons staying as they are in the app: for what the page does on
+   * its way out. `unmount` is still owed afterwards.
+   */
+  destroyPage(): void;
 }
 
 /**
@@ -404,6 +409,12 @@ export async function mountMainChatPage(
   const target = document.body.appendChild(document.createElement('div'));
   const instance = mount(MainChatPage, { target, props: { routeMode: 'chat' } });
   flushSync();
+  let destroyed = false;
+  const destroyPage = () => {
+    if (destroyed) return;
+    destroyed = true;
+    void unmount(instance);
+  };
   return {
     fakes,
     seedConversation: (key) => fakes.conversations.set(key, { id: key }),
@@ -414,10 +425,11 @@ export async function mountMainChatPage(
       // One macrotask turn: Node reports an unhandled rejection only after the microtasks drain.
       await new Promise<void>((done) => setImmediate(done));
     },
+    destroyPage,
     unmount: () => {
       stopDiscardEffect();
       notifNav.clear();
-      unmount(instance);
+      destroyPage();
       target.remove();
       current = null;
       process.off('unhandledRejection', onUnhandled);

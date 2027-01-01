@@ -19,6 +19,7 @@
     Plus,
     Check,
     Camera,
+    Mic,
     Sparkles,
   } from '@lucide/svelte';
   import Button from '$lib/components/ui/Button.svelte';
@@ -167,6 +168,11 @@
      */
     /** A finished recording, and its sound measured while recorded (null: unmeasured). */
     onSendVoiceNote?: (file: File, loudness: MediaLoudness | null) => void;
+    /**
+     * Before `mlsReady` only text can be sent (it is held): attach, camera, drop, paste, poll and
+     * the voice note are disabled, with a hint. A GIF is a URL in a text and stays.
+     */
+    attachmentsLocked?: boolean;
     /** Files staged for sending but not yet uploaded. */
     pendingFiles?: PendingMediaFile[];
     /** Callback to remove a staged file by its index. */
@@ -214,6 +220,7 @@
     cameraTarget = null,
     conversationId = null,
     onSendVoiceNote,
+    attachmentsLocked = false,
     pendingFiles = [],
     onRemovePendingFile,
     photoHd = false,
@@ -267,13 +274,16 @@
    */
   let cameraOpen = $state(false);
 
+  /** Where a picked, dropped or pasted file goes: nowhere while attachments are disabled. */
+  const takeFiles = $derived(attachmentsLocked ? undefined : onFilesSelected);
+
   /** A photo taken with the in-app camera: sent exactly like one picked from the library. */
   function onCameraCapture(file: File) {
     Log.d(
       'ChatComposer',
       `camera ${file.type.startsWith('video/') ? 'reel' : 'photo'} taken (${file.size} bytes)`
     );
-    onFilesSelected?.([file]);
+    takeFiles?.([file]);
   }
   let isDragOver = $state(false);
   /** The DESKTOP GIF dialog. A phone opens the keyboard-sized panel instead (`surface === 'gif'`). */
@@ -376,7 +386,7 @@
       const kind = source === 'library' ? 'library' : 'files';
       void pickNatively(kind)
         .then((files) => {
-          if (files.length > 0) onFilesSelected?.(files);
+          if (files.length > 0) takeFiles?.(files);
         })
         .catch((error) => {
           console.error(`[ChatComposer] the native ${kind} picker failed: ${String(error)}`);
@@ -434,7 +444,7 @@
   }
 
   const addMenuItems = $derived.by((): GlassMenuItem[] => {
-    const items: GlassMenuItem[] = [...attachMenuItems];
+    const items: GlassMenuItem[] = attachmentsLocked ? [] : [...attachMenuItems];
     // ONE camera entry (owner, 2026-11-01): the CanaReels TAB entry of WP-REELS-MENU is gone from this
     // list; the tab stays in the navigation, and "Ouvrir la camera" above is the conversation's way in.
     if (onSendGif) {
@@ -445,7 +455,7 @@
         onSelect: openGif,
       });
     }
-    if (onCreatePoll) {
+    if (onCreatePoll && !attachmentsLocked) {
       const create = onCreatePoll;
       items.push({
         id: 'poll',
@@ -750,8 +760,8 @@
   function handleFileChange(e: Event) {
     const input = e.target as HTMLInputElement;
     const files = input.files ? Array.from(input.files) : [];
-    if (files.length > 0 && onFilesSelected) {
-      onFilesSelected(files);
+    if (files.length > 0 && takeFiles) {
+      takeFiles(files);
       input.value = '';
     }
   }
@@ -924,8 +934,8 @@
     // A message being edited keeps its text only: the keyboard's GIF is refused with a toast.
     surface: isEditing ? 'chat-edit' : 'chat',
     accept: (file) => {
-      if (isEditing || !onFilesSelected) return false;
-      onFilesSelected([file]);
+      if (isEditing || !takeFiles) return false;
+      takeFiles([file]);
       return true;
     },
   }}
@@ -1250,13 +1260,19 @@
       </div>
     {/if}
 
+    {#if attachmentsLocked}
+      <p class="text-text-muted px-2 text-xs" role="note" data-attach-locked-hint>
+        {m.chat_attach_available_soon()}
+      </p>
+    {/if}
+
     <!-- Main input bar. -->
     <div
       role="group"
       aria-label={m.chat_composer_group_label()}
       class="chat-composer-panel {isDragOver ? 'is-dragover' : ''}"
       use:composerDropZone={{
-        onFiles: onFilesSelected,
+        onFiles: takeFiles,
         onActiveChange: (v) => (isDragOver = v),
         disabled: isMobileViewport,
       }}
@@ -1321,7 +1337,23 @@
            files), which IS the menu there, so there is never a second one (`attachSources.ts`). The
            input sits INSIDE the label so the sheet anchors to the paperclip and the tap is the
            input's own. A desktop gets the file dialog directly, below. -->
-      {#if !appChrome && isMobileViewport && !controlsCollapsed && !actionsHidden}
+      {#if attachmentsLocked && !appChrome && !controlsCollapsed && !actionsHidden}
+        <div class="shrink-0">
+          <Button
+            variant="bare"
+            disabled
+            title={m.chat_attach_available_soon()}
+            aria-label={m.chat_attach_file_label()}
+            class="ui-icon-button chat-composer-icon-button is-disabled"
+            data-attach-locked="files"
+          >
+            <Paperclip size={20} strokeWidth={2} />
+          </Button>
+        </div>
+      {/if}
+      {#if
+        !attachmentsLocked && !appChrome && isMobileViewport && !controlsCollapsed && !actionsHidden
+      }
         {#if attachSources.length > 0}
           <GlassMenuButton
             variant="plain"
@@ -1346,7 +1378,7 @@
           </label>
         {/if}
       {/if}
-      {#if !isMobileViewport && !controlsCollapsed && !actionsHidden}
+      {#if !attachmentsLocked && !isMobileViewport && !controlsCollapsed && !actionsHidden}
         <div class="shrink-0">
           <Button
             variant="bare"
@@ -1367,6 +1399,7 @@
             variant="bare"
             type="button"
             onclick={() => onCreatePoll()}
+            disabled={attachmentsLocked}
             title={m.chat_create_poll_label()}
             aria-label={m.chat_create_poll_label()}
             class="ui-icon-button chat-composer-icon-button"
@@ -1396,7 +1429,18 @@
            no wrapper here: `shrink-0` while idle, `flex-1` once it has taken the row. The second
            half of the condition keeps it mounted through a recording that outlives the microphone
            button's own visibility rule. -->
-      {#if (isVoiceRecordingSupported && !isEditing) || isVoiceActive}
+      {#if attachmentsLocked && isVoiceRecordingSupported && !isEditing}
+        <Button
+          variant="bare"
+          disabled
+          title={m.chat_attach_available_soon()}
+          aria-label={m.chat_record_voice_message_label()}
+          class="ui-icon-button chat-composer-icon-button is-disabled shrink-0"
+          data-attach-locked="voice"
+        >
+          <Mic size={20} strokeWidth={2} />
+        </Button>
+      {:else if (isVoiceRecordingSupported && !isEditing) || isVoiceActive}
         <VoiceRecorder
           onRecordingComplete={handleVoiceRecording}
           onActiveChange={(active) => (isVoiceActive = active)}
@@ -1454,7 +1498,7 @@
             dispatchSurface({ type: 'textBlurred' });
           }}
           onkeydown={handleComposerKeydown}
-          onmedia={onFilesSelected}
+          onmedia={takeFiles}
         />
 
         <!-- Emoji picker button - desktop only: a phone keyboard already has its own emoji panel,

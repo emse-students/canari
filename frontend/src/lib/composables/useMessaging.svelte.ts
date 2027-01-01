@@ -4401,12 +4401,13 @@ export function useMessaging() {
     }
     if (!ctx.selectedContact) {
       ctx.log('[SEND] Abort: no contact selected.');
-      return;
+      // FALSE: nothing was queued, so the caller gives the text back.
+      return false;
     }
     const convo = ctx.conversations.get(ctx.selectedContact);
     if (!convo) {
       ctx.log(`[SEND] Abort: no conversation found for "${ctx.selectedContact}".`);
-      return;
+      return false;
     }
 
     // A row typed "Mes notes" takes a text OR a file only when its MLS tree says so (nothing is claimed yet).
