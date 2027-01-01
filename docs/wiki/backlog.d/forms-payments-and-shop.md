@@ -60,6 +60,8 @@ _2026-11-20: moved to 1.7.3 when 1.7.2 shipped._
 
 _2026-12-28: the forms gaps section is deleted: every item is built or closed (seats, early bird, instalments, one-year answer retention; [seats](../frontend/modules/forms-seats-earlybird-instalments.md), [retention](../forms-answer-retention.md)); the concurrency of the last seat is pinned by `forms-seats.integration.spec.ts` and `forms-deposit.integration.spec.ts`._
 
+_2026-12-31: item 2 is built (a new add reads the number first, refusing a number that holds a right or an unreadable answer; [payments](../frontend/modules/payments.md#the-cashiers-enrolment-lot-3))._
+
 _2026-12-28: item 4 is built (a detached cashier row, migration 260; [payments](../frontend/modules/payments.md#the-cashiers-enrolment-lot-3)).
 
 _2026-12-24: items 3, 5, 6 and 8 are built or settled ([payments](../frontend/modules/payments.md#the-cashiers-enrolment-lot-3), "Four residuals")._
@@ -77,17 +79,6 @@ who leaves kept the row and Lydia's rights - is BUILT with the flip
    so the member whose name is used is told in the app (its reading is owed) as well as by Lydia's SMS to the number. The audit line names
    the member and the manager. The notice flip
    closes it once read.
-2. **An add never reads the number first.** `business/addcashier` REPLACES the rights of a number Lydia
-   already lists (a co-manager added in the Lydia console, unknown to Canari): adding it as Vendeur
-   would leave it `access_collect` only, recorded CONFIRMED. The fix is a `getpermission` read before
-   an add, refusing a number that holds any right with a typed 409 - **blocked on a control
-   measurement**. Measured on dev against homologation (2026-11-18, read-only): `getpermission` for
-   two never-added numbers answers HTTP 200 `{"status":"error","code":"1","message":"Parametre
-   manquant"}` - not `error: "0"` with every right at 0, so the fail-closed parser would refuse every
-   add. Whether a KNOWN number on the same Business answers differently could not be measured: the dev
-   estate holds no cashier row. Owed: the same read for a number Lydia lists on that Business (add a
-   fictional number on homologation, read, remove); the read-before-add then treats exactly the
-   never-added answer as "unknown to Lydia" and anything else unreadable as a refusal.
 7. **A departed Responsable has no in-app successor.** The card says "a new Responsable is needed,
    contact a platform administrator", but a platform administrator cannot set another person as
    Responsable on the same Business (`LYDIA_RESPONSABLE_ALREADY_SET`). Either an admin "replace the

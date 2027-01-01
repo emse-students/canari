@@ -171,7 +171,14 @@ export class LydiaCashiersController {
       vendorToken: string;
       claimToken: string;
     }>(associationId, 'lydia-cashier-add-claim', { userId, phone, role });
-    const confirmed = await this.addAtLydia(associationId, vendorToken, phone, role, claimToken);
+    const confirmed = await this.addAtLydia(
+      associationId,
+      vendorToken,
+      phone,
+      role,
+      claimToken,
+      'new'
+    );
     const data = await this.ops.socialStep<{ cashier: unknown }>(
       associationId,
       'lydia-cashier',
@@ -221,7 +228,8 @@ export class LydiaCashiersController {
       pre.vendorToken,
       pre.phone,
       role,
-      pre.claimToken
+      pre.claimToken,
+      'tracked'
     );
     const data = await this.ops.socialStep<{ cashier: unknown }>(
       associationId,
@@ -254,10 +262,13 @@ export class LydiaCashiersController {
     vendorToken: string,
     phone: string,
     role: Exclude<LydiaCashierRole, 'responsable'>,
-    claimToken: string
+    claimToken: string,
+    number: 'new' | 'tracked'
   ): Promise<true | LydiaCashierAddedUnconfirmedException> {
     try {
-      await this.paymentService.addLydiaCashier(associationId, vendorToken, phone, role);
+      await this.paymentService.addLydiaCashier(associationId, vendorToken, phone, role, {
+        number,
+      });
       return true;
     } catch (err: unknown) {
       if (err instanceof LydiaCashierAddedUnconfirmedException) {

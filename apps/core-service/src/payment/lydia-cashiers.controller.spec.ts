@@ -140,7 +140,9 @@ describe('LydiaCashiersController - adding and changing a role (the gate as ship
         req
       )
     ).resolves.toEqual({ ok: true, cashier: { id: ROW } });
-    expect(addLydiaCashier).toHaveBeenCalledWith(ASSO, 'vendor-1', PHONE, 'vendeur');
+    expect(addLydiaCashier).toHaveBeenCalledWith(ASSO, 'vendor-1', PHONE, 'vendeur', {
+      number: 'new',
+    });
     expect(postsTo('/lydia-cashier')[0][1]).toEqual({
       vendorToken: 'vendor-1',
       userId: 'u2',
@@ -203,7 +205,9 @@ describe('LydiaCashiersController - adding and changing a role (the gate as ship
     });
     const addLydiaCashier = jest.fn().mockResolvedValue(undefined);
     await make({ addLydiaCashier }).changeRole(ASSO, ROW, { role: 'tresorier' }, req);
-    expect(addLydiaCashier).toHaveBeenCalledWith(ASSO, 'vendor-1', PHONE, 'tresorier');
+    expect(addLydiaCashier).toHaveBeenCalledWith(ASSO, 'vendor-1', PHONE, 'tresorier', {
+      number: 'tracked',
+    });
     expect(postsTo('/lydia-cashier')[0][1]).toMatchObject({
       cashierId: ROW,
       role: 'tresorier',

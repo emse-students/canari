@@ -1151,14 +1151,7 @@ the admin's screen. A role change re-checks membership (`LYDIA_CASHIER_NOT_A_MEM
   member and number (the add replaces, the record then exists) and remove it. Not worth a heal job: it
   needs a platform admin's claim clear or a Business change in the same seconds.
 
-**What the gate does not cover yet** (owed in 1.7.1:
-[entry](../../backlog.d/forms-payments-and-shop.md#p2---a-lydia-cashier-add-binds-the-person-and-not-the-number-and-overwrites-a-number-lydia-already-knows)): the member check
-binds the person, not the number typed, while the cashier notice is off; an add does not read the
-number first, so a number Lydia lists outside Canari has its rights replaced - blocked on telling a
-never-added number from an unreadable answer (measured on dev 2026-11-18: `getpermission` answers
-`status: error`, `code: 1`, "Parametre manquant" for a never-added number, and no known number was
-available as a control). A French number typed with its trunk 0 (`+330...`) is refused by every
-server check and rewritten by the client, so one line has one spelling for the number-in-use check.
+**A NEW add reads the number first** (2026-12-31; a role change and the Responsable's own add are repeats by design and do not). `LydiaPaymentProvider.assertNumberHoldsNothing` reads `business/getpermission` BEFORE `business/addcashier`: any `access_*` at `"1"`, documented or not, is the typed 409 `LYDIA_CASHIER_NUMBER_HAS_RIGHTS` (a co-manager added in the Lydia console would have had its rights REPLACED), and nothing changes. An unknown number answers 0 rights with no error (homologation run of 2026-10-31, measured again after a removal), so 0 rights is the only answer that lets the add proceed. Anything else - an error answer, a malformed one, no answer - is the typed 502 `LYDIA_CASHIER_PRECHECK_UNREADABLE` (fail closed, logged at ERROR with the original code, the claim released: nothing was sent). The dev read of 2026-11-18 answered `Parametre manquant` for never-added numbers (not reconciled with the homologation run); the pre-read treats that answer as unreadable, so it refuses rather than guesses. The member check still binds the person, not the number typed, while the cashier notice is unread; a French number typed with its trunk 0 (`+330...`) is refused by every server check and rewritten by the client.
 
 **Removing** (`.../:cashierId/revoke`, body `{ number: 'current' | 'previous' }`): social-service checks
 and claims (`lydia-cashier-revoke-claim`) and hands core what the call needs, opened server-side only.
@@ -1265,9 +1258,7 @@ pre-releases already out cannot draw it, and a floor compares the version core o
    (signature, rights format, Business token) releases the claim - nothing changed at Lydia. No usable
    answer (`LYDIA_UNREACHABLE`) KEEPS it: the add may have happened, and every next attempt is
    `LYDIA_CASHIER_IN_FLIGHT` until a global admin who checked clears it (`lydia-enrolment-clear`, the
-   same as an unknown add of lot 2). Not tracking that number is deliberate: Lydia answers `getpermission`
-   for a never-added number with an error (dev, 2026-11-18), so the removal of a number Lydia never added
-   could never be confirmed.
+   same as an unknown add of lot 2). Not tracking that number is deliberate: Lydia answered `getpermission` for a never-added number with an error on dev (2026-11-18; the homologation run of 2026-10-31 reads 0 rights, see "A NEW add reads the number first"), so the removal of a number Lydia never added could not be confirmed then.
 3. **Record** (`lydia-responsable-handover`, `recordHandover`), ONE transaction under the claim token
    (`LYDIA_CASHIER_CLAIM_LOST` otherwise, nothing written), the Business re-read
    (`LYDIA_BUSINESS_CHANGED`), the heir's membership, `MANAGE_PAYOUT_ACCOUNT` and own cashier row

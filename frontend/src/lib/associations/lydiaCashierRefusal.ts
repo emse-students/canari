@@ -19,6 +19,10 @@ function lydiaCashierCodeText(code: string | null | undefined): string | null {
       return m.asso_lydia_cashier_err_rights();
     case LYDIA_CASHIER_REFUSAL.REMOVAL_PRECONDITION:
       return m.asso_lydia_cashier_err_removal_refused();
+    case LYDIA_CASHIER_REFUSAL.NUMBER_HAS_RIGHTS:
+      return m.asso_lydia_cashier_err_number_has_rights();
+    case LYDIA_CASHIER_REFUSAL.PRECHECK_UNREADABLE:
+      return m.asso_lydia_cashier_err_precheck_unreadable();
     case LYDIA_CASHIER_SOCIAL_REFUSAL.CLAIM_LOST:
       return m.asso_lydia_cashier_err_interrupted();
     case LYDIA_CASHIER_SOCIAL_REFUSAL.NUMBER_CHANGED:

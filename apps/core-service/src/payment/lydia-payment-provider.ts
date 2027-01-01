@@ -370,6 +370,19 @@ export const LYDIA_CASHIER_READBACK_INVALID = 'LYDIA_CASHIER_READBACK_INVALID';
 export const LYDIA_CASHIER_REMOVAL_PRECONDITION = 'LYDIA_CASHIER_REMOVAL_PRECONDITION';
 
 /**
+ * The `code` (409) of a NEW cashier add refused before any change: the number already holds a
+ * right on the Business at Lydia (a co-manager added in the Lydia console, unknown to Canari), and
+ * `business/addcashier` would REPLACE its rights.
+ */
+export const LYDIA_CASHIER_NUMBER_HAS_RIGHTS = 'LYDIA_CASHIER_NUMBER_HAS_RIGHTS';
+
+/**
+ * The `code` (502) of a new add refused because the read BEFORE it could not be made or trusted
+ * (an error answer, a malformed one, no answer). Fail closed: nothing was sent to add anyone.
+ */
+export const LYDIA_CASHIER_PRECHECK_UNREADABLE = 'LYDIA_CASHIER_PRECHECK_UNREADABLE';
+
+/**
  * Parses a `business/getpermission` answer FAIL-CLOSED into a {@link LydiaCashierReading}, or throws
  * the typed 502 `LYDIA_CASHIER_READBACK_INVALID` (the reason in its message, for the log). Accepted
  * only when: `error` is `"0"`; `data` is a non-null, non-array object; every documented right is
@@ -883,7 +896,57 @@ export class LydiaPaymentProvider implements PaymentProvider {
     vendorToken: string,
     phone: string
   ): Promise<void> {
-    await this.addCashier(associationId, vendorToken, phone, 'responsable');
+    // The Responsable's step is a repeat by design (resend, number change, hand-over promotion):
+    // the number may already hold rights that Canari granted, so no read-before-add here.
+    await this.addCashier(associationId, vendorToken, phone, 'responsable', { number: 'tracked' });
+  }
+
+  /**
+   * The read BEFORE a new cashier add: `business/addcashier` replaces the rights of a number Lydia
+   * already lists, so a number holding ANY `access_*` right (documented or not) is refused with the
+   * typed 409 `LYDIA_CASHIER_NUMBER_HAS_RIGHTS`. A number unknown to the Business reads as 0 rights
+   * (homologation 2026-10-31) and passes. Anything that cannot be read or trusted - an error
+   * answer, a malformed one, no answer - is the typed 502 `LYDIA_CASHIER_PRECHECK_UNREADABLE`:
+   * fail closed, at ERROR, and nothing was sent to add anyone.
+   */
+  async assertNumberHoldsNothing(
+    associationId: string,
+    vendorToken: string,
+    phone: string
+  ): Promise<void> {
+    this.logger.log(
+      `[LYDIA-CASHIER] association ${associationId}: reading the rights of the phone ending ` +
+        `${phone.slice(-2)} before an add`
+    );
+    let reading: LydiaCashierReading;
+    try {
+      reading = await this.readCashierReading(associationId, vendorToken, phone);
+    } catch (err: unknown) {
+      const code = typedCode(err);
+      this.logger.error(
+        `[LYDIA-CASHIER] association ${associationId}: the read before an add is unusable ` +
+          `(${code}) - add refused, nothing sent`
+      );
+      throw new BadGatewayException({
+        code: LYDIA_CASHIER_PRECHECK_UNREADABLE,
+        message: "Lydia's rights read before the add cannot be trusted",
+      });
+    }
+    if (reading.held.length === 0) {
+      this.logger.debug(
+        `[LYDIA-CASHIER] association ${associationId}: the phone ending ${phone.slice(-2)} holds ` +
+          `nothing, the add may proceed`
+      );
+      return;
+    }
+    this.logger.warn(
+      `[LYDIA-CASHIER] association ${associationId}: the phone ending ${phone.slice(-2)} already ` +
+        `holds ${reading.held.length} right(s) on the Business - add refused, nothing changed`
+    );
+    throw new ConflictException({
+      code: LYDIA_CASHIER_NUMBER_HAS_RIGHTS,
+      message: 'This number already holds rights on the Lydia Business',
+    });
   }
 
   /**
@@ -902,14 +965,24 @@ export class LydiaPaymentProvider implements PaymentProvider {
    * `LYDIA_UNREACHABLE`. Once the add has answered, any failure - a read-back that differs from
    * the role's set (502 `LYDIA_CASHIER_RIGHTS_INCOMPLETE`) or none - is
    * `LydiaCashierAddedUnconfirmedException`. The phone is never logged, only its last two digits.
+   *
+   * `options.number` says what the add is for. `'new'` (the default: the number is new to Canari)
+   * first reads the number's rights ({@link assertNumberHoldsNothing}) and refuses, before any
+   * change, a number that already holds one (409 `LYDIA_CASHIER_NUMBER_HAS_RIGHTS`) or whose read
+   * cannot be trusted (502 `LYDIA_CASHIER_PRECHECK_UNREADABLE`). `'tracked'` is a re-add of a
+   * number Canari itself added (a role change): it holds rights by design, no pre-read.
    */
   async addCashier(
     associationId: string,
     vendorToken: string,
     phone: string,
-    role: LydiaCashierRole
+    role: LydiaCashierRole,
+    options: { number?: 'new' | 'tracked' } = {}
   ): Promise<void> {
     const { providerToken, key } = await this.cashierKeyOrThrow(associationId, phone);
+    if ((options.number ?? 'new') === 'new') {
+      await this.assertNumberHoldsNothing(associationId, vendorToken, phone);
+    }
     const wanted = LYDIA_CASHIER_ROLE_PERMISSIONS[role];
     const signed: Record<string, string> = {
       cashier_phone: phone,

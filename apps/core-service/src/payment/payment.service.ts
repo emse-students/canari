@@ -89,16 +89,17 @@ export class PaymentService {
 
   /**
    * Adds a cashier with exactly the rights of `role` and reads them back
-   * (`LydiaPaymentProvider.addCashier`, lot 3). Like the Responsable's add, independent of which
+   * (`LydiaPaymentProvider.addCashier`, lot 3; `options.number` says whether the number is new to Canari, so read first, or one it tracks). Like the Responsable's add, independent of which
    * provider is ACTIVE.
    */
   async addLydiaCashier(
     associationId: string,
     vendorToken: string,
     phone: string,
-    role: LydiaCashierRole
+    role: LydiaCashierRole,
+    options: { number: 'new' | 'tracked' }
   ): Promise<void> {
-    return this.lydiaProvider.addCashier(associationId, vendorToken, phone, role);
+    return this.lydiaProvider.addCashier(associationId, vendorToken, phone, role, options);
   }
 
   /**
