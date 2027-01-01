@@ -400,17 +400,16 @@
 {/snippet}
 
 {#if reelViewerOpen}
-  <LazyOverlay
-    name="reel viewer"
-    load={loadReelViewer}
-    onClose={closeReelViewer}
-    props={{
-      startPost: viewerPost!,
-      startMediaIndex: reelStartIndex,
-      likerId,
-      loadPage: reelContinues && reelStream ? reelStream.loader : NO_FURTHER_REELS,
-      orderChoice: reelContinues && reelStream ? reelStream.choice : undefined,
-      onClose: closeReelViewer,
-    }}
-  />
+  <LazyOverlay name="reel viewer" load={loadReelViewer} onClose={closeReelViewer}>
+    {#snippet children(Viewer)}
+      <Viewer
+        startPost={viewerPost!}
+        startMediaIndex={reelStartIndex}
+        {likerId}
+        loadPage={reelContinues && reelStream ? reelStream.loader : NO_FURTHER_REELS}
+        orderChoice={reelContinues && reelStream ? reelStream.choice : undefined}
+        onClose={closeReelViewer}
+      />
+    {/snippet}
+  </LazyOverlay>
 {/if}

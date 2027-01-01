@@ -45,10 +45,9 @@
 </script>
 
 {#if reel && loadedReel?.id === reel.id}
-  <LazyOverlay
-    name="shared reel viewer"
-    load={loadReelViewer}
-    {onClose}
-    props={{ startPost: loadedReel ?? reel, likerId: currentUserId() ?? undefined, onClose }}
-  />
+  <LazyOverlay name="shared reel viewer" load={loadReelViewer} {onClose}>
+    {#snippet children(Viewer)}
+      <Viewer startPost={loadedReel ?? reel} likerId={currentUserId() ?? undefined} {onClose} />
+    {/snippet}
+  </LazyOverlay>
 {/if}

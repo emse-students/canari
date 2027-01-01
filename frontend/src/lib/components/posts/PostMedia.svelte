@@ -788,17 +788,16 @@
 
   <!-- In-app PDF reader -->
   {#if pdfViewerOpen && blobUrl}
-    <LazyOverlay
-      name="PDF reader"
-      load={loadPdfViewer}
-      onClose={() => (pdfViewerOpen = false)}
-      props={{
-        url: blobUrl,
-        fileName: media.fileName ?? m.post_media_file_label(),
-        onClose: () => (pdfViewerOpen = false),
-        onDownload: () => downloadBlob(blobUrl!, media.fileName ?? 'document.pdf'),
-      }}
-    />
+    <LazyOverlay name="PDF reader" load={loadPdfViewer} onClose={() => (pdfViewerOpen = false)}>
+      {#snippet children(PdfViewer)}
+        <PdfViewer
+          url={blobUrl!}
+          fileName={media.fileName ?? m.post_media_file_label()}
+          onClose={() => (pdfViewerOpen = false)}
+          onDownload={() => downloadBlob(blobUrl!, media.fileName ?? 'document.pdf')}
+        />
+      {/snippet}
+    </LazyOverlay>
   {/if}
 
   <!-- Lightbox for image/video -->

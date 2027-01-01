@@ -988,31 +988,29 @@
   <!-- THE FEED'S REEL VIEWER, on this one reel: it downloads and streams on its own (nothing was
        fetched by the tile), shows the sender and the age, and carries the save beside the volume.
        No further page: a conversation's reels are not the feed's. -->
-  <LazyOverlay
-    name="reel viewer"
-    load={loadReelViewer}
-    onClose={() => (showReelViewer = false)}
-    props={{
-      startPost: reelPost,
-      onClose: () => (showReelViewer = false),
-      loadPage: NO_FURTHER_REELS,
-      onMediaGone: reelGone,
-    }}
-  />
+  <LazyOverlay name="reel viewer" load={loadReelViewer} onClose={() => (showReelViewer = false)}>
+    {#snippet children(Viewer)}
+      <Viewer
+        startPost={reelPost}
+        onClose={() => (showReelViewer = false)}
+        loadPage={NO_FURTHER_REELS}
+        onMediaGone={reelGone}
+      />
+    {/snippet}
+  </LazyOverlay>
 {/if}
 
 {#if showPdfViewer && blobUrl && mediaRef}
-  <LazyOverlay
-    name="PDF reader"
-    load={loadPdfViewer}
-    onClose={() => (showPdfViewer = false)}
-    props={{
-      url: blobUrl,
-      fileName: mediaRef.fileName ?? m.msg_attached_file_label(),
-      onClose: () => (showPdfViewer = false),
-      onDownload: () => downloadBlob(blobUrl, mediaRef.fileName ?? 'document.pdf'),
-    }}
-  />
+  <LazyOverlay name="PDF reader" load={loadPdfViewer} onClose={() => (showPdfViewer = false)}>
+    {#snippet children(PdfViewer)}
+      <PdfViewer
+        url={blobUrl}
+        fileName={mediaRef.fileName ?? m.msg_attached_file_label()}
+        onClose={() => (showPdfViewer = false)}
+        onDownload={() => downloadBlob(blobUrl, mediaRef.fileName ?? 'document.pdf')}
+      />
+    {/snippet}
+  </LazyOverlay>
 {/if}
 
 {#if

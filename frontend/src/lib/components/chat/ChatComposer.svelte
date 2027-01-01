@@ -1486,18 +1486,17 @@
       {/each}
 
       {#if cameraOpen}
-        <LazyOverlay
-          name="camera"
-          load={loadCameraOverlay}
-          onClose={() => (cameraOpen = false)}
-          props={{
-            destination: 'chat' as const,
-            chatFilms: chatReelAllowed(!reelMessages),
-            chatTarget: chatReelAllowed(!reelMessages) ? cameraTarget : null,
-            oncapture: onCameraCapture,
-            onclose: () => (cameraOpen = false),
-          }}
-        />
+        <LazyOverlay name="camera" load={loadCameraOverlay} onClose={() => (cameraOpen = false)}>
+          {#snippet children(Camera)}
+            <Camera
+              destination="chat"
+              chatFilms={chatReelAllowed(!reelMessages)}
+              chatTarget={chatReelAllowed(!reelMessages) ? cameraTarget : null}
+              oncapture={onCameraCapture}
+              onclose={() => (cameraOpen = false)}
+            />
+          {/snippet}
+        </LazyOverlay>
       {/if}
 
       <!-- Auto-expanding text field. Absent during a recording: see `isVoiceActive`. -->

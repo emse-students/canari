@@ -1402,17 +1402,27 @@ imports are not counted. A native build is not budgeted: its shell loads from it
 
 | Route | before (2027-01-01) | after | budget |
 | --- | ---: | ---: | ---: |
-| `/login` | 1225 kB | 1232 kB | 1265 kB, 335 files |
-| `/posts` | 1750 kB | 1655 kB | 1695 kB, 490 files |
-| `/chat` | 1788 kB | 1643 kB | 1685 kB, 460 files |
+| `/login` | 1225 kB | 1232 kB | 1355 kB, 355 files |
+| `/posts` | 1750 kB | 1655 kB | 1820 kB, 520 files |
+| `/chat` | 1788 kB | 1643 kB | 1805 kB, 485 files |
 
 ("before" was read at gzip level 9 and "after" at the script's default level, so the saving is
-slightly understated.) Over budget, first look for a static import that should load on open; raising a
-number is written here with its reason.
+slightly understated.) The budgets leave about 10 % on bytes and on files: room for ordinary features
+between two readings, not for another unseen +60 %. Over budget, first look for a static import that
+should load on open; raising a number is written here with its reason.
 
-The overlays go through `LazyOverlay.svelte` and `lazyOverlays.ts`: a spinner while the chunk
-arrives (a tap closes it), and a toast and a close if it does not. Nothing is retried, because an
-engine may keep a failed import for the life of the document, so the sentence asks for a reload. A
+THE BUDGET ONLY RUNS WHERE A BUILD RUNS, and a change to `frontend/src` alone does not trigger one in
+CI (`ci-scopes.sh`). What guards the overlays on every test run is `dynamicImportsSplit.test.ts`,
+which fails on a static import of the reel viewer, the camera, the PDF reader or the highlighter.
+
+The overlays go through `LazyOverlay.svelte` and `lazyOverlays.ts`. The caller writes the loaded
+component's props in a `children` snippet: one spread object made every prop depend on every field,
+and a busy flag rebuilt the reel list. While the chunk arrives the spinner is an overlay like the one
+it stands for (history entry, Escape, tap, focus, keyboard taken down at the tap). A load that fails
+says so and closes, unless the reader already closed it. Nothing is retried, because an engine may
+keep a failed import for the life of the document, so the sentence asks for a reload. The feed's
+CanaReels button is the exception: it fetches the viewer beside the first page and mounts it
+directly, because the expansion from the button needs the viewer itself in its first frame. A
 native shell reads these chunks from its own disk. On the web an overlay never opened before the link
 dropped cannot be opened until it returns: that is the price, and WP-W6 (a service worker) is what
 would remove it.

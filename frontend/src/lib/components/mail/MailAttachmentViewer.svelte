@@ -32,12 +32,11 @@
 </script>
 
 {#if kind === 'pdf'}
-  <LazyOverlay
-    name="PDF reader"
-    load={loadPdfViewer}
-    {onClose}
-    props={{ url, fileName, onClose, onDownload: save }}
-  />
+  <LazyOverlay name="PDF reader" load={loadPdfViewer} {onClose}>
+    {#snippet children(PdfViewer)}
+      <PdfViewer {url} {fileName} {onClose} onDownload={save} />
+    {/snippet}
+  </LazyOverlay>
 {:else}
   <MediaLightbox open {onClose} title={fileName} onDownload={save}>
     {#if kind === 'image'}

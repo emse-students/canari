@@ -16,7 +16,6 @@
    */
   import { Clapperboard } from '@lucide/svelte';
   import { guideAnchor } from '$lib/guidance/guideAnchors.svelte';
-  import LazyOverlay from '$lib/components/shared/LazyOverlay.svelte';
   import { loadReelViewer } from '$lib/components/shared/lazyOverlays';
   import Modal from '$lib/components/shared/Modal.svelte';
   import ReelsEmptyState from './ReelsEmptyState.svelte';
@@ -30,6 +29,11 @@
   import { m } from '$lib/paraglide/messages';
 
   let opening = $state(false);
+  /**
+   * The viewer's code, fetched on the first tap beside the first page and drawn directly, not through
+   * `LazyOverlay`: the expansion (`expandFrom`) needs the viewer itself mounted in its commit.
+   */
+  let Viewer = $state.raw<Awaited<ReturnType<typeof loadReelViewer>>['default'] | null>(null);
   /**
    * The stream in the reader's order, and its switch - the one implementation every opener of the
    * stream shares (`reels/reelStream.svelte.ts`).
@@ -47,12 +51,23 @@
     console.debug('[reels-entry] opening the viewer at the top of the reels list');
     try {
       const order = preferredReelOrder();
-      const page = await listAllReels(undefined, order);
+      const [page, viewer] = await Promise.all([
+        listAllReels(undefined, order),
+        loadReelViewer().catch((err: unknown) => {
+          console.warn('[reels-entry] the viewer did not load', err);
+          return null;
+        }),
+      ]);
       if (page.length === 0) {
         console.debug('[reels-entry] no reel yet - the empty sheet');
         emptyOpen = true;
         return;
       }
+      if (!viewer) {
+        showToast(m.overlay_load_failed(), 'error');
+        return;
+      }
+      Viewer = viewer.default;
       const opened = page;
       // `opening` stays up until the viewer's page is SET: a view transition runs its commit a
       // moment later, and a second tap in between would open a second viewer.
@@ -96,19 +111,14 @@
   <Clapperboard size={18} aria-hidden="true" />
 </Button>
 
-{#if stream.opened && stream.firstPage}
-  <LazyOverlay
-    name="reel viewer"
-    load={loadReelViewer}
+{#if stream.opened && stream.firstPage && Viewer}
+  <Viewer
+    startPost={stream.firstPage[0]}
+    loadPage={stream.loader}
+    likerId={currentUserId() ?? undefined}
+    {expandOrigin}
+    orderChoice={stream.choice}
     onClose={() => stream.close()}
-    props={{
-      startPost: stream.firstPage[0],
-      loadPage: stream.loader,
-      likerId: currentUserId() ?? undefined,
-      expandOrigin,
-      orderChoice: stream.choice,
-      onClose: () => stream.close(),
-    }}
   />
 {/if}
 

@@ -200,21 +200,20 @@
 </script>
 
 {#if cameraOpen}
-  <LazyOverlay
-    name="camera"
-    load={loadCameraOverlay}
-    onClose={() => (cameraOpen = false)}
-    props={{
-      destination: reel ? ('post' as const) : ('post-edit' as const),
-      oncapture: (file: File) => {
-        Log.d('POST_COMPOSER', `camera take handed over (${file.type}, ${file.size} bytes)`);
-        onFiles([file]);
-      },
-      onclose: () => (cameraOpen = false),
-      composerStart: reel?.start,
-      onpublished: reel?.onpublished,
-    }}
-  />
+  <LazyOverlay name="camera" load={loadCameraOverlay} onClose={() => (cameraOpen = false)}>
+    {#snippet children(Camera)}
+      <Camera
+        destination={reel ? 'post' : 'post-edit'}
+        oncapture={(file: File) => {
+          Log.d('POST_COMPOSER', `camera take handed over (${file.type}, ${file.size} bytes)`);
+          onFiles([file]);
+        }}
+        onclose={() => (cameraOpen = false)}
+        composerStart={reel?.start}
+        onpublished={reel?.onpublished}
+      />
+    {/snippet}
+  </LazyOverlay>
 {/if}
 
 <div class="flex flex-col gap-2">

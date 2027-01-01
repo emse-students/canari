@@ -22,14 +22,15 @@ import { gzipSync } from 'node:zlib';
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 
 /**
- * Per route: gzip kB (1000 B) and JS file count. About 3 % over the build of 2027-01-01.
+ * Per route: gzip kB (1000 B) and JS file count. About 10 % over the build of 2027-01-01, on both:
+ * room for ordinary features between two readings, while the 60 % that went unseen cannot.
  *
  * @type {Record<string, {kB: number, files: number}>}
  */
 export const BUDGETS = {
-  '/login': { kB: 1265, files: 335 },
-  '/posts': { kB: 1695, files: 490 },
-  '/chat': { kB: 1685, files: 460 },
+  '/login': { kB: 1355, files: 355 },
+  '/posts': { kB: 1820, files: 520 },
+  '/chat': { kB: 1805, files: 485 },
 };
 
 /**
