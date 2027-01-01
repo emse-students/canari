@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { createContext, runInContext } from 'node:vm';
 import { launchChrome } from '../headless-chrome/chrome.mjs';
 import { DEMO_NOW_MS, FREEZE_DATE_SCRIPT, RASTER_FLAGS, VIEWPORTS, captureScreenshot, configurePage, emulateFocusedWindow, stallProbes, tailOf, unlockIfGated } from './session.mjs';
 
@@ -215,17 +216,17 @@ test('the shooter freezes Date at the demo instant BEFORE any page script, so a 
   const clock = readFileSync(join(import.meta.dir, '../../frontend/src/lib/demo/clock.ts'), 'utf8');
   const [, y, mo, d, h] = /DEMO_NOW_MS = Date\.UTC\((\d+), (\d+), (\d+), (\d+)/.exec(clock);
   expect(DEMO_NOW_MS).toBe(Date.UTC(+y, +mo, +d, +h));
-  const RealDate = Date;
-  try {
-    (0, eval)(FREEZE_DATE_SCRIPT);
-    // What `SvelteDate` is: a subclass made AFTER the freeze, as it is when the page loads it.
-    class Later extends Date {}
-    expect(new Later().getTime()).toBe(DEMO_NOW_MS);
-    expect(Date.now()).toBe(DEMO_NOW_MS);
-    expect(new Date(5).getTime()).toBe(5);
-  } finally {
-    globalThis.Date = RealDate;
-  }
+  // Run in a fresh page-like context (no eval, and the test's own Date is never touched).
+  const page = createContext({});
+  runInContext(FREEZE_DATE_SCRIPT, page);
+  // What `SvelteDate` is: a subclass made AFTER the freeze, as it is when the page loads it.
+  const [later, now, explicit] = runInContext(
+    'class Later extends Date {}; [new Later().getTime(), Date.now(), new Date(5).getTime()]',
+    page
+  );
+  expect(later).toBe(DEMO_NOW_MS);
+  expect(now).toBe(DEMO_NOW_MS);
+  expect(explicit).toBe(5);
 });
 
 test('configurePage installs the Date freeze before the page scripts', async () => {
