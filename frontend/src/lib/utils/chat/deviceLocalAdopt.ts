@@ -16,7 +16,7 @@ import type { IStorage } from '$lib/db';
  * @returns the ids whose flag was cleared.
  */
 export async function adoptSharedDeviceLocalRows(
-  storage: IStorage | undefined,
+  storage: IStorage | null | undefined,
   conversationId: string,
   heldIds: readonly string[],
   deviceKeyB64: string,

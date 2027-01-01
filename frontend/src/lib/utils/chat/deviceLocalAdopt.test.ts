@@ -41,7 +41,7 @@ function store(initial: StoredMessage[]) {
       return changed;
     },
   } as unknown as IStorage;
-  return { rows, deps: { storage, deviceKeyB64: 'k', log: () => {} } as never };
+  return { rows, storage, deps: { storage, deviceKeyB64: 'k', log: () => {} } as never };
 }
 
 describe('a held device-local row relayed by a peer becomes shared', () => {
@@ -56,7 +56,7 @@ describe('a held device-local row relayed by a peer becomes shared', () => {
     expect(before.missingLocally).toEqual(['x']);
 
     // The peer's answer carries 'x': the held copy is adopted.
-    const ids = await adoptSharedDeviceLocalRows(flagged.deps.storage, GROUP, ['x'], 'k', () => {});
+    const ids = await adoptSharedDeviceLocalRows(flagged.storage, GROUP, ['x'], 'k', () => {});
     expect(ids).toEqual(['x']);
     const after = await diffHistoryDigest(await mine(), peerDigest);
     expect(after.missingLocally).toEqual([]);
@@ -65,9 +65,7 @@ describe('a held device-local row relayed by a peer becomes shared', () => {
 
   it('leaves an unflagged row alone and logs a store that cannot write', async () => {
     const s = store([row('a')]);
-    expect(await adoptSharedDeviceLocalRows(s.deps.storage, GROUP, ['a'], 'k', () => {})).toEqual(
-      []
-    );
+    expect(await adoptSharedDeviceLocalRows(s.storage, GROUP, ['a'], 'k', () => {})).toEqual([]);
     const log = vi.fn();
     const broken = {
       mergeMessages: async () => Promise.reject(new Error('boom')),
