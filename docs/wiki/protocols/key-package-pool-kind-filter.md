@@ -3,13 +3,18 @@
 Split from [key-package-pool](key-package-pool.md) (page budget). Design and the gate's three
 conditions: [the DM marker entry](../backlog.d/dm-marker-signed-in-the-group-context.md) and the
 [legacy-compatibility row](../legacy-compatibility.md#2026-12-26---groups-marked-with-the-conversation-kind-are-held-back-until-every-client-advertises-the-capability).
-Both halves below are BUILT and INERT: the server gate is a shut constant, the client refusal only
-fires on a marked group, and no group is marked while `CONVERSATION_KIND_MARKER_OPEN` is `false`.
+**The server filter is OPEN since `1.12.6`** (owner, 2026-12-30, *"Retirer les anciennes clés côté serveur"*): it flips
+FIRST and ALONE, non-destructive (no row is deleted), and each app republishes a current package at its next
+connection. The client refusal below only fires on a marked group, and no group is marked while
+`CONVERSATION_KIND_MARKER_OPEN` is `false` (it follows once the census reads ZERO twice a week apart).
+**Measure before and after** with the two read-only counts: `tools/read-only-sql/key-package-kind-served.sql` (one
+query, served rows per table as `new` / `old` / `unreadable`, verified against a real PostgreSQL) and the exact
+per-row census `tools/key-package-kind-census/`; the two must agree.
 
 ## The server never hands out a package a marked group would refuse (decision 2)
 
-`KEY_PACKAGE_KIND_FILTER_OPEN = false` in `apps/chat-delivery-service/src/utils/key-package-kind.ts`,
-the twin of the client's `CONVERSATION_KIND_MARKER_OPEN` and flipped WITH it by a pull request, never by
+`KEY_PACKAGE_KIND_FILTER_OPEN = true` (1.12.6; `false` before) in `apps/chat-delivery-service/src/utils/key-package-kind.ts`,
+the twin of the client's `CONVERSATION_KIND_MARKER_OPEN`, flipped by a pull request (first, alone), never by
 an environment variable. `readLeafExtensionTypes` walks the clear prefix of a published KeyPackage
 (`version || suite || init_key || leaf_node` to the capabilities' extension list; nothing is verified,
 as in `readKeyPackageLeaf`), the TS twin of `tools/key-package-kind-census/census.mjs`. Open:
@@ -28,7 +33,8 @@ as in `readKeyPackageLeaf`), the TS twin of `tools/key-package-kind-census/censu
   the type", and the adder's own validation types a malformed one. Never counted as "has the type".
 - **A peek stays a presence answer**, filter or not: the device panel must still list, and let the
   owner revoke, a device that cannot be added to a marked group yet.
-- Shut, every branch above is the old behaviour (pinned in `devices.controller.kind-filter.spec.ts`).
+- Shut, every branch above is the old behaviour (pinned in `devices.controller.kind-filter.spec.ts`); the
+  constant's value is pinned in `key-package-kind.spec.ts`, so flipping it back is a reviewed change.
 
 ## The typed refusal of an Add (client)
 

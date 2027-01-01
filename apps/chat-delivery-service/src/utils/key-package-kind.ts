@@ -7,16 +7,16 @@ import { readMlsOpaque } from './mls-tls';
 export const CONVERSATION_KIND_EXTENSION_TYPE = 0xf1ca;
 
 /**
- * THE SERVER'S GATE for the conversation-kind marker (decision 2 of the design,
+ * THE SERVER'S FILTER for the conversation-kind marker (decision 2 of the design,
  * `docs/wiki/backlog.d/dm-marker-signed-in-the-group-context.md`): while `true`, a claim never hands
  * out a KeyPackage whose leaf does not list {@link CONVERSATION_KIND_EXTENSION_TYPE}, because a
- * marked group cannot admit one and the adder would meet an untyped refusal. SHUT (`false`) it serves
- * exactly as before. It is the twin of the client's `CONVERSATION_KIND_MARKER_OPEN` and flips WITH
- * it, only once the three conditions of the `legacy-compatibility` row hold (a version floor, a
- * measured zero of served packages lacking the type, and this filter), by a pull request - never by
- * an environment variable that a deploy could change without review.
+ * marked group cannot admit one and the adder would meet an untyped refusal. OPEN since 1.12.6 (owner,
+ * 2026-12-30: the server stops serving the old packages; it flips FIRST and ALONE, before the client
+ * marker `CONVERSATION_KIND_MARKER_OPEN`): non-destructive, no row is deleted, and each app
+ * republishes a current package at its next connection. SHUT (`false`) it serves exactly as before.
+ * Changed by a pull request, never by an environment variable that a deploy could change unreviewed.
  */
-export const KEY_PACKAGE_KIND_FILTER_OPEN = false;
+export const KEY_PACKAGE_KIND_FILTER_OPEN = true;
 
 /** What a serialized KeyPackage says about the marker type. `unreadable` is never "lacks". */
 export type KeyPackageKindVerdict = 'lists' | 'lacks' | 'unreadable';

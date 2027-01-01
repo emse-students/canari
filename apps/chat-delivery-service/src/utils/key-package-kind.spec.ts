@@ -39,8 +39,8 @@ describe('key-package-kind - does a served KeyPackage list the conversation-kind
     expect(keyPackageKindVerdict(other.toString('base64'))).toBe('unreadable');
   });
 
-  it('serves everything while the filter is shut, and holds back only a READ package that lacks the type once open', () => {
-    expect(KEY_PACKAGE_KIND_FILTER_OPEN).toBe(false);
+  it('holds back only a READ package that lacks the type while the filter is open (it opened in 1.12.6), and serves everything when shut', () => {
+    expect(KEY_PACKAGE_KIND_FILTER_OPEN).toBe(true);
     expect(kindFilterServes(ALICE_KEY_PACKAGE, false)).toBe(true);
     expect(kindFilterServes(ALICE_KEY_PACKAGE, true)).toBe(false);
     expect(kindFilterServes(keyPackageListing([0xf1ca]), true)).toBe(true);
