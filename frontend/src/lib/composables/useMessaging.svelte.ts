@@ -45,6 +45,7 @@ import {
   forgetSalonAttachments,
   SalonEchoNotDrawnError,
   abandonSalonTake,
+  isSalonAttachmentPending,
   isSalonTakeKeptAtTap,
   keepSalonTakeAtTap,
   recordSalonTakeEntry,
@@ -5280,8 +5281,9 @@ export function useMessaging() {
       });
       const kept = blobKeyB64 !== null;
       const placeholder = await placeholderP;
-      const described = describe(placeholder);
+      let described = describe(placeholder);
       try {
+        described = describe(placeholder);
         if (signOutGeneration() !== tapGeneration) {
           throw new Error('signed out since the tap');
         }
@@ -5329,7 +5331,10 @@ export function useMessaging() {
         // member never saw is dropped, or the next salon opening would send it.
         console.error(`[MEDIA] reel take NOT queued in salon ${key.slice(0, 8)}…:`, e);
         ctx.log(`[MEDIA] reel take NOT queued in salon ${key.slice(0, 8)}…: ${String(e)}`);
-        if (kept) await abandonSalonTake(ctx.userId, messageId, String(e), ctx.log);
+        // Only while nothing registered it: a throw after `startSalonAttachment` must never drop the
+        // blob of a queued attachment.
+        if (kept && !isSalonAttachmentPending(messageId))
+          await abandonSalonTake(ctx.userId, messageId, String(e), ctx.log);
         if (signOutGeneration() !== tapGeneration) {
           ctx.log(`[MEDIA] reel to salons: signed out - the rest dropped`);
           break;
