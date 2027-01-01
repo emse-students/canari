@@ -70,7 +70,57 @@ Dropping only the first would have left the second.
 **Owed on the next alpha carrying 274 and the fence (no entry asks a human):** `bun tools/canaquiz-load/load.mjs
 --steps 50,100` and replace the table. If the answer p95 is still over 2 s, read `pg_stat_slru` and the
 `MultiXact*` and `LWLock` wait events during the run, and the pool: the social-service pool is the
-node-postgres default of 10 connections, each answer holds one for about six round trips.
+node-postgres default of 10 connections, each answer holds one for eight round trips (the third fix, below, makes it one).
+
+## Third fix: an answer is ONE statement (2027-01-01, NOT yet measured on dev)
+
+**The re-run after the fence and migration 274 (dev 1.12.6-alpha.3)** still read 50 players p50 2.52 s /
+p95 7.00 s and 100 players p50 4.61 s / p95 9.99 s with 2 transport failures, fan-out p95 137 to 167 ms.
+So the lock was not the whole cause, or not the cause.
+
+**What was measured locally (PostgreSQL 18 in a container, pool of 10 like the service, 100 guests
+answering at once, `Promise.all`):** the old path runs **8 statements per answer** (the unlocked settle
+peek, BEGIN, the fence, the game read, the player read, the duplicate check, the insert, COMMIT) and
+waits on no lock at all: with no network latency 100 answers take about 2 ms each. So on this path nothing
+is serialised in the database; what is left is **connection hold time**. The pool is a queue with 10
+servers, so a room that answers in the same second is served at `10 / (8 x round trip)` answers a second:
+every millisecond of latency between social-service and PostgreSQL, or of stall in either process, is
+paid 8 times per answer and divided by 10. With a delay proxy adding 10 ms of round trip (crude: no
+`TCP_NODELAY`, so absolute values overstate) the same 100 answers took 20 s on the old path and 1.0 to 3.9 s
+on the new one (8 statements against 1). The dev figures (7 to 10 answers a second whatever the room
+size) are that regime: a slow hop per statement, multiplied by the trip count. I could not read dev's
+statement latency from here, so the PER-HOP cost on dev stays unmeasured; the trip count is what the code
+controls.
+
+**The design** (`CanaquizGameService.answerInOneCall`, `canaquiz-answer-window.ts`, migration 275):
+- `canaquiz_record_answer(...)` is a PL/pgSQL function that takes the SHARED fence, checks the live player,
+  checks that the question is the open one inside its window and inserts, in one call. A call is its own
+  transaction, the fence is released at its end, and each command of a volatile function takes a NEW
+  snapshot, so the window check after the fence sees a closer's commit: the same proof as above, in one
+  round trip. It returns `stored`, `duplicate` or `refused`.
+- The answer is JUDGED in memory. `AnswerWindowCache` keeps, per live game, its frozen `questions` and the
+  open question's `questionOpenedAt`, read ONCE per question of a room (concurrent first answers share one
+  read). It is an input cache, not an authority: the function re-checks status, index, opened-at and the
+  closing time, so a stale entry costs a refused call, never a wrong answer. `questions` changes only when an
+  uploader is erased (image urls are stripped), which judging never reads.
+- A `refused` (no such player, question closed, other question) and every shape the hot path does not carry
+  (a slide, a brainstorm, an answer that does not fit, a non-integer index) go to the FULL path unchanged:
+  `settle`, the fence, the plain reads, the typed refusal. That path is the classifier of refusals, not a
+  fallback for a failure; a database error is never caught on the hot path.
+- **Cost per answer after the fix:** one statement, one pooled connection held for one round trip; the
+  room's first answer of a question adds one game read. At 100 players the pool serves 10 / (1 x round trip)
+  answers a second: 8 times the old ceiling at any latency.
+- Tests: `canaquiz-game.answer-fence.spec.ts` (one statement per answer, 100 concurrent answers are 100
+  statements and ONE game read, no transaction; refusals take the full path) and the integration spec (an
+  answer frozen in flight, fence held and row uncommitted, makes another player's answer complete: it hangs
+  when the function takes the fence EXCLUSIVE; a remembered window is refused for an old question and re-read
+  for the next: it fails with the index and opened-at checks removed; the existing closer cases now run
+  through the function).
+
+**Owed on the next alpha carrying 275 (no entry asks a human):** `bun tools/canaquiz-load/load.mjs --steps
+50,100`. If the answer p95 is still over 2 s with ONE statement per answer, the limit is not the database
+trips: read the social-service event loop (CPU, GC) and the edge during the run, and how long one `SELECT
+canaquiz_record_answer` takes on dev (`pg_stat_statements`).
 
 ## The guests that heard no frame (5 of 100, 2027-01-01)
 
