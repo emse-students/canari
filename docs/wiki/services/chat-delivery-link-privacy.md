@@ -35,6 +35,11 @@ holder of CANDIDATE addresses confirm that one of them was opened (hash it, comp
 suppress a warning (answer an empty list) but can never forge a match: the device compares full hashes it
 computed itself.
 
+**`answered` (2027-01-01 review).** The answer is `{ hashes, answered }`. `answered: false` means at least one prefix got
+no verdict from Google (outage, refusal, missing key): an empty `hashes` is then the absence of an answer. The device
+treats the link as UNCHECKED (a WARN naming the host only, nothing cached), never as clean; a match in the cached part
+still warns. Every answer, cached or fresh, carries `Cache-Control: no-store`.
+
 ## Sender-side previews (owner, 2026-12-30)
 
 The Signal model: `GET /mls/link-preview` used to be called by EVERY reader of a message, so the service

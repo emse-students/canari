@@ -24,6 +24,12 @@ export function hasPreviewContent(preview: LinkPreviewRef): boolean {
   return Boolean(preview.title || preview.description || preview.siteName || preview.image);
 }
 
+/** Reader-side ceilings: a peer's message is untrusted, and a card draws these in a fixed box. */
+export const PREVIEW_TITLE_MAX = 300;
+export const PREVIEW_DESCRIPTION_MAX = 1000;
+export const PREVIEW_SITE_NAME_MAX = 100;
+export const PREVIEW_IMAGE_MAX_BYTES = 10 * 1024 * 1024;
+
 const isText = (v: unknown): v is string => typeof v === 'string' && v.length > 0;
 
 /**
@@ -43,12 +49,23 @@ export function parseLinkPreviewRef(raw: unknown): LinkPreviewRef | undefined {
     isText(image.key) &&
     isText(image.iv) &&
     typeof image.mimeType === 'string' &&
-    typeof image.size === 'number';
+    typeof image.size === 'number' &&
+    Number.isFinite(image.size) &&
+    image.size >= 0;
   return {
     url: r.url,
-    ...(isText(r.title) ? { title: r.title } : {}),
-    ...(isText(r.description) ? { description: r.description } : {}),
-    ...(isText(r.siteName) ? { siteName: r.siteName } : {}),
-    ...(validImage ? { image: image as unknown as MediaRef } : {}),
+    ...(isText(r.title) ? { title: r.title.slice(0, PREVIEW_TITLE_MAX) } : {}),
+    ...(isText(r.description)
+      ? { description: r.description.slice(0, PREVIEW_DESCRIPTION_MAX) }
+      : {}),
+    ...(isText(r.siteName) ? { siteName: r.siteName.slice(0, PREVIEW_SITE_NAME_MAX) } : {}),
+    ...(validImage
+      ? {
+          image: {
+            ...(image as unknown as MediaRef),
+            size: Math.min(image.size as number, PREVIEW_IMAGE_MAX_BYTES),
+          },
+        }
+      : {}),
   };
 }

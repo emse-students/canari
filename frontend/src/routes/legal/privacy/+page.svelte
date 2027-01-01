@@ -753,7 +753,8 @@
           fonctionnement : l'adresse est envoyée à notre serveur à l'affichage. Quand vous ouvrez un
           lien, votre appareil calcule l'empreinte de son adresse et n'envoie que les quatre
           premiers octets de cette empreinte à Google Safe Browsing (section 4) : l'adresse
-          elle-même n'est pas envoyée.
+          elle-même n'est pas envoyée, et notre serveur ne peut pas la lire (il voit jusqu'à 30
+          courts débuts d'empreinte par vérification).
         </dd>
       </div>
       <div>
@@ -1118,8 +1119,10 @@
           notre serveur que les quatre premiers octets de cette empreinte ; notre serveur les
           transmet à Google (Google LLC, États-Unis), qui répond par les empreintes complètes qu'il
           connaît pour ces débuts, et c'est votre appareil qui compare. Ni notre serveur ni Google
-          ne reçoivent l'adresse du lien, et aucune donnée vous identifiant n'accompagne la demande.
-          Les versions de l'application antérieures à la 1.12.6 envoient encore l'adresse complète.
+          ne reçoivent l'adresse du lien : notre serveur ne peut pas la lire, il voit jusqu'à 30
+          courts débuts d'empreinte (quatre octets chacun) par vérification, et aucune donnée vous
+          identifiant n'accompagne la demande à Google. Les versions de l'application antérieures à
+          la 1.12.6 envoient encore l'adresse complète.
         </p>
       </li>
       <li>

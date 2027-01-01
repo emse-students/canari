@@ -457,7 +457,7 @@ Two shims keep a build below `1.12.6` working while the privacy change of 2026-1
    then delete the route, `checkSafeBrowsing`, `safeBrowsingCache`, their specs and the access-log redaction case.
 2. A text or reply with NO `link_preview` field (a message from before, or from a build below `1.12.6`) draws
    its card by asking `GET /api/mls/link-preview` itself (`LinkPreviewCard`, `sealed` absent). **Removal
-   condition (lead, under the owner's 2026-12-29 "remove everything old"): `minClientVersion` past `1.12.6`**,
+   condition (lead, under the owner's 2026-12-29 "remove everything old"): `minClientVersion` at or past `1.12.6`**,
    planned with the `1.12.7` stable (2027-01-16); no date-based rule. Then a chat message with no preview field
    draws the BARE HOST card with no fetch: `MessageBubble` passes `{ url }` when the envelope carries no field,
    and the chat reader branch of `LinkPreviewCard` goes. The route itself stays (the sender's compose-time fetch

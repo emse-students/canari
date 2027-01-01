@@ -64,10 +64,19 @@ export function checkLinkSafety(href: string): Promise<boolean> {
         body: JSON.stringify({ prefixes }),
       });
       if (!res.ok) return failOpen(href, `status ${res.status}`);
-      const data = (await res.json()) as { hashes?: unknown };
+      const data = (await res.json()) as { hashes?: unknown; answered?: unknown };
       const returned = Array.isArray(data.hashes) ? data.hashes : [];
       // A prefix shared by an unrelated page returns a hash that is not ours: only a full match counts.
-      return returned.some((hash) => typeof hash === 'string' && full.has(hash));
+      const flagged = returned.some((hash) => typeof hash === 'string' && full.has(hash));
+      if (flagged) {
+        // The line that says the warning is about to be shown (host only, never the address).
+        Log.w('checkLinkSafety', `match found for ${hostForLog(href)} - showing the warning`);
+        return true;
+      }
+      // `answered: false` is the service saying some prefix got NO verdict from Google: an empty list is
+      // then the absence of an answer, so the link is UNCHECKED, not clean, and nothing is cached.
+      if (data.answered === false) return failOpen(href, 'the service had no verdict for a prefix');
+      return false;
     } catch (e) {
       return failOpen(href, String(e).slice(0, 80));
     }

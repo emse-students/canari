@@ -129,6 +129,28 @@ describe('checkLinkSafety', () => {
     expect(await checkLinkSafety(href)).toBe(true);
   });
 
+  it('answered:false is UNCHECKED, not clean: nothing is cached, the next ask goes out again', async () => {
+    const href = 'https://example.com/4d';
+    apiFetchMock.mockImplementationOnce(
+      () => new Response(JSON.stringify({ hashes: [], answered: false }), { status: 200 })
+    );
+    expect(await checkLinkSafety(href)).toBe(false);
+
+    apiFetchMock.mockImplementation(verdict(true));
+    expect(await checkLinkSafety(href)).toBe(true);
+    expect(apiFetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('a real match still warns when answered is false (the cached part matched)', async () => {
+    const href = 'https://example.com/4e';
+    lastHref = href;
+    const hashes = [await sha256Hex(urlExpressions(href)[0])];
+    apiFetchMock.mockImplementation(
+      () => new Response(JSON.stringify({ hashes, answered: false }), { status: 200 })
+    );
+    expect(await checkLinkSafety(href)).toBe(true);
+  });
+
   it('dedupes concurrent calls for the same URL into a single request', async () => {
     apiFetchMock.mockImplementation(verdict(false));
 

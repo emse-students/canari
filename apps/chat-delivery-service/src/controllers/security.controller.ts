@@ -1007,7 +1007,7 @@ export class SecurityController {
   async getLinkSafetyHashes(
     @Body() body: LinkSafetyHashesBodyDto,
     @Res({ passthrough: true }) res: ExpressResponse
-  ): Promise<{ hashes: string[] }> {
+  ): Promise<{ hashes: string[]; answered: boolean }> {
     const prefixes = body.prefixes;
     if (
       !Array.isArray(prefixes) ||
@@ -1030,8 +1030,11 @@ export class SecurityController {
     this.logger.debug(
       `[LINK_SAFETY_HASHES] ${asked.length} prefix(es): ${unknown.length} to ask, ${known.length} hash(es) cached`
     );
+    // Every answer of this route is uncacheable by a proxy: what Google holds changes, and a shared
+    // cache must never replay one user's verdict to another.
+    res.setHeader('Cache-Control', 'no-store');
     if (unknown.length === 0) {
-      return { hashes: known };
+      return { hashes: known, answered: true };
     }
 
     const verdict = await lookupFullHashes(unknown);
@@ -1049,8 +1052,10 @@ export class SecurityController {
       );
     }
     const fresh = verdict.hashes.filter((hash) => FULL_HASH_HEX.test(hash));
-    res.setHeader('Cache-Control', 'no-store');
-    return { hashes: [...known, ...fresh] };
+    // `answered: false` says at least one prefix has NO verdict (outage, refusal, missing key): an
+    // empty `hashes` is then the absence of an answer, never "clean", and the client must not cache it.
+    // The cached part is still returned: a match in it is a real match.
+    return { hashes: [...known, ...fresh], answered: verdict.kind === 'answered' };
   }
 
   /**

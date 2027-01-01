@@ -81,7 +81,7 @@ describe('SecurityController - getLinkSafetyHashes', () => {
       res as never
     );
     expect(lookup).toHaveBeenCalledWith(['11111111', '22222222']);
-    expect(out).toEqual({ hashes: [hash('11111111')] });
+    expect(out).toEqual({ hashes: [hash('11111111')], answered: true });
     expect(res.headers['Cache-Control']).toBe('no-store');
   });
 
@@ -98,7 +98,7 @@ describe('SecurityController - getLinkSafetyHashes', () => {
       makeRes() as never
     );
     expect(lookup).toHaveBeenNthCalledWith(2, ['44444444']);
-    expect(out).toEqual({ hashes: [hash('33333333')] });
+    expect(out).toEqual({ hashes: [hash('33333333')], answered: true });
   });
 
   it('does NOT cache a failed lookup as "clean": the next ask goes to Google again', async () => {
@@ -110,15 +110,52 @@ describe('SecurityController - getLinkSafetyHashes', () => {
       makeRes() as never
     );
     expect(lookup).toHaveBeenCalledTimes(2);
-    expect(out).toEqual({ hashes: [hash('66666666')] });
+    expect(out).toEqual({ hashes: [hash('66666666')], answered: true });
   });
 
-  it('answers an empty list, not an error, when Google is unavailable', async () => {
+  it('says answered:false, not an empty "clean" list, when Google is unavailable', async () => {
     lookup.mockResolvedValue({ hashes: [], cacheTtlMs: 300_000, kind: 'unavailable' });
     const out = await controller.getLinkSafetyHashes(
       { prefixes: ['55555555'] },
       makeRes() as never
     );
-    expect(out).toEqual({ hashes: [] });
+    expect(out).toEqual({ hashes: [], answered: false });
+  });
+
+  it.each(['refused', 'unconfigured'] as const)(
+    'says answered:false when Google is %s',
+    async (kind) => {
+      lookup.mockResolvedValue({ hashes: [], cacheTtlMs: 300_000, kind });
+      const out = await controller.getLinkSafetyHashes(
+        { prefixes: ['5a5a5a5a'] },
+        makeRes() as never
+      );
+      expect(out.answered).toBe(false);
+    }
+  );
+
+  it('mixed case: the cached part is returned and the unanswered rest makes answered:false', async () => {
+    lookup.mockResolvedValueOnce({
+      hashes: [hash('77777777')],
+      cacheTtlMs: 60_000,
+      kind: 'answered',
+    });
+    await controller.getLinkSafetyHashes({ prefixes: ['77777777'] }, makeRes() as never);
+    lookup.mockResolvedValueOnce({ hashes: [], cacheTtlMs: 300_000, kind: 'unavailable' });
+    const out = await controller.getLinkSafetyHashes(
+      { prefixes: ['77777777', '88888888'] },
+      makeRes() as never
+    );
+    expect(out).toEqual({ hashes: [hash('77777777')], answered: false });
+  });
+
+  it('sets Cache-Control: no-store when everything came from the cache too', async () => {
+    lookup.mockResolvedValueOnce({ hashes: [], cacheTtlMs: 60_000, kind: 'answered' });
+    await controller.getLinkSafetyHashes({ prefixes: ['99999999'] }, makeRes() as never);
+    const res = makeRes();
+    const out = await controller.getLinkSafetyHashes({ prefixes: ['99999999'] }, res as never);
+    expect(lookup).toHaveBeenCalledTimes(1);
+    expect(out.answered).toBe(true);
+    expect(res.headers['Cache-Control']).toBe('no-store');
   });
 });
