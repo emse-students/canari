@@ -42,6 +42,13 @@ vi.mock('$lib/mls-client/tabMessageSync', async (importOriginal) => ({
   ...tabOutboxMock,
 }));
 
+// The kept salon takes are restored before the orphan sweep; no IndexedDB here, so the answer is set.
+const restoreMock = vi.hoisted(() => vi.fn(async (): Promise<number | null> => 0));
+vi.mock('./salonTakeRestore', () => ({
+  restoreSalonTakesFromBlobStore: restoreMock,
+  forgetSalonTakeRestore: () => {},
+}));
+
 import {
   createOutbox as createOutboxController,
   buildOutboxProto,
@@ -2019,6 +2026,32 @@ describe('outbox flusher - tab leadership (WP-MULTITAB-1)', () => {
     expect(controller).toBeTruthy();
     await outboxIdle();
     expect(log).toHaveBeenCalledWith(expect.stringContaining('orphan blob sweep failed'));
+    unregisterOutbox();
+  });
+
+  it('sweeps orphan blobs only AFTER the kept salon takes are back in the ledger', async () => {
+    let restored!: (n: number | null) => void;
+    restoreMock.mockReturnValueOnce(new Promise((resolve) => (restored = resolve)));
+    const storage = makeStorage();
+    storage.sweepOutboxBlobs = vi.fn(async () => 0);
+    registerOutbox(makeDeps({ mlsService: makeMls(), storage }));
+    await outboxIdle();
+    expect(storage.sweepOutboxBlobs).not.toHaveBeenCalled();
+    restored(1);
+    await vi.waitFor(() => expect(storage.sweepOutboxBlobs).toHaveBeenCalledTimes(1));
+    unregisterOutbox();
+  });
+
+  it('sweeps nothing when the kept salon takes could not be restored', async () => {
+    restoreMock.mockResolvedValueOnce(null);
+    const storage = makeStorage();
+    storage.sweepOutboxBlobs = vi.fn(async () => 0);
+    const log = vi.fn();
+    registerOutbox(makeDeps({ mlsService: makeMls(), storage, log }));
+    await vi.waitFor(() =>
+      expect(log).toHaveBeenCalledWith(expect.stringContaining('orphan blob sweep skipped'))
+    );
+    expect(storage.sweepOutboxBlobs).not.toHaveBeenCalled();
     unregisterOutbox();
   });
 

@@ -47,6 +47,7 @@ const CANNOT_HOLD_A_MEDIA_ID = new Set<string>([
   'pin_verifier.salt',
   'pin_verifier.userId',
   'pin_verifier.verifier',
+  'pin_verifier.verifierScheme',
   'push_token.deviceId',
   'push_token.id',
   'push_token.locale',

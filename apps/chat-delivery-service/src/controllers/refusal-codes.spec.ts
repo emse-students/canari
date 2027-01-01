@@ -17,6 +17,7 @@ import { GroupMember } from '../entities/group-member.entity';
 import { KeyPackage } from '../entities/key-package.entity';
 import { MlsGroupInfo } from '../entities/mls-group-info.entity';
 import { PinVerifier } from '../entities/pin-verifier.entity';
+import { PIN_PEPPER_ENV, PinVerifierHasher } from '../utils/pin-verifier-hash';
 import { QueuedMessage } from '../entities/queued-message.entity';
 import { RevokedDevice } from '../entities/revoked-device.entity';
 import { RevokedDeviceGroup } from '../entities/revoked-device-group.entity';
@@ -229,12 +230,14 @@ describe('refusal codes - one stable name per refusal a user can act on', () => 
 
     beforeEach(async () => {
       jest.clearAllMocks();
+      process.env[PIN_PEPPER_ENV] = 'p'.repeat(64);
       const module: TestingModule = await Test.createTestingModule({
         controllers: [SecurityController],
         providers: [
           { provide: getRepositoryToken(PinVerifier), useValue: pinRepo },
           { provide: getRepositoryToken(RevokedDevice), useValue: {} },
           { provide: MessagingService, useValue: {} },
+          PinVerifierHasher,
         ],
       })
         .overrideGuard(ThrottlerGuard)
@@ -256,13 +259,13 @@ describe('refusal codes - one stable name per refusal a user can act on', () => 
     });
 
     it('PIN_INCORRECT: a wrong current PIN, and the lost compare-and-swap alike', async () => {
-      pinRepo.findOne.mockResolvedValue({ userId: 'u1', verifier: NEW });
+      pinRepo.findOne.mockResolvedValue({ userId: 'u1', verifier: NEW, verifierScheme: 'raw' });
       const wrong = await controller
         .changePin({ userId: 'u1', oldVerifier: OLD, newVerifier: NEW }, 'u1')
         .catch((x: unknown) => x);
       expect(codeOf(wrong)).toBe('PIN_INCORRECT');
 
-      pinRepo.findOne.mockResolvedValue({ userId: 'u1', verifier: OLD });
+      pinRepo.findOne.mockResolvedValue({ userId: 'u1', verifier: OLD, verifierScheme: 'raw' });
       pinRepo.update.mockResolvedValue({ affected: 0 });
       const raced = await controller
         .changePin({ userId: 'u1', oldVerifier: OLD, newVerifier: NEW }, 'u1')

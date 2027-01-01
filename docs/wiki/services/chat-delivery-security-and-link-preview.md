@@ -29,7 +29,7 @@ link safety, GIF relay). It does not build the preview card (see
 | POST | `/api/mls/security/pin-check` | header auth + user throttle | Compare or register the PBKDF2 verifier |
 | GET | `/api/mls/security/pin-salt/:userId` | header auth | The account salt (mints one, with an empty-verifier placeholder row, when none exists) |
 | GET | `/api/mls/security/pin-status/:userId` | header auth | `{ registered }`: true only for a non-empty verifier |
-| POST | `/api/mls/security/pin-change` | header auth | Replace the verifier, given the old one |
+| POST | `/api/mls/security/pin-change` | header auth + user throttle | Replace the verifier, given the old one |
 | POST | `/api/mls/security/pin-reset` | header auth + user throttle | "Forgot PIN": delete the verifier and purge the device footprint |
 | POST | `/api/mls/security/pin-reset-fence` | header auth + user throttle | Settle the fate of a reset attempt whose answer was lost |
 | GET | `/api/mls/link-preview/ticket` | header auth | Mint the image ticket and the GIF ticket |
@@ -44,10 +44,11 @@ The GIF mechanism seen from the client is in [chat](../frontend/modules/chat.md)
 
 ### PIN verifier
 
-- The client sends a PBKDF2-SHA-256 verifier derived from the PIN and user id; the raw PIN is never sent.
+- The client sends a PBKDF2-SHA-256 verifier derived from the PIN and the account's salt; the raw PIN
+  is never sent. What the row holds is [below](#the-pin-verifier-at-rest-2027-01-01).
 - `pin-check` answers `registered`, `ok`, `mismatch`, `stale-salt` or `not-set`. `intent: 'create'`
-  registers a verifier; `intent: 'unlock'` on an account with none answers `not-set`; a client sending no
-  intent registers (the shim is listed in [legacy-compatibility](../legacy-compatibility.md)).
+  registers a verifier; `intent: 'unlock'` on an account with none answers `not-set`; a body with no
+  intent is a 400.
 - Registration is one conditional write pinned to the row that was read (`UPDATE ... WHERE verifier = ''`
   on the placeholder, `INSERT ... ON CONFLICT DO NOTHING` otherwise). A write lost to a replaced row
   answers `stale-salt`.
@@ -63,6 +64,33 @@ The GIF mechanism seen from the client is in [chat](../frontend/modules/chat.md)
 - Every purged device except the asking one is told `pin_reset_elsewhere`.
 - `LEGACY_UNSALTED_VERIFIER` marks a PIN chosen before salts: it reads as registered, and its next
   `pin-check` re-registers the PIN typed.
+
+### The PIN verifier at rest (2027-01-01)
+
+Two forms are always read; which one is written is the switch `PIN_VERIFIER_WRITE_HASHED`, **off by
+default**. Off, the row keeps the client's verifier as received and nothing is upgraded. On (`1`),
+`verifier` holds `<salt hex>$<tag hex>`, Argon2id (19 MiB, 2 passes, 1 lane) of the verifier under a fresh 16-byte salt,
+with `PIN_VERIFIER_PEPPER` as Argon2's secret input (`utils/pin-verifier-hash.ts`). The pepper lives in
+the environment and never in the database. The column `verifierScheme` (migration 276) names the form:
+`argon2id-v1`, or `raw` (and for the empty placeholder and the legacy marker). The service logs its
+mode once at boot (`[PIN_VERIFIER] mode:`).
+
+- **Flip the switch only once a release carrying the read path is live on all replicas and will not
+  be rolled back** (the lead, per estate: dev, then prod).
+- **Switch on, every write is hashed**: registration and `pin-change`.
+- **Switch on, a `raw` row is upgraded by its next successful check**, in a write pinned to the row and value
+  read. Never by a clock, never by a wrong PIN. A `pin-change` that meets a row upgraded meanwhile
+  compares it again and swaps its new form.
+- **Comparison is constant time** in both forms. A row the build cannot read is a 500, never
+  `mismatch`, so nobody is sent to a PIN reset by a deployment fault.
+- **No pepper, or one under 32 characters: the service does not start** (`[PIN_PEPPER]`), and the
+  deploy render refuses first ([MIGRATION.md](../../../infrastructure/MIGRATION.md#3-github-secrets)).
+- **The pepper is never rotated**: there is no second version to fall back on, and every hashed PIN
+  would answer `mismatch`.
+- **A build from before this reads a hashed row as a wrong PIN** (it compares the text as hex), and
+  the member must not reset their PIN: that is why the switch is flipped last. **Setting the switch back
+  to 0 is NOT an undo for rollback purposes**: rows already hashed stay hashed (only their next PIN
+  change writes them raw), and a build without the read path still reads them as a wrong PIN.
 
 ### The outbound-fetch guard
 

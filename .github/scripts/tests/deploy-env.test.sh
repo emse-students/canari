@@ -75,6 +75,7 @@ dev_env() {
     DEV_TIMETABLE_KEY_ENCRYPTION_SECRET=d13-0123456789abcdef0123456789abcde \
     DEV_LIVE_KEY_ENCRYPTION_SECRET=d11-0123456789abcdef0123456789abcde \
     DEV_AVATAR_TOKEN_SECRET=d12-0123456789abcdef0123456789abcde \
+    DEV_PIN_VERIFIER_PEPPER=d14-0123456789abcdef0123456789abcde \
     DEV_SCHOOL_MAIL_DIGEST_KEY=d13-0123456789abcdef0123456789abcde
 }
 
@@ -106,6 +107,7 @@ prod_env() {
     TIMETABLE_KEY_ENCRYPTION_SECRET=p13-0123456789abcdef0123456789abcde \
     LIVE_KEY_ENCRYPTION_SECRET=p11-0123456789abcdef0123456789abcde \
     AVATAR_TOKEN_SECRET=p12-0123456789abcdef0123456789abcde \
+    PIN_VERIFIER_PEPPER=p14-0123456789abcdef0123456789abcde \
     SCHOOL_MAIL_DIGEST_KEY=p13-0123456789abcdef0123456789abcde \
     LYDIA_ENV=production
 }
@@ -703,33 +705,35 @@ else
   fail "production refused a short AGENDA_SIGNING_KEY without naming it"
 fi
 
-# The local stack's AGENDA_SIGNING_KEY default is long enough and PUBLIC (the compose file is in a
-# public repository): an estate holding it signs every agenda link with a key anybody can read. It
-# must fail the render, naming the secret. The literal is read from the compose file itself, so the
-# refusal and the default cannot drift apart.
+for key in AGENDA_SIGNING_KEY PIN_VERIFIER_PEPPER; do
+# The local stack's defaults of these keys are long enough and PUBLIC (the compose file is in a
+# public repository): an estate holding one has no secret at all. Each must fail the render, naming
+# the secret. The literal is read from the compose file itself, so the refusal and the default cannot
+# drift apart.
 # `[$]` rather than `\$`: the dollar is the compose file's literal, not a shell expansion.
-local_default="$(sed -n 's/^ *AGENDA_SIGNING_KEY: [$][{]AGENDA_SIGNING_KEY:-\(.*\)}$/\1/p' infrastructure/local/docker-compose.yml)"
+local_default="$(sed -n "s/^ *$key: [$][{]$key:-\(.*\)}\$/\1/p" infrastructure/local/docker-compose.yml)"
 if [ -z "$local_default" ]; then
-  fail "could not read the local AGENDA_SIGNING_KEY default from the compose file"
+  fail "could not read the local $key default from the compose file"
 else
   for estate in dev prod; do
     out="$TMP/$estate-publickey.env"
     if [ "$estate" = dev ]; then
       # shellcheck disable=SC2046
-      render dev "$out" $(dev_env | grep -v '^DEV_AGENDA_SIGNING_KEY=') "DEV_AGENDA_SIGNING_KEY=$local_default" >"$TMP/$estate-publickey.log" || true
+      render dev "$out" $(dev_env | grep -v "^DEV_$key=") "DEV_$key=$local_default" >"$TMP/$estate-publickey.log" || true
     else
       # shellcheck disable=SC2046
-      render prod "$out" $(prod_env | grep -v '^AGENDA_SIGNING_KEY=') "AGENDA_SIGNING_KEY=$local_default" >"$TMP/$estate-publickey.log" || true
+      render prod "$out" $(prod_env | grep -v "^$key=") "$key=$local_default" >"$TMP/$estate-publickey.log" || true
     fi
     if [ -f "$out" ]; then
-      fail "$estate rendered with the local stack's public AGENDA_SIGNING_KEY"
-    elif grep -q "AGENDA_SIGNING_KEY is set for the $estate environment to the local stack's PUBLIC default" "$TMP/$estate-publickey.log"; then
-      pass "the local stack's public AGENDA_SIGNING_KEY fails the $estate render, naming the secret"
+      fail "$estate rendered with the local stack's public $key"
+    elif grep -q "$key is set for the $estate environment to the local stack's PUBLIC default" "$TMP/$estate-publickey.log"; then
+      pass "the local stack's public $key fails the $estate render, naming the secret"
     else
-      fail "$estate refused the public AGENDA_SIGNING_KEY without naming it"
+      fail "$estate refused the public $key without naming it"
     fi
   done
 fi
+done
 
 # A TURN budget that is not a whole number is read as 0 by chat-delivery - TURN off on every call,
 # silently as far as the deploy is concerned. It must fail the render, naming the key; 0 must pass.
@@ -839,6 +843,28 @@ elif grep -q 'AVATAR_TOKEN_SECRET is set for the dev environment but is only 31 
   pass "a 31-character AVATAR_TOKEN_SECRET fails the dev render, naming the secret"
 else
   fail "dev refused a short AVATAR_TOKEN_SECRET without naming it"
+fi
+
+out="$TMP/prod-nopepper.env"
+# shellcheck disable=SC2046
+render prod "$out" $(prod_env | grep -v '^PIN_VERIFIER_PEPPER=') >"$TMP/prod-nopepper.log" || true
+if [ -f "$out" ]; then
+  fail "production rendered with no PIN_VERIFIER_PEPPER"
+elif grep -q 'PIN_VERIFIER_PEPPER is not set for the prod environment' "$TMP/prod-nopepper.log"; then
+  pass "a missing PIN_VERIFIER_PEPPER fails the production render, naming the secret"
+else
+  fail "production refused a missing PIN_VERIFIER_PEPPER without naming it"
+fi
+
+out="$TMP/dev-shortpepper.env"
+# shellcheck disable=SC2046
+render dev "$out" $(dev_env | grep -v '^DEV_PIN_VERIFIER_PEPPER=') DEV_PIN_VERIFIER_PEPPER=0123456789abcdef0123456789abcde >"$TMP/dev-shortpepper.log" || true
+if [ -f "$out" ]; then
+  fail "dev rendered with a 31-character PIN_VERIFIER_PEPPER"
+elif grep -q 'PIN_VERIFIER_PEPPER is set for the dev environment but is only 31 characters' "$TMP/dev-shortpepper.log"; then
+  pass "a 31-character PIN_VERIFIER_PEPPER fails the dev render, naming the secret"
+else
+  fail "dev refused a short PIN_VERIFIER_PEPPER without naming it"
 fi
 
 # PRODUCTION'S LYDIA_ENV IS EXPLICIT (2026-10-23). The template says `homologation`, so a production
@@ -1134,6 +1160,24 @@ for env_name in prod dev; do
     pass "$env_name: a word other than 1 raises a warning that names the variable"
   else
     fail "$env_name: a switch variable set to 'true' was carried without a warning"
+  fi
+done
+
+# The PIN write switch: off unless its variable says exactly 1, on both estates.
+for env_name in prod dev; do
+  if [ "$env_name" = prod ]; then mapfile -t base_env < <(prod_env); else mapfile -t base_env < <(dev_env); fi
+  v_out="$TMP/pinmode-$env_name.env"
+  render "$env_name" "$v_out" "${base_env[@]}" >"$TMP/pinmode-$env_name-1.log"
+  if grep -q '^PIN_VERIFIER_WRITE_HASHED=$' "$v_out"; then
+    pass "$env_name: hashed PIN writes are off when the variable is unset"
+  else
+    fail "$env_name: PIN_VERIFIER_WRITE_HASHED is not empty with no variable"
+  fi
+  render "$env_name" "$v_out" "${base_env[@]}" PIN_VERIFIER_WRITE_HASHED=1 >"$TMP/pinmode-$env_name-2.log"
+  if grep -q '^PIN_VERIFIER_WRITE_HASHED=1$' "$v_out"; then
+    pass "$env_name: PIN_VERIFIER_WRITE_HASHED=1 as a GitHub variable is rendered as 1"
+  else
+    fail "$env_name: PIN_VERIFIER_WRITE_HASHED did not reach the rendered file"
   fi
 done
 

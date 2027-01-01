@@ -1866,6 +1866,28 @@ It is behind the same switch as the rest (`CHAT_REEL_WRITER_ENABLED`).
   ThumbHash and the file read come before its one outbox transaction, so a kill in those first hundreds of milliseconds loses the take (decision:
   not moved, the row carries the placeholder; a re-read on a pre-release says whether it is worth a rewrite). A kill still loses the take if it lands during the blob write
   itself (the bytes must reach disk); RC-8 step 4 is to be re-read on the next pre-release.
+- **The ledger is NOT durable against a kill for seconds (found 2027-01-01, 1.12.6-alpha.3, Mi 9T: force-stop at 0.3 s, 0.9 s and 3 s after the tap
+  lost the take, 12 s kept it; the control delivered once, no duplicate ever).** The salon unsent ledger is `localStorage`, whose writes reach disk
+  asynchronously (seconds; the repo's own rule for `killBrowser`), so the entry written at the tap died with the process while the blob, in
+  IndexedDB, survived - and nothing named it. **Fix:** `OutboxBlobStore.put` takes a `metaFor` callback: the ledger entry is
+  written as a `meta` field of the blob's own record, by a transaction of `durability: 'strict'` (no schema version moves, so a rollback still
+  opens the database). `restoreSalonTakesFromBlobStore` (`salonTakeRestore.ts`, once per account and page life) puts back every entry the blob
+  store names and the ledger does not. It runs BEFORE the resume reads the ledger and BEFORE the orphan blob sweep, which runs on any route and
+  would otherwise delete a take older than its grace that only `/chat` would have restored; a restore that could not be established sweeps
+  nothing. A prepared `:p` file wins over its raw take, also over a ledger entry still naming a raw file that is gone. Not restored: a take whose
+  file is still being kept, or one this page life already forgot (sent, cancelled). Forgetting an entry drops both files. A take GIVEN UP (cancel,
+  discard, sign-out during its write) has no row on the server, so nothing there would stop a resend: its record is first marked `cancelled` in
+  one strict transaction, and a restore deletes a marked record (and any ledger entry a kill kept) instead of resuming it. A failed or
+  interrupted delete is then harmless. A take that was SENT and restored anyway is answered by the server with the row it holds for that
+  client id; that holds for sent takes only. **Two tabs:** one tab may restore a take a sibling is still recording, and both send it under the same client id; the
+  server deduplicates it, so no code arbitrates. **Known limits:** `listMeta` reads every stored
+  record, bytes included, one at a time (once per account and page life), since an index would need a schema version. Under a full quota the
+  restore cannot write the ledger entry, so it answers "not established" and the orphan sweep is skipped until space returns; the
+  `cancelled` mark rewrites the record and may be refused the same way (logged as an error). A kill before the mark commits leaves the
+  take as it was before the cancel. Boot line to read on a device: `[SALON-UNSENT] take <id> was missing from the ledger (lost to a
+  kill) - restored from the blob store`. The key sits in the IndexedDB record as it already sat in the ledger in the clear (see the blob store
+  header). Tests: `salonAttachmentSend.coldStart.test.ts` (real blob store and ledger, the kill simulated by wiping `localStorage`). The
+  DM/group path is not affected (its row is in the SQL/IndexedDB outbox).
 - **The file is a `chat-reel`** (swept by age, counted in the member's chat-reel budget, always
   through a resumable session) and **the message declares it**: `reelMediaId` in clear beside the
   ciphertext, on every post of the send (the first and each retry), which is what lets a moderator's
