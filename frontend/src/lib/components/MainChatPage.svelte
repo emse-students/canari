@@ -30,7 +30,8 @@
   import { recordUnsentSalonText } from '$lib/utils/chat/salonUnsent';
   import { restoreFailedDraft } from '$lib/utils/chat/draftRestore';
   import { holdRestoredText } from '$lib/utils/chat/editSession.svelte';
-  import { createHeldSendQueue } from '$lib/utils/chat/heldSends';
+  import { createHeldSendQueue, type HeldSend } from '$lib/utils/chat/heldSends';
+  import { refuseLockedAttachment } from '$lib/utils/chat/lockedAttachmentRefusal';
   import { isAppActive, onAppActiveChange } from '$lib/utils/appForeground';
   import { isMobileTauriRuntime } from '$lib/utils/appVersion';
   import { createResumeReadGate } from '$lib/utils/chat/resumeOpening.svelte';
@@ -106,6 +107,7 @@
   import { MediaService } from '$lib/media';
   import { vetPickedFiles } from '$lib/video/videoDurationLimit';
   import { signOutGeneration } from '$lib/stores/auth';
+  import { MessageWrittenError } from '$lib/utils/chat/messageWrittenError';
   import { resolveConversationKey } from '$lib/utils/chat/openConversationFromId';
   import { followPendingChatOpening } from '$lib/utils/chat/followPendingChatOpening.svelte';
   import type { SelectionCause } from '$lib/utils/chat/selectionCause';
@@ -251,6 +253,33 @@
    */
   const isLocalPreview = $derived(!session.isLoggedIn && convs.landingPreviewKey !== null);
 
+  // A READ IS RECORDED ONLY ONCE THE SESSION IS UP: a thread opened at `localReady` keeps its badge and
+  // tells no other tab. When the session comes up, the thread on screen is acknowledged then.
+  convs.setReadMarkGate(() => session.isLoggedIn);
+  $effect(() => {
+    if (!session.isLoggedIn) return;
+    const open = convs.selectedContact;
+    if (open) untrack(() => convs.acknowledgeRead(open));
+  });
+
+  /**
+   * The list and a stored thread may draw: from `localReady` on (the device key, the open store and the
+   * MLS state are in), which `isLoggedIn` (`mlsReady`) implies. Read-only until `mlsReady`
+   * ([local-ready-boot-design](../../../../docs/wiki/frontend/local-ready-boot-design.md)).
+   */
+  const isLocalReady = $derived(session.isLoggedIn || Boolean(session.isLocalReady));
+
+  /** `localReady` with no live session: the thread is inert and every handler that needs MLS is absent. */
+  const isLocalReadOnly = $derived(isLocalReady && !session.isLoggedIn);
+
+  /**
+   * The composer is locked for every thread at `localReady` but the notification landing's, which keeps
+   * its held-send composer and its drafts (F1): a send typed there waits for the session.
+   */
+  const composerLocked = $derived(
+    isLocalReadOnly && !(isLocalPreview && convs.selectedContact === convs.landingPreviewKey)
+  );
+
   /**
    * The Communities page drawing the account's community list before the session is up (F1, the
    * saved snapshot or a listing started on the token): the rail and the salon rows are shown, and
@@ -281,7 +310,7 @@
   );
 
   const isMessagingBlocked = $derived(
-    (!session.isLoggedIn && !isLocalPreview && !isWorkspacePreview) ||
+    (!isLocalReady && !isLocalPreview && !isWorkspacePreview) ||
       (isSyncing && !hasCachedConversations && !drawsLocalCommunities)
   );
 
@@ -588,12 +617,23 @@
     };
   }
 
+  /**
+   * {@link msgCtx} for a send INTO `target`: only the send target moves. `selectedNow` stays the real
+   * selection - it answers "what is the member looking at", which a held send does not change.
+   */
+  function msgCtxFor(target: string | null) {
+    return { ...msgCtx(), selectedContact: target };
+  }
+
   /** Builds the callbacks object passed to session composable operations (WebSocket event handlers). */
   function sessionCb() {
     return {
       conversations: convs.conversations,
       loadAndRestoreConversations: () => convs.loadAndRestoreConversations(convCtx()),
-      invalidateRestores: () => convs.invalidateRestores(),
+      invalidateRestores: (only?: number) => convs.invalidateRestores(only),
+      restoreGenerationId: () => convs.currentRestoreGenerationId(),
+      startLocalConversations: (opts: { after?: Promise<void> | null }) =>
+        convs.startLocalConversations(convCtx(), opts),
       forgetUnconfirmedSalonDraws: () => convs.forgetUnconfirmedSalonDraws(),
       beginConversationSource: () => convs.beginConversationSource(),
       endConversationSource: () => convs.endConversationSource(),
@@ -637,7 +677,10 @@
    * Extracted here to avoid duplicating 20+ prop bindings in the template.
    */
   function makeSidebarCommonProps() {
+    /** MLS is ready: the handlers that create, rename, reorder, leave or delete exist (design 3). */
+    const writesUp = session.isLoggedIn;
     return {
+      listPending: isLocalReadOnly && !convs.localListAnswered,
       viewMode: (routeMode === 'communities' ? 'communities' : 'chat') as 'chat' | 'communities',
       conversations: convs.conversations,
       selectedContact: convs.selectedContact,
@@ -649,34 +692,48 @@
         convs.newChannelInput = v;
       },
       // BOTH ANSWER, because the sidebar closes its creation panel on the answer.
-      onAddContact: (contactId: string) =>
-        convs.startNewConversation(contactId, convCtx(), { from: 'tap' }),
+      // EVERY HANDLER BELOW THAT NEEDS MLS OR THE SERVER IS ABSENT BEFORE `mlsReady` (design 3): the
+      // list draws at `localReady`, and `previewOnly` gates only the rail.
+      onAddContact: writesUp
+        ? (contactId: string) => convs.startNewConversation(contactId, convCtx(), { from: 'tap' })
+        : undefined,
       // A blank name creates an UNNAMED group (owner, 2026-11-17).
-      onCreateGroup: (name: string, memberIds: string[]) =>
-        convs.createGroupWithMembers(name, memberIds, convCtx()),
-      onCreateChannel: (workspaceId: string, value?: string, visibility?: 'public' | 'private') => {
-        const ch = (value ?? convs.newChannelInput).trim();
-        if (!ch) return;
-        const ws = channels.channelWorkspaces.find((w) => w.id === workspaceId);
-        if (ws?.workspaceDbId)
-          channels.createNewChannel(ws.workspaceDbId, ch, channelsCtx(), visibility);
-        convs.newChannelInput = '';
-      },
-      onCreateWorkspace: (value?: string) => {
-        const wn = (value ?? '').trim();
-        if (wn) channels.createNewCommunity(wn, channelsCtx());
-      },
-      onInviteChannelMember: (
-        channelId: string,
-        memberId: string,
-        roleName: 'member' | 'moderator' | 'admin'
-      ) => channels.inviteMemberToChannel(channelId, memberId, roleName, channelsCtx()),
-      onUpdateWorkspaceImage: (workspaceDbId: string, mediaId: string) =>
-        void channels.updateCurrentWorkspaceImage(workspaceDbId, mediaId, channelsCtx()),
-      onRenameWorkspace: (workspaceDbId: string, name: string) =>
-        channels.renameCurrentWorkspace(workspaceDbId, name),
-      onReorderCommunities: (newOrder: typeof channels.channelWorkspaces) =>
-        void channels.reorderWorkspaces(newOrder, channelsCtx()),
+      onCreateGroup: writesUp
+        ? (name: string, memberIds: string[]) =>
+            convs.createGroupWithMembers(name, memberIds, convCtx())
+        : undefined,
+      onCreateChannel: writesUp
+        ? (workspaceId: string, value?: string, visibility?: 'public' | 'private') => {
+            const ch = (value ?? convs.newChannelInput).trim();
+            if (!ch) return;
+            const ws = channels.channelWorkspaces.find((w) => w.id === workspaceId);
+            if (ws?.workspaceDbId)
+              channels.createNewChannel(ws.workspaceDbId, ch, channelsCtx(), visibility);
+            convs.newChannelInput = '';
+          }
+        : undefined,
+      onCreateWorkspace: writesUp
+        ? (value?: string) => {
+            const wn = (value ?? '').trim();
+            if (wn) channels.createNewCommunity(wn, channelsCtx());
+          }
+        : undefined,
+      onInviteChannelMember: writesUp
+        ? (channelId: string, memberId: string, roleName: 'member' | 'moderator' | 'admin') =>
+            channels.inviteMemberToChannel(channelId, memberId, roleName, channelsCtx())
+        : undefined,
+      onUpdateWorkspaceImage: writesUp
+        ? (workspaceDbId: string, mediaId: string) =>
+            void channels.updateCurrentWorkspaceImage(workspaceDbId, mediaId, channelsCtx())
+        : undefined,
+      onRenameWorkspace: writesUp
+        ? (workspaceDbId: string, name: string) =>
+            channels.renameCurrentWorkspace(workspaceDbId, name)
+        : undefined,
+      onReorderCommunities: writesUp
+        ? (newOrder: typeof channels.channelWorkspaces) =>
+            void channels.reorderWorkspaces(newOrder, channelsCtx())
+        : undefined,
       // Absent before the session: the rail's hold menu is not offered over a preview (F1).
       onMarkCommunityRead: session.isLoggedIn
         ? (workspaceId: string) => void channels.markCommunityRead(workspaceId, channelsCtx())
@@ -687,29 +744,35 @@
       onMarkAllCommunitiesRead: session.isLoggedIn
         ? () => void channels.markAllCommunitiesRead(channelsCtx())
         : undefined,
-      onReorderChannels: (
-        workspaceSlug: string,
-        newOrder: (typeof channels.channelWorkspaces)[number]['channels']
-      ) => void channels.reorderChannels(workspaceSlug, newOrder, channelsCtx()),
-      onLeaveWorkspace: (workspaceDbId: string) => {
-        void channels.leaveCurrentWorkspace(workspaceDbId, channelsCtx());
-        if (isSelectedChannel) {
-          const ws = channels.channelWorkspaces.find((w) => w.workspaceDbId === workspaceDbId);
-          if (ws?.channels.some((c) => c.id === convs.selectedContact))
-            convs.selectedContact = null;
-        }
-      },
-      onDeleteWorkspace: (workspaceDbId: string, confirmationName: string) => {
-        // Resolve the channel list before the delete purges the workspace from the sidebar.
-        const doomedChannelIds =
-          channels.channelWorkspaces
-            .find((w) => w.workspaceDbId === workspaceDbId)
-            ?.channels.map((c) => c.id) ?? [];
-        void channels.deleteCurrentWorkspace(workspaceDbId, confirmationName, channelsCtx());
-        if (convs.selectedContact && doomedChannelIds.includes(convs.selectedContact)) {
-          convs.selectedContact = null;
-        }
-      },
+      onReorderChannels: writesUp
+        ? (
+            workspaceSlug: string,
+            newOrder: (typeof channels.channelWorkspaces)[number]['channels']
+          ) => void channels.reorderChannels(workspaceSlug, newOrder, channelsCtx())
+        : undefined,
+      onLeaveWorkspace: writesUp
+        ? (workspaceDbId: string) => {
+            void channels.leaveCurrentWorkspace(workspaceDbId, channelsCtx());
+            if (isSelectedChannel) {
+              const ws = channels.channelWorkspaces.find((w) => w.workspaceDbId === workspaceDbId);
+              if (ws?.channels.some((c) => c.id === convs.selectedContact))
+                convs.selectedContact = null;
+            }
+          }
+        : undefined,
+      onDeleteWorkspace: writesUp
+        ? (workspaceDbId: string, confirmationName: string) => {
+            // Resolve the channel list before the delete purges the workspace from the sidebar.
+            const doomedChannelIds =
+              channels.channelWorkspaces
+                .find((w) => w.workspaceDbId === workspaceDbId)
+                ?.channels.map((c) => c.id) ?? [];
+            void channels.deleteCurrentWorkspace(workspaceDbId, confirmationName, channelsCtx());
+            if (convs.selectedContact && doomedChannelIds.includes(convs.selectedContact)) {
+              convs.selectedContact = null;
+            }
+          }
+        : undefined,
       onSelectConversation: (name: string) => handleSelectConversation(name, 'tap'),
       // "Mes notes", in the recency-sorted list: opened, or created the first time. A refusal
       // (another device's copy still on its way, a follower tab the leader could not serve) is said.
@@ -1343,7 +1406,9 @@
     convs.selectConversation(name, from);
     const convo = convs.conversations.get(name);
     if (convo?.id) {
-      void convs.loadHistoryForConversation(name, convo.id, convCtx());
+      // AT `localReady` THE TAP RENDERS THE STORED PAGE ONLY (design 3): the network load and the WASM
+      // replay wait for `mlsReady`, and the restore's replay completes the thread when it is live.
+      void convs.openConversationThread(name, convo.id, convCtx(), session.isLoggedIn);
     }
   }
 
@@ -1371,27 +1436,53 @@
    * goes to the log, where English is correct and where the cause is still recoverable.
    */
   function sendText(text: string, onRefused?: () => void) {
-    whenSessionUp(`text (${text.length} chars)`, () => sendTextNow(text, onRefused));
+    // A HELD TEXT IS RELEASED INTO THE CONVERSATION IT WAS WRITTEN IN (principle 2): at `localReady`
+    // a tile tap moves the selection, and the release at `mlsReady` still sends it to its own target.
+    // A dropped queue (the preview withdrawn) hands the text back like a refused send.
+    whenSessionUp(
+      `text (${text.length} chars)`,
+      (target, keepCounted) => sendTextNow(text, target, onRefused, keepCounted),
+      onRefused
+        ? () => {
+            log(`[LANDING_PREVIEW] held text not sent - restored to its conversation's draft`);
+            onRefused();
+          }
+        : undefined
+    );
   }
 
   /**
-   * Sends made while the page shows a LOCAL PREVIEW (F1), held until the session is up - the queue
-   * and why it exists are `heldSends.ts`. The page adds what a queue cannot know: the count is
-   * SHOWN while anything waits (so nobody retypes it), and a held send that does not go - the login
-   * ended without a session, the selection moved, the page was left - is said out loud on a toast
-   * (which outlives this page and the redirect to /login) and in the log. Its text is not put back:
-   * the conversation it was written in is no longer on screen.
+   * Texts sent while the page shows a LOCAL PREVIEW (F1), held until the session is up - the queue
+   * and why it holds only text are `heldSends.ts` (files, voice notes and shares wait for `mlsReady`,
+   * disabled). The page adds what a queue cannot know: the count is SHOWN while anything is unsettled
+   * (so nobody retypes it), and a held send that does not go - the login ended without a session, the
+   * page was left - is said out loud on a toast (which outlives this page and the redirect to /login)
+   * and in the log. Each is released into its OWN target conversation when the session is up,
+   * whatever is selected by then: `heldSends.release`, and `msgCtxFor(target)` for the send.
    */
   const heldSends = createHeldSendQueue();
-  let heldCount = $state(0);
+  let heldTargets = $state<Array<string | null>>([]);
+  const heldCount = $derived(heldTargets.length);
 
-  function whenSessionUp(what: string, run: () => void, discard?: () => void) {
+  function whenSessionUp(what: string, run: HeldSend['run'], discard?: () => void) {
     if (session.isLoggedIn) {
-      run();
+      void run(convs.selectedContact);
       return;
     }
-    heldSends.hold({ what, target: convs.selectedContact, run, discard });
-    heldCount = heldSends.size;
+    // THE SESSION IT WAS HELD IN, read now: a release never runs it under another one.
+    const generation = signOutGeneration();
+    const account = session.userId;
+    heldSends.hold({
+      what,
+      target: convs.selectedContact,
+      run,
+      discard,
+      // An account not named yet (a rail preview adopted at router-ready, before the login sets the
+      // user id) is not compared: the sign-out counter alone tells whether the session ended.
+      stillCurrent: () =>
+        signOutGeneration() === generation && (!account || session.userId === account),
+    });
+    heldTargets = heldSends.targets();
     log(`[LANDING_PREVIEW] ${what} held until the session is up`);
   }
 
@@ -1405,25 +1496,50 @@
     );
   }
 
+  /**
+   * Releases the held texts. Only the call that STARTS the release writes `startLine` and reports
+   * what expired: a call joining a running one adds nothing, or each would report it again.
+   */
+  function releaseHeld(startLine: (count: number) => string) {
+    const count = heldSends.waiting;
+    const { started, done } = heldSends.release({
+      onError: (h, e) =>
+        log(`[LANDING_PREVIEW] held send (${h.what}) threw on release: ${String(e)}`),
+      onSettled: () => (heldTargets = heldSends.targets()),
+    });
+    if (!started) return;
+    log(startLine(count));
+    void done.then(({ expired }) =>
+      reportUnsent(
+        expired,
+        'the session that held them ended during the release',
+        m.chat_send_held_not_sent({ count: expired.length })
+      )
+    );
+  }
+
+  // The landing preview is kept while a send is held on it (`landingPreviewDiscard.ts`).
+  $effect(() => {
+    convs.noteLandingHolds(heldTargets);
+  });
+
   $effect(() => {
     const up = session.isLoggedIn;
     const previewing = isLocalPreview;
     if (heldCount === 0) return;
     untrack(() => {
       if (up) {
-        const { sent, misdirected } = heldSends.release(convs.selectedContact);
-        heldCount = 0;
-        log(`[LANDING_PREVIEW] session up - sending ${sent.length} held send(s)`);
-        reportUnsent(
-          misdirected,
-          'the conversation changed before the session came up',
-          m.chat_send_held_misdirected({ count: misdirected.length })
+        // Running already: the count falls as each hold settles.
+        if (heldSends.waiting === 0) return;
+        releaseHeld(
+          (count) =>
+            `[LANDING_PREVIEW] session up - sending ${count} held send(s), each into its own conversation`
         );
         return;
       }
       if (previewing) return;
       const dropped = heldSends.drop();
-      heldCount = 0;
+      heldTargets = [];
       // A second notification replaced the landing: the sign-in did not fail, the conversation
       // changed - which is what the member must be told, not "the sign-in did not complete".
       const pending = notifNav.pending;
@@ -1447,13 +1563,23 @@
   // SELECTION, which `previewSelect` sets on the landing's own page: the `/communities` page,
   // unmounting while the landing routes to `/chat`, has not drawn it and must not end it.
   onDestroy(() => {
+    convs.noteLandingHolds([]);
+    if (session.isLoggedIn) {
+      // With the session up nothing held is dropped: what has not started is released from here,
+      // rather than assuming a release already owns it.
+      if (heldSends.waiting > 0) {
+        releaseHeld(
+          (count) => `[LANDING_PREVIEW] chat page left with ${count} held send(s) - released now`
+        );
+      }
+      return;
+    }
     const dropped = heldSends.drop();
     reportUnsent(
       dropped,
       'the chat page was left before the session came up',
       m.chat_send_held_not_sent({ count: dropped.length })
     );
-    if (session.isLoggedIn) return;
     const key = convs.landingPreviewKey;
     if (key === null || convs.selectedContact !== key) return;
     convs.discardLandingPreview(
@@ -1464,21 +1590,81 @@
     if (notifNav.pending === key) notifNav.clear();
   });
 
-  function sendTextNow(text: string, onRefused?: () => void) {
-    const sentFrom = convs.selectedContact;
+  /**
+   * Sends `text` into `target`, and resolves once it is handed to the durable queue (outbox or salon
+   * ledger) or refused - not when it is delivered: a held release waits on this, and a salon's
+   * delivery may not settle. A salon ledger that REFUSED the write is not durable: a held text then
+   * stays counted until the send settles (`keepCounted`), and goes back to its draft only if the
+   * send answers a refusal or throws - never while it may still be delivered (the drafts live in
+   * memory only, so an early give-back only risks posting twice).
+   *
+   * `keepCounted` also says this is a HELD release: such a text takes no staged file (`files: []`),
+   * so what it sends never depends on what happened to be staged when the session came up.
+   */
+  function sendTextNow(
+    text: string,
+    target: string | null,
+    onRefused?: () => void,
+    keepCounted?: (until: Promise<unknown>) => void
+  ): Promise<void> {
+    const sentFrom = target;
+    let markEnqueued: () => void = () => {};
+    const enqueued = new Promise<void>((resolve) => (markEnqueued = resolve));
+    let markDone: () => void = () => {};
+    const done = new Promise<void>((resolve) => (markDone = resolve));
+    let ledgerRefused = false;
+    let givenBack = false;
+    const giveBack = () => {
+      if (givenBack) return;
+      givenBack = true;
+      onRefused?.();
+    };
+    const onEnqueued = (durable: boolean) => {
+      if (!durable) {
+        ledgerRefused = true;
+        if (keepCounted) {
+          log('[SEND] the held text is in memory only (ledger refused) - counted until it settles');
+          keepCounted(done);
+        }
+      }
+      markEnqueued();
+    };
     void messaging
-      .handleSendChat(msgCtx(), text)
+      .handleSendChat(
+        msgCtxFor(target),
+        text,
+        keepCounted ? { onEnqueued, files: [] } : { onEnqueued }
+      )
       .then((delivered) => {
-        if (delivered === false) onRefused?.();
+        if (delivered !== false) return;
+        giveBack();
+        // A HELD text was typed a while ago, maybe into a conversation no longer on screen: said.
+        if (keepCounted) {
+          reportUnsent(
+            [{ what: 'text' }],
+            'refused at release',
+            m.chat_send_held_not_sent({ count: 1 })
+          );
+        }
       })
       .catch((e: unknown) => {
+        // A MESSAGE THAT EXISTS AND IS DURABLE is not given back: a second Send would post it twice.
+        if (e instanceof MessageWrittenError && !ledgerRefused) {
+          log(`[SEND] handleSendChat threw after the write - the queue owns it: ${String(e)}`);
+          return;
+        }
         log(`[SEND] handleSendChat threw - the message was NOT queued: ${String(e)}`);
         // NOTHING WAS QUEUED, so a throw is a refusal too: the text cleared at the tap goes back.
-        onRefused?.();
+        giveBack();
         // The banner belongs to the conversation the send was made in, if it is still on screen.
         if (convs.selectedContact === sentFrom) convs.sendError = m.chat_send_error_generic();
         else log('[SEND] error banner not shown: the conversation changed since the send');
+      })
+      .finally(() => {
+        markEnqueued();
+        markDone();
       });
+    return enqueued;
   }
 
   /**
@@ -1527,31 +1713,39 @@
    * to the next account's composer (the same guard as {@link stageShare}).
    */
   function handleFilesSelected(files: File[]) {
-    whenSessionUp(`${files.length} file(s)`, () => {
-      const ctx = msgCtx();
-      const generation = signOutGeneration();
-      const stillWanted = () => signOutGeneration() === generation;
-      // The same pick-time vetting as the post composers: a video too long is refused here, and a
-      // reduced encode is told once (a file the native picker encoded is not told again).
-      pickChain = pickChain
-        .then(() => vetPickedFiles(files, new MediaService()))
-        .then((kept) => {
-          if (!stillWanted()) {
-            log(
-              `[SEND] ${files.length} picked file(s) dropped: signed out during the pick vetting`
-            );
-            return;
-          }
-          if (kept.length === 0) {
-            log(`[SEND] ${files.length} picked file(s) all refused at pick`);
-            return;
-          }
-          return messaging.handleFilesSelected(kept, ctx, { stillWanted });
-        })
-        .catch((e: unknown) => {
-          log(`[SEND] pick vetting threw, the files were NOT queued: ${String(e)}`);
-        });
-    });
+    if (refusedBeforeSession(`${files.length} picked file(s)`)) return;
+    // Staged in the conversation they were picked in, read now, not after the vetting's awaits.
+    const ctx = msgCtxFor(convs.selectedContact);
+    const generation = signOutGeneration();
+    const stillWanted = () => signOutGeneration() === generation;
+    // The same pick-time vetting as the post composers: a video too long is refused here, and a
+    // reduced encode is told once (a file the native picker encoded is not told again).
+    pickChain = pickChain
+      .then(() => vetPickedFiles(files, new MediaService()))
+      .then((kept) => {
+        if (!stillWanted()) {
+          log(`[SEND] ${files.length} picked file(s) dropped: signed out during the pick vetting`);
+          return;
+        }
+        if (kept.length === 0) {
+          log(`[SEND] ${files.length} picked file(s) all refused at pick`);
+          return;
+        }
+        return messaging.handleFilesSelected(kept, ctx, { stillWanted });
+      })
+      .catch((e: unknown) => {
+        log(`[SEND] pick vetting threw, the files were NOT queued: ${String(e)}`);
+      });
+  }
+
+  /**
+   * Files, voice notes and shares are never held (`heldSends.ts`): their controls are disabled until
+   * `mlsReady`. A path that reaches here anyway is refused and said, never dropped in silence.
+   */
+  function refusedBeforeSession(what: string): boolean {
+    if (session.isLoggedIn) return false;
+    refuseLockedAttachment(what, log);
+    return true;
   }
 
   /**
@@ -1563,12 +1757,13 @@
    * nothing ever received.
    */
   function handleSendVoiceNote(file: File, loudness: MediaLoudness | null) {
-    whenSessionUp('a voice note', () => {
-      void messaging.sendVoiceNote(file, msgCtx(), loudness).catch((e: unknown) => {
+    if (refusedBeforeSession('a voice note')) return;
+    void messaging
+      .sendVoiceNote(file, msgCtxFor(convs.selectedContact), loudness)
+      .catch((e: unknown) => {
         convs.sendError = m.chat_send_error_generic();
         log(`[SEND] sendVoiceNote threw - the recording was NOT queued: ${String(e)}`);
       });
-    });
   }
 
   // ─── A share from another app lands in the composer of the conversation it was sent to ────────
@@ -1579,6 +1774,8 @@
   $effect(() => {
     const target = incomingShare.target;
     const selected = convs.selectedContact;
+    // Before `mlsReady` the share waits in its store (erased by a sign-out): it is never held.
+    if (!session.isLoggedIn) return;
     if (!target || !selected) return;
     if (resolveConversationKey(convs.conversations, target) !== selected) return;
     untrack(() => {
@@ -1595,19 +1792,9 @@
       // one at a time, each staged before the next is read, under the composer's own ceiling.
       const files = share.files;
       const destination = selected;
-      // THE SESSION THE SHARE WAS TAKEN IN, read NOW - not after a held send or a network round
-      // trip, either of which a sign-out can fall inside (`stageSharedFiles`, `stillWanted`).
-      const generation = signOutGeneration();
-      whenSessionUp(
-        `a share of ${files.length} file(s)`,
-        () => void stageShare(files, destination, generation),
-        // Held, then never run: its copies are this share's to delete.
-        () =>
-          void discardSharedFiles(
-            files.map((f) => f.path),
-            'held share not sent'
-          )
-      );
+      // THE SESSION THE SHARE WAS TAKEN IN, read NOW - not after a round trip a sign-out can fall
+      // inside (`stageSharedFiles`, `stillWanted`).
+      void stageShare(files, destination, signOutGeneration());
     });
   });
 
@@ -1963,7 +2150,7 @@
   (`openChannel`, 2026-09-05). Same one-attribute cost as `data-conversation-tile`, same reason.
 -->
 <div class="app-layout" data-route-mode={routeMode}>
-  {#if session.isLoggedIn || isLocalPreview || isWorkspacePreview}
+  {#if isLocalReady || isLocalPreview || isWorkspacePreview}
     <!-- NO BANNERS HERE ANY MORE, and the two that were are why this comment exists. Both said what
          another banner was already saying: "En attente de connexion" duplicated `OfflineBanner` at
          the window scale (offline raised BOTH, three seconds apart), and the synchronisation strip
@@ -1976,7 +2163,7 @@
       <!-- Not during a local preview: the list is the session's, and its rows act when tapped. The
            community list before the session is the exception (F1): it is this account's own
            snapshot, and its rows land through `notifNav` instead of acting (`previewOnly`). -->
-      {#if session.isLoggedIn || isWorkspacePreview}
+      {#if isLocalReady || isWorkspacePreview}
         <Sidebar {...makeSidebarCommonProps()} isHidden={convs.mobileView === 'chat'} />
       {/if}
 
@@ -1999,9 +2186,11 @@
           bind:this={chatArea}
           currentUserId={session.userId}
           conversation={activeConversation}
-          localPreview={isLocalPreview}
+          localPreview={isLocalPreview || isLocalReadOnly}
+          {composerLocked}
           {nicknameScope}
           heldNotice={heldCount > 0 ? m.chat_send_held({ count: heldCount }) : ''}
+          attachmentsLocked={!session.isLoggedIn}
           {messageText}
           isChannel={isSelectedChannel ?? false}
           imageMediaId={activeConversation?.imageMediaId ?? null}

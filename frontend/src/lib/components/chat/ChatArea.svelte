@@ -147,10 +147,18 @@
      */
     localPreview?: boolean;
     /**
+     * The composer is present but inert (no focus, no typing, no send): `localReady` with MLS not ready,
+     * for every thread but the notification landing's, whose held-send composer stays live. No new
+     * marker - the band is simply dimmed until `mlsReady`.
+     */
+    composerLocked?: boolean;
+    /**
      * Shown while sends typed during a local preview wait for the session (F1), so the member sees
      * them pending rather than lost and does not type them again. Empty when nothing waits.
      */
     heldNotice?: string;
+    /** Attach, camera, poll and voice-note controls are disabled: the session is not up yet. */
+    attachmentsLocked?: boolean;
     /** Current value of the composer text area (controlled). */
     messageText: string;
     /** Whether the active conversation is a community channel. */
@@ -360,7 +368,9 @@
   let {
     conversation,
     localPreview = false,
+    composerLocked = false,
     heldNotice = '',
+    attachmentsLocked = false,
     messageText,
     isChannel = false,
     onMessageChange,
@@ -2927,7 +2937,15 @@
           </div>
         {/if}
       {/snippet}
-      <div bind:this={composerBand} class="pointer-events-none absolute inset-x-0 bottom-0 z-20">
+      <div
+        bind:this={composerBand}
+        class={[
+          'pointer-events-none absolute inset-x-0 bottom-0 z-20',
+          composerLocked && 'opacity-60',
+        ]}
+        inert={composerLocked}
+        data-composer-locked={composerLocked || undefined}
+      >
         <!-- NOT LOCKED DURING A DRAIN. `interactionLocked={isCatchingUpMessages}` used to sit on
              <ChatComposer> below - a fourth, undocumented reader of a flag whose three real guards
              are named elsewhere. It had no protocol justification in either venue: a CHANNEL send
@@ -2961,6 +2979,7 @@
             chatView ? { id: chatView.conversation.id, name: chatView.displayName } : null
           }
           {onSendVoiceNote}
+          {attachmentsLocked}
           {pendingFiles}
           {onRemovePendingFile}
           {photoHd}

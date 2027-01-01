@@ -19,7 +19,17 @@ const loadExistingConversations = vi.hoisted(() => vi.fn());
 
 vi.mock('$lib/utils/chat/conversations', async (importOriginal) => {
   const actual = await importOriginal<typeof import('$lib/utils/chat/conversations')>();
-  return { ...actual, loadExistingConversations };
+  // THE LOAD IS TWO HALVES NOW (local at `localReady`, network at `mlsReady`): the local one is an
+  // empty result here, and the network one is the test's own `loadExistingConversations` stand-in.
+  return {
+    ...actual,
+    loadLocalConversations: vi.fn(async () => ({
+      seeded: new Set<string>(),
+      heldBack: new Set<string>(),
+      published: new Map(),
+    })),
+    loadNetworkConversations: (ctx: unknown) => loadExistingConversations(ctx),
+  };
 });
 
 // Same isolation reasoning as the other composable tests: `useConversations` is reachable from the

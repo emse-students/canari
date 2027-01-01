@@ -18,6 +18,11 @@ export interface ComposerDropHandlers {
   onFiles?: (files: File[]) => void;
   /** Receives the dropped `text/plain`, for a composer with a text body; absent = text is ignored. */
   onText?: (text: string) => void;
+  /**
+   * Set while this composer's attachments are locked: a drop offering a file or a web image is
+   * handed here, before any fetch, and goes no further. Text still drops.
+   */
+  refuseFiles?: () => void;
 }
 
 /**
@@ -33,14 +38,27 @@ export interface ComposerDropHandlers {
  *    and cause;
  * 4. plain text -> `onText`.
  *
+ * A locked composer (`refuseFiles`) refuses the shapes of 1 to 3 before any of them is acted on.
+ *
  * The transfer is read synchronously, before any `await`: a `DataTransfer` is emptied once the
  * event handler returns.
  */
 export function handleComposerDrop(
   dt: DataTransfer | null | undefined,
-  { onFiles, onText }: ComposerDropHandlers
+  { onFiles, onText, refuseFiles }: ComposerDropHandlers
 ): void {
   const files = filesFromTransfer(dt);
+  // Known before anything is tried: a locked composer must not fetch an image only to refuse it.
+  if (
+    refuseFiles &&
+    (files.length > 0 ||
+      localFileAddressesFromTransfer(dt).length > 0 ||
+      webImageUrlsFromTransfer(dt).length > 0)
+  ) {
+    Log.d('COMPOSER', 'drop offered a file or a web image while attachments are locked');
+    refuseFiles();
+    return;
+  }
   if (files.length > 0) {
     if (!onFiles) {
       Log.d('COMPOSER', `drop carried ${files.length} file(s); this composer takes none`);

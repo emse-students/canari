@@ -76,6 +76,7 @@ function fakeCtx(): SessionContext & { key: string } {
     key: 'OLD',
     getUserId: () => 'user-1',
     isLoggedIn: () => true,
+    isLocalReady: () => false,
     getDeviceKey: () => ctx.key,
     setDeviceKey: (k: string) => {
       ctx.key = k;
@@ -90,7 +91,11 @@ function fakeCtx(): SessionContext & { key: string } {
 /** Ends a session, which drops any held re-seal key: no test leaks one into the next. */
 function endSession(): void {
   endSessionImpl(
-    { ...fakeCtx(), isLoggedIn: () => false } as unknown as SessionContext,
+    {
+      ...fakeCtx(),
+      isLoggedIn: () => false,
+      isLocalReady: () => false,
+    } as unknown as SessionContext,
     { log: vi.fn() } as never
   );
 }

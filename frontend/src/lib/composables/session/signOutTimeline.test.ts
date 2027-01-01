@@ -53,6 +53,7 @@ function liveSession() {
     isMlsRetiring: () => holder.isRetiring(),
     timers: { reconnect: null, health: null, syncWatchdog: null, connectionWatchdog: null },
     isLoggedIn: () => loggedIn,
+    isLocalReady: () => false,
     setIsLoggedIn: (v: boolean) => {
       loggedIn = v;
     },

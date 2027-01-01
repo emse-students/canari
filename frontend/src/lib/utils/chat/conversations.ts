@@ -38,7 +38,12 @@ import {
 } from './directTree';
 import { migrateFromLocalStorage } from '../migration';
 import type { IMlsService } from '$lib/mlsService';
-import type { Conversation, ConversationLifecycle, ConversationType } from '$lib/types';
+import type {
+  ChatMessage,
+  Conversation,
+  ConversationLifecycle,
+  ConversationType,
+} from '$lib/types';
 import {
   getUserDisplayNameSync,
   peekUserDisplayName,
@@ -1407,19 +1412,7 @@ export async function mergeDirectConversationDuplicates(
     | 'getLocalGroups'
   >
 ): Promise<ConversationMeta[]> {
-  const directByPeer = new Map<string, ConversationMeta[]>();
-  for (const meta of convMetas) {
-    // A TOMBSTONE IS NOT A CANDIDATE - {@link canRepresentThePeer}. Left in, it competes for the
-    // survivor, and the other row is deleted locally AND on the server: a conversation the user
-    // has just started, destroyed for both parties by the reconciler.
-    if (!canRepresentThePeer(meta)) continue;
-    const identity = deriveConversationIdentity(meta.name, userId, meta.id);
-    if (identity.conversationType !== 'direct' || !identity.directPeerId) continue;
-    const peer = identity.directPeerId.toLowerCase();
-    const list = directByPeer.get(peer) ?? [];
-    list.push(meta);
-    directByPeer.set(peer, list);
-  }
+  const directByPeer = directRowsByPeer(convMetas, userId);
 
   // A FOLD DELETES A GROUP ON THE SERVER, SO IT IS GATED ON THE SERVER'S OWN WORD THAT IT IS A 1:1.
   // The candidates above are read off a stored NAME, and a group an older build typed `direct` from a
@@ -1617,7 +1610,7 @@ export interface LoadConversationsContext {
   deviceKeyB64: string;
   storage: IStorage;
   mlsService: IMlsService;
-  /** Reactive map populated by this function - cleared and rebuilt on each call. */
+  /** Reactive map populated by the load: rebuilt by the local half, merged into by the network half. */
   conversations: SvelteMap<string, Conversation>;
   /** Shared reactions map, updated while loading messages. */
   messageReactions: ReactionsByConversation;
@@ -1638,6 +1631,12 @@ export interface LoadConversationsContext {
    * a mailbox that keeps 14. The owner replays them on the next reconnect (`useConversations`).
    */
   onArchiveReplaysSkipped?: (conversationIds: string[]) => void;
+  /**
+   * False once the session that asked the load has ended (its restore generation was retired). The
+   * load re-reads it before every write that follows an await, so a late load writes nothing.
+   * Absent: always current.
+   */
+  isCurrent?: () => boolean;
 }
 
 /**
@@ -1801,41 +1800,204 @@ function bootUnreadCount(
 }
 
 /**
- * Full startup loader that bootstraps all conversations from local storage.
- *
- * Phase 1: For each conversation in the DB, a lightweight stub (no messages) is
- * immediately inserted into the reactive map so the sidebar is populated at once.
- *
- * Phase 2 (serialised): For each conversation, stored messages are decrypted and
- * loaded, then remote history is replayed via the MLS service. Serialised execution
- * is required because the WASM MLS client is not concurrency-safe.
- *
- * The function also runs a one-time localStorage migration, deduplicates direct
- * conversations, prunes stale archived IDs, and reclassifies DMs via `getUserGroups`.
+ * What the LOCAL half of the load ({@link loadLocalConversations}) leaves for its network half
+ * ({@link loadNetworkConversations}), which depends on it as DATA, never as a race that heals.
  */
-export async function loadExistingConversations(ctx: LoadConversationsContext) {
+export interface LocalLoadResult {
+  /** The ids this pass gave a stub AND a stored page: the network half does not read them again first. */
+  seeded: Set<string>;
+  /** Direct rows sharing a peer, NOT written: the fold needs the MLS tree (design 2.3). */
+  heldBack: Set<string>;
+  /** Each row's LAST derived unread count, by id; the census line is summed from it after phase 2. */
+  published: Map<string, ReturnType<typeof bootUnreadCount>>;
+}
+
+/** What the local half reads: no `mlsService`, no server, by type. */
+export type LocalLoadContext = Pick<
+  LoadConversationsContext,
+  | 'userId'
+  | 'deviceKeyB64'
+  | 'storage'
+  | 'conversations'
+  | 'messageReactions'
+  | 'log'
+  | 'preserveMessagesOf'
+  | 'isCurrent'
+>;
+
+/** The two halves' shared knobs, beside {@link LoadConversationsContext}. */
+export interface LocalLoadOptions {
+  /**
+   * Awaited BEFORE the store is read or anything written: the notification landing's preview, so it
+   * lands before the map is rebuilt (`landingPreviewOrder.test.ts`). Never rejects.
+   */
+  after?: Promise<void> | null;
+}
+
+/**
+ * The direct rows of one peer, by peer id: the rows a crossed-pair fold may act on. A TOMBSTONE IS NOT
+ * A CANDIDATE ({@link canRepresentThePeer}); only rows with a derivable peer are listed.
+ */
+function directRowsByPeer(
+  convMetas: readonly ConversationMeta[],
+  userId: string
+): Map<string, ConversationMeta[]> {
+  const directByPeer = new Map<string, ConversationMeta[]>();
+  for (const meta of convMetas) {
+    // A TOMBSTONE IS NOT A CANDIDATE - {@link canRepresentThePeer}. Left in, it competes for the
+    // survivor, and the other row is deleted locally AND on the server: a conversation the user
+    // has just started, destroyed for both parties by the reconciler.
+    if (!canRepresentThePeer(meta)) continue;
+    const identity = deriveConversationIdentity(meta.name, userId, meta.id);
+    if (identity.conversationType !== 'direct' || !identity.directPeerId) continue;
+    const peer = identity.directPeerId.toLowerCase();
+    const list = directByPeer.get(peer) ?? [];
+    list.push(meta);
+    directByPeer.set(peer, list);
+  }
+  return directByPeer;
+}
+
+/**
+ * The ids the local phase must NOT write: every direct row that shares its peer with another. The fold
+ * needs the MLS tree to rule on the pair, so the list shows one row or none for that peer - never two -
+ * until the network phase has ruled. A hold-back hides nothing for good: {@link loadNetworkConversations}
+ * writes every row the fold returns, and a held-back id already on the map is kept by the prune.
+ */
+function foldCandidateIds(convMetas: readonly ConversationMeta[], userId: string): Set<string> {
+  const held = new Set<string>();
+  for (const metas of directRowsByPeer(convMetas, userId).values()) {
+    if (metas.length > 1) for (const meta of metas) held.add(meta.id);
+  }
+  return held;
+}
+
+/** True when a message holds the same value in every field (dates by instant, objects by content). */
+function sameMessage(a: ChatMessage, b: ChatMessage): boolean {
+  if (a === b) return true;
+  const left = a as unknown as Record<string, unknown>;
+  const right = b as unknown as Record<string, unknown>;
+  for (const key of new Set([...Object.keys(left), ...Object.keys(right)])) {
+    const x = left[key];
+    const y = right[key];
+    if (Object.is(x, y)) continue;
+    if (x instanceof Date && y instanceof Date && x.getTime() === y.getTime()) continue;
+    if (
+      typeof x === 'object' &&
+      typeof y === 'object' &&
+      x !== null &&
+      y !== null &&
+      !(x instanceof Date) &&
+      JSON.stringify(x) === JSON.stringify(y)
+    ) {
+      continue;
+    }
+    return false;
+  }
+  return true;
+}
+
+/** True when two message lists hold the same messages in the same order, field for field. */
+function messagesUnchanged(before: readonly ChatMessage[], after: readonly ChatMessage[]): boolean {
+  return before.length === after.length && before.every((m, i) => sameMessage(m, after[i]));
+}
+
+/** One conversation's newest stored page, decrypted and mapped (no MLS, WebCrypto only). */
+function readStoredPageOf(
+  ctx: Pick<LoadConversationsContext, 'storage' | 'deviceKeyB64' | 'userId'>,
+  id: string,
+  meter?: HistoryReplayMeter
+) {
+  const read = async () =>
+    retroactivelyResolveHexIds(
+      mapStoredMessagesToChatMessages(
+        await ctx.storage.getMessagesPage(id, ctx.deviceKeyB64, INITIAL_MESSAGES_PAGE),
+        ctx.userId
+      ),
+      ctx.storage,
+      id,
+      ctx.deviceKeyB64
+    );
+  return meter ? meter.time('stored', read, id) : read();
+}
+
+/**
+ * Assigns a row its derived unread count. FIRST as soon as its stored page is read - before its replay,
+ * so a badge never waits for the network (a slow link held it for the whole replay) - and again
+ * after the replay over what it added. The count is derived from the marks and the rows held,
+ * and rows are only ever added, so the second call raises it for what the replay brought and
+ * lowers it only for a mark the replay brought.
+ */
+function publishBootCountOf(
+  ctx: Pick<LoadConversationsContext, 'conversations' | 'userId'>,
+  published: Map<string, ReturnType<typeof bootUnreadCount>>,
+  id: string,
+  when: 'stored page' | 'replay' | 'failed load'
+): void {
+  const row = ctx.conversations.get(id);
+  if (!row) {
+    console.debug(
+      `[RESTORE] ${id.slice(0, 8)} left the conversation map before its count (${when}) - nothing to publish`
+    );
+    return;
+  }
+  const derived = bootUnreadCount(id, row, ctx.userId);
+  // THE CONVERSATION BEING READ BEFORE ANY SERVER TIME: its mark could not move, so the marks
+  // held still say "unread" - counting from them would put the badge back on a thread the reader
+  // has open. It stays at its in-memory count until the clock arrives and the mark lands.
+  if (readHeldForServerTime(ctx.userId, id)) {
+    console.debug(
+      `[RESTORE] ${id.slice(0, 8)} is being read with no server time yet - badge kept at ${row.unreadCount ?? 0} (${when}), derived ${derived.count} not applied`
+    );
+    published.set(id, { ...derived, count: row.unreadCount ?? 0 });
+    return;
+  }
+  published.set(id, derived);
+  if ((row.unreadCount ?? 0) !== derived.count) {
+    ctx.conversations.set(id, { ...row, unreadCount: derived.count });
+  }
+}
+
+/**
+ * The LOCAL half of the startup load: the store read, the row stubs and each row's stored page. It makes
+ * NO network call and NO `mlsService` call (design
+ * [local-ready-boot-design](../../../../../docs/wiki/frontend/local-ready-boot-design.md) 2.3), so the
+ * list may draw from it at `localReady`, before MLS is ready.
+ *
+ * - It AWAITS `opts.after` first (the landing preview), so the preview lands before the map is rebuilt.
+ * - It HOLDS BACK the fold candidates ({@link foldCandidateIds}): their rows are written by the network
+ *   half once the fold has ruled. A held-back id already on the map joins `kept`, never the prune.
+ * - It writes the map ONCE per session and never clears it, and only while `ctx.isCurrent()`: a load
+ *   that resolves after its session ended writes nothing (it would draw the previous account's rows
+ *   into the next). Returns `null` then.
+ */
+export async function loadLocalConversations(
+  ctx: LocalLoadContext,
+  opts: LocalLoadOptions = {}
+): Promise<LocalLoadResult | null> {
+  const isCurrent = ctx.isCurrent ?? (() => true);
+  ctx.log('[RESTORE] local load starting (no network, no MLS)');
+  if (opts.after) await opts.after;
+  if (!isCurrent()) {
+    ctx.log('[RESTORE] local load dropped - its session ended before it read the store');
+    return null;
+  }
   await migrateFromLocalStorage(ctx.userId, ctx.deviceKeyB64, ctx.storage, ctx.log);
 
   // WHAT THE MAP HELD WHEN THE STORE WAS READ, so the prune below can tell a row the read could not
   // have seen from one storage no longer holds. Taken before the read, in the same tick as its call.
   const rowsBeforeRead = new Set(ctx.conversations.keys());
   const convMetas = await ctx.storage.getConversations();
-  const mergedConvMetas = await mergeDirectConversationDuplicates(
-    convMetas,
-    ctx.userId,
-    ctx.deviceKeyB64,
-    ctx.storage,
-    ctx.log,
-    ctx.mlsService
-  );
-
-  const validConversationIds = new Set(mergedConvMetas.map((meta) => meta.id.toLowerCase()));
-  const prunedArchivedIds = ctx.archivedConversationIds.filter((id) =>
-    validConversationIds.has(id)
-  );
-  if (prunedArchivedIds.length !== ctx.archivedConversationIds.length) {
-    ctx.onArchivedIdsChange(prunedArchivedIds);
-    persistArchivedConversations(ctx.userId, prunedArchivedIds);
+  if (!isCurrent()) {
+    ctx.log('[RESTORE] local load dropped - its session ended while it read the store');
+    return null;
+  }
+  const heldBack = foldCandidateIds(convMetas, ctx.userId);
+  const localMetas = convMetas.filter((meta) => !heldBack.has(meta.id));
+  if (heldBack.size > 0) {
+    ctx.log(
+      `[RESTORE] ${heldBack.size} direct row(s) sharing a peer are held back until the fold has ruled`
+    );
   }
 
   // Preserve in-memory UI fields (avatars, resolved names) across reload - they are
@@ -1879,19 +2041,28 @@ export async function loadExistingConversations(ctx: LoadConversationsContext) {
   // that load, never by this one.
   //
   // NOR IS A ROW WRITTEN AFTER THE STORE WAS READ. The read cannot have seen it, so its absence from
-  // `mergedConvMetas` says nothing about it - and the restore awaits between that read and this prune,
+  // `localMetas` says nothing about it - and the restore awaits between that read and this prune,
   // during which the inbound pipeline keeps running. A Welcome redelivered for a group the push service
   // joined in the background writes its row exactly there at a cold start (backlog, "A group joined in
   // the background has no conversation row at cold start"); deleting it here sent every frame of the
   // group back to `absent-conversation`, and its own `saveConversation`, reading the map, then saved
   // nothing. Such a row is newer than anything the read returned, so it is kept like a salon's: whole,
   // with only what it lacks seeded from storage below.
+  //
+  // NOR IS A HELD-BACK FOLD CANDIDATE: it is absent from `localMetas` by design, not because the
+  // store lost it, so a row of one already on the map (the landing target, an open thread, a previous
+  // restore's) joins `kept` - the prune would hide a legitimate row until the network half ran.
   const kept = new Set<string>();
   let keptSalons = 0;
   for (const key of Array.from(ctx.conversations.keys())) {
     if (isChannelConversationId(key)) {
       kept.add(key);
       keptSalons++;
+    } else if (heldBack.has(key)) {
+      kept.add(key);
+      ctx.log(
+        `[RESTORE] kept ${key.slice(0, 8)}... - a fold candidate held back until the network half rules, never pruned`
+      );
     } else if (!rowsBeforeRead.has(key)) {
       kept.add(key);
       ctx.log(
@@ -1905,7 +2076,7 @@ export async function loadExistingConversations(ctx: LoadConversationsContext) {
   ctx.messageReactions.clear();
 
   // Phase 1 - fast, immediately usable conversation stubs.
-  for (const meta of mergedConvMetas) {
+  for (const meta of localMetas) {
     if (kept.has(meta.id)) {
       // KEPT, BUT STILL SEEDED: the community load builds a cold row with none of the state this
       // device persisted for the salon, and skipping the stored row outright would drop it for the
@@ -1944,6 +2115,135 @@ export async function loadExistingConversations(ctx: LoadConversationsContext) {
       meta.id,
       keptPage && meta.id === ctx.preserveMessagesOf ? { ...row, messages: keptPage } : row
     );
+  }
+  ctx.log(`[RESTORE] ${ctx.conversations.size} conversation row(s) seeded locally`);
+
+  // Phase 1b - each row's newest stored page, before any network: the list's last messages and
+  // badges come from here. WebCrypto with the device key, no WASM. Checked against the session
+  // before EVERY write, as the reads await.
+  const published = new Map<string, ReturnType<typeof bootUnreadCount>>();
+  const seeded = new Set<string>();
+  for (const meta of localMetas) {
+    if (isChannelConversationId(meta.id)) continue;
+    try {
+      const msgs = await readStoredPageOf(ctx, meta.id);
+      if (!isCurrent()) {
+        ctx.log('[RESTORE] local load stopped - its session ended while it read the stored pages');
+        return null;
+      }
+      const existing = ctx.conversations.get(meta.id);
+      if (existing && msgs.length > 0) {
+        // MERGED, NEVER ASSIGNED (`mergeMessagePage`): the rows are seeded before this read, so a
+        // message delivered live since then is already on the row and is not in this page.
+        ctx.conversations.set(meta.id, {
+          ...existing,
+          messages: mergeMessagePage(existing.messages, msgs),
+        });
+        // Restore reactions into the shared map, under this conversation
+        for (const m of msgs) {
+          if (m.reactions && m.reactions.length > 0) {
+            ctx.messageReactions.set(meta.id, m.id, m.reactions);
+          }
+        }
+      }
+      // THE STORED PAGE'S COUNT IS PUBLISHED NOW, online or not: the replay can take seconds on a
+      // slow link, and the badge of what this device already holds must not wait for it.
+      publishBootCountOf(ctx, published, meta.id, 'stored page');
+      seeded.add(meta.id);
+    } catch (e) {
+      ctx.log(`[WARN] Local stored page failed ${meta.id}: ${String(e)}`);
+      // A load whose session ended speaks for nobody: no count for a map that is the next one's.
+      if (isCurrent()) publishBootCountOf(ctx, published, meta.id, 'failed load');
+    }
+  }
+  ctx.log(`[RESTORE] local load done: ${seeded.size} stored page(s) read`);
+  return { seeded, heldBack, published };
+}
+
+/**
+ * The full startup load, in one call: {@link loadLocalConversations} then
+ * {@link loadNetworkConversations}. The session's boot runs the two halves at different moments
+ * (`localReady`, then `mlsReady`); a restore mid-session and the tests use this composition.
+ */
+export async function loadExistingConversations(ctx: LoadConversationsContext) {
+  const local = await loadLocalConversations(ctx);
+  if (!local) return;
+  await loadNetworkConversations(ctx, local);
+}
+
+/**
+ * The NETWORK/WASM half of the startup load, on what the local half left (`local`): the fold of the
+ * crossed 1:1 pairs, the server's group list, the history batch and the replay of every conversation.
+ *
+ * Phase 1 - rows: reads the store again, folds the crossed pairs ({@link mergeDirectConversationDuplicates}),
+ * and WRITES EVERY META THE FOLD RETURNS that the map lacks (both rows of a kept pair, a row the push
+ * service saved since the local read) BEFORE any network step can throw, so a failure never hides a
+ * legitimate row. A fold failure is rethrown after that write.
+ *
+ * Phase 2 (serialised): For each conversation, stored messages are decrypted and
+ * loaded, then remote history is replayed via the MLS service. Serialised execution
+ * is required because the WASM MLS client is not concurrency-safe.
+ *
+ * The merge REMOVES NOTHING but what the fold merged away, and never reads the server's answer as a
+ * reason to keep a row. It also prunes stale archived IDs and reclassifies DMs via `getUserGroups`.
+ */
+export async function loadNetworkConversations(
+  ctx: LoadConversationsContext,
+  local: LocalLoadResult
+) {
+  const isCurrent = ctx.isCurrent ?? (() => true);
+  ctx.log('[RESTORE] network load starting');
+  const convMetas = await ctx.storage.getConversations();
+  let mergedConvMetas = convMetas;
+  let foldFailure: { error: unknown } | null = null;
+  try {
+    mergedConvMetas = await mergeDirectConversationDuplicates(
+      convMetas,
+      ctx.userId,
+      ctx.deviceKeyB64,
+      ctx.storage,
+      ctx.log,
+      ctx.mlsService
+    );
+  } catch (e) {
+    // THE FOLD FAILED: every row the store holds is still written below, then the failure is
+    // rethrown - a fold that throws never hides a legitimate row.
+    foldFailure = { error: e };
+    console.error('[RESTORE] the fold of crossed 1:1 pairs threw - rows are written unfolded:', e);
+  }
+
+  if (!isCurrent()) {
+    ctx.log('[RESTORE] network load stopped - its session ended before it wrote its rows');
+    return;
+  }
+  // EVERY META THE FOLD RETURNED, FIRST: a row the map lacks is written now (a held-back candidate,
+  // a row saved since the local read). A held-back id the fold merged AWAY leaves the map (the
+  // fold deleted its store row; nothing else prunes it any more).
+  const mergedIds = new Set(mergedConvMetas.map((meta) => meta.id));
+  for (const id of local.heldBack) {
+    if (!mergedIds.has(id) && ctx.conversations.has(id)) {
+      ctx.conversations.delete(id);
+      ctx.log(`[RESTORE] ${id.slice(0, 8)}... was folded into its twin - its row left the map`);
+    }
+  }
+  let writtenHere = 0;
+  for (const meta of mergedConvMetas) {
+    if (isChannelConversationId(meta.id) || ctx.conversations.has(meta.id)) continue;
+    ctx.conversations.set(meta.id, restoredConversationRow(meta, ctx.userId));
+    writtenHere++;
+  }
+  if (writtenHere > 0) {
+    ctx.log(`[RESTORE] ${writtenHere} row(s) written by the network half (held back or new)`);
+  }
+  if (foldFailure) throw foldFailure.error;
+
+  const validConversationIds = new Set(mergedConvMetas.map((meta) => meta.id.toLowerCase()));
+  const prunedArchivedIds = ctx.archivedConversationIds.filter((id) =>
+    validConversationIds.has(id)
+  );
+  if (prunedArchivedIds.length !== ctx.archivedConversationIds.length) {
+    ctx.onArchivedIdsChange(prunedArchivedIds);
+    persistArchivedConversations(ctx.userId, prunedArchivedIds);
   }
 
   // EVERY ROW THIS RESTORE WILL CREATE EXISTS NOW, so a frame refused for lack of one can be asked
@@ -2098,60 +2398,13 @@ export async function loadExistingConversations(ctx: LoadConversationsContext) {
       if (unreachable !== null && replayMetas.length > 0)
         skipArchiveReplays(replayMetas, unreachable);
 
-      // THE UNREAD CENSUS OF THIS LOAD, said in ONE line after the loop (per row at debug only).
-      // Each row's LAST derived count, by id; the census line is summed from it after the loop.
-      const published = new Map<string, ReturnType<typeof bootUnreadCount>>();
-      /**
-       * Assigns a row its derived count. FIRST as soon as its stored page is read - before its replay,
-       * so a badge never waits for the network (a slow link held it for the whole replay) - and again
-       * after the replay over what it added. The count is derived from the marks and the rows held,
-       * and rows are only ever added, so the second call raises it for what the replay brought and
-       * lowers it only for a mark the replay brought.
-       */
-      const publishBootCount = (
-        id: string,
-        when: 'stored page' | 'replay' | 'failed load'
-      ): void => {
-        const row = ctx.conversations.get(id);
-        if (!row) {
-          console.debug(
-            `[RESTORE] ${id.slice(0, 8)} left the conversation map before its count (${when}) - nothing to publish`
-          );
-          return;
-        }
-        const derived = bootUnreadCount(id, row, ctx.userId);
-        // THE CONVERSATION BEING READ BEFORE ANY SERVER TIME: its mark could not move, so the marks
-        // held still say "unread" - counting from them would put the badge back on a thread the reader
-        // has open. It stays at its in-memory count until the clock arrives and the mark lands.
-        if (readHeldForServerTime(ctx.userId, id)) {
-          console.debug(
-            `[RESTORE] ${id.slice(0, 8)} is being read with no server time yet - badge kept at ${row.unreadCount ?? 0} (${when}), derived ${derived.count} not applied`
-          );
-          published.set(id, { ...derived, count: row.unreadCount ?? 0 });
-          return;
-        }
-        published.set(id, derived);
-        if ((row.unreadCount ?? 0) !== derived.count) {
-          ctx.conversations.set(id, { ...row, unreadCount: derived.count });
-        }
-      };
-
+      // THE UNREAD CENSUS OF THIS LOAD, said in ONE line after the loop (per row at debug only): the
+      // rows the local half already counted are in the same map.
+      const published = local.published;
+      const publishBootCount = (id: string, when: 'stored page' | 'replay' | 'failed load'): void =>
+        publishBootCountOf(ctx, published, id, when);
       /** One conversation's newest stored page, decrypted and mapped - timed as the `stored` phase. */
-      const readStoredPage = (id: string) =>
-        replayMeter.time(
-          'stored',
-          async () =>
-            retroactivelyResolveHexIds(
-              mapStoredMessagesToChatMessages(
-                await ctx.storage.getMessagesPage(id, ctx.deviceKeyB64, INITIAL_MESSAGES_PAGE),
-                ctx.userId
-              ),
-              ctx.storage,
-              id,
-              ctx.deviceKeyB64
-            ),
-          id
-        );
+      const readStoredPage = (id: string) => readStoredPageOf(ctx, id, replayMeter);
 
       for (const meta of mergedConvMetas) {
         // A SALON'S STORED PAGE IS KEPT (F4 of community-open-budget): it is the copy its next open
@@ -2287,15 +2540,22 @@ export async function loadExistingConversations(ctx: LoadConversationsContext) {
             }
           }
 
-          const msgs = await readStoredPage(meta.id);
+          // THE STORED PAGE WAS READ AND MERGED BY THE LOCAL HALF for every row it wrote; a row this
+          // half wrote itself (held back by the fold, or saved since) is read here, as it always was.
+          // A SEEDED ROW IS READ AGAIN WHEN THE REPLAY IS SKIPPED (the link is down): nothing below
+          // reloads it, and a message stored since `localReady` (another tab, a native drain) would
+          // stay off the list. With a replay, its own reload below covers it.
+          const seededRow = local.seeded.has(meta.id);
+          const msgs = seededRow && unreachable === null ? [] : await readStoredPage(meta.id);
           const existing = ctx.conversations.get(meta.id);
           if (existing && msgs.length > 0) {
             // MERGED, NEVER ASSIGNED (`mergeMessagePage`): the rows are seeded before this read, so a
             // message delivered live since then is already on the row and is not in this page.
-            ctx.conversations.set(meta.id, {
-              ...existing,
-              messages: mergeMessagePage(existing.messages, msgs),
-            });
+            const merged = mergeMessagePage(existing.messages, msgs);
+            // A seeded row is written only when the page brought something (design 2.4).
+            if (!seededRow || !messagesUnchanged(existing.messages, merged)) {
+              ctx.conversations.set(meta.id, { ...existing, messages: merged });
+            }
 
             // Restore reactions into the shared map, under this conversation
             for (const m of msgs) {
@@ -2304,9 +2564,8 @@ export async function loadExistingConversations(ctx: LoadConversationsContext) {
               }
             }
           }
-          // THE STORED PAGE'S COUNT IS PUBLISHED NOW, online or not: on a slow link the replay below
-          // can take seconds, and the badge of what this device already holds must not wait for it.
-          publishBootCount(meta.id, 'stored page');
+          // THE STORED PAGE'S COUNT IS PUBLISHED NOW, online or not (the local half did it for its rows).
+          if (!local.seeded.has(meta.id)) publishBootCount(meta.id, 'stored page');
           // The archive is owed elsewhere (said once, above the loop).
           if (unreachable !== null) continue;
           // Fetch from network → decrypt → save to DB (no direct UI update). A row this pass does not
@@ -2364,11 +2623,17 @@ export async function loadExistingConversations(ctx: LoadConversationsContext) {
             // EMPTY, with no server fact of a frame either, says the room is empty.
             const settledEmpty =
               mergedMessages.length === 0 && (current.serverLastMessageAt ?? 0) === 0;
-            ctx.conversations.set(meta.id, {
-              ...current,
-              messages: mergedMessages,
-              ...(settledEmpty ? { hasRealMessage: false } : {}),
-            });
+            // ONLY A CHANGED ROW IS WRITTEN (design 2.4): the local half already drew this page, so a
+            // row the replay brought nothing to is left as it is - a wholesale `set` per row would
+            // re-trigger every tile's reactive read for nothing.
+            const emptyChanged = settledEmpty && current.hasRealMessage !== false;
+            if (emptyChanged || !messagesUnchanged(current.messages, mergedMessages)) {
+              ctx.conversations.set(meta.id, {
+                ...current,
+                messages: mergedMessages,
+                ...(settledEmpty ? { hasRealMessage: false } : {}),
+              });
+            }
             publishBootCount(meta.id, 'replay');
             for (const m of refreshedMsgs) {
               if (m.reactions && m.reactions.length > 0) {

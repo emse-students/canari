@@ -222,17 +222,16 @@ preview starts before `await getToken()`. On the biometric path it starts once t
 released the key.
 
 **A reply typed during the preview is held, and the save-before-send rule is kept.** `MainChatPage`
-holds a send (text, files, voice note) until `isLoggedIn` turns true, then sends it through the
+holds a TEXT (files, voice notes and shares are disabled until then) until `isLoggedIn` turns true, then sends it through the
 normal path. That path is `saveMessageWithOutboxEntry`: the echo and the outbox entry are written
 in one transaction before anything leaves. `registerOutbox` runs in the same synchronous run that
 sets `isLoggedIn`, so the released send always finds the outbox controller (a source guard pins
-that). Each held send remembers the conversation selected when it was pressed, and is released
-only if that conversation is still the selection (`heldSends.ts`). While anything is held, a
-"sending as soon as the session is ready" line shows above the composer, so nobody types it again.
-A held send that does not go is never silent: if the login ends without a session, if the selection
-moved, or if the page is left, an error toast says how many were not sent and the log names them.
-The toast outlives the page and the redirect to `/login`. The text is not put back, because the
-conversation it was written in is no longer on screen.
+that). Each held send remembers the conversation selected when it was pressed and is released into
+it, whatever is selected by then (`heldSends.ts`). While anything is unsettled, a "sending as soon as
+the session is ready" line shows above the composer, so nobody types it again. A held send that does
+not go is said by an error toast that counts them, and the log names them. The order of a release and
+what is given back are in
+[local-ready-readers](local-ready-readers.md#built-behaviour-added-by-the-review-of-the-build-2027-01-01).
 
 **Withdrawal.** `withdrawLandingPreview` is synchronous and never waits on the store. It deletes the
 drawn row and its reactions, abandons its Back entry and clears the selection, and a read still in

@@ -117,6 +117,7 @@ const makeCb = () =>
   ({
     log: vi.fn(),
     conversations: new Map(),
+    invalidateRestores: vi.fn(),
     saveConversation: vi.fn(),
   }) as unknown as ChatSessionCallbacks;
 
@@ -330,6 +331,35 @@ describe('an expired session (review of #4053)', () => {
       'salon send gate reset',
       'logged in: false',
     ]);
+  });
+});
+
+describe('an expired session and the boot phase (local-ready design 2.2)', () => {
+  it('clears the map and retires the restore generation ITSELF, right after the flag falls', async () => {
+    const { ctx, state } = makeCtx();
+    order.length = 0;
+    (ctx as unknown as { setIsLoggedIn: (v: boolean) => void }).setIsLoggedIn = (v) => {
+      state.loggedIn = v;
+      order.push(`logged in: ${v}`);
+    };
+    const cb = makeCb();
+    cb.conversations.set('row', { id: 'row' } as never);
+    const clear = cb.conversations.clear.bind(cb.conversations);
+    cb.conversations.clear = () => {
+      order.push('map cleared');
+      clear();
+    };
+    (cb.invalidateRestores as ReturnType<typeof vi.fn>).mockImplementation(() =>
+      order.push('generation retired')
+    );
+    openGatewayConnection.mockRejectedValueOnce(new SessionExpiredError());
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    await attemptReconnectImpl(ctx, cb);
+
+    // The sign-out that follows finds no live session and no login in flight, so it does neither.
+    expect(order.slice(-3)).toEqual(['logged in: false', 'map cleared', 'generation retired']);
+    expect(cb.conversations.size).toBe(0);
   });
 });
 

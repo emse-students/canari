@@ -304,7 +304,8 @@ describe('the unread count a load derives', () => {
 
     await coldStart(store, { conversations });
 
-    expect(conversations.has('g-1')).toBe(false);
+    // The local half logs and publishes nothing for the lost row; the network half then re-seeds it
+    // from the store, which still holds the group (a real leave removes the store row as well).
     expect(debug).toHaveBeenCalledWith(
       expect.stringContaining('left the conversation map before its count (stored page)')
     );

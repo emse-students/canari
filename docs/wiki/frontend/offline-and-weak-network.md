@@ -356,7 +356,7 @@ proxy) and compression on, to replace the pessimistic bytes; and on a real salon
 | **WP-W2** WASM beside the JS | **built** (`wasmPreload.ts` + `hooks.server.ts`); **since 2026-11-09 on `/chat` and `/communities` only** ([section 23](#23-the-engine-is-preloaded-only-where-the-first-screen-waits-for-it-2026-11-09)) | the next pre-release / stable (web build only; Tauri is inert by construction) |
 | **WP-OFF-5** deadline, `slow`, lanes | **built** (section 11) | the next pre-release / stable (frontend only) |
 | **WP-OFF-6** prompt resume | **built** (section 12) | the next pre-release / stable (frontend only) |
-| **WP-W3** list before the WASM | **diagnosed, NOT built**: the dependency is real, section 10.3 | - |
+| **WP-W3** list before the WASM | **built 2027-01-01** (list read-only at `localReady`, after `mlsService.init`); readings owed, [design](local-ready-boot-design.md) | - |
 
 ### 10.1 What production served, read before changing anything
 
@@ -467,7 +467,7 @@ composer. That is `login()` and the MLS session, which this package was not to t
 verified without a signed-in device (the rig here is unauthenticated). **It is the biggest remaining
 win after W1** (the list could appear when the JS ends, ~23 s on Slow 3G now, instead of when the WASM,
 the socket and the replay have all finished) and it should be its own package with its own
-`localReady` design review - written 2026-12-29, not built: [local-ready-boot-design](local-ready-boot-design.md).
+`localReady` design review - written 2026-12-29, built 2027-01-01 (steps a to c; the readings are owed): [local-ready-boot-design](local-ready-boot-design.md).
 
 ## 11. WP-OFF-5 shipped: a deadline, a slow state, and lanes
 

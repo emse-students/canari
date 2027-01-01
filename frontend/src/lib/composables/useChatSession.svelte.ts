@@ -93,6 +93,7 @@ import {
 } from '$lib/mls-client/tabLeaderLink.svelte';
 import { rememberSelectionForReload } from '$lib/utils/chat/selectionAcrossReload';
 import { installJoinPush } from '$lib/utils/chat/joinPush';
+import { createBootPhase, type BootPhase } from './session/bootPhase';
 import { appendLog } from '$lib/utils/sessionLog';
 import { keyChangeRunning, whenKeyChangesSettled } from '$lib/db/keyChangeInFlight';
 
@@ -109,6 +110,11 @@ export function useChatSession() {
 
   // ── Session status ────────────────────────────────────────────────────────
   let isLoggedIn = $state(false);
+  /** The boot phase and its owning login (`bootPhase.ts`); `isLoggedIn` is its `mlsReady`. */
+  let bootPhase = $state<BootPhase>('signed-out');
+  const phaseMachine = createBootPhase((next) => {
+    bootPhase = next;
+  });
   let isWsConnected = $state(false);
   /**
    * True when the session was unlocked with no access token because the device had no network.
@@ -282,8 +288,17 @@ export function useChatSession() {
 
     // Flags
     isLoggedIn: () => isLoggedIn,
+    getBootPhase: () => bootPhase,
+    isLocalReady: () => bootPhase !== 'signed-out',
+    enterLocalReady: (loginId) => phaseMachine.enterLocalReady(loginId),
+    ownsBootPhase: (loginId) => phaseMachine.owns(loginId),
+    dropLocalReadyOf: (loginId) => phaseMachine.dropLocalReadyOf(loginId),
+    dropBootPhase: () => phaseMachine.dropAll(),
     setIsLoggedIn: (v) => {
       isLoggedIn = v;
+      // THE PHASE RIDES THE FLAG: live is `mlsReady`, down is `signed-out` from either phase.
+      if (v) phaseMachine.goLive();
+      else phaseMachine.dropAll();
       // The one writer of the flag is the one writer of the awaitable form (`mlsReadiness.ts`).
       setMlsReady(v, v ? mlsHolder.current() : null);
       // A login that goes live brings the call service of ITS account (see `ensureCallService`).
@@ -550,6 +565,14 @@ export function useChatSession() {
     /** True once the full login flow has completed successfully. */
     get isLoggedIn() {
       return isLoggedIn;
+    },
+    /** The boot phase: `signed-out`, `localReady` (read-only list may draw) or `mlsReady`. */
+    get bootPhase() {
+      return bootPhase;
+    },
+    /** True from `localReady` on - the gate of the read-only list and stored thread. */
+    get isLocalReady() {
+      return bootPhase !== 'signed-out';
     },
     /** True while a login attempt is in progress (biometric or PIN). */
     get isLoginInProgress() {
