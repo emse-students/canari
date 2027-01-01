@@ -143,11 +143,13 @@
 <Modal
   open={mode !== null}
   {onClose}
-  title={mode === 'propose'
-    ? m.post_propose_dialog_title()
-    : mode === 'request'
-      ? m.post_request_dialog_title()
-      : m.post_republish_dialog_title()}
+  title={
+    mode === 'propose'
+      ? m.post_propose_dialog_title()
+      : mode === 'request'
+        ? m.post_request_dialog_title()
+        : m.post_republish_dialog_title()
+  }
   variant="form"
   maxWidth="max-w-sm"
   dismissible={!submitting}

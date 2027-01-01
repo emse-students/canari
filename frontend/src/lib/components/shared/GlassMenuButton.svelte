@@ -194,9 +194,9 @@
           aria-checked={item.active}
           disabled={item.disabledReason !== undefined}
           title={item.disabledReason}
-          aria-describedby={item.disabledReason === undefined
-            ? undefined
-            : `glass-menu-reason-${item.id}`}
+          aria-describedby={
+            item.disabledReason === undefined ? undefined : `glass-menu-reason-${item.id}`
+          }
           class="hover:bg-accent/10 flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50 {item.active
             ? 'text-accent-text'
             : 'text-text-main'}"

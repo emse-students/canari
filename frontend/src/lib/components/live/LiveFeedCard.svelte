@@ -285,7 +285,9 @@
         class="bg-red-err text-2xs inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 font-bold"
         data-live-badge
       >
-        <span class="size-1.5 rounded-full bg-white motion-safe:animate-pulse" aria-hidden="true"
+        <span
+          class="size-1.5 rounded-full bg-white motion-safe:animate-pulse"
+          aria-hidden="true"
         ></span>
         {m.live_card_badge()}
       </span>

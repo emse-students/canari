@@ -173,9 +173,11 @@
     series={data.series}
     total={data.total}
     labelOf={axis === 'category' ? categoryLabel : versionLabel}
-    ariaLabel={axis === 'category'
-      ? m.admin_usage_chart_aria_categories()
-      : m.admin_usage_chart_aria_versions()}
+    ariaLabel={
+      axis === 'category'
+        ? m.admin_usage_chart_aria_categories()
+        : m.admin_usage_chart_aria_versions()
+    }
     resolution={m.admin_usage_chart_resolution()}
     readingText={(i) =>
       data.total[i] === null
@@ -183,7 +185,8 @@
         : m.admin_usage_day_tooltip({
             day: dayFmt.format(new Date(data.times[i] * 1000)),
             range: formatHllRange(data.total[i] as number),
-          })}
+          })
+    }
     stamp={(t) => dayFmt.format(new Date(t * 1000))}
     tick={(t) => dayFmt.format(new Date(t * 1000))}
     empty={data.total.every((v) => v === null)}
@@ -295,7 +298,34 @@
       {m.admin_usage_people_heading()}
     </h2>
     <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
-      {#each [{ label: m.admin_usage_period_today(), period: today, id: 'today', previous: m.admin_usage_headline_previous_day( { count: rangeOrNone(figures?.previous.day) } ) }, { label: m.admin_usage_period_week(), period: thisWeek, id: 'week', previous: m.admin_usage_headline_previous_week( { count: rangeOrNone(figures?.previous.week) } ) }, { label: m.admin_usage_period_month(), period: thisMonth, id: 'month', previous: m.admin_usage_headline_previous_month( { count: rangeOrNone(figures?.previous.month) } ) }] as tile (tile.id)}
+      {#each
+        [
+          {
+            label: m.admin_usage_period_today(),
+            period: today,
+            id: 'today',
+            previous: m.admin_usage_headline_previous_day({
+              count: rangeOrNone(figures?.previous.day),
+            }),
+          },
+          {
+            label: m.admin_usage_period_week(),
+            period: thisWeek,
+            id: 'week',
+            previous: m.admin_usage_headline_previous_week({
+              count: rangeOrNone(figures?.previous.week),
+            }),
+          },
+          {
+            label: m.admin_usage_period_month(),
+            period: thisMonth,
+            id: 'month',
+            previous: m.admin_usage_headline_previous_month({
+              count: rangeOrNone(figures?.previous.month),
+            }),
+          },
+        ] as tile (tile.id)
+      }
         <div class="border-cn-border rounded-xl border bg-(--cn-surface) p-4">
           <p class="text-text-muted text-sm">{tile.label}</p>
           <p
@@ -510,7 +540,26 @@
       {m.admin_usage_activity_heading()}
     </h2>
     <p class="text-text-muted mb-3 text-sm">{m.admin_usage_activity_hint()}</p>
-    {#each [{ id: 'days', rows: activityDays.map( (d) => ({ label: dayFmt.format(asDate(d.start)), activity: d.activity }) ) }, { id: 'months', rows: activityMonths.map( (mo) => ({ label: mo.partial ? m.admin_usage_partial_month( { month: monthFmt.format(asDate(mo.start)) } ) : monthFmt.format(asDate(mo.start)), activity: mo.activity }) ) }] as block (block.id)}
+    {#each
+      [
+        {
+          id: 'days',
+          rows: activityDays.map((d) => ({
+            label: dayFmt.format(asDate(d.start)),
+            activity: d.activity,
+          })),
+        },
+        {
+          id: 'months',
+          rows: activityMonths.map((mo) => ({
+            label: mo.partial
+              ? m.admin_usage_partial_month({ month: monthFmt.format(asDate(mo.start)) })
+              : monthFmt.format(asDate(mo.start)),
+            activity: mo.activity,
+          })),
+        },
+      ] as block (block.id)
+    }
       <div class="border-cn-border mb-4 overflow-x-auto rounded-xl border bg-(--cn-surface)">
         <table class="w-full text-sm" data-testid="usage-activity-{block.id}">
           <thead>

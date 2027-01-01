@@ -466,9 +466,11 @@
               <ul class="text-text-muted space-y-1 text-xs">
                 {#each referent.devices as device (device.id)}
                   <li class="flex items-center gap-2">
-                    {#if device.platform === PLATFORM_WEB}<Monitor size={14} />{:else}<Smartphone
-                        size={14}
-                      />{/if}{platformName(device.platform)}
+                    {#if device.platform === PLATFORM_WEB}
+                      <Monitor size={14} />
+                    {:else}
+                      <Smartphone size={14} />
+                    {/if}{platformName(device.platform)}
                     {#if device.mine}· {m.vss_ref_this_phone()}{/if}
                     {#if referent.account === me && !device.mine && referent.devices.length > 1}
                       <Button

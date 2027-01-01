@@ -68,28 +68,32 @@
       tone={view === 'paid' ? 'success' : view === 'overCapacity' ? 'default' : 'cancelled'}
       loading={view === 'loading'}
       titleLevel={view === 'loading' ? 'p' : 'h1'}
-      title={view === 'loading'
-        ? m.form_success_verifying()
-        : view === 'paid'
-          ? m.form_success_confirmed_heading()
-          : view === 'overCapacity'
-            ? m.form_success_over_capacity_heading()
-            : view === 'stillOpen'
-              ? m.form_cancel_still_open_title()
-              : view === 'unconfirmed'
-                ? m.form_cancel_unconfirmed_title()
-                : m.form_cancel_title()}
-      description={view === 'loading'
-        ? undefined
-        : view === 'paid'
-          ? m.form_success_confirmed_desc()
-          : view === 'overCapacity'
-            ? overCapacityDescription(waitlisted)
-            : view === 'stillOpen'
-              ? m.form_previous_payment_open()
-              : view === 'unconfirmed'
-                ? m.form_cancel_unconfirmed_desc()
-                : m.form_cancel_desc()}
+      title={
+        view === 'loading'
+          ? m.form_success_verifying()
+          : view === 'paid'
+            ? m.form_success_confirmed_heading()
+            : view === 'overCapacity'
+              ? m.form_success_over_capacity_heading()
+              : view === 'stillOpen'
+                ? m.form_cancel_still_open_title()
+                : view === 'unconfirmed'
+                  ? m.form_cancel_unconfirmed_title()
+                  : m.form_cancel_title()
+      }
+      description={
+        view === 'loading'
+          ? undefined
+          : view === 'paid'
+            ? m.form_success_confirmed_desc()
+            : view === 'overCapacity'
+              ? overCapacityDescription(waitlisted)
+              : view === 'stillOpen'
+                ? m.form_previous_payment_open()
+                : view === 'unconfirmed'
+                  ? m.form_cancel_unconfirmed_desc()
+                  : m.form_cancel_desc()
+      }
     >
       {#if view !== 'loading'}
         <Button href={formId ? `/forms/${formId}` : '/forms'}>

@@ -363,9 +363,9 @@
             min="0"
             step="0.01"
             bind:value={grantAmountEuros}
-            placeholder={grantQuote?.kind === 'priced'
-              ? (grantQuote.amountCents / 100).toFixed(2)
-              : '0.00'}
+            placeholder={
+              grantQuote?.kind === 'priced' ? (grantQuote.amountCents / 100).toFixed(2) : '0.00'
+            }
             class="w-full"
             required={grantNeedsAmount}
           />
@@ -447,11 +447,13 @@
                   {#if purchase.closedOutcome}
                     <span
                       class="bg-cn-bg text-text-muted ml-1 rounded-full px-2 py-0.5 text-xs font-semibold"
-                      title={purchase.closedAt
-                        ? m.asso_achats_closed_hint({
-                            date: new Date(purchase.closedAt).toLocaleString(intlLocale()),
-                          })
-                        : undefined}
+                      title={
+                        purchase.closedAt
+                          ? m.asso_achats_closed_hint({
+                              date: new Date(purchase.closedAt).toLocaleString(intlLocale()),
+                            })
+                          : undefined
+                      }
                     >
                       {purchase.closedOutcome === 'refunded'
                         ? m.asso_achats_closed_refunded()

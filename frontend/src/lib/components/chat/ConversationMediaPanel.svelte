@@ -265,9 +265,8 @@
                   {file.media.fileName ?? m.chat_file_label()}
                 </span>
                 <span class="text-text-muted block text-xs">
-                  {formatFileSize(file.media.size)} · {senderName(file.senderId)} · {dateFmt.format(
-                    file.timestamp
-                  )}
+                  {formatFileSize(file.media.size)} · {senderName(file.senderId)} ·
+                  {dateFmt.format(file.timestamp)}
                 </span>
               </span>
             </Button>

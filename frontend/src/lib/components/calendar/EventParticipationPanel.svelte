@@ -204,7 +204,8 @@
                 const r = await joinSeries(eventId, shown);
                 if (r.full > 0) notice = m.event_participation_series_partial({ full: r.full });
                 return r.state;
-              })}
+              })
+            }
             data-participation-join-all
           >
             {m.event_participation_join_all()}
@@ -235,7 +236,8 @@
         options={eventReminderOptions()}
         disabled={busy}
         onValueChange={(v) =>
-          act(() => setEventReminder(eventId, eventReminderFromValue(v), shown))}
+          act(() => setEventReminder(eventId, eventReminderFromValue(v), shown))
+        }
         variant="field"
       />
     {/if}

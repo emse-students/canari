@@ -154,7 +154,9 @@
           class="border-cn-border text-text-main inline-flex items-center gap-1 rounded-full border bg-(--cn-surface) px-2.5 py-1 text-xs font-semibold"
         >
           {#if asso.color}
-            <span class="inline-block h-2 w-2 shrink-0 rounded-full" style="background:{asso.color}"
+            <span
+              class="inline-block h-2 w-2 shrink-0 rounded-full"
+              style="background:{asso.color}"
             ></span>
           {/if}
           {asso.name}

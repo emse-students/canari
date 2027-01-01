@@ -1208,11 +1208,13 @@
                   class="flex-1 basis-32"
                   data-testid="month-publish"
                   onclick={handlePublish}
-                  disabled={busy !== null ||
+                  disabled={
+                    busy !== null ||
                     loading ||
                     !onTarget ||
                     photoMissing ||
-                    eventsTarget !== targetKey(tickedKey, monthKey)}
+                    eventsTarget !== targetKey(tickedKey, monthKey)
+                  }
                   aria-busy={busy === 'publish'}
                 >
                   <Send size={16} aria-hidden="true" />

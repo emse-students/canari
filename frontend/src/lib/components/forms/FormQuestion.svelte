@@ -413,9 +413,9 @@
       autocomplete={shortInput.autocomplete}
       bind:value
       maxlength={ANSWER_MAX_TEXT_LENGTH}
-      placeholder={guest
-        ? m.form_guest_view_answer_placeholder()
-        : m.form_view_answer_placeholder()}
+      placeholder={
+        guest ? m.form_guest_view_answer_placeholder() : m.form_view_answer_placeholder()
+      }
       {disabled}
       inputClass="bg-cn-bg! rounded-2xl border-2 px-4 py-3 text-sm"
     />
@@ -427,10 +427,11 @@
       bind:value
       maxlength={ANSWER_MAX_TEXT_LENGTH}
       aria-describedby={`count-${formId}-${item.id}`}
-      placeholder={guest
-        ? m.form_guest_view_answer_placeholder()
-        : m.form_view_answer_placeholder()}
-      {disabled}></textarea>
+      placeholder={
+        guest ? m.form_guest_view_answer_placeholder() : m.form_view_answer_placeholder()
+      }
+      {disabled}
+    ></textarea>
     <p
       id={`count-${formId}-${item.id}`}
       class="mt-1 text-right text-xs {String(value ?? '').length >= ANSWER_MAX_TEXT_LENGTH
@@ -668,7 +669,10 @@
     </div>
   {/if}
 
-  {#if otherPicked && (item.type === 'single_choice' || item.type === 'multiple_choice' || item.type === 'dropdown')}
+  {#if
+    otherPicked &&
+    (item.type === 'single_choice' || item.type === 'multiple_choice' || item.type === 'dropdown')
+  }
     <!-- What "Autre" means, in the person's words: optional, never blocks the send. -->
     <Input
       class="mt-2"
@@ -683,7 +687,10 @@
     />
   {/if}
 
-  {#if item.allowComment && (item.type === 'single_choice' || item.type === 'multiple_choice' || item.type === 'dropdown')}
+  {#if
+    item.allowComment &&
+    (item.type === 'single_choice' || item.type === 'multiple_choice' || item.type === 'dropdown')
+  }
     <textarea
       rows="2"
       class="border-cn-border text-text-main bg-cn-bg placeholder:text-text-placeholder mt-3 w-full resize-y rounded-2xl border-2 px-4 py-3 text-sm transition-all outline-none disabled:opacity-50"
@@ -692,7 +699,8 @@
       placeholder={m.form_fill_comment_label()}
       aria-label={m.form_fill_comment_label()}
       data-testid="choice-comment"
-      {disabled}></textarea>
+      {disabled}
+    ></textarea>
   {/if}
 
   {#if error}

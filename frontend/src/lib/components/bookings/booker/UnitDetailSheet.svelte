@@ -159,7 +159,9 @@
       {#if mine?.privateInfo?.spacePrivateInfo || mine?.privateInfo?.resourcePrivateInfo}
         <div class="border-cn-border bg-cn-bg space-y-1 rounded-xl border p-3">
           <p class="text-text-muted text-xs font-semibold">{m.bookings_detail_private()}</p>
-          {#each [mine.privateInfo.spacePrivateInfo, mine.privateInfo.resourcePrivateInfo] as text, i (i)}
+          {#each
+            [mine.privateInfo.spacePrivateInfo, mine.privateInfo.resourcePrivateInfo] as text, i (i)
+          }
             {#if text}<p class="text-text-main whitespace-pre-line">{text}</p>{/if}
           {/each}
         </div>

@@ -754,11 +754,13 @@
         poster={feedPoster}
         {posterFit}
         backdrop={letterbox && videoFit === 'contain'}
-        class={letterbox
-          ? videoFit === 'contain'
-            ? 'bg-cn-card h-full w-full'
-            : 'h-full w-full bg-black'
-          : 'aspect-video w-full max-w-md rounded-3xl bg-black/10 shadow-sm dark:bg-black/40'}
+        class={
+          letterbox
+            ? videoFit === 'contain'
+              ? 'bg-cn-card h-full w-full'
+              : 'h-full w-full bg-black'
+            : 'aspect-video w-full max-w-md rounded-3xl bg-black/10 shadow-sm dark:bg-black/40'
+        }
         videoClass="relative h-full w-full {letterbox && videoFit === 'cover'
           ? 'object-cover object-center'
           : 'object-contain'}"
@@ -803,8 +805,10 @@
       open={lightboxOpen}
       onClose={closeLightbox}
       ariaLabel={mediaType === 'image' ? m.post_image_enlarged_alt() : m.post_fullscreen_label()}
-      title={media.fileName ??
-        (mediaType === 'image' ? m.post_image_label() : m.post_media_video_label())}
+      title={
+        media.fileName ??
+        (mediaType === 'image' ? m.post_image_label() : m.post_media_video_label())
+      }
       info={{
         ...postInfo,
         fileName: media.fileName,
@@ -812,14 +816,16 @@
         width: media.width,
         height: media.height,
       }}
-      onDownload={blobUrl
-        ? () =>
-            downloadBlob(
-              blobUrl!,
-              media.fileName ?? (mediaType === 'image' ? 'image' : 'video'),
-              mediaType === 'image'
-            )
-        : undefined}
+      onDownload={
+        blobUrl
+          ? () =>
+              downloadBlob(
+                blobUrl!,
+                media.fileName ?? (mediaType === 'image' ? 'image' : 'video'),
+                mediaType === 'image'
+              )
+          : undefined
+      }
     >
       {#if mediaType === 'image'}
         <img
@@ -908,9 +914,11 @@
     <AttachmentCard
       kind="file"
       onclick={isPdf ? openPdfViewer : undefined}
-      ariaLabel={isPdf
-        ? m.pdf_open_named_document_label({ name: media.fileName ?? m.post_media_file_label() })
-        : undefined}
+      ariaLabel={
+        isPdf
+          ? m.pdf_open_named_document_label({ name: media.fileName ?? m.post_media_file_label() })
+          : undefined
+      }
       chip={fileChip}
       title={media.fileName ?? m.post_media_file_label()}
       subtitle={formatFileSize(media.size)}

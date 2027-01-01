@@ -909,16 +909,16 @@
             onUnmaskAnonymous={unmaskAnonymous}
             postId={localPost.id}
             canRepublish={localPost.canRepublish === true && !replay && !scheduled}
-            canProposeRepublication={localPost.canProposeRepublication === true &&
-              !replay &&
-              !scheduled}
+            canProposeRepublication={
+              localPost.canProposeRepublication === true && !replay && !scheduled
+            }
             {unrepublishAs}
             onRepublish={() => (republishMode = 'republish')}
             onProposeRepublication={() => (republishMode = 'propose')}
             onUnrepublish={unrepublish}
-            canRequestRepublication={localPost.canRequestRepublication === true &&
-              !replay &&
-              !scheduled}
+            canRequestRepublication={
+              localPost.canRequestRepublication === true && !replay && !scheduled
+            }
             pendingRequests={waitingRequests}
             ownPost={ownPersonalPost}
             onRequestRepublication={() => (republishMode = ownPersonalPost ? 'own' : 'request')}
@@ -1005,9 +1005,11 @@
               onOpenReactionPicker={() => (showReactionPicker = true)}
               onCloseReactionPicker={() => (showReactionPicker = false)}
               onReactionSelect={handleReaction}
-              onCommentClick={canSeeComments
-                ? () => openCommentsSheet({ write: comments.length === 0 })
-                : undefined}
+              onCommentClick={
+                canSeeComments
+                  ? () => openCommentsSheet({ write: comments.length === 0 })
+                  : undefined
+              }
             >
               {#snippet reactionSummary()}
                 <ReactionsDisplay

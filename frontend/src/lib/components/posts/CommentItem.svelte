@@ -300,7 +300,11 @@
         {#if isReply}
           <!-- "In reply to" badge on rendered replies. -->
           {@const parentComment = replyTargetOf(comment, comments)}
-          {#if parentComment && !parentComment.removedByModeration && !(parentComment.hidden && !parentComment.canRestore)}
+          {#if
+            parentComment &&
+            !parentComment.removedByModeration &&
+            !(parentComment.hidden && !parentComment.canRestore)
+          }
             <span
               class="text-text-muted text-2xs mb-1 flex items-center gap-1 font-semibold opacity-75"
             >
@@ -352,9 +356,9 @@
           class="text-text-muted text-2xs font-bold opacity-80"
           title={exactDate(comment.createdAt)}
         >
-          {timeAgo(
-            comment.createdAt
-          )}{#if comment.editedAt}&nbsp;·&nbsp;{m.post_comment_edited_label()}{/if}
+          {timeAgo(comment.createdAt)}{#if comment.editedAt}
+            &nbsp;·&nbsp;{m.post_comment_edited_label()}
+          {/if}
         </span>
 
         <!-- WITHHELD WHILE THE ROW IS PENDING: every one of these names the comment's id to the

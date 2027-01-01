@@ -292,7 +292,13 @@
 <!-- NO TRAILING SPACE HERE: the clearance above the composer belongs to the thread's LAST row, which
      is the typing indicator's permanent wrapper in ChatArea, not this block (chatTypingBubble.test). -->
 <div class="flex flex-col gap-1">
-  {#each rows as group, index (group?.type === 'message' ? (collapsed.stacks.get(group.message?.id) ? `batch-${collapsed.stacks.get(group.message.id)?.members[0]?.media.batchId}` : (group.message?.renderKey ?? group.message?.id)) : `${group?.type ?? ''}-${index}`)}
+  {#each
+    rows as group, index (group?.type === 'message'
+      ? collapsed.stacks.get(group.message?.id)
+        ? `batch-${collapsed.stacks.get(group.message.id)?.members[0]?.media.batchId}`
+        : (group.message?.renderKey ?? group.message?.id)
+      : `${group?.type ?? ''}-${index}`)
+  }
     <!-- Svelte 5 teardown race: group can be null when the {#key} parent destroys this component
          while the {#each} key expression is still being evaluated. All accesses use ?. -->
     <!-- Date and hour separators: ONE plain muted style, as Messenger draws them (design audit Q6). -->
@@ -452,10 +458,12 @@
               reelPurgedAt={msg.mediaPurgedAt}
               {onReelPurged}
               {conversationId}
-              everyoneHonoured={everyoneMentionOf(
-                conversationId !== undefined && isChannelConversationId(conversationId),
-                msg.everyoneVouched === true
-              ) === 'honoured'}
+              everyoneHonoured={
+                everyoneMentionOf(
+                  conversationId !== undefined && isChannelConversationId(conversationId),
+                  msg.everyoneVouched === true
+                ) === 'honoured'
+              }
               editedAt={msg.editedAt}
               isDeleted={msg.isDeleted}
               status={msg.status}
@@ -476,18 +484,24 @@
               onDeleteReelEverywhere={msg.awaitingServerId ? undefined : onDeleteReelEverywhere}
               {canModerate}
               onBeginEdit={msg.awaitingServerId ? undefined : onBeginEdit}
-              onTogglePin={mayPinMessage(pinStanding) && !msg.awaitingServerId
-                ? onTogglePin
-                : undefined}
-              onRetry={salonEchoSettleable(msg, textWaitOf) && onRetrySend
-                ? () => onRetrySend?.(msg.id)
-                : undefined}
-              onDiscard={salonEchoSettleable(msg, textWaitOf) && onDiscardSend
-                ? () => onDiscardSend?.(msg.id)
-                : undefined}
-              onRestore={msg.awaitingServerId && msg.status === 'unconfirmed' && onTakeBackSend
-                ? () => onTakeBackSend?.(msg.id)
-                : undefined}
+              onTogglePin={
+                mayPinMessage(pinStanding) && !msg.awaitingServerId ? onTogglePin : undefined
+              }
+              onRetry={
+                salonEchoSettleable(msg, textWaitOf) && onRetrySend
+                  ? () => onRetrySend?.(msg.id)
+                  : undefined
+              }
+              onDiscard={
+                salonEchoSettleable(msg, textWaitOf) && onDiscardSend
+                  ? () => onDiscardSend?.(msg.id)
+                  : undefined
+              }
+              onRestore={
+                msg.awaitingServerId && msg.status === 'unconfirmed' && onTakeBackSend
+                  ? () => onTakeBackSend?.(msg.id)
+                  : undefined
+              }
               pinned={pinnedSet.has(msg.id)}
               {currentUserId}
               shouldAnimate={messageTime(msg) > switchTime}

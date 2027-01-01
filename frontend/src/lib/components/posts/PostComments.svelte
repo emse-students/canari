@@ -304,7 +304,13 @@
     {#if topLevelComments.length > 1}
       <div class="mb-2 flex flex-wrap items-center justify-end gap-1">
         <ArrowUpDown size={12} class="text-text-muted opacity-60" />
-        {#each [['recent', m.post_sort_recent_label()], ['oldest', m.post_sort_oldest_label()], ['liked', m.post_sort_liked_label()]] as const as [mode, label] (mode)}
+        {#each
+          [
+            ['recent', m.post_sort_recent_label()],
+            ['oldest', m.post_sort_oldest_label()],
+            ['liked', m.post_sort_liked_label()],
+          ] as const as [mode, label] (mode)
+        }
           <Button
             variant="bare"
             onclick={() => void selectSort(mode)}
@@ -367,20 +373,24 @@
         {postId}
         value={commentText}
         onChange={(text) => onCommentTextChange(text)}
-        placeholder={replyingToId
-          ? m.post_reply_placeholder()
-          : comments.length === 0
-            ? m.post_first_comment_placeholder()
-            : m.post_comment_placeholder()}
+        placeholder={
+          replyingToId
+            ? m.post_reply_placeholder()
+            : comments.length === 0
+              ? m.post_first_comment_placeholder()
+              : m.post_comment_placeholder()
+        }
         submitting={submittingComment}
         {currentUserId}
-        replyTo={replyingToId
-          ? {
-              id: replyingToId,
-              answeredId: replyingToCommentId ?? replyingToId,
-              name: replyingToName,
-            }
-          : null}
+        replyTo={
+          replyingToId
+            ? {
+                id: replyingToId,
+                answeredId: replyingToCommentId ?? replyingToId,
+                name: replyingToName,
+              }
+            : null
+        }
         onCancelReply={cancelReply}
         onRestoreReply={restoreReply}
         onSubmit={handleSend}

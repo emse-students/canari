@@ -259,16 +259,18 @@
                         class="hover:bg-cn-bg flex w-full items-start gap-2.5 rounded-xl px-2 py-2 text-left transition-colors {pending
                           ? 'opacity-50'
                           : ''}"
-                        title={pending
-                          ? m.calendar_event_pending_title({ title: event.title })
-                          : null}
+                        title={
+                          pending ? m.calendar_event_pending_title({ title: event.title }) : null
+                        }
                         onclick={() => onEventClick(event)}
                       >
                         <span
                           class="mt-1.5 h-2.5 w-2.5 shrink-0 rounded-full"
-                          style={pending
-                            ? pendingRingStyle(eventAccentColor(event))
-                            : `background:${eventAccentColor(event)};`}
+                          style={
+                            pending
+                              ? pendingRingStyle(eventAccentColor(event))
+                              : `background:${eventAccentColor(event)};`
+                          }
                           aria-hidden="true"
                         ></span>
                         <span class="min-w-0 flex-1">

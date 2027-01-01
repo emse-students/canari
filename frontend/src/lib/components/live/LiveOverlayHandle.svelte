@@ -95,7 +95,7 @@
       ? 'rounded-full'
       : 'rounded-lg'}"
     style="left: {box.x}px; top: {box.y}px; width: {box.width}px; height: {box.height}px; transform: translate({drag?.dx ??
-      0}px, {drag?.dy ?? 0}px);"
+    0}px, {drag?.dy ?? 0}px);"
     aria-label={m.live_scene_overlay_move_label()}
     aria-keyshortcuts={OVERLAY_KEYS}
     title={m.live_scene_overlay_move_label()}

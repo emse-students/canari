@@ -252,9 +252,9 @@
       onPaint={paint}
       step={runStep}
       onEdit={editRunOf}
-      hint={slotLength === null
-        ? undefined
-        : m.bookings_avail_paint_slots_hint({ minutes: slotLength })}
+      hint={
+        slotLength === null ? undefined : m.bookings_avail_paint_slots_hint({ minutes: slotLength })
+      }
     />
     {#if capNotice}
       <p class="text-red-err text-xs font-medium" role="alert">

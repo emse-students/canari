@@ -39,9 +39,9 @@
   <section id="objet">
     <h2>1. Objet et responsable</h2>
     <p>
-      <strong>MiConnect</strong> est le service de connexion des associations de l'École des Mines de
-      Saint-Étienne. Il te permet d'ouvrir une session avec ton compte du CAS de l'École, ou avec celui
-      de l'association des Alumni, et de la réutiliser dans les services listés plus bas.
+      <strong>MiConnect</strong> est le service de connexion des associations de l'École des Mines
+      de Saint-Étienne. Il te permet d'ouvrir une session avec ton compte du CAS de l'École, ou avec
+      celui de l'association des Alumni, et de la réutiliser dans les services listés plus bas.
     </p>
     <div class="legal-block">
       <p><strong>Responsable du traitement :</strong> Association Rootz - EMSE</p>
@@ -76,13 +76,13 @@
       <li>la version de ces conditions que tu as acceptée, et la date ;</li>
       <li>
         si ton compte est lié à ton compte <strong>Alumni</strong>, et, à chaque connexion avec ce
-        compte, si tu es <strong>cotisant</strong> de l'association des Alumni, avec la date de cette
-        lecture ;
+        compte, si tu es <strong>cotisant</strong> de l'association des Alumni, avec la date de
+        cette lecture ;
       </li>
       <li>
-        si ton compte MiConnect a été créé par les Alumni : ton <strong>adresse e-mail</strong>
-        enregistrée chez les Alumni, et un identifiant de la forme <code>alumni-</code> suivi de ton numéro
-        d'ancien ;
+        si ton compte MiConnect a été créé par les Alumni : ton
+        <strong>adresse e-mail</strong> enregistrée chez les Alumni, et un identifiant de la forme
+        <code>alumni-</code> suivi de ton numéro d'ancien ;
       </li>
       <li>
         des journaux techniques de connexion (adresse IP, date, service demandé), conservés pour la
@@ -93,11 +93,11 @@
       MiConnect ne reçoit ni ne stocke jamais ton mot de passe : il reste chez le CAS ou les Alumni.
       Les services reçoivent une adresse e-mail technique, pas ton adresse personnelle, à deux
       exceptions près. Canari : si ton compte a été créé par le CAS et que son adresse e-mail est en
-      <code>etu.emse.fr</code> (élèves) ou en <code>emse.fr</code> (personnel), Canari la reçoit, pour
-      te proposer la messagerie de l'École ; son serveur n'en garde que la catégorie, élève ou personnel.
-      Le "Jeu BDE" : si tu t'y connectes, il reçoit l'adresse e-mail réelle de ton compte, quelle que
-      soit son origine - celle du CAS, ou celle enregistrée chez les Alumni si ton compte a été créé par
-      les Alumni.
+      <code>etu.emse.fr</code> (élèves) ou en <code>emse.fr</code> (personnel), Canari la reçoit,
+      pour te proposer la messagerie de l'École ; son serveur n'en garde que la catégorie, élève ou
+      personnel. Le "Jeu BDE" : si tu t'y connectes, il reçoit l'adresse e-mail réelle de ton
+      compte, quelle que soit son origine - celle du CAS, ou celle enregistrée chez les Alumni si
+      ton compte a été créé par les Alumni.
     </p>
     <p>
       Ta qualité de cotisant n'est transmise à aucun service, et ton adresse e-mail des Alumni à
@@ -128,10 +128,11 @@
       connectes, et à protéger les comptes. La base légale est l'<strong>
         exécution du service
       </strong>
-      que tu demandes en te connectant : sans ces données, la connexion est impossible. Ce n'est pas un
-      consentement que tu pourrais refuser en gardant l'accès : c'est pourquoi la case ne sert qu'à garder
-      la preuve que tu as pris connaissance de ce texte. Ce que les services te proposent en plus (photo,
-      annuaire, reconnaissance de visage...) reste soumis à leur propre accord, demandé séparément.
+      que tu demandes en te connectant : sans ces données, la connexion est impossible. Ce n'est pas
+      un consentement que tu pourrais refuser en gardant l'accès : c'est pourquoi la case ne sert
+      qu'à garder la preuve que tu as pris connaissance de ce texte. Ce que les services te
+      proposent en plus (photo, annuaire, reconnaissance de visage...) reste soumis à leur propre
+      accord, demandé séparément.
     </p>
   </section>
 

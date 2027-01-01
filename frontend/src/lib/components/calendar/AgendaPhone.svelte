@@ -254,9 +254,8 @@
               class="text-text-muted mb-1 px-1 text-xs font-bold {today ? 'text-accent-text' : ''}"
             >
               {dayHeadingLabel(group.date, localeTag)}{#if today}
-                <span class="ml-1 font-semibold normal-case">
-                  · {m.calendar_upcoming_today()}
-                </span>{/if}
+                <span class="ml-1 font-semibold normal-case">· {m.calendar_upcoming_today()}</span>
+              {/if}
             </h3>
             {#if group.events.length === 0}
               <EmptyState layout="inline" titleLevel="p" title={m.calendar_phone_today_empty()} />
@@ -271,23 +270,26 @@
                       class="hover:bg-cn-bg flex min-h-12 w-full items-start gap-3 rounded-xl px-1 py-2 text-left transition-colors {pending
                         ? 'opacity-60'
                         : ''}"
-                      title={pending
-                        ? m.calendar_event_pending_title({ title: ev.title })
-                        : undefined}
+                      title={
+                        pending ? m.calendar_event_pending_title({ title: ev.title }) : undefined
+                      }
                       onclick={() => onEventClick(ev)}
                     >
                       <span
                         class="mt-1.5 h-3 w-3 shrink-0 rounded-full"
-                        style={pending
-                          ? pendingRingStyle(eventAccentColor(ev))
-                          : `background:${eventAccentColor(ev)};`}
+                        style={
+                          pending
+                            ? pendingRingStyle(eventAccentColor(ev))
+                            : `background:${eventAccentColor(ev)};`
+                        }
                         aria-hidden="true"
                       ></span>
                       <span class="min-w-0 flex-1">
                         <span class="text-text-main block text-sm font-semibold">{ev.title}</span>
                         <span class="text-text-muted block text-xs">
                           {formatEventTimeRange(ev)}{#if owners}
-                            · {owners}{/if}
+                            · {owners}
+                          {/if}
                         </span>
                       </span>
                     </Button>
@@ -353,11 +355,13 @@
     <AgendaMiniMonth
       focusDate={sheetMonth}
       {events}
-      selectedDay={selectedDay &&
-      selectedDay.getFullYear() === sheetMonth.getFullYear() &&
-      selectedDay.getMonth() === sheetMonth.getMonth()
-        ? selectedDay.getDate()
-        : null}
+      selectedDay={
+        selectedDay &&
+        selectedDay.getFullYear() === sheetMonth.getFullYear() &&
+        selectedDay.getMonth() === sheetMonth.getMonth()
+          ? selectedDay.getDate()
+          : null
+      }
       onSelect={onSelectSheetDay}
     />
   {/if}

@@ -66,12 +66,13 @@
 
 {#if game}
   <PhoneScreen {game} {character} fetchedAt={session?.fetchedAt ?? 0} onAnswer={answer} {busy} />
-  {#if failure}<p class="fail" role="alert">{failure}</p>{:else if session?.offline}<p
-      class="fail"
-      role="status"
-    >
+  {#if failure}
+    <p class="fail" role="alert">{failure}</p>
+  {:else if session?.offline}
+    <p class="fail" role="status">
       {m.canaquiz_game_offline()}
-    </p>{/if}
+    </p>
+  {/if}
 {:else}
   <JoinFlow initialCode={page.url.searchParams.get('code') ?? ''} onJoin={join} />
 {/if}

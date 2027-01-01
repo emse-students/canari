@@ -497,12 +497,15 @@
                           class="text-text-muted text-xs font-medium"
                           title={exactDate(latest.lastUsedAt)}
                         >
-                          {#if browser}<span class="font-semibold">{browser}</span> -
+                          {#if browser}
+                            <span class="font-semibold">{browser}</span> -
                           {/if}{m.settings_sessions_last_used({
                             when: timeAgo(latest.lastUsedAt),
-                          })}{#if row.sessions.length > 1}<span class="opacity-70">
+                          })}{#if row.sessions.length > 1}
+                            <span class="opacity-70">
                               - {m.chat_device_session_count({ count: row.sessions.length })}
-                            </span>{/if}
+                            </span>
+                          {/if}
                         </p>
                         <p class="text-text-muted mt-0.5 text-xs font-medium">
                           {m.settings_sessions_started({ when: exactDate(latest.createdAt) })}

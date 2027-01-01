@@ -225,7 +225,7 @@
         <div
           class="pointer-events-none absolute h-3.5 w-3.5 rounded-full border-2 border-white shadow"
           style="left:{s * 100}%; top:{(1 - v) *
-            100}%; transform:translate(-50%,-50%); box-shadow:0 0 0 1.5px rgba(0,0,0,0.3), 0 1px 4px rgba(0,0,0,0.4);"
+          100}%; transform:translate(-50%,-50%); box-shadow:0 0 0 1.5px rgba(0,0,0,0.3), 0 1px 4px rgba(0,0,0,0.4);"
         ></div>
       </div>
 
@@ -246,7 +246,7 @@
         <div
           class="pointer-events-none absolute top-1/2 h-4 w-4 rounded-full border-2 border-white"
           style="left:{(h / 360) *
-            100}%; transform:translate(-50%,-50%); box-shadow:0 0 0 1.5px rgba(0,0,0,0.3), 0 1px 3px rgba(0,0,0,0.4);"
+          100}%; transform:translate(-50%,-50%); box-shadow:0 0 0 1.5px rgba(0,0,0,0.3), 0 1px 3px rgba(0,0,0,0.4);"
         ></div>
       </div>
 

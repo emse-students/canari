@@ -419,9 +419,11 @@
         {@const head = formatDayHead(day.date)}
         <div
           class="text-text-muted py-2 text-center text-xs leading-tight font-bold"
-          aria-label={folded(day)
-            ? `${formatDay(day.date)} : ${m.bookings_day_closed()}`
-            : formatDay(day.date)}
+          aria-label={
+            folded(day)
+              ? `${formatDay(day.date)} : ${m.bookings_day_closed()}`
+              : formatDay(day.date)
+          }
         >
           <span class="block first-letter:uppercase">{head.weekday}</span>
           <span class="text-text-main text-sm">{head.num}</span>
@@ -455,9 +457,11 @@
         <div
           class="relative"
           style:height="{bodyRem}rem"
-          style:background-image={folded(day)
-            ? 'none'
-            : 'linear-gradient(to bottom, color-mix(in srgb, var(--cn-border) 55%, transparent) 1px, transparent 1px)'}
+          style:background-image={
+            folded(day)
+              ? 'none'
+              : 'linear-gradient(to bottom, color-mix(in srgb, var(--cn-border) 55%, transparent) 1px, transparent 1px)'
+          }
           style:background-size="100% {remOf(60)}rem"
           role="group"
           aria-label={formatDay(day.date)}
@@ -520,11 +524,17 @@
                       : blockMode
                         ? 'bg-control-fill/50'
                         : 'bg-cn-bg/40'}"
-                  style:background-image={run.kind === 'closed' && !blockMode
-                    ? 'repeating-linear-gradient(135deg, color-mix(in srgb, var(--cn-border) 70%, transparent) 0 1px, transparent 1px 0.5rem)'
-                    : undefined}
+                  style:background-image={
+                    run.kind === 'closed' && !blockMode
+                      ? 'repeating-linear-gradient(135deg, color-mix(in srgb, var(--cn-border) 70%, transparent) 0 1px, transparent 1px 0.5rem)'
+                      : undefined
+                  }
                 >
-                  {#if !blockMode && (run.kind === 'free' || run.kind === 'closed') && density !== 'icon'}
+                  {#if
+                    !blockMode &&
+                    (run.kind === 'free' || run.kind === 'closed') &&
+                    density !== 'icon'
+                  }
                     <span class="block truncate font-semibold">{r.text}</span>
                     {#if density === 'full' && run.kind === 'free'}
                       <span class="text-text-muted text-2xs block truncate">{r.time}</span>
@@ -551,7 +561,9 @@
               </span>
             </div>
           {/if}
-          {#each day.placed as placed, idx (`${placed.unit.startMs}-${placed.unit.endMs}-${placed.lane}`)}
+          {#each
+            day.placed as placed, idx (`${placed.unit.startMs}-${placed.unit.endMs}-${placed.lane}`)
+          }
             {@const unit = placed.unit}
             {#if unit.state === 'free'}
               <Button

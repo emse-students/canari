@@ -1079,9 +1079,11 @@
       {orderedCells}
       {orderedReady}
       onPricedGridAdded={() =>
-        applyMultipleSubmissions(multipleSubmissionsAfterGridAdded(multipleSubmissions()))}
+        applyMultipleSubmissions(multipleSubmissionsAfterGridAdded(multipleSubmissions()))
+      }
       onPricedGridGone={() =>
-        applyMultipleSubmissions(multipleSubmissionsAfterGridGone(multipleSubmissions(), items))}
+        applyMultipleSubmissions(multipleSubmissionsAfterGridGone(multipleSubmissions(), items))
+      }
       imageUploadFn={async (file) => {
         const r = await uploadFormItemImage(formId, file);
         return r.imageUrl;
@@ -1129,31 +1131,33 @@
       autosaveStatus={autosave?.status ?? null}
       saveLabel={m.form_save_changes_button()}
       onSave={null}
-      publish={isDraft || hasUnpublishedChanges
-        ? {
-            onPublish: handlePublish,
-            blockedReason: blockedReason ?? unsavedReason,
-            busy: isPublishing,
-            label: overwriteOffered
-              ? m.form_publish_overwrite_button()
-              : notifyAskers !== null
-                ? m.form_publish_notify_button()
-                : isDraft
-                  ? m.form_publish_button()
-                  : m.form_publish_changes_button(),
-            // Offered at the FIRST publication only: a published form's edits are not asked again.
-            closingSuggestion: () =>
-              isDraft
-                ? suggestClosingDate(buildPayload(), { opensAt, closedAt }, new Date())
-                : null,
-            // Handed to the autosave NOW, not by the effect that follows: the publication that
-            // comes next flushes what is pending, and an effect has not run by then.
-            onAcceptClosing: (value) => {
-              closedAt = value;
-              scheduleRevision();
-            },
-          }
-        : null}
+      publish={
+        isDraft || hasUnpublishedChanges
+          ? {
+              onPublish: handlePublish,
+              blockedReason: blockedReason ?? unsavedReason,
+              busy: isPublishing,
+              label: overwriteOffered
+                ? m.form_publish_overwrite_button()
+                : notifyAskers !== null
+                  ? m.form_publish_notify_button()
+                  : isDraft
+                    ? m.form_publish_button()
+                    : m.form_publish_changes_button(),
+              // Offered at the FIRST publication only: a published form's edits are not asked again.
+              closingSuggestion: () =>
+                isDraft
+                  ? suggestClosingDate(buildPayload(), { opensAt, closedAt }, new Date())
+                  : null,
+              // Handed to the autosave NOW, not by the effect that follows: the publication that
+              // comes next flushes what is pending, and an effect has not run by then.
+              onAcceptClosing: (value) => {
+                closedAt = value;
+                scheduleRevision();
+              },
+            }
+          : null
+      }
       discard={hasUnpublishedChanges ? { onDiscard: handleDiscard, busy: isDiscarding } : null}
     />
   {/if}

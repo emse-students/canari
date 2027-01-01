@@ -239,9 +239,9 @@
     use:holdFocus={scrim}
     class="motion-sheet-in keyboard-aware-bottom bg-cn-surface text-text-main absolute inset-x-0 bottom-0 flex {heightClass} flex-col rounded-t-3xl shadow-2xl outline-none"
     style:transform="translate3d(0, {dragY}px, 0)"
-    style:transition={settling
-      ? `transform ${GESTURE.SETTLE_MS}ms cubic-bezier(0.2, 0, 0, 1)`
-      : 'none'}
+    style:transition={
+      settling ? `transform ${GESTURE.SETTLE_MS}ms cubic-bezier(0.2, 0, 0, 1)` : 'none'
+    }
     ontransitionend={onTransitionEnd}
     role="dialog"
     aria-modal={scrim}
