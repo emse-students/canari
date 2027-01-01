@@ -194,9 +194,13 @@ no older line.
 
 A user-level watch cannot tell when another device of OUR account comes up (our user is always online
 through this one). A socket that declared `presence-push-1` may send `presence.own.watch` (no body): the
-gateway marks the connection (`Watch.own_devices`), answers `presence.own.snapshot` `{ok, devices}` (the
+gateway marks the connection (`Watch.own_device`, the device id of the socket: an edge is never echoed to the device it is about; it survives a failed frame's `restore_watch`), answers `presence.own.snapshot` `{ok, devices}` (the
 account's OTHER devices with a presence key, read with `SCAN` after the mark is set so no edge falls in the
 gap) and from then on sends `presence.own.edge` `{deviceId, online, at}` for each device of the same account.
+A repeated own watch while its snapshot is being read is coalesced (single-flight per socket,
+`begin_own_snapshot` / `end_own_snapshot`), so a client repeating the frame cannot stack keyspace scans. On the
+client a waiter re-armed after a wake that changed nothing is `edgeOnly`: a snapshot never wakes it again, only
+a new up edge, so wake, re-ask, re-park is bounded by the devices' own comings and goings.
 The edge travels on its own Redis channel `presence:device-edges`: published after a device's presence write
 (every connect) and, after a session left, only when the device holds no presence key any more (a sibling
 tab keeps it). It reaches sockets of THAT account only (`deliver_own_device_edge`), never another viewer, and

@@ -25,7 +25,9 @@ queued for that device and group:
 - **awaiting a queued Welcome** - healthy (the device is offline). LOG only.
 - **a further device awaiting a member's device** (`kickedAt IS NULL`, `furtherDeviceAskedAt IS NOT NULL`,
   no Welcome; migration 251, 2026-12-31) - the device's own ask (`selfJoinIfNobody`, only a further
-  device sends it) stamps its `pending` seat; every writer that moves the seat on clears it. LOG only,
+  device sends it) stamps its `pending` seat; every writer that moves the seat on clears it. The ask is
+  the device's word, so the report also requires the SERVER-KNOWN fact that the member holds another
+  `active` seat in the group; an asker without one stays in the report (and is said at WARN). LOG only,
   counted apart like a seat awaiting an invitation-link answer, so the next line reads as defects again.
   A KICKED seat is never counted here.
 - **never added** (`kickedAt IS NULL`, no Welcome, no such ask) - the device was seated but its KeyPackage was

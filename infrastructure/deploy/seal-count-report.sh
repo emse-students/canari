@@ -28,18 +28,26 @@ ids="$($DOCKER_CLI ps -a -q --filter "label=com.docker.compose.project=$PROJECT"
   exit 1
 }
 
-count=0
-status=0
-tmp="$(mktemp)"
-trap 'rm -f "$tmp"' EXIT
-for id in $ids; do
-  count=$((count + 1))
-  # shellcheck disable=SC2086
-  if ! $DOCKER_CLI logs --since "${HOURS}h" "$id" >>"$tmp" 2>&1; then
-    printf '::error::seal-count: could not read the log of %s, so its seals are unknown\n' "$id" >&2
-    status=1
-  fi
-done
+count=$(printf '%s\n' "$ids" | grep -c . || true)
+failed="$(mktemp)"
+trap 'rm -f "$failed"' EXIT
 printf 'seal-count: %s, the last %sh, %s container(s)\n' "$PROJECT" "$HOURS" "$count"
-bun "$ROOT/tools/seal-count/count.mjs" "$tmp" || status=1
-exit "$status"
+printf 'seal-count: NOTE no path carries a client console line (where a seal is written) into a container log, so a zero below is expected and proves nothing about the devices - count a device log by hand (see the header)\n'
+
+# STREAMED: each container's log goes straight into the counter, never into a file or a variable.
+# A container whose log cannot be read is said and marks the run failed (the flag file survives the
+# pipe's subshell).
+{
+  for id in $ids; do
+    # shellcheck disable=SC2086
+    $DOCKER_CLI logs --since "${HOURS}h" "$id" 2>&1 || {
+      printf '::error::seal-count: could not read the log of %s, so its seals are unknown\n' "$id" >&2
+      echo unreadable >"$failed"
+    }
+  done
+} | bun "$ROOT/tools/seal-count/count.mjs"
+counted=${PIPESTATUS[1]}
+[ "$counted" -eq 0 ] || exit 1
+# The flag is written only by a failed read: a run with an unread log must never pass.
+[ ! -s "$failed" ] || exit 1
+exit 0

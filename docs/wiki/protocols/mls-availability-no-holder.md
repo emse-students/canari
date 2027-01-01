@@ -409,8 +409,12 @@ on 2026-10-04 to build nothing for the one-holder case unless its count rises.
   `too-many-withheld`, `too-many-departed`, `other`); `scheduled.yml`'s `seal-count` job (Mondays, the
   self-hosted runner) feeds it a week of the estate's container logs through
   `infrastructure/deploy/seal-count-report.sh`. The lines are written by the CLIENT, so zero there means none
-  reached a server log; a device's own log goes through the same script by hand (`bun logs.mjs --device W1
-  --raw | bun tools/seal-count/count.mjs`). The owner's rule stands: a seal is lifted only once seals are
+  reached a server log. **NO PATH CARRIES A CLIENT CONSOLE LINE INTO A CONTAINER LOG**, so that job reads
+  zero unless such a path is added, and says so in its output; the real count is a device's own log through
+  the same script by hand (`bun logs.mjs --device W1 --raw | bun tools/seal-count/count.mjs`). The counter
+  STREAMS its input (a week of logs is never read whole). **Lead decision 2027-01-01 (owner absent,
+  reversible): no client-side seal counter; seals are counted by harness and device log only (charter
+  principle 3).** The owner's rule stands: a seal is lifted only once seals are
   counted and honest users are shown to reach them. Test: `tools/seal-count/count.test.mjs`.
 - **It sees F1 since 2026-12-31.** A further device waiting with a `pending` seat and no Welcome looked like any
   stranded seat to `reportStrandedDeviceMemberships`; its ask (`selfJoinIfNobody`) now stamps the seat

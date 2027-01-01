@@ -242,7 +242,12 @@ const historyParked = new Map<string, () => void>();
  * our own devices' edges ({@link whenOwnDeviceComesOnline}), never a poll; nothing is sent while it
  * waits. Cleared with the rest of the repair state.
  */
-const ownParked = { sessions: new Set<string>(), cancel: null as (() => void) | null };
+const ownParked = {
+  sessions: new Set<string>(),
+  /** Sessions already re-asked once after a wake: their next wake must be a NEW up edge. */
+  reasked: new Set<string>(),
+  cancel: null as (() => void) | null,
+};
 
 /**
  * Per community, the history request in flight: what an explicit "I hold nothing" must match before
@@ -1777,19 +1782,28 @@ function parkUntilOwnDeviceOnline(channelId: string, sessionId: string, said: Se
     );
   }
   if (ownParked.cancel) return;
-  ownParked.cancel = whenOwnDeviceComesOnline(mlsService.getDeviceId(), () => {
-    ownParked.cancel = null;
-    const wanted = [...ownParked.sessions].filter((id) => wants.has(id));
-    ownParked.sessions.clear();
-    console.info(
-      `[GRAINE] our other device came online - asking again for ${wanted.length} seed(s)`
-    );
-    for (const id of wanted) {
-      const want = wants.get(id);
-      if (want)
-        noteMissingSeed(want.channelId, id, want.senderId, want.sentAt, 'own-device-online');
-    }
-  });
+  // TERMINATION: the first wake may come from a snapshot (a device already up when we asked). A
+  // session that was re-asked and parks AGAIN (the roster still says offline) waits for a new up
+  // edge only, so the loop is bounded by the device's own comings and goings, never by resyncs.
+  const edgeOnly = [...ownParked.sessions].every((id) => ownParked.reasked.has(id));
+  ownParked.cancel = whenOwnDeviceComesOnline(
+    mlsService.getDeviceId(),
+    () => {
+      ownParked.cancel = null;
+      const wanted = [...ownParked.sessions].filter((id) => wants.has(id));
+      ownParked.sessions.clear();
+      for (const id of wanted) ownParked.reasked.add(id);
+      console.info(
+        `[GRAINE] our other device came online - asking again for ${wanted.length} seed(s)`
+      );
+      for (const id of wanted) {
+        const want = wants.get(id);
+        if (want)
+          noteMissingSeed(want.channelId, id, want.senderId, want.sentAt, 'own-device-online');
+      }
+    },
+    { edgeOnly }
+  );
 }
 
 /**
@@ -2205,6 +2219,7 @@ export function resetGraineRepairState(): void {
   ownParked.cancel?.();
   ownParked.cancel = null;
   ownParked.sessions.clear();
+  ownParked.reasked.clear();
   for (const cancel of historyParked.values()) cancel();
   historyParked.clear();
   flushing = false;

@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
-import { causeOf, countSeals, formatReport, parseSeal } from './count.mjs';
+import { Readable } from 'node:stream';
+import { causeOf, countSeals, countStream, formatReport, parseSeal } from './count.mjs';
 
 const DROPPED =
   '[HISTORY_WITHHELD] 1a2b3c4d... sealed - device events were dropped; no history is answered there to anyone';
@@ -58,5 +59,17 @@ describe('countSeals', () => {
       'seal-count: device-event-undecided - 1 line(s), 1 conversation(s)',
       'seal-count: total 3 seal line(s)',
     ]);
+  });
+});
+
+describe('countStream', () => {
+  test('counts a stream in chunks that split lines, without holding it whole', async () => {
+    const lines = [DROPPED, 'noise', UNDECIDED, DROPPED].join('\n');
+    // Cut in the middle of a line: the reader must rejoin it.
+    const cut = DROPPED.length + 5;
+    const tally = await countStream(Readable.from([lines.slice(0, cut), lines.slice(cut)]));
+    expect(tally.total).toBe(3);
+    expect(tally.byCause.get('device-events-dropped').count).toBe(2);
+    expect(formatReport(tally)).toBe(formatReport(countSeals(lines)));
   });
 });

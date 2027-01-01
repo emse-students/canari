@@ -323,6 +323,27 @@ describe('a wait for our own other device (push, never a poll)', () => {
     expect(woke).toHaveBeenCalledTimes(1);
   });
 
+  it('an edge-only wait ignores every snapshot and wakes on a NEW up edge, once', async () => {
+    const woke = vi.fn();
+    const s = socket();
+    handlePresencePushFrame(HELLO, s.send);
+    whenOwnDeviceComesOnline('phone', woke, { edgeOnly: true });
+    await flush();
+    // A resync snapshot that still shows the device up is the loop this prevents.
+    for (let i = 0; i < 3; i++) {
+      handlePresencePushFrame(
+        { type: 'presence.own.snapshot', ok: true, devices: ['tablet'] },
+        s.send
+      );
+    }
+    expect(woke).not.toHaveBeenCalled();
+    handlePresencePushFrame(
+      { type: 'presence.own.edge', deviceId: 'tablet', online: true },
+      s.send
+    );
+    expect(woke).toHaveBeenCalledTimes(1);
+  });
+
   it('sends nothing without a push socket, keeps the wait, and sends the watch when one attaches', async () => {
     const woke = vi.fn();
     const cancel = whenOwnDeviceComesOnline('phone', woke);

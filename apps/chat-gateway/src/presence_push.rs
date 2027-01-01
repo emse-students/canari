@@ -64,8 +64,13 @@ pub struct Watch {
     /// The viewer the audience is asked for at every re-check.
     viewer: String,
     users: HashSet<String>,
-    /// The socket also asked to hear the edges of its own account's devices ([`enable_own_watch`]).
-    own_devices: bool,
+    /// Set when the socket also asked to hear the edges of its own account's devices
+    /// ([`begin_own_snapshot`]): the device id of THIS socket, so an edge is never echoed to the
+    /// device it is about.
+    own_device: Option<String>,
+    /// A `presence.own.watch` of this socket is reading its snapshot now: a repeated frame is not
+    /// served a second keyspace `SCAN` meanwhile (single-flight, [`begin_own_snapshot`]).
+    own_snapshot_inflight: bool,
     /// Bumped whenever the audience re-check drops ids from this watch ([`restore_watch`] reads it).
     generation: u64,
 }
@@ -182,7 +187,8 @@ pub fn set_watch(
         tx: tx.clone(),
         viewer: viewer.to_string(),
         users: HashSet::new(),
-        own_devices: false,
+        own_device: None,
+        own_snapshot_inflight: false,
         generation: 0,
     });
     if !add {
@@ -210,13 +216,22 @@ pub fn restore_watch(watches: &WatchMap, conn_id: u64, undo: WatchUndo) {
     let mut map = lock(watches);
     match (undo.previous, map.get_mut(&conn_id)) {
         (Some(users), Some(entry)) if entry.generation == undo.generation => entry.users = users,
-        (Some(_), Some(_)) => {
-            map.remove(&conn_id);
+        (Some(_), Some(entry)) => {
+            // The users are untrusted now, but a socket that also watches its own devices keeps
+            // that half: dropping the whole entry would silence it until its next own watch.
+            entry.users.clear();
+            if entry.own_device.is_none() {
+                map.remove(&conn_id);
+            }
             tracing::debug!(
                 "[presence-push] conn {} watch dropped instead of restored: the audience re-check ran meanwhile",
                 conn_id
             );
             return;
+        }
+        (None, Some(entry)) if entry.own_device.is_some() => {
+            // The frame created this entry, but the socket also asked for its own devices since.
+            entry.users.clear();
         }
         (None, _) => {
             map.remove(&conn_id);
@@ -454,33 +469,63 @@ pub fn parse_device_edge(payload: &str) -> Option<DeviceEdge> {
     })
 }
 
-/// Marks `conn_id` as wanting its own account's device edges, creating an empty watch when the
-/// socket watches nobody else. `viewer` is the authenticated account of the socket.
-pub fn enable_own_watch(watches: &WatchMap, conn_id: u64, viewer: &str, tx: mpsc::Sender<String>) {
+/// Marks `conn_id` (the socket of `device_id`) as wanting its own account's device edges, creating an
+/// empty watch when the socket watches nobody else. `viewer` is the authenticated account of the
+/// socket. Returns `true` when the caller should read and send the snapshot, `false` when one is
+/// already being read for this socket (SINGLE-FLIGHT: a client repeating the frame cannot stack
+/// keyspace scans; the running one answers and edges keep flowing). The caller ends it with
+/// [`end_own_snapshot`].
+pub fn begin_own_snapshot(
+    watches: &WatchMap,
+    conn_id: u64,
+    viewer: &str,
+    device_id: &str,
+    tx: mpsc::Sender<String>,
+) -> bool {
     let mut map = lock(watches);
     let entry = map.entry(conn_id).or_insert_with(|| Watch {
         tx,
         viewer: viewer.to_string(),
         users: HashSet::new(),
-        own_devices: false,
+        own_device: None,
+        own_snapshot_inflight: false,
         generation: 0,
     });
-    entry.own_devices = true;
+    entry.own_device = Some(device_id.to_string());
+    if entry.own_snapshot_inflight {
+        tracing::debug!(
+            "[presence-push] conn {} own watch repeated while its snapshot is being read - coalesced",
+            conn_id
+        );
+        return false;
+    }
+    entry.own_snapshot_inflight = true;
     tracing::debug!(
         "[presence-push] conn {} of {} now hears its own devices' edges",
         conn_id,
         viewer
     );
+    true
+}
+
+/// Ends the snapshot read [`begin_own_snapshot`] started, so the next own watch is served again.
+pub fn end_own_snapshot(watches: &WatchMap, conn_id: u64) {
+    if let Some(entry) = lock(watches).get_mut(&conn_id) {
+        entry.own_snapshot_inflight = false;
+    }
 }
 
 /// Hands one device edge to every local socket of the SAME account that asked for them
-/// ([`enable_own_watch`]) - never to anyone else - and returns how many frames were queued. The
-/// device the edge is about is not told about itself.
+/// ([`begin_own_snapshot`]) - never to anyone else - and returns how many frames were queued. The
+/// socket of the device the edge is about is not told about itself.
 pub fn deliver_own_device_edge(watches: &WatchMap, edge: &DeviceEdge) -> usize {
     let frame = own_edge_frame(&edge.device, edge.online, edge.at);
     let targets: Vec<(u64, mpsc::Sender<String>)> = lock(watches)
         .iter()
-        .filter(|(_, w)| w.own_devices && w.viewer.eq_ignore_ascii_case(&edge.user))
+        .filter(|(_, w)| {
+            w.own_device.as_deref().is_some_and(|d| d != edge.device)
+                && w.viewer.eq_ignore_ascii_case(&edge.user)
+        })
         .map(|(id, w)| (*id, w.tx.clone()))
         .collect();
     let mut queued = 0;
@@ -640,7 +685,27 @@ pub async fn handle_own_watch(
         viewer,
         device_id
     );
-    enable_own_watch(&state.presence_watches, conn_id, viewer, tx.clone());
+    if !begin_own_snapshot(
+        &state.presence_watches,
+        conn_id,
+        viewer,
+        device_id,
+        tx.clone(),
+    ) {
+        return;
+    }
+    send_own_snapshot(state, tx, conn_id, viewer, device_id).await;
+    end_own_snapshot(&state.presence_watches, conn_id);
+}
+
+/// Reads the devices of `viewer` online now and answers the OTHER ones on `tx`.
+async fn send_own_snapshot(
+    state: &AppState,
+    tx: &mpsc::Sender<String>,
+    conn_id: u64,
+    viewer: &str,
+    device_id: &str,
+) {
     let mut con = match state.redis_client.get_multiplexed_async_connection().await {
         Ok(c) => c,
         Err(e) => {
@@ -1067,9 +1132,9 @@ mod tests {
         let (tx_a, mut rx_a) = mpsc::channel(4);
         let (tx_b, mut rx_b) = mpsc::channel(4);
         let (tx_c, mut rx_c) = mpsc::channel(4);
-        enable_own_watch(&watches, 1, "alice", tx_a);
+        begin_own_snapshot(&watches, 1, "alice", "phone", tx_a);
         // Another account asking for the same frames must not hear alice's devices.
-        enable_own_watch(&watches, 2, "bob", tx_b);
+        begin_own_snapshot(&watches, 2, "bob", "phone", tx_b);
         // A socket of alice that never asked (an older client) hears nothing.
         set_watch(&watches, 3, "alice", tx_c, HashSet::new(), false).unwrap();
         let edge = DeviceEdge {
@@ -1100,15 +1165,95 @@ mod tests {
         assert_eq!(snap["type"], OWN_SNAPSHOT_FRAME);
         assert_eq!(snap["ok"], false);
         // Registered before the read, so an edge arriving meanwhile is not lost.
-        assert!(
+        assert_eq!(
             state
                 .presence_watches
                 .lock()
                 .unwrap()
                 .get(&5)
                 .unwrap()
-                .own_devices
+                .own_device
+                .as_deref(),
+            Some("phone")
         );
+        // The failed read ended its flight: the next own watch is served again.
+        assert!(begin_own_snapshot(
+            &state.presence_watches,
+            5,
+            "alice",
+            "phone",
+            tx
+        ));
+    }
+
+    #[test]
+    fn a_repeated_own_watch_is_single_flight_until_its_snapshot_ends() {
+        let watches: WatchMap = Arc::new(Mutex::new(HashMap::new()));
+        let (tx, _rx) = mpsc::channel(4);
+        assert!(begin_own_snapshot(
+            &watches,
+            1,
+            "alice",
+            "phone",
+            tx.clone()
+        ));
+        // The same socket repeating the frame while the scan runs is coalesced, never stacked.
+        assert!(!begin_own_snapshot(
+            &watches,
+            1,
+            "alice",
+            "phone",
+            tx.clone()
+        ));
+        assert!(!begin_own_snapshot(
+            &watches,
+            1,
+            "alice",
+            "phone",
+            tx.clone()
+        ));
+        end_own_snapshot(&watches, 1);
+        assert!(begin_own_snapshot(&watches, 1, "alice", "phone", tx));
+    }
+
+    #[test]
+    fn an_own_device_edge_is_not_echoed_to_the_device_it_is_about() {
+        let watches: WatchMap = Arc::new(Mutex::new(HashMap::new()));
+        let (tx_phone, mut rx_phone) = mpsc::channel(4);
+        let (tx_tablet, mut rx_tablet) = mpsc::channel(4);
+        begin_own_snapshot(&watches, 1, "alice", "phone", tx_phone);
+        begin_own_snapshot(&watches, 2, "alice", "tablet", tx_tablet);
+        let edge = DeviceEdge {
+            user: "alice".into(),
+            device: "tablet".into(),
+            online: true,
+            at: 3,
+        };
+        assert_eq!(deliver_own_device_edge(&watches, &edge), 1);
+        assert!(rx_phone.try_recv().is_ok());
+        assert!(rx_tablet.try_recv().is_err());
+    }
+
+    #[test]
+    fn a_restored_watch_keeps_the_own_device_half() {
+        let watches: WatchMap = Arc::new(Mutex::new(HashMap::new()));
+        let (tx, _rx) = mpsc::channel(4);
+        let undo = set_watch(
+            &watches,
+            1,
+            "alice",
+            tx.clone(),
+            HashSet::from(["bob".to_string()]),
+            false,
+        )
+        .unwrap();
+        begin_own_snapshot(&watches, 1, "alice", "phone", tx);
+        // The frame failed: its watch is undone, the own-device half must survive.
+        restore_watch(&watches, 1, undo);
+        let map = watches.lock().unwrap();
+        let entry = map.get(&1).expect("the own watch must survive the restore");
+        assert_eq!(entry.own_device.as_deref(), Some("phone"));
+        assert!(entry.users.is_empty());
     }
 
     #[test]
@@ -1284,7 +1429,8 @@ mod tests {
                         users: (conn * 750..conn * 750 + 750)
                             .map(|i| format!("u{i}"))
                             .collect(),
-                        own_devices: false,
+                        own_device: None,
+                        own_snapshot_inflight: false,
                         generation: 0,
                     },
                 );

@@ -23,6 +23,7 @@ import {
   receivedNoticeTime,
   visibleNoticeContent,
 } from '$lib/utils/chat/visibleNotices';
+import { isRedrawableNoticeEvent } from '$lib/utils/chat/restoredAuthorship';
 import { editSupersedes } from '$lib/utils/chat/editPrecedence';
 import { clearMessageControlRefusals } from '$lib/utils/chat/controlRefusals.svelte';
 import { markQuoteParentDeleted } from '$lib/utils/chat/deletedQuoteParents.svelte';
@@ -1006,7 +1007,9 @@ export async function handleSystemEvent(
       ...dated,
       // THE FRAME'S OWN SIGNATURE STAYS WITH ITS ROW: a bundle relays it, and a device restoring the
       // notice verifies the signed event and redraws the sentence itself (`vetRestoredNotice`).
-      ...(authorship ? { authorship } : {}),
+      // Only a notice the frame itself can vouch for: drawn by an event the device can redraw, under
+      // the frame's own id. A card or a derived id carries none (it could only ever read as forged).
+      ...(authorship && id === messageId && isRedrawableNoticeEvent(event) ? { authorship } : {}),
     });
   };
 
@@ -2552,11 +2555,6 @@ export async function handleSystemEvent(
         if (vettedBundle.unverified > 0) {
           log(
             `[AUTHORSHIP] ${vettedBundle.unverified} restored message(s) in ${convoKey.slice(0, 8)}… relayed by ${senderNorm.slice(0, 8)} carry no author proof - kept, marked unverified`
-          );
-        }
-        if (vettedBundle.noticesAsRelayed > 0) {
-          log(
-            `[AUTHORSHIP] ${vettedBundle.noticesAsRelayed} restored notice(s) in ${convoKey.slice(0, 8)}… relayed by ${senderNorm.slice(0, 8)} carry no author proof - kept as relayed, not marked (a notice is no one's message)`
           );
         }
 

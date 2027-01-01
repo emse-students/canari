@@ -16,7 +16,8 @@
 // Output: one line per cause with its count and how many distinct conversations (8-character ids)
 // it sealed, then a total. No conversation is named beyond its 8 characters, as the lines do.
 
-import { readFileSync } from 'node:fs';
+import { createReadStream } from 'node:fs';
+import { createInterface } from 'node:readline';
 
 /** The causes a seal line names, in the order they are tried. The last one catches a new wording. */
 export const CAUSES = [
@@ -67,25 +68,47 @@ export function causeOf(why) {
   return CAUSES.find((c) => c.test(why))?.cause ?? 'other';
 }
 
+/** The running tally of seal lines by cause: fed one line at a time, so no log is ever held whole. */
+export function newTally() {
+  return { total: 0, byCause: new Map() };
+}
+
 /**
- * Counts every seal line of `text` by cause.
+ * Adds one log line to `tally` when it records a seal.
+ * @param {{ total: number, byCause: Map<string, { count: number, conversations: Set<string> }> }} tally
+ * @param {string} line
+ */
+export function tallyLine(tally, line) {
+  if (!line.includes('[HISTORY_WITHHELD]') || !line.includes('sealed')) return;
+  const seal = parseSeal(line);
+  if (!seal) return;
+  tally.total += 1;
+  const entry = tally.byCause.get(seal.cause) ?? { count: 0, conversations: new Set() };
+  entry.count += 1;
+  entry.conversations.add(seal.conversation);
+  tally.byCause.set(seal.cause, entry);
+}
+
+/**
+ * Counts every seal line of `text` by cause (a small text; a log is streamed, see {@link countStream}).
  * @param {string} text
- * @returns {{ total: number, byCause: Map<string, { count: number, conversations: Set<string> }> }}
  */
 export function countSeals(text) {
-  const byCause = new Map();
-  let total = 0;
-  for (const line of text.split(/\r?\n/)) {
-    if (!line.includes('[HISTORY_WITHHELD]') || !line.includes('sealed')) continue;
-    const seal = parseSeal(line);
-    if (!seal) continue;
-    total += 1;
-    const entry = byCause.get(seal.cause) ?? { count: 0, conversations: new Set() };
-    entry.count += 1;
-    entry.conversations.add(seal.conversation);
-    byCause.set(seal.cause, entry);
-  }
-  return { total, byCause };
+  const tally = newTally();
+  for (const line of text.split(/\r?\n/)) tallyLine(tally, line);
+  return tally;
+}
+
+/**
+ * Counts the seal lines of a readable stream, line by line - a week of container logs is never read
+ * whole into memory.
+ * @param {import('node:stream').Readable} input
+ * @param {ReturnType<typeof newTally>} [tally]
+ */
+export async function countStream(input, tally = newTally()) {
+  const lines = createInterface({ input, crlfDelay: Infinity });
+  for await (const line of lines) tallyLine(tally, line);
+  return tally;
 }
 
 /** The report, one line per cause, sorted by count then name. */
@@ -103,9 +126,11 @@ export function formatReport({ total, byCause }) {
 if (import.meta.main) {
   const files = process.argv.slice(2);
   console.error(`[seal-count] reading ${files.length === 0 ? 'stdin' : `${files.length} file(s)`}`);
-  const text =
-    files.length === 0
-      ? readFileSync(0, 'utf8')
-      : files.map((f) => readFileSync(f, 'utf8')).join('\n');
-  console.log(formatReport(countSeals(text)));
+  const tally = newTally();
+  if (files.length === 0) {
+    await countStream(process.stdin, tally);
+  } else {
+    for (const f of files) await countStream(createReadStream(f), tally);
+  }
+  console.log(formatReport(tally));
 }

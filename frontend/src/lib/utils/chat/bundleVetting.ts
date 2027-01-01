@@ -82,8 +82,6 @@ export interface VettedBundle<E extends BundleEntry> {
   fresh: Array<{ entry: E; verdict: Exclude<RestoredMessageVerdict, { kind: 'forged' }> }>;
   /** How many of `fresh` are MESSAGES marked unverified. */
   unverified: number;
-  /** How many of `fresh` are NOTICES kept as relayed, unmarked (`notice-as-relayed`). */
-  noticesAsRelayed: number;
   /** Held MARKED rows a copy proves: their body and time from the signed bytes, the mark cleared. */
   upgrades: Map<string, BundleUpgrade>;
   /** Per row id - fresh, upgraded, or held when asked - the entry and what it may change. */
@@ -127,7 +125,6 @@ export async function vetBundle<E extends BundleEntry>(
   const out: VettedBundle<E> = {
     fresh: [],
     unverified: 0,
-    noticesAsRelayed: 0,
     upgrades: new Map(),
     decisions: new Map(),
   };
@@ -149,7 +146,6 @@ export async function vetBundle<E extends BundleEntry>(
       continue;
     }
     if (verdict.kind === 'unverified') out.unverified += 1;
-    if (verdict.kind === 'notice-as-relayed') out.noticesAsRelayed += 1;
     freshIndex.set(entry.id, out.fresh.length);
     out.fresh.push({ entry, verdict });
   }

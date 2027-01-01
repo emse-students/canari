@@ -457,6 +457,12 @@ export function applyPresenceEdge(userId: string, online: boolean, at?: number):
 interface OwnDeviceWaiter {
   selfDeviceId: string;
   fn: () => void;
+  /**
+   * Woken by an UP EDGE only, never by a snapshot: a waiter whose owner already acted on the devices
+   * the last snapshot showed (it re-asked and the roster still said offline) would otherwise be woken
+   * again by every resync snapshot, for ever. One wake per up-edge generation is what terminates it.
+   */
+  edgeOnly: boolean;
 }
 const ownDeviceWaiters = new Set<OwnDeviceWaiter>();
 
@@ -481,9 +487,16 @@ async function sendOwnWatch(): Promise<void> {
  *
  * NO POLL: with no push socket nothing is sent, the waiter is kept and the watch goes out when a
  * socket attaches; if none ever does, the row waits for the next start, as before.
+ *
+ * `edgeOnly` (a re-park after a wake that changed nothing) ignores snapshots: only a NEW up edge
+ * wakes it, so wake, re-ask, re-park is bounded by the devices' own comings and goings.
  */
-export function whenOwnDeviceComesOnline(selfDeviceId: string, fn: () => void): () => void {
-  const waiter: OwnDeviceWaiter = { selfDeviceId, fn };
+export function whenOwnDeviceComesOnline(
+  selfDeviceId: string,
+  fn: () => void,
+  opts: { edgeOnly?: boolean } = {}
+): () => void {
+  const waiter: OwnDeviceWaiter = { selfDeviceId, fn, edgeOnly: opts.edgeOnly === true };
   ownDeviceWaiters.add(waiter);
   if (pushPort) {
     Log.d('presence', 'waiting for our other device over the push socket');
@@ -499,10 +512,11 @@ export function whenOwnDeviceComesOnline(selfDeviceId: string, fn: () => void): 
   };
 }
 
-/** Fires every waiter whose own device is not the one named, once each. */
+/** Fires every waiter whose own device is not the one named, once each (`null`: a snapshot). */
 function fireOwnDeviceWaiters(deviceId: string | null): void {
   for (const waiter of Array.from(ownDeviceWaiters)) {
     if (deviceId !== null && deviceId === waiter.selfDeviceId) continue;
+    if (deviceId === null && waiter.edgeOnly) continue;
     ownDeviceWaiters.delete(waiter);
     try {
       waiter.fn();

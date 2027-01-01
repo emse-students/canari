@@ -794,9 +794,37 @@ export class AppController implements OnModuleInit, OnModuleDestroy {
     // device already knows which it is: its ask says so (`furtherDeviceAskedAt`). Counted apart, so
     // what remains can be read as defects again. A KICKED seat is never counted apart: a kick
     // promised a re-add, and whatever the device asked since, the Add that threw is a defect.
-    const furtherDevicesAwaiting = notAwaitingAnswer.filter(
+    // THE ASK IS THE DEVICE'S WORD, so it is not trusted alone: a further device is one of a member
+    // that holds ANOTHER ACTIVE seat in the same group, which the server knows. A seat that asked as
+    // a further device with no active sibling on record stays in the report as a defect.
+    const askers = notAwaitingAnswer.filter(
       (p) => p.kickedAt === null && p.furtherDeviceAskedAt !== null
     );
+    const siblings = askers.length
+      ? await this.deviceGroupRepo.find({
+          where: askers.map((p) => ({
+            userId: p.userId,
+            groupId: p.groupId,
+            status: 'active' as const,
+          })),
+          select: { userId: true, groupId: true, deviceId: true, status: true },
+        })
+      : [];
+    const furtherDevicesAwaiting = askers.filter((p) =>
+      siblings.some(
+        (o) =>
+          o.status === 'active' &&
+          o.userId === p.userId &&
+          o.groupId === p.groupId &&
+          o.deviceId !== p.deviceId
+      )
+    );
+    if (askers.length !== furtherDevicesAwaiting.length) {
+      this.logger.warn(
+        `[CRON] reportStrandedDeviceMemberships: ${askers.length - furtherDevicesAwaiting.length} seat(s) asked as a further device ` +
+          'but the member has no other ACTIVE seat in the group - left in the report as stranded'
+      );
+    }
     const stranded = notAwaitingAnswer.filter((p) => !furtherDevicesAwaiting.includes(p));
     this.logger.debug(
       `[CRON] reportStrandedDeviceMemberships: ${furtherDevicesAwaiting.length} further device seat(s) ` +

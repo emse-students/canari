@@ -64,10 +64,15 @@ vi.mock('$lib/services/ChannelService', () => ({
  */
 let presenceWaiters: { userIds: string[]; fn: (userIds: string[]) => void; cancelled: boolean }[];
 /** The waiters for our own other device, woken by calling `fn` as the presence store does. */
-let ownDeviceWaiters: { selfDeviceId: string; fn: () => void; cancelled: boolean }[];
+let ownDeviceWaiters: {
+  selfDeviceId: string;
+  fn: () => void;
+  cancelled: boolean;
+  edgeOnly: boolean;
+}[];
 vi.mock('$lib/stores/presenceStore', () => ({
-  whenOwnDeviceComesOnline(selfDeviceId: string, fn: () => void) {
-    const waiter = { selfDeviceId, fn, cancelled: false };
+  whenOwnDeviceComesOnline(selfDeviceId: string, fn: () => void, opts?: { edgeOnly?: boolean }) {
+    const waiter = { selfDeviceId, fn, cancelled: false, edgeOnly: opts?.edgeOnly === true };
     ownDeviceWaiters.push(waiter);
     return () => {
       waiter.cancelled = true;
@@ -325,6 +330,29 @@ describe('noteMissingSeed', () => {
       const request = decodeAppMessage(sendMessage.mock.calls[0][1])?.graineRequest;
       expect(request?.answererUserId).toBe('alice');
       expect(request?.sessionIds).toEqual(['sess-1']);
+    });
+
+    it('re-parks for a NEW up edge only when the roster still says offline after a wake', async () => {
+      ownDevices = sibling;
+      treeLeaves = ['alice:device-1', 'alice:device-2'];
+      // The push says the sibling is up, but the roster read still shows it offline (a stale list).
+      const stale = [{ userId: 'alice', online: true, onlineDevices: ['device-1'] }];
+      listMembers.mockResolvedValue(stale);
+      listWorkspaceMembers.mockResolvedValue(stale);
+      noteMissingSeed('chan-1', 'sess-1', 'alice', SENT_AT);
+      await settle();
+      const [first] = ownDeviceWaiters.filter((w) => !w.cancelled);
+      expect(first.edgeOnly).toBe(false);
+
+      first.fn();
+      await settle();
+
+      // Nothing was sent (still offline on the roster) and the session is parked AGAIN - but this
+      // time it ignores snapshots, so a resync cannot wake it in a loop.
+      expect(sendMessage).not.toHaveBeenCalled();
+      const live = ownDeviceWaiters.filter((w) => !w.cancelled && w !== first);
+      expect(live).toHaveLength(1);
+      expect(live[0].edgeOnly).toBe(true);
     });
   });
 

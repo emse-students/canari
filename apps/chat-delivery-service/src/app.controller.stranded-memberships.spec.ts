@@ -175,11 +175,26 @@ describe('AppController - reportStrandedDeviceMemberships', () => {
     expect(line).toContain('no Welcome ever queued');
   });
 
+  /** The pending query answers `rows`; the sibling query (`status: 'active'`) answers `active`. */
+  const answerWith = (rows: unknown[], active: unknown[] = []) =>
+    deviceGroupRepo.find.mockImplementation((opts: { where: unknown }) =>
+      Promise.resolve(Array.isArray(opts.where) ? active : rows)
+    );
+  const activeSeat = (deviceId: string, groupId: string) => ({
+    userId: 'u1',
+    deviceId,
+    groupId,
+    status: 'active' as const,
+  });
+
   it('counts a further device that asked apart, and names only the seats no ask explains', async () => {
-    deviceGroupRepo.find.mockResolvedValue([
-      pending('further-waiting', 'g1', new Date(), null, new Date()),
-      pending('tauri-stranded', 'g2', new Date()),
-    ]);
+    answerWith(
+      [
+        pending('further-waiting', 'g1', new Date(), null, new Date()),
+        pending('tauri-stranded', 'g2', new Date()),
+      ],
+      [activeSeat('sibling-phone', 'g1')]
+    );
     welcomeBuilder.getRawMany.mockResolvedValue([]);
 
     await run();
@@ -192,6 +207,20 @@ describe('AppController - reportStrandedDeviceMemberships', () => {
     const line = warn.mock.calls[0][0] as string;
     expect(line).toContain('tauri-stranded@g2');
     expect(line).not.toContain('further-waiting');
+  });
+
+  it('does not trust the ask alone: no other ACTIVE seat of the member in the group leaves it stranded', async () => {
+    // Asked as a further device, but the member has no active seat here (the ask is the device's word).
+    answerWith([pending('liar', 'g1', new Date(), null, new Date())], [activeSeat('liar', 'g1')]);
+    welcomeBuilder.getRawMany.mockResolvedValue([]);
+
+    await run();
+
+    expect(log).toHaveBeenCalledWith(
+      expect.stringContaining("0 further device(s) awaiting a member's device")
+    );
+    expect(log).toHaveBeenCalledWith(expect.stringContaining('1 never added'));
+    expect(warn.mock.calls.some((c) => String(c[0]).includes('liar@g1'))).toBe(true);
   });
 
   it('never counts a KICKED seat apart, whatever it asked since: the Add that threw is a defect', async () => {

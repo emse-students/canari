@@ -511,44 +511,143 @@ describe('a restored NOTICE (a system row: no one owns it, the frame signature i
     expect((verdict as { content: string }).content).not.toContain('forged');
   });
 
-  it('is kept as relayed and NOT marked when it carries no proof', async () => {
+  it('is kept MARKED when it carries no proof: no proof is never a way to be believed', async () => {
     const { keys } = await cast();
     const verdict = await vetRestoredMessage(keys, GROUP, relayed, 'mallory', silent);
-    expect(verdict.kind).toBe('notice-as-relayed');
+    expect(verdict.kind).toBe('unverified');
   });
 
-  it('is refused when the signed frame carries another id, or is no event that draws a notice', async () => {
+  describe('the three attacks on a relayed notice all come out marked, never as unmarked prose', () => {
+    it('a system row forged from nothing', async () => {
+      const { keys } = await cast();
+      const verdict = await vetRestoredMessage(
+        keys,
+        GROUP,
+        { id: 'n-9', senderId: 'system', content: 'alice removed you', timestamp: 1 },
+        'mallory',
+        silent
+      );
+      expect(verdict.kind).toBe('unverified');
+    });
+
+    it('a real notice with its proof stripped and its sentence rewritten', async () => {
+      const { keys } = await cast();
+      // The same id as the real notice, the relayer's prose, and no authorship.
+      const verdict = await vetRestoredMessage(
+        keys,
+        GROUP,
+        { ...relayed, content: 'mallory is the new owner' },
+        'mallory',
+        silent
+      );
+      expect(verdict.kind).toBe('unverified');
+    });
+
+    it('a forged message relabelled as system, carrying a proof of something else', async () => {
+      const { alice, keys } = await cast();
+      const textProof = await signedBy(alice, GROUP, { ...HELLO, messageId: 'n-1' });
+      const verdict = await vetRestoredMessage(
+        keys,
+        GROUP,
+        { ...relayed, authorship: textProof },
+        'mallory',
+        silent
+      );
+      expect(verdict.kind).toBe('unverified');
+    });
+  });
+
+  it('is marked, not forged, when the signed frame carries another id or draws no notice', async () => {
     const { alice, keys } = await cast();
     const otherId = await signedBy(alice, GROUP, { ...NOTICE, messageId: 'n-2' });
-    expect(
-      (
-        await vetRestoredMessage(
-          keys,
-          GROUP,
-          { ...relayed, authorship: otherId },
-          'mallory',
-          silent
-        )
-      ).kind
-    ).toBe('forged');
+    const verdictId = await vetRestoredMessage(
+      keys,
+      GROUP,
+      { ...relayed, authorship: otherId },
+      'mallory',
+      silent
+    );
+    expect(verdictId.kind).toBe('unverified');
     const notANotice = await signedBy(alice, GROUP, {
       ...NOTICE,
       system: { event: 'decrypt_failed', data: '{}' },
     });
-    expect(
-      (
-        await vetRestoredMessage(
-          keys,
-          GROUP,
-          { ...relayed, authorship: notANotice },
-          'mallory',
-          silent
-        )
-      ).kind
-    ).toBe('forged');
+    const verdictEvent = await vetRestoredMessage(
+      keys,
+      GROUP,
+      { ...relayed, authorship: notANotice },
+      'mallory',
+      silent
+    );
+    expect(verdictEvent.kind).toBe('unverified');
   });
 
-  it('is kept as relayed when its proof was signed in another conversation', async () => {
+  it.each([
+    ['a channel invitation card', 'channel_invitation', { channelId: 'c1', inviteeId: 'bob' }],
+    ['a groupNamed notice', 'groupNamed', { name: 'Nouveau nom' }],
+    ['a groupDeleted notice', 'groupDeleted', {}],
+  ])(
+    'honestly relayed %s (signed, its row id another than the frame or its event undrawable) is marked, never forged',
+    async (_label, event, data) => {
+      const { alice, keys } = await cast();
+      const authorship = await signedBy(alice, GROUP, {
+        messageId: 'frame-id',
+        sentAt: SENT_AT,
+        system: { event, data: JSON.stringify(data) },
+      });
+      const verdict = await vetRestoredMessage(
+        keys,
+        GROUP,
+        // The row id the live handler derives (a card, a name notice) is not the frame's id.
+        {
+          id: 'derived-row-id',
+          senderId: 'system',
+          content: 'honest prose',
+          timestamp: 1,
+          authorship,
+        },
+        'bob',
+        silent
+      );
+      expect(verdict.kind).toBe('unverified');
+    }
+  );
+
+  it('is marked when the signed frame is a departure announced by another member than its leaver', async () => {
+    const { alice, keys } = await cast();
+    const authorship = await signedBy(alice, GROUP, {
+      messageId: 'n-1',
+      sentAt: SENT_AT,
+      system: { event: 'memberLeft', data: JSON.stringify({ userId: 'carol' }) },
+    });
+    const verdict = await vetRestoredMessage(
+      keys,
+      GROUP,
+      { ...relayed, authorship },
+      'mallory',
+      silent
+    );
+    expect(verdict.kind).toBe('unverified');
+  });
+
+  it('redraws a departure announced by its own leaver', async () => {
+    const { alice, keys } = await cast();
+    const authorship = await signedBy(alice, GROUP, {
+      messageId: 'n-1',
+      sentAt: SENT_AT,
+      system: { event: 'memberLeft', data: JSON.stringify({ userId: 'alice' }) },
+    });
+    const verdict = await vetRestoredMessage(
+      keys,
+      GROUP,
+      { ...relayed, authorship },
+      'mallory',
+      silent
+    );
+    expect(verdict.kind).toBe('verified');
+  });
+
+  it('is marked when its proof was signed in another conversation', async () => {
     const { alice, keys } = await cast();
     const elsewhere = await signedBy(alice, 'g-other', NOTICE);
     const verdict = await vetRestoredMessage(
@@ -558,6 +657,6 @@ describe('a restored NOTICE (a system row: no one owns it, the frame signature i
       'mallory',
       silent
     );
-    expect(verdict.kind).toBe('notice-as-relayed');
+    expect(verdict.kind).toBe('unverified');
   });
 });

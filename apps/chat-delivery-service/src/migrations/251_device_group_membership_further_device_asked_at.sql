@@ -10,5 +10,9 @@
 -- NULL on every existing row and on any seat that never sent such an ask: those stay in the report.
 -- Cleared by every writer that moves the seat past the wait (promotion, admission, demotion), as
 -- `skippedReason` is.
+-- The table is read by every membership check: give up rather than queue behind a long transaction
+-- (an ALTER takes ACCESS EXCLUSIVE), and fail the deploy loudly. Safe to re-run.
+SET lock_timeout = '5s';
+
 ALTER TABLE dm_device_group_memberships
   ADD COLUMN IF NOT EXISTS "furtherDeviceAskedAt" timestamptz;

@@ -107,8 +107,8 @@ Owed:
 ### P3 - what the 1.4.1 dev campaign left unexplained or noisy
 
 - **Restored notices** are built (2027-01-01, [history-reconciliation](../protocols/history-reconciliation.md)): the
-  frame's proof is kept on the row, verified and the sentence redrawn locally, no unverified mark on system rows.
-  Left: the ACTING device's own notice row carries no proof (`sendFrameFromThisTab` returns none), so only a
+  frame's proof is kept on a redrawable notice, verified and the sentence redrawn locally; an unprovable notice is
+  kept MARKED unverified, never shown as unmarked relayed prose (deep review). Left: the ACTING device's own notice row carries no proof (`sendFrameFromThisTab` returns none), so only a
   member's copy proves it.
 - **The rig's own probe lines** (JOIN_*, WELCOME_REQ, DISCOVERY, 409/400/403 probes, DEVICE_KEY, refresh
   lines of a minted device) are not declared as expected by the ADM and DEV rows: one harness allowlist PR.

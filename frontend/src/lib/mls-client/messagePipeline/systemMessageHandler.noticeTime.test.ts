@@ -284,3 +284,47 @@ describe("a notice keeps its frame's author proof, so a restoring device can ver
     expect(unsigned.addMessageToChat.mock.calls[0][3]).not.toHaveProperty('authorship');
   });
 });
+
+describe('the proof stays ONLY on a notice the frame itself can vouch for', () => {
+  const proof = { body: 'Ym9keQ==', proof: 'cHJvb2Y=', group: 'g1' };
+
+  /** Feeds one honestly relayed frame of `event` carrying its proof, and returns what was written. */
+  async function write(event: string, data: Record<string, unknown>, senderNorm: string) {
+    const phone = phoneConversation('me');
+    await handleSystemEvent(event, data, {
+      ...phone.ctx,
+      senderNorm,
+      messageId: 'frame-id',
+      sentAt: T0,
+      deliveryMeta: { queuedCreatedAt: T0 + ACCEPT_LAG_MS },
+      authorship: proof,
+    } as never);
+    return phone.addMessageToChat.mock.calls.map((call) => call[3]);
+  }
+
+  it('keeps it on a redrawable notice written under the frame id', async () => {
+    const [options] = await write('memberAdded', { newUsers: ['a'] }, 'owner');
+    expect(options).toMatchObject({ messageId: 'frame-id', authorship: proof });
+  });
+
+  it('drops it from a channel invitation card, whose row id is derived, not the frame id', async () => {
+    const [options] = await write(
+      'channel_invitation',
+      { channelId: 'chan-1', channelName: 'Salon', inviteeId: 'me' },
+      'owner'
+    );
+    expect(options).toBeDefined();
+    expect(options).not.toHaveProperty('authorship');
+  });
+
+  it('drops it from a groupNamed notice, an event a restoring device cannot redraw', async () => {
+    const options = await write('groupNamed', { name: 'Nouveau nom' }, 'owner');
+    for (const written of options) expect(written).not.toHaveProperty('authorship');
+  });
+
+  it('drops it from a groupDeleted notice, an event a restoring device cannot redraw', async () => {
+    const options = await write('groupDeleted', {}, 'owner');
+    expect(options.length).toBeGreaterThan(0);
+    for (const written of options) expect(written).not.toHaveProperty('authorship');
+  });
+});
