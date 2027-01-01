@@ -28,3 +28,15 @@ describe('createLoadGenerations - the latest load started is the only one that a
     expect(gens.isLatest('salon-2', a)).toBe(false);
   });
 });
+
+describe('latestOf', () => {
+  it('moves when a load of that key starts, and only then', () => {
+    const generations = createLoadGenerations();
+    expect(generations.latestOf('a')).toBeUndefined();
+    const first = generations.begin('a');
+    generations.begin('b');
+    expect(generations.latestOf('a')).toBe(first);
+    const second = generations.begin('a');
+    expect(generations.latestOf('a')).toBe(second);
+  });
+});

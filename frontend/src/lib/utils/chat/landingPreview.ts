@@ -19,12 +19,12 @@
  * The caller owns the rest: the preview is discarded if the login fails, and the revocation wipe
  * waits for it before erasing (`loginImpl`).
  *
- * A community salon has no preview: the store holds only a copy of its last page (F4), drawn when
- * the salon is opened in a session, and a landing before the session is not that.
+ * A community salon is not read here: its row comes from the community list and its stored copy of
+ * the last page (F4) is drawn by `previewLandingTarget`, which records the rows as unconfirmed so
+ * the server page can withdraw them.
  */
 import type { IStorage } from '$lib/db';
 import type { ChatMessage, Conversation } from '$lib/types';
-import { isChannelConversationId } from './channelCrypto';
 import { INITIAL_MESSAGES_PAGE, restoredConversationRow } from './conversations';
 import { mapStoredMessagesToChatMessages } from './history';
 
@@ -35,8 +35,8 @@ export interface LandingPreview {
   messageCount: number;
 }
 
-/** Why the store gave nothing - each one is a line in the log, none of them is an error. */
-export type LandingPreviewSkip = 'channel' | 'not-stored';
+/** Why this read gave nothing - each one is a line in the log, none of them is an error. */
+export type LandingPreviewSkip = 'not-stored';
 
 /**
  * Reads the landing target's row and newest stored page from the local store.
@@ -50,7 +50,6 @@ export async function readLandingPreview(input: {
   userId: string;
   targetId: string;
 }): Promise<LandingPreview | LandingPreviewSkip> {
-  if (isChannelConversationId(input.targetId)) return 'channel';
   const meta = await input.storage.getConversation(input.targetId);
   if (!meta) return 'not-stored';
   const stored = await input.storage.getMessagesPage(
