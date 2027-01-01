@@ -178,6 +178,35 @@ function actorLabel(who: GameActor): string {
     : `guest=${who.guestPlayerId.slice(0, 8)}`;
 }
 
+/**
+ * The advisory key of a game's ANSWER FENCE: one text per game, hashed to 64 bits by Postgres. A
+ * collision between two games would only make them share a fence (slower, never wrong).
+ */
+function fenceKey(gameId: string): string {
+  return `canaquiz-answers:${gameId}`;
+}
+
+/**
+ * A player's answer enters the fence SHARED, to the end of its transaction. Why a fence and not a
+ * `FOR SHARE` on the game row (load runs of 2026-12-31 and 2027-01-01): a hundred answers
+ * share-locking one row build a MultiXact and queue on its SLRU, while shared advisory locks are
+ * plain lock-manager counters. PROOF that no answer is lost or late: a closer
+ * ({@link lockAnswersExclusive}) conflicts with every shared holder, and a transaction's advisory
+ * lock is released only at its COMMIT. So (a) an answer that took the fence first COMMITS before the
+ * closer gets it, and the closer then counts it; (b) an answer that comes second waits for the
+ * closer's commit, and its PLAIN read of the game (a new READ COMMITTED statement) sees the closed
+ * question and refuses. There is no third case and nothing is healed afterwards. Lock order is
+ * always fence, then game row, then player rows, so it cannot deadlock.
+ */
+export async function lockAnswersShared(m: EntityManager, gameId: string): Promise<void> {
+  await m.query('SELECT pg_advisory_xact_lock_shared(hashtextextended($1, 0))', [fenceKey(gameId)]);
+}
+
+/** A closer (timeout, host action) takes the fence EXCLUSIVE before it locks the game row. */
+export async function lockAnswersExclusive(m: EntityManager, gameId: string): Promise<void> {
+  await m.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [fenceKey(gameId)]);
+}
+
 /** The player row an actor is in a game, or null. */
 function playerOf(m: EntityManager, gameId: string, who: GameActor): Promise<QuizPlayer | null> {
   return m.getRepository(QuizPlayer).findOne({
@@ -799,10 +828,12 @@ export class CanaquizGameService {
     this.logger.debug(`[CANAQUIZ] answer game=${gameId.slice(0, 8)} by ${actorLabel(who)}`);
     await this.settle(gameId);
     const outcome = await this.dataSource.transaction(async (m) => {
-      const game = await m.getRepository(QuizGame).findOne({
-        where: { id: gameId },
-        lock: { mode: 'pessimistic_read' },
-      });
+      // THE FENCE, not a row lock: a shared advisory lock on the game, held to COMMIT. A closer
+      // (`settle`, a host action) takes the exclusive one first, so it waits for every answer in
+      // flight, and an answer that arrives after it waits for the closer's COMMIT. The game is then
+      // read PLAIN (a new statement, so it sees that commit): see `lockAnswersShared`.
+      await lockAnswersShared(m, gameId);
+      const game = await m.getRepository(QuizGame).findOne({ where: { id: gameId } });
       const player = game ? await playerOf(m, gameId, who) : null;
       if (!game || !player || player.removedAt) {
         this.logger.log(
@@ -893,7 +924,7 @@ export class CanaquizGameService {
   /**
    * A player's contribution to a brainstorm: their ideas (collect step, ONE send, up to 5) or their
    * votes (vote step, ONE send, up to 3 groups). Idempotent like every answer: a second send of the
-   * same step changes nothing. Runs inside `answer`'s transaction, under the game's read lock, so a
+   * same step changes nothing. Runs inside `answer`'s transaction, under the game's shared answer fence, so a
    * step cannot close between the check and the insert.
    */
   private async answerBrainstorm(
@@ -915,7 +946,7 @@ export class CanaquizGameService {
     if (game.phase === 'vote') {
       const groupIds = judgeVotes(raw);
       if (!groupIds) throw invalid('votes do not fit');
-      // Serialise this player's votes on THEIR row: answer() holds only a shared game lock, so two
+      // Serialise this player's votes on THEIR row: answer() holds only the shared answer fence, so two
       // concurrent sends of disjoint groups would both pass the read below and exceed 3 votes. The
       // row lock makes the second wait, then see the first's votes and be a duplicate.
       await m.query(`SELECT 1 FROM quiz_players WHERE "id" = $1 FOR UPDATE`, [player.id]);
@@ -1282,6 +1313,7 @@ export class CanaquizGameService {
     this.logger.debug(`[CANAQUIZ] settle: question of game ${gameId.slice(0, 8)} is over, locking`);
     const events: CanaquizGameEvent[] = [];
     await this.dataSource.transaction(async (m) => {
+      await lockAnswersExclusive(m, gameId);
       const game = await m
         .getRepository(QuizGame)
         .findOne({ where: { id: gameId }, lock: { mode: 'pessimistic_write' } });
@@ -1330,6 +1362,7 @@ export class CanaquizGameService {
     await this.settle(gameId);
     const events: CanaquizGameEvent[] = [];
     await this.dataSource.transaction(async (m) => {
+      await lockAnswersExclusive(m, gameId);
       const game = await m
         .getRepository(QuizGame)
         .findOne({ where: { id: gameId }, lock: { mode: 'pessimistic_write' } });
@@ -1387,7 +1420,7 @@ export class CanaquizGameService {
   /**
    * Closes the open question: a scored one adds each answer's points to its player and moves the
    * STREAK (a correct answer extends it, a wrong or missing one resets it); a poll changes neither.
-   * Runs under the game's write lock, so the answers it counts are the answers there will ever be.
+   * Runs under the game's exclusive answer fence, so the answers it counts are the answers there will ever be.
    */
   private async closeQuestion(
     m: EntityManager,
