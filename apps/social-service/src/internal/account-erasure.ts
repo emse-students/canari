@@ -74,13 +74,6 @@ export const ACCOUNT_ERASURE_COVERAGE: Record<string, ErasureDisposition> = {
   'post_told.recipientId': { action: 'delete' },
   'user_follow_notices.followedUserId': { action: 'delete' },
   'association_follows.followerUserId': { action: 'delete' },
-  // The old per-association mute (migration 080): read, written and erased by NO code since stage one of
-  // its drop (a statement naming it would fail on the image after the held drop). The rows of an account
-  // erased in between stay until that drop destroys the table; they name an association and an id, no content.
-  'association_push_mutes.userId': {
-    action: 'kept',
-    reason: 'legacy mute table nothing reads or writes; the held drop destroys every row',
-  },
   // The reader's bells (migration 142), and every reader's bell ON this person: the second names
   // the erased account as a `user` target, and would otherwise outlive it.
   'account_bells.userId': { action: 'delete' },

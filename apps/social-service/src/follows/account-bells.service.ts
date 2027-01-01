@@ -99,8 +99,7 @@ export interface ReducedBell {
  * The per-account bell. Own rows only: every method takes the CALLER's id from the gateway header and
  * never a user id from the body; no method answers another reader's level.
  *
- * The old association push-mute routes are gone (2026-12-23) and nothing here names the legacy
- * `association_push_mutes` table any more: it waits, unread, for its held drop.
+ * The old association push-mute routes are gone (2026-12-23) and so is their table (migration 272).
  */
 @Injectable()
 export class AccountBellsService {

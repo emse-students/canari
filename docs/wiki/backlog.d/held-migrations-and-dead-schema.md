@@ -1,4 +1,4 @@
-## P3 - Held migrations: baselines, notepad columns, tier keys, the last dead column and the push-mute drop (stage two)
+## P3 - Held migrations: baselines, notepad columns, tier keys and the last dead column
 
 target: 1.12.6
 
@@ -71,7 +71,7 @@ refusal everywhere, with its test and a mutation proof like the other states.
 ### Built 2026-12-29 - two held migrations, awaiting their approval lines
 
 The group-member entity no longer maps
-`dm_group_members.role` (asserted by `members.controller.grid.spec.ts`); its drop waits for the next section. `migration-drop-column.test.mjs`
+`dm_group_members.role` (asserted by `members.controller.grid.spec.ts`); its drop is chat-delivery `250`, built 2026-12-31 (below). `migration-drop-column.test.mjs`
 accepts an INERT mapping as unmapped only when `select`, `insert` and `update` are all false AND no `default`,
 `generated`, `asExpression` or date/version decorator is present (those still land in `INSERT ... RETURNING`). Chat-delivery `247` drops the redundant
 `queued_message ("recipientId", "deviceId")` index (a prefix of `IDX_queued_message_pull_keyset`, guarded: it refuses when
@@ -79,21 +79,6 @@ the keyset index is missing or invalid); social `264` drops `associations."categ
 `association_logo_url_rewrites` (the categories route went on 2026-12-23, `prod-released` maps neither). Each header
 carries its COUNT BEFORE, its rollback floor and rollback note; each has an integration spec run by the CI job of its service.
 The baselines needed no regeneration: they equal the chain with the new files on top (`baseline.test.mjs`).
-
-### P3 - drop `dm_group_members.role` and `dm_group_members_role_enum`: a held chat-delivery migration, the release AFTER the one that ships the unmapping
-
-Unmapped in `1.12.5` (the entity names no `role`). v1.12.4 mapped it with `select/insert/update: false` but ALSO `default: 'member'`,
-and TypeORM returns every defaulted column from an insert (`INSERT ... RETURNING "id","awaitingAdmission","role"`), so a drop in
-the same release breaks every group-member insert of the old image during the rolling switch and of any rollback to `v1.12.4`.
-**Rollback floor = the first release without the mapping** (`1.12.5`): the drop is built once `prod-released` is a stable carrying
-the unmapping. Nothing reads the column (every row holds `member`; owner, 2026-11-15: all members of an encrypted group are equal).
-
-**Buildable once `prod-released` carries `1.12.5` (stable of 2027-01-01).** **Left:** a chat-delivery migration `NNN_drop_dm_group_members_role.sql`: `-- canari:hold-for-owner`, `SET lock_timeout = '5s'`,
-`ALTER TABLE dm_group_members DROP COLUMN IF EXISTS role` then `DROP TYPE IF EXISTS dm_group_members_role_enum` (no CASCADE), a header
-with the COUNT BEFORE (`SELECT role, count(*) FROM dm_group_members GROUP BY role`), the rollback floor and note
-(`CREATE TYPE ... AS ENUM ('admin','member')`, `ADD COLUMN IF NOT EXISTS role ... NOT NULL DEFAULT 'member'`), an integration spec, an entry in
-`migrations.lock-timeout.spec.ts`, `bun infrastructure/local/migration-class.mjs --write`, the `p2-deploy-refuses-a-tag-older-than-the-rollback-floor`
-list, and this section deleted. `target: 1.12.6` (the same stable cycle as the push-mute drop).
 
 ### P3 - drop `lydia_enrolled_businesses."enrolledAt"`, the one dead object left (the owner's verdict)
 
@@ -128,16 +113,17 @@ advisory-lock path still works, a replay is a no-op) and `ProductsService.guardT
 the driver's refusal as the existing typed `TIER_VARIANT_EXISTS` / `TIER_BASE_EXISTS`
 ([cotisations](../cotisations-tiers.md)). It is deleted from this entry when it ships.
 
-### P3 - drop `association_push_mutes` and `canari_push_mute_to_bell()`: stage two, in the release AFTER the stage-one stable
 
-**Stage one is BUILT (2026-12-29):** no code names the table (`AccountBellsService.setLevel`, a new follow's reset, the
-account erasure and the export no longer do; the coverage spec classifies the column `kept`). An image that still names it
-would fail every bell write once the table is gone, which is why the drop is NOT in the same release
-([legacy-compatibility](../legacy-compatibility.md)). Rows of an account erased between stage one and the drop stay until the
-drop destroys the table (an association id and an account id, no content).
+### Built 2026-12-31 - the two drops that waited for `prod-released` to carry `1.12.5` (held, awaiting their approval lines)
 
-**Buildable once `prod-released` carries `1.12.5` (stable of 2027-01-01).** **Left:** a social migration `NNN_drop_association_push_mutes.sql`, built once `prod-released` is a stable carrying stage
-one: `-- canari:hold-for-owner`, `SET lock_timeout`, `DROP TRIGGER`/`DROP FUNCTION IF EXISTS canari_push_mute_to_bell()`
-BEFORE `DROP TABLE IF EXISTS association_push_mutes` (dropping the table removes the trigger, not its function), the
-`association_push_mutes` entries of `RAW_TABLES` and the `kept` disposition removed from the erasure coverage spec, the
-integration spec, `bun infrastructure/local/migration-class.mjs --write`, and this entry deleted.
+`prod-released` is `v1.12.5`, whose tree maps neither object (re-checked: the group-member entity has no `role`,
+and no code of the image names `association_push_mutes`). Chat-delivery `250` drops `dm_group_members.role` and
+`dm_group_members_role_enum`; social `272` drops `canari_push_mute_to_bell()` (after its trigger) and
+`association_push_mutes`, and the erasure coverage no longer lists the table, which closes the accepted
+erasure window ([register](../compliance/register-of-processing.md)). Each header carries its COUNT BEFORE,
+rollback floor (`1.12.5`) and rollback note, and each has an integration spec run by its service's CI job. Delete
+this section when both ship.
+
+Lead's read-only production proof, 2027-01-01: `association_push_mutes` holds 4 rows, all with a matching `account_bells`
+row at level `none` (0 rows without one; the mirror trigger is present), so 272 loses no choice; `dm_group_members.role`
+is `member` on 1288 rows and nothing else, so 250 loses no admin marker. Dev: 0 mute rows, 203 role rows.
