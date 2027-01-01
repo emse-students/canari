@@ -49,4 +49,10 @@ ignore = [
   # retirement step of code-analysis.yml fails when it is not reported.
   "RUSTSEC-2026-0740",
   "RUSTSEC-2026-0741",
+  # zbus (RUSTSEC-2026-0752), 2027-01-01: a deadlock can stop a D-Bus service from answering calls. The
+  # 5.x copy is upgraded to the fixed 5.19.3; what is left is the 4.x copy (zbus 4.4.0), which no 4.x
+  # release fixes, through keyring 3.6.3 only, exactly as RUSTSEC-2026-0740 above: Linux desktop, the
+  # user's own session bus, the worst case is the keystore call hanging until restart. Lifted by a keyring
+  # on zbus 5; the retirement step of code-analysis.yml fails when it is not reported.
+  "RUSTSEC-2026-0752",
 ]
