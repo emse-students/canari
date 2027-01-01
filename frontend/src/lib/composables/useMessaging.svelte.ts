@@ -4362,8 +4362,11 @@ export function useMessaging() {
     opts?: {
       files?: import('$lib/media').PendingMediaFile[];
       elsewhere?: boolean;
-      /** The text is durable (outbox or salon ledger); its delivery may still be pending. */
-      onEnqueued?: () => void;
+      /**
+       * The text is queued (outbox or salon ledger); its delivery may still be pending. `durable` is
+       * false when the salon ledger refused the write.
+       */
+      onEnqueued?: (durable: boolean) => void;
     }
   ): Promise<boolean | undefined> {
     const elsewhere = opts?.elsewhere === true;

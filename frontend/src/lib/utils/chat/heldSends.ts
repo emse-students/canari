@@ -12,16 +12,27 @@
  * EACH SEND REMEMBERS ITS CONVERSATION AND IS RELEASED INTO IT. The ordinary path sends to whatever
  * is selected when it runs, so a send replayed after the selection moved would go to the WRONG
  * conversation - and discarding it instead loses what the member wrote (principle 2: the essential
- * is never lost). `release` therefore runs EVERY hold, in order, handing each its own `target`: a tile
- * tap at `localReady` moves the selection and can never orphan a hold.
+ * is never lost). `release` therefore runs every hold, handing each its own `target`: a tile tap at
+ * `localReady` moves the selection and can never orphan a hold.
  *
- * THE RELEASE WAITS FOR ORDER, NEVER FOR DELIVERY. A hold's `run` settles once its send is durable
- * (a text: in the outbox or the salon ledger) or staged (files). Delivery may wait on a salon gate
- * that never settles offline, and the holds behind it would then live only in a detached promise.
+ * TWO LANES: TEXTS NEVER WAIT FOR A PREPARATION. Files, voice notes and shares are prepared (an
+ * upload-limit fetch with no timeout, a video re-encode) for as long as that takes, and a text held
+ * behind one would live in memory only. Texts therefore run in their own typed order up to their
+ * durable enqueue, and the preparations run in theirs, beside them. The accepted cost: A TEXT MAY
+ * LAND BEFORE A SLOWER FILE PICKED BEFORE IT (principle 2: the text is durable at once). A text
+ * released that way takes no file that is still being prepared: the file is staged afterwards, in
+ * the composer of its conversation.
  *
- * A HOLD BELONGS TO THE SESSION IT WAS TAKEN IN (`stillCurrent`), asked before each one runs: a
- * sign-out during a release drops the rest, and nothing runs under the next account.
+ * A HOLD STAYS IN THE QUEUE, AND IN THE COUNT, UNTIL IT HAS SETTLED, so nothing still in memory only
+ * is ever unseen. A release never waits for DELIVERY, which may not settle on a salon gate.
+ *
+ * A HOLD BELONGS TO THE SESSION IT WAS TAKEN IN (`stillCurrent`), asked before each one runs. After
+ * a sign-out an unstarted hold is DROPPED, not given back: a text's late draft writer refuses to
+ * write into the next account, and the toast only counts it.
  */
+
+/** Which order a hold belongs to: typed texts, or the preparations (files, voice notes, shares). */
+export type HeldSendLane = 'text' | 'prep';
 
 /** One send waiting for the session. */
 export interface HeldSend {
@@ -29,13 +40,19 @@ export interface HeldSend {
   what: string;
   /** The conversation selected when it was pressed. */
   target: string | null;
+  /** The lane it is ordered in: one lane never waits for the other. */
+  lane: HeldSendLane;
   /**
    * The ordinary send, run when the session is up, into `target` (not into the current selection).
-   * It may return a promise: the release waits for it before the next hold, so a held text never
-   * overtakes the held files staged before it. It settles at durable enqueue or staging, never at
-   * delivery.
+   * It may return a promise: the next hold OF ITS LANE waits for it. It settles at durable enqueue
+   * or staging, never at delivery. `keepCounted` keeps the hold in the queue until `until` settles
+   * too, without holding the lane back (a text that could not be made durable). It is handed to a
+   * HELD run only, never to a send made with the session up.
    */
-  run: (target: string | null) => void | Promise<void>;
+  run: (
+    target: string | null,
+    keepCounted?: (until: Promise<unknown>) => void
+  ) => void | Promise<void>;
   /**
    * Called instead of `run` when the send is NOT run - the queue was dropped - for a send that
    * owns something to release (a share's copies on disk, which nothing else would delete).
@@ -55,60 +72,104 @@ export interface HeldSendRelease {
   expired: HeldSend[];
 }
 
+/** What a release tells its caller while it runs. */
+export interface HeldSendHooks {
+  /** A hold's run threw; the rest still go. */
+  onError?: (send: HeldSend, error: unknown) => void;
+  /** A hold left the queue: `size` and `targets` changed. */
+  onSettled?: () => void;
+  /** The expired holds of one lane, as soon as that lane has ended. */
+  onExpired?: (expired: HeldSend[]) => void;
+}
+
 /** The queue behind the chat page's held sends; pure, so its rules are tested without a page. */
 export interface HeldSendQueue {
+  /** Every hold not yet settled, whether or not it is running. */
   readonly size: number;
-  /** The conversation each waiting send goes to. */
+  /** The holds no release has taken yet. */
+  readonly waiting: number;
+  /** The conversation each unsettled send goes to. */
   targets(): Array<string | null>;
   hold(send: HeldSend): void;
   /**
-   * Runs, in order, every send INTO ITS OWN target, each one settled before the next starts;
-   * empties the queue at once. A failure of one is reported to `onError` and never stops the rest.
+   * Runs every waiting send INTO ITS OWN target, each lane in its own order. A failure of one is
+   * reported to `onError` and never stops the rest.
    */
-  release(onError?: (send: HeldSend, error: unknown) => void): Promise<HeldSendRelease>;
-  /** Empties the queue without running anything, and returns what it held. */
+  release(hooks?: HeldSendHooks): Promise<HeldSendRelease>;
+  /**
+   * Empties the queue and returns every unsettled send. Those not started are discarded and will
+   * never run; one already running cannot be called back, and is returned so the caller says it.
+   */
   drop(): HeldSend[];
+}
+
+/** One queued send and how far it got. */
+interface Entry {
+  send: HeldSend;
+  claimed: boolean;
+  started: boolean;
 }
 
 /** Creates an empty {@link HeldSendQueue}. */
 export function createHeldSendQueue(): HeldSendQueue {
-  let queue: HeldSend[] = [];
+  let queue: Entry[] = [];
   return {
     get size() {
       return queue.length;
     },
+    get waiting() {
+      return queue.filter((e) => !e.claimed).length;
+    },
     targets() {
-      return queue.map((h) => h.target);
+      return queue.map((e) => e.send.target);
     },
     hold(send) {
-      queue.push(send);
+      queue.push({ send, claimed: false, started: false });
     },
-    async release(onError) {
-      const taken = queue;
-      queue = [];
-      const sent: HeldSend[] = [];
-      const expired: HeldSend[] = [];
-      for (const h of taken) {
-        try {
-          if (h.stillCurrent && !h.stillCurrent()) {
-            expired.push(h);
-            h.discard?.();
-            continue;
+    async release(hooks = {}) {
+      const taken = queue.filter((e) => !e.claimed);
+      for (const entry of taken) entry.claimed = true;
+      const result: HeldSendRelease = { sent: [], expired: [] };
+      const settle = (entry: Entry) => {
+        queue = queue.filter((e) => e !== entry);
+        hooks.onSettled?.();
+      };
+      const runLane = async (lane: HeldSendLane) => {
+        const expired: HeldSend[] = [];
+        for (const entry of taken.filter((e) => e.send.lane === lane)) {
+          const h = entry.send;
+          // Dropped while it waited its turn: already discarded and reported.
+          if (!queue.includes(entry)) continue;
+          const kept: Array<Promise<unknown>> = [];
+          try {
+            if (h.stillCurrent && !h.stillCurrent()) {
+              expired.push(h);
+              h.discard?.();
+            } else {
+              entry.started = true;
+              result.sent.push(h);
+              await h.run(h.target, (until) => void kept.push(until));
+            }
+          } catch (e) {
+            // One hold failing never strands the others; the caller says what was lost.
+            hooks.onError?.(h, e);
           }
-          sent.push(h);
-          await h.run(h.target);
-        } catch (e) {
-          // One hold failing never strands the others; the caller says what was lost.
-          onError?.(h, e);
+          if (kept.length === 0) settle(entry);
+          else void Promise.allSettled(kept).then(() => settle(entry));
         }
-      }
-      return { sent, expired };
+        if (expired.length > 0) {
+          result.expired.push(...expired);
+          hooks.onExpired?.(expired);
+        }
+      };
+      await Promise.all([runLane('text'), runLane('prep')]);
+      return result;
     },
     drop() {
       const taken = queue;
       queue = [];
-      for (const h of taken) h.discard?.();
-      return taken;
+      for (const e of taken) if (!e.started) e.send.discard?.();
+      return taken.map((e) => e.send);
     },
   };
 }

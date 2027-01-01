@@ -1875,6 +1875,10 @@ export function useConversations() {
       );
       return;
     }
+    // No preview and no held landing row outlives the session whose map is cleared beside this call.
+    landingPreviewKey = null;
+    landingPreviewOwner = null;
+    heldLandingRow = null;
     const retired = restoreGeneration;
     retired.retired = true;
     retired.localLoad = null;

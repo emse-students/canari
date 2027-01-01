@@ -135,6 +135,20 @@ describe('the enqueued signal of a salon send', () => {
   });
 });
 
+describe('the enqueued signal of a salon send the ledger refused', () => {
+  it('says it is not durable', async () => {
+    sendMock.mockResolvedValue({ id: 'srv-1', serverMs: 1 });
+    const setItem = vi.spyOn(localStorage, 'setItem').mockImplementation(() => {
+      throw new Error('QuotaExceededError');
+    });
+    const { useMessaging } = await import('./useMessaging.svelte');
+    const onEnqueued = vi.fn();
+    await useMessaging().handleSendChat(makeContext(), 'no room', { onEnqueued });
+    expect(onEnqueued).toHaveBeenCalledWith(false);
+    setItem.mockRestore();
+  });
+});
+
 describe('a salon send while offline', () => {
   it('is HELD as pending, seals nothing, and goes on the reconnect under its client id', async () => {
     connectivity.notifyServerUnreachable('test');

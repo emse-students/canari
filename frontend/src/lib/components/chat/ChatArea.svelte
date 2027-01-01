@@ -2936,8 +2936,10 @@
       {/snippet}
       <div
         bind:this={composerBand}
-        class="pointer-events-none absolute inset-x-0 bottom-0 z-20"
-        class:opacity-60={composerLocked}
+        class={[
+          'pointer-events-none absolute inset-x-0 bottom-0 z-20',
+          composerLocked && 'opacity-60',
+        ]}
         inert={composerLocked}
         data-composer-locked={composerLocked || undefined}
       >

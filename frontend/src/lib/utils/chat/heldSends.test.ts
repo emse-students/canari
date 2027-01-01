@@ -12,9 +12,9 @@ describe('the held-send queue', () => {
   it('sends every hold, in order, each into ITS OWN target', async () => {
     const q = createHeldSendQueue();
     const ran: string[] = [];
-    q.hold({ what: 'a', target: 'g1', run: (t) => void ran.push(`a>${t}`) });
-    q.hold({ what: 'b', target: 'g2', run: (t) => void ran.push(`b>${t}`) });
-    q.hold({ what: 'c', target: 'g1', run: (t) => void ran.push(`c>${t}`) });
+    q.hold({ what: 'a', target: 'g1', lane: 'prep', run: (t) => void ran.push(`a>${t}`) });
+    q.hold({ what: 'b', target: 'g2', lane: 'prep', run: (t) => void ran.push(`b>${t}`) });
+    q.hold({ what: 'c', target: 'g1', lane: 'prep', run: (t) => void ran.push(`c>${t}`) });
     const { sent } = await q.release();
     expect(ran).toEqual(['a>g1', 'b>g2', 'c>g1']);
     expect(sent.map((h) => h.what)).toEqual(['a', 'b', 'c']);
@@ -24,13 +24,13 @@ describe('the held-send queue', () => {
   it('drops without sending and returns what it held', () => {
     const q = createHeldSendQueue();
     const run = vi.fn();
-    q.hold({ what: 'a', target: 'g1', run });
+    q.hold({ what: 'a', target: 'g1', lane: 'prep', run });
     expect(q.drop().map((h) => h.what)).toEqual(['a']);
     expect(run).not.toHaveBeenCalled();
     expect(q.size).toBe(0);
   });
 
-  it('settles each hold before the next starts, so a text never overtakes the files before it', async () => {
+  it('settles each preparation before the next starts, in the order they were held', async () => {
     const q = createHeldSendQueue();
     const order: string[] = [];
     let finishStaging: () => void = () => {};
@@ -38,20 +38,21 @@ describe('the held-send queue', () => {
     q.hold({
       what: 'files',
       target: 'g1',
+      lane: 'prep',
       run: async () => {
         order.push('files start');
         await stagingDone;
         order.push('files staged');
       },
     });
-    q.hold({ what: 'text', target: 'g1', run: () => void order.push('text sent') });
+    q.hold({ what: 'voice', target: 'g1', lane: 'prep', run: () => void order.push('voice sent') });
     const released = q.release();
-    // The text must still be waiting while the files are not staged.
+    // The voice note must still be waiting while the files are not staged.
     await Promise.resolve();
     expect(order).toEqual(['files start']);
     finishStaging();
     await released;
-    expect(order).toEqual(['files start', 'files staged', 'text sent']);
+    expect(order).toEqual(['files start', 'files staged', 'voice sent']);
   });
 
   it('a hold that throws is reported and the rest still go', async () => {
@@ -61,12 +62,13 @@ describe('the held-send queue', () => {
     q.hold({
       what: 'bad',
       target: 'g1',
+      lane: 'prep',
       run: () => {
         throw new Error('boom');
       },
     });
-    q.hold({ what: 'good', target: 'g1', run: () => void ran.push('good') });
-    await q.release((h) => errors.push(h.what));
+    q.hold({ what: 'good', target: 'g1', lane: 'prep', run: () => void ran.push('good') });
+    await q.release({ onError: (h) => errors.push(h.what) });
     expect(errors).toEqual(['bad']);
     expect(ran).toEqual(['good']);
   });
@@ -77,6 +79,7 @@ describe('the held-send queue', () => {
     const held = (what: string, target: string) => ({
       what,
       target,
+      lane: 'prep' as const,
       run: () => {},
       discard: () => discarded.push(what),
     });
@@ -97,6 +100,7 @@ describe('the held-send queue', () => {
     const held = (what: string, run: () => void) => ({
       what,
       target: 'g1',
+      lane: 'prep' as const,
       run,
       stillCurrent: () => signedIn,
       discard: () => discarded.push(what),
@@ -112,8 +116,61 @@ describe('the held-send queue', () => {
 
   it('names the target of each waiting send', () => {
     const q = createHeldSendQueue();
-    q.hold({ what: 'a', target: 'g1', run: () => {} });
-    q.hold({ what: 'b', target: null, run: () => {} });
+    q.hold({ what: 'a', target: 'g1', lane: 'prep', run: () => {} });
+    q.hold({ what: 'b', target: null, lane: 'prep', run: () => {} });
     expect(q.targets()).toEqual(['g1', null]);
+  });
+
+  it('a text never waits for a preparation, and what is unsettled stays counted', async () => {
+    const q = createHeldSendQueue();
+    const ran: string[] = [];
+    const sizes: number[] = [];
+    const hang = () => new Promise<void>(() => {});
+    q.hold({ what: 'video', target: 'g1', lane: 'prep', run: hang });
+    q.hold({ what: 't1', target: 'g1', lane: 'text', run: () => void ran.push('t1') });
+    q.hold({ what: 't2', target: 'g2', lane: 'text', run: () => void ran.push('t2') });
+    void q.release({ onSettled: () => sizes.push(q.size) });
+    await vi.waitFor(() => expect(ran).toEqual(['t1', 't2']));
+    await vi.waitFor(() => expect(sizes).toEqual([2, 1]));
+    expect(q.targets()).toEqual(['g1']);
+    expect(q.waiting, 'a running hold would be released twice').toBe(0);
+  });
+
+  it('keeps a hold counted while `keepCounted` is unsettled, without holding its lane', async () => {
+    const q = createHeldSendQueue();
+    let finish: () => void = () => {};
+    const done = new Promise<void>((r) => (finish = r));
+    const ran: string[] = [];
+    q.hold({ what: 't1', target: 'g1', lane: 'text', run: (_t, keep) => keep?.(done) });
+    q.hold({ what: 't2', target: 'g1', lane: 'text', run: () => void ran.push('t2') });
+    await q.release();
+    expect(ran).toEqual(['t2']);
+    expect(q.size).toBe(1);
+    finish();
+    await vi.waitFor(() => expect(q.size).toBe(0));
+  });
+
+  it('a drop mid-release returns every unsettled hold and discards only the unstarted', async () => {
+    const q = createHeldSendQueue();
+    const discarded: string[] = [];
+    const ran: string[] = [];
+    let finish: () => void = () => {};
+    const staging = new Promise<void>((r) => (finish = r));
+    const held = (what: string, run: () => void | Promise<void>) => ({
+      what,
+      target: 'g1',
+      lane: 'prep' as const,
+      run,
+      discard: () => discarded.push(what),
+    });
+    q.hold(held('running', () => staging));
+    q.hold(held('behind', () => void ran.push('behind')));
+    const released = q.release();
+    await Promise.resolve();
+    expect(q.drop().map((h) => h.what)).toEqual(['running', 'behind']);
+    finish();
+    await released;
+    expect(discarded).toEqual(['behind']);
+    expect(ran, 'a dropped hold ran after the drop').toEqual([]);
   });
 });

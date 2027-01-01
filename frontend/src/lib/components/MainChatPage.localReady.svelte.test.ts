@@ -16,6 +16,7 @@ import { useLoadBounds } from '../../test/loadBound';
 import { incomingShare } from '$lib/stores/incomingShare.svelte';
 import { toastStore } from '$lib/stores/toast.svelte';
 import { m } from '$lib/paraglide/messages';
+import { MessageWrittenError } from '$lib/utils/chat/messageWrittenError';
 
 // The sidebar and the thread record their props instead of drawing (registered before the page's graph loads).
 vi.doMock(
@@ -27,9 +28,11 @@ vi.doMock(
 const stageSharedFiles = vi.hoisted(() =>
   vi.fn(async (..._args: unknown[]) => ({ staged: 0, lost: 0, tooLarge: [] }))
 );
+// A preparation that never ends: the upload-limit fetch or the re-encode behind a picked file.
+const vetting = vi.hoisted(() => ({ hangs: false }));
 vi.doMock('$lib/video/videoDurationLimit', async (importOriginal) => ({
   ...(await importOriginal<typeof import('$lib/video/videoDurationLimit')>()),
-  vetPickedFiles: async (files: File[]) => files,
+  vetPickedFiles: async (files: File[]) => (vetting.hangs ? new Promise<File[]>(() => {}) : files),
 }));
 vi.doMock('$lib/media', async (importOriginal) => {
   const actual = await importOriginal<typeof import('$lib/media')>();
@@ -80,6 +83,7 @@ describe('MainChatPage at localReady', () => {
   beforeEach(() => {
     sidebarProbe.props = {};
     sidebarProbe.mounted = false;
+    vetting.hangs = false;
     vi.spyOn(console, 'warn').mockImplementation(() => {});
   });
   afterEach(() => page?.unmount());
@@ -320,6 +324,117 @@ describe('MainChatPage at localReady', () => {
     expect(callsOf('handleSendChat')).toHaveLength(1);
     expect(callsOf('sendVoiceNote'), 'a hold ran under another session').toEqual([]);
     expect(toastStore.current?.message).toBe(m.chat_send_held_not_sent({ count: 1 }));
+  });
+
+  type Opts = { onEnqueued?: (durable: boolean) => void };
+  const type = async (text: string) => {
+    page.fakes.drafts.set('landing', text);
+    (chatAreaProbe.props.onSend as () => void)();
+    await page.settle();
+  };
+  const pickVideo = () =>
+    (chatAreaProbe.props.onFilesSelected as (files: File[]) => void)([
+      new File(['x'], 'v.mp4', { type: 'video/mp4' }),
+    ]);
+  /** Replaces the fake send; `calls` still records what it was given. */
+  function fakeSend(send: (opts: Opts) => Promise<boolean>) {
+    const record = page.fakes.messaging.handleSendChat as (...a: unknown[]) => Promise<boolean>;
+    page.fakes.messaging.handleSendChat = (...args: unknown[]) => {
+      void record(...args);
+      return send(args[2] as Opts);
+    };
+  }
+
+  it('a text held behind a file that never finishes preparing is queued, the file still counted', async () => {
+    await landingThenTap();
+    vetting.hangs = true;
+    pickVideo();
+    await type('after the video');
+    page.fakes.goLive();
+    await page.settle();
+    expect(callsOf('handleSendChat'), 'the text waited for the preparation').toHaveLength(1);
+    expect(chatAreaProbe.props.heldNotice).toBe(m.chat_send_held({ count: 1 }));
+  });
+
+  it('leaving the page after the session ended reports a hold still preparing', async () => {
+    await landingThenTap();
+    vetting.hangs = true;
+    pickVideo();
+    await page.settle();
+    page.fakes.goLive();
+    await page.settle();
+    page.fakes.endSession();
+    await page.settle();
+    page.unmount();
+    expect(toastStore.current?.message).toBe(m.chat_send_held_not_sent({ count: 1 }));
+  });
+
+  it('a text that throws after its durable write is not given back', async () => {
+    await landingThenTap();
+    fakeSend(async () => {
+      throw new MessageWrittenError('m1', new Error('flush'));
+    });
+    await type('written');
+    page.fakes.goLive();
+    await page.settle();
+    expect(page.fakes.drafts.get('landing'), 'a second Send would post it twice').toBe('');
+  });
+
+  it('a held text the salon ledger refused goes back to its draft and stays counted', async () => {
+    await landingThenTap();
+    fakeSend((opts) => {
+      opts.onEnqueued?.(false);
+      return new Promise<boolean>(() => {});
+    });
+    await type('only in memory');
+    page.fakes.goLive();
+    await page.settle();
+    expect(page.fakes.drafts.get('landing')).toBe('only in memory');
+    expect(chatAreaProbe.props.heldNotice).toBe(m.chat_send_held({ count: 1 }));
+  });
+
+  it('a throw after a refused ledger write gives the text back: nothing durable holds it', async () => {
+    await landingThenTap();
+    page.fakes.goLive();
+    await page.settle();
+    fakeSend(async (opts) => {
+      await Promise.resolve();
+      opts.onEnqueued?.(false);
+      throw new MessageWrittenError('m1', new Error('post'));
+    });
+    await type('nowhere durable');
+    expect(page.fakes.drafts.get('landing')).toBe('nowhere durable');
+  });
+
+  it('a send made with the session up is not given back by a refused ledger alone', async () => {
+    await landingThenTap();
+    page.fakes.goLive();
+    await page.settle();
+    fakeSend(async (opts) => {
+      await Promise.resolve();
+      opts.onEnqueued?.(false);
+      return true;
+    });
+    await type('delivering');
+    expect(page.fakes.drafts.get('landing'), 'a delivering send came back as a draft').toBe('');
+  });
+
+  it('a hold taken before the account was named is still sent once it is', async () => {
+    page = await mountMainChatPage({
+      loggedIn: false,
+      localReady: true,
+      userId: '',
+      landingPreviewKey: 'landing',
+      conversations: [['landing', { id: 'landing' }]],
+    });
+    await page.settle();
+    (sidebarProbe.props.onSelectConversation as (name: string) => void)('landing');
+    await page.settle();
+    await type('early');
+    page.fakes.setUserId('me');
+    page.fakes.goLive();
+    await page.settle();
+    expect(callsOf('handleSendChat')).toHaveLength(1);
   });
 
   it('a held text whose conversation is still selected is sent once MLS is ready', async () => {

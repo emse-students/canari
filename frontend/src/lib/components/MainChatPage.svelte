@@ -30,7 +30,7 @@
   import { recordUnsentSalonText } from '$lib/utils/chat/salonUnsent';
   import { restoreFailedDraft } from '$lib/utils/chat/draftRestore';
   import { holdRestoredText } from '$lib/utils/chat/editSession.svelte';
-  import { createHeldSendQueue } from '$lib/utils/chat/heldSends';
+  import { createHeldSendQueue, type HeldSend, type HeldSendLane } from '$lib/utils/chat/heldSends';
   import { isAppActive, onAppActiveChange } from '$lib/utils/appForeground';
   import { isMobileTauriRuntime } from '$lib/utils/appVersion';
   import { createResumeReadGate } from '$lib/utils/chat/resumeOpening.svelte';
@@ -1440,7 +1440,8 @@
     // A dropped queue (the preview withdrawn) hands the text back like a refused send.
     whenSessionUp(
       `text (${text.length} chars)`,
-      (target) => sendTextNow(text, target, onRefused),
+      'text',
+      (target, keepCounted) => sendTextNow(text, target, onRefused, keepCounted),
       onRefused
         ? () => {
             log(`[LANDING_PREVIEW] held text not sent - restored to its conversation's draft`);
@@ -1452,8 +1453,8 @@
 
   /**
    * Sends made while the page shows a LOCAL PREVIEW (F1), held until the session is up - the queue
-   * and why it exists are `heldSends.ts`. The page adds what a queue cannot know: the count is
-   * SHOWN while anything waits (so nobody retypes it), and a held send that does not go - the login
+   * and why it exists are `heldSends.ts` (two lanes, and a hold counted until it settles). The page
+   * adds what a queue cannot know: the count is SHOWN while anything is unsettled (so nobody retypes it), and a held send that does not go - the login
    * ended without a session, the page was left - is said out loud on a toast (which outlives this
    * page and the redirect to /login) and in the log. EVERY KIND (text, picked files, voice note,
    * share) is released into its OWN target conversation when the session is up, whatever is
@@ -1465,7 +1466,8 @@
 
   function whenSessionUp(
     what: string,
-    run: (target: string | null) => void | Promise<void>,
+    lane: HeldSendLane,
+    run: HeldSend['run'],
     discard?: () => void
   ) {
     if (session.isLoggedIn) {
@@ -1478,9 +1480,13 @@
     heldSends.hold({
       what,
       target: convs.selectedContact,
+      lane,
       run,
       discard,
-      stillCurrent: () => signOutGeneration() === generation && session.userId === account,
+      // An account not named yet (a rail preview adopted at router-ready, before the login sets the
+      // user id) is not compared: the sign-out counter alone tells whether the session ended.
+      stillCurrent: () =>
+        signOutGeneration() === generation && (!account || session.userId === account),
     });
     heldTargets = heldSends.targets();
     log(`[LANDING_PREVIEW] ${what} held until the session is up`);
@@ -1507,23 +1513,22 @@
     if (heldCount === 0) return;
     untrack(() => {
       if (up) {
+        // Running already: the count falls as each hold settles.
+        if (heldSends.waiting === 0) return;
         log(
-          `[LANDING_PREVIEW] session up - sending ${heldSends.size} held send(s), each into its own conversation`
+          `[LANDING_PREVIEW] session up - sending ${heldSends.waiting} held send(s), each into its own conversation`
         );
-        // Sequential, each settled at enqueue or staging (`heldSends.release`); the count is
-        // cleared at once.
-        void heldSends
-          .release((h, e) =>
-            log(`[LANDING_PREVIEW] held send (${h.what}) threw on release: ${String(e)}`)
-          )
-          .then(({ expired }) =>
+        void heldSends.release({
+          onError: (h, e) =>
+            log(`[LANDING_PREVIEW] held send (${h.what}) threw on release: ${String(e)}`),
+          onSettled: () => (heldTargets = heldSends.targets()),
+          onExpired: (expired) =>
             reportUnsent(
               expired,
               'the session that held them ended during the release',
               m.chat_send_held_not_sent({ count: expired.length })
-            )
-          );
-        heldTargets = [];
+            ),
+        });
         return;
       }
       if (previewing) return;
@@ -1552,14 +1557,23 @@
   // SELECTION, which `previewSelect` sets on the landing's own page: the `/communities` page,
   // unmounting while the landing routes to `/chat`, has not drawn it and must not end it.
   onDestroy(() => {
-    const dropped = heldSends.drop();
     convs.noteLandingHolds([]);
+    if (session.isLoggedIn) {
+      // With the session up a release owns every hold and goes on without the page (the toast
+      // would be false): said in the log, never dropped.
+      if (heldSends.size > 0) {
+        log(
+          `[LANDING_PREVIEW] chat page left with ${heldSends.size} held send(s) still being prepared - they go on`
+        );
+      }
+      return;
+    }
+    const dropped = heldSends.drop();
     reportUnsent(
       dropped,
       'the chat page was left before the session came up',
       m.chat_send_held_not_sent({ count: dropped.length })
     );
-    if (session.isLoggedIn) return;
     const key = convs.landingPreviewKey;
     if (key === null || convs.selectedContact !== key) return;
     convs.discardLandingPreview(
@@ -1571,33 +1585,62 @@
   });
 
   /**
-   * Sends `text` into `target`, and resolves once it is DURABLE (outbox or salon ledger) or refused -
-   * not when it is delivered: a held release waits on this, and a salon's delivery may not settle.
+   * Sends `text` into `target`, and resolves once it is handed to the durable queue (outbox or salon
+   * ledger) or refused - not when it is delivered: a held release waits on this, and a salon's
+   * delivery may not settle. A salon ledger that REFUSED the write is not durable: a held text then
+   * goes back to its draft at once and stays counted until the send settles (`keepCounted`).
    */
-  function sendTextNow(text: string, target: string | null, onRefused?: () => void): Promise<void> {
+  function sendTextNow(
+    text: string,
+    target: string | null,
+    onRefused?: () => void,
+    keepCounted?: (until: Promise<unknown>) => void
+  ): Promise<void> {
     const sentFrom = target;
     let markEnqueued: () => void = () => {};
     const enqueued = new Promise<void>((resolve) => (markEnqueued = resolve));
+    let markDone: () => void = () => {};
+    const done = new Promise<void>((resolve) => (markDone = resolve));
+    let ledgerRefused = false;
+    let givenBack = false;
+    const giveBack = () => {
+      if (givenBack) return;
+      givenBack = true;
+      onRefused?.();
+    };
+    const onEnqueued = (durable: boolean) => {
+      if (!durable) {
+        ledgerRefused = true;
+        if (keepCounted) {
+          log('[SEND] the held text is in memory only (ledger refused) - given back to its draft');
+          giveBack();
+          keepCounted(done);
+        }
+      }
+      markEnqueued();
+    };
     void messaging
-      .handleSendChat(msgCtxFor(target), text, { onEnqueued: markEnqueued })
+      .handleSendChat(msgCtxFor(target), text, { onEnqueued })
       .then((delivered) => {
-        if (delivered === false) onRefused?.();
+        if (delivered === false) giveBack();
       })
       .catch((e: unknown) => {
-        // A MESSAGE THAT EXISTS (its row and queue entry are written) is not given back: a second
-        // Send would post it twice.
-        if (e instanceof MessageWrittenError) {
+        // A MESSAGE THAT EXISTS AND IS DURABLE is not given back: a second Send would post it twice.
+        if (e instanceof MessageWrittenError && !ledgerRefused) {
           log(`[SEND] handleSendChat threw after the write - the queue owns it: ${String(e)}`);
           return;
         }
         log(`[SEND] handleSendChat threw - the message was NOT queued: ${String(e)}`);
         // NOTHING WAS QUEUED, so a throw is a refusal too: the text cleared at the tap goes back.
-        onRefused?.();
+        giveBack();
         // The banner belongs to the conversation the send was made in, if it is still on screen.
         if (convs.selectedContact === sentFrom) convs.sendError = m.chat_send_error_generic();
         else log('[SEND] error banner not shown: the conversation changed since the send');
       })
-      .finally(() => markEnqueued());
+      .finally(() => {
+        markEnqueued();
+        markDone();
+      });
     return enqueued;
   }
 
@@ -1647,7 +1690,7 @@
    * to the next account's composer (the same guard as {@link stageShare}).
    */
   function handleFilesSelected(files: File[]) {
-    whenSessionUp(`${files.length} file(s)`, (target) => {
+    whenSessionUp(`${files.length} file(s)`, 'prep', (target) => {
       // Staged in the conversation they were picked in, not in whatever is selected at release.
       const ctx = msgCtxFor(target);
       const generation = signOutGeneration();
@@ -1685,7 +1728,7 @@
    * nothing ever received.
    */
   function handleSendVoiceNote(file: File, loudness: MediaLoudness | null) {
-    whenSessionUp('a voice note', (target) => {
+    whenSessionUp('a voice note', 'prep', (target) => {
       return messaging.sendVoiceNote(file, msgCtxFor(target), loudness).catch((e: unknown) => {
         convs.sendError = m.chat_send_error_generic();
         log(`[SEND] sendVoiceNote threw - the recording was NOT queued: ${String(e)}`);
@@ -1722,6 +1765,7 @@
       const generation = signOutGeneration();
       whenSessionUp(
         `a share of ${files.length} file(s)`,
+        'prep',
         () => stageShare(files, destination, generation),
         // Held, then never run: its copies are this share's to delete.
         () =>

@@ -75,6 +75,10 @@ export interface ChatPageFakes {
   drafts: SvelteMap<string, string>;
   /** MLS comes up: `isLoggedIn` turns true. */
   goLive(): void;
+  /** The session ends: `isLoggedIn` turns false. */
+  endSession(): void;
+  /** The login names the account. */
+  setUserId(id: string): void;
   channels: Record<string, unknown>;
   notifs: Record<string, unknown>;
   /** Every method call the page made on a fake, in order. */
@@ -161,6 +165,7 @@ function makeChatPageFakes(options: MainChatPageOptions = {}): ChatPageFakes {
   const drafts = new SvelteMap<string, string>();
   const state = $state({
     loggedIn: options.loggedIn ?? true,
+    userId: options.userId ?? 'me',
     localReady: options.localReady ?? false,
     settled: options.settled ?? false,
     selected: null as string | null,
@@ -178,7 +183,7 @@ function makeChatPageFakes(options: MainChatPageOptions = {}): ChatPageFakes {
         return state.loggedIn || state.localReady;
       },
       get userId() {
-        return options.userId ?? 'me';
+        return state.userId;
       },
       isWsConnected: false,
       isMessagingInitializing: false,
@@ -331,6 +336,12 @@ function makeChatPageFakes(options: MainChatPageOptions = {}): ChatPageFakes {
     drafts,
     goLive() {
       state.loggedIn = true;
+    },
+    endSession() {
+      state.loggedIn = false;
+    },
+    setUserId(id: string) {
+      state.userId = id;
     },
   } as ChatPageFakes;
 }

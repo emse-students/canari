@@ -249,7 +249,22 @@ describe('the landing row a held send targets keeps its page (review of #5616)',
     convs.noteLandingHolds(['landing']);
     convs.noteLandingHolds([]);
     expect(loadCtx.preserveMessagesOf, 'released holds blanked the landing row').toBe('landing');
-    convs.discardLandingPreview('signed out', new ReactionsByConversation(), () => {});
+    convs.discardLandingPreview('refused', new ReactionsByConversation(), () => {});
+    expect(loadCtx.preserveMessagesOf).toBeNull();
+  });
+
+  it('forgets the preview and the held row at sign-out', () => {
+    const convs = useConversations();
+    convs.conversations.set('landing', { id: 'landing', name: 'landing', messages: [] } as never);
+    convs.adoptRailPreview('landing', () => {});
+    const { ctx } = makeCtx();
+    convs.startLocalConversations(ctx, {});
+    const loadCtx = loadLocalConversations.mock.calls[0][0] as {
+      preserveMessagesOf?: string | null;
+    };
+    convs.noteLandingHolds(['landing']);
+    convs.invalidateRestores();
+    expect(convs.landingPreviewKey).toBeNull();
     expect(loadCtx.preserveMessagesOf).toBeNull();
   });
 });
