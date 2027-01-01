@@ -4363,7 +4363,15 @@ export function useMessaging() {
   async function handleSendChat(
     ctx: MessagingContext,
     messageText: string,
-    opts?: { files?: import('$lib/media').PendingMediaFile[]; elsewhere?: boolean }
+    opts?: {
+      files?: import('$lib/media').PendingMediaFile[];
+      elsewhere?: boolean;
+      /**
+       * The text is queued (outbox or salon ledger); its delivery may still be pending. `durable` is
+       * false when the salon ledger refused the write.
+       */
+      onEnqueued?: (durable: boolean) => void;
+    }
   ): Promise<boolean | undefined> {
     const elsewhere = opts?.elsewhere === true;
     const text = elsewhere ? '' : messageText.trim();
@@ -4397,12 +4405,13 @@ export function useMessaging() {
     }
     if (!ctx.selectedContact) {
       ctx.log('[SEND] Abort: no contact selected.');
-      return;
+      // FALSE: nothing was queued, so the caller gives the text back.
+      return false;
     }
     const convo = ctx.conversations.get(ctx.selectedContact);
     if (!convo) {
       ctx.log(`[SEND] Abort: no conversation found for "${ctx.selectedContact}".`);
-      return;
+      return false;
     }
 
     // A row typed "Mes notes" takes a text OR a file only when its MLS tree says so (nothing is claimed yet).
@@ -4852,7 +4861,8 @@ export function useMessaging() {
       text,
       sentFrom,
       currentReplyingTo,
-      makeSendDeps(ctx, convo)
+      makeSendDeps(ctx, convo),
+      opts?.onEnqueued ? { onEnqueued: opts.onEnqueued } : undefined
     );
 
     // Text/reply now always succeed (captured into the outbox); only a hard block

@@ -50,8 +50,11 @@ export interface KeyboardMediaDetail {
 export interface KeyboardMediaTarget {
   /** A short stable name for logs (`chat`, `post`, `comment`) - never user data. */
   surface: string;
-  /** Attaches the file and answers `true`, or answers `false` when this surface cannot take it now. */
-  accept: (file: File) => boolean;
+  /**
+   * Attaches the file and answers `true`, or answers `false` when this surface cannot take it now.
+   * `'said'`: refused, and the surface already told the member why.
+   */
+  accept: (file: File) => boolean | 'said';
 }
 
 /** How one event ended; returned so a test can read the decision without a DOM toast. */
@@ -126,7 +129,12 @@ export function dispatchKeyboardMedia(
     showToast(m.keyboard_media_refused());
     return 'refused';
   }
-  if (!target.accept(file)) {
+  const taken = target.accept(file);
+  if (taken === 'said') {
+    Log.w(TAG, `refused on ${target.surface}, which said why (${file.type})`);
+    return 'refused';
+  }
+  if (!taken) {
     Log.w(TAG, `refused on ${target.surface} (${file.type})`);
     showToast(m.keyboard_media_refused());
     return 'refused';

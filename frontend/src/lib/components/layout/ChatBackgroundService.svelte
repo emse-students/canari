@@ -221,6 +221,7 @@
   } from '$lib/utils/chat/channelNameMirror';
   import { callView } from '$lib/stores/callView.svelte';
   import { notifNav } from '$lib/stores/notifNav.svelte';
+  import { landingPreviewDiscardReason } from '$lib/utils/chat/landingPreviewDiscard';
   import { noteOpenNavigated } from '$lib/utils/chat/resumeOpening.svelte';
   import { createCommunityListingGate } from '$lib/utils/chat/communityListingHold';
   import {
@@ -564,18 +565,16 @@
    * pending target, or none, ends it.
    */
   $effect(() => {
-    const previewed = globalConvs.landingPreviewKey;
-    if (previewed === null || globalSession.isLoggedIn) return;
-    const pending = notifNav.pending;
-    if (pending === previewed) return;
+    const reason = landingPreviewDiscardReason({
+      previewed: globalConvs.landingPreviewKey,
+      loggedIn: globalSession.isLoggedIn,
+      pending: notifNav.pending,
+      // A send held on the landing thread keeps its row until `mlsReady` releases it there.
+      heldTargets: globalConvs.landingHoldTargets,
+    });
+    if (reason === null) return;
     untrack(() =>
-      globalConvs.discardLandingPreview(
-        pending === null
-          ? 'the landing was left before the session came up'
-          : `another landing (${pending.slice(0, 8)}) replaced it before the session came up`,
-        globalMessaging.messageReactions,
-        appendLog
-      )
+      globalConvs.discardLandingPreview(reason, globalMessaging.messageReactions, appendLog)
     );
   });
 
@@ -1795,7 +1794,10 @@
       conversations: globalConvs.conversations,
       loadAndRestoreConversations: () => globalConvs.loadAndRestoreConversations(convCtx()),
       onPinResetElsewhere: () => void offerResealAfterReset(),
-      invalidateRestores: () => globalConvs.invalidateRestores(),
+      invalidateRestores: (only?: number) => globalConvs.invalidateRestores(only),
+      restoreGenerationId: () => globalConvs.currentRestoreGenerationId(),
+      startLocalConversations: (opts: { after?: Promise<void> | null }) =>
+        globalConvs.startLocalConversations(convCtx(), opts),
       forgetUnconfirmedSalonDraws: () => globalConvs.forgetUnconfirmedSalonDraws(),
       beginConversationSource: () => globalConvs.beginConversationSource(),
       endConversationSource: () => globalConvs.endConversationSource(),

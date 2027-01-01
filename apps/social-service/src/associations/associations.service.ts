@@ -100,6 +100,7 @@ import {
   lockAssociation,
   numberHeldBy,
   writeClaim,
+  endAddAttempts,
 } from './lydia-cashier-claim';
 import {
   LYDIA_ENROLMENT_IN_FLIGHT,
@@ -8670,13 +8671,14 @@ ${rejectionReason}`
    * Whether `phone` is the number sealed in `sealed` on a live Responsable row of association `id`.
    * Called INSIDE the transaction that locked that row, so the answer is about the number the
    * operation then acts on. No seal, or one that cannot be opened (a rotated or missing secret), is
-   * NOT a match, said at ERROR. The phone is never logged.
+   * NOT a match, said at ERROR. Also reads a cashier add-attempt trace's seal (`'attempt'`). The phone
+   * is never logged.
    */
   private lydiaResponsablePhoneMatches(
     id: string,
     sealed: string | null,
     phone: string,
-    what: 'current' | 'other' = 'current'
+    what: 'current' | 'other' | 'attempt' = 'current'
   ): boolean {
     if (!sealed) {
       if (what === 'current') {
@@ -8689,8 +8691,12 @@ ${rejectionReason}`
     try {
       return openSecret(LYDIA_CASHIER_PHONE_PURPOSE, id, sealed) === phone;
     } catch (err: unknown) {
+      const subject =
+        what === 'attempt'
+          ? "a cashier add-attempt trace's sealed number"
+          : `the live Responsable's ${what} phone`;
       this.logger.error(
-        `[LYDIA] the live Responsable's ${what} phone of ${sanitizeLog(id)} cannot be opened - ` +
+        `[LYDIA] ${subject} of ${sanitizeLog(id)} cannot be opened - ` +
           `treated as another number: ${err instanceof Error ? err.name : String(err)}`
       );
       return false;
@@ -9074,6 +9080,13 @@ ${rejectionReason}`
           );
           result = { cashierId: inserted[0].id, removeOther: false, kept: 'a new row' };
         }
+        // A cashier add of this number that left no row is now moot: the Responsable row tracks it.
+        await endAddAttempts(
+          (sql, params) => manager.query(sql, params),
+          id,
+          vendorToken,
+          (sealedTrace) => this.lydiaResponsablePhoneMatches(id, sealedTrace, phone, 'attempt')
+        );
         await clearClaim((s, p) => manager.query(s, p), id, claimToken);
         return result;
       });

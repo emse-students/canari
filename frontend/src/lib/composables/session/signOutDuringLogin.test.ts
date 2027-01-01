@@ -112,6 +112,7 @@ const { loadMlsState } = await import('$lib/utils/hex');
 const { LoginStoppedBySignOutError, loginErrorCode } = await import('./loginErrors');
 const { m } = await import('$lib/paraglide/messages');
 const { createMlsHolder } = await import('./mlsHolder');
+const { createBootPhase } = await import('./bootPhase');
 const { initTabLeadershipAsync } = await import('$lib/utils/chat/connection');
 const { resetStateAuthorityForTests } = await import('$lib/mls-client/stateAuthority');
 const { notificationPreferences } = await import('$lib/stores/notificationPreferences.svelte');
@@ -166,6 +167,13 @@ function session(clients: IMlsService[], pin = '') {
   let userId = 'alice';
   let held: IStorage | null = null;
   let built = 0;
+  // THE BOOT PHASE, as the app's session composable holds it (`bootPhase.ts`), and the restore
+  // generation a login captures at `localReady`: retired by id, as `useConversations` does.
+  const phase = createBootPhase();
+  let generation = 0;
+  const retiredGenerations: number[] = [];
+  /** Whether the store was still open at each write of `signed-out` (design 2.2, teardown and wipe). */
+  const storeOpenAtDrop: boolean[] = [];
   // The one helper that ends the native MLS session (`endNativeMlsSession`), as the app wires it.
   const endNative = vi.fn(async (_reason: string) => {});
   const holder = createMlsHolder(() => clients[built++], endNative);
@@ -176,7 +184,23 @@ function session(clients: IMlsService[], pin = '') {
     setPin: (v) => (pin = v),
     getDeviceKey: () => (pin ? '' : btoa('k'.repeat(32))),
     isLoggedIn: () => loggedIn,
-    setIsLoggedIn: vi.fn((v: boolean) => (loggedIn = v)),
+    setIsLoggedIn: vi.fn((v: boolean) => {
+      loggedIn = v;
+      if (v) phase.goLive();
+      else {
+        storeOpenAtDrop.push(held !== null);
+        phase.dropAll();
+      }
+    }),
+    getBootPhase: () => phase.phase(),
+    isLocalReady: () => phase.phase() !== 'signed-out',
+    enterLocalReady: (loginId: number) => phase.enterLocalReady(loginId),
+    ownsBootPhase: (loginId: number) => phase.owns(loginId),
+    dropLocalReadyOf: (loginId: number) => phase.dropLocalReadyOf(loginId),
+    dropBootPhase: () => {
+      storeOpenAtDrop.push(held !== null);
+      phase.dropAll();
+    },
     isReconnecting: () => false,
     getIsLoginInProgress: () => inProgress,
     setIsLoginInProgress: (v) => (inProgress = v),
@@ -197,10 +221,21 @@ function session(clients: IMlsService[], pin = '') {
     get: (target, key) => (key in target ? target[key] : (target[key] = vi.fn())),
   }) as unknown as SessionContext;
   const restore = deferred();
+  const conversations = new Map<string, unknown>();
+  let localStarts = 0;
   const cb = {
     log: vi.fn(),
-    conversations: new Map(),
-    invalidateRestores: vi.fn(),
+    conversations,
+    invalidateRestores: vi.fn((only?: number) => {
+      if (only !== undefined && only !== generation) return;
+      retiredGenerations.push(generation);
+      generation++;
+    }),
+    restoreGenerationId: () => generation,
+    // The local half writes each login's own rows, which is what a drop must take back.
+    startLocalConversations: vi.fn(() => {
+      conversations.set(`stored-row-${++localStarts}`, { id: 'stored' });
+    }),
     forgetUnconfirmedSalonDraws: vi.fn(),
     setSelectedContact: vi.fn(),
     beginConversationSource: vi.fn(),
@@ -218,6 +253,10 @@ function session(clients: IMlsService[], pin = '') {
     holder,
     endNative,
     restore,
+    phase,
+    conversations,
+    retiredGenerations,
+    storeOpenAtDrop,
     wentLive: () => known.setIsLoggedIn as ReturnType<typeof vi.fn>,
     shownErrors: () =>
       (known.setLoginError as ReturnType<typeof vi.fn>).mock.calls.filter(([msg]) => msg !== ''),
@@ -857,5 +896,250 @@ describe('a PIN unlock that meets a dead PASSING session (review of #4438)', () 
     const url = new URL(navigations[0]!);
     expect(url.pathname).toBe('/application/o/canari/end-session/');
     expect(url.searchParams.get('id_token_hint')).toBe(ID_TOKEN);
+  });
+});
+
+/**
+ * THE BOOT PHASE AND EVERY EXIT OF `localReady` (design
+ * docs/wiki/frontend/local-ready-boot-design.md, 2.2 and the tests of section 7): a login that reached
+ * `localReady` drew rows from the store, so every way out must, in this order, drop the phase, empty
+ * the conversation map and retire the restore generation - and a login's OWN exit touches only what
+ * that login owns (test 0). Run over the real `loginImpl`, `clearAuth` and `endSessionImpl`.
+ */
+describe('the boot phase: every exit of localReady', () => {
+  /** A login parked right after `localReady`, at the distribution-group hydration. */
+  async function parkedAtLocalReady() {
+    const held = deferred();
+    const reached = deferred();
+    const a = fakeClient();
+    a.known.hydrateDistributionGroups.mockImplementationOnce(async () => {
+      reached.resolve();
+      await held.promise;
+    });
+    const s = session([a.client]);
+    const login = loginImpl(s.ctx, s.cb);
+    await reached.promise;
+    expect(s.phase.phase(), 'the login parked after localReady').toBe('localReady');
+    expect(s.cb.startLocalConversations).toHaveBeenCalledTimes(1);
+    expect([...s.conversations.keys()]).toEqual(['stored-row-1']);
+    return { a, s, held, login };
+  }
+  const expectDropped = (s: ReturnType<typeof session>) => {
+    expect(s.phase.phase()).toBe('signed-out');
+    expect([...s.conversations.keys()]).toEqual([]);
+    expect(s.retiredGenerations).toEqual([0]);
+  };
+
+  it('a sign-out during the login drops the phase AT ONCE, and the login that stops later retires nothing again', async () => {
+    const { s, held, login } = await parkedAtLocalReady();
+    await clearAuth('chosen');
+    // BEFORE the login resumes: the sign-out itself wrote the four steps (`endSessionImpl`).
+    expectDropped(s);
+    held.resolve();
+    await login;
+    await s.holder.whenRetired();
+    expectDropped(s);
+  });
+
+  it('a login that fails before going live drops the phase, the map and its generation (the catch)', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { s, held, login } = await parkedAtLocalReady();
+    held.reject(new Error('distribution groups failed'));
+    await login;
+    expect(s.cb.onLoginFailed).toHaveBeenCalled();
+    expectDropped(s);
+  });
+
+  it('a failed login withdraws the landing preview even when it drew none itself (a rail row)', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { s, held, login } = await parkedAtLocalReady();
+    const discard = vi.fn();
+    s.cb.discardLandingPreview = discard;
+    held.reject(new Error('distribution groups failed'));
+    await login;
+    expect(discard).toHaveBeenCalledTimes(1);
+  });
+
+  it('a login that fails AFTER going live lowers the phase, the map and its generation', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const a = fakeClient();
+    const s = session([a.client]);
+    (s.cb.loadAndRestoreConversations as ReturnType<typeof vi.fn>).mockImplementation(async () => {
+      expect(s.phase.phase()).toBe('mlsReady');
+      throw new Error('restore failed');
+    });
+    await loginImpl(s.ctx, s.cb);
+    expect(s.wentLive()).toHaveBeenCalledWith(true);
+    expectDropped(s);
+  });
+
+  it('a promotion reload before going live drops the phase (the early return of the catch)', async () => {
+    const initHeld = deferred();
+    const a = fakeClient({ init: initHeld });
+    const s = session([a.client]);
+    vi.mocked(initTabLeadershipAsync).mockResolvedValueOnce(false);
+    leadership.role = 'follower';
+    const login = loginImpl(s.ctx, s.cb);
+    await a.initReached.promise;
+    leadership.role = 'leader';
+    initHeld.resolve();
+    await login;
+    expect(s.ctx.reloadForPromotion).toHaveBeenCalledTimes(1);
+    expectDropped(s);
+  });
+
+  it('a lost session during the login drops the phase before the holder retires', async () => {
+    const { s, held, login } = await parkedAtLocalReady();
+    endLostSessionImpl(s.ctx, s.cb);
+    expectDropped(s);
+    held.resolve();
+    await login;
+    await s.holder.whenRetired();
+    expectDropped(s);
+  });
+
+  it('a sign-out during auth-token-final leaves an empty map', async () => {
+    const held = deferred();
+    const reached = deferred();
+    const a = fakeClient();
+    const s = session([a.client]);
+    const { getToken } = await import('$lib/stores/auth');
+    vi.mocked(getToken).mockImplementation(async () => {
+      if (s.phase.phase() === 'localReady') {
+        reached.resolve();
+        await held.promise;
+      }
+      return 'access-token';
+    });
+    const login = loginImpl(s.ctx, s.cb);
+    await reached.promise;
+    expect([...s.conversations.keys()]).toEqual(['stored-row-1']);
+    await clearAuth('chosen');
+    expectDropped(s);
+    held.resolve();
+    await login;
+    await s.holder.whenRetired();
+    expectDropped(s);
+    vi.mocked(getToken).mockImplementation(async () => 'access-token');
+  });
+
+  it('the teardown of a live session writes signed-out with the store still open', async () => {
+    gatewayHeld = deferred<boolean>();
+    const a = fakeClient();
+    const s = session([a.client]);
+    const login = loginImpl(s.ctx, s.cb);
+    await gatewayReached.promise;
+    expect(s.phase.phase()).toBe('mlsReady');
+    // The store is open: the real login set it after init.
+    expect(s.ctx.getStorage()).not.toBeNull();
+    await clearAuth('chosen');
+    expectDropped(s);
+    expect(s.storeOpenAtDrop.at(-1), 'the store was closed before the phase was written').toBe(
+      true
+    );
+    gatewayHeld.resolve(true);
+    await login;
+    await s.holder.whenRetired();
+  });
+
+  it('a direct account reset writes signed-out above the store close and the erase', async () => {
+    const { s, held, login } = await parkedAtLocalReady();
+    const seenAtClose: string[] = [];
+    s.ctx.setStorage({
+      close: vi.fn(async () => {
+        seenAtClose.push(s.phase.phase());
+      }),
+    } as unknown as IStorage);
+    // `resetDeviceAsFreshImpl` ends the account session locally: erase, close, resetMls.
+    const { resetDeviceAsFreshImpl } = await import('./sessionAuth');
+    await resetDeviceAsFreshImpl(s.ctx, 'alice', s.cb);
+    expect(seenAtClose, 'the phase was still up when the store closed').toEqual(['signed-out']);
+    expectDropped(s);
+    held.resolve();
+    await login;
+    await s.holder.whenRetired();
+  });
+
+  // TEST 0 - TWO OVERLAPPING LOGINS: `handlePinSubmit` clears the flag and starts a second login
+  // beside a running one. The first stopping AFTER the second reached `localReady` must leave the
+  // second's rows, phase and generation alone.
+  it('a sign-out drops the phase of an OLDER login than the newest one in flight (blocker 1)', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const heldA = deferred();
+    const reachedA = deferred();
+    const heldInitB = deferred();
+    const a = fakeClient();
+    a.known.hydrateDistributionGroups.mockImplementationOnce(async () => {
+      reachedA.resolve();
+      await heldA.promise;
+    });
+    // The holder hands B the client A built: B's own init is the second call, held before localReady.
+    const reachedB = deferred();
+    let inits = 0;
+    a.known.init.mockImplementation(async () => {
+      if (++inits === 2) {
+        reachedB.resolve();
+        await heldInitB.promise;
+      }
+    });
+    const s = session([a.client]);
+    const loginA = loginImpl(s.ctx, s.cb);
+    await reachedA.promise;
+    expect(s.phase.phase()).toBe('localReady');
+    // The PIN gate starts login B beside A, which has not reached localReady (its client init waits).
+    s.ctx.setIsLoginInProgress(false);
+    const loginB = loginImpl(s.ctx, s.cb);
+    await reachedB.promise;
+    expect(s.phase.owner(), 'the phase belongs to A, not to the newest login').not.toBeNull();
+
+    await clearAuth('chosen');
+    // The sign-out is a GLOBAL exit: A's rows must not outlive it, whoever owns the phase.
+    expect(s.phase.phase()).toBe('signed-out');
+    expect([...s.conversations.keys()], "A's rows survived the sign-out").toEqual([]);
+    expect(s.retiredGenerations, "A's generation was not retired").toEqual([0]);
+
+    heldA.resolve();
+    heldInitB.resolve();
+    await Promise.allSettled([loginA, loginB]);
+  });
+
+  it('a stale login stopping after a newer one reached localReady leaves its rows alone', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const heldA = deferred();
+    const heldB = deferred();
+    const reachedA = deferred();
+    const reachedB = deferred();
+    const a = fakeClient();
+    let hydrations = 0;
+    a.known.hydrateDistributionGroups.mockImplementation(async () => {
+      const mine = ++hydrations;
+      if (mine === 1) {
+        reachedA.resolve();
+        await heldA.promise;
+      } else {
+        reachedB.resolve();
+        await heldB.promise;
+      }
+    });
+    const s = session([a.client]);
+    const loginA = loginImpl(s.ctx, s.cb);
+    await reachedA.promise;
+    // The PIN gate clears the flag to start a sign-in while A still runs (`handlePinSubmit`).
+    s.ctx.setIsLoginInProgress(false);
+    const loginB = loginImpl(s.ctx, s.cb);
+    await reachedB.promise;
+    expect(s.phase.phase()).toBe('localReady');
+    expect([...s.conversations.keys()]).toEqual(['stored-row-1', 'stored-row-2']);
+
+    heldA.reject(new Error('A stops'));
+    await loginA;
+
+    // B's phase, rows and generation survive A's exit.
+    expect(s.phase.phase(), "A's exit dropped B's phase").toBe('localReady');
+    expect(s.conversations.has('stored-row-2'), "A's exit cleared B's rows").toBe(true);
+    expect(s.retiredGenerations, "A's exit retired B's generation").toEqual([]);
+
+    heldB.resolve();
+    await loginB;
   });
 });

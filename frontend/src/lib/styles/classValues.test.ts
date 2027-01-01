@@ -30,6 +30,15 @@ describe('classValues', () => {
     expect(classValues(source, 'x')).toEqual(['z-10 lit', 'h-9 w-9', '{className} {row.cls}']);
   });
 
+  it('keeps a backslash in a class string, and does not read through an escaped const', () => {
+    const source = String.raw`<script>const DOT = 'content-[\'.\']';</script>
+<p class="after:content-['\2022']"></p><p class={['content-[\\2022]', DOT]}></p>`;
+    expect(classValues(source, 'x')).toEqual([
+      String.raw`after:content-['\2022']`,
+      String.raw`content-[\2022] {DOT}`,
+    ]);
+  });
+
   it('reads a quoted string nested in an interpolation', () => {
     expect(classValues('<p class="a {on ? "b" : \'\'} c">', 'x')).toEqual([
       'a {on ? "b" : \'\'} c',

@@ -229,3 +229,44 @@ export function claimTokenOf(value: unknown): string | null {
     ? value.trim()
     : null;
 }
+
+/** An add sent and not recorded yet (`lydia_cashier_add_attempts`, migration 277). */
+export interface LydiaAddAttempt {
+  id: string;
+  userId: string;
+  phoneSealed: string;
+  /** Lydia had read the number as holding nothing right before that add was sent. */
+  readDone: boolean;
+}
+
+/** The traces of this Business whose sealed number `isNumber` says is the one asked about. */
+export async function addAttemptsOfNumber(
+  query: (sql: string, params: unknown[]) => Promise<unknown>,
+  associationId: string,
+  vendorToken: string,
+  isNumber: (phoneSealed: string) => boolean
+): Promise<LydiaAddAttempt[]> {
+  const rows = (await query(
+    `SELECT id, "userId", "phoneSealed", "readDone" FROM lydia_cashier_add_attempts
+      WHERE "associationId" = $1 AND "vendorToken" = $2`,
+    [associationId, vendorToken]
+  )) as LydiaAddAttempt[] | undefined;
+  return (rows ?? []).filter((row) => isNumber(row.phoneSealed));
+}
+
+/**
+ * Forgets every trace of a number a cashier row now records - whoever's, since the row tracks the
+ * number from here. Called in the transaction of every record that writes a number.
+ */
+export async function endAddAttempts(
+  query: (sql: string, params: unknown[]) => Promise<unknown>,
+  associationId: string,
+  vendorToken: string,
+  isNumber: (phoneSealed: string) => boolean
+): Promise<void> {
+  const done = await addAttemptsOfNumber(query, associationId, vendorToken, isNumber);
+  if (done.length === 0) return;
+  await query(`DELETE FROM lydia_cashier_add_attempts WHERE id = ANY($1::uuid[])`, [
+    done.map((row) => row.id),
+  ]);
+}

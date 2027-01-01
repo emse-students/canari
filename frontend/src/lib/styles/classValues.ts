@@ -17,15 +17,19 @@ interface Context {
 }
 
 /**
+ * A `const` bound to ONE plain string literal. A literal carrying a backslash or a `$` is left out:
+ * its source text is not its value, so the name is kept instead.
+ */
+const STRING_CONST = /\bconst ([\w$]+)(?:\s*:[^=;]+)?\s*=\s*(['"`])((?:(?!\2)[^\\$])*)\2/g;
+
+/**
  * A NAMED reference (`class={BOX}`, `class={row.cls}`). A `const` of this source bound to one string
  * literal is read through; anything else (a prop, an import, a computed value) cannot be read from
  * this text and is kept as `{name}`, so the attribute is never reported as empty.
  */
 function reference(name: string, { source }: Context): string {
-  const literal = new RegExp(
-    `\\bconst ${name.replace(/[$.]/g, '\\$&')}(?:\\s*:[^=;]+)?\\s*=\\s*(['"\`])((?:(?!\\1)[^\\\\$])*)\\1`
-  ).exec(source);
-  return literal ? literal[2] : `{${name}}`;
+  const declaration = [...source.matchAll(STRING_CONST)].find((match) => match[1] === name);
+  return declaration ? declaration[3] : `{${name}}`;
 }
 
 /**

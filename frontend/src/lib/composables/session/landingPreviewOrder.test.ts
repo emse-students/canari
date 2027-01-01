@@ -109,6 +109,11 @@ describe('loginImpl and the landing preview', () => {
     );
   });
 
+  it('hands the preview to the local load, which awaits it before it reads or writes the map', () => {
+    // The behavioural proof is in loadLocalConversations.test.ts (test 6); this pins the call site.
+    expect(loginBody).toContain('cb.startLocalConversations?.({ after: landingPreview });');
+  });
+
   it('registers the outbox in the same synchronous run that sets isLoggedIn (held sends rely on it)', () => {
     const between = loginBody.slice(
       at(loginBody, 'ctx.setIsLoggedIn(true);'),
@@ -131,26 +136,25 @@ describe('the landing effect before the session', () => {
     expect(preSession).not.toMatch(/loadHistoryForConversation|selectConversation\(/);
   });
 
-  it('ends the preview when a second landing names another conversation, not only when none is pending', () => {
-    const effect = landing.slice(
-      at(
-        landing,
-        'const previewed = globalConvs.landingPreviewKey;\n    if (previewed === null || globalSession.isLoggedIn) return;'
-      )
-    );
+  it('decides the preview discard by `landingPreviewDiscardReason`, which ends it on a second landing and keeps it under a hold', () => {
+    // The decision is behavioural in `landingPreviewDiscard.test.ts`; this pins the call site: the
+    // effect asks it with the pending landing AND the holds, and discards only on a reason.
+    const effect = landing.slice(at(landing, 'const reason = landingPreviewDiscardReason({'));
     const body = effect.slice(0, at(effect, 'discardLandingPreview('));
-    expect(body).toContain('if (pending === previewed) return;');
+    expect(body).toContain('pending: notifNav.pending,');
+    expect(body).toContain('heldTargets: globalConvs.landingHoldTargets,');
+    expect(body).toContain('if (reason === null) return;');
     expect(body).not.toContain('if (notifNav.pending !== null) return;');
   });
 });
 
 describe('the chat page during a local preview', () => {
-  it('does not mount the conversation list, whose rows act when tapped', () => {
+  it('mounts the conversation list only from localReady (its taps open the stored page only)', () => {
     const sidebar = at(page, '<Sidebar {...makeSidebarCommonProps()}');
-    // Before the session it mounts ONLY for the Communities page's saved list (F1), whose taps are
-    // landings and whose admin controls are withheld - never for a conversation's local preview.
+    // Before localReady it mounts ONLY for the Communities page's saved list (F1), whose taps are
+    // landings and whose admin controls are withheld - never before the device is unlocked.
     expect(page.slice(sidebar - 120, sidebar)).toContain(
-      '{#if session.isLoggedIn || isWorkspacePreview}'
+      '{#if isLocalReady || isWorkspacePreview}'
     );
     const preview = page.slice(at(page, 'const isWorkspacePreview = $derived('));
     expect(preview.slice(0, preview.indexOf(');'))).toContain("routeMode === 'communities'");

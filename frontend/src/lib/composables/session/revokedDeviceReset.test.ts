@@ -164,10 +164,12 @@ function session(userId = 'alice') {
   }) as unknown as SessionContext;
   // Every other callback is a no-op: the teardown before the wipe calls a dozen of them.
   const cb = new Proxy(
-    { log: vi.fn(), conversations: new Map(), onSessionExpired: vi.fn() } as Record<
-      string | symbol,
-      unknown
-    >,
+    {
+      log: vi.fn(),
+      conversations: new Map(),
+      invalidateRestores: vi.fn(),
+      onSessionExpired: vi.fn(),
+    } as Record<string | symbol, unknown>,
     { get: (target, key) => (key in target ? target[key] : (target[key] = vi.fn())) }
   ) as unknown as ChatSessionCallbacks;
   // The delivery API as production builds it: the 401 rule renews through the auth store.
@@ -336,7 +338,10 @@ describe('what a revoked device stops before it deletes anything', () => {
     await expect(s.settled()).resolves.toBe(true);
     clearInterval(watchdog);
 
+    // Two clears: the boot phase drops the map at the top of the account exit (design, exits of
+    // localReady), then the live-session stop clears it again. Both precede the first erasure.
     expect(order).toEqual([
+      'stop (watchdog off)',
       'stop (watchdog off)',
       'erase: the message store',
       'erase: the factory wipe',

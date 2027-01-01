@@ -1,6 +1,8 @@
-# The `localReady` boot state - design for WP-W3 (2026-12-29, amended four times on 2027-01-01, reversible, NOT built)
+# The `localReady` boot state - design for WP-W3 (2026-12-29, amended four times on 2027-01-01, reversible, steps (a) to (c) BUILT 2027-01-01)
 
-**Status: fourth review 2027-01-01, approved with changes, all written in. No code.** It turns the diagnosis of
+**Status: built 2027-01-01 in one pull request, steps (a), (b), (c) as three commits; step (d), the readings, is owed
+(section 8).** The classification table is [local-ready-readers](local-ready-readers.md). Fourth review
+2027-01-01, approved with changes, all written in. It turns the diagnosis of
 [offline-and-weak-network 10.3](offline-and-weak-network.md#103-wp-w3-the-first-list-render-depends-on-the-wasm-only-by-order-and-the-order-is-the-session)
 into a build plan. Goal ([local-first-ui](local-first-ui.md), owner 2026-11-10): the conversation list draws from
 local state earlier than `setIsLoggedIn(true)`. Charter: principle 2 (nothing here may let a send or a decrypt
@@ -170,6 +172,14 @@ split behind the restore generation, the landing-preview wait, the fold hold-bac
 (c) mount the list and the stored thread on `isLocalReady`, with the absences of section 3; (d) the Mi 9T and throttled-dev reading.
 Each step is its own commit; (a) and (b) are safe to land alone.
 
+**Where it lives:** the phase machine is `composables/session/bootPhase.ts` (`createBootPhase`, mirrored into
+`useChatSession`'s `$state`); the exits are `dropBootPhaseOwnedBy` (a login's own exit) and
+`dropBootPhaseGlobally` in `sessionAuth.ts`, plus `sessionConnection.ts` for the expiry; the halves are
+`loadLocalConversations` and `loadNetworkConversations` in `utils/chat/conversations.ts`, the generation and
+`openConversationThread` in `useConversations.svelte.ts`; the gates and absences are in `MainChatPage.svelte`,
+`Sidebar.svelte` and `ChatArea.svelte`. The local half starts from `loginImpl` right after `ctx.setStorage`
+(`cb.startLocalConversations`); the first restore runs the network half on its result.
+
 ## 7. The tests the build owes
 
 0. **Two overlapping logins**: A stops after B reached `localReady`; B's stored rows still show.
@@ -190,3 +200,24 @@ Each step is its own commit; (a) and (b) are safe to land alone.
    `sessionAuth.ts` ~2310, ~2446, ~2997; if kept, slice `loginBody` from the local-load call site first.
 7. A tap at `localReady` calls neither `ensureMls` nor the history fetch; `onAddContact`, `onCreateGroup` and the
    community writes are absent.
+
+## 8. Step (d): the readings (owed, not taken here)
+
+Procedures, for the lead at the pre-release carrying this build. No `Reading owed - ` entry and no
+`READING_CEILING` change exist for it yet.
+
+1. **First paint of the list, throttled.** A signed-in account on dev with a few hundred messages, DevTools at
+   Slow 3G, cache disabled, cold load of `/chat`: note the instant the first conversation tile draws, before
+   and after, in the [audit method](weak-network-audit-2026-11-10.md#1-method-and-what-it-cannot-see). The
+   anchor is after `mlsService.init`, so the gain is what comes after it (binding, key-group hydration,
+   the token wait, the handshake): if it is small against the WASM, stop at (a) and (b) and leave the anchor
+   to the owner (F1).
+2. **Mi 9T, cold start of the installed alpha.** Read the log for the `[BOOT_PHASE] localReady` line, then
+   `[RESTORE] local load done`, then the `mlsReady` write: the list must be on screen between the first two and
+   the third. Tap a tile in that window: the thread shows its stored page and the composer is dimmed; no
+   `[HISTORY]` network line appears before the live one. Then the same tap after `mlsReady` sends normally.
+3. **A crossed 1:1 pair** (two DM groups for one peer, on the dev seed): the list shows ONE row or none for the
+   peer at `localReady`, and both rows (a hold) or one (a fold) after the network half.
+4. **Exits.** On the phone, sign out while the list is up but before the session is live (airplane mode at the
+   PIN, then sign out), and kill the session on another device: the list empties and nothing of the previous
+   account shows after the next sign-in.

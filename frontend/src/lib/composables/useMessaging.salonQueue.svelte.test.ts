@@ -115,6 +115,50 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+describe('the enqueued signal of a salon send', () => {
+  it('fires once the text is in the ledger, while its delivery still waits for the salon', async () => {
+    resetSalonSendGate();
+    beginSalonListing();
+    const { useMessaging } = await import('./useMessaging.svelte');
+    const ctx = makeContext();
+    const ledgerAtEnqueue: number[] = [];
+    let delivered = false;
+    const send = useMessaging()
+      .handleSendChat(ctx, 'waiting for its salon', {
+        onEnqueued: () => ledgerAtEnqueue.push(ledger().length),
+      })
+      .then(() => (delivered = true));
+    await vi.waitFor(() => expect(ledgerAtEnqueue).toEqual([1]));
+    expect(delivered, 'the signal waited for delivery').toBe(false);
+    resetSalonSendGate();
+    await send;
+  });
+});
+
+describe('the enqueued signal of a salon send the ledger refused', () => {
+  it('says it is not durable', async () => {
+    sendMock.mockResolvedValue({ id: 'srv-1', serverMs: 1 });
+    const setItem = vi.spyOn(localStorage, 'setItem').mockImplementation(() => {
+      throw new Error('QuotaExceededError');
+    });
+    const { useMessaging } = await import('./useMessaging.svelte');
+    const onEnqueued = vi.fn();
+    await useMessaging().handleSendChat(makeContext(), 'no room', { onEnqueued });
+    expect(onEnqueued).toHaveBeenCalledWith(false);
+    setItem.mockRestore();
+  });
+});
+
+describe('a send with nowhere to go', () => {
+  it('answers false, so the caller gives the text back', async () => {
+    const { useMessaging } = await import('./useMessaging.svelte');
+    const none = makeContext(false);
+    expect(await useMessaging().handleSendChat(none, 'nowhere', { files: [] })).toBe(false);
+    const unselected = { ...makeContext(), selectedContact: null } as never;
+    expect(await useMessaging().handleSendChat(unselected, 'nowhere', { files: [] })).toBe(false);
+  });
+});
+
 describe('a salon send while offline', () => {
   it('is HELD as pending, seals nothing, and goes on the reconnect under its client id', async () => {
     connectivity.notifyServerUnreachable('test');

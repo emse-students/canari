@@ -10,6 +10,10 @@ export const LYDIA_CASHIER_REFUSAL = {
   READBACK_INVALID: 'LYDIA_CASHIER_READBACK_INVALID',
   /** The check before a removal refused it: nothing was removed. */
   REMOVAL_PRECONDITION: 'LYDIA_CASHIER_REMOVAL_PRECONDITION',
+  /** A new add was refused: the number already holds a right on the Business at Lydia. */
+  NUMBER_HAS_RIGHTS: 'LYDIA_CASHIER_NUMBER_HAS_RIGHTS',
+  /** A new add was refused: Lydia's read of the number could not be made or trusted. */
+  PRECHECK_UNREADABLE: 'LYDIA_CASHIER_PRECHECK_UNREADABLE',
   /** Changing the Responsable's number is off while the add gate is off. */
   /** Only the Responsable themselves, or a global admin, may change their number. */
   RESPONSABLE_NUMBER_CHANGE_FORBIDDEN: 'LYDIA_RESPONSABLE_NUMBER_CHANGE_FORBIDDEN',

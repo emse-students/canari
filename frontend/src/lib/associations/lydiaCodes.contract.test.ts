@@ -70,6 +70,8 @@ describe('Lydia codes follow the shared contract', () => {
       REVOKE_UNCONFIRMED: CONTRACT.core.cashierRevokeUnconfirmed,
       READBACK_INVALID: CONTRACT.core.cashierReadbackInvalid,
       REMOVAL_PRECONDITION: CONTRACT.core.cashierRemovalPrecondition,
+      NUMBER_HAS_RIGHTS: CONTRACT.core.cashierNumberHasRights,
+      PRECHECK_UNREADABLE: CONTRACT.core.cashierPrecheckUnreadable,
       RESPONSABLE_NUMBER_CHANGE_FORBIDDEN: CONTRACT.core.responsableNumberChangeForbidden,
       RESPONSABLE_HANDOVER_DISABLED: CONTRACT.core.responsableHandoverDisabled,
       RESPONSABLE_HANDOVER_HEIR_CASHIER_REMOVED:

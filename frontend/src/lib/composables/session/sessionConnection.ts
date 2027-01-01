@@ -227,6 +227,10 @@ export async function attemptReconnectImpl(
       // record held `running` by this document (second review of #4053).
       resetSalonSendGate();
       ctx.setIsLoggedIn(false);
+      // THE EXPIRY CLEARS THE MAP AND RETIRES THE GENERATION ITSELF (design 2.2): the sign-out that
+      // follows (`gotoLoginAfterExpiry`) finds no live session and no login in flight, so it does neither.
+      cb.conversations.clear();
+      cb.invalidateRestores();
       cb.log('[AUTH] Session expired - redirecting to /login.');
       console.warn('[WS] Session expired, stopping reconnect loop');
       void gotoLoginAfterExpiry();

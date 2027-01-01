@@ -19,8 +19,8 @@
     onSearchQueryChange?: (value: string) => void;
     /** Callback to close the drawer when in drawer mode. */
     onCloseDrawer?: () => void;
-    /** Callback to open the new chat / new channel modal. */
-    onOpenNewChat: () => void;
+    /** Callback to open the new chat / new channel modal; its absence (no live session yet) hides the "+". */
+    onOpenNewChat?: () => void;
     /** Callback to open the community admin modal (channels tab only). */
     onOpenCommunityAdmin?: () => void;
     /** Marks every discussion read; its absence (no session yet) hides the header button. */
@@ -47,20 +47,22 @@
   {#if activeSidebarTab === 'discussions' && onMarkAllRead}
     <SidebarMarkAllReadButton {hasUnread} {onMarkAllRead} />
   {/if}
-  <Button
-    variant="bare"
-    {@attach fromAction(guideAnchor, () => 'chat.new')}
-    onclick={onOpenNewChat}
-    class="ui-icon-button text-text-main bg-cn-surface rounded-full border border-white/45 transition-colors hover:bg-black/5 dark:border-white/10 dark:hover:bg-black/40"
-    title={
-      activeSidebarTab === 'channels' ? m.chat_new_channel_title() : m.chat_new_discussion_title()
-    }
-    aria-label={
-      activeSidebarTab === 'channels' ? m.chat_new_channel_label() : m.chat_new_discussion_label()
-    }
-  >
-    <Plus size={16} />
-  </Button>
+  {#if onOpenNewChat}
+    <Button
+      variant="bare"
+      {@attach fromAction(guideAnchor, () => 'chat.new')}
+      onclick={onOpenNewChat}
+      class="ui-icon-button text-text-main bg-cn-surface rounded-full border border-white/45 transition-colors hover:bg-black/5 dark:border-white/10 dark:hover:bg-black/40"
+      title={
+        activeSidebarTab === 'channels' ? m.chat_new_channel_title() : m.chat_new_discussion_title()
+      }
+      aria-label={
+        activeSidebarTab === 'channels' ? m.chat_new_channel_label() : m.chat_new_discussion_label()
+      }
+    >
+      <Plus size={16} />
+    </Button>
+  {/if}
   {#if activeSidebarTab === 'channels'}
     <Button
       variant="bare"

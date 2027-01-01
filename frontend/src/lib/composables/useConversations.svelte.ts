@@ -123,7 +123,11 @@ import {
   findConversationKeyByGroupId,
   deriveConversationIdentity,
   findSelfConversation,
-  loadExistingConversations,
+  loadLocalConversations,
+  loadNetworkConversations,
+  type LoadConversationsContext,
+  type LocalLoadContext,
+  type LocalLoadResult,
   purgeConversation,
   retireConversation,
   toConversationMeta,
@@ -310,6 +314,25 @@ export function useConversations() {
   // instead of resurrecting stale rows from their own snapshot. Reset at sign-out
   // (`invalidateRestores`), when the map is cleared.
   let conversationsRestored = $state(false);
+  /**
+   * The LOCAL half of this session's load has answered (its rows are on the map, or it found none):
+   * the sidebar holds its "no conversations" state until then, so an account that HAS conversations
+   * never flashes it at `localReady`. Set by the local half or by a finished restore; reset with the
+   * generation.
+   */
+  let localListAnswered = $state(false);
+  /**
+   * The target of each send the chat page holds for the session (`heldSends`): a landing preview with
+   * a send held on it is kept when the reader taps another conversation, so the hold can be released
+   * into it at `mlsReady` (`landingPreviewDiscard.ts`). Set by the page.
+   */
+  let landingHoldTargets = $state<ReadonlyArray<string | null>>([]);
+  /**
+   * The landing row a held send targeted, remembered past the release: its drawn page is kept through
+   * the rebuild even though the tap cleared the landing (`preserveMessagesOf`). Cleared by a finished
+   * restore, a discard and the sign-out.
+   */
+  let heldLandingRow: string | null = null;
   // True once THIS session's restore SUCCEEDED, replay included: every row's `unreadCount` is then
   // the derived one (`publishBootCount`), not the 0 a restored row starts at. Set false when a pass
   // begins (its rows restart at 0) and at sign-out. The seen-dot baseline reads it: a total
@@ -772,6 +795,31 @@ export function useConversations() {
     }
     settleLoadedRows(contactName, id, ctx, msgs);
     return msgs;
+  }
+
+  /**
+   * Opens a conversation's thread for a tile tap. While MLS is not ready (`localReady`, design 3) it
+   * renders the newest STORED page only: no `ensureMls`, no history fetch, no replay - nothing here may
+   * decrypt through the WASM or reach the server before `mlsReady`. Once MLS is ready it is the
+   * ordinary network-plus-replay load. The restore's own replay of every conversation completes a
+   * thread opened early, when it goes live.
+   */
+  async function openConversationThread(
+    contactName: string,
+    id: string,
+    ctx: ConversationContext,
+    mlsReady: boolean
+  ): Promise<void> {
+    if (mlsReady) {
+      await loadHistoryForConversation(contactName, id, ctx);
+      return;
+    }
+    ctx.log(`[HISTORY] ${id.slice(0, 8)}... opened at localReady - the stored page only`);
+    try {
+      await renderStoredPage(contactName, id, ctx);
+    } catch (e) {
+      ctx.log(`[HISTORY] stored page of ${id.slice(0, 8)}... failed at localReady: ${String(e)}`);
+    }
   }
 
   /** Fetches and decrypts conversation history from the network, then reloads the latest page from IndexedDB. For channel conversations delegates to loadChannelHistory instead of MLS replay. */
@@ -1667,6 +1715,20 @@ export function useConversations() {
     owedReconnectOff: (() => void) | null;
     /** Unsubscribes the one return-to-screen listener that replays {@link owedArchives}; null when none is armed. */
     owedForegroundOff: (() => void) | null;
+    /**
+     * The LOCAL half of this session's first load, started at `localReady` (`startLocalConversations`)
+     * and consumed by the first restore, which runs the network half on it - a data dependency, never
+     * a race. Null when none was started or it was taken. `null` inside means it wrote nothing.
+     */
+    localLoad: Promise<LocalLoadResult | null> | null;
+    /**
+     * The store `localLoad` read: a load belongs to ONE login's store, never to the generation. Two
+     * logins reaching `localReady` in one generation (an overlap) each start their own, and a restore
+     * consumes only the load of the store it restores.
+     */
+    localLoadStorage: unknown;
+    /** Whether a later login's start replaced this load's store: its guard then turns false. */
+    localLoadLive: { superseded: boolean } | null;
   }
 
   function newRestoreGeneration(id: number): RestoreGeneration {
@@ -1681,6 +1743,9 @@ export function useConversations() {
       owedArchives: new SvelteSet(),
       owedReconnectOff: null,
       owedForegroundOff: null,
+      localLoad: null,
+      localLoadStorage: null,
+      localLoadLive: null,
     };
   }
 
@@ -1800,9 +1865,25 @@ export function useConversations() {
    * running cannot be interrupted, but its end no longer marks the map restored nor wakes the MLS
    * client it captured, and the next login's restore does not wait for it.
    */
-  function invalidateRestores(): void {
+  function invalidateRestores(only?: number): void {
+    // A LOGIN'S OWN EXIT RETIRES ONLY THE GENERATION IT CAPTURED (design 2.2): after an overlapping
+    // login reached `localReady` the current one is that login's, and is left alone.
+    if (only !== undefined && only !== restoreGeneration.id) {
+      Log.i(
+        'RESTORE',
+        `generation ${only} already retired - the current one (${restoreGeneration.id}) is left alone`
+      );
+      return;
+    }
+    // No preview and no held landing row outlives the session whose map is cleared beside this call.
+    landingPreviewKey = null;
+    landingPreviewOwner = null;
+    heldLandingRow = null;
     const retired = restoreGeneration;
     retired.retired = true;
+    retired.localLoad = null;
+    retired.localLoadStorage = null;
+    retired.localLoadLive = null;
     retired.owedReconnectOff?.();
     retired.owedReconnectOff = null;
     retired.owedForegroundOff?.();
@@ -1821,6 +1902,7 @@ export function useConversations() {
     // session's to set, and a reader asking before then (the share-sheet suggestions, a deep-link
     // landing) must wait for that session's restore rather than trust the one that left.
     conversationsRestored = false;
+    localListAnswered = false;
     unreadCountsPublished = false;
     Log.i(
       'RESTORE',
@@ -1846,6 +1928,107 @@ export function useConversations() {
    * each of them as one rejection - which is what lets a caller report it once
    * (`reportRejectionOnce`). A chain belongs to one session: see {@link RestoreGeneration}.
    */
+  /** The id of the current restore generation, captured by a login at `localReady`. */
+  function currentRestoreGenerationId(): number {
+    return restoreGeneration.id;
+  }
+
+  /**
+   * The context of the LOCAL half: the store and the key, guarded by the generation. No MLS client
+   * is named (and none created): the local half makes no `mlsService` call, by type.
+   */
+  function localContextFor(
+    gen: RestoreGeneration,
+    ctx: ConversationContext,
+    live: { superseded: boolean } = { superseded: false }
+  ): LocalLoadContext {
+    return {
+      // Read when the rows are built, not here: the holds are pressed after the load starts.
+      get preserveMessagesOf() {
+        return notifNav.pending ?? heldLandingRow;
+      },
+      userId: ctx.userId,
+      deviceKeyB64: ctx.deviceKeyB64,
+      storage: ctx.storage!,
+      conversations,
+      messageReactions: ctx.messageReactions,
+      log: ctx.log,
+      // Guarded by the generation AND by the login it was started for: a later login's store
+      // replacing it (`live.superseded`) stops it writing into the shared map.
+      isCurrent: () => !gen.retired && !live.superseded,
+    };
+  }
+
+  /** The load context of one pass: the session's store and key, guarded by its generation. */
+  function loadContextFor(
+    gen: RestoreGeneration,
+    ctx: ConversationContext,
+    mlsService: IMlsService
+  ): LoadConversationsContext {
+    return {
+      // The landing target stays pending while it is displayed, so this keeps the thread on
+      // screen through the rebuild - see `preserveMessagesOf`.
+      get preserveMessagesOf() {
+        return notifNav.pending ?? heldLandingRow;
+      },
+      userId: ctx.userId,
+      deviceKeyB64: ctx.deviceKeyB64,
+      storage: ctx.storage!,
+      mlsService,
+      conversations,
+      messageReactions: ctx.messageReactions,
+      archivedConversationIds: [],
+      historyBaseUrl: ctx.historyBaseUrl,
+      log: ctx.log,
+      onArchivedIdsChange: () => {},
+      onArchiveReplaysSkipped: (ids) => oweArchiveReplays(gen, ctx, ids),
+      // A load that resolves after its session ended writes nothing (design 2.4).
+      isCurrent: () => !gen.retired,
+    };
+  }
+
+  /**
+   * Starts the LOCAL half of the session's first load at `localReady`: the store read, the row stubs
+   * and the stored pages - no network, no MLS. Returns at once; the first restore of the generation
+   * runs the network half on its result. `after` (the landing preview) is awaited before anything is
+   * read or written. One per generation: a second call while one is pending is ignored.
+   */
+  function startLocalConversations(
+    ctx: ConversationContext,
+    opts: { after?: Promise<void> | null } = {}
+  ): void {
+    const gen = restoreGeneration;
+    if (!ctx.storage) {
+      ctx.log('[RESTORE] local load not started - no store');
+      return;
+    }
+    if (gen.localLoad && gen.localLoadStorage === ctx.storage) {
+      ctx.log(`[RESTORE] local load already started for generation ${gen.id}`);
+      return;
+    }
+    if (gen.localLoad) {
+      ctx.log(
+        `[RESTORE] generation ${gen.id} holds another login's local load - this store starts its own`
+      );
+    }
+    if (gen.localLoadLive) gen.localLoadLive.superseded = true;
+    const live = { superseded: false };
+    gen.localLoadLive = live;
+    const load = loadLocalConversations(localContextFor(gen, ctx, live), opts)
+      .catch((e: unknown) => {
+        // The network half falls back to a local load of its own: said, never swallowed.
+        console.error(`[RESTORE] the local load failed (generation ${gen.id}):`, e);
+        return null;
+      })
+      .then((result) => {
+        // Answered, even with nothing: the empty state is true from here on (never for a retired one).
+        if (!gen.retired) localListAnswered = true;
+        return result;
+      });
+    gen.localLoad = load;
+    gen.localLoadStorage = ctx.storage;
+  }
+
   function loadAndRestoreConversations(ctx: ConversationContext): Promise<void> {
     const gen = restoreGeneration;
     if (!gen.running && !gen.queued) return startRestore(gen, ctx);
@@ -1897,6 +2080,10 @@ export function useConversations() {
     // The restore supersedes any local preview: from here the map is the session's.
     landingPreviewKey = null;
     landingPreviewOwner = null;
+    // The local half this session started at `localReady`, taken once; a later restore starts its own.
+    const startedLocal = gen.localLoadStorage === ctx.storage ? gen.localLoad : null;
+    gen.localLoad = null;
+    gen.localLoadStorage = null;
     // The rows are rebuilt at 0 below: their counts are not the real ones until the pass says so.
     unreadCountsPublished = false;
     // THE CLIENT THIS PASS RESTORED INTO, named once: asking `ensureMls()` again at the end would
@@ -1905,23 +2092,14 @@ export function useConversations() {
     let restored = false;
     try {
       mlsService = ctx.ensureMls();
-      await loadExistingConversations({
-        // The landing target stays pending while it is displayed, so this keeps the thread on
-        // screen through the rebuild - see `preserveMessagesOf`.
-        preserveMessagesOf: notifNav.pending,
-        userId: ctx.userId,
-        deviceKeyB64: ctx.deviceKeyB64,
-        storage: ctx.storage,
-        mlsService,
-        conversations,
-        messageReactions: ctx.messageReactions,
-        archivedConversationIds: [],
-        historyBaseUrl: ctx.historyBaseUrl,
-        log: ctx.log,
-        onArchivedIdsChange: () => {},
-        onArchiveReplaysSkipped: (ids) => oweArchiveReplays(gen, ctx, ids),
-      });
-      restored = true;
+      const loadCtx = loadContextFor(gen, ctx, mlsService);
+      // THE NETWORK HALF DEPENDS ON THE LOCAL ONE AS DATA: the one started at `localReady`, or - on a
+      // restore mid-session, or when that one failed - a local load of this pass's own.
+      let local = startedLocal ? await startedLocal : null;
+      if (!local && !gen.retired) local = await loadLocalConversations(localContextFor(gen, ctx));
+      if (local) await loadNetworkConversations(loadCtx, local);
+      restored = local !== null;
+      if (restored) heldLandingRow = null;
       // A row typed "Mes notes" is kept only if its MLS tree says so (never from a stored or listed label).
       await confirmSelfRows(conversations, ctx.ensureMls(), ctx.userId, {
         persist: (key) => saveConversation(key, ctx),
@@ -1931,6 +2109,7 @@ export function useConversations() {
       // the client it would wake belongs to the account that left.
       if (!gen.retired) {
         conversationsRestored = true;
+        localListAnswered = true;
         // Only a pass that ran to its end published every count; a failed one left rows at 0.
         unreadCountsPublished = restored;
         // A frame that reached the handler while this map was still empty was left in the server
@@ -2211,6 +2390,7 @@ export function useConversations() {
     }
     landingPreviewKey = null;
     landingPreviewOwner = null;
+    heldLandingRow = null;
     const row = conversations.get(key);
     for (const m of row?.messages ?? []) messageReactions.delete(key, m.id);
     conversations.delete(key);
@@ -2481,6 +2661,34 @@ export function useConversations() {
     if (groupId) void loadHistoryForConversation(name, groupId, ctx);
   }
 
+  /**
+   * Whether a read may be recorded now. False before `mlsReady`: at `localReady` the read mark cannot
+   * move (no server time, no session), so opening a thread there must neither zero its badge nor tell
+   * the other tabs it was read. Set by the page from the session.
+   */
+  let readMarksUp: () => boolean = () => true;
+
+  /** Installs the gate of {@link readMarksUp}. */
+  function setReadMarkGate(gate: () => boolean): void {
+    readMarksUp = gate;
+  }
+
+  /**
+   * The member is looking at `name`: its badge goes to 0 and the other tabs are told - but only once
+   * the read can be recorded (`readMarksUp`). The page calls it again when the session comes up, for
+   * the thread that was opened before.
+   */
+  function acknowledgeRead(name: string): void {
+    const convo = conversations.get(name);
+    if (!convo) return;
+    if (!readMarksUp()) {
+      Log.d('READ', `${name.slice(0, 8)}... opened before mlsReady - no read recorded yet`);
+      return;
+    }
+    conversations.set(name, { ...convo, unreadCount: 0 });
+    publishConversationRead(name, convo.lastMessageAt ?? 0);
+  }
+
   /** Selects a conversation, naming why (`selectionCause.ts`). */
   function selectConversation(name: string, from: SelectionCause) {
     beginSelection(name, from, from === 'tap');
@@ -2490,10 +2698,7 @@ export function useConversations() {
     noteSalonOpened(name);
     sendError = '';
     const convo = conversations.get(name);
-    if (convo) {
-      conversations.set(name, { ...convo, unreadCount: 0 });
-      publishConversationRead(name, convo.lastMessageAt ?? 0);
-    }
+    if (convo) acknowledgeRead(name);
     if (convo?.id) {
       void loadGroupMembers(convo.id, null);
     }
@@ -2519,10 +2724,7 @@ export function useConversations() {
     noteSalonOpened(name);
     sendError = '';
     const convo = conversations.get(name);
-    if (convo) {
-      conversations.set(name, { ...convo, unreadCount: 0 });
-      publishConversationRead(name, convo.lastMessageAt ?? 0);
-    }
+    if (convo) acknowledgeRead(name);
     if (convo?.conversationType === 'self') {
       void confirmSelfRow(conversations, name, ctx.ensureMls(), ctx.userId, {
         persist: (key) => saveConversation(key, ctx),
@@ -4184,6 +4386,18 @@ export function useConversations() {
     /** Reactive SvelteMap of all conversations keyed by conversation name. */
     conversations,
     /** True once the initial IndexedDB restore finished; the map is then authoritative. */
+    get landingHoldTargets() {
+      return landingHoldTargets;
+    },
+    noteLandingHolds(targets: ReadonlyArray<string | null>) {
+      landingHoldTargets = targets;
+      if (landingPreviewKey !== null && targets.includes(landingPreviewKey)) {
+        heldLandingRow = landingPreviewKey;
+      }
+    },
+    get localListAnswered() {
+      return localListAnswered;
+    },
     get conversationsRestored() {
       return conversationsRestored;
     },
@@ -4305,6 +4519,8 @@ export function useConversations() {
     saveConversation,
     /** Fetches and decrypts network history for a conversation, then reloads from DB. */
     loadHistoryForConversation,
+    /** A tile tap's open: the stored page only before MLS is ready, the full load after. */
+    openConversationThread,
     /** Full-text search over a channel's entire server history (decrypts + merges hits into view). */
     searchChannelHistory,
     /** Clears the in-memory channel history TTL cache (one channel or all). */
@@ -4312,7 +4528,11 @@ export function useConversations() {
     noteLiveStreamTransition,
     /** Reads saved conversations from IndexedDB and populates the reactive map. */
     loadAndRestoreConversations,
+    startLocalConversations,
+    currentRestoreGenerationId,
     invalidateRestores,
+    setReadMarkGate,
+    acknowledgeRead,
     forgetUnconfirmedSalonDraws,
     /** Prepends an older page of messages from IndexedDB to the conversation. */
     loadOlderMessages,

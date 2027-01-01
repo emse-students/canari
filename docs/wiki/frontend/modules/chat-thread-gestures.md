@@ -144,6 +144,7 @@ One dispatcher routes the event (`utils/keyboardMedia.ts`): the root layout inst
 | Focus | Result |
 | --- | --- |
 | `chat` (`ChatComposer` footer) | attached through `onFilesSelected`, the picked-file path |
+| `chat`, attachments locked | refused by the composer, which says so itself (`said`) |
 | `chat-edit` (same footer, editing) | refused: toast `keyboard_media_refused` |
 | `comment` (`CommentComposer`) | staged through `stageMediaFile` |
 | `post` (`CreatePostForm`) | added through `addFiles` |

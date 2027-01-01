@@ -63,6 +63,12 @@ describe('lydiaCashierErrorText', () => {
     }
   });
 
+  it('no answer from Lydia says the change may be applied and how to finish it', () => {
+    expect(lydiaCashierErrorText(new SocialApiError('x', 'LYDIA_UNREACHABLE', 503))).toBe(
+      m.asso_lydia_cashier_err_unreachable()
+    );
+  });
+
   it('a 403 has its own sentence; unknown codes and non-API errors fall to the generic one', () => {
     const generic = lydiaCashierErrorText(new Error('x'));
     expect(lydiaCashierErrorText(new SocialApiError('no', null, 403))).not.toBe(generic);

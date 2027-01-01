@@ -19,6 +19,10 @@ function lydiaCashierCodeText(code: string | null | undefined): string | null {
       return m.asso_lydia_cashier_err_rights();
     case LYDIA_CASHIER_REFUSAL.REMOVAL_PRECONDITION:
       return m.asso_lydia_cashier_err_removal_refused();
+    case LYDIA_CASHIER_REFUSAL.NUMBER_HAS_RIGHTS:
+      return m.asso_lydia_cashier_err_number_has_rights();
+    case LYDIA_CASHIER_REFUSAL.PRECHECK_UNREADABLE:
+      return m.asso_lydia_cashier_err_precheck_unreadable();
     case LYDIA_CASHIER_SOCIAL_REFUSAL.CLAIM_LOST:
       return m.asso_lydia_cashier_err_interrupted();
     case LYDIA_CASHIER_SOCIAL_REFUSAL.NUMBER_CHANGED:
@@ -74,7 +78,7 @@ export function lydiaCashierErrorText(err: unknown): string {
       case LYDIA_RESPONSABLE_REFUSAL.NOT_CONFIGURED:
         return m.asso_lydia_cashier_err_not_configured();
       case LYDIA_RESPONSABLE_REFUSAL.UNREACHABLE:
-        return m.asso_lydia_resp_err_unreachable();
+        return m.asso_lydia_cashier_err_unreachable();
       case LYDIA_RESPONSABLE_REFUSAL.RIGHTS_INCOMPLETE:
         return m.asso_lydia_cashier_err_rights();
       case LYDIA_RESPONSABLE_REFUSAL.SIGNATURE_REFUSED:

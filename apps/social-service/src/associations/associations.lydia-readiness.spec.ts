@@ -810,8 +810,10 @@ type Asso = { linked: string | null; startedAt: Date | null; token: string | nul
 function makeResponsableService(
   asso: Asso,
   rows: Cashier[],
-  opts: { member?: boolean; insertFails?: boolean } = {}
+  opts: { member?: boolean; insertFails?: boolean; traces?: string[] } = {}
 ) {
+  /** The sealed numbers of `lydia_cashier_add_attempts` still held. */
+  const traces = [...(opts.traces ?? [])];
   const live = (vendor?: unknown) =>
     rows.filter(
       (r) =>
@@ -915,6 +917,21 @@ function makeResponsableService(
         displayName: 'Ada',
       }));
     }
+    if (sql.includes('FROM lydia_cashier_add_attempts') && sql.startsWith('SELECT')) {
+      return traces.map((phoneSealed, i) => ({
+        id: `trace-${i}`,
+        userId: 'someone',
+        phoneSealed,
+        readDone: true,
+      }));
+    }
+    if (sql.startsWith('DELETE FROM lydia_cashier_add_attempts')) {
+      // By id, as the statement asks: `trace-<index>` of the list as it was read.
+      const gone = params[0] as string[];
+      const kept = traces.filter((_, i) => !gone.includes(`trace-${i}`));
+      traces.splice(0, traces.length, ...kept);
+      return [];
+    }
     throw new Error(`unexpected SQL: ${sql}`);
   });
   const assoRepo = {
@@ -929,7 +946,7 @@ function makeResponsableService(
     logger: new Logger('AssociationsService'),
   }) as unknown as AssociationsService;
   jest.spyOn(service, 'isMember').mockImplementation(async () => opts.member ?? true);
-  return { service, query };
+  return { service, query, traces };
 }
 
 /** A claim taken on `asso`, as the step's record then carries it. */
@@ -972,6 +989,17 @@ describe('AssociationsService.recordLydiaResponsable - the phone sealed, its end
     confirmed: unknown = true,
     userId = 'user-1'
   ) => service.recordLydiaResponsable(HOLDER, body(claimed(asso), userId, phone, confirmed));
+
+  it('ends the trace of the number it records, whoever the add was for', async () => {
+    captureLogs();
+    const asso = free();
+    const other = sealSecret(LYDIA_CASHIER_PHONE_PURPOSE, HOLDER, '+33600000042');
+    const { service, traces } = makeResponsableService(asso, [], {
+      traces: [sealSecret(LYDIA_CASHIER_PHONE_PURPOSE, HOLDER, PHONE), other],
+    });
+    await record(service, asso);
+    expect(traces).toEqual([other]);
+  });
 
   it('stores the phone SEALED, answers and logs its last two digits only, and clears the claim', async () => {
     const logs = captureLogs();

@@ -152,12 +152,17 @@
      * nothing, so the modal closed on every call and a member whose conversation had just been
      * refused was shown a sidebar that had not changed, with no line anywhere saying why.
      */
-    onAddContact: (contactId: string) => Promise<ConversationOutcome>;
+    onAddContact?: (contactId: string) => Promise<ConversationOutcome>;
+    /**
+     * The list is drawn at `localReady` before the local load has answered: the "no conversations"
+     * state waits, so an account that has conversations never flashes it.
+     */
+    listPending?: boolean;
     /**
      * Callback to create a group of `memberIds`, named `groupName` - or UNNAMED when it is `''`
      * (owner, 2026-11-17). Answers, like `onAddContact`.
      */
-    onCreateGroup: (groupName: string, memberIds: string[]) => Promise<ConversationOutcome>;
+    onCreateGroup?: (groupName: string, memberIds: string[]) => Promise<ConversationOutcome>;
     /** Callback to create a new channel inside the specified workspace. */
     onCreateChannel?: (
       workspaceId: string,
@@ -248,6 +253,7 @@
     newChannelInput = '',
     onChannelInputChange,
     onAddContact,
+    listPending = false,
     onCreateGroup,
     onCreateChannel,
     onCreateWorkspace,
@@ -517,7 +523,22 @@
     )
   );
 
+  /**
+   * ABSENT BEFORE `mlsReady` (local-ready boot, design 3): the list draws at `localReady`, but starting a
+   * conversation or creating a group needs MLS, so the page passes no handler until it is up and every
+   * way in closes with them.
+   */
+  const canStartConversations = $derived(Boolean(onAddContact && onCreateGroup));
+
   function openNewChatModal(panel: 'discussion' | 'channel' = 'discussion') {
+    if (panel === 'discussion' && !canStartConversations) {
+      console.debug('[NEW_CHAT] refused - no create handlers before the session is live');
+      return;
+    }
+    if (panel === 'channel' && !onCreateChannel) {
+      console.debug('[NEW_CHANNEL] refused - no create handler before the session is live');
+      return;
+    }
     if (panel === 'channel') {
       channelName = newChannelInput || '';
       channelVisibility = 'public';
@@ -540,7 +561,7 @@
    * drawer is a second instance of this component and must not race it for the same draft.
    */
   $effect(() => {
-    if (drawerMode || !currentUserId || !groupDraft.pending) return;
+    if (drawerMode || !currentUserId || !canStartConversations || !groupDraft.pending) return;
     const members = groupDraft.takeFor(currentUserId);
     if (!members) return;
     console.debug(`[NEW_CHAT] opening with ${members.length} person(s) chosen by a page`);
@@ -592,12 +613,22 @@
     const value = peerId.trim();
     if (!value) return;
     if (currentUserId && value.toLowerCase() === currentUserId.toLowerCase()) return;
-    void runCreation(() => onAddContact(value));
+    if (!onAddContact) {
+      console.debug('[NEW_CHAT] a direct start refused - no handler before the session is live');
+      return;
+    }
+    const add = onAddContact;
+    void runCreation(() => add(value));
   }
 
   function handleCreateGroup(name: string, memberIds: string[]) {
     if (memberIds.length < 2) return;
-    void runCreation(() => onCreateGroup(name.trim(), memberIds));
+    if (!onCreateGroup) {
+      console.debug('[NEW_CHAT] a group creation refused - no handler before the session is live');
+      return;
+    }
+    const create = onCreateGroup;
+    void runCreation(() => create(name.trim(), memberIds));
   }
 
   function handleCreateChannel() {
@@ -776,7 +807,7 @@
         onSearchQueryChange={(value) => chatSearch.setQuery(value)}
         {drawerMode}
         {onCloseDrawer}
-        onOpenNewChat={() => openNewChatModal('discussion')}
+        onOpenNewChat={canStartConversations ? () => openNewChatModal('discussion') : undefined}
         onMarkAllRead={onMarkAllDiscussionsRead}
         hasUnread={hasUnreadDiscussions(conversations, currentUserId)}
       />
@@ -913,7 +944,7 @@
           </div>
         {/if}
 
-        {#if filteredConversationEntries.length === 0}
+        {#if filteredConversationEntries.length === 0 && !listPending}
           <div class="text-text-muted px-6 py-12 text-center">
             <div class="mb-4 flex justify-center">
               <div class="rounded-2xl bg-black/5 p-4 dark:bg-white/5">
@@ -923,15 +954,17 @@
             <p class="text-text-main mb-1 text-sm font-bold">
               {m.sidebar_no_conversations_title()}
             </p>
-            <p class="mb-4 text-xs">{m.sidebar_start_writing()}</p>
-            <Button
-              variant="bare"
-              type="button"
-              onclick={() => openNewChatModal('discussion')}
-              class="text-on-accent bg-accent rounded-xl px-4 py-2 text-xs font-semibold transition-all active:scale-95"
-            >
-              {m.chat_new_discussion_label()}
-            </Button>
+            {#if canStartConversations}
+              <p class="mb-4 text-xs">{m.sidebar_start_writing()}</p>
+              <Button
+                variant="bare"
+                type="button"
+                onclick={() => openNewChatModal('discussion')}
+                class="text-on-accent bg-accent rounded-xl px-4 py-2 text-xs font-semibold transition-all active:scale-95"
+              >
+                {m.chat_new_discussion_label()}
+              </Button>
+            {/if}
           </div>
         {/if}
       {:else}
@@ -1052,7 +1085,7 @@
               {/each}
             </div>
 
-            {#if currentWorkspace?.viewerCanManage}
+            {#if currentWorkspace?.viewerCanManage && onCreateChannel}
               <Button
                 variant="bare"
                 type="button"
