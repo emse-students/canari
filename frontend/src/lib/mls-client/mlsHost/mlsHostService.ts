@@ -37,7 +37,7 @@ export const HAND_OFF_ENDING_MEMBERS: ReadonlySet<string> = new Set([
  * The members that only WAIT for a condition and write nothing, and that START nothing: a call parked
  * on them is released by `destroy()` (or never, when the condition can no longer come), so draining
  * them would hold the drain - and both locks - for a wait nobody can end (gate 2, review of
- * 2026-12-16). `waitForMessageQueueIdle` and `waitForGroupQueueIdle` are NOT here: they start or join
+ * 2026-12-16). `waitForMessageQueueIdle`, `waitForGroupQueueIdle` and `waitForGroupReplayBarrier` are NOT here: they start or join
  * a PULL and wait for a drain that decrypts and writes, so they are drained like any writer (and the
  * service's own pull and scheduler are waited for too, see `close()`). At close they
  * are answered `not-owner` at once and are not part of the drain; the tab's own wait ends and it

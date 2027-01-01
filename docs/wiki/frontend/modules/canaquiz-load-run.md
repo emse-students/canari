@@ -30,14 +30,60 @@ game row to check a timer that, nearly always, has not run out. A write lock on 
 whole room. The same call sits in front of every state refetch, so the fan-out step (each client
 refetches its own state after a frame) queues on it too.
 
-**The fix is in this PR and is NOT yet measured**: `settle` now reads the game without a lock and only
-opens the locked transaction when the question is over (the locked read re-checks, so two settlers
-still close it once). `canaquiz-game.settle.spec.ts` pins it (it fails without the change). The
-re-run on dev needs a pre-release carrying it: re-run the 50 and 100 steps then and replace the table.
+**First fix, measured 2027-01-01 (dev 1.12.6-alpha.2, #5586).** `settle` reads the game without a lock and
+only takes the locked transaction when the question is over. Re-run of 50 and 100: 50 players p50 2533 ms,
+p95 4025 ms (was 3.8 s); 100 players p50 4445 ms, p95 15659 ms (was 16.7 s); 0 failures; fan-out p95 about
+100 ms. So the fix did not touch the answer path, which stayed serial: the answer itself still took
+`FOR SHARE` on the game row.
 
-**Next suspects if the re-run is still slow at 250 players**, in this order:
-1. Postgres MultiXact / SLRU contention: every answer takes `FOR SHARE` (`pessimistic_read`) on the ONE game row, and many concurrent share-lockers make Postgres build a MultiXact for that row; its SLRU buffers can become the bottleneck. Read `pg_stat_slru` and the `MultiXact*` wait events during the run. The remedy would be to stop share-locking the game row on the answer path (read it plain and rely on the unique answer insert).
-2. The expiry burst: when the question's timer runs out, every answerer and state reader queues ONCE on the write lock of `settle`. It is a single burst per question, but with 250 players it is 250 transactions on one row. `SELECT ... FOR UPDATE SKIP LOCKED` is the option: the settler that does not get the lock knows another is closing the question and returns.
+## Second fix: no lock on the game row in the answer path (2027-01-01, NOT yet measured)
+
+Why a share lock was there: `closeQuestion` adds each answer's points to its player and reveals the
+results, and must count the answers there will ever be; the share lock made a closer (which takes `FOR
+UPDATE`) wait for answers in flight and made a later answer see the closed state. Two things kept the game
+row hot for a whole room: that `FOR SHARE` (a MultiXact per concurrent holder, queued on its SLRU) and the
+**foreign key** `quiz_answers."gameId"`, because every insert takes `FOR KEY SHARE` on the referenced row.
+Dropping only the first would have left the second.
+
+**The design**, in `canaquiz-game.service.ts` (`lockAnswersShared`, `lockAnswersExclusive`):
+- An answer opens its transaction by taking a SHARED advisory lock keyed on the game
+  (`pg_advisory_xact_lock_shared`), then reads the game PLAIN, then checks the player, the window and the
+  insert (already idempotent on the unique `(gameId, questionIndex, playerId)` key). Shared holders never
+  queue on each other and build no MultiXact.
+- Every closer (`settle`, and every host action through `transition`) takes the EXCLUSIVE advisory lock
+  first, then the row lock it always took. Lock order is always fence, game row, player rows: no deadlock.
+- **Why no answer is lost or late, with no timer and no healing:** an advisory lock taken in a transaction is
+  released only at its commit. Either the answer got the fence first, so it commits before the closer gets it
+  and the closer counts it; or the closer got it first, so the answer waits for the closer's commit and its
+  plain read (a new READ COMMITTED statement) sees the closed question and is refused. There is no third case.
+- Migration 274 (HELD, a constraint drop) removes `quiz_answers_gameId_fkey`. Deleting a game still
+  removes its answers through `quiz_players` (cascade). The service is correct with or without it; the
+  measured gain is owed to both. Brainstorm ideas and votes keep their foreign keys (one send per player per
+  step, far fewer rows); if the brainstorm steps show the same queue, the same drop applies (follow-up: `quiz_ideas` and `quiz_idea_votes`). `retireStaleGames` also takes the exclusive fence per game, in id order.
+- Tests: `canaquiz-game.answer-fence.spec.ts` (no lock clause on the game read, 100 concurrent answers, order
+  of the closer's locks; it fails with `pessimistic_read` restored) and three cases of
+  `canaquiz-game.integration.spec.ts` against Postgres (40 simultaneous answers all stored and scored, an
+  answer parked behind a closer is refused after its commit, a closer waits for a holder). I could not read
+  `pg_stat_slru` or the wait events on dev from here, so the MultiXact explanation stays a hypothesis until
+  the re-run.
+
+**Owed on the next alpha carrying 274 and the fence (no entry asks a human):** `bun tools/canaquiz-load/load.mjs
+--steps 50,100` and replace the table. If the answer p95 is still over 2 s, read `pg_stat_slru` and the
+`MultiXact*` and `LWLock` wait events during the run, and the pool: the social-service pool is the
+node-postgres default of 10 connections, each answer holds one for about six round trips.
+
+## The guests that heard no frame (5 of 100, 2027-01-01)
+
+The tool counted `joined - heard`, so three different facts were one number: a socket that never opened
+(its 15 s open timeout, or an error), a socket that closed before the host's `next`, and an open socket that
+really missed the frame. `load.mjs` now logs every socket error and close code, takes a census before
+`next` and `stats.mjs` names the three separately (`socketsOpened`, `socketsLive`). The server side can
+lose a frame only by backpressure: `distribute_channel_event` uses `try_send` on a guest queue of 64 and
+logs `Backpressure: dropping channel event` with `guests_missed` on the end frame. **Hypothesis to confirm
+or refute with the next run:** the 5 are sockets that never opened (25 opens at once from one address against
+100 guests), not lost frames. Evidence that settles it: the new census line and `stats` reasons, and whether
+the gateway log holds a Backpressure line during the window. Nothing else in the fan-out is suspected: the
+fan-out p95 is about 100 ms.
 
 ## The second limit, not yet explained: refused connections from 250 players
 

@@ -228,6 +228,7 @@ import {
   type GatewaySocketOpen,
 } from '$lib/mls-client/gatewaySocketOpen';
 import { getTabLeadership, leaderLockReleasedForUnload } from '$lib/mls-client/tabLeader';
+import { isChannelConversationId } from '$lib/utils/chat/rawId';
 import {
   lostLeadSinceLoad,
   promotedSinceLoad,
@@ -2739,6 +2740,9 @@ export abstract class BaseMlsService implements IMlsService {
    */
   private openCatchUps: Array<{ groupId: string; openedAt: number; holdsMutex: boolean }> = [];
 
+  /** Resolvers of the {@link waitForGroupCatchUpIdle} calls, by group, woken when its last session ends. */
+  private readonly groupCatchUpWaiters = new Map<string, Array<() => void>>();
+
   /** Open catch-up sessions. A depth rather than a flag: nothing guarantees only one at a time. */
   private catchUpDepth = 0;
 
@@ -2829,6 +2833,13 @@ export abstract class BaseMlsService implements IMlsService {
       }
     }
     this.catchUpDepth = Math.max(0, this.catchUpDepth - 1);
+    // THE GROUP'S OWN WAITERS, woken when the LAST session on that group is gone (sessions on one
+    // group nest, so one closing is not the group being quiet).
+    const waiting = this.groupCatchUpWaiters.get(groupId);
+    if (waiting && !this.openCatchUps.some((s) => s.groupId === groupId)) {
+      this.groupCatchUpWaiters.delete(groupId);
+      for (const wake of waiting) wake();
+    }
     if (this.catchUpDepth === 0) {
       this.releaseCatchUpGate?.();
       this.releaseCatchUpGate = null;
@@ -2854,6 +2865,26 @@ export abstract class BaseMlsService implements IMlsService {
    */
   async waitForCatchUpIdle(): Promise<void> {
     await this.catchUpGate;
+  }
+
+  /**
+   * Resolves when no catch-up session is open ON THIS GROUP - sessions on other groups are not
+   * waited for, which is the whole difference from {@link waitForCatchUpIdle}.
+   *
+   * What a session on group X spends is X's receive ratchet, and it dispatches `decryptPage`
+   * straight at the engine, past the scheduler: while its batch is in flight the pull is done and
+   * every bucket is empty, so the scheduler's own idleness says nothing about it (the 2026-09-08
+   * `SecretReuseError` incident, see {@link waitForMessageQueueIdle}). A session on another group
+   * spends another ratchet and cannot be raced by a reader of X. Bounded by construction, exactly
+   * as the whole-client gate is: the session closes from a `catch` and from `finish()`'s `finally`.
+   */
+  protected waitForGroupCatchUpIdle(groupId: string): Promise<void> {
+    if (!this.openCatchUps.some((s) => s.groupId === groupId)) return Promise.resolve();
+    return new Promise<void>((resolve) => {
+      const waiting = this.groupCatchUpWaiters.get(groupId) ?? [];
+      waiting.push(resolve);
+      this.groupCatchUpWaiters.set(groupId, waiting);
+    });
   }
 
   /**
@@ -3489,7 +3520,7 @@ export abstract class BaseMlsService implements IMlsService {
       // mailbox is owed is the reconnect's (`initializeConnection` pulls after every connect), and
       // the first answered request clears `isOffline` - an event, not a clock - so a barrier taken
       // after it pulls again. Said once per spell, not once per barrier.
-      if (!this.isWsOpen() && this.environment.connectivity.isOffline) {
+      if (this.linkKnownDown()) {
         if (!this.barrierPullHeldSaid) {
           this.barrierPullHeldSaid = true;
           console.info(
@@ -3504,6 +3535,15 @@ export abstract class BaseMlsService implements IMlsService {
       );
     }
     return this.settleMailbox();
+  }
+
+  /**
+   * THE ONE LINK-DOWN RULE of every place that decides whether a pull can be asked: the socket is
+   * closed AND the server is known unreachable. A socket that is merely still connecting while the
+   * network is up is not down - a pull goes over HTTP.
+   */
+  private linkKnownDown(): boolean {
+    return !this.isWsOpen() && this.environment.connectivity.isOffline;
   }
 
   /** Whether {@link settleBarrier} already said, this spell, that it holds its pull for the reconnect. */
@@ -3537,6 +3577,146 @@ export abstract class BaseMlsService implements IMlsService {
     // printed once per conversation per answer. What a reader needs is the OUTCOME, and
     // `[HISTORY_REQ] ... diff with <them>` is it.
     await this.messageScheduler.waitUntilGroupIdle(groupId);
+  }
+
+  /** @inheritdoc */
+  async waitForGroupReplayBarrier(
+    caller: string,
+    groupId: string,
+    catchUpGroupId: string | null
+  ): Promise<void> {
+    console.debug(
+      `[QUEUE] group replay barrier for "${caller}" on ${groupId.slice(0, 8)} (inside a session on ${catchUpGroupId ? catchUpGroupId.slice(0, 8) : 'none'})`
+    );
+    /**
+     * A KEY GROUP OR A SALON IS NEVER SCOPED. A key group's frames write seeds and salon rows of
+     * other conversations, and a salon is decoded with the seeds of its key group - the group tag of
+     * a frame says nothing about which of those it changes. Nothing replays either today (the
+     * restore walks no channel conversation), so this is the whole-mailbox barrier kept for the
+     * shape, said at `warn` because reaching it means a caller the list in
+     * docs/wiki/frontend/restore-replay-group-barrier.md did not expect.
+     */
+    if (this.isDistributionGroup(groupId) || isChannelConversationId(groupId)) {
+      console.warn(
+        `[QUEUE] group replay barrier asked for ${groupId.slice(0, 8)}, a key group or a salon - its frames change other conversations, so the WHOLE-mailbox barrier is taken instead`
+      );
+      return this.waitForMessageQueueIdle(caller, catchUpGroupId);
+    }
+    /**
+     * THE TWO REFUSALS OF THE WHOLE-MAILBOX BARRIER, KEPT AS THEY ARE. A nested session on this very
+     * group can never be waited out (the drain needs the mutex it holds), and with no inbound
+     * pipeline registered nothing can drain what this barrier pulls (the 2026-08-15 hang). Refusing
+     * beats hanging: the caller reads an archive whose queue may not be settled, which the
+     * shared-fingerprint ledger catches.
+     */
+    if (catchUpGroupId !== null && this.openCatchUps.some((s) => s.groupId === catchUpGroupId)) {
+      console.error(
+        `[QUEUE] group replay barrier awaited by "${caller}" for ${groupId.slice(0, 8)} from inside a catch-up session on ${catchUpGroupId.slice(0, 8)} - it can never resolve (the drain needs the MLS mutex that session holds). It was SKIPPED and the caller proceeds against a queue that may not be settled.`
+      );
+      return;
+    }
+    if (!this.messageCallback) {
+      console.error(
+        `[QUEUE] group replay barrier awaited by "${caller}" before the inbound pipeline was registered - nothing can drain the queue it pulls into, so it can never resolve and it was SKIPPED. Register the message handler before any caller can take this barrier.`
+      );
+      return;
+    }
+    // 1. THE GROUP'S OWN OPEN SESSIONS FIRST, and only its own. Another replay of this group spends
+    //    the same ratchet through `decryptPage`, which the scheduler cannot see.
+    const sessionsBehind = this.openCatchUps.filter((s) => s.groupId === groupId).length;
+    if (sessionsBehind > 0) {
+      console.debug(
+        `[QUEUE] group replay barrier for "${caller}" waits behind ${sessionsBehind} catch-up session(s) on ${groupId.slice(0, 8)} itself`
+      );
+      await this.waitForGroupCatchUpIdle(groupId);
+    }
+    // 2 AND 3, AGAIN WHILE THE LISTING MOVED. The listing (2) is a fact about one link and one
+    // moment; the bucket wait (3) can take long - a Welcome's drain, a session on another group - and
+    // in that time the link can reopen, a held live key-group frame can owe a pull, and the Welcome
+    // the wait is for asks, at the END of its drain, for the frames left unacknowledged for the group
+    // while it was unknown. Each of those leaves a pull in flight, owed, or a new link generation,
+    // all read from state and none from a clock; the loop ends when a wait finishes with none of
+    // them standing, so it is bounded by the events that move the listing.
+    const listed: { onLink: number | null } = { onLink: null };
+    for (;;) {
+      // A FOLLOWER TAB HAS NO MAILBOX OF ITS OWN TO PULL (see `settleBarrier`): it waits for its own
+      // scheduler only. Read at the top of EVERY pass: leadership can change during a long wait.
+      if (getTabLeadership() === 'follower') {
+        await this.messageScheduler.waitUntilGroupIdle(groupId, true);
+        // PROMOTED during the wait: this tab owns the mailbox now, so it lists like a leader would.
+        if (getTabLeadership() === 'follower') return;
+        continue;
+      }
+      // 2. THE LISTING. A reopened socket has listed nothing (`noteSocketOpened`), so frames queued
+      //    on the server for this group while the link was down are in no bucket yet: a bucket wait
+      //    alone resolves on an empty scheduler and the replay would decrypt rows that live delivery
+      //    is about to hand over. The LISTING is waited for, never the drain that ends a pull - the
+      //    other groups' work, which this barrier exists to skip.
+      await this.listMailboxForReplay(caller, groupId, listed);
+      // WHAT THE LISTING STANDS ON: a pull that is not this one, an ask owed since (counted, so one
+      // joining an existing record still counts), or a link that is not this one, is "moved". A pull
+      // owed that nobody may issue adds no ask, so it is read once and never spins the loop.
+      const stood = {
+        pull: this.pendingPullInFlight,
+        asks: this.owedAskSerial,
+        link: this.linkGeneration,
+      };
+      // 3. THIS GROUP'S FRAMES (and the untagged bucket's), every Welcome anywhere - up to the end of
+      //    the drain that applied it - applied.
+      await this.messageScheduler.waitUntilGroupIdle(groupId, true);
+      const moved =
+        (this.pendingPullInFlight !== null && this.pendingPullInFlight !== stood.pull) ||
+        this.owedAskSerial !== stood.asks ||
+        this.linkGeneration !== stood.link;
+      if (!moved) return;
+      console.debug(
+        `[QUEUE] group replay barrier for "${caller}" on ${groupId.slice(0, 8)}: the listing moved while waiting (pull in flight=${Boolean(this.pendingPullInFlight)}, owed=${this.owedPull !== null}) - listing again`
+      );
+    }
+  }
+
+  /**
+   * Gets the mailbox LISTED on this link for a group-scoped barrier, waiting for the listing and
+   * not for the drain that follows it. Same cases as {@link settleBarrier}: nothing to do when the
+   * link is listed already; the boot pull while the restore holds the inbound; the reconnect's pull
+   * while the link is known down; otherwise the pull in flight or owed (joined by the ask below), or
+   * a new one.
+   *
+   * @param listed the link generation this barrier has itself listed, so a repeat of the loop pulls
+   *   again only for a NEW link, never for a link that cannot read "listed" (a closed socket).
+   */
+  private async listMailboxForReplay(
+    caller: string,
+    groupId: string,
+    listed: { onLink: number | null }
+  ): Promise<void> {
+    if (this.awaitingRowSeeding) {
+      await this.joinBootPull().listed;
+      return;
+    }
+    await this.pendingPullInFlight?.catch(
+      swallowed('PENDING', 'the pull a group replay barrier waits for, its own caller reports it')
+    );
+    if (this.mailboxListedOnThisLink() || this.userId === UNRESOLVED_USER_ID) return;
+    if (listed.onLink === this.linkGeneration && !this.pendingPullInFlight && !this.owedPull) {
+      return;
+    }
+    if (this.linkKnownDown()) {
+      if (!this.barrierPullHeldSaid) {
+        this.barrierPullHeldSaid = true;
+        console.info(
+          "[PENDING] mailbox barrier: no pull while the link is down (socket closed, server unreachable) - the reconnect's pull covers the mailbox"
+        );
+      }
+      return;
+    }
+    console.debug(
+      `[QUEUE] group replay barrier for "${caller}" on ${groupId.slice(0, 8)}: the mailbox is not listed on this link - pulling`
+    );
+    // With a pull in flight and nothing owed this OWES a new pull (single-flight); with one owed it
+    // joins it. Either way `listed` is the listing of the pull that will actually run.
+    await this.askPull([groupId]).listed;
+    listed.onLink = this.linkGeneration;
   }
 
   /** @inheritdoc */
@@ -4434,10 +4614,17 @@ export abstract class BaseMlsService implements IMlsService {
       for (const g of groups) taken.add(g);
     }
     if (taken.size === 0) return false;
-    if (!this.isWsOpen()) {
+    if (getTabLeadership() === 'follower') {
+      // Only the leader drains and pulls: a follower asking would be refused at `error` by `mayPull`.
+      console.log(`[QUEUE] ${trigger}: follower tab, the leader re-fetches`);
+      return true;
+    }
+    if (this.linkKnownDown()) {
       // Nothing to re-fetch over: the reconnect runs a pull of its own, and the handler will note
-      // whatever still fails. Dropping the note here is safe for the same reason `take` is.
-      console.log(`[QUEUE] ${trigger}: socket closed, the reconnect pull covers it`);
+      // whatever still fails. Dropping the note here is safe for the same reason `take` is. ONE
+      // RULE with the barrier (`linkKnownDown`): a socket still connecting while the network is up
+      // owes its pull - the single-flight folds it into the reconnect's.
+      console.log(`[QUEUE] ${trigger}: link down, the reconnect pull covers it`);
       return true;
     }
     console.log(
@@ -4585,6 +4772,16 @@ export abstract class BaseMlsService implements IMlsService {
               this.replanOwedInvitationsIn(groupId, 'Welcome processed');
             }
             welcomedGroups.push(groupId);
+          } else if (msg.isWelcome) {
+            // AN UNTAGGED WELCOME names its group only once applied: the handler noted the INSTALLED
+            // group's id, read here, so that group's left-behind frames are asked for like a tagged
+            // Welcome's (and the scheduler's orphan hold waits for something).
+            const installedNow = [...this.welcomesInstalled];
+            this.welcomesInstalled.clear();
+            console.log(
+              `[QUEUE] untagged Welcome applied, installed [${installedNow.map((g) => g.slice(0, 8)).join(', ')}]`
+            );
+            welcomedGroups.push(...installedNow);
           }
           // A COMMIT APPLIED is how an Add holding the group's lock ENDS - another device's, whose
           // lock refused a re-plan here - and how a tree that could not be confirmed catches up: a
@@ -4614,8 +4811,11 @@ export abstract class BaseMlsService implements IMlsService {
             if (groupId) this.messageScheduler.releaseWelcomeBuffer(groupId, 'Welcome failed');
             // And the install mark is read here too - ONCE, whatever happened: a handler that threw
             // after installing announces nothing, and its mark left behind would make the next
-            // redelivery look like a fresh join. The register owed is durable and asks anyway.
+            // redelivery look like a fresh join. The register owed is durable and asks anyway. An
+            // UNTAGGED Welcome noted the INSTALLED group's id (`handleWelcome`), read and cleared by
+            // the success branch; the throw clears the set the same way, so none is left behind.
             if (groupId) this.welcomesInstalled.delete(groupId);
+            else this.welcomesInstalled.clear();
           } else {
             const exFlags = {
               isWelcome: msg.isWelcome,
@@ -4843,8 +5043,15 @@ export abstract class BaseMlsService implements IMlsService {
     done: { promise: Promise<void>; resolve: () => void };
   } | null = null;
 
+  /** Bumped by every {@link owePull}. */
+  private owedAskSerial = 0;
+
   /** Records an ask that cannot run now. See {@link fetchPendingMessages}. */
   private owePull(forGroups: readonly string[]): Promise<void> {
+    // EVERY ask is counted, including one that JOINS an owed pull: a barrier reads the count to know
+    // whether something asked for a listing since it last looked, which a record's identity cannot
+    // say when the ask joined the record it already had.
+    this.owedAskSerial += 1;
     if (!this.owedPull) {
       const settle = () => {
         let resolve!: () => void;

@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Headers, Param, Post, Put, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Headers, Param, Post, Put, Query, UseGuards } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import { GlobalAdminGuard } from '../common/guards/global-admin.guard';
 import { NginxAuthGuard } from '../common/guards/nginx-auth.guard';
@@ -85,8 +85,12 @@ export class CommunityNicknamesController {
    */
   @UseGuards(NginxAuthGuard)
   @Get('workspaces/:workspaceId/nickname-records')
-  listRecords(@Headers('x-user-id') xUserId: string, @Param('workspaceId') workspaceId: string) {
-    return this.sealedNicknames.list(workspaceId, xUserId);
+  listRecords(
+    @Headers('x-user-id') xUserId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Query('memberId') memberId?: string
+  ) {
+    return this.sealedNicknames.list(workspaceId, xUserId, memberId);
   }
 
   /** Stores a sealed nickname record as `pending`; 503 `sealed_nickname_writer_off` while the switch is off. */

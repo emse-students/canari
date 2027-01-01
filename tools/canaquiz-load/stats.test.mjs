@@ -53,6 +53,15 @@ describe('the verdict of a step', () => {
     );
   });
 
+  it('tells a socket that never opened from one that closed early and one that stayed silent', () => {
+    const step = { ...held(100), sockets: 90, socketsOpened: 97, socketsLive: 95 };
+    expect(limitsHit(step)).toEqual([
+      '3 of 100 guest sockets never opened',
+      "2 guest sockets closed before the host's next",
+      '5 open guest sockets heard no frame',
+    ]);
+  });
+
   it('reports the FIRST step that hit a limit', () => {
     const steps = [held(50), held(100), { ...held(250), joined: 200, sockets: 200 }, held(500)];
     expect(firstLimit(steps)?.players).toBe(250);

@@ -22,6 +22,27 @@ export function summarize(values) {
   };
 }
 
+/**
+ * Why guests heard no frame, told apart when the step carries the socket census (`socketsOpened`:
+ * sockets that opened, `socketsLive`: still open when the host sent `next`). Three different causes
+ * hide behind "heard nothing": the socket never opened (a CLIENT or connection-limit failure, not a
+ * lost frame), it closed before `next` (the server or the network dropped it), or it stayed open and
+ * the frame never came (a REAL lost frame: read the gateway log for "Backpressure: dropping").
+ */
+export function silentReasons(step) {
+  if (step.socketsOpened === undefined) {
+    return [`${step.joined - step.sockets} of ${step.joined} guests heard no frame`];
+  }
+  const out = [];
+  const neverOpened = step.joined - step.socketsOpened;
+  const closedEarly = step.socketsOpened - step.socketsLive;
+  const silent = step.socketsLive - step.sockets;
+  if (neverOpened > 0) out.push(`${neverOpened} of ${step.joined} guest sockets never opened`);
+  if (closedEarly > 0) out.push(`${closedEarly} guest sockets closed before the host's next`);
+  if (silent > 0) out.push(`${silent} open guest sockets heard no frame`);
+  return out;
+}
+
 /** The defaults of what counts as a limit: a slow tail, a failing share, or a refusal by a bound. */
 export const DEFAULT_THRESHOLDS = { p95Ms: 2000, failureShare: 0.01 };
 
@@ -45,7 +66,7 @@ export function limitsHit(step, thresholds = DEFAULT_THRESHOLDS) {
     hit.push(`answer p95 ${step.answers.p95} ms over ${thresholds.p95Ms} ms`);
   }
   if (step.joined > 0 && step.sockets < step.joined) {
-    hit.push(`${step.joined - step.sockets} of ${step.joined} guests heard no frame`);
+    hit.push(...silentReasons(step));
   }
   if (step.fanout.p95 !== null && step.fanout.p95 > thresholds.p95Ms) {
     hit.push(`fan-out p95 ${step.fanout.p95} ms over ${thresholds.p95Ms} ms`);

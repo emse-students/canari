@@ -58,6 +58,7 @@ maybe('the sealed nickname writer against PostgreSQL', () => {
   let admin: Client;
   let ds: DataSource;
   let writer: SealedNicknameWriterService;
+  const publish = jest.fn().mockResolvedValue(true);
   const q = (sql: string, params: unknown[] = []) => ds.query(sql, params);
 
   const WS = '00000000-0000-4000-8000-0000000002a1';
@@ -122,7 +123,9 @@ maybe('the sealed nickname writer against PostgreSQL', () => {
     await q(
       `CREATE TABLE user_moderation ("userId" varchar(255) PRIMARY KEY, "isMuted" boolean NOT NULL DEFAULT false)`
     );
-    writer = new SealedNicknameWriterService(ds.getRepository(SealedNicknameRecord));
+    writer = new SealedNicknameWriterService(ds.getRepository(SealedNicknameRecord), {
+      publishChannelEvent: publish,
+    } as never);
 
     await q(
       `INSERT INTO channel_workspaces (id, name, slug, "createdBy") VALUES ($1, 'W', 'w', 'owner')`,
@@ -152,12 +155,15 @@ maybe('the sealed nickname writer against PostgreSQL', () => {
   });
 
   it('a moderator writes a record: pending first, current once confirmed, served to a member', async () => {
+    publish.mockClear();
     const b = body(targetMember);
     await writer.put(WS, 'moderator', b);
     expect(await rows()).toMatchObject([
       { status: 'pending', counter: 1, minterUserId: 'moderator' },
     ]);
     expect((await writer.list(WS, 'other')).records).toEqual([]);
+    // A pending PUT announces nothing: only the confirm does.
+    expect(publish).not.toHaveBeenCalled();
     expect(
       await writer.confirm(WS, 'moderator', { memberId: targetMember, sessionId: b.sessionId })
     ).toMatchObject({
@@ -167,6 +173,31 @@ maybe('the sealed nickname writer against PostgreSQL', () => {
     const served = await writer.list(WS, 'other');
     expect(served.writerEnabled).toBe(true);
     expect(served.records).toMatchObject([{ memberId: targetMember, counter: 1, isReset: false }]);
+    // The confirm announced the record, ids only (a pending PUT announces nothing).
+    // MUTATION: dropping the announce in `confirm` fails this.
+    expect(publish).toHaveBeenCalledWith(
+      'workspace.state.written',
+      { workspaceId: WS, kind: 'nickname', memberId: targetMember },
+      expect.arrayContaining(['moderator', 'other'])
+    );
+  });
+
+  it('a targeted list serves only the named member, and refuses a malformed member id', async () => {
+    // A member of its own, so no earlier or later test's counters are touched (the database is shared
+    // by the file's tests); the target already holds a current record from the first test.
+    const members = ds.getRepository(ChannelMember);
+    const fresh = (await members.save(members.create({ workspaceId: WS, userId: 'fresh' }))).id;
+    try {
+      await write('moderator', fresh);
+      expect((await writer.list(WS, 'other')).records.length).toBeGreaterThanOrEqual(2);
+      // MUTATION: ignoring the member filter serves every row.
+      const one = await writer.list(WS, 'other', fresh);
+      expect(one.records.map((r) => r.memberId)).toEqual([fresh]);
+      await expect(writer.list(WS, 'other', 'not-a-uuid')).rejects.toMatchObject({ status: 400 });
+      warned(1); // the refusal's own warn line
+    } finally {
+      await members.delete({ id: fresh });
+    }
   });
 
   it('keeps one current row per member, replacing it on a higher counter', async () => {
