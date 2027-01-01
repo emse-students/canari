@@ -504,7 +504,7 @@ export class SecurityController {
    * Because the verifier is account-wide, other devices still holding the old PIN
    * will get a mismatch at their next login and must re-enter the new PIN.
    */
-  @UseGuards(HeaderAuthGuard)
+  @UseGuards(HeaderAuthGuard, UserThrottlerGuard)
   @Post('mls/security/pin-change')
   async changePin(
     @Body() body: ChangePinBodyDto,

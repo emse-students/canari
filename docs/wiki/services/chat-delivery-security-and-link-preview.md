@@ -29,7 +29,7 @@ link safety, GIF relay). It does not build the preview card (see
 | POST | `/api/mls/security/pin-check` | header auth + user throttle | Compare or register the PBKDF2 verifier |
 | GET | `/api/mls/security/pin-salt/:userId` | header auth | The account salt (mints one, with an empty-verifier placeholder row, when none exists) |
 | GET | `/api/mls/security/pin-status/:userId` | header auth | `{ registered }`: true only for a non-empty verifier |
-| POST | `/api/mls/security/pin-change` | header auth | Replace the verifier, given the old one |
+| POST | `/api/mls/security/pin-change` | header auth + user throttle | Replace the verifier, given the old one |
 | POST | `/api/mls/security/pin-reset` | header auth + user throttle | "Forgot PIN": delete the verifier and purge the device footprint |
 | POST | `/api/mls/security/pin-reset-fence` | header auth + user throttle | Settle the fate of a reset attempt whose answer was lost |
 | GET | `/api/mls/link-preview/ticket` | header auth | Mint the image ticket and the GIF ticket |

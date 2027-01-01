@@ -11,3 +11,7 @@ Built: [the PIN verifier at rest](../services/chat-delivery-security-and-link-pr
   chat-delivery starts (the first meeting of the Argon2 native module and the deployed image), logs
   `raw verifier of ... upgraded to argon2id-v1` once, the row reads `verifierScheme = argon2id-v1`, and
   both unlocks answer ok.
+- Follow-up, after one release has run with this: convert every existing `raw` row eagerly. The server
+  needs only the stored value and the pepper, so no member has to unlock. The shim in
+  [legacy-compatibility](../legacy-compatibility.md#a-raw-pin-verifier-row-is-compared-as-received-then-hashed-2027-01-01)
+  goes with it.
