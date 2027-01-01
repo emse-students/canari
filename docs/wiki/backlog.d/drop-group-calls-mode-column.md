@@ -26,3 +26,8 @@ approval line is merged BEFORE the release that carries the drop, which must not
 
 **Re-checked 2026-12-29:** `prod-released` is still `v1.12.4`, which maps the column (`platform-config.entity.ts`), so
 `migration-drop-column.test.mjs` would fail a drop today. Nothing here is buildable before the stable carrying stage one.
+
+**Decided 2026-12-31 (taken by the lead during the owner's absence, reversible):** this drop and
+[the answer-unlock and checkpoint-skip drop](drop-answer-unlock-checkpoint-skip-columns.md) stay TWO separate held
+migrations, not one: their unmapping stages ship in different stables, so one migration would wait on the later and
+widen the rollback floor of the earlier.

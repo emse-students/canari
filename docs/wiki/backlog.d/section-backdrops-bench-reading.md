@@ -1,6 +1,6 @@
 ## P3 - section backdrops: bench readings (Discussions scroll, iPhone top-bar glass)
 
-target: 1.12.5
+target: 1.12.6
 
 Nothing is left to build ([section-backdrops](../frontend/section-backdrops.md)). The Feed was read on the Mi 9T on
 2026-12-20 ([numbers](../frontend/section-backdrops.md#reading-procedure-for-the-bench-phones-the-lead-next-pre-release)):

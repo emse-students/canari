@@ -1,6 +1,6 @@
 ## P2 - Lydia credentials: measure the private token check
 
-target: 1.12.5
+target: 1.12.6
 
 The screen that manages every Lydia credential is built and shipped ([decision](../decisions/2026-12-23/lydia-credentials-in-platform-admin.md), migration 244). The env pair and its one-shot seed are removed (2026-12-25, owner: the platform admin manages everything Lydia directly, as a recovery power): the vault is the only source, and a boot or a read that finds no Provider public token logs one ERROR (payments off until an admin pastes the pair on Admin > Plateforme).
 
