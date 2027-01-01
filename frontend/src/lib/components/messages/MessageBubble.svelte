@@ -585,6 +585,16 @@
     );
   });
   let firstLink = $derived(!mediaRef && !isDeleted ? extractFirstUrl(textContent) : null);
+  /**
+   * The preview its sender sealed into the message (`TextMsg.link_preview`). A message that carries the
+   * field has DECIDED: when the preview is of another link than the one drawn (an edit that moved it
+   * and an older client that did not carry the marker over), the card shows the bare address - never
+   * the reader's own fetch, which is what the sealed preview exists to end.
+   */
+  let sealedPreview = $derived.by(() => {
+    if (envelope.kind !== 'text' || !envelope.linkPreview || !firstLink) return undefined;
+    return envelope.linkPreview.url === firstLink ? envelope.linkPreview : { url: firstLink };
+  });
   let textSegments = $derived(splitTextWithLinks(textContent));
   // Link-only message (no surrounding text, not a GIF) - also renders naked
   const isLinkOnly = $derived.by(() => {
@@ -1558,6 +1568,7 @@
                   {searchTerm}
                   {isDeleted}
                   {firstLink}
+                  {sealedPreview}
                   jumbo={isEmojiOnly}
                   onOwnBubble={isOwn}
                   {everyoneHonoured}

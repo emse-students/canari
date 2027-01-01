@@ -1,6 +1,7 @@
 import type { IMlsService } from '$lib/mlsService';
 import type { ChatMessage, Conversation } from '$lib/types';
 import type { OutboxEntry } from '$lib/db';
+import { sealedPreviewForSend } from '$lib/linkPreview/senderLinkPreview';
 import {
   cancelOutboxMessage,
   enqueueOutboxMessage,
@@ -915,10 +916,10 @@ type QueuedSalonText = UnsentSalonText & { sentAt: number };
  * author clock are sealed inside, so a repeat is the same message for every reader.
  */
 function salonTextPayload(entry: QueuedSalonText): Uint8Array {
-  const { messageId, sentAt, text, replyTo, forwarded } = entry;
+  const { messageId, sentAt, text, replyTo, forwarded, linkPreview } = entry;
   return replyTo
-    ? encodeAppMessage({ ...mkReply(text, replyTo), messageId, sentAt })
-    : encodeAppMessage({ ...mkText(text, forwarded === true), messageId, sentAt });
+    ? encodeAppMessage({ ...mkReply(text, replyTo, linkPreview), messageId, sentAt })
+    : encodeAppMessage({ ...mkText(text, forwarded === true, linkPreview), messageId, sentAt });
 }
 
 /**
@@ -957,7 +958,9 @@ async function queueSalonSend(
   try {
     await deps.addMessageToChat(
       deps.userId,
-      serializeEnvelope(mkTextEnvelope(text, echoReply, entry.forwarded === true)),
+      serializeEnvelope(
+        mkTextEnvelope(text, echoReply, entry.forwarded === true, entry.linkPreview)
+      ),
       conversationKey,
       {
         messageId,
@@ -1244,6 +1247,11 @@ export async function sendChatMessage(
 ): Promise<{ success: boolean; error?: string; echoed?: boolean; messageId?: string }> {
   const { userId, conversation, addMessageToChat } = deps;
 
+  // THE PREVIEW IS READ HERE, SYNCHRONOUSLY, before any await: the composer may clear the draft the
+  // moment it hands the text over. What the compose-time fetch finished is sealed; anything else is the
+  // bare "none made" marker. The send never waits for the network for a card.
+  const linkPreview = sealedPreviewForSend(text, deps.log);
+
   deps.log(
     `[SEND] sendChatMessage: contact=${JSON.stringify(contactName)} groupId="${conversation.id}" lifecycle=${conversation.lifecycle} chars=${text.length} reply=${!!replyingTo}`
   );
@@ -1276,6 +1284,7 @@ export async function sendChatMessage(
         text,
         sentAt,
         ...(opts?.forwarded ? { forwarded: true as const } : {}),
+        ...(linkPreview ? { linkPreview } : {}),
         ...(replyToData
           ? {
               replyTo: {
@@ -1324,6 +1333,7 @@ export async function sendChatMessage(
     kind: replyingTo ? 'reply' : 'text',
     text,
     ...(opts?.forwarded ? { forwarded: true as const } : {}),
+    ...(linkPreview ? { linkPreview } : {}),
     ...(replyToData
       ? {
           replyTo: {
@@ -1337,7 +1347,9 @@ export async function sendChatMessage(
     attempts: 0,
     createdAt: sentAt,
   };
-  const envelope = serializeEnvelope(mkTextEnvelope(text, replyToData, opts?.forwarded === true));
+  const envelope = serializeEnvelope(
+    mkTextEnvelope(text, replyToData, opts?.forwarded === true, linkPreview)
+  );
   let pairWritten = false;
   try {
     await addMessageToChat(userId, envelope, contactName, {

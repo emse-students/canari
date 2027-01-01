@@ -311,7 +311,9 @@ export function ownRowOfQueuedText(entry: OutboxEntry, userId: string): StoredMe
     id: entry.id,
     conversationId: entry.conversationId,
     senderId: userId.toLowerCase(),
-    content: serializeEnvelope(mkTextEnvelope(entry.text ?? '', quote, entry.forwarded === true)),
+    content: serializeEnvelope(
+      mkTextEnvelope(entry.text ?? '', quote, entry.forwarded === true, entry.linkPreview)
+    ),
     timestamp: entry.sentAt,
   };
 }
@@ -573,17 +575,21 @@ export function buildOutboxProto(entry: OutboxEntry): Uint8Array | null {
   if (entry.kind === 'control') return entry.controlProto ?? null;
   if (entry.kind === 'reply' && entry.replyTo) {
     return encodeAppMessage({
-      ...mkReply(entry.text ?? '', {
-        id: entry.replyTo.id,
-        senderId: entry.replyTo.senderId,
-        preview: entry.replyTo.preview,
-      }),
+      ...mkReply(
+        entry.text ?? '',
+        {
+          id: entry.replyTo.id,
+          senderId: entry.replyTo.senderId,
+          preview: entry.replyTo.preview,
+        },
+        entry.linkPreview
+      ),
       messageId: entry.id,
       sentAt: entry.sentAt,
     });
   }
   return encodeAppMessage({
-    ...mkText(entry.text ?? '', entry.forwarded === true),
+    ...mkText(entry.text ?? '', entry.forwarded === true, entry.linkPreview),
     messageId: entry.id,
     sentAt: entry.sentAt,
   });

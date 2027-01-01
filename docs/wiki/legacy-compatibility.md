@@ -446,6 +446,23 @@ SELECT count(*) FROM lives WHERE "liveKey" IS NOT NULL;
 
 ## The diary
 
+### The link-safety check by full URL, and the reader-fetched preview (2026-12-30)
+
+Two shims keep a build below `1.12.6` working while the privacy change of 2026-12-30 ships
+([wiki](services/chat-delivery-link-privacy.md#link-safety-by-partial-hash-owner-2026-12-30)):
+
+1. `GET /api/mls/link-safety?url=` (`getLinkSafety`, `checkSafeBrowsing`) takes the full address and sends it to
+   Google's Lookup API. A `1.12.6` client calls `POST /api/mls/link-safety/hashes` and never this route.
+   **Removal condition:** `minClientVersion` at or past `1.12.6`, read from `GET /api/version` on both estates;
+   then delete the route, `checkSafeBrowsing`, `safeBrowsingCache`, their specs and the access-log redaction case.
+2. A text or reply with NO `link_preview` field (a message from before, or from a build below `1.12.6`) draws
+   its card by asking `GET /api/mls/link-preview` itself (`LinkPreviewCard`, `sealed` absent). **Removal
+   condition (lead, under the owner's 2026-12-29 "remove everything old"): `minClientVersion` at or past `1.12.6`**,
+   planned with the `1.12.7` stable (2027-01-16); no date-based rule. Then a chat message with no preview field
+   draws the BARE HOST card with no fetch: `MessageBubble` passes `{ url }` when the envelope carries no field,
+   and the chat reader branch of `LinkPreviewCard` goes. The route itself stays (the sender's compose-time fetch
+   and the feed's public posts call it), so no route-callers exception is needed for it.
+
 ### Access tokens signed HS256 (2026-12-24, code removed from 2027-01-07)
 
 **What:** until 2026-12-24 every access token was HS256 under the shared `JWT_SECRET`; it is ES256 now, signed by

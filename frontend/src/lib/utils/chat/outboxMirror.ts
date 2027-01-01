@@ -46,7 +46,7 @@ import {
   isServerFailureTerminal,
   ownRowOfQueuedText,
 } from '$lib/utils/chat/outbox';
-import { decodeAppMessage } from '$lib/proto/codec';
+import { decodeAppMessage, linkPreviewFromProto } from '$lib/proto/codec';
 import { fromBase64, toBase64 } from '$lib/utils/hex';
 import { isTauriRuntime } from '$lib/utils/openExternal';
 import { isAndroidTauriRuntime } from '$lib/utils/appVersion';
@@ -359,6 +359,17 @@ interface AdoptedMirrorEntry {
 }
 
 /**
+ * The preview a mirrored text or reply carried, as the outbox entry keeps it - so the entry the flusher
+ * re-encodes is byte for byte the frame the native side queued.
+ */
+function mirroredLinkPreview(
+  raw: Parameters<typeof linkPreviewFromProto>[0]
+): Pick<OutboxEntry, 'linkPreview'> {
+  const linkPreview = linkPreviewFromProto(raw);
+  return linkPreview ? { linkPreview } : {};
+}
+
+/**
  * Rebuild a real outbox entry (and the local message it should have left) from a mirror line.
  * Returns null when the proto cannot be understood, which is the one case worth a log: the entry
  * would otherwise be dropped silently by the next mirror rewrite, exactly the bug being fixed.
@@ -429,6 +440,7 @@ export function adoptMirrorEntry(
       kind: 'reply',
       text: app.reply.content ?? '',
       replyTo,
+      ...mirroredLinkPreview(app.reply.linkPreview),
     };
     return { outbox, message: ownRowOfQueuedText(outbox, userId) };
   }
@@ -439,6 +451,7 @@ export function adoptMirrorEntry(
       kind: 'text',
       text: app.text.content ?? '',
       ...(app.text.forwarded ? { forwarded: true as const } : {}),
+      ...mirroredLinkPreview(app.text.linkPreview),
     };
     return { outbox, message: ownRowOfQueuedText(outbox, userId) };
   }

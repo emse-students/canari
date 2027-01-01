@@ -168,6 +168,15 @@ export const EXCEPTIONS = [
     reason:
       'call-service answers it, the client opens it as `/api/call` and the edge location of that name rewrites it (Dockerfile.frontend `location /api/call`)',
   },
+  // --- kept for older apps, each with its removal condition ---
+  {
+    route: 'GET /api/mls/link-safety',
+    category: 'legacy-shim',
+    removal:
+      'minClientVersion at or past 1.12.6 on both estates (docs/wiki/legacy-compatibility.md, "The link-safety check by full URL")',
+    reason:
+      'builds below 1.12.6 send the full address to it; 1.12.6 asks POST /api/mls/link-safety/hashes with 4-byte prefixes only',
+  },
   // --- a caller exists, but assembles the path where a text scan cannot join it ---
   {
     route: 'POST /api/forms/:id/close',

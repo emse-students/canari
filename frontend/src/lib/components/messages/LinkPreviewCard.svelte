@@ -24,6 +24,10 @@
   import { ensurePreviewTicket } from '$lib/utils/previewTicket.svelte';
   import { inAppPathFromHref, isInAppHref, publicAppLinkLabel } from '$lib/utils/publicAppUrl';
   import { routeNameFor } from '$lib/utils/canariLinkRoutes';
+  import { MediaService } from '$lib/media';
+  import { releaseDecryptedMediaBlobUrl } from '$lib/utils/mediaBlobCache';
+  import { logMediaFailure, mediaFailureCause } from '$lib/utils/mediaErrors';
+  import type { LinkPreviewRef } from '$lib/linkPreview/linkPreviewRef';
 
   interface Props {
     /** The URL whose Open Graph / meta preview should be fetched and displayed. */
@@ -32,9 +36,17 @@
     standalone?: boolean;
     /** Drawn large: the post's only attachment (`planPostAttachments`). */
     hero?: boolean;
+    /**
+     * The preview the message's SENDER sealed into it (`TextMsg.link_preview`). When set, the card
+     * fetches NOTHING - not the page, not the picture, not a favicon: it draws what the message says,
+     * offline, and no server learns who read the link. `{ url }` alone is "the sender could not make
+     * one": the bare host card. Absent for an old message and everywhere outside a conversation (the
+     * feed's public posts), where the card asks for the preview itself.
+     */
+    sealed?: LinkPreviewRef;
   }
 
-  let { url, standalone = false, hero = false }: Props = $props();
+  let { url, standalone = false, hero = false, sealed }: Props = $props();
 
   const isInApp = $derived(isInAppHref(url));
 
@@ -118,6 +130,19 @@
     // from not-near to near, and on a changed `url`, and on nothing else.
     if (!isNear) return;
     let cancelled = false;
+
+    // A SEALED PREVIEW IS READ, NOT FETCHED: the sender's device made it once (`makePreview`, started at compose time).
+    if (sealed && !isInAppHref(targetUrl)) {
+      canariPreview = null;
+      externalPreview = {
+        url: sealed.url,
+        title: sealed.title,
+        description: sealed.description,
+        siteName: sealed.siteName,
+      };
+      isLoading = false;
+      return;
+    }
 
     async function load() {
       isLoading = true;
@@ -205,8 +230,49 @@
           (externalPreview?.title || coverCard ? undefined : parsed.path || undefined)
   );
 
-  /** The Open Graph image, likewise fetched through the proxy rather than from its host. */
-  const previewImageUrl = $derived(proxiedPreviewImageUrl(externalPreview?.image));
+  /**
+   * The sealed preview's cover, decrypted for this reader: an encrypted attachment like any other,
+   * whose key came inside the message. Empty until it is decrypted, and when it cannot be.
+   */
+  let sealedImageUrl = $state('');
+  $effect(() => {
+    const ref = sealed?.image;
+    if (!ref || !isNear) {
+      sealedImageUrl = '';
+      return;
+    }
+    let destroyed = false;
+    let acquired = false;
+    const abort = new AbortController();
+    new MediaService()
+      .downloadAndDecrypt(ref, abort.signal)
+      .then((objectUrl) => {
+        if (destroyed) releaseDecryptedMediaBlobUrl(ref);
+        else {
+          sealedImageUrl = objectUrl;
+          acquired = true;
+        }
+      })
+      .catch((err) => {
+        // The card stays a card without its picture: expired blob (30 days idle) or a network blip.
+        if (destroyed) return;
+        logMediaFailure('LINK_PREVIEW', mediaFailureCause(err), ref.mediaId, err);
+      });
+    return () => {
+      destroyed = true;
+      abort.abort();
+      if (acquired) releaseDecryptedMediaBlobUrl(ref);
+      sealedImageUrl = '';
+    };
+  });
+
+  /**
+   * The Open Graph image: the sender's sealed cover when the message carries one, else fetched
+   * through the proxy rather than from its host. A sealed card NEVER falls back to the proxy.
+   */
+  const previewImageUrl = $derived(
+    sealed ? sealedImageUrl : proxiedPreviewImageUrl(externalPreview?.image)
+  );
 
   /**
    * THE CASCADE HAS TO COME BACK DOWN, AND A URL EXISTING IS NOT AN IMAGE EXISTING.
@@ -235,7 +301,11 @@
    * through Canari's proxy like every preview picture.
    */
   const coverUrl = $derived(
-    coverCard ? proxiedPreviewImageUrl(squareCoverUrl ?? externalPreview?.image) : ''
+    coverCard
+      ? sealed
+        ? sealedImageUrl
+        : proxiedPreviewImageUrl(squareCoverUrl ?? externalPreview?.image)
+      : ''
   );
 
   /**
@@ -308,7 +378,7 @@
    * one of those requests is thrown away the moment it does.
    */
   const faviconChain = $derived(
-    coverCard || isPending || showsPreviewImage
+    coverCard || isPending || showsPreviewImage || sealed
       ? []
       : faviconCandidates(parsed.href, externalPreview?.icon)
           .map(proxiedPreviewImageUrl)
