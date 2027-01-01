@@ -2058,6 +2058,28 @@ export interface IMlsService {
    */
   waitForGroupQueueIdle(caller: string, groupId: string): Promise<void>;
   /**
+   * The barrier an ARCHIVE REPLAY of ONE conversation takes before it decrypts, scoped to that group
+   * (backlog entry `boot-render-and-load-performance`, the restore replay; the list of what can
+   * change a group is in docs/wiki/frontend/restore-replay-group-barrier.md).
+   *
+   * It is {@link waitForMessageQueueIdle} minus the other conversations' frames, and nothing else
+   * taken away: it waits for the group's OWN open catch-up sessions (`decryptPage` bypasses the
+   * scheduler), lists the mailbox on this link if nothing has (a reopened socket has listed nothing,
+   * and a bucket wait alone resolves on an empty scheduler), then waits for the group's bucket, the
+   * untagged bucket and every Welcome (its effective group is known only once it is applied). It
+   * keeps the two refusals - a nested session on `groupId`, and no inbound pipeline registered - and
+   * takes the whole-mailbox barrier for a key group or a salon, whose frames change other
+   * conversations.
+   *
+   * @param catchUpGroupId the group whose catch-up session the caller is INSIDE, or `null` - as for
+   *   {@link waitForMessageQueueIdle}.
+   */
+  waitForGroupReplayBarrier(
+    caller: string,
+    groupId: string,
+    catchUpGroupId: string | null
+  ): Promise<void>;
+  /**
    * Whether this device has merged everything the server holds for `groupId`, as a FACT read now,
    * never waited for: the last pull listed the whole mailbox, no pull is running, the socket that
    * pull was trusted with is still open, and the scheduler holds nothing of the group (nothing

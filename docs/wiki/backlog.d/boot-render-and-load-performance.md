@@ -29,7 +29,9 @@ Phase 2 of the restore (`restoreConversations`, `utils/chat/conversations.ts`) r
 
 **Built (2026-12-17):** the archive replay's whole-mailbox barrier is taken by the first page that carries a row, not before a walk knows its page is empty ([cold-start](../frontend/cold-start.md#one-owner-asks-for-every-person-the-list-names-and-the-replay-says-where-its-time-goes-2026-12-16)); counted on a 189-conversation bench, 189 barriers before and 0 when nothing is new.
 
-**Left:** the seconds saved on a real large account - read `[RESTORE] replay breakdown` on the next web log of one (`queue` near 0 for the `nothing` walks); then, if `queue` or `session` stays high for walks WITH a row, the group-scoped barrier (`waitForGroupQueueIdle`) needs the MLS deep review.
+**Built (2026-12-31):** the walk's barrier is scoped to its group (`waitForGroupReplayBarrier`: its own sessions, a listing on this link, its bucket, the untagged bucket and every Welcome; the two refusals kept; key groups and salons keep the whole-mailbox barrier), after the MLS deep review's four conditions ([page](../frontend/restore-replay-group-barrier.md)).
+
+**Left:** the seconds saved on a real large account - read `[RESTORE] replay breakdown` on the next web log of one (`queue` near 0 for the `nothing` walks, and low for the walks WITH a row). No reading entry.
 
 ### P2 - the universal search's message index, kept SEALED between openings if the phone measures its rebuild too slow
 

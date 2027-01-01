@@ -1,3 +1,4 @@
+import { isGroupAwaiting } from '$lib/mls-client/messagePipeline/unackedFrames';
 import { yieldToMainThread } from '$lib/utils/scheduling/yieldToMainThread';
 import { startVisibleStopwatch } from '$lib/utils/visibleClock';
 import type { DeliveryChannel } from '$lib/mls-client/incomingDelivery';
@@ -222,10 +223,33 @@ export class MlsPerGroupScheduler {
    */
   private currentGroupKey: string | null = null;
 
+  /**
+   * Whether the frame the drain is applying RIGHT NOW is a Welcome. Read only by
+   * {@link isGroupIdle}'s `welcomesToo` arm: a Welcome is applied outside its bucket's identity (the
+   * group it installs is known only once it is processed), so "which bucket" says nothing about it.
+   */
+  private currentIsWelcome = false;
+
+  /**
+   * Welcomes waiting in a bucket (either tier), counted at enqueue and at pick so that
+   * {@link hasWelcomeAnywhere} is O(1): the replay's barrier asks it after every frame of a drain.
+   */
+  private queuedWelcomes = 0;
+
+  /**
+   * The groups (envelope tag, or the orphan key) whose Welcome the drain that is still running has
+   * applied. Cleared when that drain ENDS, after
+   * its `onDrainEnd` hook - which is where the client asks for the re-fetch the Welcome discharges
+   * (frames left unacknowledged for a group that was unknown). Releasing a `welcomesToo` waiter per
+   * frame would release it before that ask exists, and the replay would decrypt rows the re-fetch is
+   * about to hand to live delivery.
+   */
+  private readonly welcomedInDrain = new Set<string>();
+
   /** Waiters for ONE group's queue, by bucket key. See {@link waitUntilGroupIdle}. */
   private readonly groupIdleWaiters = new Map<
     string,
-    Array<{ resolve: () => void; reject: (e: Error) => void }>
+    Array<{ resolve: () => void; reject: (e: Error) => void; welcomesToo: boolean }>
   >();
 
   /**
@@ -432,7 +456,7 @@ export class MlsPerGroupScheduler {
    * that is normally empty - where ignoring it would make this barrier claim a completeness it
    * cannot see.
    */
-  isGroupIdle(groupId: string): boolean {
+  isGroupIdle(groupId: string, welcomesToo = false): boolean {
     if (this.currentGroupKey === groupId || this.currentGroupKey === MLS_QUEUE_ORPHAN_KEY) {
       return false;
     }
@@ -441,7 +465,32 @@ export class MlsPerGroupScheduler {
       if (b && b.control.length + b.welcome.length + b.messages.length > 0) return false;
       if ((this.pendingWelcomeGroups.get(key)?.length ?? 0) > 0) return false;
     }
-    return true;
+    return !welcomesToo || !this.hasWelcomeAnywhere(groupId);
+  }
+
+  /**
+   * Whether ANY Welcome is queued, in flight or still holding a buffering window, whatever bucket
+   * carries it.
+   *
+   * A Welcome is tagged with its envelope's group, but the group it INSTALLS is the one the engine
+   * reads out of it (`processWelcome`), and a re-admission drops the envelope group's state first.
+   * So the bucket of a Welcome says nothing certain about which group it changes - the replay's
+   * barrier cannot scope it, and waits for every one instead (they are rare, and short).
+   */
+  private hasWelcomeAnywhere(groupId: string): boolean {
+    if (this.currentIsWelcome || this.queuedWelcomes > 0 || this.pendingWelcomeGroups.size > 0) {
+      return true;
+    }
+    // THE DRAIN-END HOLD, filtered by the ledger: only a group a Welcome of this drain named, an
+    // untagged Welcome (whose group is unknown), or a group with frames recorded as left behind
+    // while it was unknown - the ones the drain's re-fetch is asked for. Still bounded by the
+    // drain's end, never by the ledger's entry.
+    if (this.welcomedInDrain.size === 0) return false;
+    return (
+      this.welcomedInDrain.has(groupId) ||
+      this.welcomedInDrain.has(MLS_QUEUE_ORPHAN_KEY) ||
+      isGroupAwaiting('unknown-group', groupId)
+    );
   }
 
   /**
@@ -454,13 +503,17 @@ export class MlsPerGroupScheduler {
    * manifest. Measured 2026-09-05: a device rejoining twenty-nine groups took **189 seconds** to
    * reach whole-mailbox idle, and answered a digest that long after it was asked; the messages
    * arrived, three minutes late, on a repair that had already been fixed twice that evening.
+   *
+   * @param welcomesToo also wait for every Welcome anywhere in the queue (the archive replay's
+   *   barrier, which decrypts under the group's own ratchet and so must not overlap a Welcome that
+   *   may install or replace that group).
    */
-  waitUntilGroupIdle(groupId: string): Promise<void> {
+  waitUntilGroupIdle(groupId: string, welcomesToo = false): Promise<void> {
     if (this.groupIdleAbandonedWith) return Promise.reject(this.groupIdleAbandonedWith(groupId));
-    if (this.isGroupIdle(groupId)) return Promise.resolve();
+    if (this.isGroupIdle(groupId, welcomesToo)) return Promise.resolve();
     return new Promise((resolve, reject) => {
       const waiters = this.groupIdleWaiters.get(groupId) ?? [];
-      waiters.push({ resolve, reject });
+      waiters.push({ resolve, reject, welcomesToo });
       this.groupIdleWaiters.set(groupId, waiters);
     });
   }
@@ -606,12 +659,15 @@ export class MlsPerGroupScheduler {
    * work is usually finished long before the account's is.
    */
   private notifyGroupIdle(): void {
-    // Iterated live rather than over a copy: the only entry deleted is the one being visited, which
+    // Iterated live rather than over a copy: the only entry touched is the one being visited, which
     // a Map iterator handles by definition.
     for (const [groupId, waiters] of this.groupIdleWaiters) {
-      if (!this.isGroupIdle(groupId)) continue;
-      this.groupIdleWaiters.delete(groupId);
-      for (const { resolve } of waiters) resolve();
+      const ready = waiters.filter((w) => this.isGroupIdle(groupId, w.welcomesToo));
+      if (ready.length === 0) continue;
+      const rest = waiters.filter((w) => !ready.includes(w));
+      if (rest.length === 0) this.groupIdleWaiters.delete(groupId);
+      else this.groupIdleWaiters.set(groupId, rest);
+      for (const { resolve } of ready) resolve();
     }
   }
 
@@ -1021,6 +1077,7 @@ export class MlsPerGroupScheduler {
       if (groupId && !this.pendingWelcomeGroups.has(groupId)) {
         this.pendingWelcomeGroups.set(groupId, []);
       }
+      this.queuedWelcomes += 1;
       if (this.mode === 'tauri') {
         bucket.welcome.push(msg);
       } else {
@@ -1100,6 +1157,7 @@ export class MlsPerGroupScheduler {
         // otherwise resolve in. Cleared in the `finally` below so a handler that throws does not
         // leave the group permanently un-idle.
         this.currentGroupKey = picked.key;
+        this.currentIsWelcome = msg.isWelcome;
         const where = `group=${msg.groupId ?? 'unknown'}${msg.queuedMessageId ? ` qId=${msg.queuedMessageId}` : ''}`;
         // Welcome messages self-manage the MLS lock: their handler runs the network
         // preamble (terminal-group resolution, recovery checks) unlocked and only holds the
@@ -1110,6 +1168,7 @@ export class MlsPerGroupScheduler {
         // an unguarded await here is the freeze this class has already shipped twice.
         if (msg.isWelcome) {
           framesHandled++;
+          this.welcomedInDrain.add(msg.groupId ?? MLS_QUEUE_ORPHAN_KEY);
           await this.guarded(`processMessage (Welcome, ${where})`, () => processMessage(msg));
         } else {
           // The ACQUISITION is guarded separately from the work, and the two must not nest:
@@ -1132,6 +1191,7 @@ export class MlsPerGroupScheduler {
           if (release === null) {
             this.putBack(picked);
             this.currentGroupKey = null;
+            this.currentIsWelcome = false;
             continue;
           }
           try {
@@ -1143,6 +1203,7 @@ export class MlsPerGroupScheduler {
         }
 
         this.currentGroupKey = null;
+        this.currentIsWelcome = false;
         this.notifyGroupFrameApplied(picked.key);
         // AFTER EVERY FRAME, not only at the end of the drain: a group's own work is usually
         // finished long before the account's is, and that difference was three minutes on a device
@@ -1169,6 +1230,8 @@ export class MlsPerGroupScheduler {
       // A FRAME THAT THREW LEFT THIS SET, and a group whose key stayed here would never read idle
       // again. The loop clears it on the ordinary path; this is the one for everything else.
       this.currentGroupKey = null;
+      this.currentIsWelcome = false;
+      this.welcomedInDrain.clear();
       this.notifyIdle();
       this.notifyGroupIdle();
       console.info(drainCompleteLine(framesHandled, performance.now() - drainStartedAt));
@@ -1257,6 +1320,7 @@ export class MlsPerGroupScheduler {
       for (const tier of tiers) {
         if (bucket[tier].length === 0 || this.isHeldBackByCommit(key, bucket, tier)) continue;
         const msg = bucket[tier].shift()!;
+        if (msg.isWelcome) this.queuedWelcomes -= 1;
         this.pruneEmptyKeys();
         return { key, tier, msg };
       }
@@ -1279,6 +1343,7 @@ export class MlsPerGroupScheduler {
     if (idx === null) return null;
     const key = this.rrKeys[idx];
     const msg = this.buckets.get(key)![tier].shift()!;
+    if (msg.isWelcome) this.queuedWelcomes -= 1;
     this.rrIndex = (idx + 1) % this.rrKeys.length;
     return { key, tier, msg };
   }

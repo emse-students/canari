@@ -37,7 +37,7 @@ const walkAll = async (groupCount: number, rowsOf: (i: number) => ReturnType<typ
       .fn()
       .mockReturnValue(Array.from({ length: groupCount }, (_, i) => `group-${i}`)),
     getDeviceId: vi.fn().mockReturnValue('device-test'),
-    waitForMessageQueueIdle: vi.fn().mockImplementation(async () => {
+    waitForGroupReplayBarrier: vi.fn().mockImplementation(async () => {
       order.push('barrier');
     }),
     createDecryptSession: vi.fn().mockImplementation(async () => {
@@ -71,19 +71,19 @@ describe('the delivery-queue barrier of an archive replay', () => {
   it('is not taken by a walk whose first page is empty (189 conversations, nothing new)', async () => {
     const { mlsService } = await walkAll(CONVERSATIONS, () => []);
 
-    expect(mlsService.waitForMessageQueueIdle).not.toHaveBeenCalled();
+    expect(mlsService.waitForGroupReplayBarrier).not.toHaveBeenCalled();
   });
 
   it('is still taken once, before the session opens, by a walk that has a row', async () => {
     const { mlsService, order } = await walkAll(1, () => [row(1)]);
 
-    expect(mlsService.waitForMessageQueueIdle).toHaveBeenCalledTimes(1);
+    expect(mlsService.waitForGroupReplayBarrier).toHaveBeenCalledTimes(1);
     expect(order.slice(0, 2)).toEqual(['barrier', 'session']);
   });
 
   it('is paid only by the walks that have something: 3 of 189', async () => {
     const { mlsService } = await walkAll(CONVERSATIONS, (i) => (i % 63 === 0 ? [row(i)] : []));
 
-    expect(mlsService.waitForMessageQueueIdle).toHaveBeenCalledTimes(3);
+    expect(mlsService.waitForGroupReplayBarrier).toHaveBeenCalledTimes(3);
   });
 });

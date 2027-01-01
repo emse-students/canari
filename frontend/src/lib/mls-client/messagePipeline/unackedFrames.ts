@@ -227,6 +227,11 @@ export function takeGroupAwaiting(reason: UnackedReason, groupId: string): boole
   return true;
 }
 
+/** Whether `groupId` has frames recorded as left behind for `reason`, without taking them. */
+export function isGroupAwaiting(reason: UnackedReason, groupId: string): boolean {
+  return awaiting.get(reason)?.has(groupId) ?? false;
+}
+
 /**
  * Returns the groups left behind for `reason` and forgets them, so the caller owns the retry.
  *
