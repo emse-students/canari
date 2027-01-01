@@ -458,7 +458,8 @@
                       aria-pressed={everyone === 'all'}
                       aria-label={m.admin_spaces_everyone_aria({ association: association.name })}
                       onclick={() =>
-                        toggleReachGroup(association, allCells(), `${association.id}:all`)}
+                        toggleReachGroup(association, allCells(), `${association.id}:all`)
+                      }
                       class="{cellButton} {boxClass(everyone)}"
                     >
                       {#if everyone === 'some'}<Minus size={14} />{:else}<Check size={14} />{/if}
@@ -474,18 +475,20 @@
                     <Button
                       variant="bare"
                       type="button"
-                      disabled={busy === `${association.id}:${campus}` ||
-                        (!offered && state !== 'all')}
-                      title={!offered && state !== 'all'
-                        ? m.audience_err_one_campus_only()
-                        : undefined}
+                      disabled={
+                        busy === `${association.id}:${campus}` || (!offered && state !== 'all')
+                      }
+                      title={
+                        !offered && state !== 'all' ? m.audience_err_one_campus_only() : undefined
+                      }
                       aria-pressed={state === 'all'}
                       aria-label={m.admin_spaces_campus_aria({
                         association: association.name,
                         campus: campusLabel(campus),
                       })}
                       onclick={() =>
-                        toggleReachGroup(association, group, `${association.id}:${campus}`)}
+                        toggleReachGroup(association, group, `${association.id}:${campus}`)
+                      }
                       class="{cellButton} {boxClass(state)}"
                     >
                       {#if state === 'some'}<Minus size={14} />{:else}<Check size={14} />{/if}
@@ -504,9 +507,11 @@
                           variant="bare"
                           type="button"
                           disabled={busy === cellKey || (!offered && !reached.has(cell))}
-                          title={!offered && !reached.has(cell)
-                            ? m.audience_err_one_campus_only()
-                            : undefined}
+                          title={
+                            !offered && !reached.has(cell)
+                              ? m.audience_err_one_campus_only()
+                              : undefined
+                          }
                           aria-pressed={reached.has(cell)}
                           aria-label={m.admin_spaces_reach_aria({
                             association: association.name,

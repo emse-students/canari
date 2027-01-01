@@ -646,8 +646,9 @@
             {#if canManage}
               <Button
                 onclick={handleRenameChannel}
-                disabled={!channelNameInput.trim() ||
-                  channelNameInput.trim() === selectedChannel?.name}
+                disabled={
+                  !channelNameInput.trim() || channelNameInput.trim() === selectedChannel?.name
+                }
               >
                 {m.chat_rename_channel_button()}
               </Button>
@@ -760,7 +761,22 @@
                 />
               {/if}
               <ul class="space-y-2" data-testid="channel-access-options">
-                {#each [{ isPrivate: false, label: m.chat_channel_access_option_public(), description: m.chat_channel_public_description(), icon: Globe }, { isPrivate: true, label: m.chat_channel_access_option_restricted(), description: m.chat_channel_private_description(), icon: Lock }] as option (option.isPrivate)}
+                {#each
+                  [
+                    {
+                      isPrivate: false,
+                      label: m.chat_channel_access_option_public(),
+                      description: m.chat_channel_public_description(),
+                      icon: Globe,
+                    },
+                    {
+                      isPrivate: true,
+                      label: m.chat_channel_access_option_restricted(),
+                      description: m.chat_channel_private_description(),
+                      icon: Lock,
+                    },
+                  ] as option (option.isPrivate)
+                }
                   {@const current = option.isPrivate === accessIsPrivate}
                   {@const Icon = option.icon}
                   <li

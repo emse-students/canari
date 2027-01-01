@@ -245,9 +245,9 @@
       <div
         class="border-cn-border text-text-main pointer-events-none absolute top-2 z-10 w-max max-w-56 rounded-lg border bg-(--cn-surface) px-3 py-2 shadow-md"
         style:left="{hoverPct}%"
-        style:transform={hoverPct > 55
-          ? 'translateX(calc(-100% - 0.75rem))'
-          : 'translateX(0.75rem)'}
+        style:transform={
+          hoverPct > 55 ? 'translateX(calc(-100% - 0.75rem))' : 'translateX(0.75rem)'
+        }
         data-testid="chart-tooltip"
       >
         <p class="text-text-muted mb-1">{stamp(reading.t)}</p>

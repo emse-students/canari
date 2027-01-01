@@ -573,7 +573,8 @@
                   currency={form.currency}
                   optionModifier={(question, option) => optionModifierOf(price, question, option)}
                   optionClosed={(option) =>
-                    !!option.id && price.unavailableOptionIds.has(option.id)}
+                    !!option.id && price.unavailableOptionIds.has(option.id)
+                  }
                   optionFull={(option) => isOptionFull(form?.fullOptions, item.id, option.id)}
                   seatLabels={seatLabelsFor(item)}
                   error={questionError(item)}
@@ -583,7 +584,8 @@
                   fileHint={m.form_file_hint_guest({ days: form.fileRetentionDays ?? 7 })}
                   fileTooManyError={m.form_file_error_guest_limit()}
                   onUploadingChange={(busy) =>
-                    setUploadBusy(uploadingFiles, item.id, busy, () => (uploadWaitRefused = false))}
+                    setUploadBusy(uploadingFiles, item.id, busy, () => (uploadWaitRefused = false))
+                  }
                 />
               {/if}
             {/each}

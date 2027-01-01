@@ -231,9 +231,11 @@
 
     <div class="flex items-center gap-3" data-testid="grid-miconnect">
       <p
-        class={overview.miconnect && !overview.miconnect.ok
-          ? 'text-red-err flex-1 text-sm'
-          : 'text-text-muted flex-1 text-sm'}
+        class={
+          overview.miconnect && !overview.miconnect.ok
+            ? 'text-red-err flex-1 text-sm'
+            : 'text-text-muted flex-1 text-sm'
+        }
       >
         {miconnectLine()}
       </p>
@@ -260,7 +262,8 @@
             variant="ghost"
             disabled={busy || labels[`c:${campus.slug}`] === campus.label}
             onclick={() =>
-              act(() => saveCampus(campus.slug, labels[`c:${campus.slug}`]), m.admin_grid_saved())}
+              act(() => saveCampus(campus.slug, labels[`c:${campus.slug}`]), m.admin_grid_saved())
+            }
           >
             {m.common_save_button()}
           </Button>
@@ -316,7 +319,8 @@
                 act(
                   () => saveFormation(formation.slug, labels[`f:${formation.slug}`]),
                   m.admin_grid_saved()
-                )}
+                )
+              }
             >
               {m.common_save_button()}
             </Button>

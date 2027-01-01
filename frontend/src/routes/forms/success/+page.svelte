@@ -110,31 +110,35 @@
       layout="inline"
       announce
       data-payment-answer
-      tone={status === 'confirmed'
-        ? 'success'
-        : status === 'error' || status === 'declined' || status === 'ended'
-          ? 'error'
-          : 'default'}
+      tone={
+        status === 'confirmed'
+          ? 'success'
+          : status === 'error' || status === 'declined' || status === 'ended'
+            ? 'error'
+            : 'default'
+      }
       loading={status === 'loading'}
       titleLevel={status === 'loading' ? 'p' : 'h1'}
       title={status === 'loading' ? m.form_success_verifying() : STATUS_TITLE[status]()}
-      description={status === 'loading'
-        ? undefined
-        : status === 'confirmed'
-          ? m.form_success_confirmed_desc()
-          : status === 'pending'
-            ? m.form_success_pending_desc()
-            : status === 'overCapacity'
-              ? overCapacityDescription(waitlisted)
-              : status === 'declined'
-                ? m.form_success_declined_desc()
-                : status === 'ended'
-                  ? m.form_success_ended_desc()
-                  : status === 'cash'
-                    ? m.form_success_cash_desc()
-                    : status === 'handed'
-                      ? m.form_payment_handed_desc()
-                      : m.form_success_not_found_desc()}
+      description={
+        status === 'loading'
+          ? undefined
+          : status === 'confirmed'
+            ? m.form_success_confirmed_desc()
+            : status === 'pending'
+              ? m.form_success_pending_desc()
+              : status === 'overCapacity'
+                ? overCapacityDescription(waitlisted)
+                : status === 'declined'
+                  ? m.form_success_declined_desc()
+                  : status === 'ended'
+                    ? m.form_success_ended_desc()
+                    : status === 'cash'
+                      ? m.form_success_cash_desc()
+                      : status === 'handed'
+                        ? m.form_payment_handed_desc()
+                        : m.form_success_not_found_desc()
+      }
     >
       {#if status === 'pending' || status === 'confirmed' || status === 'cash'}
         <Button href={formId ? `/forms/${formId}` : '/forms'}>

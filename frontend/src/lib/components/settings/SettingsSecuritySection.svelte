@@ -288,7 +288,12 @@
             aria-label={m.profile_biometric_cadence_heading()}
             class="flex shrink-0 items-center gap-1 rounded-xl bg-black/5 p-1 dark:bg-white/10"
           >
-            {#each [{ value: 'every_12h', label: m.profile_biometric_cadence_12h() }, { value: 'every_launch', label: m.profile_biometric_cadence_every_launch() }] as const as opt (opt.value)}
+            {#each
+              [
+                { value: 'every_12h', label: m.profile_biometric_cadence_12h() },
+                { value: 'every_launch', label: m.profile_biometric_cadence_every_launch() },
+              ] as const as opt (opt.value)
+            }
               <Button
                 variant="bare"
                 role="radio"

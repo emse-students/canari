@@ -100,9 +100,11 @@
   <div role={announce ? 'status' : undefined} data-empty-state-text {...rest}>
     <svelte:element
       this={titleLevel}
-      class={titleLevel === 'p'
-        ? 'text-sm'
-        : 'text-cn-dark mb-2 font-semibold ' + (layout === 'inline' ? 'text-base' : 'text-xl')}
+      class={
+        titleLevel === 'p'
+          ? 'text-sm'
+          : 'text-cn-dark mb-2 font-semibold ' + (layout === 'inline' ? 'text-base' : 'text-xl')
+      }
     >
       {title}
     </svelte:element>

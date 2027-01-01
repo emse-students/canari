@@ -573,9 +573,11 @@
       <div class="mb-2 ml-10 flex items-center gap-2">
         <div
           class="relative max-h-14 w-20 shrink-0 overflow-hidden rounded-lg bg-black/10 dark:bg-white/10"
-          style={pendingPicture?.dims
-            ? mediaAspectStyle(pendingPicture.dims.width, pendingPicture.dims.height)
-            : 'aspect-ratio: 10/7'}
+          style={
+            pendingPicture?.dims
+              ? mediaAspectStyle(pendingPicture.dims.width, pendingPicture.dims.height)
+              : 'aspect-ratio: 10/7'
+          }
         >
           {#if pendingPreviewUrl}
             <img src={pendingPreviewUrl} alt="GIF" class="h-full w-full object-cover" />

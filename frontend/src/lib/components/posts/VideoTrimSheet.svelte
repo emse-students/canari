@@ -237,7 +237,26 @@
             class="bg-accent absolute inset-y-0 rounded-full"
             style="left: {startPct}%; right: {100 - endPct}%"
           ></div>
-          {#each [{ handle: 'start', pct: startPct, label: m.video_trim_start_handle(), now: range.startSeconds, min: 0, max: range.endSeconds }, { handle: 'end', pct: endPct, label: m.video_trim_end_handle(), now: range.endSeconds, min: range.startSeconds, max: total }] as h (h.handle)}
+          {#each
+            [
+              {
+                handle: 'start',
+                pct: startPct,
+                label: m.video_trim_start_handle(),
+                now: range.startSeconds,
+                min: 0,
+                max: range.endSeconds,
+              },
+              {
+                handle: 'end',
+                pct: endPct,
+                label: m.video_trim_end_handle(),
+                now: range.endSeconds,
+                min: range.startSeconds,
+                max: total,
+              },
+            ] as h (h.handle)
+          }
             <div
               role="slider"
               tabindex="0"

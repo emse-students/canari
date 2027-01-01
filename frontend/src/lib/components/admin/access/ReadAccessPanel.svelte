@@ -259,13 +259,8 @@
     {held}
     {saving}
     onToggle={(campus, formation) =>
-      void writeCell(
-        userId,
-        campus,
-        formation,
-        !held.has(cellKey(userId, campus, formation)),
-        true
-      )}
+      void writeCell(userId, campus, formation, !held.has(cellKey(userId, campus, formation)), true)
+    }
     {error}
     {lastChange}
     onClose={closeSheet}

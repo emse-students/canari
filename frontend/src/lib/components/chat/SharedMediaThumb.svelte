@@ -131,7 +131,8 @@
         onerror={(e) =>
           Log.w('SharedMediaThumb', 'the video tile cannot decode its first frame', {
             code: (e.currentTarget as HTMLVideoElement).error?.code ?? null,
-          })}
+          })
+        }
       ></video>
       <span class="pointer-events-none absolute inset-0 flex items-center justify-center">
         <VideoRestingPlay size={32} />

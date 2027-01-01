@@ -333,12 +333,16 @@
                   <Button
                     variant="bare"
                     onclick={() => toggle(key)}
-                    aria-label={closed
-                      ? m.form_grid_cell_restore_named({ cell: label })
-                      : m.form_grid_cell_disable_named({ cell: label })}
-                    title={closed
-                      ? m.form_grid_cell_restore_named({ cell: label })
-                      : m.form_grid_cell_disable_named({ cell: label })}
+                    aria-label={
+                      closed
+                        ? m.form_grid_cell_restore_named({ cell: label })
+                        : m.form_grid_cell_disable_named({ cell: label })
+                    }
+                    title={
+                      closed
+                        ? m.form_grid_cell_restore_named({ cell: label })
+                        : m.form_grid_cell_disable_named({ cell: label })
+                    }
                     class="price-corner tap-target {closed ? '' : 'cell-action'}"
                   >
                     {#if closed}<Undo2 size={14} />{:else}<Ban size={14} />{/if}

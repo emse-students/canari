@@ -150,7 +150,8 @@
               void run(async () => {
                 await dossier.lifeAct({ kind: 'take-charge' });
                 await dossier.sync();
-              })}
+              })
+            }
           >
             {m.vss_ref_life_take()}
           </Button>
@@ -172,7 +173,8 @@
               void run(async () => {
                 await dossier.lifeAct({ kind: 'reopen' });
                 await dossier.sync();
-              })}
+              })
+            }
           >
             {m.vss_ref_life_reopen()}
           </Button>

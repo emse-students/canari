@@ -1143,12 +1143,14 @@
                the WebView, so no modal can paint over it the way it paints over the web bar. -->
           {#if !isLoginPage}
             <NativeTabBar
-              visible={!isKeyboardOpen &&
+              visible={
+                !isKeyboardOpen &&
                 !isMobileConvoOpen &&
                 !isFullScreen &&
                 !screenCover.covered &&
                 !bootBlocked &&
-                !heldForCall}
+                !heldForCall
+              }
             />
           {/if}
         {:else if showBottomNav}

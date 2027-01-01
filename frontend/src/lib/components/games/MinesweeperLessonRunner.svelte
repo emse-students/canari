@@ -322,7 +322,8 @@
     data-testid="tutorial-legend"
   >
     <li class="flex items-center gap-1.5">
-      <span class="border-red-err bg-red-err/15 size-3 rounded border-(length:--ms-border-w)"
+      <span
+        class="border-red-err bg-red-err/15 size-3 rounded border-(length:--ms-border-w)"
       ></span>
       {m.minesweeper_tutorial_legend_mine()}
     </li>
@@ -331,7 +332,8 @@
       {m.minesweeper_tutorial_legend_group()}
     </li>
     <li class="flex items-center gap-1.5">
-      <span class="border-green-ok bg-green-ok/15 size-3 rounded border-(length:--ms-border-w)"
+      <span
+        class="border-green-ok bg-green-ok/15 size-3 rounded border-(length:--ms-border-w)"
       ></span>
       {m.minesweeper_tutorial_legend_safe()}
     </li>

@@ -1182,10 +1182,11 @@
           aria-pressed={previewing}
           onclick={() => (previewing = !previewing)}
         >
-          {#if previewing}<Pencil size={18} aria-hidden="true" />{:else}<Eye
-              size={18}
-              aria-hidden="true"
-            />{/if}
+          {#if previewing}
+            <Pencil size={18} aria-hidden="true" />
+          {:else}
+            <Eye size={18} aria-hidden="true" />
+          {/if}
         </Button>
         <span
           bind:this={fontMenu.anchor}
@@ -1281,9 +1282,11 @@
                 variant="bare"
                 class="flex min-w-0 items-center gap-2 text-left"
                 onclick={() => void (openable ? openChip(attachment) : saveChip(attachment))}
-                aria-label={openable
-                  ? m.mail_attachment_open({ name: chipName(attachment) })
-                  : m.mail_attachment_download({ name: chipName(attachment) })}
+                aria-label={
+                  openable
+                    ? m.mail_attachment_open({ name: chipName(attachment) })
+                    : m.mail_attachment_download({ name: chipName(attachment) })
+                }
                 data-mail-chip={openable ? 'open' : 'save'}
               >
                 <MailChipThumb

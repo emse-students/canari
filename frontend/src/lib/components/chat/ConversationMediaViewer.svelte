@@ -164,12 +164,14 @@
       width: current.media.width,
       height: current.media.height,
     }}
-    onDownload={url
-      ? () =>
-          void downloadDecryptedFile(url!, current.media.fileName ?? 'media', {
-            photo: isPhotoRef(current.media),
-          })
-      : undefined}
+    onDownload={
+      url
+        ? () =>
+            void downloadDecryptedFile(url!, current.media.fileName ?? 'media', {
+              photo: isPhotoRef(current.media),
+            })
+        : undefined
+    }
     showPrev={bounds.showPrev}
     showNext={bounds.showNext}
     onPrev={() => go(-1)}

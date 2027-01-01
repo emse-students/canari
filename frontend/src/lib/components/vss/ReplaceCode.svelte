@@ -50,7 +50,8 @@
       void act(async () => {
         next = await own.drawCode();
         pending = true;
-      })}
+      })
+    }
   >
     <KeyRound size={16} class="mr-1.5" />{m.vss_replace_start()}
   </Button>

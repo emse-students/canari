@@ -2007,7 +2007,8 @@
           imageMediaId={activeConversation?.imageMediaId ?? null}
           onMessageChange={(value) => messaging.setDraft(convs.selectedContact, value)}
           bindDraftWriter={() =>
-            messaging.lateDraftWriter(convs.selectedContact, 'draft an edit replaced')}
+            messaging.lateDraftWriter(convs.selectedContact, 'draft an edit replaced')
+          }
           draftKey={convs.selectedContact}
           onSend={handleSendChat}
           onTyping={handleTyping}
@@ -2022,14 +2023,16 @@
           onBack={convs.goBackToMenu}
           onOpenConversations={convs.openConversationDrawer}
           onOpenSettings={() =>
-            convs.toggleSidePanel(isSelectedChannel ? 'settings' : 'conversation')}
+            convs.toggleSidePanel(isSelectedChannel ? 'settings' : 'conversation')
+          }
           isHidden={convs.mobileView === 'list'}
           onJoinChannel={handleJoinChannel}
-          onCallBack={canStartAudioCall
-            ? () => void startCallForCurrentConversation(false)
-            : undefined}
+          onCallBack={
+            canStartAudioCall ? () => void startCallForCurrentConversation(false) : undefined
+          }
           offerHistoryTo={(userId, noticeId) =>
-            convs.canSendHistoryTo(userId, session.userId ?? '', noticeId)}
+            convs.canSendHistoryTo(userId, session.userId ?? '', noticeId)
+          }
           onSendHistory={(userIds) => (historyGrantTargets = userIds)}
           isLoadingHistory={convs.isLoadingHistory}
           isCatchingUpMessages={messaging.isMessageCatchupActive}
@@ -2049,21 +2052,25 @@
           onHideUnopenable={() => convs.handleHideUnopenable(convCtx())}
           onGroupLeave={() => void convs.handleLeaveGroup(convCtx())}
           onGroupRemoveMember={(memberId) => void convs.handleRemoveMember(memberId, convCtx())}
-          messageReactions={isSelectedChannel
-            ? channelReactions
-            : messaging.messageReactions.of(convs.selectedContact ?? '')}
+          messageReactions={
+            isSelectedChannel
+              ? channelReactions
+              : messaging.messageReactions.of(convs.selectedContact ?? '')
+          }
           replyingTo={messaging.replyFor(convs.selectedContact)}
           onReply={(message) => messaging.handleReply(convs.selectedContact ?? '', message)}
           onForward={handleForward}
-          onReact={isSelectedChannel
-            ? (msgId, emoji) =>
-                void channels.toggleChannelReaction(
-                  convs.selectedContact ?? '',
-                  msgId,
-                  emoji,
-                  channelsCtx()
-                )
-            : (msgId, emoji) => void messaging.handleAddReaction(msgId, emoji, msgCtx())}
+          onReact={
+            isSelectedChannel
+              ? (msgId, emoji) =>
+                  void channels.toggleChannelReaction(
+                    convs.selectedContact ?? '',
+                    msgId,
+                    emoji,
+                    channelsCtx()
+                  )
+              : (msgId, emoji) => void messaging.handleAddReaction(msgId, emoji, msgCtx())
+          }
           canModerate={canModerateSelectedChannel}
           onRetrySend={(msgId) => void messaging.retrySend(msgCtx(), msgId)}
           onDiscardSend={(msgId) => messaging.discardSend(msgCtx(), msgId)}
@@ -2074,67 +2081,82 @@
               restoreText(contact, text);
             }
           }}
-          onDelete={isSelectedChannel
-            ? (msgId) =>
-                channels.deleteChannelMessage(convs.selectedContact ?? '', msgId, channelsCtx())
-            : (msgId) => messaging.handleDeleteMessage(msgId, msgCtx())}
-          onDeleteReelEverywhere={isSelectedChannel
-            ? undefined
-            : (msgId) =>
-                void messaging.handleDeleteReelEverywhere(msgId, msgCtx()).then((run) => {
-                  // A second press while a run ends the same take, or conversations no longer on
-                  // this device: said, never silent (the hint promised every conversation).
-                  if (run.running) showToast(m.reel_sendto_everywhere_running(), 'info');
-                  else if (run.skipped > 0)
-                    showToast(
-                      m.reel_sendto_delete_everywhere_skipped({
-                        done: run.ended,
-                        skipped: run.skipped,
-                      }),
-                      'error'
-                    );
-                })}
-          onEdit={isSelectedChannel
-            ? (msgId, text) =>
-                void channels.editChannelMessage(
-                  convs.selectedContact ?? '',
-                  msgId,
-                  text,
-                  channelsCtx()
-                )
-            : (msgId, text) => void messaging.handleEditMessage(msgId, text, msgCtx())}
+          onDelete={
+            isSelectedChannel
+              ? (msgId) =>
+                  channels.deleteChannelMessage(convs.selectedContact ?? '', msgId, channelsCtx())
+              : (msgId) => messaging.handleDeleteMessage(msgId, msgCtx())
+          }
+          onDeleteReelEverywhere={
+            isSelectedChannel
+              ? undefined
+              : (msgId) =>
+                  void messaging.handleDeleteReelEverywhere(msgId, msgCtx()).then((run) => {
+                    // A second press while a run ends the same take, or conversations no longer on
+                    // this device: said, never silent (the hint promised every conversation).
+                    if (run.running) showToast(m.reel_sendto_everywhere_running(), 'info');
+                    else if (run.skipped > 0)
+                      showToast(
+                        m.reel_sendto_delete_everywhere_skipped({
+                          done: run.ended,
+                          skipped: run.skipped,
+                        }),
+                        'error'
+                      );
+                  })
+          }
+          onEdit={
+            isSelectedChannel
+              ? (msgId, text) =>
+                  void channels.editChannelMessage(
+                    convs.selectedContact ?? '',
+                    msgId,
+                    text,
+                    channelsCtx()
+                  )
+              : (msgId, text) => void messaging.handleEditMessage(msgId, text, msgCtx())
+          }
           onTogglePin={handleTogglePinMessage}
           onReelPurged={(msgId, at, conversationKey) =>
-            void messaging.recordReelPurged(conversationKey, msgId, at, msgCtx())}
+            void messaging.recordReelPurged(conversationKey, msgId, at, msgCtx())
+          }
           onCancelReply={() => messaging.cancelReply(convs.selectedContact ?? '')}
           onFilesSelected={handleFilesSelected}
           onSendVoiceNote={handleSendVoiceNote}
           pendingFiles={messaging.pendingMediaFilesFor(convs.selectedContact)}
           onRemovePendingFile={(index) =>
-            messaging.removePendingMediaFile(convs.selectedContact, index)}
+            messaging.removePendingMediaFile(convs.selectedContact, index)
+          }
           photoHd={messaging.photoHdFor(convs.selectedContact)}
           onTogglePhotoHd={(hd) => {
             if (convs.selectedContact)
               void messaging.setPhotoHd(convs.selectedContact, hd, msgCtx());
           }}
           videoPreparation={messaging.videoPreparation}
-          onStartAudioCall={canStartAudioCall
-            ? () => {
-                void startCallForCurrentConversation(false);
-              }
-            : undefined}
-          onStartVideoCall={canStartVideoCall
-            ? () => {
-                void startCallForCurrentConversation(true);
-              }
-            : undefined}
-          onOpenMembers={routeMode === 'communities' && isSelectedChannel
-            ? () => convs.toggleSidePanel('members')
-            : undefined}
+          onStartAudioCall={
+            canStartAudioCall
+              ? () => {
+                  void startCallForCurrentConversation(false);
+                }
+              : undefined
+          }
+          onStartVideoCall={
+            canStartVideoCall
+              ? () => {
+                  void startCallForCurrentConversation(true);
+                }
+              : undefined
+          }
+          onOpenMembers={
+            routeMode === 'communities' && isSelectedChannel
+              ? () => convs.toggleSidePanel('members')
+              : undefined
+          }
           membersActive={convs.sidePanel === 'members'}
           onLoadOlderMessages={() => convs.loadOlderMessages(convs.selectedContact!, convCtx())}
           onRequestOlderFromPeers={() =>
-            convs.requestOlderFromPeers(convs.selectedContact!, convCtx())}
+            convs.requestOlderFromPeers(convs.selectedContact!, convCtx())
+          }
           onMessagesScrollEl={(el) => {
             convs.chatContainer = el ?? undefined;
           }}
@@ -2188,7 +2210,8 @@
             onGroupLeave={() => void convs.handleLeaveGroup(convCtx())}
             onInviteMembers={(ids) => void convs.inviteMembersToCurrentGroup(ids, convCtx())}
             onSendNickname={(userId, nickname, at) =>
-              messaging.sendNickname(convs.selectedContact ?? '', userId, nickname, at, msgCtx())}
+              messaging.sendNickname(convs.selectedContact ?? '', userId, nickname, at, msgCtx())
+            }
           />
         {:else if sidePanelKind === 'settings'}
           <ChannelSettingsPanel
@@ -2196,7 +2219,8 @@
             channelWorkspaces={channels.channelWorkspaces}
             onClose={convs.closeSidePanel}
             onRenameChannel={(channelId, newName) =>
-              channels.renameCurrentChannel(channelId, newName, channelsCtx())}
+              channels.renameCurrentChannel(channelId, newName, channelsCtx())
+            }
             onDeleteChannel={(channelId) => {
               void channels.deleteCurrentChannel(channelId, channelsCtx());
               if (convs.selectedContact === channelId) convs.selectedContact = null;

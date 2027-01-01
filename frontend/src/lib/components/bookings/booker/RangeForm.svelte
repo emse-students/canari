@@ -184,9 +184,9 @@
         <Select
           label={m.bookings_range_end()}
           value={String(end?.endMs)}
-          options={start
-            ? ends.map((u) => ({ value: String(u.endMs), label: endLabel(start, u) }))
-            : []}
+          options={
+            start ? ends.map((u) => ({ value: String(u.endMs), label: endLabel(start, u) })) : []
+          }
           onValueChange={(v) => (chosenEnd = Number(v))}
         />
       </div>

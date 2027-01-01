@@ -2957,18 +2957,20 @@
           onConfirmEdit={editSession.confirm}
           {onFilesSelected}
           reelMessages
-          cameraTarget={chatView
-            ? { id: chatView.conversation.id, name: chatView.displayName }
-            : null}
+          cameraTarget={
+            chatView ? { id: chatView.conversation.id, name: chatView.displayName } : null
+          }
           {onSendVoiceNote}
           {pendingFiles}
           {onRemovePendingFile}
           {photoHd}
           {onTogglePhotoHd}
           {videoPreparation}
-          notice={sendError || heldNotice || waitingToBeAdded || waitingForAMember
-            ? sendNotice
-            : undefined}
+          notice={
+            sendError || heldNotice || waitingToBeAdded || waitingForAMember
+              ? sendNotice
+              : undefined
+          }
         />
       </div>
     {/if}
