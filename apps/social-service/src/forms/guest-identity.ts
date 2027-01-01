@@ -108,19 +108,6 @@ export function storedGuestFields(input: unknown): AskedField[] | null {
   return asked.length > 0 ? asked : null;
 }
 
-/**
- * A save from a client OLDER than the account fields (2026-11-16): it sends `guestFields` and no
- * `respondentFields`, and its editor knows only the name and e-mail, so its list would erase the
- * declared asks it never showed. Its names and e-mail are taken, the stored declared asks kept
- * (`docs/wiki/legacy-compatibility.md`).
- */
-export function legacyGuestFieldsMerge(sent: unknown, stored: unknown): AskedField[] | null {
-  const kept = Array.isArray(stored)
-    ? DECLARED_FIELDS.filter((f) => (stored as unknown[]).includes(f))
-    : [];
-  return storedGuestFields([...askedGuestFields(sent), ...kept]);
-}
-
 /** Whether an answer carries any of the three fields, empty strings included. */
 export function carriesGuestIdentity(input: GuestIdentityInput): boolean {
   return Object.values(PROPERTY).some((p) => input[p] !== undefined && input[p] !== null);

@@ -24,12 +24,6 @@ Owner, 2026-11-19: a seal is lifted ONLY once seals are counted and honest users
 - Past the departed bound (`MAX_RECORDED_DEPARTURES`, 8192 per device) a conversation is sealed and the
   notice of a withheld device that returns is lost; history stays closed.
 
-### The MLS guide link in Settings
-
-Owed: a "Comprendre le chiffrement" link in Settings ([decisions](../decisions/owner-decisions-of-2026-11-19.md)).
-No in-app page exists (only [chiffrement-et-historique](../../user-guide/chiffrement-et-historique.md), French);
-render it in French and English through Paraglide, following `settings/principes`.
-
 ### P2 - the history digest differs while the stores are identical, and 162 history requests arrive in two minutes
 
 Owner web log `1.8.3`: `[HISTORY_STATE] Keys differ for <group> - asked <device> to describe`
@@ -37,10 +31,14 @@ Owner web log `1.8.3`: `[HISTORY_STATE] Keys differ for <group> - asked <device>
 stores)`; and 162 `history_request` frames in two minutes. A state key that differs for identical stores is
 a digest over something the diff does not compare, and each costs a describe round trip.
 
-**Owed:** log one pair of keys with their inputs to name the differing input, make the key a function of
-exactly what the diff compares, say what drove the burst. See
-[history-reconciliation](../protocols/history-reconciliation.md). Check: the `Keys differ` line is not
-followed by an identical-stores result in a dev log of an idle account.
+**Built 2026-12-29:** both sides log the inputs of their key (counts) on the exchange, and the mutation-state
+hypothesis is written up ([history-reconciliation](../protocols/history-reconciliation.md#a-keys-differ-line-now-carries-the-inputs-of-both-keys-2026-12-29)).
+**Owed:** the dev reading of an idle account naming the differing count; then the owner's choice, recommended
+the diff carrying mutation state (narrowing the key would stop repairing deletions). The 162-frame burst is
+unexplained.
+
+Waiting for that dev log, so not decided: the key-versus-diff choice above. (The join epoch kept in the
+group state, with the WARN to INFO demotion, is built: [history-reconciliation](../protocols/history-reconciliation.md#a-frame-sealed-before-this-device-joined-is-info-not-a-loss-2026-12-31).)
 
 ### P2 - inbound drains and checkpoints stall while the web tab is hidden, and notifications come late
 
@@ -49,7 +47,15 @@ notifications those drains raise came 23-50 s late, and `[ROWS_OWED] A decrypt w
 appeared 5 times. The STUCK alarm no longer counts hidden time (`visibleClock.ts`), which removed a false
 line but did not make hidden work faster.
 
-**Owed:** name the awaits a hidden tab throttles (a `setTimeout` yield, the encrypt worker round trip, an
+**Surveyed 2026-12-31 (nothing changed, nothing guessable left):** every yield on the inbound drain path
+(`yieldToMainThread` in the drain loop, `runSaveEncrypted`, the archive walk) already races a
+`MessageChannel` round trip against `requestAnimationFrame`, which a hidden tab does not clamp; the only
+`setTimeout` sleeps near it (`ackRetry` backoff, the 30 ms tab-leader claim) are on failure or claim paths,
+not per frame. So the remaining candidates are the encrypt/crypto worker round trip and the IndexedDB
+transactions, and naming which one a hidden Firefox tab throttles needs a measurement this repo cannot
+make statically. **Blocked on:** one hidden-tab capture of a drain with the per-await timings (add a timing
+to the worker round trip and the checkpoint transaction, read on a dev account with a tab left hidden for
+a minute). **Owed:** name the awaits a hidden tab throttles (a `setTimeout` yield, the encrypt worker round trip, an
 IndexedDB transaction; the drain summary carries its time, a STUCK line carries `(+Ns hidden)`), then take
 them off the hidden path. A notification is the essential (charter principle 2) and must not wait for a
 checkpoint.
@@ -108,27 +114,10 @@ Owed:
   (`infrastructure/docker-compose.prod.yml:296`), a pull request flipping it in a later release, then one
   re-measure of the queue's bytes ([chat-delivery](../services/chat-delivery.md#a-key-group-frame-is-stored-once-migration-034-2026-10-22)).
 
-### P3 - Device-local rows written as `system` are relayed into other members' timelines
-
-Rows only THIS device should hold are written with the `system` sender and a random id - the outbox's
-edge-blocked and send-failure lines (`outbox.ts`), the eviction notice (`eviction.ts`) - so they enter this
-device's digest, the diff pushes them to every peer lacking them, and they land in other members' timelines
-marked unverified. The device-notice contact line (`writeContactLines`, `deviceNotices.svelte.ts`, a
-deterministic `contactLineId`) is the same class: its owner never writes it, so the diff can push it to the
-owner's other devices. The rule wanted is a property of the row ("device-local": never described, never
-relayed, kept out of digest, diff and bundle) carried at the write, not guessed from the sender. Still real
-(no such property exists; re-read 2026-12-11); the field relay count is unmeasured. Test: a device-local row
-is absent from the digest and from a bundle.
-
 ### P3 - what the 1.4.1 dev campaign left unexplained or noisy
 
-- **A past-epoch frame older than the joiner's own Welcome is logged at WARN as an unreadable loss**
-  (`frontend/mls-core/src/messaging.rs:339`, `log::warn!`). The frame predates the membership, so under the
-  no-past-for-new-members decision it is not a loss: log at INFO with its reason, once, when the frame epoch
-  is below the epoch this member joined at. Needs the join epoch kept in the group state (native and WASM,
-  with Rust tests).
 - **Restored notices carry no proof and no mark** (`[AUTHORSHIP] ... carry no author proof`): every one is a
-  `sender 'system'` row. Device-local rows are the entry above; shared notices a new device legitimately
+  `sender 'system'` row. Device-local rows are built (`deviceLocal`, [history-reconciliation](../protocols/history-reconciliation.md#a-device-local-row-is-never-described-pulled-or-relayed-2026-12-31)); shared notices a new device legitimately
   restores (member added/removed, rename, picture, Join cards, `channel_invitation`) need the event frame's
   verified authorship stored on the row and a notice verdict in `restoredAuthorship.ts` that verifies the
   signed system frame and redraws the text locally (`visibleNoticeContent`). Decide whether the unverified
@@ -136,3 +125,8 @@ is absent from the digest and from a bundle.
   notices and messages.
 - **The rig's own probe lines** (JOIN_*, WELCOME_REQ, DISCOVERY, 409/400/403 probes, DEVICE_KEY, refresh
   lines of a minted device) are not declared as expected by the ADM and DEV rows: one harness allowlist PR.
+  **Blocked on:** the exact lines. The allowlist is `ROW_RULES` in `tools/cross-client-harness/srvlog.mjs`,
+  and its own header requires every shape be copied from the merged source or a captured line, never
+  written from a description; the entry names families, not the lines a run classified as dirt. Needed:
+  one ADM and one DEV run's `outOfRow` list (the verdict output names each line), then each shape is a
+  `ROW_RULES` entry with its rows.

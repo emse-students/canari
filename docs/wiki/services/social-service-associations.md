@@ -64,7 +64,7 @@ the toast shows only on a resolved write).
   on instants, `toMillis`) returns to `pending`, clears `validatedAt`/`validatedBy`, and re-enters the
   queue by `notifyEventValidatorsOfProposal`; whoever moved it. Only dates do it. The reopening is
   announced once by `announceEventReopened(event, reason, actorId)` (validators; organiser and
-  accepted partners with `event_pending` or `event_pending_coorganiser`).
+  accepted partners with `event_pending`, `event_pending_coorganiser` or, for a space cause, `event_pending_spaces`).
 - An acceptance by a co-organiser on a PENDING event is announced by `announceCoorganiserAccepted`
   under `event_coorganiser_accepted` (floor 1.8.2); validators are told nothing; a rejected event stays
   silent.

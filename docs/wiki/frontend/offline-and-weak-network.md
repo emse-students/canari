@@ -467,7 +467,7 @@ composer. That is `login()` and the MLS session, which this package was not to t
 verified without a signed-in device (the rig here is unauthenticated). **It is the biggest remaining
 win after W1** (the list could appear when the JS ends, ~23 s on Slow 3G now, instead of when the WASM,
 the socket and the replay have all finished) and it should be its own package with its own
-`localReady` design review.
+`localReady` design review - written 2026-12-29, not built: [local-ready-boot-design](local-ready-boot-design.md).
 
 ## 11. WP-OFF-5 shipped: a deadline, a slow state, and lanes
 
@@ -1714,7 +1714,7 @@ where nothing is held, and the door only accuses what slipped past it:
 checkpoint that starts under the hold" for the export. That fails when the leave exports nothing (a clean
 persister writes nothing: `startFlight` returns on `!dirtyEncrypted`) or when the export fails: a later page
 checkpoint (a late HTTP answer reaching `dropGroupState`, a drain closing) was then taken for the export and
-wrote the OLD live state over what an engine wrote, and `write_mls_state_blob` has no compare-and-swap. So the
+wrote the OLD live state over what an engine wrote (since 2026-12-29 `write_mls_state_blob` is a compare-and-swap, [the token](../protocols/mls-state-write-token.md), but the closed export stays: a refused write is still a checkpoint that did not land). So the
 leave runs checkpoint, then `closeHandOffExport()` (always, whether the checkpoint wrote, had nothing to
 write or failed), then the release. After the close, until the reload answered, `persistCheckpoint` writes
 NOTHING and throws the typed `MlsCheckpointNotWrittenError('handed-off')`; a bare state write is accused.
@@ -1952,3 +1952,5 @@ Read on a phone (1.12.3): after a background pause the WebView reused pooled soc
 **Reusing pooled sockets from before the pause**: not avoidable from JavaScript. `fetch` has no option to drop idle sockets, and neither Android's WebView nor WKWebView exposes the socket pool to the page; no fallback path was invented. The proof above is the detection.
 
 **Reading owed**: Mi 9T, background the app 30 s, foreground, read the log for `[STUCK_READ] condemned` and no 20 s `had no response`.
+
+**No age floor (taken by the lead during the owner's absence, 2026-12-31).** Three reads condemned at about 160 ms on one resume (owner's 1.12.4 log) did not change the rule: a read is condemned on proof only. The re-send now logs `answered <status> N ms after its re-send (condemned after M ms)`; tens of ms means the socket was dead and the condemnation right, about M means the read was only slow. An age floor is considered only once that line shows a real rate of wrong condemnations.

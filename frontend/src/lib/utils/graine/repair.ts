@@ -34,6 +34,10 @@ import { distributionEpochFor, GraineDistributionUnavailableError } from './seed
 import { isInEpochGap } from '$lib/utils/chat/epochGapRegistry';
 import { canonicalUserId, deviceIdOfLeaf, userIdOfLeaf } from '$lib/mls-client/leafIdentity';
 import { isStateChannelId, stateScopeOf } from './stateScope';
+import { forgetCommunityRoster } from './communityRoster';
+import { forgetNicknameListState } from './nicknameListState';
+import { forgetOpenedNicknames, resetOpenedNicknames } from './openedNicknames';
+import { forgetWantedNicknamesOf } from './wantedNicknames';
 import { forgetStateAsks, resetStateAsks } from './stateReadLedger';
 import { forgetStateSeedNotes } from './stateSeedNotes';
 import { forgetStateIntents } from './stateIntentJournal';
@@ -2019,6 +2023,13 @@ export function forgetWorkspaceRepairState(
 ): void {
   historyAsked.delete(workspaceId);
   forgetStateAsks(workspaceId);
+  forgetOpenedNicknames(workspaceId);
+  // The roster and the wanted re-seals of a community that left this device go with it.
+  forgetCommunityRoster(workspaceId);
+  forgetWantedNicknamesOf(workspaceId);
+  // And the list reads' ordering state: a read still in flight is no longer current, so it holds
+  // nothing of a community that left.
+  forgetNicknameListState(workspaceId);
   historyUnanswerableAt.delete(workspaceId);
   closeHistoryRequest(workspaceId, 'the community left this device');
   if (isGraineReady()) {
@@ -2127,6 +2138,7 @@ export function releaseRequestsHeldForKeyGroup(groupId: string, rejoinedWorkspac
 /** Test seam: drops every in-memory trace of what has been asked. */
 export function resetGraineRepairState(): void {
   resetStateAsks();
+  resetOpenedNicknames();
   saidOwnOffline.clear();
   saidNoHolder.clear();
   asked.clear();

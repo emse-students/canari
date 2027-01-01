@@ -311,19 +311,6 @@ export class MalformedExclusionsError extends Error {
 }
 
 /**
- * The delivery service answered the windows route WITHOUT a `withheld` field: it predates it
- * (2026-10-22). Typed so the one caller that has an older rule to keep - the receiver - can tell it
- * from a malformed answer, which fails closed everywhere. A store build runs ahead of production
- * for as long as both stores take a version, so this is an ordinary state, not a defect.
- */
-export class WithheldUnsupportedError extends Error {
-  constructor(readonly groupId: string) {
-    super(`the delivery service predates the withheld windows (group ${groupId.slice(0, 8)})`);
-    this.name = 'WithheldUnsupportedError';
-  }
-}
-
-/**
  * The delivery service refused to ADDRESS a history answer on a conversation to the named devices:
  * not every live session of theirs declared that it refuses an addressed frame that is not a
  * solicited history answer (`400 { error: 'addressed_unsupported' }`, step A rule 6). Typed so the
@@ -420,17 +407,12 @@ export class DeviceRevokedError extends Error {
 
 /**
  * The delivery service refused this device id because ITS OWNER REVOKED IT
- * (`DEVICE_REVOKED_BY_OWNER`) - or because the refusal did not say who did, which is read the same
- * way (see {@link classifyRevokedDeviceRefusal}). There is no cure ON this device: it must never
+ * (`DEVICE_REVOKED_BY_OWNER`) - or because the refusal did not say it was retired, which is read the
+ * same way (see {@link classifyRevokedDeviceRefusal}). There is no cure ON this device: it must never
  * enrol again under any id; it signs out and returns to a fresh install (`wipeRevokedDevice`).
- * `reasonStated` is false when the cause was not stated (a server older than the reason), for the
- * line that accuses it.
  */
 export class DeviceRevokedByOwnerError extends Error {
-  constructor(
-    readonly deviceId: string,
-    readonly reasonStated: boolean
-  ) {
+  constructor(readonly deviceId: string) {
     super(`Device ${deviceId} was revoked by its owner`);
     this.name = 'DeviceRevokedByOwnerError';
   }
@@ -440,11 +422,10 @@ export class DeviceRevokedByOwnerError extends Error {
  * Types a device-creating call's 403 by WHO banned the id, from the body's `code` and `reason` -
  * never from its prose. `null` when the response is not such a refusal.
  *
- * ONLY AN EXPLICIT `reason: 'retired'` IS A LICENCE TO RE-ENROL. `DEVICE_REVOKED` without it is a
- * server older than the reason, which cannot tell a retired id from a revoked device: that is read as
- * the owner's revocation, the reading that wipes this device rather than letting a possibly-disowned
- * one back in - and it is said at `error`, because it costs the user a sign-out
- * (`docs/wiki/legacy-compatibility.md`).
+ * ONLY AN EXPLICIT `reason: 'retired'` IS A LICENCE TO RE-ENROL. `DEVICE_REVOKED` without it (no
+ * reason, or one this client does not know) is read as the owner's revocation, the reading that wipes
+ * this device rather than letting a possibly-disowned one back in - and it is said at `error`,
+ * because it costs the user a sign-out (`docs/wiki/legacy-compatibility.md`).
  */
 async function classifyRevokedDeviceRefusal(
   response: Response,
@@ -455,13 +436,13 @@ async function classifyRevokedDeviceRefusal(
     response.clone(),
     '[deviceBinding]'
   );
-  if (body?.code === DEVICE_REVOKED_BY_OWNER) return new DeviceRevokedByOwnerError(deviceId, true);
+  if (body?.code === DEVICE_REVOKED_BY_OWNER) return new DeviceRevokedByOwnerError(deviceId);
   if (body?.code !== 'DEVICE_REVOKED') return null;
   if (body.reason === 'retired') return new DeviceRevokedError(deviceId);
   console.error(
-    `[MLS] the server refused device ${sanitizeForLog(deviceId)} as revoked WITHOUT saying who revoked it (reason=${sanitizeForLog(String(body.reason))}) - read as revoked by its owner: no re-enrolment, the device signs out and is wiped`
+    `[MLS] the server refused device ${sanitizeForLog(deviceId)} as revoked without reason 'retired' (reason=${sanitizeForLog(String(body.reason))}) - read as revoked by its owner: no re-enrolment, the device signs out and is wiped`
   );
-  return new DeviceRevokedByOwnerError(deviceId, false);
+  return new DeviceRevokedByOwnerError(deviceId);
 }
 
 /**
@@ -1370,6 +1351,9 @@ export type MlsDeliveryApiOptions = {
  * All HTTP traffic to chat-delivery (`/api/mls/*`) shared by Web (WASM) and Tauri (native MLS).
  * Platform services keep WebSocket + crypto; they delegate delivery REST here.
  */
+/** The shape of a frame id the server accepts (`readSentMessageId`). */
+const SENT_MESSAGE_ID = /^[A-Za-z0-9_-]{1,128}$/;
+
 export class MlsDeliveryApi {
   readonly historyUrl: string;
   userId = 'unknown';
@@ -1394,12 +1378,6 @@ export class MlsDeliveryApi {
   } | null;
   /** Key-package 404 reasons this build did not know and has already warned about (once each). */
   private readonly unknownKeyPackageReasonsWarned = new Set<string>();
-  /**
-   * Whether the server this client talks to has no `GET .../revoked-leaves` (an older build): set
-   * once, by a `POST` that ANSWERED after the `GET` was a `404` - the proof that the route and not
-   * the group was missing - so the rest of the session asks the `POST` straight away.
-   */
-  private revokedLeavesGetMissing = false;
   /** Groups whose `GET .../revoked-leaves` answered `413` this session - said once each. */
   private readonly revokedLeavesTooLargeWarned = new Set<string>();
 
@@ -1517,9 +1495,13 @@ export class MlsDeliveryApi {
     );
   }
 
-  /** ACKs queue message ids with retry/backoff and sessionStorage persistence. */
-  async ackMessages(messageIds: string[]): Promise<void> {
-    await ackMessagesWithRetry(
+  /**
+   * ACKs queue message ids with retry/backoff and sessionStorage persistence.
+   *
+   * @returns the ids still owed after the attempt (persisted for retry), empty when all landed
+   */
+  async ackMessages(messageIds: string[]): Promise<string[]> {
+    return ackMessagesWithRetry(
       this.historyUrl,
       await this.auth({ 'Content-Type': 'application/json' }),
       { userId: this.userId, deviceId: this.deviceId, messageIds }
@@ -1965,7 +1947,12 @@ export class MlsDeliveryApi {
       if (typeof raw !== 'string' || raw.length === 0) {
         return { kind: 'unanswered', detail: 'a 404 with no reason in it' };
       }
-      if (raw === 'revoked' || raw === 'unregistered' || raw === 'expired') {
+      if (
+        raw === 'revoked' ||
+        raw === 'unregistered' ||
+        raw === 'expired' ||
+        raw === 'lacks_conversation_kind'
+      ) {
         return { kind: 'none', reason: raw };
       }
       const shown = sanitizeForLog(raw.slice(0, 40));
@@ -3014,9 +3001,19 @@ export class MlsDeliveryApi {
   async postApplicationMessage(
     groupId: string,
     protoBase64: string,
-    delivery: FrameDelivery = DELIVERY.visible
+    delivery: FrameDelivery = DELIVERY.visible,
+    messageId?: string
   ): Promise<number | null> {
     const headers = await this.auth({ 'Content-Type': 'application/json' });
+    // THE ID THE SENDER NAMES THE FRAME BY, so the server keeps a receipt of it (`dm_sent_frame_receipt`):
+    // a resend of the id is stored once, and a group picture statement is dated by the receipt of its
+    // frame. Only an id of the shape the server accepts is named (anything else would be a 400).
+    const named = messageId && SENT_MESSAGE_ID.test(messageId) ? messageId : undefined;
+    if (messageId && !named) {
+      console.warn(
+        `[DELIVERY] a frame id of ${messageId.length} chars is not the shape the server names a receipt by - sent unnamed`
+      );
+    }
     let res: Response;
     try {
       // UNDER A DEADLINE (WP-OFF-5, class `write`): a POST that never answers used to hold the whole
@@ -3035,6 +3032,7 @@ export class MlsDeliveryApi {
             senderDeviceId: this.deviceId,
             groupId,
             proto: protoBase64,
+            ...(named ? { messageId: named } : {}),
             silent: delivery.silent,
             durable: delivery.durable,
             // Only when addressed: an absent field is "the whole group", which every older server
@@ -3298,11 +3296,19 @@ export class MlsDeliveryApi {
    * Sets or clears (mediaId=null) the group's avatar on the server. Throws on non-2xx, and
    * `NotFromApiError` on a 2xx that is not the API's (`{ status: 'updated', imageMediaId }`).
    */
-  async setGroupImage(groupId: string, mediaId: string | null): Promise<void> {
+  async setGroupImage(
+    groupId: string,
+    mediaId: string | null,
+    options?: { sealed?: boolean; frame?: string }
+  ): Promise<void> {
     const res = await this.f(`${this.historyUrl}/api/mls/groups/${groupId}/image`, {
       method: 'PATCH',
       headers: await this.auth({ 'Content-Type': 'application/json' }),
-      body: JSON.stringify({ mediaId }),
+      body: JSON.stringify({
+        mediaId,
+        ...(options?.sealed && mediaId !== null ? { sealed: true } : {}),
+        ...(options?.frame !== undefined ? { frame: options.frame } : {}),
+      }),
     });
     if (!res.ok) throw await refusalFromResponse(res, 'setGroupImage failed');
     assertAnsweredByApi(res, `PATCH /api/mls/groups/image (group ${groupId.slice(0, 8)})`);
@@ -3489,33 +3495,23 @@ export class MlsDeliveryApi {
    * from everyone. Asked with the same `forUserId` as {@link getGroupExclusions}, both cost one read.
    */
   async getGroupWithheld(groupId: string, forUserId?: string): Promise<GroupExclusions> {
-    // PARSED HERE AND NOWHERE ELSE: a server that predates the field answers no `withheld`, and that
-    // must fail this read alone. Parsed in the shared read, it failed `getGroupExclusions` too, so
-    // every history answer and every received bundle stopped for as long as a store build is ahead
-    // of production.
+    // PARSED HERE AND NOWHERE ELSE, so an answer with no `withheld` fails this read alone and not
+    // `getGroupExclusions`, which shares the request. Typed, and closed everywhere: no caller
+    // reads "nothing withheld" from a missing field.
     const { withheld } = await this.readGroupWindows(groupId, forUserId);
-    if (withheld === undefined) throw new WithheldUnsupportedError(groupId);
+    if (withheld === undefined) throw new MalformedExclusionsError('no withheld field');
     return parseGroupExclusions(withheld);
   }
 
   /**
-   * Whether this server routes an addressed history answer on a conversation (step A,
-   * docs/wiki/protocols/history-answer-addressing.md): `addressedAnswers: true` on the same read.
-   * A server that predates it answers without the field, which is `false` here, never a failure.
-   */
-  async getAddressedAnswersSupported(groupId: string, forUserId?: string): Promise<boolean> {
-    return (await this.readGroupWindows(groupId, forUserId)).addressedAnswers;
-  }
-
-  /**
-   * The one read behind {@link getGroupExclusions}, {@link getGroupWithheld} and
-   * {@link getAddressedAnswersSupported}, failures classified at the throw. `withheld` is handed on
+   * The one read behind {@link getGroupExclusions} and {@link getGroupWithheld}, failures
+   * classified at the throw. `withheld` is handed on
    * UNPARSED - see {@link getGroupWithheld}.
    */
   private readGroupWindows(
     groupId: string,
     forUserId?: string
-  ): Promise<{ exclusions: GroupExclusions; withheld: unknown; addressedAnswers: boolean }> {
+  ): Promise<{ exclusions: GroupExclusions; withheld: unknown }> {
     const forQuery = forUserId ? `?for=${encodeURIComponent(forUserId)}` : '';
     return this.joinInFlight(`exclusions:${groupId}${forQuery}`, async () => {
       const res = await this.f(
@@ -3541,12 +3537,10 @@ export class MlsDeliveryApi {
       const body = (await res.json()) as {
         exclusions?: unknown;
         withheld?: unknown;
-        addressedAnswers?: unknown;
       };
       return {
         exclusions: parseGroupExclusions(body?.exclusions),
         withheld: body?.withheld,
-        addressedAnswers: body?.addressedAnswers === true,
       };
     });
   }
@@ -3565,9 +3559,7 @@ export class MlsDeliveryApi {
    * only, so the ordinary pass, whose leaves all have rows, sends no `POST` at all. GET plus POST of
    * the remainder answers exactly what the `POST` of the whole tree answered.
    *
-   * The whole tree goes by `POST` when the `GET` is absent (`404`, an older server - then for the
-   * session) or refuses a group too large to list (`413`). A `404` from an old instance during a
-   * rolling deploy also switches the session to the `POST`: still correct, it costs bandwidth only.
+   * The whole tree goes by `POST` when the `GET` refuses a group too large to list (`413`).
    *
    * THROWS on any answer that is not one (a refusal, a transport failure): the caller then removes
    * nobody, and an unanswered question must not reach it looking like "none revoked". AN ALLOWLIST:
@@ -3578,19 +3570,30 @@ export class MlsDeliveryApi {
    * every read in it ending - a hang is a `RequestDeadlineError`, which the pass reports and ends
    * on, releasing the lane.
    */
-  async fetchRevokedLeaves(groupId: string, identities: string[]): Promise<string[]> {
+  async fetchRevokedLeaves(
+    groupId: string,
+    identities: string[],
+    prefetched?: RevokedLeavesListingWire
+  ): Promise<string[]> {
     if (identities.length === 0) return [];
-    if (this.revokedLeavesGetMissing) return this.postRevokedLeaves(groupId, identities);
-    const listed = await this.listRevokedDevices(groupId);
-    if (listed === 'route-missing') {
-      const revoked = await this.postRevokedLeaves(groupId, identities);
-      // The POST ANSWERED after the GET's 404: the route, not the group, is what is missing.
-      this.revokedLeavesGetMissing = true;
-      console.warn(
-        '[LEGACY] revoked-leaves: the server has no GET - the tree is sent in a POST body (older server)'
-      );
-      return revoked;
+    // A LISTING THE BULK KEY-GROUP READ ALREADY CARRIED (`workspaces/key-group-reads`) is the GET's
+    // own answer for this group, parsed by the same function: no request, the same intersection, and
+    // the leaves outside it still asked by POST. One that does not parse is a server fault, said and
+    // never taken as "none revoked": the GET is asked instead.
+    let listed: { revoked: Set<string>; held: Set<string> } | 'too-large' | null = null;
+    if (prefetched) {
+      try {
+        listed = parseRevokedLeavesListing(groupId, prefetched);
+        console.debug(
+          `[MLS] revoked-leaves of ${groupId.slice(0, 8)}...: listing taken from the bulk key-group read`
+        );
+      } catch (e) {
+        console.warn(
+          `[MLS] revoked-leaves of ${groupId.slice(0, 8)}...: the bulk listing did not parse (${String(e)}) - asking the GET`
+        );
+      }
     }
+    listed ??= await this.listRevokedDevices(groupId);
     if (listed === 'too-large') return this.postRevokedLeaves(groupId, identities);
 
     // THE INTERSECTION IS HERE: only a leaf this call SENT can come back.
@@ -3614,26 +3617,18 @@ export class MlsDeliveryApi {
 
   /**
    * `GET .../revoked-leaves`: the group's device keys (`held`) and the revoked devices it names
-   * (`revoked`), both as canonical identities; `'route-missing'` on a `404` (an older server, see
-   * {@link revokedLeavesGetMissing}), `'too-large'` on a `413` (a group past the server's list bound,
+   * (`revoked`), both as canonical identities; `'too-large'` on a `413` (a group past the server's list bound,
    * said once per group). THROWS on any other answer that is not one, like the POST.
    */
   private async listRevokedDevices(
     groupId: string
-  ): Promise<{ revoked: Set<string>; held: Set<string> } | 'route-missing' | 'too-large'> {
+  ): Promise<{ revoked: Set<string>; held: Set<string> } | 'too-large'> {
     const res = await this.trackedFetch(
       this.f,
       `${this.historyUrl}/api/mls/groups/${encodeURIComponent(groupId)}/revoked-leaves`,
       { method: 'GET', headers: await this.auth() },
       { requestClass: 'read' }
     );
-    if (res.status === 404) {
-      // The guard answers a non-member 403 NOT_A_MEMBER, never 404: a 404 here is the ROUTE missing.
-      console.debug(
-        `[MLS] revoked-leaves GET answered 404 for ${groupId.slice(0, 8)}... - older server, asking the POST`
-      );
-      return 'route-missing';
-    }
     if (res.status === 413) {
       // An answer, not a failure: the group has more rows than the server lists. Asked by POST.
       if (!this.revokedLeavesTooLargeWarned.has(groupId)) {
@@ -3649,45 +3644,13 @@ export class MlsDeliveryApi {
         `revoked-leaves of ${groupId.slice(0, 8)}... not answered: ${res.status} body=${(await res.text()).slice(0, 200)}`
       );
     }
-    const data = (await res.json()) as { revoked?: unknown; held?: unknown };
-    if (!Array.isArray(data.revoked) || !Array.isArray(data.held)) {
-      throw new Error(`revoked-leaves of ${groupId.slice(0, 8)}... answered no list`);
-    }
-    // A `revoked` entry that names no device is NOT skipped: skipping it would read as "not revoked"
-    // for a leaf the server meant to name, so the whole answer is refused (the pass removes nobody).
-    const revoked = new Set<string>();
-    for (const entry of data.revoked as Array<{ userId?: unknown; deviceId?: unknown } | null>) {
-      const key =
-        typeof entry?.userId === 'string' && typeof entry.deviceId === 'string'
-          ? canonicalIdentity(`${entry.userId}:${entry.deviceId}`)
-          : null;
-      if (key === null) {
-        throw new Error(`revoked-leaves of ${groupId.slice(0, 8)}... answered a malformed entry`);
-      }
-      revoked.add(key);
-    }
-    // A `held` entry that names no device only sends its leaf to the POST (never a wrong answer),
-    // so it is skipped - and said, since a server that writes one is broken.
-    const held = new Set<string>();
-    let malformedHeld = 0;
-    for (const entry of data.held) {
-      const key = typeof entry === 'string' ? canonicalIdentity(entry) : null;
-      if (key === null) malformedHeld++;
-      else held.add(key);
-    }
-    if (malformedHeld > 0) {
-      console.warn(
-        `[MLS] revoked-leaves of ${groupId.slice(0, 8)}...: ${malformedHeld} malformed held entr(y/ies) skipped - those leaves are asked by POST`
-      );
-    }
-    return { revoked, held };
+    return parseRevokedLeavesListing(groupId, (await res.json()) as RevokedLeavesListingWire);
   }
 
   /**
    * `POST .../revoked-leaves`: the question asked with the leaves in the body,
    * `REVOKED_LEAVES_MAX_IDENTITIES` per request - for the leaves the `GET` does not cover, for a
-   * group the `GET` refuses as too large, and (LEGACY SHIM, docs/wiki/legacy-compatibility.md, "The
-   * revoked-leaves read by `POST`") for the whole tree when the server has no `GET`.
+   * group the `GET` refuses as too large.
    */
   private async postRevokedLeaves(groupId: string, identities: string[]): Promise<string[]> {
     const revoked: string[] = [];
@@ -4504,4 +4467,54 @@ export class MlsDeliveryApi {
       };
     }
   }
+}
+
+/** The body of `GET .../revoked-leaves`, as the server sends it and as the bulk key-group read carries it. */
+export interface RevokedLeavesListingWire {
+  revoked?: unknown;
+  held?: unknown;
+}
+
+/**
+ * The listing {@link MlsDeliveryApi.fetchRevokedLeaves} intersects with a tree: `revoked` (the
+ * revoked devices among the group's rows) and `held` (the device keys those rows cover), both as
+ * canonical identities. ONE PARSER for the `GET` and for the bulk read, so the two can never read
+ * the same bytes differently. THROWS on a body that is not a listing, or a `revoked` entry that
+ * names no device (skipping it would read as "not revoked").
+ */
+function parseRevokedLeavesListing(
+  groupId: string,
+  data: RevokedLeavesListingWire
+): { revoked: Set<string>; held: Set<string> } {
+  if (!Array.isArray(data.revoked) || !Array.isArray(data.held)) {
+    throw new Error(`revoked-leaves of ${groupId.slice(0, 8)}... answered no list`);
+  }
+  // A `revoked` entry that names no device is NOT skipped: skipping it would read as "not revoked"
+  // for a leaf the server meant to name, so the whole answer is refused (the pass removes nobody).
+  const revoked = new Set<string>();
+  for (const entry of data.revoked as Array<{ userId?: unknown; deviceId?: unknown } | null>) {
+    const key =
+      typeof entry?.userId === 'string' && typeof entry.deviceId === 'string'
+        ? canonicalIdentity(`${entry.userId}:${entry.deviceId}`)
+        : null;
+    if (key === null) {
+      throw new Error(`revoked-leaves of ${groupId.slice(0, 8)}... answered a malformed entry`);
+    }
+    revoked.add(key);
+  }
+  // A `held` entry that names no device only sends its leaf to the POST (never a wrong answer),
+  // so it is skipped - and said, since a server that writes one is broken.
+  const held = new Set<string>();
+  let malformedHeld = 0;
+  for (const entry of data.held) {
+    const key = typeof entry === 'string' ? canonicalIdentity(entry) : null;
+    if (key === null) malformedHeld++;
+    else held.add(key);
+  }
+  if (malformedHeld > 0) {
+    console.warn(
+      `[MLS] revoked-leaves of ${groupId.slice(0, 8)}...: ${malformedHeld} malformed held entr(y/ies) skipped - those leaves are asked by POST`
+    );
+  }
+  return { revoked, held };
 }

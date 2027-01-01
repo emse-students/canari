@@ -169,6 +169,8 @@ pub struct AppState {
     /// Read by the pub/sub loop's edge filter ([`crate::addressing::deliverable_sessions`]); the
     /// cross-process fact is the sessions hash.
     pub session_caps: Arc<Mutex<HashMap<u64, crate::addressing::SessionCaps>>>,
+    /// Per connection: whom its socket watches for presence edges ([`crate::presence_push`]).
+    pub presence_watches: crate::presence_push::WatchMap,
     /// [`MAX_CONNECTIONS`] outside tests.
     pub max_connections: usize,
     /// [`MAX_CONNECTIONS_PER_ACCOUNT`] outside tests.
@@ -299,6 +301,7 @@ impl AppState {
             connected_users: Arc::new(Mutex::new(HashMap::new())),
             next_conn_id: AtomicU64::new(0),
             session_caps: Arc::new(Mutex::new(HashMap::new())),
+            presence_watches: Arc::new(Mutex::new(HashMap::new())),
             max_connections: MAX_CONNECTIONS,
             max_connections_per_account: MAX_CONNECTIONS_PER_ACCOUNT,
             max_guest_connections: MAX_GUEST_CONNECTIONS,
@@ -419,6 +422,7 @@ impl AppState {
     /// authoritative removal is by `conn_id`.
     pub fn remove_session(&self, conn_key: &str, conn_id: u64) -> bool {
         self.session_caps.lock().unwrap().remove(&conn_id);
+        crate::presence_push::forget_watch(&self.presence_watches, conn_id);
         let mut map = self.connected_users.lock().unwrap();
         let Some(senders) = map.get_mut(conn_key) else {
             return false;

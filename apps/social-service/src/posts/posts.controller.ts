@@ -20,7 +20,6 @@ import { NginxAuthGuard } from '../common/guards/nginx-auth.guard';
 import { UserResourceThrottlerGuard } from '../common/guards/user-resource-throttler.guard';
 import { PostsService } from './posts.service';
 import { assertCreateKindShape } from './reel-rules';
-import { resolveListFeed } from './list-feed';
 import { PostInteractionsService } from './post-interactions.service';
 import { mutedRefusalBody } from '../common/refusal-codes';
 import { PostNotificationsService, bellPageLimit } from './post-notifications.service';
@@ -133,18 +132,6 @@ export class PostsController {
   @UseGuards(NginxAuthGuard)
   @Get('scheduled-to-edit')
   getScheduledPostsIMayEdit(@Headers('x-user-id') xUserId: string) {
-    return this.service.getScheduledPostsIMayEdit(xUserId);
-  }
-
-  /**
-   * LEGACY (docs/wiki/legacy-compatibility.md): the route builds before `1.6.11` call. It answers
-   * the same list as `scheduled-to-edit` - a superset of the `{ id, markdown, scheduledAt,
-   * createdAt }` they read, with the association posts the caller may now edit too.
-   */
-  @UseGuards(NginxAuthGuard)
-  @Get('my-scheduled')
-  getMyScheduledPostsLegacy(@Headers('x-user-id') xUserId: string) {
-    this.logger.log('[LEGACY] GET /api/posts/my-scheduled served');
     return this.service.getScheduledPostsIMayEdit(xUserId);
   }
 
@@ -284,12 +271,7 @@ export class PostsController {
   ) {
     // LEGACY SHIM (docs/wiki/legacy-compatibility.md): `kind=reel` on `all` IS the CanaReels viewer
     // (`list-feed.ts`). At `log` level: its count is what the removal is read on.
-    const { feed, legacyViewerShape } = resolveListFeed(query.feed, query.kind);
-    if (legacyViewerShape) {
-      this.logger.log(
-        '[LEGACY] list: kind=reel on feed=all read as feed=reels (an installed client)'
-      );
-    }
+    const feed = query.feed ?? 'all';
     if ((feed === 'followed' || feed === 'foryou') && !xUserId) {
       throw new UnauthorizedException(
         postAreaRefusal('FEED_AUTH_REQUIRED', `Authentication required for ${feed} feed`)

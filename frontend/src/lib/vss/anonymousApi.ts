@@ -118,11 +118,11 @@ export async function fileEntry(
   await call(`dispositifs/${encodeURIComponent(id)}/dossiers`, deposit);
 }
 
-/** The whole of one's own log from entry `from`, page after page. */
+/** The whole of one's own log from entry `from`, page after page, with the length the server gives it. */
 export async function readLog(
   access: DepositorAccess,
   from = 0
-): Promise<Omit<LogPage, 'length' | 'life'> & { life?: LifeWeeks | null }> {
+): Promise<Omit<LogPage, 'life'> & { life?: LifeWeeks | null }> {
   const entries: string[] = [];
   for (;;) {
     const at = from + entries.length;
@@ -130,7 +130,14 @@ export async function readLog(
     entries.push(...page.entries);
     // An empty page ends it too: a server naming a length it never serves would hold us here.
     if (page.entries.length === 0 || from + entries.length >= page.length) {
-      return { dispositif: page.dispositif, id: page.id, entries, life: page.life ?? null };
+      return {
+        dispositif: page.dispositif,
+        id: page.id,
+        entries,
+        // The length as the LAST page announced it: what the tail watch compares with what was seen.
+        length: page.length,
+        life: page.life ?? null,
+      };
     }
   }
 }

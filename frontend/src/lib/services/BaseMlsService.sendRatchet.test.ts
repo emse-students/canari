@@ -158,6 +158,8 @@ function session(model: RatchetModel, peer: Peer, disk: Disk) {
     freshStart: false,
     liveMutations: 0,
     owedSendBurns: new Map(),
+    appliedAwaitingAck: new Map<string, number>(),
+    ackOwedFromState: new Set<string>(),
     unprovenSendRatchets: new Set(),
     owedBurnInFlight: new Map(),
     unresolvedGroups: new Set<string>(),

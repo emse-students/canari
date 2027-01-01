@@ -45,11 +45,9 @@ function makeService(seed: Partial<Association>) {
     undefined as never, // reviewerGrantRepo
     undefined as never, // postRepo
     undefined as never, // formRepo
-    undefined as never, // productRepo
     redis as never, // redis
     undefined as never, // httpService
     undefined as never, // notifications
-    undefined as never, // userTagService
     { enabled: () => false, tell: async () => 0 } as never // lydiaNotifier
   );
 

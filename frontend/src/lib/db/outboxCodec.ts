@@ -1,4 +1,5 @@
 import { fromBase64, toBase64 } from '$lib/utils/hex';
+import { parseLinkPreviewRef } from '$lib/linkPreview/linkPreviewRef';
 import type { NativeRefusal, OutboxBlobRef, OutboxEntry, ParkedCause } from './types';
 
 // ---------------------------------------------------------------------------
@@ -111,6 +112,7 @@ export function encodeOutboxSensitive(
   if (entry.text !== undefined) payload.text = entry.text;
   if (entry.replyTo) payload.replyTo = entry.replyTo;
   if (entry.forwarded) payload.forwarded = true;
+  if (entry.linkPreview) payload.linkPreview = entry.linkPreview;
   if (entry.media) {
     const { fileBytes: _bytes, blob, ...rest } = entry.media;
     const keep = written ? { blob: written } : blob && !rest.uploadedRef ? { blob } : {};
@@ -183,6 +185,9 @@ export function decodeOutboxEntry(clear: OutboxClearColumns, payload?: any): Out
     text: typeof payload?.text === 'string' ? payload.text : undefined,
     replyTo: payload?.replyTo,
     ...(payload?.forwarded === true ? { forwarded: true as const } : {}),
+    ...(parseLinkPreviewRef(payload?.linkPreview)
+      ? { linkPreview: parseLinkPreviewRef(payload?.linkPreview) }
+      : {}),
     media,
     controlProto:
       typeof payload?.controlProtoB64 === 'string'

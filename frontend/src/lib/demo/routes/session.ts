@@ -13,12 +13,9 @@ export const DEMO_VERSION = {
   maintenance: { enabled: false },
   calls: 'off',
   lives: 'off',
-  liveReplays: 'off',
   mail: 'off',
-  push: 'full',
   publishQueue: false,
   queuedWrites: false,
-  presencePost: true,
 };
 
 /** The signed-in student's own profile. */

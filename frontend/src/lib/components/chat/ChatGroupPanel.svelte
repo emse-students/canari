@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { SealedGroupPicture } from '$lib/utils/chat/groupActions';
   import Input from '$lib/components/ui/Input.svelte';
   import EmptyState from '$lib/components/shared/EmptyState.svelte';
   import Button from '$lib/components/ui/Button.svelte';
@@ -91,7 +92,7 @@
     /** Callback to rename the group, receiving the new trimmed name. */
     onRename?: (name: string) => void;
     /** Callback to set the group avatar, receiving the uploaded media-service id. */
-    onSetImage?: (mediaId: string) => void;
+    onSetImage?: (picture: SealedGroupPicture) => void;
     /** Callback to remove a specific member from the group. */
     onRemoveMember?: (userId: string) => void;
     /** Callback to delete the group conversation. */
@@ -165,7 +166,11 @@
   let showPhotoCropper = $state(false);
   const mediaService = new MediaService();
 
-  /** Uploads the cropped square export as a raw/public media blob and reports its id to the parent. */
+  /**
+   * Encrypts the cropped square export on this device (the attachment path: a fresh key, the server
+   * keeps only ciphertext) and reports its id AND key to the parent, which states them to the members
+   * inside an MLS frame. Classed `archive`: a picture a group shows must outlive the idle sweep.
+   */
   async function handlePhotoCropExport(blob: Blob) {
     showPhotoCropper = false;
     imageUploading = true;
@@ -173,8 +178,18 @@
     try {
       const file = new File([blob], 'group-photo.jpg', { type: 'image/jpeg' });
       const token = await getToken();
-      const mediaId = await mediaService.uploadRaw(file, token);
-      onSetImage?.(mediaId);
+      const ref = await mediaService.encryptAndUpload(file, token, undefined, 'archive');
+      onSetImage?.({
+        mediaId: ref.mediaId,
+        ref: {
+          key: ref.key,
+          iv: ref.iv,
+          mimeType: ref.mimeType,
+          size: ref.size,
+          ...(ref.width !== undefined ? { width: ref.width } : {}),
+          ...(ref.height !== undefined ? { height: ref.height } : {}),
+        },
+      });
     } catch (e) {
       Log.d('chatGroupPanel.handlePhotoCropExport failed', e);
       imageUploadError = uploadFailureText(e, m.chat_group_image_upload_error());

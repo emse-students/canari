@@ -1,0 +1,106 @@
+# CanaQuiz - the player-ceiling load run on dev (2026-12-31)
+
+Slice 5 of the [CanaQuiz entry](../../backlog.d/canaquiz-a-live-quiz-anyone-can-run.md): the measured
+steps of the player ceiling, run with [`tools/canaquiz-load`](../../../../tools/canaquiz-load/README.md)
+against dev (fictional seed data), from ONE address, one run per step, a host that is a test member
+and a quiz of one 30 s multiple choice question plus a slide. Every guest answers at the same instant.
+
+## The numbers
+
+| Players | Joined | Answer p50 | Answer p95 | Answer failures | Fan-out p95 (host `next` to first frame) | Verdict |
+| --- | --- | --- | --- | --- | --- | --- |
+| 50 | 50 | 2.8 s | 3.8 s | 0 | 139 ms | answer p95 over 2 s |
+| 100 | 100 | 7.0 s | 16.7 s | 0 | 189 ms | answer p95 over 2 s |
+| 250 | 250 | 4.7 s (130 answered) | 16.7 s | 120 of 250 (48 %, transport) | 198 ms, 1 guest heard no frame | answers over 5 % failed |
+| 500 | not run | | | | | see below |
+
+Joins were never the limit: 250 guests joined at the paced 100 a minute with a join p95 of 247 ms.
+Sockets opened for every guest and the fan-out stayed under 200 ms at every step.
+
+## The first limit: the answer path, from 50 players
+
+**Answers are processed one after the other, and each one costs more as the room grows.** The dev
+social-service log of each game shows the answers being handled at a steady 6 to 10 a second, not in
+parallel: 50 answers over 5.0 s, 100 over 16.8 s, 130 over 16.6 s. No WARN or ERROR line was written by
+social-service or the gateway during any step, so this is queueing, not a fault.
+
+The cause found by reading the code (`CanaquizGameService.settle`): every answer and every state
+read first called `settle`, which opened a transaction and took `SELECT ... FOR UPDATE` on the
+game row to check a timer that, nearly always, has not run out. A write lock on one row serialises the
+whole room. The same call sits in front of every state refetch, so the fan-out step (each client
+refetches its own state after a frame) queues on it too.
+
+**First fix, measured 2027-01-01 (dev 1.12.6-alpha.2, #5586).** `settle` reads the game without a lock and
+only takes the locked transaction when the question is over. Re-run of 50 and 100: 50 players p50 2533 ms,
+p95 4025 ms (was 3.8 s); 100 players p50 4445 ms, p95 15659 ms (was 16.7 s); 0 failures; fan-out p95 about
+100 ms. So the fix did not touch the answer path, which stayed serial: the answer itself still took
+`FOR SHARE` on the game row.
+
+## Second fix: no lock on the game row in the answer path (2027-01-01, NOT yet measured)
+
+Why a share lock was there: `closeQuestion` adds each answer's points to its player and reveals the
+results, and must count the answers there will ever be; the share lock made a closer (which takes `FOR
+UPDATE`) wait for answers in flight and made a later answer see the closed state. Two things kept the game
+row hot for a whole room: that `FOR SHARE` (a MultiXact per concurrent holder, queued on its SLRU) and the
+**foreign key** `quiz_answers."gameId"`, because every insert takes `FOR KEY SHARE` on the referenced row.
+Dropping only the first would have left the second.
+
+**The design**, in `canaquiz-game.service.ts` (`lockAnswersShared`, `lockAnswersExclusive`):
+- An answer opens its transaction by taking a SHARED advisory lock keyed on the game
+  (`pg_advisory_xact_lock_shared`), then reads the game PLAIN, then checks the player, the window and the
+  insert (already idempotent on the unique `(gameId, questionIndex, playerId)` key). Shared holders never
+  queue on each other and build no MultiXact.
+- Every closer (`settle`, and every host action through `transition`) takes the EXCLUSIVE advisory lock
+  first, then the row lock it always took. Lock order is always fence, game row, player rows: no deadlock.
+- **Why no answer is lost or late, with no timer and no healing:** an advisory lock taken in a transaction is
+  released only at its commit. Either the answer got the fence first, so it commits before the closer gets it
+  and the closer counts it; or the closer got it first, so the answer waits for the closer's commit and its
+  plain read (a new READ COMMITTED statement) sees the closed question and is refused. There is no third case.
+- Migration 274 (HELD, a constraint drop) removes `quiz_answers_gameId_fkey`. Deleting a game still
+  removes its answers through `quiz_players` (cascade). The service is correct with or without it; the
+  measured gain is owed to both. Brainstorm ideas and votes keep their foreign keys (one send per player per
+  step, far fewer rows); if the brainstorm steps show the same queue, the same drop applies (follow-up: `quiz_ideas` and `quiz_idea_votes`). `retireStaleGames` also takes the exclusive fence per game, in id order.
+- Tests: `canaquiz-game.answer-fence.spec.ts` (no lock clause on the game read, 100 concurrent answers, order
+  of the closer's locks; it fails with `pessimistic_read` restored) and three cases of
+  `canaquiz-game.integration.spec.ts` against Postgres (40 simultaneous answers all stored and scored, an
+  answer parked behind a closer is refused after its commit, a closer waits for a holder). I could not read
+  `pg_stat_slru` or the wait events on dev from here, so the MultiXact explanation stays a hypothesis until
+  the re-run.
+
+**Owed on the next alpha carrying 274 and the fence (no entry asks a human):** `bun tools/canaquiz-load/load.mjs
+--steps 50,100` and replace the table. If the answer p95 is still over 2 s, read `pg_stat_slru` and the
+`MultiXact*` and `LWLock` wait events during the run, and the pool: the social-service pool is the
+node-postgres default of 10 connections, each answer holds one for about six round trips.
+
+## The guests that heard no frame (5 of 100, 2027-01-01)
+
+The tool counted `joined - heard`, so three different facts were one number: a socket that never opened
+(its 15 s open timeout, or an error), a socket that closed before the host's `next`, and an open socket that
+really missed the frame. `load.mjs` now logs every socket error and close code, takes a census before
+`next` and `stats.mjs` names the three separately (`socketsOpened`, `socketsLive`). The server side can
+lose a frame only by backpressure: `distribute_channel_event` uses `try_send` on a guest queue of 64 and
+logs `Backpressure: dropping channel event` with `guests_missed` on the end frame. **Hypothesis to confirm
+or refute with the next run:** the 5 are sockets that never opened (25 opens at once from one address against
+100 guests), not lost frames. Evidence that settles it: the new census line and `stats` reasons, and whether
+the gateway log holds a Backpressure line during the window. Nothing else in the fan-out is suspected: the
+fan-out p95 is about 100 ms.
+
+## The second limit, not yet explained: refused connections from 250 players
+
+In the 250 step, 120 of the 250 answers never got an HTTP answer ("unable to connect" from the tool's
+`fetch`), and the dev log counts 130 answers handled, so the 120 did not reach social-service. Whether
+the edge, the reverse proxy, or this machine's own connection limit refused them is NOT established;
+the run left no WARN or ERROR on the services. To separate them, re-run the 250 step from a second
+machine or with the answers paced in groups of 50 and read the proxy's own log.
+
+## The 500 step was not run, on purpose
+
+The 250 step already failed over 5 %, and a step of 500 from ONE address cannot measure capacity: the
+abuse bound allows 300 guest joins per game per address (`CANAQUIZ_GUEST_JOIN_LIMITED`), so it would stop at 300
+whatever the server could do. To measure 500, lift the per-address bound on dev for the run or run
+from several addresses, after the answer fix is on dev.
+
+## Tool fix of the same run
+
+`load.mjs` let a dropped request throw and lose the whole step (the first 250 run produced no number).
+A transport failure is now a counted failed call (`failedCall`, status 0, logged).

@@ -59,12 +59,10 @@ export class ReadGrantsService {
   ) {}
 
   /**
-   * Every current grant and the most recent journal lines. `readers` is always empty, kept for an
-   * admin client older than 2026-12-23 that still maps it. The list is internal: global admins only.
+   * Every current grant and the most recent journal lines. The list is internal: global admins only.
    */
   async list(): Promise<{
     grants: ReadGrantView[];
-    readers: never[];
     journal: ReadGrantJournalEntry[];
   }> {
     const grants = (await this.dataSource.query(
@@ -76,7 +74,7 @@ export class ReadGrantsService {
          FROM read_grant_journal ORDER BY at DESC LIMIT $1`,
       [JOURNAL_PAGE]
     )) as ReadGrantJournalEntry[];
-    return { grants, readers: [], journal };
+    return { grants, journal };
   }
 
   /**

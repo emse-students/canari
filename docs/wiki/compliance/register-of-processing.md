@@ -6,7 +6,7 @@ Items marked **OPEN** are gaps or unverified facts; each is in
 and in the [DPO dossier](dso-dossier.md). The public face of the Canari rows is the privacy policy
 (`frontend/src/routes/legal/privacy/+page.svelte`, <https://canari.emse.fr/legal/privacy>): **a change
 to one is a change to the other.** The rows are split over several pages (a page stays under 3000
-words); row ids (C1..C46, M1..) never change, so a code comment or a migration citing "C31" is found
+words); row ids (C1..C47, M1..) never change, so a code comment or a migration citing "C31" is found
 through the map below.
 
 Plain-language page (French): [tes données personnelles](../../user-guide/vos-donnees-personnelles.md). Related: [dpia-migallery-faces](dpia-migallery-faces.md), [breach-procedure](breach-procedure.md),
@@ -40,7 +40,7 @@ every row: processing, purpose, data, basis, retention, source.
 | C8 associations, forms, payments, C9 legacy cotisations, C17 bookings, C23 Lydia cashiers, C24 Lydia refunds, C45 creation requests | [associations and payments](register-canari-associations-payments.md) |
 | C19 live broadcasts, C20 their moderation, C21 calls | [live and calls](register-canari-live-and-calls.md) |
 | C28 Minesweeper, C31 usage dashboard, C33 school mailbox, C40 diagnostic log, C41 CanaQuiz, C43 MiGallery notice | [mail and services](register-canari-mail-and-services.md) |
-| C12 reports and blocks, C15 dev estate, C37-C39 and C44 journals and suspension, C42 VSS scheme | [moderation and journals](register-canari-moderation-and-journals.md) |
+| C12 reports and blocks, C15 dev estate, C37-C39, C44 and C47 journals and suspension, C42 VSS scheme | [moderation and journals](register-canari-moderation-and-journals.md) |
 
 **Account deletion** (`DELETE /api/users/me`, Settings > Supprimer mon compte) is immediate and fans out
 to every service through core-service's durable erasure queue, retried until each service answers 2xx;
@@ -65,6 +65,10 @@ Graine); client-side media encryption (AES-256-GCM CEK); local state encrypted u
 (PBKDF2-SHA256, 310 000 iterations); access token in memory, 1 h; refresh rotation with replay
 detection; TLS 1.2+ (measured on the host and on Cloudflare); a web application firewall on the host
 (the DSI's); no secret in the repository; the server logs group names as a byte count.
+
+### Known erasure window: the retired association push-mute rows (accepted by the owner, 2026-12-29)
+
+The legacy `association_push_mutes` rows (an account id and an association id, nothing else) were last written before `1.12.5`. An account erased before the table was dropped left its rows until that drop; the owner accepted this window on 2026-12-29 ([decision](../decisions/2026-12-29/association-push-mutes-erasure-window-is-accepted.md)). Social migration 272 drops the table (held, built 2026-12-31), which closes the window.
 
 ## 3. to 6. The other services
 
@@ -92,7 +96,7 @@ are on [the ecosystem sites page](register-ecosystem-sites.md); its sections kee
 | Apple Push Notification service | processor | device token, alert title (sender or group name); a call: the generic `Appel entrant` alert, without any name (C21); the data FCM relays to it | USA | **to be confirmed** |
 | Cloudflare | processor (legacy names only) | requests, IPs, payloads outside E2E content | USA / global edge | **to be confirmed** |
 | Cloudflare Realtime STUN/TURN | processor (calls, C21) | every ANSWERED call: each device's IP and the call time; RELAYED calls also the other device's IP, the duration, the volume and the E2E-encrypted media; no account identifier | USA / global edge | **OPEN (owner): which Cloudflare data processing addendum covers Realtime/TURN** |
-| Google Safe Browsing | recipient | URLs of opened links, server IP only | USA | **to be confirmed**; no user identifier sent |
+| Google Safe Browsing | recipient | 4-byte hash prefixes of opened links (the full URL only from a build below `1.12.6`), server IP only | USA | **to be confirmed**; no user identifier sent |
 | KLIPY | recipient (through chat-delivery: search, GIF images) | GIF queries (the server's address and one constant id) and GIF image requests (the server's address and a User-Agent only); a client older than the server-side path still sends its device IP | **to be confirmed** | **to be confirmed**; no user identifier sent by a current client |
 | Gravatar (Automattic Inc.) | recipient (through chat-delivery: C33, [mail-client D14](../mail-client.md#d14---a-non-members-gravatar-through-canaris-server-owner-2026-11-30)) | the SHA-256 of a mail sender's address (a non-member, outside senders included), with the server's address and a constant User-Agent; never the reader's address, account or reading time. **Purpose**: show the sender's own Gravatar in the Mail tab. **Basis**: 6.1.f, legitimate interest - the reader's convenience (owner: as practical as Gmail), against a hash only, about an address its holder registered with Gravatar to have its image shown, about once a day per address; the member turns it off in one gesture | USA | **to be confirmed** (Automattic's transfer safeguard, DPF or SCC, not documented here) |
 | Lydia | payment service, separate controller for the payment | payer e-mail, amount, product names; the phone numbers of an association's cashiers (C23); a refund's transaction reference and amount (C24) | France / EU | its own terms; partnership contract unsigned (backlog) |

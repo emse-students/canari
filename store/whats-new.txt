@@ -1,8 +1,4 @@
-version: 1.12.4
+version: 1.12.6
 Nouveau :
-- « Je participe » aux événements, avec un rappel au choix
-- Événements qui se répètent, séance par séance
-- Formulaires : plusieurs places, tarif lève-tôt, paiement en deux fois
-- Démineur : toutes les parties classées comptent, avec records et séries
-- Les modérateurs lisent le journal de leur communauté
-- Une réponse rapide depuis la notification ne reste plus « pas envoyée »
+- La transcription des vocaux est plus juste et plus légère
+- Les notifications et l'historique des conversations sont plus fiables

@@ -81,7 +81,7 @@ describe('createNewGroup - a created group must be reachable', () => {
     // local group first leaves an interval in which the group exists here and cannot be named
     // there - which is exactly the shape every destructive sweep reads as a dead group.
     expect(d.order.indexOf('registerMember')).toBeLessThan(d.order.indexOf('createGroup'));
-    expect(d.mlsService.createGroup).toHaveBeenCalledWith('g-new');
+    expect(d.mlsService.createGroup).toHaveBeenCalledWith('g-new', { kind: 'group' });
   });
 
   it('refuses to announce a group whose local MLS state disappeared during creation', async () => {

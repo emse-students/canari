@@ -1,13 +1,15 @@
 <script lang="ts">
   import { onDestroy } from 'svelte';
   import Button from '$lib/components/ui/Button.svelte';
+  import { fullScreenMediaListOf } from '$lib/reels/fullScreenPost';
   import { handBackVideoPosition } from '$lib/utils/videoResume';
 
   /**
    * Stands in for `ReelViewer`: which reel it was opened on, and on which media of a carousel; the
    * order switch it was handed (`data-order`, absent with none), whose buttons call its `onChange`;
    * and `loadFirst`, which asks its loader for the first page as the viewer would. Its teardown
-   * hands back 9 s for its first media, as the real viewer's players do (`videoResume`).
+   * hands back 9 s for its first media, as the real viewer's players do (`videoResume`). Its media
+   * count is the pictures and videos the viewer pages through (`fullScreenMediaListOf`), files left out.
    */
   let {
     startPost,
@@ -32,7 +34,7 @@
 <div
   data-reel-viewer-stub={startPost.id}
   data-start-media-index={startMediaIndex}
-  data-media-count={startPost.media?.length ?? 0}
+  data-media-count={fullScreenMediaListOf(startPost as never).length}
   data-poll-count={startPost.polls?.length ?? 0}
   data-order={orderChoice?.value}
 >

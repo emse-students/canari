@@ -4,6 +4,7 @@
   import { forgetPostComposerMedia } from '$lib/posts/postComposerDraft';
   import { takeKeyGroupPushJoins } from '$lib/utils/graine/keyGroupPushJoins';
   import { noteServerTime } from '$lib/utils/chat/serverClock';
+  import { refreshMemberNickname } from '$lib/utils/chat/nicknameActions';
   import { noteSalonStreamState } from '$lib/utils/chat/salonUnread';
   import { createLiveStreamProofEdge } from '$lib/utils/chat/liveStreamProofEdge';
   import { createLiveStreamGapEdge } from '$lib/utils/chat/liveStreamGapEdge';
@@ -17,6 +18,8 @@
     readNotepadForMove,
     runNotepadMigration,
   } from '$lib/utils/chat/notepadMigration';
+  import { answerCopyStore } from '$lib/forms/answerCopyStore';
+  import { drainAnswerCopies, onAnswerCopyQueued } from '$lib/forms/answerCopy';
   import { findSelfConversation } from '$lib/utils/chat/conversations';
   import { getTabLeadership } from '$lib/mls-client/tabLeader';
   /**
@@ -195,7 +198,13 @@
     noteSalonCommunities,
   } from '$lib/utils/users/conversationNicknames.svelte';
   import { resolveCallPeers } from '$lib/utils/chat/callPeers';
-  import { heldGroupPictures, publishGroupPictures } from '$lib/sharing/groupPicturesNative';
+  import {
+    cacheSealedGroupPictures,
+    heldGroupPictures,
+    publishGroupPictures,
+    sealedGroupPictures,
+  } from '$lib/sharing/groupPicturesNative';
+  import { forgetGroupImageRefs, syncGroupImageRefs } from '$lib/utils/chat/groupImageRefs.svelte';
   import {
     heldGroupNames,
     heldGroupStandings,
@@ -256,6 +265,7 @@
   import { frameHandoverExecutors } from '$lib/mls-client/frameFromAnyTab';
   import { salonSealExecutors } from '$lib/utils/graine/channelSeal';
   import { forgetSeedsHandedToLeader, seedRepairExecutors } from '$lib/utils/graine/repair';
+  import { stateWriteExecutors } from '$lib/utils/graine/stateWriter';
   import { onLeaderTabChanged } from '$lib/mls-client/tabLeader';
   import { flushActiveMlsStateEncrypted } from '$lib/mls-client/mlsStatePersisterRegistry';
   import { Log } from '$lib/utils/Log';
@@ -766,6 +776,60 @@
     });
   });
 
+  // AN ANONYMOUS FORM'S ANSWER COPY REACHES "MES NOTES" (`forms/answerCopy.ts`): the copies the fill
+  // page sealed into the device outbox are posted from the leader tab only, once the conversations
+  // are drawn, whenever "Mes notes" appears here and whenever a copy is queued (this tab or another:
+  // `onAnswerCopyQueued`). A pass in flight is never doubled: a trigger meanwhile asks for one more
+  // pass after it, so a copy queued during a pass is not missed.
+  let answerCopyRun: Promise<unknown> | null = null;
+  let answerCopyAgain = false;
+  let answerCopyTick = $state(0);
+  $effect(() => onAnswerCopyQueued(() => (answerCopyTick += 1)));
+  // An undecided tab that becomes the leader drains what is waiting (the role is not reactive).
+  $effect(() => onLeaderTabChanged(() => (answerCopyTick += 1)));
+  $effect(() => {
+    const accountId = globalSession.userId;
+    if (!globalSession.isLoggedIn || !accountId || !globalConvs.conversationSourcesSettled) return;
+    void selfConversationKey;
+    void answerCopyTick;
+    untrack(() => {
+      // The leader only: an UNDECIDED tab does not drain (it may turn out a follower).
+      if (getTabLeadership() !== 'leader') return;
+      if (answerCopyRun) {
+        answerCopyAgain = true;
+        return;
+      }
+      // BOUND at the start: this account and this key, whatever the session becomes meanwhile.
+      const deviceKeyB64 = globalSession.deviceKeyB64;
+      if (!deviceKeyB64) return;
+      answerCopyRun = drainAnswerCopies({
+        store: answerCopyStore(accountId),
+        deviceKeyB64,
+        isCurrent: () =>
+          globalSession.userId === accountId && globalSession.deviceKeyB64 === deviceKeyB64,
+        ensureSelfConversation: async () => {
+          const outcome = await globalConvs.openSelfConversation(convCtx(), { silent: true });
+          if (!outcome.ok) return { waiting: outcome.reason };
+          return outcome.key ? { key: outcome.key } : { waiting: 'no conversation key answered' };
+        },
+        heldAs: (messageId) => globalMessaging.heldAs(messageId, msgCtx()),
+        send: async (text, key, messageId) =>
+          (await globalMessaging.sendTextTo(text, key, msgCtx(), messageId)).outcome,
+        log: appendLog,
+      })
+        .then((outcome) => {
+          if (outcome !== 'empty') appendLog(`[FORM-ANSWER-COPY] pass ended: ${outcome}`);
+        })
+        .finally(() => {
+          answerCopyRun = null;
+          if (answerCopyAgain) {
+            answerCopyAgain = false;
+            answerCopyTick += 1;
+          }
+        });
+    });
+  });
+
   // A NOTIFICATION NAMES A MEMBER BY THEIR NICKNAME IN THAT CONVERSATION (owner, 2026-11-14), and
   // the native push path reads it from the device's copy (`nicknameMirror.ts`): every register this
   // account stores is restated once per signed-in account, and every salon is placed in its
@@ -863,7 +927,33 @@
     const key = groupPicturesKey;
     if (!key) return;
     const pictures = JSON.parse(key) as Record<string, string>;
-    untrack(() => void publishGroupPictures(pictures));
+    untrack(
+      () =>
+        // The bytes of an ENCRYPTED picture first, so the first push after the statement finds it.
+        void cacheSealedGroupPictures(sealedGroupPictures(globalConvs.conversations)).then(() =>
+          publishGroupPictures(pictures)
+        )
+    );
+  });
+  // THE KEY OF AN ENCRYPTED GROUP PICTURE LIVES ON THE ROW, and the avatars read it from a registry
+  // (`groupImageRefs.svelte.ts`): the registry is restated from the rows whenever one of them
+  // changes, so a picture restored at boot, or stated by another tab, is readable. A TEXT key, so a
+  // message that changes no picture never re-runs the effect.
+  const groupImageRefsKey = $derived(
+    globalSession.isLoggedIn && globalSession.userId
+      ? JSON.stringify(
+          [...globalConvs.conversations.values()]
+            .filter((c) => c.imageRef && c.imageMediaId)
+            .map((c) => [c.id, c.imageMediaId, c.imageRef])
+        )
+      : ''
+  );
+  $effect(() => {
+    if (!groupImageRefsKey) {
+      untrack(() => forgetGroupImageRefs());
+      return;
+    }
+    untrack(() => syncGroupImageRefs(globalConvs.conversations.values()));
   });
   let pinLoading = $state(false);
   /** The PIN typed on the gate, bound to `PinModal` so a refusal can empty it (`refusePinAttempt`). */
@@ -2004,6 +2094,7 @@
         imageMediaId?: string;
         channelsReordered?: boolean;
         historyVisibility?: string;
+        name?: string;
       }) => {
         globalChannels.handleWorkspaceUpdated(event);
         if (event.channelsReordered) {
@@ -2050,7 +2141,16 @@
       // THE RECORD WRITE IS THE TRIGGER of the re-read of the sealed names (sealed-names E2): a
       // rename's `channel.updated` precedes its record, this frame follows it. Coalesced inside
       // `refreshOpenedNames` (one read in flight, one queued), so a burst of writes is never a storm.
-      onStateRecordWritten: (event: { workspaceId: string; kind: string }) => {
+      onStateRecordWritten: (event: { workspaceId: string; kind: string; memberId?: string }) => {
+        if (event.kind === 'nickname') {
+          // ONE member's record: a targeted read, never the whole table (the event carries the id).
+          void refreshMemberNickname(
+            event.workspaceId,
+            event.memberId ?? '',
+            'a nickname state record was written'
+          );
+          return;
+        }
         void globalChannels.refreshOpenedNames(
           channelsCtx(),
           { workspaceDbId: event.workspaceId },
@@ -3030,6 +3130,7 @@
       ...frameHandoverExecutors(() => globalSession.ensureMls()),
       ...salonSealExecutors,
       ...seedRepairExecutors,
+      ...stateWriteExecutors,
     });
     // A missing seed handed to a leader lived in its memory: a new leader is handed it again.
     const stopForgettingHandedSeeds = onLeaderTabChanged(forgetSeedsHandedToLeader);

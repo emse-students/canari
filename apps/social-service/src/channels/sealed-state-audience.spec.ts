@@ -2,8 +2,8 @@ import type { Logger } from '@nestjs/common';
 import type { EntityManager } from 'typeorm';
 import {
   STATE_WRITTEN_EVENT,
+  announceNicknameRecordWritten,
   announceStateRecordWritten,
-  isStateEventEnabled,
   stateRecordAudience,
 } from './sealed-state-audience';
 
@@ -43,9 +43,6 @@ describe('stateRecordAudience - exactly who the record is served to', () => {
 });
 
 describe('announceStateRecordWritten', () => {
-  afterEach(() => {
-    delete process.env.SEALED_STATE_EVENT_ENABLED;
-  });
   const warn = jest.fn();
   const logger = { debug: jest.fn(), log: jest.fn(), warn } as unknown as Logger;
   const em = (rows: unknown[]) =>
@@ -54,7 +51,6 @@ describe('announceStateRecordWritten', () => {
     }) as unknown as EntityManager;
 
   it('publishes ids only to the audience', async () => {
-    process.env.SEALED_STATE_EVENT_ENABLED = 'true';
     const publish = jest.fn().mockResolvedValue(true);
     await announceStateRecordWritten(
       logger,
@@ -72,7 +68,6 @@ describe('announceStateRecordWritten', () => {
   });
 
   it('logs and swallows a publish failure', async () => {
-    process.env.SEALED_STATE_EVENT_ENABLED = 'true';
     const publish = jest.fn().mockRejectedValue(new Error('down'));
     await expect(
       announceStateRecordWritten(
@@ -87,7 +82,7 @@ describe('announceStateRecordWritten', () => {
     expect(warn).toHaveBeenCalledWith(expect.stringContaining('FAILED'));
   });
 });
-describe('announceStateRecordWritten - the switch and the real outcome', () => {
+describe('announceStateRecordWritten - the real outcome', () => {
   const warn = jest.fn();
   const log = jest.fn();
   const logger = { debug: jest.fn(), log, warn } as unknown as Logger;
@@ -97,39 +92,10 @@ describe('announceStateRecordWritten - the switch and the real outcome', () => {
     }) as unknown as EntityManager;
   const mem = [{ userId: 'a', roleIds: [] }];
   afterEach(() => {
-    delete process.env.SEALED_STATE_EVENT_ENABLED;
     warn.mockClear();
   });
 
-  it('is exactly the string true, and OFF publishes nothing and reads nothing', async () => {
-    // MUTATION: dropping the switch check publishes to old apps that print an ERROR per frame.
-    for (const [value, on] of [
-      [undefined, false],
-      ['1', false],
-      ['true', true],
-    ] as const) {
-      if (value === undefined) delete process.env.SEALED_STATE_EVENT_ENABLED;
-      else process.env.SEALED_STATE_EVENT_ENABLED = value;
-      expect(isStateEventEnabled()).toBe(on);
-    }
-    delete process.env.SEALED_STATE_EVENT_ENABLED;
-    const publish = jest.fn();
-    const read = jest.fn();
-    const outcome = await announceStateRecordWritten(
-      logger,
-      { publishChannelEvent: publish },
-      { getRepository: read } as unknown as EntityManager,
-      'ws-1',
-      'community',
-      null
-    );
-    expect(outcome).toBe('off');
-    expect(publish).not.toHaveBeenCalled();
-    expect(read).not.toHaveBeenCalled();
-  });
-
   it('reports a publish Redis could not send as failed, never as announced', async () => {
-    process.env.SEALED_STATE_EVENT_ENABLED = 'true';
     log.mockClear();
     const outcome = await announceStateRecordWritten(
       logger,
@@ -145,7 +111,6 @@ describe('announceStateRecordWritten - the switch and the real outcome', () => {
   });
 
   it('reports a thrown audience read as failed', async () => {
-    process.env.SEALED_STATE_EVENT_ENABLED = 'true';
     const bad = {
       getRepository: () => ({
         find: async () => {
@@ -163,5 +128,78 @@ describe('announceStateRecordWritten - the switch and the real outcome', () => {
         null
       )
     ).toBe('failed');
+  });
+});
+
+describe('announceNicknameRecordWritten - the nickname signal', () => {
+  const warn = jest.fn();
+  const logger = { debug: jest.fn(), log: jest.fn(), warn } as unknown as Logger;
+  const em = (rows: unknown[]) =>
+    ({
+      getRepository: () => ({ find: async () => rows, findOne: async () => null }),
+    }) as unknown as EntityManager;
+
+  it('publishes the member id and kind nickname, never a text, to every member', async () => {
+    const publish = jest.fn().mockResolvedValue(true);
+    const outcome = await announceNicknameRecordWritten(
+      logger,
+      { publishChannelEvent: publish },
+      em(members),
+      'ws-1',
+      'member-9'
+    );
+    expect(outcome).toBe('published');
+    // MUTATION: a different kind, or a text in the frame, fails here.
+    expect(publish).toHaveBeenCalledWith(
+      STATE_WRITTEN_EVENT,
+      { workspaceId: 'ws-1', kind: 'nickname', memberId: 'member-9' },
+      ['admin', 'reader', 'plain']
+    );
+  });
+
+  it('says failed, and logs NOT SENT, when Redis could not send', async () => {
+    const outcome = await announceNicknameRecordWritten(
+      logger,
+      { publishChannelEvent: jest.fn().mockResolvedValue(false) },
+      em(members),
+      'ws-1',
+      'member-9'
+    );
+    expect(outcome).toBe('failed');
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('NOT SENT'));
+  });
+
+  it('logs and swallows a thrown audience read', async () => {
+    const bad = {
+      getRepository: () => ({
+        find: async () => {
+          throw new Error('db gone');
+        },
+      }),
+    } as unknown as EntityManager;
+    expect(
+      await announceNicknameRecordWritten(
+        logger,
+        { publishChannelEvent: jest.fn() },
+        bad,
+        'ws-1',
+        'member-9'
+      )
+    ).toBe('failed');
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('FAILED'));
+  });
+
+  it('tells nobody, and warns, for an empty community', async () => {
+    const publish = jest.fn();
+    expect(
+      await announceNicknameRecordWritten(
+        logger,
+        { publishChannelEvent: publish },
+        em([]),
+        'ws-1',
+        'member-9'
+      )
+    ).toBe('nobody');
+    expect(publish).not.toHaveBeenCalled();
   });
 });

@@ -17,7 +17,8 @@ import type { MediaRef } from '$lib/media';
 import { isMediaLoudness, type MediaLoudness } from '$lib/video/loudnessMeter';
 import { isMediaBatch, type MediaBatch } from '$lib/mediaBatch';
 import { SEGMENTED_MEDIA_ENCODING } from '$lib/mediaSegmented';
-import { fromBase64, fromHex, toBase64 } from '$lib/utils/hex';
+import { bytesToHex, fromBase64, fromHex, toBase64 } from '$lib/utils/hex';
+import { parseLinkPreviewRef, type LinkPreviewRef } from '$lib/linkPreview/linkPreviewRef';
 
 // ─── Re-export the generated types so callers don't need to import canari.js ──
 
@@ -267,16 +268,95 @@ export function decodeAppMessage(bytes: Uint8Array): canari.AppMessage | null {
 
 // ─── Convenience builders (avoid spreading canari.IXxx everywhere) ────────────
 
-export function mkText(content: string, forwarded = false): canari.AppMessage.$Properties {
+/**
+ * The `LinkPreviewMsg` for a preview the sender made, to spread into a text or a reply - written
+ * ONLY when there is a preview (or its "could not fetch" marker), so every other message encodes byte
+ * for byte as before. The cover is an ordinary `MediaMsg`: the key and IV travel as raw bytes.
+ */
+function linkPreviewProtoField(preview?: LinkPreviewRef): {
+  linkPreview?: canari.LinkPreviewMsg.$Properties;
+} {
+  if (!preview) return {};
+  const image = preview.image;
+  return {
+    linkPreview: {
+      url: preview.url,
+      ...(preview.title ? { title: preview.title } : {}),
+      ...(preview.description ? { description: preview.description } : {}),
+      ...(preview.siteName ? { siteName: preview.siteName } : {}),
+      ...(image
+        ? {
+            image: {
+              kind: canari.MediaKind.MEDIA_KIND_IMAGE,
+              mediaId: image.mediaId,
+              key: fromHex(image.key),
+              iv: fromHex(image.iv),
+              mimeType: image.mimeType,
+              size: image.size,
+              ...(image.width ? { width: image.width } : {}),
+              ...(image.height ? { height: image.height } : {}),
+              ...mediaEncodingProtoField(image.encoding),
+            },
+          }
+        : {}),
+    },
+  };
+}
+
+/**
+ * A decoded `LinkPreviewMsg` as the envelope carries it, or `undefined` when the message has none
+ * (an old message, or a build that does not write it): the reader then asks for the preview itself.
+ */
+export function linkPreviewFromProto(
+  msg: canari.LinkPreviewMsg.$Properties | null | undefined
+): LinkPreviewRef | undefined {
+  if (!msg || !msg.url) return undefined;
+  const image = msg.image;
+  const hasImage = image && image.mediaId && image.key?.length && image.iv?.length;
+  return parseLinkPreviewRef({
+    url: msg.url,
+    title: msg.title,
+    description: msg.description,
+    siteName: msg.siteName,
+    ...(hasImage
+      ? {
+          image: {
+            type: 'image',
+            mediaId: image.mediaId,
+            key: bytesToHex(image.key!),
+            iv: bytesToHex(image.iv!),
+            mimeType: image.mimeType ?? '',
+            size: image.size ?? 0,
+            ...(image.width && image.width > 0 ? { width: image.width } : {}),
+            ...(image.height && image.height > 0 ? { height: image.height } : {}),
+            ...(image.encoding ? { encoding: mediaEncodingFromProto(image.encoding) } : {}),
+          },
+        }
+      : {}),
+  });
+}
+
+export function mkText(
+  content: string,
+  forwarded = false,
+  linkPreview?: LinkPreviewRef
+): canari.AppMessage.$Properties {
   // `forwarded` is written ONLY when true, so an ordinary text encodes byte for byte as before.
-  return { text: { content, ...(forwarded ? { forwarded: true } : {}) } };
+  return {
+    text: {
+      content,
+      ...(forwarded ? { forwarded: true } : {}),
+      ...linkPreviewProtoField(linkPreview),
+    },
+  };
 }
 
 export function mkReply(
   content: string,
-  replyTo: { id: string; senderId: string; preview: string }
+  replyTo: { id: string; senderId: string; preview: string },
+  linkPreview?: LinkPreviewRef
 ): canari.AppMessage.$Properties {
-  return { reply: { content, replyTo } };
+  return { reply: { content, replyTo, ...linkPreviewProtoField(linkPreview) } };
 }
 
 /**

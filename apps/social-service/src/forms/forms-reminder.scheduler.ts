@@ -33,19 +33,23 @@ import type { DueCashReminder } from './cash-reminder';
 import type { DueBalanceReminder } from './balance-reminder';
 import { HANDLED_MODERATION_RECORD_DAYS } from '../moderation/moderation-journal';
 
+/**
+ * How many rows a raw `DELETE` removed, as TypeORM's PostgreSQL driver answers it: `[rows, count]`, never the
+ * `{ rowCount }` of the bare `pg` client (reading that one made every GC line below silent). Any other shape counts as 0.
+ */
+export function deletedCount(res: unknown): number {
+  return Array.isArray(res) && typeof res[1] === 'number' ? res[1] : 0;
+}
+
 /** The bell type of the one notice before a cash hold expires (`cash-reminder.ts`). */
 export const FORM_CASH_EXPIRING_TYPE = 'form_cash_expiring';
 
 /** The bell row of the one notice before the balance of a payment in two times is due (`balance-reminder.ts`). */
 export const FORM_BALANCE_DUE_TYPE = 'form_balance_due';
 
-/** Retention durations for unbounded-growth data tables. */
-const GC_NOTIFICATION_DAYS = 90;
-const GC_REMINDER_DAYS = 30;
+/** Retention durations for unbounded-growth data tables (the reminders and the handled reports are stamped by a trigger, migration 268). */
 const GC_USER_TAG_GRACE_DAYS = 30;
 const GC_WEBHOOK_DELIVERY_DAYS = 30;
-/** The handled reports' window - ONE number with the moderation journal's (`moderation-journal.ts`). */
-const GC_CONTENT_REPORT_DAYS = HANDLED_MODERATION_RECORD_DAYS;
 
 /** The in-app type of an opening, per kind - what the bell draws and where it leads. */
 const OPENING_NOTIFICATION_TYPE: Readonly<Record<OpeningKind, NotificationType>> = {
@@ -489,19 +493,16 @@ export class FormReminderScheduler {
     }
   }
 
-  /** Daily at 03:00 - deletes post notifications older than 90 days. */
+  /** Daily at 03:00 - deletes post notifications past their "expiresAt" (stamped at the insert from the admin's setting, 90 days by default; migration 262). */
   @Cron('0 3 * * *')
   async purgeOldPostNotifications() {
     try {
-      const res: { rowCount?: number } = await this.reminderRepo.manager.query(
-        `DELETE FROM post_notifications WHERE "createdAt" < NOW() - make_interval(days => $1)`,
-        [GC_NOTIFICATION_DAYS]
+      const res = await this.reminderRepo.manager.query(
+        `DELETE FROM post_notifications WHERE "expiresAt" < NOW()`
       );
-      const deleted = res.rowCount ?? 0;
+      const deleted = deletedCount(res);
       if (deleted > 0)
-        this.logger.log(
-          `[GC] post_notifications: ${deleted} deleted (older than ${GC_NOTIFICATION_DAYS} days)`
-        );
+        this.logger.log(`[GC] post_notifications: ${deleted} deleted (past their expiresAt)`);
     } catch (e) {
       this.logger.warn('[GC] purgeOldPostNotifications failed', e);
     }
@@ -519,16 +520,17 @@ export class FormReminderScheduler {
     }
   }
 
-  /** Daily at 03:15 - deletes opening reminders told of their opening more than 30 days ago. */
+  /** Daily at 03:15 - deletes the opening reminders past their "expiresAt" (30 days after the opening by default). */
   @Cron('15 3 * * *')
   async purgeDeliveredFormReminders() {
     try {
-      const [counts] = (await this.reminderRepo.manager.query(PURGE_STALE_OPENINGS_SQL, [
-        GC_REMINDER_DAYS,
-      ])) as { told: number; untold: number }[];
+      const [counts] = (await this.reminderRepo.manager.query(PURGE_STALE_OPENINGS_SQL)) as {
+        told: number;
+        untold: number;
+      }[];
       if (counts && counts.told + counts.untold > 0)
         this.logger.log(
-          `[GC] opening_reminders older than ${GC_REMINDER_DAYS} days deleted: told=${counts.told} never-told=${counts.untold}`
+          `[GC] opening_reminders past their expiresAt deleted: told=${counts.told} never-told=${counts.untold}`
         );
     } catch (e) {
       this.logger.warn('[GC] purgeDeliveredFormReminders failed', e);
@@ -542,13 +544,13 @@ export class FormReminderScheduler {
   @Cron('30 3 * * *')
   async purgeExpiredUserTags() {
     try {
-      const res: { rowCount?: number } = await this.reminderRepo.manager.query(
+      const res = await this.reminderRepo.manager.query(
         `DELETE FROM user_tags
          WHERE "expiresAt" IS NOT NULL
            AND "expiresAt" < NOW() - make_interval(days => $1)`,
         [GC_USER_TAG_GRACE_DAYS]
       );
-      const deleted = res.rowCount ?? 0;
+      const deleted = deletedCount(res);
       if (deleted > 0)
         this.logger.log(
           `[GC] user_tags: ${deleted} deleted (expired > ${GC_USER_TAG_GRACE_DAYS} days ago)`
@@ -567,13 +569,13 @@ export class FormReminderScheduler {
   @Cron('0 4 * * 0')
   async purgeDeliveredWebhooks() {
     try {
-      const res: { rowCount?: number } = await this.reminderRepo.manager.query(
+      const res = await this.reminderRepo.manager.query(
         `DELETE FROM webhook_deliveries
          WHERE status = 'delivered'
            AND "createdAt" < NOW() - make_interval(days => $1)`,
         [GC_WEBHOOK_DELIVERY_DAYS]
       );
-      const deleted = res.rowCount ?? 0;
+      const deleted = deletedCount(res);
       if (deleted > 0)
         this.logger.log(
           `[GC] webhook_deliveries: ${deleted} deleted (older than ${GC_WEBHOOK_DELIVERY_DAYS} days)`
@@ -584,8 +586,10 @@ export class FormReminderScheduler {
   }
 
   /**
-   * Weekly (Sunday 04:30) - deletes resolved content reports (reviewed/dismissed)
-   * GC_CONTENT_REPORT_DAYS after they were HANDLED. Pending reports are kept indefinitely.
+   * Weekly (Sunday 04:30) - deletes resolved content reports (reviewed/dismissed) past their "expiresAt",
+   * stamped by a trigger at the FIRST status change out of 'pending' (90 days after the handling by
+   * default, migration 268). Pending reports have no "expiresAt" and are kept indefinitely; the
+   * status stays in the predicate as a second line, so a report reopened by hand is never taken.
    *
    * THE ONLY RETENTION `content_reports` HAS, since 2026-08-27. It had three, and they disagreed:
    * a lazy 7-day purge fired from `ModerationService.listAllReports` on every moderator page load,
@@ -593,23 +597,22 @@ export class FormReminderScheduler {
    * legal obligation. The lazy one always won, so this cron had never deleted anything - a
    * mechanism can be correct and still be dead if something upstream empties its population first.
    *
-   * The clock is `reviewedAt`, not `createdAt`: the policy is "90 days after a moderator answered",
-   * and keying it on filing would purge an old report the day after it was finally handled.
-   * COALESCE covers rows handled before `reviewedAt` existed.
+   * The clock is the handling, not the filing: the policy is "90 days after a moderator answered",
+   * and keying it on filing would purge an old report the day after it was finally handled. The
+   * trigger reads `reviewedAt` and falls back to the instant of the change.
    */
   @Cron('30 4 * * 0')
   async purgeResolvedContentReports() {
     try {
-      const res: { rowCount?: number } = await this.reminderRepo.manager.query(
+      const res = await this.reminderRepo.manager.query(
         `DELETE FROM content_reports
          WHERE status IN ('reviewed', 'dismissed')
-           AND COALESCE("reviewedAt", "createdAt") < NOW() - make_interval(days => $1)`,
-        [GC_CONTENT_REPORT_DAYS]
+           AND "expiresAt" < NOW()`
       );
-      const deleted = res.rowCount ?? 0;
+      const deleted = deletedCount(res);
       if (deleted > 0)
         this.logger.log(
-          `[GC] content_reports: ${deleted} deleted (handled more than ${GC_CONTENT_REPORT_DAYS} days ago)`
+          `[GC] content_reports: ${deleted} deleted (past their expiresAt, stamped at the handling)`
         );
     } catch (e) {
       this.logger.warn('[GC] purgeResolvedContentReports failed', e);
@@ -625,11 +628,11 @@ export class FormReminderScheduler {
   @Cron('35 4 * * 0')
   async purgeModerationJournal() {
     try {
-      const res: { rowCount?: number } = await this.reminderRepo.manager.query(
+      const res = await this.reminderRepo.manager.query(
         `DELETE FROM moderation_journal WHERE "createdAt" < NOW() - make_interval(days => $1)`,
         [HANDLED_MODERATION_RECORD_DAYS]
       );
-      const deleted = res.rowCount ?? 0;
+      const deleted = deletedCount(res);
       if (deleted > 0)
         this.logger.log(
           `[GC] moderation_journal: ${deleted} deleted (acts older than ${HANDLED_MODERATION_RECORD_DAYS} days)`

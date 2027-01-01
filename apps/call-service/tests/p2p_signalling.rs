@@ -262,27 +262,37 @@ fn room_token_for_group(user: &str, room: &str, group: &str) -> String {
     .unwrap()
 }
 
-async fn connect(svc: &Service, user: &str) -> Ws {
-    let url = format!(
-        "ws://127.0.0.1:{}/ws?token={}",
-        svc.port,
-        session_token(user)
+/// The upgrade request of `user`: the access token rides in the `canari_ws_token` cookie, because a
+/// `?token=` query is refused since 2026-12-31.
+fn request_for(
+    port: u16,
+    user: &str,
+) -> tokio_tungstenite::tungstenite::handshake::client::Request {
+    use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+    let mut request = format!("ws://127.0.0.1:{port}/ws")
+        .into_client_request()
+        .unwrap();
+    request.headers_mut().insert(
+        "cookie",
+        format!("canari_ws_token={}", session_token(user))
+            .parse()
+            .unwrap(),
     );
-    connect_async(url).await.expect("ws connect").0
+    request
+}
+
+async fn connect(svc: &Service, user: &str) -> Ws {
+    connect_async(request_for(svc.port, user))
+        .await
+        .expect("ws connect")
+        .0
 }
 
 /// The status a handshake naming `origin` is answered with: `Ok` when the socket opened.
 async fn handshake_from(svc: &Service, origin: Option<&str>) -> Result<u16, u16> {
-    use tokio_tungstenite::tungstenite::client::IntoClientRequest;
     use tokio_tungstenite::tungstenite::Error as WsError;
 
-    let mut request = format!(
-        "ws://127.0.0.1:{}/ws?token={}",
-        svc.port,
-        session_token("origin-user")
-    )
-    .into_client_request()
-    .unwrap();
+    let mut request = request_for(svc.port, "origin-user");
     if let Some(origin) = origin {
         request
             .headers_mut()
@@ -1663,13 +1673,8 @@ async fn a_sigterm_closes_the_listener_and_the_process_leaves_with_its_last_room
     svc.logged(&["Draining", "1 room(s) still open"]).await;
 
     // Nothing new reaches it: the listener is closed.
-    let url = format!(
-        "ws://127.0.0.1:{}/ws?token={}",
-        svc.port,
-        session_token("carol")
-    );
     assert!(
-        connect_async(url).await.is_err(),
+        connect_async(request_for(svc.port, "carol")).await.is_err(),
         "a new socket opened on a draining replica"
     );
     // The call it carries is still there, and so is the process.
@@ -2025,4 +2030,23 @@ async fn a_one_to_one_room_states_nothing_and_an_expired_last_seat_states_its_gr
         .expect("the expired last seat was never stated")
         .unwrap();
     assert!(line.contains(room), "{line}");
+}
+
+#[tokio::test]
+async fn a_query_token_alone_opens_nothing() {
+    let svc = start().await;
+    let url = format!(
+        "ws://127.0.0.1:{}/ws?token={}",
+        svc.port,
+        session_token("query-user")
+    );
+    match connect_async(url).await {
+        Err(tokio_tungstenite::tungstenite::Error::Http(answer)) => {
+            assert_eq!(answer.status().as_u16(), 401)
+        }
+        other => panic!(
+            "a ?token= must be refused with a 401, got {:?}",
+            other.map(|_| ())
+        ),
+    }
 }

@@ -26,3 +26,29 @@ export function onePerEvent<T extends { id: string }>(events: readonly T[]): T[]
   }
   return out;
 }
+
+/**
+ * One row per event, the one a reader means by "this event": the NEXT session starting at or after
+ * `nowMs`, or the latest past one when none is upcoming (what the server's `next` mode served). For
+ * a list read per session over a wide window, where {@link onePerEvent} would keep the oldest.
+ */
+export function nextSessionPerEvent<T extends { id: string; startsAt: string }>(
+  events: readonly T[],
+  nowMs: number
+): T[] {
+  const best = new Map<string, { ev: T; at: number }>();
+  for (const ev of events) {
+    const at = new Date(ev.startsAt).getTime();
+    const cur = best.get(ev.id);
+    if (!cur) {
+      best.set(ev.id, { ev, at });
+      continue;
+    }
+    const curUpcoming = cur.at >= nowMs;
+    const upcoming = at >= nowMs;
+    // Upcoming beats past; among upcoming the soonest, among past the latest.
+    const better = upcoming !== curUpcoming ? upcoming : upcoming ? at < cur.at : at > cur.at;
+    if (better) best.set(ev.id, { ev, at });
+  }
+  return [...best.values()].map((b) => b.ev);
+}

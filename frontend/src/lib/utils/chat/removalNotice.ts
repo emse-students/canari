@@ -303,6 +303,7 @@ async function writeRemovalNoticeNow(
   try {
     await deps.addMessageToChat('system', m.chat_system_removed_from_group(), key, {
       isSystem: true,
+      deviceLocal: true,
       messageId: removalNoticeId(groupId, at),
       timestamp: new Date(at),
       serverTimestamp: at,

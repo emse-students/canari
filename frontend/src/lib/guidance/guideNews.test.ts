@@ -117,7 +117,7 @@ describe("what's new is declared for THIS version only", () => {
   it('names the base version of frontend/package.json in every declared id', () => {
     for (const g of GUIDES.filter((x) => x.news)) {
       // A version's news may be split in two ids: the general one, and `-mail` for a step that waits
-      // on a server mode (guides/whatsNew1124.ts).
+      // on a server mode (guides/whatsNew1126.ts).
       expect(g.id.replace(/-mail$/, ''), `${g.id} is stale for app ${pkg.version}`).toBe(
         `whats-new-${newsBase()}`
       );

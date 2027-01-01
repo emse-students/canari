@@ -188,6 +188,8 @@ export const ACCOUNT_KEY = {
     `canari_archived_conversations_${userId.toLowerCase()}`,
   /** `noHolder.svelte.ts`: conversations the user took off their list because no holder came back. */
   unopenableHidden: (userId: string) => `canari_unopenable_hidden:v1:${userId}`,
+  /** `kindRewriteRefused.svelte.ts`: conversations whose heal was refused for a rewritten kind. */
+  kindRewriteRefused: (userId: string) => `canari_kind_rewrite_refused:v1:${userId}`,
   /** `seenLedgerBounds.ts`: the index of the per-group seen ledgers. */
   seenCipherIndex: (userId: string) => `history_seen_cipher_index:${userId}`,
   /**
@@ -468,6 +470,11 @@ export const ACCOUNT_KEY = {
   openSweep: (userId: string, deviceId: string) => `history_open_sweep:${userId}:${deviceId}`,
   /** `notReadyRegistry.ts`: since when one group has been not-ready-and-recoverable. */
   notReadySince: (userId: string, groupId: string) => `mls_not_ready_since:${userId}:${groupId}`,
+  /**
+   * `unresolvedRetries.ts`: how many passes in a row ended with one group in one dead-end-shaped state
+   * (`rest` is `<kind>:<groupId>`), so a retry that never ends is counted instead of invisible.
+   */
+  unresolvedPasses: (userId: string, rest: string) => `mls_unresolved_passes:${userId}:${rest}`,
   /** `WebMlsService` / `TauriMlsService`: the name this device announces for the account. */
   deviceName: (userId: string, deviceId: string) => `device-name:${userId}:${deviceId}`,
   /** `leafRefresh.ts`: when this device's own commits last replaced its leaf, per group. */
@@ -533,6 +540,7 @@ function exactKeys(userId: string): string[] {
     ACCOUNT_KEY.deviceKeyEpoch(userId),
     ACCOUNT_KEY.archivedConversations(userId),
     ACCOUNT_KEY.unopenableHidden(userId),
+    ACCOUNT_KEY.kindRewriteRefused(userId),
     ACCOUNT_KEY.seenCipherIndex(userId),
     ACCOUNT_KEY.agendaSpaceFilter(userId),
     ACCOUNT_KEY.timetableSnapshot(userId),
@@ -608,6 +616,7 @@ function keyPrefixes(userId: string): string[] {
     ACCOUNT_KEY.historyAudit(userId, ''),
     ACCOUNT_KEY.openSweep(userId, ''),
     ACCOUNT_KEY.notReadySince(userId, ''),
+    ACCOUNT_KEY.unresolvedPasses(userId, ''),
     ACCOUNT_KEY.deviceName(userId, ''),
     ACCOUNT_KEY.leafRefresh(userId, ''),
     ACCOUNT_KEY.refusedDevices(userId, ''),

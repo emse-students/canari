@@ -147,8 +147,9 @@ if [ -n "$BACKUP_SSH_HOST" ]; then
   log "Mirroring offsite to ${BACKUP_SSH_HOST}:${BACKUP_SSH_PATH}/restic-objects…"
   ssh -o BatchMode=yes -o ConnectTimeout=10 "$BACKUP_SSH_HOST" "mkdir -p '$BACKUP_SSH_PATH/restic-objects'"
   rsync -a --delete --partial -e "ssh -o BatchMode=yes -o ConnectTimeout=10" \
-    "$RESTIC_REPO_DIR/" "${BACKUP_SSH_HOST}:${BACKUP_SSH_PATH}/restic-objects/" \
-    && log "Offsite mirror complete"
+    "$RESTIC_REPO_DIR/" "${BACKUP_SSH_HOST}:${BACKUP_SSH_PATH}/restic-objects/" ||
+    fail "offsite mirror failed (rsync exit non-zero): the local repository is whole, no offsite copy of tonight"
+  log "Offsite mirror complete"
 else
   log "WARN offsite not configured (BACKUP_SSH_HOST empty) - local repository only"
 fi

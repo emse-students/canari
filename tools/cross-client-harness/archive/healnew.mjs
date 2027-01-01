@@ -47,6 +47,7 @@ import { ORIGIN, SITE } from "../site.mjs";
 import { becomeANewDevice, confirmEnrolment } from "../newdevice.mjs";
 import { forceStop, launch, pid, sh } from "../phone.mjs";
 import { onlineDevicesOf } from "./presence.mjs";
+import { holdOwed, windowVerdict, withHold } from "../pendingfixture.mjs";
 import { bringToReady } from "./ready-repair.mjs";
 import { finishObserved, record, unmet } from "../results.mjs";
 import { splitBySubset, subsetSettled } from "./servable.mjs";
@@ -476,6 +477,16 @@ note(
   })}`,
 );
 const cx = minted.cx;
+// THE OWED-A-WELCOME FIXTURE (`--owed`, the `late` rows; `pendingfixture.mjs`). The fresh device's OWN
+// commit POSTs are held for the whole row, so it cannot let itself in through the external-join seam
+// (HEAL-NEW-1: 36 of 36 in 8 s, nobody owed it anything). The amber-alone window then exists by
+// construction, and whatever the late responder heals is healed BY the responder, because the
+// device's own attempts are still in its hands. Opt-in: it changes what the rows measure (rule 33),
+// so a row recorded with it carries `fixture: "held-commits"`. The hold is let go the moment the late
+// responder is in place (below): from then on the device may act, and what the row watches is the
+// responder's arrival into a device that provably could not serve itself until then.
+const owed = argv.includes("--owed") && row.at === "late" ? await holdOwed({ fresh: cx }, { log: (l) => note(l.trim()) }) : null;
+await withHold(owed, async () => {
 // The primitive's OWN observer, not a second one: it was installed before the wipe, so it holds the
 // console of the whole heal, and two watchers on one connection would drain each other's events.
 const w3 = minted.observer;
@@ -510,6 +521,7 @@ async function invalid(unobservable, extra = {}) {
     ...extra,
     observers: { w3: observed },
   });
+  await owed?.release().catch((e) => note(`owed release failed: ${String(e?.message ?? e).slice(0, 120)}`));
   cx.close();
   process.exit(1);
 }
@@ -594,6 +606,19 @@ if (row.at === "late") {
   }
 }
 
+// THE HOLD ENDS WHERE THE RESPONDER ARRIVES, and the window it made is asserted from what the
+// device did meanwhile: the sidebar read as amber alone, and at least one commit really held.
+let owedWindow = null;
+if (owed) {
+  owedWindow = windowVerdict({
+    status: (wentAmber?.what ?? "").startsWith("amber alone") ? "pending" : "active",
+    heldTotal: Object.values(owed.heldCounts()).reduce((a, b) => a + b, 0),
+  });
+  note(`owed fixture: ${JSON.stringify(owedWindow)}`);
+  await owed.release();
+  // A HOLD THAT MADE NO WINDOW IS NEVER A PASS: the fixture was asked for and its premise was not made.
+  if (!owedWindow.opened) await invalid(`the --owed fixture made no window: ${owedWindow.reason}`, { owedWindow, wentAmber });
+}
 const respondersReadyAt = mark("responders in place");
 timeline.push(respondersReadyAt);
 
@@ -960,6 +985,8 @@ const detail = {
   // `usability.afterSettle` the click on a healed sidebar. Three different apps, three numbers.
   amberList,
   wentAmber,
+  fixture: owed ? "held-commits" : "none",
+  owedWindow,
   fleet,
   lateFleet,
   topology,
@@ -989,3 +1016,4 @@ const detail = {
 // verdict about a server that went away mid-measurement - a Work Package written about us.
 cx.close();
 await finishObserved(row.id, verdict, detail, { W3: w3Report });
+});

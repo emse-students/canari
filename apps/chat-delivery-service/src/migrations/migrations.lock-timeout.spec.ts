@@ -26,6 +26,7 @@ describe('a migration that locks queued_message', () => {
     '035_queued_message_addressed.sql',
     '058_queued_message_delivery_ran.sql',
     '244_drop_queued_message_content.sql',
+    '247_drop_queued_message_recipient_device_index.sql',
   ])('%s sets a lock_timeout before it locks the table', (name) => {
     const sql = read(name);
     const timeout = sql.search(/^\s*SET\s+lock_timeout\s*=\s*'\d+s'\s*;/im);
@@ -110,6 +111,8 @@ describe.each([
   ['243_key_package_composed_titles_version.sql', /^\s*ALTER\s+TABLE\s+"?key_package"?/im],
   // `push_token` a last time: the legacy wake boolean's drop.
   ['245_drop_push_token_wake_capable.sql', /^\s*ALTER\s+TABLE\s+"?push_token"?/im],
+  // `dm_group_members` authorises every send: the unmapped role column's drop.
+  ['250_drop_dm_group_members_role.sql', /^\s*ALTER\s+TABLE\s+"?dm_group_members"?/im],
 ])('a migration that locks another hot table: %s', (file, alters) => {
   it('sets a lock_timeout before it alters the table', () => {
     const sql = read(file);

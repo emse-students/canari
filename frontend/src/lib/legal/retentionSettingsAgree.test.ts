@@ -27,10 +27,40 @@ const COLUMNS: Record<keyof typeof RETENTION_DEFAULTS, string> = {
   liveReplayDays: 'retention_live_replay_days',
   chatReelDays: 'retention_chat_reel_days',
   idleFileDays: 'retention_idle_file_days',
+  channelMessageDays: 'retention_channel_message_days',
+  channelTombstoneDays: 'retention_channel_tombstone_days',
+  notificationDays: 'retention_notification_days',
+  openingReminderDays: 'retention_opening_reminder_days',
+  handledReportDays: 'retention_handled_report_days',
+  liveCutDays: 'retention_live_cut_days',
+  bookingDays: 'retention_booking_days',
+  mediaTombstoneDays: 'retention_media_tombstone_days',
 };
 
+/**
+ * The settings no service reads: a database trigger of social-service stamps the row's "expiresAt"
+ * from the column at the insert (migration 262; docs/wiki/decisions/retention-expiry-by-trigger.md).
+ * They are absent from social's reader on purpose, and present in the trigger migration instead.
+ */
+const TRIGGER_STAMPED = [
+  'channelMessageDays',
+  'channelTombstoneDays',
+  'notificationDays',
+  'openingReminderDays',
+  'handledReportDays',
+  'liveCutDays',
+  'bookingDays',
+];
+
 describe('the copies of the retention durations', () => {
-  const sql = read('apps/core-service/src/migrations/025_platform_config_retention.sql');
+  const sql =
+    read('apps/core-service/src/migrations/025_platform_config_retention.sql') +
+    read('apps/core-service/src/migrations/057_platform_config_retention_trigger_settings.sql') +
+    read('apps/core-service/src/migrations/058_platform_config_retention_trigger_settings_2.sql') +
+    read('apps/core-service/src/migrations/059_platform_config_retention_media_tombstone.sql');
+  const triggers =
+    read('apps/social-service/src/migrations/262_retention_expires_at_triggers.sql') +
+    read('apps/social-service/src/migrations/268_retention_expires_at_triggers_2.sql');
   const core = read('apps/core-service/src/platform/retention.ts');
   const social = read('apps/social-service/src/common/retention-settings.ts');
 
@@ -48,9 +78,14 @@ describe('the copies of the retention durations', () => {
           `key: '${setting.key}',\\s*column: '${column}',\\s*defaultDays: ${def},\\s*minDays: ${setting.minDays},\\s*maxDays: ${setting.maxDays},`
         )
       );
-      expect(social).toMatch(
-        new RegExp(`key: '${publicKey}', column: '${column}', defaultDays: ${def} `)
-      );
+      if (TRIGGER_STAMPED.includes(publicKey)) {
+        expect(triggers).toContain(`SELECT ${column} INTO days FROM platform_config`);
+        expect(social).not.toContain(column);
+      } else {
+        expect(social).toMatch(
+          new RegExp(`key: '${publicKey}', column: '${column}', defaultDays: ${def} `)
+        );
+      }
     }
   );
 
@@ -63,6 +98,35 @@ describe('the copies of the retention durations', () => {
     expect(page).not.toMatch(/CanaReels de conversation : 30 jours/);
   });
 
+  it('the salon message window can only be raised: its minimum is the client seed floor', () => {
+    const floor = read('frontend/src/lib/utils/graine/retention.ts');
+    const min = RETENTION_ADMIN_SETTINGS.find((x) => x.publicKey === 'channelMessageDays')!.minDays;
+    expect(floor).toContain(`GRAINE_RETENTION_FLOOR_DAYS = ${min};`);
+  });
+
+  it('the live cut and handled report windows can only be raised: 90 days is the journal and strike window', () => {
+    const live = read('apps/social-service/src/lives/live.constants.ts');
+    for (const key of ['liveCutDays', 'handledReportDays']) {
+      const min = RETENTION_ADMIN_SETTINGS.find((x) => x.publicKey === key)!.minDays;
+      expect(min).toBe(90);
+    }
+    expect(live).toContain('LIVE_STRIKE_WINDOW_MS = LIVE_CUT_RETENTION_MS');
+  });
+
+  it('the sweeps delete by expiresAt only, and read no duration', () => {
+    const live = read('apps/social-service/src/lives/lives.service.ts');
+    const bookings = read('apps/social-service/src/bookings/booking-retention.scheduler.ts');
+    const openings = read('apps/social-service/src/openings/opening-reminders.ts');
+    expect(live).toContain('DELETE FROM live_cuts WHERE "expiresAt" <= now()');
+    expect(bookings).toContain('WHERE "expiresAt" <= $1::timestamptz');
+    expect(openings).toContain('WHERE "expiresAt" < now()');
+    const channels = read('apps/social-service/src/channels/channel-retention.scheduler.ts');
+    const forms = read('apps/social-service/src/forms/forms-reminder.scheduler.ts');
+    expect(channels).toContain('WHERE "expiresAt" < NOW()');
+    expect(channels).toContain('WHERE "expiresAt" < $1::timestamptz');
+    expect(forms).toContain('DELETE FROM post_notifications WHERE "expiresAt" < NOW()');
+  });
+
   it('the data section offers every setting and labels each', () => {
     const page = read('frontend/src/lib/components/admin/platform/DataSection.svelte');
     expect(page).toContain('RETENTION_ADMIN_SETTINGS as setting');
@@ -72,11 +136,11 @@ describe('the copies of the retention durations', () => {
   });
 });
 
+const DAYS = { ...RETENTION_DEFAULTS };
+
 describe('parseRetention', () => {
-  it('reads the four durations a server publishes', () => {
-    expect(
-      parseRetention({ reelDays: 180, liveReplayDays: 3, chatReelDays: 30, idleFileDays: 90 })
-    ).toEqual({ reelDays: 180, liveReplayDays: 3, chatReelDays: 30, idleFileDays: 90 });
+  it('reads the durations a server publishes', () => {
+    expect(parseRetention({ ...DAYS, reelDays: 180 })).toEqual({ ...DAYS, reelDays: 180 });
   });
 
   it.each([
@@ -84,15 +148,16 @@ describe('parseRetention', () => {
     null,
     {},
     { reelDays: 180, liveReplayDays: 3, chatReelDays: 30 },
-    { reelDays: 0, liveReplayDays: 3, chatReelDays: 30, idleFileDays: 90 },
-    { reelDays: '365', liveReplayDays: 3, chatReelDays: 30, idleFileDays: 90 },
+    { ...DAYS, notificationDays: undefined },
+    { ...DAYS, reelDays: 0 },
+    { ...DAYS, reelDays: '365' },
   ])('is null for %j - never a partial answer mixed with defaults', (raw) => {
     expect(parseRetention(raw)).toBeNull();
   });
 });
 
 describe('retentionInForce - where the shown durations came from', () => {
-  const days = { reelDays: 180, liveReplayDays: 3, chatReelDays: 30, idleFileDays: 90 };
+  const days = { ...DAYS, reelDays: 180 };
 
   it('a live answer of this process is current', () => {
     expect(retentionInForce({ days, readAt: 1_000, live: true })).toEqual({
@@ -120,7 +185,7 @@ describe('retentionInForce - where the shown durations came from', () => {
 });
 
 describe('parseRetentionRead - the cached read', () => {
-  const days = { reelDays: 180, liveReplayDays: 3, chatReelDays: 30, idleFileDays: 90 };
+  const days = { ...DAYS, reelDays: 180 };
 
   it('reads the durations and their date', () => {
     expect(parseRetentionRead({ days, readAt: 1_794_000_000_000 })).toEqual({

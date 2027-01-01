@@ -786,6 +786,26 @@ export function boundedServerMarks(
   return { kept: Object.keys(kept).length > 0 ? kept : null, dropped };
 }
 
+/**
+ * ONLY `userNorm`'s entry of a restated read-mark map, bounded by the server's own time for the
+ * bundle frame ({@link boundedServerMarks}); `dropped` counts the refused ones.
+ *
+ * What an ADDRESSED history answer may hand over when its MLS-verified relayer is the asker's own
+ * user (a sibling device): the asker's own read marks, which a repaired conversation needs to stop
+ * showing lost-and-recovered messages as unread. Every other member's entry stays out: it is that
+ * member's word about someone else, and a floor or foreign marks taken from an answer would let one
+ * member hide history from this device for good.
+ */
+export function ownReadMarksOf(
+  marks: ReadWatermarks | null | undefined,
+  userNorm: string,
+  frameServerAt: number | undefined
+): { kept: ReadWatermarks | null; dropped: number } {
+  const own = marks?.[userNorm];
+  if (own === undefined) return { kept: null, dropped: 0 };
+  return boundedServerMarks({ [userNorm]: own }, frameServerAt);
+}
+
 /** The `data` of a `read_watermark` frame this build sends: the mark under both names (see above). */
 export function readWatermarkFrameData(serverAt: number): { at: number; serverAt: number } {
   return { at: serverAt, serverAt };

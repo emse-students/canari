@@ -58,13 +58,7 @@
 
 ## Slice 1 built (2026-12-23)
 
-**Built: `VssDevice` in the browser WASM build** (`frontend/mls-wasm/src/vss.rs`): `from_secret` (32 bytes by value, any other
-length is `Malformed`; the Rust-owned copy is zeroed once the keys are derived, the caller zero-fills its own array; the
-derived keys are zeroed on free; a moved `VssKeys` may leave a transient copy, said in the Rustdoc), `id`, `hpke_public`,
-`card(dispositif, account)` with the platform fixed to `PLATFORM_WEB` (3, reserved in `chain.rs`) inside the WASM. It calls
-`referent::device_keys` and `referent::card_bytes` of `mls-core`, the functions the phone apps run, so
-there is one derivation and no second copy. **Unreachable from the web UI**: nothing under `src/` imports it except its
-test; the route is slice 4.
+**Built: `VssDevice` in the browser WASM build** (`frontend/mls-wasm/src/vss.rs`): `from_secret` (32 bytes, any other length is `Malformed`; the derived keys are zeroed on free), `id`, `hpke_public`, `card(dispositif, account)` with the platform fixed to `PLATFORM_WEB` (3) inside the WASM. It calls `referent::device_keys` and `referent::card_bytes` of `mls-core`, the phone apps' own functions: one derivation, no second copy.
 
 **Test 1, as far as slice 1 can hold it**: ONE frozen file, `frontend/mls-core/tests/fixtures/vss-referent-device.json`
 (secret, dispositif, account, platform, id, sealing key, card bytes), read by the native test
@@ -73,8 +67,6 @@ test; the route is slice 4.
 fails both (the ids differ). **Not yet covered**: the "type 12 bytes" clause waits for slice 0, which adds the entry type
 and uses the platform byte; the vector's platform is `PLATFORM_WEB`, which slice 0 reuses, and the vector gains the type 12 entry
 in the PR that lands the second of the two slices.
-
-**Bundle**: the export cost nothing measurable (the wasm shrank by 12 KB after the review fixes).
 
 ## Slice 2 built (2026-12-24): the PC key store
 
@@ -100,28 +92,17 @@ in the PR that lands the second of the two slices.
 - **Close**: ONE deterministic event, never a timer. `PcSpace.close()` (the route's teardown calls it), `pagehide`, and
   `visibilitychange` to `hidden`. Close drops the listeners, zeroes the secret and frees the core's handle. A test advances
   a day of fake time and the space is still readable; it closes only on the three events.
-- **Kept beside the blob, not shown yet**: `backupEligible` and `backupState` (null when the browser does not expose the
-  authenticator data: "unknown", never "not synced"). The sentence "Votre empreinte est synchronisee..." is slice 4's UI.
-- **What was decided on the way (reversible)**: a device already held is NEVER replaced by `createPcSpace` (it refuses);
-  re-pairing deletes it first (`forgetPcDevice`), which is also the design's re-pairing order. The blob stays across a
-  sign-out (it is noise without the authenticator and keeps the device identity), and goes with a deleted account.
-  The wrapped pairing secret `s` of slice 4 reuses the same wrapping key (one assertion at the entry), with its own context
-  string in the AAD and a fresh nonce; it is not built here. The PRF input is per purpose, `canari-vss-web-v1/wrap`.
-- **Tests**: native `vss::pcstore::tests` (round trip, second authenticator, wrong id, every byte altered, nonce freshness,
-  the layout rebuilt by hand from this page, the zeroing); `src/lib/vss/referent/pcSpace.test.ts` against the BUILT core,
-  a real IndexedDB (`fake-indexeddb`) and a fake WebAuthn whose PRF is a per-credential HMAC (tests 3 and 4: no PRF,
-  second authenticator, moved or altered blob, flags, one record per account, the three closing events, a probe that
-  reads the closed space as unreadable). **Mutations that fail them**: drop the credential id from the AAD, skip the
-  zeroing in `close`, drop the `visibilitychange` listener.
-- **Hardening from the review**: creation `add`s the record (two racing creations: the loser is `pc-already-held`, and
-  leaves one unused passkey in the authenticator's list, named for the account; slice 4 may call `signalUnknownCredential`
-  where supported). Both the creation and each assertion must carry the user-verified flag and name the pinned credential;
-  the passkey is named with the account so two accounts of one PC differ; the backup state is refreshed at each assertion.
-  A space opened in an already hidden tab closes at once. **Slice 4's `onClosed` must drop every decrypted view and store**
-  (a page restored from the back-forward cache must show no dossier), since close only zeroes the core's secret.
-  **"Created, then closed at once" (a hidden tab) is a NORMAL path for slice 4**: the device exists and its entry may be signed,
-  the space is simply closed and opens with the next assertion. **Once slice 4 ships, any change to the AAD, the PRF
-  input or the HKDF parameters needs a new label**, since every stored blob was wrapped under them.
+- **Decided on the way (reversible)**: a device already held is NEVER replaced by `createPcSpace` (re-pairing deletes it first,
+  `forgetPcDevice`); the blob stays across a sign-out and goes with a deleted account; the wrapped `s` of slice 4 reuses the same
+  wrapping key with its own AAD context and a fresh nonce; the PRF input is per purpose, `canari-vss-web-v1/wrap`.
+- **Tests**: native `vss::pcstore::tests` (round trip, second authenticator, wrong id, every byte altered, nonce freshness, the zeroing);
+  `pcSpace.test.ts` against the BUILT core, `fake-indexeddb` and a fake WebAuthn (tests 3 and 4). **Mutations that fail them**: drop
+  the credential id from the AAD, skip the zeroing in `close`, drop the `visibilitychange` listener.
+- **Hardening from the review**: creation `add`s the record (the loser of two racing creations is `pc-already-held`); creation and
+  each assertion must carry the user-verified flag and name the pinned credential; the backup state is refreshed at each assertion; a
+  space opened in an already hidden tab closes at once. **Slice 4's `onClosed` must drop every decrypted view and store** (a
+  page restored from the back-forward cache must show no dossier). "Created, then closed at once" is a NORMAL path. **Once slice 4
+  ships, any change to the AAD, the PRF input or the HKDF parameters needs a new label.**
 - **OWED, THE LEAD'S BENCH, gating slice 4**: Windows Hello with Chrome offers PRF (and says whether the passkey is synced),
   Touch ID with Safari offers it too. The fake authenticator proves the logic around the extension, never that a real
   authenticator answers it.
@@ -146,7 +127,7 @@ Server only, in social-service, behind `VssEnabledGuard`, then `NginxAuthGuard`,
   only that account posts, reads or acknowledges: another account's claim is 409 `pairing-taken` (also when two claim in
   the same instant: the loser of the unique index), its post is 403 `not-your-mailbox`, a post to an unclaimed or
   expired address is 404 `not-claimed`, its read is `none` and its acknowledgement removes nothing. The codes do tell claimed from not claimed; harmless, since the address is 256 bits only the QR reveals.
-- **Expiry is an answer, not a client clock**: a read says `live` (messages so far, none yet is live and empty), `expired` (the account's own, not yet swept) or `none`; a claim that replaced the same account's expired pairing says `replaced-expired` (the PC's anchor may be lost); another account's claim of an expired address is 409 `pairing-taken` until the sweep removed it. Slice 4's rules (discard `s` on expiry or 409; the phone claims before it signs and aborts on 409) are in the design.
+- **Expiry is an answer, not a client clock**: a read says `live`, `expired` (the account's own, not yet swept) or `none`; only the PC claims: `claimed` or `replaced-expired` (its anchor may be lost); another account's claim is 409 `pairing-taken` until the sweep.
 - **Expiry is durable state, not a timer**: a pairing ends at its owner row's `expiresAt` (about ten minutes after the
   claim, database clock), every read filters on it, so an expired pairing is refused with no sweep having run. The daily
   sweep (04:25) and every claim of the same address only reclaim room; nothing depends on them.
@@ -171,12 +152,31 @@ still costs every dossier entries). Refused with its own code, `pcs`. The Rust c
 server policy); what both agree on is what counts as a phone and what as a PC, asserted through the `active` line
 of the shared vectors.
 
-The shared vectors file also carries `const platform_web` (tying the byte across Rust, the server and the frontend), a genesis with a web card, and an `active root` line.
 
 ## Slice 4a built (2026-12-27): the pairing core
 
 `mls-core/src/vss/pairing.rs`, label `canari-vss-pair-v1`, no screen and no route calls it yet. `address(s)` and the AES-256-GCM key are the HKDF derivations of the design; `seal_anchor` / `open_anchor` carry `len(4) || head(32)` with a fresh nonce and the AAD `dispositif || PC id || lp(account)`; `accept_anchor` replays the PREFIX the head names and refuses a hash the served chain does not hold, a head beyond it, and a chain not admitting the PC. `read_pc_offer` is the phone's refusal list: not the `canari-vss-pccard` prefix, a platform that is not `web`, another account, an unserved dispositif, a card whose device did not consent. Tests: `vss::pairing_tests`, with a frozen anchor; mutations: drop the admission check, the account from the AAD, or reuse the address as the key.
 
-**Still to build, in this order**: the WASM exports and the browser client of the mailbox (claim, poll every 3 s, ack, discard `s` on the design's four signals); the Tauri command and the phone's scan and one confirmation; the PC QR screen; a browser backend of `referentSession` (the WASM does not yet mirror the Tauri commands), the largest part; the text changes; the e2e round trip. Gate: the bench PRF reading ([entry](../backlog.d/p2-pc-reading-before-opening.md)).
+**Still to build, in this order** (the first two are built, see 4b): the WASM exports and the browser client of the mailbox (claim, poll every 3 s, ack, discard `s` on the design's four signals); the Tauri command and the phone's scan and one confirmation; the PC QR screen; a browser backend of `referentSession` (the WASM does not yet mirror the Tauri commands), the largest part; the text changes; the e2e round trip. Gate: the bench PRF reading ([entry](../backlog.d/p2-pc-reading-before-opening.md)).
 
-**Notes for the next slices.** The phone posts up to four heads; the server picks the order, so the PC opens every message and takes the LONGEST one that `accept_anchor` accepts. The mailbox server PR must test claim-first: a post from an account that did not claim is 403. `accept_anchor` judges the PC at the anchored head only (a later removal is the caller's full replay).
+**Notes.** The phone posts up to four heads; the PC takes the LONGEST one `accept_anchor` accepts, which judges the PC at the anchored head only (a later removal is the caller's full replay).
+
+## Slice 4b built (2026-12-31): the gesture logic, no screen yet
+
+- **Core**: `pairing::choose_anchor` (opens EVERY served message, skips what does not open or is not believed, takes the
+  LONGEST believed head, none is `refused`), the `add-own-web-device` request kind of `referent::chain_action`, and
+  `PcOffer.card_bytes` (the phone signs the bytes it judged). Mutation: take the first head, and the choose test fails.
+- **Browser core**: `vss_pair_new_secret`, `vss_pair_address`, `vss_pair_qr`, `vss_pair_choose_anchor`; `pairing.wasm.test.ts`
+  holds the address to the native frozen value.
+- **Phone**: `vss_referent_pc_offer` keeps the offer and `s` NATIVE (never in the WebView, dropped at the seal or the lock).
+  `vss_referent_pc_anchor(pc)` refuses a `pc` that is not the pending offer's and a held chain that does not admit it, and
+  seals the HELD chain's head; the type 12 act is bound to the pending offer's card. `phonePairing.ts` NEVER claims (a phone's
+  row would look live to its own second scan: the server cannot tell it from the PC's): it only reads (`joinPairing`, inserts
+  nothing) and signs only when the PC's live claim stands. It skips a PC the synced chain already admits, hands back what the
+  server lost, checks the chain admits the PC, and posts the same bytes within one call (a 403, 404, 409 or 429 stops; a rescan
+  seals again with a fresh nonce). `cargo check` on the desktop target only; the phone targets and the scan are not read. **Accepted window**: a join racing the claim's expiry can leave an admitted web device; a rescan converges (the PC keeps its device).
+- **PC** (`pcPairing.ts`): claim, THEN the QR, then poll every 3 s; `expired`, `none`, a replaced or taken claim discard `s`
+  and draw a new one (three attempts); a failed fetch is never read as expiry; a message none believed keeps polling; the anchor
+  is KEPT (`keep`, awaited) BEFORE the acknowledgement deletes the messages. The browser core is held to a frozen fixture
+  (`vss-pairing-anchor.json`) shared with the native test.
+- **Not built**: see [the entry](../backlog.d/p2-vss-referents-on-a-pc-opening.md).

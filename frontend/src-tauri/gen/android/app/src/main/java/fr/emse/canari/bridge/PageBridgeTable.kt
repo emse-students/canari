@@ -1,7 +1,7 @@
 package fr.emse.canari.bridge
 
 /** The JSON type of one argument a page passes to a bridge method. */
-enum class ArgType { STRING, INT, BOOL }
+enum class ArgType { STRING, INT, BOOL, NUMBER }
 
 /**
  * THE METHOD TABLE OF THE PAGE BRIDGES: bridge -> method -> argument types, in order. It is the
@@ -44,6 +44,11 @@ val PAGE_BRIDGE_METHODS: Map<String, Map<String, List<ArgType>>> = mapOf(
         "begin" to emptyList(),
         "proven" to listOf(ArgType.INT),
     ),
+    // Posted by the scripts the SHELL runs in the page (turnSizeScript), never by the shim.
+    "canariTurn" to mapOf(
+        "size" to listOf(ArgType.INT, ArgType.NUMBER, ArgType.NUMBER, ArgType.NUMBER),
+        "newDocument" to emptyList(),
+    ),
     "canariCall" to mapOf(
         "start" to listOf(ArgType.STRING),
         "update" to listOf(ArgType.STRING),
@@ -83,6 +88,7 @@ fun PageBridgeCall.matchesSignature(): Boolean {
             ArgType.STRING -> str(i) != null
             ArgType.INT -> args.opt(i).let { it is Int || it is Long }
             ArgType.BOOL -> bool(i) != null
+            ArgType.NUMBER -> num(i)?.isFinite() == true
         }
     }
 }

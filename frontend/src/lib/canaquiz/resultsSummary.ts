@@ -13,6 +13,15 @@ export interface SummaryLabels {
   typedHidden: (count: number) => string;
   /** A slider's right value and the margin that earned points. */
   sliderRight: (value: number, margin: number) => string;
+  /** A pin question: how many pins landed inside the area and outside it; a drop pin: how many were dropped. */
+  pinInside: (inside: number, outside: number) => string;
+  pinsDropped: (count: number) => string;
+  /** A scale's mean answer, and the net promoter score of its recommendation variant. */
+  scaleAverage: (average: number) => string;
+  nps: (nps: { promoters: number; passives: number; detractors: number; score: number }) => string;
+  /** A brainstorm's idea and group counts, and one of its most voted groups. */
+  brainstorm: (ideas: number, groups: number) => string;
+  brainstormTop: (text: string, votes: number) => string;
   points: (points: number) => string;
   /** Shown for a player whose pseudonym the host hid (a ranked row with no name). */
   hiddenName: string;
@@ -51,6 +60,24 @@ export function summaryLines(results: GameResults, labels: SummaryLabels): Summa
     } else if (r.kind === 'slider') {
       const right = (r.correct as number[] | null)?.[0];
       if (right !== undefined) lines.push({ text: labels.sliderRight(right, r.margin ?? 0) });
+    } else if (r.kind === 'pin') {
+      lines.push({ text: labels.pinInside(r.counts?.[0] ?? 0, r.counts?.[1] ?? 0) });
+    } else if (r.kind === 'drop_pin') {
+      lines.push({ text: labels.pinsDropped(r.pins?.length ?? r.answered) });
+    } else if (r.kind === 'scale') {
+      if (r.average !== undefined) lines.push({ text: labels.scaleAverage(r.average) });
+      if (r.nps) lines.push({ text: labels.nps(r.nps) });
+      // One line per value, so the PDF holds the spread the screen shows.
+      const first = q.question.min ?? 0;
+      (r.counts ?? []).forEach((count, i) => lines.push({ text: `${first + i}: ${count}` }));
+    } else if (r.kind === 'brainstorm') {
+      // Counts and the groups that earned points; never an author (the server sends none).
+      if (r.brainstorm) {
+        lines.push({ text: labels.brainstorm(r.brainstorm.ideaCount, r.brainstorm.groupCount) });
+        for (const g of r.brainstorm.top) {
+          lines.push({ text: labels.brainstormTop(g.text, g.votes) });
+        }
+      }
     } else if (r.kind === 'ordering') {
       // The right order, each rank with how many players put the right item there.
       const items = q.question.items ?? [];

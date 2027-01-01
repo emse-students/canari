@@ -328,7 +328,9 @@ reached on a phone only by a long press (hard to hold without voting) and as tal
   literally it said a post image was permanent, which is the one thing it was not.
 - Optional poll (question + options).
 - Optional embedded form (link to an association form).
-- Optional scheduling (publish at a future time).
+- Optional scheduling (publish at a future time). A scheduled post is listed at the top of EVERY
+  feed tab, to the members who may edit it only (`getScheduledPostsIMayEdit`), because nobody else
+  may know it exists before it publishes.
 - Publish on behalf of an association (if admin with `MANAGE_ASSO`).
 
 ### The composer's layout: full screen, the text taking the height, the actions under the thumb (2026-09-29)
@@ -1624,6 +1626,20 @@ longer a post viewer; it stays for a comment picture, the conversation and PDF s
 - Pinned by `fullScreenPost.test.ts` (`viewerPostOf`), `PostContent.gallery.svelte.test.ts` and
   `PostContent.reel.svelte.test.ts` (a lone picture, a picture cell, the "+N" over twelve, a video
   beside a poll), `ReelViewer.carousel.svelte.test.ts` (the counter, the edge, a picture's save and information, the panel), `saveReel.test.ts` (a picture's save).
+
+### Decisions of 2026-12-31, taken by the lead during the owner's absence (reversible)
+
+Charter principle 7 (simplicity): nothing new is built, what is drawn today is the decision.
+
+- **The feed keeps the grid, the viewer is the carousel.** Decision 26 of 2026-11-19 ("a carousel with a counter") is met by
+  the CanaReels viewer (counter, dots, stop at the edge). The feed's block stays as built above: a lone media at its own shape
+  under `--media-max-height`, and every cell of a grid square (the first picture sets no shape). A video cell is exactly as
+  built: cropped to its square, drawn with its poster, and played by the feed player's own rules (`VideoPlayer` variant
+  `feed`, played while visible, its chips); nothing about the poster, duration badge or autoplay changes. Alternative not
+  taken: a swipeable feed carousel.
+- **`PostHeader` / `PostActions` stay apart from the `ReelSlide` author line / `ReelActionRail`.** They already share their
+  helpers (`postAuthorName`, `postAuthorHref`); a card and a full screen are two surfaces, and
+  folding them would redraw the feed card for no new behaviour.
 
 The chat has no equivalent grid (one attachment per message), and the composer's previews are
 already fixed `aspect-square` thumbnails in a scrolling row.

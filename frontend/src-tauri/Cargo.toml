@@ -1,6 +1,6 @@
 [package]
 name = "canari"
-version = "1.12.4-alpha.6"
+version = "1.12.6-alpha.2"
 description = "Le réseau des marteaux"
 authors = ["Léon Muselli / Jolan Boudin"]
 edition = "2021"
@@ -24,7 +24,6 @@ tauri = { version = "2.13", features = ["tray-icon", "image-png"] }
 # the path patch and the app builds without the CANARI PATCH hunks, silently. Watched by
 # `.github/scripts/vendored-upstream-report.sh`.
 wry = "=0.58.2"
-tauri-plugin-localhost = "2"
 tauri-plugin-notification = "2"
 tauri-plugin-opener = "2.7"
 tauri-plugin-sql = { version = "2.7", features = ["sqlite"] }

@@ -22,8 +22,8 @@ verifier but does not say WHICH app receives the redirect: the phone sign-in ret
 (`MOBILE_APP_LINK_HOSTS` in `frontend/src/lib/mobile/appSiteAssociation.ts`, App Links on Android, Universal
 Links on iOS) registered on the providers; then, once `minClientVersion` covers it
 ([the floor rule](../legacy-compatibility.md#the-floor-rule-raised-when-both-stores-serve-the-latest-update-owner-2026-10-24)),
-the custom-scheme redirect comes off the providers and core-service refuses a callback with no verifier
-([legacy-compatibility](../legacy-compatibility.md#no-date-yet---an-oidc-callback-with-no-pkce-verifier)).
+the custom-scheme redirect comes off the providers (core-service already refuses a callback with no verifier, the legacy sweep of 2026-12-29;
+[legacy-compatibility](../legacy-compatibility.md#the-sweep-of-2026-12-29-nothing-written-for-an-app-older-than-1124-stays-owner-2026-12-29)).
 Check first, on the bench phones (no gate sees it), by this procedure, taken as part of the 1.12.4 alpha cut and
 never a `Reading owed - ` entry: (1) add `https://dev.canari-emse.fr/auth/mobile-callback` to the dev providers; (2) on the
 iPhone and the Mi 9T, start a sign-in with that `redirect_uri` and verify `ASWebAuthenticationSession` and the Custom Tab
@@ -32,12 +32,7 @@ production providers, ship the client using it, and later drop the custom scheme
 
 ### P3 - the WebSocket credential moves out of the URL (design improvement, 2026-11-13)
 
-**Built 2026-12-26 and 2026-12-27:** the single-use ticket for `/api/ws`, `/api/mail/relay` and `/api/call`
-([socket-ticket](../services/socket-ticket.md)): mint endpoint, atomic redemption in each service's Redis, bound to
-account (and device for the chat socket), client mint with the query token as the fallback. **Left:** (1) the gateway
-and call-service REFUSING `?token=`, dated in
-[legacy-compatibility](../legacy-compatibility.md#the-websocket-query-token-2026-12-26-refused-once-the-floor-covers-tickets)
-and waiting on `minClientVersion`; then the `crit` error-log level of those locations returns to the default (and
-`socketCredentialsOf` drops its `token` arm);
-(2) the measurement on both bench phones of a ticket round trip on a weak link, taken with the 1.12.4 alpha
-(`Sec-WebSocket-Protocol` is built only if it shows the round trip too slow).
+**Built 2026-12-26 to 2026-12-31:** the single-use ticket for `/api/ws`, `/api/mail/relay` and `/api/call`, the REFUSAL of
+`?token=` by the three servers, and the client half (a failed mint is a typed `SocketTicketMintError`, no socket, no token in
+the URL; [socket-ticket](../services/socket-ticket.md)). **Left:** the measurement on both bench phones of a ticket round
+trip on a weak link, taken with the 1.12.4 alpha (`Sec-WebSocket-Protocol` is built only if it shows the round trip too slow).

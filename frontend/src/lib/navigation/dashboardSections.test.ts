@@ -219,3 +219,23 @@ describe('the Menu grid (owner, 2026-12-09)', () => {
     }
   });
 });
+
+describe('dashboard desktop app line', () => {
+  const accountKeys = (over: Partial<DashboardFacts>) =>
+    groups([], over)
+      .find((g) => g.key === 'account')
+      ?.rows.map((r) => r.key);
+
+  it('is absent unless the web offer is on (flag, wide, computer)', () => {
+    expect(accountKeys({})).not.toContain('desktopApp');
+    expect(accountKeys({ desktopAppOffer: false })).not.toContain('desktopApp');
+  });
+
+  it('sits between settings and sign-out when offered, and leads to the settings block', () => {
+    expect(accountKeys({ desktopAppOffer: true })).toEqual(['settings', 'desktopApp', 'sign-out']);
+    const row = groups([], { desktopAppOffer: true })
+      .find((g) => g.key === 'account')
+      ?.rows.find((r) => r.key === 'desktopApp');
+    expect(row?.href).toBe('/settings/about');
+  });
+});

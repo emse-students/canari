@@ -122,6 +122,7 @@ import {
   ReclaimOrphansBodyDto,
   RemovePublicAssetsBodyDto,
   ReserveAssetDeletesBodyDto,
+  CitationPinBodyDto,
   RetentionChangedBodyDto,
   RetentionClassBodyDto,
   SetRetentionClassBodyDto,
@@ -690,7 +691,7 @@ export class MediaController {
     assertInternalSecret(internalSecret);
     const held = mediaRetention.snapshot();
     this.logger.debug(
-      `[RETENTION] asked which durations are held: ${held ? `${held.values.chatReelDays} / ${held.values.idleFileDays} days` : 'none yet'}`
+      `[RETENTION] asked which durations are held: ${held ? `${held.values.chatReelDays} / ${held.values.idleFileDays} / ${held.values.mediaTombstoneDays} days` : 'none yet'}`
     );
     return {
       held: held?.values ?? null,
@@ -880,13 +881,19 @@ export class MediaController {
   async reserveAssetDeletes(
     @Body() body: ReserveAssetDeletesBodyDto,
     @Headers('x-internal-secret') internalSecret: string | undefined
-  ): Promise<{ reserved: string[]; gone: string[]; refused: string[]; released: number }> {
+  ): Promise<{
+    reserved: string[];
+    gone: string[];
+    refused: string[];
+    pinned: string[];
+    released: number;
+  }> {
     assertInternalSecret(internalSecret);
     const ids = this.boundedIds(body?.mediaIds, 'mediaIds');
     const token = this.reservationToken(body?.token, true);
     if (body?.action === 'release') {
       const released = await this.mediaService.releaseAssetReservations(ids, token);
-      return { reserved: [], gone: [], refused: [], released };
+      return { reserved: [], gone: [], refused: [], pinned: [], released };
     }
     if (body?.action !== 'reserve')
       throw new BadRequestException('action must be reserve or release');
@@ -897,6 +904,66 @@ export class MediaController {
       `Delete reservation: reserved ${result.reserved.length}, gone ${result.gone.length}, refused ${result.refused.length}`
     );
     return { ...result, released: 0 };
+  }
+
+  // ---------------------------------------------------------------------------
+  // POST /media/internal/citation-pin - the writer's half of the avatar protocol
+  // ---------------------------------------------------------------------------
+  /**
+   * `action: 'pin'` (ownership as `owned-public` plus the pin, BEFORE the writer's row write),
+   * `action: 'release'` (after the write, or on its failure; answers which pins were really held) and
+   * `action: 'list'` (the holder's reaper: pins older than `olderThanMs`). Secret-gated, acts for
+   * nobody. A pin is a CITATION CALL: it cancels a standing delete reservation
+   * ({@link MediaService.pinPublicAssets}).
+   */
+  @Post('internal/citation-pin')
+  async citationPin(
+    @Body() body: CitationPinBodyDto,
+    @Headers('x-internal-secret') internalSecret: string | undefined
+  ): Promise<{
+    pinned: string[];
+    refused: string[];
+    released: string[];
+    tombstoned: string[];
+    pins: Array<{ mediaId: string; token: string; at: number }>;
+  }> {
+    assertInternalSecret(internalSecret);
+    const holder = body?.holder;
+    if (typeof holder !== 'string' || !/^[a-z][a-z0-9-]{2,31}$/.test(holder)) {
+      throw new BadRequestException('holder must be 3-32 characters of [a-z0-9-]');
+    }
+    const empty = { pinned: [], refused: [], released: [], tombstoned: [], pins: [] };
+    if (body?.action === 'list') {
+      const olderThanMs = Number(body?.olderThanMs);
+      const limit = Number(body?.limit ?? 200);
+      if (!Number.isFinite(olderThanMs) || olderThanMs < 0 || !Number.isInteger(limit)) {
+        throw new BadRequestException('olderThanMs and limit must be numbers');
+      }
+      const pins = await this.mediaService.listCitationPins(
+        holder,
+        olderThanMs,
+        Math.min(Math.max(limit, 1), 500)
+      );
+      return { ...empty, pins };
+    }
+    const ids = this.boundedIds(body?.mediaIds, 'mediaIds');
+    const token = this.reservationToken(body?.token, true);
+    if (body?.action === 'release') {
+      const out = await this.mediaService.releaseCitationPins(ids, token);
+      this.logger.log(`Citation pins released: ${out.released.length} of ${ids.length}`);
+      return { ...empty, ...out };
+    }
+    if (body?.action !== 'pin') {
+      throw new BadRequestException('action must be pin, release or list');
+    }
+    if (typeof body?.ownerId !== 'string' || body.ownerId.length === 0) {
+      throw new BadRequestException('ownerId must be a non-empty string');
+    }
+    const result = await this.mediaService.pinPublicAssets(ids, body.ownerId, holder, token);
+    this.logger.log(
+      `Citation pins: pinned ${result.pinned.length}, refused ${result.refused.length}`
+    );
+    return { ...empty, ...result };
   }
 
   /** A reservation token: a bounded printable string; absent only where `required` is false. */

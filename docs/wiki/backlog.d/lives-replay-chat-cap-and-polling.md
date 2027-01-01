@@ -2,7 +2,7 @@
 
 target: 1.12.7
 
-Consolidated by chantier (owner, 2026-12-14). Reduced 2026-12-17: the card length, the per-live seat sets and the told poll interval are built. Readings that carry the `Reading owed - ` title stay separate entries.
+Consolidated by chantier (owner, 2026-12-14). Reduced 2026-12-17: the card length, the per-live seat sets and the told poll interval are built. Reduced 2026-12-31: the viewer swarm, the lease gate and the shared tail are built. Readings that carry the `Reading owed - ` title stay separate entries.
 
 ### `LIVE_HOST_EGRESS_BPS` (90 Mb/s) rests on the workstation's path, not on the host: re-derive it and the 24-seat cap
 
@@ -81,17 +81,24 @@ Charter: principles 4 and 7.
 
 **Build, in order, each pull request ending on its measurement:**
 
-1. Stage 0, a headless viewer swarm for the local estate (24 / 100 / 300 viewers polling: polls/s,
-   social-service CPU, pool wait, Redis scripts/s, p95 manifest latency).
-2. Stage 1, the manifest stops costing a full check per poll. **Built 2026-12-17:** one seat set per live (F1) and a
-   server-told `pollAfterMs` (F3, the field and the tiers). **Left:** the gate on a seat lease (F2) and the
-   per-live snapshot of the tail (F3's second half), then the before/after with step 1
+1. Stage 0, a headless viewer swarm. **Built 2026-12-31:** [`tools/live-swarm`](../../../tools/live-swarm/README.md)
+   (bun, dev or local only, tokens from a file outside the repo), the client side of polls/s and p50 / p95 / p99
+   manifest latency. Social-service CPU, pool wait and Redis scripts/s are read beside the run, not by it.
+2. Stage 1, the manifest stops costing a full check per poll. **Built:** one seat set per live (F1) and a
+   server-told `pollAfterMs` (F3, 2026-12-17); the gate on a seat lease (F2) and the shared tail (F3's second half:
+   the segment window read once per segment, the chat read answered from the live's own counters), 2026-12-31
+   ([lives-viewers](../services/lives-viewers.md#the-lease-gate)). **Measured in a test, on PostgreSQL:** an idle
+   viewer poll with the chat block went from **7 statements to 1** (the full check, once per 30 s lease, is 3).
+   **Left:** the swarm's before/after on dev, once a pre-release carries the gate. It needs a tokens file of dev
+   test accounts (one seat is per account: 4 accounts load the polls of 24 viewers but seat 4), and a live a dev
+   test broadcaster is running (`tools/live-bench` or the harness's fake-media browser); run at 24, then 100,
+   once from the same machine before the deploy and once after
    ([live-scaling](../frontend/modules/live-scaling.md#4-the-follow-ups-this-design-writes-and-does-not-build)).
 3. S1, the bitrate measured in the app WebViews at the 2.0 Mb/s ask on both phones.
 4. Stage 3, the visible cap goes: seats count and never refuse, `LIVE_FULL` retired, admission rate and
    per-account limits in place, `limit_conn` per address deleted; then the first announced production live.
 
-**Check:** the swarm figures before and after each step; no viewer ever sees `live complet`.
+**Check:** the swarm figures before and after each step (stage 1's pair is the one owed above); no viewer ever sees `live complet`.
 
 ### P3 - a saved replay is indexed at about 2 s by the Gallery
 

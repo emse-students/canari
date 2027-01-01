@@ -1,6 +1,6 @@
 {
   "name": "social-service",
-  "version": "1.12.4-alpha.6",
+  "version": "1.12.6-alpha.2",
   "private": true,
   "scripts": {
     "start": "ts-node src/main.ts",
@@ -59,12 +59,12 @@
     "qs": "^6.16.0",
     "tmp": "0.2.7",
     "brace-expansion": "^5.0.12",
-    "js-yaml": "^4.2.0",
+    "js-yaml": "^4.3.3",
     "@babel/core": "^7.29.6",
     "multer": "^2.5.0",
     "uuid": "^14.0.0",
-    "glob": "^14.0.2",
-    "minimatch": "^11.0.10"
+    "glob": "^15.0.5",
+    "minimatch": "^11.0.25"
   },
   "jest": {
     "moduleFileExtensions": [

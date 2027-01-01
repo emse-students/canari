@@ -389,6 +389,13 @@ export async function handleChannelEvent(event: any, ctx: ChannelEventContext): 
     const workspaceId = String(data.workspaceId || '');
     if (!workspaceId) return unaddressable(log, event.type, 'workspaceId');
     const kind = data.kind;
+    if (kind === 'nickname') {
+      // A member's sealed NICKNAME record was written (N4 preparation): ids only, the member's row.
+      const memberId = typeof data.memberId === 'string' ? data.memberId : '';
+      if (!memberId) return unaddressable(log, event.type, 'memberId');
+      onStateRecordWritten?.({ workspaceId, kind, memberId });
+      return;
+    }
     if (kind !== 'community' && kind !== 'roles' && kind !== 'salon') {
       // Accused, not guessed: a kind this client does not know is a server speaking a newer protocol.
       log(
@@ -421,6 +428,8 @@ export async function handleChannelEvent(event: any, ctx: ChannelEventContext): 
       // old rule a moment after the save and the panel card reset to it.
       historyVisibility:
         typeof data.historyVisibility === 'string' ? data.historyVisibility : undefined,
+      // The new name of a renamed community.
+      name: typeof data.name === 'string' && data.name ? data.name : undefined,
     });
     return;
   }

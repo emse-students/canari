@@ -197,3 +197,56 @@ apps/core-service/src/migrations/056_drop_platform_config_push_mode.sql a4560a8c
 # adversarial Opus reviews (the last clean, 2026-12-28). It runs on dev through the next pre-release, with its
 # backup, before any stable ships it. Any edit holds it again.
 apps/social-service/src/migrations/261_event_decisions_per_space_slice.sql 77ad014846d4251efa023ad47afe57fab750065fbf27ed4ec7a8d39c78831db6
+
+# 247: drops the queued_message ("recipientId","deviceId") index; its guard refuses unless
+# IDX_queued_message_pull_keyset exists and is valid (read valid on production and dev, 2026-12-29). Every
+# queued_message read leads on recipientId and is served by the keyset index's prefix. Approved by the lead under
+# the 2026-11-03 delegation, after an adversarial Opus review, 2026-12-29. It runs on dev through the next
+# pre-release, with its backup, before any stable ships it. Any edit holds it again.
+apps/chat-delivery-service/src/migrations/247_drop_queued_message_recipient_device_index.sql 677914fb4f817cad433297c1ab22166bf5024447e79b0b6d522a49b0dad5c596
+
+# 264: drops associations."categoryId", association_categories and association_logo_url_rewrites (no entity, raw
+# SQL or tool of v1.12.4 names them; association_logo_url_rewrites read 0 rows on production, 2026-12-29). Approved
+# by the lead under the 2026-11-03 delegation, after an adversarial Opus review, 2026-12-29. It runs on dev through
+# the next pre-release, with its backup, before any stable ships it. Any edit holds it again.
+apps/social-service/src/migrations/264_drop_dead_association_objects.sql 9a340a92dd7bbdbcd41a54725a0aa4adb5ef48d0773f9e8e14197ab3492b8a48
+
+# 263: backfill of "expiresAt" from the old sweep constants (365 / 30 / 90 days, on the UTC wall clock),
+# then NOT NULL. Approved by the lead under the owner's 2026-11-03 delegation, after an adversarial Opus
+# review (2026-12-29: no blocker, "263 approvable: yes") whose one substantive nit - the session time zone -
+# was fixed and re-read in this file. It runs on dev through the next pre-release, with its backup, before
+# any stable ships it. Any edit holds it again.
+apps/social-service/src/migrations/263_retention_expires_at_backfill.sql fc8d12bc7927c35a05f5cddc653cce137df808f23696b4c70b65ec408a5de803
+# 267 (renumbered from 265 on 2026-12-31, header line only): event_client_ids (the offline event create's durable idempotence claim). A new table and two
+# triggers, no backfill, no row rewritten, lock_timeout set before the first lock; held only by its
+# marker. Approved by the lead under the owner's 2026-11-03 delegation, after an adversarial review
+# (2026-12-30: migration clean on a populated table; the review's nits were fixed in the service code,
+# not in this file). It runs on dev through the next pre-release, with its backup, before any stable
+# ships it. Any edit holds it again.
+apps/social-service/src/migrations/267_event_client_ids.sql bf15888e41654de6608ac7fe6641f0245d49730158c09ea68b6d37d01f6cebc6
+
+# 269 backfills "expiresAt" on the five retention tables with each table's old constant (bookings
+# interval '1 year'), only where it is NULL, then sets NOT NULL; it deletes and shortens nothing and
+# replays as a no-op. Approved by the lead under the owner's 2026-11-03 delegation, after two
+# adversarial reviews (2026-12-31: 269 sound; the 268 splice they found was fixed first). It runs on
+# dev through the next pre-release, with its backup, before any stable ships it. Any edit holds it again.
+apps/social-service/src/migrations/269_retention_expires_at_backfill_2.sql 520d2f4ef243033e3795456da112418e1f7c5ee40dffaa14324533866f5a9a06
+
+# 060 (core), 250 (chat-delivery), 272 and 273 (social) drop what v1.12.5 no longer maps or names:
+# platform_config.group_calls_mode ('mesh' on both estates), dm_group_members.role (every row 'member')
+# with its enum, association_push_mutes with its trigger and function (each of its rows already has
+# its 'none' bell, which DROP TABLE does not touch), and spaces."openedAt" (one seed instant). Each
+# replays as a no-op. Approved by the lead under the owner's 2026-11-03 delegation after an adversarial
+# Opus review (2027-01-01: no blocker; no 1.12.5 code, trigger, function or view names any of them, so
+# the running 1.12.5 containers serve against the new schema during the deploy window; 272's drop also
+# removes a foreign key to associations, bounded by its 5 s lock_timeout). They run on dev through the
+# 1.12.6 pre-release, with their backups, before any stable ships them. Any edit holds them again.
+apps/core-service/src/migrations/060_drop_platform_config_group_calls_mode.sql bad442a8caa9d8772e3b9eb7598a88b6e4c456dbfe08af265515f2363fa22011
+apps/chat-delivery-service/src/migrations/250_drop_dm_group_members_role.sql 2a763c3c44b0aee32b497741ccf4afb036856e88ad1d86ea11a4f1c001df426f
+apps/social-service/src/migrations/272_drop_association_push_mutes.sql 5bdc448e577f12dd8c2ba109a94a6384d62e7e9a4ef0c31b19ae8f75fc5dcea2
+apps/social-service/src/migrations/273_drop_spaces_opened_at.sql 17cde0e168c5cf78a7666e570c8bf9e595b061ead4293858e34aec28b25aa3d0
+# 274 drops the foreign key quiz_answers_gameId_fkey (no data): approved by the lead, 2027-01-01, under
+# the 2026-11-03 delegation, after an Opus review (no blocker; answers still go with their game through
+# the quiz_players cascade; the old image runs without the key and the new one with it; 5 s lock_timeout).
+# It runs on dev through the next 1.12.6 pre-release before any stable ships it. Any edit holds it again.
+apps/social-service/src/migrations/274_canaquiz_answers_drop_game_fk.sql 20a0cfa0136753673a65f20b34af03291982d150fe9593c87fe2e3e4bdfc4d9a

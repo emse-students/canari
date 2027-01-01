@@ -51,6 +51,24 @@ export class SetRetentionClassBodyDto extends MediaIdsBodyDto {
   onlyIfUnclassified?: unknown;
 }
 
+/** `{ action, mediaIds, ownerId, holder, token, olderThanMs, limit }`: the citation pin route. */
+export class CitationPinBodyDto extends OwnedMediaIdsBodyDto {
+  @IsOptional()
+  action?: unknown;
+
+  @IsOptional()
+  holder?: unknown;
+
+  @IsOptional()
+  token?: unknown;
+
+  @IsOptional()
+  olderThanMs?: unknown;
+
+  @IsOptional()
+  limit?: unknown;
+}
+
 /** `{ mediaIds, includeVault, token }`: the public asset delete. */
 export class RemovePublicAssetsBodyDto extends MediaIdsBodyDto {
   @IsOptional()
@@ -151,13 +169,16 @@ export class InitUploadSessionBodyDto extends InitChunkedUploadBodyDto {
   encoding?: unknown;
 }
 
-/** `{ chatReelDays, idleFileDays }`: the retention durations social-service hands over. */
+/** `{ chatReelDays, idleFileDays, mediaTombstoneDays }`: the retention durations social-service hands over. */
 export class RetentionChangedBodyDto {
   @IsOptional()
   chatReelDays?: unknown;
 
   @IsOptional()
   idleFileDays?: unknown;
+
+  @IsOptional()
+  mediaTombstoneDays?: unknown;
 }
 
 /** `{ ownerId }`: the uploader a form file is stored for (a multipart text field). */

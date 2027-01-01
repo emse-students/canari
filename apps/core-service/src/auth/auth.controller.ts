@@ -98,33 +98,28 @@ import { isAccessTokenType } from './access-token-type';
  *   verifier did not match the challenge, or the code was spent or expired - authentik answers
  *   `invalid_grant` to all of them alike (measured by infrastructure/authentik/test-pkce.py), so
  *   nothing finer can be stated truthfully. What it does state: the sign-in was a PKCE one.
- * - `OIDC_CODE_REFUSED`: the code was redeemed WITHOUT a verifier and MiConnect answered `400` - a
- *   spent or expired code from a client that did not challenge, or a challenged code whose verifier
- *   the caller lost.
  * - `OIDC_TOKEN_EXCHANGE_FAILED`: any other status. Not a judgement on the code.
  */
-export type OidcTokenRefusalCode =
-  | 'OIDC_PKCE_REFUSED'
-  | 'OIDC_CODE_REFUSED'
-  | 'OIDC_TOKEN_EXCHANGE_FAILED';
+/**
+ * The typed 400 of a callback that carries no PKCE verifier (mandatory since 2026-12-29, before MiConnect
+ * is asked anything). Distinct from `OIDC_PKCE_REFUSED`, which is MiConnect's own refusal.
+ */
+export const OIDC_CODE_VERIFIER_REQUIRED = 'OIDC_CODE_VERIFIER_REQUIRED';
+
+export type OidcTokenRefusalCode = 'OIDC_PKCE_REFUSED' | 'OIDC_TOKEN_EXCHANGE_FAILED';
 
 /**
  * Classifies MiConnect's refusal of a code from the two facts this server KNOWS - the status it got
  * and whether it sent a verifier - never from the provider's prose, which is logged and not returned.
  */
-export function oidcTokenRefusal(
-  status: number,
-  verifierSent: boolean
-): { code: OidcTokenRefusalCode; message: string } {
+export function oidcTokenRefusal(status: number): { code: OidcTokenRefusalCode; message: string } {
   if (status !== 400) {
     return {
       code: 'OIDC_TOKEN_EXCHANGE_FAILED',
       message: `Authentik token exchange failed (${status})`,
     };
   }
-  return verifierSent
-    ? { code: 'OIDC_PKCE_REFUSED', message: 'MiConnect refused the code and its PKCE verifier' }
-    : { code: 'OIDC_CODE_REFUSED', message: 'MiConnect refused the code' };
+  return { code: 'OIDC_PKCE_REFUSED', message: 'MiConnect refused the code and its PKCE verifier' };
 }
 
 /** Claims carried by the refresh JWT. `sid`/`jti` are absent on tokens issued before WP-SESS-2. */
@@ -758,14 +753,16 @@ export class AuthController {
       throw new BadRequestException('visitor is offered in a browser only');
     }
     if (!code_verifier) {
-      // A sign-in with no proof that the caller started it: a build older than PKCE, or a caller
-      // that is not the app at all. THIS LINE IS THE REMOVAL METRIC of the legacy branch
-      // (docs/wiki/legacy-compatibility.md, "an OIDC callback with no PKCE verifier"): the branch
-      // goes when it is silent on production for a week, so it stays a warn - demoting it to debug
-      // would make that condition true by hiding it, not by the clients upgrading.
+      // A sign-in with no proof that the caller started it (PKCE is mandatory since 2026-12-29: every
+      // build the floor admits sends a verifier). Refused before MiConnect is asked anything.
       this.logger.warn(
-        `OIDC callback without a PKCE verifier (origin=${req.get('origin') ?? 'none'}) - legacy client`
+        `OIDC callback without a PKCE verifier refused (origin=${req.get('origin') ?? 'none'})`
       );
+      throw new BadRequestException({
+        statusCode: 400,
+        code: OIDC_CODE_VERIFIER_REQUIRED,
+        message: 'code_verifier is required',
+      });
     }
 
     if (!this.authentikBaseUrl || !this.authentikClientId || !this.authentikClientSecret) {
@@ -783,7 +780,7 @@ export class AuthController {
         redirect_uri,
         client_id: this.authentikClientId,
         client_secret: this.authentikClientSecret,
-        ...(code_verifier ? { code_verifier } : {}),
+        code_verifier,
       }),
     });
 
@@ -791,7 +788,7 @@ export class AuthController {
       // The provider's answer is logged here and NOT handed to the caller: it describes the
       // provider's checks to whoever POSTed the code, and the client has nothing to do with it.
       const errText = await tokenRes.text().catch(() => '');
-      const refusal = oidcTokenRefusal(tokenRes.status, Boolean(code_verifier));
+      const refusal = oidcTokenRefusal(tokenRes.status);
       this.logger.warn(
         `Authentik token exchange refused (${tokenRes.status}, ${refusal.code}): ${errText}`
       );
@@ -1769,7 +1766,7 @@ export class AuthController {
     res.set('X-Global-Admin', 'false');
     res.set('X-Session-Id', '');
 
-    // A SOCKET CREDENTIAL (cookie or `?token=`) IS READ ON EVERY REQUEST, WHATEVER HEADERS IT CARRIES:
+    // A SOCKET CREDENTIAL (cookie or `?ticket=`) IS READ ON EVERY REQUEST, WHATEVER HEADERS IT CARRIES:
     // the chat gateway and the call service take the identity ONLY from the cookie or the query, so a
     // junk `Authorization`, or a live bearer of ANOTHER account, must not hide a suspended account's
     // socket credential. Read ONLY to refuse a suspended account (nginx matches its locations on the

@@ -25,6 +25,7 @@ import {
 import { readSignedDocument, type SchemeDocument } from './document';
 import { judged, vssEngine, VssError } from './engine';
 import { loadScheme, type Scheme } from './scheme';
+import { judgeTail, tailStart } from './tailWatch';
 
 /** One line of the talk: a message, or somebody who began to read. */
 export type TalkLine =
@@ -77,6 +78,12 @@ export class OwnDossier {
   readers = $state.raw<string[]>([]);
   /** The log was written under another list of referents than the one served: say so, loudly. */
   forked = $state(false);
+  /**
+   * The server served fewer entries than this page had seen, or another one where the last was: a log is
+   * only appended to, so its end was hidden or rewritten. Sticky for as long as the page is open, and said
+   * discreetly (the depositor has nothing to do but be told).
+   */
+  tailCut = $state(false);
   /** A new code was sent and no answer settles whether it took over: BOTH codes must be kept. */
   codeInDoubt = $state(false);
   /** Where the dossier stands, read from its signed log: received, taken, closed, withdrawn. */
@@ -131,11 +138,20 @@ export class OwnDossier {
 
   /** Reads the log under `code`, which must be its depositor's, and changes nothing here if it fails. */
   async #read(code: VssCode): Promise<void> {
-    const log = await readLog(accessOf(code), this.#entries.length);
+    const held = this.#entries;
+    // From the last entry already held, so that a different head is seen and not only a shorter log.
+    const from = tailStart(held);
+    const log = await readLog(accessOf(code), from);
+    if (judgeTail(held, log) !== 'fine') {
+      // What is served contradicts what was seen: keep what was seen, and say so.
+      this.tailCut = true;
+      return;
+    }
+    const fresh = held.length === 0 ? log.entries : log.entries.slice(held.length - from);
     // After the log: the list is then at least as long as the one its last entry quotes.
     const scheme = await loadScheme(log.dispositif, this.scheme);
     const engine = await vssEngine();
-    const entries = [...this.#entries, ...log.entries];
+    const entries = [...held, ...fresh];
     const dossier = judged(() => engine.VssDossier.replay(scheme.referents, code, log.id, entries));
     if (dossier.form() !== this.#documentHash) {
       const text = await readDocument(scheme.id, dossier.form());

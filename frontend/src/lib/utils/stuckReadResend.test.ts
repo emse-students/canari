@@ -63,6 +63,10 @@ describe('a stuck idempotent read of the resume window is re-sent once a later r
     expect((await stuck).status).toBe(200);
     expect(a.calls).toHaveLength(2);
     expect(vi.mocked(console.warn).mock.calls.join('\n')).toContain('[STUCK_READ] condemned');
+    // The pair that tells a dead socket from a slow read: how long the re-send took to answer.
+    expect(vi.mocked(console.debug).mock.calls.join('\n')).toMatch(
+      /answered 200 \d+ ms after its re-send \(condemned after \d+ ms\)/
+    );
   });
 
   it('leaves a lone slow GET untouched: no later answer, no re-send', async () => {

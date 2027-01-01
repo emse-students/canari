@@ -108,6 +108,8 @@ describe('what the WASM is told about a missing state', () => {
       deleteDevice: vi.fn().mockResolvedValue(undefined),
       // A rotation drops the burns owed to epochs ahead of the state, with the ledger.
       owedSendBurns: new Map(),
+      appliedAwaitingAck: new Map<string, number>(),
+      ackOwedFromState: new Set<string>(),
       unprovenSendRatchets: new Set(),
       owedBurnInFlight: new Map(),
       // The rotation's socket seams (`BaseMlsService.socketRotation.test.ts` owns them): no socket here.

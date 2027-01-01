@@ -1,6 +1,6 @@
 ## P2 - Avatars: signed URLs and one MiGallery key per purpose
 
-target: 1.12.5
+target: 1.12.6
 
 ### P2 - signed avatar URLs, phase 2: refuse an avatar request that carries no token, once the measurement says the old builds are gone
 
@@ -28,7 +28,7 @@ The URL carries the viewer's token, so each viewer's first load of each face eac
 
 The token lives in memory, so between a cold start and the first sign-in or refresh answer (and for a session whose token is older than yesterday), `avatarUrl` builds unsigned URLs. **Phase 2 would draw initials for exactly that window.**
 
-**Decided (2026-12-24, reversible, recommended option): the faces wait for the first refresh answer; the token is NEVER persisted** (a stored token would be a second credential at rest for a proof the refresh already re-issues). The phase-2 pull request owes this client half: a `403` on a request built with no token is not an answer about the face, so `loadAvatar` (`userAvatarCache.ts`) retries it ONCE, on the event that adopts a token (`setAvatarToken` with a value), never on a clock; a session that never adopts one keeps the initials and asks nobody. Its test: a load answered `403` while unsigned resolves to the photo after the adoption, and a signed `403` is not retried (that one is a refused token, still warned). Not built before the cut because, in phase 1, an unsigned request is answered and the retry could never fire (a branch that cannot run cannot be tested honestly).
+**Decided (2026-12-24, reversible, recommended option): the faces wait for the first refresh answer; the token is NEVER persisted.** The client half is BUILT: `loadAvatar` retries a `403` on an unsigned request ONCE, on the event that adopts a token, never on a clock ([sessions](../sessions.md#the-avatar-token)). It only matters once phase 2 refuses unsigned requests; it is inert before.
 
 **Measuring the window (read-only, the lead, no new code):** in the `avatar-unsigned-streak.sql` output, the `nginx_native` column of the days AFTER the store floor is the cold-start gap plus the old builds; subtract the old builds with `bun tools/play-vitals/vitals.mjs` (share of installs below the floor). What is left is the window. If it stays above 1 % of requests once the floor is served by both stores, phase 2 must ship WITH the retry above, never without.
 

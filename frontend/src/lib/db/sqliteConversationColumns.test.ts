@@ -260,3 +260,45 @@ describe('SqliteStorage - the neutral placeholder marker (`neutral_placeholder`)
     expect((await storage.getConversation('n1'))?.neutralPlaceholder).toBeUndefined();
   });
 });
+
+describe('SqliteStorage - the encrypted group picture (`image_ref`, `image_at`, groupImage.ts)', () => {
+  afterEach(() => {
+    vi.doUnmock('@tauri-apps/plugin-sql');
+  });
+
+  const REF = { key: 'a'.repeat(64), iv: 'b'.repeat(24), mimeType: 'image/jpeg', size: 512 };
+  const IMAGE_AT = 1_790_000_400_000;
+
+  it('a save, a re-save and a merge keep the id, the key material and the date together', async () => {
+    const storage = await initialisedSqlite();
+    const sealed = { ...conversation('g8'), imageMediaId: 'pic', imageRef: REF, imageAt: IMAGE_AT };
+    await storage.saveConversation(sealed);
+    await storage.saveConversation({ ...sealed, name: 'Renamed' });
+    await storage.mergeConversation({ ...sealed, id: 'g9' });
+    await storage.saveConversation(conversation('g10'));
+
+    expect(await storage.getConversation('g8')).toMatchObject({
+      name: 'Renamed',
+      imageMediaId: 'pic',
+      imageRef: REF,
+      imageAt: IMAGE_AT,
+    });
+    expect(await storage.getConversation('g9')).toMatchObject({ imageRef: REF, imageAt: IMAGE_AT });
+    const none = await storage.getConversation('g10');
+    expect(none?.imageRef).toBeUndefined();
+    expect(none?.imageAt).toBeUndefined();
+  });
+
+  it('a dated REMOVAL keeps its date and drops a key that names no picture', async () => {
+    const storage = await initialisedSqlite();
+    await storage.saveConversation({
+      ...conversation('g11'),
+      imageMediaId: null,
+      imageRef: REF,
+      imageAt: IMAGE_AT,
+    });
+    const row = await storage.getConversation('g11');
+    expect(row?.imageAt).toBe(IMAGE_AT);
+    expect(row?.imageRef).toBeUndefined();
+  });
+});

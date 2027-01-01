@@ -36,7 +36,7 @@ export interface WorkspaceDto {
 }
 
 /**
- * What `GET /workspaces/by-slug/:slug` actually returns: the workspace plus everything hanging off
+ * What `GET /workspaces/:id/detail` actually returns: the workspace plus everything hanging off
  * it. Typed here because the endpoint does NOT return a bare {@link WorkspaceDto}, and the two call
  * sites were each casting it back to a hand-written shape.
  */
@@ -65,6 +65,13 @@ export interface CommunityNicknameDto {
   setBy: string;
   /** Epoch ms on the server's clock. */
   at: number;
+  /**
+   * The clear revision of this nickname (every write bumps it): what a sealed record is written
+   * against. Absent from a server that predates it, read as unknown and never as 0.
+   */
+  rev?: number;
+  /** The membership row's id (the sealed record's member). Absent from a server that predates it. */
+  memberId?: string;
   reportSubject: string;
 }
 
@@ -77,6 +84,12 @@ export interface ReportedNicknameDto {
   reportId: string;
   userId: string;
   nickname: string | null;
+  /**
+   * Whose word `nickname` is: `server` (its own text of the version), `reporter` (the text the
+   * reporter's device carried, which the server could not check), null with no text. Absent from a
+   * server that predates it, read as `server`.
+   */
+  textSource?: 'server' | 'reporter' | null;
   setBy: string | null;
   reason: string;
   details: string | null;
@@ -467,6 +480,12 @@ export interface StateRecordsAnswer {
   writerEnabled: boolean;
   records: StateRecordRowDto[];
   plainRevs: { community: number; roles: number; salons: Record<string, number> };
+  /**
+   * Scopes whose record was erased with its minter and that hold none since (counter only, no
+   * body): an honestly empty scope, which the heal may seal, as opposed to a row the server hides.
+   * Absent on an older server; an older client never reads it.
+   */
+  erasedScopes?: { kind: StateRecordKind; channelId: string | null; counter: number }[];
   /** The caller's OWN pending rows (no ciphertext): what a resumed write checks it still has a row for. */
   myPending?: {
     kind: StateRecordKind;
@@ -492,7 +511,50 @@ export interface StateRecordPutBody {
 /** The server's typed refusals of a state record write, by `code`. */
 export const STATE_COUNTER_STALE = 'sealed_state_counter_stale';
 export const STATE_NOT_PENDING = 'sealed_state_not_pending';
+/** The PUT lost the race of two renames: a pending row at a NEWER plaintext revision holds the scope. */
+export const STATE_SUPERSEDED_PENDING = 'sealed_state_superseded_pending';
 export const STATE_PLAIN_MOVED = 'sealed_state_plain_moved';
+
+/**
+ * A community nickname record as `GET workspaces/:id/nickname-records` serves it (sealed nicknames,
+ * N2): ciphertext and the clear columns only, one per member row.
+ */
+export interface NicknameRecordRowDto {
+  memberId: string;
+  counter: number;
+  sessionId: string;
+  minterUserId: string;
+  basedOnPlainRev: number;
+  isReset: boolean;
+  nonce: string;
+  ciphertext: string;
+  signature: string;
+}
+
+/** The nickname table's answer: the writer switch, the current records, the caller's own pending rows. */
+export interface NicknameRecordsAnswer {
+  writerEnabled: boolean;
+  records: NicknameRecordRowDto[];
+  /** The caller's OWN pending rows (no ciphertext): what a resumed write checks it still has a row for. */
+  myPending?: { memberId: string; counter: number; sessionId: string }[];
+}
+
+/** The body of a nickname record write (base64 parts); the minter is never named, the server takes the caller. */
+export interface NicknameRecordPutBody {
+  memberId: string;
+  counter: number;
+  sessionId: string;
+  basedOnPlainRev: number;
+  isReset: boolean;
+  nonce: string;
+  ciphertext: string;
+  signature: string;
+}
+
+/** The nickname writer's typed refusals, by `code` (the names' three, in the nickname table's words). */
+export const NICKNAME_COUNTER_STALE = 'sealed_nickname_counter_stale';
+export const NICKNAME_NOT_PENDING = 'sealed_nickname_not_pending';
+export const NICKNAME_PLAIN_MOVED = 'sealed_nickname_plain_moved';
 
 export class ChannelApiError extends ApiRefusalError {
   constructor(status: number, code: string | null, message: string) {
@@ -588,8 +650,45 @@ export interface CommunityBootReads {
    * group, one whose read failed), anything {@link keyGroupVersion} answers null for. Never throws.
    */
   salonKeyGroupVersion(channelId: string): Promise<KeyGroupVersion | null>;
+  /**
+   * What the bulk key-group read of THIS load carried for `workspaceId`, handed out once, or null
+   * (read live). The walk passes it into its own roster pass and nowhere else: the entry lives in
+   * this handle, never in a service-wide slot a removal or a departure pass could reach.
+   * See {@link ChannelService.startCommunityBootReads}.
+   */
+  takeKeyGroupRead(workspaceId: string, groupId: string): Promise<PrefetchedKeyGroupRead | null>;
   /** Forgets what THIS load held and no read took. Touches nothing else. */
   release(): void;
+}
+
+/** One community's part of `GET /api/channels/workspaces/key-group-reads`, as the server sends it. */
+interface KeyGroupReadDto {
+  workspaceId: string;
+  groupRef: { groupId: string; activeEpoch: number; baseEpoch: number | null } | null;
+  members: ChannelMemberDto[] | null;
+  revokedLeaves: { revoked?: unknown; held?: unknown } | null;
+  revokedLeavesTooLarge?: boolean;
+  refusal: BootReadRefusalDto | null;
+}
+
+/**
+ * What the bulk key-group read carried for ONE community, taken once by the roster pass that runs
+ * first on that community ({@link CommunityBootReads.takeKeyGroupRead}).
+ */
+export interface PrefetchedKeyGroupRead {
+  /** The community's roster, as `listWorkspaceMembers` would have answered. */
+  members: ChannelMemberDto[];
+  /** The `GET .../revoked-leaves` answer of the group; null when it was not listed (asked live). */
+  revokedLeaves: { revoked?: unknown; held?: unknown } | null;
+}
+
+/** The load's bulk key-group read: which communities it covers, and its one request once asked. */
+interface KeyGroupReadPlan {
+  ids: string[];
+  log: (message: string) => void;
+  /** Set by the first pass that wants an entry; every later pass awaits the same promise. */
+  started: Promise<void> | null;
+  entries: Map<string, KeyGroupReadDto>;
 }
 
 /**
@@ -966,6 +1065,11 @@ export class ChannelService {
   ): CommunityBootReads {
     const held = new Map<string, CommunityBootReadDto>();
     const ids = [...new Set(workspaceIds)];
+    // THE BULK KEY-GROUP READ IS PLANNED, NOT STARTED: only a roster pass that actually runs asks it
+    // (a converged community skips its pass on an unchanged version and needs none), and then ONE
+    // request covers every community of the load. The plan belongs to this handle alone.
+    const plan: KeyGroupReadPlan | null =
+      ids.length >= 1 ? { ids, log, started: null, entries: new Map() } : null;
     let released = false;
     // READ THROUGH A CALL, not the variable: `released` flips while a handle awaits `versions`, and a
     // direct read after the early return above it is narrowed to `false` by the compiler.
@@ -1033,8 +1137,95 @@ export class ChannelService {
       release: () => {
         released = true;
         for (const id of ids) held.delete(id);
+        // The plan belongs to this handle alone: nothing else holds it, so nothing else to clear.
+        plan?.entries.clear();
+      },
+      takeKeyGroupRead: async (workspaceId, groupId) => {
+        if (!plan || released) return null;
+        return this.takePlannedKeyGroupRead(plan, isReleased, workspaceId, groupId);
       },
     };
+  }
+
+  /** Set once an older server answered the bulk route 404: no later load asks it this session. */
+  private keyGroupReadsUnsupported = false;
+
+  /**
+   * What `plan` (one load's bulk key-group read) carried for `workspaceId`, handed out ONCE, or null
+   * when the pass must read live (weak-network audit C5, lead decision 2026-12-29).
+   *
+   * Reached only through the load's {@link CommunityBootReads} handle, which the walk hands to its
+   * own roster pass: there is no service-wide slot, so a removal or departure pass can never take a
+   * stale entry. The first call sends ONE request for every community of the load
+   * (`GET /api/channels/workspaces/key-group-reads`, per {@link COMMUNITY_BOOT_READS_MAX}); every
+   * walk pass shares it. It is asked here, by the pass, and not when the load starts, so a resume
+   * whose communities all skip their pass sends none. Null for: a community outside the plan, a
+   * released load, a request that failed (an older server's 404 included, said once at warn and
+   * remembered for the session - the pass then reads its own routes as it always did), a refused
+   * item, and a key group whose id is not the one this device holds (`groupId`).
+   *
+   * NEVER THROWS. THE CALLER DECIDES NOTHING DESTRUCTIVE FROM THE ANSWER: it was read before the
+   * pass's own tree read, so it can only be older than a live read. See `rosterReconcile.ts`.
+   */
+  private async takePlannedKeyGroupRead(
+    plan: KeyGroupReadPlan,
+    isReleased: () => boolean,
+    workspaceId: string,
+    groupId: string
+  ): Promise<PrefetchedKeyGroupRead | null> {
+    if (!plan.ids.includes(workspaceId)) return null;
+    if (this.keyGroupReadsUnsupported) {
+      Log.d('KEY_GROUP_READS', `${workspaceId}: the server has no bulk route - read live`);
+      return null;
+    }
+    plan.started ??= this.readKeyGroupReads(plan);
+    await plan.started;
+    if (isReleased()) return null;
+    const item = plan.entries.get(workspaceId);
+    // Handed out once: a second pass on the community is a new question for the routes.
+    plan.entries.delete(workspaceId);
+    if (!item || item.refusal || !item.members || !item.groupRef) return null;
+    if (item.groupRef.groupId !== groupId) {
+      plan.log(
+        `[KEY_GROUP_READS] ${workspaceId}: the bulk read names key group ${item.groupRef.groupId.slice(0, 8)}, this device holds ${groupId.slice(0, 8)} - read live`
+      );
+      return null;
+    }
+    return {
+      members: item.members,
+      revokedLeaves: item.revokedLeavesTooLarge ? null : item.revokedLeaves,
+    };
+  }
+
+  /**
+   * The one request(s) of a plan: every community of the load, {@link COMMUNITY_BOOT_READS_MAX} per
+   * request. NEVER THROWS: a failed request leaves its communities out and each pass reads its own
+   * routes, said once per request at warn - a route that never answers is the visible end of a
+   * server this client outran (LEGACY: docs/wiki/legacy-compatibility.md, the bulk key-group read).
+   */
+  private async readKeyGroupReads(plan: KeyGroupReadPlan): Promise<void> {
+    Log.d('KEY_GROUP_READS', `asking ${plan.ids.length} communities`);
+    for (let i = 0; i < plan.ids.length; i += COMMUNITY_BOOT_READS_MAX) {
+      const chunk = plan.ids.slice(i, i + COMMUNITY_BOOT_READS_MAX);
+      try {
+        const res = await this.fetchWithAuth(
+          `${this.baseUrl}/api/channels/workspaces/key-group-reads?ids=${chunk.map(encodeURIComponent).join(',')}`
+        );
+        await this.handleError(res);
+        const body = (await readApiJson(res, 'GET key-group reads')) as {
+          items?: KeyGroupReadDto[];
+        };
+        for (const item of body.items ?? []) plan.entries.set(item.workspaceId, item);
+      } catch (e) {
+        // A 404 is an older server answering: remembered, so it costs one round trip a session and
+        // not one per load. Any other failure (a dropped link) is asked again by the next load.
+        if (e instanceof ChannelApiError && e.status === 404) this.keyGroupReadsUnsupported = true;
+        plan.log(
+          `[KEY_GROUP_READS] warn: the key-group reads of ${chunk.length} communities could not be read - each pass reads its own routes${this.keyGroupReadsUnsupported ? ' (the server has no such route; not asked again this session)' : ''}: ${String(e)}`
+        );
+        if (this.keyGroupReadsUnsupported) return;
+      }
+    }
   }
 
   /**
@@ -1175,6 +1366,29 @@ export class ChannelService {
     await this.handleError(res);
   }
 
+  /**
+   * Renames a community (its administrators; the slug stays). The answer carries the name, the slug
+   * and the community's plaintext revision THIS write produced: the sealed record is written
+   * against them (sealed-names, slice E1b).
+   */
+  async renameWorkspace(
+    workspaceId: string,
+    name: string
+  ): Promise<{
+    success: boolean;
+    workspaceId: string;
+    name: string;
+    slug: string;
+    plainRev: number;
+  }> {
+    const res = await this.fetchWithAuth(
+      `${this.baseUrl}/api/channels/workspaces/${encodeURIComponent(workspaceId)}/name`,
+      { method: 'PATCH', body: JSON.stringify({ name }) }
+    );
+    await this.handleError(res);
+    return res.json();
+  }
+
   async renameChannel(
     channelId: string,
     newName: string
@@ -1217,6 +1431,38 @@ export class ChannelService {
   ): Promise<void> {
     const res = await this.fetchWithAuth(
       `${this.baseUrl}/api/channels/workspace/${encodeURIComponent(workspaceId)}/state-records/confirm`,
+      { method: 'POST', body: JSON.stringify(body) }
+    );
+    await this.handleStateWriteError(res);
+  }
+
+  /** The sealed nickname records of a community with the writer switch (sealed nicknames, N2). */
+  async getNicknameRecords(workspaceId: string, memberId?: string): Promise<NicknameRecordsAnswer> {
+    // A `memberId` asks for that member's record only (the record-written signal names one).
+    const query = memberId ? `?memberId=${encodeURIComponent(memberId)}` : '';
+    const res = await this.fetchWithAuth(
+      `${this.baseUrl}/api/channels/workspaces/${encodeURIComponent(workspaceId)}/nickname-records${query}`
+    );
+    await this.handleError(res);
+    return res.json() as Promise<NicknameRecordsAnswer>;
+  }
+
+  /** Records a sealed nickname record as `pending` (never served until confirmed). */
+  async putNicknameRecord(workspaceId: string, body: NicknameRecordPutBody): Promise<void> {
+    const res = await this.fetchWithAuth(
+      `${this.baseUrl}/api/channels/workspaces/${encodeURIComponent(workspaceId)}/nickname-records`,
+      { method: 'PUT', body: JSON.stringify(body) }
+    );
+    await this.handleStateWriteError(res);
+  }
+
+  /** Promotes the writer's `pending` nickname record to `current`, once its seed is distributed. */
+  async confirmNicknameRecord(
+    workspaceId: string,
+    body: { memberId: string; sessionId: string }
+  ): Promise<void> {
+    const res = await this.fetchWithAuth(
+      `${this.baseUrl}/api/channels/workspaces/${encodeURIComponent(workspaceId)}/nickname-records/confirm`,
       { method: 'POST', body: JSON.stringify(body) }
     );
     await this.handleStateWriteError(res);

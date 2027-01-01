@@ -143,6 +143,7 @@ async function boot(device: Device, server: Server): Promise<string[]> {
       getUserGroups: async () =>
         device.rows.map(([id]) => ({ groupId: id, name: '', isGroup: false })),
       // Every tree is this account plus the pair's peer: the second witness of a fold.
+      getConversationKind: async () => ({ state: 'absent' as const }),
       getGroupMemberIdentities: async () => [device.userId, device.peerId],
       getLocalGroups: () => device.rows.map(([id]) => id),
       deleteGroupOnServer: async (id: string) => {
@@ -492,6 +493,7 @@ describe('a crossed DM pair - queued outbox messages follow the fold', () => {
         {
           getUserGroups: async () =>
             device.rows.map(([id]) => ({ groupId: id, name: '', isGroup: false })),
+          getConversationKind: async () => ({ state: 'absent' as const }),
           getGroupMemberIdentities: async () => [device.userId, device.peerId],
           getLocalGroups: () => device.rows.map(([id]) => id),
           deleteGroupOnServer: async (id: string) => void server.deleted.push(id),

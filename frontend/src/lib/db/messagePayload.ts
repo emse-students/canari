@@ -86,6 +86,7 @@ export function toMessagePayload(msg: StoredMessage): Record<string, unknown> {
   if (msg.editProof) payload.editProof = msg.editProof;
   if (msg.deleteProof) payload.deleteProof = msg.deleteProof;
   if (msg.restoredUnverified) payload.restoredUnverified = true;
+  if (msg.deviceLocal) payload.deviceLocal = true;
   if (msg.unsentReason) payload.unsentReason = msg.unsentReason;
   if (msg.mediaPurgedAt) payload.mediaPurgedAt = msg.mediaPurgedAt;
   if (msg.everyoneVouched) payload.everyoneVouched = true;
@@ -158,6 +159,7 @@ export function fromMessagePayload(
     editProof: recordedAuthorship(payload.editProof),
     deleteProof: recordedAuthorship(payload.deleteProof),
     restoredUnverified: payload.restoredUnverified === true ? true : undefined,
+    deviceLocal: payload.deviceLocal === true ? true : undefined,
     unsentReason: unsentReason(payload.unsentReason),
     mediaPurgedAt: positiveNumber(payload.mediaPurgedAt),
     everyoneVouched: payload.everyoneVouched === true ? true : undefined,

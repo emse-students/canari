@@ -212,7 +212,8 @@ fn sign_in(
                 claim,
             )?,
             (supplied, _) => {
-                crate::concurrency::while_claim_current(claim, || ()).map_err(|e| e.to_string())?;
+                crate::concurrency::foreground_claims_supplied_state(claim)
+                    .map_err(|e| e.to_string())?;
                 supplied
             }
         };
@@ -638,7 +639,12 @@ fn load_resealed_legacy_state(
     })?;
     let path = data_dir.join("mls.bin");
     match crate::concurrency::while_claim_current(claim, || {
-        crate::concurrency::write_slot_mls_bin(&path, resealed)
+        crate::concurrency::write_slot_mls_bin(&path, resealed).inspect(|()| {
+            // This sign-in wrote the new generation itself: its manager descends from it.
+            crate::concurrency::foreground_adopts_current_slot(
+                "the sign-in re-sealed a legacy state",
+            );
+        })
     }) {
         Ok(Ok(())) => Ok(Some(manager)),
         Ok(Err(e)) => {
@@ -750,8 +756,14 @@ pub(crate) async fn sauvegarder_mls_et_persister(
     .map_err(|e| e.to_string())?
 }
 
+/// `kind_parts` (`["group"]` or `["direct", a, b]`) is given for a CONVERSATION: signed into the group
+/// context once the marker gate is open, ignored while it is shut. A key group passes none.
 #[tauri::command]
-pub(crate) fn creer_groupe(group_id: String, state: tauri::State<AppState>) -> Result<(), String> {
+pub(crate) fn creer_groupe(
+    group_id: String,
+    kind_parts: Option<Vec<String>>,
+    state: tauri::State<AppState>,
+) -> Result<(), String> {
     crate::concurrency::note_foreground_advance("creer_groupe");
     let mut lock = state
         .mls_manager
@@ -759,7 +771,63 @@ pub(crate) fn creer_groupe(group_id: String, state: tauri::State<AppState>) -> R
         .map_err(|_| "Failed to lock state")?;
     let manager = crate::state::live_manager_mut(&mut lock)?;
 
-    manager.create_group(group_id).map_err(|e| e.to_string())
+    // The gate is read inside mls-core BEFORE the kind is parsed: shut, this is `create_group`.
+    match kind_parts {
+        Some(parts) => manager.create_group_of_kind_parts(group_id, &parts),
+        None => manager.create_group(group_id),
+    }
+    .map_err(|e| e.to_string())
+}
+
+/// Forgets the kind this device holds for a group that ended for good, never for a heal's forget
+/// (`MlsManager::release_held_kind`).
+#[tauri::command]
+pub(crate) fn liberer_type_de_conversation(
+    group_id: String,
+    state: tauri::State<AppState>,
+) -> Result<(), String> {
+    crate::concurrency::note_foreground_advance("liberer_type_de_conversation");
+    log::debug!(
+        "liberer_type_de_conversation: group={}",
+        group_id.get(..8).unwrap_or(&group_id)
+    );
+    let mut lock = state
+        .mls_manager
+        .lock()
+        .map_err(|_| "Failed to lock state")?;
+    let manager = crate::state::live_manager_mut(&mut lock)?;
+    manager.release_held_kind(&group_id);
+    Ok(())
+}
+
+/// What the signed group context says the conversation is: `[]` (a legacy group), `["group"]`,
+/// `["direct", a, b]` or `["unreadable"]`.
+#[tauri::command]
+pub(crate) fn lire_type_de_conversation(
+    group_id: String,
+    state: tauri::State<AppState>,
+) -> Result<Vec<String>, String> {
+    log::debug!(
+        "lire_type_de_conversation: group={}",
+        group_id.get(..8).unwrap_or(&group_id)
+    );
+    let lock = state
+        .mls_manager
+        .lock()
+        .map_err(|_| "Failed to lock state")?;
+    let manager = crate::state::live_manager(&lock)?;
+
+    manager
+        .conversation_kind_of(&group_id)
+        .map(|r| r.to_parts())
+        .map_err(|e| {
+            log::error!(
+                "lire_type_de_conversation failed: group={} err={}",
+                group_id.get(..8).unwrap_or(&group_id),
+                e
+            );
+            e.to_string()
+        })
 }
 
 /// The app's staged ledger changes as both checkpoint bridges hand them over (`stateLedgers.ts`).
@@ -815,7 +883,7 @@ fn forget_and_checkpoint(
     key_packages: &[Vec<u8>],
     ledgers: StagedLedgers,
     key: &[u8; 32],
-    write: impl FnOnce(&[u8]) -> Result<(), String>,
+    write: impl FnOnce(&[u8]) -> Result<(), crate::concurrency::SlotWriteError>,
 ) -> Result<usize, String> {
     let (forgotten, _) = checkpoint_live_manager_with_change(
         manager_state,
@@ -994,7 +1062,7 @@ fn mint_and_checkpoint(
     ledgers: StagedLedgers,
     now_secs: u64,
     key: &[u8; 32],
-    write: impl FnOnce(&[u8]) -> Result<(), String>,
+    write: impl FnOnce(&[u8]) -> Result<(), crate::concurrency::SlotWriteError>,
 ) -> Result<KeyPackageBatchResult, String> {
     log::debug!(
         "generer_key_packages_et_persister start count={} (batch native path)",

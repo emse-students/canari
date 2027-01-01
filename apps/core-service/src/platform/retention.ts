@@ -39,6 +39,67 @@ export const RETENTION_SETTINGS = [
     minDays: 1,
     maxDays: 3650,
   },
+  // The three below are STAMPED BY A DATABASE TRIGGER of social-service (migration 262), not read by
+  // any service: see docs/wiki/decisions/retention-expiry-by-trigger.md.
+  {
+    key: 'retentionChannelMessageDays',
+    column: 'retention_channel_message_days',
+    defaultDays: 365,
+    minDays: 365,
+    maxDays: 3650,
+  },
+  {
+    key: 'retentionChannelTombstoneDays',
+    column: 'retention_channel_tombstone_days',
+    defaultDays: 30,
+    minDays: 1,
+    maxDays: 365,
+  },
+  {
+    key: 'retentionNotificationDays',
+    column: 'retention_notification_days',
+    defaultDays: 90,
+    minDays: 1,
+    maxDays: 3650,
+  },
+  // The four below are STAMPED BY A DATABASE TRIGGER too (social-service migration 268).
+  {
+    key: 'retentionOpeningReminderDays',
+    column: 'retention_opening_reminder_days',
+    defaultDays: 30,
+    minDays: 1,
+    maxDays: 365,
+  },
+  {
+    key: 'retentionHandledReportDays',
+    column: 'retention_handled_report_days',
+    defaultDays: 90,
+    minDays: 90,
+    maxDays: 3650,
+  },
+  {
+    key: 'retentionLiveCutDays',
+    column: 'retention_live_cut_days',
+    defaultDays: 90,
+    minDays: 90,
+    maxDays: 3650,
+  },
+  {
+    key: 'retentionBookingDays',
+    column: 'retention_booking_days',
+    defaultDays: 365,
+    minDays: 30,
+    maxDays: 3650,
+  },
+  // The last one is HELD IN MEMORY by media-service and stamped on each new tombstone at the purge
+  // (migration 059), like the two media durations above: docs/wiki/services/media-retention.md.
+  {
+    key: 'retentionMediaTombstoneDays',
+    column: 'retention_media_tombstone_days',
+    defaultDays: 90,
+    minDays: 1,
+    maxDays: 3650,
+  },
 ] as const;
 
 /** The name of one retention setting, as the admin API and `PlatformConfigPublic` spell it. */
@@ -56,6 +117,14 @@ export type PublicRetention = {
   liveReplayDays: number;
   chatReelDays: number;
   idleFileDays: number;
+  channelMessageDays: number;
+  channelTombstoneDays: number;
+  notificationDays: number;
+  openingReminderDays: number;
+  handledReportDays: number;
+  liveCutDays: number;
+  bookingDays: number;
+  mediaTombstoneDays: number;
 };
 
 /** The public shape of {@link RetentionDays}. */
@@ -65,5 +134,13 @@ export function publicRetention(days: RetentionDays): PublicRetention {
     liveReplayDays: days.retentionLiveReplayDays,
     chatReelDays: days.retentionChatReelDays,
     idleFileDays: days.retentionIdleFileDays,
+    channelMessageDays: days.retentionChannelMessageDays,
+    channelTombstoneDays: days.retentionChannelTombstoneDays,
+    notificationDays: days.retentionNotificationDays,
+    openingReminderDays: days.retentionOpeningReminderDays,
+    handledReportDays: days.retentionHandledReportDays,
+    liveCutDays: days.retentionLiveCutDays,
+    bookingDays: days.retentionBookingDays,
+    mediaTombstoneDays: days.retentionMediaTombstoneDays,
   };
 }

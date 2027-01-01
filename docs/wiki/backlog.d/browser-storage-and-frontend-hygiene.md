@@ -1,6 +1,6 @@
 ## Frontend hygiene: storage failures, silent catches, noise, residuals and SvelteKit 3
 
-target: 1.12.5
+target: 1.12.6
 
 _Consolidated by chantier (owner decision, 14 December 2026): each section below is a former entry of this area. Readings that carry the `Reading owed - ` title stay separate entries._
 
@@ -21,13 +21,6 @@ Each is the visible end of something upstream ("NOISE IS NEVER ACCEPTABLE"). The
 
 **Check:** a web reading of sign-out and a device revocation shows none of the two lines.
 
-### P3 - the small residuals the 1.8.3 and 1.8.4 reviews left, each with the test that closes it
-
-Each line is deleted when it ships. (The system-server throw while replaying a held frame shipped 2026-12-28: [chat-delivery-push-client](../services/chat-delivery-push-client.md#a-replayed-frame-whose-post-the-system-refused-keeps-its-decrypted-line-in-memory-2026-12-28).)
-
-1. **A system-server throw in the FIRST live post** (`presentFrame` from `handleMlsFrame`) still only logs: the replay retries from memory ([chat-delivery-push-client](../services/chat-delivery-push-client.md#a-replayed-frame-whose-post-the-system-refused-keeps-its-decrypted-line-in-memory-2026-12-28)), the live path has no job to retry it. Build: hold the frame and reuse `DecryptedRetention` keyed by the queued id.
-2. **A landing counted as a gesture - the test half.** The cause half shipped (`advanceSelectionTurn('gesture' | 'landing')`, the skipped selection's line names which one it met). `followPendingChatOpening.svelte.test.ts` still asserts by reading the source of `MainChatPage.svelte` (last case): replace it with a behavioural test once a mounted `MainChatPage` harness exists (no test mounts it today).
-
 ### P3 - about a hundred promise rejections in the frontend end in an empty handler: triage owed, no fix yet
 
 `silentCatchRatchet.test.ts` holds the count of the remaining shapes per file and fails on a new one (`git grep -nE '\.catch\(\(\) => (\{\}|undefined|null)\)' -- frontend/src`, tests excluded: 76 on 2026-12-16, 55 on 2026-12-23, **45 after the group-missing recovery of the catch-up sweep, 46 after the native socket's ping, disconnect and typing frames, the TLS closing alert, the ack flush ahead of a pull, the welcome-request member read, the post read of a link, the failed-open wait of `closeCachedStore`, and the login cancelled by a sign-out moved to `swallowed`**). The rule: ask of each handler whether it is the ONLY reader of the rejection. Another reader has it: leave it, with a comment naming that reader when not on the next line. A value the caller branches on: the branch logs. Nobody else reads it: `swallowed(tag, what)` (`utils/swallowed.ts`), or `readJsonBody` for a refusal's body.
@@ -43,7 +36,3 @@ SvelteKit 3 is in (`^3.5.3` in `frontend/package.json`). What the audit of #2613
 ### P3 - WebKit's `UnknownError` "Connection to Indexed Database server lost": the throw is classified, the request path is not (review of #4488, 2026-12-06)
 
 Built: `isClosedConnectionThrow` (`db/idbConnection.ts`) now also names an `UnknownError` carrying that text, raised by `db.transaction()`, and it leaves as the typed `IdbConnectionClosedError` (the next call reopens once); no consumer reads the text. Still open: the same `UnknownError` can also surface on a REQUEST or on a transaction's `error` after it began, which `begin` never sees; the stores' own request wrappers do not classify it. NEVER seen in a log of ours. **Signal that reopens it:** a failure line from an `IndexedDbStorage` method on iOS Safari or the home-screen web app whose cause is that `UnknownError`, after a long suspension (bench iPhone, web app in the background overnight, then a send).
-
-### P3 - Envoyer mon journal a l'equipe: read one log sent from a phone, as an admin
-
-Built (Settings > About, `POST /api/users/me/app-log`, `/admin/app-logs`, 30-day sweep; [app-log-submission](../app-log-submission.md)). Reading: on the bench phone, send a log, read it as an admin, confirm no message text appears in it.

@@ -122,6 +122,7 @@ describe('mergeDirectConversationDuplicates - what waits for the moved rows', ()
       () => {},
       {
         deleteGroupOnServer: async () => {},
+        getConversationKind: async () => ({ state: 'absent' as const }),
         getGroupMemberIdentities: async () => [ME, PEER],
         getLocalGroups: () => [OLD, JOINED],
         getUserGroups: async () => [

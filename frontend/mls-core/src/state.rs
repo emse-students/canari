@@ -87,6 +87,23 @@ pub struct PersistedState {
     /// predates the field ignores it on read and drops it on its next write.
     #[serde(default)]
     pub admission: HashMap<String, crate::admission::AdmissionPolicy>,
+    /// The conversation-kind marker each held group carried the first time this device held it
+    /// (`crate::conversation_kind`, "held kind"): the marker's bytes, EMPTY for a group held with
+    /// none. `#[serde(default)]`: a state written before it holds none, and every held group is
+    /// adopted at the next load. A build that predates the field ignores it on read and drops it on
+    /// its next write.
+    #[serde(default)]
+    pub held_kinds: HashMap<String, Vec<u8>>,
+    /// The epoch each group was FIRST joined at by this device: 0 for a creator, the Welcome's epoch,
+    /// or the epoch an accepted external commit created (`MlsManager::record_join_epoch`). A frame
+    /// sealed under an earlier epoch predates the membership, so its loss is no loss (no past for a
+    /// new member). `JOIN_EPOCH_UNKNOWN` (`u64::MAX`) marks a group already held, or awaiting a heal,
+    /// with no record: the load and `forget_group` write it, and it never demotes anything.
+    /// `#[serde(default)]`: a state without the field loads every held group as UNKNOWN. A build that
+    /// predates the field ignores it on read and drops it on its next write; the next load marks the
+    /// held and forgotten groups UNKNOWN again.
+    #[serde(default)]
+    pub joined_epochs: HashMap<String, u64>,
 }
 
 /// Borrowed view of [`PersistedState`] for CBOR encoding without cloning OpenMLS storage.
@@ -115,6 +132,8 @@ pub(crate) struct PersistedStateSer<'a> {
     pub(crate) graine_runs: &'a HashMap<String, GraineRun>,
     pub(crate) app_ledgers: &'a HashMap<String, String>,
     pub(crate) admission: &'a HashMap<String, crate::admission::AdmissionPolicy>,
+    pub(crate) held_kinds: &'a HashMap<String, Vec<u8>>,
+    pub(crate) joined_epochs: &'a HashMap<String, u64>,
 }
 
 // Struct request wrapper for serialization
@@ -270,6 +289,18 @@ pub struct MlsManager {
     pub(crate) app_ledgers: HashMap<String, String>,
     /// The admission policy of each classified group, persisted with the state (`crate::admission`).
     pub(crate) admission: HashMap<String, crate::admission::AdmissionPolicy>,
+    /// The first conversation-kind marker this device held for each group (`PersistedState::held_kinds`).
+    /// NEVER pruned by a forget: a forget is the first half of a heal, and the heal's base is exactly
+    /// what this ledger judges.
+    pub(crate) held_kinds: HashMap<String, Vec<u8>>,
+    /// The epoch this device first joined each group at (`PersistedState::joined_epochs`). Never
+    /// pruned by a forget, for the same reason as `held_kinds`: a heal is a re-join, and what was
+    /// readable before it was never "before this device's time".
+    pub(crate) joined_epochs: HashMap<String, u64>,
+    /// Groups whose past-epoch-before-join frame was already said this session (process memory only).
+    pub(crate) predates_join_said: RefCell<std::collections::HashSet<String>>,
+    /// Groups whose held-vs-context mismatch was already said this session (process memory only).
+    pub(crate) mismatch_said: RefCell<std::collections::HashSet<String>>,
 
     pub(crate) state_snapshot: RefCell<StateSnapshotCache>,
 
@@ -916,6 +947,34 @@ impl MlsManager {
                 String::from_utf8_lossy(credential.identity()).to_string(),
                 keypair.public().to_vec(),
             )]);
+            // THE KIND EACH HELD GROUP CARRIES IS ADOPTED ONCE (`crate::conversation_kind`): a group held
+            // before the ledger existed, or created by a path that does not record it, is held now.
+            let mut held_kinds = state.held_kinds;
+            for (group_id, group) in &groups {
+                if pending_external_joins.contains(group_id) || group.pending_commit().is_some() {
+                    continue;
+                }
+                held_kinds.entry(group_id.clone()).or_insert_with(|| {
+                    crate::conversation_kind::marker_bytes(group.extensions())
+                        .map(<[u8]>::to_vec)
+                        .unwrap_or_default()
+                });
+            }
+            // THE FIRST JOIN OF A GROUP ALREADY HELD (or awaiting its heal) IS UNKNOWN, never guessed: a
+            // heal would otherwise write the heal's epoch as the "first" join and demote real losses.
+            let mut joined_epochs = state.joined_epochs;
+            for group_id in groups.keys() {
+                if !pending_external_joins.contains(group_id) {
+                    joined_epochs
+                        .entry(group_id.clone())
+                        .or_insert(crate::welcome::JOIN_EPOCH_UNKNOWN);
+                }
+            }
+            for group_id in state.forgotten_group_min_epochs.keys() {
+                joined_epochs
+                    .entry(group_id.clone())
+                    .or_insert(crate::welcome::JOIN_EPOCH_UNKNOWN);
+            }
             let mut seeded = 0usize;
             for (group_id, group) in &groups {
                 // A GROUP WITH A COMMIT NOT YET MERGED IS NOT A TREE THIS DEVICE ACCEPTED: an external
@@ -979,6 +1038,10 @@ impl MlsManager {
                 graine_runs: state.graine_runs,
                 app_ledgers: state.app_ledgers,
                 admission: state.admission,
+                held_kinds,
+                joined_epochs,
+                predates_join_said: RefCell::default(),
+                mismatch_said: RefCell::default(),
                 // Deliberately NOT `from_loaded(state_bytes)`, which would hand the bytes we just
                 // read straight back to the first `save_state`. That is a sound optimisation while
                 // the encoding is fixed, and exactly wrong across a format change: a device
@@ -1119,6 +1182,10 @@ impl MlsManager {
                 graine_runs: HashMap::new(),
                 app_ledgers: HashMap::new(),
                 admission: HashMap::new(),
+                held_kinds: HashMap::new(),
+                joined_epochs: HashMap::new(),
+                predates_join_said: RefCell::default(),
+                mismatch_said: RefCell::default(),
                 state_snapshot: RefCell::new(StateSnapshotCache::new_dirty()),
                 fork_findings: RefCell::default(),
                 storage_view: StorageView::Whole,
@@ -1215,6 +1282,8 @@ impl MlsManager {
             graine_runs: &self.graine_runs,
             app_ledgers: &self.app_ledgers,
             admission: &self.admission,
+            held_kinds: &self.held_kinds,
+            joined_epochs: &self.joined_epochs,
         };
 
         let mut final_bytes = Vec::new();

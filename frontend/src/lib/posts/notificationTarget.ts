@@ -147,6 +147,7 @@ export function notificationHref(
     case 'event_validated':
     case 'event_updated':
     case 'event_pending':
+    case 'event_pending_spaces':
     case 'event_coorganiser_accepted':
       return calendarHref(metaEventId(notif.meta));
     // The same type reaches the organiser, the partners AND the validators; the validators' row
@@ -317,6 +318,7 @@ export const KNOWN_NOTIFICATION_TYPES: ReadonlySet<string> = new Set([
   'event_deleted',
   'event_pending',
   'event_pending_coorganiser',
+  'event_pending_spaces',
   'event_coorganiser_accepted',
   'profile_correction_applied',
   'profile_correction_refused',

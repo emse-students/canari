@@ -69,9 +69,7 @@ import {
   AGENDA_SELECTION_FORBIDDEN,
   agendaSubscriptionToken,
   assertAgendaSigningKey,
-  legacyAgendaLinkShape,
   selectionWithinSpaces,
-  signAgendaSelection,
 } from './agenda-signature';
 import { Association } from './entities/association.entity';
 import { isForeignKeyViolation } from '../common/pg-errors';
@@ -174,7 +172,6 @@ import {
 } from './calendar-series-write';
 import { DocumentReviewerGrant } from './entities/document-reviewer-grant.entity';
 import { isPasswordProtected, parseVaultMarkers } from './vault-markers.util';
-import { AssociationProduct } from './entities/association-product.entity';
 import {
   AssociationCalendarEvent,
   AssociationCalendarEventKind,
@@ -344,6 +341,8 @@ import {
   eventGovernors,
   eventSlices,
   eventSlicesOf,
+  redactSliceReasons,
+  type SliceViewer,
   governorsHeldBy,
   recomputeEventSummary,
   reopenChangedEventsOfAssociation,
@@ -363,7 +362,6 @@ import {
   holdsAgendaRightOverEventSql,
 } from '../spaces/event-slices';
 import { calendarEventPendingSql } from '../admin-queues/admin-queue-sql';
-import { UserTagService } from '../users/user-tag.service';
 import { sanitizeLog, describeError } from '../common/log.utils';
 import { appendLydiaAccountEvent, LYDIA_REFUSAL_CODES } from './lydia-account-events';
 import { announceOpeningToFollowers } from '../openings/opening-reminders';
@@ -375,6 +373,7 @@ import {
   registrationMarkers,
   type EventDeleteBase,
 } from './event-delete-base';
+import { claimEventId, eventClientIdVerdict, readEventClaim } from './event-client-id';
 import { associationNotFoundBody, eventNotFoundBody } from '../common/refusal-codes';
 import { assertEventEditBase, assertOwedDateNotOnSeries } from './event-edit-base';
 import { refusalBody } from '../common/refusal-body';
@@ -864,14 +863,11 @@ export class AssociationsService {
     private readonly postRepo: Repository<Post>,
     @InjectRepository(Form)
     private readonly formRepo: Repository<Form>,
-    @InjectRepository(AssociationProduct)
-    private readonly productRepo: Repository<AssociationProduct>,
     private readonly redis: RedisService,
     private readonly httpService: HttpService,
     /** Owns the type -> push-content mapping. Writing notification rows directly bypasses it, which
         is how the agenda's push stayed English; go through this. */
     private readonly notifications: PostNotificationsService,
-    private readonly userTagService: UserTagService,
     private readonly lydiaNotifier: LydiaPaymentsNotifier,
     // The waiting list's after-commit step: an association that can collect online again promotes
     // the lists of its forms frozen on an online payment (`promoteWaitlistsOfCollectors`). Always
@@ -3684,7 +3680,10 @@ export class AssociationsService {
     // The slice lines are for the people who PROPOSE (reform 4.3), never for an ordinary reader.
     const slicesById =
       opts?.includePending === true
-        ? await this.slicesOf(rows.map((r) => r.id))
+        ? await this.slicesOf(
+            rows.map((r) => r.id),
+            opts.viewer
+          )
         : new Map<string, EventSlice[]>();
     const serialized = rows.map((e) => {
       const owner = ownerById.get(e.associationId);
@@ -4851,7 +4850,8 @@ export class AssociationsService {
       .getRawMany();
 
     const slicesById = await this.slicesOf(
-      rows.map((r: Record<string, unknown>) => r.id as string)
+      rows.map((r: Record<string, unknown>) => r.id as string),
+      { userId, isGlobalAdmin: opts?.isGlobalAdmin === true }
     );
     const movesByEvent = await this.loadSeriesExceptions(
       rows.filter((r: Record<string, unknown>) => r.recurrence).map((r) => r.id as string)
@@ -4962,32 +4962,6 @@ export class AssociationsService {
         message: 'You can only subscribe to the agenda of your own campus and formations',
       });
     }
-  }
-
-  /**
-   * LEGACY (docs/wiki/legacy-compatibility.md): signs a selection for the store builds that still
-   * build `sig` links - a PAIR only (a campus AND a formation, with or without an association), the
-   * one shape a `sig` still serves anything for (`AssociationsController.legacySelectionRead`). Any
-   * other shape is the typed 403 `AGENDA_SELECTION_FORBIDDEN` the old modal already shows: minting a
-   * link that would serve nothing, silently, is worse than a refusal.
-   */
-  async signAgendaFeedSelection(
-    userId: string,
-    selection: SpaceSelection,
-    associationId: string | null
-  ): Promise<{ sig: string }> {
-    if (selection.campus === null || selection.formation === null) {
-      this.logger.warn(
-        `[AGENDA_SIG] refused a legacy signature for ${userId.slice(0, 8)}: not a pair (shape=${legacyAgendaLinkShape(selection)})`
-      );
-      throw new ForbiddenException({
-        statusCode: 403,
-        code: AGENDA_SELECTION_FORBIDDEN,
-        message: 'Update the app to subscribe to this agenda',
-      });
-    }
-    await this.assertAgendaSelectionAllowed(userId, selection, associationId);
-    return { sig: signAgendaSelection({ ...selection, associationId }) };
   }
 
   /**
@@ -5759,6 +5733,21 @@ ${rejectionReason}`
   }
 
   /**
+   * The event a create carrying a client id ALREADY produced for this writer, or `null` when the id
+   * is unclaimed (the create proceeds and claims it in its transaction). The same verdict as the
+   * transaction's: another writer's id is 409, a deleted one 410, so the early answer never widens
+   * what a replay may learn.
+   */
+  private async findLandedCreate(id: string, associationId: string, userId: string) {
+    const manager = this.calendarRepo.manager;
+    const claim = await readEventClaim(manager, id);
+    if (!claim) return null;
+    const held = await manager.getRepository(AssociationCalendarEvent).findOne({ where: { id } });
+    const verdict = eventClientIdVerdict({ claim, event: held }, associationId, userId);
+    return verdict === 'replay' ? held : null;
+  }
+
+  /**
    * Creates a calendar event for the association - ALWAYS `pending`, whoever asks.
    *
    * NO CREATION PATH VALIDATES (user, 2026-09-14: *"Un evenement ne doit jamais etre valide
@@ -5785,6 +5774,15 @@ ${rejectionReason}`
     // another association: the platform admin is no shortcut here (owner, 2026-12-24), a seat in A
     // never reaches B.
     const targetId = callerOpts?.isBde && dto.targetAssocId ? dto.targetAssocId : associationId;
+    // A REPLAY OF A CREATE THAT LANDED answers first, before any right, reach or form is judged: the
+    // organiser may have lost the right since, and the event is already there (migration 267).
+    if (dto.id) {
+      const landed = await this.findLandedCreate(dto.id, targetId, userId);
+      if (landed) {
+        this.logger.debug(`Event create replayed early: ${sanitizeLog(landed.id)} already stored`);
+        return this.serializeCalendarEvent(landed, []);
+      }
+    }
     const owner = await this.findById(targetId);
     const startsAt = new Date(dto.startsAt);
     const endsAt = dto.endsAt ? new Date(dto.endsAt) : null;
@@ -5849,55 +5847,82 @@ ${rejectionReason}`
     // proposals commit together or not at all. The event used to be saved BEFORE the sync, so a
     // failing k-th proposal left an event with no proposals behind a 500, and the caller's retry
     // created it twice. The announcements run after the commit.
-    const { saved, afterCommit } = await this.calendarRepo.manager.transaction(async (manager) => {
-      await this.keyShareAssociations(manager, [targetId, ...(dto.coOwnerIds ?? [])]);
-      if (linkedFormId) await this.assertFormBelongsToAssociation(linkedFormId, targetId, manager);
-      const repo = manager.getRepository(AssociationCalendarEvent);
-      await this.detachLinksBeforeCreate(linkedFormId, repo);
+    const { saved, afterCommit, replayed } = await this.calendarRepo.manager.transaction(
+      async (manager) => {
+        await this.keyShareAssociations(manager, [targetId, ...(dto.coOwnerIds ?? [])]);
+        if (linkedFormId)
+          await this.assertFormBelongsToAssociation(linkedFormId, targetId, manager);
+        const repo = manager.getRepository(AssociationCalendarEvent);
+        // AN OWED CREATE'S RESEND IS ONE EVENT (migration 267): the claim of the device's id is written
+        // here, in the event's own transaction, and an event that landed on a first attempt is returned
+        // as it is, with nothing announced twice.
+        if (dto.id) {
+          // The event row is read FOR SHARE BEFORE the claim: a concurrent delete (which tombstones the
+          // claim in its own transaction) waits for this one, so the two reads always agree.
+          const held = await repo.findOne({
+            where: { id: dto.id },
+            lock: { mode: 'pessimistic_read' },
+          });
+          const claim = await claimEventId(manager, dto.id, targetId, userId);
+          const verdict = eventClientIdVerdict({ claim, event: held }, targetId, userId);
+          this.logger.debug(
+            `[EVENT-CLAIM] create of ${sanitizeLog(dto.id.slice(0, 8))}: ${verdict}`
+          );
+          if (verdict === 'replay' && held) {
+            return { saved: held, afterCommit: () => Promise.resolve(), replayed: true };
+          }
+        }
+        await this.detachLinksBeforeCreate(linkedFormId, repo);
 
-      const row = repo.create({
-        associationId: targetId,
-        title: dto.title.trim(),
-        description: dto.description?.trim() ? dto.description.trim() : null,
-        startsAt,
-        endsAt,
-        createdBy: userId,
-        kind,
-        presentation,
-        reachPublic: reach?.reachPublic ?? null,
-        reachSpaces: reach?.reachSpaces ?? null,
-        linkedFormId,
-        recurrence,
-        recurrenceUntil: recurrence?.until ?? null,
-        participationMode: createdMode,
-        participantLimit: createdLimit,
-        // The three validation columns are written in ONE place, and this is not it. Spelling
-        // `null` here rather than leaving them to the entity default is deliberate: a default is
-        // what happens when nobody said, and this row says.
-        status: AssociationCalendarEventStatus.Pending,
-        validatedAt: null,
-        validatedBy: null,
-      });
-      const saved = await repo.save(row);
-      const afterCommit: CoOrganiserAfterCommit =
-        askedCount > 0
-          ? await this.coOrganiserPort().sync(
-              {
-                eventId: saved.id,
-                organiserId: targetId,
-                desiredIds: dto.coOwnerIds ?? [],
-                actorId: userId,
-                isGlobalAdmin: callerOpts?.isGlobalAdmin === true,
-                organiserSide: true,
-                viaAssociationId: associationId,
-              },
-              manager
-            )
-          : () => Promise.resolve();
-      return { saved, afterCommit };
-    });
+        const row = repo.create({
+          ...(dto.id ? { id: dto.id } : {}),
+          associationId: targetId,
+          title: dto.title.trim(),
+          description: dto.description?.trim() ? dto.description.trim() : null,
+          startsAt,
+          endsAt,
+          createdBy: userId,
+          kind,
+          presentation,
+          reachPublic: reach?.reachPublic ?? null,
+          reachSpaces: reach?.reachSpaces ?? null,
+          linkedFormId,
+          recurrence,
+          recurrenceUntil: recurrence?.until ?? null,
+          participationMode: createdMode,
+          participantLimit: createdLimit,
+          // The three validation columns are written in ONE place, and this is not it. Spelling
+          // `null` here rather than leaving them to the entity default is deliberate: a default is
+          // what happens when nobody said, and this row says.
+          status: AssociationCalendarEventStatus.Pending,
+          validatedAt: null,
+          validatedBy: null,
+        });
+        const saved = await repo.save(row);
+        const afterCommit: CoOrganiserAfterCommit =
+          askedCount > 0
+            ? await this.coOrganiserPort().sync(
+                {
+                  eventId: saved.id,
+                  organiserId: targetId,
+                  desiredIds: dto.coOwnerIds ?? [],
+                  actorId: userId,
+                  isGlobalAdmin: callerOpts?.isGlobalAdmin === true,
+                  organiserSide: true,
+                  viaAssociationId: associationId,
+                },
+                manager
+              )
+            : () => Promise.resolve();
+        return { saved, afterCommit, replayed: false };
+      }
+    );
     await afterCommit();
     const coOwners: AssociationCalendarEventCoOwner[] = [];
+    if (replayed) {
+      this.logger.debug(`Event create replayed: ${sanitizeLog(saved.id)} already stored`);
+      return this.serializeCalendarEvent(saved, coOwners);
+    }
     this.logger.debug(
       `Event created: ${sanitizeLog(saved.id)} for asso ${sanitizeLog(targetId)} by ${sanitizeLog(userId)} (status=${sanitizeLog(saved.status)}, presentation=${sanitizeLog(saved.presentation)}, co-organisers asked=${askedCount})`
     );
@@ -6559,8 +6584,15 @@ ${rejectionReason}`
   }
 
   /** The slices (reform 4.3) of each of `eventIds`, keyed by event: ONE statement for all of them. */
-  private async slicesOf(eventIds: string[]): Promise<Map<string, EventSlice[]>> {
-    return eventSlicesOf(this.calendarRepo.manager, eventIds);
+  private async slicesOf(
+    eventIds: string[],
+    viewer: SliceViewer | undefined
+  ): Promise<Map<string, EventSlice[]>> {
+    return redactSliceReasons(
+      this.calendarRepo.manager,
+      await eventSlicesOf(this.calendarRepo.manager, eventIds),
+      viewer
+    );
   }
 
   /**
@@ -6705,7 +6737,10 @@ ${rejectionReason}`
     );
     return {
       ...this.serializeCalendarEvent(saved),
-      slices: await this.slicesOf([saved.id]).then((m) => m.get(saved.id)),
+      slices: await this.slicesOf([saved.id], {
+        userId,
+        isGlobalAdmin: opts?.isGlobalAdmin === true,
+      }).then((m) => m.get(saved.id)),
     };
   }
 
@@ -6748,7 +6783,10 @@ ${rejectionReason}`
     );
     return {
       ...this.serializeCalendarEvent(saved),
-      slices: await this.slicesOf([saved.id]).then((m) => m.get(saved.id)),
+      slices: await this.slicesOf([saved.id], {
+        userId,
+        isGlobalAdmin: opts?.isGlobalAdmin === true,
+      }).then((m) => m.get(saved.id)),
     };
   }
 

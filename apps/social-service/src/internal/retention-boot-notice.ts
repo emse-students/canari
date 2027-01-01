@@ -37,10 +37,14 @@ export class RetentionBootNotice implements OnApplicationBootstrap {
 
   /** The notice itself; resolves true when media-service holds the durations. Never rejects. */
   async send(fetchImpl: typeof fetch = fetch): Promise<boolean> {
-    let handed: { chatReelDays: number; idleFileDays: number };
+    let handed: { chatReelDays: number; idleFileDays: number; mediaTombstoneDays: number };
     try {
       const days = await readRetentionDays(this.db.manager, this.logger);
-      handed = { chatReelDays: days.chatReelDays, idleFileDays: days.idleFileDays };
+      handed = {
+        chatReelDays: days.chatReelDays,
+        idleFileDays: days.idleFileDays,
+        mediaTombstoneDays: days.mediaTombstoneDays,
+      };
     } catch (e) {
       this.logger.error(
         `[RETENTION] the retention durations could not be read at this boot, so none were handed to media-service: ${e instanceof Error ? e.message : String(e)}`
@@ -60,7 +64,7 @@ export class RetentionBootNotice implements OnApplicationBootstrap {
       const body = (await res.json().catch(() => null)) as { refreshed?: unknown } | null;
       if (res.ok && body?.refreshed === true) {
         this.logger.log(
-          `[RETENTION] media-service holds the retention durations at this boot (handed chat reels ${handed.chatReelDays} days, idle files ${handed.idleFileDays} days)`
+          `[RETENTION] media-service holds the retention durations at this boot (handed chat reels ${handed.chatReelDays} days, idle files ${handed.idleFileDays} days, media tombstones ${handed.mediaTombstoneDays} days)`
         );
         return true;
       }

@@ -1,6 +1,7 @@
 import { IsNull, Repository } from 'typeorm';
 import { Group } from '../entities/group.entity';
 import { GroupInvite } from '../entities/group-invite.entity';
+import { servedGroupImageMediaId } from './served-group-image';
 
 /**
  * What a shared `/g/join/:token` link reveals before the invitee joins.
@@ -55,6 +56,7 @@ export async function resolveGroupInvitePreview(
   return {
     valid: true,
     groupId: group.id,
-    imageMediaId: group.imageMediaId ?? null,
+    // The card stays GENERIC for a sealed picture: whoever holds the link is no member yet.
+    imageMediaId: servedGroupImageMediaId(group),
   };
 }

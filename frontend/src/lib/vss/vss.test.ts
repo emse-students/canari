@@ -63,7 +63,7 @@ beforeEach(() => {
   vi.mocked(api.readDocument).mockResolvedValue(CASE.document);
   vi.mocked(api.readLog).mockImplementation(async (access, from = 0) => {
     if (access.locator !== wasm.VssCode.parse(CASE.code).locator()) throw refusal(404, null);
-    return { dispositif: ID, id: CASE.dossier, entries: log.slice(from) };
+    return { dispositif: ID, id: CASE.dossier, entries: log.slice(from), length: log.length };
   });
   vi.mocked(api.appendEntry).mockImplementation(async (_access, entry) => void log.push(entry));
 });
@@ -190,7 +190,7 @@ describe('filing a report', () => {
     kept = [];
     vi.mocked(api.readLog).mockImplementation(async () => {
       if (kept.length === 0) throw refusal(404, null);
-      return { dispositif: ID, id: CASE.dossier, entries: kept };
+      return { dispositif: ID, id: CASE.dossier, entries: kept, length: kept.length };
     });
     vi.mocked(api.fileEntry).mockReset();
     vi.mocked(api.fileEntry).mockImplementation(async (_id, { entry }) => void (kept = [entry]));
@@ -328,6 +328,7 @@ describe('coming back with the code', () => {
       dispositif: ID,
       id: CASE.dossier,
       entries: CASE.entries,
+      length: CASE.entries.length,
     });
     const other = wasm.VssCode.generate().text();
     await expect(OwnDossier.open(other)).rejects.toEqual(new VssError('refused'));
@@ -338,6 +339,39 @@ describe('coming back with the code', () => {
     await own.send('Je reviens.');
     expect(own.talk.at(-1)).toMatchObject({ account: null, text: 'Je reviens.' });
     expect(atob(log.at(-1)!)).not.toContain('Je reviens.');
+  });
+
+  it('does not flag a fresh open, a refresh with nothing new, or a normal append', async () => {
+    const own = await OwnDossier.open(CASE.code);
+    expect(own.tailCut).toBe(false);
+    await own.refresh();
+    expect(own.tailCut).toBe(false);
+    await own.send('Je reviens.');
+    await own.refresh();
+    expect(own.tailCut).toBe(false);
+    expect(own.talk.at(-1)).toMatchObject({ text: 'Je reviens.' });
+  });
+
+  it('flags a log served with its tail cut, and keeps what was seen', async () => {
+    const own = await OwnDossier.open(CASE.code);
+    await own.send('Je reviens.');
+    const seen = own.talk.length;
+    log.pop();
+    await own.refresh();
+    expect(own.tailCut).toBe(true);
+    expect(own.talk).toHaveLength(seen);
+    // Sticky: the server serving the whole log again does not make the page forget it was cut.
+    log.push('x');
+    await own.refresh();
+    expect(own.tailCut).toBe(true);
+  });
+
+  it('flags a log served with another entry where the last one seen was', async () => {
+    const own = await OwnDossier.open(CASE.code);
+    await own.send('Je reviens.');
+    log[log.length - 1] = btoa('another end');
+    await own.refresh();
+    expect(own.tailCut).toBe(true);
   });
 
   it('looks for a message whose answer was lost before sending it again', async () => {
@@ -425,7 +459,7 @@ describe('coming back with the code', () => {
       known = wasm.VssCode.parse(CASE.code).locator();
       vi.mocked(api.readLog).mockImplementation(async (access, from = 0) => {
         if (access.locator !== known) throw refusal(404, null);
-        return { dispositif: ID, id: CASE.dossier, entries: log.slice(from) };
+        return { dispositif: ID, id: CASE.dossier, entries: log.slice(from), length: log.length };
       });
       const own = await OwnDossier.open(CASE.code);
       const next = await own.drawCode();
@@ -559,6 +593,7 @@ describe('the life of the report, against the built core', () => {
       dispositif: ID,
       id: CASE.dossier,
       entries: log.slice(from),
+      length: log.length,
       life: { closedWeek: '2026-12-14', destroyWeek: '2031-12-22', eraseDueWeek: null },
     }));
     await own.refresh();

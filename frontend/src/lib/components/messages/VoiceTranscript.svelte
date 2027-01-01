@@ -4,7 +4,6 @@
   import { isTauriRuntime } from '$lib/utils/tauriRuntime';
   import Button from '$lib/components/ui/Button.svelte';
   import { m } from '$lib/paraglide/messages';
-  import { TRANSCRIPTION_TOTAL_BYTES } from '$lib/transcription/assets';
   import { formatFileSize } from '$lib/utils/fileSize';
   import {
     failureMessage,
@@ -153,7 +152,7 @@
               }}
               class="mt-1 font-bold underline opacity-70 hover:opacity-100"
             >
-              {m.voice_transcribe_remove_model({ size: formatFileSize(TRANSCRIPTION_TOTAL_BYTES) })}
+              {m.voice_transcribe_remove_model({ size: formatFileSize(flow.storedBytes) })}
             </Button>
           {/if}
         </div>

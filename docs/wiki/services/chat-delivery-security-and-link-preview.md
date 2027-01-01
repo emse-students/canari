@@ -33,9 +33,10 @@ link safety, GIF relay). It does not build the preview card (see
 | POST | `/api/mls/security/pin-reset` | header auth + user throttle | "Forgot PIN": delete the verifier and purge the device footprint |
 | POST | `/api/mls/security/pin-reset-fence` | header auth + user throttle | Settle the fate of a reset attempt whose answer was lost |
 | GET | `/api/mls/link-preview/ticket` | header auth | Mint the image ticket and the GIF ticket |
-| GET | `/api/mls/link-preview?url=` | header auth | Page preview (cached) |
+| GET | `/api/mls/link-preview?url=` | header auth | Page preview (cached). Asked by the SENDER's device while the person types a link (compose time), not by readers ([below](chat-delivery-link-privacy.md#sender-side-previews-owner-2026-12-30)); an old message's reader still asks |
 | GET | `/api/mls/link-preview/image?url=&t=` | ticket | Proxy a preview image or favicon |
-| GET | `/api/mls/link-safety?url=` | header auth | `{ unsafe }` from Google Safe Browsing |
+| POST | `/api/mls/link-safety/hashes` | header auth | `{ prefixes }` in, `{ hashes, answered }` out (`answered: false` = some prefix got no verdict, so an empty list is UNCHECKED, never clean): the full hashes Google holds for 4-byte prefixes ([below](chat-delivery-link-privacy.md#link-safety-by-partial-hash-owner-2026-12-30)) |
+| GET | `/api/mls/link-safety?url=` | header auth | `{ unsafe }` from Google Safe Browsing. LEGACY: builds below `1.12.6` only ([legacy-compatibility](../legacy-compatibility.md#the-link-safety-check-by-full-url-and-the-reader-fetched-preview-2026-12-30)) |
 | GET | `/api/mls/gifs?q=&page=` | header auth + user throttle (60/min) | GIF search and trending, asked of KLIPY with `KLIPY_API_KEY` |
 | GET | `/api/mls/gifs/media?url=&t=` | day-long GIF ticket + per-address throttle (600/min) | One GIF from KLIPY's CDN, relayed |
 
@@ -116,6 +117,11 @@ not in the boot sweep) prints `[SAFE_BROWSING] refusals=N` per replica, at ERROR
 Client side, `openExternal()` is the only gate: it calls `confirmUnsafeLinkIfNeeded`, which shows a
 danger-styled confirm only at the click on a flagged link. `checkLinkSafety` dedups concurrent asks with a
 `Map<string, Promise<boolean>>`.
+
+### Link safety by partial hash and sender-side previews (owner, 2026-12-30)
+
+Moved to [chat-delivery-link-privacy](chat-delivery-link-privacy.md) (page budget): the device sends 4-byte hash
+prefixes to `POST /mls/link-safety/hashes`, and the sender fetches a link preview once and seals it into the message.
 
 ### Preview image proxy
 

@@ -99,8 +99,7 @@ export interface ReducedBell {
  * The per-account bell. Own rows only: every method takes the CALLER's id from the gateway header and
  * never a user id from the body; no method answers another reader's level.
  *
- * The old association push-mute routes are gone (2026-12-23); the legacy `association_push_mutes`
- * table still exists until its held drop, so a write here keeps it a subset of the bells at `none`.
+ * The old association push-mute routes are gone (2026-12-23) and so is their table (migration 272).
  */
 @Injectable()
 export class AccountBellsService {
@@ -149,11 +148,7 @@ export class AccountBellsService {
     }
     if (level === 'all') {
       if (isAssociation) {
-        await this.repo.manager.transaction(async (em) => {
-          // The legacy row first: its mirror trigger deletes the bell too, the second delete is a no-op.
-          await em.query(DELETE_LEGACY_MUTE_SQL, [userId, target]);
-          await em.query(DELETE_BELL_SQL, [userId, kind, target]);
-        });
+        await this.repo.query(DELETE_BELL_SQL, [userId, kind, target]);
       } else {
         await this.repo.delete({ userId, targetKind: kind, targetId: target });
       }
@@ -163,12 +158,7 @@ export class AccountBellsService {
     let written: unknown[];
     if (isAssociation) {
       if (!(await this.assoRepo.exists({ where: { id: target } }))) throw targetNotFound();
-      written = await this.repo.manager.transaction(async (em) => {
-        // The legacy table stays a subset of the bells at `none`: any other level clears the row
-        // (its trigger removes the bell, which the upsert then rewrites).
-        if (level !== 'none') await em.query(DELETE_LEGACY_MUTE_SQL, [userId, target]);
-        return em.query(UPSERT_BELL_SQL, [userId, kind, target, level]);
-      });
+      written = await this.repo.query(UPSERT_BELL_SQL, [userId, kind, target, level]);
     } else {
       written = await this.repo.query(UPSERT_PERSON_BELL_SQL, [
         userId,
@@ -221,14 +211,6 @@ export class AccountBellsService {
   }
 }
 
-/**
- * Deletes the LEGACY `association_push_mutes` row of one reader and association, so the old table
- * stays a subset of the bells at `none` (rollback and the data-subject export read it). Dropped with
- * that table by the held migration that retires it (docs/wiki/legacy-compatibility.md).
- */
-const DELETE_LEGACY_MUTE_SQL = `DELETE FROM association_push_mutes
-  WHERE "userId" = $1 AND "associationId" = $2::uuid`;
-
 const DELETE_BELL_SQL = `DELETE FROM account_bells
   WHERE "userId" = $1 AND "targetKind" = $2 AND "targetId" = $3`;
 
@@ -257,15 +239,6 @@ const UPSERT_PERSON_BELL_SQL = `INSERT INTO account_bells ("userId", "targetKind
 export function resetBellOnNewFollowSql(source: string, kind: BellTargetKind): string {
   return `DELETE FROM account_bells b USING ${source} s
    WHERE b."userId" = s.reader AND b."targetKind" = '${kind}' AND b."targetId" = s.target::text`;
-}
-
-/**
- * The same reset for the LEGACY mute row of an association (a follow resets the old table too, so it
- * stays a subset of the bells). Same `$source` contract as above; association follows only.
- */
-export function resetLegacyMuteOnNewFollowSql(source: string): string {
-  return `DELETE FROM association_push_mutes m USING ${source} s
-   WHERE m."userId" = s.reader AND m."associationId" = s.target`;
 }
 
 const targetNotFound = () =>

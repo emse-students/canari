@@ -5,13 +5,15 @@ import {
   mintMailRelayTicket,
   mintSocketTicket,
   mintSocketTicketFor,
+  SocketTicketMintError,
 } from './socketTicket';
 
 /**
  * The client half of the single-use socket ticket (docs/wiki/services/socket-ticket.md): the mint
  * sends the access token as a bearer and the device in the body, answers the ticket on a 2xx, and on
- * ANY failure answers `undefined` after one WARN so the caller opens with the query token. It never
- * logs a ticket, and a failure is never a sign-out signal.
+ * ANY failure logs one ERROR and throws a typed `SocketTicketMintError`: no socket opens and the caller's
+ * reconnect retries, the token is never a fallback. It never logs a ticket, and a failure is never a
+ * sign-out signal.
  */
 describe('mintSocketTicket', () => {
   let logged: string[];
@@ -41,35 +43,46 @@ describe('mintSocketTicket', () => {
     expect(JSON.parse(init.body)).toEqual({ deviceId: 'dev-1' });
   });
 
-  it.each([401, 403, 429, 503])('answers undefined with one warning on HTTP %i', async (status) => {
-    const out = await mintSocketTicket('a', 'd', answering(status, { message: 'no' }));
+  it.each([401, 403, 429, 503])(
+    'throws a typed status failure with one error line on HTTP %i',
+    async (status) => {
+      const err = await mintSocketTicket('a', 'd', answering(status, { message: 'no' })).catch(
+        (e: unknown) => e
+      );
 
-    expect(out).toBeUndefined();
-    expect(logged.filter((l) => l.includes(`HTTP ${status}`))).toHaveLength(1);
-  });
+      expect(err).toBeInstanceOf(SocketTicketMintError);
+      expect(err).toMatchObject({ reason: 'status', status });
+      expect(logged.filter((l) => l.includes(`HTTP ${status}`))).toHaveLength(1);
+      expect(logged.join('\n')).not.toContain('query token');
+    }
+  );
 
-  it('answers undefined on a transport failure, and says so', async () => {
+  it('throws a typed transport failure, and says so', async () => {
     const fetchImpl = vi
       .fn()
       .mockRejectedValue(new TypeError('network down')) as unknown as typeof fetch;
 
-    await expect(mintSocketTicket('a', 'd', fetchImpl)).resolves.toBeUndefined();
+    await expect(mintSocketTicket('a', 'd', fetchImpl)).rejects.toMatchObject({
+      reason: 'transport',
+    });
     expect(logged.some((l) => l.includes('request failed'))).toBe(true);
   });
 
-  it('answers undefined for a body that carries no ticket', async () => {
-    await expect(mintSocketTicket('a', 'd', answering(200, {}))).resolves.toBeUndefined();
-    await expect(
-      mintSocketTicket('a', 'd', answering(200, { ticket: '' }))
-    ).resolves.toBeUndefined();
-    await expect(
-      mintSocketTicket('a', 'd', answering(200, { ticket: 7 }))
-    ).resolves.toBeUndefined();
+  it('throws a typed failure for a body that carries no ticket', async () => {
+    for (const body of [{}, { ticket: '' }, { ticket: 7 }]) {
+      await expect(mintSocketTicket('a', 'd', answering(200, body))).rejects.toMatchObject({
+        reason: 'no-ticket',
+      });
+    }
   });
 
   it('never writes the ticket or the access token to a log', async () => {
     await mintSocketTicket('access-secret', 'dev-1', answering(200, { ticket: 'tkt-secret' }));
-    await mintSocketTicket('access-secret', 'dev-1', answering(500, { ticket: 'tkt-secret' }));
+    await mintSocketTicket(
+      'access-secret',
+      'dev-1',
+      answering(500, { ticket: 'tkt-secret' })
+    ).catch(() => undefined);
 
     expect(logged.join('\n')).not.toContain('tkt-secret');
     expect(logged.join('\n')).not.toContain('access-secret');
@@ -85,7 +98,7 @@ describe('mintSocketTicket', () => {
     expect(out).toEqual({ ticket: 't', deviceId: 'dev-7' });
     await expect(
       mintSocketTicketFor({ getDeviceId: () => 'dev-7' }, 'a', answering(500, {}))
-    ).resolves.toBeUndefined();
+    ).rejects.toBeInstanceOf(SocketTicketMintError);
   });
 });
 
@@ -104,13 +117,15 @@ describe('mintMailRelayTicket', () => {
     expect(init.headers.Authorization).toBe('Bearer acc');
   });
 
-  it('answers undefined on a refusal, so the relay opens with the token', async () => {
-    vi.spyOn(console, 'warn').mockImplementation(() => {});
+  it('throws a typed failure on a refusal: the relay does not open with the token', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
     vi.spyOn(console, 'debug').mockImplementation(() => {});
     const fetchImpl = vi.fn(
       async () => new Response('{}', { status: 429 })
     ) as unknown as typeof fetch;
-    await expect(mintMailRelayTicket('acc', fetchImpl)).resolves.toBeUndefined();
+    await expect(mintMailRelayTicket('acc', fetchImpl)).rejects.toBeInstanceOf(
+      SocketTicketMintError
+    );
   });
 });
 
@@ -129,32 +144,28 @@ describe('mintCallSocketTicket', () => {
     expect(init.headers.Authorization).toBe('Bearer acc');
   });
 
-  it('answers undefined on a refusal or a transport failure, never throws', async () => {
-    vi.spyOn(console, 'warn').mockImplementation(() => {});
+  it('throws a typed failure on a refusal or a transport failure', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
     vi.spyOn(console, 'debug').mockImplementation(() => {});
     const refused = vi.fn(
       async () => new Response('{}', { status: 503 })
     ) as unknown as typeof fetch;
-    await expect(mintCallSocketTicket('acc', refused)).resolves.toBeUndefined();
+    await expect(mintCallSocketTicket('acc', refused)).rejects.toMatchObject({ reason: 'status' });
     const down = vi.fn(async () => {
       throw new TypeError('network');
     }) as unknown as typeof fetch;
-    await expect(mintCallSocketTicket('acc', down)).resolves.toBeUndefined();
+    await expect(mintCallSocketTicket('acc', down)).rejects.toMatchObject({ reason: 'transport' });
   });
 });
 
 describe('callSocketQuery', () => {
-  it('sends the ticket INSTEAD of the token, never both', () => {
-    expect(callSocketQuery('a b', 'tok')).toBe('?ticket=a%20b');
+  it('sends the ticket', () => {
+    expect(callSocketQuery('a b')).toBe('?ticket=a%20b');
   });
 
-  it('falls back to the token only when there is no ticket', () => {
-    expect(callSocketQuery(undefined, 'to k')).toBe('?token=to%20k');
-  });
-
-  it('sends nothing when there is neither, leaving the cookie to authenticate', () => {
-    expect(callSocketQuery(undefined, undefined)).toBe('');
-    expect(callSocketQuery('', '')).toBe('');
+  it('sends nothing without a ticket, leaving the cookie to authenticate - never the token', () => {
+    expect(callSocketQuery(undefined)).toBe('');
+    expect(callSocketQuery('')).toBe('');
   });
 });
 

@@ -609,11 +609,14 @@ export async function recordObserved(id, verdict, detail, observers) {
   // THE SERVER'S WINDOW, the third observer, counted the way a client is: it demotes a PASS and it
   // enters `clean`. A row opts in by naming where its own window began (`serverWindowSince`); see
   // `serverwindow.mjs` for why a HEAL verdict never said "clean on the server" before.
-  const { serverWindowSince, ...rowDetail } = detail ?? {};
+  // `serverWindowSubjects` (optional, never recorded: they are user ids) are the row's own users: a server
+  // line naming ONLY other users is the shared estate's other traffic, reported under `foreign` and
+  // never gating (`srvlog.mjs` `namesOnlyOthers`). Omitted, the window stays unpartitioned.
+  const { serverWindowSince, serverWindowSubjects = [], ...rowDetail } = detail ?? {};
   const folded = foldServerWindow(
     gated,
     // THE ROW'S OWN ID decides which 1.4.1 server lines are its own (`srvlog.mjs` `ROW_RULES`).
-    serverWindowSince ? takeServerWindow(srvLines, serverWindowSince, [], id) : null
+    serverWindowSince ? takeServerWindow(srvLines, serverWindowSince, serverWindowSubjects, id) : null
   );
   const kept = folded.verdict === 'PASS' ? null : keepConsoles(id, consoles);
   return record(id, folded.verdict, { ...folded.detail, ...rowDetail, ...(kept ? { consoles: kept } : {}) });

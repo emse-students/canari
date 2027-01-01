@@ -52,18 +52,6 @@ export async function loadStateRecordAudience(
   return stateRecordAudience(kind, members, roles, salon);
 }
 
-/**
- * THE SWITCH OF THE ANNOUNCEMENT: `SEALED_STATE_EVENT_ENABLED=true`, and nothing else, opens it. It
- * ships OFF because a client older than the first build that routes `workspace.state.written` ends
- * at the handler's unhandled-type branch and prints an ERROR (and a console.error) on every member
- * device at every rename, role edit and salon creation. The lead turns it on once `minClientVersion`
- * is at or above that build ([legacy-compatibility](docs/wiki/legacy-compatibility.md)). Read on
- * every call so a test can flip it.
- */
-export function isStateEventEnabled(): boolean {
-  return process.env.SEALED_STATE_EVENT_ENABLED === 'true';
-}
-
 /** The publisher the writer needs: the one method of `RedisService` it calls. */
 export interface StateEventPublisher {
   publishChannelEvent(
@@ -74,12 +62,13 @@ export interface StateEventPublisher {
 }
 
 /** What an announcement did, so the caller and the log say the truth. */
-export type AnnounceOutcome = 'off' | 'nobody' | 'published' | 'failed';
+export type AnnounceOutcome = 'nobody' | 'published' | 'failed';
 
 /**
  * Announces that a state record was written, to the record's audience and with IDS ONLY (the
  * community, the kind, the salon): the name is never on the wire, a device re-reads its own opened
- * records on it. OFF unless {@link isStateEventEnabled}. BEST EFFORT after the commit: a failure
+ * records on it. ALWAYS ON since the floor reached 1.12.4 (every supported build routes the
+ * frame; the switch is gone, docs/wiki/legacy-compatibility.md). BEST EFFORT after the commit: a failure
  * (the audience read, or a publish `RedisService` reports as not sent) is logged and never reaches
  * the writer, the record is already current and the next listing names it anyway - which is also
  * what a crash between the commit and the publish leaves.
@@ -95,10 +84,6 @@ export async function announceStateRecordWritten(
   channelId: string | null
 ): Promise<AnnounceOutcome> {
   const where = `workspace=${workspaceId.slice(0, 8)} kind=${kind}`;
-  if (!isStateEventEnabled()) {
-    logger.debug(`[STATE] announce written skipped: the event switch is off ${where}`);
-    return 'off';
-  }
   logger.debug(`[STATE] announce written ${where} salon=${channelId?.slice(0, 8) ?? 'none'}`);
   try {
     const audience = await loadStateRecordAudience(em, workspaceId, kind, channelId);
@@ -121,6 +106,50 @@ export async function announceStateRecordWritten(
     return 'published';
   } catch (e) {
     logger.warn(`[STATE] announce written FAILED ${where}: ${String(e)}`);
+    return 'failed';
+  }
+}
+
+/**
+ * Announces that a member's sealed NICKNAME record was written (N4 preparation, 2027-01-01): the
+ * same frame as a names record with `kind: 'nickname'` and the member's id, IDS ONLY (never the
+ * text, a counter or a ciphertext). The audience is every member of the community, exactly who the
+ * list serves a nickname to. Called only after the confirm committed, which only happens while
+ * `SEALED_NICKNAME_WRITER_ENABLED` is on; BEST EFFORT like {@link announceStateRecordWritten}: a
+ * failure is logged and never reaches the writer, the record is current and the next list names it.
+ *
+ * @returns what happened, the one source of the log line saying so
+ */
+export async function announceNicknameRecordWritten(
+  logger: Logger,
+  redis: StateEventPublisher,
+  em: EntityManager,
+  workspaceId: string,
+  memberId: string
+): Promise<AnnounceOutcome> {
+  const where = `workspace=${workspaceId.slice(0, 8)} member=${memberId.slice(0, 8)}`;
+  logger.debug(`[NICKNAME-STATE] announce written ${where}`);
+  try {
+    const audience = await loadStateRecordAudience(em, workspaceId, 'community', null);
+    if (audience.length === 0) {
+      logger.warn(`[NICKNAME-STATE] announce written: nobody to tell ${where}`);
+      return 'nobody';
+    }
+    const sent = await redis.publishChannelEvent(
+      STATE_WRITTEN_EVENT,
+      { workspaceId, kind: 'nickname', memberId },
+      audience
+    );
+    if (!sent) {
+      logger.warn(
+        `[NICKNAME-STATE] announce written NOT SENT ${where}: the publish failed, peers converge at their next list`
+      );
+      return 'failed';
+    }
+    logger.log(`[NICKNAME-STATE] announced ${where} to ${audience.length} member(s)`);
+    return 'published';
+  } catch (e) {
+    logger.warn(`[NICKNAME-STATE] announce written FAILED ${where}: ${String(e)}`);
     return 'failed';
   }
 }

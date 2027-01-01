@@ -559,11 +559,9 @@ maybe('one campus with two BDEs, against PostgreSQL', () => {
         unused, // reviewerGrantRepo
         unused, // postRepo
         unused, // formRepo
-        unused, // productRepo
         unused, // redis
         unused, // httpService
         unused, // notifications
-        unused, // userTagService
         { enabled: () => false, tell: async () => 0 } as never // lydiaNotifier
       );
       // `PATCH :id { archived }` declares MANAGE_MEMBERS: the archive path.

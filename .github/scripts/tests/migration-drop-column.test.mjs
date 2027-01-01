@@ -56,13 +56,37 @@ export function entityTable(source) {
   return m ? m[1].split('.').pop() : null;
 }
 
-/** Whether an entity source maps the column `column` (property name or an explicit `name:`). */
+/**
+ * Whether a column mapping is INERT: `select`, `insert` and `update` all false AND nothing that
+ * makes TypeORM name the column anyway. A `default`, `generated` or `asExpression` option lands the
+ * column in `INSERT ... RETURNING` (TypeORM returns every defaulted or generated column), and the
+ * date and version decorators are written by TypeORM itself. Found by the review of #5530: v1.12.4's
+ * inert `role` had `default: 'member'`, so its inserts returned the column and a drop broke them.
+ * @param {string} args decorator arguments
+ * @param {string} [decorator] decorator name, e.g. `Column` or `CreateDateColumn`
+ */
+export function isInert(args, decorator = 'Column') {
+  if (['CreateDateColumn', 'UpdateDateColumn', 'DeleteDateColumn', 'VersionColumn'].includes(decorator)) {
+    return false;
+  }
+  if (/\b(?:default|generated|asExpression)\b\s*:/.test(args)) return false;
+  return ['select', 'insert', 'update'].every((k) => new RegExp(`\\b${k}:\\s*false\\b`).test(args));
+}
+
+/**
+ * Whether an entity source maps the column `column` (property name or an explicit `name:`) in a way
+ * that names it in statements: a declared column that is not {@link isInert}.
+ */
 export function entityMapsColumn(source, column) {
   const prop = new RegExp(
-    `@\\w*Column\\((?:[^()]|\\([^()]*\\))*\\)\\s*(?:(?:public|private|protected|readonly)\\s+)?(['"]?)${column}\\1[?!]?\\s*:`
+    `@(\\w*Column)\\(((?:[^()]|\\([^()]*\\))*)\\)\\s*(?:(?:public|private|protected|readonly)\\s+)?(['"]?)${column}\\3[?!]?\\s*:`,
+    'g'
   );
-  const named = new RegExp(`@\\w*Column\\([^)]*name:\\s*['"]${column}['"]`);
-  return prop.test(source) || named.test(source);
+  const named = new RegExp(`@(\\w*Column)\\(([^)]*name:\\s*['"]${column}['"][^)]*)\\)`, 'g');
+  for (const re of [prop, named]) {
+    for (const m of source.matchAll(re)) if (!isInert(m[2], m[1])) return true;
+  }
+  return false;
 }
 
 const git = (...args) =>
@@ -98,6 +122,23 @@ function resolveReference() {
   if (entityTable(src) === 'q' && entityMapsColumn(src, 'content') && !entityMapsColumn(src, 'b')) {
     ok('entityTable and entityMapsColumn see a mapped column and not an absent one');
   } else bad('entityTable/entityMapsColumn fixture');
+  const col = (opts, deco = 'Column') => `@Entity('q')\nexport class Q {\n  @${deco}(${opts})\n  role?: string;\n}`;
+  const inertOpts = 'select: false, insert: false, update: false';
+  const cases = [
+    ['a truly inert column', col(`{ type: 'varchar', ${inertOpts} }`), false],
+    ['an inert-looking column with a default (INSERT RETURNING)', col(`{ default: 'm', ${inertOpts} }`), true],
+    ['a generated column', col(`{ generated: 'increment', ${inertOpts} }`), true],
+    ['a column with asExpression', col(`{ asExpression: '1', ${inertOpts} }`), true],
+    ['a half-inert column', col('{ select: false }'), true],
+    ['a CreateDateColumn', col('{ ' + inertOpts + ' }', 'CreateDateColumn'), true],
+    ['an UpdateDateColumn', col('{ ' + inertOpts + ' }', 'UpdateDateColumn'), true],
+    ['a DeleteDateColumn', col('{ ' + inertOpts + ' }', 'DeleteDateColumn'), true],
+    ['a VersionColumn', col('{ ' + inertOpts + ' }', 'VersionColumn'), true],
+  ];
+  for (const [label, src, mapped] of cases) {
+    if (entityMapsColumn(src, 'role') === mapped) ok(`${label} is ${mapped ? 'mapped' : 'inert'}`);
+    else bad(`isInert fixture: ${label} should be ${mapped ? 'mapped' : 'inert'}`);
+  }
 }
 
 const ref = resolveReference();

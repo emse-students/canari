@@ -76,16 +76,14 @@ export class MinesweeperController {
     @Body() dto: SubmitMinesweeperDto,
     @Headers('accept-language') acceptLanguage?: string
   ) {
-    if (dto.packedMoves !== undefined) {
-      const moves = unpackMoves(dto.packedMoves);
-      if (!moves)
-        throw new BadRequestException(minesweeperAreaRefusal('MINESWEEPER_MOVE_LOG_INVALID'));
-      dto.moves = moves;
-    } else {
-      // The removal condition of docs/wiki/legacy-compatibility.md reads this line at INFO level, which
-      // production keeps: it falls silent once no build sends the `moves` array any more.
-      this.logger.log(`[LEGACY] submit carries the moves array (${dto.moves?.length ?? 0})`);
+    const moves = unpackMoves(dto.packedMoves);
+    if (!moves) {
+      this.logger.warn(
+        `minesweeper submit refused: the packed move log of ${challengeId} does not unpack`
+      );
+      throw new BadRequestException(minesweeperAreaRefusal('MINESWEEPER_MOVE_LOG_INVALID'));
     }
+    dto.moves = moves;
     // A secret achievement this win just EARNED carries its name and criterion, in the caller's language: that text
     // lives on the server only (`minesweeper.achievements.texts.ts`).
     const locale = localeOf(acceptLanguage);

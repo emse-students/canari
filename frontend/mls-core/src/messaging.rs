@@ -40,6 +40,18 @@ pub(crate) struct MergeObservers<'a> {
     /// Each classified group's admission policy (`crate::admission`), asked before an external
     /// commit is merged.
     pub(crate) admission: &'a HashMap<String, AdmissionPolicy>,
+    /// The epoch this device first joined the group at (`MlsManager::joined_epochs`), when recorded.
+    pub(crate) joined_epoch: Option<u64>,
+    /// Groups whose "frame predates the join" reason was already said this session.
+    pub(crate) predates_said: &'a RefCell<std::collections::HashSet<String>>,
+}
+
+/// True when `msg_epoch` is below the epoch the device first joined the group at (0 for a creator).
+/// No recorded join epoch, or `JOIN_EPOCH_UNKNOWN` (a group held before the field existed, or whose
+/// record an older build dropped), is never "provably before".
+pub(crate) fn frame_predates_join(joined_epoch: Option<u64>, msg_epoch: u64) -> bool {
+    joined_epoch
+        .is_some_and(|joined| joined != crate::welcome::JOIN_EPOCH_UNKNOWN && msg_epoch < joined)
 }
 
 impl MlsManager {
@@ -182,6 +194,8 @@ impl MlsManager {
                 own: (self.credential.identity(), self.keypair.public()),
                 graine_runs: &mut self.graine_runs,
                 admission: &self.admission,
+                joined_epoch: self.joined_epochs.get(group_id).copied(),
+                predates_said: &self.predates_join_said,
             },
         )
     }
@@ -210,6 +224,8 @@ impl MlsManager {
             own: (self.credential.identity(), self.keypair.public()),
             graine_runs: &mut self.graine_runs,
             admission: &self.admission,
+            joined_epoch: self.joined_epochs.get(group_id).copied(),
+            predates_said: &self.predates_join_said,
         };
         messages
             .iter()
@@ -326,6 +342,30 @@ impl MlsManager {
                 // `[MLS] No application payload` line, which is what a commit echo also prints.
                 // Same shape as `SecretReuseError` below: the layer that CAN make a distinction
                 // must make it, and the caller decides the policy.
+                // A SPENT GENERATION IS SPENT AT ANY EPOCH WE STILL HOLD, so it is asked BEFORE the
+                // epoch comparison. An application frame processed twice across one commit
+                // (`max_past_epochs` keeps the epoch it names, the ratchet position is consumed)
+                // arrives here with `msg_epoch < group_epoch`; the comparison below used to name it
+                // "past epoch application frame", i.e. "the secrets are gone", and the frontend
+                // took the past-epoch arm (a withheld-windows read, a loss verdict) for a frame
+                // whose bytes it had already read. Measured 2026-12-30 on a 10161 frame catch-up.
+                // A HANDSHAKE stays on its own benign path below: a re-delivered commit has
+                // nothing to report, whatever error its consumed keys raise.
+                if msg_content_type == ContentType::Application && is_spent_generation(&e) {
+                    log::debug!(
+                        "Spent generation at a held epoch: group={} msg_epoch={} group_epoch={} - \
+                         the frame opened under a tree we still hold and its key is already \
+                         consumed (a re-delivery, or a rewound sender); the caller's frame ledger \
+                         tells which",
+                        group_id,
+                        msg_epoch,
+                        group_epoch
+                    );
+                    return Err(MlsError::OpenMls(format!(
+                        "Process error: spent generation at a held epoch {:?} [msg_epoch={}, group_epoch={}]",
+                        e, msg_epoch, group_epoch
+                    )));
+                }
                 if msg_epoch.as_u64() < group_epoch.as_u64() {
                     if msg_content_type != ContentType::Application {
                         log::debug!(
@@ -336,14 +376,40 @@ impl MlsManager {
                         );
                         return Ok(None);
                     }
-                    log::warn!(
-                        "Past-epoch application frame, unreadable for good: msg_epoch={} \
-                         group_epoch={} group={} err={:?}",
-                        msg_epoch,
-                        group_epoch,
-                        group_id,
-                        e
-                    );
+                    if frame_predates_join(observers.joined_epoch, msg_epoch.as_u64()) {
+                        // Sealed before this device joined: under the no-past-for-new-members
+                        // decision it was never ours to read, so it is no loss. Said once per group.
+                        if observers
+                            .predates_said
+                            .borrow_mut()
+                            .insert(group_id.to_string())
+                        {
+                            log::info!(
+                                "Past-epoch application frame predates this device's join, not a \
+                                 loss (no history for a new member): msg_epoch={} joined_at={} \
+                                 group={}",
+                                msg_epoch,
+                                observers.joined_epoch.unwrap_or_default(),
+                                group_id
+                            ); // log-safe: epoch numbers and a group id, never content
+                        } else {
+                            log::debug!(
+                                "Past-epoch application frame predates this device's join: \
+                                 msg_epoch={} group={}",
+                                msg_epoch,
+                                group_id
+                            );
+                        }
+                    } else {
+                        log::warn!(
+                            "Past-epoch application frame, unreadable for good: msg_epoch={} \
+                             group_epoch={} group={} err={:?}",
+                            msg_epoch,
+                            group_epoch,
+                            group_id,
+                            e
+                        );
+                    }
                     // The underlying OpenMLS error is deliberately NOT embedded: it carries markers
                     // (`WrongEpoch`, an Aead failure) that the shared classifiers test for, and a
                     // wrapper holding two markers makes their ORDER a decision rather than a fact.
@@ -522,6 +588,15 @@ impl MlsManager {
                         &staged_commit,
                         sender_identity.as_deref(),
                     )?;
+                }
+                // The conversation-kind marker is the creator's signature: no member rewrites it.
+                // openmls has already advanced and persisted the handshake ratchet by the time the
+                // commit is staged, so the cached snapshot is stale whichever way this answers.
+                if let Err(refusal) =
+                    crate::conversation_kind::refuse_marker_rewrite(group, group_id, &staged_commit)
+                {
+                    state_snapshot.borrow_mut().invalidate_ratchet();
+                    return Err(refusal);
                 }
                 // The leaves BEFORE the merge, for the device record (`crate::device_trust`).
                 let leaves_before = leaf_keys(group);

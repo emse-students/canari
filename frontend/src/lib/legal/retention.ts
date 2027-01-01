@@ -3,7 +3,7 @@
  * values in force from the same source, so they can never disagree"; docs/wiki/retention-settings.md).
  *
  * The values are the server's: `GET /api/version` publishes `retention` from `platform_config`
- * (core migration 025), the same columns social-service and media-service read when they stamp the
+ * (core migrations 025 and 057), the same columns social-service and media-service read when they stamp the
  * expiry of a new item. The privacy policy and the live texts render them.
  *
  * {@link RETENTION_DEFAULTS} is the value each column is CREATED with - the one the code applied before
@@ -21,14 +21,38 @@ export interface RetentionDays {
   chatReelDays: number;
   /** A file sent in a conversation, from its last download. */
   idleFileDays: number;
+  /** A salon message, from its creation (never below a year: the seed floor). Stamped by a database trigger. */
+  channelMessageDays: number;
+  /** The client-id trace of a deleted salon message, from its deletion. */
+  channelTombstoneDays: number;
+  /** An in-app notification, from its creation. */
+  notificationDays: number;
+  /** An opening reminder, from its opening instant. */
+  openingReminderDays: number;
+  /** A handled content report, from its handling (never below 90). */
+  handledReportDays: number;
+  /** A live staff cut, from the cut (never below 90). */
+  liveCutDays: number;
+  /** A booking or a booking block, from the end of its slot. */
+  bookingDays: number;
+  /** The trace a purged media leaves in the index, from the purge. Held and stamped by media-service. */
+  mediaTombstoneDays: number;
 }
 
-/** The value each column is created with (core migration 025). */
+/** The value each column is created with (core migrations 025 and 057). */
 export const RETENTION_DEFAULTS: Readonly<RetentionDays> = {
   reelDays: 365,
   liveReplayDays: 3,
   chatReelDays: 30,
   idleFileDays: 90,
+  channelMessageDays: 365,
+  channelTombstoneDays: 30,
+  notificationDays: 90,
+  openingReminderDays: 30,
+  handledReportDays: 90,
+  liveCutDays: 90,
+  bookingDays: 365,
+  mediaTombstoneDays: 90,
 };
 
 const KEYS = Object.keys(RETENTION_DEFAULTS) as (keyof RetentionDays)[];
@@ -43,6 +67,34 @@ export const RETENTION_ADMIN_SETTINGS = [
   { key: 'retentionLiveReplayDays', publicKey: 'liveReplayDays', minDays: 1, maxDays: 365 },
   { key: 'retentionChatReelDays', publicKey: 'chatReelDays', minDays: 1, maxDays: 365 },
   { key: 'retentionIdleFileDays', publicKey: 'idleFileDays', minDays: 1, maxDays: 3650 },
+  {
+    key: 'retentionChannelMessageDays',
+    publicKey: 'channelMessageDays',
+    minDays: 365,
+    maxDays: 3650,
+  },
+  {
+    key: 'retentionChannelTombstoneDays',
+    publicKey: 'channelTombstoneDays',
+    minDays: 1,
+    maxDays: 365,
+  },
+  { key: 'retentionNotificationDays', publicKey: 'notificationDays', minDays: 1, maxDays: 3650 },
+  {
+    key: 'retentionOpeningReminderDays',
+    publicKey: 'openingReminderDays',
+    minDays: 1,
+    maxDays: 365,
+  },
+  { key: 'retentionHandledReportDays', publicKey: 'handledReportDays', minDays: 90, maxDays: 3650 },
+  { key: 'retentionLiveCutDays', publicKey: 'liveCutDays', minDays: 90, maxDays: 3650 },
+  { key: 'retentionBookingDays', publicKey: 'bookingDays', minDays: 30, maxDays: 3650 },
+  {
+    key: 'retentionMediaTombstoneDays',
+    publicKey: 'mediaTombstoneDays',
+    minDays: 1,
+    maxDays: 3650,
+  },
 ] as const satisfies readonly {
   key: string;
   publicKey: keyof RetentionDays;

@@ -34,6 +34,7 @@ import {
   OWNER_DEVICE_NOTICE_NARRATION,
   PRIVACY_REFUSED_EXCEEDS_ACTOR_NARRATION,
   SEAT_START_NARRATION,
+  SEAT_BOOT_NARRATION,
   mintedKeyPackageVettedNarration,
   admissionJoinerNarration,
   admissionMemberNarration,
@@ -2219,6 +2220,34 @@ const FORGIVE_CASES = [
     [["log","[10:01:02] [GRAINE] the history of community 9b4e7436 is not asked: the key group is gone and nothing explains it"],["log","[10:01:02] [LEDGER] a read for 12345678... before the MLS state opened - answering nothing; the caller runs ahead of the login"],["log","[10:01:02] [NICKNAME] REFUSED a nickname frame from 12345678 in 87654321...: it carries no server time to bound it"],["log","[10:01:02] [PENDING] Error fetching pending invitations: TypeError: fetch failed"],["log","[10:01:02] [REGISTER] Could not seal abc's register in 12345678...: boom; nothing sent"],["log","[10:01:02] [REGISTER] 12345678... register received (a surprise) - no longer asked"],["log","[10:01:02] [chat.entry] widening window sideways"]],
     SEAT_START_NARRATION,
     { clean: false, unmatched: 9 },
+  ],
+  // THE SALON ROWS' SEATS (RM-5, read 2026-12-23: PASS-DIRTY on every seat with its assertions PASS in
+  // all three orders): the overlay stack of the panels the row opens and the startup decisions of a web
+  // seat, forgiven by exact shape and level. The control is what makes it a classifier and not a mute.
+  [
+    'SEAT_BOOT_NARRATION forgives the overlay stack and the startup decisions of a salon row seat',
+    [
+      ['debug', '[10:01:02] [overlayStack] register Modal#3, depth 1'],
+      ['debug', '[10:01:02] [overlayStack] release Modal#3, depth 0'],
+      ['debug', '[10:01:02] [historyOverlay] a navigation closes 1 open overlay(s)'],
+      ['debug', '[10:01:02] [BatchGate] users/batch: round of 12 id(s)'],
+      ['debug', '[10:01:02] [STATE] reading the opened state of community 3f1c9a2e'],
+      ['debug', '[10:01:02] [GROUP_LABEL] 5244bda6... first sight - the tree read is queued'],
+    ],
+    SEAT_BOOT_NARRATION,
+    // Ten rules in all, five of them not exercised here (NAV, the two signals, callPresence, MLS-HOST).
+    { clean: true, unmatched: 5 },
+  ],
+  [
+    'control: a round that threw, a release that did not balance and a startup line at the wrong level stay dirt',
+    [
+      ['warn', '[10:01:02] [BatchGate] users/batch: a round threw, its waiters are settled as failed: Error: x'],
+      ['debug', '[10:01:02] [overlayStack] release Modal#3 twice'],
+      ['log', '[10:01:02] [BatchGate] users/batch: round of 12 id(s)'],
+      ['warn', '[10:01:02] [overlayStack] register Modal#3, depth 1'],
+    ],
+    SEAT_BOOT_NARRATION,
+    { clean: false, unmatched: 10 },
   ],
 ];
 for (const [what, lines, needles, want] of FORGIVE_CASES) {

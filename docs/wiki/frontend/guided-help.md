@@ -296,10 +296,20 @@ Pinned by `guideNews.test.ts` (version, derivation, the engine rules over made-u
 button gone, replay declared). Owed on hardware: the three hints and the Settings replay read on the
 Mi 9T and the iPhone 12.
 
+## What's new in 1.12.6
+
+The what's-new (`guides/whatsNew1126.ts`), replacing 1.12.5's. ONE id, `whats-new-1-12-6`, `news: true`, a centred
+"Quoi de neuf" summary on `/posts`, one one-line item so far: voice message transcription is more accurate and lighter (TinyASR, [voice-transcription-tinyasr](voice-transcription-tinyasr.md)). Pinned in `guides/whatsNew1126.test.ts`. `store/whats-new.txt` carries the same version; items are added before the stable if more visible novelty lands.
+
+## What's new in 1.12.5
+
+The what's-new of 1.12.5 (retired by 1.12.6; `guides/whatsNew1125.ts` is gone), replacing 1.12.4's. ONE id, `whats-new-1-12-5`, `news: true`, a centred
+"Quoi de neuf" summary on `/posts`, three one-line items: CanaQuiz open-answer questions, reactions joining the notification of their conversation, and faster posts with several photos.
+
 ## What's new in 1.12.4
 
-The what's-new (`guides/whatsNew1124.ts`), replacing 1.12.3's. ONE id, `whats-new-1-12-4`, `news: true`, a centred
-"Quoi de neuf" summary on `/posts`, three one-line items: taking part in an event with a reminder, recurring events, and forms with several places and payment in two times. Pinned in `guides/whatsNew1124.test.ts`. 1.12.3's id stays on the allowlist for old clients (retirement rule below). `store/whats-new.txt` (`version: 1.12.4`) adds the Minesweeper stats, the moderation journal and the quick reply fix.
+The what's-new of 1.12.4 (retired by 1.12.5; `guides/whatsNew1124.ts` is gone), replacing 1.12.3's. ONE id, `whats-new-1-12-4`, `news: true`, a centred
+"Quoi de neuf" summary on `/posts`, three one-line items: taking part in an event with a reminder, recurring events, and forms with several places and payment in two times.
 
 ## What's new in 1.12.3
 

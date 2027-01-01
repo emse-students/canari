@@ -240,8 +240,24 @@ export const CLAIMED_CLASSES: ReadonlySet<string> = new Set([
 export const PENDING_CLAIM_CLASSES: ReadonlySet<string> = new Set(
   Object.values(CLAIM_FAMILIES).map((f) => f.pending)
 );
-/** Purged metadata entries (tombstones) are removed from the index after this delay. */
+/**
+ * How long a tombstone lives when it carries no stamp of its own ({@link MediaMetaEntry.tombstoneExpiresAt}):
+ * every tombstone written before the window became an admin setting (core-service migration 059), and one
+ * a purge wrote while no setting was held. The 90 days the index always kept them.
+ */
 const META_TOMBSTONE_MAX_AGE_MS = 90 * 24 * 60 * 60 * 1000;
+
+/**
+ * The instant a tombstone leaves the index: the stamp it was written with, else its purge plus the
+ * legacy window. THE SWEEP READS THIS AND NO DURATION, so a changed setting moves no tombstone already
+ * stored (owner, 2026-11-14: a lowered duration applies to new content only). Null for a live entry.
+ */
+export function tombstoneExpiry(
+  entry: Pick<MediaMetaEntry, 'purgedAt' | 'tombstoneExpiresAt'>
+): number | null {
+  if (!entry.purgedAt) return null;
+  return entry.tombstoneExpiresAt ?? entry.purgedAt + META_TOMBSTONE_MAX_AGE_MS;
+}
 /**
  * How long a REMOVAL row (a trimmed tombstone, a forgotten erased-owner record) stays in Postgres
  * before the sweep reaps it (media-index.ts). A week: far past the hour within which every replica
@@ -428,7 +444,8 @@ function tombstoneOf(
     | Pick<MediaMetaEntry, 'createdAt' | 'lastAccessAt' | 'ownerId' | 'retentionClass' | 'size'>
     | undefined,
   now: number,
-  purgeReason: PurgeReason
+  purgeReason: PurgeReason,
+  tombstoneDays?: number
 ): MediaMetaEntry {
   // DATA MINIMISATION (review of #4055): only an expired pending REEL upload names its uploader -
   // the one tombstone a reader (the claim) needs it on. A swept chat attachment, form file or poster
@@ -447,6 +464,7 @@ function tombstoneOf(
     lastAccessAt: entry?.lastAccessAt ?? now,
     purgedAt: now,
     purgeReason,
+    ...(tombstoneDays ? { tombstoneExpiresAt: now + tombstoneDays * DAY_MS } : {}),
     ...(keeps ? { ownerId, retentionClass } : {}),
     ...(keepsSize ? { size: entry?.size } : {}),
   };
@@ -760,6 +778,13 @@ export interface MediaMetaEntry {
   lastAccessAt: number;
   purgedAt?: number;
   purgeReason?: PurgeReason;
+  /**
+   * Tombstones only: when the index forgets this one (ms), `purgedAt` plus the tombstone window in
+   * force AT THE PURGE (`platform_config.retention_media_tombstone_days`, held by
+   * {@link MediaRetentionHolder}). Absent on a tombstone written before the setting or with none held:
+   * {@link tombstoneExpiry} then counts the legacy 90 days from `purgedAt`.
+   */
+  tombstoneExpiresAt?: number;
   /** Plaintext object served at GET /api/media/public/:id without JWT; exempt from retention purge. */
   publicAsset?: boolean;
   /** What the object is kept for; absent means unclassified, which the sweep never takes. See {@link RetentionClass}. */
@@ -821,6 +846,19 @@ export interface MediaMetaEntry {
    * cleared the token (the delete is refused). A tombstone never carries it.
    */
   deleteReservation?: string;
+  /**
+   * CITATION PINS (owner entry `media-retention-reclaim-and-legacy`, item c): a writer that is
+   * about to store this id in a row of its own reserves it BEFORE the write
+   * ({@link MediaService.pinPublicAssets}), so a delete can never be reserved or applied in the gap
+   * between "uploaded" and "referenced". It is the mirror of {@link deleteReservation}: that one
+   * says "a delete is owed", this one says "a write is in flight", and while any pin stands
+   * {@link MediaService.reserveAssetDeletes} refuses to reserve and {@link MediaService.removePublicAssets}
+   * refuses to delete. A pin is released by its writer once the row is committed (the reference then
+   * protects the object: every drain rescans references), or by the writer's own reaper, which
+   * decides from the writer's rows and not from `at` alone ({@link MediaService.listCitationPins}).
+   * A tombstone never carries it.
+   */
+  citationPins?: Array<{ holder: string; token: string; at: number }>;
 }
 
 /**
@@ -1170,7 +1208,7 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
     try {
       await this.meta.section(() => {
         this.meta.putItem(mediaId, {
-          ...tombstoneOf(undefined, Date.now(), 'manual_delete'),
+          ...tombstoneOf(undefined, Date.now(), 'manual_delete', this.tombstoneDays()),
           deletePending: true,
         });
       });
@@ -2053,8 +2091,12 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
         if (options.token !== undefined && entry.deleteReservation !== options.token) {
           return 'reservation-lost' as const;
         }
+        // A writer is about to store the id in a row: no delete, with or without a token.
+        if (entry.citationPins && entry.citationPins.length > 0) {
+          return 'reservation-lost' as const;
+        }
         this.meta.putItem(mediaId, {
-          ...tombstoneOf(entry, Date.now(), 'manual_delete'),
+          ...tombstoneOf(entry, Date.now(), 'manual_delete', this.tombstoneDays()),
           deletePending: true,
         });
         return 'tombstoned' as const;
@@ -2108,12 +2150,13 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
     mediaIds: string[],
     token: string,
     options: { includeVault?: boolean } = {}
-  ): Promise<{ reserved: string[]; gone: string[]; refused: string[] }> {
+  ): Promise<{ reserved: string[]; gone: string[]; refused: string[]; pinned: string[] }> {
     this.logger.log(`delete reservation asked for ${mediaIds.length} id(s)`);
     return this.meta.section(() => {
       const reserved: string[] = [];
       const gone: string[] = [];
       const refused: string[] = [];
+      const pinned: string[] = [];
       for (const mediaId of new Set(mediaIds)) {
         const entry = UUID_REGEX.test(mediaId) ? this.meta.items[mediaId] : undefined;
         if (entry?.purgedAt) {
@@ -2126,12 +2169,16 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
           )
         ) {
           refused.push(mediaId);
+        } else if (entry.citationPins && entry.citationPins.length > 0) {
+          // A writer holds a pin: the object is about to be cited, so no delete is reserved.
+          this.logger.warn(`media ${mediaId}: delete reservation refused - a writer pinned it`);
+          pinned.push(mediaId);
         } else {
           this.meta.putItem(mediaId, { ...entry, deleteReservation: token });
           reserved.push(mediaId);
         }
       }
-      return { reserved, gone, refused };
+      return { reserved, gone, refused, pinned };
     });
   }
 
@@ -2349,6 +2396,116 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
         }
       }
       return { owned, refused };
+    });
+  }
+
+  /**
+   * PINS public images for a writer about to store them (the FIRST half of the avatar protocol:
+   * pin, write the row, release). Same ownership rule as {@link ownedPublicBy} (a public image its
+   * uploader names), plus the pin; a standing delete reservation is cleared in the same section, so
+   * whichever of a reservation and a pin ran first decides: a reservation that ran first and a
+   * delete that already tombstoned the id make the pin refuse (`refused`), a pin that ran first
+   * makes the later reservation refuse. No clock is involved.
+   *
+   * @returns the ids pinned for `token` and the ids refused.
+   */
+  pinPublicAssets(
+    mediaIds: string[],
+    uploaderId: string,
+    holder: string,
+    token: string
+  ): Promise<{ pinned: string[]; refused: string[] }> {
+    this.logger.log(`pinPublicAssets: ${mediaIds.length} id(s) for ${holder}`);
+    return this.meta.section(() => {
+      const pinned: string[] = [];
+      const refused: string[] = [];
+      for (const mediaId of new Set(mediaIds)) {
+        const entry = UUID_REGEX.test(mediaId) ? this.meta.items[mediaId] : undefined;
+        if (
+          !entry ||
+          entry.purgedAt ||
+          !this.isPublicAssetEntry(entry) ||
+          !entry.publicUploadedBy ||
+          entry.publicUploadedBy !== uploaderId
+        ) {
+          refused.push(mediaId);
+          continue;
+        }
+        const next: MediaMetaEntry = { ...entry };
+        delete next.deleteReservation;
+        const others = (entry.citationPins ?? []).filter((p) => p.token !== token);
+        next.citationPins = [...others, { holder, token, at: Date.now() }];
+        this.meta.putItem(mediaId, next);
+        if (entry.deleteReservation !== undefined) {
+          this.logger.warn(`media ${mediaId}: pinned - its reserved delete is cancelled`);
+        }
+        pinned.push(mediaId);
+      }
+      return { pinned, refused };
+    });
+  }
+
+  /**
+   * Drops the pins `token` holds. The caller learns which pins it really held: a writer whose pin
+   * is gone (its reaper took it as abandoned) must take its write back, because from then on the
+   * object may have been deleted.
+   *
+   * @returns the ids whose pin of `token` was removed (`released`), and the requested ids whose
+   * entry is a tombstone (`tombstoned`: a delete or an account erasure took the object, which is
+   * the designed reason a pin is gone; any other missing pin is a bound that broke).
+   */
+  releaseCitationPins(
+    mediaIds: string[],
+    token: string
+  ): Promise<{ released: string[]; tombstoned: string[] }> {
+    this.logger.log(`releaseCitationPins: ${mediaIds.length} id(s)`);
+    return this.meta.section(() => {
+      const released: string[] = [];
+      const tombstoned: string[] = [];
+      for (const mediaId of new Set(mediaIds)) {
+        const entry = UUID_REGEX.test(mediaId) ? this.meta.items[mediaId] : undefined;
+        if (entry?.purgedAt) tombstoned.push(mediaId);
+        const mine = entry?.citationPins?.filter((p) => p.token === token) ?? [];
+        if (!entry || mine.length === 0) continue;
+        const next: MediaMetaEntry = { ...entry };
+        const rest = (entry.citationPins ?? []).filter((p) => p.token !== token);
+        if (rest.length > 0) next.citationPins = rest;
+        else delete next.citationPins;
+        this.meta.putItem(mediaId, next);
+        released.push(mediaId);
+      }
+      return { released, tombstoned };
+    });
+  }
+
+  /**
+   * The pins of `holder` set before `olderThanMs` ago, for the holder's reaper (read-only). The age
+   * only NOMINATES a pin; the holder decides from its own rows whether the write committed.
+   */
+  listCitationPins(
+    holder: string,
+    olderThanMs: number,
+    limit: number
+  ): Promise<Array<{ mediaId: string; token: string; at: number }>> {
+    this.logger.log(`listCitationPins ${holder} older than ${olderThanMs} ms, limit ${limit}`);
+    const cutoff = Date.now() - olderThanMs;
+    return this.meta.section(() => {
+      const out: Array<{ mediaId: string; token: string; at: number }> = [];
+      // Walks the keys and reads each entry in place: no copy of the index is made under the lock
+      // (a per-process side set would miss the pins another replica wrote), and the walk stops at
+      // `limit`.
+      const items = this.meta.items;
+      for (const mediaId in items) {
+        const entry = items[mediaId];
+        if (!entry.citationPins || entry.purgedAt) continue;
+        for (const pin of entry.citationPins) {
+          if (pin.holder === holder && pin.at <= cutoff) {
+            out.push({ mediaId, token: pin.token, at: pin.at });
+          }
+        }
+        if (out.length >= limit) break;
+      }
+      return out.slice(0, limit);
     });
   }
 
@@ -2911,7 +3068,10 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
         // A tombstone written meanwhile keeps its own date and reason.
         const current = this.meta.items[mediaId];
         if (current?.purgedAt) return;
-        this.meta.putItem(mediaId, tombstoneOf(current ?? entry, Date.now(), 'retention_expired'));
+        this.meta.putItem(
+          mediaId,
+          tombstoneOf(current ?? entry, Date.now(), 'retention_expired', this.tombstoneDays())
+        );
       });
       results.set(mediaId, 'deleted');
       this.logger.log(`Form-file purge deleted ${mediaId} (uploaded by ${ownerId})`);
@@ -2999,7 +3159,7 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
     now: number,
     purgeReason: PurgeReason
   ): MediaMetaEntry {
-    this.meta.putItem(mediaId, tombstoneOf(entry, now, purgeReason));
+    this.meta.putItem(mediaId, tombstoneOf(entry, now, purgeReason, this.tombstoneDays()));
     return this.meta.items[mediaId];
   }
 
@@ -3478,7 +3638,7 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
       // the tombstone to `manual_delete` erased the only record that the sweep had been the cause -
       // which is how the vault document lost on production in 2026-09 first read as a deletion.
       if (current?.purgedAt) return current.purgeReason ?? 'unknown';
-      this.meta.putItem(mediaId, tombstoneOf(current, now, 'manual_delete'));
+      this.meta.putItem(mediaId, tombstoneOf(current, now, 'manual_delete', this.tombstoneDays()));
       return null;
     });
     if (kept) {
@@ -3640,7 +3800,10 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
         const current = this.meta.items[mediaId];
         // Already a tombstone (a sweep or a purge got there during the await): it keeps its own.
         if (!current || current.purgedAt) return;
-        this.meta.putItem(mediaId, tombstoneOf(current, Date.now(), 'manual_delete'));
+        this.meta.putItem(
+          mediaId,
+          tombstoneOf(current, Date.now(), 'manual_delete', this.tombstoneDays())
+        );
       });
     }
     return { deleted, failed };
@@ -4025,6 +4188,32 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
+   * The tombstone window in force, for the purge about to write one - or undefined when nothing is
+   * held. NEVER {@link readRetention}: a purge runs in the sweep and in an erasure, which must not
+   * fail for want of a setting; the tombstone is then written without a stamp and keeps the legacy
+   * 90 days ({@link tombstoneExpiry}). That is a signal, logged at WARN, never a silent path.
+   */
+  tombstoneDays(): number | undefined {
+    const held = mediaRetention.snapshot();
+    if (held) {
+      this.unheldTombstoneWarned = false;
+      return held.values.mediaTombstoneDays;
+    }
+    // ONCE while nothing is held, never per tombstone: a sweep or an erasure writes many in a row, and the
+    // outage itself is already accused by the holder.
+    if (!this.unheldTombstoneWarned) {
+      this.unheldTombstoneWarned = true;
+      this.logger.warn(
+        '[RETENTION] tombstones are written with no tombstone window held (the retention read has not succeeded): they keep the legacy 90 days; said once until a window is held'
+      );
+    }
+    return undefined;
+  }
+
+  /** Whether the "no window held" WARN of {@link tombstoneDays} was already said since a window was last held. */
+  private unheldTombstoneWarned = false;
+
+  /**
    * What a NEW file of `retentionClass` is stamped with, from the durations in force now: an
    * `ephemeral` file its idle window, a `chat-reel` its chat hold (due one window after the upload).
    * Any other class is kept or deleted by something else, so nothing is read for it. Called before
@@ -4149,7 +4338,8 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
       tombstoneOf(
         entry,
         now,
-        entry.retentionClass === 'chat-reel' ? 'reel_expired' : 'retention_expired'
+        entry.retentionClass === 'chat-reel' ? 'reel_expired' : 'retention_expired',
+        this.tombstoneDays()
       )
     );
     this.logger.log(
@@ -4212,17 +4402,15 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
       await this.deleteExpired(mediaId);
     }
 
-    // Remove tombstone entries (purgedAt != null) older than META_TOMBSTONE_MAX_AGE_MS - as a
-    // removal ROW (media-index.ts), so every replica forgets them too.
+    // Remove tombstone entries (purgedAt != null) past their expiry ({@link tombstoneExpiry}: the stamp
+    // they were written with, never a duration read now) - as a removal ROW (media-index.ts), so
+    // every replica forgets them too.
     const { trimmedCount, forgottenOwners } = await this.meta.section(() => {
       let trimmed = 0;
       for (const [mediaId, entry] of Object.entries(this.meta.items)) {
         // A tombstone whose delete is still owed stays: it is the only pointer to the object.
-        if (
-          entry.purgedAt &&
-          !entry.deletePending &&
-          now - entry.purgedAt > META_TOMBSTONE_MAX_AGE_MS
-        ) {
+        const expiry = tombstoneExpiry(entry);
+        if (expiry !== null && !entry.deletePending && now > expiry) {
           this.meta.removeItem(mediaId);
           trimmed += 1;
         }
@@ -4246,7 +4434,7 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
       }
       if (trimmedCount > 0)
         this.logger.log(
-          `Trimmed ${trimmedCount} metadata tombstone(s) > ${msToDays(META_TOMBSTONE_MAX_AGE_MS)} days`
+          `Trimmed ${trimmedCount} metadata tombstone(s) past their expiry (stamped at the purge, else ${msToDays(META_TOMBSTONE_MAX_AGE_MS)} days from it)`
         );
       if (forgottenOwners > 0)
         this.logger.log(

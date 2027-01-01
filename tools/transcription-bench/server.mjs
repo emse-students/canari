@@ -8,7 +8,10 @@ const H = {
   'Cross-Origin-Embedder-Policy': 'require-corp',
   'Cross-Origin-Resource-Policy': 'same-origin',
 };
+// --tinyasr <dir>: the TinyASR web build and packs (*.wasm, models/*.gz), served at /tinyasr/
+const t = process.argv.indexOf('--tinyasr');
 const maps = {
+  ...(t === -1 ? {} : { '/tinyasr/': process.argv[t + 1] + '/' }),
   '/lib/': import.meta.dir + '/../../frontend/node_modules/@huggingface/transformers/dist/',
   '/ort/': import.meta.dir + '/../../frontend/node_modules/onnxruntime-web/dist/',
   '/models/': D + '/models/',
@@ -25,6 +28,10 @@ Bun.serve({
     }
     if (u.pathname === '/')
       return new Response(Bun.file(import.meta.dir + '/bench.html'), {
+        headers: { ...H, 'content-type': 'text/html' },
+      });
+    if (u.pathname === '/tinyasr.html')
+      return new Response(Bun.file(import.meta.dir + '/bench-tinyasr.html'), {
         headers: { ...H, 'content-type': 'text/html' },
       });
     for (const [p, dir] of Object.entries(maps))

@@ -10,7 +10,9 @@ import {
   COMPOSER_MEDIA_MAX_BYTES,
   composerMediaDbName,
   eraseComposerMedia,
+  loadCommentPicture,
   loadComposerMedia,
+  saveCommentPicture,
   saveComposerMedia,
 } from './composerMediaStore';
 
@@ -133,5 +135,43 @@ describe('composer media device copy', () => {
     });
     expect(await loadComposerMedia(fresh)).toBeNull();
     open.mockRestore();
+  });
+});
+
+describe('comment picture device copy', () => {
+  it('brings back the picture of one post with its size, and nothing for another post', async () => {
+    const dims = { width: 320, height: 200 };
+    expect(
+      await saveCommentPicture(user, 'post-1', { file: file('g.gif', 'GIF', 'image/gif'), dims })
+    ).toBe('saved');
+    const back = await loadCommentPicture(user, 'post-1');
+    expect(back && (await back.file.text())).toBe('GIF');
+    expect(back?.dims).toEqual(dims);
+    expect(await loadCommentPicture(user, 'post-2')).toBeUndefined();
+  });
+
+  it('keeps the composer media and the comment picture apart, and forgets on null', async () => {
+    await saveComposerMedia(user, [file('a.jpg')]);
+    await saveCommentPicture(user, 'post-1', { file: file('c.jpg') });
+    expect((await stored(user)).map((f) => f.name)).toEqual(['a.jpg']);
+    expect(await saveCommentPicture(user, 'post-1', null)).toBe('cleared');
+    expect(await loadCommentPicture(user, 'post-1')).toBeUndefined();
+    expect((await stored(user)).map((f) => f.name)).toEqual(['a.jpg']);
+  });
+
+  it('is erased at sign-out like the rest of the database', async () => {
+    await saveCommentPicture(user, 'post-1', { file: file('c.jpg') });
+    await eraseComposerMedia(user, 'test');
+    expect(await loadCommentPicture(user, 'post-1')).toBeUndefined();
+  });
+});
+
+describe('saves of one record', () => {
+  it('are applied in the order they were made, so a quick forget is not overtaken by a put', async () => {
+    const big = new File([new Uint8Array(2_000_000)], 'big.jpg', { type: 'image/jpeg' });
+    const first = saveCommentPicture(user, 'post-9', { file: big });
+    const second = saveCommentPicture(user, 'post-9', null);
+    await Promise.all([first, second]);
+    expect(await loadCommentPicture(user, 'post-9')).toBeUndefined();
   });
 });

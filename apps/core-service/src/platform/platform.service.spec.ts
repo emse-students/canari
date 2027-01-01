@@ -80,6 +80,14 @@ describe('PlatformService', () => {
       retentionLiveReplayDays: 3,
       retentionChatReelDays: 30,
       retentionIdleFileDays: 90,
+      retentionChannelMessageDays: 365,
+      retentionChannelTombstoneDays: 30,
+      retentionNotificationDays: 90,
+      retentionOpeningReminderDays: 30,
+      retentionHandledReportDays: 90,
+      retentionLiveCutDays: 90,
+      retentionBookingDays: 365,
+      retentionMediaTombstoneDays: 90,
       mediaMaxMb: 200,
     };
     expect(service.isAccessBlockedByMaintenance(config, false)).toBe(true);
@@ -100,6 +108,14 @@ describe('PlatformService', () => {
       retentionLiveReplayDays: 3,
       retentionChatReelDays: 30,
       retentionIdleFileDays: 90,
+      retentionChannelMessageDays: 365,
+      retentionChannelTombstoneDays: 30,
+      retentionNotificationDays: 90,
+      retentionOpeningReminderDays: 30,
+      retentionHandledReportDays: 90,
+      retentionLiveCutDays: 90,
+      retentionBookingDays: 365,
+      retentionMediaTombstoneDays: 90,
       mediaMaxMb: 200,
     };
     expect(service.isAccessBlockedByMaintenance(config, false)).toBe(false);
@@ -124,6 +140,14 @@ describe('PlatformService', () => {
       retentionLiveReplayDays: 3,
       retentionChatReelDays: 30,
       retentionIdleFileDays: 90,
+      retentionChannelMessageDays: 365,
+      retentionChannelTombstoneDays: 30,
+      retentionNotificationDays: 90,
+      retentionOpeningReminderDays: 30,
+      retentionHandledReportDays: 90,
+      retentionLiveCutDays: 90,
+      retentionBookingDays: 365,
+      retentionMediaTombstoneDays: 90,
       mediaMaxMb: 200,
     });
 
@@ -195,6 +219,14 @@ describe('PlatformService', () => {
       retentionLiveReplayDays: 3,
       retentionChatReelDays: 30,
       retentionIdleFileDays: 90,
+      retentionChannelMessageDays: 365,
+      retentionChannelTombstoneDays: 30,
+      retentionNotificationDays: 90,
+      retentionOpeningReminderDays: 30,
+      retentionHandledReportDays: 90,
+      retentionLiveCutDays: 90,
+      retentionBookingDays: 365,
+      retentionMediaTombstoneDays: 90,
       mediaMaxMb: 200,
     };
     repo.findOne.mockResolvedValue(existing);
@@ -267,6 +299,14 @@ describe('PlatformService', () => {
         retentionLiveReplayDays: 3,
         retentionChatReelDays: 30,
         retentionIdleFileDays: 90,
+        retentionChannelMessageDays: 365,
+        retentionChannelTombstoneDays: 30,
+        retentionNotificationDays: 90,
+        retentionOpeningReminderDays: 30,
+        retentionHandledReportDays: 90,
+        retentionLiveCutDays: 90,
+        retentionBookingDays: 365,
+        retentionMediaTombstoneDays: 90,
         mediaMaxMb: 200,
       };
       repo.findOne.mockResolvedValue(existing);
@@ -347,6 +387,14 @@ describe('PlatformService', () => {
         retentionLiveReplayDays: 3,
         retentionChatReelDays: 30,
         retentionIdleFileDays: 90,
+        retentionChannelMessageDays: 365,
+        retentionChannelTombstoneDays: 30,
+        retentionNotificationDays: 90,
+        retentionOpeningReminderDays: 30,
+        retentionHandledReportDays: 90,
+        retentionLiveCutDays: 90,
+        retentionBookingDays: 365,
+        retentionMediaTombstoneDays: 90,
         mediaMaxMb: 200,
       };
       repo.findOne.mockResolvedValue(existing);
@@ -412,6 +460,14 @@ describe('PlatformService', () => {
       retentionLiveReplayDays: 3,
       retentionChatReelDays: 30,
       retentionIdleFileDays: 90,
+      retentionChannelMessageDays: 365,
+      retentionChannelTombstoneDays: 30,
+      retentionNotificationDays: 90,
+      retentionOpeningReminderDays: 30,
+      retentionHandledReportDays: 90,
+      retentionLiveCutDays: 90,
+      retentionBookingDays: 365,
+      retentionMediaTombstoneDays: 90,
       mediaMaxMb: 200,
     };
     repo.findOne.mockResolvedValue(existing);
@@ -441,6 +497,14 @@ describe('PlatformService', () => {
       retentionLiveReplayDays: 3,
       retentionChatReelDays: 30,
       retentionIdleFileDays: 90,
+      retentionChannelMessageDays: 365,
+      retentionChannelTombstoneDays: 30,
+      retentionNotificationDays: 90,
+      retentionOpeningReminderDays: 30,
+      retentionHandledReportDays: 90,
+      retentionLiveCutDays: 90,
+      retentionBookingDays: 365,
+      retentionMediaTombstoneDays: 90,
       mediaMaxMb: 200,
     };
     repo.findOne.mockResolvedValue(existing);
@@ -563,7 +627,7 @@ describe('PlatformService', () => {
     const held = jest.mocked(readMediaRetentionHeld);
     const behind = {
       kind: 'held',
-      held: { chatReelDays: 30, idleFileDays: 90 },
+      held: { chatReelDays: 30, idleFileDays: 90, mediaTombstoneDays: 90 },
       readAt: '2026-11-14T12:00:00.000Z',
     } as const;
     held.mockResolvedValueOnce(behind).mockResolvedValueOnce(behind);
@@ -572,8 +636,8 @@ describe('PlatformService', () => {
     await expect(service.retentionApplied()).resolves.toMatchObject({
       state: 'behind',
       refusal: null,
-      configured: { chatReelDays: 7, idleFileDays: 90 },
-      media: { chatReelDays: 30, idleFileDays: 90 },
+      configured: { chatReelDays: 7, idleFileDays: 90, mediaTombstoneDays: 90 },
+      media: { chatReelDays: 30, idleFileDays: 90, mediaTombstoneDays: 90 },
     });
     // A second page view in the same state logs nothing more: one WARN per CHANGE.
     await service.retentionApplied();
@@ -585,7 +649,7 @@ describe('PlatformService', () => {
     notify.mockClear();
     held.mockResolvedValueOnce({
       kind: 'held',
-      held: { chatReelDays: 7, idleFileDays: 90 },
+      held: { chatReelDays: 7, idleFileDays: 90, mediaTombstoneDays: 90 },
       readAt: '2026-11-14T12:05:00.000Z',
     });
     await expect(service.resendRetentionNotice(ADMIN)).resolves.toMatchObject({
@@ -619,6 +683,14 @@ describe('PlatformService', () => {
       retentionLiveReplayDays: 3,
       retentionChatReelDays: 14,
       retentionIdleFileDays: 90,
+      retentionChannelMessageDays: 365,
+      retentionChannelTombstoneDays: 30,
+      retentionNotificationDays: 90,
+      retentionOpeningReminderDays: 30,
+      retentionHandledReportDays: 90,
+      retentionLiveCutDays: 90,
+      retentionBookingDays: 365,
+      retentionMediaTombstoneDays: 90,
       mediaMaxMb: 200,
     });
   });

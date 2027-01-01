@@ -85,19 +85,10 @@ describe('parseServerVersionInfo', () => {
       callRelay: 'none',
       livesMode: 'off',
       mailMode: 'off',
-      presencePost: false,
       publishQueue: false,
       queuedWrites: false,
       retention: null,
     });
-  });
-
-  it('reads the presence POST capability, and an absent or non-true field as none', () => {
-    expect(parseServerVersionInfo({ version: '1.2.3', presencePost: true })?.presencePost).toBe(
-      true
-    );
-    expect(parseServerVersionInfo({ version: '1.2.3' })?.presencePost).toBe(false);
-    expect(parseServerVersionInfo({ version: '1.2.3', presencePost: 1 })?.presencePost).toBe(false);
   });
 
   it('reads the publish queue capability, absent or non-true as none, and stores it round-trip', () => {
@@ -111,17 +102,24 @@ describe('parseServerVersionInfo', () => {
   });
 
   it('reads the retention durations in force, absent as null, and stores them round-trip', () => {
-    const retention = { reelDays: 180, liveReplayDays: 5, chatReelDays: 14, idleFileDays: 60 };
+    const retention = {
+      reelDays: 180,
+      liveReplayDays: 5,
+      chatReelDays: 14,
+      idleFileDays: 60,
+      channelMessageDays: 365,
+      channelTombstoneDays: 30,
+      notificationDays: 90,
+      openingReminderDays: 30,
+      handledReportDays: 90,
+      liveCutDays: 90,
+      bookingDays: 365,
+      mediaTombstoneDays: 90,
+    };
     const info = parseServerVersionInfo({ version: '1.6.13', retention });
     expect(info?.retention).toEqual(retention);
     expect(parseServerVersionInfo(serverVersionInfoToWire(info!))?.retention).toEqual(retention);
     expect(parseServerVersionInfo({ version: '1.6.12' })?.retention).toBeNull();
-  });
-
-  it('stores the presence POST capability in the shape it is read back with', () => {
-    const info = parseServerVersionInfo({ version: '1.2.3', presencePost: true });
-    expect(info).not.toBeNull();
-    expect(parseServerVersionInfo(serverVersionInfoToWire(info!))?.presencePost).toBe(true);
   });
 
   it.each(['off', 'audio', 'audio_video'] as const)('reads the calls kill switch %s', (mode) => {
@@ -217,7 +215,6 @@ describe('buildAppVersionCheckResult', () => {
       callRelay: 'none',
       livesMode: 'on',
       mailMode: 'off',
-      presencePost: false,
       publishQueue: false,
       queuedWrites: false,
       retention: null,
@@ -239,7 +236,6 @@ describe('buildAppVersionCheckResult', () => {
       callRelay: 'none',
       livesMode: 'off',
       mailMode: 'off',
-      presencePost: false,
       publishQueue: false,
       queuedWrites: false,
       retention: null,
@@ -253,10 +249,6 @@ describe('buildAppVersionCheckResult', () => {
 
   it('knows lives as closed before any server has answered', () => {
     expect(buildAppVersionCheckResult(null).livesMode).toBe('off');
-  });
-
-  it('claims no presence POST before any server has answered', () => {
-    expect(buildAppVersionCheckResult(null).presencePost).toBe(false);
   });
 });
 
@@ -312,7 +304,6 @@ describe('fetchServerAppVersionReliable', () => {
       callRelay: 'none',
       livesMode: 'off',
       mailMode: 'off',
-      presencePost: false,
       publishQueue: false,
       queuedWrites: false,
       retention: null,

@@ -18,6 +18,8 @@ import {
 // row with no Graine session answers no device's `liveGraineSessions` question, so in each case the
 // excluded rows are exactly the ones the query can never want.
 @Index('IDX_channel_messages_retention', ['createdAt'], { where: 'pinned = false' })
+// The sweep deletes by "expiresAt" (migration 262), unpinned rows only.
+@Index('IDX_channel_messages_expires_at', ['expiresAt'], { where: 'pinned = false' })
 @Index('IDX_channel_messages_sender_session', ['senderSessionId'], {
   where: '"senderSessionId" IS NOT NULL',
 })
@@ -143,4 +145,13 @@ export class ChannelMessage {
 
   @UpdateDateColumn()
   updatedAt: Date;
+
+  /**
+   * When the sweep deletes this row (migration 262): STAMPED BY A DATABASE TRIGGER at the insert from
+   * the admin's retention setting, so a changed duration moves no stored row. Never written by the app
+   * (`insert: false`), and nullable here only so a `synchronize`d dev schema, which has no trigger,
+   * still accepts a row; the migrations make it NOT NULL (263).
+   */
+  @Column({ type: 'timestamptz', nullable: true, insert: false, update: false })
+  expiresAt: Date | null;
 }

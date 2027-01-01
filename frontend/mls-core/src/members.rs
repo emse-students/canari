@@ -2,6 +2,7 @@ use openmls::messages::group_info::GroupInfo;
 use openmls::prelude::*;
 use tls_codec::{Deserialize as TlsDeserialize, Serialize as TlsSerialize};
 
+use crate::conversation_kind::{capabilities_list_kind, marker_bytes};
 use crate::device_trust::{
     DeviceTrust, LeafTrust, canonical_identity, canonical_user_id, canonical_user_of,
     identity_names, is_well_formed_identity, key_fingerprint, leaf_keys,
@@ -579,7 +580,16 @@ impl MlsManager {
             log::warn!(
                 "clear_pending_commit_for: {group_id} was an external join not merged - the group is forgotten, its tree never pinned"
             );
+            // The forget marks a held group's first join UNKNOWN; a join never entered has none to keep.
+            let had_record = self.joined_epochs.contains_key(group_id);
+            let had_key = self.forgotten_group_min_epochs.contains_key(group_id);
             self.forget_group(group_id, 0);
+            if !had_record {
+                self.joined_epochs.remove(group_id);
+            }
+            if !had_key {
+                self.forgotten_group_min_epochs.remove(group_id);
+            }
             return Ok(());
         }
         let group = self
@@ -764,13 +774,34 @@ impl MlsManager {
             let identity = credential_identity(kp.leaf_node().credential())
                 .ok()
                 .and_then(|id| canonical_identity(&id));
-            if let Some(identity) = &identity {
-                if known_identities.contains(identity) {
-                    log::warn!("Skipping KeyPackage already a member of the group");
-                    any_already_member = true;
-                    continue;
-                }
-                known_identities.insert(identity.clone());
+            // ALREADY SEATED COMES FIRST: a device in the tree (or earlier in this batch) must still
+            // close its invitation through `AlreadyMember`, whatever its package lists.
+            if let Some(identity) = &identity
+                && known_identities.contains(identity)
+            {
+                log::warn!("Skipping KeyPackage already a member of the group");
+                any_already_member = true;
+                continue;
+            }
+
+            // A MARKED GROUP ADMITS ONLY A LEAF THAT LISTS THE MARKER'S TYPE: openmls would refuse the
+            // whole Add with an untyped error, so the package is skipped here with its own reason and
+            // the remaining devices are still added. Judged on the signed context (absent = a legacy
+            // group, which takes any package).
+            if marker_bytes(group.extensions()).is_some()
+                && !capabilities_list_kind(kp.leaf_node().capabilities())
+            {
+                log::warn!(
+                    "Skipping KeyPackage at index {idx}: it does not list the conversation-kind type and the group is marked"
+                ); // log-safe: an index, never content
+                skipped.push(SkippedKeyPackage {
+                    index: idx as u32,
+                    reason: SkippedKeyPackageReason::LacksConversationKind,
+                });
+                continue;
+            }
+            if let Some(identity) = identity {
+                known_identities.insert(identity);
             }
 
             added_indices.push(idx as u32);

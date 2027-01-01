@@ -138,11 +138,9 @@ maybe('recurring calendar events against PostgreSQL', () => {
       none,
       none,
       ds.getRepository(Form),
-      none,
       redis,
       none,
       { createNotifications: async () => 0 } as never,
-      none,
       { enabled: () => false, tell: async () => 0 } as never
     );
     // The notices to validators are not under test here (and a spec with no validator would log the

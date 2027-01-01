@@ -7,7 +7,7 @@ both `on` in production (set 2026-12-14, never changed, four stables since), so 
 keypad and a native phone always defers its MLS checkpoint. Nothing reads or writes either column. They stay in the database
 and MAPPED in the entity as documented dead columns, because `v1.12.3` (the current `prod-released`) maps them and a drop
 would make it answer 500 on every `platform_config` statement (`migration-drop-column.test.mjs`). `GET /api/version` keeps
-publishing the two fields as the constant `on` ([legacy-compatibility](../legacy-compatibility.md#the-call-answer-and-checkpoint-skip-fields-of-apiversion-published-as-constants-2026-12-26)).
+publishing the two fields as the constant `on` ([legacy-compatibility](../legacy-compatibility.md#entries-1124-retires-the-floor-raise-of-both-estates-2026-12-29)).
 
 **Condition:** stage one (unmap both fields from the entity, as for `live_replays_mode`) ships in a stable first; the held
 approval line is merged BEFORE the release that carries the drop, which must not be the stable that unmaps. Left:
@@ -23,3 +23,8 @@ approval line is merged BEFORE the release that carries the drop, which must not
 3. COUNT BEFORE, read-only, on EACH estate: `SELECT checkpoint_skip_mode, call_answer_unlock_mode FROM platform_config WHERE id = 1;`
    must answer `on`, `on` (production read 2026-12-26).
 4. In the migration's pull request: the dev seed's two values and CHECK predicates, and this entry deleted.
+
+**Decided 2026-12-31 (taken by the lead during the owner's absence, reversible):** this drop and
+[the `group_calls_mode` drop](drop-group-calls-mode-column.md) stay TWO separate held migrations, not one: their
+unmapping stages ship in different stables, so one migration would wait on the later and widen the rollback floor of
+the earlier.

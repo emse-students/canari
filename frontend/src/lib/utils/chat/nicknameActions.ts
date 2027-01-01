@@ -13,6 +13,37 @@ import {
   restateMirroredScope,
 } from '$lib/utils/users/conversationNicknames.svelte';
 import { NICKNAME_TOO_LONG, normalizeNickname } from '$lib/utils/users/nicknameRules';
+import { sealNicknameState } from '$lib/utils/graine/stateGestures';
+import {
+  checkCarriedText,
+  holdOpenedNicknames,
+  openedNicknamesMark,
+  heldNicknameIdentity,
+  heldNicknameStatement,
+  heldOpenedNicknames,
+  heldUserOfMember,
+  mergeOpenedNickname,
+  noteNicknameIdentity,
+  noteNicknameStatement,
+  resolveNickname,
+  type CarriedTextCheck,
+  type OpenedNicknames,
+} from '$lib/utils/graine/openedNicknames';
+import { readOpenedNicknames } from '$lib/utils/graine/nicknameReader';
+import { authorizeOpenedNicknames, readCommunityRoster } from '$lib/utils/graine/nicknameAuthority';
+import {
+  heldCommunityRoster,
+  holdCommunityRoster,
+  type CommunityRoster,
+} from '$lib/utils/graine/communityRoster';
+import {
+  beginListRead,
+  eventCounterNow,
+  isCurrentListRead,
+  markNicknameEvent,
+  sayDivergenceOnce,
+  touchedSince,
+} from '$lib/utils/graine/nicknameListState';
 import { mayNameMember } from './nicknamePermission';
 
 /**
@@ -126,8 +157,10 @@ export async function saveNickname(
 
   try {
     const entry = await channelService.setCommunityNickname(place.workspaceId, target, nickname);
-    eventMarks.set(markKey(place.workspaceId, entry.userId), ++eventCounter);
+    markNicknameEvent(place.workspaceId, entry.userId);
     applyNickname(communityNicknameScope(place.workspaceId), entry.userId, entry);
+    // Beside the plaintext write, after it answered (off by default: the writer asks the server).
+    sealNicknameState(place.workspaceId, entry.memberId, entry.nickname, entry.rev);
     console.info(
       `[NICKNAME] ${target.slice(0, 8)} ${nickname === null ? 'cleared' : 'set'} in community ${place.workspaceId.slice(0, 8)}`
     );
@@ -149,12 +182,8 @@ export async function saveNickname(
 // this device held for them goes. But an event that arrived WHILE the list was in flight is newer
 // than the list, so what it touched is kept: each event bumps the member's mark, and a drop needs a
 // mark not newer than the list's start. Ordering by a counter, never by a clock.
-const eventMarks = new Map<string, number>();
-let eventCounter = 0;
-/** The latest list read started per community - see `loadCommunityNicknames`. */
-const listReads = new Map<string, number>();
-const markKey = (workspaceId: string, userId: string) =>
-  `${workspaceId}|${userId.trim().toLowerCase()}`;
+// The marks and the read sequences live in `nicknameListState.ts`, which a community leaving the
+// device ends (`forgetWorkspaceRepairState`).
 
 /**
  * Reads a community's list into its register: each entry applied by date, and every member the list
@@ -162,12 +191,18 @@ const markKey = (workspaceId: string, userId: string) =>
  * false when it could not be read; the register keeps what it held, and that is said here.
  */
 export async function loadCommunityNicknames(workspaceId: string): Promise<boolean> {
-  const startedAt = eventCounter;
+  const startedAt = eventCounterNow();
   // ONE SEQUENCE PER READ: two reads may overlap (a reconnect while the screen opens one), and the
   // answer of the older must never overwrite the newer's - it is dropped when a later read began.
-  const seq = (listReads.get(workspaceId) ?? 0) + 1;
-  listReads.set(workspaceId, seq);
+  const seq = beginListRead(workspaceId);
   let entries: Awaited<ReturnType<typeof channelService.listCommunityNicknames>>;
+  // The sealed records are read beside the list but NEVER gate it: the list is applied the moment it
+  // answers (with the records a previous read held), and the records re-resolve it on completion. A
+  // failure or a stall of theirs leaves the plaintext (said by the reader).
+  // The merge mark is taken BEFORE the records request starts: a one-member merge made after it
+  // (the signal path) is newer than this read's answer and must survive its hold.
+  const mergeMark = openedNicknamesMark();
+  const recordsRead = readOpenedNicknames(workspaceId);
   try {
     entries = await channelService.listCommunityNicknames(workspaceId);
   } catch (e) {
@@ -176,7 +211,7 @@ export async function loadCommunityNicknames(workspaceId: string): Promise<boole
     );
     return false;
   }
-  if (listReads.get(workspaceId) !== seq) {
+  if (!isCurrentListRead(workspaceId, seq)) {
     console.debug(
       `[NICKNAME] list of community ${workspaceId.slice(0, 8)} superseded by a later read - dropped`
     );
@@ -186,12 +221,12 @@ export async function loadCommunityNicknames(workspaceId: string): Promise<boole
   const named = new Set<string>();
   for (const entry of entries) {
     named.add(entry.userId.trim().toLowerCase());
-    applyNickname(scope, entry.userId, entry);
+    applyResolved(scope, workspaceId, entry, heldOpenedNicknames(workspaceId));
   }
   let dropped = 0;
   for (const held of nicknameEntries(scope)) {
     if (named.has(held.userId)) continue;
-    if ((eventMarks.get(markKey(workspaceId, held.userId)) ?? 0) > startedAt) continue;
+    if (touchedSince(workspaceId, held.userId, startedAt)) continue;
     if (dropNickname(scope, held.userId)) dropped++;
   }
   if (dropped > 0) {
@@ -201,6 +236,29 @@ export async function loadCommunityNicknames(workspaceId: string): Promise<boole
   }
   // The notifications' copy outlives this in-memory register across launches: it is restated whole,
   // so what the list no longer names leaves it too (`restateMirroredScope`).
+  restateMirroredScope(scope);
+  const read = await recordsRead;
+  if (!read || !isCurrentListRead(workspaceId, seq)) return true;
+  // WHO MAY HAVE WRITTEN IT (N4 preparation): only records whose minter was the member resetting or a
+  // current moderator are applied; the others leave the plaintext naming the member.
+  // The roster is READ here but HELD only once this read is still current (below): a community that
+  // left the device while the read was in flight must not get its roster back.
+  let fetchedRoster: CommunityRoster | null = null;
+  const opened = await authorizeOpenedNicknames(workspaceId, read, entries, async () => {
+    fetchedRoster = await readCommunityRoster(workspaceId);
+    return fetchedRoster;
+  });
+  // THE SAME SEQUENCE GUARDS THE HOLD: an older overlapping read must never overwrite the snapshot a
+  // newer one holds (it would hand the event path records older than the register).
+  if (!isCurrentListRead(workspaceId, seq)) {
+    console.debug(
+      `[NICKNAME] community ${workspaceId.slice(0, 8)}: the read is no longer current (a later read, or the community left), nothing is held`
+    );
+    return true;
+  }
+  if (fetchedRoster) holdCommunityRoster(workspaceId, fetchedRoster);
+  const held = holdOpenedNicknames(workspaceId, opened, mergeMark);
+  for (const entry of entries) applyResolved(scope, workspaceId, entry, held);
   restateMirroredScope(scope);
   return true;
 }
@@ -214,10 +272,206 @@ export function applyCommunityNicknameEvent(workspaceId: string, raw: unknown): 
     );
     return;
   }
-  eventMarks.set(markKey(workspaceId, entry.userId), ++eventCounter);
-  applyNickname(
+  markNicknameEvent(workspaceId, entry.userId);
+  applyResolved(
     communityNicknameScope(workspaceId),
-    entry.userId,
-    entry as Parameters<typeof applyNickname>[2]
+    workspaceId,
+    entry as Parameters<typeof applyResolved>[2],
+    heldOpenedNicknames(workspaceId)
   );
+}
+
+/**
+ * Applies one server statement (a list entry or the entry of a `workspace.updated` event) through the
+ * sealed-nickname rule ({@link resolveNickname}): the opened record names the member where its
+ * `basedOnPlainRev` is at or above the entry's revision, the plaintext otherwise. The plaintext is
+ * still written and still the fallback; only WHICH text a reader shows moves to the device (N3).
+ */
+function applyResolved(
+  scope: string,
+  workspaceId: string,
+  entry: Parameters<typeof applyNickname>[2] & {
+    userId: string;
+    rev?: number;
+    memberId?: string;
+  },
+  opened: OpenedNicknames | undefined
+): void {
+  if (entry.memberId && typeof entry.rev === 'number') {
+    noteNicknameIdentity(workspaceId, entry.userId, { memberId: entry.memberId, rev: entry.rev });
+  }
+  // Kept whole, so a one-member re-resolve (the record-written signal) judges the same statement.
+  noteNicknameStatement(workspaceId, entry as Parameters<typeof noteNicknameStatement>[1]);
+  const verdict = resolveNickname(
+    { nickname: entry.nickname, rev: entry.rev, memberId: entry.memberId },
+    opened
+  );
+  if (verdict.source === 'plaintext') {
+    applyNickname(scope, entry.userId, entry);
+    return;
+  }
+  if (verdict.diverges) {
+    const key = `${entry.memberId}|${entry.rev}`;
+    if (sayDivergenceOnce(workspaceId, key)) {
+      console.warn(
+        `[NICKNAME] member ${String(entry.memberId).slice(0, 8)}: the sealed record at revision ${entry.rev} says something other than the plaintext of that revision - the record is shown`
+      );
+    }
+    // The register keeps ONE text per version and ranks a tie by the text itself, so a record that
+    // differs from a plaintext this device already held at the same date would lose to it on one
+    // device and win on another. The held text of that same version is released first.
+    const held = nicknameEntry(scope, entry.userId);
+    if (held && held.at === entry.at && held.setBy === entry.setBy) {
+      dropNickname(scope, entry.userId);
+    }
+  }
+  applyNickname(scope, entry.userId, { ...entry, nickname: verdict.nickname });
+}
+
+/**
+ * What a moderator's device concludes of a reported nickname's text, or null when there is nothing
+ * to check: only a text the REPORTER carried (`textSource` `reporter`, the server could not check it)
+ * is compared with the record this device opened for the member (N3). A text the server held itself
+ * needs no comparison.
+ */
+export function checkReportedNickname(
+  workspaceId: string,
+  item: { userId: string; nickname: string | null; textSource?: 'server' | 'reporter' | null }
+): CarriedTextCheck | null {
+  if (item.textSource !== 'reporter' || item.nickname === null) return null;
+  const identity = heldNicknameIdentity(workspaceId, item.userId);
+  const check = checkCarriedText(
+    item.nickname,
+    { nickname: item.nickname, rev: identity?.rev, memberId: identity?.memberId },
+    heldOpenedNicknames(workspaceId)
+  );
+  console.info(
+    `[NICKNAME] report of ${item.userId.slice(0, 8)}: the carried text is ${check.verdict}${check.verdict === 'unchecked' ? ` (${check.why})` : ''}`
+  );
+  return check;
+}
+
+/** Per community: a nickname re-read in flight, and whether one more is owed (see below). */
+const nicknameRefreshRuns = new Map<string, { queued: boolean }>();
+
+/**
+ * Re-reads a community's nicknames, and with them its sealed records, when the server SIGNALLED a
+ * nickname record was written (`workspace.state.written`, `kind: 'nickname'`, N4 preparation): a
+ * nickname is sealed after its plaintext write answered, so nothing else tells this device a record
+ * now exists. COALESCED like the names' re-read: one read in flight per community and at most one
+ * queued, so a burst of writes costs two reads, not one each. Never throws; not awaited by callers.
+ */
+export async function refreshCommunityNicknames(workspaceId: string, why: string): Promise<void> {
+  const running = nicknameRefreshRuns.get(workspaceId);
+  if (running) {
+    running.queued = true;
+    console.debug(
+      `[NICKNAME] ${why}: a re-read of community ${workspaceId.slice(0, 8)} is running, one more is queued`
+    );
+    return;
+  }
+  const run = { queued: false };
+  nicknameRefreshRuns.set(workspaceId, run);
+  try {
+    do {
+      run.queued = false;
+      console.info(
+        `[NICKNAME] ${why}: re-reading the nicknames of community ${workspaceId.slice(0, 8)}`
+      );
+      await loadCommunityNicknames(workspaceId);
+    } while (run.queued);
+  } catch (e) {
+    console.warn(`[NICKNAME] re-read of community ${workspaceId.slice(0, 8)} failed: ${String(e)}`);
+  } finally {
+    nicknameRefreshRuns.delete(workspaceId);
+  }
+}
+
+/** Per community and member: a one-record re-read in flight, and whether one more is owed. */
+const memberRefreshRuns = new Map<string, { queued: boolean }>();
+
+/**
+ * The record-written signal names ONE member: reads that member's record only (`?memberId=`), judges
+ * its writer against the HELD roster (no fetch). A verdict that roster cannot make FINAL (unknown
+ * roster, a writer it does not list, or one it lists without a grant: all possibly stale) merges
+ * NOTHING and takes ONE coalesced list-level read, the only path that fetches a roster and judges
+ * for good. Otherwise it merges it into the held snapshot and re-resolves that member's
+ * register entry from the last plaintext statement. Cost of a write to each peer: one request of
+ * one row, one signature check, no roster fetch, no list read. A member this device has no
+ * identity or statement for (their first nickname, announced before the plaintext event arrived)
+ * takes ONE coalesced list-level read instead, which learns them. Coalesced per member. Never throws.
+ */
+export async function refreshMemberNickname(
+  workspaceId: string,
+  memberId: string,
+  why: string
+): Promise<void> {
+  const key = `${workspaceId.toLowerCase()}|${memberId.toLowerCase()}`;
+  const running = memberRefreshRuns.get(key);
+  if (running) {
+    running.queued = true;
+    console.debug(
+      `[NICKNAME] ${why}: a re-read of member ${memberId.slice(0, 8)} is running, one more is queued`
+    );
+    return;
+  }
+  const run = { queued: false };
+  memberRefreshRuns.set(key, run);
+  try {
+    do {
+      run.queued = false;
+      await refreshMemberOnce(workspaceId, memberId, why);
+    } while (run.queued);
+  } catch (e) {
+    console.warn(`[NICKNAME] re-read of member ${memberId.slice(0, 8)} failed: ${String(e)}`);
+  } finally {
+    memberRefreshRuns.delete(key);
+  }
+}
+
+async function refreshMemberOnce(
+  workspaceId: string,
+  memberId: string,
+  why: string
+): Promise<void> {
+  const userId = heldUserOfMember(workspaceId, memberId);
+  const statement = userId ? heldNicknameStatement(workspaceId, userId) : undefined;
+  if (!userId || !statement) {
+    console.info(
+      `[NICKNAME] ${why}: member ${memberId.slice(0, 8)} is not known here yet, the list is read instead`
+    );
+    await refreshCommunityNicknames(workspaceId, why);
+    return;
+  }
+  console.info(`[NICKNAME] ${why}: re-reading the record of member ${memberId.slice(0, 8)}`);
+  const read = await readOpenedNicknames(workspaceId, undefined, memberId);
+  if (!read) return; // said by the reader: the held snapshot and the plaintext stay
+  let stale = false;
+  const authorized = await authorizeOpenedNicknames(
+    workspaceId,
+    read,
+    [{ userId, memberId }],
+    async () => heldCommunityRoster(workspaceId),
+    {
+      held: true,
+      onStale: () => {
+        stale = true;
+      },
+    }
+  );
+  if (stale) {
+    // NO VERDICT against a HELD roster is final: no roster held yet, a writer it does not list, or one
+    // it lists without a grant, each may be stale. ONE coalesced list-level read fetches a fresh
+    // roster and judges every record again, and nothing is merged meanwhile.
+    console.info(
+      `[NICKNAME] ${why}: the record of member ${memberId.slice(0, 8)} cannot be approved by the roster held (none, or its writer not a moderator in it), the list is read for a fresh one`
+    );
+    await refreshCommunityNicknames(workspaceId, why);
+    return;
+  }
+  const record = authorized.get(memberId.toLowerCase()) ?? null;
+  const opened = mergeOpenedNickname(workspaceId, memberId, record);
+  const scope = communityNicknameScope(workspaceId);
+  applyResolved(scope, workspaceId, statement as Parameters<typeof applyResolved>[2], opened);
+  restateMirroredScope(scope);
 }

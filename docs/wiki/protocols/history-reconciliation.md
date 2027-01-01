@@ -2863,7 +2863,7 @@ With the product owner, 2026-08-12. Each replaced an alternative rejected for th
 | Announcing a drain (2026-08-13) | **Raised from the decrypted buffer, at 5 real messages** | `pendingCount` at drain start: it counts ciphertexts, and nothing can classify a frame before decrypting it - so a reconnect carrying nine probes and no messages announced a synchronisation for four seconds |
 | Holding the socket through a short background | **Rejected** | The app would ACK over the WebSocket while backgrounded, cancelling the deferred FCM fallback, and nothing establishes the web `Notification` is delivered from a backgrounded WebView |
 | **When a connection sweeps every group (2026-08-13, REVERSES "asking on every connection")** | **Only when the server could have dropped something**: no record of an earlier connection (new or restored store), or an absence at least as long as the server's 90-day retention. Otherwise no sweep at all - `connectionSweepDecision` | Unconditional, which is what shipped: cheap in frames and still wrong. Nine groups meant nine probes and their answers on a server carrying no other traffic, and the receiving side counts frames BEFORE decrypting them, so its own housekeeping read as an arriving backlog - a banner and a locked composer for two people talking. The three gaps were re-enumerated and only one needs a peer asked: a frame that could not be applied already triggers its own group (`handleUnreadableFrame`, `sawUnreadableFrame`) and is deliberately left unacked; a frame that never arrived is still in the server's queue and is redelivered; only a frame the server no longer holds needs a sweep, and nothing local witnesses that. **This is a heal, so it runs on evidence** |
-| **An ask that cannot be attempted (2026-08-13)** | **Deferred with its blocker, never dropped** - one map keyed by group, holding `no-peer-online` or `no-probe-sender`, discharged by whichever edge lifts it (a peer returning, or the session installing its sender). One retry pass covers both: `retryDeferredReconciliations`. **A group waiting for a peer waits on its OWN tree** (`waitForAMember`, one wait per group, armed by the session's `setPeerWaitArmer`, 2026-11-28): the users of the group's tree through `whenAnyComesOnline` (as `graine/repair.ts` parks a seed ask), and this account's other devices on it through their live frames (`noteOwnDeviceLive`), which presence cannot report. Membership is what the device holds (`getLocalGroups`); a tree read that fails leaves the group deferred. The session's presence edge used to retry every waiting group for whoever it watched: 57 edges, 114 `no member online`, no probe sent (owner web log `1.8.3`) | Dropping it with a log line, which is what shipped for `no-probe-sender`. **This is the fault that kept a production DM permanently broken** - see [A group that could not heal](#a-group-that-could-not-heal). Routing each reason to its own edge was also rejected: a group deferred under one reason and discharged only by the other's edge is exactly how this gap stayed open |
+| **An ask that cannot be attempted (2026-08-13)** | **Deferred with its blocker, never dropped** - one map keyed by group, holding `no-peer-online` or `no-probe-sender`, discharged by whichever edge lifts it (a peer returning, or the session installing its sender). **A group parked as `no-probe-sender` counts as raised (2026-12-30):** `isReconcileRaised` is true, further lost frames are absorbed and counted, and `retryDeferredReconciliations` says the total once (a 10161 frame drain re-ran the proof walk for every frame, two lines each). One retry pass covers both: `retryDeferredReconciliations`. **A group waiting for a peer waits on its OWN tree** (`waitForAMember`, one wait per group, armed by the session's `setPeerWaitArmer`, 2026-11-28): the users of the group's tree through `whenAnyComesOnline` (as `graine/repair.ts` parks a seed ask), and this account's other devices on it through their live frames (`noteOwnDeviceLive`), which presence cannot report. Membership is what the device holds (`getLocalGroups`); a tree read that fails leaves the group deferred. The session's presence edge used to retry every waiting group for whoever it watched: 57 edges, 114 `no member online`, no probe sent (owner web log `1.8.3`) | Dropping it with a log line, which is what shipped for `no-probe-sender`. **This is the fault that kept a production DM permanently broken** - see [A group that could not heal](#a-group-that-could-not-heal). Routing each reason to its own edge was also rejected: a group deferred under one reason and discharged only by the other's edge is exactly how this gap stayed open |
 
 ---
 
@@ -3594,3 +3594,71 @@ deleted because each records why an alternative was rejected, which is the part 
   later entry cancels - two mechanisms, both permanent, for a window that closes on its own.
   Re-open it only if the log's retention is ever extended far enough for "until eviction" to stop
   being an answer.
+
+## A `Keys differ` line now carries the inputs of both keys (2026-12-29)
+
+Owner web log `1.8.3`: `Keys differ` 96 times, 62 of them ending in `(identical stores)`. The reading of
+the code: the state key folds in the MUTATION state of each message (deleted, edit time, reactions), the
+digest diff compares ids (and prefixes of them), so two stores that differ only by a mutation read as
+different to the key and identical to the diff, and the mutation is never repaired by that exchange.
+This is a hypothesis, not a finding.
+
+Built: `summarizeStateKeyInputs` (`historyStateKey.ts`) counts what a key was folded from (messages,
+deleted, edited, reacted, standing and removed reactions, unentitled windows; counts only, never an id or
+a text), cached beside the key and returned WITH it (`cachedHistoryStateKeyWithInputs`), over the one selection the key itself folds (so counts and key cannot drift). The responder's `Keys differ` line states both keys and its own inputs;
+the asker's `[HISTORY_STATE] Sent` line states its own. Putting the two lines side by side names the
+differing input.
+
+**Not built, and why:** making the key a function of what the diff compares would stop repairing
+deletions and edits that ids alone do not show (the key was widened on purpose, see its doc comment).
+The choice is between carrying the mutation state in the digest diff (repairs them, costs a protocol
+change) and narrowing the key (silently loses them). Recommended: the diff, once a dev log shows which
+count differs. Check: the `Keys differ` line of an idle account is followed by an identical-stores result
+only when the two input lists are equal.
+
+## Settings links to the encryption guide (2026-12-29)
+
+Settings > About carries "Comprendre le chiffrement" (`/settings/chiffrement`), which renders
+`docs/user-guide/chiffrement-et-historique.md` the way the charter and "Ce que voit le serveur" are
+rendered: imported raw, French only (a translation would be a second text to keep in step), only the
+label and title through Paraglide. The guide still says nothing of history seals (owner, 2026-11-19).
+
+## A device-local row is never described, pulled or relayed (2026-12-31)
+
+Charter principle 1 (your messages are yours): a row only THIS device may hold must not enter another
+member's timeline. Four writers produce such rows as `system` notices - the outbox's send-failure and
+edge-blocked lines (`outbox.ts`), the removal notice (`removalNotice.ts`), the device-notice contact line
+(`writeContactLines`). Before, they entered the digest, the diff pushed them to every peer lacking them,
+and they landed unverified in other members' timelines.
+
+The rule is a PROPERTY of the row, carried at the write and not guessed from the sender (shared notices -
+member added, rename - are `system` rows a new device legitimately restores):
+`AddMessageToChatOptions.deviceLocal` becomes `StoredMessage.deviceLocal`, sealed in the row payload
+(`messagePayload.ts`). `readHistoryMessages` drops such rows, and it is the funnel the digest, the state
+key, the diff and every bundle read through, so one filter covers all four (`withoutDeviceLocal`). Rows
+written before the property existed carry no flag and keep their old behaviour until rewritten.
+**Convergence with a peer that holds the same id unflagged** (an old build, or a copy written before the
+property; the device-added and removal ids are deterministic): this device never describes the id, the peer
+always does, so every exchange would ask for a row already held. When a bundle relays an id this device
+holds flagged, the flag is cleared on the held copy (`adoptSharedDeviceLocalRows`, `deviceLocalAdopt.ts`):
+the peer already holds it, nothing leaks, and the next digest agrees in one exchange whatever the peer's
+build. The uninvited-entry line is flagged too (each device derives it from the commit it observed).
+Tests: `groupActions.deviceLocal.test.ts` (funnel, entries, state key, payload round trip),
+`deviceLocalAdopt.test.ts` (two-device convergence) and the
+writer assertions in `outbox.test.ts`, `removalNotice.test.ts`, `deviceNotices.svelte.test.ts`.
+
+## A frame sealed before this device joined is INFO, not a loss (2026-12-31)
+
+Under "a new member receives nothing from before their arrival" a past-epoch application frame older
+than the epoch this device first joined at was never ours to read, so `mls-core` (`messaging.rs`) logs it
+once per group at INFO with its reason instead of WARN "unreadable for good". The join epoch is read
+from the group state, never guessed: `PersistedState::joined_epochs` (`state.rs`) records the epoch at
+the FIRST join: a creator records epoch 0, a Welcome its own epoch, an external commit the epoch its
+accepted commit created (recorded at the merge, so a server-refused join leaves nothing). A heal re-joins
+and keeps the first record (a frame the device was once entitled to stays a loss); only an explicit end of
+the conversation (`release_held_kind`) drops it. A group already held with no entry (held before the field,
+or an older build dropped it), and every group awaiting a heal, is marked UNKNOWN (`JOIN_EPOCH_UNKNOWN`)
+at load and at forget, so a heal can never write its own epoch as the "first" join: unknown is never
+"provably before" and keeps logging WARN. Later predates-join frames of a group log at DEBUG. The error
+returned to the caller is unchanged (the loss verdict and recovery ladder do not move), no key material
+is touched. Native and WASM share the crate; test `frame_before_join.rs`.

@@ -1,6 +1,6 @@
 ## Admin platform hub: one reading and one switch still waiting (owner, 2026-12-23)
 
-target: 1.12.5
+target: 1.12.6
 
 The hub, its sub-pages, the credentials row and the removal of every switch that qualified are built and
 shipped ([admin-platform-redesign](../frontend/admin-platform-redesign.md), [decision](../decisions/2026-12-23/admin-platform-redesign.md);

@@ -621,14 +621,14 @@ async fn serve_shared(relay: Option<Arc<MailRelay>>) -> impl Fn(&str) -> String 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-    move |user: &str| format!("ws://{addr}/api/mail/relay?token={}", token_of(user))
+    move |user: &str| format!("ws://{addr}/api/mail/relay?ct={}", token_of(user))
 }
 
 type Client =
     tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
 
 async fn open(url: &str) -> Result<Client, StatusCode> {
-    match tokio_tungstenite::connect_async(url).await {
+    match crate::socket_ticket::connect_with_cookie(url).await {
         Ok((socket, _)) => Ok(socket),
         Err(WsError::Http(answer)) => Err(answer.status()),
         Err(other) => panic!("neither a socket nor an HTTP answer: {other:?}"),
@@ -760,8 +760,7 @@ async fn no_token_or_a_foreign_origin_opens_nothing() {
     let bare = bare.split('?').next().unwrap().to_string();
     assert_eq!(open(&bare).await.err(), Some(StatusCode::UNAUTHORIZED));
 
-    use tokio_tungstenite::tungstenite::client::IntoClientRequest;
-    let mut request = url("student").into_client_request().unwrap();
+    let mut request = crate::socket_ticket::cookie_request(&url("student"));
     request
         .headers_mut()
         .insert("origin", "https://other.example".parse().unwrap());
@@ -769,6 +768,35 @@ async fn no_token_or_a_foreign_origin_opens_nothing() {
         Err(WsError::Http(answer)) => assert_eq!(answer.status(), StatusCode::FORBIDDEN),
         other => panic!("expected a 403, got {:?}", other.map(|_| ())),
     }
+}
+
+/// THE `?token=` REFUSAL (2026-12-31): an account access token in the relay's query is a 401 (said by one
+/// WARN that never holds the token), while the same token in the cookie opens. Fails if the query arm of
+/// the chooser comes back.
+#[tokio::test]
+async fn an_account_token_in_the_query_opens_nothing_while_the_cookie_does() {
+    let (_logs, captured) = crate::socket_ticket::capture_logs();
+    let core = fake_core(&[("student", Some("student"))]).await;
+    let url = serve(Some(relay_to(&echo_upstream().await, core))).await;
+    let query_url = url("student").replace("?ct=", "?token=");
+    match tokio_tungstenite::connect_async(query_url.clone()).await {
+        Err(WsError::Http(answer)) => assert_eq!(answer.status(), StatusCode::UNAUTHORIZED),
+        other => panic!("a ?token= must be a 401, got {:?}", other.map(|_| ())),
+    }
+    let said = String::from_utf8(captured.lock().unwrap().clone()).unwrap();
+    assert!(
+        said.contains("the ?token= query credential is no longer accepted"),
+        "no refusal line: {said}"
+    );
+    let value = query_url
+        .split("token=")
+        .nth(1)
+        .unwrap()
+        .split('&')
+        .next()
+        .unwrap();
+    assert!(!said.contains(value));
+    assert!(open(&url("student")).await.is_ok());
 }
 
 /// Whether a socket at `url` is admitted: a byte sent comes back from the echo upstream.
@@ -1049,7 +1077,7 @@ async fn serve_state(relay: MailRelay) -> (Arc<AppState>, impl Fn(&str) -> Strin
     let addr = listener.local_addr().unwrap();
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
     (state, move |user: &str| {
-        format!("ws://{addr}/api/mail/relay?token={}", token_of(user))
+        format!("ws://{addr}/api/mail/relay?ct={}", token_of(user))
     })
 }
 

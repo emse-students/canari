@@ -29,7 +29,9 @@ import {
   CANAQUIZ_COUNTDOWN_MS,
   CANAQUIZ_DEFAULT_GAME_MODE,
   CANAQUIZ_DEFAULT_PSEUDONYM,
+  CANAQUIZ_BRAINSTORM_REWARD,
   CANAQUIZ_EMPTY_QUIZ,
+  CANAQUIZ_IDEA_UNKNOWN,
   CANAQUIZ_GAME_MODES,
   CANAQUIZ_GUEST_JOIN_FAILURES_MAX,
   CANAQUIZ_JOINS_CLOSED,
@@ -66,9 +68,28 @@ import {
 } from './canaquiz-ranking';
 import { buildResults, type GameResults } from './canaquiz-results';
 import { withShownOrders } from './canaquiz-ordering';
-import { isScoredKind, judgeAnswer, scoreAnswer, scoreSlider } from './canaquiz-scoring';
+import {
+  awardsPoints,
+  isScoredKind,
+  judgeAnswer,
+  scoreAnswer,
+  scoreSlider,
+} from './canaquiz-scoring';
+import {
+  autoGroup,
+  brainstormReveal,
+  groupsOf,
+  ideaKey,
+  judgeIdeas,
+  judgeVotes,
+  topGroups,
+  type BrainstormReveal,
+  type IdeaRow,
+} from './canaquiz-brainstorm';
 import { type GameQuestion, QuizGame } from './entities/quiz-game.entity';
 import { QuizAnswer } from './entities/quiz-answer.entity';
+import { QuizIdea } from './entities/quiz-idea.entity';
+import { QuizIdeaVote } from './entities/quiz-idea-vote.entity';
 import { QuizPlayer } from './entities/quiz-player.entity';
 import { QuizQuestion } from './entities/quiz-question.entity';
 import { Quiz } from './entities/quiz.entity';
@@ -93,8 +114,10 @@ export interface GameState {
   ranking: { top: (RankedPlayer & { gain?: number })[]; me: PlayerStanding | null } | null;
   /** Lobby, or the host: never a player's, who could read "last" from rank == playerCount. */
   playerCount: number | null;
-  /** Host only: how many answered the open question. */
+  /** Host only: how many answered the open question (a brainstorm: the current step's). */
   answeredCount?: number;
+  /** A brainstorm question in its collect, group or vote step (and only then). */
+  brainstorm?: BrainstormState;
   /** What the host chose at launch; `joinsClosed` also tells a player why a friend cannot join. */
   access: { guestsAllowed: boolean; pseudonyms: boolean; joinsClosed: boolean };
   /**
@@ -129,6 +152,19 @@ export interface GameState {
   } | null;
 }
 
+/** What a client draws of an open brainstorm: the step, and what that step lets the caller see. */
+export interface BrainstormState {
+  phase: 'collect' | 'group' | 'vote';
+  /** Collect: the caller's own ideas once sent. */
+  myIdeas?: string[];
+  /** Host, collect and group: how many ideas exist so far. */
+  ideaCount?: number;
+  /** Host, group step only: every group with its ideas (a hidden idea is listed, marked, so it can be shown again). */
+  groups?: { groupId: number; ideas: { ideaId: string; text: string; hidden: boolean }[] }[];
+  /** Vote step, everyone: the groups to choose among; `mine` marks a group only the caller wrote (it takes no vote). */
+  choices?: { groupId: number; text: string; ideaCount: number; mine: boolean }[];
+}
+
 /**
  * Who is calling: a member (their account id) or a guest (the player id their token names). A guest
  * is never a host and is found by player id, not by account.
@@ -140,6 +176,35 @@ function actorLabel(who: GameActor): string {
   return typeof who === 'string'
     ? `user=${who.slice(0, 8)}`
     : `guest=${who.guestPlayerId.slice(0, 8)}`;
+}
+
+/**
+ * The advisory key of a game's ANSWER FENCE: one text per game, hashed to 64 bits by Postgres. A
+ * collision between two games would only make them share a fence (slower, never wrong).
+ */
+function fenceKey(gameId: string): string {
+  return `canaquiz-answers:${gameId}`;
+}
+
+/**
+ * A player's answer enters the fence SHARED, to the end of its transaction. Why a fence and not a
+ * `FOR SHARE` on the game row (load runs of 2026-12-31 and 2027-01-01): a hundred answers
+ * share-locking one row build a MultiXact and queue on its SLRU, while shared advisory locks are
+ * plain lock-manager counters. PROOF that no answer is lost or late: a closer
+ * ({@link lockAnswersExclusive}) conflicts with every shared holder, and a transaction's advisory
+ * lock is released only at its COMMIT. So (a) an answer that took the fence first COMMITS before the
+ * closer gets it, and the closer then counts it; (b) an answer that comes second waits for the
+ * closer's commit, and its PLAIN read of the game (a new READ COMMITTED statement) sees the closed
+ * question and refuses. There is no third case and nothing is healed afterwards. Lock order is
+ * always fence, then game row, then player rows, so it cannot deadlock.
+ */
+export async function lockAnswersShared(m: EntityManager, gameId: string): Promise<void> {
+  await m.query('SELECT pg_advisory_xact_lock_shared(hashtextextended($1, 0))', [fenceKey(gameId)]);
+}
+
+/** A closer (timeout, host action) takes the fence EXCLUSIVE before it locks the game row. */
+export async function lockAnswersExclusive(m: EntityManager, gameId: string): Promise<void> {
+  await m.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [fenceKey(gameId)]);
 }
 
 /** The player row an actor is in a game, or null. */
@@ -235,10 +300,19 @@ export class CanaquizGameService {
   /** Closes the games nobody touched for a long time, so their codes are free again. */
   private async retireStaleGames(m: EntityManager, now: Date): Promise<void> {
     const cutoff = new Date(now.getTime() - CANAQUIZ_STALE_GAME_MS);
+    // A closer like any other: the exclusive answer fence of each game, taken in id order (no two
+    // retirements can deadlock), then the same predicate is re-checked by the UPDATE itself.
+    const stale = await m.query(
+      `SELECT "id" FROM quiz_games WHERE "status" <> 'finished' AND "updatedAt" < $1 ORDER BY "id"`,
+      [cutoff]
+    );
+    const ids: string[] = Array.isArray(stale) ? stale.map((r: { id: string }) => r.id) : [];
+    if (ids.length === 0) return;
+    for (const id of ids) await lockAnswersExclusive(m, id);
     const res = await m.query(
       `UPDATE quiz_games SET "status" = 'finished', "finishedAt" = $1, "updatedAt" = $1
-       WHERE "status" <> 'finished' AND "updatedAt" < $2`,
-      [now, cutoff]
+       WHERE "id" = ANY($3::uuid[]) AND "status" <> 'finished' AND "updatedAt" < $2`,
+      [now, cutoff, ids]
     );
     const n = Array.isArray(res) ? (res[1] as number) : 0;
     if (n) this.logger.log(`[CANAQUIZ] ${n} stale game(s) closed to free their codes`);
@@ -620,10 +694,18 @@ export class CanaquizGameService {
       switch (game.status) {
         case 'question':
           if (q.kind === 'slide') return this.advance(game, events);
+          if (q.kind === 'brainstorm' && game.phase === 'collect') {
+            await this.closeCollect(m, game, events);
+            return;
+          }
+          if (q.kind === 'brainstorm' && game.phase === 'group') {
+            this.openVote(game, events);
+            return;
+          }
           await this.closeQuestion(m, game, events);
           return;
         case 'reveal':
-          if (!isScoredKind(q.kind)) return this.advance(game, events);
+          if (!awardsPoints(q.kind)) return this.advance(game, events);
           await this.publishRanking(m, game, events);
           return;
         case 'ranking':
@@ -755,10 +837,12 @@ export class CanaquizGameService {
     this.logger.debug(`[CANAQUIZ] answer game=${gameId.slice(0, 8)} by ${actorLabel(who)}`);
     await this.settle(gameId);
     const outcome = await this.dataSource.transaction(async (m) => {
-      const game = await m.getRepository(QuizGame).findOne({
-        where: { id: gameId },
-        lock: { mode: 'pessimistic_read' },
-      });
+      // THE FENCE, not a row lock: a shared advisory lock on the game, held to COMMIT. A closer
+      // (`settle`, a host action) takes the exclusive one first, so it waits for every answer in
+      // flight, and an answer that arrives after it waits for the closer's COMMIT. The game is then
+      // read PLAIN (a new statement, so it sees that commit): see `lockAnswersShared`.
+      await lockAnswersShared(m, gameId);
+      const game = await m.getRepository(QuizGame).findOne({ where: { id: gameId } });
       const player = game ? await playerOf(m, gameId, who) : null;
       if (!game || !player || player.removedAt) {
         this.logger.log(
@@ -787,6 +871,7 @@ export class CanaquizGameService {
         );
         throw refusal(CANAQUIZ_QUESTION_CLOSED, 'This question is no longer open.');
       }
+      if (q.kind === 'brainstorm') return this.answerBrainstorm(m, game, player, raw, now);
       // A second answer, even a malformed one, is a duplicate: the first one stands.
       const already = await m
         .getRepository(QuizAnswer)
@@ -846,6 +931,320 @@ export class CanaquizGameService {
   }
 
   /**
+   * A player's contribution to a brainstorm: their ideas (collect step, ONE send, up to 5) or their
+   * votes (vote step, ONE send, up to 3 groups). Idempotent like every answer: a second send of the
+   * same step changes nothing. Runs inside `answer`'s transaction, under the game's shared answer fence, so a
+   * step cannot close between the check and the insert.
+   */
+  private async answerBrainstorm(
+    m: EntityManager,
+    game: QuizGame,
+    player: QuizPlayer,
+    raw: unknown,
+    now: Date
+  ): Promise<{ accepted: true; duplicate: boolean }> {
+    const questionIndex = game.currentIndex;
+    const invalid = (why: string) => {
+      this.logger.log(`[CANAQUIZ] brainstorm answer refused: ${why}`);
+      return new BadRequestException({
+        statusCode: 400,
+        code: CANAQUIZ_ANSWER_INVALID,
+        message: 'Invalid answer.',
+      });
+    };
+    if (game.phase === 'vote') {
+      const groupIds = judgeVotes(raw);
+      if (!groupIds) throw invalid('votes do not fit');
+      // Serialise this player's votes on THEIR row: answer() holds only the shared answer fence, so two
+      // concurrent sends of disjoint groups would both pass the read below and exceed 3 votes. The
+      // row lock makes the second wait, then see the first's votes and be a duplicate.
+      await m.query(`SELECT 1 FROM quiz_players WHERE "id" = $1 FOR UPDATE`, [player.id]);
+      const voted = await m
+        .getRepository(QuizIdeaVote)
+        .exists({ where: { gameId: game.id, questionIndex, playerId: player.id } });
+      if (voted) {
+        this.logger.debug(`[CANAQUIZ] duplicate vote ignored (game ${game.id.slice(0, 8)})`);
+        return { accepted: true, duplicate: true };
+      }
+      const groups = groupsOf(await this.ideasOf(m, game.id, questionIndex));
+      // A group only the voter wrote takes no vote from them: nobody votes for their own idea alone.
+      const allowed = new Set(
+        groups
+          .filter((g) => !(g.authors.length === 1 && g.authors[0] === player.id))
+          .map((g) => g.groupId)
+      );
+      if (!groupIds.every((g) => allowed.has(g))) throw invalid('a vote names no votable group');
+      await m
+        .getRepository(QuizIdeaVote)
+        .createQueryBuilder()
+        .insert()
+        .values(
+          groupIds.map((groupId) => ({
+            gameId: game.id,
+            questionIndex,
+            playerId: player.id,
+            groupId,
+            createdAt: now,
+          }))
+        )
+        .orIgnore()
+        .execute();
+      return { accepted: true, duplicate: false };
+    }
+    const texts = judgeIdeas(raw);
+    if (!texts) throw invalid('ideas do not fit');
+    const marker = await m
+      .getRepository(QuizAnswer)
+      .createQueryBuilder()
+      .insert()
+      .values({
+        gameId: game.id,
+        questionIndex,
+        playerId: player.id,
+        answer: { ideas: texts.length },
+        correct: null,
+        points: 0,
+        elapsedMs: Math.max(0, now.getTime() - (game.questionOpenedAt as Date).getTime()),
+        answeredAt: now,
+      })
+      .orIgnore()
+      .returning('id')
+      .execute();
+    if ((marker.raw as unknown[]).length === 0) {
+      this.logger.debug(`[CANAQUIZ] duplicate ideas ignored (game ${game.id.slice(0, 8)})`);
+      return { accepted: true, duplicate: true };
+    }
+    await m
+      .getRepository(QuizIdea)
+      .createQueryBuilder()
+      .insert()
+      .values(
+        texts.map((text, i) => ({
+          gameId: game.id,
+          questionIndex,
+          playerId: player.id,
+          text,
+          groupId: 0,
+          createdAt: new Date(now.getTime() + i),
+        }))
+      )
+      .execute();
+    return { accepted: true, duplicate: false };
+  }
+
+  /**
+   * The ideas of one brainstorm, oldest first, without those of a removed player. `all` keeps the
+   * hidden ones (the host's group step lists them so they can be shown again); otherwise they are
+   * flagged and the pure helpers leave them out.
+   */
+  private async ideasOf(
+    m: EntityManager,
+    gameId: string,
+    questionIndex: number
+  ): Promise<IdeaRow[]> {
+    const rows: {
+      id: string;
+      playerId: string;
+      text: string;
+      groupId: number;
+      hiddenAt: Date | null;
+    }[] = await m.query(
+      `SELECT i."id", i."playerId", i."text", i."groupId", i."hiddenAt"
+         FROM quiz_ideas i JOIN quiz_players p ON p."id" = i."playerId"
+        WHERE i."gameId" = $1 AND i."questionIndex" = $2 AND p."removedAt" IS NULL
+        ORDER BY i."createdAt", i."id"`,
+      [gameId, questionIndex]
+    );
+    return rows.map((r) => ({
+      id: r.id,
+      playerId: r.playerId,
+      text: r.text,
+      groupId: r.groupId,
+      hidden: r.hiddenAt !== null,
+    }));
+  }
+
+  /** The votes of one brainstorm, without those of a removed player. */
+  private async votesOf(
+    m: EntityManager,
+    gameId: string,
+    questionIndex: number
+  ): Promise<{ playerId: string; groupId: number }[]> {
+    return m.query(
+      `SELECT v."playerId", v."groupId" FROM quiz_idea_votes v
+         JOIN quiz_players p ON p."id" = v."playerId"
+        WHERE v."gameId" = $1 AND v."questionIndex" = $2 AND p."removedAt" IS NULL`,
+      [gameId, questionIndex]
+    );
+  }
+
+  /**
+   * Host, group step: moves an idea to another group (`groupId` of an existing one, or null for a
+   * group of its own) and/or hides it (or shows it again). Anything outside the group step of a
+   * brainstorm is a 409; an idea or group of another question is a 404.
+   */
+  async editIdea(
+    gameId: string,
+    userId: string,
+    ideaId: string,
+    edit: { groupId?: unknown; hidden?: unknown }
+  ): Promise<GameState> {
+    return this.transition(gameId, userId, 'idea-edit', async (m, game, events) => {
+      const q = game.questions[game.currentIndex];
+      if (game.status !== 'question' || q?.kind !== 'brainstorm' || game.phase !== 'group') {
+        throw this.badState(game, 'edit an idea of');
+      }
+      const ideas = await this.ideasOf(m, game.id, game.currentIndex);
+      const idea = ideas.find((i) => i.id === ideaId);
+      if (!idea) {
+        this.logger.log(
+          `[CANAQUIZ] idea edit refused: no idea ${ideaId.slice(0, 8)} in the group step`
+        );
+        throw new NotFoundException({
+          statusCode: 404,
+          code: CANAQUIZ_IDEA_UNKNOWN,
+          message: 'No such idea.',
+        });
+      }
+      const hasGroup = edit.groupId !== undefined;
+      const hasHidden = edit.hidden !== undefined;
+      if (!hasGroup && !hasHidden) {
+        throw new BadRequestException({
+          statusCode: 400,
+          code: CANAQUIZ_ANSWER_INVALID,
+          message: 'A group or a hidden flag is required.',
+        });
+      }
+      let groupId = idea.groupId;
+      if (hasGroup) {
+        if (edit.groupId === null) {
+          groupId = Math.max(...ideas.map((i) => i.groupId)) + 1;
+        } else if (
+          typeof edit.groupId === 'number' &&
+          ideas.some((i) => i.groupId === edit.groupId)
+        ) {
+          groupId = edit.groupId;
+        } else {
+          this.logger.log(`[CANAQUIZ] idea edit refused: group is not one of the question's`);
+          throw new BadRequestException({
+            statusCode: 400,
+            code: CANAQUIZ_ANSWER_INVALID,
+            message: 'Unknown group.',
+          });
+        }
+      }
+      // `hiddenAt` is touched only when the host sent `hidden`: moving a hidden idea keeps its mark.
+      await m.query(
+        `UPDATE quiz_ideas SET "groupId" = $3,
+           "hiddenAt" = CASE WHEN $4::boolean THEN $5::timestamptz ELSE "hiddenAt" END
+         WHERE "id" = $1 AND "gameId" = $2`,
+        [idea.id, game.id, groupId, hasHidden, edit.hidden === true ? this.now() : null]
+      );
+      this.logger.log(
+        `[CANAQUIZ] idea ${idea.id.slice(0, 8)} of game ${game.id.slice(0, 8)} edited (group ${groupId}${hasHidden ? `, hidden=${String(edit.hidden === true)}` : ''})`
+      );
+      events.push({ type: 'moderation.changed', gameId: game.id });
+    });
+  }
+
+  /**
+   * Closes a brainstorm's collect step: the server groups near-identical ideas (see
+   * `canaquiz-brainstorm.ts`), the question stops being timed and waits for the host in the group step.
+   */
+  private async closeCollect(
+    m: EntityManager,
+    game: QuizGame,
+    events: CanaquizGameEvent[]
+  ): Promise<void> {
+    const ideas = await this.ideasOf(m, game.id, game.currentIndex);
+    const groups = autoGroup(ideas.map((i) => ideaKey(i.text)));
+    if (ideas.length > 0) {
+      await m.query(
+        `UPDATE quiz_ideas i SET "groupId" = v.g
+           FROM unnest($1::uuid[], $2::int[]) AS v(id, g) WHERE i."id" = v.id`,
+        [ideas.map((i) => i.id), groups]
+      );
+    }
+    game.phase = 'group';
+    game.questionClosesAt = null;
+    this.logger.log(
+      `[CANAQUIZ] game ${game.id.slice(0, 8)} brainstorm ${game.currentIndex}: ${ideas.length} ideas in ${new Set(groups).size} groups, group step`
+    );
+    events.push({
+      type: 'brainstorm.phase',
+      gameId: game.id,
+      index: game.currentIndex,
+      phase: 'group',
+    });
+  }
+
+  /** Opens a brainstorm's vote step: timed with the question's limit, from now (no count). */
+  private openVote(game: QuizGame, events: CanaquizGameEvent[]): void {
+    const q = game.questions[game.currentIndex];
+    const now = this.now();
+    game.phase = 'vote';
+    game.questionOpenedAt = now;
+    game.questionClosesAt = new Date(now.getTime() + (q.timeLimitSec ?? 0) * 1000);
+    this.logger.log(
+      `[CANAQUIZ] game ${game.id.slice(0, 8)} brainstorm ${game.currentIndex}: vote step`
+    );
+    events.push({
+      type: 'brainstorm.phase',
+      gameId: game.id,
+      index: game.currentIndex,
+      phase: 'vote',
+    });
+  }
+
+  /**
+   * Pays a closed brainstorm: each author of one of the most voted groups earns the reward once per
+   * group, added to their answer row (so the ranking's "+N" and the result read it) and to their total.
+   */
+  private async awardBrainstorm(m: EntityManager, game: QuizGame): Promise<void> {
+    const index = game.currentIndex;
+    const [ideas, votes] = await Promise.all([
+      this.ideasOf(m, game.id, index),
+      this.votesOf(m, game.id, index),
+    ]);
+    const earned = new Map<string, number>();
+    for (const g of topGroups(groupsOf(ideas), votes)) {
+      for (const author of g.authors) {
+        earned.set(author, (earned.get(author) ?? 0) + CANAQUIZ_BRAINSTORM_REWARD);
+      }
+    }
+    this.logger.log(
+      `[CANAQUIZ] game ${game.id.slice(0, 8)} brainstorm ${index} paid: ${earned.size} author(s)`
+    );
+    if (earned.size === 0) return;
+    const ids = [...earned.keys()];
+    const pts = ids.map((id) => earned.get(id) as number);
+    await m.query(
+      `UPDATE quiz_answers a SET "points" = v.p
+         FROM unnest($1::uuid[], $2::int[]) AS v(pid, p)
+        WHERE a."gameId" = $3 AND a."questionIndex" = $4 AND a."playerId" = v.pid`,
+      [ids, pts, game.id, index]
+    );
+    await m.query(
+      `UPDATE quiz_players p SET "points" = p."points" + v.p
+         FROM unnest($1::uuid[], $2::int[]) AS v(pid, p) WHERE p."id" = v.pid`,
+      [ids, pts]
+    );
+  }
+
+  /** The reveal data of a brainstorm question: visible ideas grouped, the votes tallied. */
+  private async brainstormRevealOf(
+    m: EntityManager,
+    gameId: string,
+    questionIndex: number
+  ): Promise<BrainstormReveal> {
+    const [ideas, votes] = await Promise.all([
+      this.ideasOf(m, gameId, questionIndex),
+      this.votesOf(m, gameId, questionIndex),
+    ]);
+    return brainstormReveal(ideas, votes);
+  }
+
+  /**
    * The state a caller sees: the host, or a player. Anyone else gets 404. Closes the open question
    * first when its time is over, so every reader sees the same transition whoever asks first.
    */
@@ -889,7 +1288,13 @@ export class CanaquizGameService {
         textHidden: !!a.textHiddenAt,
       });
     }
-    return buildResults(game.questions, byQuestion, rankedFrom(players));
+    const brainstorms = new Map<number, BrainstormReveal>();
+    for (const [index, q] of game.questions.entries()) {
+      if (q.kind === 'brainstorm') {
+        brainstorms.set(index, await this.brainstormRevealOf(m, gameId, index));
+      }
+    }
+    return buildResults(game.questions, byQuestion, rankedFrom(players), brainstorms);
   }
 
   /**
@@ -897,8 +1302,27 @@ export class CanaquizGameService {
    * answerer, and by a gateway timer later: it is idempotent (a closed question is left alone).
    */
   async settle(gameId: string): Promise<void> {
+    // Cheap, UNLOCKED look first: nearly every call (each answer, each state read) finds the question
+    // still open or no question at all, and taking the game row's write lock for that serialised a
+    // whole room's answers behind one another (measured on dev, 2026-12-31: 100 simultaneous answers
+    // took 17 s, p95). Only an expired question pays for the lock, and the locked read below
+    // re-checks, so two settlers still close it exactly once.
+    const peek = await this.gameRepo.findOne({
+      where: { id: gameId },
+      select: { id: true, status: true, questionClosesAt: true },
+    });
+    if (
+      !peek ||
+      peek.status !== 'question' ||
+      !peek.questionClosesAt ||
+      this.clock.now() <= peek.questionClosesAt.getTime()
+    ) {
+      return;
+    }
+    this.logger.debug(`[CANAQUIZ] settle: question of game ${gameId.slice(0, 8)} is over, locking`);
     const events: CanaquizGameEvent[] = [];
     await this.dataSource.transaction(async (m) => {
+      await lockAnswersExclusive(m, gameId);
       const game = await m
         .getRepository(QuizGame)
         .findOne({ where: { id: gameId }, lock: { mode: 'pessimistic_write' } });
@@ -913,7 +1337,12 @@ export class CanaquizGameService {
       this.logger.log(
         `[CANAQUIZ] question ${game.currentIndex} of game ${gameId.slice(0, 8)} timed out, closing`
       );
-      await this.closeQuestion(m, game, events);
+      if (game.questions[game.currentIndex]?.kind === 'brainstorm' && game.phase === 'collect') {
+        // The collect step timed out: the question goes on to the group step, not to its reveal.
+        await this.closeCollect(m, game, events);
+      } else {
+        await this.closeQuestion(m, game, events);
+      }
       game.updatedAt = this.now();
       await m.getRepository(QuizGame).save(game);
     });
@@ -942,6 +1371,7 @@ export class CanaquizGameService {
     await this.settle(gameId);
     const events: CanaquizGameEvent[] = [];
     await this.dataSource.transaction(async (m) => {
+      await lockAnswersExclusive(m, gameId);
       const game = await m
         .getRepository(QuizGame)
         .findOne({ where: { id: gameId }, lock: { mode: 'pessimistic_write' } });
@@ -969,6 +1399,8 @@ export class CanaquizGameService {
     // from it, so no player pays for the count. A slide has no timer and no count.
     const openedAt = timed ? new Date(now.getTime() + CANAQUIZ_COUNTDOWN_MS) : now;
     game.status = 'question';
+    // A brainstorm opens in its collect step; every other kind has no step.
+    game.phase = q.kind === 'brainstorm' ? 'collect' : null;
     game.currentIndex = index;
     game.questionOpenedAt = openedAt;
     game.questionClosesAt = timed
@@ -997,7 +1429,7 @@ export class CanaquizGameService {
   /**
    * Closes the open question: a scored one adds each answer's points to its player and moves the
    * STREAK (a correct answer extends it, a wrong or missing one resets it); a poll changes neither.
-   * Runs under the game's write lock, so the answers it counts are the answers there will ever be.
+   * Runs under the game's exclusive answer fence, so the answers it counts are the answers there will ever be.
    */
   private async closeQuestion(
     m: EntityManager,
@@ -1018,7 +1450,9 @@ export class CanaquizGameService {
         [game.id, index]
       );
     }
+    if (q.kind === 'brainstorm') await this.awardBrainstorm(m, game);
     game.status = 'reveal';
+    game.phase = null;
     const [allAnswers, everyone] = await Promise.all([
       m.getRepository(QuizAnswer).find({ where: { gameId: game.id, questionIndex: index } }),
       m.getRepository(QuizPlayer).find({ where: { gameId: game.id } }),
@@ -1087,6 +1521,49 @@ export class CanaquizGameService {
     return rankedFrom(await m.getRepository(QuizPlayer).find({ where: { gameId } }));
   }
 
+  /** What one caller sees of an open brainstorm: the host manages groups, a player sees only what its step shows. */
+  private brainstormStateOf(
+    phase: 'collect' | 'group' | 'vote',
+    rows: { ideas: IdeaRow[]; votes: { playerId: string; groupId: number }[] },
+    isHost: boolean,
+    playerId: string | undefined
+  ): BrainstormState {
+    const mine = rows.ideas.filter((i) => i.playerId === playerId).map((i) => i.text);
+    if (phase === 'collect') {
+      return {
+        phase,
+        ...(mine.length > 0 ? { myIdeas: mine } : {}),
+        ...(isHost ? { ideaCount: rows.ideas.length } : {}),
+      };
+    }
+    if (phase === 'group') {
+      if (!isHost) return { phase };
+      const by = new Map<number, { ideaId: string; text: string; hidden: boolean }[]>();
+      for (const i of rows.ideas) {
+        by.set(i.groupId, [
+          ...(by.get(i.groupId) ?? []),
+          { ideaId: i.id, text: i.text, hidden: i.hidden },
+        ]);
+      }
+      return {
+        phase,
+        ideaCount: rows.ideas.length,
+        groups: [...by.entries()]
+          .sort(([a], [b]) => a - b)
+          .map(([groupId, ideas]) => ({ groupId, ideas })),
+      };
+    }
+    return {
+      phase,
+      choices: groupsOf(rows.ideas).map((g) => ({
+        groupId: g.groupId,
+        text: g.text,
+        ideaCount: g.ideaIds.length,
+        mine: g.authors.length === 1 && g.authors[0] === playerId,
+      })),
+    };
+  }
+
   private async buildState(m: EntityManager, gameId: string, who: GameActor): Promise<GameState> {
     const game = await m.getRepository(QuizGame).findOne({ where: { id: gameId } });
     const player = await playerOf(m, gameId, who);
@@ -1141,6 +1618,10 @@ export class CanaquizGameService {
     let answeredCount: number | undefined;
     let answered = false;
     let answers: QuizAnswer[] = [];
+    let brainstormRows: {
+      ideas: IdeaRow[];
+      votes: { playerId: string; groupId: number }[];
+    } | null = null;
     if (q && game.status !== 'lobby') {
       answers = (
         await m
@@ -1149,6 +1630,17 @@ export class CanaquizGameService {
       ).filter((a) => present.has(a.playerId));
       answered = !!player && answers.some((a) => a.playerId === player.id);
       if (isHost && game.status === 'question') answeredCount = answers.length;
+      if (q.kind === 'brainstorm' && game.status === 'question') {
+        brainstormRows = {
+          ideas: await this.ideasOf(m, gameId, game.currentIndex),
+          votes: await this.votesOf(m, gameId, game.currentIndex),
+        };
+        if (game.phase === 'vote') {
+          const voters = new Set(brainstormRows.votes.map((v) => v.playerId));
+          if (isHost) answeredCount = voters.size;
+          answered = !!player && voters.has(player.id);
+        }
+      }
       if (game.status === 'reveal') {
         reveal = buildReveal(
           game.currentIndex,
@@ -1162,6 +1654,9 @@ export class CanaquizGameService {
           })),
           isHost
         );
+        if (q.kind === 'brainstorm') {
+          reveal.brainstorm = await this.brainstormRevealOf(m, gameId, game.currentIndex);
+        }
         const mine = answers.find((a) => a.playerId === player?.id);
         if (player) {
           result = {
@@ -1215,6 +1710,9 @@ export class CanaquizGameService {
       ranking: showRanking ? { top, me: player ? standingOf(ranked, player.id) : null } : null,
       playerCount: isHost || game.status === 'lobby' ? ranked.length : null,
       ...(answeredCount === undefined ? {} : { answeredCount }),
+      ...(brainstormRows && game.phase
+        ? { brainstorm: this.brainstormStateOf(game.phase, brainstormRows, isHost, player?.id) }
+        : {}),
       access: {
         guestsAllowed: game.guestsAllowed,
         pseudonyms: game.pseudonyms,

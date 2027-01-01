@@ -4,18 +4,6 @@ target: 1.12.6
 
 _Consolidated by chantier (owner decision, 14 December 2026): each section below is a former entry of this area, its substance unchanged. Readings that carry the `Reading owed - ` title stay separate entries._
 
-### P2 - an event create and an association create or edit offline are told and kept as text only; the avatar upload is not queued (2026-11-30)
-
-**Found** by the offline audit of 2026-11-30 ([offline](../offline.md) rows 28, 36, 40). The post edit,
-the post delete, the bio edit and the EVENT EDIT are queued since 1.12.6 (`associations/eventEditWritesOwed.ts`,
-kind `event-edit`, latest wins per event, only a change of plain values (title, description, dates, kind) is owed, as the changed fields alone plus their previous values as `base`; the server refuses an event no longer holding them with a 409 `EVENT_EDIT_STALE`, and its permission and reach checks answer at replay; every refusal, a 404 included, is handed to the open form or told in a toast with the title; a change of co-organisers, recurrence, registration, reach or form link is sent directly and told when offline; the
-post and bio in [posts](../frontend/modules/posts.md#a-post-edit-and-a-post-delete-are-owed-writes-1126)
-and [offline](../offline.md)). The event delete and the profile role-history delete are owed writes too (`eventDeleteWritesOwed.ts`, `roleHistoryDeleteOwed.ts`; [offline](../offline.md)). What is left: an event CREATE (needs a client-id column on the server to be
-idempotent, so not code-only: a held migration), and the typed fields of the association create and edit
-forms, kept on the device (`lib/utils/localDraft.ts`) but SENT only when the member comes back and presses
-save (they need the server's permission and uniqueness answers, so they keep the draft and say "needs a
-connection"). An avatar upload is a file and rides the resumable blob store.
-
 ### P3 - A leave made while the link is down loses its `memberLeft` notice for good (RM-8, 2026-10-25)
 
 When a member leaves while every request fails, `leaveGroupAndBroadcast`'s notice send throws:
@@ -30,20 +18,12 @@ replay produces the notice. RM-8 names the line as expected, in that row only, u
 online cousin of this is the GRP-6 entry below (a 403 race), whose fix is ordering.
 Re-read 2026-11-11: still real - `pendingGroupExits.ts` carries no notice. Re-read again 2026-12-11. **Not built in 1.12.6, and why:** the notice is an MLS application frame, so carrying it means encrypting it BEFORE the local state is dropped and sending that ciphertext later into an epoch the others may have left (or committing the leaver's state to keep it); that is an MLS design change for the deep review, not an offline-queue edit.
 
-### P3 - offline polish: a GIF or an image of a comment is not in its draft (2026-11-30)
-
-**Found** by the offline audit of 2026-11-30 ([offline](../offline.md) rows 20, 24). Small, and none
-loses what a member typed: a GIF or an image of a comment is not in the comment's draft. The new-post
-composer's media ARE (1.12.6, `posts/composerMediaStore.ts`, [offline](../offline.md)); a comment's
-need the same store keyed per post. (The forms builder's reconnect trigger is now
-`connectivity.onReconnect`, 1.12.6.)
-
 ### P3 - what the offline cold start fix still leaves open (Mi 9T, `v1.2.9-alpha.1`, 2026-10-15; re-read 2026-11-11)
 
 Item (c) of
 [offline-and-weak-network section 15](../frontend/offline-and-weak-network.md#15-an-offline-cold-start-sends-nothing-it-knows-will-fail-2026-10-15)
 is still true on `main` ((b) and (d) shipped in 1.12.6, WP-HOLD-NOTHING in #2027; its bench reading is a row of
-[the readings owed](../plan.md#readings-owed)). It needs a per-device presence feed the server exposes only through the member listing, so a poll to design.
+[the readings owed](../plan.md#readings-owed)). It needs a per-device presence feed the server exposes only through the member listing (`?presence=1`), which only the repair's own passes request: a waiter driven by those refreshes would fire on no event of its own, so it is not built. Question for the owner: a per-device presence signal needs either a poll of the roster (a timer, against the rule that idempotence never comes from a clock) or a server push of `onlineDevices` changes on the socket. Recommended: the socket push, one frame per device up or down for the account's own devices only.
 
 - **(c) Nothing re-asks our OWN other devices when one comes online.** `repair.ts` files the history
   as unanswerable for the epoch when only our own devices hold the group and none is online.
@@ -58,5 +38,9 @@ Reading owed (prose, on the first alpha holding the post and bio writes): on the
 Reading owed (prose, on the first alpha holding the event edit): on the Mi 9T in airplane mode, edit the title of an event of an association agenda, save ("Modification conservee" shown), kill the app, reconnect, and see the server hold the new title; then do it as a member who lost the right meanwhile and see the toast naming the event.
 
 Reading owed (prose, on the first alpha holding the composer media copy): on the Mi 9T, pick two photos in the new-post composer without publishing, kill the app, reopen the composer and see the text and both photos back ("Brouillon restauré (texte, options et médias)"); then publish and kill again and see none come back.
+
+Reading owed (prose, on the first alpha holding the comment picture copy): on the Mi 9T, pick a GIF in the comment box of a post without sending, kill the app, reopen the post and see the text and the GIF chip back; then send and kill again and see none come back.
+
+Reading owed (prose, on the first alpha holding the event create): on the Mi 9T in airplane mode, create an event in an association agenda and save ("Evenement conserve" shown), kill the app, reconnect, and see exactly one pending event on the server; then repeat, delete the event from another device before reconnecting, and see the replay refused with the toast naming the event and no event back.
 
 Reading owed (prose, on the first alpha holding the event and role-history deletes): on the Mi 9T in airplane mode, delete an event in the agenda (it stays, labelled "suppression en attente") and a role-history entry on the profile, kill the app, reconnect, and see both gone on the server. Then repeat on an event that gets a registration from another account while the phone is offline: the delete must be refused with the "changed while you were offline" toast and the event must stay.

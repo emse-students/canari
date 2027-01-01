@@ -143,7 +143,7 @@ pub fn is_retired_frame(msg_type: &str) -> bool {
 /// receive and routing lines are written at DEBUG, because at INFO they were ~everything the
 /// gateway logged (three lines per keystroke burst). Every other frame keeps INFO, one line per
 /// message being the trace of a delivery.
-pub const EPHEMERAL_FRAMES: &[&str] = &["typing"];
+pub const EPHEMERAL_FRAMES: &[&str] = &["typing", crate::presence_push::WATCH_FRAME];
 
 /// True when `msg_type` names a frame in [`EPHEMERAL_FRAMES`].
 pub fn is_ephemeral_frame(msg_type: &str) -> bool {
@@ -285,6 +285,7 @@ mod tests {
         assert!(is_retired_frame("welcome_request"));
         assert!(!is_retired_frame("typing"));
         assert!(is_ephemeral_frame("typing"));
+        assert!(is_ephemeral_frame("presence.watch"));
         assert!(!is_ephemeral_frame("message"));
         assert!(!is_ephemeral_frame("welcome_request"));
         assert!(!is_retired_frame("disconnect"));

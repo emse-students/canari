@@ -56,11 +56,6 @@ async function flush(): Promise<void> {
   Log.d('POSTS', `${ids.length} post reads of one turn leave as one request`);
   try {
     const answers = await getPostsByIds(ids);
-    if (answers === null) {
-      // A server older than the route: each reader keeps the single read it always had.
-      for (const id of ids) settle(batch.get(id) ?? [], getPost(id));
-      return;
-    }
     for (const id of ids) {
       const waiters = batch.get(id) ?? [];
       const answer = answers[id];

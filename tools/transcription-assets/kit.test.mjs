@@ -144,3 +144,55 @@ describe('the kit tree is deterministic, so its Docker layer keeps one digest', 
     }
   });
 });
+
+describe('the attribution NOTICE and the Apache-2.0 text are pinned and shipped in the kit', () => {
+  const here = dirname(fileURLToPath(import.meta.url));
+  const shipped = JSON.parse(
+    readFileSync(join(here, '../../frontend/src/lib/transcription/assets.manifest.json'), 'utf8')
+  );
+
+  it('the shipped manifest pins each tracked file by size and SHA-256, and the texts name every third party', () => {
+    expect(shipped.notices.map((n) => n.path)).toEqual(['NOTICE', 'LICENSE-Apache-2.0']);
+    for (const entry of shipped.notices) {
+      const bytes = readFileSync(join(here, '../..', entry.source.file));
+      expect(entry.bytes).toBe(bytes.length);
+      expect(entry.sha256).toBe(sha256(bytes));
+    }
+    const notice = readFileSync(join(here, 'NOTICE'), 'utf8');
+    for (const name of ['TinyASR authors', 'LICENSE-Apache-2.0', 'Silero VAD', 'Permission is hereby granted']) {
+      expect(notice).toContain(name);
+    }
+    expect(notice).not.toContain('Copyright Telegram');
+    expect(readFileSync(join(here, 'LICENSE-Apache-2.0'), 'utf8')).toContain('Apache License');
+  });
+
+  it('the client asset list built from the manifest never contains the notice or licence paths', async () => {
+    const { TRANSCRIPTION_ASSETS } = await import('../../frontend/src/lib/transcription/assets.ts');
+    const paths = TRANSCRIPTION_ASSETS.map((a) => a.path);
+    expect(paths.length).toBe(shipped.files.length);
+    for (const entry of shipped.notices) expect(paths).not.toContain(entry.path);
+  });
+
+  it('a build writes both files at the kit root, and refuses one that differs from its pin', () => {
+    const scratch = mkdtempSync(join(tmpdir(), 'kit-notice-'));
+    try {
+      const run = (notices, out) => {
+        const manifestPath = join(scratch, `m-${out}.json`);
+        writeFileSync(manifestPath, JSON.stringify({ version: 'v9', files: [], notices }));
+        return Bun.spawnSync(
+          [process.execPath, BUILD, '--out', join(scratch, out), '--manifest', manifestPath],
+          { stdout: 'pipe', stderr: 'pipe' }
+        );
+      };
+      expect(run(shipped.notices, 'good').exitCode).toBe(0);
+      expect(readFileSync(join(scratch, 'good/v9/NOTICE'), 'utf8')).toContain('TinyASR');
+      expect(readFileSync(join(scratch, 'good/v9/LICENSE-Apache-2.0'), 'utf8')).toContain(
+        'Apache License'
+      );
+      const tampered = shipped.notices.map((n, i) => (i === 1 ? { ...n, sha256: '0'.repeat(64) } : n));
+      expect(run(tampered, 'bad').exitCode).not.toBe(0);
+    } finally {
+      rmSync(scratch, { recursive: true, force: true });
+    }
+  });
+});

@@ -1,5 +1,4 @@
 import { Column, Entity, Index, JoinColumn, ManyToOne, PrimaryGeneratedColumn } from 'typeorm';
-import { QuizGame } from './quiz-game.entity';
 import { QuizPlayer } from './quiz-player.entity';
 
 /** A player's answer to one question: at most one row per (game, question, player). */
@@ -14,9 +13,8 @@ export class QuizAnswer {
   @Column({ type: 'uuid' })
   gameId: string;
 
-  @ManyToOne(() => QuizGame, { onDelete: 'CASCADE' })
-  @JoinColumn({ name: 'gameId', foreignKeyConstraintName: 'quiz_answers_gameId_fkey' })
-  game?: QuizGame;
+  // No foreign key to the game row on purpose (migration 274): each insert would KEY SHARE-lock that
+  // one row for the whole room. A deleted game still takes its answers through `player` (cascade).
 
   @Column({ type: 'int' })
   questionIndex: number;

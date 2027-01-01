@@ -1,12 +1,17 @@
 /// <reference types="jest" />
 
 import { Test, TestingModule } from '@nestjs/testing';
-import { ConflictException, InternalServerErrorException, Logger } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  InternalServerErrorException,
+  Logger,
+} from '@nestjs/common';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { ThrottlerGuard } from '@nestjs/throttler';
 import { UserThrottlerGuard } from '../guards/user-throttler.guard';
 import { ClientIpThrottlerGuard } from '../guards/client-ip-throttler.guard';
-import { LEGACY_UNSALTED_VERIFIER, SecurityController } from './security.controller';
+import { LEGACY_UNSALTED_VERIFIER, pinSaltPrefix, SecurityController } from './security.controller';
 import { PinVerifier } from '../entities/pin-verifier.entity';
 import { RevokedDevice } from '../entities/revoked-device.entity';
 import { HeaderAuthGuard } from '../guards/header-auth.guard';
@@ -164,13 +169,13 @@ describe('SecurityController - checkPinVerifier', () => {
     ).rejects.toThrow('intent invalid');
   });
 
-  it('LEGACY: a client sending no intent still registers (until the client floor passes)', async () => {
+  it('a body with no intent is a typed 400 and registers nothing (2026-12-29)', async () => {
     pinVerifierRepo.findOne.mockResolvedValue({ id: 'p', userId: 'u1', verifier: '', salt: 's' });
-    pinVerifierRepo.update.mockResolvedValue({ affected: 1 });
 
     await expect(
       controller.checkPinVerifier({ userId: 'u1', verifier: 'a'.repeat(64) }, 'u1')
-    ).resolves.toEqual({ status: 'registered', resetRequired: false });
+    ).rejects.toThrow('intent required');
+    expect(pinVerifierRepo.update).not.toHaveBeenCalled();
   });
 
   /** The insert builder `registerVerifier` drives; `raw` is what `ON CONFLICT DO NOTHING` returned. */
@@ -217,7 +222,10 @@ describe('SecurityController - checkPinVerifier', () => {
       .mockResolvedValueOnce({ id: 'm', userId: 'u1', verifier: '', salt: 's9' });
     insertReturning([]);
     await expect(
-      controller.checkPinVerifier({ userId: 'u1', verifier: 'a'.repeat(64) }, 'u1')
+      controller.checkPinVerifier(
+        { userId: 'u1', verifier: 'a'.repeat(64), intent: 'create' },
+        'u1'
+      )
     ).resolves.toEqual({ status: 'stale-salt', resetRequired: false });
     expect(pinVerifierRepo.update).not.toHaveBeenCalled();
   });
@@ -367,7 +375,10 @@ describe('SecurityController - checkPinVerifier', () => {
       verifier,
     });
 
-    const result = await controller.checkPinVerifier({ userId: 'u1', verifier }, 'u1');
+    const result = await controller.checkPinVerifier(
+      { userId: 'u1', verifier, intent: 'unlock' },
+      'u1'
+    );
 
     expect(result).toEqual({ status: 'ok', resetRequired: false });
   });
@@ -386,7 +397,7 @@ describe('SecurityController - checkPinVerifier', () => {
     });
 
     const result = await controller.checkPinVerifier(
-      { userId: 'u1', verifier: 'b'.repeat(64) },
+      { userId: 'u1', verifier: 'b'.repeat(64), intent: 'unlock' },
       'u1'
     );
 
@@ -441,7 +452,7 @@ describe('SecurityController - checkPinVerifier', () => {
     });
 
     const result = await controller.checkPinVerifier(
-      { userId: 'u1', verifier, salt: 'the-salt' },
+      { userId: 'u1', verifier, salt: 'the-salt', intent: 'unlock' },
       'u1'
     );
 
@@ -501,6 +512,9 @@ describe('SecurityController - checkPinVerifier', () => {
  */
 describe('SecurityController - resetPin', () => {
   let controller: SecurityController;
+  // The attempt names the salt it was asked against by its first 32 hex (`pinSaltPrefix`).
+  const SALT = 'salt-of-u1';
+  const ATTEMPT = `${pinSaltPrefix(SALT)}${'f'.repeat(32)}`;
   const order: string[] = [];
   const purgeRows = jest.fn();
   const dropRoutes = jest.fn();
@@ -514,10 +528,14 @@ describe('SecurityController - resetPin', () => {
   const txManager = {
     query: async (sql: string) => {
       if (sql.includes('pg_advisory_xact_lock')) order.push('enrolment lock');
+      // The attempt's row is inserted first: one row back means this attempt is new.
+      if (sql.includes('INSERT INTO pin_reset_attempt')) return [{ attempt: ATTEMPT }];
       return [];
     },
     getRepository: (entity: unknown) => {
-      if (entity === PinVerifier) return { delete: verifierDelete };
+      if (entity === PinVerifier) {
+        return { delete: verifierDelete, findOne: async () => ({ id: 'p', salt: SALT }) };
+      }
       if (entity === RevokedDevice) return { delete: revocationsDelete };
       return { find: findDevices };
     },
@@ -549,7 +567,7 @@ describe('SecurityController - resetPin', () => {
       controllers: [SecurityController],
       providers: [
         {
-          // The legacy reset (no attempt) runs ONE transaction; `commit` marks where it ends, so the
+          // The reset runs ONE transaction; `commit` marks where it ends, so the
           // order shows what ran inside it and what after it.
           provide: getRepositoryToken(PinVerifier),
           useValue: {
@@ -586,7 +604,7 @@ describe('SecurityController - resetPin', () => {
   });
 
   it('deletes the verifier, the revocations and every device row in ONE transaction, the routes after it', async () => {
-    await expect(controller.resetPin({ userId: 'u1' }, 'u1')).resolves.toEqual({
+    await expect(controller.resetPin({ userId: 'u1', attempt: ATTEMPT }, 'u1')).resolves.toEqual({
       ok: true,
       devicesPurged: 2,
       outcome: 'applied',
@@ -617,16 +635,23 @@ describe('SecurityController - resetPin', () => {
   });
 
   it('tells every purged device but the asking one that the PIN was reset elsewhere', async () => {
-    await controller.resetPin({ userId: 'u1', deviceId: 'd1' }, 'u1');
+    await controller.resetPin({ userId: 'u1', deviceId: 'd1', attempt: ATTEMPT }, 'u1');
     expect(notify.mock.calls).toEqual([['u1', 'd2']]);
   });
 
-  it('an older app naming no device: every purged device is told', async () => {
-    await controller.resetPin({ userId: 'u1' }, 'u1');
+  it('a request naming no device: every purged device is told', async () => {
+    await controller.resetPin({ userId: 'u1', attempt: ATTEMPT }, 'u1');
     expect(notify.mock.calls).toEqual([
       ['u1', 'd1'],
       ['u1', 'd2'],
     ]);
+  });
+
+  it('a body with NO attempt is refused with a 400 before anything is touched (2026-12-29)', async () => {
+    await expect(controller.resetPin({ userId: 'u1' }, 'u1')).rejects.toBeInstanceOf(
+      BadRequestException
+    );
+    expect(order).toEqual([]);
   });
 
   it('an attempt that is not 64 hex is refused before anything is touched', async () => {
@@ -641,7 +666,9 @@ describe('SecurityController - resetPin', () => {
     verifierDelete.mockImplementation(async () => {
       throw new Error('db down');
     });
-    await expect(controller.resetPin({ userId: 'u1' }, 'u1')).rejects.toThrow('db down');
+    await expect(controller.resetPin({ userId: 'u1', attempt: ATTEMPT }, 'u1')).rejects.toThrow(
+      'db down'
+    );
     expect(revocationsDelete).not.toHaveBeenCalled();
     expect(purgeRows).not.toHaveBeenCalled();
   });
@@ -651,7 +678,9 @@ describe('SecurityController - resetPin', () => {
       throw new Error('db down');
     });
     const logged = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
-    await expect(controller.resetPin({ userId: 'u1' }, 'u1')).rejects.toThrow('db down');
+    await expect(controller.resetPin({ userId: 'u1', attempt: ATTEMPT }, 'u1')).rejects.toThrow(
+      'db down'
+    );
     expect(logged).toHaveBeenCalledWith(expect.stringContaining('rolled back, nothing done'));
     logged.mockRestore();
     expect(order).not.toContain('commit');
@@ -662,9 +691,9 @@ describe('SecurityController - resetPin', () => {
   it('a route drop that fails after the commit answers 5xx, every device still told, accused once', async () => {
     dropRoutes.mockResolvedValue({ failed: 1 });
     const logged = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
-    await expect(controller.resetPin({ userId: 'u1' }, 'u1')).rejects.toBeInstanceOf(
-      InternalServerErrorException
-    );
+    await expect(
+      controller.resetPin({ userId: 'u1', attempt: ATTEMPT }, 'u1')
+    ).rejects.toBeInstanceOf(InternalServerErrorException);
     expect(notify.mock.calls).toEqual([
       ['u1', 'd1'],
       ['u1', 'd2'],

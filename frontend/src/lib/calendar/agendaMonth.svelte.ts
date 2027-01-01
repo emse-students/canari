@@ -268,7 +268,8 @@ export interface AgendaMonthState {
  * squares are stale.
  */
 export function createAgendaMonth(ctx: AgendaMonthContext): AgendaMonthState {
-  let focusDate = $state<Date>(new SvelteDate());
+  // `Date.now()`, not a bare `new SvelteDate()`: the latter reads the real clock past any `Date` override.
+  let focusDate = $state<Date>(new SvelteDate(Date.now()));
   let selectedDay = $state<number | null>(null);
   let events = $state<AssociationCalendarFeedEvent[]>([]);
   let loading = $state(true);

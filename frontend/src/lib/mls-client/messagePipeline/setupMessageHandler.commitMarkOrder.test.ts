@@ -74,7 +74,12 @@ describe('a live commit', () => {
     await onMsg('peer-user', new Uint8Array(body), groupId, false, undefined, true);
 
     expect(mark).toHaveBeenCalledTimes(1);
-    expect(mark).toHaveBeenCalledWith('user-a', groupId, frameFingerprint(new Uint8Array(body)));
+    expect(mark).toHaveBeenCalledWith(
+      'user-a',
+      groupId,
+      frameFingerprint(new Uint8Array(body)),
+      'live delivery'
+    );
     expect(order.indexOf('mark')).toBeGreaterThanOrEqual(0);
     expect(order.indexOf('mark')).toBeLessThan(order.indexOf('persistNow'));
   });

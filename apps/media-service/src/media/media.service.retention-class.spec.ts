@@ -24,7 +24,7 @@ beforeAll(() => Logger.overrideLogger(false));
 beforeEach(() => {
   jest
     .spyOn(MediaService.prototype, 'readRetention')
-    .mockReturnValue({ chatReelDays: 30, idleFileDays: 45 });
+    .mockReturnValue({ chatReelDays: 30, idleFileDays: 45, mediaTombstoneDays: 90 });
 });
 afterEach(() => jest.restoreAllMocks());
 

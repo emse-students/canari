@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { SealedGroupPicture } from '$lib/utils/chat/groupActions';
   import { leavesPath } from '$lib/navigation/leavesPath';
   import Input from '$lib/components/ui/Input.svelte';
   import Button from '$lib/components/ui/Button.svelte';
@@ -125,6 +126,7 @@
   import { isNeverAdmitted } from '$lib/utils/chat/admissionState';
   import { isUnopenableHere } from '$lib/utils/chat/noHolder.svelte';
   import { isAskedAsANewPerson } from '$lib/utils/chat/newPersonAsk.svelte';
+  import { isKindRewriteRefused } from '$lib/utils/chat/kindRewriteRefused.svelte';
   import { mayPinMessage, type PinStanding } from '$lib/utils/chat/pinPermission';
   import type { MediaLoudness } from '$lib/video/loudnessMeter';
   import {
@@ -220,7 +222,7 @@
     /** Callback to rename the group conversation. */
     onGroupRename?: (name: string) => void;
     /** Callback to set the group avatar (uploaded media-service id). */
-    onGroupSetImage?: (mediaId: string) => void;
+    onGroupSetImage?: (picture: SealedGroupPicture) => void;
     /** Callback to delete the group conversation. */
     onGroupDelete?: () => void;
     /** Deletes "Mes notes" after a confirmation (its header's one action besides search and media). */
@@ -440,8 +442,11 @@
 
   // A device waiting to be added says so, in plain words and with no key on screen. NOT for a
   // person's invitation-link ask (`isNeverAdmitted`): a member answering it is shown a person.
+  // A HEAL THE HELD KIND REFUSED (`kindRewriteRefused.svelte.ts`) is over: a calm, neutral notice
+  // replaces the waiting text, and the detail stays in the logs.
+  const kindRewriteRefused = $derived(!!conversation && isKindRewriteRefused(conversation.id));
   const waitingToBeAdded = $derived(
-    conversation?.lifecycle === 'pending' && !isNeverAdmitted(conversation)
+    conversation?.lifecycle === 'pending' && !isNeverAdmitted(conversation) && !kindRewriteRefused
   );
   // ...UNLESS THE SERVER'S FACTS SAY NOTHING WILL EVER ADD IT (D5,
   // docs/wiki/protocols/mls-availability-no-holder.md): no base it can use, nothing on its way, no
@@ -2854,6 +2859,12 @@
         <Button variant="danger-outline" size="compact" onclick={() => onGroupDeleteLocally?.()}>
           {m.chat_delete_locally_button()}
         </Button>
+      </div>
+    {:else if kindRewriteRefused}
+      <div class="chat-docked-banner" role="status" data-kind-rewrite-refused>
+        <p class="text-center text-sm text-(--color-text-muted)">
+          {m.chat_kind_rewrite_refused()}
+        </p>
       </div>
     {:else if unopenableHere}
       <div class="chat-docked-banner" role="status" data-unopenable-here>

@@ -170,49 +170,13 @@ export const EXCEPTIONS = [
   },
   // --- kept for older apps, each with its removal condition ---
   {
-    route: 'POST /api/associations/calendar/feed-signature',
+    route: 'GET /api/mls/link-safety',
     category: 'legacy-shim',
     removal:
-      'fewer than 10 distinct pair links over 7 days AND floor at the token release (docs/wiki/legacy-compatibility.md, the `sig` agenda link entry)',
-    reason: 'signs the subscription URL a store build older than the token link still asks for',
-  },
-  {
-    route: 'PUT /api/associations/read-grants/comments',
-    category: 'legacy-shim',
-    removal:
-      'the floor passes the stable that carries the retirement (docs/wiki/backlog.d/withheld-client-branches-removal.md)',
+      'minClientVersion at or past 1.12.6 on both estates (docs/wiki/legacy-compatibility.md, "The link-safety check by full URL")',
     reason:
-      'answers 204 and ignores the retired "voit les commentaires" switch for admin sheets of builds before 2026-12-23',
+      'builds below 1.12.6 send the full address to it; 1.12.6 asks POST /api/mls/link-safety/hashes with 4-byte prefixes only',
   },
-  {
-    route: 'GET /api/posts/my-scheduled',
-    category: 'legacy-shim',
-    removal:
-      'floor past the release carrying scheduled-to-edit AND a week with no [LEGACY] line on production (docs/wiki/legacy-compatibility.md)',
-    reason: 'builds before the new editors strip read it',
-  },
-  {
-    route: 'GET /api/channels/workspaces/by-slug/:slug',
-    category: 'legacy-shim',
-    removal:
-      'floor past the stable carrying "a community is read by its id" (#5222, 2026-12-23; docs/wiki/legacy-compatibility.md, the community-by-slug entry)',
-    reason:
-      'builds up to the release before #5222 open a community by slug; the client now asks by id',
-  },
-  // --- built ahead of the screen that will call it (VSS referents on a PC, slice 4) ---
-  ...[
-    'POST /api/vss/pairing/:address/claim',
-    'POST /api/vss/pairing/:address',
-    'GET /api/vss/pairing/:address',
-    'POST /api/vss/pairing/:address/ack',
-  ].map((route) => ({
-    route,
-    category: 'built-ahead',
-    callerSlice: 'slice 4 of docs/wiki/protocols/vss-referent-pc-slices.md (the gesture and the web opening)',
-    evidence: { file: 'docs/wiki/backlog.d/p2-vss-referents-on-a-pc-opening.md', includes: `\`${route}\`` },
-    reason:
-      'the pairing mailbox of a referent PC, built ahead of slice 4, which draws the QR and scans it',
-  })),
   // --- a caller exists, but assembles the path where a text scan cannot join it ---
   {
     route: 'POST /api/forms/:id/close',

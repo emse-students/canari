@@ -7,6 +7,7 @@ import {
   NotifyUserBodyDto,
   PresenceAudienceBodyDto,
   PublishDistributionGroupInfoBodyDto,
+  RevokedLeavesListsBodyDto,
 } from './internal-bodies.dto';
 
 const accepted: Array<[string, new () => object, Record<string, unknown>]> = [
@@ -23,6 +24,7 @@ const accepted: Array<[string, new () => object, Record<string, unknown>]> = [
     { groupInfo: 'AAAA', baseEpoch: 3, userId: 'u', deviceId: 'd' },
   ],
   ['media-references', MediaReferencesBodyDto, { ids: ['a'] }],
+  ['revoked-leaves-lists', RevokedLeavesListsBodyDto, { groupIds: ['g1', 'g2'] }],
 ];
 
 describe('internal request bodies', () => {
@@ -39,6 +41,9 @@ describe('internal request bodies', () => {
   it('caps the audience at 999, the media ids at 500 and the GroupInfo string', async () => {
     await expect(
       parseBody(PresenceAudienceBodyDto, { userIds: Array.from({ length: 1000 }, () => 'a') })
+    ).rejects.toBeInstanceOf(BadRequestException);
+    await expect(
+      parseBody(RevokedLeavesListsBodyDto, { groupIds: Array.from({ length: 51 }, () => 'a') })
     ).rejects.toBeInstanceOf(BadRequestException);
     await expect(
       parseBody(MediaReferencesBodyDto, { ids: Array.from({ length: 501 }, () => 'a') })

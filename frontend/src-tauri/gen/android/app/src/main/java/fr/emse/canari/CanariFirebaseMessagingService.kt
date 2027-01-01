@@ -48,6 +48,7 @@ import fr.emse.canari.push.AdmissionCatchUp
 import fr.emse.canari.push.AdmissionHold
 import fr.emse.canari.push.AlertedMessage
 import fr.emse.canari.push.DecryptedRetention
+import fr.emse.canari.push.PostRetry
 import fr.emse.canari.push.ConversationShortcutIcon
 import fr.emse.canari.push.ReactionBanner
 import fr.emse.canari.sound.SocialSoundKinds
@@ -4187,6 +4188,14 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         private fun Context.mediaCacheFile(safeId: String): File = File(filesDir, "assologo_$safeId.jpg")
 
         /**
+         * Cache file of a DECRYPTED encrypted group picture (owner, 2026-12-30), by its [safeMediaId].
+         * Its OWN prefix, never `assologo_`: a sign-out KEEPS the public caches (fetched again on a
+         * miss, nothing of the account) but must REMOVE these, the account's own pictures in clear
+         * (`backup_exclusion.rs`: `sealedgroup_` is `AtSignOut::Removed`).
+         */
+        private fun Context.sealedCacheFile(safeId: String): File = File(filesDir, "sealedgroup_$safeId.jpg")
+
+        /**
          * What the cache says about [cacheFile], WITHOUT the network and without a log line: a fresh
          * picture ([ShortcutIcons.Cached.Hit]), a fresh remembered absence ([absentMarkerFile],
          * [ShortcutIcons.Cached.Absent]) or nothing ([ShortcutIcons.Cached.Miss]). THE ONE place the
@@ -4196,10 +4205,12 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
          * The image is asked BEFORE the absence, so a photo that arrived since (a 200 deletes the
          * marker, but a foreground write may not have) always wins over an older "none".
          */
-        private fun Context.cachedIconState(cacheFile: File): ShortcutIcons.Cached {
+        private fun Context.cachedIconState(cacheFile: File, expires: Boolean = true): ShortcutIcons.Cached {
             val target = notificationIconSizePx()
             val now = System.currentTimeMillis()
-            if (cacheFile.exists() && (now - cacheFile.lastModified()) < AVATAR_CACHE_MAX_AGE_MS) {
+            // A decrypted group picture does not age out: its bytes come from the page, which holds the
+            // key, never from the network, and a sign-out removes them. A fetched icon keeps its 24 h.
+            if (cacheFile.exists() && (!expires || (now - cacheFile.lastModified()) < AVATAR_CACHE_MAX_AGE_MS)) {
                 decodeSampled(target, quiet = true) { BitmapFactory.decodeFile(cacheFile.absolutePath, it) }?.let { bmp ->
                     return ShortcutIcons.Cached.Hit(circleCrop(bmp, target))
                 }
@@ -4242,7 +4253,12 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
 
             override fun cached(context: Context, avatar: ShortcutIcons.Avatar): ShortcutIcons.Cached = when (avatar.kind) {
                 ShortcutIcons.AVATAR_USER -> context.cachedIconState(context.avatarCacheFile(avatar.id))
-                ShortcutIcons.AVATAR_MEDIA -> context.cachedIconState(context.mediaCacheFile(safeMediaId(avatar.id)))
+                ShortcutIcons.AVATAR_MEDIA -> {
+                    // The decrypted copy of an encrypted group picture first, then the public cache.
+                    val sealedFile = context.sealedCacheFile(safeMediaId(avatar.id))
+                    if (sealedFile.exists()) context.cachedIconState(sealedFile, expires = false)
+                    else context.cachedIconState(context.mediaCacheFile(safeMediaId(avatar.id)))
+                }
                 else -> ShortcutIcons.Cached.Miss
             }
 
@@ -4260,6 +4276,29 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
             }
 
             override fun fetch(context: Context, avatar: ShortcutIcons.Avatar): Bitmap? = load(context, avatar)
+
+            // The page decrypted an encrypted group picture: kept under its own prefix, removed at sign-out.
+            override fun store(context: Context, avatar: ShortcutIcons.Avatar, bytes: ByteArray): Boolean {
+                if (avatar.kind != ShortcutIcons.AVATAR_MEDIA) {
+                    Log.e(TAG, "shortcutIconSource.store: only a media picture is stored (kind length ${avatar.kind.length})")
+                    return false
+                }
+                val file = context.sealedCacheFile(safeMediaId(avatar.id))
+                return try {
+                    file.writeBytes(bytes)
+                    true
+                } catch (e: Exception) {
+                    Log.e(TAG, "shortcutIconSource.store: the picture was not written: ${e.javaClass.simpleName}")
+                    false
+                }
+            }
+
+            override fun discardSealed(context: Context, avatar: ShortcutIcons.Avatar) {
+                val file = context.sealedCacheFile(safeMediaId(avatar.id))
+                if (file.exists() && !file.delete()) {
+                    Log.w(TAG, "shortcutIconSource.discardSealed: a replaced group picture was not deleted")
+                }
+            }
 
             // At the size a fetched picture has, so the disc and a photo sit alike on the icon canvas.
             override fun initials(context: Context, label: String): Bitmap =
@@ -4690,6 +4729,9 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
              * a trigger that hands the row through [alsoAnnounces].
              */
             queuedId: String = "",
+            // CALLED ONCE THE BANNER HAS REACHED THE SHADE, before the steps that follow it (ledger, summary,
+            // badge): a throw after this point must never be retried as a post, it would draw a second line.
+            onPosted: () -> Unit = {},
             /**
              * Whether this post is a REACTION to one of this account's messages: its [body] is the
              * reaction's sentence, and it joins the conversation's banner as a silent line
@@ -5194,6 +5236,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
             // WRITTEN AFTER THE POST, so a builder that threw on the way here leaves no record of an
             // announcement that never reached the shade - the record would then suppress the retry.
             // Outside the lock: its `commit()` (durable on purpose) must not hold up a read.
+            onPosted()
             rememberAlerted(postedAlertedKeys)
             // THE NOTICES THIS POST ANSWERED ARE SPENT: recorded as announced messages just above.
             forgetWakeNotices(noticedIdsOfPost)
@@ -5844,8 +5887,11 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
             // withholding is a RECORDED info line (the exported log keeps it), with no post id.
             if (isSeenTrend(this, data)) return
             val composed = composeServerNotification(data)
-            val title    = composed?.first  ?: data["title"] ?: getString(R.string.app_name)
-            val body     = composed?.second ?: data["body"]  ?: ""
+            // No server wording to fall back on (floor 1.12.4, docs/wiki/legacy-compatibility.md): the
+            // server sends the neutral title and an empty body, so a payload that composed nothing
+            // (logged by composeServerNotification) shows the app name alone.
+            val title    = composed?.first  ?: getString(R.string.app_name)
+            val body     = composed?.second ?: ""
             // explicit deepLink (message reactions) > deepLink built from postId/formId
             val postId   = data["postId"] ?: ""
             val formId   = data["formId"] ?: ""
@@ -6089,11 +6135,79 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
 
             outcome = recoverRefused(outcome, frame)
 
-            posted = presentFrame(data, silent, outcome) != 0L
+            val shown = presentLive(data, silent, outcome, queuedMessageId, groupId)
+            posted = shown.stamp != 0L
+            // A RETRY IS THE FRAME TRAVELLING: its live-wake claim goes with it to the replay, whose
+            // own onLiveWakePresented records it. Releasing it here would let a held wake copy race the replay.
+            requeued = shown.heldForReplay
         } finally {
             endLiveWakeClaim(data, posted, requeued)
         }
     }
+
+    /**
+     * THE FIRST LIVE POST, WITH THE RETRY THE REPLAY ALREADY HAS (owner, 2026-12-28). A decrypted message
+     * whose notification the system server refused keeps its line IN MEMORY ([postRetention], never on
+     * disk) and its frame's CLEARTEXT fields are held for the replay job, which posts again from memory
+     * (no new timer, no second decrypt; [replayDecryptOnLane]). The decision is [PostRetry.attempt]; this
+     * is the thin wiring around it, which does not run on the JVM. Only a decrypted message is kept: any
+     * other outcome posts as before.
+     */
+    private fun presentLive(
+        data: Map<String, String>,
+        silent: Boolean,
+        outcome: PushDecrypt,
+        queuedMessageId: String?,
+        groupId: String,
+    ): LiveShown {
+        if (outcome !is PushDecrypt.Message || silent || queuedMessageId.isNullOrEmpty()) {
+            return LiveShown(presentFrame(data, silent, outcome), heldForReplay = false)
+        }
+        val note: (PostRetry.Level, String) -> Unit = { level, what ->
+            val line = "presentLive: group=${ConversationRef.of(groupId)} $what"
+            when (level) {
+                PostRetry.Level.DEBUG -> Log.d(TAG, line)
+                PostRetry.Level.WARN -> Log.w(TAG, line)
+                PostRetry.Level.ERROR -> Log.e(TAG, line)
+            }
+        }
+        val result = PostRetry.attempt(
+            key = queuedMessageId, line = outcome, retention = postRetention,
+            isFault = { isSystemServerFault(it) },
+            post = { guardedPost { made -> presentFrame(data, silent, it, postMade = made) } },
+            note = note,
+        )
+        return when (result) {
+            is PostRetry.Outcome.Posted -> LiveShown(result.stamp, heldForReplay = false)
+            is PostRetry.Outcome.Retry -> {
+                // No generic line was drawn: an empty stamp set, and `HeldFrames.before(retained = true)`
+                // keeps the replay from reading that as "gone". A frame not held is released at once.
+                val held = PostRetry.holdOrRelease(
+                    queuedMessageId, postRetention,
+                    hold = { HeldFrameWorker.hold(this, HeldFrame(groupId, queuedMessageId, emptySet(), data)) },
+                    note = note,
+                )
+                LiveShown(0L, heldForReplay = held)
+            }
+            is PostRetry.Outcome.GiveUp -> throw result.error
+        }
+    }
+
+    /**
+     * Runs one post attempt; a throw AFTER the banner reached the shade (the `postMade` flag the
+     * post sets) leaves as [PostRetry.PostMade], so the retry decision never draws a second line.
+     */
+    private fun guardedPost(post: (java.util.concurrent.atomic.AtomicBoolean) -> Long): Long {
+        val made = java.util.concurrent.atomic.AtomicBoolean(false)
+        return try {
+            post(made)
+        } catch (e: RuntimeException) {
+            if (made.get()) throw PostRetry.PostMade(e) else throw e
+        }
+    }
+
+    /** [presentLive]'s answer: the instant posted (0 for none) and whether the frame travels to the replay. */
+    private data class LiveShown(val stamp: Long, val heldForReplay: Boolean)
 
     /** Ends a live wake's claim as [DrawnWakes.afterLiveFrame] decides; nothing for any other frame. */
     private fun endLiveWakeClaim(data: Map<String, String>, posted: Boolean, requeued: Boolean) {
@@ -6209,6 +6323,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         silent: Boolean,
         outcome: PushDecrypt,
         replacing: Set<Long> = emptySet(),
+        postMade: java.util.concurrent.atomic.AtomicBoolean? = null,
     ): Long {
         val frame           = MlsFrameFields.of(data)
         val groupId         = frame.groupId
@@ -6448,6 +6563,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                     // wake set holds only rows a "could not be loaded" notice alerted for. Queue row ids are
                     // uuids (`QueuedMessage.id`), so the device-wide set cannot match another account's row.
                     queuedId = queuedMessageId.orEmpty(),
+                    onPosted = { postMade?.set(true) },
                 )
                 posted = stamp
                 if (refusedForGood && stamp != 0L) {
@@ -6510,7 +6626,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
     internal fun replayHeldFrameOnLane(frame: HeldFrame): HeldFrames.Replay {
         val fields = MlsFrameFields.of(frame.fields)
         val shown = conversationLineStamps(fields.groupId)
-        HeldFrames.before(frame, MainActivity.isInForeground, shown)?.let { verdict ->
+        HeldFrames.before(frame, MainActivity.isInForeground, shown, retained = (fields.queuedMessageId?.let { postRetention.take(it) } != null))?.let { verdict ->
             // No post is owed or possible now: a kept plaintext is dropped, not held for a later pass.
             val key = fields.queuedMessageId.orEmpty()
             if (key.isNotEmpty() && postRetention.take(key) != null) {
@@ -6551,25 +6667,23 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         )
         return when (outcome) {
             is PushDecrypt.Message -> {
-                val posted = try {
-                    presentFrame(data, silent = false, outcome = outcome, replacing = replacing)
-                } catch (e: RuntimeException) {
-                    if (!isSystemServerFault(e)) {
-                        postRetention.release(retryKey)
-                        throw e
-                    }
-                    when (postRetention.failed(retryKey, outcome)) {
-                        DecryptedRetention.Verdict.RETRY -> {
-                            Log.w(TAG, "replayDecryptOnLane: the system refused the post -> line kept in memory, retried (kept=${postRetention.size()}): ${throwableSite(e)}")
-                            return HeldFrames.Replay.STATE_BUSY
+                val posted = when (val result = PostRetry.attempt(
+                    key = retryKey, line = outcome, retention = postRetention,
+                    isFault = { isSystemServerFault(it) },
+                    post = { guardedPost { made -> presentFrame(data, silent = false, outcome = it, replacing = replacing, postMade = made) } },
+                    note = { level, what ->
+                        val line = "replayDecryptOnLane: $what"
+                        when (level) {
+                            PostRetry.Level.DEBUG -> Log.d(TAG, line)
+                            PostRetry.Level.WARN -> Log.w(TAG, line)
+                            PostRetry.Level.ERROR -> Log.e(TAG, line)
                         }
-                        DecryptedRetention.Verdict.GIVE_UP -> {
-                            Log.e(TAG, "replayDecryptOnLane: the system refused the post for good -> settled as failed, the message stays in its conversation (kept=${postRetention.size()}): ${throwableSite(e)}")
-                            throw e
-                        }
-                    }
+                    },
+                )) {
+                    is PostRetry.Outcome.Posted -> result.stamp
+                    is PostRetry.Outcome.Retry -> return HeldFrames.Replay.STATE_BUSY
+                    is PostRetry.Outcome.GiveUp -> throw result.error
                 }
-                postRetention.release(retryKey)
                 // A live wake's frame held for the network and replayed here: its draw is recorded too.
                 if (posted != 0L) onLiveWakePresented(data)
                 if (posted != 0L) {
@@ -7021,7 +7135,12 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
             is BackgroundWelcomeAnswer.LockStep.Held -> AddLockHold(step.token)
             is BackgroundWelcomeAnswer.LockStep.NotHeld -> {
                 val end = AdmissionHold.afterLockStep(step, ctx.userId)
-                val next = if (end is AdmissionHold.End.Hold) "kept for a replay by the next event" else "not retried, left to the foreground"
+                val next = when {
+                    end is AdmissionHold.End.Hold -> "kept for a replay by the next event"
+                    // A HELD LOCK IS ANOTHER MEMBER'S ADD IN FLIGHT (every member's phone is woken for one request, one wins the lock): it answers the request, or its release re-wakes the group for a refused one. Said so, since "left to the foreground" read as a request nobody answers.
+                    step.answer is AddLockAnswer.Held -> "not retried, another holder is adding (the winner answers; a refusal by a shut phone re-wakes the group on release)"
+                    else -> "not retried, left to the foreground"
+                }
                 Log.w(TAG, "processWelcomeRequestBackground: add-lock not acquired for group=${ConversationRef.of(groupId)} (${step.answer}) -> $next") // log-safe: AddLockAnswer holds an HTTP status or an exception class name, never content
                 return end
             }
@@ -9520,17 +9639,16 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
      * per key. This is what the message-reaction push always did; it is now the rule.
      *
      * Returns null for a payload with no `contentKey`, which only a server predating that change
-     * can send - so the caller falls back to the French/English `title`/`body` that server also
-     * sends, and LOGS it: after the shim is removed, reaching that branch means the payload lost a
-     * field rather than that an old client is being kind to.
+     * can no longer send (floor 1.12.4) - so the caller shows the app name alone, and this LOGS it:
+     * reaching that branch means the payload lost a field.
      *
      * An unknown key returns null too. Inventing a sentence for a key this build does not know
-     * would be worse than the server's own wording, which at least says something true.
+     * would be worse than showing the app name alone, which at least says something true.
      */
     private fun composeServerNotification(data: Map<String, String>): Pair<String, String>? {
         val key = data["contentKey"]
         if (key.isNullOrEmpty()) {
-            Log.w(TAG, "server push with no contentKey - falling back to its own wording")
+            Log.w(TAG, "server push with no contentKey - showing the app name alone")
             return null
         }
         val res = appLocaleContext(this).resources
@@ -9890,12 +10008,16 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                 res.getString(R.string.notif_event_pending_coorganiser_title),
                 res.getString(R.string.notif_event_pending_coorganiser_body, arg)
             )
+            "event_pending_spaces" -> Pair(
+                res.getString(R.string.notif_event_pending_spaces_title),
+                res.getString(R.string.notif_event_pending_spaces_body, arg)
+            )
             "event_coorganiser_accepted" -> Pair(
                 res.getString(R.string.notif_event_coorganiser_accepted_title),
                 res.getString(R.string.notif_event_coorganiser_accepted_body, arg)
             )
             else -> {
-                Log.w(TAG, "unknown contentKey=$key - using the server's own wording")
+                Log.w(TAG, "unknown contentKey=$key - showing the app name alone")
                 null
             }
         }

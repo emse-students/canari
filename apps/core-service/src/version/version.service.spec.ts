@@ -19,15 +19,20 @@ describe('VersionService', () => {
       maintenanceMessage: null,
       callsMode: 'audio',
       livesMode: 'on',
-      // The three removed switches' dead columns: nothing may read them any more.
-      checkpointSkipMode: 'off',
-      callAnswerUnlockMode: 'off',
       mailMode: 'on',
       callRelay: 'none',
       retentionReelDays: 365,
       retentionLiveReplayDays: 3,
       retentionChatReelDays: 14,
       retentionIdleFileDays: 90,
+      retentionChannelMessageDays: 365,
+      retentionChannelTombstoneDays: 30,
+      retentionNotificationDays: 90,
+      retentionOpeningReminderDays: 30,
+      retentionHandledReportDays: 90,
+      retentionLiveCutDays: 90,
+      retentionBookingDays: 365,
+      retentionMediaTombstoneDays: 90,
       mediaMaxMb: 200,
     }),
   } as unknown as PlatformService;
@@ -41,13 +46,7 @@ describe('VersionService', () => {
   it('publishes the calls kill switch, so a client hides what the server would refuse', async () => {
     const out = await service.getVersion();
 
-    expect(out.calls).toEqual({ mode: 'audio', groupMode: 'mesh', relay: 'none' });
-  });
-
-  it('keeps publishing the removed group-calls switch as the constant mesh, whatever the dead column holds (legacy shim)', async () => {
-    const out = await service.getVersion();
-
-    expect(out.calls.groupMode).toBe('mesh');
+    expect(out.calls).toEqual({ mode: 'audio', relay: 'none' });
   });
 
   it('publishes the lives kill switch, so a client hides the live surfaces the server would refuse', async () => {
@@ -56,34 +55,31 @@ describe('VersionService', () => {
     expect(out.lives).toEqual({ mode: 'on' });
   });
 
-  it('keeps publishing the removed checkpoint-skip switch as the constant on, whatever the dead column holds (legacy shim)', async () => {
-    const out = await service.getVersion();
+  it('publishes none of the constants the 1.12.4 floor retired', async () => {
+    const out = (await service.getVersion()) as unknown as Record<string, unknown>;
 
-    expect(out.checkpointSkip).toEqual({ mode: 'on' });
-  });
-
-  it('keeps publishing the removed call-answer switch as the constant on, whatever the dead column holds (legacy shim)', async () => {
-    const out = await service.getVersion();
-
-    expect(out.callAnswerUnlock).toEqual({ mode: 'on' });
-  });
-
-  it('keeps publishing live replays as always on, the legacy shim of clients that still read the removed switch', async () => {
-    const out = await service.getVersion();
-
-    expect(out.liveReplays).toEqual({ mode: 'on' });
+    for (const gone of [
+      'push',
+      'oidcPkce',
+      'liveReplays',
+      'checkpointSkip',
+      'callAnswerUnlock',
+      'formDrafts',
+      'gridRequiredSwitch',
+      'rankedFeeds',
+      'formAnswerEdit',
+      'eventReach',
+      'formWaitlist',
+    ]) {
+      expect(out).not.toHaveProperty(gone);
+    }
+    expect(out.calls).not.toHaveProperty('groupMode');
   });
 
   it('publishes the mail switch, which only shows or hides the Mail tab', async () => {
     const out = await service.getVersion();
 
     expect(out.mail).toEqual({ mode: 'on' });
-  });
-
-  it('publishes push.mode as the constant wake, which the privacy policy renders (no switch since 2026-12-24)', async () => {
-    const out = await service.getVersion();
-
-    expect(out.push).toEqual({ mode: 'wake' });
   });
 
   it('publishes the retention durations in force, which the privacy policy renders', async () => {
@@ -94,13 +90,15 @@ describe('VersionService', () => {
       liveReplayDays: 3,
       chatReelDays: 14,
       idleFileDays: 90,
+      channelMessageDays: 365,
+      channelTombstoneDays: 30,
+      notificationDays: 90,
+      openingReminderDays: 30,
+      handledReportDays: 90,
+      liveCutDays: 90,
+      bookingDays: 365,
+      mediaTombstoneDays: 90,
     });
-  });
-
-  it('says it forwards a PKCE verifier, so a client challenges only a server that will redeem it', async () => {
-    const out = await service.getVersion();
-
-    expect(out.oidcPkce).toBe(true);
   });
 
   it('says its gateway takes presence ids in a POST body, so a client sends them there only when it does', async () => {
@@ -119,32 +117,6 @@ describe('VersionService', () => {
     const out = await service.getVersion();
 
     expect(out.queuedWrites).toBe(true);
-  });
-
-  it('says its estate builds forms as drafts, so a form editor uses drafts only when it does', async () => {
-    const out = await service.getVersion();
-
-    expect(out.formDrafts).toBe(true);
-    expect(out.rankedFeeds).toBe(true);
-    expect(out.eventReach).toBe(true);
-  });
-
-  it('says its estate lets a respondent change their answer, so a client offers it only then', async () => {
-    const out = await service.getVersion();
-
-    expect(out.formAnswerEdit).toBe(true);
-  });
-
-  it('says its estate keeps waiting lists, so a form editor draws the switch only then', async () => {
-    const out = await service.getVersion();
-
-    expect(out.formWaitlist).toBe(true);
-  });
-
-  it("says its estate stores each priced grid's own switch, so a form client draws it only then", async () => {
-    const out = await service.getVersion();
-
-    expect(out.gridRequiredSwitch).toBe(true);
   });
 
   it('reports no build when the environment was not given one', async () => {

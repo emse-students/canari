@@ -69,16 +69,16 @@ use crate::commands::mls::{
     graine_session_keypair, graine_sign_with_device_credential, graine_sign_with_session_key,
     graine_verify_signature, graine_verify_signatures, groupe_actif, groupes_commit_en_attente,
     history_answer_keypair, initialiser_mls, key_package_a_clef_privee,
-    key_package_annonce_le_type_de_conversation, last_resort_tenu, lire_ledgers_mls,
-    lister_groupes, lister_identites_membres, mls_external_join_standing,
-    mls_external_join_tree_identities, obtenir_epoch, open_history_answer, oublier_groupe,
-    oublier_key_packages, prendre_constats_fork, prendre_evenements_appareils,
-    preuves_appartenance, rafraichir_feuille, recenser_key_packages, recevoir_message_bytes,
-    recevoir_messages_batch, recuperer_cle_session_mls, rejoindre_par_commit_externe,
-    remplacer_appareil, retirer_membres, retirer_membres_par_appareil,
-    sauvegarder_mls_et_persister, seal_history_answer, skip_send_generations,
-    soumission_en_attente, terminer_session_mls, trailer_welcome, verifier_key_package,
-    welcome_remis, welcomes_dus,
+    key_package_annonce_le_type_de_conversation, last_resort_tenu, liberer_type_de_conversation,
+    lire_ledgers_mls, lire_type_de_conversation, lister_groupes, lister_identites_membres,
+    mls_external_join_standing, mls_external_join_tree_identities, obtenir_epoch,
+    open_history_answer, oublier_groupe, oublier_key_packages, prendre_constats_fork,
+    prendre_evenements_appareils, preuves_appartenance, rafraichir_feuille, recenser_key_packages,
+    recevoir_message_bytes, recevoir_messages_batch, recuperer_cle_session_mls,
+    rejoindre_par_commit_externe, remplacer_appareil, retirer_membres,
+    retirer_membres_par_appareil, sauvegarder_mls_et_persister, seal_history_answer,
+    skip_send_generations, soumission_en_attente, terminer_session_mls, trailer_welcome,
+    verifier_key_package, welcome_remis, welcomes_dus,
 };
 use crate::commands::mls_account_state::{
     adopt_unsettled_user_mls_reset, commit_user_mls_reset, delete_user_mls_state,
@@ -124,8 +124,8 @@ use crate::commands::vss::{
     vss_referent_card, vss_referent_chain, vss_referent_chain_write, vss_referent_dossier,
     vss_referent_dossier_write, vss_referent_drop_dossiers, vss_referent_expect,
     vss_referent_forget, vss_referent_forget_ledger, vss_referent_genesis, vss_referent_identity,
-    vss_referent_lock, vss_referent_notes, vss_referent_notes_write, vss_referent_read_card,
-    vss_referent_unlock,
+    vss_referent_lock, vss_referent_notes, vss_referent_notes_write, vss_referent_pc_anchor,
+    vss_referent_pc_offer, vss_referent_read_card, vss_referent_unlock,
 };
 
 // ─── JNI functions (Android background push) ──────────────────────────────
@@ -1864,9 +1864,6 @@ pub fn run() {
         }));
     }
 
-    #[cfg(all(desktop, not(dev)))]
-    let port: u16 = 1421;
-
     let builder = tauri::Builder::default();
 
     // The log plugin: an ordinary plugin everywhere but Android, where the process logger already
@@ -1891,9 +1888,6 @@ pub fn run() {
         // does not answer honestly: desktop-class browsing reports "Macintosh", so an iPad fell
         // through every iOS branch - including the OIDC redirect URI, which App Review rejected.
         .plugin(tauri_plugin_os::init());
-
-    #[cfg(all(desktop, not(dev)))]
-    let builder = builder.plugin(tauri_plugin_localhost::Builder::new(port).build());
 
     // Self-update from the signed manifest on the stable release (`desktop_updater`). Registered on
     // every desktop build; the module decides whether this build may use it.
@@ -2067,33 +2061,15 @@ pub fn run() {
 
             #[cfg(desktop)]
             {
-                #[cfg(dev)]
+                // THE DESKTOP WINDOW LOADS FROM TAURI'S OWN ORIGIN, release and dev alike
+                // (`http://tauri.localhost` on Windows, `tauri://localhost` on macOS and Linux). It used
+                // to be served by `tauri-plugin-localhost` on `http://localhost:1421`, an origin the
+                // servers (CORS, the refresh-cookie transport, account restore) have never known: every
+                // request was refused and the app opened on "cannot reach Canari from this network"
+                // (v1.12.5-alpha.3). `.github/scripts/tests/desktop-origin.test.mjs` asserts the origin, and a test
+                // keeps the servers' lists equal to it. docs/wiki/desktop-app.md#the-window-origin
+                log::debug!("desktop window: loading the app from Tauri's own origin");
                 let url = tauri::WebviewUrl::App(std::path::PathBuf::from("/"));
-
-                #[cfg(not(dev))]
-                let url = {
-                    let localhost_url: tauri::Url =
-                        format!("http://localhost:{}", port).parse().unwrap();
-                    app.add_capability(
-                        tauri::ipc::CapabilityBuilder::new("localhost-cap")
-                            .permission("core:default")
-                            .permission("core:window:allow-show")
-                            .permission("core:window:allow-hide")
-                            .permission("core:window:allow-set-focus")
-                            .permission("core:window:allow-unminimize")
-                            .permission("core:window:allow-is-visible")
-                            .permission("core:window:allow-close")
-                            .permission("core:window:allow-destroy")
-                            .permission("core:tray:default")
-                            .permission("opener:default")
-                            .permission("notification:default")
-                            .permission("sql:default")
-                            .permission("sql:allow-execute")
-                            .remote(localhost_url.to_string())
-                            .window("main"),
-                    )?;
-                    tauri::WebviewUrl::External(localhost_url)
-                };
 
                 let mut window_config = app.config().app.windows[0].clone();
                 window_config.url = url;
@@ -2237,6 +2213,8 @@ pub fn run() {
             preuves_appartenance,
             prendre_evenements_appareils,
             lister_identites_membres,
+            lire_type_de_conversation,
+            liberer_type_de_conversation,
             definir_politique_admission,
             retirer_membres,
             retirer_membres_par_appareil,
@@ -2379,6 +2357,8 @@ pub fn run() {
             vss_referent_lock,
             vss_referent_card,
             vss_referent_read_card,
+            vss_referent_pc_offer,
+            vss_referent_pc_anchor,
             vss_referent_expect,
             vss_referent_genesis,
             vss_referent_chain,

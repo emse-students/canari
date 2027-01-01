@@ -91,6 +91,8 @@ describe('the per-account key list is the one list', () => {
       'a Web Lock name (one tab watches the mailbox), which holds nothing once released',
     'lib/mail/mailOutbox.svelte.ts:`canari-mail-outbox-${this.deps.userId}':
       'a Web Lock name (one tab drains the owed mail at a time), which holds nothing once released',
+    'lib/forms/answerCopy.ts:`canari-form-answer-copy:${userId}':
+      'the SEED of a derived message id (hashed, never stored as a key)',
     'lib/db/indexeddb.ts:`CanariDB_${userId}': 'a database name - deleted by accountIndexedDbNames',
     'lib/db/sqlite.ts:`sqlite:canari_${userId}':
       'a native database path - deleted by delete_user_database',
@@ -140,6 +142,8 @@ describe('the per-account key list is the one list', () => {
       '`CanariDBPublish_` + id, a database name - deleted by accountIndexedDbNames',
     'lib/utils/chat/tabCommitStore.ts:DB_PREFIX + userId':
       '`CanariDBTabCommit_` + id, a database name - deleted by accountIndexedDbNames',
+    'lib/forms/answerCopyStore.ts:DB_PREFIX + userId':
+      '`CanariDBFormAnswerCopies_` + id, a database name - deleted by accountIndexedDbNames and at sign-out',
     'lib/forms/draftCopies.ts:DB_PREFIX + userId':
       '`CanariDBFormDrafts_` + id, a database name - deleted by accountIndexedDbNames and at sign-out',
     'lib/posts/composerMediaStore.ts:DB_PREFIX + userId':

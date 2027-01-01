@@ -601,12 +601,12 @@ describe('the mailbox barrier', () => {
     const createDecryptSession = vi
       .fn()
       .mockResolvedValue({ decryptPage, finish: vi.fn().mockResolvedValue(true) });
-    const waitForMessageQueueIdle = vi.fn().mockReturnValue(drained);
+    const waitForGroupReplayBarrier = vi.fn().mockReturnValue(drained);
     const mlsService = createMlsServiceStub({
       getLocalGroups: vi.fn().mockReturnValue([GROUP]),
       fetchHistory,
       createDecryptSession,
-      waitForMessageQueueIdle,
+      waitForGroupReplayBarrier,
     });
     const replay = replayConversationHistory({
       mlsService,
@@ -627,7 +627,7 @@ describe('the mailbox barrier', () => {
       fetchHistory,
       decryptPage,
       createDecryptSession,
-      waitForMessageQueueIdle,
+      waitForGroupReplayBarrier,
     };
   };
 
@@ -649,7 +649,7 @@ describe('the mailbox barrier', () => {
   /**
    * IT IS INSIDE NO SESSION WHEN IT WAITS, AND IT MUST SAY SO.
    *
-   * `waitForMessageQueueIdle(caller, catchUpGroupId)` asks which group's catch-up session the
+   * `waitForGroupReplayBarrier(caller, catchUpGroupId)` asks which group's catch-up session the
    * caller is INSIDE, and the barrier refuses that one - the drain needs the mutex such a session
    * holds for its whole life. This call site passed `id`, the group whose session it opens on the
    * very NEXT statement, so it named a nesting that cannot exist and instead matched any CONCURRENT
@@ -660,14 +660,14 @@ describe('the mailbox barrier', () => {
    * Found by GRP-7 on 2026-08-23, on the sibling call site in `historyReconcile.ts`.
    */
   it('tells the barrier it is inside no session - the session opens on the next statement', async () => {
-    const { replay, openGate, waitForMessageQueueIdle, createDecryptSession } = gatedReplay();
+    const { replay, openGate, waitForGroupReplayBarrier, createDecryptSession } = gatedReplay();
     openGate();
     await replay;
 
-    expect(waitForMessageQueueIdle).toHaveBeenCalledWith('archive replay', null);
+    expect(waitForGroupReplayBarrier).toHaveBeenCalledWith('archive replay', GROUP, null);
     // The claim above is only true because of this ordering, so it is asserted beside it rather
     // than left to the prose: the session this replay owns does not exist yet when it waits.
-    expect(waitForMessageQueueIdle.mock.invocationCallOrder[0]).toBeLessThan(
+    expect(waitForGroupReplayBarrier.mock.invocationCallOrder[0]).toBeLessThan(
       createDecryptSession.mock.invocationCallOrder[0]
     );
   });

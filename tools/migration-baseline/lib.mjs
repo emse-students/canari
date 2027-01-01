@@ -462,8 +462,13 @@ export async function buildReference({ files, read = readChain, entitiesTag, ret
   }
   // A column unmapped from its entity but not yet dropped: the entities no longer declare it, the held
   // drop migration has not shipped, so the database still has it (decided with the unmap-then-drop rule).
-  for (const { table, column, type } of retired) {
+  for (const { table, column, type, enumType } of retired) {
     log(`retired column kept until its drop ships: ${table}.${column}`);
+    // An enum column also owns its type, which synchronize no longer creates once the entity unmaps it.
+    if (enumType) {
+      const labels = enumType.values.map((v) => `'${v}'`).join(', ');
+      await db.query(`DO $$ BEGIN CREATE TYPE public.${enumType.name} AS ENUM (${labels}); EXCEPTION WHEN duplicate_object THEN NULL; END $$`);
+    }
     await db.query(`ALTER TABLE public."${table}" ADD COLUMN IF NOT EXISTS "${column}" ${type}`);
   }
   return { db, owners, ormObjects };
@@ -480,10 +485,7 @@ export function buildCutReference({ tag, log }) {
  * difference against the baselines; DELETE the entry in the pull request that adds the drop migration (empty
  * between two unmap-then-drop pairs).
  */
-export const RETIRED_COLUMNS = [
-  // spaces.openedAt: unmapped by WP-R5 stage one, its DROP COLUMN is a held migration a release later.
-  { table: 'spaces', column: 'openedAt', type: 'timestamp with time zone DEFAULT now() NOT NULL' },
-];
+export const RETIRED_COLUMNS = [];
 
 /**
  * THE WHOLE CHAIN AS IT STANDS TODAY, over HEAD's entities: the files the baselines replace (read from

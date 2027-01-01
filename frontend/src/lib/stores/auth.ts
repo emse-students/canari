@@ -41,6 +41,7 @@ import { endMailOnSignOut } from '$lib/mail/mailSignOut';
 import { owedMailSendCountOnDevice } from '$lib/mail/mailOutboxSlots';
 import { showConfirm } from '$lib/stores/confirm.svelte';
 import { eraseFormDraftCopies } from '$lib/forms/draftCopies';
+import { eraseAnswerCopies } from '$lib/forms/answerCopyStore';
 import { eraseComposerMedia } from '$lib/posts/composerMediaStore';
 import { eraseIncomingShare } from '$lib/mobile/incomingShareSignOut';
 import { endPushRegistration } from '$lib/services/PushNotificationService';
@@ -2165,7 +2166,7 @@ async function clearAuthUnderway(
   // during the sign-out announces nothing (`notifySessionExpired` is gated on a saved user). The one
   // path that could put the identity BACK - `_doRefresh` restoring it from a token's `sub` - is shut
   // by `_signOutGeneration` above: no refresh is sent now, and none in flight applies its answer.
-  clearUserLocally({ keepOwedMail: options.keepOwedMail });
+  const nameCopiesForgotten = clearUserLocally({ keepOwedMail: options.keepOwedMail });
   _accessToken = null;
   setAvatarToken(null);
   noteSessionAnswered(null);
@@ -2175,6 +2176,11 @@ async function clearAuthUnderway(
   clearPersistedPendingAcks();
   // And a PIN salt asked for a keypad this session will never submit.
   forgetPinSaltAhead('signed out', alog);
+  // And a link preview being fetched, or kept ready, for a draft of the account that left (dynamic: this
+  // module is imported by `apiFetch`, which this store imports).
+  void import('$lib/linkPreview/senderLinkPreview')
+    .then((m) => m.resetComposePreviews())
+    .catch((e: unknown) => alog(`link preview reset on sign-out failed: ${String(e)}`));
   // And the decrypted file the last share out of Canari left in the cache (phone apps).
   void discardSharedOut('signed out');
   // And a share INTO Canari still waiting: it must never land in the account signed in next.
@@ -2187,6 +2193,8 @@ async function clearAuthUnderway(
   // And the forms' edits this device kept for a save that has not landed: the next account must
   // neither see nor send them (owner, 2026-11-08).
   void eraseFormDraftCopies(leavingUserId, 'signed out');
+  // ...and the anonymous answers' copies still waiting for "Mes notes" (sealed, never the next account's).
+  void eraseAnswerCopies(leavingUserId, 'signed out');
   // ...and the files the new-post composer copied for a kill or a reload.
   void eraseComposerMedia(leavingUserId, 'signed out');
   // And the universal search's decrypted message index, held in memory while a search is open: the
@@ -2200,6 +2208,7 @@ async function clearAuthUnderway(
   });
   if (!options.revokeServerSession) {
     alog('clear✓ local only - the shared cookie and credential are left to the tab that owns them');
+    await nameCopiesForgotten;
     return;
   }
   // THE SCHOOL ADDRESS GOES WITH THE ACCOUNT: the next account on this device must not see it
@@ -2302,6 +2311,12 @@ async function clearAuthUnderway(
   await flushAndroidCookies('logout');
   // And the copy we carry ourselves, which no `Set-Cookie` can clear: erased ONLY once the SERVER answered.
   if (parked && outcome.kind === 'answered') await settleParked(parked);
+  // THE LAST STEP, never before the revocation: the native name copies' removal (salon names
+  // included) is part of the sign-out - awaited, never rejecting, its failures said by
+  // `clearUserLocally` - but a native call stuck behind its gate must not keep the session from
+  // being revoked. Rust's own sign-out removes the copies whatever this does
+  // (`end_push_registration`).
+  await nameCopiesForgotten;
 }
 
 /**

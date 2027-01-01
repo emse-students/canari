@@ -119,11 +119,9 @@ the "saving replaces what is in force" warning. Refusal sentences `audience_err_
   association's live, so `liveChatWithheldFromViewerSql` withholds the chat from such a viewer (`chatWithheld` on
   the open, `withheld: true` on each poll, no arrival note, `403 LIVE_CHAT_WITHHELD` on send, the `404` of a hidden
   line on a report, an empty replay chat page) with NO per-person switch; floating reactions stay open.
-  `POST /api/associations/read-grants/comments` stays a no-op `204` for an older admin client and `GET /read-grants`
-  answers `readers: []` ([legacy-compatibility](legacy-compatibility.md)). The `read_grant_readers` table
+  The no-op `comments` route and `readers: []` were removed at the `1.12.4` floor ([legacy-compatibility](legacy-compatibility.md)). The `read_grant_readers` table
   (migration 132) is no longer read or written and is dropped by held migration social-service 253 (rollback floor `v1.12.3`);
-  the account erasure no longer names it; the client branches (`canSeeComments === false`, the live `chatWithheld`) STAY for good (a reader's own hidden post and a grant-only live chat still set them), only the shim and `readers: []` wait for the floor
-  ([backlog](backlog.d/withheld-client-branches-removal.md)). The journal keeps old `cmt_show`/`cmt_hide` lines.
+  the account erasure no longer names it; the client branches (`canSeeComments === false`, the live `chatWithheld`) STAY for good (a reader's own hidden post and a grant-only live chat still set them). The journal keeps old `cmt_show`/`cmt_hide` lines.
 - **UI** `/admin/read-access` (two tabs, one template: a card per named reader with chips, edited in a sheet,
   each change saved at once with an undo toast, the journal folded under the list; the document reviewers in the
   other tab; `document_reviewer_grants` is a different capability, still open to BDE super-admins,

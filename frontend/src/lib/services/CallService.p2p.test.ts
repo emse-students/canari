@@ -73,10 +73,18 @@ vi.mock('$lib/stores/auth', () => ({ getToken: async () => 'session-token' }));
 // The mint is a network call of its own: the test serves it (and the real URL decision stays real).
 const ticketMint = vi.hoisted(() => ({
   answer: 'call-ticket' as string | undefined | Promise<string | undefined>,
+  /** When set, the mint FAILS typed (the real one throws), as a refusal or a transport failure does. */
+  fail: false,
 }));
 vi.mock('$lib/mls-client/socketTicket', async (importOriginal) => ({
   ...(await importOriginal<typeof import('$lib/mls-client/socketTicket')>()),
-  mintCallSocketTicket: vi.fn(async () => ticketMint.answer),
+  mintCallSocketTicket: vi.fn(async () => {
+    if (ticketMint.fail) {
+      const { SocketTicketMintError } = await import('$lib/mls-client/socketTicket');
+      throw new SocketTicketMintError('status', 'CALL', 503);
+    }
+    return ticketMint.answer;
+  }),
 }));
 vi.mock('$lib/utils/callAudio', () => ({
   buildCallAudioConstraints: () => true,
@@ -911,13 +919,17 @@ describe('a peer-to-peer call, client side', () => {
     expect(ws.url).not.toContain('session-token');
   });
 
-  it('falls back to the query token only when the mint failed, and sends nothing of the ticket then', async () => {
-    ticketMint.answer = undefined;
+  it('opens NO signalling socket when the mint failed, and never puts the access token in the URL', async () => {
+    ticketMint.fail = true;
     try {
-      const ws = await callerJoined(new CallService(fakeMls));
-      expect(ws.url).toMatch(/\/api\/call\?token=session-token$/);
+      FakeSocket.instances.length = 0;
+      const service = new CallService(fakeMls);
+      const started = service.startCall('group-1', false).catch((e: unknown) => e);
+      await settle();
+      expect(await started).toMatchObject({ name: 'SocketTicketMintError', reason: 'status' });
+      expect(FakeSocket.instances).toHaveLength(0);
     } finally {
-      ticketMint.answer = 'call-ticket';
+      ticketMint.fail = false;
     }
   });
 

@@ -1,9 +1,11 @@
 import type { NameSync } from '$lib/utils/chat/groupName';
+import type { GroupImageRef } from '$lib/utils/chat/groupImage';
 // ---------------------------------------------------------------------------
 // Shared types and the IStorage interface for Canari's local message store.
 // ---------------------------------------------------------------------------
 
 import type { MediaIntent } from '$lib/media';
+import type { LinkPreviewRef } from '$lib/linkPreview/linkPreviewRef';
 import type { MediaLoudness } from '$lib/video/loudnessMeter';
 import type { ConversationLifecycle, MessageReaction, ReadWatermarks } from '$lib/types';
 import type { RecordedAuthorship } from '$lib/crypto/messageAuthorship';
@@ -99,6 +101,10 @@ export interface ConversationMeta {
    * so group photos appeared seconds after people's (which need no id). `null` = no photo.
    */
   imageMediaId?: string | null;
+  /** `Conversation.imageRef`: the key material of an encrypted group picture. Absent: none or public. */
+  imageRef?: GroupImageRef;
+  /** `Conversation.imageAt`: the server time of the statement that set the picture. Absent: undated. */
+  imageAt?: number;
   /**
    * This account's seat in the group is an invitation-link ask no member has answered yet, as the
    * server's conversation list last said (`deviceMembership.awaitingAdmission`). A NEVER-ADMITTED
@@ -175,6 +181,8 @@ export interface StoredMessage {
   deleteProof?: RecordedAuthorship;
   /** Restored from a bundle with no author proof: see `AddMessageToChatOptions.restoredUnverified`. */
   restoredUnverified?: boolean;
+  /** A row only this device holds, never described or relayed (`AddMessageToChatOptions.deviceLocal`). */
+  deviceLocal?: boolean;
   /**
    * A salon row whose `@tous` the SERVER vouched for (`ChatMessage.everyoneVouched`). Sealed with the
    * row, never a clear column, so a page drawn from this copy already knows it and the chip does not
@@ -547,6 +555,12 @@ export interface OutboxEntry {
   replyTo?: { id: string; senderId: string; preview: string };
   /** True for a text the author forwarded from another conversation (`TextMsg.forwarded`). */
   forwarded?: true;
+  /**
+   * The preview of the text's first link, made by the sender's device before the entry was queued
+   * (`TextMsg.link_preview`). Kept in the entry so a retry, a reload and the native mirror all send
+   * the identical payload; absent when the text has no link or the build predates the field.
+   */
+  linkPreview?: LinkPreviewRef;
   /** Sensitive media descriptor + (until uploaded) file bytes. */
   media?: OutboxMediaPayload;
   /**

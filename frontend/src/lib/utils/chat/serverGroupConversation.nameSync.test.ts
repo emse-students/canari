@@ -53,7 +53,9 @@ function row(over: Partial<Conversation> = {}): Conversation {
 
 const listed = (name: string): ServerGroupRow => ({ groupId: GROUP_ID, name, isGroup: true });
 
-const DELIVERED: RenameResendOutcome = { sent: { receivedAt: T + 60_000, sentAt: T } };
+const DELIVERED: RenameResendOutcome = {
+  sent: { receivedAt: T + 60_000, sentAt: T, messageId: 'rename-1' },
+};
 
 function settler(over: Partial<NameSyncSettler> = {}): NameSyncSettler {
   return {

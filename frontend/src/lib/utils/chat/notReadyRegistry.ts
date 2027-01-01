@@ -11,6 +11,7 @@
 // ---------------------------------------------------------------------------
 
 import { ACCOUNT_KEY } from '$lib/utils/accountLocalKeys';
+import { clearUnresolvedPasses } from './unresolvedRetries';
 
 function key(userId: string, groupId: string): string {
   return ACCOUNT_KEY.notReadySince(userId, groupId);
@@ -53,6 +54,10 @@ export function readNotReadySince(userId: string, groupId: string): number | und
 export function clearGroupNotReady(userId: string, groupId: string): void {
   if (typeof localStorage === 'undefined') return;
   localStorage.removeItem(key(userId, groupId));
+  // The retry counts of a group that left recovery (healthy, deleted, ended on a proof) go with its
+  // marker: a count is evidence about a retry, and there is none left to describe.
+  clearUnresolvedPasses(userId, groupId, 'seat-unreadable');
+  clearUnresolvedPasses(userId, groupId, 'peer-unresolved');
 }
 
 /**

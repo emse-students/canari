@@ -1,4 +1,6 @@
 import { DELIVERY, addressedHistoryAnswer } from '$lib/mls-client/frameDelivery';
+import { refusalStatus } from '$lib/utils/apiRefusal';
+import { clearKindRewriteRefused } from './kindRewriteRefused.svelte';
 import { AddressedUnsupportedError } from '$lib/mls-client/mlsDeliveryApi';
 import { persistMlsStructuralCheckpoint } from '$lib/mls-client/mlsStatePersisterRegistry';
 import type { IMlsService } from '$lib/mlsService';
@@ -16,7 +18,7 @@ import { dropGroupState } from './dropGroupState';
 import { forgetGroupReconciliation } from './historyReconcile';
 import { clearGroupNotReady } from './notReadyRegistry';
 import { historyRangeStart, isWithinHistoryRange } from './historyWindow';
-import { cachedHistoryStateKey, encodeUnentitledWindows } from './historyStateKey';
+import { cachedHistoryStateKeyWithInputs, encodeUnentitledWindows } from './historyStateKey';
 import type { ExclusionWindow } from '$lib/mls-client/mlsDeliveryApi';
 import { sendVisibleNotice, type OwnNotice, type SentNotice } from './visibleNotices';
 import { serverTimeSeen } from './serverClock';
@@ -74,6 +76,14 @@ import {
   type NameStatementOutcome,
   type OwnNameStatement,
 } from './groupName';
+import {
+  GROUP_IMAGE_REFUSAL_TEXT,
+  groupImageFramePayload,
+  readGroupImageFrame,
+  restatedGroupImage,
+  type DatedGroupImage,
+  type GroupImageRef,
+} from './groupImage';
 import { conversationRowWritesSettled } from './conversationRowWrites';
 import { announceGroupRemoved } from './groupFollowers';
 import { mlsGestureHost } from '$lib/mls-client/mlsGestureHost';
@@ -322,7 +332,12 @@ export async function deleteGroupAndBroadcast(params: {
   // this, the group stays in the deleter's WASM state and keeps appearing in getLocalGroups(),
   // triggering phantom recovery attempts. The checkpoint is awaited, because the caller is told the
   // conversation is gone and a reload must not bring it back.
-  await dropGroupState(mlsService, groupId, { reason: 'deleted here', checkpoint: 'awaited', log });
+  await dropGroupState(mlsService, groupId, {
+    reason: 'deleted here',
+    checkpoint: 'awaited',
+    release: true,
+    log,
+  });
 
   // 4. Forget any outstanding reconciliation state for this conversation - per-conversation state
   // may not outlive the conversation, and the group we have just deleted cannot answer anything.
@@ -608,40 +623,107 @@ export function nameAnswerSender(
     });
 }
 
+/** An encrypted group picture the device has uploaded: its id and the key material that opens it. */
+export type SealedGroupPicture = { mediaId: string; ref: GroupImageRef };
+
 /**
- * Sets the group avatar on the server, then broadcasts a "groupImageChanged" system message to all
- * members so their UIs update, and writes this device's own notice under the frame's id. Pass
- * mediaId=null to remove the photo.
+ * Sets the group picture: tells the server the id (an encrypted attachment this device uploaded,
+ * which the server never opens), then broadcasts a `groupImageChanged` frame carrying the id AND the
+ * key material inside the MLS content, and writes this device's own notice under the frame's id.
+ * Pass `picture: null` to remove the photo.
+ *
+ * THE FRAME IS THE ONLY CARRIER OF THE KEY, so unlike the public picture it replaced (whose members
+ * could read the id from the server's list) a frame that is not delivered is a picture nobody else
+ * can open: the failure is THROWN, so the person is told and picks it again. The server row it
+ * leaves is an id no member can use, replaced by the next attempt.
+ *
+ * @returns the statement dating the picture on THIS device (the server's acceptance of the frame,
+ *   bounded like every member's), or `null` when the answer named no time - the row is then left
+ *   undated, as the group name is, and the caller still shows it.
  */
 export async function setGroupImageAndBroadcast(params: {
   mlsService: IMlsService;
   groupId: string;
-  mediaId: string | null;
+  picture: SealedGroupPicture | null;
   userId: string;
   deviceKeyB64: string;
   /** Where this device writes its own copy of the notice. */
   ownNotice: Omit<OwnNotice, 'actor'>;
-}) {
-  const { mlsService, groupId, mediaId, userId, deviceKeyB64, ownNotice } = params;
-  await mlsService.setGroupImage(groupId, mediaId);
-
-  // Broadcast the photo change - best-effort: the change is already committed to
-  // the server; if the MLS message fails, peers will still see the new photo when
-  // they next fetch group metadata via getUserGroups.
+}): Promise<DatedGroupImage | null> {
+  const { mlsService, groupId, picture, userId, deviceKeyB64, ownNotice } = params;
+  const short = groupId.slice(0, 8);
+  console.debug(
+    `[GROUP_IMAGE] ${picture ? 'setting' : 'removing'} the picture of ${short}… (${picture ? 'sealed' : 'none'})`
+  );
+  // THE FRAME GOES FIRST, THE ROW FOLLOWS IT (reviewed 2026-12-30): the server row is written only
+  // once the frame is delivered, dated by the frame's own server time, and only when newer than the
+  // statement it holds - the rule every device orders by - so, for an honest client, the row and the
+  // members' picture never name different objects, and a frame that fails leaves the row (and the picture the
+  // members still show) untouched.
+  const payload = groupImageFramePayload(picture);
+  let sent: SentNotice;
   try {
-    await sendVisibleNotice(
-      mlsService,
-      groupId,
-      'groupImageChanged',
-      { imageMediaId: mediaId },
-      { ...ownNotice, actor: userId }
-    );
-  } catch (e) {
-    console.warn(
-      `[GROUP] groupImageChanged notice for ${groupId.slice(0, 8)}… NOT delivered - the photo stands, the members read it from the group metadata: ${String(e).slice(0, 120)}`
+    sent = await sendVisibleNotice(mlsService, groupId, 'groupImageChanged', payload, {
+      ...ownNotice,
+      actor: userId,
+    });
+  } finally {
+    // Whatever the send did to the ratchet is checkpointed, delivered or not.
+    await persistMlsStateAfterMutation(mlsService, userId, deviceKeyB64);
+  }
+  if (sent.receivedAt === null) {
+    console.error(
+      `[GROUP_IMAGE] the picture frame of ${short}… was delivered but the server answered no receive time - this device keeps it undated, as the members' bound would refuse a guess; the server still dates the row by its own receipt of the frame`
     );
   }
-  await persistMlsStateAfterMutation(mlsService, userId, deviceKeyB64);
+  // The row is stated by naming the frame: the server dates it by its OWN receipt of that frame,
+  // never by a time this device names (not even the frame's answer: a lost answer changes nothing).
+  await stateGroupImageOnServer({ mlsService, groupId, picture, frame: sent.messageId });
+  if (sent.receivedAt === null) return null;
+  const own = readGroupImageFrame(payload, sent.receivedAt, sent.sentAt);
+  if ('refused' in own) {
+    console.error(
+      `[GROUP_IMAGE] own picture frame of ${short}… refused by the receivers' own check - ${GROUP_IMAGE_REFUSAL_TEXT[own.refused]}: no member dates the picture by it, so neither does this device`
+    );
+    return null;
+  }
+  return own.kept;
+}
+
+/**
+ * Writes the group row's picture AFTER its frame was delivered ({@link setGroupImageAndBroadcast}).
+ * Tried twice; a failure is logged at error and swallowed, never thrown: the members already show
+ * the picture, and a toast saying "failed" would be false. What a miss leaves is an object the row
+ * does not name (kept, never lost): the next statement replaces the row's older one.
+ */
+async function stateGroupImageOnServer(params: {
+  mlsService: IMlsService;
+  groupId: string;
+  picture: SealedGroupPicture | null;
+  /** The `messageId` of the delivered frame: the server dates the row by its receipt of it. */
+  frame: string;
+}): Promise<void> {
+  const { mlsService, groupId, picture, frame } = params;
+  const short = groupId.slice(0, 8);
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    try {
+      await mlsService.setGroupImage(groupId, picture?.mediaId ?? null, {
+        sealed: picture !== null,
+        frame,
+      });
+      return;
+    } catch (e) {
+      // A refusal (400/403: no receipt of that frame, an object that is not ours) is an ANSWER no
+      // retry changes; only a transport failure or a 5xx is worth the second try.
+      const status = refusalStatus(e);
+      const final = status !== null && status >= 400 && status < 500 && status !== 429;
+      console.error(
+        `[GROUP_IMAGE] the row of ${short}… was not stated after its frame${final ? ` (refused ${status}, not retried)` : ` (attempt ${attempt} of 2)`}: ${String(e).slice(0, 120)}`
+      );
+      if (final) return;
+      continue;
+    }
+  }
 }
 
 /**
@@ -951,7 +1033,12 @@ export async function leaveGroupAndBroadcast(params: {
 
   // 3. Drop the local state. Awaited, for the reason `deleteGroupAndBroadcast` gives: the user has
   // been told they left, and a reload must not put them back in a group they can no longer read.
-  await dropGroupState(mlsService, groupId, { reason: 'left by us', checkpoint: 'awaited', log });
+  await dropGroupState(mlsService, groupId, {
+    reason: 'left by us',
+    checkpoint: 'awaited',
+    release: true,
+    log,
+  });
 
   // The local exit is complete either way; whether the SERVER performed its half is the caller's
   // to classify, and a 403/404 is one of the answers it reads as done.
@@ -1037,6 +1124,8 @@ export async function purgeLocalConversationRecord(params: {
   // recovery is owed for it. The in-memory cooldown (`lastReAddAt`) is a throttle, schedules
   // nothing, and stays.
   clearGroupNotReady(userId, groupId);
+  // A refused heal dies with the row it described (`kindRewriteRefused.svelte.ts`).
+  clearKindRewriteRefused(groupId);
   // THE MAP FIRST, THEN THE WRITES IN FLIGHT, THEN THE STORE - as `purgeConversation`, for the
   // reason `conversationRowWrites.ts` gives: a batch write that asked the map before this removal
   // lands before the clear, and none starts after it.
@@ -1259,10 +1348,14 @@ function bundleContent(
     ...((join || register === true) && state?.nicknames?.length
       ? { nicknames: state.nicknames }
       : {}),
-    // The group's dated name rides the join push only: a member admitted after the last
+    // The group's dated name rides the join push AND the register answer (the consumer reads both): a member admitted after the last
     // `groupRenamed` frame was never sent it (`groupName.ts`). An older reader ignores the field
     // and keeps reading the server's list.
-    ...(join && state?.groupName ? { groupName: state.groupName } : {}),
+    ...((join || register === true) && state?.groupName ? { groupName: state.groupName } : {}),
+    // The group's dated picture rides the join push AND the register answer, key material included:
+    // the only routes by which a member that missed the last picture frame (admitted after it, or
+    // offline past the queue's retention) learns an encrypted one - the server names none.
+    ...((join || register === true) && state?.groupImage ? { groupImage: state.groupImage } : {}),
   };
 }
 
@@ -1350,6 +1443,12 @@ type ConversationHistoryState = {
    * newcomer by the join push. Absent while no frame has dated it.
    */
   groupName?: DatedGroupName;
+  /**
+   * The group's picture as an MLS frame dated it on this device (`Conversation.imageAt`), with the key
+   * material of an encrypted one, restated to a newcomer by the join push (`groupImage.ts`). Absent
+   * while no frame has dated it.
+   */
+  groupImage?: ReturnType<typeof restatedGroupImage>;
 };
 
 /**
@@ -1374,6 +1473,7 @@ async function storedConversationState(
     const nicknames = nicknameEntries(groupId);
     // On the row, beside the name it dates - only a group row ever carries one.
     const groupName = row ? restatedGroupName(row) : undefined;
+    const groupImage = row ? restatedGroupImage(row) : undefined;
     return {
       readWatermarks: row?.readWatermarks,
       serverReadWatermarks: row?.serverReadWatermarks,
@@ -1381,6 +1481,7 @@ async function storedConversationState(
       ...(pins.length > 0 ? { pins } : {}),
       ...(nicknames.length > 0 ? { nicknames } : {}),
       ...(groupName ? { groupName } : {}),
+      ...(groupImage ? { groupImage } : {}),
     };
   } catch (e) {
     // The empty state is deliberate (see the docstring) but it must not be SILENT: an unreadable row
@@ -1548,7 +1649,7 @@ export async function sendFullHistoryBundle(
     mode === null
       ? 'exclusion windows unreadable'
       : `the push carries the state only - the messages come by the newcomer's own sealed reconciliation`,
-    mode?.mode === 'addressed'
+    mode !== null
   );
 }
 
@@ -1701,7 +1802,6 @@ async function sendBundleChunks(
   }
   let sent = 0;
   let read = false;
-  let addressed = false;
   /** A frame flagged `last: true` has left: the asker's ask is closed. */
   let closed = false;
   for (const [chunkIndex, [i, end]] of ranges.entries()) {
@@ -1721,24 +1821,12 @@ async function sendBundleChunks(
       return { kind: 'sent', count: sent };
     }
     read = true;
-    addressed = chosen.mode === 'addressed';
     if (chosen.kept.length === 0) continue;
     const payload = chosen.kept.map(serializeForBundle);
     const last = end >= selection.length;
     // SEALED TO THE ASK'S KEY (option B): the routing keeps the frame from every other member; the
-    // seal keeps it from them even if the server hands it on. Every ask carries a key since the
-    // floor reached option B (`1.7.0`), so there is no unsealed answer to build - and no broadcast
-    // that a withheld device (`historyWithheld.ts`) could read either.
-    if (!addressed) {
-      // AN ASK IS ANSWERED SEALED AND ADDRESSED, OR NOT AT ALL (review of #3775). The key proves the
-      // asker seals, so a broadcast here could only mean the server said it does not address - and
-      // taking that word would let the server switch the seal off and hand the answer to the whole
-      // group. Nothing is sent in its place.
-      console.error(
-        `[HISTORY_SEAL] ${to} asked with a key in ${groupId.slice(0, 8)}… but the server would broadcast the answer - answering nothing rather than unsealed to every member`
-      );
-      return sent === 0 ? { kind: 'refused' } : { kind: 'sent', count: sent };
-    }
+    // seal keeps it from them even if the server hands it on. Every ask carries a key, so there is no
+    // unsealed answer to build.
     let bytes: Uint8Array;
     try {
       bytes = await sealedBundleFrame(groupId, payload, to, mlsService, {
@@ -1776,7 +1864,7 @@ async function sendBundleChunks(
   // re-read, so when the final range turns out entirely withheld every frame sent said `last: false`
   // and the asker's ask stayed open for good. The byte cap makes that reachable on a short answer
   // (a big last message alone in its range). A closing frame with no message says only "that was all".
-  if (sent > 0 && !closed && addressed) {
+  if (sent > 0 && !closed) {
     log(
       `[HISTORY_BUNDLE] the last chunk of ${groupId.slice(0, 8)}… was withheld whole - closing the answer to ${to} with an empty last frame`
     );
@@ -1797,7 +1885,7 @@ async function sendBundleChunks(
     log(
       `[HISTORY_BUNDLE] Every message selected for ${groupId.slice(0, 8)}… was withheld - no message sent`
     );
-    return { kind: 'withheld-all', addressed };
+    return { kind: 'withheld-all' };
   }
   return { kind: 'sent', count: sent };
 }
@@ -1812,7 +1900,7 @@ async function sendBundleChunks(
  */
 type BundleOutcome =
   | { kind: 'unreadable' }
-  | { kind: 'withheld-all'; addressed: boolean }
+  | { kind: 'withheld-all' }
   | { kind: 'refused' }
   | { kind: 'unaddressable' }
   | { kind: 'sent'; count: number };
@@ -1854,6 +1942,21 @@ export async function readHistoryEntries(
 export const HISTORY_TOMBSTONES_PER_ANSWER = 1000;
 
 /**
+ * The rows a history exchange may describe, pull or relay: every row except the DEVICE-LOCAL ones
+ * (`StoredMessage.deviceLocal`). Applied at the one funnel digests, state keys, diffs and bundles
+ * read through, so a device-local row is absent from all four and no later reader can forget it.
+ */
+export function withoutDeviceLocal(rows: StoredMessage[]): StoredMessage[] {
+  const kept = rows.filter((m) => m.deviceLocal !== true);
+  if (kept.length !== rows.length) {
+    console.debug(
+      `[HISTORY_DIGEST] ${rows.length - kept.length} device-local row(s) left out of the exchange`
+    );
+  }
+  return kept;
+}
+
+/**
  * Reads the local store for `groupId` from `since` on - the whole store when `since` is 0 - or
  * `null` when it cannot be read.
  *
@@ -1874,9 +1977,11 @@ export async function readHistoryMessages(
 ): Promise<StoredMessage[] | null> {
   if (!storage) return null;
   try {
-    return since > 0
-      ? await storage.getMessagesSince(groupId, since, deviceKeyB64)
-      : await storage.getMessages(groupId, deviceKeyB64);
+    const rows =
+      since > 0
+        ? await storage.getMessagesSince(groupId, since, deviceKeyB64)
+        : await storage.getMessages(groupId, deviceKeyB64);
+    return withoutDeviceLocal(rows);
   } catch (e) {
     log(
       `[HISTORY_DIGEST] Store read failed for ${groupId.slice(0, 8)}…: ${String(e).slice(0, 120)}`
@@ -1892,14 +1997,13 @@ export async function readHistoryMessages(
  * check whether it agrees. That is what makes the common case free - two devices that agree exchange
  * one small frame and neither opens its store.
  */
-export async function historyStateKeyFor(
+export async function historyStateKeyWithInputsFor(
   groupId: string,
   since: number,
   deps: HistoryStoreDeps,
-  /** The spans the ASKER was not entitled to: excluded from the key on both sides. */
   unentitled: readonly ExclusionWindow[] = []
-): Promise<string | null> {
-  return cachedHistoryStateKey(
+): Promise<{ key: string; inputs: string } | null> {
+  return cachedHistoryStateKeyWithInputs(
     groupId,
     since,
     () => readHistoryMessages(groupId, deps, since),
@@ -1945,11 +2049,12 @@ export async function sendHistoryStateKey(
   );
   const stated = windows === null ? null : encodeUnentitledWindows(windows);
   const unentitled = stated === null || windows === null ? [] : windows;
-  const key = await historyStateKeyFor(groupId, since, deps, unentitled);
-  if (key === null) {
+  const keyed = await historyStateKeyWithInputsFor(groupId, since, deps, unentitled);
+  if (keyed === null) {
     log(`[HISTORY_STATE] Cannot describe ${groupId.slice(0, 8)}… - no readable store`);
     return false;
   }
+  const { key, inputs } = keyed;
 
   // `incomplete` only when true: the ordinary probe keeps its exact shape on the wire.
   const bytes = encodeAppMessage(
@@ -1967,7 +2072,7 @@ export async function sendHistoryStateKey(
   try {
     await mlsService.sendMessage(groupId, bytes, undefined, DELIVERY.transport);
     log(
-      `[HISTORY_STATE] Sent for ${groupId.slice(0, 8)}… - ${key}, from ${new Date(since).toISOString()}`
+      `[HISTORY_STATE] Sent for ${groupId.slice(0, 8)}… - ${key}, from ${new Date(since).toISOString()} (${inputs})`
     );
     return true;
   } catch (e) {
@@ -2039,7 +2144,9 @@ export async function sendHistoryProbe(
 export async function sendHistoryDigestRequest(
   groupId: string,
   request: { from: string; to: string },
-  { mlsService, log }: HistorySendDeps
+  { mlsService, log }: HistorySendDeps,
+  /** Both keys and our inputs, so the line names what differs (see `summarizeStateKeyInputs`). */
+  detail?: string
 ): Promise<void> {
   if (followerTabSendsNoHistoryFrame('digest request', groupId, log)) return;
   const bytes = encodeAppMessage(
@@ -2048,7 +2155,7 @@ export async function sendHistoryDigestRequest(
   try {
     await mlsService.sendMessage(groupId, bytes, undefined, DELIVERY.transport);
     log(
-      `[HISTORY_STATE] Keys differ for ${groupId.slice(0, 8)}… - asked ${request.to} to describe`
+      `[HISTORY_STATE] Keys differ for ${groupId.slice(0, 8)}… - asked ${request.to} to describe${detail ? ` (${detail})` : ''}`
     );
   } catch (e) {
     log(
@@ -2631,9 +2738,9 @@ export async function sendRegisterAnswer(
     );
   }
   const routing = await readerHistorySelection(groupId, [], { mlsService, log }, userIdOfLeaf(to));
-  if (routing?.mode !== 'addressed') {
+  if (routing === null) {
     log(
-      `[REGISTER] ${to}'s register in ${short}… not answered - ${routing === null ? 'the windows could not be read' : 'the server does not address history answers'}, and a register is never broadcast`
+      `[REGISTER] ${to}'s register in ${short}… not answered - the windows could not be read, and a register is never broadcast`
     );
     return false;
   }
@@ -2641,10 +2748,20 @@ export async function sendRegisterAnswer(
     !withheld && !sealedHere && !registerNeverTaken(userIdOfLeaf(seal.answerer), groupId);
   const nicknames = holds ? nicknameEntries(groupId) : [];
   const register: RegisterAnswer = withheld ? 'withheld' : holds ? true : 'none';
+  // The group's dated picture, restated like the nicknames: an asker that missed the picture frame
+  // takes it from this answer when it is newer than the one it holds (`withRestatedGroupImage`).
+  const stored =
+    holds && deps.storage ? await storedConversationState(groupId, deps.storage) : undefined;
+  const groupImage = stored?.groupImage;
+  const groupName = stored?.groupName;
   let bytes: Uint8Array;
   try {
     bytes = await sealedBundleFrame(groupId, [], to, mlsService, {
-      state: nicknames.length > 0 ? { nicknames } : {},
+      state: {
+        ...(nicknames.length > 0 ? { nicknames } : {}),
+        ...(groupImage ? { groupImage } : {}),
+        ...(groupName ? { groupName } : {}),
+      },
       answer: { requestId, seal, register },
       last: false,
     });

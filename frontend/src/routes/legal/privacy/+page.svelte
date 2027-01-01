@@ -62,7 +62,7 @@
 <LegalDocument
   title={m.legal_privacy_title()}
   subtitle={m.legal_privacy_subtitle()}
-  updated="28/12/2026"
+  updated="29/12/2026"
   {sections}
 >
   <!-- 1 -->
@@ -218,16 +218,16 @@
           qu'il ne peut pas lire, en plus de la copie en clair que les versions plus anciennes de
           l'application lisent encore, supprimée à terme. Les membres d'une communauté et les
           accusés de lecture affichés dans un salon restent connus du serveur. Quand un message de
-          salon est supprimé, le serveur garde son auteur et son identifiant aléatoire pendant 30
-          jours, pour ne pas le republier si l'application renvoie un envoi interrompu. Le pseudo
-          qu'un modérateur donne à un membre dans une communauté est connu du serveur, avec qui l'a
-          défini et quand ; il peut être signalé, il disparaît quand le membre quitte la communauté
-          ou supprime son compte, et le nom de celui qui l'a défini est effacé à la suppression de
-          son compte. Quand un salon est réglé sur « Mentions », le serveur garde, pour chaque
-          message qui nomme un membre, l'identifiant du message, celui du membre nommé et l'heure,
-          uniquement pour compter ce qui le nomme ; cette ligne est effacée dès que le membre a lu
-          le message, quand le message est supprimé, quand le membre quitte la communauté ou
-          supprime son compte.
+          salon est supprimé, le serveur garde son auteur et son identifiant aléatoire pendant
+          {durationLabel(retention.days.channelTombstoneDays)}, pour ne pas le republier si
+          l'application renvoie un envoi interrompu. Le pseudo qu'un modérateur donne à un membre
+          dans une communauté est connu du serveur, avec qui l'a défini et quand ; il peut être
+          signalé, il disparaît quand le membre quitte la communauté ou supprime son compte, et le
+          nom de celui qui l'a défini est effacé à la suppression de son compte. Quand un salon est
+          réglé sur « Mentions », le serveur garde, pour chaque message qui nomme un membre,
+          l'identifiant du message, celui du membre nommé et l'heure, uniquement pour compter ce qui
+          le nomme ; cette ligne est effacée dès que le membre a lu le message, quand le message est
+          supprimé, quand le membre quitte la communauté ou supprime son compte.
         </dd>
       </div>
       <div>
@@ -651,16 +651,17 @@
           notification nomme la personne qui l'a faite, le lieu et le créneau, y compris sur l'écran
           verrouillé de l'organisateur. Désactiver ce réglage n'arrête que les nouvelles
           notifications : celles déjà reçues restent dans l'application jusqu'à leur suppression au
-          bout de 90 jours. Sur un espace accessible par son seul lien, la notification sur l'écran
-          verrouillé ne nomme ni l'espace ni l'organisateur. Dans l'application, la notification
-          nomme le lieu (l'espace et la ressource, qui peut porter le nom d'une personne ; rien sur
-          un espace accessible par son seul lien) et le début du créneau. Ces notifications,
-          message, lieu et début du créneau compris, sont supprimées au bout de 90 jours, comme
-          toute notification dans l'application, y compris lorsque l'espace a été supprimé
-          entre-temps. Quand vous demandez un lien d'abonnement à l'agenda, Canari enregistre votre
-          identifiant et l'agenda choisi (campus, formation ou association) jusqu'à ce que vous
-          révoquiez vos liens, que l'association soit supprimée ou que votre compte le soit ;
-          quiconque détient ce lien voit ce que vous voyez de cet agenda, et rien de plus.
+          bout de {durationLabel(retention.days.notificationDays)}. Sur un espace accessible par son
+          seul lien, la notification sur l'écran verrouillé ne nomme ni l'espace ni l'organisateur.
+          Dans l'application, la notification nomme le lieu (l'espace et la ressource, qui peut
+          porter le nom d'une personne ; rien sur un espace accessible par son seul lien) et le
+          début du créneau. Ces notifications, message, lieu et début du créneau compris, sont
+          supprimées au bout de {durationLabel(retention.days.notificationDays)}, comme toute
+          notification dans l'application, y compris lorsque l'espace a été supprimé entre-temps.
+          Quand vous demandez un lien d'abonnement à l'agenda, Canari enregistre votre identifiant
+          et l'agenda choisi (campus, formation ou association) jusqu'à ce que vous révoquiez vos
+          liens, que l'association soit supprimée ou que votre compte le soit ; quiconque détient ce
+          lien voit ce que vous voyez de cet agenda, et rien de plus.
         </dd>
       </div>
       <div>
@@ -742,10 +743,18 @@
       <div>
         <dt>Liens partagés</dt>
         <dd>
-          Quand un lien est affiché avec un aperçu, son adresse est envoyée à notre serveur, qui
-          récupère lui-même le titre et l'image de la page. Quand vous ouvrez un lien, son adresse
-          est vérifiée par Google Safe Browsing (section 4). Le serveur voit donc l'adresse de ces
-          liens, même partagés dans une conversation chiffrée.
+          Pendant que vous tapez un lien dans un message, même si vous ne l'envoyez pas (un lien
+          collé puis effacé, ou à moitié tapé après une pause, compte), votre appareil demande à
+          notre serveur de lire la page : il voit alors cette adresse, venue de vous. Si vous
+          envoyez le message, votre appareil place le titre, la description et l'image dans le
+          message chiffré : les personnes qui le lisent ne demandent rien à notre serveur à
+          l'affichage (l'image est téléchargée, chiffrée, depuis notre service de fichiers). Les
+          messages envoyés avant la version 1.12.6, et les liens d'une publication, gardent l'ancien
+          fonctionnement : l'adresse est envoyée à notre serveur à l'affichage. Quand vous ouvrez un
+          lien, votre appareil calcule l'empreinte de son adresse et n'envoie que les quatre
+          premiers octets de cette empreinte à Google Safe Browsing (section 4) : l'adresse
+          elle-même n'est pas envoyée, et notre serveur ne peut pas la lire (il voit jusqu'à 30
+          courts débuts d'empreinte par vérification).
         </dd>
       </div>
       <div>
@@ -791,6 +800,12 @@
           directs ; pour un commentaire ou une ligne de chat, le journal ne garde pas son auteur
           mais la publication ou le direct où il se trouvait, que seul leur auteur ne lit pas. Il
           est supprimé au bout de 90 jours, et votre nom en sort à la suppression de votre compte.
+          Dans une communauté, quand un modérateur efface le pseudo d'un membre ou supprime un
+          message qui n'est pas le sien, l'acte est inscrit dans un journal propre à cette
+          communauté : l'acte, qui l'a fait, la personne ou le message visés (jamais un nom, un
+          motif ni le texte du message). Seuls les modérateurs actuels de la communauté le lisent,
+          pas l'administration de la plateforme ; il est supprimé au bout de 90 jours, même si la
+          communauté est supprimée avant, et votre nom en sort à la suppression de votre compte.
           Quand un modérateur ou l'administration masque ou supprime votre publication, votre
           commentaire ou votre rediffusion, ou restreint votre compte, une notification de l'app
           vous dit quel lieu (l'administration de Canari, un BDE ou une institution) est à l'origine
@@ -830,7 +845,9 @@
           la partie (qui peut masquer un pseudonyme ou une réponse saisie, ou vous retirer de la
           partie). Un invité qui rejoint avec un code n'a pas de compte. Les données de la partie
           sont supprimées 30 jours après sa fin, ou 30 jours après sa création si la partie n'a
-          jamais été terminée.
+          jamais été terminée. Quand vous créez un quiz, vous pouvez joindre une image à une
+          question : elle est publique, montrée aux joueurs pendant la partie, et supprimée avec le
+          quiz ou avec votre compte.
         </dd>
       </div>
       <div>
@@ -1098,9 +1115,14 @@
       <li>
         <p class="legal-block-title">Google Safe Browsing</p>
         <p>
-          Quand vous ouvrez un lien, notre serveur envoie son adresse complète à Google (Google LLC,
-          États-Unis) pour savoir s'il est signalé comme dangereux. Aucune donnée vous identifiant
-          n'accompagne la demande : Google voit l'adresse du lien et notre serveur.
+          Quand vous ouvrez un lien, votre appareil calcule l'empreinte de son adresse et n'envoie à
+          notre serveur que les quatre premiers octets de cette empreinte ; notre serveur les
+          transmet à Google (Google LLC, États-Unis), qui répond par les empreintes complètes qu'il
+          connaît pour ces débuts, et c'est votre appareil qui compare. Ni notre serveur ni Google
+          ne reçoivent l'adresse du lien : notre serveur ne peut pas la lire, il voit jusqu'à 30
+          courts débuts d'empreinte (quatre octets chacun) par vérification, et aucune donnée vous
+          identifiant n'accompagne la demande à Google. Les versions de l'application antérieures à
+          la 1.12.6 envoient encore l'adresse complète.
         </p>
       </li>
       <li>
@@ -1229,6 +1251,12 @@
             </td>
           </tr>
           <tr>
+            <td>Images jointes aux questions d'un quiz CanaQuiz</td>
+            <td>
+              Jusqu'à la suppression du quiz ou de l'image, ou celle du compte de son auteur
+            </td>
+          </tr>
+          <tr>
             <td>Journal de diagnostic envoyé à l'équipe</td>
             <td>
               30 jours après l'envoi, puis supprimé automatiquement ; supprimé aussi à la
@@ -1271,13 +1299,16 @@
           </tr>
           <tr>
             <td>Messages de salon (chiffrés)</td>
-            <td>365 jours, sauf messages épinglés ; ou jusqu'à leur suppression</td>
+            <td>
+              {durationLabel(retention.days.channelMessageDays)}, sauf messages épinglés ; ou
+              jusqu'à leur suppression
+            </td>
           </tr>
           <tr>
             <td>Trace d'un message de salon supprimé (auteur, identifiant aléatoire)</td>
             <td>
-              30 jours après la suppression du message ; avant, avec le salon ou le compte de
-              l'auteur
+              {durationLabel(retention.days.channelTombstoneDays)} après la suppression du message ; avant,
+              avec le salon ou le compte de l'auteur
             </td>
           </tr>
           <tr>
@@ -1290,13 +1321,15 @@
               classement n'a pas eu lieu ; ensuite, la même règle s'applique. CanaReels de conversation
               :
               {durationLabel(retention.days.chatReelDays)} après l'envoi. Un CanaReel (de conversation,
-              ou envoyé au fil et pas encore publié) supprimé à la fin de son délai laisse pendant 90
-              jours une trace sans contenu qui nomme son auteur, pour lui dire de l'envoyer à nouveau
-              ; elle est effacée avec le compte. Quand un compte est supprimé, une empreinte de son identifiant
-              calculée avec une clé secrète (HMAC) est gardée un jour avec l'heure de la suppression :
-              c'est une donnée pseudonyme, qui sert à refuser un envoi de fichier commencé avant la suppression
-              et qui se terminerait après. Passé ce jour, il n'en reste qu'une marque d'effacement sans
-              l'heure, supprimée 7 jours plus tard.
+              ou envoyé au fil et pas encore publié) supprimé à la fin de son délai laisse une trace sans
+              contenu qui nomme son auteur, pour lui dire de l'envoyer à nouveau, gardée
+              {durationLabel(retention.days.mediaTombstoneDays)} après la suppression (une trace déjà
+              enregistrée garde la durée en vigueur à sa suppression, même si cette durée est abaissée
+              ensuite) ; elle est effacée avec le compte. Quand un compte est supprimé, une empreinte
+              de son identifiant calculée avec une clé secrète (HMAC) est gardée un jour avec l'heure
+              de la suppression : c'est une donnée pseudonyme, qui sert à refuser un envoi de fichier
+              commencé avant la suppression et qui se terminerait après. Passé ce jour, il n'en reste
+              qu'une marque d'effacement sans l'heure, supprimée 7 jours plus tard.
             </td>
           </tr>
           <tr>
@@ -1376,8 +1409,8 @@
           <tr>
             <td>Coupure d'un direct par la modération</td>
             <td>
-              90 jours ; elle compte pendant ce délai dans les sanctions des conditions
-              d'utilisation
+              {durationLabel(retention.days.liveCutDays)} ; elle compte dans les sanctions des conditions
+              d'utilisation pendant 90 jours
             </td>
           </tr>
           <tr>
@@ -1469,7 +1502,7 @@
           </tr>
           <tr>
             <td>Réservations (créneau, nom affiché, participants)</td>
-            <td>Supprimées un an après la fin du créneau</td>
+            <td>Supprimées {durationLabel(retention.days.bookingDays)} après la fin du créneau</td>
           </tr>
           <tr>
             <td>Jeton de notification</td>
@@ -1487,7 +1520,7 @@
           </tr>
           <tr>
             <td>Notifications dans l'application</td>
-            <td>90 jours</td>
+            <td>{durationLabel(retention.days.notificationDays)}</td>
           </tr>
           <tr>
             <td>Réglage de la cloche d'un compte (« Lives seulement » ou « Rien »)</td>
@@ -1500,13 +1533,13 @@
           <tr>
             <td>Ouvertures à vous signaler (« Me prévenir », associations suivies)</td>
             <td>
-              30 jours après l'ouverture, ou dès que vous appuyez sur « Ne plus me prévenir », ou à
-              la suppression de votre compte
+              {durationLabel(retention.days.openingReminderDays)} après l'ouverture, ou dès que vous appuyez
+              sur « Ne plus me prévenir », ou à la suppression de votre compte
             </td>
           </tr>
           <tr>
             <td>Signalements</td>
-            <td>90 jours après leur traitement</td>
+            <td>{durationLabel(retention.days.handledReportDays)} après leur traitement</td>
           </tr>
           <tr>
             <td>Texte d'un pseudo de communauté signalé (porté par le signalement)</td>

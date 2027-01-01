@@ -119,6 +119,16 @@ describe('the removal line is owed until the server answers', () => {
     expect(owesRemovalNotice(OWNER, w.groupId)).toBe(false);
   });
 
+  it('the removal line is DEVICE-LOCAL: no peer is ever sent it by a history exchange', async () => {
+    const w = world();
+    await evict(w, async () => ({ kind: 'at', at: REMOVED_AT }));
+    expect(w.addMessageToChat).toHaveBeenCalledTimes(1);
+    expect(w.addMessageToChat.mock.calls[0][3]).toMatchObject({
+      isSystem: true,
+      deviceLocal: true,
+    });
+  });
+
   it('an answer with no instant SETTLES it: refused once, never owed, never asked again', async () => {
     const w = world();
     const ask = vi.fn(async (): Promise<ServerInstant> => ({ kind: 'none' }));

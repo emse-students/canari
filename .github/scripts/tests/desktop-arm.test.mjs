@@ -13,7 +13,8 @@
  *   version X on a production still at X-1), an alpha's for `serve-dev`;
  * - it is skipped for a server-only release (no client changed);
  * - macOS alone is optional, and the Windows installer is NSIS (the MSI refuses a pre-release string);
- * - it runs no store step and reads no signing secret: the apps are UNSIGNED by decision.
+ * - it runs no store step; the only signing secrets it reads are the opt-in ones of `desktop-signing.sh`
+ *   (owner, 2026-12-30), and no Android or iOS distribution secret.
  *
  * Usage: bun .github/scripts/tests/desktop-arm.test.mjs   (no arguments, no network)
  */
@@ -59,11 +60,16 @@ check(/workflow_dispatch' && format\('\{0\}', inputs\.prerelease\) != 'true' && 
 check(/SHA256SUMS_/.test(code), 'it publishes SHA-256 sums with the installers', 'no checksums beside the unsigned installers');
 check(/desktop-collect\.sh/.test(code) && /two bundles map to/.test(read('.github/scripts/desktop-collect.sh')), 'a name collision fails instead of last-wins (in the collect script the workflow calls)', 'two bundles may overwrite each other');
 check(!/uses: .*(upload-google-play|testflight)|altool|submit\.mjs/.test(code), 'it reaches no store', 'it reaches a store');
-check(!/ANDROID_KEY|APPLE_|CERTIFICATE|SIGNING_IDENTITY/.test(code), 'it reads no code-signing secret (unsigned by decision)', 'it reads a code-signing secret');
+// Signing is OPT-IN BY SECRET since 2026-12-30 (`desktop-signing.sh`): the workflow may read exactly these
+// code-signing secrets and no store or Android one. A new one is a decision, so it fails here first.
+const signingSecrets = [...new Set(code.match(/secrets\.(?:ANDROID_KEY\w*|APPLE_\w+|\w*CERTIFICATE\w*|\w*SIGNING_IDENTITY|MACOS_\w+|SIGNPATH_\w+|APP_STORE_CONNECT_\w+)/g) || [])].sort().join(',');
+const expectedSigning = ['APP_STORE_CONNECT_API_KEY_P8', 'APP_STORE_CONNECT_ISSUER_ID', 'APP_STORE_CONNECT_KEY_ID', 'MACOS_DEVID_CERTIFICATE_BASE64', 'MACOS_DEVID_CERTIFICATE_PASSWORD', 'MACOS_DEVID_SIGNING_IDENTITY', 'SIGNPATH_API_TOKEN', 'SIGNPATH_ORGANIZATION_ID'].map((n) => `secrets.${n}`).join(',');
+check(signingSecrets === expectedSigning, 'it reads only the opt-in signing secrets (macOS Developer ID, notarization key, SignPath)', `it reads signing secrets '${signingSecrets}'`);
 // The ONE key it holds is the updater's: named exactly, the private half and its password, nothing wider.
 const tauriSecrets = [...new Set(code.match(/secrets\.TAURI_[A-Z_]+/g) || [])].sort().join(',');
 check(tauriSecrets === 'secrets.TAURI_SIGNING_PRIVATE_KEY,secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD', 'the only Tauri secrets are the updater key and its password', `it reads Tauri secrets '${tauriSecrets}'`);
 check(/desktop-updater-preflight\.sh/.test(code), 'the updater key pair is asserted before the build', 'the build runs without asserting the updater key pair');
+check(/SIGNER_CMD: bun --cwd frontend tauri signer sign/.test(code) && /TAURI_SIGNING_PRIVATE_KEY_PASSWORD/.test(code.split('Build the desktop bundles')[0]), 'the preflight test-signs with the key AND its password', 'the preflight no longer test-signs: a wrong password only shows after the build');
 check(/--config src-tauri\/tauri\.updater\.conf\.json/.test(code), 'the desktop build turns the updater artefacts on', 'the desktop build does not create updater artefacts');
 check(/bundles: dmg,app/.test(code), 'macOS builds the app bundle (the updater archive needs it)', 'macOS lost the app bundle: no updater archive');
 check(!/ref: main$/m.test(code), 'it never checks out main by name', 'it checks out main by name');

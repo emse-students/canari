@@ -16,6 +16,9 @@ import { treeGenerationOf } from '$lib/utils/chat/treeGeneration';
 import { MlsHostConnection } from './mlsHostConnection';
 import { MlsHostCore } from './mlsHostCore';
 import { createWorkerServiceEnvironment } from './workerServiceEnvironment';
+import { PresenceBridge } from './workerPresenceBridge';
+import { bindHostPresence } from './mlsHostPresence';
+import type { PresenceSink } from '$lib/stores/presenceSink';
 import { createMlsHostServiceRunner } from './mlsHostService';
 import {
   MLS_HOST_CHANNEL,
@@ -54,6 +57,7 @@ interface RigOptions {
   settleLeadHolds?: () => Promise<void>;
   readServedBuild?: () => Promise<string | null>;
   failPost?: (data: unknown) => boolean;
+  presence?: PresenceBridge;
 }
 
 /** A worker owning the state, one attached tab, and a service built by the first call. */
@@ -72,6 +76,7 @@ async function boot(service: Record<string, unknown>, opts: RigOptions = {}) {
         accountKey: ACCOUNT,
         channel: new FakeBroadcastChannel(MLS_HOST_CHANNEL) as unknown as HostChannel,
         readServedBuild: opts.readServedBuild ?? (async () => null),
+        presence: opts.presence,
         service: createMlsHostServiceRunner({
           create,
           log: (l) => logs.push(l),
@@ -897,5 +902,194 @@ describe('the service environment effects reach every attached tab over the port
     );
     for (let i = 0; i < 3; i++) await settle();
     expect(treeGenerationOf('g-worker-tree')).toBe(before + 1);
+  });
+});
+
+describe('presence push over the ports (the worker has the socket, the tabs have the stores)', () => {
+  /** A page's presence store, as a sink that records what it was told. */
+  function pageSink() {
+    const told: unknown[] = [];
+    const sink: PresenceSink = {
+      attach: () => told.push('attach'),
+      detach: (reason) => told.push(`detach:${reason}`),
+      applySnapshot: (s) => told.push(s),
+      applyEdge: (userId, online, at) => told.push({ userId, online, at }),
+    };
+    return { told, sink };
+  }
+
+  async function rig() {
+    let core: MlsHostCore | undefined;
+    const logs: string[] = [];
+    const bridge = new PresenceBridge({
+      log: (l) => logs.push(l),
+      broadcast: (e) => core?.broadcastPresence(e),
+    });
+    const booted = await boot({ destroy: () => undefined }, { presence: bridge });
+    core = booted.core;
+    const socketSent: string[] = [];
+    let accept = true;
+    const workerSink = bridge.sink();
+    const hello = () =>
+      workerSink.attach({
+        // Async like a real socket write: the interleaving test needs a send that yields.
+        send: async (f) => {
+          if (!accept) return false;
+          await Promise.resolve();
+          socketSent.push(f);
+          return true;
+        },
+      });
+    return { ...booted, workerSink, hello, socketSent, refuse: () => (accept = false), logs };
+  }
+
+  const watch = (users: string[], add = false) =>
+    JSON.stringify(
+      add ? { type: 'presence.watch', users, add } : { type: 'presence.watch', users }
+    );
+
+  it('a presence frame of the worker socket reaches the page store of EVERY tab', async () => {
+    const { connection, attach, hello, workerSink } = await rig();
+    const second = await attach(TAB_B, 'tab-2');
+    const a = pageSink();
+    const b = pageSink();
+    bindHostPresence(connection, () => a.sink);
+    bindHostPresence(second, () => b.sink);
+    hello();
+    workerSink.applySnapshot({ ok: true, asked: ['u1'], users: { u1: true } });
+    workerSink.applyEdge('u1', false, 7);
+    for (let i = 0; i < 3; i++) await settle();
+    const expected = [
+      'attach',
+      { ok: true, asked: ['u1'], users: { u1: true } },
+      { userId: 'u1', online: false, at: 7 },
+    ];
+    expect(a.told).toEqual(expected);
+    expect(b.told).toEqual(expected);
+  });
+
+  it('a tab bound after the hello is told push is available, with no new hello', async () => {
+    const { connection, hello } = await rig();
+    hello();
+    for (let i = 0; i < 3; i++) await settle();
+    const late = pageSink();
+    bindHostPresence(connection, () => late.sink);
+    expect(late.told).toEqual(['attach']);
+  });
+
+  it('a tab that welcomes after the hello is told in the welcome turn', async () => {
+    const { attach, hello } = await rig();
+    hello();
+    const second = await attach(TAB_B, 'tab-2');
+    const late = pageSink();
+    bindHostPresence(second, () => late.sink);
+    expect(late.told).toEqual(['attach']);
+  });
+
+  it('the store sends its watch through the tab and the worker puts it on the socket', async () => {
+    const { connection, hello, socketSent } = await rig();
+    const page = pageSink();
+    let send: ((f: string) => boolean | Promise<boolean>) | null = null;
+    page.sink.attach = (port) => {
+      send = port.send;
+    };
+    bindHostPresence(connection, () => page.sink);
+    hello();
+    for (let i = 0; i < 3; i++) await settle();
+    expect(send).not.toBeNull();
+    expect(actAs(TAB, () => send!(watch(['a'])))).toBe(true);
+    for (let i = 0; i < 3; i++) await settle();
+    expect(socketSent.map((f) => JSON.parse(f))).toEqual([
+      { type: 'presence.watch', users: ['a'] },
+    ]);
+  });
+
+  it('two tabs watching different ids are sent as ONE union, never one replacing the other', async () => {
+    const { connection, attach, hello, socketSent } = await rig();
+    const second = await attach(TAB_B, 'tab-2');
+    hello();
+    actAs(TAB, () => connection.sendPresence(watch(['a', 'b'])));
+    actAs(TAB_B, () => second.sendPresence(watch(['c'])));
+    for (let i = 0; i < 4; i++) await settle();
+    expect(JSON.parse(socketSent.at(-1) ?? '{}')).toEqual({
+      type: 'presence.watch',
+      users: ['a', 'b', 'c'],
+    });
+  });
+
+  it('a long union is cut into a replace and add frames under the gateway frame limit', async () => {
+    const { connection, hello, socketSent } = await rig();
+    hello();
+    const ids = Array.from({ length: 170 }, (_, i) => `u${i}`);
+    actAs(TAB, () => connection.sendPresence(watch(ids)));
+    for (let i = 0; i < 4; i++) await settle();
+    const frames = socketSent.map((f) => JSON.parse(f));
+    expect(frames.map((f) => f.users.length)).toEqual([80, 80, 10]);
+    expect(frames[0].add).toBeUndefined();
+    expect(frames[1].add).toBe(true);
+  });
+
+  it('two tabs sending long watches at once never interleave their replace/add sequences', async () => {
+    const { connection, attach, hello, socketSent } = await rig();
+    const second = await attach(TAB_B, 'tab-2');
+    hello();
+    const ids = Array.from({ length: 170 }, (_, i) => `u${i}`);
+    actAs(TAB, () => connection.sendPresence(watch(ids)));
+    actAs(TAB_B, () => second.sendPresence(watch(['c'])));
+    for (let i = 0; i < 12; i++) await settle();
+    // A replace (no add) starts a run, its adds follow it directly: the run of the first tab is
+    // [replace, add, add] and only then the second's [replace, add, add] of the union.
+    const adds = socketSent.map((f) => JSON.parse(f).add === true);
+    expect(adds.slice(0, 3)).toEqual([false, true, true]);
+    expect(adds.slice(3)).toEqual([false, true, true]);
+  });
+
+  it('a worker proved gone detaches the tab store at once, and a later listener is not told push is on', async () => {
+    const { connection, hello } = await rig();
+    const page = pageSink();
+    bindHostPresence(connection, () => page.sink);
+    hello();
+    for (let i = 0; i < 3; i++) await settle();
+    (connection as unknown as { workerGone(): void }).workerGone();
+    expect(page.told).toEqual(['attach', 'detach:the worker is gone']);
+    const late = pageSink();
+    bindHostPresence(connection, () => late.sink);
+    expect(late.told).toEqual([]);
+  });
+
+  it('a socket that refuses the watch detaches every tab, with the reason', async () => {
+    const { connection, hello, refuse } = await rig();
+    const page = pageSink();
+    bindHostPresence(connection, () => page.sink);
+    hello();
+    refuse();
+    actAs(TAB, () => connection.sendPresence(watch(['a'])));
+    for (let i = 0; i < 4; i++) await settle();
+    expect(page.told).toContain('detach:the socket would not carry the watch');
+  });
+
+  it('a frame that is not a watch is dropped, accused, and never reaches the socket', async () => {
+    const { connection, hello, socketSent, logs } = await rig();
+    hello();
+    actAs(TAB, () => connection.sendPresence(JSON.stringify({ type: 'typing' })));
+    for (let i = 0; i < 4; i++) await settle();
+    expect(socketSent).toEqual([]);
+    expect(logs.some((l) => l.includes('ERROR') && l.includes('not a watch'))).toBe(true);
+  });
+
+  it('a tab that left no longer contributes ids to the union', async () => {
+    const { connection, attach, hello, socketSent, core } = await rig();
+    const second = await attach(TAB_B, 'tab-2');
+    hello();
+    actAs(TAB, () => connection.sendPresence(watch(['a'])));
+    actAs(TAB_B, () => second.sendPresence(watch(['c'])));
+    for (let i = 0; i < 4; i++) await settle();
+    // The browser grants the tab-alive lock when the tab goes: drive it through the bridge's hook.
+    (core as unknown as { deps: { presence: PresenceBridge } }).deps.presence.tabGone(
+      [...(core as unknown as { ports: Set<object> }).ports][1]
+    );
+    actAs(TAB, () => connection.sendPresence(watch(['a'])));
+    for (let i = 0; i < 4; i++) await settle();
+    expect(JSON.parse(socketSent.at(-1) ?? '{}').users).toEqual(['a']);
   });
 });

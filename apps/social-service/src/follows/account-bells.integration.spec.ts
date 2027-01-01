@@ -3,8 +3,8 @@
  * level table of docs/wiki/engagement.md ("The bell - data model"), the reset that rides on a follow
  * coming into being (L3), the old mute routes writing the new store (L8), the erasure statement.
  *
- * What only the database can prove: that the copy keeps a newer bell, that the mirror trigger turns
- * an old image's mute write into a bell write (insert, upsert and delete), that a retried or
+ * What only the database can prove: that the copy keeps a newer bell (the mirror trigger test went with
+ * its drop, migration 272), that a retried or
  * concurrent follow resets nothing it did not create, that a person's bell is written only while
  * the caller follows them (one statement), and that `fanOutPush` asks the bell of the right account
  * - the notification service is the REAL one; only the push transport is a recorder.
@@ -228,23 +228,6 @@ maybe('the bell against PostgreSQL (engagement WP-3)', () => {
                DELETE FROM post_notifications; DELETE FROM user_follow_notices`);
     });
 
-    it("mirrors an OLD image's mute writes - insert, upsert and delete - into the bell", async () => {
-      await q(`INSERT INTO association_push_mutes ("userId", "associationId") VALUES ('ann', $1)`, [
-        BDE,
-      ]);
-      expect(await bellRows()).toEqual([`ann>association:${BDE}=none`]);
-      // The reader then chose lives through the new code; an old build mutes again (TypeORM's upsert).
-      await bells.setLevel('ann', 'association', BDE, 'lives');
-      await q(
-        `INSERT INTO association_push_mutes ("userId", "associationId") VALUES ('ann', $1)
-         ON CONFLICT ("userId", "associationId") DO UPDATE SET "userId" = EXCLUDED."userId"`,
-        [BDE]
-      );
-      expect(await bellRows()).toEqual([`ann>association:${BDE}=none`]);
-      await q(`DELETE FROM association_push_mutes WHERE "userId" = 'ann'`);
-      expect(await bellRows()).toEqual([]);
-    });
-
     it('sets, reads and clears a level idempotently; all is no row', async () => {
       expect(await bells.levelOf('ann', 'association', BDE)).toBe('all');
       for (const level of ['lives', 'lives', 'none', 'none'] as BellLevel[]) {
@@ -415,26 +398,6 @@ maybe('the bell against PostgreSQL (engagement WP-3)', () => {
       const target = { kind: 'association', id: BDE, push: 'post' } as const;
       expect([...(await bells.withheldAmong(target, ['ann']))]).toEqual(['ann']);
       await follows.followAssociation('ann', upper);
-      expect(await bellRows()).toEqual([]);
-    });
-
-    it('moving a bell off none, by any route, leaves no legacy mute row behind', async () => {
-      const legacyRows = () => q(`SELECT 1 FROM association_push_mutes`).then((r) => r.rowCount);
-      const oldImageMute = () =>
-        q(`INSERT INTO association_push_mutes ("userId", "associationId") VALUES ('ann', $1)`, [
-          BDE,
-        ]);
-      await oldImageMute();
-      await bells.setLevel('ann', 'association', BDE, 'lives');
-      expect(await legacyRows()).toBe(0);
-      expect(await bellRows()).toEqual([`ann>association:${BDE}=lives`]);
-      await oldImageMute();
-      await bells.setLevel('ann', 'association', BDE, 'all');
-      expect(await legacyRows()).toBe(0);
-      expect(await bellRows()).toEqual([]);
-      await oldImageMute();
-      await follows.followAssociation('ann', BDE);
-      expect(await legacyRows()).toBe(0);
       expect(await bellRows()).toEqual([]);
     });
 

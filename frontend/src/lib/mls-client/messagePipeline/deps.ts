@@ -122,6 +122,8 @@ export interface MessageHandlerDeps {
     channelsReordered?: boolean;
     /** The community's history rule when this frame moved it. Absent = unchanged. */
     historyVisibility?: string;
+    /** The community's new name when this frame renamed it. Absent = unchanged. */
+    name?: string;
   }) => void;
   /**
    * This account emptied a community's unread ("Marquer tout comme lu") on one of its devices - this
@@ -169,8 +171,10 @@ export interface MessageHandlerDeps {
    */
   onStateRecordWritten?: (event: {
     workspaceId: string;
-    kind: 'community' | 'roles' | 'salon';
+    kind: 'community' | 'roles' | 'salon' | 'nickname';
     channelId?: string;
+    /** A `nickname` record's member row (the names' kinds carry none). */
+    memberId?: string;
   }) => void;
   onChannelMessageDeleted?: (event: {
     channelId: string;

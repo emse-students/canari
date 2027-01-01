@@ -489,7 +489,8 @@ The line is then written only when an adder claims (creation, admission, the swe
 ## How a client reads a key-package 404, and which answers retire an invitation (floor 1.2.7)
 
 `GET mls/devices/:userId/:deviceId/key-package` 404s only with a `reason` in its body: `revoked`,
-`unregistered` or `expired` (`KeyPackageRefusal`, `devices.controller.ts`). `fetchDeviceKeyPackage`
+`unregistered` or `expired` (`KeyPackageRefusal`, `devices.controller.ts`), and `lacks_conversation_kind`
+once the kind filter is open (shut today, kept by the client, [kind filter](key-package-pool-kind-filter.md)). `fetchDeviceKeyPackage`
 (`mlsDeliveryApi.ts`) reads it in three ways:
 
 * **A known reason** is the refusal it names. The pending-invitation sweep (`actions.ts`) retires the

@@ -18,9 +18,11 @@ import {
   type MlsHostOutcome,
   type MlsHostEffect,
   type MlsHostSignal,
+  type PresenceHostEvent,
   type TabToHost,
 } from './mlsHostProtocol';
 import type { MlsHostCloseReason, MlsHostServiceRunner } from './mlsHostService';
+import type { PresenceBridge } from './workerPresenceBridge';
 
 /** What the host needs from its scope; injected so tests run two tabs over one lock model. */
 export interface MlsHostCoreDeps {
@@ -47,6 +49,12 @@ export interface MlsHostCoreDeps {
    * answered `no-service`: the slice 1 and 2 worker has no client. Only an OWNER forwards to it.
    */
   service?: MlsHostServiceRunner;
+  /**
+   * Presence push of the worker's socket (`workerPresenceBridge.ts`): the tabs' watches go to the
+   * socket through it, and a tab that attaches is told where push stands. Absent, a `presence-send`
+   * is dropped with a line.
+   */
+  presence?: PresenceBridge;
 }
 
 /**
@@ -490,6 +498,22 @@ export class MlsHostCore {
     }
   }
 
+  /**
+   * Hands what the worker's socket heard about presence to every attached tab
+   * ({@link PresenceHostEvent}): the page's store, not the worker, applies it. Unversioned; one port
+   * that cannot take it never starves the others.
+   */
+  broadcastPresence(event: PresenceHostEvent): void {
+    this.deps.log(`[MLS-HOST] presence ${event.t} to ${this.ports.size} tab(s)`);
+    for (const port of this.ports) {
+      try {
+        this.post(port, { kind: 'presence', event });
+      } catch (error) {
+        this.deps.log(`[MLS-HOST] ERROR presence ${event.t} could not be posted: ${String(error)}`);
+      }
+    }
+  }
+
   /** Registers a tab's port (the worker's `connect` event). */
   connect(port: HostPort): void {
     this.deps.log(`[MLS-HOST] tab connected (${this.ports.size + 1} port(s))`);
@@ -562,6 +586,9 @@ export class MlsHostCore {
           aliveLock: this.aliveLock,
           snapshot: this.currentSnapshot(),
         });
+        // The hello of the gateway socket came once, before this tab: tell it push is available.
+        const presence = this.deps.presence?.stateFor();
+        if (presence) this.post(port, { kind: 'presence', event: presence });
         // A new tab is a fact worth asking again on: a hand-over a failed read left undecided.
         this.nudge(`hello of tab ${message.tabId}`);
         return;
@@ -572,6 +599,13 @@ export class MlsHostCore {
         return;
       case 'call':
         void this.runCall(port, message.id, message.op, message.args, message.basedOn);
+        return;
+      case 'presence-send':
+        if (!this.ports.has(port) || !this.deps.presence) {
+          this.deps.log('[MLS-HOST] a presence frame was dropped: no welcomed tab or no bridge');
+          return;
+        }
+        await this.deps.presence.watchFrom(port, message.frame);
         return;
       default:
         this.deps.log(
@@ -593,6 +627,7 @@ export class MlsHostCore {
     void this.deps.locks
       .request(tabLock, {}, () => {
         this.ports.delete(port);
+        this.deps.presence?.tabGone(port);
         this.deps.log(`[MLS-HOST] tab ${tabId} gone (${this.ports.size} port(s))`);
         // THE LAST TAB LEAVING IS THE WORKER'S `pagehide`: a worker lives while it has clients, and
         // the page's lifecycle flush (`mlsStatePersisterLifecycle.ts`) has no document here. The

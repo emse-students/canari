@@ -26,7 +26,6 @@ import {
   AddressedUnsupportedError,
   MalformedExclusionsError,
   parseGroupExclusions,
-  WithheldUnsupportedError,
 } from '$lib/mls-client/mlsDeliveryApi';
 import type { FrameDelivery } from '$lib/mls-client/frameDelivery';
 import {
@@ -58,8 +57,7 @@ const SEAL = () => ({ answerKey: ASK_KEY.answerKey, answerer: ANSWERER });
  * The scenario, exactly: Bob is in the group, Bob is removed at T_OUT, the others keep talking,
  * Bob is added back at T_BACK. Whatever device answers Bob must never put a message sent between
  * T_OUT and T_BACK into a bundle. Since step A an answer is ADDRESSED to the device that asked and
- * filtered on that reader's own windows (`withheld`); from a server that predates addressed answers
- * it is a broadcast filtered on the union of every member's gaps, as it was. What preceded the
+ * filtered on that reader's own windows (`withheld`). What preceded the
  * removal and what followed the re-add still goes.
  *
  * The windows come from the SERVER; a message is placed by its server time.
@@ -268,57 +266,6 @@ describe('a Remove holds against a later re-add - every history sender withholds
       frame.sealed as string
     );
     expect((content.messages as Array<{ id: string }>).map((m) => m.id)).toEqual(EXPECTED_KEPT);
-  });
-
-  /**
-   * The server cannot switch the seal off (review of #3775): a keyed ask proves its asker seals, so
-   * a server saying it does not address is not taken at its word - the answer is NOTHING, never the
-   * content broadcast in clear to every member.
-   */
-  it('a keyed ask the server would have answered by BROADCAST is answered nothing, at error', async () => {
-    const mlsService = stubWithBobsWindow();
-    vi.mocked(mlsService.getAddressedAnswersSupported).mockResolvedValue(false);
-    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
-    const key = await mintHistoryAnswerKey(mlsService.historySealEngine());
-
-    await sendHistoryBundleForIds(
-      GROUP,
-      STORE.map((m) => m.id),
-      { storage: storageWith(STORE), deviceKeyB64: 'k', mlsService, log: vi.fn() },
-      {
-        to: ALICE,
-        since: 0,
-        requestId: ASK,
-        seal: { answerKey: key.answerKey, answerer: ANSWERER },
-      }
-    );
-
-    expect(mlsService.sendMessage).not.toHaveBeenCalled();
-    expect(error.mock.calls.join(' ')).toContain('answering nothing rather than unsealed');
-    error.mockRestore();
-  });
-
-  it('a keyed RANGE ask the server would have answered by broadcast is answered nothing too', async () => {
-    const mlsService = stubWithBobsWindow();
-    vi.mocked(mlsService.getAddressedAnswersSupported).mockResolvedValue(false);
-    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
-    const key = await mintHistoryAnswerKey(mlsService.historySealEngine());
-
-    await sendHistoryRangeBundle(
-      GROUP,
-      { storage: storageWith(STORE), deviceKeyB64: 'k', mlsService, log: vi.fn() },
-      {
-        to: ALICE,
-        before: T_BACK + 10,
-        limit: 50,
-        requestId: ASK,
-        seal: { answerKey: key.answerKey, answerer: ANSWERER },
-      }
-    );
-
-    expect(mlsService.sendMessage).not.toHaveBeenCalled();
-    expect(error.mock.calls.join(' ')).toContain('answering nothing rather than unsealed');
-    error.mockRestore();
   });
 
   it('an engine that cannot seal answers NOTHING - never the content in clear', async () => {
@@ -580,37 +527,6 @@ describe('every answer withholds the span before ITS READER arrived', () => {
 
     expect(await sentIds(mlsService)).toEqual([]);
     expect(log).toHaveBeenCalledWith(expect.stringContaining('counts neither'));
-  });
-
-  it('a server that predates addressed answers AND `withheld` gets a broadcast push with no message, and is accused once per session', async () => {
-    const mlsService = lateJoinerGroup();
-    vi.mocked(mlsService.getAddressedAnswersSupported).mockResolvedValue(false);
-    vi.mocked(mlsService.getGroupExclusions).mockResolvedValue(
-      new Map([[BOB, [{ from: T_OUT, until: T_BACK }]]])
-    );
-    vi.mocked(mlsService.getGroupWithheld).mockRejectedValue(new WithheldUnsupportedError(GROUP));
-    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
-    const push = (to: string) =>
-      sendFullHistoryBundle(GROUP, {
-        storage: storageWith(STORE),
-        deviceKeyB64: 'k',
-        mlsService,
-        log: vi.fn(),
-        to,
-      });
-
-    await push(ALICE_NEW_DEVICE);
-    await push(CAROL_DEVICE);
-
-    // The state alone, for a new device and for a newcomer alike, broadcast: no message rides it.
-    expect(await sentIds(mlsService)).toEqual([]);
-    expect(deliveries(mlsService).every((d) => d.recipients === undefined)).toBe(true);
-    // The addressing accusation was already made by the first legacy answer of this module's
-    // session (above), so these two pushes add none.
-    expect(
-      error.mock.calls.filter(([l]) => String(l).includes('predates addressed history answers'))
-    ).toHaveLength(0);
-    error.mockRestore();
   });
 
   it('an unreadable withheld set carries no message to the invitee', async () => {

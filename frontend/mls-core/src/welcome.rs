@@ -125,6 +125,12 @@ impl MlsManager {
         if self.groups.contains_key(&target_id) {
             return Err(MlsError::GroupAlreadyHeld(target_id));
         }
+        // THE KIND THIS DEVICE HELD FOR THE GROUP IS NOT REWRITTEN BY ITS HEAL: refused before
+        // anything is built, so nothing of the base is stored (`check_held_kind`).
+        self.check_held_kind(
+            &target_id,
+            verifiable_group_info.group_context().extensions(),
+        )?;
 
         let group_config = MlsGroupJoinConfig::builder()
             .use_ratchet_tree_extension(true)
@@ -194,6 +200,9 @@ impl MlsManager {
         // THE TREE IS PINNED AT THE MERGE, NOT HERE: it came from a GroupInfo the server served, and
         // a join the server refuses is forgotten. `merge_pending_commit_for` pins it once accepted.
         self.pending_external_joins.insert(group_id.clone());
+        // NO JOIN EPOCH IS RECORDED HERE: a join the server refuses is forgotten (`forget_group`),
+        // and a record written now would survive it. `merge_pending_commit_for` records it once the
+        // server took the join.
 
         self.groups.insert(group_id.clone(), group);
         self.mark_state_dirty();
@@ -380,6 +389,10 @@ impl MlsManager {
             }
         }
 
+        // THE KIND THIS DEVICE HELD FOR THE GROUP IS NOT REWRITTEN BY ITS HEAL, judged on the staged
+        // context BEFORE the storage is written (`check_held_kind`): a refused Welcome leaves nothing.
+        self.check_held_kind(&group_id, staged_welcome.group_context().extensions())?;
+
         // Guards passed - now persist the group (into_group -> store) and register it in memory.
         // This is the only point where the storage provider is written for this Welcome.
         let group = staged_welcome
@@ -398,6 +411,8 @@ impl MlsManager {
             door,
         );
 
+        self.hold_kind(&group_id, group.extensions());
+        self.record_join_epoch(&group_id, welcome_epoch);
         self.groups.insert(group_id.clone(), group);
         self.mark_state_dirty();
 
@@ -452,5 +467,39 @@ impl ExternalJoinStanding {
             Self::FurtherDevice => "further-device",
             Self::NoLeafOfUser => "no-leaf-of-user",
         }
+    }
+}
+
+/// The join epoch of a group this device already held before the record existed (or whose record an
+/// older build dropped): its first join is unknown, so no frame is ever judged "before" it.
+pub(crate) const JOIN_EPOCH_UNKNOWN: u64 = u64::MAX;
+
+impl MlsManager {
+    /// Records the epoch this device FIRST joined `group_id` at. Later joins (a heal re-joins) change
+    /// nothing: what a device could read before its first join is the question, and a re-join
+    /// forgets frames the device once was entitled to. Durable device state, not a clock.
+    pub(crate) fn record_join_epoch(&mut self, group_id: &str, epoch: u64) {
+        if self.joined_epochs.contains_key(group_id) {
+            log::debug!(
+                "record_join_epoch: group {} already has its first join epoch, kept",
+                group_id.get(..8).unwrap_or(group_id)
+            );
+            return;
+        }
+        log::debug!(
+            "record_join_epoch: group {} first joined at epoch {}",
+            group_id.get(..8).unwrap_or(group_id),
+            epoch
+        );
+        self.joined_epochs.insert(group_id.to_string(), epoch);
+        self.mark_state_dirty();
+    }
+
+    /// True when `msg_epoch` is below the epoch this device first joined `group_id` at, read from
+    /// the recorded join epoch (0 for a creator). A group with no record, or marked
+    /// `JOIN_EPOCH_UNKNOWN` (held before the field existed, or its record dropped by an older build),
+    /// answers false: unknown is never "provably before".
+    pub fn frame_predates_join(&self, group_id: &str, msg_epoch: u64) -> bool {
+        crate::messaging::frame_predates_join(self.joined_epochs.get(group_id).copied(), msg_epoch)
     }
 }

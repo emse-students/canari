@@ -17,6 +17,14 @@ function makeService(paymentProvider: 'lydia' | 'disabled') {
     retentionLiveReplayDays: 3,
     retentionChatReelDays: 30,
     retentionIdleFileDays: 90,
+    retentionChannelMessageDays: 365,
+    retentionChannelTombstoneDays: 30,
+    retentionNotificationDays: 90,
+    retentionOpeningReminderDays: 30,
+    retentionHandledReportDays: 90,
+    retentionLiveCutDays: 90,
+    retentionBookingDays: 365,
+    retentionMediaTombstoneDays: 90,
     mediaMaxMb: 200,
   };
   const platformService = {
@@ -63,6 +71,14 @@ describe('PaymentService provider selection', () => {
       retentionLiveReplayDays: 3,
       retentionChatReelDays: 30,
       retentionIdleFileDays: 90,
+      retentionChannelMessageDays: 365,
+      retentionChannelTombstoneDays: 30,
+      retentionNotificationDays: 90,
+      retentionOpeningReminderDays: 30,
+      retentionHandledReportDays: 90,
+      retentionLiveCutDays: 90,
+      retentionBookingDays: 365,
+      retentionMediaTombstoneDays: 90,
       mediaMaxMb: 200,
     };
     const platformService = {

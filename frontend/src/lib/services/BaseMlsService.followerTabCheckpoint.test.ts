@@ -74,6 +74,8 @@ async function openTab(storedVersion: number) {
     unprovenSendRatchets: new Set(),
     sendRatchetsNotDurable: BaseMlsService.prototype['sendRatchetsNotDurable'],
     stageCheckpointLedgers: BaseMlsService.prototype['stageCheckpointLedgers'],
+    ackOwedFromState: new Set<string>(),
+    appliedAwaitingAck: new Map<string, number>(),
     emittedForCheckpoint: BaseMlsService.prototype['emittedForCheckpoint'],
     // No bulk-ingest observer holds rows here (`BaseMlsService.rowsBeforeRatchet.test.ts` owns the hold).
     holdRowsForExport: BaseMlsService.prototype['holdRowsForExport'],

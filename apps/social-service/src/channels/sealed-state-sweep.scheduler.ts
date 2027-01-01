@@ -1,5 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
+import { SealedNicknameWriterService } from './sealed-nickname-writer.service';
 import { SealedStateWriterService } from './sealed-state-writer.service';
 
 /**
@@ -13,7 +14,10 @@ import { SealedStateWriterService } from './sealed-state-writer.service';
 export class SealedStateSweepScheduler {
   private readonly logger = new Logger(SealedStateSweepScheduler.name);
 
-  constructor(private readonly writer: SealedStateWriterService) {}
+  constructor(
+    private readonly writer: SealedStateWriterService,
+    private readonly nicknameWriter: SealedNicknameWriterService
+  ) {}
 
   /** Daily at 03:55, after the other retention jobs. */
   @Cron('55 3 * * *')
@@ -27,6 +31,13 @@ export class SealedStateSweepScheduler {
     } catch (e) {
       // ERROR: an erased id kept past its bound breaks what the privacy policy says.
       this.logger.error('[GC] sealed_state_records sweep failed', e);
+    }
+    // A separate try: the nickname table's sweep must run whatever the names' one did.
+    try {
+      const { abandonedPending } = await this.nicknameWriter.sweepOnce();
+      this.logger.log(`[GC] sealed_nickname_records: ${abandonedPending} abandoned pending`);
+    } catch (e) {
+      this.logger.error('[GC] sealed_nickname_records sweep failed', e);
     }
   }
 }
