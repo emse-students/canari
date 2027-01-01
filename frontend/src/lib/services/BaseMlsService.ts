@@ -3643,7 +3643,9 @@ export abstract class BaseMlsService implements IMlsService {
       // scheduler only. Read at the top of EVERY pass: leadership can change during a long wait.
       if (getTabLeadership() === 'follower') {
         await this.messageScheduler.waitUntilGroupIdle(groupId, true);
-        return;
+        // PROMOTED during the wait: this tab owns the mailbox now, so it lists like a leader would.
+        if (getTabLeadership() === 'follower') return;
+        continue;
       }
       // 2. THE LISTING. A reopened socket has listed nothing (`noteSocketOpened`), so frames queued
       //    on the server for this group while the link was down are in no bucket yet: a bucket wait
@@ -4610,6 +4612,11 @@ export abstract class BaseMlsService implements IMlsService {
       for (const g of groups) taken.add(g);
     }
     if (taken.size === 0) return false;
+    if (getTabLeadership() === 'follower') {
+      // Only the leader drains and pulls: a follower asking would be refused at `error` by `mayPull`.
+      console.log(`[QUEUE] ${trigger}: follower tab, the leader re-fetches`);
+      return true;
+    }
     if (this.linkKnownDown()) {
       // Nothing to re-fetch over: the reconnect runs a pull of its own, and the handler will note
       // whatever still fails. Dropping the note here is safe for the same reason `take` is. ONE
@@ -4763,6 +4770,16 @@ export abstract class BaseMlsService implements IMlsService {
               this.replanOwedInvitationsIn(groupId, 'Welcome processed');
             }
             welcomedGroups.push(groupId);
+          } else if (msg.isWelcome) {
+            // AN UNTAGGED WELCOME names its group only once applied: the handler noted the INSTALLED
+            // group's id, read here, so that group's left-behind frames are asked for like a tagged
+            // Welcome's (and the scheduler's orphan hold waits for something).
+            const installedNow = [...this.welcomesInstalled];
+            this.welcomesInstalled.clear();
+            console.log(
+              `[QUEUE] untagged Welcome applied, installed [${installedNow.map((g) => g.slice(0, 8)).join(', ')}]`
+            );
+            welcomedGroups.push(...installedNow);
           }
           // A COMMIT APPLIED is how an Add holding the group's lock ENDS - another device's, whose
           // lock refused a re-plan here - and how a tree that could not be confirmed catches up: a

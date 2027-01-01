@@ -64,5 +64,12 @@ each Welcome holds the waiter to the end of its drain, so the scope pays off on 
 mass re-admission. `queue` in the replay breakdown is what the scope should lower; what it saves on a real
 large account is read on the next web log of one.
 
+A tab promoted to leader during its follower wait lists on promotion (the pass repeats). A follower never asks for
+the Welcome's re-fetch (`refetchFramesLeftBehind` is gated on leadership like `settleBarrier`). An untagged
+Welcome is noted under the INSTALLED group's id by `handleWelcome` and read by the drain for an untagged Welcome
+alone, so that group's left-behind frames are asked for too. With a socket that never opens but HTTP working,
+the barrier lists once per link generation and then repeats only on a new pull or ask: the extra passes are
+bounded by those events, never by time.
+
 Tests: `BaseMlsService.groupReplayBarrier.test.ts` (each guarantee fails without its line),
 `mlsPerGroupScheduler.test.ts` (`welcomesToo`: a Welcome under another group, a second Welcome after the window closed, the drain end), `history.queueBarrier.test.ts`.

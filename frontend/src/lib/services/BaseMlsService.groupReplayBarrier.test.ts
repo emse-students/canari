@@ -447,17 +447,18 @@ describe('waitForGroupReplayBarrier', () => {
     resetUnackedFrames();
   });
 
-  it('counts an ask that JOINS an owed pull as moved, and still reads a pull nobody may issue once', async () => {
-    // A pull is owed already (O'), the bucket wait is held open, and a refetch joins O' meanwhile.
-    let listedOwed!: () => void;
-    const fetched = new Promise<void>((resolve) => (listedOwed = resolve));
+  it('counts an ask that JOINS an owed pull as moved - and reads a pull nobody may issue once', async () => {
+    // A pull is owed and its listing is already in (`fetched` resolved), so the first pass stands on
+    // it. Nobody issues it (a drain is "running" for ever), exactly the `issueOwedPull` refusal.
+    const fetched = Promise.resolve();
     const owed = {
       groups: new Set([GROUP]),
       fetched: { promise: fetched },
-      done: { promise: fetched },
+      done: { promise: new Promise<void>(() => undefined) },
     };
     poke(svc, {
       mailboxEmptiedByAPull: true,
+      owedPull: owed,
       messageScheduler: {
         waitUntilIdle,
         waitUntilGroupIdle,
@@ -465,6 +466,7 @@ describe('waitForGroupReplayBarrier', () => {
         draining: true,
       },
     });
+    const owe = vi.spyOn(svc as unknown as { owePull(g: string[]): Promise<void> }, 'owePull');
     let release!: () => void;
     waitUntilGroupIdle.mockImplementationOnce(
       () => new Promise<void>((resolve) => (release = resolve))
@@ -474,17 +476,78 @@ describe('waitForGroupReplayBarrier', () => {
       .waitForGroupReplayBarrier('archive replay', GROUP, null)
       .then(() => (settled = true));
     await turns();
-    // The ask that joins an existing record (same object), as `owePull` does, while step 3 waits.
-    poke(svc, { owedPull: owed });
+    expect(owe).toHaveBeenCalledTimes(1);
+    expect(settled).toBe(false);
+
+    // A refetch JOINS the record the barrier stands on (same object, no new record) while step 3
+    // waits. By identity nothing changed; by ask count something asked for a listing since.
+    owe.mockClear();
     (svc as unknown as { owePull(g: string[]): Promise<void> }).owePull([GROUP]);
     release();
     await turns();
-    // Moved: the barrier went back to the listing and waits on the owed pull's `fetched`.
-    expect(settled).toBe(false);
-    poke(svc, { owedPull: null });
-    listedOwed();
-    await barrier;
+
+    // It went back to the listing (its own ask joined the record again) instead of resolving early...
+    expect(owe).toHaveBeenCalledTimes(2);
+    // ...and then read the record it cannot see issued ONCE: two bucket waits in all, no spin.
+    expect(waitUntilGroupIdle).toHaveBeenCalledTimes(2);
     expect(settled).toBe(true);
+    await barrier;
+  });
+
+  it('a follower tab never reaches the pull refusal when a Welcome asks for its re-fetch', async () => {
+    tab.leadership = 'follower';
+    noteUnackedFrame('g-w', 'unknown-group');
+    const complaint = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    vi.spyOn(console, 'log').mockImplementation(() => undefined);
+
+    const asked = (
+      svc as unknown as { refetchFramesLeftBehind(r: string, t: string): boolean }
+    ).refetchFramesLeftBehind('unknown-group', 'welcome processed');
+
+    expect(asked).toBe(true);
+    expect(complaint).not.toHaveBeenCalled();
+    expect(pullPendingMessagesJson).not.toHaveBeenCalled();
+    resetUnackedFrames();
+  });
+
+  it('a tab PROMOTED during its follower wait lists like a leader instead of returning', async () => {
+    tab.leadership = 'follower';
+    waitUntilGroupIdle.mockImplementationOnce(async () => {
+      tab.leadership = 'leader';
+    });
+
+    await svc.waitForGroupReplayBarrier('archive replay', GROUP, null);
+
+    expect(pullPendingMessagesJson).toHaveBeenCalledTimes(1);
+  });
+
+  /**
+   * AN UNTAGGED WELCOME names its group only once applied. Its installed group's left-behind frames
+   * are asked for all the same, and the scheduler's orphan hold has something to wait for.
+   */
+  it('re-fetches for the group an UNTAGGED Welcome installed', async () => {
+    const real = makeService();
+    const pullPending = vi.fn().mockResolvedValue(undefined);
+    poke(real, {
+      userId: 'user-a',
+      isWsOpen: () => true,
+      mailboxEmptiedByAPull: true,
+      messageCallback: vi.fn().mockImplementation(async () => {
+        // What `handleWelcome` does for a Welcome with no envelope group: notes the installed one.
+        (real as unknown as { noteWelcomeInstalled(g: string): void }).noteWelcomeInstalled('g-u');
+        noteUnackedFrame('g-u', 'unknown-group');
+        return true;
+      }),
+      delivery: { ackMessages: vi.fn(), pullPendingMessagesJson: pullPending },
+    });
+    (real as unknown as { enqueueMessage(m: unknown, c: 'live'): void }).enqueueMessage(
+      { senderId: 'peer', ciphertext: new Uint8Array([1]), isWelcome: true, isCommit: false },
+      'live'
+    );
+    await turns();
+
+    expect(pullPending).toHaveBeenCalledTimes(1);
+    resetUnackedFrames();
   });
 
   it('takes the WHOLE-mailbox barrier for a key group, whose frames change other conversations', async () => {

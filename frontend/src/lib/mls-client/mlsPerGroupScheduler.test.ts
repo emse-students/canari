@@ -712,6 +712,20 @@ describe('MlsPerGroupScheduler', () => {
       resetUnackedFrames();
     });
 
+    it('with welcomesToo, holds every group for the drain end after an UNTAGGED Welcome (its group is unknown)', async () => {
+      const scheduler = new MlsPerGroupScheduler('web');
+      scheduler.enqueue({ ...msg('group-y', 'w', { isWelcome: true }), groupId: undefined });
+      scheduler.enqueue(msg('group-z', 'z1'));
+
+      let during: boolean | null = null;
+      await scheduler.drain(async (m) => {
+        if (!m.isWelcome) during = scheduler.isGroupIdle('group-x', true);
+      });
+
+      expect(during).toBe(false);
+      expect(scheduler.isGroupIdle('group-x', true)).toBe(true);
+    });
+
     it('with welcomesToo, counts a Welcome of a LEADING group out once it is picked', async () => {
       const scheduler = new MlsPerGroupScheduler('web');
       const release = scheduler.leadGroup('group-y');
