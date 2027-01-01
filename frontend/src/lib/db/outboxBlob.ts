@@ -46,13 +46,6 @@ import type { OutboxBlobRef, OutboxEntry } from './types';
 
 const DB_PREFIX = 'CanariDBOutbox_';
 const STORE = 'blobs';
-/**
- * A tiny companion store (database version 2): the ledger ENTRY of a salon attachment, written in the
- * SAME strict transaction as its blob, so the take is recoverable from IndexedDB alone when the
- * `localStorage` ledger lost it (its writes wait up to seconds for the asynchronous commit to disk,
- * which a force-stop inside that window discards - RC-8 step 4, 2027-01-01).
- */
-const META_STORE = 'meta';
 const BY_CREATED = 'byCreated';
 const SLOT_SEPARATOR = '#';
 
@@ -126,6 +119,13 @@ interface BlobRecord {
   iv: Uint8Array;
   cipher: ArrayBuffer;
   createdAt: number;
+  /**
+   * The ledger ENTRY of a salon attachment, written with its bytes in ONE strict transaction, so the
+   * take is recoverable from IndexedDB alone when the `localStorage` ledger lost it (its writes wait
+   * up to seconds for the asynchronous commit to disk, which a force-stop inside that window discards -
+   * RC-8 step 4, 2027-01-01). Absent on every other blob. A plain field, so no schema version moves.
+   */
+  meta?: string;
 }
 
 const openStores = new Set<OutboxBlobStore>();
@@ -202,14 +202,11 @@ export class OutboxBlobStore {
     this.writing = shared;
     this.connection = new IdbConnection({
       name: DB_PREFIX + userId,
-      version: 2,
+      version: 1,
       upgrade: (db) => {
         if (!db.objectStoreNames.contains(STORE)) {
           const store = db.createObjectStore(STORE, { keyPath: 'id' });
           store.createIndex(BY_CREATED, 'createdAt', { unique: false });
-        }
-        if (!db.objectStoreNames.contains(META_STORE)) {
-          db.createObjectStore(META_STORE, { keyPath: 'id' });
         }
       },
       // Registered while it holds a connection, so the wipe can close it before its delete.
@@ -236,6 +233,11 @@ export class OutboxBlobStore {
     this.writing.add(id);
   }
 
+  /** Whether `id` is between {@link beginWrite} and {@link endWrite} in this document. */
+  isWriting(id: string): boolean {
+    return this.writing.has(id);
+  }
+
   /** The row write finished (either way). */
   endWrite(id: string): void {
     this.writing.delete(id);
@@ -251,7 +253,7 @@ export class OutboxBlobStore {
     bytes: Uint8Array,
     /**
      * `metaFor` builds a small record (a ledger entry) from the key, committed with the blob in ONE
-     * transaction of STRICT durability (flushed before it completes): the salon take's durable point.
+     * record, by a transaction of STRICT durability (flushed before it completes): the salon take's durable point.
      */
     opts: { metaFor?: (keyB64: string) => string } = {}
   ): Promise<string> {
@@ -270,15 +272,14 @@ export class OutboxBlobStore {
       const keyB64 = toBase64(rawKey);
       const metaFor = opts.metaFor;
       const tx = metaFor
-        ? await this.connection.transaction([STORE, META_STORE], 'readwrite', {
+        ? await this.connection.transaction(STORE, 'readwrite', {
             durability: 'strict',
           })
         : await this.transaction('readwrite');
       const done = idbCommitted(tx);
       const record: BlobRecord = { id, iv, cipher, createdAt: Date.now() };
+      if (metaFor) record.meta = metaFor(keyB64);
       tx.objectStore(STORE).put(record);
-      if (metaFor)
-        tx.objectStore(META_STORE).put({ id, meta: metaFor(keyB64), createdAt: record.createdAt });
       await done;
       return keyB64;
     } catch (e) {
@@ -321,32 +322,41 @@ export class OutboxBlobStore {
     }
   }
 
-  /** Remove `id`'s blob and its companion record. Absent is success. */
+  /** Remove `id`'s blob. Absent is success. */
   async delete(id: string): Promise<void> {
-    const tx = await this.connection.transaction([STORE, META_STORE], 'readwrite');
+    const tx = await this.transaction('readwrite');
     const done = idbCommitted(tx);
     tx.objectStore(STORE).delete(id);
-    tx.objectStore(META_STORE).delete(id);
     await done;
   }
 
-  /** The companion records (salon ledger entries written with their blob): `{ id, meta }`. */
+  /**
+   * The ledger entries written with their blobs: `{ id, meta }`. A cursor reads one record at a time,
+   * so only one blob's bytes are materialized at once.
+   */
   async listMeta(): Promise<Array<{ id: string; meta: string }>> {
-    const tx = await this.connection.transaction(META_STORE, 'readonly');
-    const all = (await idbRequest(tx.objectStore(META_STORE).getAll())) as Array<{
-      id: string;
-      meta: string;
-    }>;
-    return all.map((r) => ({ id: r.id, meta: r.meta }));
+    const tx = await this.transaction('readonly');
+    const out: Array<{ id: string; meta: string }> = [];
+    await new Promise<void>((resolve, reject) => {
+      const req = tx.objectStore(STORE).openCursor();
+      req.onsuccess = () => {
+        const cursor = req.result;
+        if (!cursor) return resolve();
+        const { id, meta } = cursor.value as BlobRecord;
+        if (meta !== undefined) out.push({ id, meta });
+        cursor.continue();
+      };
+      req.onerror = () => reject(req.error);
+    });
+    return out;
   }
 
   /** Remove every blob (account reset). Storage layers call it through {@link clearOutboxBlobsLast}. */
   async clear(): Promise<void> {
     Log.d('outboxBlob.clear');
-    const tx = await this.connection.transaction([STORE, META_STORE], 'readwrite');
+    const tx = await this.transaction('readwrite');
     const done = idbCommitted(tx);
     tx.objectStore(STORE).clear();
-    tx.objectStore(META_STORE).clear();
     await done;
   }
 

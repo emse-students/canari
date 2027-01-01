@@ -52,6 +52,11 @@ export function endSalonAttachmentWrite(userId: string, messageId: string): void
   new OutboxBlobStore(userId).endWrite(messageId);
 }
 
+/** Whether the bytes of `blobId` are written but their ledger entry is not yet (this document). */
+export function isSalonAttachmentWriting(userId: string, blobId: string): boolean {
+  return new OutboxBlobStore(userId).isWriting(blobId);
+}
+
 /**
  * The ledger entries written WITH their blobs (strict durability), as JSON, by blob id. What the
  * `localStorage` ledger lost to a kill inside its commit delay is read back from here.

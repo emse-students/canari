@@ -48,7 +48,6 @@ import {
   isSalonAttachmentPending,
   isSalonTakeKeptAtTap,
   keepSalonTakeAtTap,
-  restoreSalonTakesFromBlobStore,
   recordSalonTakeEntry,
   startSalonAttachment,
   type SalonAttachmentDeps,
@@ -56,6 +55,7 @@ import {
 import { connectivity } from '$lib/stores/connectivity.svelte';
 import { showToast } from '$lib/stores/toast.svelte';
 import { clearUnsentSalonText, type UnsentSalonText } from '$lib/utils/chat/salonUnsent';
+import { restoreSalonTakesFromBlobStore } from '$lib/utils/chat/salonTakeRestore';
 import { readSalonAttachment } from '$lib/utils/chat/salonAttachmentBlob';
 import { OutboxBlobCorruptError, OutboxBlobMissingError } from '$lib/db/outboxBlob';
 import { resetOwedSalonWrites } from '$lib/utils/chat/salonOwed';

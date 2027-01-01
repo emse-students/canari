@@ -10,15 +10,22 @@
 import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ACCOUNT_KEY } from '$lib/utils/accountLocalKeys';
-import { OutboxBlobStore } from '$lib/db/outboxBlob';
+import { BLOB_SWEEP_GRACE_MS, OutboxBlobStore } from '$lib/db/outboxBlob';
 import {
+  cancelSalonAttachment,
   forgetSalonAttachments,
   keepSalonTakeAtTap,
-  restoreSalonTakesFromBlobStore,
+  startSalonAttachment,
+  type SalonAttachmentDeps,
   type SalonTakeEntryInput,
 } from './salonAttachmentSend';
+import { forgetSalonTakeRestore, restoreSalonTakesFromBlobStore } from './salonTakeRestore';
 import { dropSalonAttachment } from './salonAttachmentBlob';
-import { takeOrphanedSalonTexts } from './salonUnsent';
+import {
+  clearUnsentSalonText,
+  heldSalonAttachmentIds,
+  takeOrphanedSalonTexts,
+} from './salonUnsent';
 
 const USER = 'cold-user';
 const KEY = 'channel_c1';
@@ -75,7 +82,8 @@ describe('a kept take after a kill that lost the localStorage ledger', () => {
 
     expect(await restoreSalonTakesFromBlobStore(USER, vi.fn())).toBe(1);
     expect(ledger().map((e) => e.messageId)).toEqual(['cold-1']);
-    // A second boot step changes nothing (idempotent): the ledger already owns it.
+    // A later look changes nothing (idempotent): the ledger already owns it.
+    forgetSalonTakeRestore();
     expect(await restoreSalonTakesFromBlobStore(USER, vi.fn())).toBe(0);
 
     // The resume's own read: the writer (a past page life, nothing live now) is dead, so it is taken...
@@ -88,15 +96,93 @@ describe('a kept take after a kill that lost the localStorage ledger', () => {
   it('puts the PREPARED file back, not the raw take, when both are kept', async () => {
     await keepSalonTakeAtTap(take('cold-2'));
     // The prepared file, kept under the fresh id the ledger entry then names.
-    const { keepSalonAttachment } = await import('./salonAttachmentBlob');
+    const { keepSalonAttachment, endSalonAttachmentWrite } = await import('./salonAttachmentBlob');
     const { salonTakeEntryOf } = await import('./salonAttachmentSend');
     const input = { ...take('cold-2'), blobId: 'cold-2:p', media: { ...media, size: 2 } };
     await keepSalonAttachment(USER, 'cold-2:p', file, (k) =>
       JSON.stringify(salonTakeEntryOf(input, k))
     );
+    endSalonAttachmentWrite(USER, 'cold-2:p');
     kill();
     expect(await restoreSalonTakesFromBlobStore(USER, vi.fn())).toBe(1);
     expect(ledger()[0].attachment?.blobId).toBe('cold-2:p');
+    // Once the server has it, BOTH files go: the raw take cannot come back.
+    clearUnsentSalonText(USER, 'cold-2');
+    await vi.waitFor(async () => {
+      const store = new OutboxBlobStore(USER);
+      expect(await store.list()).toEqual([]);
+      await store.close();
+    });
+  });
+
+  it('rewrites a ledger entry still naming the raw take once that file is gone', async () => {
+    await keepSalonTakeAtTap(take('cold-5'));
+    const rawLedger = localStorage.getItem(ACCOUNT_KEY.salonUnsentFiles(USER))!;
+    const { keepSalonAttachment, endSalonAttachmentWrite } = await import('./salonAttachmentBlob');
+    const { salonTakeEntryOf } = await import('./salonAttachmentSend');
+    await keepSalonAttachment(USER, 'cold-5:p', file, (k) =>
+      JSON.stringify(salonTakeEntryOf({ ...take('cold-5'), blobId: 'cold-5:p' }, k))
+    );
+    endSalonAttachmentWrite(USER, 'cold-5:p');
+    await dropSalonAttachment(USER, 'cold-5');
+    // The kill lost the ledger REWRITE, not the first write.
+    kill();
+    localStorage.setItem(ACCOUNT_KEY.salonUnsentFiles(USER), rawLedger);
+    expect(await restoreSalonTakesFromBlobStore(USER, vi.fn())).toBe(1);
+    expect(ledger()).toHaveLength(1);
+    expect(ledger()[0].attachment?.blobId).toBe('cold-5:p');
+  });
+
+  it('is neither restored nor sent when cancelled while its file was being kept', async () => {
+    const deps = {
+      log: vi.fn(),
+      withdraw: vi.fn(),
+      gate: vi.fn(),
+      upload: vi.fn(),
+      deliver: vi.fn(),
+      notKept: vi.fn(),
+      release: vi.fn(),
+    } as unknown as SalonAttachmentDeps;
+    startSalonAttachment({ ...take('cold-6'), generation: 0, deps });
+    cancelSalonAttachment('cold-6');
+    await vi.waitFor(() =>
+      expect(deps.log).toHaveBeenCalledWith(expect.stringContaining('file dropped'))
+    );
+    await vi.waitFor(async () => {
+      const store = new OutboxBlobStore(USER);
+      expect(await store.list()).toEqual([]);
+      await store.close();
+    });
+    kill();
+    expect(await restoreSalonTakesFromBlobStore(USER, vi.fn())).toBe(0);
+    expect(ledger()).toEqual([]);
+    expect(deps.upload).not.toHaveBeenCalled();
+    expect(deps.deliver).not.toHaveBeenCalled();
+  });
+
+  it('survives the orphan sweep of a start long after the kill, once restored', async () => {
+    await keepSalonTakeAtTap(take('cold-7'));
+    kill();
+    await restoreSalonTakesFromBlobStore(USER, vi.fn());
+    const store = new OutboxBlobStore(USER);
+    const removed = await store.sweep(
+      async () => [],
+      Date.now() + BLOB_SWEEP_GRACE_MS + 1,
+      () => heldSalonAttachmentIds(USER)
+    );
+    expect(removed).toEqual([]);
+    expect((await store.list()).map((b) => b.id)).toEqual(['cold-7']);
+    await store.close();
+  });
+
+  it('is not restored between the sent entry leaving the ledger and its file delete', async () => {
+    await keepSalonTakeAtTap(take('cold-8'));
+    forgetSalonAttachments();
+    // The delete has not landed: the entry is hidden so the clear cannot start one, the record stays.
+    localStorage.clear();
+    clearUnsentSalonText(USER, 'cold-8');
+    expect(await restoreSalonTakesFromBlobStore(USER, vi.fn())).toBe(0);
+    expect(ledger()).toEqual([]);
   });
 
   it('is NOT restored once its file was dropped (sent, cancelled, abandoned)', async () => {
@@ -107,13 +193,17 @@ describe('a kept take after a kill that lost the localStorage ledger', () => {
     expect(ledger()).toEqual([]);
   });
 
-  it('leaves an entry the ledger already holds, and a take this page life owns, alone', async () => {
+  it('leaves alone a take the ledger holds, and one whose file is still being kept', async () => {
     await keepSalonTakeAtTap(take('cold-4'));
-    // Still in memory (live) and in the ledger: nothing to restore.
     expect(await restoreSalonTakesFromBlobStore(USER, vi.fn())).toBe(0);
-    localStorage.clear();
-    // Live in this page life (kept at the tap, not yet registered): not restored either.
+    const { keepSalonAttachment, endSalonAttachmentWrite } = await import('./salonAttachmentBlob');
+    const { salonTakeEntryOf } = await import('./salonAttachmentSend');
+    // Committed, its ledger entry not yet written: the write window is still open.
+    await keepSalonAttachment(USER, 'cold-9', file, (k) =>
+      JSON.stringify(salonTakeEntryOf(take('cold-9'), k))
+    );
+    forgetSalonTakeRestore();
     expect(await restoreSalonTakesFromBlobStore(USER, vi.fn())).toBe(0);
-    expect(ledger()).toEqual([]);
+    endSalonAttachmentWrite(USER, 'cold-9');
   });
 });

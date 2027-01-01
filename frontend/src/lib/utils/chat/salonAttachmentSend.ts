@@ -55,7 +55,7 @@ import {
   clearUnsentSalonText,
   recordSalonAttachmentUpload,
   recordUnsentSalonText,
-  unsentSalonMessageIds,
+  preparedSalonBlobId,
   type UnsentSalonText,
 } from './salonUnsent';
 import { OutboxBlobWriteError } from '$lib/db/outboxBlob';
@@ -63,8 +63,8 @@ import {
   dropSalonAttachment,
   endSalonAttachmentWrite,
   keepSalonAttachment,
-  readSalonTakeEntries,
 } from './salonAttachmentBlob';
+import { forgetSalonTakeRestore } from './salonTakeRestore';
 import {
   buildMediaMessage,
   OutboxPrepareInterruptedError,
@@ -291,8 +291,10 @@ async function keepForRestart(item: Attachment): Promise<void> {
     // The member may have cancelled while the file was written: nothing is left to keep.
     if (attachments.get(messageId) !== item) {
       deps.log(
-        `[MEDIA] ${messageId.slice(0, 8)}… cancelled while its file was kept - entry not written`
+        `[MEDIA] ${messageId.slice(0, 8)}… cancelled while its file was kept - entry not written, file dropped`
       );
+      // Its record carries the entry: left behind, the next start would restore and POST it.
+      await dropSalonAttachment(userId, item.blobId);
       return;
     }
     if (!recordLedgerEntry(item, blobKeyB64)) {
@@ -354,59 +356,6 @@ export function salonTakeEntryOf(input: SalonTakeEntryInput, blobKeyB64: string)
 /** The same entry as JSON, the copy committed with the blob. */
 const entryJson = (input: SalonTakeEntryInput) => (blobKeyB64: string) =>
   JSON.stringify(salonTakeEntryOf(input, blobKeyB64));
-
-/**
- * Puts back into the `localStorage` ledger every kept take the blob store still names and the ledger
- * does not: a force-stop inside `localStorage`'s asynchronous commit delay (seconds) loses the ledger
- * write but not the strict IndexedDB transaction that carried the entry with the file (RC-8 step 4,
- * 2027-01-01, Mi 9T: kills at 0.3 s, 0.9 s and 3 s lost the take, 12 s kept it). Run BEFORE the resume
- * takes the orphans. A prepared file (`:p`) wins over the raw take of the same message; a take this page
- * life already owns is left alone. A copy of a take cancelled in the last instants may come back: the
- * server answers a repeat of a client id with the row it holds, so it is never posted twice. Never
- * throws; returns how many entries were restored.
- */
-export async function restoreSalonTakesFromBlobStore(
-  userId: string,
-  log: (line: string) => void
-): Promise<number> {
-  log('[SALON-UNSENT] restoring kept takes from the blob store');
-  let metas: Array<{ id: string; meta: string }>;
-  try {
-    metas = await readSalonTakeEntries(userId);
-  } catch (error) {
-    console.warn(`[SALON-UNSENT] kept takes not read from the blob store: ${String(error)}`);
-    return 0;
-  }
-  const owned = new Set(unsentSalonMessageIds(userId));
-  const live = new Set(livingSalonAttachmentIds());
-  const best = new Map<string, UnsentSalonText>();
-  for (const { id, meta } of metas) {
-    try {
-      const entry = JSON.parse(meta) as UnsentSalonText;
-      // The record must describe the blob it sits beside, or it is not ours to restore.
-      if (!entry?.messageId || !entry.attachment) continue;
-      if ((entry.attachment.blobId ?? entry.messageId) !== id) continue;
-      if (owned.has(entry.messageId) || live.has(entry.messageId)) continue;
-      const seen = best.get(entry.messageId);
-      if (!seen || entry.attachment.blobId) best.set(entry.messageId, entry);
-    } catch (error) {
-      console.warn(
-        `[SALON-UNSENT] a kept take record of ${id.slice(0, 8)}... is unreadable: ${String(error)}`
-      );
-    }
-  }
-  let restored = 0;
-  for (const entry of best.values()) {
-    if (recordUnsentSalonText(userId, entry)) {
-      restored += 1;
-      console.warn(
-        `[SALON-UNSENT] take ${entry.messageId.slice(0, 8)}... was missing from the ledger (lost to a kill) - restored from the blob store`
-      );
-    }
-  }
-  log(`[SALON-UNSENT] ${restored} kept take(s) restored from the blob store`);
-  return restored;
-}
 
 /** Writes (or rewrites) the ledger entry that names the kept file, for the item as it stands now. */
 function recordLedgerEntry(item: Attachment, blobKeyB64: string): boolean {
@@ -544,6 +493,7 @@ export function forgetSalonAttachments(): void {
   }
   tails.clear();
   keptAtTap.clear();
+  forgetSalonTakeRestore();
   viewHeld.clear();
   offViewEdge?.();
   offViewEdge = null;
@@ -845,7 +795,7 @@ async function prepareReelStep(item: Attachment, control: AbortController): Prom
 async function replaceKeptFile(item: Attachment): Promise<void> {
   const { deps, messageId, userId } = item;
   const rawId = item.blobId;
-  const preparedId = `${messageId}:p`;
+  const preparedId = preparedSalonBlobId(messageId);
   let wroteBlob = false;
   try {
     const blobKeyB64 = await keepSalonAttachment(
