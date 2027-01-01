@@ -466,12 +466,27 @@ pub fn extract_full_message_info(bytes: &[u8], language: PushLanguage) -> serde_
         // silences by name. Notifying here would ring the user for a reaction being withdrawn.
         let removed = find_varint_field(&reaction_msg, 4).unwrap_or(0) != 0;
         if !emoji.is_empty() && !removed {
-            return ok_message_json(
+            // A REACTION IS NOT A MESSAGE (2026-12-30): the woken phone draws it through its reaction
+            // path, so the frame's own facts travel beside the sentence - the emoji, the reaction's
+            // instant (the stamp the WebView trigger uses too), the reacted-to message and the author
+            // the reactor claims - and the caller never has to parse the sentence.
+            let text_of = |field: u32| {
+                find_length_delimited_field(&reaction_msg, field)
+                    .and_then(|b| String::from_utf8(b).ok())
+                    .unwrap_or_default()
+            };
+            let mut json = ok_message_json(
                 PushText::Reacted(&emoji).render(language),
                 message_id,
                 sent_at,
                 "reaction",
             );
+            json["reactionEmoji"] = serde_json::json!(emoji);
+            json["reactionAt"] =
+                serde_json::json!(find_varint_field(&reaction_msg, 3).unwrap_or(0));
+            json["reactionMessageId"] = serde_json::json!(text_of(1));
+            json["reactionTargetAuthor"] = serde_json::json!(text_of(5));
+            return json;
         }
         if removed {
             // NAMED, so a salon push can tell "nothing to announce" from "could not read it": a bare
@@ -737,15 +752,99 @@ fn wrap_app_message(
     out
 }
 
+/// Trailing punctuation a pasted link drags along, with the bracket balance rule of
+/// `trimUrlTrailingPunctuation` (messageDisplay.ts): sentence punctuation always goes, a closing
+/// bracket only when the link holds more of it than of its opening counterpart.
+fn trim_url_trailing_punctuation(url: &str) -> &str {
+    let mut out = url;
+    loop {
+        let stripped = out.trim_end_matches([',', '.', '!', '?', ';', ':', '>']);
+        if stripped.len() != out.len() {
+            out = stripped;
+            continue;
+        }
+        let (close, open) = match out.chars().last() {
+            Some(')') => (')', '('),
+            Some(']') => (']', '['),
+            Some('}') => ('}', '{'),
+            _ => break,
+        };
+        if out.matches(close).count() <= out.matches(open).count() {
+            break;
+        }
+        out = &out[..out.len() - close.len_utf8()];
+    }
+    out
+}
+
+/// The first external link of `text` that a sender would make a preview of, or `None`: the Rust
+/// twin of `extractFirstUrl` + `isPreviewable` (messageDisplay.ts, senderLinkPreview.ts), for the
+/// native quick reply. A bare `http(s)://` run ends at whitespace or one of `<>"'`; a `<url>`
+/// autolink, a link inside a backtick span and a GIF (tenor, giphy, `.gif` path) are skipped.
+/// Deliberately simpler than the TS rule (no markdown-link target, no fenced blocks, no in-app link
+/// test): a reader honours the marker only when its own first link equals the marker's url, so a
+/// disagreement costs that one card its bare look and nothing else.
+fn first_previewable_link(text: &str) -> Option<String> {
+    log::debug!("first_previewable_link: scanning {} bytes", text.len());
+    let lower = text.to_ascii_lowercase();
+    let mut from = 0;
+    while let Some(rel) = lower[from..].find("http") {
+        let start = from + rel;
+        from = start + 4;
+        let rest = &lower[start..];
+        if !(rest.starts_with("http://") || rest.starts_with("https://")) {
+            continue;
+        }
+        let end = text[start..]
+            .find(|c: char| c.is_whitespace() || matches!(c, '<' | '>' | '"' | '\''))
+            .map_or(text.len(), |i| start + i);
+        from = end.max(from);
+        let before = &text[..start];
+        if before.ends_with('<') && text[end..].starts_with('>') {
+            continue;
+        }
+        if before.matches('`').count() % 2 == 1 {
+            continue;
+        }
+        let url = trim_url_trailing_punctuation(&text[start..end]);
+        let host_and_path = url.split_once("://").map_or("", |(_, r)| r);
+        let host = host_and_path
+            .split(['/', '?', '#'])
+            .next()
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        let path = host_and_path
+            .split(['?', '#'])
+            .next()
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        if host.contains("tenor.com") || host.contains("giphy.com") || path.ends_with(".gif") {
+            log::debug!("first_previewable_link: first link is a GIF, no preview");
+            return None;
+        }
+        return Some(url.to_string());
+    }
+    None
+}
+
 /// Builds a plaintext `AppMessage{ text: TextMsg{ content } }` proto for a quick-reply sent from
 /// a notification action (RemoteInput on Android, `UNTextInputNotificationAction` on iOS). Mirrors
-/// `encodeAppMessage(mkText(content))` with `messageId`/`sentAt` set, exactly like a normal
-/// composer send (`buildOutboxProto` in outbox.ts). The caller writes the returned bytes
-/// (base64-encoded) straight into `outbox_pending.ndjson` so the existing background drain
-/// (`drainOutboxBackground`/`CanariDrainOutboxBackground`) delivers it - no new send path.
+/// `encodeAppMessage(mkText(content, false, preview))` with `messageId`/`sentAt` set, exactly like a
+/// normal composer send (`buildOutboxProto` in outbox.ts). A reply holding an external link carries
+/// the BARE link-preview marker (`TextMsg.link_preview` = field 3, `LinkPreviewMsg{url}` alone,
+/// the "none made" state): this path has no webview to fetch a preview, and without the marker a
+/// 1.12.6+ reader would fetch it itself, which is what sealed previews remove. The caller writes
+/// the returned bytes (base64-encoded) straight into `outbox_pending.ndjson` so the existing
+/// background drain (`drainOutboxBackground`/`CanariDrainOutboxBackground`) delivers it - no new
+/// send path.
 pub fn build_text_app_message(message_id: &str, sent_at: i64, content: &str) -> Vec<u8> {
     let mut text_msg = Vec::with_capacity(content.len() + 8);
     write_string_field(&mut text_msg, 1, content);
+    if let Some(url) = first_previewable_link(content) {
+        let mut preview = Vec::with_capacity(url.len() + 4);
+        write_string_field(&mut preview, 1, &url);
+        write_bytes_field(&mut text_msg, 3, &preview);
+    }
     wrap_app_message(1, &text_msg, message_id, sent_at)
 }
 
@@ -1101,6 +1200,46 @@ mod tests {
         );
     }
 
+    /// The bare link-preview marker (TextMsg field 3, LinkPreviewMsg{url} alone) of a built message.
+    fn bare_marker_url(bytes: &[u8]) -> Option<String> {
+        let text = find_length_delimited_field(bytes, 1)?;
+        let marker = find_length_delimited_field(&text, 3)?;
+        let url = find_length_delimited_field(&marker, 1)?;
+        Some(String::from_utf8(url).unwrap())
+    }
+
+    /// A quick reply holding an external link carries the bare marker (the first link, trimmed like
+    /// the TS side), and a reply without one, or whose first link is a GIF or a code span, none.
+    #[test]
+    fn a_quick_reply_with_a_link_carries_the_bare_marker() {
+        let with = build_text_app_message("m-1", 1, "voir https://example.org/a_(b). merci");
+        assert_eq!(
+            bare_marker_url(&with).as_deref(),
+            Some("https://example.org/a_(b)")
+        );
+        let first = build_text_app_message("m-2", 1, "https://a.example/x puis https://b.example/");
+        assert_eq!(
+            bare_marker_url(&first).as_deref(),
+            Some("https://a.example/x")
+        );
+        for text in [
+            "bonjour",
+            "<https://example.org/>",
+            "`https://example.org/`",
+            "https://media.tenor.com/x",
+            "https://example.org/a.gif?w=1",
+        ] {
+            let bytes = build_text_app_message("m-3", 1, text);
+            assert_eq!(bare_marker_url(&bytes), None, "no marker for {text}");
+        }
+        let plain = build_text_app_message("m-4", 1, "bonjour");
+        assert_eq!(
+            find_length_delimited_field(&find_length_delimited_field(&plain, 1).unwrap(), 1)
+                .unwrap(),
+            b"bonjour"
+        );
+    }
+
     /// A banner reads like the bubble: the hand-typed markers of a text message are not shown, and the
     /// plain text of one that has none is passed through as written.
     #[test]
@@ -1331,6 +1470,9 @@ mod tests {
         let mut reaction = Vec::new();
         write_string_field(&mut reaction, 1, "target-1");
         write_string_field(&mut reaction, 2, "\u{1f44d}");
+        write_tag(&mut reaction, 3, 0);
+        write_varint(&mut reaction, 1_700_000_000_123);
+        write_string_field(&mut reaction, 5, "author-1");
         let mut msg = Vec::new();
         write_bytes_field(&mut msg, 3, &reaction);
 
@@ -1338,6 +1480,11 @@ mod tests {
         assert_eq!(info["ok"], true);
         assert_eq!(info["type"], "reaction");
         assert!(info["text"].as_str().unwrap().contains("\u{1f44d}"));
+        // The facts the phone draws a reaction from, beside the sentence.
+        assert_eq!(info["reactionEmoji"], "\u{1f44d}");
+        assert_eq!(info["reactionAt"], 1_700_000_000_123u64);
+        assert_eq!(info["reactionMessageId"], "target-1");
+        assert_eq!(info["reactionTargetAuthor"], "author-1");
     }
 
     #[test]

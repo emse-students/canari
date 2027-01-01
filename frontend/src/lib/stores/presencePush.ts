@@ -8,7 +8,13 @@ import { detachPresencePush, presenceSink } from './presenceSink';
  * `TauriMlsService`) ask this one predicate and hand the frame here BEFORE the MLS inbound gate:
  * a presence dot decides nothing an MLS state depends on, so it is never held behind the restore.
  */
-const PUSH_FRAMES = ['gateway.hello', 'presence.snapshot', 'presence.edge'] as const;
+const PUSH_FRAMES = [
+  'gateway.hello',
+  'presence.snapshot',
+  'presence.edge',
+  'presence.own.snapshot',
+  'presence.own.edge',
+] as const;
 
 /** Whether `type` is a presence push frame (or the hello that announces them). */
 export function isPresencePushFrame(type: string): boolean {
@@ -57,6 +63,25 @@ export function handlePresencePushFrame(
       return;
     }
     sink.applyEdge(msg.userId, msg.online, typeof msg.at === 'number' ? msg.at : undefined);
+    return;
+  }
+  if (type === 'presence.own.snapshot') {
+    if (typeof msg.ok !== 'boolean' || !Array.isArray(msg.devices)) {
+      console.warn('[presence] a malformed own-device snapshot was ignored');
+      return;
+    }
+    sink.applyOwnSnapshot({
+      ok: msg.ok,
+      devices: msg.devices.filter((v): v is string => typeof v === 'string'),
+    });
+    return;
+  }
+  if (type === 'presence.own.edge') {
+    if (typeof msg.deviceId !== 'string' || typeof msg.online !== 'boolean') {
+      console.warn('[presence] a malformed own-device edge was ignored');
+      return;
+    }
+    sink.applyOwnEdge(msg.deviceId, msg.online);
     return;
   }
   // The frame type comes off the wire, so it is never echoed into the log: its length is enough to

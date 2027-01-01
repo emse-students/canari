@@ -94,8 +94,10 @@ describe('the privacy policy and "Ce que voit le serveur"', () => {
     expect(text).not.toContain("Les fichiers joints sont chiffrés avant l'envoi");
   });
 
-  it('says the notification of a reaction is the exception to the encrypted reactions', () => {
+  it('says the server no longer reads a reaction emoji, and Google and Apple see an envelope number only', () => {
     const text = (render().querySelector('#stockage')?.textContent ?? '').replace(/\s+/g, ' ');
-    expect(text).toContain("La notification d'une réaction");
+    expect(text).toContain("ne lit pas l'émoji d'une réaction");
+    expect(text).toContain("qu'avec un numéro d'enveloppe");
+    expect(text).not.toContain("porte l'émoji");
   });
 });

@@ -15,7 +15,10 @@ function makeService(query: jest.Mock = jest.fn()) {
   const touched = jest.fn();
   const manager = new Proxy({ query }, { get: (t, k) => (k === 'query' ? query : touched) });
   const repo = { manager } as unknown as Repository<SealedNicknameRecord>;
-  return { service: new SealedNicknameWriterService(repo), touched };
+  return {
+    service: new SealedNicknameWriterService(repo, { publishChannelEvent: jest.fn() } as never),
+    touched,
+  };
 }
 
 const MEMBER = '00000000-0000-4000-8000-0000000000a1';
@@ -83,6 +86,8 @@ describe('SealedNicknameWriterService - what is refused before the database is t
       expect(await statusOf(service.put('w', 'u', bad as never))).toBe(400);
     }
     expect(await statusOf(service.confirm('w', 'u', { memberId: 'x', sessionId: 's' }))).toBe(400);
+    // A targeted list names its member as a uuid, refused before the database is touched.
+    expect(await statusOf(service.list('w', 'u', 'not-a-uuid'))).toBe(400);
     expect(touched).not.toHaveBeenCalled();
   });
 });

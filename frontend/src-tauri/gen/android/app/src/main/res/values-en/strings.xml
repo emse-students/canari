@@ -64,6 +64,7 @@
     <string name="notif_wake_unavailable">A message could not be loaded. Open Canari to read it.</string>
 
     <string name="notif_reaction_body">reacted %1$s to your message</string>
+    <string name="notif_reaction_body_plain">reacted to your message</string>
     <string name="notif_action_reply">Reply</string>
     <string name="notif_action_mark_read">Mark as read</string>
     <!-- See the French table for why this exists. %1$s is the text the user typed. -->

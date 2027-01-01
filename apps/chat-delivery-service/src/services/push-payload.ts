@@ -86,6 +86,12 @@ export interface PushMessageInput {
    * conversation's notification level"). Absent or false: the ordinary `all`.
    */
   mentionsOnly?: boolean;
+  /**
+   * When true, the frame is a reaction the sender named this recipient for (`queued_message.reactionNotice`):
+   * the device draws a reaction line (or the plain sentence when it cannot decrypt), never an unread
+   * message. Travels ONLY in the private wake fetch answer, never in the wake data Google and Apple see.
+   */
+  reactionNotice?: boolean;
   /** When true, the payload carries an MLS Welcome rather than an application message. */
   isWelcome: boolean;
   /** Server queue time (ISO 8601) so the client can show the right timestamp pre-decryption. */
@@ -286,6 +292,7 @@ export function buildPushDataFields(input: PushMessageInput): Record<string, str
     // ABSENT UNLESS SET, so the ordinary `all` frame costs no byte and a build that predates the
     // field reads the frame exactly as before. Only a frame that draws can carry it.
     ...(input.mentionsOnly && !input.silent ? { notifLevel: 'mentions' } : {}),
+    ...(input.reactionNotice && !input.silent ? { reactionNotice: 'true' } : {}),
     isWelcome: input.isWelcome ? 'true' : 'false',
     createdAt: input.createdAt,
   };

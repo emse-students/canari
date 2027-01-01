@@ -20,6 +20,7 @@ import {
   ChangePinBodyDto,
   CheckPinVerifierBodyDto,
   FenceResetAttemptBodyDto,
+  LinkSafetyHashesBodyDto,
   ResetPinBodyDto,
 } from './security-bodies.dto';
 import type { Response as ExpressResponse } from 'express';
@@ -31,6 +32,7 @@ import { RevokedDevice } from '../entities/revoked-device.entity';
 import { KeyPackage } from '../entities/key-package.entity';
 import { MessagingService, type OwedRoutes } from '../services/messaging.service';
 import { HeaderAuthGuard } from '../guards/header-auth.guard';
+import { Throttle } from '@nestjs/throttler';
 import { UserThrottlerGuard } from '../guards/user-throttler.guard';
 import { sanitizeQueryValue, sanitizeOptionalQueryValue } from '../utils/sanitize';
 import {
@@ -57,7 +59,13 @@ import {
   type LinkPreviewPayload,
   type SsrfSafeResponse,
 } from '../utils/url-guard';
-import { checkSafeBrowsing } from '../utils/safe-browsing';
+import {
+  checkSafeBrowsing,
+  FULL_HASH_HEX,
+  HASH_PREFIX_HEX,
+  lookupFullHashes,
+  MAX_HASH_PREFIXES,
+} from '../utils/safe-browsing';
 import { TtlCache } from '../utils/ttl-cache';
 import { activeRevocationWhere } from '../utils/revocation';
 import { RefusalCode, refusalBody } from '../utils/refusal-codes';
@@ -151,6 +159,9 @@ export function urlCacheKey(url: URL): string {
   return crypto.createHash('sha256').update(url.toString(), 'utf8').digest('hex');
 }
 
+/** A person opens a handful of links a minute; this bounds a loop, not a reader. */
+const LINK_SAFETY_HASHES_PER_MINUTE = 60;
+
 /** PIN verifier and link-preview (SSRF-protected) endpoints. */
 @RouteParams({ userId: 'opaque' })
 @Controller()
@@ -168,6 +179,11 @@ export class SecurityController {
   /** Keyed the same way as previewCache, but independent of it: a Safe Browsing verdict must
    * survive even when the metadata fetch it would otherwise ride along with fails (WP-SAFELINK-1). */
   private static readonly safeBrowsingCache = new TtlCache<boolean>(1000);
+  /**
+   * Full hashes Google lists under one 4-byte prefix (empty = none), keyed by the prefix and shared by
+   * every caller: a prefix names no address, so there is nothing per person to keep apart.
+   */
+  private static readonly hashPrefixCache = new TtlCache<string[]>(5000);
 
   constructor(
     @InjectRepository(PinVerifier)
@@ -969,6 +985,77 @@ export class SecurityController {
     SecurityController.safeBrowsingCache.set(cacheKey, verdict.flagged, verdict.cacheTtlMs);
     res.setHeader('Cache-Control', `public, max-age=${Math.floor(verdict.cacheTtlMs / 1000)}`);
     return { unsafe: verdict.flagged };
+  }
+
+  /**
+   * The link-safety check that never sees the link (owner, 2026-12-30, "the server sees less").
+   * The DEVICE canonicalises the address, hashes every expression it may be listed under and sends
+   * only the 4-byte prefixes; this route relays them to Google's `fullHashes:find` and answers the
+   * full hashes Google holds, which the device compares with its own. The address reaches neither
+   * this service nor Google, and a prefix shared by an unrelated page is a collision only the
+   * device can discard.
+   *
+   * It replaces {@link getLinkSafety}, which stays for the builds below the floor that carries the
+   * new client (legacy-compatibility.md, "The link-safety check by full URL").
+   *
+   * A POST, not a GET: a prefix is not an address, but a query string lands in access logs and a
+   * body does not. Fails OPEN like the old route: an unreachable Google is an empty list.
+   */
+  @UseGuards(HeaderAuthGuard, UserThrottlerGuard)
+  @Throttle({ default: { limit: LINK_SAFETY_HASHES_PER_MINUTE, ttl: 60_000 } })
+  @Post('mls/link-safety/hashes')
+  async getLinkSafetyHashes(
+    @Body() body: LinkSafetyHashesBodyDto,
+    @Res({ passthrough: true }) res: ExpressResponse
+  ): Promise<{ hashes: string[]; answered: boolean }> {
+    const prefixes = body.prefixes;
+    if (
+      !Array.isArray(prefixes) ||
+      prefixes.length === 0 ||
+      prefixes.length > MAX_HASH_PREFIXES ||
+      !prefixes.every((p) => typeof p === 'string' && HASH_PREFIX_HEX.test(p))
+    ) {
+      this.logger.warn('[LINK_SAFETY_HASHES] refused: prefixes missing, too many or malformed');
+      throw new BadRequestException('prefixes must be 1 to 30 lowercase hex 4-byte prefixes');
+    }
+    const asked = [...new Set(prefixes as string[])];
+
+    const known: string[] = [];
+    const unknown: string[] = [];
+    for (const prefix of asked) {
+      const cached = SecurityController.hashPrefixCache.get(prefix);
+      if (cached === undefined) unknown.push(prefix);
+      else known.push(...cached);
+    }
+    this.logger.debug(
+      `[LINK_SAFETY_HASHES] ${asked.length} prefix(es): ${unknown.length} to ask, ${known.length} hash(es) cached`
+    );
+    // Every answer of this route is uncacheable by a proxy: what Google holds changes, and a shared
+    // cache must never replay one user's verdict to another.
+    res.setHeader('Cache-Control', 'no-store');
+    if (unknown.length === 0) {
+      return { hashes: known, answered: true };
+    }
+
+    const verdict = await lookupFullHashes(unknown);
+    // ONLY AN ANSWER IS REMEMBERED. A 429, a 5xx, a refusal or a missing key is the ABSENCE of an
+    // answer, and caching it per prefix would turn one blip into "this prefix is clean" - the very
+    // reading of an empty list. The per-user throttle above is what bounds a retry storm instead.
+    if (verdict.kind === 'answered') {
+      for (const prefix of unknown) {
+        const held = verdict.hashes.filter((hash) => hash.startsWith(prefix));
+        SecurityController.hashPrefixCache.set(prefix, held, verdict.cacheTtlMs);
+      }
+    } else {
+      this.logger.warn(
+        `[LINK_SAFETY_HASHES] no answer from Google (${verdict.kind}) - nothing cached`
+      );
+    }
+    const fresh = verdict.hashes.filter((hash) => FULL_HASH_HEX.test(hash));
+    // `answered: false` says at least one prefix has NO verdict (outage, refusal, missing key): an
+    // empty `hashes` is then the absence of an answer, never "clean", and the client must not cache it.
+    // The cached part is still returned: a match in it is a real match.
+    return { hashes: [...known, ...fresh], answered: verdict.kind === 'answered' };
   }
 
   /**

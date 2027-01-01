@@ -245,3 +245,8 @@ apps/core-service/src/migrations/060_drop_platform_config_group_calls_mode.sql b
 apps/chat-delivery-service/src/migrations/250_drop_dm_group_members_role.sql 2a763c3c44b0aee32b497741ccf4afb036856e88ad1d86ea11a4f1c001df426f
 apps/social-service/src/migrations/272_drop_association_push_mutes.sql 5bdc448e577f12dd8c2ba109a94a6384d62e7e9a4ef0c31b19ae8f75fc5dcea2
 apps/social-service/src/migrations/273_drop_spaces_opened_at.sql 17cde0e168c5cf78a7666e570c8bf9e595b061ead4293858e34aec28b25aa3d0
+# 274 drops the foreign key quiz_answers_gameId_fkey (no data): approved by the lead, 2027-01-01, under
+# the 2026-11-03 delegation, after an Opus review (no blocker; answers still go with their game through
+# the quiz_players cascade; the old image runs without the key and the new one with it; 5 s lock_timeout).
+# It runs on dev through the next 1.12.6 pre-release before any stable ships it. Any edit holds it again.
+apps/social-service/src/migrations/274_canaquiz_answers_drop_game_fk.sql 20a0cfa0136753673a65f20b34af03291982d150fe9593c87fe2e3e4bdfc4d9a

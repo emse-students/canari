@@ -23,6 +23,9 @@ import { CLIENT_SEND_FIELDS } from '../services/messaging.service';
  * `ackRetry.ts`, `reactionNotify.ts`); no native client calls these routes.
  */
 
+/** The most characters of one identifier (same bound as `push-bodies.dto.ts`). */
+const ID_MAX = 1024;
+
 /** The most characters of one opaque payload: the body parser's limit (`main.ts`, 10 MB). */
 export const OPAQUE_BODY_MAX = 10 * 1024 * 1024;
 
@@ -51,6 +54,14 @@ export class SendMessageBodyDto {
   recipientDevices?: string[];
   @IsOptional()
   messageId?: string;
+  /**
+   * Only a reaction placement: the author whose devices the frame rings. It MUST be declared here: the
+   * global `ValidationPipe({ whitelist: true })` strips an undeclared key before the handler reads it,
+   * and the reaction would then wake nobody.
+   */
+  @IsOptional()
+  @BoundedString(ID_MAX)
+  notifyUserId?: string;
 }
 
 /** The refusal `clientSendRefusal` answers for a field outside the client's set. */
@@ -262,8 +273,11 @@ export class NotifyReactionBodyDto {
   groupId!: string;
   @IsOptional()
   targetSenderId!: string;
+  /** Ignored by the server (it never reads a reaction's emoji), still sent by builds up to `1.12.4`. */
   @IsOptional()
-  emoji!: string;
+  // 64 UTF-16 units: the cap counts code points (validator isLength); a long tag or ZWJ sequence must not be refused.
+  @BoundedString(64)
+  emoji?: string;
   @IsOptional()
   messageId?: string;
   /** Ignored by the server (it names the actor itself), still sent by older clients. */
@@ -271,6 +285,14 @@ export class NotifyReactionBodyDto {
   actorName?: string;
   @IsOptional()
   at?: number;
+  /**
+   * The reactor states that its reaction FRAME carries the `notifyUserId` hint, so the author's devices
+   * that compose the notice themselves (wake version 3) are rung by it. Only then does this route skip
+   * them. A reactor that does not say (a build up to `1.12.4`) sends a frame that wakes nobody, so
+   * every device of the author is served here.
+   */
+  @IsOptional()
+  frameRings?: boolean;
 }
 StrictBody()(NotifyReactionBodyDto);
 

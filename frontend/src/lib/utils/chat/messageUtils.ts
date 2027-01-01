@@ -19,6 +19,7 @@ export function isOwnMessage(senderId: string, userId: string): boolean {
 export { SYSTEM_SENDER_ID, isSystemSender } from '$lib/utils/chat/messageOrder';
 import {
   mediaEncodingFromProto,
+  linkPreviewFromProto,
   mediaReelFromProto,
   mediaLoudnessFromProto,
   mediaBatchFromProto,
@@ -158,7 +159,12 @@ export function appMsgToEnvelope(
   if (msg.text) {
     return {
       content: serializeEnvelope(
-        mkTextEnvelope(msg.text.content ?? '', undefined, msg.text.forwarded === true)
+        mkTextEnvelope(
+          msg.text.content ?? '',
+          undefined,
+          msg.text.forwarded === true,
+          linkPreviewFromProto(msg.text.linkPreview)
+        )
       ),
       options: { messageId: msg.messageId || undefined, timestamp },
     };
@@ -173,7 +179,14 @@ export function appMsgToEnvelope(
         }
       : undefined;
     return {
-      content: serializeEnvelope(mkTextEnvelope(msg.reply.content ?? '', replyTo)),
+      content: serializeEnvelope(
+        mkTextEnvelope(
+          msg.reply.content ?? '',
+          replyTo,
+          false,
+          linkPreviewFromProto(msg.reply.linkPreview)
+        )
+      ),
       options: { messageId: msg.messageId || undefined, replyTo, timestamp },
     };
   }

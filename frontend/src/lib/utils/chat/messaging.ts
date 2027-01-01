@@ -1,6 +1,7 @@
 import type { IMlsService } from '$lib/mlsService';
 import type { ChatMessage, Conversation } from '$lib/types';
 import type { OutboxEntry } from '$lib/db';
+import { sealedPreviewForSend } from '$lib/linkPreview/senderLinkPreview';
 import {
   cancelOutboxMessage,
   enqueueOutboxMessage,
@@ -915,10 +916,10 @@ type QueuedSalonText = UnsentSalonText & { sentAt: number };
  * author clock are sealed inside, so a repeat is the same message for every reader.
  */
 function salonTextPayload(entry: QueuedSalonText): Uint8Array {
-  const { messageId, sentAt, text, replyTo, forwarded } = entry;
+  const { messageId, sentAt, text, replyTo, forwarded, linkPreview } = entry;
   return replyTo
-    ? encodeAppMessage({ ...mkReply(text, replyTo), messageId, sentAt })
-    : encodeAppMessage({ ...mkText(text, forwarded === true), messageId, sentAt });
+    ? encodeAppMessage({ ...mkReply(text, replyTo, linkPreview), messageId, sentAt })
+    : encodeAppMessage({ ...mkText(text, forwarded === true, linkPreview), messageId, sentAt });
 }
 
 /**
@@ -957,7 +958,9 @@ async function queueSalonSend(
   try {
     await deps.addMessageToChat(
       deps.userId,
-      serializeEnvelope(mkTextEnvelope(text, echoReply, entry.forwarded === true)),
+      serializeEnvelope(
+        mkTextEnvelope(text, echoReply, entry.forwarded === true, entry.linkPreview)
+      ),
       conversationKey,
       {
         messageId,
@@ -1244,6 +1247,11 @@ export async function sendChatMessage(
 ): Promise<{ success: boolean; error?: string; echoed?: boolean; messageId?: string }> {
   const { userId, conversation, addMessageToChat } = deps;
 
+  // THE PREVIEW IS READ HERE, SYNCHRONOUSLY, before any await: the composer may clear the draft the
+  // moment it hands the text over. What the compose-time fetch finished is sealed; anything else is the
+  // bare "none made" marker. The send never waits for the network for a card.
+  const linkPreview = sealedPreviewForSend(text, deps.log);
+
   deps.log(
     `[SEND] sendChatMessage: contact=${JSON.stringify(contactName)} groupId="${conversation.id}" lifecycle=${conversation.lifecycle} chars=${text.length} reply=${!!replyingTo}`
   );
@@ -1276,6 +1284,7 @@ export async function sendChatMessage(
         text,
         sentAt,
         ...(opts?.forwarded ? { forwarded: true as const } : {}),
+        ...(linkPreview ? { linkPreview } : {}),
         ...(replyToData
           ? {
               replyTo: {
@@ -1324,6 +1333,7 @@ export async function sendChatMessage(
     kind: replyingTo ? 'reply' : 'text',
     text,
     ...(opts?.forwarded ? { forwarded: true as const } : {}),
+    ...(linkPreview ? { linkPreview } : {}),
     ...(replyToData
       ? {
           replyTo: {
@@ -1337,7 +1347,9 @@ export async function sendChatMessage(
     attempts: 0,
     createdAt: sentAt,
   };
-  const envelope = serializeEnvelope(mkTextEnvelope(text, replyToData, opts?.forwarded === true));
+  const envelope = serializeEnvelope(
+    mkTextEnvelope(text, replyToData, opts?.forwarded === true, linkPreview)
+  );
   let pairWritten = false;
   try {
     await addMessageToChat(userId, envelope, contactName, {
@@ -1454,24 +1466,36 @@ export async function addReaction(
   // The author as this device holds it: stated in the frame (`target_author_id`) and named to the
   // server below - the ONE claim both of the author's triggers read.
   const targetMsg = conversation.messages.find((m) => m.id === messageId);
+  // ONE value for the frame's `target_author_id` and for the owed notice: a message this device does
+  // not hold names no author, so the frame carries no hint and the notice is not owed either.
+  const targetAuthorId = targetMsg?.senderId;
 
+  // THE FRAME IS ITS OWN NOTICE FOR A DEVICE THAT COMPOSES IT (owner, 2026-12-30): it states the author
+  // (`target_author_id`) and the outbox sends it with that author as the clear `notifyUserId` hint
+  // (`deliveryForOutboxEntry`), so the server wakes the devices of `wakeVersion >= 3` visibly while the
+  // emoji stays sealed and their phone composes the sentence. The author's OLDER devices are served by
+  // the owed write below (`notify-reaction`, no emoji on the wire, skipped for the capable ones), so
+  // no build is ever rung twice and none is left unrung.
   const queued = await enqueueControlEvent(
     'reaction',
     conversation.id,
-    encodeAppMessage(mkReaction(messageId, emoji, at, false, targetMsg?.senderId))
+    encodeAppMessage(mkReaction(messageId, emoji, at, false, targetAuthorId))
   );
   // A refused reaction reaches nobody, so nobody is notified either.
   if (!queued) return false;
-
-  // Notify the message author (an owed write: kept for the reconnect, never blocks the reaction). The message's CONTENT is deliberately
-  // not read here - see notifyReaction: the author's own devices hold it already.
-  if (targetMsg?.senderId && targetMsg.senderId !== userId) {
+  // Notify the message author's older devices (an owed write: kept for the reconnect, never blocks the
+  // reaction). The message's CONTENT is deliberately not read here - see notifyReaction: the author's
+  // own devices hold it already. The emoji only keys the owed write and never leaves the device in it.
+  if (targetAuthorId && targetAuthorId !== userId) {
     void owePushToAuthor(userId, {
       groupId: conversation.id,
-      targetSenderId: targetMsg.senderId,
+      targetSenderId: targetAuthorId,
       emoji,
       messageId,
       at,
+      // The frame above carries this author as its hint (the outbox and both native drains send it),
+      // so the server need not serve the author's capable devices here.
+      frameRings: true,
     });
   }
   return true;

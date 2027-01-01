@@ -10,6 +10,7 @@
  */
 
 import type { MediaRef } from '$lib/media';
+import { parseLinkPreviewRef, type LinkPreviewRef } from '$lib/linkPreview/linkPreviewRef';
 import { stripInvisible } from '$lib/utils/users/visibleText';
 import { isReelMessage } from '$lib/reels/chatReel';
 import { isMediaLoudness } from '$lib/video/loudnessMeter';
@@ -32,6 +33,8 @@ export interface TextEnvelope {
   replyTo?: MessageReference;
   /** True when the author forwarded this message from another conversation (`TextMsg.forwarded`). */
   forwarded?: true;
+  /** The preview of the first link, made by the sender's device (`TextMsg.link_preview`). */
+  linkPreview?: LinkPreviewRef;
 }
 
 export interface MediaEnvelope {
@@ -335,6 +338,9 @@ export function parseEnvelope(content: string): MessageEnvelope {
           replyTo: safeReplyTo(obj.replyTo),
           // Only a literal `true` survives: absent means "not said", never "not forwarded".
           ...(obj.forwarded === true ? { forwarded: true as const } : {}),
+          ...(parseLinkPreviewRef(obj.linkPreview)
+            ? { linkPreview: parseLinkPreviewRef(obj.linkPreview) }
+            : {}),
         };
       }
 
@@ -484,9 +490,16 @@ export function parseEnvelope(content: string): MessageEnvelope {
 export function mkTextEnvelope(
   text: string,
   replyTo?: MessageReference,
-  forwarded = false
+  forwarded = false,
+  linkPreview?: LinkPreviewRef
 ): MessageEnvelope {
-  return { kind: 'text', text, replyTo, ...(forwarded ? { forwarded: true as const } : {}) };
+  return {
+    kind: 'text',
+    text,
+    replyTo,
+    ...(forwarded ? { forwarded: true as const } : {}),
+    ...(linkPreview ? { linkPreview } : {}),
+  };
 }
 
 /** Build a media message envelope wrapping an encrypted attachment reference and an optional caption. */
@@ -530,6 +543,19 @@ export function envelopeBodyText(content: string): string {
 }
 
 /**
+ * The `linkPreview` field of a text after an edit. The sender's preview is OF one link: kept while the
+ * first link of the new text is still that one; an edit that moves to another link carries the bare
+ * marker for it ("none made") - NOT nothing, which would send the reader to fetch the preview itself,
+ * the very thing the sealed preview exists to prevent. An edit with no link left drops the field.
+ */
+function editedLinkPreview(env: TextEnvelope, newText: string): { linkPreview?: LinkPreviewRef } {
+  if (!env.linkPreview) return {};
+  const first = extractFirstUrl(newText);
+  if (first === null) return { linkPreview: undefined };
+  return { linkPreview: first === env.linkPreview.url ? env.linkPreview : { url: first } };
+}
+
+/**
  * Apply an edit's replacement text to a stored body, keeping every field the edit does not carry.
  *
  * WHY THIS EXISTS. `edit_message` carries the replacement TEXT and nothing else, and the reply
@@ -550,7 +576,7 @@ export function applyEditToBody(content: string, newText: string): string {
   const env = parseEnvelope(content);
   switch (env.kind) {
     case 'text':
-      return serializeEnvelope({ ...env, text: newText });
+      return serializeEnvelope({ ...env, text: newText, ...editedLinkPreview(env, newText) });
     case 'media':
       return serializeEnvelope({ ...env, caption: newText === '' ? undefined : newText });
     default:

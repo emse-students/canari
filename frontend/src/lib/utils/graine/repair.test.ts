@@ -63,7 +63,21 @@ vi.mock('$lib/services/ChannelService', () => ({
  * store has its own tests - so a test says "this member came online" by calling the waiter.
  */
 let presenceWaiters: { userIds: string[]; fn: (userIds: string[]) => void; cancelled: boolean }[];
+/** The waiters for our own other device, woken by calling `fn` as the presence store does. */
+let ownDeviceWaiters: {
+  selfDeviceId: string;
+  fn: () => void;
+  cancelled: boolean;
+  edgeOnly: boolean;
+}[];
 vi.mock('$lib/stores/presenceStore', () => ({
+  whenOwnDeviceComesOnline(selfDeviceId: string, fn: () => void, opts?: { edgeOnly?: boolean }) {
+    const waiter = { selfDeviceId, fn, cancelled: false, edgeOnly: opts?.edgeOnly === true };
+    ownDeviceWaiters.push(waiter);
+    return () => {
+      waiter.cancelled = true;
+    };
+  },
   whenAnyComesOnline(userIds: string[], fn: (userIds: string[]) => void) {
     const waiter = { userIds, fn, cancelled: false };
     presenceWaiters.push(waiter);
@@ -120,6 +134,7 @@ beforeEach(() => {
   // test that recorded a closed past must not leave a widening owed to the next one.
   localStorage.clear();
   presenceWaiters = [];
+  ownDeviceWaiters = [];
   // Every member online on one device that is a leaf of the key group, which is what a social
   // service of 1.2.5 answers (`onlineDevices`) and what the tree says (`treeLeaves`).
   const roster = [
@@ -278,17 +293,90 @@ describe('noteMissingSeed', () => {
         await settle();
       }
 
-      // Election ends `exhausted` for the decode, nothing is sent, and it is said once.
+      // Election ends `exhausted` for the decode, nothing is sent, and it is said once. The only
+      // holder left is our offline sibling, so the want is PARKED (one waiter, not a warning).
       expect(sendMessage).not.toHaveBeenCalled();
       const said = (spy: typeof info) => spy.mock.calls.map((c) => String(c[0]));
       expect(
         said(info).filter((m) => m.includes('but none is online (sibling-offline)'))
       ).toHaveLength(1);
-      const holder = said(warn).filter((m) => m.includes('has no reachable holder'));
-      expect(holder).toHaveLength(1);
-      expect(holder[0]).toContain('our other device is offline');
+      expect(said(warn).filter((m) => m.includes('has no reachable holder'))).toHaveLength(0);
+      expect(said(info).filter((m) => m.includes('waiting for it to come online'))).toHaveLength(1);
+      expect(ownDeviceWaiters.filter((w) => !w.cancelled)).toHaveLength(1);
       info.mockRestore();
       warn.mockRestore();
+    });
+
+    it('asks again, of ourselves, when our other device comes online', async () => {
+      ownDevices = sibling;
+      treeLeaves = ['alice:device-1', 'alice:device-2'];
+      const offline = [{ userId: 'alice', online: true, onlineDevices: ['device-1'] }];
+      listMembers.mockResolvedValue(offline);
+      listWorkspaceMembers.mockResolvedValue(offline);
+      noteMissingSeed('chan-1', 'sess-1', 'alice', SENT_AT);
+      await settle();
+      expect(sendMessage).not.toHaveBeenCalled();
+      const [waiter] = ownDeviceWaiters.filter((w) => !w.cancelled);
+      expect(waiter.selfDeviceId).toBe('device-1');
+
+      // The sibling comes up: presence now names it, and the push wakes the waiter.
+      const online = [{ userId: 'alice', online: true, onlineDevices: sibling }];
+      listMembers.mockResolvedValue(online);
+      listWorkspaceMembers.mockResolvedValue(online);
+      waiter.fn();
+      await settle();
+
+      expect(sendMessage).toHaveBeenCalledTimes(1);
+      const request = decodeAppMessage(sendMessage.mock.calls[0][1])?.graineRequest;
+      expect(request?.answererUserId).toBe('alice');
+      expect(request?.sessionIds).toEqual(['sess-1']);
+    });
+
+    it('re-parks for a NEW up edge only when the roster still says offline after a wake', async () => {
+      ownDevices = sibling;
+      treeLeaves = ['alice:device-1', 'alice:device-2'];
+      // The push says the sibling is up, but the roster read still shows it offline (a stale list).
+      const stale = [{ userId: 'alice', online: true, onlineDevices: ['device-1'] }];
+      listMembers.mockResolvedValue(stale);
+      listWorkspaceMembers.mockResolvedValue(stale);
+      noteMissingSeed('chan-1', 'sess-1', 'alice', SENT_AT);
+      await settle();
+      const [first] = ownDeviceWaiters.filter((w) => !w.cancelled);
+      expect(first.edgeOnly).toBe(false);
+
+      first.fn();
+      await settle();
+
+      // Nothing was sent (still offline on the roster) and the session is parked AGAIN - but this
+      // time it ignores snapshots, so a resync cannot wake it in a loop.
+      expect(sendMessage).not.toHaveBeenCalled();
+      const live = ownDeviceWaiters.filter((w) => !w.cancelled && w !== first);
+      expect(live).toHaveLength(1);
+      expect(live[0].edgeOnly).toBe(true);
+    });
+    it('a session that joins an edge-only waiter keeps its own snapshot wake', async () => {
+      ownDevices = sibling;
+      treeLeaves = ['alice:device-1', 'alice:device-2'];
+      const stale = [{ userId: 'alice', online: true, onlineDevices: ['device-1'] }];
+      listMembers.mockResolvedValue(stale);
+      listWorkspaceMembers.mockResolvedValue(stale);
+      noteMissingSeed('chan-1', 'sess-1', 'alice', SENT_AT);
+      await settle();
+      const [first] = ownDeviceWaiters.filter((w) => !w.cancelled);
+      first.fn();
+      await settle();
+      const edgeOnly = ownDeviceWaiters.filter((w) => !w.cancelled && w !== first);
+      expect(edgeOnly).toHaveLength(1);
+      expect(edgeOnly[0].edgeOnly).toBe(true);
+
+      // A NEW session parks while that edge-only waiter is armed: it was never re-asked, so the
+      // waiter is replaced by one a snapshot can wake.
+      noteMissingSeed('chan-1', 'sess-2', 'alice', SENT_AT);
+      await settle();
+      const live = ownDeviceWaiters.filter((w) => !w.cancelled && w !== first);
+      expect(edgeOnly[0].cancelled).toBe(true);
+      expect(live).toHaveLength(1);
+      expect(live[0].edgeOnly).toBe(false);
     });
   });
 

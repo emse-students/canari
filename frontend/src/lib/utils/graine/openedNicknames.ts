@@ -13,6 +13,10 @@ export interface OpenedNickname {
   /** `null` is a RESET: the member has no nickname. */
   nickname: string | null;
   basedOnPlainRev: number;
+  /** Who minted the record (the row's clear column, vouched by the session's endorsement); checked by `authorizeOpenedNicknames`. */
+  minterUserId?: string;
+  /** The record's clear reset flag, which the reader already checked against the sealed text. */
+  isReset?: boolean;
 }
 
 /** A community's opened nickname records, by membership row id (lower case). */
@@ -68,9 +72,53 @@ export function heldNicknameIdentity(
   return identities.get(workspaceId.toLowerCase())?.get(userId.trim().toLowerCase());
 }
 
-/** Remembers a community's opened records, replacing what was held (a read is a whole snapshot). */
-export function holdOpenedNicknames(workspaceId: string, opened: OpenedNicknames): void {
-  held.set(workspaceId.toLowerCase(), opened);
+/**
+ * A counter bumped by every one-member merge ({@link mergeOpenedNickname}): a list-level read takes
+ * its value BEFORE its records request starts, and its hold then keeps every member merged since.
+ */
+let mergeCounter = 0;
+/** workspace -> member -> the counter value of its latest merge. */
+const merges = new Map<string, Map<string, number>>();
+
+/** The merge counter now: a list-level read takes it before it asks for the records. */
+export function openedNicknamesMark(): number {
+  return mergeCounter;
+}
+
+/**
+ * Remembers a community's opened records, replacing what was held (a read is a whole snapshot).
+ *
+ * `since` is the {@link openedNicknamesMark} the reading list read took BEFORE its request: a member
+ * merged after it (the record-written signal path) was read NEWER than this snapshot, so that member's
+ * held state survives the hold instead of being overwritten by the older answer. Returns the snapshot
+ * actually held, which the caller resolves against.
+ */
+export function holdOpenedNicknames(
+  workspaceId: string,
+  opened: OpenedNicknames,
+  since?: number
+): OpenedNicknames {
+  const ws = workspaceId.toLowerCase();
+  let next = opened;
+  if (since !== undefined) {
+    const copy = new Map(opened);
+    let kept = 0;
+    for (const [memberId, mark] of merges.get(ws) ?? []) {
+      if (mark <= since) continue;
+      const newer = held.get(ws)?.get(memberId);
+      if (newer) copy.set(memberId, newer);
+      else copy.delete(memberId);
+      kept++;
+    }
+    if (kept > 0) {
+      console.info(
+        `[NICKNAME] ${kept} member record(s) of community ${ws.slice(0, 8)} were read newer than the list's: kept`
+      );
+      next = copy;
+    }
+  }
+  held.set(ws, next);
+  return next;
 }
 
 /** The records the last read of the community opened, or undefined before any read. */
@@ -78,16 +126,74 @@ export function heldOpenedNicknames(workspaceId: string): OpenedNicknames | unde
   return held.get(workspaceId.toLowerCase());
 }
 
+/**
+ * Replaces ONE member's record in the community's held snapshot (the record-written signal path reads
+ * one member's record, never the whole table). A null record removes the member: the plaintext then
+ * names them. Returns the new snapshot.
+ */
+export function mergeOpenedNickname(
+  workspaceId: string,
+  memberId: string,
+  record: OpenedNickname | null
+): OpenedNicknames {
+  const ws = workspaceId.toLowerCase();
+  const next = new Map(held.get(ws) ?? []);
+  if (record) next.set(memberId.toLowerCase(), record);
+  else next.delete(memberId.toLowerCase());
+  held.set(ws, next);
+  const byMember = merges.get(ws) ?? new Map();
+  byMember.set(memberId.toLowerCase(), ++mergeCounter);
+  merges.set(ws, byMember);
+  return next;
+}
+
+/** The user a membership row id was last noted for in a community, or undefined. */
+export function heldUserOfMember(workspaceId: string, memberId: string): string | undefined {
+  const wanted = memberId.toLowerCase();
+  for (const [userId, identity] of identities.get(workspaceId.toLowerCase()) ?? []) {
+    if (identity.memberId === wanted) return userId;
+  }
+  return undefined;
+}
+
+/** The last PLAINTEXT statement of the server about a member (a list entry or an event). */
+export interface PlaintextStatement extends PlaintextNickname {
+  userId: string;
+  [key: string]: unknown;
+}
+
+const statements = new Map<string, Map<string, PlaintextStatement>>();
+
+/** Remembers the server's latest plaintext statement about a user, for a one-member re-resolve. */
+export function noteNicknameStatement(workspaceId: string, statement: PlaintextStatement): void {
+  const ws = workspaceId.toLowerCase();
+  const byUser = statements.get(ws) ?? new Map();
+  byUser.set(statement.userId.trim().toLowerCase(), statement);
+  statements.set(ws, byUser);
+}
+
+/** The latest plaintext statement noted for a user of a community, or undefined. */
+export function heldNicknameStatement(
+  workspaceId: string,
+  userId: string
+): PlaintextStatement | undefined {
+  return statements.get(workspaceId.toLowerCase())?.get(userId.trim().toLowerCase());
+}
+
 /** Forgets a community's records (it left this device, or the account changed). */
 export function forgetOpenedNicknames(workspaceId: string): void {
   held.delete(workspaceId.toLowerCase());
   identities.delete(workspaceId.toLowerCase());
+  statements.delete(workspaceId.toLowerCase());
+  merges.delete(workspaceId.toLowerCase());
 }
 
 /** Forgets every community's records (tests, sign-out). */
 export function resetOpenedNicknames(): void {
   held.clear();
   identities.clear();
+  statements.clear();
+  merges.clear();
 }
 
 /**

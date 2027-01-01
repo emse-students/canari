@@ -1,4 +1,5 @@
 import type { IStorage, StoredGraineSession } from '$lib/db/types';
+import { MESSAGE_PADDING_BYTES } from './payloadPadding';
 import { byNewestSession } from '$lib/db/graineCodec';
 import {
   GraineSignatureBatchError,
@@ -190,7 +191,12 @@ describe('sealing', () => {
       fromBase64(session.v2!.signingPublicKeyB64),
       webCryptoEngine
     );
-    expect([...opened]).toEqual([7, 7, 7]);
+    // The plaintext is rounded to a bucket (owner, 2026-12-30): the original bytes first, then a padding
+    // field readers ignore - the server sees a size class, never the three bytes' size.
+    expect(opened.length).toBe(MESSAGE_PADDING_BYTES);
+    expect(Array.from(opened.slice(0, 3))).toEqual([7, 7, 7]);
+    expect(Array.from(opened.slice(3, 5))).toEqual([0xf2, 0x01]);
+    expect(opened.slice(7).every((b) => b === 0)).toBe(true);
   });
 
   it('endorses the session it mints with this device, so a relayed seed still names its minter', async () => {
@@ -330,7 +336,8 @@ describe('opening', () => {
     });
 
     // An off-by-one here hides the FIRST message of every handed-over session.
-    expect([...opened]).toEqual([5]);
+    expect(Array.from(opened.slice(0, 1))).toEqual([5]);
+    expect(opened.length).toBe(MESSAGE_PADDING_BYTES);
   });
 });
 

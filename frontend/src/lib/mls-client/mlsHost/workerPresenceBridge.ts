@@ -5,7 +5,7 @@ import type { PresenceHostEvent } from './mlsHostProtocol';
  * The worker's half of presence push (docs/wiki/services/chat-gateway-presence.md). The worker holds
  * the gateway socket but no presence store (a rune store cannot load in a worker), so this bridge is
  * what it registers as the {@link PresenceSink}: every frame the socket heard is handed to the tabs,
- * and the tabs' `presence.watch` frames come back through {@link PresenceBridge.watchFrom}.
+ * and the tabs' `presence.watch` and `presence.own.watch` frames come back through {@link PresenceBridge.watchFrom}.
  *
  * ONE SOCKET, SEVERAL WATCHERS. The gateway keeps ONE watch set per connection and a `presence.watch`
  * replaces it, so two tabs sending their own list would each cut the other's off. The bridge keeps
@@ -44,6 +44,8 @@ export class PresenceBridge {
         this.deps.broadcast(
           at === undefined ? { t: 'edge', userId, online } : { t: 'edge', userId, online, at }
         ),
+      applyOwnSnapshot: (snapshot) => this.deps.broadcast({ t: 'own-snapshot', ...snapshot }),
+      applyOwnEdge: (deviceId, online) => this.deps.broadcast({ t: 'own-edge', deviceId, online }),
     };
   }
 
@@ -66,6 +68,13 @@ export class PresenceBridge {
     } catch {
       this.deps.log('[MLS-HOST] ERROR a presence frame from a tab was not JSON: dropped');
       return false;
+    }
+    // The own-device watch names no user: it is forwarded as it is (the gateway answers every time
+    // and the answer reaches every tab), in the same ordered chain as the user watches.
+    if (parsed.type === 'presence.own.watch') {
+      const run = this.sending.then(() => this.sendOwnWatch());
+      this.sending = run.catch(() => false);
+      return run;
     }
     if (
       parsed.type !== 'presence.watch' ||
@@ -99,6 +108,21 @@ export class PresenceBridge {
     this.deps.log(`[MLS-HOST] presence push detached: ${reason}`);
     this.socket = null;
     this.deps.broadcast({ t: 'detach', reason });
+  }
+
+  private async sendOwnWatch(): Promise<boolean> {
+    const socket = this.socket;
+    if (!socket) {
+      this.deps.log('[MLS-HOST] a tab own-device watch arrived with no push socket: not sent');
+      return false;
+    }
+    try {
+      if (await socket.send(JSON.stringify({ type: 'presence.own.watch' }))) return true;
+      this.detach('the socket would not carry the own-device watch');
+    } catch (error) {
+      this.detach(`the own-device watch was not sent: ${String(error)}`);
+    }
+    return false;
   }
 
   /** Sends the union of every tab's list: the first frame replaces, the rest add. */

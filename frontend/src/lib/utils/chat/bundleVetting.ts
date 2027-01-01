@@ -80,7 +80,7 @@ export type ForgedReport = (
 export interface VettedBundle<E extends BundleEntry> {
   /** The new messages to add, one per id - a proven copy wins over a marked one, in either order. */
   fresh: Array<{ entry: E; verdict: Exclude<RestoredMessageVerdict, { kind: 'forged' }> }>;
-  /** How many of `fresh` are marked unverified. */
+  /** How many of `fresh` are MESSAGES marked unverified. */
   unverified: number;
   /** Held MARKED rows a copy proves: their body and time from the signed bytes, the mark cleared. */
   upgrades: Map<string, BundleUpgrade>;

@@ -256,5 +256,10 @@ export class SendMessagePushBodyDto extends DeviceGroupPushBody {
 
   @IsOptional()
   durable?: boolean;
+
+  /** Only a reaction placement: the author whose devices the frame rings (see `readNotifyUserId`). */
+  @IsOptional()
+  @BoundedString(ID_MAX)
+  notifyUserId?: string;
 }
 StrictBody()(SendMessagePushBodyDto);

@@ -99,6 +99,11 @@ message AppMessage {
   // against the MLS sender's leaf, so a member can relay it in a history bundle and the receiver
   // can still check who wrote the message. Never set by TypeScript on a send.
   AuthorProof author_proof = 14;
+  // Zero bytes a SENDER appends so the sealed size falls on a bucket (owner, 2026-12-30: the server
+  // sees only rounded sizes). Only a Graine plaintext carries it - an MLS frame is padded by openmls
+  // itself. Receivers ignore it and never write it; a build that does not know the field skips it as any
+  // unknown one (docs/wiki/protocols/message-size-padding.md).
+  bytes padding = 30;
 }
 
 // The signature `author_proof` carries: `signature` is the author's MLS credential key over
@@ -164,6 +169,25 @@ message TextMsg {
   // the server never sees it. Absent (and on every message written before it) is an ordinary text; a
   // reader that does not know the field shows the text without the label - softer, never broken.
   bool forwarded = 2;
+  // The preview of the FIRST link of `content`, made ONCE by the sender's device (owner, 2026-12-30,
+  // "the server sees less"; the Signal model): readers fetch nothing, so no server learns who read
+  // which link and the card draws offline. Absent on every message written before it - a reader then
+  // asks for the preview itself, as before. PRESENT with only `url` set is the sender saying "I could
+  // not fetch one": the card shows the bare address and nobody fetches. A reader that does not know the
+  // field ignores it and fetches the preview itself - softer, never broken.
+  LinkPreviewMsg link_preview = 3;
+}
+
+// What a link preview card needs, written by the sender. The cover image is an encrypted attachment
+// like any other (its key travels here, inside the end-to-end message), never a URL a reader loads.
+message LinkPreviewMsg {
+  string url         = 1; // the link this preview is OF; a reader ignores it when the text's first link differs
+  string title       = 2;
+  string description = 3;
+  string site_name   = 4;
+  // The page's cover picture, uploaded encrypted by the sender (`MediaMsg.key`/`iv`/`media_id`/`mime_type`
+  // /`width`/`height` are the fields read). Absent when the page declared none or it could not be fetched.
+  MediaMsg image     = 5;
 }
 
 // ── Reply (quote) ────────────────────────────────────────────────────────
@@ -177,6 +201,8 @@ message ReplyRef {
 message ReplyMsg {
   string   content  = 1;
   ReplyRef reply_to = 2;
+  // See `TextMsg.link_preview`.
+  LinkPreviewMsg link_preview = 3;
 }
 
 // ── Emoji reaction ───────────────────────────────────────────────────────

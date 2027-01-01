@@ -1437,9 +1437,11 @@ export class ChannelService {
   }
 
   /** The sealed nickname records of a community with the writer switch (sealed nicknames, N2). */
-  async getNicknameRecords(workspaceId: string): Promise<NicknameRecordsAnswer> {
+  async getNicknameRecords(workspaceId: string, memberId?: string): Promise<NicknameRecordsAnswer> {
+    // A `memberId` asks for that member's record only (the record-written signal names one).
+    const query = memberId ? `?memberId=${encodeURIComponent(memberId)}` : '';
     const res = await this.fetchWithAuth(
-      `${this.baseUrl}/api/channels/workspaces/${encodeURIComponent(workspaceId)}/nickname-records`
+      `${this.baseUrl}/api/channels/workspaces/${encodeURIComponent(workspaceId)}/nickname-records${query}`
     );
     await this.handleError(res);
     return res.json() as Promise<NicknameRecordsAnswer>;

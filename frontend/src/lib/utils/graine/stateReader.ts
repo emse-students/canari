@@ -146,6 +146,11 @@ export interface OpenSealedRowOptions {
    * advances the counter this device holds as a floor. The check logs its own reason.
    */
   agrees?: (body: StateRecordBody) => boolean;
+  /**
+   * Told, once the record opened, WHO the session's endorsement names as its sender: the account the
+   * signature binds, which is not the server's clear minter column (the erased marker has none).
+   */
+  onVouched?: (endorsedSenderId: string) => void;
 }
 
 /**
@@ -226,6 +231,7 @@ export async function openSealedRow(
       engine: deps.engine(),
     });
     if (opts.agrees && !opts.agrees(body)) return null;
+    opts.onVouched?.(session.senderId);
     noteOpenedStateSession(deps.userId, workspaceId, stateChannelId, {
       counter: row.counter,
       sessionId: row.sessionId,

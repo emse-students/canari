@@ -61,16 +61,16 @@ function device(held: string[], heldKnown = true) {
     rows: after === M1_ID ? [] : [m1Row],
     head: M1_ID,
   }));
-  const waitForMessageQueueIdle = vi.fn().mockResolvedValue(undefined);
+  const waitForGroupReplayBarrier = vi.fn().mockResolvedValue(undefined);
   const mlsService = createMlsServiceStub({
     getLocalGroups: vi.fn().mockReturnValue(held),
     heldGroupsKnown: vi.fn().mockReturnValue(heldKnown),
     getDeviceId: vi.fn().mockReturnValue('this-device'),
     createDecryptSession,
     fetchHistory,
-    waitForMessageQueueIdle,
+    waitForGroupReplayBarrier,
   });
-  return { mlsService, decryptPage, createDecryptSession, fetchHistory, waitForMessageQueueIdle };
+  return { mlsService, decryptPage, createDecryptSession, fetchHistory, waitForGroupReplayBarrier };
 }
 
 /** A store that keeps what the walk writes: the rows it adds are what a reader will see. */
@@ -121,7 +121,7 @@ describe('the archive replay of a group this device does not hold', () => {
 
     expect(commit).toBeUndefined();
     expect(before.fetchHistory).not.toHaveBeenCalled();
-    expect(before.waitForMessageQueueIdle).not.toHaveBeenCalled();
+    expect(before.waitForGroupReplayBarrier).not.toHaveBeenCalled();
     expect(before.createDecryptSession).not.toHaveBeenCalled();
     expect(readHistoryStreamCursor(USER, GROUP)).toBeUndefined();
     expect(hasHistoryFrameBeenConsumed(USER, GROUP, frameFingerprint(m1Bytes))).toBe(false);

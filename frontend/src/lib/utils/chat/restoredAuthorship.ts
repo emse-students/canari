@@ -30,7 +30,16 @@ import {
 import { applyEditToBody, editFitsBody } from '$lib/envelope';
 import { canonicalUserId } from '$lib/mls-client/leafIdentity';
 import type { MessageReaction } from '$lib/types';
-import { appMsgToEnvelope } from './messageUtils';
+import { readGroupImageFrame } from './groupImage';
+import { readRenameFrame } from './groupName';
+import { parseHistoryGrant } from './historyGrant';
+import { appMessageSentAtMs, appMsgToEnvelope, resolveAppMessageTimestampMs } from './messageUtils';
+import { isSystemSender } from './messageOrder';
+import {
+  memberLeftContentKnown,
+  visibleNoticeContentKnown,
+  type VisibleNoticeEvent,
+} from './visibleNotices';
 
 /** What a bundle entry for a message carries that matters here. */
 export interface RestoredMessageEntry {
@@ -47,6 +56,8 @@ export interface RestoredMessageEntry {
    * proves nothing about the row, whoever the row names.
    */
   authorUnproven?: boolean;
+  /** The server's acceptance time of the row's frame, as the relayer holds it (bounds a rename or a photo). */
+  serverTimestamp?: number;
 }
 
 /**
@@ -96,6 +107,7 @@ export async function vetRestoredMessage(
   relayerUserId: string,
   log: Log
 ): Promise<RestoredMessageVerdict> {
+  if (isSystemSender(entry.senderId)) return vetRestoredNotice(mls, groupId, entry, log);
   const relayer = canonicalUserId(relayerUserId);
   const claimed = canonicalUserId(entry.senderId);
   const vouched = relayerVouches(entry, claimed, relayer);
@@ -209,6 +221,119 @@ async function signedEventAbout(
     return { kind: 'refused', why: 'the signed event names another message', forged: true };
   }
   return { kind: 'ok', data };
+}
+
+/** The events whose notice a device can redraw from the signed frame, beside `memberLeft`. */
+const REDRAWABLE_NOTICE_EVENTS: ReadonlySet<string> = new Set<VisibleNoticeEvent | 'memberLeft'>([
+  'memberAdded',
+  'memberRemoved',
+  'groupRenamed',
+  'groupImageChanged',
+  'historyGranted',
+  'memberLeft',
+]);
+
+/**
+ * Whether the notice an event draws is REDRAWABLE from the frame that carried it: the only notices
+ * whose row may keep the frame's proof (`writeNotice`). A row with another id than the frame's
+ * (a channel invitation card, a derived `groupNamed` id) or drawn by another event (a deleted
+ * conversation) has a proof that can never vouch for it, so it carries none.
+ */
+export function isRedrawableNoticeEvent(event: string): boolean {
+  return REDRAWABLE_NOTICE_EVENTS.has(event);
+}
+
+/**
+ * Decides a restored NOTICE (a row whose sender is `system`), which has no author of its own: the
+ * frame that drew it did, and its signature is what a bundle relays beside it.
+ *
+ * THE RULE: an unprovable notice NEVER shows the relayer's prose unmarked. Whatever the relayer says,
+ * a row this device cannot prove is `unverified` (kept, marked), exactly as before notices carried a
+ * proof - a relayer chooses whether to send a proof, so "no proof" cannot be a way to be believed.
+ *
+ * - With the event frame's proof, checked here: the signed bytes name the event and its payload, the
+ *   SIGNER is the actor, and the sentence is REDRAWN LOCALLY from them
+ *   (`visibleNoticeContentKnown`, ids kept in the row so the renderer names them live) - the
+ *   relayer's text is never read. The redraw reuses the live acceptance predicates (a departure only
+ *   from the leaver, a rename and a photo through their frame readers, a grant through
+ *   `parseHistoryGrant`): a signed frame every device refused live is unprovable, not verified.
+ * - Only a signature that does not hold is `forged`. A valid signature whose id or event does not
+ *   match the row (an honest relay of a card or a derived id) proves nothing about THIS row:
+ *   unprovable, never forged.
+ */
+async function vetRestoredNotice(
+  mls: AuthorKeySource,
+  groupId: string,
+  entry: RestoredMessageEntry,
+  log: Log
+): Promise<RestoredMessageVerdict> {
+  if (!entry.authorship) {
+    return { kind: 'unverified', why: 'a notice with no event proof' };
+  }
+  const check = await checkRecordedAuthorship(mls, groupId, entry.authorship);
+  if (check.kind === 'unproven') {
+    log(`[AUTHORSHIP] restored notice ${entry.id.slice(0, 8)} not provable here: ${check.why}`);
+    return { kind: 'unverified', why: check.why };
+  }
+  if (check.kind === 'forged') return { kind: 'forged', why: check.why };
+  if (check.group !== groupId) {
+    log(
+      `[AUTHORSHIP] restored notice ${entry.id.slice(0, 8)} carries a proof signed in another group`
+    );
+    return { kind: 'unverified', why: 'the proof was signed in another conversation' };
+  }
+  const unprovable = (why: string): RestoredMessageVerdict => {
+    log(`[AUTHORSHIP] restored notice ${entry.id.slice(0, 8)} not redrawable: ${why}`);
+    return { kind: 'unverified', why };
+  };
+  if ((check.message.messageId ?? '') !== entry.id) {
+    return unprovable('the signed frame carries another id than the row');
+  }
+  const event = check.message.system?.event ?? '';
+  if (!isRedrawableNoticeEvent(event)) {
+    return unprovable('the signed frame is not an event that draws a notice');
+  }
+  let data: Record<string, unknown> = {};
+  try {
+    const parsed: unknown = check.message.system?.data ? JSON.parse(check.message.system.data) : {};
+    if (typeof parsed === 'object' && parsed !== null) data = parsed as Record<string, unknown>;
+  } catch {
+    return unprovable('the signed notice payload is not JSON');
+  }
+  const timestamp = resolveAppMessageTimestampMs(check.message);
+  if (timestamp === undefined) return unprovable('the signed frame carries no sentAt');
+  const signedAt = appMessageSentAtMs(check.message.sentAt);
+  // The live acceptance predicates, frame-level halves (the halves that need the held conversation
+  // run where the event is applied, never here).
+  if (event === 'memberLeft') {
+    if (canonicalUserId(String(data.userId ?? '')) !== check.authorUserId) {
+      return unprovable('a departure announced by another member than the leaver');
+    }
+  } else if (event === 'groupRenamed') {
+    if ('refused' in readRenameFrame(data.newName, entry.serverTimestamp, signedAt)) {
+      return unprovable('a rename the live reader refuses');
+    }
+  } else if (event === 'historyGranted') {
+    // The live check, device included (`systemMessageHandler`): the granter must be the SIGNING device.
+    const signer = check.author;
+    const read = parseHistoryGrant(
+      data,
+      check.authorUserId,
+      signer.slice(signer.lastIndexOf(':') + 1)
+    );
+    if ('refused' in read)
+      return unprovable(`a history grant the live reader refuses (${read.refused})`);
+  } else if (event === 'groupImageChanged') {
+    if ('refused' in readGroupImageFrame(data, entry.serverTimestamp, signedAt)) {
+      return unprovable('a photo statement the live reader refuses');
+    }
+  }
+  const content =
+    event === 'memberLeft'
+      ? memberLeftContentKnown(check.authorUserId)
+      : visibleNoticeContentKnown(event as VisibleNoticeEvent, data, check.authorUserId);
+  if (!content) return unprovable('the signed frame names nothing to draw');
+  return { kind: 'verified', content, timestamp, authorship: entry.authorship };
 }
 
 /** What may be done with a restored edit of a message this device holds. */

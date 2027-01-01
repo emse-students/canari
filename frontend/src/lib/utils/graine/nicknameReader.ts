@@ -28,7 +28,10 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** What a read needs from outside: the names' deps, with the nickname route in place of the names'. */
 export type NicknameReaderDeps = Omit<StateReaderDeps, 'api'> & {
   api: {
-    getNicknameRecords(workspaceId: string): ReturnType<typeof channelService.getNicknameRecords>;
+    getNicknameRecords(
+      workspaceId: string,
+      memberId?: string
+    ): ReturnType<typeof channelService.getNicknameRecords>;
   };
 };
 
@@ -61,6 +64,7 @@ async function openNicknameRow(
     );
     return null;
   }
+  let endorsedSender = '';
   const body = await openSealedRow(
     deps,
     workspaceId,
@@ -70,6 +74,9 @@ async function openNicknameRow(
       askKey: nicknameAskKey(workspaceId),
       label: 'nickname',
       erasedMinterMarker: ERASED_MINTER_MARKER,
+      onVouched: (sender) => {
+        endorsedSender = sender;
+      },
       // THE CLEAR COLUMN AND THE SIGNED BODY MUST AGREE ON THE RESET: the server lets the member a
       // record names write ONLY a reset, and decides it from the column it cannot check against the
       // sealed text. A record claiming a reset while sealing a name (or the reverse) is a writer
@@ -89,7 +96,13 @@ async function openNicknameRow(
   if (!body || body.content.kind !== 'nickname') return null;
   return {
     memberId,
-    opened: { nickname: body.content.nickname, basedOnPlainRev: body.basedOnPlainRev },
+    opened: {
+      nickname: body.content.nickname,
+      basedOnPlainRev: body.basedOnPlainRev,
+      // The ENDORSED sender, never the row's clear column: the authority check judges who signed.
+      minterUserId: endorsedSender,
+      isReset: row.isReset,
+    },
   };
 }
 
@@ -100,9 +113,12 @@ async function openNicknameRow(
  */
 export async function readOpenedNicknames(
   workspaceId: string,
-  deps?: NicknameReaderDeps
+  deps?: NicknameReaderDeps,
+  onlyMemberId?: string
 ): Promise<OpenedNicknames | null> {
-  console.debug(`[STATE] reading the opened nicknames of community ${workspaceId.slice(0, 8)}`);
+  console.debug(
+    `[STATE] reading the opened nicknames of community ${workspaceId.slice(0, 8)}${onlyMemberId ? ` (member ${onlyMemberId.slice(0, 8)} only)` : ''}`
+  );
   let d: NicknameReaderDeps;
   let records: NicknameRecordRowDto[];
   try {
@@ -111,7 +127,7 @@ export async function readOpenedNicknames(
       return null;
     }
     d = deps ?? defaultDeps();
-    const answer = await d.api.getNicknameRecords(workspaceId);
+    const answer = await d.api.getNicknameRecords(workspaceId, onlyMemberId);
     if (!Array.isArray(answer?.records)) throw new Error('the answer carries no records list');
     records = answer.records;
   } catch (e) {
@@ -120,7 +136,10 @@ export async function readOpenedNicknames(
     );
     return null;
   }
-  pruneStateAsks(nicknameAskKey(workspaceId), new Set(records.map((r) => r.sessionId)));
+  // A targeted answer names ONE member's session: pruning by it would free every other ask.
+  if (!onlyMemberId) {
+    pruneStateAsks(nicknameAskKey(workspaceId), new Set(records.map((r) => r.sessionId)));
+  }
   // ONE RECORD PER MEMBER: the server serves one current row each. A second row for a member is a
   // server fault or a lie; the higher counter is kept (a device never goes backwards) and the other
   // is accused and never opened, so the answer's ORDER decides nothing.

@@ -224,6 +224,7 @@ function makeCtx(overrides: Record<string, unknown> = {}) {
     distributionGroupStore: null as ReturnType<typeof makeStore> | null,
     heldAtHydration: new Set<string>(),
     isWsOpen: vi.fn().mockReturnValue(true),
+    linkKnownDown: vi.fn().mockReturnValue(false),
     fetchPendingMessages: vi.fn().mockResolvedValue(undefined),
     refetchFramesLeftBehind: proto.refetchFramesLeftBehind,
     collectFramesLeftForKeyGroup: proto.collectFramesLeftForKeyGroup,

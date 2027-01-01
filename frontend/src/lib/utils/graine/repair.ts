@@ -14,7 +14,7 @@ import {
   workspaceScope,
 } from '$lib/mls-client/distributionScope';
 import { type ChannelMemberDto, ChannelService } from '$lib/services/ChannelService';
-import { whenAnyComesOnline } from '$lib/stores/presenceStore';
+import { whenAnyComesOnline, whenOwnDeviceComesOnline } from '$lib/stores/presenceStore';
 import {
   cachedGraineSession,
   isGraineReady,
@@ -34,7 +34,10 @@ import { distributionEpochFor, GraineDistributionUnavailableError } from './seed
 import { isInEpochGap } from '$lib/utils/chat/epochGapRegistry';
 import { canonicalUserId, deviceIdOfLeaf, userIdOfLeaf } from '$lib/mls-client/leafIdentity';
 import { isStateChannelId, stateScopeOf } from './stateScope';
+import { forgetCommunityRoster } from './communityRoster';
+import { forgetNicknameListState } from './nicknameListState';
 import { forgetOpenedNicknames, resetOpenedNicknames } from './openedNicknames';
+import { forgetWantedNicknamesOf } from './wantedNicknames';
 import { forgetStateAsks, resetStateAsks } from './stateReadLedger';
 import { forgetStateSeedNotes } from './stateSeedNotes';
 import { forgetStateIntents } from './stateIntentJournal';
@@ -116,10 +119,16 @@ const wants = new Map<
  *   in memory - the row's age printed beside it separates that from a live miss.
  * - `declined`: the member asked before said it does not hold it; the walk moved on.
  * - `holder-online`: nobody who could answer was online; one of them came back.
+ * - `own-device-online`: the seed was minted by another device of ours that was offline; it came up.
  * - `epoch-left`: the previous ask was sealed at an epoch the key group has since left, so nobody
  *   could read it.
  */
-export type AskReason = 'unreadable-row' | 'declined' | 'holder-online' | 'epoch-left';
+export type AskReason =
+  | 'unreadable-row'
+  | 'declined'
+  | 'holder-online'
+  | 'own-device-online'
+  | 'epoch-left';
 
 /**
  * Per session, the members who have answered that they do NOT hold it.
@@ -228,6 +237,22 @@ const parked = new Map<string, { sessions: Map<string, string[]>; cancel: () => 
 
 /** Communities whose history request waits for a member to come online, with that waiter's cancel. */
 const historyParked = new Map<string, () => void>();
+
+/**
+ * The sessions waiting for OUR OTHER DEVICE to come online, with the one waiter that wakes them
+ * (lead decision 2027-01-01): a seed minted by a sibling that sits on the key group but is offline
+ * was walked to `exhausted` and dropped until the next decode. The wait is the gateway's push of
+ * our own devices' edges ({@link whenOwnDeviceComesOnline}), never a poll; nothing is sent while it
+ * waits. Cleared with the rest of the repair state.
+ */
+const ownParked = {
+  sessions: new Set<string>(),
+  /** Sessions already re-asked once after a wake: their next wake must be a NEW up edge. */
+  reasked: new Set<string>(),
+  cancel: null as (() => void) | null,
+  /** Whether the armed waiter ignores snapshots (decided when it is armed, see `parkUntilOwnDeviceOnline`). */
+  edgeOnly: false,
+};
 
 /**
  * Per community, the history request in flight: what an explicit "I hold nothing" must match before
@@ -1069,6 +1094,13 @@ async function requestSeedsForChannel(
       waiting.set(sessionId, election.offline);
       continue;
     }
+    if (election.kind === 'exhausted' && ownDevicesOffline) {
+      // OUR OTHER DEVICE IS THE ONLY HOLDER LEFT AND IT IS OFFLINE: not the walk terminating on a
+      // proof (it has not been asked), so the want is KEPT and woken by that device coming up.
+      asked.delete(sessionId);
+      parkUntilOwnDeviceOnline(channelId, sessionId, saidNoHolder);
+      continue;
+    }
     if (election.kind === 'exhausted') {
       // The roster is exhausted: everyone who could have held it has been asked and has said no.
       // That is the walk TERMINATING on a proof, so the want is dropped rather than left to be
@@ -1739,6 +1771,53 @@ async function askCommunityHistory(
 }
 
 /**
+ * Holds `sessionId` until another device of ours comes online, then asks again through
+ * {@link noteMissingSeed} - an ordinary election over a fresh roster, in which our sibling is now
+ * reachable. One waiter serves every parked session; it is re-armed by the next parked one.
+ */
+function parkUntilOwnDeviceOnline(channelId: string, sessionId: string, said: Set<string>): void {
+  const { mlsService } = requireGraineRuntime('cannot wait for our other device');
+  const firstTime = !said.has(`own:${sessionId}`);
+  said.add(`own:${sessionId}`);
+  ownParked.sessions.add(sessionId);
+  if (firstTime) {
+    console.info(
+      `[GRAINE] session ${sessionId} of channel ${channelId.slice(0, 8)} was minted by our other ` +
+        `device, which is offline - waiting for it to come online (pushed by the gateway, no poll)`
+    );
+  }
+  // TERMINATION: the first wake may come from a snapshot (a device already up when we asked). A
+  // session that was re-asked and parks AGAIN (the roster still says offline) waits for a new up
+  // edge only, so the loop is bounded by the device's own comings and goings, never by resyncs.
+  const edgeOnly = [...ownParked.sessions].every((id) => ownParked.reasked.has(id));
+  if (ownParked.cancel) {
+    // NOT INHERITED: a session never re-asked that joins a waiter armed edge-only keeps its own
+    // snapshot wake, so that waiter is replaced by one that also hears a snapshot.
+    if (!ownParked.edgeOnly || edgeOnly) return;
+    ownParked.cancel();
+  }
+  ownParked.edgeOnly = edgeOnly;
+  ownParked.cancel = whenOwnDeviceComesOnline(
+    mlsService.getDeviceId(),
+    () => {
+      ownParked.cancel = null;
+      const wanted = [...ownParked.sessions].filter((id) => wants.has(id));
+      ownParked.sessions.clear();
+      for (const id of wanted) ownParked.reasked.add(id);
+      console.info(
+        `[GRAINE] our other device came online - asking again for ${wanted.length} seed(s)`
+      );
+      for (const id of wanted) {
+        const want = wants.get(id);
+        if (want)
+          noteMissingSeed(want.channelId, id, want.senderId, want.sentAt, 'own-device-online');
+      }
+    },
+    { edgeOnly }
+  );
+}
+
+/**
  * Holds a community's history request until one of its `offline` members comes online, then asks
  * again from the top - a fresh roster, a fresh election.
  */
@@ -2021,6 +2100,12 @@ export function forgetWorkspaceRepairState(
   historyAsked.delete(workspaceId);
   forgetStateAsks(workspaceId);
   forgetOpenedNicknames(workspaceId);
+  // The roster and the wanted re-seals of a community that left this device go with it.
+  forgetCommunityRoster(workspaceId);
+  forgetWantedNicknamesOf(workspaceId);
+  // And the list reads' ordering state: a read still in flight is no longer current, so it holds
+  // nothing of a community that left.
+  forgetNicknameListState(workspaceId);
   historyUnanswerableAt.delete(workspaceId);
   closeHistoryRequest(workspaceId, 'the community left this device');
   if (isGraineReady()) {
@@ -2148,6 +2233,11 @@ export function resetGraineRepairState(): void {
   historyRequest.clear();
   for (const { cancel } of parked.values()) cancel();
   parked.clear();
+  ownParked.cancel?.();
+  ownParked.cancel = null;
+  ownParked.sessions.clear();
+  ownParked.reasked.clear();
+  ownParked.edgeOnly = false;
   for (const cancel of historyParked.values()) cancel();
   historyParked.clear();
   flushing = false;

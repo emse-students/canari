@@ -23,6 +23,14 @@
 export const MLS_WAKE_VERSION = 1;
 /** See {@link MLS_WAKE_VERSION}. The highest version this server serves. */
 export const ENVELOPE_WAKE_VERSION = 2;
+/**
+ * A device at this version composes a REACTION's notification itself: it is woken visibly for a
+ * reaction frame, decrypts it and draws "X reacted <emoji>" (docs/wiki/protocols/content-free-push-2026-12.md,
+ * "The server no longer reads a reaction's emoji"). Below it a device is never woken visibly for a
+ * reaction frame (it would draw an ordinary unread message); `notify-reaction` serves it instead.
+ * Cumulative like the others, and the highest version this server serves.
+ */
+export const REACTION_NOTICE_WAKE_VERSION = 3;
 
 /**
  * Whether a token's binary understands the ENVELOPE wake (`envelopeId`), by its declared
@@ -52,7 +60,7 @@ export function parseWakeVersion(body: { wakeVersion?: unknown }): {
   const declared = body.wakeVersion;
   if (declared !== undefined) {
     if (typeof declared === 'number' && Number.isInteger(declared) && declared >= 0) {
-      return { version: Math.min(declared, ENVELOPE_WAKE_VERSION), malformed: false };
+      return { version: Math.min(declared, REACTION_NOTICE_WAKE_VERSION), malformed: false };
     }
     return { version: 0, malformed: true };
   }

@@ -81,6 +81,7 @@ describe('MessagingService - the facts a no-holder answer carries', () => {
     delete: jest.fn().mockResolvedValue({ affected: 0 }),
     create: jest.fn().mockImplementation((e: unknown) => e),
     count: jest.fn().mockResolvedValue(0),
+    update: jest.fn().mockResolvedValue({ affected: 1 }),
     query: jest.fn().mockResolvedValue([]),
   });
   let groupMemberRepo: ReturnType<typeof repo>;
@@ -322,6 +323,33 @@ describe('MessagingService - the facts a no-holder answer carries', () => {
       expect(res.selfJoin).toBe(false);
       expect(fcmWake).toHaveBeenCalledTimes(1);
       expect(pipelineCalls.some((c) => c.op === 'sadd')).toBe(true);
+    });
+  });
+
+  describe('a further device records its ask on its pending seat (furtherDeviceAskedAt)', () => {
+    it('stamps the pending seat of an ask carrying selfJoinIfNobody', async () => {
+      await service.notifyWelcomeRequest('requ', { ...body, selfJoinIfNobody: true });
+
+      expect(deviceGroupRepo.update).toHaveBeenCalledTimes(1);
+      const [where, set] = deviceGroupRepo.update.mock.calls[0];
+      expect(where).toEqual(
+        expect.objectContaining({ deviceId: 'reqd', groupId: G1, status: 'pending' })
+      );
+      expect(set.furtherDeviceAskedAt).toBeInstanceOf(Date);
+    });
+
+    it('writes nothing for an ask that is not a further device', async () => {
+      await service.notifyWelcomeRequest('requ', body);
+
+      expect(deviceGroupRepo.update).not.toHaveBeenCalled();
+    });
+
+    it('still answers the ask when the record cannot be written', async () => {
+      deviceGroupRepo.update.mockRejectedValueOnce(new Error('db down'));
+
+      const res = await service.notifyWelcomeRequest('requ', { ...body, selfJoinIfNobody: true });
+
+      expect(res.status).toBe('no_peer_online');
     });
   });
 

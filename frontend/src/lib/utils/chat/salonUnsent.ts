@@ -28,6 +28,7 @@
 
 import { ACCOUNT_KEY } from '$lib/utils/accountLocalKeys';
 import type { OutboxMediaPayload } from '$lib/db/types';
+import type { LinkPreviewRef } from '$lib/linkPreview/linkPreviewRef';
 import { dropSalonAttachment } from './salonAttachmentBlob';
 
 const OWNER_LOCK_PREFIX = 'canari.salon-unsent.owner.';
@@ -80,6 +81,8 @@ export interface UnsentSalonText {
   replyTo?: { id: string; senderId: string; preview: string };
   /** True for a text the author forwarded from another conversation (`TextMsg.forwarded`). */
   forwarded?: true;
+  /** The preview the sender's device made of the text's first link (`TextMsg.link_preview`). */
+  linkPreview?: LinkPreviewRef;
   /** The page life that wrote it; absent on an entry written before owners existed. */
   owner?: string;
   /**

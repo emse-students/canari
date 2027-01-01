@@ -4242,9 +4242,8 @@ goes through `notifyReactionAuthor` in `useChannelWorkspaces.svelte.ts`). `notif
 `apps/chat-delivery-service/src/controllers/messaging.controller.ts` checks that the caller is a member
 (`assertCallerReactsIn`), drops an actor-is-author call, refuses a private conversation whose notification
 level is not `all` (a reaction is never a mention; a salon's level is not applied), and calls
-`sendPushToUser` with `type=social`, `reaction=true`, `groupId`, `messageId`, `emoji`, `senderId` (the
-actor), `deepLink` and the French legacy body. The push is content-free as to the message: an id, an
-emoji and the actor, never its text ([content-free-push](../protocols/content-free-push.md)). With
+`sendPushToUser` with `type=social`, `reaction=true`, `groupId`, `messageId`, `senderId` (the
+actor), `deepLink` and the French legacy body (**since 2026-12-30 only a salon or an older reactor uses this route, and no emoji crosses it**: a private conversation's reaction rides its own frame with a clear `notifyUserId`, [how](../protocols/content-free-push-2026-12.md#the-server-no-longer-reads-a-reactions-emoji-2026-12-30)). The push is content-free as to the message: an id and the actor, never its text ([content-free-push](../protocols/content-free-push.md)). With
 `push_mode=wake` a `type=wake` message precedes it. Category `reactions` (`push-category.ts`).
 
 **The client half.** Android: `CanariFirebaseMessagingService.onMessageReceived` posts on

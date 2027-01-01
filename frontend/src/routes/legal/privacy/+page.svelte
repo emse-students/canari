@@ -197,17 +197,19 @@
           conversation avec vous-même, est chiffrée de la même façon ; l'ancien bloc-notes du
           profil, que le serveur gardait chiffré sous une clé qu'il détenait, y est déplacé par
           votre appareil puis supprimé du serveur, avec sa clé. Il connaît en revanche, en clair :
-          les membres de chaque conversation, le nom des groupes, l'expéditeur, l'heure et la taille
-          de chaque message. Pour chaque message envoyé, il garde aussi l'identifiant aléatoire que
-          lui donne l'application, avec l'appareil qui l'a envoyé, 90 jours au plus, pour ne pas le
-          remettre deux fois si l'application le renvoie après une réponse perdue. Pour chaque
-          conversation, il garde aussi l'heure de réception de son dernier message visible, sans
-          contenu ni auteur, 90 jours au plus, pour qu'un nouvel appareil affiche vos conversations
-          dans l'ordre avant que leur historique n'arrive ; seuls les membres de la conversation la
-          reçoivent. Un pseudo donné à un membre dans une conversation voyage chiffré comme un
-          message et n'est jamais lu par le serveur : il est gardé sur les appareils des membres,
-          avec qui l'a défini et quand, effacé de l'appareil à la déconnexion, et il n'apparaît
-          jamais dans une notification.
+          les membres de chaque conversation, l'expéditeur, l'heure et la taille de chaque message
+          (arrondie par paliers de 256 octets pour les messages envoyés par une application à jour,
+          à partir de la version 1.12.6, exacte pour ceux d'une application plus ancienne), mais
+          plus le nom des groupes. Pour chaque message envoyé, il garde aussi l'identifiant
+          aléatoire que lui donne l'application, avec l'appareil qui l'a envoyé, 90 jours au plus,
+          pour ne pas le remettre deux fois si l'application le renvoie après une réponse perdue.
+          Pour chaque conversation, il garde aussi l'heure de réception de son dernier message
+          visible, sans contenu ni auteur, 90 jours au plus, pour qu'un nouvel appareil affiche vos
+          conversations dans l'ordre avant que leur historique n'arrive ; seuls les membres de la
+          conversation la reçoivent. Un pseudo donné à un membre dans une conversation voyage
+          chiffré comme un message et n'est jamais lu par le serveur : il est gardé sur les
+          appareils des membres, avec qui l'a défini et quand, effacé de l'appareil à la
+          déconnexion, et il n'apparaît jamais dans une notification.
         </dd>
       </div>
       <div>
@@ -743,10 +745,18 @@
       <div>
         <dt>Liens partagés</dt>
         <dd>
-          Quand un lien est affiché avec un aperçu, son adresse est envoyée à notre serveur, qui
-          récupère lui-même le titre et l'image de la page. Quand vous ouvrez un lien, son adresse
-          est vérifiée par Google Safe Browsing (section 4). Le serveur voit donc l'adresse de ces
-          liens, même partagés dans une conversation chiffrée.
+          Pendant que vous tapez un lien dans un message, même si vous ne l'envoyez pas (un lien
+          collé puis effacé, ou à moitié tapé après une pause, compte), votre appareil demande à
+          notre serveur de lire la page : il voit alors cette adresse, venue de vous. Si vous
+          envoyez le message, votre appareil place le titre, la description et l'image dans le
+          message chiffré : les personnes qui le lisent ne demandent rien à notre serveur à
+          l'affichage (l'image est téléchargée, chiffrée, depuis notre service de fichiers). Les
+          messages envoyés avant la version 1.12.6, et les liens d'une publication, gardent l'ancien
+          fonctionnement : l'adresse est envoyée à notre serveur à l'affichage. Quand vous ouvrez un
+          lien, votre appareil calcule l'empreinte de son adresse et n'envoie que les quatre
+          premiers octets de cette empreinte à Google Safe Browsing (section 4) : l'adresse
+          elle-même n'est pas envoyée, et notre serveur ne peut pas la lire (il voit jusqu'à 30
+          courts débuts d'empreinte par vérification).
         </dd>
       </div>
       <div>
@@ -1107,9 +1117,14 @@
       <li>
         <p class="legal-block-title">Google Safe Browsing</p>
         <p>
-          Quand vous ouvrez un lien, notre serveur envoie son adresse complète à Google (Google LLC,
-          États-Unis) pour savoir s'il est signalé comme dangereux. Aucune donnée vous identifiant
-          n'accompagne la demande : Google voit l'adresse du lien et notre serveur.
+          Quand vous ouvrez un lien, votre appareil calcule l'empreinte de son adresse et n'envoie à
+          notre serveur que les quatre premiers octets de cette empreinte ; notre serveur les
+          transmet à Google (Google LLC, États-Unis), qui répond par les empreintes complètes qu'il
+          connaît pour ces débuts, et c'est votre appareil qui compare. Ni notre serveur ni Google
+          ne reçoivent l'adresse du lien : notre serveur ne peut pas la lire, il voit jusqu'à 30
+          courts débuts d'empreinte (quatre octets chacun) par vérification, et aucune donnée vous
+          identifiant n'accompagne la demande à Google. Les versions de l'application antérieures à
+          la 1.12.6 envoient encore l'adresse complète.
         </p>
       </li>
       <li>
@@ -1791,12 +1806,12 @@
         <dt>Chiffrement de bout en bout</dt>
         <dd>
           Les messages, les fichiers et les réactions des conversations sont chiffrés sur votre
-          appareil. Le serveur ne détient aucune clé permettant de les lire. La notification d'une
-          réaction reçue dans une conversation privée fait exception : elle porte l'émoji et le nom
-          de la personne en clair, par le serveur, jusqu'à Google ou Apple. Il en va de même du son
-          des appels audio, chiffré entre les deux appareils. Les directs, eux, ne sont pas chiffrés
-          de bout en bout (section 2), pas plus que les publications, les réponses aux formulaires,
-          les documents des associations ou, pour l'instant, les noms des communautés. La page <a
+          appareil. Le serveur ne détient aucune clé permettant de les lire, et ne lit pas l'émoji
+          d'une réaction : la notification que reçoit l'auteur d'un message ne passe par Google ou
+          Apple qu'avec un numéro d'enveloppe. Il en va de même du son des appels audio, chiffré
+          entre les deux appareils. Les directs, eux, ne sont pas chiffrés de bout en bout (section
+          2), pas plus que les publications, les réponses aux formulaires, les documents des
+          associations ou, pour l'instant, les noms des communautés. La page <a
             href="/legal/ce-que-voit-le-serveur"
           >
             Ce que voit le serveur

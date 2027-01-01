@@ -37,6 +37,12 @@ export function bindHostPresence(
       case 'edge':
         sink.applyEdge(event.userId, event.online, event.at);
         return;
+      case 'own-snapshot':
+        sink.applyOwnSnapshot({ ok: event.ok, devices: event.devices });
+        return;
+      case 'own-edge':
+        sink.applyOwnEdge(event.deviceId, event.online);
+        return;
       default:
         Log.w('presence', 'an unknown presence event from the worker was ignored');
     }
