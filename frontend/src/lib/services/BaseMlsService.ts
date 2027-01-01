@@ -3612,9 +3612,6 @@ export abstract class BaseMlsService implements IMlsService {
       );
       return;
     }
-    // A FOLLOWER TAB HAS NO MAILBOX OF ITS OWN TO PULL (see `settleBarrier`): it waits for its own
-    // scheduler only.
-    const follower = getTabLeadership() === 'follower';
     // 1. THE GROUP'S OWN OPEN SESSIONS FIRST, and only its own. Another replay of this group spends
     //    the same ratchet through `decryptPage`, which the scheduler cannot see.
     const sessionsBehind = this.openCatchUps.filter((s) => s.groupId === groupId).length;
@@ -3624,30 +3621,73 @@ export abstract class BaseMlsService implements IMlsService {
       );
       await this.waitForGroupCatchUpIdle(groupId);
     }
-    // 2. THE LISTING. A reopened socket has listed nothing (`noteSocketOpened`), so frames queued on
-    //    the server for this group while the link was down are not in any bucket yet: a bucket wait
-    //    alone resolves on an empty scheduler and the replay decrypts rows that live delivery is
-    //    about to hand over. Waited for the LISTING only - never the drain of the other groups, which
-    //    is what `fetchPendingMessages` ends on and what this barrier exists to skip.
-    if (!follower) await this.listMailboxForReplay(caller, groupId);
-    // 3. THIS GROUP'S FRAMES (and the untagged bucket's), every Welcome anywhere, applied.
-    await this.messageScheduler.waitUntilGroupIdle(groupId, true);
+    // A FOLLOWER TAB HAS NO MAILBOX OF ITS OWN TO PULL (see `settleBarrier`): it waits for its own
+    // scheduler only. Read AFTER the session wait, which can take a tab-leadership change with it.
+    if (getTabLeadership() === 'follower') {
+      await this.messageScheduler.waitUntilGroupIdle(groupId, true);
+      return;
+    }
+    // 2 AND 3, AGAIN WHILE THE LISTING MOVED. The listing (2) is a fact about one link and one
+    // moment; the bucket wait (3) can take long - a Welcome's drain, a session on another group - and
+    // in that time the link can reopen, a held live key-group frame can owe a pull, and the Welcome
+    // the wait is for asks, at the END of its drain, for the frames left unacknowledged for the group
+    // while it was unknown. Each of those leaves a pull in flight, owed, or a new link generation,
+    // all read from state and none from a clock; the loop ends when a wait finishes with none of
+    // them standing, so it is bounded by the events that move the listing.
+    const listed: { onLink: number | null } = { onLink: null };
+    for (;;) {
+      // 2. THE LISTING. A reopened socket has listed nothing (`noteSocketOpened`), so frames queued
+      //    on the server for this group while the link was down are in no bucket yet: a bucket wait
+      //    alone resolves on an empty scheduler and the replay would decrypt rows that live delivery
+      //    is about to hand over. The LISTING is waited for, never the drain that ends a pull - the
+      //    other groups' work, which this barrier exists to skip.
+      await this.listMailboxForReplay(caller, groupId, listed);
+      // WHAT THE LISTING STANDS ON, by identity: only a pull that is not this one, or a link that is
+      // not this one, counts as moved. A pull owed that nobody may issue stays the same object, so it
+      // is read once and never spins the loop.
+      const stood = {
+        pull: this.pendingPullInFlight,
+        owed: this.owedPull,
+        link: this.linkGeneration,
+      };
+      // 3. THIS GROUP'S FRAMES (and the untagged bucket's), every Welcome anywhere - up to the end of
+      //    the drain that applied it - applied.
+      await this.messageScheduler.waitUntilGroupIdle(groupId, true);
+      const moved =
+        (this.pendingPullInFlight !== null && this.pendingPullInFlight !== stood.pull) ||
+        (this.owedPull !== null && this.owedPull !== stood.owed) ||
+        this.linkGeneration !== stood.link;
+      if (!moved) return;
+      console.debug(
+        `[QUEUE] group replay barrier for "${caller}" on ${groupId.slice(0, 8)}: the listing moved while waiting (pull in flight=${Boolean(this.pendingPullInFlight)}, owed=${this.owedPull !== null}) - listing again`
+      );
+    }
   }
 
   /**
    * Gets the mailbox LISTED on this link for a group-scoped barrier, waiting for the listing and
    * not for the drain that follows it. Same cases as {@link settleBarrier}: nothing to do when the
    * link is listed already; the boot pull while the restore holds the inbound; the reconnect's pull
-   * while the link is known down; otherwise the pull in flight, the owed one, or a new one.
+   * while the link is known down; otherwise the pull in flight or owed (joined by the ask below), or
+   * a new one.
+   *
+   * @param listed the link generation this barrier has itself listed, so a repeat of the loop pulls
+   *   again only for a NEW link, never for a link that cannot read "listed" (a closed socket).
    */
-  private async listMailboxForReplay(caller: string, groupId: string): Promise<void> {
+  private async listMailboxForReplay(
+    caller: string,
+    groupId: string,
+    listed: { onLink: number | null }
+  ): Promise<void> {
     if (this.awaitingRowSeeding) {
       await this.joinBootPull().listed;
       return;
     }
     await this.pendingPullInFlight?.catch(() => {});
-    if (this.owedPull) await this.owedPull.fetched.promise;
     if (this.mailboxListedOnThisLink() || this.userId === UNRESOLVED_USER_ID) return;
+    if (listed.onLink === this.linkGeneration && !this.pendingPullInFlight && !this.owedPull) {
+      return;
+    }
     if (!this.isWsOpen() && this.environment.connectivity.isOffline) {
       if (!this.barrierPullHeldSaid) {
         this.barrierPullHeldSaid = true;
@@ -3660,7 +3700,9 @@ export abstract class BaseMlsService implements IMlsService {
     console.debug(
       `[QUEUE] group replay barrier for "${caller}" on ${groupId.slice(0, 8)}: the mailbox is not listed on this link - pulling`
     );
+    // Joins the pull in flight or owed when there is one: its `listed` is that pull's listing.
     await this.askPull([groupId]).listed;
+    listed.onLink = this.linkGeneration;
   }
 
   /** @inheritdoc */

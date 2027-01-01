@@ -14,6 +14,10 @@ import { BaseMlsService } from '$lib/services/BaseMlsService';
 import type { MlsServiceEnvironment } from '$lib/mls-client/mlsServiceEnvironment';
 import { pageServiceEnvironment } from '$lib/mls-client/pageServiceEnvironment';
 import { flushMacrotask } from '../../test/flush';
+import {
+  noteUnackedFrame,
+  resetUnackedFrames,
+} from '$lib/mls-client/messagePipeline/unackedFrames';
 
 const tab = vi.hoisted(() => ({ leadership: 'undecided' as 'undecided' | 'leader' | 'follower' }));
 vi.mock('$lib/mls-client/tabLeader', async (importOriginal) => ({
@@ -185,8 +189,12 @@ describe('waitForGroupReplayBarrier', () => {
   it('pulls nothing on a follower tab, which has no mailbox of its own', async () => {
     tab.leadership = 'follower';
     poke(svc, { isWsOpen: () => false });
+    const complaint = vi.spyOn(console, 'error').mockImplementation(() => undefined);
 
     await svc.waitForGroupReplayBarrier('archive replay', GROUP, null);
+
+    // A follower that pulled would be refused at `error` (`mayPull`): none is asked.
+    expect(complaint).not.toHaveBeenCalled();
 
     expect(pullPendingMessagesJson).not.toHaveBeenCalled();
     expect(waitUntilGroupIdle).toHaveBeenCalledWith(GROUP, true);
@@ -219,6 +227,138 @@ describe('waitForGroupReplayBarrier', () => {
     expect(complaint).toHaveBeenCalledOnce();
     expect(String(complaint.mock.calls[0]?.[0])).toContain('a nested caller');
     catchUp().endCatchUp(GROUP);
+  });
+
+  it('waits for a pull already in flight before it trusts the listing', async () => {
+    let open!: () => void;
+    poke(svc, {
+      pendingPullInFlight: new Promise<void>((resolve) => {
+        open = () => {
+          poke(svc, { pendingPullInFlight: null });
+          resolve();
+        };
+      }),
+    });
+    let settled = false;
+    const barrier = svc
+      .waitForGroupReplayBarrier('archive replay', GROUP, null)
+      .then(() => (settled = true));
+    await turns();
+    expect(settled).toBe(false);
+    open();
+    await barrier;
+    expect(settled).toBe(true);
+  });
+
+  it('waits for the listing of a pull that is OWED, joined rather than duplicated', async () => {
+    let listedOwed!: () => void;
+    const fetched = new Promise<void>((resolve) => (listedOwed = resolve));
+    // A drain is running, so an ask is owed rather than issued (`askPull`).
+    poke(svc, {
+      messageScheduler: {
+        waitUntilIdle,
+        waitUntilGroupIdle,
+        hasQueuedFrom: () => false,
+        draining: true,
+      },
+      owedPull: {
+        groups: new Set([GROUP]),
+        fetched: { promise: fetched },
+        done: { promise: fetched },
+      },
+    });
+    let settled = false;
+    const barrier = svc
+      .waitForGroupReplayBarrier('archive replay', GROUP, null)
+      .then(() => (settled = true));
+    await turns();
+    expect(settled).toBe(false);
+    expect(pullPendingMessagesJson).not.toHaveBeenCalled();
+    poke(svc, { owedPull: null, mailboxEmptiedByAPull: true });
+    listedOwed();
+    await barrier;
+    expect(settled).toBe(true);
+  });
+
+  it('lists again when the socket reopens WHILE the bucket wait runs', async () => {
+    await svc.waitForGroupReplayBarrier('archive replay', GROUP, null);
+    expect(pullPendingMessagesJson).toHaveBeenCalledTimes(1);
+
+    // The wait of step 3 is held open (a Welcome's drain, a session elsewhere)...
+    let release!: () => void;
+    waitUntilGroupIdle.mockImplementationOnce(
+      () => new Promise<void>((resolve) => (release = resolve))
+    );
+    catchUp().noteSocketOpened();
+    let settled = false;
+    const barrier = svc
+      .waitForGroupReplayBarrier('archive replay', GROUP, null)
+      .then(() => (settled = true));
+    await turns();
+    expect(pullPendingMessagesJson).toHaveBeenCalledTimes(2);
+    // ...and the socket flaps meanwhile: the link it listed is not this one any more.
+    catchUp().noteSocketOpened();
+    serverHoldsFrame = true;
+    release();
+    await turns();
+
+    expect(pullPendingMessagesJson).toHaveBeenCalledTimes(3);
+    expect(settled).toBe(false);
+    drain();
+    await barrier;
+    expect(settled).toBe(true);
+  });
+
+  /**
+   * THE WELCOME'S OWN RE-FETCH. Frames of a group left unacknowledged while it was unknown are asked
+   * for at the END of the drain that applied its Welcome (`onDrainEnd`), after every frame of the
+   * drain has woken its waiters. A barrier released on the Welcome frame alone passed before that
+   * ask existed, and the replay then decrypted rows the re-fetch handed to live delivery.
+   */
+  it('does not resolve before the re-fetch a Welcome causes has LISTED', async () => {
+    const real = makeService();
+    const sent = vi.fn();
+    let listing!: () => void;
+    const pullPending = vi.fn().mockImplementation(
+      () =>
+        new Promise<void>((resolve) => {
+          listing = resolve;
+        })
+    );
+    poke(real, {
+      userId: 'user-a',
+      isWsOpen: () => true,
+      mailboxEmptiedByAPull: true,
+      messageCallback: vi.fn().mockImplementation(async () => {
+        (real as unknown as { noteWelcomeInstalled(g: string): void }).noteWelcomeInstalled('g-w');
+        noteUnackedFrame('g-w', 'unknown-group');
+        return true;
+      }),
+      delivery: { ackMessages: sent, pullPendingMessagesJson: pullPending },
+    });
+    (real as unknown as { enqueueMessage(m: unknown, c: 'live'): void }).enqueueMessage(
+      {
+        senderId: 'peer',
+        ciphertext: new Uint8Array([1]),
+        groupId: 'g-w',
+        isWelcome: true,
+        isCommit: false,
+      },
+      'live'
+    );
+    let settled = false;
+    const barrier = real
+      .waitForGroupReplayBarrier('archive replay', 'g-w', null)
+      .then(() => (settled = true));
+    await turns();
+    // The Welcome was applied, its drain ended, and the re-fetch it owes is fetching.
+    expect(pullPending).toHaveBeenCalledTimes(1);
+    expect(settled).toBe(false);
+
+    listing();
+    await barrier;
+    expect(settled).toBe(true);
+    resetUnackedFrames();
   });
 
   it('takes the WHOLE-mailbox barrier for a key group, whose frames change other conversations', async () => {

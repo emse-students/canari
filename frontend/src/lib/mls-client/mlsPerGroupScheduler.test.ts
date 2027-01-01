@@ -665,6 +665,41 @@ describe('MlsPerGroupScheduler', () => {
       expect(scheduler.isGroupIdle('group-x', true)).toBe(true);
     });
 
+    it('with welcomesToo, stays busy for a SECOND Welcome of the group after the first closed its window', async () => {
+      const scheduler = new MlsPerGroupScheduler('web');
+      scheduler.enqueue(msg('group-y', 'w1', { isWelcome: true }));
+      scheduler.enqueue(msg('group-y', 'w2', { isWelcome: true }));
+
+      const seen: boolean[] = [];
+      await scheduler.drain(async (m) => {
+        // The first Welcome ends the buffering window, as its handler does; the second is in flight
+        // with no window left to say so.
+        if (m.ciphertext[0] === 'w'.charCodeAt(0))
+          scheduler.releaseWelcomeBuffer('group-y', 'done');
+        seen.push(scheduler.isGroupIdle('group-x', true));
+      });
+
+      expect(seen).toEqual([false, false]);
+    });
+
+    it('with welcomesToo, holds until the DRAIN that applied a Welcome has ended - its re-fetch is asked there', async () => {
+      const scheduler = new MlsPerGroupScheduler('web');
+      scheduler.enqueue(msg('group-y', 'w', { isWelcome: true }));
+      scheduler.enqueue(msg('group-z', 'z1'));
+
+      let afterWelcome: boolean | null = null;
+      let count = 0;
+      await scheduler.drain(async (m) => {
+        count += 1;
+        if (m.isWelcome) scheduler.releaseWelcomeBuffer('group-y', 'done');
+        else afterWelcome = scheduler.isGroupIdle('group-x', true);
+      });
+
+      expect(count).toBe(2);
+      expect(afterWelcome).toBe(false);
+      expect(scheduler.isGroupIdle('group-x', true)).toBe(true);
+    });
+
     it('does not strand a group whose frame THREW - the key is cleared either way', async () => {
       const scheduler = new MlsPerGroupScheduler('web');
       scheduler.enqueue(msg('group-a', 'a1'));

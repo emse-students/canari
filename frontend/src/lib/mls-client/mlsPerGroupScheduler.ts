@@ -229,6 +229,21 @@ export class MlsPerGroupScheduler {
    */
   private currentIsWelcome = false;
 
+  /**
+   * Welcomes waiting in a bucket (either tier), counted at enqueue and at pick so that
+   * {@link hasWelcomeAnywhere} is O(1): the replay's barrier asks it after every frame of a drain.
+   */
+  private queuedWelcomes = 0;
+
+  /**
+   * A Welcome was applied by the drain that is still running. Cleared when that drain ENDS, after
+   * its `onDrainEnd` hook - which is where the client asks for the re-fetch the Welcome discharges
+   * (frames left unacknowledged for a group that was unknown). Releasing a `welcomesToo` waiter per
+   * frame would release it before that ask exists, and the replay would decrypt rows the re-fetch is
+   * about to hand to live delivery.
+   */
+  private welcomeAppliedInDrain = false;
+
   /** Waiters for ONE group's queue, by bucket key. See {@link waitUntilGroupIdle}. */
   private readonly groupIdleWaiters = new Map<
     string,
@@ -461,11 +476,12 @@ export class MlsPerGroupScheduler {
    * barrier cannot scope it, and waits for every one instead (they are rare, and short).
    */
   private hasWelcomeAnywhere(): boolean {
-    if (this.currentIsWelcome || this.pendingWelcomeGroups.size > 0) return true;
-    for (const b of this.buckets.values()) {
-      if (b.welcome.length > 0 || b.messages.some((m) => m.isWelcome)) return true;
-    }
-    return false;
+    return (
+      this.currentIsWelcome ||
+      this.welcomeAppliedInDrain ||
+      this.queuedWelcomes > 0 ||
+      this.pendingWelcomeGroups.size > 0
+    );
   }
 
   /**
@@ -1052,6 +1068,7 @@ export class MlsPerGroupScheduler {
       if (groupId && !this.pendingWelcomeGroups.has(groupId)) {
         this.pendingWelcomeGroups.set(groupId, []);
       }
+      this.queuedWelcomes += 1;
       if (this.mode === 'tauri') {
         bucket.welcome.push(msg);
       } else {
@@ -1142,6 +1159,7 @@ export class MlsPerGroupScheduler {
         // an unguarded await here is the freeze this class has already shipped twice.
         if (msg.isWelcome) {
           framesHandled++;
+          this.welcomeAppliedInDrain = true;
           await this.guarded(`processMessage (Welcome, ${where})`, () => processMessage(msg));
         } else {
           // The ACQUISITION is guarded separately from the work, and the two must not nest:
@@ -1204,6 +1222,7 @@ export class MlsPerGroupScheduler {
       // again. The loop clears it on the ordinary path; this is the one for everything else.
       this.currentGroupKey = null;
       this.currentIsWelcome = false;
+      this.welcomeAppliedInDrain = false;
       this.notifyIdle();
       this.notifyGroupIdle();
       console.info(drainCompleteLine(framesHandled, performance.now() - drainStartedAt));
@@ -1292,6 +1311,7 @@ export class MlsPerGroupScheduler {
       for (const tier of tiers) {
         if (bucket[tier].length === 0 || this.isHeldBackByCommit(key, bucket, tier)) continue;
         const msg = bucket[tier].shift()!;
+        if (msg.isWelcome) this.queuedWelcomes -= 1;
         this.pruneEmptyKeys();
         return { key, tier, msg };
       }
@@ -1314,6 +1334,7 @@ export class MlsPerGroupScheduler {
     if (idx === null) return null;
     const key = this.rrKeys[idx];
     const msg = this.buckets.get(key)![tier].shift()!;
+    if (msg.isWelcome) this.queuedWelcomes -= 1;
     this.rrIndex = (idx + 1) % this.rrKeys.length;
     return { key, tier, msg };
   }

@@ -18,7 +18,17 @@ the whole-mailbox barrier minus the other groups' frames and NOTHING else taken 
    wait alone resolves on an empty scheduler and lets the replay decrypt rows live delivery is about to hand
    over. It waits for the LISTING (`askPull(...).listed`), never for the drain that ends a pull. A follower
    tab pulls nothing; a link known down leaves the pull to the reconnect, as `settleBarrier` does.
-3. **The group's bucket, the untagged bucket, and every Welcome anywhere** (`isGroupIdle(id, true)`).
+3. **The group's bucket, the untagged bucket, and every Welcome anywhere** (`isGroupIdle(id, true)`), a Welcome
+   counting until the END of the drain that applied it (`welcomeAppliedInDrain`): the client asks, in that
+   drain's `onDrainEnd`, for the frames left unacknowledged for the group while it was unknown
+   (`refetchFramesLeftBehind('unknown-group')`), so a waiter released on the Welcome frame would pass before
+   that ask existed. Those frames are in `unackedFrames`' work list, but the barrier does NOT wait on the
+   list itself: its entries are discharged by events (a stale `unknown-group` entry of a group joined by
+   external commit would hang the boot), so the wait is tied to the event that is certain to come.
+4. **Back to 2 while the listing moved.** A wait that ends with a pull in flight or owed that step 2 did not
+   stand on, or with a new link generation (socket reopened, a held live key-group frame owing a pull), lists
+   again. By identity of the pull and the generation, never a clock: a pull owed that nobody may issue is read
+   once and cannot spin it.
 
 It keeps the two refusals of the whole-mailbox barrier: called from inside a session on the same group it
 says so at `error` and returns (the drain needs the mutex that session holds), and with no inbound pipeline
@@ -44,10 +54,12 @@ Written before the scope was cut, and the reason the three waits above are the o
 
 ## What stays as it was
 
-A pull asked AFTER the listing check (a later Welcome, a later restore event) can list X's frames while the
-replay walks, exactly as it can under the whole-mailbox barrier: the barrier is sequential on purpose, and
-the rest is the pinned `walkHead` plus the shared-fingerprint ledger. `queue` in the replay breakdown is
-what the scope should lower; what it saves on a real large account is read on the next web log of one.
+A pull asked after the last iteration's check, between it and the first decrypted page, can still list X's
+frames while the replay walks: the same tail the whole-mailbox barrier has, closed by the pinned `walkHead`
+and the shared-fingerprint ledger. **On a device rejoining many groups the all-Welcomes wait saves nothing**:
+each Welcome holds the waiter to the end of its drain, so the scope pays off on the ordinary boot, not on a
+mass re-admission. `queue` in the replay breakdown is what the scope should lower; what it saves on a real
+large account is read on the next web log of one.
 
 Tests: `BaseMlsService.groupReplayBarrier.test.ts` (each guarantee fails without its line),
-`mlsPerGroupScheduler.test.ts` (`welcomesToo`), `history.queueBarrier.test.ts`.
+`mlsPerGroupScheduler.test.ts` (`welcomesToo`: a Welcome under another group, a second Welcome after the window closed, the drain end), `history.queueBarrier.test.ts`.
