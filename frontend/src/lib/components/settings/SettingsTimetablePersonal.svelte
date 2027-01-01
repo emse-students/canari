@@ -63,7 +63,7 @@
         <li class="flex items-center gap-2 py-2" data-hidden-row>
           <span class="text-text-main min-w-0 flex-1 truncate text-sm">
             {h.title ?? m.timetable_hidden_untitled({ date: dayLabel(h.at) })}
-            {#if h.title}<span class="text-text-muted text-xs"> · {dayLabel(h.at)}</span>{/if}
+            {#if h.title}<span class="text-text-muted text-xs">· {dayLabel(h.at)}</span>{/if}
           </span>
           <Button
             variant="secondary"

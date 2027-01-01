@@ -1,8 +1,6 @@
-## P2 - Group calls: roster, resume, SFU and the iOS ring
+## P2 - Group calls: iPhone decline, big-group (relay) calls, and a double ring banner on iPhone
 
 target: 1.12.7
-
-_Consolidated by chantier (owner decision, 14 December 2026): each section below is a former entry of this area, its substance unchanged. Readings that carry the `Reading owed - ` title stay separate entries._
 
 _2026-12-17: built and removed from this entry - the relay's statement of an emptied group room (apps and native rings), joining an ongoing group call, and the hand-off resume of a group call ([calls](../frontend/modules/calls-group-rings-and-rooms.md#the-relay-states-an-emptied-group-room-and-an-ongoing-call-is-joined)). Their readings are listed there. Left below: the iOS items (a phone in hand), the SFU part and the webrtc majors._
 

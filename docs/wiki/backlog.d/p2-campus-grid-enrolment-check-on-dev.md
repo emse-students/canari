@@ -1,4 +1,4 @@
-## P2 - read MiConnect's enrolment on production: the scripted probe
+## P2 - Campus and formation sign-up lists: one scripted check on production
 
 target: 1.12.6
 

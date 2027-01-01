@@ -564,7 +564,8 @@
           playsinline
           class="absolute inset-0 h-full w-full"
           onloadedmetadata={(event) =>
-            setRatio(event.currentTarget.videoWidth, event.currentTarget.videoHeight)}
+            setRatio(event.currentTarget.videoWidth, event.currentTarget.videoHeight)
+          }
         ></video>
       {/if}
       {#each overlays as overlay (overlay.id)}

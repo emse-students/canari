@@ -77,9 +77,11 @@
                 onfocus={(ev: FocusEvent) => onHover?.(e, ev.currentTarget as HTMLElement)}
                 onblur={() => onHover?.(null, null)}
               >
-                {#if !e.allDay}<span class="text-text-muted font-normal">
+                {#if !e.allDay}
+                  <span class="text-text-muted font-normal">
                     {formatTime(e.start)}
-                  </span>{/if}
+                  </span>
+                {/if}
                 {e.title}
               </Button>
             {/each}

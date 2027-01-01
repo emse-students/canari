@@ -1,0 +1,8 @@
+# The owner's answers of 2027-01-01: the bench iPhone is read on 2 January, the Lydia cashier measurement runs on Lydia's test environment, the lead keeps working alone on macOS signing
+
+Charter principles 2 (the essential is never lost) and 7 (simplicity), [principes](../../../principes.md). Given to the lead on 2027-01-01.
+
+1. **The bench iPhone is plugged back in on 2027-01-02, and every iPhone reading is taken that day, on the current `1.12.6` pre-release.** Every `Reading owed - ` entry and every reading line that needs the bench iPhone says so (the `deferred: ... hardware-absent` lines are gone: a reading at the earliest version needs no deferral). If the iPhone is still not detected over USB that day, the lead says so and the owner decides; the ceiling is not raised to absorb it ([open question](../../open-questions.md#decision-owed---how-a-reading-that-waits-on-absent-hardware-counts-against-the-reading-ceiling-parked-2027-01-01)).
+2. **The Lydia cashier measurement runs on Lydia's homologation environment**: the lead adds a fictional number as a cashier, reads what Lydia answers for a number that already holds rights, then removes it. Nothing in production. It settles item 2 of the cashier findings in [forms-payments-and-shop](../../backlog.d/forms-payments-and-shop.md) (another agent builds the read-before-add in its own pull request).
+3. **The lead keeps working alone on the macOS signing import** ([desktop entry](../../backlog.d/a-desktop-app-for-windows-macos-and-linux.md)). It does not hold a stable (owner, 2026-12-31).
+4. **The leftover scratch files and the test-migration containers left by agents are deleted** (yes, recommended).

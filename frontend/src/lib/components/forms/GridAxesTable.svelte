@@ -417,7 +417,8 @@
                     row.label
                   )
                     ? 'border-red-err'
-                    : 'border-cn-border'}"></textarea>
+                    : 'border-cn-border'}"
+                ></textarea>
                 <Button
                   variant="bare"
                   onclick={() => onRemove('rows', row.id)}

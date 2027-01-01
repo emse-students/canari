@@ -1,8 +1,6 @@
-## P2 - MLS key-package pool and device admission
+## P2 - Encrypted groups: the pile of spare keys that only grows, and community key refresh
 
 target: 1.12.6
-
-_Consolidated by chantier (owner decision, 14 December 2026): each section below is a former entry of this area. Readings that carry the `Reading owed - ` title stay separate entries._
 
 ### P2 - the KeyPackage pile in the MLS state only grows: 467 bundles, 1.1 MB, rewritten by every checkpoint (owner web log `1.8.3`)
 
@@ -34,7 +32,7 @@ Registration refuses a device id another account holds (`device_id_taken`) by a 
 
 **Blocked: a dev reading. `awaitOwnKeyPackagePublished` skips the read for an id minted in this process and now remembers a `published` answer per settled round (2026-12-29), so the red 404 may already be gone: re-read DEV-1 on the next alpha; the own-publication route below is built only if the 404 still prints.**
 
-**Wrong:** `awaitOwnKeyPackagePublished` (`BaseMlsService.ts`) reads `fetchDeviceKeyPackage(self)` before an external join; on a device that has not published yet the delivery service answers a typed 404. The client reads it as "absent" correctly, but the browser prints `Failed to load resource: ... 404` at `error` level on EVERY fresh device (also seen on DEV-6, the second minted device), which no needle may forgive. Still true on main: no own-publication read exists.
+**Wrong:** `awaitOwnKeyPackagePublished` (`BaseMlsService.ts`) reads `fetchDeviceKeyPackage(self)` before an external join; on a device that has not published yet the delivery service answers a typed 404. The client reads it as "absent" correctly, but the browser prints `Failed to load resource: ... 404` at `error` level on EVERY fresh device (also seen on DEV-6, the second minted device), which no needle may forgive. The own-publication route is still not built (a minted id skips the read, and a `published` answer is remembered per settled round since #5521).
 
 **Build:** a read of one's OWN publication answering `200 {held:false}`, not a new status on the shared route (it also serves a peer's package to `processPendingInvitations`, whose typed 404 in `deviceKeyPackage.ts` must not change); old clients that read the 404 get a [legacy-compatibility](../legacy-compatibility.md) row with its removal date. Until then the DEV rows stay `PASS-DIRTY` on this line.
 

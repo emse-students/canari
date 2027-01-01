@@ -329,12 +329,14 @@
         : 'text-text-muted'}"
     >
       <EmojiText
-        text={awaitingAdmission
-          ? m.chat_awaiting_admission_preview()
-          : previewText ||
-            (conversationType === 'self'
-              ? m.conversation_self_subtitle()
-              : (previewFallback ?? m.chat_e2e_established_preview()))}
+        text={
+          awaitingAdmission
+            ? m.chat_awaiting_admission_preview()
+            : previewText ||
+              (conversationType === 'self'
+                ? m.conversation_self_subtitle()
+                : (previewFallback ?? m.chat_e2e_established_preview()))
+        }
       />
     </div>
   </div>

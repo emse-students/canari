@@ -585,7 +585,8 @@
               </p>
               <p class="text-text-muted text-xs">
                 {formatFileSize(doc.size)} · {doc.mimeType}{#if isProtected(doc)}
-                  · {m.asso_doc_protected_suffix()}{/if}
+                  · {m.asso_doc_protected_suffix()}
+                {/if}
               </p>
             </div>
             <div class="flex shrink-0 items-center gap-2">
@@ -593,11 +594,13 @@
                 variant="bare"
                 onclick={() => toggleVisibility(doc)}
                 disabled={isProtected(doc) || visibilityBusyId === doc.id}
-                title={isProtected(doc)
-                  ? m.asso_doc_visibility_locked_title()
-                  : doc.visibility === 'public'
-                    ? m.asso_doc_visibility_make_private_title()
-                    : m.asso_doc_visibility_make_public_title()}
+                title={
+                  isProtected(doc)
+                    ? m.asso_doc_visibility_locked_title()
+                    : doc.visibility === 'public'
+                      ? m.asso_doc_visibility_make_private_title()
+                      : m.asso_doc_visibility_make_public_title()
+                }
                 class="inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-2 text-xs font-bold transition-colors disabled:opacity-40 {doc.visibility ===
                   'public' && !isProtected(doc)
                   ? 'border-green-ok/40 bg-green-ok/10 text-green-ok'

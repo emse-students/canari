@@ -263,7 +263,7 @@
         onload={handleImageLoad}
         class="pointer-events-none absolute max-w-none"
         style="left: {imageLeft}px; top: {imageTop}px; width: {geo?.displayW ??
-          0}px; height: {geo?.displayH ?? 0}px;"
+        0}px; height: {geo?.displayH ?? 0}px;"
       />
       {#if geo}
         <!-- Dims everything outside the crop square via a huge box-shadow spread, clipped by the

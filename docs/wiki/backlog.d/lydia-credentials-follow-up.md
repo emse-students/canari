@@ -1,4 +1,4 @@
-## P2 - Lydia credentials: measure the private token check
+## P2 - Lydia: measure whether the private token can be checked without side effect
 
 target: 1.12.6
 

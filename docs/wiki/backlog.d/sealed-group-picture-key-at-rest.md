@@ -1,4 +1,4 @@
-## P3 - Sealed group pictures: the key at rest, and a durable release of a replaced picture
+## P3 - Group pictures: keep the picture key encrypted on the device, and revisit failed releases
 
 target: 1.12.7
 

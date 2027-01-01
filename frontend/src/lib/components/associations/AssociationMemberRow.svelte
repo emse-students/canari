@@ -176,7 +176,8 @@
           value={member.role}
           aria-label={m.asso_member_role_label()}
           onchange={(e) =>
-            onRoleChange(member.userId, (e.target as HTMLInputElement).value, permissions)}
+            onRoleChange(member.userId, (e.target as HTMLInputElement).value, permissions)
+          }
           density="compact"
           class="w-full sm:w-36"
         />

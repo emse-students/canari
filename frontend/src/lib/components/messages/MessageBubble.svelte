@@ -1301,7 +1301,9 @@
           />
         </div>
         <span class="text-fade text-xs font-bold">{channelInvite.channelName}</span>
-        {#if channelInvite.workspaceName && channelInvite.workspaceName !== channelInvite.channelName}
+        {#if
+          channelInvite.workspaceName && channelInvite.workspaceName !== channelInvite.channelName
+        }
           <span class="text-text-muted text-fade text-xs font-medium">
             · {channelInvite.workspaceName}
           </span>
@@ -1564,9 +1566,11 @@
                   {reelPurgedAt}
                   {conversationId}
                   {everyoneHonoured}
-                  onReelPurged={onReelPurged
-                    ? (at, openedFrom) => onReelPurged(messageId, at, openedFrom)
-                    : undefined}
+                  onReelPurged={
+                    onReelPurged
+                      ? (at, openedFrom) => onReelPurged(messageId, at, openedFrom)
+                      : undefined
+                  }
                   onNear={() => (isNearViewport = true)}
                   onLeave={() => {
                     // Gone far from the screen with the bytes still on the way: abandon them (dropped
@@ -1580,8 +1584,10 @@
                   {upload}
                   uploadFailed={uploadFailed || retiredForGroup}
                   {uploadFailedLabel}
-                  onCancelUpload={uploadCancelOf(messageId) ??
-                    (onDeleteOne ? () => onDeleteOne(messageId) : undefined)}
+                  onCancelUpload={
+                    uploadCancelOf(messageId) ??
+                    (onDeleteOne ? () => onDeleteOne(messageId) : undefined)
+                  }
                   onRetryUpload={() => retryUpload(messageId)}
                 />
               {:else}
@@ -1628,18 +1634,22 @@
               onDownload={downloadAction}
               onReact={onReact ? (emoji) => onReact!(messageId, emoji) : undefined}
               userReactions={userOwnReactions}
-              onToggleEmojiPicker={!isDeleted && onReact
-                ? () => {
-                    emojiPickerOrigin = emojiPickerOrigin ? null : 'toolbar';
-                  }
-                : undefined}
+              onToggleEmojiPicker={
+                !isDeleted && onReact
+                  ? () => {
+                      emojiPickerOrigin = emojiPickerOrigin ? null : 'toolbar';
+                    }
+                  : undefined
+              }
               {canModerate}
               onEdit={canEdit ? startEdit : undefined}
-              onDelete={!isDeleted && (isOwn || canModerate) && onDelete
-                ? () => {
-                    showDeleteModal = true;
-                  }
-                : undefined}
+              onDelete={
+                !isDeleted && (isOwn || canModerate) && onDelete
+                  ? () => {
+                      showDeleteModal = true;
+                    }
+                  : undefined
+              }
               {pinned}
               onPin={!isDeleted && onTogglePin ? () => onTogglePin!(messageId) : undefined}
             />
@@ -1723,48 +1733,58 @@
           showMobileActions = false;
           emojiPickerOrigin = 'sheet';
         }}
-        onReply={onReply && !isDeleted
-          ? () => {
-              onReply!(messageId);
-              showMobileActions = false;
-            }
-          : undefined}
+        onReply={
+          onReply && !isDeleted
+            ? () => {
+                onReply!(messageId);
+                showMobileActions = false;
+              }
+            : undefined
+        }
         onForward={forwardAction && !isDeleted ? () => forwardAction!(messageId) : undefined}
         {pinned}
-        onPin={!isDeleted && onTogglePin
-          ? () => {
-              onTogglePin!(messageId);
-              showMobileActions = false;
-            }
-          : undefined}
-        onCopy={textContent && !isDeleted
-          ? () => {
-              void copyText(textContent, { what: 'text' });
-              showMobileActions = false;
-              if (
-                settings.vibrationsEnabled &&
-                typeof navigator !== 'undefined' &&
-                'vibrate' in navigator
-              ) {
-                navigator.vibrate(8);
+        onPin={
+          !isDeleted && onTogglePin
+            ? () => {
+                onTogglePin!(messageId);
+                showMobileActions = false;
               }
-            }
-          : undefined}
+            : undefined
+        }
+        onCopy={
+          textContent && !isDeleted
+            ? () => {
+                void copyText(textContent, { what: 'text' });
+                showMobileActions = false;
+                if (
+                  settings.vibrationsEnabled &&
+                  typeof navigator !== 'undefined' &&
+                  'vibrate' in navigator
+                ) {
+                  navigator.vibrate(8);
+                }
+              }
+            : undefined
+        }
         onShare={shareAction}
-        onDownload={downloadAction
-          ? () => {
-              downloadAction();
-              showMobileActions = false;
-            }
-          : undefined}
+        onDownload={
+          downloadAction
+            ? () => {
+                downloadAction();
+                showMobileActions = false;
+              }
+            : undefined
+        }
         onEdit={canEdit ? startEdit : undefined}
         {canModerate}
-        onDelete={!isDeleted && (isOwn || canModerate) && onDelete
-          ? () => {
-              showDeleteModal = true;
-              showMobileActions = false;
-            }
-          : undefined}
+        onDelete={
+          !isDeleted && (isOwn || canModerate) && onDelete
+            ? () => {
+                showDeleteModal = true;
+                showMobileActions = false;
+              }
+            : undefined
+        }
         onClose={() => {
           showMobileActions = false;
         }}

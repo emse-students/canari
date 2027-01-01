@@ -98,9 +98,7 @@
     <!-- Send timestamp. -->
     <div class="flex items-center gap-1.5 opacity-90">
       <Clock size={12} class="text-text-muted shrink-0" />
-      <span>
-        {m.msg_envoye_a()} <span class="font-semibold">{formatTime24(timestamp)}</span>
-      </span>
+      <span>{m.msg_envoye_a()} <span class="font-semibold">{formatTime24(timestamp)}</span></span>
     </div>
 
     <!-- Edit timestamp (if applicable). -->

@@ -107,9 +107,9 @@
     disabled={toggling}
     aria-pressed={subscribed}
     data-testid="form-card-bell"
-    title={subscribed
-      ? m.post_form_disable_reminder_label()
-      : m.post_form_notify_when_available_label()}
+    title={
+      subscribed ? m.post_form_disable_reminder_label() : m.post_form_notify_when_available_label()
+    }
   >
     {#if subscribed}
       <BellOff size={16} strokeWidth={2} />

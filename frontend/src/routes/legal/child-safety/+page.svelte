@@ -62,7 +62,26 @@
   <section id="mesures">
     <h2>Mesures de protection</h2>
     <dl class="legal-terms">
-      {#each [["Contrôle d'accès", "L'accès à Canari est limité aux comptes authentifiés via le portail OIDC de l'EMSE. Aucun compte public ou anonyme n'est possible."], ['Chiffrement de bout en bout', 'Toutes les communications privées sont chiffrées via le protocole MLS (RFC 9420). Le serveur ne peut pas lire le contenu des messages.'], ['Modération', "L'association Rootz se réserve le droit de suspendre immédiatement tout compte et de supprimer tout contenu enfreignant ces normes."], ['Signalement aux autorités', 'Tout contenu CSAE détecté ou signalé sera immédiatement transmis aux autorités compétentes, conformément à la loi française.']] as [titre, desc], i (i)}
+      {#each
+        [
+          [
+            "Contrôle d'accès",
+            "L'accès à Canari est limité aux comptes authentifiés via le portail OIDC de l'EMSE. Aucun compte public ou anonyme n'est possible.",
+          ],
+          [
+            'Chiffrement de bout en bout',
+            'Toutes les communications privées sont chiffrées via le protocole MLS (RFC 9420). Le serveur ne peut pas lire le contenu des messages.',
+          ],
+          [
+            'Modération',
+            "L'association Rootz se réserve le droit de suspendre immédiatement tout compte et de supprimer tout contenu enfreignant ces normes.",
+          ],
+          [
+            'Signalement aux autorités',
+            'Tout contenu CSAE détecté ou signalé sera immédiatement transmis aux autorités compétentes, conformément à la loi française.',
+          ],
+        ] as [titre, desc], i (i)
+      }
         <div>
           <dt>{titre}</dt>
           <dd>{desc}</dd>

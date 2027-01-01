@@ -90,7 +90,14 @@
               : m.form_results_denominator_single({ answers: answers(question.answered) })}
           </p>
           <ul class="flex flex-col gap-2">
-            {#each [...question.options, ...(question.unlisted > 0 ? [{ id: '', label: m.form_results_unlisted(), count: question.unlisted }] : [])] as option, index (index)}
+            {#each
+              [
+                ...question.options,
+                ...(question.unlisted > 0
+                  ? [{ id: '', label: m.form_results_unlisted(), count: question.unlisted }]
+                  : []),
+              ] as option, index (index)
+            }
               <li class="grid grid-cols-[minmax(0,12rem)_1fr_auto] items-center gap-3 text-sm">
                 <span class="text-text-main truncate" title={option.label}>{option.label}</span>
                 <span class="bg-control-fill h-2.5 overflow-hidden rounded-full">
@@ -165,9 +172,8 @@
         {:else if question.kind === 'grid'}
           {@const closed = new Set(question.closedCells)}
           <p class="text-text-muted mb-3 text-xs">
-            {m.form_results_grid_note({ orders: answers(question.answered) })} · {m.form_responses_units(
-              { count: question.totalUnits }
-            )}
+            {m.form_results_grid_note({ orders: answers(question.answered) })} ·
+            {m.form_responses_units({ count: question.totalUnits })}
           </p>
           <div class="overflow-x-auto">
             <table class="w-full text-sm">
@@ -190,9 +196,9 @@
                           <span class="text-text-muted line-through">{column.label}</span>
                         {:else}
                           <span
-                            class={row.units[c] > 0
-                              ? 'text-text-main font-bold'
-                              : 'text-text-muted'}
+                            class={
+                              row.units[c] > 0 ? 'text-text-main font-bold' : 'text-text-muted'
+                            }
                             data-testid="grid-cell-{key}"
                           >
                             {row.units[c]}

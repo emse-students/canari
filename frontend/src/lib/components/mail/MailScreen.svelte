@@ -1125,7 +1125,8 @@
       onBack={() => store.clearSelection()}
       onAction={(action) => void apply(action, [...store.selected])}
       onMore={() =>
-        (sheet = { kind: 'more', ids: [...store.selected], flagged: false, selection: true })}
+        (sheet = { kind: 'more', ids: [...store.selected], flagged: false, selection: true })
+      }
     />
     <MailSelectBanner
       offerWhole={store.canSelectWhole}

@@ -64,7 +64,9 @@
     class="bg-bubble-in rounded-bubble flex w-fit items-center gap-1 px-3.5 py-3"
     aria-hidden="true"
   >
-    <span class="bg-text-muted h-1.5 w-1.5 animate-bounce rounded-full" style="animation-delay:0ms"
+    <span
+      class="bg-text-muted h-1.5 w-1.5 animate-bounce rounded-full"
+      style="animation-delay:0ms"
     ></span>
     <span
       class="bg-text-muted h-1.5 w-1.5 animate-bounce rounded-full"

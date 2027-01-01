@@ -69,7 +69,8 @@
     onerror={(e) =>
       Log.w('PickedMediaPreview', 'the picked video cannot decode its first frame', {
         code: (e.currentTarget as HTMLVideoElement).error?.code ?? null,
-      })}
+      })
+    }
   ></video>
 {:else}
   <img {src} {alt} class="h-full w-full object-cover {className}" />

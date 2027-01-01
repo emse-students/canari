@@ -317,28 +317,30 @@
           heures de la vidéo (les mêmes segments chiffrés, avec la clé du direct et sa dernière
           image d'aperçu), son titre comme texte, et reçoit commentaires et réactions comme une
           publication. Les réactions du direct ne sont pas rediffusées : elles sont supprimées quand
-          la rediffusion est publiée. <strong>Chat conservé avec la rediffusion :</strong> lorsque l'app
-          l'indique sous la zone de saisie du chat (« Tes messages sont conservés avec la rediffusion
-          »), les messages que vous envoyez pendant que cette indication est affichée sont conservés avec
-          la rediffusion (c'est enregistré pour chaque message au moment de l'envoi, jamais déduit ensuite
-          : un message écrit avant l'indication, ou depuis une version de l'app qui ne l'affiche pas,
-          est supprimé à la publication), toujours chiffrés avec la clé du direct, avec leur place dans
-          la vidéo, et supprimés avec elle (au plus 3 jours, jamais plus), quelle que soit la cause de
-          la suppression. Les messages masqués, ceux d'un spectateur retiré et ceux antérieurs à la première
-          image ne sont pas conservés. Vous pouvez retirer vous-même un de vos messages de la rediffusion
-          à tout moment, et la suppression de votre compte supprime vos messages. Sans cette indication,
-          le chat n'est pas rediffusé : il est supprimé quand la rediffusion est publiée. Elle ne peut
-          être ni republiée ni repartagée dans un fil ; ceux qui peuvent la voir peuvent l'enregistrer
-          sur leur appareil, comme un CanaReel. Aucune notification ne l'annonce, et la regarder ne prend
-          pas de place de spectateur. Un direct coupé par la modération ou arrêté par la suppression du
-          compte n'en laisse pas, et la suppression du compte de la personne qui diffusait met fin à ses
-          rediffusions, y compris celles d'une association. Si l'Éditeur désactive les rediffusions, un
-          direct lancé ensuite n'est pas enregistré. Avant votre premier direct, et de nouveau quand elles
-          changent, vous acceptez les règles de publication : la version acceptée et sa date sont conservées.
-          Pour limiter les abus, le serveur garde aussi l'heure de chacun de vos démarrages pendant une
-          heure. Les journaux techniques notent les débuts et fins de direct, les coupures et les retraits
-          de spectateurs, avec le début de l'identifiant du compte concerné, et, comme pour toute requête,
-          le serveur web journalise l'adresse IP de chaque lecture.
+          la rediffusion est publiée. <strong>Chat conservé avec la rediffusion :</strong> lorsque
+          l'app l'indique sous la zone de saisie du chat (« Tes messages sont conservés avec la
+          rediffusion »), les messages que vous envoyez pendant que cette indication est affichée
+          sont conservés avec la rediffusion (c'est enregistré pour chaque message au moment de
+          l'envoi, jamais déduit ensuite : un message écrit avant l'indication, ou depuis une
+          version de l'app qui ne l'affiche pas, est supprimé à la publication), toujours chiffrés
+          avec la clé du direct, avec leur place dans la vidéo, et supprimés avec elle (au plus 3
+          jours, jamais plus), quelle que soit la cause de la suppression. Les messages masqués,
+          ceux d'un spectateur retiré et ceux antérieurs à la première image ne sont pas conservés.
+          Vous pouvez retirer vous-même un de vos messages de la rediffusion à tout moment, et la
+          suppression de votre compte supprime vos messages. Sans cette indication, le chat n'est
+          pas rediffusé : il est supprimé quand la rediffusion est publiée. Elle ne peut être ni
+          republiée ni repartagée dans un fil ; ceux qui peuvent la voir peuvent l'enregistrer sur
+          leur appareil, comme un CanaReel. Aucune notification ne l'annonce, et la regarder ne
+          prend pas de place de spectateur. Un direct coupé par la modération ou arrêté par la
+          suppression du compte n'en laisse pas, et la suppression du compte de la personne qui
+          diffusait met fin à ses rediffusions, y compris celles d'une association. Si l'Éditeur
+          désactive les rediffusions, un direct lancé ensuite n'est pas enregistré. Avant votre
+          premier direct, et de nouveau quand elles changent, vous acceptez les règles de
+          publication : la version acceptée et sa date sont conservées. Pour limiter les abus, le
+          serveur garde aussi l'heure de chacun de vos démarrages pendant une heure. Les journaux
+          techniques notent les débuts et fins de direct, les coupures et les retraits de
+          spectateurs, avec le début de l'identifiant du compte concerné, et, comme pour toute
+          requête, le serveur web journalise l'adresse IP de chaque lecture.
         </dd>
       </div>
       <div>
@@ -724,22 +726,23 @@
           vidéo (sans le conserver), qui décroche et depuis quel appareil, l'heure et la durée. Il
           garde l'état d'un appel 4 heures au plus après son début, et ses journaux techniques en
           gardent la trace pendant la durée indiquée en section 6. Une fois l'appel décroché,
-          <strong>les deux appareils échangent leurs adresses IP</strong> par l'intermédiaire de notre
-          serveur, pour se connecter directement : votre correspondant peut donc connaître votre adresse
-          IP, qui peut indiquer approximativement où vous vous trouvez (ville, fournisseur d'accès, réseau
-          de l'École). Chaque appareil contacte aussi les serveurs de connexion de Cloudflare, qui voient
-          son adresse IP et l'heure ; quand la connexion directe est impossible, le son et l'image, toujours
-          chiffrés, passent par le relais de Cloudflare (section 4), qui en voit le volume. Un appel que
-          vous ne décrochez pas ne transmet votre adresse IP ni à l'appelant ni à Cloudflare. Vous pouvez
-          refuser les appels dans chaque conversation, et aucun appel n'est possible entre deux membres
-          dont l'un a bloqué l'autre. La conversation garde une ligne « appel » (heure, durée), chiffrée
-          comme vos messages. Pour un appel, notre serveur envoie aussi un avis d'appel entrant à chaque
-          appareil d'un membre qui accepte les appels dans cette conversation, même si l'application est
-          fermée : il ne contient aucun nom, seulement les identifiants techniques de la conversation,
-          de l'appel et de l'appelant, s'il s'agit d'un appel vidéo et l'heure de fin de sonnerie ; votre
-          téléphone affiche lui-même le nom de l'appelant qu'il connaît déjà (sur iPhone, l'alerte envoyée
-          est générique, « Appel entrant »). L'avis qui arrête la sonnerie ne contient que l'identifiant
-          de l'appel et la raison de l'arrêt.
+          <strong>les deux appareils échangent leurs adresses IP</strong> par l'intermédiaire de
+          notre serveur, pour se connecter directement : votre correspondant peut donc connaître
+          votre adresse IP, qui peut indiquer approximativement où vous vous trouvez (ville,
+          fournisseur d'accès, réseau de l'École). Chaque appareil contacte aussi les serveurs de
+          connexion de Cloudflare, qui voient son adresse IP et l'heure ; quand la connexion directe
+          est impossible, le son et l'image, toujours chiffrés, passent par le relais de Cloudflare
+          (section 4), qui en voit le volume. Un appel que vous ne décrochez pas ne transmet votre
+          adresse IP ni à l'appelant ni à Cloudflare. Vous pouvez refuser les appels dans chaque
+          conversation, et aucun appel n'est possible entre deux membres dont l'un a bloqué l'autre.
+          La conversation garde une ligne « appel » (heure, durée), chiffrée comme vos messages.
+          Pour un appel, notre serveur envoie aussi un avis d'appel entrant à chaque appareil d'un
+          membre qui accepte les appels dans cette conversation, même si l'application est fermée :
+          il ne contient aucun nom, seulement les identifiants techniques de la conversation, de
+          l'appel et de l'appelant, s'il s'agit d'un appel vidéo et l'heure de fin de sonnerie ;
+          votre téléphone affiche lui-même le nom de l'appelant qu'il connaît déjà (sur iPhone,
+          l'alerte envoyée est générique, « Appel entrant »). L'avis qui arrête la sonnerie ne
+          contient que l'identifiant de l'appel et la raison de l'arrêt.
         </dd>
       </div>
       <div>
@@ -960,7 +963,11 @@
     <div class="legal-table-wrap">
       <table class="legal-table">
         <thead>
-          <tr><th>Traitement</th><th>Finalité</th><th>Base légale</th></tr>
+          <tr>
+            <th>Traitement</th>
+            <th>Finalité</th>
+            <th>Base légale</th>
+          </tr>
         </thead>
         <tbody>
           <tr>
@@ -1095,11 +1102,11 @@
           <!-- Every push is a wake since 2026-12-24 (content-free push, section 12): the policy
                says so as a fixed sentence, no longer read from the estate (`push.mode`). -->
           {m.legal_privacy_push_wake_google()}
-          {m.legal_privacy_push_wake_apple()} Quand une personne que vous suivez, ou une association dont
-          le public vous comprend, lance un direct, la notification contient en clair son nom, des identifiants
-          techniques (le direct, l'association, l'image affichée) et le titre du direct s'il en a un,
-          sans autre texte ; un avis de coupure, de suspension ou de retrait du droit de diffuser est
-          une phrase fixe, sans nom.
+          {m.legal_privacy_push_wake_apple()} Quand une personne que vous suivez, ou une association
+          dont le public vous comprend, lance un direct, la notification contient en clair son nom,
+          des identifiants techniques (le direct, l'association, l'image affichée) et le titre du
+          direct s'il en a un, sans autre texte ; un avis de coupure, de suspension ou de retrait du
+          droit de diffuser est une phrase fixe, sans nom.
         </p>
       </li>
       <li>
@@ -1182,8 +1189,8 @@
           <strong>MiGallery</strong> (association MiTV) fournit les photos de profil et, si vous
           avez activé la notification « Nouvelles photos de toi », envoie à Canari deux nombres vous
           concernant (nouvelles photos, photos à confirmer), sans photo ni donnée de visage.
-          <strong>Le Cercle</strong> reçoit, pour un rechargement de votre solde au bar, l'identifiant
-          du compte, le montant et la référence du paiement.
+          <strong>Le Cercle</strong> reçoit, pour un rechargement de votre solde au bar,
+          l'identifiant du compte, le montant et la référence du paiement.
         </p>
       </li>
       <li>
@@ -1224,7 +1231,10 @@
     <div class="legal-table-wrap">
       <table class="legal-table">
         <thead>
-          <tr><th>Données</th><th>Durée</th></tr>
+          <tr>
+            <th>Données</th>
+            <th>Durée</th>
+          </tr>
         </thead>
         <tbody>
           <tr>
@@ -1254,9 +1264,7 @@
           </tr>
           <tr>
             <td>Images jointes aux questions d'un quiz CanaQuiz</td>
-            <td>
-              Jusqu'à la suppression du quiz ou de l'image, ou celle du compte de son auteur
-            </td>
+            <td>Jusqu'à la suppression du quiz ou de l'image, ou celle du compte de son auteur</td>
           </tr>
           <tr>
             <td>Journal de diagnostic envoyé à l'équipe</td>
@@ -1309,40 +1317,40 @@
           <tr>
             <td>Trace d'un message de salon supprimé (auteur, identifiant aléatoire)</td>
             <td>
-              {durationLabel(retention.days.channelTombstoneDays)} après la suppression du message ; avant,
-              avec le salon ou le compte de l'auteur
+              {durationLabel(retention.days.channelTombstoneDays)} après la suppression du message ;
+              avant, avec le salon ou le compte de l'auteur
             </td>
           </tr>
           <tr>
             <td>Fichiers envoyés dans une conversation (chiffrés)</td>
             <td>
-              {durationLabel(retention.days.idleFileDays)} sans consultation, chaque ouverture remettant
-              le délai à zéro. Supprimer un message ou quitter une conversation n'efface pas le fichier
-              aussitôt : il est effacé après ce délai sans consultation. Les fichiers envoyés avant octobre
-              2026, ou par une version de l'application antérieure, sont gardés tant qu'un passage de
-              classement n'a pas eu lieu ; ensuite, la même règle s'applique. CanaReels de conversation
-              :
-              {durationLabel(retention.days.chatReelDays)} après l'envoi. Un CanaReel (de conversation,
-              ou envoyé au fil et pas encore publié) supprimé à la fin de son délai laisse une trace sans
-              contenu qui nomme son auteur, pour lui dire de l'envoyer à nouveau, gardée
-              {durationLabel(retention.days.mediaTombstoneDays)} après la suppression (une trace déjà
-              enregistrée garde la durée en vigueur à sa suppression, même si cette durée est abaissée
-              ensuite) ; elle est effacée avec le compte. Quand un compte est supprimé, une empreinte
-              de son identifiant calculée avec une clé secrète (HMAC) est gardée un jour avec l'heure
-              de la suppression : c'est une donnée pseudonyme, qui sert à refuser un envoi de fichier
-              commencé avant la suppression et qui se terminerait après. Passé ce jour, il n'en reste
-              qu'une marque d'effacement sans l'heure, supprimée 7 jours plus tard.
+              {durationLabel(retention.days.idleFileDays)} sans consultation, chaque ouverture
+              remettant le délai à zéro. Supprimer un message ou quitter une conversation n'efface
+              pas le fichier aussitôt : il est effacé après ce délai sans consultation. Les fichiers
+              envoyés avant octobre 2026, ou par une version de l'application antérieure, sont
+              gardés tant qu'un passage de classement n'a pas eu lieu ; ensuite, la même règle
+              s'applique. CanaReels de conversation :
+              {durationLabel(retention.days.chatReelDays)} après l'envoi. Un CanaReel (de
+              conversation, ou envoyé au fil et pas encore publié) supprimé à la fin de son délai
+              laisse une trace sans contenu qui nomme son auteur, pour lui dire de l'envoyer à
+              nouveau, gardée {durationLabel(retention.days.mediaTombstoneDays)} après la
+              suppression (une trace déjà enregistrée garde la durée en vigueur à sa suppression,
+              même si cette durée est abaissée ensuite) ; elle est effacée avec le compte. Quand un
+              compte est supprimé, une empreinte de son identifiant calculée avec une clé secrète
+              (HMAC) est gardée un jour avec l'heure de la suppression : c'est une donnée
+              pseudonyme, qui sert à refuser un envoi de fichier commencé avant la suppression et
+              qui se terminerait après. Passé ce jour, il n'en reste qu'une marque d'effacement sans
+              l'heure, supprimée 7 jours plus tard.
             </td>
           </tr>
           <tr>
             <td>Publications, commentaires, médias des publications</td>
             <td>
               Les textes et commentaires : jusqu'à leur suppression ou celle du compte. Les médias
-              d'une publication supprimée sont libérés à sa suppression, puis effacés après {durationLabel(
-                retention.days.idleFileDays
-              )}
-              sans consultation. Cette libération est faite au mieux : si elle échoue, le fichier est
-              gardé plus longtemps. CanaReels du fil :
+              d'une publication supprimée sont libérés à sa suppression, puis effacés après
+              {durationLabel(retention.days.idleFileDays)}
+              sans consultation. Cette libération est faite au mieux : si elle échoue, le fichier
+              est gardé plus longtemps. CanaReels du fil :
               {durationLabel(retention.days.reelDays)} après leur publication
             </td>
           </tr>
@@ -1352,10 +1360,11 @@
               plus, son image d'aperçu, son titre, ses commentaires et réactions
             </td>
             <td>
-              {durationLabel(retention.days.liveReplayDays)} après la fin du direct, puis supprimée avec
-              sa vidéo (environ une heure plus tard) ; avant, à sa suppression par vous, par l'association
-              ou par la modération, à une coupure du direct, ou quand l'ensemble des rediffusions dépasse
-              20 Go (la plus ancienne d'abord). Sa vidéo n'est jamais dans les sauvegardes
+              {durationLabel(retention.days.liveReplayDays)} après la fin du direct, puis supprimée
+              avec sa vidéo (environ une heure plus tard) ; avant, à sa suppression par vous, par
+              l'association ou par la modération, à une coupure du direct, ou quand l'ensemble des
+              rediffusions dépasse 20 Go (la plus ancienne d'abord). Sa vidéo n'est jamais dans les
+              sauvegardes
             </td>
           </tr>
           <tr>
@@ -1411,8 +1420,8 @@
           <tr>
             <td>Coupure d'un direct par la modération</td>
             <td>
-              {durationLabel(retention.days.liveCutDays)} ; elle compte dans les sanctions des conditions
-              d'utilisation pendant 90 jours
+              {durationLabel(retention.days.liveCutDays)} ; elle compte dans les sanctions des
+              conditions d'utilisation pendant 90 jours
             </td>
           </tr>
           <tr>
@@ -1535,8 +1544,8 @@
           <tr>
             <td>Ouvertures à vous signaler (« Me prévenir », associations suivies)</td>
             <td>
-              {durationLabel(retention.days.openingReminderDays)} après l'ouverture, ou dès que vous appuyez
-              sur « Ne plus me prévenir », ou à la suppression de votre compte
+              {durationLabel(retention.days.openingReminderDays)} après l'ouverture, ou dès que vous
+              appuyez sur « Ne plus me prévenir », ou à la suppression de votre compte
             </td>
           </tr>
           <tr>
@@ -1641,7 +1650,11 @@
     <div class="legal-table-wrap">
       <table class="legal-table">
         <thead>
-          <tr><th>Élément</th><th>Rôle</th><th>Durée</th></tr>
+          <tr>
+            <th>Élément</th>
+            <th>Rôle</th>
+            <th>Durée</th>
+          </tr>
         </thead>
         <tbody>
           <tr>
@@ -1811,11 +1824,8 @@
           Apple qu'avec un numéro d'enveloppe. Il en va de même du son des appels audio, chiffré
           entre les deux appareils. Les directs, eux, ne sont pas chiffrés de bout en bout (section
           2), pas plus que les publications, les réponses aux formulaires, les documents des
-          associations ou, pour l'instant, les noms des communautés. La page <a
-            href="/legal/ce-que-voit-le-serveur"
-          >
-            Ce que voit le serveur
-          </a>
+          associations ou, pour l'instant, les noms des communautés. La page
+          <a href="/legal/ce-que-voit-le-serveur">Ce que voit le serveur</a>
           dit, en mots simples, ce qui est chiffré de bout en bout et ce qui ne l'est pas.
         </dd>
       </div>
@@ -1845,12 +1855,11 @@
     <h2>9. Âge minimum et mineurs</h2>
     <p>
       Canari est réservé aux membres de la communauté de l'École des Mines de Saint-Étienne qui
-      disposent d'un compte MiConnect. <strong>
-        Il n'est pas destiné aux personnes de moins de 15 ans
-      </strong>
-      : cet âge minimum est fixé par référence à l'article 45 de la loi Informatique et Libertés. Un élève
-      mineur de 15 ans ou plus peut utiliser Canari et exercer lui-même ses droits (section 10). Si vous
-      pensez qu'une personne de moins de 15 ans utilise Canari, écrivez à
+      disposent d'un compte MiConnect.
+      <strong>Il n'est pas destiné aux personnes de moins de 15 ans</strong>
+      : cet âge minimum est fixé par référence à l'article 45 de la loi Informatique et Libertés. Un
+      élève mineur de 15 ans ou plus peut utiliser Canari et exercer lui-même ses droits (section
+      10). Si vous pensez qu'une personne de moins de 15 ans utilise Canari, écrivez à
       <a href="mailto:bureau@rootz-emse.fr">bureau@rootz-emse.fr</a> : son compte sera supprimé.
     </p>
   </section>
@@ -1860,7 +1869,32 @@
     <h2>10. Vos droits et comment les exercer</h2>
     <p>Conformément au RGPD, vous disposez des droits suivants :</p>
     <dl class="legal-terms">
-      {#each [['Accès et copie', 'Obtenir la confirmation que nous traitons vos données et une copie de celles-ci.'], ['Portabilité', 'Recevoir les données que vous nous avez fournies dans un format structuré et lisible par machine (JSON).'], ['Rectification', "Corriger une donnée inexacte. Le nom, le prénom et le profil venant de MiConnect se corrigent dans MiConnect ou par une demande de correction dans l'application."], ['Effacement', 'Supprimer votre compte vous-même ou nous le demander (voir ci-dessous).'], ['Limitation', 'Demander le gel temporaire du traitement de vos données.'], ['Opposition', "Vous opposer à un traitement fondé sur l'intérêt légitime, par exemple à la conservation de votre ligne dans les cotisations des anciennes bases."], ['Directives après le décès', "Définir des directives sur la conservation, l'effacement et la communication de vos données après votre décès (article 85 de la loi Informatique et Libertés)."]] as [droit, desc], i (i)}
+      {#each
+        [
+          [
+            'Accès et copie',
+            'Obtenir la confirmation que nous traitons vos données et une copie de celles-ci.',
+          ],
+          [
+            'Portabilité',
+            'Recevoir les données que vous nous avez fournies dans un format structuré et lisible par machine (JSON).',
+          ],
+          [
+            'Rectification',
+            "Corriger une donnée inexacte. Le nom, le prénom et le profil venant de MiConnect se corrigent dans MiConnect ou par une demande de correction dans l'application.",
+          ],
+          ['Effacement', 'Supprimer votre compte vous-même ou nous le demander (voir ci-dessous).'],
+          ['Limitation', 'Demander le gel temporaire du traitement de vos données.'],
+          [
+            'Opposition',
+            "Vous opposer à un traitement fondé sur l'intérêt légitime, par exemple à la conservation de votre ligne dans les cotisations des anciennes bases.",
+          ],
+          [
+            'Directives après le décès',
+            "Définir des directives sur la conservation, l'effacement et la communication de vos données après votre décès (article 85 de la loi Informatique et Libertés).",
+          ],
+        ] as [droit, desc], i (i)
+      }
         <div>
           <dt>{droit}</dt>
           <dd>{desc}</dd>
@@ -1895,8 +1929,8 @@
         utilise plus, sauf les documents d'une association, qui lui appartiennent et restent. Les
         fichiers envoyés dans des conversations et les médias de vos publications ne sont pas
         effacés à l'instant même : ils le sont après {durationLabel(retention.days.idleFileDays)}
-        sans consultation, et personne ne peut plus les déchiffrer sans vous. Sur l'appareil, la copie
-        des fichiers déjà ouverts (voir section 7) est vidée à la suppression du compte.
+        sans consultation, et personne ne peut plus les déchiffrer sans vous. Sur l'appareil, la
+        copie des fichiers déjà ouverts (voir section 7) est vidée à la suppression du compte.
       </p>
       <p class="legal-fineprint">
         Les données supprimées subsistent dans les sauvegardes pendant la durée indiquée en section
@@ -1907,21 +1941,26 @@
     <div class="legal-block">
       <p class="legal-block-title">Exercer un autre droit</p>
       <p>
-        Écrivez à <a href="mailto:bureau@rootz-emse.fr">bureau@rootz-emse.fr</a>
-        en indiquant le droit exercé et votre identifiant de connexion, de préférence depuis votre adresse
-        e-mail de l'École. Nous pouvons vous demander de confirmer la demande depuis votre compte avant
-        d'y répondre. Nous répondons <strong>dans un délai de 30 jours</strong> ; si la demande est complexe,
-        ce délai peut être prolongé de deux mois, et nous vous en informons dans les 30 jours. La copie
-        de vos données vous est envoyée par e-mail au format JSON. Le contenu de vos messages chiffrés
-        n'est lisible que sur vos appareils : sa sauvegarde se fait depuis l'application (Paramètres >
-        Sauvegarde).
+        Écrivez à <a href="mailto:bureau@rootz-emse.fr">bureau@rootz-emse.fr</a> en indiquant le
+        droit exercé et votre identifiant de connexion, de préférence depuis votre adresse e-mail de
+        l'École. Nous pouvons vous demander de confirmer la demande depuis votre compte avant d'y
+        répondre. Nous répondons <strong>dans un délai de 30 jours</strong> ; si la demande est
+        complexe, ce délai peut être prolongé de deux mois, et nous vous en informons dans les 30
+        jours. La copie de vos données vous est envoyée par e-mail au format JSON. Le contenu de vos
+        messages chiffrés n'est lisible que sur vos appareils : sa sauvegarde se fait depuis
+        l'application (Paramètres > Sauvegarde).
       </p>
     </div>
 
     <p>
       Si vous estimez que vos droits ne sont pas respectés, vous pouvez introduire une réclamation
-      auprès de la <strong>CNIL</strong>
-      (<a href="https://www.cnil.fr" target="_blank" rel="noopener">www.cnil.fr</a>).
+      auprès de la <strong>CNIL</strong> (<a
+        href="https://www.cnil.fr"
+        target="_blank"
+        rel="noopener"
+      >
+        www.cnil.fr
+      </a>).
     </p>
   </section>
 

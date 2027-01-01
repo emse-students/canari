@@ -1,7 +1,8 @@
-## P2 - Reading owed - the salon push named from the sealed copy on the iPhone (the Android half passed)
+## P2 - Reading owed - iPhone: a salon notification shows the channel name built on the phone (Android passed)
 
 target: 1.12.6
-deferred: 2026-12-29 hardware-absent: the bench iPhone is not detected over USB, so the iOS half cannot be read; the Android half passed.
+
+_2027-01-01 (owner): the bench iPhone is plugged back in on 2027-01-02; this reading is taken that day on the current 1.12.6 pre-release ([decision](../decisions/2027-01-01/the-owner-answers-of-2027-01-01.md))._
 
 reading-bucket: E
 reading-when: next-alpha

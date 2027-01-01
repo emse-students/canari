@@ -1,8 +1,8 @@
-## P2 - iOS native: share sheet and suggestions, system theme, glass pill, factory wipe and traces
+## P2 - iPhone share sheet, theme and look: fixes built, waiting to be read on the iPhone
 
 target: 1.12.6
 
-_Consolidated by chantier (owner decision, 14 December 2026): each section below is a former entry of this area, its substance unchanged. Readings that carry the `Reading owed - ` title stay separate entries._
+_In flight (2027-01-01): #5595 builds the share-suggestion pictures and the live system theme, and folds the sender-in-the-person-row reading into the share-sheet reading entry; those two sections leave here when it merges._
 
 ### P2 - the iOS share sheet still offers the previous account's sender as a person after a sign-out (2026-11-24)
 
@@ -23,13 +23,6 @@ sign-out (the procedure is in the pull request body). If a person still shows wi
 by this build, the system cache outlives the opt-out and the entry needs another answer.
 ### P3 - the iOS share suggestions carry no photo (2026-11-20)
 
-
-_2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and the P1 entries only (owner, 2026-12-10)._
-
-_2026-12-09: moved to 1.10.1 (was 1.10.0; 1.10.0 holds in-flight work only)._
-
-_2026-12-05: moved to 1.10.0 when 1.9.0 was cut to a weekly size (owner, 2026-12-05)._
-
 The Android shortcuts now carry each conversation's picture ([sharing](../frontend/sharing.md)). The
 iOS donation (`ShareSuggestions.swift`, one `INSendMessageIntent` per conversation with a
 `speakableGroupName`) carries no `INImage`, so Siri's and the share sheet's suggestions show a
@@ -42,13 +35,6 @@ the image for a group-name intent at all.
 **2026-11-23, `1.8.0-alpha.3` ([iPhone 12 sitting](../device-verification.md)): the measure is taken.** In the share sheet of Photos the Canari suggestions (a DM, a group, a salon channel, a community channel) are EMPTY grey circles with the Canari badge: no photo for the person who has one, no glyph, as the entry says. The donation is published at every launch (`[ShareSuggestions] publish: 5 of 5 donated`), so what is missing is the `INImage`, nothing else.
 
 ### P3 - iOS: the system theme does not follow a live switch of the phone's theme (2026-10-19)
-
-
-_2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and the P1 entries only (owner, 2026-12-10)._
-
-_2026-12-09: moved to 1.10.1 (was 1.10.0; 1.10.0 holds in-flight work only)._
-
-_2026-12-05: moved to 1.10.0 when 1.9.0 was cut to a weekly size (owner, 2026-12-05)._
 
 **Re-read 2026-11-11: unchanged** (no trait observer in the iOS sources).
 The window override pins `prefers-color-scheme` to the page's own command, so in the `system` preference the iOS app reads the phone at start only (true since 2026-09-30; made explicit by the camera fix). Following it live needs native to post the screen's trait style to the page. [android-ios-parity](../frontend/android-ios-parity.md#the-system-theme-on-ios-is-read-at-start-only)

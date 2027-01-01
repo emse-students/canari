@@ -81,9 +81,11 @@
                       />
                     {/if}
                   </span>
-                  {#if e.room}<span class="text-text-muted block truncate text-xs">
+                  {#if e.room}
+                    <span class="text-text-muted block truncate text-xs">
                       {e.room}
-                    </span>{/if}
+                    </span>
+                  {/if}
                 </span>
               </Button>
             </li>

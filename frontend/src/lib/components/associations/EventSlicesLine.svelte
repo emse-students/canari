@@ -18,7 +18,7 @@
       <span>{m.asso_calendar_slice_validated()}{grouped.validated.map(nameOf).join(', ')}</span>
     {/if}
     {#if grouped.pending.length > 0}
-      <span> - {m.asso_calendar_slice_pending()}{grouped.pending.map(nameOf).join(', ')}</span>
+      <span>- {m.asso_calendar_slice_pending()}{grouped.pending.map(nameOf).join(', ')}</span>
     {/if}
     {#each grouped.rejected as s (s.governorId ?? 'platform')}
       <span>

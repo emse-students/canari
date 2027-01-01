@@ -1,4 +1,4 @@
-## P2 - sealed community state: the nicknames, as their own step after the names
+## P2 - Hide nicknames from the server, after the names (the last steps)
 
 target: 1.12.6
 

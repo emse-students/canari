@@ -598,7 +598,8 @@
           style:outline-offset="{4 / visualScale}px"
           style:border-radius="16px"
           onpointerdown={(e) =>
-            beginMove(e, 'bubble', bubble.assoId, bubble.x, bubble.y, bubble.scale, CARD_WIDTH)}
+            beginMove(e, 'bubble', bubble.assoId, bubble.x, bubble.y, bubble.scale, CARD_WIDTH)
+          }
         >
           <!-- The box the overlap warning measured, drawn where it was measured: the unit's INK,
                not its cell, since two cells cross long before anything a reader sees does. -->
@@ -662,7 +663,10 @@
                president at its bottom. Drawn AFTER the blob so they sit IN FRONT, placed by the one
                function the publisher and the overlap warning also read, and all at ONE name size
                (D13) grown as far as the crown allows (D12). -->
-          {#each placeUnitCards(shown, fitUnitNameSize(shown, bubble.scale)) as placed (placed.member.userId)}
+          {#each
+            placeUnitCards(shown, fitUnitNameSize(shown, bubble.scale)) as placed (placed.member
+              .userId)
+          }
             <div style:position="absolute" style:left="{placed.x}px" style:top="{placed.y}px">
               {@render memberCard(placed.member, placed.card, color)}
             </div>
@@ -707,7 +711,7 @@
               <div
                 role="presentation"
                 style="position:absolute;{corner.pos}width:14px;height:14px;border-radius:50%;background:var(--accent);border:2px solid #ffffff;box-shadow:0 1px 3px rgba(0,0,0,0.3);cursor:{corner.cursor};transform:scale({1 /
-                  visualScale});"
+                visualScale});"
                 onpointerdown={(e) =>
                   beginResize(
                     e,
@@ -717,7 +721,8 @@
                     bubble.y,
                     bubble.scale,
                     CARD_WIDTH
-                  )}
+                  )
+                }
               ></div>
             {/each}
           {/if}
@@ -747,7 +752,8 @@
           style:outline-offset="{4 / visualScale}px"
           style:border-radius="6px"
           onpointerdown={(e) =>
-            beginMove(e, 'decoration', deco.id, deco.x, deco.y, deco.scale, TEXT_BASE_WIDTH)}
+            beginMove(e, 'decoration', deco.id, deco.x, deco.y, deco.scale, TEXT_BASE_WIDTH)
+          }
         >
           <div
             data-pdf-text={deco.content ? 'true' : null}
@@ -760,12 +766,13 @@
             style:overflow-wrap="break-word"
             style:color={deco.color}
           >
-            {#if deco.content}<EmojiText
-                text={deco.content}
-                emojiStyle="canari"
-              />{:else if editable}<span style:opacity="0.45">
+            {#if deco.content}
+              <EmojiText text={deco.content} emojiStyle="canari" />
+            {:else if editable}
+              <span style:opacity="0.45">
                 {m.carte_text_placeholder()}
-              </span>{/if}
+              </span>
+            {/if}
           </div>
 
           {#if dsel}
@@ -774,17 +781,10 @@
               <div
                 role="presentation"
                 style="position:absolute;{corner.pos}width:14px;height:14px;border-radius:50%;background:var(--accent);border:2px solid #ffffff;box-shadow:0 1px 3px rgba(0,0,0,0.3);cursor:{corner.cursor};transform:scale({1 /
-                  visualScale});"
+                visualScale});"
                 onpointerdown={(e) =>
-                  beginResize(
-                    e,
-                    'decoration',
-                    deco.id,
-                    deco.x,
-                    deco.y,
-                    deco.scale,
-                    TEXT_BASE_WIDTH
-                  )}
+                  beginResize(e, 'decoration', deco.id, deco.x, deco.y, deco.scale, TEXT_BASE_WIDTH)
+                }
               ></div>
             {/each}
           {/if}

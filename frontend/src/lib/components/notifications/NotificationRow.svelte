@@ -646,7 +646,11 @@
         <TriangleAlert size={glyph} strokeWidth={2.75} />
       {:else if notif.type === 'form_paid_over_capacity_refund'}
         <Undo2 size={glyph} strokeWidth={2.75} />
-      {:else if notif.type === 'form_cash_expiring' || notif.type === 'form_cash_pending' || notif.type === 'form_balance_due'}
+      {:else if
+        notif.type === 'form_cash_expiring' ||
+        notif.type === 'form_cash_pending' ||
+        notif.type === 'form_balance_due'
+      }
         <Banknote size={glyph} strokeWidth={2.75} />
       {:else if notif.type === 'form_stale_open'}
         <Hourglass size={glyph} strokeWidth={2.75} />
@@ -660,11 +664,17 @@
         {/if}
       {:else if notif.type === 'lydia_payments_active' || notif.type === 'delegation_resumed'}
         <CircleCheck size={glyph} strokeWidth={2.75} />
-      {:else if notif.type === 'lydia_payments_paused' || notif.type === 'delegation_revoked' || notif.type === 'delegation_receiver_not_ready'}
+      {:else if
+        notif.type === 'lydia_payments_paused' ||
+        notif.type === 'delegation_revoked' ||
+        notif.type === 'delegation_receiver_not_ready'
+      }
         <CirclePause size={glyph} strokeWidth={2.75} />
       {:else if notif.type === 'delegation_requested'}
         <HandCoins size={glyph} strokeWidth={2.75} />
-      {:else if notif.type === 'lydia_cashier_added' || notif.type === 'lydia_responsable_handed_over'}
+      {:else if
+        notif.type === 'lydia_cashier_added' || notif.type === 'lydia_responsable_handed_over'
+      }
         <Store size={glyph} strokeWidth={2.75} />
       {:else if notif.type === 'lydia_refund_issued'}
         <Undo2 size={glyph} strokeWidth={2.75} />
@@ -676,7 +686,11 @@
         <CalendarX size={glyph} strokeWidth={2.75} />
       {:else if notif.type === 'event_updated'}
         <CalendarCog size={glyph} strokeWidth={2.75} />
-      {:else if notif.type === 'event_pending' || notif.type === 'event_pending_coorganiser' || notif.type === 'event_pending_spaces'}
+      {:else if
+        notif.type === 'event_pending' ||
+        notif.type === 'event_pending_coorganiser' ||
+        notif.type === 'event_pending_spaces'
+      }
         <CalendarClock size={glyph} strokeWidth={2.75} />
       {:else if notif.type === 'profile_correction_applied' || notif.type === 'alumni_merge_done'}
         <UserCheck size={glyph} strokeWidth={2.75} />
@@ -761,7 +775,17 @@
           <EmojiText text={actorNames[0] || m.notif_actor_unknown()} />
         </span>
       {/if}
-      {#if isUnknownNotif || isLiveModerationNotif || isBookingReminder || isEventReminder || isLydiaPaymentsNotif || isLydiaRefundNotif || isCampusTrend || isAdminQueueNotif || notif.type === 'event_pending_spaces'}
+      {#if
+        isUnknownNotif ||
+        isLiveModerationNotif ||
+        isBookingReminder ||
+        isEventReminder ||
+        isLydiaPaymentsNotif ||
+        isLydiaRefundNotif ||
+        isCampusTrend ||
+        isAdminQueueNotif ||
+        notif.type === 'event_pending_spaces'
+      }
         <!-- Neutral and unlinked: nothing more to say about a type this build cannot read. -->
       {:else if otherActorCount === 1}
         {m.notif_grouped_one_other()}
@@ -836,9 +860,9 @@
           : m.notif_association_request_refused_text()}
         <span class="italic">
           <EmojiText text={bodyText} />
-        </span>{#if typeof notif.meta?.reason === 'string' && notif.meta.reason}&#32;- <EmojiText
-            text={notif.meta.reason}
-          />{/if}
+        </span>{#if typeof notif.meta?.reason === 'string' && notif.meta.reason}
+          &#32;- <EmojiText text={notif.meta.reason} />
+        {/if}
       {:else if isLydiaPaymentsNotif || isLydiaRefundNotif || isAdminQueueNotif}
         <!-- The whole sentence is the first span above; nothing follows it. -->
       {:else if isLiveModerationNotif}
@@ -869,16 +893,18 @@
                           : notif.type === 'event_coorganiser_accepted'
                             ? m.notif_event_coorganiser_accepted_text()
                             : m.notif_event_deleted_text()}
-        <span class="italic"><EmojiText text={eventTitle} /></span>{#if eventReason}&#32;- <EmojiText
-            text={eventReason}
-          />{/if}
+        <span class="italic"><EmojiText text={eventTitle} /></span>{#if eventReason}
+          &#32;- <EmojiText text={eventReason} />
+        {/if}
       {:else if isProfileNotif}
         {notif.type === 'alumni_merge_done'
           ? m.notif_alumni_merge_done_text()
           : notif.type === 'profile_correction_applied'
             ? m.notif_profile_correction_applied_text()
             : m.notif_profile_correction_refused_text()}
-        {#if bodyText}<span class="italic"><EmojiText text={bodyText} /></span>{/if}
+        {#if bodyText}
+          <span class="italic"><EmojiText text={bodyText} /></span>
+        {/if}
       {:else if isPostNotif}
         {m.notif_post_text()}
         <span class="italic"><EmojiText text={bodyText} /></span>
@@ -894,7 +920,7 @@
         <!-- Engagement WP-10: nobody acted; "Suggestion :" is drawn above, here the post's opening. -->
         <span class="italic"><EmojiText text={trendOpening} /></span>
         {#if trendLikedBy}
-          <span data-notif-trend-liked-by> - <EmojiText text={trendLikedBy} /></span>
+          <span data-notif-trend-liked-by>- <EmojiText text={trendLikedBy} /></span>
         {/if}
       {:else if isRepostNotif}
         {notif.type === 'repost_proposed'
@@ -913,13 +939,19 @@
         {#if bookingNotice}
           <!-- The space, then the slot on the space's clock in the reader's locale; the organiser's
                word (`meta.word`, plain text) on its own line. -->
-          {#if bookingNotice.place}<span class="italic">
+          {#if bookingNotice.place}
+            <span class="italic">
               <EmojiText text={bookingNotice.place} />
-            </span>{#if bookingSlot}&#32;&#183;&#32;{/if}{/if}{bookingSlot ?? ''}
-          {#if bookingNotice.word}<span class="mt-0.5 block whitespace-pre-line italic">
+            </span>{#if bookingSlot}&#32;&#183;&#32;{/if}
+          {/if}{bookingSlot ?? ''}
+          {#if bookingNotice.word}
+            <span class="mt-0.5 block whitespace-pre-line italic">
               <EmojiText text={m.notif_booking_word_quoted({ word: bookingNotice.word })} />
-            </span>{/if}
-        {:else if bodyText}<span class="italic"><EmojiText text={bodyText} /></span>{/if}
+            </span>
+          {/if}
+        {:else if bodyText}
+          <span class="italic"><EmojiText text={bodyText} /></span>
+        {/if}
       {:else if isFollowNotif}
         {notif.type === 'follow_request'
           ? m.notif_follow_request_text()
@@ -932,7 +964,9 @@
         <span class="italic"><EmojiText text={bodyText} /></span>
       {:else if isOpeningNotif}
         {OPENING_TEXT[notif.type]()}
-        {#if bodyText}<span class="italic"><EmojiText text={bodyText} /></span>{/if}
+        {#if bodyText}
+          <span class="italic"><EmojiText text={bodyText} /></span>
+        {/if}
       {:else if !isUnknownNotif && !isEventReminder}
         {m.notif_comment_text()}
         <span class="italic"><EmojiText text={bodyText} /></span>

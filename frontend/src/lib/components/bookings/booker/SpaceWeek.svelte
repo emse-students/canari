@@ -372,9 +372,11 @@
      unbreakable text of its items (a `truncate` line counts at its full length), which pushed the
      whole week and the aside past a phone's right edge (owner, 2026-11-08). -->
 <div
-  class={mode === 'book'
-    ? 'grid grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-[minmax(0,1fr)_17rem] lg:items-start'
-    : ''}
+  class={
+    mode === 'book'
+      ? 'grid grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-[minmax(0,1fr)_17rem] lg:items-start'
+      : ''
+  }
   data-week-layout
 >
   <div class="min-w-0 space-y-4">
@@ -422,9 +424,9 @@
         class="transition-opacity {weekHeld ? '' : 'opacity-50'}"
         inert={!weekHeld}
         data-week-grid
-        use:guideAnchorWhen={mode === 'book' && loaded && weekDrawn && !narrow
-          ? 'bookings.week'
-          : undefined}
+        use:guideAnchorWhen={
+          mode === 'book' && loaded && weekDrawn && !narrow ? 'bookings.week' : undefined
+        }
       >
         {#if !weekDrawn}
           <EmptyState layout="inline" titleLevel="p" title={m.bookings_week_empty()} />
@@ -502,9 +504,12 @@
       onStartRefused={(startMs) => {
         lastRefusedStart = Math.max(lastRefusedStart ?? startMs, startMs);
       }}
-      onBlockInstead={s.blockRun.length
-        ? () => (sheet = { kind: 'block', resource: s.resource, run: s.blockRun, initialCount: 1 })
-        : undefined}
+      onBlockInstead={
+        s.blockRun.length
+          ? () =>
+              (sheet = { kind: 'block', resource: s.resource, run: s.blockRun, initialCount: 1 })
+          : undefined
+      }
       onClose={closeSheet}
     />
   {:else if sheet.kind === 'edit'}

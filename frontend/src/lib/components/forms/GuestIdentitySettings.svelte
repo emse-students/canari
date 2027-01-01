@@ -58,9 +58,9 @@
     label={m.form_respondent_settings_label()}
     {options}
     bind:selected={() => choices, (next) => (choices = coherentChoices(choices, next))}
-    hint={anonymous
-      ? m.form_respondent_settings_hint_anonymous()
-      : m.form_respondent_settings_hint()}
+    hint={
+      anonymous ? m.form_respondent_settings_hint_anonymous() : m.form_respondent_settings_hint()
+    }
   />
   {#if anonymous && choices.includes('cursusFromAccount')}
     <p class={CONTROL_HINT_CLASS} data-testid="cursus-from-account-note">

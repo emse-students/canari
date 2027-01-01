@@ -140,9 +140,9 @@
 
 <PageContainer width="reading">
   <PageHeader
-    title={data
-      ? m.minesweeper_profile_title({ name: data.displayName })
-      : m.minesweeper_profile_open()}
+    title={
+      data ? m.minesweeper_profile_title({ name: data.displayName }) : m.minesweeper_profile_open()
+    }
     backHref={resolve('/games')}
     backLabel={m.common_back()}
   />

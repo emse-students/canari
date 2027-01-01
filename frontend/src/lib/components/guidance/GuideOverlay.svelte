@@ -461,7 +461,7 @@
       onkeydown={onKeydown}
       class="guide-bubble bg-cn-popover border-cn-border pointer-events-auto absolute w-[min(20rem,calc(100vw-2rem))] rounded-2xl border p-4 shadow-xl outline-none"
       style="transform: translate({bubblePos?.left ?? 0}px, {bubblePos?.top ??
-        0}px); visibility: {bubblePos ? 'visible' : 'hidden'};"
+      0}px); visibility: {bubblePos ? 'visible' : 'hidden'};"
       data-tracking={tracking || undefined}
       data-guide-bubble
       data-side={bubblePos?.side}
