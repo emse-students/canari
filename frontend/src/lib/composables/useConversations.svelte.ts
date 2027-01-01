@@ -816,6 +816,12 @@ export function useConversations() {
     }
     ctx.log(`[HISTORY] ${id.slice(0, 8)}... opened at localReady - the stored page only`);
     try {
+      // A SALON'S STORED PAGE IS A COPY THE SERVER PAGE MAY WITHDRAW FROM: it goes through the draw
+      // that records its rows as unconfirmed, never through the DM read, whose rows are kept.
+      if (isChannelConversationId(contactName)) {
+        await drawStoredSalonPage(contactName, ctx, () => !salonLoadsInFlight.has(contactName));
+        return;
+      }
       await renderStoredPage(contactName, id, ctx);
     } catch (e) {
       ctx.log(`[HISTORY] stored page of ${id.slice(0, 8)}... failed at localReady: ${String(e)}`);
@@ -1039,8 +1045,8 @@ export function useConversations() {
    */
   async function drawStoredSalonPage(
     channelConversationId: string,
-    ctx: ConversationContext,
-    generation: number
+    ctx: Pick<ConversationContext, 'storage' | 'deviceKeyB64' | 'userId' | 'log'>,
+    stillWanted: () => boolean
   ): Promise<void> {
     if (!ctx.storage) return;
     const salonTag = channelConversationId.slice(0, 16);
@@ -1060,8 +1066,8 @@ export function useConversations() {
     // An empty stored page is every first open of a salon: nothing to draw is no event, and the
     // server page that follows is what draws (and logs) the salon.
     if (stored.length === 0) return;
-    if (!salonLoadGenerations.isLatest(channelConversationId, generation)) {
-      Log.d('CHANNEL', `${salonTag} stored page not drawn - a newer load started meanwhile`);
+    if (!stillWanted()) {
+      Log.d('CHANNEL', `${salonTag} stored page not drawn - superseded during the read`);
       return;
     }
     const current = conversations.get(channelConversationId);
@@ -1254,7 +1260,9 @@ export function useConversations() {
         (error: unknown) => ({ ok: false as const, error })
       );
       // THE STORED PAGE IS DRAWN WHILE THE SERVER PAGE IS ON THE WIRE (F4): the request has left.
-      await drawStoredSalonPage(channelConversationId, ctx, generation);
+      await drawStoredSalonPage(channelConversationId, ctx, () =>
+        salonLoadGenerations.isLatest(channelConversationId, generation)
+      );
       const settledPage = await pageRequest;
       if (!settledPage.ok) throw settledPage.error;
       const [rows, rawMarks] = settledPage.answer;
@@ -2184,9 +2192,15 @@ export function useConversations() {
      * (`fcmCache.ts`); the login's later merge is idempotent by message id.
      */
     takePushCache?: () => Promise<FcmCacheInjection | null>;
+    /** Gives a salon its row from the device's community list; `true` when it drew it. */
+    drawSalonRow?: (salonId: string) => boolean;
   }): Promise<void> {
     const targetId = notifNav.pending;
     if (!targetId) return;
+    if (isChannelConversationId(targetId)) {
+      await previewSalonTarget(input, targetId);
+      return;
+    }
     if (conversations.has(targetId)) return;
     const readStart = performance.now();
     const preview = await readLandingPreview({
@@ -2230,6 +2244,54 @@ export function useConversations() {
         'the session is up'
     );
     await drawPushedMessages(input, targetId);
+  }
+
+  /**
+   * The salon half of {@link previewLandingTarget}: the row from the device's community list, then
+   * the copy of its last page (F4). Reads only - no request, no write, no key: a salon's rows are
+   * sealed under the device key like a DM's.
+   *
+   * The rows drawn are recorded as unconfirmed by {@link drawStoredSalonPage}, so the server page
+   * the session asks for later withdraws any of them it no longer names. Nothing is drawn once the
+   * session is up (its own load draws the copy) or while a load of this salon is in flight.
+   */
+  async function previewSalonTarget(
+    input: {
+      storage: IStorage;
+      deviceKeyB64: string;
+      userId: string;
+      isSessionUp: () => boolean;
+      isCurrent?: () => boolean;
+      log: (msg: string) => void;
+      storeOpenMs?: number;
+      drawSalonRow?: (salonId: string) => boolean;
+    },
+    targetId: string
+  ): Promise<void> {
+    const tag = targetId.slice(0, 16);
+    const wanted = () =>
+      !input.isSessionUp() &&
+      notifNav.pending === targetId &&
+      (input.isCurrent?.() ?? true) &&
+      !salonLoadsInFlight.has(targetId);
+    if (!wanted()) {
+      input.log(`[LANDING_PREVIEW] ${tag} salon copy not drawn - the session owns the salon`);
+      return;
+    }
+    if (!conversations.has(targetId) && input.drawSalonRow?.(targetId)) {
+      adoptRailPreview(targetId, input.log);
+    }
+    if (!conversations.has(targetId)) {
+      input.log(`[LANDING_PREVIEW] nothing drawn for ${tag} (salon not in the community list)`);
+      return;
+    }
+    const readStart = performance.now();
+    await drawStoredSalonPage(targetId, input, wanted);
+    input.log(
+      `[LANDING_PREVIEW] [TAP #${notifNav.landing}] ${tag} salon copy read before the session ` +
+        `(${conversations.get(targetId)?.messages.length ?? 0} row(s) on the row; store open ` +
+        `${input.storeOpenMs ?? '?'} ms, read ${Math.round(performance.now() - readStart)} ms)`
+    );
   }
 
   /**
@@ -2391,6 +2453,8 @@ export function useConversations() {
     landingPreviewKey = null;
     landingPreviewOwner = null;
     heldLandingRow = null;
+    // A removed salon row takes its unconfirmed draws with it: they named rows no longer held.
+    salonRowsDrawnUnconfirmed.delete(key);
     const row = conversations.get(key);
     for (const m of row?.messages ?? []) messageReactions.delete(key, m.id);
     conversations.delete(key);
