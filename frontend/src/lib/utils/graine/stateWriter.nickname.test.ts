@@ -491,6 +491,41 @@ describe('a wanted nickname is kept until a record or an intent carries it (N4 p
     expect(wantedNicknamesOf('carol')).toEqual([]);
   });
 
+  it('a same-revision save landing while an open fails is not dropped with the bad entry', async () => {
+    const key = ACCOUNT_KEY.stateWantedNicknames('carol');
+    const entry = async (text: string) => {
+      const sealed = await sealBytes(new TextEncoder().encode(text), DEVICE_KEY);
+      const held = {
+        plainRev: 3,
+        iv: toBase64(sealed.iv),
+        cipherText: toBase64(sealed.cipherText),
+      };
+      return JSON.stringify({ [WS]: { [MEMBER]: held } });
+    };
+    const newerSave = await entry('{"n":"Amiral"}');
+    localStorage.setItem(key, await entry('nonsense'));
+    // Another tab's save lands between the failed open and its drop, which asks for the lock.
+    let saves = 1;
+    Object.defineProperty(navigator, 'locks', {
+      configurable: true,
+      value: {
+        request: async (name: string, run: () => unknown) => {
+          if (name === key && saves-- > 0) localStorage.setItem(key, newerSave);
+          return run();
+        },
+      },
+    });
+    try {
+      // MUTATION: dropping by revision takes the newer entry with the bad one.
+      await resumeStateWrites(deps());
+    } finally {
+      Reflect.deleteProperty(navigator, 'locks');
+    }
+    expect(wantedNicknamesOf('carol')).toHaveLength(1);
+    await resumeStateWrites(deps());
+    expect(await openedText(putBodies[0])).toEqual({ kind: 'nickname', nickname: 'Amiral' });
+  });
+
   it('a member whose write section throws never stops the next one', async () => {
     await saveWantedNickname('carol', () => DEVICE_KEY, wanted);
     await saveWantedNickname('carol', () => DEVICE_KEY, { ...wanted, memberId: OTHER_MEMBER });
