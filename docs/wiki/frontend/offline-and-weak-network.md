@@ -1330,7 +1330,7 @@ within 0.2 s of each other.
 
 **It grew.** Section 10.2's W1 + W2 row was 1654 kB with the JS done at 23.3 s; the JS is now
 1176 kB instead of ~730 kB (+60 % in a month) and the binary 879 kB instead of 764 kB. Nothing
-watches either (WP-W5's bundle budget was never built). Read off the build's manifest and source
+watched either at that date (the budget and the on-open overlays below were built 2027-01-01). Read off the build's manifest and source
 maps: the root layout alone is **707 kB gzip in 187 files, on every route including `/login`**,
 of which the chat engine chunk (`globalChatSingleton` and everything it imports, 1.08 MB raw:
 `BaseMlsService` 95 kB, `CallService` 61 kB, `outbox` 56 kB, `sessionAuth` 39 kB...) is the largest
@@ -1383,15 +1383,39 @@ while other readings hold them.
 1. **WP-W3, the list before the engine** (section 10.3) - still the largest cost on `/chat`: the
    list could draw at app boot (~34 s here) instead of after the binary and the socket, and the
    `/chat` preload would then have no reason left either.
-2. **A bundle budget (WP-W5)**: a test reading the client manifest's static closure per route
-   (`/login`, `/posts`, `/chat`), bytes and file count, so +60 % in a month cannot happen unseen.
-3. **On-demand features off the first screen of `/chat` and `/posts`**: `highlight.js` behind a
-   dynamic import in `codeHighlight.ts` (31 kB, a code block draws plain, then highlighted),
-   `CameraOverlay` loaded on open from `ChatComposer` and `PostComposerBar` (38 kB),
-   `svelte-dnd-action` (10 kB), the lightbox, PDF viewer and video player.
+2. **A bundle budget (WP-W5)**: BUILT 2027-01-01, [below](#the-bundle-budget-and-the-overlays-loaded-on-open-wp-w5-2027-01-01).
+3. **On-demand features off the first screen of `/chat` and `/posts`**: BUILT the same day for the
+   CanaReel viewer, the camera, the PDF reader and `highlight.js`. Left out: `MediaLightbox` (about
+   9 kB gzip, and it is how a member looks at a picture already on the device, which must work with no
+   link) and `svelte-dnd-action` (an action on the salon list, whose press gesture must be attached at
+   mount).
 4. **The chat engine off `/login`** (the 2026-09-16 finding, now 705 kB on a two-field form).
 5. **WP-W6, a service worker** for the repeat cold start after a release, when every changed chunk is
    fetched again.
+
+### The bundle budget and the overlays loaded on open (WP-W5, 2027-01-01)
+
+`frontend/scripts/check-bundle-budget.mjs` ends `bun run build`. For `/login`, `/posts` and `/chat` it
+counts the static import closure (client runtime, app entry, root and nested layouts, the route's
+node) from Vite's client manifest, in files and gzip kB, and fails the build over budget. Dynamic
+imports are not counted. A native build is not budgeted: its shell loads from its own disk.
+
+| Route | before (2027-01-01) | after | budget |
+| --- | ---: | ---: | ---: |
+| `/login` | 1225 kB | 1232 kB | 1265 kB, 335 files |
+| `/posts` | 1750 kB | 1655 kB | 1695 kB, 490 files |
+| `/chat` | 1788 kB | 1643 kB | 1685 kB, 460 files |
+
+("before" was read at gzip level 9 and "after" at the script's default level, so the saving is
+slightly understated.) Over budget, first look for a static import that should load on open; raising a
+number is written here with its reason.
+
+The overlays go through `LazyOverlay.svelte` and `lazyOverlays.ts`: a spinner while the chunk
+arrives (a tap closes it), and a toast and a close if it does not. Nothing is retried, because an
+engine may keep a failed import for the life of the document, so the sentence asks for a reload. A
+native shell reads these chunks from its own disk. On the web an overlay never opened before the link
+dropped cannot be opened until it returns: that is the price, and WP-W6 (a service worker) is what
+would remove it.
 
 ## The connection ring (owner, 2026-11-11)
 

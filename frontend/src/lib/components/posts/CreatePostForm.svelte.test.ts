@@ -22,6 +22,8 @@ import {
   savePostComposerDraft,
 } from '$lib/posts/postComposerDraft';
 import { cameraOverlayStub } from '../reels/cameraOverlayStub.test-helper';
+import { loadCameraOverlay } from '$lib/components/shared/lazyOverlays';
+import { overlayDrawn } from '$lib/components/shared/lazyOverlays.test-helper';
 
 const toast = vi.hoisted(() => vi.fn());
 vi.mock('$lib/stores/toast.svelte', async (orig) => ({
@@ -206,6 +208,7 @@ describe('CreatePostForm - a video filmed with its camera is a CanaReel (one cam
 
     target.querySelector<HTMLButtonElement>('button[data-post-camera]')!.click();
     flushSync();
+    await overlayDrawn(loadCameraOverlay);
     expect(cameraOverlayStub.last).toEqual({
       destination: 'post',
       composerStart: {
@@ -231,6 +234,7 @@ describe('CreatePostForm - a video filmed with its camera is a CanaReel (one cam
     await tick();
     opened.target.querySelector<HTMLButtonElement>('button[data-post-camera]')!.click();
     flushSync();
+    await overlayDrawn(loadCameraOverlay);
     return opened;
   }
 
@@ -269,6 +273,7 @@ describe('CreatePostForm - a video filmed with its camera is a CanaReel (one cam
     await pick(second.target, new File(['x'], 'IMG_1.png', { type: 'image/png' }));
     second.target.querySelector<HTMLButtonElement>('button[data-post-camera]')!.click();
     flushSync();
+    await overlayDrawn(loadCameraOverlay);
     document.querySelector<HTMLButtonElement>('[data-camera-overlay-stub-publish]')!.click();
     flushSync();
     expect(heldPostComposerMedia()).toHaveLength(1);

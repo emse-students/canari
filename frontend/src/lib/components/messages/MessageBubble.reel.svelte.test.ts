@@ -40,6 +40,8 @@ import { adoptTransitionAnimations } from '../../../test/adoptTransitionAnimatio
 import { serializeEnvelope, mkMediaEnvelope } from '$lib/envelope';
 import type { MediaRef } from '$lib/media';
 import { m } from '$lib/paraglide/messages';
+import { loadReelViewer } from '$lib/components/shared/lazyOverlays';
+import { overlayDrawn } from '$lib/components/shared/lazyOverlays.test-helper';
 
 const mounted: (() => void)[] = [];
 
@@ -131,11 +133,7 @@ describe('MessageBubble - a reel message', () => {
       conversationId: 'c1',
     });
     document.querySelector<HTMLButtonElement>('[data-reel-tile]')!.click();
-    for (let i = 0; i < 4; i++) {
-      await Promise.resolve();
-      await tick();
-    }
-    flushSync();
+    await overlayDrawn(loadReelViewer);
     document.querySelector<HTMLButtonElement>('[data-reel-viewer-stub-gone]')!.click();
     flushSync();
     expect(onReelPurged).toHaveBeenCalledTimes(1);
@@ -157,11 +155,7 @@ describe('MessageBubble - a reel message', () => {
       },
     });
     document.querySelector<HTMLButtonElement>('[data-reel-tile]')!.click();
-    for (let i = 0; i < 4; i++) {
-      await Promise.resolve();
-      await tick();
-    }
-    flushSync();
+    await overlayDrawn(loadReelViewer);
     shown.id = 'c2';
     flushSync();
     document.querySelector<HTMLButtonElement>('[data-reel-viewer-stub-gone]')!.click();

@@ -14,6 +14,7 @@
  */
 import { MediaKind } from '$lib/proto/codec';
 import { UploadAbortedError } from '$lib/utils/uploadXhr';
+import { prepareQueuedChatReel } from '$lib/utils/chat/prepareQueuedChatReel';
 import type { PrepareReelOptions, PreparedSalonReel } from '$lib/utils/chat/salonAttachmentSend';
 import type { PreparedOutboxMedia } from '$lib/utils/chat/outbox';
 
@@ -118,7 +119,6 @@ export function createSalonReelPreparer(
  * (`prepareQueuedChatReel`: chat profile, the server's chat cap, the shared encoder lease).
  */
 const encodeChatReelTake: ReelEncode = async (file, opts) => {
-  const { prepareQueuedChatReel } = await import('$lib/utils/chat/prepareQueuedChatReel');
   return prepareQueuedChatReel(
     {
       kind: MediaKind.MEDIA_KIND_VIDEO,

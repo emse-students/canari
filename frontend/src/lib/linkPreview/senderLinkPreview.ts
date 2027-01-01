@@ -1,4 +1,5 @@
 import { apiFetch } from '$lib/utils/apiFetch';
+import { getToken } from '$lib/stores/auth';
 import { deliveryUrl } from '$lib/utils/apiUrl';
 import { extractFirstUrl, isGifUrl } from '$lib/utils/chat/messageDisplay';
 import { isInAppHref } from '$lib/utils/publicAppUrl';
@@ -61,12 +62,9 @@ async function sealedCover(
   log: (line: string) => void
 ): Promise<LinkPreviewRef['image']> {
   try {
-    // Loaded here, not at the top: the composer imports this module for every keystroke, and the media
-    // and session stacks are paid only by a draft that actually carries a link with a cover.
-    const [{ compressImage, MediaService }, { getToken }] = await Promise.all([
-      import('$lib/media'),
-      import('$lib/stores/auth'),
-    ]);
+    // The media stack is loaded here: the composer imports this module for every keystroke, and it
+    // is paid only by a draft that actually carries a link with a cover.
+    const { compressImage, MediaService } = await import('$lib/media');
     await ensurePreviewTicket();
     const relayed = proxiedPreviewImageUrl(imageUrl);
     if (!relayed) {

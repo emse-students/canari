@@ -13,6 +13,8 @@ import { TransportFailureError } from '$lib/utils/transportFailure';
 import { m } from '$lib/paraglide/messages';
 import { settings } from '$lib/stores/settingsStore.svelte';
 import { adoptTransitionAnimations } from '../../../test/adoptTransitionAnimations';
+import { loadReelViewer } from '$lib/components/shared/lazyOverlays';
+import { overlayDrawn } from '$lib/components/shared/lazyOverlays.test-helper';
 
 // The empty sheet (`Modal`) opens with a transition every case unmounts mid-flight: claimed, see
 // `adoptTransitionAnimations`.
@@ -47,6 +49,7 @@ async function settle() {
     await Promise.resolve();
     await tick();
   }
+  await overlayDrawn(loadReelViewer);
   flushSync();
 }
 

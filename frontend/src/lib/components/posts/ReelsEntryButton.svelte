@@ -16,7 +16,8 @@
    */
   import { Clapperboard } from '@lucide/svelte';
   import { guideAnchor } from '$lib/guidance/guideAnchors.svelte';
-  import ReelViewer from '$lib/components/reels/ReelViewer.svelte';
+  import LazyOverlay from '$lib/components/shared/LazyOverlay.svelte';
+  import { loadReelViewer } from '$lib/components/shared/lazyOverlays';
   import Modal from '$lib/components/shared/Modal.svelte';
   import ReelsEmptyState from './ReelsEmptyState.svelte';
   import { listAllReels } from '$lib/reels/allReels';
@@ -96,13 +97,18 @@
 </Button>
 
 {#if stream.opened && stream.firstPage}
-  <ReelViewer
-    startPost={stream.firstPage[0]}
-    loadPage={stream.loader}
-    likerId={currentUserId() ?? undefined}
-    {expandOrigin}
-    orderChoice={stream.choice}
+  <LazyOverlay
+    name="reel viewer"
+    load={loadReelViewer}
     onClose={() => stream.close()}
+    props={{
+      startPost: stream.firstPage[0],
+      loadPage: stream.loader,
+      likerId: currentUserId() ?? undefined,
+      expandOrigin,
+      orderChoice: stream.choice,
+      onClose: () => stream.close(),
+    }}
   />
 {/if}
 

@@ -21,8 +21,12 @@ Made static on 2026-12-08, each because the dynamic import saved nothing:
 | `utils/openExternal.ts` | tiny, imported statically by dozens of components |
 | `reels/chatReelWriter.ts` | light, and already in the main graph through its other importers |
 | `stores/confirm.svelte.ts` | imports only Paraglide messages |
-| `components/reels/ReelViewer.svelte` | already imported statically by three components |
+| `stores/auth.ts`, `utils/chat/prepareQueuedChatReel.ts` (2027-01-01) | both already in the main graph |
 | `@tauri-apps/api/core` | see below |
+
+`components/reels/ReelViewer.svelte` left that list on 2027-01-01: every caller now loads it on open
+([the overlays](frontend/offline-and-weak-network.md#the-bundle-budget-and-the-overlays-loaded-on-open-wp-w5-2027-01-01)),
+so it has no static importer.
 
 `src/lib/utils/dynamicImportsSplit.test.ts` is the guard: it lists those modules and fails when
 any file names one in an `import()`, whatever the spelling (`'$lib/...'`, relative, with or

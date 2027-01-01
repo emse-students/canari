@@ -3,15 +3,15 @@
   import type { PostEntity } from '$lib/posts/api';
   import { currentUserId } from '$lib/stores/user';
   import { Log } from '$lib/utils/Log';
-  import ReelViewer from '$lib/components/reels/ReelViewer.svelte';
+  import LazyOverlay from '$lib/components/shared/LazyOverlay.svelte';
+  import { loadReelViewer } from '$lib/components/shared/lazyOverlays';
 
   /**
    * THE REELS VIEWER OPENED FROM A SHARED LINK (user, 2026-10-23, sharing lot S6): a card that
    * stands for a reel - the generic `LinkPreviewCard` and the chat's `SharedPostCard` - opens the
    * reel in the viewer, started on it and continuing with the others, as Instagram opens a shared
-   * reel. ONE implementation for both cards, with a live token read at the open. The viewer is a
-   * STATIC import: the post and chat renderers import it statically too, so a lazy load here split
-   * nothing and only made the build warn (docs/wiki/build-warnings.md).
+   * reel. ONE implementation for both cards, with a live token read at the open. The viewer is
+   * loaded on open (`lazyOverlays.ts`), as by every other caller.
    */
   interface Props {
     /** The reel to show, or `null` while the viewer is closed. Set on the tap. */
@@ -45,5 +45,10 @@
 </script>
 
 {#if reel && loadedReel?.id === reel.id}
-  <ReelViewer startPost={loadedReel ?? reel} likerId={currentUserId() ?? undefined} {onClose} />
+  <LazyOverlay
+    name="shared reel viewer"
+    load={loadReelViewer}
+    {onClose}
+    props={{ startPost: loadedReel ?? reel, likerId: currentUserId() ?? undefined, onClose }}
+  />
 {/if}

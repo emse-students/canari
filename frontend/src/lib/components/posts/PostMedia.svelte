@@ -35,7 +35,8 @@
   import { downloadDecryptedFile } from '$lib/utils/fileDownload';
   import { isPhotoRef } from '$lib/utils/portablePicture';
   import PdfThumbnail from '$lib/components/shared/PdfThumbnail.svelte';
-  import PdfViewerModal from '$lib/components/shared/PdfViewerModal.svelte';
+  import LazyOverlay from '$lib/components/shared/LazyOverlay.svelte';
+  import { loadPdfViewer } from '$lib/components/shared/lazyOverlays';
   import AttachmentCard from '$lib/components/shared/AttachmentCard.svelte';
   import MediaLightbox from '$lib/components/shared/MediaLightbox.svelte';
   import VoiceMessagePlayer from '$lib/components/messages/VoiceMessagePlayer.svelte';
@@ -787,11 +788,16 @@
 
   <!-- In-app PDF reader -->
   {#if pdfViewerOpen && blobUrl}
-    <PdfViewerModal
-      url={blobUrl}
-      fileName={media.fileName ?? m.post_media_file_label()}
+    <LazyOverlay
+      name="PDF reader"
+      load={loadPdfViewer}
       onClose={() => (pdfViewerOpen = false)}
-      onDownload={() => downloadBlob(blobUrl!, media.fileName ?? 'document.pdf')}
+      props={{
+        url: blobUrl,
+        fileName: media.fileName ?? m.post_media_file_label(),
+        onClose: () => (pdfViewerOpen = false),
+        onDownload: () => downloadBlob(blobUrl!, media.fileName ?? 'document.pdf'),
+      }}
     />
   {/if}
 

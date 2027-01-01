@@ -46,7 +46,8 @@ const MUST_STAY_STATIC: readonly string[] = [
   'lib/utils/openExternal.ts',
   'lib/reels/chatReelWriter.ts',
   'lib/stores/confirm.svelte.ts',
-  'lib/components/reels/ReelViewer.svelte',
+  'lib/stores/auth.ts',
+  'lib/utils/chat/prepareQueuedChatReel.ts',
   '@tauri-apps/api/core',
 ];
 

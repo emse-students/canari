@@ -1096,6 +1096,8 @@
   "video_player_label": "Lecteur vidéo",
   "video_play_label": "Lire",
   "video_loading_label": "Chargement de la vidéo",
+  "overlay_load_failed": "Impossible d'ouvrir. Vérifie ta connexion puis recharge la page.",
+  "overlay_loading_cancel": "Annuler le chargement",
   "video_pause_label": "Pause",
   "video_seek_label": "Position dans la vidéo",
   "video_time_value": "{elapsed} sur {duration}",

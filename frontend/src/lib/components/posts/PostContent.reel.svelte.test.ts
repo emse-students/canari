@@ -7,6 +7,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { flushSync, mount, tick, unmount } from 'svelte';
 import PostContent from './PostContent.svelte';
 import { awaitVideoHandBack, handBackVideoPosition } from '$lib/utils/videoResume';
+import { loadReelViewer } from '$lib/components/shared/lazyOverlays';
+import { overlayDrawn } from '$lib/components/shared/lazyOverlays.test-helper';
 
 vi.mock('./PostMedia.svelte', async () => ({
   default: (await import('./PostMediaOpenStub.test-helper.svelte')).default,
@@ -51,6 +53,7 @@ describe('PostContent, a reel', () => {
     expect(document.querySelector('[data-reel-viewer-stub]')).toBeNull();
     target.querySelector<HTMLButtonElement>('[data-post-media-open]')!.click();
     flushSync();
+    await overlayDrawn(loadReelViewer);
     expect(
       document.querySelector('[data-reel-viewer-stub]')?.getAttribute('data-reel-viewer-stub')
     ).toBe('p1');
@@ -120,6 +123,7 @@ describe('PostContent, a tap on a feed video', () => {
     const target = await renderPost({ media: [video] });
     target.querySelector<HTMLButtonElement>('[data-post-media-open]')!.click();
     flushSync();
+    await overlayDrawn(loadReelViewer);
     expect(viewer()?.getAttribute('data-reel-viewer-stub')).toBe('p2');
     expect(viewer()?.getAttribute('data-start-media-index')).toBe('0');
   });
@@ -130,6 +134,7 @@ describe('PostContent, a tap on a feed video', () => {
     const target = await renderPost({ media: [picture, second] });
     target.querySelector<HTMLButtonElement>('[data-media-id="m-2"]')!.click();
     flushSync();
+    await overlayDrawn(loadReelViewer);
     expect(viewer()?.getAttribute('data-start-media-index')).toBe('1');
   });
 
@@ -138,6 +143,7 @@ describe('PostContent, a tap on a feed video', () => {
     const target = await renderPost({ media: [picture, { ...video, mediaId: 'm-2' }] });
     target.querySelector<HTMLButtonElement>('[data-media-id="img"]')!.click();
     flushSync();
+    await overlayDrawn(loadReelViewer);
     expect(viewer()?.getAttribute('data-start-media-index')).toBe('0');
   });
 
@@ -151,6 +157,7 @@ describe('PostContent, a tap on a feed video', () => {
     const target = await renderPost({ media: [video] });
     target.querySelector<HTMLButtonElement>('[data-post-media-open]')!.click();
     flushSync();
+    await overlayDrawn(loadReelViewer);
     document.querySelector<HTMLButtonElement>('[data-reel-viewer-close]')!.click();
     await tick();
     await tick();
@@ -167,6 +174,7 @@ describe('PostContent, a tap on a feed video', () => {
     });
     target.querySelector<HTMLButtonElement>('[data-post-media-open]')!.click();
     flushSync();
+    await overlayDrawn(loadReelViewer);
     expect(viewer()?.getAttribute('data-media-count')).toBe('1');
     expect(viewer()?.getAttribute('data-poll-count')).toBe('0');
   });
