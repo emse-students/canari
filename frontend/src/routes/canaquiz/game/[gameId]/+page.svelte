@@ -21,6 +21,7 @@
   } from '$lib/canaquiz/gameApi';
   import { hostNext, joinTarget } from '$lib/canaquiz/gameView';
   import { endThenLeave } from '$lib/canaquiz/hostStop';
+  import { runHostCommand } from '$lib/canaquiz/hostCommand';
   import { showConfirm } from '$lib/stores/confirm.svelte';
   import { m } from '$lib/paraglide/messages';
   import { Log } from '$lib/utils/Log';
@@ -74,16 +75,13 @@
   ): Promise<boolean> {
     if (busy) return false;
     busy = true;
-    failure = null;
     try {
-      await run();
-      await session?.refresh('host command');
-      return true;
-    } catch (err) {
-      Log.w('CANAQUIZ', 'host command refused', err);
-      failure = failureText;
-      await session?.refresh('host command failed');
-      return false;
+      return await runHostCommand({
+        run,
+        refresh: (why) => session?.refresh(why) ?? Promise.resolve(),
+        setFailure: (text) => (failure = text),
+        failureText,
+      });
     } finally {
       busy = false;
     }
@@ -92,7 +90,9 @@
   function advance(): Promise<boolean> {
     if (!game || !next) return Promise.resolve(false);
     const s = game;
-    return command(() => (s.status === 'lobby' ? startGame(gameId) : nextGame(gameId, next.from)));
+    return command(() =>
+      s.status === 'lobby' ? startGame(gameId) : nextGame(gameId, next.from, next.phase)
+    );
   }
 
   function kick(playerId: string): Promise<boolean> {
@@ -218,25 +218,51 @@
 </div>
 
 <style>
+  /*
+   * THE PAGE IS ITS OWN SCROLL CONTAINER: a full-screen place (/canaquiz/game) makes the shell's
+   * scroll wrapper overflow:hidden, so nothing above this box scrolls. Read on a phone (2027-01-01):
+   * the brainstorm group step's buttons sat below the fold and a swipe did nothing. The shell also
+   * gives back its status-bar padding there, so the insets are this page's to pay.
+   * `safe center` centres a short page and keeps a long one reachable from its top.
+   */
   .host {
-    min-height: 100dvh;
+    height: 100dvh;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    touch-action: pan-y;
     background: var(--cq-desk);
     color: var(--cq-on-desk);
     display: flex;
     flex-direction: column;
     align-items: center;
-    justify-content: center;
+    justify-content: safe center;
     gap: 0.8rem;
-    padding: 0.8rem;
+    padding: calc(0.8rem + var(--safe-area-inset-top, 0px))
+      calc(0.8rem + var(--safe-area-inset-right, 0px))
+      calc(0.8rem + var(--safe-area-inset-bottom, 0px))
+      calc(0.8rem + var(--safe-area-inset-left, 0px));
+  }
+  .host > * {
+    flex-shrink: 0;
   }
   /* The 16:9 box always fits the viewport (letterboxed): the host bar below it needs ~4.5rem. */
   .stage {
     width: min(100%, calc((100dvh - 4.5rem) * 16 / 9));
   }
+  /* Wraps, and a notice takes a full row of its own: an error line never squeezes or pushes a button off. */
   .bar {
     display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
     gap: 0.6rem;
     align-items: center;
+    max-width: 100%;
+  }
+  .bar > [role='alert'],
+  .bar > [role='status'] {
+    flex: 1 0 100%;
+    text-align: center;
+    overflow-wrap: anywhere;
   }
   .msg {
     font-family: var(--font-display);
