@@ -81,6 +81,7 @@ replay apps/chat-delivery-service/src/migrations/248_queued_message_reaction_not
 replay apps/chat-delivery-service/src/migrations/249_dm_groups_image_sealed.sql SET timeout, ADD COLUMN IF NOT EXISTS
 skip apps/chat-delivery-service/src/migrations/250_drop_dm_group_members_role.sql ALTER TABLE dm_group_members is not schema-only
 replay apps/chat-delivery-service/src/migrations/251_device_group_membership_further_device_asked_at.sql SET timeout, ADD COLUMN IF NOT EXISTS
+replay apps/chat-delivery-service/src/migrations/276_pin_verifier_scheme.sql SET timeout, transaction wrapper, ADD COLUMN IF NOT EXISTS
 replay apps/core-service/src/migrations/001_user_notes.sql ADD COLUMN IF NOT EXISTS
 replay apps/core-service/src/migrations/002_user_notes_encrypted.sql ADD COLUMN IF NOT EXISTS
 skip apps/core-service/src/migrations/003_auth_sessions.sql a function body names DELETE, not schema-only
@@ -402,3 +403,4 @@ replay apps/social-service/src/migrations/271_membership_tier_key_unique.sql tra
 skip apps/social-service/src/migrations/272_drop_association_push_mutes.sql a function body names DROP, not schema-only
 skip apps/social-service/src/migrations/273_drop_spaces_opened_at.sql ALTER TABLE spaces is not schema-only
 replay apps/social-service/src/migrations/274_canaquiz_answers_drop_game_fk.sql SET timeout, transaction wrapper, DROP CONSTRAINT IF EXISTS
+replay apps/social-service/src/migrations/275_canaquiz_record_answer.sql SET timeout, CREATE OR REPLACE FUNCTION

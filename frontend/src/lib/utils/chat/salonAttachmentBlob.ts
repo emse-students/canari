@@ -26,7 +26,9 @@ import { OutboxBlobStore, deleteOutboxBlobQuietly } from '$lib/db/outboxBlob';
 export async function keepSalonAttachment(
   userId: string,
   messageId: string,
-  file: File
+  file: File,
+  /** Builds the ledger entry JSON from the key: committed WITH the blob, durably (see `OutboxBlobStore.put`). */
+  entryFor?: (blobKeyB64: string) => string
 ): Promise<string> {
   const bytes = new Uint8Array(await file.arrayBuffer());
   if (bytes.length === 0) throw new Error(`salon attachment ${messageId} read empty`);
@@ -36,7 +38,7 @@ export async function keepSalonAttachment(
   // grace is only its second line. A failed write closes it here.
   store.beginWrite(messageId);
   try {
-    return await store.put(messageId, bytes);
+    return await store.put(messageId, bytes, entryFor ? { metaFor: entryFor } : {});
   } catch (e) {
     store.endWrite(messageId);
     throw e;
@@ -48,6 +50,26 @@ export async function keepSalonAttachment(
 /** Closes the write window {@link keepSalonAttachment} opened: its ledger entry is written (or gave up). */
 export function endSalonAttachmentWrite(userId: string, messageId: string): void {
   new OutboxBlobStore(userId).endWrite(messageId);
+}
+
+/** Whether the bytes of `blobId` are written but their ledger entry is not yet (this document). */
+export function isSalonAttachmentWriting(userId: string, blobId: string): boolean {
+  return new OutboxBlobStore(userId).isWriting(blobId);
+}
+
+/**
+ * The ledger entries written WITH their blobs (strict durability), as JSON, by blob id. What the
+ * `localStorage` ledger lost to a kill inside its commit delay is read back from here.
+ */
+export async function readSalonTakeEntries(
+  userId: string
+): Promise<Array<{ id: string; meta: string }>> {
+  const store = new OutboxBlobStore(userId);
+  try {
+    return await store.listMeta();
+  } finally {
+    await store.close();
+  }
 }
 
 /** The kept file of `messageId`, rebuilt as the `File` the upload takes. */
@@ -64,6 +86,27 @@ export async function readSalonAttachment(
   } finally {
     await store.close();
   }
+}
+
+/**
+ * Deletes a file the member GAVE UP (cancel, discard, sign-out during its write). Its record is first
+ * marked `cancelled`, durably: if the delete then fails, or a kill lands before it, a restore deletes
+ * the record and never sends it. The server holds no row for such a take, so nothing else would.
+ */
+export async function cancelKeptSalonFile(userId: string, blobId: string): Promise<void> {
+  const store = new OutboxBlobStore(userId);
+  try {
+    await store.updateMeta(blobId, (meta) =>
+      JSON.stringify({ ...(JSON.parse(meta) as object), cancelled: true })
+    );
+  } catch (error) {
+    console.error(
+      `[SALON-UNSENT] ${blobId.slice(0, 8)}... NOT marked cancelled - a failed delete would let it be sent: ${String(error)}`
+    );
+  } finally {
+    await store.close();
+  }
+  await dropSalonAttachment(userId, blobId);
 }
 
 /** Deletes the kept file of `messageId`; a failure is logged and left to the boot sweep. */

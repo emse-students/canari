@@ -16,14 +16,16 @@ vi.mock('$lib/stores/globalChatSingleton.svelte', () => ({
   globalNotifs: {},
 }));
 
-const h = vi.hoisted(() => ({ read: vi.fn(), toast: vi.fn() }));
+const h = vi.hoisted(() => ({ read: vi.fn(), toast: vi.fn(), kept: vi.fn() }));
 vi.mock('$lib/utils/chat/salonAttachmentBlob', async (orig) => ({
   ...(await orig<typeof import('$lib/utils/chat/salonAttachmentBlob')>()),
   readSalonAttachment: h.read,
+  readSalonTakeEntries: h.kept,
 }));
 vi.mock('$lib/stores/toast.svelte', () => ({ showToast: h.toast }));
 
 const { useMessaging } = await import('./useMessaging.svelte');
+const { forgetSalonTakeRestore } = await import('$lib/utils/chat/salonTakeRestore');
 type MessagingContext = import('./useMessaging.svelte').MessagingContext;
 import type { Conversation } from '$lib/types';
 import { openSalonSendGate, resetSalonSendGate } from '$lib/utils/graine/salonSendGate';
@@ -52,6 +54,8 @@ beforeEach(() => {
   localStorage.clear();
   h.read.mockReset();
   h.toast.mockReset();
+  h.kept.mockReset().mockResolvedValue([]);
+  forgetSalonTakeRestore();
   resetSalonSendGate();
   openSalonSendGate(CHANNEL_ID);
   // Left by a past page life: no owner, so it is proven orphaned.
@@ -93,5 +97,29 @@ describe('resuming a kept salon attachment whose file cannot be read', () => {
     await Promise.resolve();
     expect(entries()).toHaveLength(1);
     expect(h.toast).not.toHaveBeenCalled();
+  });
+});
+
+describe('resuming after a kill that lost the ledger', () => {
+  it('waits for the blob store restore BEFORE reading the ledger', async () => {
+    localStorage.clear();
+    const entry = {
+      messageId: 'lost-1',
+      conversationKey: KEY,
+      text: '',
+      sentAt: 5,
+      attachment: { media: { kind: 1, mimeType: 'image/png', size: 4 }, blobKeyB64: 'k' },
+    };
+    // A real IndexedDB read answers a task later, never within the caller's own microtasks.
+    h.kept.mockImplementation(
+      () =>
+        new Promise((resolve) =>
+          setTimeout(() => resolve([{ id: 'lost-1', meta: JSON.stringify(entry) }]))
+        )
+    );
+    h.read.mockRejectedValue(new Error('the database is busy'));
+    await useMessaging().resumeUnsentSends(context(), null);
+    await vi.waitFor(() => expect(h.read).toHaveBeenCalledTimes(1));
+    expect(h.read.mock.calls[0][1]).toBe('lost-1');
   });
 });

@@ -55,6 +55,7 @@ import {
 import { connectivity } from '$lib/stores/connectivity.svelte';
 import { showToast } from '$lib/stores/toast.svelte';
 import { clearUnsentSalonText, type UnsentSalonText } from '$lib/utils/chat/salonUnsent';
+import { restoreSalonTakesFromBlobStore } from '$lib/utils/chat/salonTakeRestore';
 import { readSalonAttachment } from '$lib/utils/chat/salonAttachmentBlob';
 import { OutboxBlobCorruptError, OutboxBlobMissingError } from '$lib/db/outboxBlob';
 import { resetOwedSalonWrites } from '$lib/utils/chat/salonOwed';
@@ -2473,10 +2474,13 @@ export function useMessaging() {
    * drawn in its own conversation, looked up when its salon is sendable. Returns the texts written
    * before the ledger kept enough to rebuild them, for the caller to hand back to the composer.
    */
-  function resumeUnsentSends(
+  async function resumeUnsentSends(
     ctx: MessagingContext,
     conversationKey: string | null
   ): Promise<UnsentSalonText[]> {
+    // BEFORE the orphans are read: a take the `localStorage` ledger lost to a kill is put back from
+    // the blob store that committed it strictly (RC-8 step 4), or the resume would never see it.
+    await restoreSalonTakesFromBlobStore(ctx.userId, ctx.log);
     return resumeUnsentSalonSends(
       ctx.userId,
       (key) => {

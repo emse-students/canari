@@ -29,7 +29,7 @@
 import { ACCOUNT_KEY } from '$lib/utils/accountLocalKeys';
 import type { OutboxMediaPayload } from '$lib/db/types';
 import type { LinkPreviewRef } from '$lib/linkPreview/linkPreviewRef';
-import { dropSalonAttachment } from './salonAttachmentBlob';
+import { cancelKeptSalonFile, dropSalonAttachment } from './salonAttachmentBlob';
 
 const OWNER_LOCK_PREFIX = 'canari.salon-unsent.owner.';
 
@@ -228,9 +228,45 @@ export function recordSalonAttachmentUpload(
   return true;
 }
 
+/** The blob id of a reel's PREPARED file, kept beside its raw take (which is under the message id). */
+export function preparedSalonBlobId(messageId: string): string {
+  return `${messageId}:p`;
+}
+
+/**
+ * Ids this page life was told to forget. A file's delete is asynchronous, so a restore running beside
+ * it would still read the record of a take that was just sent or cancelled.
+ */
+const clearedThisPageLife = new Set<string>();
+
+/** Whether this page life already forgot `messageId` (sent, cancelled, abandoned). */
+export function wasSalonEntryCleared(messageId: string): boolean {
+  return clearedThisPageLife.has(messageId);
+}
+
 /** Forgets one entry: the server answered, or the member gave the message up. */
 export function clearUnsentSalonText(userId: string, messageId: string): void {
   clearUnsentSalonTexts(userId, [messageId]);
+}
+
+/**
+ * Forgets a message the member GAVE UP, as opposed to one the server holds: its kept files (if it is a
+ * take) are marked cancelled before they go, with or without a ledger entry - a take cancelled while
+ * its file is being written has none yet.
+ */
+export function giveUpUnsentSalonMessage(userId: string, messageId: string): void {
+  const held = readAll(userId).find((e) => e.messageId === messageId);
+  const files = new Set([
+    held?.attachment?.blobId ?? messageId,
+    messageId,
+    preparedSalonBlobId(messageId),
+  ]);
+  for (const file of files) {
+    void cancelKeptSalonFile(userId, file).catch((e: unknown) =>
+      console.warn(`[SALON-UNSENT] file of ${messageId.slice(0, 8)}... not dropped: ${String(e)}`)
+    );
+  }
+  clearUnsentSalonText(userId, messageId);
 }
 
 /**
@@ -242,16 +278,24 @@ export function clearUnsentSalonText(userId: string, messageId: string): void {
 export function clearUnsentSalonTexts(userId: string, messageIds: Iterable<string>): void {
   const ids = new Set(messageIds);
   if (ids.size === 0) return;
+  for (const id of ids) clearedThisPageLife.add(id);
   const all = readAll(userId);
   const kept = all.filter((e) => !ids.has(e.messageId));
   // A FILE's bytes go with its entry: nothing of the message is owed any more.
   for (const gone of all.filter((e) => ids.has(e.messageId) && e.attachment)) {
-    void dropSalonAttachment(userId, gone.attachment?.blobId ?? gone.messageId).catch(
-      (e: unknown) =>
+    // BOTH files of a reel take (raw and prepared): a record left behind would be restored.
+    const files = new Set([
+      gone.attachment?.blobId ?? gone.messageId,
+      gone.messageId,
+      preparedSalonBlobId(gone.messageId),
+    ]);
+    for (const file of files) {
+      void dropSalonAttachment(userId, file).catch((e: unknown) =>
         console.warn(
-          `[SALON-UNSENT] file of ${gone.messageId.slice(0, 8)}… not deleted: ${String(e)}`
+          `[SALON-UNSENT] file of ${gone.messageId.slice(0, 8)}... not deleted: ${String(e)}`
         )
-    );
+      );
+    }
   }
   if (kept.length !== all.length) {
     console.debug(
@@ -259,6 +303,11 @@ export function clearUnsentSalonTexts(userId: string, messageIds: Iterable<strin
     );
     writeAll(userId, kept);
   }
+}
+
+/** Every entry the ledger holds (texts and files): what a restore compares the blob store with. */
+export function unsentSalonEntries(userId: string): UnsentSalonText[] {
+  return readAll(userId);
 }
 
 /** The message ids whose FILE the ledger keeps in the blob store - what the blob sweep must not delete. */
