@@ -77,11 +77,12 @@ export class PinVerifierHasher {
       throw new Error(`${PIN_PEPPER_ENV} is ${what}`);
     }
     this.pepper = Buffer.from(value, 'utf8');
-    this.writesHashed = process.env[PIN_WRITE_HASHED_ENV]?.trim() === '1';
+    const flag = process.env[PIN_WRITE_HASHED_ENV];
+    this.writesHashed = flag?.trim() === '1';
     this.logger.log(
       this.writesHashed
         ? `[PIN_VERIFIER] mode: hashed writes (${PIN_SCHEME_ARGON2}), raw rows upgraded on a successful check`
-        : `[PIN_VERIFIER] mode: raw writes, both forms read (${PIN_WRITE_HASHED_ENV} is not 1)`
+        : `[PIN_VERIFIER] mode: raw writes, both forms read (${PIN_WRITE_HASHED_ENV} is ${flag === undefined ? 'unset' : JSON.stringify(flag)}, not 1)`
     );
   }
 

@@ -171,24 +171,25 @@ describe.each([
     expect(row.verifier).toBe(other);
   });
 
-  // The mirror race: the check read A, the PIN became B before its upgrade was written.
-  it.each([
-    ['raw (an old or switched-off replica)', false],
-    ['hashed', true],
-  ])('a check that read A leaves the B a change wrote %s', async (_, isHashed) => {
-    held(A);
-    const next = isHashed ? await hasher.hash(B) : B;
-    const apply = update.getMockImplementation()!;
-    update.mockImplementationOnce(async (where, values) => {
-      held(next, isHashed ? PIN_SCHEME_ARGON2 : PIN_SCHEME_RAW);
-      return apply(where, values);
+  // The mirror race: the check read A, the PIN became B before its upgrade was written. With the
+  // switch off a check writes nothing, so there is no race to play.
+  if (on) {
+    it.each([
+      ['raw (an old or switched-off replica)', false],
+      ['hashed', true],
+    ])('a check that read A leaves the B a change wrote %s', async (_, isHashed) => {
+      held(A);
+      const next = isHashed ? await hasher.hash(B) : B;
+      const apply = update.getMockImplementation()!;
+      update.mockImplementationOnce(async (where, values) => {
+        held(next, isHashed ? PIN_SCHEME_ARGON2 : PIN_SCHEME_RAW);
+        return apply(where, values);
+      });
+
+      await expect(check(A)).resolves.toMatchObject({ status: 'ok' });
+
+      expect(row.verifier).toBe(next);
+      await expect(hasher.matches(row, B)).resolves.toBe(true);
     });
-
-    await expect(check(A)).resolves.toMatchObject({ status: 'ok' });
-    // With the switch off there is no upgrade: the change is played on the row directly.
-    if (!on) held(next, isHashed ? PIN_SCHEME_ARGON2 : PIN_SCHEME_RAW);
-
-    expect(row.verifier).toBe(next);
-    await expect(hasher.matches(row, B)).resolves.toBe(true);
-  });
+  }
 });

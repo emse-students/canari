@@ -88,8 +88,9 @@ mode once at boot (`[PIN_VERIFIER] mode:`).
 - **The pepper is never rotated**: there is no second version to fall back on, and every hashed PIN
   would answer `mismatch`.
 - **A build from before this reads a hashed row as a wrong PIN** (it compares the text as hex), and
-  the member must not reset their PIN: that is why the switch is flipped last. Switching it off again
-  leaves hashed rows readable by this build and writes raw from then on.
+  the member must not reset their PIN: that is why the switch is flipped last. **Setting the switch back
+  to 0 is NOT an undo for rollback purposes**: rows already hashed stay hashed (only their next PIN
+  change writes them raw), and a build without the read path still reads them as a wrong PIN.
 
 ### The outbound-fetch guard
 

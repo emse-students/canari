@@ -67,26 +67,28 @@ describe('PinVerifierHasher', () => {
   });
 
   it.each([
-    ['unset', undefined, false],
-    ['0', '0', false],
-    ['true', 'true', false],
-    ['1', '1', true],
-  ])('with the switch %s, the write follows it and the mode is logged', async (_, value, on) => {
-    const saidBy = jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
-    const before = process.env[PIN_WRITE_HASHED_ENV];
-    if (value === undefined) delete process.env[PIN_WRITE_HASHED_ENV];
-    else process.env[PIN_WRITE_HASHED_ENV] = value;
+    ['unset', undefined, false, 'mode: raw writes, both forms read (', 'is unset, not 1'],
+    ['0', '0', false, 'mode: raw writes', 'is "0", not 1'],
+    ['true', 'true', false, 'mode: raw writes', 'is "true", not 1'],
+    ['1', '1', true, 'mode: hashed writes', 'raw rows upgraded'],
+  ])(
+    'with the switch %s, the write follows it and the mode is logged',
+    async (_, value, on, mode, said) => {
+      const saidBy = jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+      const before = process.env[PIN_WRITE_HASHED_ENV];
+      if (value === undefined) delete process.env[PIN_WRITE_HASHED_ENV];
+      else process.env[PIN_WRITE_HASHED_ENV] = value;
 
-    const stored = await new PinVerifierHasher().toStored(A);
+      const stored = await new PinVerifierHasher().toStored(A);
 
-    if (before === undefined) delete process.env[PIN_WRITE_HASHED_ENV];
-    else process.env[PIN_WRITE_HASHED_ENV] = before;
-    expect(stored.verifierScheme).toBe(on ? PIN_SCHEME_ARGON2 : PIN_SCHEME_RAW);
-    expect(stored.verifier === A).toBe(!on);
-    expect(saidBy).toHaveBeenCalledWith(
-      expect.stringContaining(on ? 'mode: hashed writes' : 'mode: raw writes')
-    );
-  });
+      if (before === undefined) delete process.env[PIN_WRITE_HASHED_ENV];
+      else process.env[PIN_WRITE_HASHED_ENV] = before;
+      expect(stored.verifierScheme).toBe(on ? PIN_SCHEME_ARGON2 : PIN_SCHEME_RAW);
+      expect(stored.verifier === A).toBe(!on);
+      expect(saidBy).toHaveBeenCalledWith(expect.stringContaining(mode));
+      expect(saidBy).toHaveBeenCalledWith(expect.stringContaining(said));
+    }
+  );
 
   it('stores Argon2id of the verifier with the pepper as secret, under its own salt', async () => {
     const hasher = new PinVerifierHasher();
