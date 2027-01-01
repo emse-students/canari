@@ -1227,7 +1227,7 @@ dependencies = [
 
 [[package]]
 name = "mls-core"
-version = "1.12.6-alpha.3"
+version = "1.12.6-alpha.4"
 dependencies = [
  "argon2",
  "base64",
@@ -1248,7 +1248,7 @@ dependencies = [
 
 [[package]]
 name = "mls-wasm"
-version = "1.12.6-alpha.3"
+version = "1.12.6-alpha.4"
 dependencies = [
  "base64",
  "console_error_panic_hook",
