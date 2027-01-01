@@ -70,9 +70,10 @@ describe('startPushService - rotation de token FCM', () => {
     );
     // Android takes a wake-up push, and every registration says so (the server stores `wakeVersion`).
     expect(JSON.parse((vi.mocked(globalThis.fetch).mock.calls[0][1] as any).body).wake).toBe(true);
-    // At version 2 (WP-W4): it takes the envelope wake too, so a sendPushToUser push may be a wake.
+    // At version 3 (the reaction notice, 2026-12-30; 2 = the envelope wake, WP-W4): the reaction
+    // frame rings this device visibly, so the server skips the legacy notify-reaction push for it.
     expect(JSON.parse((vi.mocked(globalThis.fetch).mock.calls[0][1] as any).body).wakeVersion).toBe(
-      2
+      3
     );
     // And the group-call protocol it carries (WP-GC2): the server rings it for a group call only so.
     expect(
@@ -113,7 +114,7 @@ describe('startPushService - rotation de token FCM', () => {
     // WP-W5: an iPhone declares the envelope wake too (version 2, `wake: true` beside it for a
     // server that predates versions); the estate's `push_mode` stays the other lock.
     expect(body.wake).toBe(true);
-    expect(body.wakeVersion).toBe(2);
+    expect(body.wakeVersion).toBe(3);
   });
 
   it('a background launch of the iOS app does not register: it waits for the native on-screen state (WP-W5)', async () => {
