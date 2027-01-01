@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from 'svelte/attachments';
   import { CloudOff, EyeOff } from '@lucide/svelte';
   import PostMarkdown from '$lib/components/posts/PostMarkdown.svelte';
   import PostAuthorAvatar from '$lib/components/posts/PostAuthorAvatar.svelte';
@@ -177,7 +178,7 @@
   </div>
 {:else}
   <a
-    use:nearViewport={{ onnear: () => (isNear = true) }}
+    {@attach fromAction(nearViewport, () => ({ onnear: () => (isNear = true) }))}
     onclick={handleClick}
     {href}
     {...ready?.reelPost ? { [OWNS_CLICK_ATTRIBUTE]: '' } : {}}

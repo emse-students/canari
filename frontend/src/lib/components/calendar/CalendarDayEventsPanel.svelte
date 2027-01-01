@@ -73,10 +73,10 @@
     </div>
     <ul class="divide-cn-border/40 divide-y">
       {#each dayEvents as ev (eventKey(ev))}
-        {@const accent = eventAccentColor(ev)}
-        {@const owners = eventOwnersLabel(ev, ownAssociationId)}
-        {@const ownerList = eventOwners(ev)}
-        {@const pending = ev.status === 'pending'}
+        {const accent = $derived(eventAccentColor(ev))}
+        {const owners = $derived(eventOwnersLabel(ev, ownAssociationId))}
+        {const ownerList = $derived(eventOwners(ev))}
+        {const pending = $derived(ev.status === 'pending')}
         <li>
           <!--
             THE SAME SENTENCE THE GRID DRAWS, BECAUSE THIS IS THE SCREEN RIGHT AFTER IT. A reader

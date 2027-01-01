@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from 'svelte/attachments';
   import Button from '$lib/components/ui/Button.svelte';
   import PostMedia from './PostMedia.svelte';
   import { isReel, type PostEntity, type PostMediaRef } from '$lib/posts/api';
@@ -271,10 +272,10 @@
           data-post-gallery={gallery.shape}
         >
           {#each galleryMedia.slice(0, gallery.visible) as media, i (`${i}:${media.mediaId}`)}
-            {@const featured = gallery.shape === 'feature' && i === 0}
-            {@const overflowCell = gallery.overflow > 0 && i === gallery.visible - 1}
+            {const featured = $derived(gallery.shape === 'feature' && i === 0)}
+            {const overflowCell = $derived(gallery.overflow > 0 && i === gallery.visible - 1)}
             <div
-              use:nearViewport={watchNear(media)}
+              {@attach fromAction(nearViewport, () => watchNear(media))}
               class="relative aspect-square overflow-hidden bg-black/5 dark:bg-white/5 {featured
                 ? 'col-span-2 row-span-2'
                 : ''}"
@@ -329,7 +330,7 @@
       {#if card.kind === 'event' && post.linkedCalendarEvent}
         <PostEventCard postId={post.id} event={post.linkedCalendarEvent} hero={plan.hero} />
       {:else if card.kind === 'form'}
-        {@const info = attachedForms?.infos.find((f) => f.id === card.formId)}
+        {const info = $derived(attachedForms?.infos.find((f) => f.id === card.formId))}
         {#if info}
           <FormCard
             formId={info.id}
@@ -348,7 +349,7 @@
           ></div>
         {/if}
       {:else if card.kind === 'file'}
-        <div use:nearViewport={watchNear(card.media)}>
+        <div {@attach fromAction(nearViewport, () => watchNear(card.media))}>
           <PostMedia
             media={card.media}
             compact={!plan.hero}
@@ -365,9 +366,9 @@
 
 <!-- One picture or video drawn at its own shape: a single-media post, and a reel. -->
 {#snippet singleMedia(media: PostMediaRef, asReel = false)}
-  {@const reserved = reservesAspectRatio(resolveMediaType(media))}
-  {@const isVideo = resolveMediaType(media) === 'video'}
-  <div use:nearViewport={watchNear(media)}>
+  {const reserved = $derived(reservesAspectRatio(resolveMediaType(media)))}
+  {const isVideo = $derived(resolveMediaType(media) === 'video')}
+  <div {@attach fromAction(nearViewport, () => watchNear(media))}>
     <!-- A PICTURE IS FULL-BLEED WITHIN THE CARD (owner, 2026-11-09; the inset and rounding of 2026-10-01
          existed because edge-to-edge corners cut across the card's corner, which the block above now
          clips to when it is the card's first or last block). The box is sized by `aspect-ratio` under

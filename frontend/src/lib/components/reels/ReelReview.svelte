@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from 'svelte/attachments';
   import { REEL_FRAME_RATIO } from '$lib/reels/reelFrame';
   import ReelFrame from './ReelFrame.svelte';
   import Button from '$lib/components/ui/Button.svelte';
@@ -118,7 +119,7 @@
     {:else}
       <!-- svelte-ignore a11y_media_has_caption -->
       <video
-        use:arbitratePlayback
+        {@attach fromAction(arbitratePlayback)}
         {src}
         autoplay
         loop

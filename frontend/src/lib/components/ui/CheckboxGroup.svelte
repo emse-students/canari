@@ -44,7 +44,7 @@
   {:else}
     <div class="flex flex-wrap gap-2">
       {#each options as option (option.value)}
-        {@const on = selected.includes(option.value)}
+        {const on = $derived(selected.includes(option.value))}
         <button
           type="button"
           onclick={() => toggle(option.value)}

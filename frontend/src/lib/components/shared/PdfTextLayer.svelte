@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from 'svelte/attachments';
   /**
    * The invisible, selectable text of one PDF page, laid over its bitmap.
    *
@@ -90,7 +91,7 @@
   class="pdf-text-layer pointer-events-none absolute inset-0 select-text"
   style="font-size: {pageHeight}px;"
   aria-hidden="true"
-  use:fitWidths={pageWidth}
+  {@attach fromAction(fitWidths, () => pageWidth)}
 >
   {#each runs as run, index (index)}
     <span

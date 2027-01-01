@@ -319,36 +319,43 @@
 
       <!-- Message -->
     {:else if group?.type === 'message' && group.message}
-      {@const msg = group.message}
-      {@const stack = collapsed.stacks.get(msg.id)}
-      {@const reactions = stack
-        ? stackReactions(stack, (id) => messageReactions?.get(id))
-        : messageReactions?.get(msg.id) || []}
-      {@const prevGroup = index > 0 ? rows[index - 1] : null}
-      {@const prevMsg = prevGroup?.type === 'message' ? prevGroup.message : null}
-      {@const nextGroup = index < rows.length - 1 ? rows[index + 1] : null}
-      {@const nextMsg = nextGroup?.type === 'message' ? nextGroup.message : null}
-      {@const continuesFromPrev =
+      {const msg = $derived(group.message)}
+      {const stack = $derived(collapsed.stacks.get(msg.id))}
+      {const reactions = $derived(
+        stack
+          ? stackReactions(stack, (id) => messageReactions?.get(id))
+          : messageReactions?.get(msg.id) || []
+      )}
+      {const prevGroup = $derived(index > 0 ? rows[index - 1] : null)}
+      {const prevMsg = $derived(prevGroup?.type === 'message' ? prevGroup.message : null)}
+      {const nextGroup = $derived(index < rows.length - 1 ? rows[index + 1] : null)}
+      {const nextMsg = $derived(nextGroup?.type === 'message' ? nextGroup.message : null)}
+      {const continuesFromPrev = $derived(
         !!prevMsg &&
-        !msg.isSystem &&
-        !prevMsg.isSystem &&
-        prevMsg.senderId === msg.senderId &&
-        prevMsg.isOwn === msg.isOwn}
-      {@const continuesToNext =
+          !msg.isSystem &&
+          !prevMsg.isSystem &&
+          prevMsg.senderId === msg.senderId &&
+          prevMsg.isOwn === msg.isOwn
+      )}
+      {const continuesToNext = $derived(
         !!nextMsg &&
-        !msg.isSystem &&
-        !nextMsg.isSystem &&
-        nextMsg.senderId === msg.senderId &&
-        nextMsg.isOwn === msg.isOwn}
-      {@const groupPosition = continuesFromPrev
-        ? continuesToNext
-          ? 'middle'
-          : 'end'
-        : continuesToNext
-          ? 'start'
-          : 'single'}
-      {@const showSender =
-        !msg.isOwn && !isDirect && groupPosition !== 'middle' && groupPosition !== 'end'}
+          !msg.isSystem &&
+          !nextMsg.isSystem &&
+          nextMsg.senderId === msg.senderId &&
+          nextMsg.isOwn === msg.isOwn
+      )}
+      {const groupPosition = $derived(
+        continuesFromPrev
+          ? continuesToNext
+            ? 'middle'
+            : 'end'
+          : continuesToNext
+            ? 'start'
+            : 'single'
+      )}
+      {const showSender = $derived(
+        !msg.isOwn && !isDirect && groupPosition !== 'middle' && groupPosition !== 'end'
+      )}
 
       {#if msg.isSystem}
         <div class="my-3 flex justify-center">

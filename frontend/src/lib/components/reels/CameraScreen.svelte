@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from 'svelte/attachments';
   import Button from '$lib/components/ui/Button.svelte';
   import { resolve } from '$app/paths';
   /**
@@ -444,10 +445,10 @@
      while the capture forbids it (`flipAllowed`). -->
 <section
   class="relative h-full w-full overflow-hidden bg-black text-white"
-  use:previewDoubleTap={{
+  {@attach fromAction(previewDoubleTap, () => ({
     onDoubleTap: flip,
     enabled: session.phase === 'live' && flipAllowed && session.canSwitch,
-  }}
+  }))}
   aria-label={m.reels_camera_title()}
   style:--camera-glyph-rotation="{glyphRotation}deg"
   data-camera-glyph-rotation={glyphRotation}
@@ -518,7 +519,7 @@
   {/if}
 
   {#if session.phase === 'error' && session.fault}
-    {@const text = FAULT_TEXT[session.fault]}
+    {const text = $derived(FAULT_TEXT[session.fault])}
     <div
       class="absolute inset-0 flex flex-col items-center justify-center gap-3 px-8 text-center"
       role="alert"

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from 'svelte/attachments';
   import Button from '$lib/components/ui/Button.svelte';
   import { assertWithinRequestBudget, uploadFailureText } from '$lib/utils/mediaRequestLimits';
   import { onMount } from 'svelte';
@@ -461,7 +462,10 @@
   class="relative space-y-5"
   role="group"
   aria-label={m.asso_doc_upload_button()}
-  use:composerDropZone={{ onFiles: onDropped, onActiveChange: (v) => (dropActive = v) }}
+  {@attach fromAction(composerDropZone, () => ({
+    onFiles: onDropped,
+    onActiveChange: (v) => (dropActive = v),
+  }))}
 >
   {#if dropActive}
     <DropOverlay label={m.asso_doc_drop_overlay()} />

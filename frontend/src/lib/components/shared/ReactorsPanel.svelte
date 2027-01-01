@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from 'svelte/attachments';
   /**
    * THE HOVER PREVIEW OF "WHO REACTED": a few names and "et N autres", nothing more.
    *
@@ -92,7 +93,7 @@
   <!-- svelte-ignore a11y_click_events_have_key_events -->
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
   <div
-    use:portal
+    {@attach fromAction(portal)}
     bind:this={panelEl}
     class="bg-cn-tooltip text-2xs fixed z-(--z-tooltip) max-w-56 min-w-40 cursor-pointer rounded-xl px-3 py-2.5 font-medium text-white shadow-xl"
     role="tooltip"

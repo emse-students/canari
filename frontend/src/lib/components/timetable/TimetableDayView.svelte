@@ -76,7 +76,7 @@
       data-day-strip
     >
       {#each days as day (day.getTime())}
-        {@const active = sameDay(day, selected)}
+        {const active = $derived(sameDay(day, selected))}
         <Button
           variant="bare"
           class="flex flex-col items-center gap-0.5 rounded-2xl py-2 {active

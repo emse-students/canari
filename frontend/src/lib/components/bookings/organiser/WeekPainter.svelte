@@ -172,8 +172,7 @@
     <div class="relative {HEIGHT}" aria-hidden="true">
       {#each hourMarks as hour (hour)}
         <span
-          class="text-text-muted absolute right-1 text-xs tabular-nums"
-          class:hidden={hour === 0}
+          class={['text-text-muted absolute right-1 text-xs tabular-nums', { hidden: hour === 0 }]}
           style:top="{(hour / 24) * 100}%"
           style:transform="translateY(-50%)"
         >
@@ -202,11 +201,12 @@
           aria-label="{dayNames[day]} : {formatRuns(runs) || m.bookings_day_closed()}"
         >
           {#each runs as [start, end], i (i)}
-            {@const isSelected =
+            {const isSelected = $derived(
               selected !== null &&
-              selected.day === day &&
-              selected.start === start &&
-              selected.end === end}
+                selected.day === day &&
+                selected.start === start &&
+                selected.end === end
+            )}
             <div
               class="bg-accent/30 border-accent/60 absolute inset-x-0 rounded-md border {isSelected
                 ? 'ring-text-main ring-2'

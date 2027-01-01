@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from 'svelte/attachments';
   import Button from '$lib/components/ui/Button.svelte';
   import { ChevronRight } from '@lucide/svelte';
   import { page } from '$app/state';
@@ -27,7 +28,7 @@
   class="border-cn-border bg-cn-surface divide-cn-border divide-y overflow-hidden rounded-2xl border shadow-sm"
 >
   {#each rows as row (row.key)}
-    <li use:guideAnchorWhen={row.guideAnchor}>
+    <li {@attach fromAction(guideAnchorWhen, () => row.guideAnchor)}>
       {#if row.onSelect}
         <Button
           variant="bare"
@@ -67,7 +68,7 @@
   {:else if row.logo?.logoUrl}
     <AssociationAvatar id={row.logo.id} name={row.logo.name} logoUrl={row.logo.logoUrl} size="sm" />
   {:else if row.icon}
-    {@const Icon = row.icon}
+    {const Icon = $derived(row.icon)}
     <Icon size={20} />
   {/if}
   <!-- A label WRAPS and a summary keeps two lines: at 200 % text a 390 px row cut a person's name

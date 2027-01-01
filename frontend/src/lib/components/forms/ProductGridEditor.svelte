@@ -728,7 +728,7 @@
           {/if}
         {/snippet}
         {#snippet cell(row, column)}
-          {@const closed = isCellClosed(grid, row.id, column.id)}
+          {const closed = $derived(isCellClosed(grid, row.id, column.id))}
           <Button
             variant="bare"
             aria-pressed={closed}

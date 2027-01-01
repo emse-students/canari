@@ -80,7 +80,7 @@
 </script>
 
 {#if src}
-  <figure class="ps" class:large data-testid="canaquiz-pin-stage">
+  <figure class={['ps', { large }]} data-testid="canaquiz-pin-stage">
     <div class="frame" bind:this={frame}>
       <img
         {src}
@@ -103,9 +103,7 @@
       {/if}
       {#each pins as p, i (i)}
         <i
-          class="pin"
-          class:good={p.correct === true}
-          class:bad={p.correct === false}
+          class={['pin', { good: p.correct === true, bad: p.correct === false }]}
           data-testid="canaquiz-pin"
           style={markerStyle(p)}
         ></i>

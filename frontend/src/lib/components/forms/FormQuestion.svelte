@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from 'svelte/attachments';
   import type { FormItem, FormOption } from '$lib/forms/api';
   import { formatAmount, isItemAnswered, pickedOther } from '$lib/forms/fillAnswers';
   import Picker from '$lib/components/ui/Picker.svelte';
@@ -472,10 +473,10 @@
       onValueChange={(v) => (value = v)}
     />
   {:else if item.type === 'single_choice' || item.type === 'multiple_choice'}
-    {@const multiple = item.type === 'multiple_choice'}
+    {const multiple = $derived(item.type === 'multiple_choice')}
     <div class="space-y-2">
       {#each orderedOptions as opt (opt.id)}
-        {@const selected = multiple ? (value ?? []).includes(opt.id) : value === opt.id}
+        {const selected = $derived(multiple ? (value ?? []).includes(opt.id) : value === opt.id)}
         <label
           class="flex cursor-pointer items-center gap-3 rounded-2xl border-2 px-4 py-3 transition-all select-none {selected
             ? 'border-accent-icon bg-accent/8'
@@ -605,11 +606,11 @@
         </div>
       {/if}
       <label
-        use:composerDropZone={{
+        {@attach fromAction(composerDropZone, () => ({
           onFiles: (files) => void takeFile(files[0]),
           onActiveChange: (v) => (dropActive = v),
           disabled: disabled || uploading,
-        }}
+        }))}
         class="border-cn-border hover:border-accent/60 bg-cn-bg text-text-main relative flex cursor-pointer items-center justify-center gap-2 rounded-2xl border-2 border-dashed px-4 py-3 text-sm font-semibold transition-all {disabled ||
         uploading
           ? 'cursor-not-allowed opacity-60'

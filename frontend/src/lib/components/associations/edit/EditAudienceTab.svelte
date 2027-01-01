@@ -196,7 +196,7 @@
 
     <div class="space-y-2" role="radiogroup" aria-label={m.audience_heading()}>
       {#each presets as option (option)}
-        {@const on = preset === option}
+        {const on = $derived(preset === option)}
         <Button
           variant="bare"
           role="radio"

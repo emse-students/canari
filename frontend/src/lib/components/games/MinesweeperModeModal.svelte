@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from 'svelte/attachments';
   import { untrack } from 'svelte';
   import {
     closeHistoryOverlayFromUi,
@@ -125,7 +126,7 @@
     role="dialog"
     aria-modal="true"
     aria-label={m.minesweeper_modal_title()}
-    use:focusTrap={{ initial: '[role="radio"][aria-checked="true"]' }}
+    {@attach fromAction(focusTrap, () => ({ initial: '[role="radio"][aria-checked="true"]' }))}
     class="relative flex max-h-full w-full max-w-sm flex-col gap-3 overflow-y-auto rounded-3xl border-b-(length:--ms-border-w) border-(--ms-panel-edge) bg-(--ms-panel) p-3 shadow-2xl"
     transition:scale={{ start: 0.96, duration: durationMs }}
   >

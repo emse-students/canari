@@ -21,7 +21,7 @@ import { preloadRouteCodeOnce } from '$lib/navigation/routeCodePreload';
  *
  * @example
  * ```svelte
- * <a href={place.href} use:preloadRouteOnView={place.href}>
+ * <a href={place.href} {@attach fromAction(preloadRouteOnView, () => place.href)}>
  * ```
  */
 export function preloadRouteOnView(node: HTMLElement, pathname: string) {

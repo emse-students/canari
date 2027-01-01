@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from 'svelte/attachments';
   import { intlLocale } from '$lib/utils/intlLocale';
   import Button from '$lib/components/ui/Button.svelte';
   import { resolve } from '$app/paths';
@@ -993,11 +994,11 @@
               </div>
             {:else}
               <label
-                use:composerDropZone={{
+                {@attach fromAction(composerDropZone, () => ({
                   onFiles: (files) => void takeBackground(files[0]),
                   onActiveChange: (v) => (bgDropActive = v),
                   disabled: busy !== null,
-                }}
+                }))}
                 class="border-cn-border bg-cn-bg text-text-muted inline-flex cursor-pointer items-center gap-2 rounded-xl border px-3 py-2 text-xs font-semibold transition-colors hover:bg-(--cn-surface) {bgDropActive
                   ? 'border-accent-icon bg-accent/15'
                   : ''}"

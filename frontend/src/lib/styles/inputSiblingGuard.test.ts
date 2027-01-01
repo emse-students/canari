@@ -89,7 +89,7 @@ function wearsRelative(tagText: string): boolean {
 /**
  * The `<Input` tags of `source` that have an absolutely positioned element as a sibling of the Input
  * OR of any ancestor of it, up to (and including the children of) the nearest `relative` container:
- * the icon beside `<div use:focusInput><Input/></div>` is covered just the same.
+ * the icon beside `<div {@attach fromAction(focusInput)}><Input/></div>` is covered just the same.
  */
 export function inputsWithAbsoluteSibling(source: string): string[] {
   const tags = tagsOf(withoutComments(source));
@@ -140,7 +140,7 @@ describe('inputsWithAbsoluteSibling', () => {
   });
 
   it('catches the old SearchRow shape: the icon beside a wrapper of the Input', () => {
-    const src = `<div class="relative"><Search class="absolute left-3" /><div use:focusInput><Input /></div></div>`;
+    const src = `<div class="relative"><Search class="absolute left-3" /><div {@attach fromAction(focusInput, () => open)}><Input /></div></div>`;
     expect(inputsWithAbsoluteSibling(src)).toHaveLength(1);
   });
 

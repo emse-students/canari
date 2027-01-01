@@ -830,7 +830,7 @@
           {:else}
             <ul class="space-y-3">
               {#each orderedTiers as product, rank (product.id)}
-                {@const rise = product.priceMatrix ? null : riseSummary(product)}
+                {const rise = $derived(product.priceMatrix ? null : riseSummary(product))}
                 <li class="border-cn-border/70 bg-cn-bg overflow-hidden rounded-xl border">
                   <div class="flex items-center gap-3 px-4 py-3">
                     <!-- The tier's place in the reading order, cheapest first. -->

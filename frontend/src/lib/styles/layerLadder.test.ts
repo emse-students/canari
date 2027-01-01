@@ -179,11 +179,13 @@ describe('the layer ladder', () => {
   function keyboardAwareOverlays(): { file: string; tag: string; portalled: boolean }[] {
     const out: { file: string; tag: string; portalled: boolean }[] = [];
     for (const { file, flat } of markup) {
-      for (const match of flat.matchAll(/<div\b[^<]*?\bdata-keyboard-aware-overlay\b[^<]*?>/g)) {
+      // `=>` inside an attachment's argument thunk must not read as the end of the tag.
+      const tags = flat.replace(/=>/g, '=');
+      for (const match of tags.matchAll(/<div\b[^<]*?\bdata-keyboard-aware-overlay\b[^<]*?>/g)) {
         out.push({
           file,
           tag: match[0],
-          portalled: /\buse:portal\b/.test(flat),
+          portalled: /fromAction\(\s*portal\b/.test(flat),
         });
       }
     }
@@ -210,7 +212,7 @@ describe('the layer ladder', () => {
 
     expect(
       offenders,
-      'A keyboard-aware overlay covers the window: portal it (`use:portal`) and register it on the overlay stack: style:z-index={layer.z} (useOverlayLayer).'
+      'A keyboard-aware overlay covers the window: portal it (`{@attach fromAction(portal)}`) and register it on the overlay stack: style:z-index={layer.z} (useOverlayLayer).'
     ).toEqual([]);
   });
 

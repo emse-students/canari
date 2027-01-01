@@ -248,10 +248,10 @@
           </div>
         {:else}
           {#each [...grouped.entries()] as [assocId, assocProducts] (assocId)}
-            {@const asso = associations.get(assocId)}
-            {@const tiers = offeredTiers(assocProducts)}
-            {@const others = nonTierProducts(assocProducts)}
-            {@const disabled = cotisationDisabledForAssociation(assocProducts)}
+            {const asso = $derived(associations.get(assocId))}
+            {const tiers = $derived(offeredTiers(assocProducts))}
+            {const others = $derived(nonTierProducts(assocProducts))}
+            {const disabled = $derived(cotisationDisabledForAssociation(assocProducts))}
             {#if asso && (tiers.length > 0 || others.length > 0 || disabled)}
               <section class="space-y-4">
                 <!-- Association header -->
@@ -311,7 +311,7 @@
         </div>
       {:else}
         {#each [...partnershipsGrouped.entries()] as [assocId, assocPartnerships] (assocId)}
-          {@const asso = associations.get(assocId)}
+          {const asso = $derived(associations.get(assocId))}
           {#if asso}
             <section class="space-y-4">
               <!-- Association header -->

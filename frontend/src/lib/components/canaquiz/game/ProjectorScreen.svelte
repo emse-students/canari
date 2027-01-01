@@ -352,14 +352,14 @@
       {/key}
     </div>
   {:else if phase === 'question' || phase === 'reveal'}
-    {@const rev = phase === 'reveal'}
+    {const rev = $derived(phase === 'reveal')}
     <div class="pv">
       <div class="ptop">
         <span>{m.canaquiz_game_header({ title: quizTitle })}</span>
         <span>{m.canaquiz_game_question_of({ n: game.index + 1, total: game.questionCount })}</span>
       </div>
       <div class="mid">
-        <div class="cq-ring" class:hurry={!rev && isHurry(left)}>
+        <div class={['cq-ring', { hurry: !rev && isHurry(left) }]}>
           <svg viewBox="0 0 36 36">
             <circle
               cx="18"
@@ -409,7 +409,7 @@
           {#if typedList.length > 0}
             <div class="typedl">
               {#each typedList as t, i (t.text)}
-                <span class:good={t.correct} style="animation-delay:{i * 0.08}s">
+                <span class={{ good: t.correct }} style="animation-delay:{i * 0.08}s">
                   {#if onHideText}
                     <Button
                       variant="bare"
@@ -560,7 +560,7 @@
           <div class="sliderbars">
             {#each sliderRows as bar, i (i)}
               <i
-                class:good={bar.good}
+                class={{ good: bar.good }}
                 style="height:{Math.max(bar.pct, 4)}%"
                 title={String(bar.count)}
               ></i>
@@ -597,10 +597,16 @@
       {:else}
         <div class="grid">
           {#each choices as choice, i (i)}
+            {const correct = $derived(correctSet.has(i))}
             <div
-              class="pt k{i % ANSWER_SHAPES.length}"
-              class:good={rev && question?.kind !== 'poll' && correctSet.has(i)}
-              class:dim={rev && question?.kind !== 'poll' && !correctSet.has(i)}
+              class={[
+                'pt',
+                `k${i % ANSWER_SHAPES.length}`,
+                {
+                  good: rev && question?.kind !== 'poll' && correct,
+                  dim: rev && question?.kind !== 'poll' && !correct,
+                },
+              ]}
             >
               {#if rev}
                 <span
@@ -655,10 +661,9 @@
       <h2 class="rtitle">{m.canaquiz_game_rank_title()}</h2>
       <div class="lb" style="height:{rows.length * 7.8}cqw">
         {#each rows as p (p.playerId)}
-          {@const slot = slotOf(p)}
+          {const slot = $derived(slotOf(p))}
           <div
-            class="lr"
-            class:me={game.me?.playerId === p.playerId}
+            class={['lr', { me: game.me?.playerId === p.playerId }]}
             style="transform:translateY({slot * 7.8}cqw);width:{stage >= 1
               ? barWidthPct(p.points, maxNew)
               : barWidthPct(oldPoints(p), maxOld)}%;background:{[

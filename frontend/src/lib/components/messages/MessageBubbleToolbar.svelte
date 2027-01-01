@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from 'svelte/attachments';
   import Button from '../ui/Button.svelte';
   import EmojiText from '$lib/components/shared/EmojiText.svelte';
   import {
@@ -228,7 +229,7 @@
 -->
 <div
   bind:this={anchorEl}
-  use:clickOutside={{ enabled: quickOpen || menuOpen, callback: closeAll }}
+  {@attach fromAction(clickOutside, () => ({ enabled: quickOpen || menuOpen, callback: closeAll }))}
   class="pointer-events-none absolute inset-0 hidden md:block"
 >
   <!--
@@ -320,7 +321,7 @@
         aria-label={m.msg_react_label()}
       >
         {#each QUICK_REACTION_EMOJIS as emoji (emoji)}
-          {@const isActive = userReactions.includes(emoji)}
+          {const isActive = $derived(userReactions.includes(emoji))}
           <Button
             variant="bare"
             onclick={(e) => {

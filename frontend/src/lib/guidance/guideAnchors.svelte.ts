@@ -4,7 +4,7 @@ import { Log } from '$lib/utils/Log';
 /**
  * WHERE THE CONTROLS A HELP CAN POINT AT ARE - registered by the controls themselves.
  *
- * A control marks itself with `use:guideAnchor={'nav.chat'}`. The action runs when the control
+ * A control marks itself with `{@attach fromAction(guideAnchor, () => 'nav.chat')}`. The action runs when the control
  * MOUNTS and its cleanup when it unmounts, so the registry is, at every moment, the list of what is
  * really in the document - never a selector searched for later and never a guess. That is what
  * lets the engine decide a missing target WITHOUT A TIMEOUT: once the route has settled

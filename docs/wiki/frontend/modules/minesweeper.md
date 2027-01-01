@@ -281,7 +281,7 @@ Swiping in from a screen edge while playing threw the player out of the game. Th
 page (`/games/play`), so the only mechanism was **Android's system back gesture** (the page saw
 `touchstart > touchcancel`); no `swipeBack` action runs there and the iOS WKWebView is built with
 `back_forward_navigation_gestures: false`, so iOS never had one. The board viewport carries
-`use:edgeBackOff` (`lib/actions/edgeBackOff.ts`), the ONE declarative opt-out any future game or
+`{@attach fromAction(edgeBackOff)}` (`lib/actions/edgeBackOff.ts`), the ONE declarative opt-out any future game or
 drawing surface reuses: it excludes BOTH edges over the element through the `canariGestures` bridge
 ([mobile](../mobile.md#the-right-edge-back-gesture-is-excluded-over-the-message-list-and-only-there-2026-10-14))
 and sets `data-swipe-back-off`, which the app's own `swipeBack` actions already honour. No native

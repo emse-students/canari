@@ -241,12 +241,14 @@
           {#if day === null}
             <span></span>
           {:else}
-            {@const selected =
-              draft.year === view.year && draft.month === view.month && draft.day === day}
-            {@const isToday =
+            {const selected = $derived(
+              draft.year === view.year && draft.month === view.month && draft.day === day
+            )}
+            {const isToday = $derived(
               today.getFullYear() === view.year &&
-              today.getMonth() === view.month &&
-              today.getDate() === day}
+                today.getMonth() === view.month &&
+                today.getDate() === day
+            )}
             <button
               type="button"
               aria-pressed={selected}

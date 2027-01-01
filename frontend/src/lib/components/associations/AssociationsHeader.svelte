@@ -59,7 +59,7 @@
   {/snippet}
   <nav aria-label={m.assoc_nav_aria()} class="flex flex-wrap items-center gap-1.5 sm:gap-2">
     {#each navItems as item (item.key)}
-      {@const active = item.key === section}
+      {const active = $derived(item.key === section)}
       <a
         href={item.href}
         aria-current={active ? 'page' : undefined}

@@ -56,7 +56,7 @@
 
 {#key live?.n}
   {#if live}
-    {@const n = live.n}
+    {const n = $derived(live.n)}
     <!-- Play and pause are the ONE flat white glyph (`VideoRestingPlay`, owner 2026-12-23); the two
          sound states stay a glass chip, which is their shape. -->
     <div

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from 'svelte/attachments';
   /**
    * ONE CONVERSATION OF THE LIST (mockups "Boîte de réception", "Sélection multiple").
    *
@@ -163,7 +164,7 @@
   data-unread={unread ? '' : undefined}
 >
   {#if offset !== 0 && side}
-    {@const look = swipeLook(side, unread, conversation.flags.flagged)}
+    {const look = $derived(swipeLook(side, unread, conversation.flags.flagged))}
     <div
       class="absolute inset-0 flex items-center px-5 text-sm font-extrabold {look.tone} {offset > 0
         ? 'justify-start'
@@ -185,11 +186,11 @@
       ? 'py-2'
       : 'h-18'} {selected ? 'bg-accent/20' : active ? 'bg-cn-surface-alt' : 'bg-cn-surface'}"
     style={offset !== 0 ? `transform: translateX(${offset}px)` : undefined}
-    use:longPress={{
+    {@attach fromAction(longPress, () => ({
       onHold: (anchor) => onMenu(conversation.id, anchor),
       onContextMenu: (anchor) => onMenu(conversation.id, anchor),
       pointerTypes: ['touch', 'pen'],
-    }}
+    }))}
   >
     <Button
       variant="bare"

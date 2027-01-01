@@ -30,10 +30,10 @@
 {:else}
   <span
     data-inline-format={names}
-    class:font-bold={style.bold}
-    class:italic={style.italic}
-    class:line-through={style.strike}
-    class={style.code ? INLINE_CODE_CLASS : ''}
+    class={[
+      style.code ? INLINE_CODE_CLASS : '',
+      { 'font-bold': style.bold, italic: style.italic, 'line-through': style.strike },
+    ]}
   >
     {@render children()}
   </span>

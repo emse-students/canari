@@ -9,7 +9,7 @@
 <div class="confetti" aria-hidden="true">
   {#each pieces as piece, i (i)}
     <i
-      class:round={i % 3 === 0}
+      class={{ round: i % 3 === 0 }}
       style="left:{piece.left}%;background:{piece.color};animation-delay:{piece.delay}s;animation-duration:{piece.duration}s;--dx:{piece.spin /
       30}cqw"
     ></i>

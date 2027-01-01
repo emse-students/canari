@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from 'svelte/attachments';
   import { PLACE_ICONS } from '$lib/navigation/placeIcons';
   import { mobileNavPlaces, resolveActivePlaceId } from '$lib/navigation/places';
   import { mailTabVisible, watchMailTab } from '$lib/mail/mailClient.svelte';
@@ -70,14 +71,14 @@
 >
   <div class="flex h-(--bottom-nav-height) items-stretch justify-around">
     {#each places as place (place.id)}
-      {@const PlaceIcon = getIcon(place.icon)}
-      {@const isActive = place.id === activePlaceId}
-      {@const badge = placeBadge(place.id, isActive)}
+      {const PlaceIcon = $derived(getIcon(place.icon))}
+      {const isActive = $derived(place.id === activePlaceId)}
+      {const badge = $derived(placeBadge(place.id, isActive))}
 
       <a
         href={place.href}
-        use:preloadRouteOnView={place.href}
-        use:guideAnchor={`nav.${place.id}`}
+        {@attach fromAction(preloadRouteOnView, () => place.href)}
+        {@attach fromAction(guideAnchor, () => `nav.${place.id}`)}
         data-app-place={place.href}
         class="group relative flex min-w-0 flex-1 items-center justify-center transition-all duration-200 active:scale-95
  {isActive ? '' : 'text-text-muted hover:text-text-main'}"

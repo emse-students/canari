@@ -10,7 +10,7 @@ import { Log } from '$lib/utils/Log';
  *
  * It targets `.app-shell` - NOT the body's first child - because the layout's `ConfirmDialog` and
  * toasts are siblings of the shell inside the same root, and they must stay usable above the
- * editor. Put it AFTER `use:portalWhile` on the node: the origin it climbs from is recorded when
+ * editor. Put it AFTER `{@attach fromAction(portalWhile)}` on the node: the origin it climbs from is recorded when
  * the node moves. The shell's previous `inert` value is restored on destroy.
  */
 export function inertAppShell(node: HTMLElement) {

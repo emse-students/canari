@@ -8,6 +8,7 @@
 </script>
 
 <script lang="ts">
+  import { fromAction } from 'svelte/attachments';
   /**
    * One reel in the full-screen viewer (C7): its video filling the screen, and who published it with
    * the caption over the bottom of the picture.
@@ -687,13 +688,16 @@
 <div
   class="relative h-full w-full overflow-hidden bg-black"
   data-reel-slide={post.id}
-  use:doubleTapLike={{ onDoubleTap: likeOnDoubleTap, enabled: active && !!onLike }}
-  use:reelOverlayTap={{
+  {@attach fromAction(doubleTapLike, () => ({
+    onDoubleTap: likeOnDoubleTap,
+    enabled: active && !!onLike,
+  }))}
+  {@attach fromAction(reelOverlayTap, () => ({
     onToggle: () => onToggleOverlay?.(),
     // A paused reel is restarted by the same tap (`videoTapAction`, `reel`): it does not also hide.
     tapConsumed: () => !!slideEl?.querySelector('video')?.paused,
     enabled: active && !!onToggleOverlay,
-  }}
+  }))}
   bind:this={slideEl}
   data-reel-overlay={overlayHidden ? 'hidden' : 'shown'}
   data-reel-info-state={infoShown ? 'open' : 'closed'}
@@ -736,7 +740,7 @@
           data-reel-strip
         >
           {#each panes as pane, i (i)}
-            {@const role =
+            {const role = $derived(
               panes.length > 1
                 ? carouselMediaRole(i, {
                     active,
@@ -744,7 +748,8 @@
                     settled: settledMedia === visibleIndex,
                     mediaIndex: visibleIndex,
                   })
-                : { active, preload, show: true }}
+                : { active, preload, show: true }
+            )}
             <!-- Only the media on show feeds the blurred backdrop (`ReelBackdrop`). -->
             <div
               class="h-full w-full shrink-0"

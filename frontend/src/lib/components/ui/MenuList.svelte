@@ -74,7 +74,7 @@
         </p>
       {/if}
       {#each section.items as item (item.key)}
-        {@const Icon = item.Icon}
+        {const Icon = $derived(item.Icon)}
         <button
           type="button"
           data-menu-item={item.key}

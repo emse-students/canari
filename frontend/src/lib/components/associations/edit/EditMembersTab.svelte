@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from 'svelte/attachments';
   import { adminElevationMessage } from '$lib/associations/adminElevationRefusal';
   import Input from '$lib/components/ui/Input.svelte';
   import Button from '$lib/components/ui/Button.svelte';
@@ -249,7 +250,7 @@
     {#each members as member, idx (member.id)}
       <div
         role="listitem"
-        use:draggableCard
+        {@attach fromAction(draggableCard)}
         ondragstart={() => onDragStart(idx)}
         ondragover={(e) => onDragOver(e, idx)}
         ondrop={() => onDrop(idx)}

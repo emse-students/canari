@@ -1919,7 +1919,7 @@
 <!-- "Payer en direct" beside a card payment still pending: the server cancels the request first. -->
 {#snippet cashWhilePending()}
   {#if retryOfferedWhilePending && pendingCheckout}
-    {@const target = pendingCheckout.submissionId}
+    {const target = $derived(pendingCheckout.submissionId)}
     <div class="mt-2 flex flex-col items-center gap-2" data-testid="form-payment-retry-pending">
       <p class="text-text-muted text-center text-xs">{m.form_view_payment_retry_open_note()}</p>
       <Button
@@ -1935,7 +1935,7 @@
     </div>
   {/if}
   {#if cashOfferedWhilePending && pendingCheckout}
-    {@const target = pendingCheckout.submissionId}
+    {const target = $derived(pendingCheckout.submissionId)}
     <div
       class="mt-2 flex flex-col items-center gap-2"
       data-testid="form-payment-cash-switch-pending"
@@ -2257,13 +2257,13 @@
               </span>
               <span class="flex shrink-0 items-center gap-1">
                 {#if row.own}
-                  {@const own = row.own}
+                  {const own = $derived(row.own)}
                   <Button variant="ghost" size="compact" onclick={() => openOwnAnswer(own)}>
                     <Eye size={14} class="mr-1" />{m.form_view_answer_view()}
                   </Button>
                 {/if}
                 {#if row.editable}
-                  {@const editable = row.editable}
+                  {const editable = $derived(row.editable)}
                   <Button variant="soft" size="compact" onclick={() => startEdit(editable)}>
                     <Pencil size={14} class="mr-1" />{m.form_view_edit_answer_short()}
                   </Button>
@@ -2449,7 +2449,7 @@
             </Button>
           {/if}
           {#if failedOffer.cash}
-            {@const target = failedOffer.answer.submissionId}
+            {const target = $derived(failedOffer.answer.submissionId)}
             <Button
               variant={failedOffer.resume ? 'secondary' : 'primary'}
               disabled={submitting}

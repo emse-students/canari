@@ -465,7 +465,7 @@
   {/if}
 
   {#if agenda.scheduleLayout && agenda.rolling}
-    {@const rolling = agenda.rolling}
+    {const rolling = $derived(agenda.rolling)}
     <!-- THE PHONE GETS THE SAME ANSWER AS `/calendar`, AND HAD NONE AT ALL. Seven columns of 48px
          say which days exist and nothing about what is on them, and this section drew that grid on
          every screen: the association's agenda was unreadable on the device most people open it on,

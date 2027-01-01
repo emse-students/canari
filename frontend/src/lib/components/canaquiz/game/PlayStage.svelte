@@ -71,7 +71,7 @@
   ] as const;
 </script>
 
-<div class="stage {surface}" class:paused={hidden} data-surface={surface} data-ambient={ambient}>
+<div class={['stage', surface, { paused: hidden }]} data-surface={surface} data-ambient={ambient}>
   <div class="ambient" aria-hidden="true">
     {#if ambient !== 'none'}
       {#each SCATTER as spot, i (i)}
@@ -120,7 +120,7 @@
     </div>
   {/if}
 
-  <div class="col" class:has-back={Boolean(backHref)}>
+  <div class={['col', { 'has-back': Boolean(backHref) }]}>
     {@render children()}
   </div>
 </div>

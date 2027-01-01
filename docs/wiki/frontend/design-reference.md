@@ -498,7 +498,7 @@ transform non-`none` on the way out. And it is WORSE ON TOUCH, because `:hover` 
 until something else is tapped - so on a phone the card holds the transform for as long as the
 overlay is open, which is how the user reported it (*"notamment sur mobile"*).
 
-**The fix is `use:portal`, never removing the transform.** The lift is a deliberate affordance on
+**The fix is `{@attach fromAction(portal)}`, never removing the transform.** The lift is a deliberate affordance on
 every feed card; the overlay is what is in the wrong place. The repo already refused this shape for
 ANCHORED panels - `fixedPopover.test.ts` fails a viewport-positioned panel left in the tree and names
 this precise cause - and a `fixed inset-0` overlay is the same fact in a different spelling.
@@ -2315,7 +2315,7 @@ inside the panel, and the panel's padding follows the panel (20 px at 320, 24 px
 
 `container-type: inline-size` makes that div the containing block for `position: fixed` descendants.
 It is safe here because everything full-screen inside the panel portals out to `body` - the invite
-`Modal` and the media `FullScreenViewer` both `use:portal` - and a future child drawing a fixed
+`Modal` and the media `FullScreenViewer` both `{@attach fromAction(portal)}` - and a future child drawing a fixed
 overlay IN PLACE would be positioned against the panel instead of the window.
 
 ### What the same reading found next door

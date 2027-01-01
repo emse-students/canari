@@ -707,7 +707,7 @@
 
           <!-- New files (local, not yet uploaded). -->
           {#each newFiles as file, i (`${i}:${file.name}`)}
-            {@const Icon = fileTypeIcon(file)}
+            {const Icon = $derived(fileTypeIcon(file))}
             <div
               class="flex w-[100px] shrink-0 snap-start flex-col gap-2 sm:w-[120px]"
               role="listitem"

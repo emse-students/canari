@@ -4,7 +4,7 @@
  *
  * `MessageMobileActions` lifts the thread so the sheet does not cover the message it acts on, and
  * the number that decides the lift comes from `overlay.getBoundingClientRect().bottom` - where
- * `overlay` is `sheet.parentElement`, which IS the `use:portal` div. So the read is taken on a node
+ * `overlay` is `sheet.parentElement`, which IS the `{@attach fromAction(portal)}` div. So the read is taken on a node
  * that another action moves to `<body>`, and the ONE effect before that move is a window in which
  * the answer is about `.page-scroll-wrap` rather than the window.
  *

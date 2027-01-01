@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from 'svelte/attachments';
   import type { SealedGroupPicture } from '$lib/utils/chat/groupActions';
   import { leavesPath } from '$lib/navigation/leavesPath';
   import Input from '$lib/components/ui/Input.svelte';
@@ -2421,11 +2422,11 @@
     : ''} relative flex min-h-0 min-w-0 flex-1 flex-col bg-transparent {isHidden
     ? 'hidden md:flex'
     : ''}"
-  use:swipeBack={{
+  {@attach fromAction(swipeBack, () => ({
     onBack: onSwipedBack,
     onArm: () => (gestureArm = armHistoryOverlayGesture()),
     enabled: _isMobile && !!onBack,
-  }}
+  }))}
 >
   {#if chatView}
     <!--
@@ -2691,7 +2692,7 @@
         bind:this={chatContainer}
         data-keyboard-ride="last-row"
         data-keyboard-leaf
-        use:swipeDownDismissKeyboard
+        {@attach fromAction(swipeDownDismissKeyboard)}
         onscroll={handleScroll}
         class="chat-messages-scroll flex min-h-0 flex-1 flex-col gap-2 overflow-x-hidden overflow-y-auto px-3 py-3 transition-opacity duration-150 md:px-6 md:py-6 {hideDuringEntry
           ? 'opacity-0'

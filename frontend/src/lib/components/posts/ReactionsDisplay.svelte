@@ -74,7 +74,7 @@
 {#if Object.keys(reactionCounts).length > 0}
   <div class="flex min-w-0 flex-nowrap items-center gap-1.5 overflow-hidden">
     {#each Object.entries(reactionCounts) as [reactionType, count] (reactionType)}
-      {@const reaction = reactionList.find((r) => r.type === reactionType)}
+      {const reaction = $derived(reactionList.find((r) => r.type === reactionType))}
       <Button
         variant="bare"
         onclick={() => onReactionClick(reactionType)}

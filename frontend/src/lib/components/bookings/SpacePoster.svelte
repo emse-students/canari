@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from 'svelte/attachments';
   import { ImageOff } from '@lucide/svelte';
   import { MediaService, type MediaRef } from '$lib/media';
   import { nearViewport } from '$lib/actions/nearViewport';
@@ -73,7 +74,7 @@
 </script>
 
 <div
-  use:nearViewport={{ onnear: () => (near = true) }}
+  {@attach fromAction(nearViewport, () => ({ onnear: () => (near = true) }))}
   class="bg-cn-bg relative overflow-hidden {cover
     ? 'h-full w-full'
     : `border-cn-border/60 rounded-xl border ${thumb ? 'size-12 shrink-0' : 'max-h-80 w-full md:max-h-56'}`}"

@@ -12,6 +12,7 @@
 </script>
 
 <script lang="ts">
+  import { fromAction } from 'svelte/attachments';
   import EmojiText from '$lib/components/shared/EmojiText.svelte';
   import {
     ChevronDown,
@@ -299,7 +300,7 @@
         {/if}
         {#if isReply}
           <!-- "In reply to" badge on rendered replies. -->
-          {@const parentComment = replyTargetOf(comment, comments)}
+          {const parentComment = $derived(replyTargetOf(comment, comments))}
           {#if
             parentComment &&
             !parentComment.removedByModeration &&
@@ -315,11 +316,11 @@
         {/if}
         {#if comment.text}
           <div
-            use:reportLineClamp={{
+            {@attach fromAction(reportLineClamp, () => ({
               active: !expanded,
               text: comment.text,
               onMeasure: (isClipped) => (clipped = isClipped),
-            }}
+            }))}
             class="post-markdown text-text-main text-sm leading-snug wrap-break-word [&_p]:m-0 [&_p]:inline {expanded
               ? ''
               : 'line-clamp-5'}"

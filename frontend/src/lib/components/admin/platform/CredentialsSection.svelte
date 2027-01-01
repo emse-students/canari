@@ -191,8 +191,8 @@
 {/snippet}
 
 {#snippet providerRow(status: LydiaProviderCredentialStatus, label: string)}
-  {@const id = `provider:${status.kind}`}
-  {@const refused = isLydiaCredentialRefused(status)}
+  {const id = $derived(`provider:${status.kind}`)}
+  {const refused = $derived(isLydiaCredentialRefused(status))}
   <div
     class="space-y-2 rounded-xl border p-3 {refused
       ? 'border-red-err bg-red-err/10'
@@ -311,8 +311,8 @@
       {/if}
       <ul class="space-y-2">
         {#each rows as row (row.vendorToken)}
-          {@const id = `business:${row.vendorToken}`}
-          {@const refused = isLydiaCredentialRefused(row)}
+          {const id = $derived(`business:${row.vendorToken}`)}
+          {const refused = $derived(isLydiaCredentialRefused(row))}
           <li
             class="space-y-2 rounded-xl border p-3 text-xs {refused
               ? 'border-red-err bg-red-err/10'

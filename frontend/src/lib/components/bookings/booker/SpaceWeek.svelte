@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from 'svelte/attachments';
   import { onMount, untrack, type Snippet } from 'svelte';
   import EmptyState from '$lib/components/shared/EmptyState.svelte';
   import { guideAnchorWhen } from '$lib/guidance/guideAnchors.svelte';
@@ -381,7 +382,11 @@
 >
   <div class="min-w-0 space-y-4">
     {#if space.resources.length > 1 && resource}
-      <div use:guideAnchorWhen={mode === 'book' && loaded ? 'bookings.column' : undefined}>
+      <div
+        {@attach fromAction(guideAnchorWhen, () =>
+          mode === 'book' && loaded ? 'bookings.column' : undefined
+        )}
+      >
         <ColumnSelect
           resources={space.resources}
           value={resource.id}
@@ -424,9 +429,9 @@
         class="transition-opacity {weekHeld ? '' : 'opacity-50'}"
         inert={!weekHeld}
         data-week-grid
-        use:guideAnchorWhen={
+        {@attach fromAction(guideAnchorWhen, () =>
           mode === 'book' && loaded && weekDrawn && !narrow ? 'bookings.week' : undefined
-        }
+        )}
       >
         {#if !weekDrawn}
           <EmptyState layout="inline" titleLevel="p" title={m.bookings_week_empty()} />
@@ -494,7 +499,7 @@
 
 {#if sheet}
   {#if sheet.kind === 'book'}
-    {@const s = sheet}
+    {const s = $derived(sheet)}
     <BookingSheet
       {space}
       resource={s.resource}
@@ -513,7 +518,7 @@
       onClose={closeSheet}
     />
   {:else if sheet.kind === 'edit'}
-    {@const edited = sheet}
+    {const edited = $derived(sheet)}
     <BookingSheet
       {space}
       resource={sheet.resource}

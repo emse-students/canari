@@ -79,7 +79,7 @@
   <div class="flex flex-col gap-1">
     {#if results}
       {#each summaryLines(results, labels).slice(1) as line, i (i)}
-        <p class:heading={line.heading} class:mt-3={line.gap}>{line.text}</p>
+        <p class={{ heading: line.heading, 'mt-3': line.gap }}>{line.text}</p>
       {/each}
       <div class="mt-4 flex gap-2">
         <Button onclick={downloadPdf}>{m.canaquiz_results_pdf()}</Button>

@@ -167,7 +167,7 @@
           title={m.form_add_wizard_back()}
           data-testid="wizard-back"
         />
-        {@const Icon = kind.Icon}
+        {const Icon = $derived(kind.Icon)}
         <Icon size={18} aria-hidden="true" class="text-text-muted shrink-0" />
       {/if}
       <h2 class="text-text-main min-w-0 flex-1 text-base font-bold">{title}</h2>

@@ -515,15 +515,17 @@
               </Button>
             </div>
           {:else}
-            {@const message = item.message}
-            {@const quote = quotes.get(message.id)}
-            {@const quoteShown = quotesOpen.has(message.id)}
-            {@const sender = message.from}
-            {@const senderName = sender
-              ? isSelf(sender, self)
-                ? m.mail_sender_me()
-                : displayNameOf(sender)
-              : m.mail_sender_unknown()}
+            {const message = $derived(item.message)}
+            {const quote = $derived(quotes.get(message.id))}
+            {const quoteShown = $derived(quotesOpen.has(message.id))}
+            {const sender = $derived(message.from)}
+            {const senderName = $derived(
+              sender
+                ? isSelf(sender, self)
+                  ? m.mail_sender_me()
+                  : displayNameOf(sender)
+                : m.mail_sender_unknown()
+            )}
             {#if !expanded.has(message.id)}
               <Button
                 variant="bare"
@@ -581,7 +583,7 @@
                       {/if}
                     </Button>
                     {#if recipientsLine(message, false)}
-                      {@const open = recipientsOpen.has(message.id)}
+                      {const open = $derived(recipientsOpen.has(message.id))}
                       <Button
                         variant="bare"
                         class="text-text-muted flex min-w-0 items-start gap-1 text-left text-xs"
@@ -695,8 +697,9 @@
                   <ul class="flex flex-wrap gap-2">
                     {#each message.attachments as attachment, index (attachment.part)}
                       {#if !isInlineImagePart(attachment)}
-                        {@const openable =
-                          attachmentViewKind(attachment.contentType, attachment.filename) !== null}
+                        {const openable = $derived(
+                          attachmentViewKind(attachment.contentType, attachment.filename) !== null
+                        )}
                         <li class="flex items-stretch gap-1">
                           <Button
                             variant="bare"

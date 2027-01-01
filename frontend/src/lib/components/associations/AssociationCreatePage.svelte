@@ -367,7 +367,9 @@
       {/if}
 
       {#if kind !== 'institution' && parentField.options.length > 0}
-        {@const parentLabel = kind === 'list' ? m.list_new_parent_label() : m.create_parent_label()}
+        {const parentLabel = $derived(
+          kind === 'list' ? m.list_new_parent_label() : m.create_parent_label()
+        )}
         <div data-create-parent>
           <label for="create-parent" class="text-text-main mb-2 ml-1 block text-sm font-bold">
             {parentLabel}

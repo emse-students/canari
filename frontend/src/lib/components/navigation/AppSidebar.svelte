@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from 'svelte/attachments';
   import { Ellipsis, SlidersHorizontal } from '@lucide/svelte';
   import Button from '$lib/components/ui/Button.svelte';
   import FloatingSurface from '$lib/components/ui/FloatingSurface.svelte';
@@ -296,14 +297,14 @@
   {/snippet}
   <nav bind:this={navEl} class="flex min-h-0 flex-1 flex-col gap-1.5 overflow-hidden p-2">
     {#each railPlaces as place (place.id)}
-      {@const PlaceIcon = getIcon(place.icon)}
-      {@const isActive = place.id === activePlaceId}
-      {@const badge = placeBadge(place.id, isActive)}
+      {const PlaceIcon = $derived(getIcon(place.icon))}
+      {const isActive = $derived(place.id === activePlaceId)}
+      {const badge = $derived(placeBadge(place.id, isActive))}
 
       <a
         href={place.href}
-        use:preloadRouteOnView={place.href}
-        use:guideAnchor={`nav.${place.id}`}
+        {@attach fromAction(preloadRouteOnView, () => place.href)}
+        {@attach fromAction(guideAnchor, () => `nav.${place.id}`)}
         data-app-place={place.href}
         title={isExpanded ? undefined : place.label()}
         aria-current={isActive ? 'page' : undefined}
@@ -401,7 +402,7 @@
       <a
         href="/settings"
         data-nav-settings
-        use:preloadRouteOnView={'/settings'}
+        {@attach fromAction(preloadRouteOnView, () => '/settings')}
         title={isExpanded ? undefined : m.settings_page_title()}
         aria-current={settingsActive ? 'page' : undefined}
         class="group relative mt-auto flex h-12 w-full items-center gap-4 overflow-hidden rounded-lg px-4 text-left transition-all duration-200

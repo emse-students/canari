@@ -389,7 +389,7 @@
       >
         {#each chartDays as d (d.start)}
           {#if d.period}
-            {@const count = d.period.people.all}
+            {const count = $derived(d.period.people.all)}
             <div
               class="group relative flex h-full flex-1 items-end"
               title={m.admin_usage_day_tooltip({

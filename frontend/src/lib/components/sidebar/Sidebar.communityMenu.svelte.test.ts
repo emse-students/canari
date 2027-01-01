@@ -24,6 +24,7 @@ import type { Conversation } from '$lib/types';
 import Sidebar from './Sidebar.svelte';
 import { adoptTransitionAnimations } from '../../../test/adoptTransitionAnimations';
 import { LONG_PRESS_MS } from '$lib/actions/longPress';
+import { historyOverlayStackDepth, initHistoryOverlayStack } from '$lib/utils/historyOverlayStack';
 import { m } from '$lib/paraglide/messages';
 
 const mounted: (() => void)[] = [];
@@ -175,6 +176,18 @@ describe('community rail menu', () => {
     flushSync();
     expect(menu()).toBeNull();
     expect(document.activeElement).toBe(railButton('Alpha'));
+  });
+
+  it('the system Back closes it, and it holds no history entry once closed', () => {
+    mounted.push(initHistoryOverlayStack());
+    mountRail(unread());
+    rightClick(railButton('Alpha'));
+    expect(historyOverlayStackDepth()).toBe(1);
+
+    window.dispatchEvent(new PopStateEvent('popstate', { state: null }));
+    flushSync();
+    expect(menu()).toBeNull();
+    expect(historyOverlayStackDepth()).toBe(0);
   });
 
   it('is not offered where no handler is wired', () => {

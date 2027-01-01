@@ -408,7 +408,7 @@
         people, a report asks a moderator to look - so they stay two entries of the "..." menu and
         never one control: one control would have made every block a moderation event.
       -->
-      {@const p = profile}
+      {const p = $derived(profile)}
       <ProfileHeader userId={p.id} name={displayFallbackName}>
         {#snippet details()}
           <ProfileSummaryLine userId={p.id} profile={p} />

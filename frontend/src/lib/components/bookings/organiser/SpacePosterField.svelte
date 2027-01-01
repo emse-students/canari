@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from 'svelte/attachments';
   import Button from '$lib/components/ui/Button.svelte';
   import { ImagePlus, Trash2 } from '@lucide/svelte';
   import SpacePoster from '$lib/components/bookings/SpacePoster.svelte';
@@ -134,10 +135,10 @@
        focusable, its focus ring drawn on the zone), whether or not a poster is already set. -->
   <div
     role="presentation"
-    use:composerDropZone={{
+    {@attach fromAction(composerDropZone, () => ({
       onFiles: (files) => void upload(files[0]),
       onActiveChange: (v) => (over = v),
-    }}
+    }))}
     class="space-y-2"
   >
     {#if poster}

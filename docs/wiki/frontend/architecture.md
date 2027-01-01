@@ -480,7 +480,7 @@ independent facts compose into it, and none of them is wrong on its own:
    not against the viewport.
 2. **A portal moves the node one effect AFTER it is created, and the child's action runs first.**
    Svelte 5 emits `$.action(<panel>, focusTrap)` before `$.action(<backdrop>, portal)` for
-   `<div use:portal><div use:focusTrap>` - measured by compiling that exact shape, not assumed. So
+   `<div {@attach fromAction(portal)}><div {@attach fromAction(focusTrap)}>` - measured by compiling that exact shape, not assumed. So
    there is one effect in which the overlay genuinely is a descendant of the page scroller.
 3. **`HTMLElement.focus()` scrolls its ancestors to reveal the element**, which is its whole point
    everywhere else.
@@ -995,7 +995,7 @@ Reported by the owner: in the form editor, dragging across the question title to
 
 - **The rule**, one place: `utils/dragExclusion.ts` (`isDragExcludedTarget`) - `input`, `textarea`, `select`, `button`, `a[href]`, `label`, `summary`, `[contenteditable]`, `[role=textbox]` and `[data-no-drag]` never start a drag; a `[data-drag-handle]` is the exception (a grip that is itself a button).
 - **The mechanism**: the action `actions/draggableCard.ts` sets `draggable` true, flips it to false at `pointerdown` on an excluded target and back on `pointerup`/`pointercancel`/`dragend`. Deciding at pointerdown is the only moment that works in every engine, and it also leaves the touch long-press text selection alone. Keyboard reordering (the move up/down buttons) is not a drag and is untouched.
-- **Surfaces using native HTML5 drag** (both fixed): `FormQuestionsSection` question cards, `EditMembersTab` member rows. The salon list in `Sidebar` uses `svelte-dnd-action` on rows that are buttons with no field inside; it is unchanged. Any new native-draggable card uses `use:draggableCard`, never a bare `draggable`.
+- **Surfaces using native HTML5 drag** (both fixed): `FormQuestionsSection` question cards, `EditMembersTab` member rows. The salon list in `Sidebar` uses `svelte-dnd-action` on rows that are buttons with no field inside; it is unchanged. Any new native-draggable card uses `{@attach fromAction(draggableCard)}`, never a bare `draggable`.
 - Tests: `dragExclusion.test.ts`, `FormQuestionsSection.drag.svelte.test.ts`.
 
 ## Svelte 5.59 runs actions and effects before the sibling blocks render (2026-11-24)

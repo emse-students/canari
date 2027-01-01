@@ -114,6 +114,6 @@ describe('the sender header and the reply caption never both name the replier', 
     const src = flat(GROUPS);
     expect(src).toContain('senderHeaderShown={showSender}');
     // The flag is false in a direct conversation, so a 1:1 caption stays self-contained.
-    expect(src).toMatch(/showSender = !msg\.isOwn && !isDirect/);
+    expect(src).toMatch(/showSender = \$derived\(\s*!msg\.isOwn && !isDirect/);
   });
 });

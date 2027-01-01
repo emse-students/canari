@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from 'svelte/attachments';
   import Button from '$lib/components/ui/Button.svelte';
   import { onMount } from 'svelte';
   import { scale } from 'svelte/transition';
@@ -139,7 +140,7 @@
 -->
 {#if origin}
   <div
-    use:portal
+    {@attach fromAction(portal)}
     bind:this={panelEl}
     data-swipe-nav-ignore
     transition:scale={{ duration: 250, start: 0.95, opacity: 0, easing: (t) => t * (2 - t) }}

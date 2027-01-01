@@ -142,14 +142,16 @@
 </script>
 
 {#snippet row(entity: DependencyEntity, editable: boolean)}
-  {@const label = entity.displayParentAssociationId
-    ? byId.get(entity.displayParentAssociationId)
-    : undefined}
+  {const label = $derived(
+    entity.displayParentAssociationId ? byId.get(entity.displayParentAssociationId) : undefined
+  )}
   <li class="py-1.5" data-dependency-row={entity.id} data-archived={entity.archived || undefined}>
     <div class="flex flex-wrap items-center gap-x-2 gap-y-1 sm:flex-nowrap">
       <span
-        class="text-text-main min-w-0 truncate text-sm font-medium"
-        class:opacity-60={entity.archived}
+        class={[
+          'text-text-main min-w-0 truncate text-sm font-medium',
+          { 'opacity-60': entity.archived },
+        ]}
         title={entity.name}
       >
         {entity.name}

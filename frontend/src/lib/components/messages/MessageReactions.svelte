@@ -90,7 +90,7 @@
   >
     {#each shown as [emoji, users] (emoji)}
       <!-- Check whether the current user has reacted with this emoji. -->
-      {@const hasReacted = currentUserId ? users.includes(currentUserId) : false}
+      {const hasReacted = $derived(currentUserId ? users.includes(currentUserId) : false)}
 
       <Button
         variant="bare"

@@ -44,7 +44,7 @@
 
 <div class="grid grid-cols-2 gap-2 lg:grid-cols-4">
   {#each TEMPLATES as tpl (tpl.key)}
-    {@const lit = selected === tpl.key}
+    {const lit = $derived(selected === tpl.key)}
     <Button
       variant="bare"
       data-template={tpl.key}

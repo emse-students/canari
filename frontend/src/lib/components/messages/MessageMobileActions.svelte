@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from 'svelte/attachments';
   import Button from '$lib/components/ui/Button.svelte';
   import { coversScreen } from '$lib/actions/coversScreen.svelte';
   import EmojiText from '$lib/components/shared/EmojiText.svelte';
@@ -298,7 +299,12 @@
   the window, on every device rather than on the ones whose wrapper happens to fill the screen.
 -->
 {#if visible}
-  <div use:portal use:coversScreen style:z-index={layer.z} class="fixed inset-0 md:hidden">
+  <div
+    {@attach fromAction(portal)}
+    {@attach fromAction(coversScreen, () => true)}
+    style:z-index={layer.z}
+    class="fixed inset-0 md:hidden"
+  >
     <div class="absolute inset-0" transition:fade={{ duration: 180 }}>
       <Button
         variant="bare"
@@ -331,7 +337,7 @@
           class="bg-cn-surface flex items-center gap-1 rounded-full border border-black/10 px-3 py-2 shadow-2xl dark:border-white/10"
         >
           {#each QUICK_REACTION_EMOJIS as emoji (emoji)}
-            {@const isActive = userReactions.includes(emoji)}
+            {const isActive = $derived(userReactions.includes(emoji))}
             <Button
               variant="bare"
               class="flex h-11 w-11 items-center justify-center rounded-full text-2xl leading-none transition-transform active:scale-75 {isActive
@@ -371,7 +377,7 @@
         class="bg-cn-surface flex w-[calc(100vw-1rem)] max-w-96 items-center justify-between rounded-2xl border border-black/10 px-1 py-2 shadow-xl dark:border-white/10"
       >
         {#each actions as action (action.key)}
-          {@const Icon = action.icon}
+          {const Icon = $derived(action.icon)}
           <Button
             variant="bare"
             onclick={() => {

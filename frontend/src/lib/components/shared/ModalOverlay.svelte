@@ -40,6 +40,7 @@
   a phone, where there is no Escape key.
 -->
 <script lang="ts">
+  import { fromAction } from 'svelte/attachments';
   import { coversScreen } from '$lib/actions/coversScreen.svelte';
   import type { Snippet } from 'svelte';
   import { fly } from 'svelte/transition';
@@ -154,7 +155,7 @@
 <svelte:window onkeydown={open ? handleKeydown : undefined} />
 
 {#if open}
-  <div use:portal>
+  <div {@attach fromAction(portal)}>
     <!--
       ITEMS-END ON A PHONE, CENTRED FROM `sm` UP. A centred panel on a 375px screen puts its
       controls in the middle of the glass and its top edge under the notch; a sheet rising from the
@@ -163,7 +164,7 @@
     -->
     <div
       role="presentation"
-      use:coversScreen
+      {@attach fromAction(coversScreen, () => true)}
       style:z-index={layer.z}
       class="fixed inset-0 flex justify-center {plateClass}"
       onclick={(e) => e.target === e.currentTarget && onClose()}
@@ -174,7 +175,7 @@
         aria-modal="true"
         aria-label={label}
         tabindex="-1"
-        use:focusTrap
+        {@attach fromAction(focusTrap)}
         onkeydown={handleKeydown}
         class="{panelClass} {phoneFullScreen
           ? fullScreenPanelClass

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from 'svelte/attachments';
   import Button from '$lib/components/ui/Button.svelte';
   import { coversScreen } from '$lib/actions/coversScreen.svelte';
   import { X } from '@lucide/svelte';
@@ -123,8 +124,8 @@
   <div
     style:z-index={layer.z}
     class="fixed inset-0 {column ? 'xl:hidden' : ''}"
-    use:portalWhile={escapes}
-    use:coversScreen={escapes}
+    {@attach fromAction(portalWhile, () => escapes)}
+    {@attach fromAction(coversScreen, () => escapes)}
     transition:fade={{ duration: 180 }}
   >
     <Button
@@ -138,8 +139,8 @@
   <aside
     style:--overlay-z={layer.zAbove}
     class="side-panel bg-cn-surface flex flex-col {column ? 'side-panel-column' : ''}"
-    use:portalWhile={escapes}
-    use:coversScreen={escapes}
+    {@attach fromAction(portalWhile, () => escapes)}
+    {@attach fromAction(coversScreen, () => escapes)}
     transition:fly={{ x: 320, duration: 220 }}
   >
     <div
@@ -178,7 +179,7 @@
 
       SAFE HERE ONLY BECAUSE EVERYTHING FULL-SCREEN INSIDE THIS PANEL IS PORTALLED. `container-type:
       inline-size` makes this div the containing block for `position: fixed` descendants; the invite
-      `Modal` and the media `FullScreenViewer` both `use:portal` out to `body`, so none of them is a
+      `Modal` and the media `FullScreenViewer` both `{@attach fromAction(portal)}` out to `body`, so none of them is a
       descendant by the time it is painted. A future panel child that draws a fixed overlay IN PLACE
       would be positioned against this box instead of the window.
     -->

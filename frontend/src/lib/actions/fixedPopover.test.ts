@@ -457,13 +457,15 @@ describe('every panel bound to this action', () => {
   it('is portalled out of the tree, so its viewport coordinates mean the viewport', () => {
     // Everything under `src/lib`, the directory above this action.
     const offenders = sourceFiles({ under: 'src/lib', extensions: ['svelte'], tests: 'include' })
-      .filter(({ text }) => text.includes('bindFixedPopover') && !text.includes('use:portal'))
+      .filter(
+        ({ text }) => text.includes('bindFixedPopover') && !/fromAction\(\s*portal/.test(text)
+      )
       .map(({ path }) => relativeTo(path, 'src/lib'));
 
     expect(
       offenders,
       'These position a panel with viewport coordinates but leave it in the tree, where ' +
-        '`will-change: transform` on an ancestor silently offsets it. Add `use:portal`: ' +
+        '`will-change: transform` on an ancestor silently offsets it. Add `{@attach fromAction(portal)}`: ' +
         offenders.join(', ')
     ).toEqual([]);
   });
@@ -472,19 +474,19 @@ describe('every panel bound to this action', () => {
 /**
  * THE SAME RULE FOR A CARD THAT DOES NOT GO THROUGH THE ACTION: any element that is `fixed` and placed
  * with `style:left|top|right|bottom` (or an inline `style="left: ..."`) in a component that reads
- * `getBoundingClientRect` is placed in VIEWPORT coordinates, and must carry `use:portal` itself.
+ * `getBoundingClientRect` is placed in VIEWPORT coordinates, and must carry the `portal` attachment itself.
  *
  * Measured 2026-12-19: the Calendrier's hover card was exactly that and landed far right and down of
  * the pointer, by the offset of the section backdrop above it - `bindFixedPopover` was not involved,
- * so the guard above never saw it. The match is on the ELEMENT's own opening tag (a `use:portal`
+ * so the guard above never saw it. The match is on the ELEMENT's own opening tag (a portal
  * elsewhere in the file does not excuse it), and it needs both the rectangle read and the `fixed`
  * placement, so a `fixed` header or a rectangle read for a gesture is not an offender.
  *
  * It reads each file with the real Svelte parser (`svelte/compiler`, modern AST) and walks every
  * element and component node, so there is no text matching on markup at all.
  * WHAT IT SEES: on an element or a component tag, a `fixed` utility with any variant prefix
- * (`sm:fixed`) in `class="..."`, `class:fixed`, or `position: fixed` in `style="..."`, placed by
- * `style:left|top|right|bottom` or `style="left: ..."`, and `use:portal` / `use:portalWhile` on THAT node.
+ * (`sm:fixed`) in `class="..."` or `class={...}`, or `position: fixed` in `style="..."`, placed by
+ * `style:left|top|right|bottom` or `style="left: ..."`, and a `portal` / `portalWhile` attachment on THAT node.
  * WHAT IT CANNOT SEE: a class built in the script, `fixed` coming from a `<style>` rule or a wrapper
  * component, a placement written by an action other than `bindFixedPopover` (covered above) and a
  * rectangle measured in another file. Those are the cases a review reads, not this scan.
@@ -517,17 +519,13 @@ function markupNodes(source: string): MarkupNode[] {
 function isUnportalledFixedCard(source: string, node: MarkupNode): boolean {
   const attributes = node.attributes ?? [];
   const text = (attribute: MarkupNode): string => source.slice(attribute.start, attribute.end);
-  const named = (type: string, name: string): boolean =>
-    attributes.some((a) => a.type === type && a.name === name);
-  const fixed =
-    named('ClassDirective', 'fixed') ||
-    attributes.some(
-      (a) =>
-        (a.type === 'Attribute' &&
-          a.name === 'class' &&
-          /(?<![\w-])(?:[a-z0-9-]+:)*fixed(?![\w-])/.test(text(a))) ||
-        (a.type === 'Attribute' && a.name === 'style' && /position\s*:\s*fixed/.test(text(a)))
-    );
+  const fixed = attributes.some(
+    (a) =>
+      (a.type === 'Attribute' &&
+        a.name === 'class' &&
+        /(?<![\w-])(?:[a-z0-9-]+:)*fixed(?![\w-])/.test(text(a))) ||
+      (a.type === 'Attribute' && a.name === 'style' && /position\s*:\s*fixed/.test(text(a)))
+  );
   const placed = attributes.some(
     (a) =>
       (a.type === 'StyleDirective' && /^(left|top|right|bottom)$/.test(a.name ?? '')) ||
@@ -535,7 +533,9 @@ function isUnportalledFixedCard(source: string, node: MarkupNode): boolean {
         a.name === 'style' &&
         /\b(left|top|right|bottom)\s*:/.test(text(a)))
   );
-  const portalled = named('UseDirective', 'portal') || named('UseDirective', 'portalWhile');
+  const portalled = attributes.some(
+    (a) => a.type === 'AttachTag' && /fromAction\(\s*portal(While)?\b/.test(text(a))
+  );
   return fixed && placed && !portalled;
 }
 
@@ -557,7 +557,7 @@ describe('every fixed card placed from a measured rectangle', () => {
       offenders,
       'These place a `fixed` element in viewport coordinates from getBoundingClientRect but leave it ' +
         'in the tree, where a `backdrop-filter` or `will-change: transform` ancestor offsets it. ' +
-        'Add `use:portal` on that element: ' +
+        'Add `{@attach fromAction(portal)}` on that element: ' +
         offenders.join(', ')
     ).toEqual([]);
   });
@@ -570,18 +570,19 @@ describe('every fixed card placed from a measured rectangle', () => {
       // A responsive or state variant of the utility.
       [`<div class="sm:fixed md:z-50" style:top="{y}px"></div>`]: true,
       [`<div class="hover:md:fixed" style:left="{x}px"></div>`]: true,
-      // The conditional class directive.
-      [`<div class:fixed={open} style:left="{x}px"></div>`]: true,
+      // The conditional class, in the object and array forms.
+      [`<div class={{ fixed: open }} style:left="{x}px"></div>`]: true,
+      [`<div class={['z-50', { fixed: open }]} style:left="{x}px"></div>`]: true,
       // Inline styles only: `position: fixed` and a left written in the same attribute.
       [`<div style="position: fixed; left: {x}px"></div>`]: true,
       [`<div class="fixed" style="top:{y}px; z-index: 5"></div>`]: true,
       // `=>`, `>` and `<` inside attribute expressions do not end the tag before `style:`.
       [`<Card onclick={() => go(a < b)} class="fixed {a > b ? 'x' : 'y'}" style:left="{x}px" />`]: true,
       // Portalled on the element itself, or with the helper that returns it.
-      [`<div use:portal class="fixed" style:left="{x}px"></div>`]: false,
-      [`<div use:portalWhile={open} class="fixed" style:left="{x}px"></div>`]: false,
+      [`<div {@attach fromAction(portal)} class="fixed" style:left="{x}px"></div>`]: false,
+      [`<div {@attach fromAction(portalWhile, () => open)} class="fixed" style:left="{x}px"></div>`]: false,
       // A portal on ANOTHER element does not excuse this one.
-      [`<div use:portal></div>\n<div class="fixed" style:top="{y}px"></div>`]: true,
+      [`<div {@attach fromAction(portal)}></div>\n<div class="fixed" style:top="{y}px"></div>`]: true,
       // Fixed without a placement from a rectangle, placement without fixed, a word that merely contains it.
       [`<header class="fixed inset-x-0 top-0"></header>`]: false,
       [`<div class="absolute" style:left="{x}px"></div>`]: false,

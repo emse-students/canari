@@ -223,9 +223,11 @@
   {:else}
     <ul class="space-y-3">
       {#each events as ev (ev.id)}
-        {@const color = eventColor(ev)}
-        {@const fg = contrastColor(color)}
-        {@const logoSrc = isNeutralEvent(ev) ? null : associationLogoSrc(ev.associationLogoUrl)}
+        {const color = $derived(eventColor(ev))}
+        {const fg = $derived(contrastColor(color))}
+        {const logoSrc = $derived(
+          isNeutralEvent(ev) ? null : associationLogoSrc(ev.associationLogoUrl)
+        )}
         <li
           class="border-cn-border flex flex-col gap-4 rounded-2xl border bg-(--cn-surface) px-4 py-4 sm:flex-row sm:items-start"
           style="border-left:4px solid {color};"

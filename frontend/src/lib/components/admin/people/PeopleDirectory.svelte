@@ -261,7 +261,7 @@
   {:else}
     <ul class="space-y-2" data-testid="admin-users-list">
       {#each users as user (user.id)}
-        {@const own = user.id === selfId}
+        {const own = $derived(user.id === selfId)}
         <li
           data-testid="admin-user-row"
           class="bg-cn-surface flex items-center justify-between gap-3 rounded-2xl border border-black/5 px-4 py-3 shadow-sm dark:border-white/10"

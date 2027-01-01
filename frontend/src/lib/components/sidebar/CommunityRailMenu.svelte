@@ -1,8 +1,10 @@
 <script lang="ts">
+  import { fromAction } from 'svelte/attachments';
   import Button from '$lib/components/ui/Button.svelte';
   import { CheckCheck } from '@lucide/svelte';
   import { clickOutside } from '$lib/actions/clickOutside';
   import { portal } from '$lib/actions/portal';
+  import { bindHistoryOverlay } from '$lib/utils/bindHistoryOverlay.svelte';
   import { bindFixedPopover } from '$lib/actions/fixedPopover';
   import { m } from '$lib/paraglide/messages';
   import { useOverlayLayer } from '$lib/utils/overlayLayer.svelte';
@@ -34,6 +36,12 @@
   /** Registered while open: z-index by open order, the last opened on top (`utils/overlayStack.ts`). */
   const layer = useOverlayLayer(() => true, 'CommunityRailMenu');
 
+  // Mounted only while open, so the system Back closes this menu and not the screen under it.
+  bindHistoryOverlay(
+    () => true,
+    () => onClose()
+  );
+
   let menuEl: HTMLDivElement | null = $state(null);
 
   $effect(() => {
@@ -53,8 +61,12 @@
 
 <div
   bind:this={menuEl}
-  use:portal
-  use:clickOutside={{ enabled: true, callback: onClose, ignore: () => anchor }}
+  {@attach fromAction(portal)}
+  {@attach fromAction(clickOutside, () => ({
+    enabled: true,
+    callback: onClose,
+    ignore: () => anchor,
+  }))}
   role="menu"
   tabindex="-1"
   aria-label={m.sidebar_community_menu_label({ name: communityName })}

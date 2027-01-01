@@ -8,6 +8,7 @@
 </script>
 
 <script lang="ts">
+  import { fromAction } from 'svelte/attachments';
   import { onDestroy, onMount, untrack } from 'svelte';
   import { videoTapAction } from '$lib/utils/videoTapAction';
   import { videoGlass } from '$lib/utils/videoGlass';
@@ -997,7 +998,7 @@
   aria-label={inline && onOpen && openLabel ? openLabel : m.video_player_label()}
   tabindex="0"
   data-video-player={variant}
-  use:videoGestures={{ onTap: onPictureTap, onHoldStart, onHoldEnd }}
+  {@attach fromAction(videoGestures, () => ({ onTap: onPictureTap, onHoldStart, onHoldEnd }))}
   onkeydown={onKeydown}
   onclick={onActivate}
   onfocusin={onFocusIn}
@@ -1010,6 +1011,9 @@
   {/if}
   <!-- svelte-ignore a11y_media_has_caption -->
   <!-- svelte-ignore a11y_click_events_have_key_events -->
+  <!-- An unmuted autoplay is the product here: the sound is the reader's `videoSound` answer, set on
+       the element in script, and a refused start is shown as a play button (`videoAutoplay.ts`). -->
+  <!-- svelte-ignore a11y_autoplay -->
   <video
     bind:this={video}
     src={elementSrc}
@@ -1019,7 +1023,7 @@
     preload="metadata"
     poster={TRANSPARENT_VIDEO_POSTER}
     disableremoteplayback={disableRemotePlayback || undefined}
-    use:playback={scope}
+    {@attach fromAction(playback, () => scope)}
     class="{minimal ? REEL_VIDEO_CLASS : videoClass} {backdrop && !frameReady && !unplayable
       ? 'opacity-0'
       : ''}"

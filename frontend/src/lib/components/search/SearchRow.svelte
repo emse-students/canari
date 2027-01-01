@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from 'svelte/attachments';
   /**
    * THE ONE SEARCH ROW (owner, 2026-12-08): the rounded grey field that opens a tab's content -
    * Fil (global search), Discussions (the conversation filter) and Mail (search mail) all draw THIS
@@ -86,7 +87,7 @@
 
 <div class="flex items-center gap-2 px-4 py-2 {className}" data-search-row>
   {@render leading?.()}
-  <div class="min-w-0 flex-1" use:focusInput={focusOnOpen}>
+  <div class="min-w-0 flex-1" {@attach fromAction(focusInput, () => focusOnOpen)}>
     <Input
       type="search"
       bind:value

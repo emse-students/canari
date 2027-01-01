@@ -173,7 +173,7 @@
             <div>
               <dt class="text-text-muted text-xs font-semibold">{answer.label}</dt>
               {#if answer.fileId}
-                {@const fileId = answer.fileId}
+                {const fileId = $derived(answer.fileId)}
                 <!-- The whole row is the download: a long file name is cut, never broken letter by
                      letter at 200 % text, and the full name is its title. -->
                 <dd>

@@ -248,7 +248,7 @@
     {:else}
       <div class="flex flex-col gap-5">
         {#each groups as group (group.date.getTime())}
-          {@const today = isToday(group.date)}
+          {const today = $derived(isToday(group.date))}
           <section data-day={dayKey(group.date)} class="scroll-mt-(--agenda-sticky)">
             <h3
               class="text-text-muted mb-1 px-1 text-xs font-bold {today ? 'text-accent-text' : ''}"
@@ -262,8 +262,8 @@
             {:else}
               <ul>
                 {#each group.events as ev (eventKey(ev))}
-                  {@const owners = eventOwnersLabel(ev, null)}
-                  {@const pending = ev.status === 'pending'}
+                  {const owners = $derived(eventOwnersLabel(ev, null))}
+                  {const pending = $derived(ev.status === 'pending')}
                   <li>
                     <Button
                       variant="bare"

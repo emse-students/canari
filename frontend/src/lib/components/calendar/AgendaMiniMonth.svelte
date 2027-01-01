@@ -48,10 +48,12 @@
       {#if day === null}
         <div aria-hidden="true"></div>
       {:else}
-        {@const bars = barColours(day)}
-        {@const today = isToday(new Date(focusDate.getFullYear(), focusDate.getMonth(), day))}
-        {@const selected = selectedDay === day}
-        {@const isBreak = breaksOnDay(events, focusDate, day).length > 0}
+        {const bars = $derived(barColours(day))}
+        {const today = $derived(
+          isToday(new Date(focusDate.getFullYear(), focusDate.getMonth(), day))
+        )}
+        {const selected = $derived(selectedDay === day)}
+        {const isBreak = $derived(breaksOnDay(events, focusDate, day).length > 0)}
         <Button
           variant="bare"
           role="gridcell"

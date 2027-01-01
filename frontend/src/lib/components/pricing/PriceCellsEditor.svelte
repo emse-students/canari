@@ -258,7 +258,7 @@
             {corner}
           </th>
           {#each axes.columns as column (column.key)}
-            {@const picked = selection?.axis === 'column' && selection.key === column.key}
+            {const picked = $derived(selection?.axis === 'column' && selection.key === column.key)}
             <th scope="col">
               {#if column.ids.length === 0}
                 <span class="text-text-muted block truncate px-2 text-xs font-bold">
@@ -281,7 +281,7 @@
       </thead>
       <tbody>
         {#each shownRows as row (row.key)}
-          {@const picked = selection?.axis === 'row' && selection.key === row.key}
+          {const picked = $derived(selection?.axis === 'row' && selection.key === row.key)}
           <tr data-testid="price-row">
             <th scope="row">
               <Button
@@ -296,23 +296,28 @@
               </Button>
             </th>
             {#each axes.columns as column (column.key)}
-              {@const key = crossKey(row, column)}
-              {@const label = cellLabel(row, column)}
-              {@const closed = matrix.cells[key] === null}
+              {const key = $derived(crossKey(row, column))}
+              {const label = $derived(cellLabel(row, column))}
+              {const closed = $derived(matrix.cells[key] === null)}
+              {const cellPicked = $derived(selectedKeys?.has(key))}
               <td>
                 <div
                   class="cell-host relative"
                   data-testid="price-cell"
                   data-key={key}
-                  use:longPress={holdToToggle(key)}
+                  {@attach fromAction(longPress, () => holdToToggle(key))}
                 >
                   {#if closed}
                     <div class="price-cell price-cell-closed">{m.form_grid_cell_unavailable()}</div>
                   {:else}
                     <label
-                      class="price-cell"
-                      class:price-cell-picked={selectedKeys?.has(key)}
-                      class:price-cell-guest={key === guestFreeKey}
+                      class={[
+                        'price-cell',
+                        {
+                          'price-cell-picked': cellPicked,
+                          'price-cell-guest': key === guestFreeKey,
+                        },
+                      ]}
                     >
                       <span class="sr-only">{m.form_grid_cell_price_label({ cell: label })}</span>
                       <span class="flex items-baseline gap-0.5">
@@ -359,7 +364,7 @@
   <!-- A phone: one card per row, a labelled pill per price, edited in place under the card. -->
   <div class="space-y-2 sm:hidden" data-testid="price-cards">
     {#each shownRows as row (row.key)}
-      {@const editing = axes.columns.find((c) => crossKey(row, c) === editingKey)}
+      {const editing = $derived(axes.columns.find((c) => crossKey(row, c) === editingKey))}
       <div class="border-cn-border rounded-2xl border p-3" data-testid="price-card">
         <p class="text-text-main text-sm font-bold">
           {lineLabel(row)}
@@ -367,8 +372,8 @@
         </p>
         <div class="mt-2 flex flex-wrap gap-1.5">
           {#each axes.columns as column (column.key)}
-            {@const key = crossKey(row, column)}
-            {@const value = matrix.cells[key]}
+            {const key = $derived(crossKey(row, column))}
+            {const value = $derived(matrix.cells[key])}
             <Button
               variant="bare"
               onclick={() => (editingKey = editingKey === key ? null : key)}
@@ -393,8 +398,8 @@
           {/each}
         </div>
         {#if editing}
-          {@const key = crossKey(row, editing)}
-          {@const label = cellLabel(row, editing)}
+          {const key = $derived(crossKey(row, editing))}
+          {const label = $derived(cellLabel(row, editing))}
           <div class="mt-2 flex flex-wrap items-center gap-2" data-testid="pill-editor">
             <span class="text-text-muted text-xs font-bold">{label}</span>
             {#if matrix.cells[key] !== null}

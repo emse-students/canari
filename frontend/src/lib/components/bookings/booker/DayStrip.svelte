@@ -70,7 +70,7 @@
   </div>
   <div class="grid grid-cols-7" role="group" aria-label={m.bookings_strip_label()}>
     {#each days as day (day.date)}
-      {@const head = formatDayHead(day.date)}
+      {const head = $derived(formatDayHead(day.date))}
       <Button
         variant="bare"
         aria-pressed={day.date === date}

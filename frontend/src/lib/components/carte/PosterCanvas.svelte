@@ -570,15 +570,15 @@
     {/if}
 
     {#each bubbles as bubble (bubble.assoId)}
-      {@const data = content[bubble.assoId]}
+      {const data = $derived(content[bubble.assoId])}
       {#if data}
-        {@const color = bubble.colorOverride ?? data.color}
-        {@const selected = editable && selectedId === bubble.assoId}
-        {@const shown = resolveUnitMembers(bubble, data.members)}
-        {@const ls = logoShape(bubble.logoShape)}
-        {@const lw = LOGO_BASE * ls.w}
-        {@const lh = LOGO_BASE * ls.h}
-        {@const visualScale = Math.max(0.01, viewScale * bubble.scale)}
+        {const color = $derived(bubble.colorOverride ?? data.color)}
+        {const selected = $derived(editable && selectedId === bubble.assoId)}
+        {const shown = $derived(resolveUnitMembers(bubble, data.members))}
+        {const ls = $derived(logoShape(bubble.logoShape))}
+        {const lw = $derived(LOGO_BASE * ls.w)}
+        {const lh = $derived(LOGO_BASE * ls.h)}
+        {const visualScale = $derived(Math.max(0.01, viewScale * bubble.scale))}
         <!-- svelte-ignore a11y_no_static_element_interactions -->
         <div
           class="carte-unit"
@@ -604,7 +604,7 @@
           <!-- The box the overlap warning measured, drawn where it was measured: the unit's INK,
                not its cell, since two cells cross long before anything a reader sees does. -->
           {#if editable && flaggedIds?.has(bubble.assoId)}
-            {@const ink = unitInkBox({ ...bubble, x: 0, y: 0, scale: 1 }, data.members)}
+            {const ink = $derived(unitInkBox({ ...bubble, x: 0, y: 0, scale: 1 }, data.members))}
             <div
               style:position="absolute"
               style:left="{ink.x}px"
@@ -733,8 +733,8 @@
     <!-- Free-form decoration layer (free text). -->
     {#each decorations as deco (deco.id)}
       {#if deco.kind === 'text'}
-        {@const dsel = editable && selectedDecorationId === deco.id}
-        {@const visualScale = Math.max(0.01, viewScale * deco.scale)}
+        {const dsel = $derived(editable && selectedDecorationId === deco.id)}
+        {const visualScale = $derived(Math.max(0.01, viewScale * deco.scale))}
         <!-- svelte-ignore a11y_no_static_element_interactions -->
         <div
           data-el-root

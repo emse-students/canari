@@ -409,9 +409,10 @@
         class="flex min-w-0 items-center gap-2.5"
       >
         <span
-          class="lamp-button shrink-0 rounded-full"
-          class:lamp-lit={hintStep !== null}
-          class:lamp-pulse={pulse}
+          class={[
+            'lamp-button shrink-0 rounded-full',
+            { 'lamp-lit': hintStep !== null, 'lamp-pulse': pulse },
+          ]}
         >
           <MinerLamp lit={hintStep !== null} size={36} />
         </span>

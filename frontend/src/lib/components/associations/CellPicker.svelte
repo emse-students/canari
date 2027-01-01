@@ -35,8 +35,8 @@
 
 <div class="space-y-3" data-cell-picker>
   {#each CAMPUSES as campus (campus)}
-    {@const group = campusCells(campus)}
-    {@const state = coverage(group, cells)}
+    {const group = $derived(campusCells(campus))}
+    {const state = $derived(coverage(group, cells))}
     <fieldset class="border-cn-border rounded-xl border p-3">
       <legend class="sr-only">{campusLabel(campus)}</legend>
       <Button
@@ -55,8 +55,8 @@
       </Button>
       <div class="mt-2 flex flex-wrap gap-2">
         {#each formationsOfCampus(campus) as formation (formation)}
-          {@const cell = cellOf(formation, campus)}
-          {@const reached = cells.has(cell)}
+          {const cell = $derived(cellOf(formation, campus))}
+          {const reached = $derived(cells.has(cell))}
           <Button
             variant="bare"
             aria-pressed={reached}

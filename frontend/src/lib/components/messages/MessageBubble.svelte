@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from 'svelte/attachments';
   import { retryMediaOnReconnect } from '$lib/composables/useMediaReconnectRetry.svelte';
   import EmojiText from '$lib/components/shared/EmojiText.svelte';
   import { CornerDownRight, Building2, Forward, History, Phone } from '@lucide/svelte';
@@ -1376,14 +1377,14 @@
   <div
     bind:this={bubbleAnchor}
     id={`msg-${messageId}`}
-    use:clickOutside={{
+    {@attach fromAction(clickOutside, () => ({
       enabled: showEmojiPicker || showInfo || showMobileActions,
       callback: () => {
         emojiPickerOrigin = null;
         showInfo = false;
         showMobileActions = false;
       },
-    }}
+    }))}
     class="group relative flex max-w-full flex-col {isOwn ? 'items-end' : 'items-start'}"
     onpointerdowncapture={armOverlays}
     onfocusincapture={armOverlays}
@@ -1474,7 +1475,7 @@
             data-swipe-reply
             data-message-bubble
             data-swipe-nav-ignore
-            use:replySwipeTouchMove
+            {@attach fromAction(replySwipeTouchMove)}
             onclick={handleBubbleClick}
             onpointerdown={beginLongPress}
             onpointermove={handleSwipeReply}

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from 'svelte/attachments';
   import { onDestroy } from 'svelte';
   import { apiFetch } from '$lib/utils/apiFetch';
   import { coreUrl } from '$lib/utils/apiUrl';
@@ -286,7 +287,7 @@
     <!-- Portalled so no embedding container can clip it; positioned by the effect above. -->
     <ul
       bind:this={dropdownEl}
-      use:portal
+      {@attach fromAction(portal)}
       id={listboxId}
       role="listbox"
       aria-label={placeholder}

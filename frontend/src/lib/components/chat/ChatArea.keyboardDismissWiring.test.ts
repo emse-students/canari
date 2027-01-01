@@ -8,6 +8,6 @@ describe('ChatArea keyboard dismiss wiring', () => {
       "import { swipeDownDismissKeyboard } from '$lib/actions/swipeDownDismissKeyboard'"
     );
     const scroller = src.match(/<div\s[^>]*?bind:this=\{chatContainer\}[\s\S]*?>/);
-    expect(scroller?.[0]).toContain('use:swipeDownDismissKeyboard');
+    expect(scroller?.[0]).toContain('{@attach fromAction(swipeDownDismissKeyboard)}');
   });
 });

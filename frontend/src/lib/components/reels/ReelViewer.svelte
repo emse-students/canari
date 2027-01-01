@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from 'svelte/attachments';
   /**
    * THE FULL-SCREEN VERTICAL REEL VIEWER (C7): the touched reel first, then the reels the server
    * lists, one per screen. Drag up for the next, down for the previous, right (or Back, or the X) to
@@ -1127,10 +1128,10 @@
      accuses, the reader is told, and the viewer closes through its history entry - nothing is drawn
      in its place, the feed under it never left. -->
 <svelte:boundary onerror={(error) => closeOnCrash(error)}>
-  <div use:portal>
+  <div {@attach fromAction(portal)}>
     <div
       bind:this={viewerEl}
-      use:coversScreen
+      {@attach fromAction(coversScreen, () => true)}
       style:z-index={layer.z}
       class="fixed inset-0 overflow-hidden bg-black text-white {expandOrigin
         ? 'motion-expand-in'
@@ -1313,7 +1314,7 @@
       {/if}
 
       {#if ShareSheet && list.shareFor}
-        {@const sharedReel = list.reels.find((r) => r.id === list.shareFor)}
+        {const sharedReel = $derived(list.reels.find((r) => r.id === list.shareFor))}
         <ShareSheet
           open
           postId={list.shareFor}

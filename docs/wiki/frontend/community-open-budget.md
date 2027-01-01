@@ -519,7 +519,7 @@ interleaved run by run, and the built code reaches the phone with the next pre-r
 - One code preload per route per document: `preloadRouteCodeOnce`
   (`src/lib/navigation/routeCodePreload.ts`). It is a memo of the promise. A failure is logged and
   forgotten, so the next CALLER of the memo retries. The bar and the sidebar now use
-  `use:preloadRouteOnView`, which makes ONE attempt the first time a link is on screen: a link
+  `{@attach fromAction(preloadRouteOnView)}`, which makes ONE attempt the first time a link is on screen: a link
   whose preload failed does not retry by itself (its observer is one-shot, and re-observing a
   visible link would retry in a loop while offline). A link drawn again, or a swipe neighbour, asks
   the memo anew, and the navigation itself loads the route's code regardless. The layout's swipe

@@ -28,7 +28,7 @@ describe('the path of a tab tap', () => {
   it('no navigation link asks SvelteKit to re-preload its route after every navigation', () => {
     for (const source of [BOTTOM_NAV, APP_SIDEBAR]) {
       expect(source).not.toContain('data-sveltekit-preload-code');
-      expect(source).toContain('use:preloadRouteOnView=');
+      expect(source).toMatch(/fromAction\(\s*preloadRouteOnView\s*,/);
     }
   });
 

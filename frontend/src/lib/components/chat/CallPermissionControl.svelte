@@ -51,7 +51,7 @@
       aria-busy={saving}
     >
       {#each options as option (option.value)}
-        {@const Icon = option.icon}
+        {const Icon = $derived(option.icon)}
         <Button
           variant="bare"
           type="button"

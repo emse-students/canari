@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from 'svelte/attachments';
   import Button from '$lib/components/ui/Button.svelte';
   import type { BookerResource, BookerSpace, SlotUnit } from '$lib/bookings/api';
   import {
@@ -416,7 +417,7 @@
     >
       <span class="bg-cn-surface sticky left-0 z-10"></span>
       {#each layout.days as day (day.date)}
-        {@const head = formatDayHead(day.date)}
+        {const head = $derived(formatDayHead(day.date))}
         <div
           class="text-text-muted py-2 text-center text-xs leading-tight font-bold"
           aria-label={
@@ -434,7 +435,7 @@
       class="grid gap-x-1 pe-1 select-none [-webkit-touch-callout:none]"
       style:grid-template-columns={columns}
       bind:this={tbodyEl}
-      use:holdScroll
+      {@attach fromAction(holdScroll)}
       onpointerdown={handlePointerDown}
       onpointermove={handlePointerMove}
       onpointerup={handlePointerUp}
@@ -445,9 +446,11 @@
       <div class="bg-cn-surface sticky left-0 z-10" style:height="{bodyRem}rem" aria-hidden="true">
         {#each hours as min (min)}
           <span
-            class="text-text-muted absolute right-1 -translate-y-1/2 text-xs tabular-nums"
+            class={[
+              'text-text-muted absolute right-1 -translate-y-1/2 text-xs tabular-nums',
+              { hidden: min === layout.startMin },
+            ]}
             style:top="{remOf(min - layout.startMin)}rem"
-            class:hidden={min === layout.startMin}
           >
             {hourLabel(min)}
           </span>
@@ -470,8 +473,8 @@
             <div class="bg-cn-border/20 absolute inset-0 rounded-lg" aria-hidden="true"></div>
           {/if}
           {#each runsOfDay(dayIndex) as run (`${run.startMs}-${run.endMs}-${run.lane}`)}
-            {@const r = runReading(run)}
-            {@const density = blockDensity(remOf(run.heightMin))}
+            {const r = $derived(runReading(run))}
+            {const density = $derived(blockDensity(remOf(run.heightMin)))}
             {#if run.kind === 'booked' || run.kind === 'blocked'}
               <!-- No `disabled` guard: `offered` is always true for a booked or blocked unit. -->
               <Button
@@ -545,7 +548,7 @@
             {/if}
           {/each}
           {#if selected && selected.day === dayIndex}
-            {@const box = spanOf(day.placed, selected.first, selected.last)}
+            {const box = $derived(spanOf(day.placed, selected.first, selected.last))}
             <div
               aria-hidden="true"
               style={boxStyle(box.topMin, box.heightMin, box.lane, box.lanes)}
@@ -564,7 +567,7 @@
           {#each
             day.placed as placed, idx (`${placed.unit.startMs}-${placed.unit.endMs}-${placed.lane}`)
           }
-            {@const unit = placed.unit}
+            {const unit = $derived(placed.unit)}
             {#if unit.state === 'free'}
               <Button
                 variant="bare"

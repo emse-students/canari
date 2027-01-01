@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from 'svelte/attachments';
   import { intlLocale } from '$lib/utils/intlLocale';
   import {
     getPost,
@@ -854,10 +855,10 @@
 {#if !replayHidden}
   <div
     class="relative mb-3"
-    use:doubleTapLike={{
+    {@attach fromAction(doubleTapLike, () => ({
       onDoubleTap: likeOnDoubleTap,
       enabled: !editingPost && !scheduled && participates && currentUserId.trim() !== '',
-    }}
+    }))}
   >
     <DoubleTapHeart bind:this={hearts} />
     <!-- THE CARD STANDS OFF THE PAGE A LITTLE MORE (user, 2026-10-01, Mi 9T): `shadow-sm` at 5 %
@@ -873,7 +874,7 @@
       class={scheduled ? 'rounded-3xl opacity-80' : ''}
       style={scheduled ? pendingRingStyle('var(--color-accent)') : undefined}
       data-scheduled-post={scheduled ? 'true' : undefined}
-      use:shownPost={{ onshown: noteDisplayed }}
+      {@attach fromAction(shownPost, () => ({ onshown: noteDisplayed }))}
     >
       <Card
         class="group/card bg-cn-card border border-black/5 p-0! shadow-md shadow-black/8 transition-all duration-300 hover:-translate-y-0.5 hover:shadow-xl dark:border-transparent dark:shadow-none"

@@ -66,7 +66,7 @@
           {lifeText(line, viewer, nameOf)}
         </li>
       {:else}
-        {@const mine = line.account === me}
+        {const mine = $derived(line.account === me)}
         <li class="flex flex-col {mine ? 'items-end' : 'items-start'}">
           <span class="text-text-muted mb-1 px-1 text-xs">
             {mine

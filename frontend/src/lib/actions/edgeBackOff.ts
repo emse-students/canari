@@ -3,7 +3,7 @@ import { Log } from '$lib/utils/Log';
 
 /**
  * THE ONE DECLARATIVE OPT-OUT OF THE EDGE-SWIPE BACK, for a surface a finger plays on (a game
- * board): `use:edgeBackOff` on the element, for as long as it is mounted.
+ * board): `{@attach fromAction(edgeBackOff)}` on the element, for as long as it is mounted.
  *
  * WHY (user, 2026-12-15, the minesweeper: *"le swipe depuis le bord revient en arriere pendant
  * qu'on joue"*): a board is panned and tapped right up to the screen edges, and a stroke that starts

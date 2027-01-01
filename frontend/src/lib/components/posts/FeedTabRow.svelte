@@ -232,7 +232,7 @@
       bind:this={tabs}
       class="group/tabs no-scrollbar relative isolate flex min-w-0 flex-1 scroll-px-(--scroll-fade) gap-1 overflow-x-auto"
       data-feed-tabs
-      use:scrollFades
+      {@attach fromAction(scrollFades)}
     >
       {#if pill}
         <span

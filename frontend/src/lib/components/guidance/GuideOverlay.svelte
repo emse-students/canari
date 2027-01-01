@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from 'svelte/attachments';
   import { onMount, tick, untrack } from 'svelte';
   import { afterNavigate, beforeNavigate } from '$app/navigation';
   import { page } from '$app/state';
@@ -417,9 +418,9 @@
 <div class="sr-only" aria-live="polite" aria-atomic="true" data-guide-live>{announcement}</div>
 
 {#if visible && view}
-  {@const Icon = view.step.icon}
+  {const Icon = $derived(view.step.icon)}
   <div
-    use:portal
+    {@attach fromAction(portal)}
     style:z-index={layer.z}
     class="fixed inset-0 {view.modal ? '' : 'pointer-events-none'}"
     data-guide-overlay={view.guide.id}
@@ -452,7 +453,7 @@
 
     <div
       bind:this={bubbleEl}
-      use:trapWhenModal={view.modal}
+      {@attach fromAction(trapWhenModal, () => view.modal)}
       role="dialog"
       aria-modal={view.modal}
       aria-labelledby="guide-bubble-title"
@@ -497,7 +498,7 @@
               data-guide-news-items
             >
               {#each view.items as item, i (i)}
-                {@const ItemIcon = item.icon}
+                {const ItemIcon = $derived(item.icon)}
                 <li class="text-text-main flex items-center gap-3 text-sm">
                   <span
                     class="bg-accent/15 text-guide-ink flex size-8 shrink-0 items-center justify-center rounded-lg"

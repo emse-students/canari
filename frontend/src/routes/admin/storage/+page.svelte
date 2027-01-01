@@ -316,7 +316,7 @@
             <h3 class="text-text-main font-bold">{m.admin_storage_owners_title()}</h3>
             <p class="text-text-muted text-sm">{m.admin_storage_owners_desc()}</p>
             {#if observatory.owners.percentiles}
-              {@const pct = observatory.owners.percentiles}
+              {const pct = $derived(observatory.owners.percentiles)}
               <p class="text-text-main text-sm font-semibold">
                 {m.admin_storage_owners_percentiles({
                   p50: formatFileSize(pct.p50),

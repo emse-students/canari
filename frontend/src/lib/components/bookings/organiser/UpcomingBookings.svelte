@@ -158,7 +158,7 @@
         <h3 class="text-text-muted text-xs font-semibold first-letter:uppercase">{day.label}</h3>
         <ul class="space-y-2">
           {#each day.items as booking (booking.id)}
-            {@const underWay = Date.parse(booking.startsAt) <= nowMs}
+            {const underWay = $derived(Date.parse(booking.startsAt) <= nowMs)}
             <li class="border-cn-border bg-cn-surface rounded-2xl border p-4 shadow-sm">
               <div class="flex flex-wrap items-start justify-between gap-3">
                 <div class="min-w-0 flex-1 space-y-0.5">

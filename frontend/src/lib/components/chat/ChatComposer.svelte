@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from 'svelte/attachments';
   import { usesGlassChrome } from '$lib/mobile/glassChrome';
   import { notifyComposeText } from '$lib/linkPreview/senderLinkPreview';
   import { appendLog } from '$lib/utils/sessionLog';
@@ -916,11 +917,10 @@
      iOS the footer moves with its band, so the reading is the same there. -->
 <footer
   data-keyboard-ride="box"
-  class="chat-composer-footer"
+  class={['chat-composer-footer', { 'has-keyboard-panel': surfaceReservesPanel(surface) }]}
   data-keyboard-leaf
-  class:has-keyboard-panel={surfaceReservesPanel(surface)}
   bind:this={composerFooter}
-  use:keyboardMediaTarget={{
+  {@attach fromAction(keyboardMediaTarget, () => ({
     // A message being edited keeps its text only: the keyboard's GIF is refused with a toast.
     surface: isEditing ? 'chat-edit' : 'chat',
     accept: (file) => {
@@ -928,7 +928,7 @@
       onFilesSelected([file]);
       return true;
     },
-  }}
+  }))}
 >
   {@render notice?.()}
 
@@ -1089,14 +1089,17 @@
         -->
           <div class="flex max-h-52 flex-wrap gap-3 overflow-y-auto overscroll-contain pt-2 pr-2">
             {#each pendingFiles as entry, index (`${entry.file.name}-${index}`)}
-              {@const file = entry.file}
-              {@const key = fileKey(file, index)}
-              {@const thumbAspect =
+              {const file = $derived(entry.file)}
+              {const key = $derived(fileKey(file, index))}
+              {const thumbAspect = $derived(
                 entry.width && entry.height
                   ? mediaAspectStyle(entry.width, entry.height)
-                  : 'aspect-ratio: 1'}
-              {@const hasThumb = (isImageFile(file) || isPdfFile(file)) && !!previewUrls[key]}
-              {@const poster = hasThumb ? null : placeholderDataUrl(entry.placeholder)}
+                  : 'aspect-ratio: 1'
+              )}
+              {const hasThumb = $derived(
+                (isImageFile(file) || isPdfFile(file)) && !!previewUrls[key]
+              )}
+              {const poster = $derived(hasThumb ? null : placeholderDataUrl(entry.placeholder))}
               <!--
               A RECORDING IS NOT A FILE TILE. An 80px square with a document glyph and a generated
               `vocal_<timestamp>` name tells the reader nothing they can act on: they cannot see how
@@ -1255,11 +1258,11 @@
       role="group"
       aria-label={m.chat_composer_group_label()}
       class="chat-composer-panel {isDragOver ? 'is-dragover' : ''}"
-      use:composerDropZone={{
+      {@attach fromAction(composerDropZone, () => ({
         onFiles: onFilesSelected,
         onActiveChange: (v) => (isDragOver = v),
         disabled: isMobileViewport,
-      }}
+      }))}
     >
       <!-- Drag-and-drop badge overlay. -->
       {#if isDragOver}
@@ -1298,12 +1301,12 @@
         <!-- On iOS a native glass "+" is drawn at this box (`nativeGlassPiece`). -->
         <span
           class="inline-flex shrink-0"
-          use:nativeGlassPiece={{
+          {@attach fromAction(nativeGlassPiece, () => ({
             id: 'chat-add',
             label: m.chat_composer_add_label(),
             icon: Plus,
             items: addMenuItems,
-          }}
+          }))}
         >
           <GlassMenuButton
             icon={Plus}
@@ -1467,10 +1470,10 @@
           <div
             class="shrink-0"
             bind:this={emojiButtonEl}
-            use:clickOutside={{
+            {@attach fromAction(clickOutside, () => ({
               enabled: showEmojiPicker,
               callback: () => (showEmojiPicker = false),
-            }}
+            }))}
           >
             <Button
               variant="bare"
@@ -1485,7 +1488,7 @@
 
             <!--
               Rendered HERE, inside the same element `clickOutside` is bound to, even though
-              `use:portal` moves its actual panel to `document.body`: `containsThroughPortals`
+              `{@attach fromAction(portal)}` moves its actual panel to `document.body`: `containsThroughPortals`
               recognises a portalled node as "inside" its ORIGIN parent - where it was written
               before the move - not wherever it happens to sit in the template. Rendering the
               picker as a distant sibling (e.g. beside `GifPickerModal`, further down this file)
@@ -1542,7 +1545,7 @@
 </footer>
 
 {#if lightboxIndex !== null && imageEntries[lightboxIndex]}
-  {@const currentEntry = imageEntries[lightboxIndex]}
+  {const currentEntry = $derived(imageEntries[lightboxIndex])}
   <MediaLightbox
     open={true}
     onClose={() => (lightboxIndex = null)}

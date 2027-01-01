@@ -10,6 +10,7 @@
 </script>
 
 <script lang="ts">
+  import { fromAction } from 'svelte/attachments';
   import { Users } from '@lucide/svelte';
   import { mediaUrl, publicMediaSrc } from '$lib/utils/apiUrl';
   import {
@@ -172,7 +173,7 @@
     class="relative block shrink-0 {sizeClasses}"
     data-unnamed-group-faces
     title={name}
-    use:nearViewportWhen={imageMediaId ? () => (near = true) : undefined}
+    {@attach fromAction(nearViewportWhen, () => (imageMediaId ? () => (near = true) : undefined))}
   >
     {#each faceIds as faceId, i (faceId)}
       <span

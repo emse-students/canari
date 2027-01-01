@@ -39,7 +39,7 @@
  *
  * @example
  * ```svelte
- * <a use:nearViewport={{ onnear: () => (isNear = true) }}>
+ * <a {@attach fromAction(nearViewport, () => ({ onnear: () => (isNear = true) }))}>
  * ```
  */
 export interface NearViewportOptions {

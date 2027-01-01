@@ -21,6 +21,7 @@
   kept for an in-app LINK only, where it is the identity of the destination.
 -->
 <script lang="ts">
+  import { fromAction } from 'svelte/attachments';
   import type { Snippet } from 'svelte';
   import { ChevronRight, ExternalLink } from '@lucide/svelte';
   import { nearViewport } from '$lib/actions/nearViewport';
@@ -204,7 +205,7 @@
 {/snippet}
 
 <div
-  use:nearViewport={{ onnear: () => onnear?.() }}
+  {@attach fromAction(nearViewport, () => ({ onnear: () => onnear?.() }))}
   class="group/att bg-cn-surface hover:border-accent/35 flex flex-col overflow-hidden rounded-2xl border border-black/5 transition-all duration-300 hover:shadow-md dark:border-white/10 {extra}"
   data-attachment-card={kind}
   data-hero={hero ? '' : undefined}

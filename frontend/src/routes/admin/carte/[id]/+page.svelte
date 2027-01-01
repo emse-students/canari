@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from 'svelte/attachments';
   import { readPosterEntries } from '$lib/associations/partialWriteRecovery';
   import Button from '$lib/components/ui/Button.svelte';
   import BackArrow from '$lib/components/layout/BackArrow.svelte';
@@ -1181,9 +1182,9 @@
        `fixed inset-0` left inside it would cover the scrolled wrapper, not the window. Toasts,
        sheets and the confirm dialog stay above it. -->
   <div
-    use:portalWhile={true}
-    use:coversScreen
-    use:inertAppShell
+    {@attach fromAction(portalWhile, () => true)}
+    {@attach fromAction(coversScreen, () => true)}
+    {@attach fromAction(inertAppShell)}
     class="bg-cn-bg text-text-main fixed inset-0 z-(--z-page-overlay) flex flex-col pt-(--safe-area-inset-top,0px) pb-(--keyboard-occlusion-bottom,0px)"
   >
     {#if loading}
@@ -1696,7 +1697,7 @@
                   </span>
                   <div class="flex flex-wrap gap-1.5">
                     {#each LOGO_SHAPES as ls, i (ls.key)}
-                      {@const max = Math.max(ls.w, ls.h)}
+                      {const max = $derived(Math.max(ls.w, ls.h))}
                       <Button
                         variant="bare"
                         type="button"
@@ -1728,19 +1729,26 @@
                   </span>
                   <div class="space-y-1">
                     {#if selectedContent}
-                      {@const defaultSelected = selectedContent.members
-                        .filter((m) => m.isAdmin)
-                        .slice(0, 7)
-                        .map((m) => m.userId)}
-                      {@const admins = selectedContent.members.filter((m) => m.isAdmin)}
-                      {@const nonAdmins = selectedContent.members.filter((m) => !m.isAdmin)}
+                      {const defaultSelected = $derived(
+                        selectedContent.members
+                          .filter((m) => m.isAdmin)
+                          .slice(0, 7)
+                          .map((m) => m.userId)
+                      )}
+                      {const admins = $derived(selectedContent.members.filter((m) => m.isAdmin))}
+                      {const nonAdmins = $derived(
+                        selectedContent.members.filter((m) => !m.isAdmin)
+                      )}
 
                       {#each admins as member (member.userId)}
-                        {@const isSelected = selectedBubble.selectedBureau
-                          ? selectedBubble.selectedBureau.includes(member.userId)
-                          : defaultSelected.includes(member.userId)}
-                        {@const maxReached =
-                          (selectedBubble.selectedBureau || defaultSelected).length >= 7}
+                        {const isSelected = $derived(
+                          selectedBubble.selectedBureau
+                            ? selectedBubble.selectedBureau.includes(member.userId)
+                            : defaultSelected.includes(member.userId)
+                        )}
+                        {const maxReached = $derived(
+                          (selectedBubble.selectedBureau || defaultSelected).length >= 7
+                        )}
                         <label
                           class="text-text-main flex items-center gap-2 text-xs {maxReached &&
                           !isSelected
@@ -1776,11 +1784,14 @@
                       {/if}
 
                       {#each nonAdmins as member (member.userId)}
-                        {@const isSelected = selectedBubble.selectedBureau
-                          ? selectedBubble.selectedBureau.includes(member.userId)
-                          : defaultSelected.includes(member.userId)}
-                        {@const maxReached =
-                          (selectedBubble.selectedBureau || defaultSelected).length >= 7}
+                        {const isSelected = $derived(
+                          selectedBubble.selectedBureau
+                            ? selectedBubble.selectedBureau.includes(member.userId)
+                            : defaultSelected.includes(member.userId)
+                        )}
+                        {const maxReached = $derived(
+                          (selectedBubble.selectedBureau || defaultSelected).length >= 7
+                        )}
                         <label
                           class="text-text-main flex items-center gap-2 text-xs {maxReached &&
                           !isSelected
@@ -1895,7 +1906,7 @@
                   {#key `${entryRefusals}-${zoneRefusals}`}
                     <div class="space-y-1">
                       {#each zoneGroups as group (group.zoneId ?? '')}
-                        {@const zone = zones.find((z) => z.id === group.zoneId)}
+                        {const zone = $derived(zones.find((z) => z.id === group.zoneId))}
                         {#if zone || group.zoneId === null}
                           <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
                           <div

@@ -151,8 +151,8 @@
 <!-- One cell of the desktop table: struck through when closed, a checkbox at a cap of 1, else a
      "+" that becomes a - n + stepper. -->
 {#snippet tableCell(row: ProductGridAxisEntry, col: ProductGridAxisEntry)}
-  {@const qty = cellQuantity(value, row.id, col.id)}
-  {@const name = cellName(row, col)}
+  {const qty = $derived(cellQuantity(value, row.id, col.id))}
+  {const name = $derived(cellName(row, col))}
   {#if isCellClosed(grid, row.id, col.id)}
     <span
       data-cell-closed
@@ -219,9 +219,9 @@
 
 <!-- One size of a phone card: a pill, a toggled pill at a cap of 1, or "M x2" with - and +. -->
 {#snippet pill(row: ProductGridAxisEntry, col: ProductGridAxisEntry)}
-  {@const qty = cellQuantity(value, row.id, col.id)}
-  {@const name = cellName(row, col)}
-  {@const price = axisPrice('column', col)}
+  {const qty = $derived(cellQuantity(value, row.id, col.id))}
+  {const name = $derived(cellName(row, col))}
+  {const price = $derived(axisPrice('column', col))}
   {#if isCellClosed(grid, row.id, col.id)}
     <span
       data-cell-closed
@@ -344,7 +344,7 @@
         </thead>
         <tbody>
           {#each grid.rows as row, ri (row.id)}
-            {@const striped = ri % 2 === 0 ? 'bg-cn-bg/70' : ''}
+            {const striped = $derived(ri % 2 === 0 ? 'bg-cn-bg/70' : '')}
             <tr>
               {#if multiRow}
                 <th

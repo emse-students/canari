@@ -32,8 +32,8 @@ const dir = 'src';
 
 /**
  * **A SOURCE CHECK THAT READS ITS OWN PROSE IS A TEST THAT LIES, AND THIS ONE DID.** The first
- * version asked `body.includes('use:portal')` and stayed GREEN after the portal was deleted,
- * because the docblock above the portal contains the words `use:portal`. Every assertion below
+ * version asked `body.includes('{@attach fromAction(portal)}')` and stayed GREEN after the portal was deleted,
+ * because the docblock above the portal contains the words `{@attach fromAction(portal)}`. Every assertion below
  * reads `code()`, never the raw file.
  *
  * The stripper is `markupSources`' and not a local one - its own gate refuses a private copy, and
@@ -51,12 +51,13 @@ const declaresOverlay = (body: string) => /class="[^"]*\bfixed inset-0\b/.test(b
  * **FOLLOWING THE PROPERTY ACROSS A COMPONENT BOUNDARY IS ONLY HONEST BECAUSE THE TEST BELOW PINS
  * THE OTHER SIDE.** When the seven hand-written modal containers were fused, this check went red
  * while the property it exists for was MORE true than before: the picker no longer spells
- * `use:portal` because its overlay does, for every modal in the app at once. A guard anchored to
+ * `portal` attachment because its overlay does, for every modal in the app at once. A guard anchored to
  * the implementation rather than to the property fails exactly then - on the change that fixes the
  * whole class of defect - which is the moment it is likeliest to be deleted instead of followed.
  */
-const isPortalled = (body: string) =>
-  /\buse:portal\b/.test(code(body)) || /<ModalOverlay\b/.test(code(body));
+const PORTAL = /fromAction\(\s*portal\b/;
+
+const isPortalled = (body: string) => PORTAL.test(code(body)) || /<ModalOverlay\b/.test(code(body));
 
 describe('a transformed ancestor claims a `fixed` descendant', () => {
   it('is what happened, and it is arithmetic rather than a memory', () => {
@@ -118,7 +119,7 @@ describe('an overlay opened from a POST is portalled, because that tree provably
       offenders,
       'These declare a full-viewport overlay and are opened from inside a post card, whose ' +
         '`hover:-translate-y-0.5` makes it the containing block for every `fixed` descendant - ' +
-        'and on touch `:hover` sticks for as long as the overlay is open. Add `use:portal`: ' +
+        'and on touch `:hover` sticks for as long as the overlay is open. Add `{@attach fromAction(portal)}`: ' +
         offenders.join(', ')
     ).toEqual([]);
   });
@@ -141,7 +142,7 @@ describe('an overlay opened from a POST is portalled, because that tree provably
   it('ModalOverlay portals unconditionally, which is the other half of following the property', () => {
     const overlay = readSource(`${dir}/lib/components/shared/ModalOverlay.svelte`);
 
-    expect(/\buse:portal\b/.test(code(overlay)), 'the ACTION, not the docblock').toBe(true);
+    expect(PORTAL.test(code(overlay)), 'the ACTION, not the docblock').toBe(true);
     // AND NO PROP TURNS IT OFF. A portal a caller may decline is a portal a caller WILL decline -
     // `PollComposerModal` is the proof: it carried this exact defect, unmet, the whole time the GIF
     // picker's copy of it was being reported. There is a `scrim` prop because a scrim is a LOOK;

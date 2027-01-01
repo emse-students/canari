@@ -536,7 +536,7 @@
   {:else}
     <ul class="space-y-3">
       {#each forms as form (form.id)}
-        {@const draft = isDraftForm(form)}
+        {const draft = $derived(isDraftForm(form))}
         <li
           id="form-{form.id}"
           class="border-cn-border @container rounded-2xl border-2 transition-colors {inset

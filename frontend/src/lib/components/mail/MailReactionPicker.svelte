@@ -50,7 +50,7 @@
       aria-label={m.msg_react_label()}
     >
       {#each MAIL_REACTION_EMOJIS as emoji (emoji)}
-        {@const done = sent.includes(emoji)}
+        {const done = $derived(sent.includes(emoji))}
         <Button
           variant="bare"
           disabled={done}

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from 'svelte/attachments';
   /**
    * WRITING A MAIL (mockup "Nouveau message"): a new one, a reply, a reply to all, a forward - each
    * opened from `mailCompose.ts`'s prefilled message.
@@ -1022,10 +1023,10 @@
 <div
   class="bg-cn-surface relative flex h-full min-h-0 flex-col"
   data-mail-compose
-  use:composerDropZone={{
+  {@attach fromAction(composerDropZone, () => ({
     onFiles: (files) => void attachFiles(files),
     onActiveChange: (v) => (dropActive = v),
-  }}
+  }))}
 >
   {#if dropActive}
     <DropOverlay label={m.mail_compose_drop_overlay()} />
@@ -1162,7 +1163,7 @@
         data-mail-format-bar
       >
         {#each FORMAT_BUTTONS as button (button.kind)}
-          {@const Icon = button.icon}
+          {const Icon = $derived(button.icon)}
           <Button
             variant="ghost"
             size="compact"
@@ -1273,8 +1274,9 @@
       {#if draft.attachments.length || uploading.length || draft.forwardedParts.length}
         <ul class="flex flex-wrap gap-2 px-4 pb-3">
           {#each draft.attachments as attachment (attachment.uploadId)}
-            {@const openable =
-              attachmentViewKind(attachment.contentType, chipName(attachment)) !== null}
+            {const openable = $derived(
+              attachmentViewKind(attachment.contentType, chipName(attachment)) !== null
+            )}
             <li
               class="border-cn-border flex items-center gap-2 rounded-lg border py-1.5 pr-1 pl-3 text-sm"
             >

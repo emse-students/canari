@@ -36,8 +36,7 @@
   two medals of one kind on a page define the same gradient twice and agree. Every colour is an app.css token.
 -->
 <svg
-  class="ach-badge shrink-0"
-  class:ach-locked={locked}
+  class={['ach-badge shrink-0', { 'ach-locked': locked }]}
   viewBox="0 0 64 64"
   width={size}
   height={size}

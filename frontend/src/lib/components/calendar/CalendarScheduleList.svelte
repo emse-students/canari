@@ -212,7 +212,7 @@
         <div class="border-cn-border bg-cn-surface rounded-2xl border shadow-sm">
           <ul class="divide-cn-border/40 divide-y">
             {#each section.groups as group (group.date.getTime())}
-              {@const today = isToday(group.date)}
+              {const today = $derived(isToday(group.date))}
               <li class="flex gap-3 px-3 py-3">
                 <!-- The date gutter. Fixed width so every day's events start on the same line,
                      which is what makes the list scannable as a column rather than as a ragged
@@ -234,9 +234,9 @@
 
                 <ul class="min-w-0 flex-1 space-y-0.5">
                   {#each group.events as event (eventKey(event))}
-                    {@const owners = eventOwnersLabel(event, ownAssociationId)}
-                    {@const ownerList = eventOwners(event)}
-                    {@const pending = event.status === 'pending'}
+                    {const owners = $derived(eventOwnersLabel(event, ownAssociationId))}
+                    {const ownerList = $derived(eventOwners(event))}
+                    {const pending = $derived(event.status === 'pending')}
                     <li>
                       <!--
                         A PROPOSED EVENT READS AS PROPOSED HERE TOO, IN THE GRID'S OWN VOCABULARY.

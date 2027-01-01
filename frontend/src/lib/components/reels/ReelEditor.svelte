@@ -569,7 +569,7 @@
         ></video>
       {/if}
       {#each overlays as overlay (overlay.id)}
-        {@const picked = overlay.id === selectedId}
+        {const picked = $derived(overlay.id === selectedId)}
         <div
           data-overlay-id={overlay.id}
           data-overlay-kind={overlay.kind}
@@ -580,7 +580,7 @@
           style={`left:${overlay.x * 100}%;top:${overlay.y * 100}%;transform:translate(-50%,-50%) rotate(${overlay.rotation}rad)`}
         >
           {#if overlay.kind === 'text'}
-            {@const paint = textPaint(overlay)}
+            {const paint = $derived(textPaint(overlay))}
             <!-- The size undoes the system text size (`--text-zoom`, Android's WebView scales FONT sizes
                  only): this text is part of the picture, and the export's canvas never scales it. -->
             <span
@@ -592,7 +592,7 @@
               {overlay.text}
             </span>
           {:else if overlay.kind === 'stroke'}
-            {@const box = strokeBox(overlay)}
+            {const box = $derived(strokeBox(overlay))}
             <!-- The stroke is drawn in short-side units: the viewBox is its padded box, the size the
                  same box times the scale in `cqmin`, as the export multiplies by the short side. -->
             <svg

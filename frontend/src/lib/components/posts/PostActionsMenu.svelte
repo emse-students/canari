@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from 'svelte/attachments';
   import Button from '$lib/components/ui/Button.svelte';
   import {
     Pin,
@@ -262,7 +263,10 @@
     leaves, which is now one button wide at every width. The panel itself is portalled and
     positioned against the button (see the effect above), not anchored to this wrapper.
   -->
-  <div class="flex shrink-0 items-center pt-3 pr-3" use:clickOutside={() => (open = false)}>
+  <div
+    class="flex shrink-0 items-center pt-3 pr-3"
+    {@attach fromAction(clickOutside, () => () => (open = false))}
+  >
     <Button
       variant="bare"
       bind:el={buttonEl}
@@ -282,7 +286,7 @@
       <!-- Portalled so the card's own hover transform cannot trap it - see the effect above. -->
       <div
         bind:this={menuEl}
-        use:portal
+        {@attach fromAction(portal)}
         role="menu"
         tabindex="-1"
         style:z-index={layer.z}

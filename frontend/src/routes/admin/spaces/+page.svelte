@@ -407,8 +407,8 @@
           </thead>
           <tbody class="divide-cn-border/70 divide-y">
             {#each rows as association (association.id)}
-              {@const reached = reachOf(association)}
-              {@const everyone = coverage(allCells(), reached)}
+              {const reached = $derived(reachOf(association))}
+              {const everyone = $derived(coverage(allCells(), reached))}
               <tr>
                 <th class="text-text-main min-w-48 px-4 py-2 text-left text-sm font-medium">
                   <span class="flex items-center gap-2.5">
@@ -467,10 +467,10 @@
                   {/if}
                 </td>
                 {#each CAMPUSES as campus (campus)}
-                  {@const group = campusCells(campus)}
-                  {@const state = coverage(group, reached)}
+                  {const group = $derived(campusCells(campus))}
+                  {const state = $derived(coverage(group, reached))}
                   <!-- One campus per association or list: the other campus's boxes may be unticked, never added. -->
-                  {@const offered = offersCampus(association.type, reached, campus)}
+                  {const offered = $derived(offersCampus(association.type, reached, campus))}
                   <td class="border-cn-border border-l px-1.5 py-2 text-center">
                     <Button
                       variant="bare"
@@ -495,11 +495,13 @@
                     </Button>
                   </td>
                   {#each formationsOfCampus(campus) as formation (formation)}
-                    {@const cell = cellOf(formation, campus)}
-                    {@const space = spaceOf(cell)}
-                    {@const cellKey = `${association.id}:${cell}`}
-                    {@const label = `${formationLabel(formation)} · ${campusLabel(campus)}`}
-                    {@const isBde = space?.bde?.id === association.id}
+                    {const cell = $derived(cellOf(formation, campus))}
+                    {const space = $derived(spaceOf(cell))}
+                    {const cellKey = $derived(`${association.id}:${cell}`)}
+                    {const label = $derived(
+                      `${formationLabel(formation)} · ${campusLabel(campus)}`
+                    )}
+                    {const isBde = $derived(space?.bde?.id === association.id)}
                     <td class="px-1.5 py-2 text-center">
                       <div class="group relative inline-flex">
                         <!-- Governing a pair and reaching it are two axes (reform 2.5): each its own button. -->
@@ -553,7 +555,7 @@
     {/snippet}
 
     {#each visibleKinds as kind (kind)}
-      {@const section = pages[kind]}
+      {const section = $derived(pages[kind])}
       <details open class="group/section space-y-3" data-section={kind}>
         <summary
           class="text-text-main flex cursor-pointer list-none items-center gap-2 text-base font-bold select-none"

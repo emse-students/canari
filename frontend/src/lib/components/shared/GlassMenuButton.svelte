@@ -16,6 +16,7 @@
 </script>
 
 <script lang="ts">
+  import { fromAction } from 'svelte/attachments';
   import Button from '$lib/components/ui/Button.svelte';
   import { bindHistoryOverlay } from '$lib/utils/bindHistoryOverlay.svelte';
   import { isMobileOverlayLayout } from '$lib/utils/historyOverlayStack';
@@ -154,7 +155,10 @@
 
 <div
   class="shrink-0"
-  use:clickOutside={{ enabled: open, callback: () => setOpen(false, 'outside') }}
+  {@attach fromAction(clickOutside, () => ({
+    enabled: open,
+    callback: () => setOpen(false, 'outside'),
+  }))}
 >
   <Button
     variant="bare"
@@ -174,7 +178,7 @@
   {#if open}
     <div
       bind:this={panel}
-      use:portal
+      {@attach fromAction(portal)}
       role="menu"
       tabindex="-1"
       style:z-index={layer.z}
@@ -184,7 +188,7 @@
       transition:scale={{ duration: 180, start: 0.35, easing: cubicOut }}
     >
       {#each items as item (item.id)}
-        {@const ItemIcon = item.icon}
+        {const ItemIcon = $derived(item.icon)}
         <Button
           variant="bare"
           type="button"

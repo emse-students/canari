@@ -302,7 +302,7 @@
 
     <ul class="space-y-3">
       {#each view.rows as row (row.cashier.id)}
-        {@const cashier = row.cashier}
+        {const cashier = $derived(row.cashier)}
         <li class="border-cn-border space-y-2 rounded-lg border p-3">
           <p class="text-text-main text-sm font-semibold">
             {cashier.detached ? m.asso_lydia_cashier_detached_title() : cashier.name}

@@ -118,7 +118,7 @@
           <h2 class={SECTION_TITLE} data-picker-section={section.id}>{section.title}</h2>
         {/if}
         {#each section.rows as cand (cand.key)}
-          {@const second = cand.community ? null : (subtitle?.(cand) ?? null)}
+          {const second = $derived(cand.community ? null : (subtitle?.(cand) ?? null))}
           <Button
             variant="bare"
             onclick={() => onpick(cand)}

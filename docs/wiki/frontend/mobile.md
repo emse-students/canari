@@ -2294,7 +2294,7 @@ stacking order, so a modal's `z-index` paints over it; the native bar is drawn A
 WebView, and no web layer can reach it. On the bench iPhone it stayed on top of the post composer,
 hiding "Publier" and the attachment row, and it stayed TAPPABLE over every dialog - a tab could
 navigate away from under one. Every surface that covers the screen now declares it with
-`use:coversScreen` (`$lib/actions/coversScreen.svelte.ts`) on its backdrop - `Modal`, `ModalOverlay`,
+`{@attach fromAction(coversScreen)}` (`$lib/actions/coversScreen.svelte.ts`) on its backdrop - `Modal`, `ModalOverlay`,
 `SidePanel`'s scrim, `FullScreenViewer`, `MessageMobileActions`, `EventFormModal`, `PaymentModal`, the
 expanded `CallOverlay`, the sidebar drawer, `FloatingSurface`'s sheet, the carte editor's full page -
 and the layout adds `!screenCover.covered` to the bar's `visible`. **A new overlay that skips the
@@ -2391,7 +2391,7 @@ thread under it, where CSS can only blur it. Android keeps the CSS glass.
 
 | Concern | Where it lives |
 |---|---|
-| The action that doubles a web piece | `mobile/nativeGlassPiece.svelte.ts` (`use:nativeGlassPiece`), `usesNativeGlassChrome` = the iOS app |
+| The action that doubles a web piece | `mobile/nativeGlassPiece.svelte.ts` (`{@attach fromAction(nativeGlassPiece)}`), `usesNativeGlassChrome` = the iOS app |
 | The four pieces | `ChatHeader` (back, the centre pill, "..."), `ChatComposer` (the "+") - NOT the polls and pinned pills, which stay CSS glass ([why](modules/chat-thread-gestures.md)) |
 | The pill's picture | `mobile/avatarBitmap.ts`, reading the `[data-glass-avatar]` node the web draws |
 | What the plugin lacked | the patch: a button's `menu`, `hidden`, `accessibilityLabel`, `foreground`, `imageSide` |
@@ -3165,7 +3165,7 @@ post menu, the ecosystem launcher, the uncontrolled `GlassMenuButton` (the conve
   stands the tab swipe down.
 
 **The gate is `lib/styles/historyOverlayCoverage.test.ts`**: a file that marks a node
-`use:coversScreen`, renders `SidePanel` or `FullScreenViewer`, or portals a `role="menu"`/`"dialog"`
+`{@attach fromAction(coversScreen)}`, renders `SidePanel` or `FullScreenViewer`, or portals a `role="menu"`/`"dialog"`
 must register, or sit in its `EXEMPT` list with a reason and the files that register in its place
 (each checked to still register). Exempt today: `EventFormModal` (its two hosts register),
 `ComposerGifPanel` (the composer registers), `ConversationSidePanel` and the `SidePanel` wrapper
@@ -6713,7 +6713,7 @@ keeps its 28rem card. Only a column at `xl` stays in the page. Same shell, so it
 panel, the channel members, media and channel settings (`ConversationSidePanel`) and the community
 settings (`SidebarCommunityAdminPanel`, already portalled). Pinned by `SidePanel.portal.svelte.test.ts`.
 
-Two consequences, both intended. (1) The aside carries `use:coversScreen` as well as the scrim, because
+Two consequences, both intended. (1) The aside carries `{@attach fromAction(coversScreen)}` as well as the scrim, because
 the minimised call bar redefines `--safe-area-inset-top` only UNDER a `data-covers-screen` node, and the
 header lives in the aside. (2) At 768-1279 px the drawer's `top: calc(var(--app-content-top) + 0.75rem)`
 now resolves against the window, as the sidebar's panels always did, instead of against

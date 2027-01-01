@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from 'svelte/attachments';
   import { internalPath } from '$lib/utils/internalPath';
   import EmptyState from '$lib/components/shared/EmptyState.svelte';
   import { resolve } from '$app/paths';
@@ -942,7 +943,7 @@
     <PageHeader title={m.posts_page_title()}>
       {#snippet actions()}
         <SearchLinkButton />
-        <span class="inline-flex" use:guideAnchor={'posts.compose'}>
+        <span class="inline-flex" {@attach fromAction(guideAnchor, () => 'posts.compose')}>
           <Button onclick={() => (showCreateModal = true)}>
             <SquarePen size={16} class="mr-1" />
             {m.posts_publish_button()}
@@ -1142,7 +1143,7 @@
     </div>
 
     {#snippet feedList(resolvedPosts: PostEntity[])}
-      {@const placement = suggestionPlacement(resolvedPosts.length)}
+      {const placement = $derived(suggestionPlacement(resolvedPosts.length))}
       <!-- A REFRESH DOES NOT BLANK A FEED THAT IS ALREADY ON SCREEN. This was `{#if loading}`,
              so a pull-to-refresh at post #30 collapsed the list to four skeletons, shrank the
              document and lost the reader's place - for posts still held in `postsOverride`. Same
@@ -1184,7 +1185,7 @@
           <div
             class="relative"
             data-scroll-anchor={post.id}
-            use:markPostSeen={post}
+            {@attach fromAction(markPostSeen, () => post)}
             data-suggested-post={post.feedSuggested ? post.id : undefined}
           >
             {#if !post.feedSuggested && isNew(post)}

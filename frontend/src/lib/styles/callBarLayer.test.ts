@@ -37,7 +37,7 @@ const rung = (name: string): number => {
 function coveringRungs(): { file: string; name: string }[] {
   const out: { file: string; name: string }[] = [];
   for (const { path, text } of markup) {
-    if (!text.includes('use:coversScreen')) continue;
+    if (!/fromAction\(\s*coversScreen\b/.test(text)) continue;
     for (const match of text.matchAll(/--z-([a-z-]+)/g)) {
       out.push({ file: relativeTo(path, src), name: match[1] });
     }

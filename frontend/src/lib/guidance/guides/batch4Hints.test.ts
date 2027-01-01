@@ -91,9 +91,9 @@ describe('the anchors follow what the page draws', () => {
   it('the spaces anchor sits in the branch that draws the list, the column one in the selector branch', () => {
     const page = src(LIST_PAGE);
     const list = page.indexOf('<SpaceList');
-    expect(page.lastIndexOf("use:guideAnchor={'bookings.spaces'}", list)).toBeGreaterThan(
-      page.lastIndexOf('{:else if spaces.length === 0}')
-    );
+    expect(
+      page.lastIndexOf("fromAction(guideAnchor, () => 'bookings.spaces')", list)
+    ).toBeGreaterThan(page.lastIndexOf('{:else if spaces.length === 0}'));
     const week = src(WEEK);
     expect(week.indexOf("'bookings.column'")).toBeGreaterThan(
       week.indexOf('{#if space.resources.length > 1 && resource}')

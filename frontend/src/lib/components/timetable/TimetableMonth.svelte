@@ -44,7 +44,7 @@
   {#each weeks as week (week[0].getTime())}
     <div class="border-cn-border grid grid-cols-7 border-b last:border-b-0">
       {#each week as day (day.getTime())}
-        {@const dayEvents = eventsOnDay(events, day)}
+        {const dayEvents = $derived(eventsOnDay(events, day))}
         <div
           class="border-cn-border min-h-28 min-w-0 border-l p-1 first:border-l-0 {day.getMonth() ===
           anchor.getMonth()

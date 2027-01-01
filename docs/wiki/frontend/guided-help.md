@@ -52,7 +52,7 @@ Binding, on top of the ones above.
 | `frontend/src/lib/guidance/guideTypes.ts` | What a help IS: `GuideDefinition` (id, `kind`, `appliesTo`, steps) and `GuideStep` |
 | `frontend/src/lib/guidance/guides/` | The declarations - one file per help, listed in priority order in `index.ts` |
 | `frontend/src/lib/guidance/guideEngine.svelte.ts` | THE engine: when a help starts, which steps a layout shows, when it is seen. Draws nothing; its environment is injected |
-| `frontend/src/lib/guidance/guideAnchors.svelte.ts` | The anchor registry: `use:guideAnchor={'nav.chat'}` on a control, `registerGuideRegion` for a target that is not an element |
+| `frontend/src/lib/guidance/guideAnchors.svelte.ts` | The anchor registry: `{@attach fromAction(guideAnchor, () => 'nav.chat')}` on a control, `registerGuideRegion` for a target that is not an element |
 | `frontend/src/lib/guidance/guideQuiet.ts` | The quiet state - the facts that hold a help back |
 | `frontend/src/lib/guidance/guidePlacement.ts` | Where the bubble goes (pure); `usableBand` takes the bars fixed at the viewport edges out of the room, so no bubble covers the tab bar or the header. The bars are the elements marked `data-guide-chrome` (phone header, desktop top bar, web bottom bar) and the native tab regions, read from their real boxes by `GuideOverlay`. A target running past the band's bottom (a tall form block) gets the bubble inside it at the band's bottom edge, never above it over the page title (2026-11-11, `hint-create-form`) |
 | `frontend/src/lib/guidance/seenHelps.svelte.ts` | The account's seen set: optimistic local copy, server sync, owed writes |
@@ -78,7 +78,7 @@ export const createPostHint: GuideDefinition = {
   steps: [
     {
       id: 'compose',
-      anchor: 'posts.compose', // `use:guideAnchor={'posts.compose'}` on the "+" link
+      anchor: 'posts.compose', // `{@attach fromAction(guideAnchor, () => 'posts.compose')}` on the "+" link
       icon: Plus,
       title: m.guide_hint_create_post_title,
       body: m.guide_hint_create_post_body,
@@ -89,7 +89,7 @@ export const createPostHint: GuideDefinition = {
 
 and then, in the same pull request:
 
-1. `use:guideAnchor={'posts.compose'}` on the control (`MobileHeader.svelte` for the phone, the feed
+1. `{@attach fromAction(guideAnchor, () => 'posts.compose')}` on the control (`MobileHeader.svelte` for the phone, the feed
    heading for the desktop - both may carry the SAME id, the rendered one wins);
 2. a line in `guides/index.ts` (the list is the priority order);
 3. the id in `libs/contracts/help-ids.json` AND in both `HELP_IDS` copies
@@ -120,7 +120,7 @@ tab swipe exists, `isSwipeNavViewport`) and `nativeTabBar` (the iOS app draws th
 The owner's rule: a step whose target never appears is skipped deterministically, from an event that
 says the route or layout will not render it.
 
-**The registry is the list of what is mounted.** `use:guideAnchor` registers at the control's mount
+**The registry is the list of what is mounted.** `{@attach fromAction(guideAnchor)}` registers at the control's mount
 and releases at its unmount, so the engine never searches the DOM for a selector that may yet appear.
 **The engine evaluates only after the route has settled**: the overlay records the settled route in
 `afterNavigate` (after a `tick()`), by which point every component of the page and the layout has

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from 'svelte/attachments';
   /**
    * A ROW OF FOLLOW SUGGESTIONS (engagement WP-6): the one component behind the feed carousel, the
    * empty Pour toi, the onboarding banner and "Suivez aussi...". It draws the cards still drawn
@@ -126,7 +127,7 @@
          `overscroll-x-contain` keeps the end of the row from chaining to the page. -->
     <ul
       class="mt-2 flex gap-3 overflow-x-auto overflow-y-hidden overscroll-x-contain px-4 pb-1"
-      use:trackGesture
+      {@attach fromAction(trackGesture)}
     >
       {#each shown as card (`${card.kind}:${card.id}`)}
         <!-- THE LEAVING CARD SHRINKS AWAY AND THE NEXT ONES SLIDE INTO ITS PLACE (owner, 2026-11-10); no motion for a reader who asked for none. -->
