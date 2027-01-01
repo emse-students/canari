@@ -880,3 +880,25 @@ Found by `bun tools/migration-baseline/churn.mjs`: filled by `DEFAULT now()` in 
 ## DECISION OWED - the users' notepad columns: one production row still holds a notepad (2026-12-31)
 
 `users.notes`, `notesCiphertext` and `notesKey` were emptied by each account's own move to "Mes notes" (`1.8.2`). The production count read on 2026-12-31 is exactly 1 row still holding a notepad (an account that has not signed in on `1.8.2` or later). Dropping the columns destroys that notepad (charter principle 2: the essential is never lost), so the lead does not decide it. **To answer (owner)**: the rule for accounts that never come back. Options: (a) keep the columns until that account moves or is erased, then drop them (recommended: nothing is lost, and the single row is a matter of a release or two); (b) migrate the remaining notepad server-side into "Mes notes" is impossible for the encrypted form (the server holds no key), so for it only an export-then-drop remains; (c) drop now and accept the loss of that one notepad. Then the held core-service migration drops the three columns, and the notepad routes, `users/notepad.ts` and the [legacy-compatibility](legacy-compatibility.md) entry go with it. See [backlog entry](backlog.d/held-migrations-and-dead-schema.md).
+
+## DECISION OWED - `READING_CEILING` = 6 blocks four finished pull requests (parked 2026-12-31, the owner's gate, the lead does not change it)
+
+`tools/backlog-plan/plan.mjs` refuses a seventh reading, and the backlog holds six. Four finished pull requests wait
+behind that ceiling, each carrying a reading: the iOS share sheet and theme, the iOS push hand-off, TinyASR as the
+NATIVE engine, and group calls through CallKit. Three of the four are iPhone readings, and the bench iPhone has not been
+detected over USB since 2026-12-24 (the existing readings carry a `deferred: ... hardware-absent` line for that reason);
+the fourth is a Mi 9T reading that can only be taken once its code ships, and the code cannot ship because its reading
+would be the seventh. So the ceiling, built to stop a count growing in silence, now stops finished work on readings that
+no one can take this week.
+
+Options, recommended first:
+
+1. **Count a `deferred: hardware-absent` reading separately from the ceiling** (recommended): the ceiling then measures
+   the readings the lead CAN take, which is what it was written to keep small; the hardware-absent ones stay listed, dated
+   and dropped by their own deadline. One line in `plan.mjs` and its test, the owner's file.
+2. **Allow a reading whose build has not shipped yet**: the reading enters the count when its code ships, not when its pull
+   request opens. Frees the Mi 9T case only.
+3. **Keep the ceiling as is**: the four wait until readings are taken or dropped; the cost is four finished branches
+   ageing, each conflicting with `main` in turn.
+
+Charter principle 7 (simplicity) favours option 1: one rule, one exception, named by its own kind.

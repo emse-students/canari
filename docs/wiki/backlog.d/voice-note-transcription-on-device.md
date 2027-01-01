@@ -19,8 +19,8 @@ a. **Web on a phone browser with TinyASR** (Chrome Android, Safari iOS): the 36 
    note's accuracy (the bench was read speech), cancel, offline after the download, removing the model, a
    note deleted for everyone loses its text; Safari: a webm note is refused as `decode`, an m4a is
    transcribed. Dev answers 200 for each of the 6 files under `/transcription/v3/` (HEAD, after the alpha).
-b. **Mi 9T (Android 10)**: a voice note shows NO "Transcrire" while the native engine is not built;
-   `adb logcat -s SpeechPlugin` shows `availability: sdk=29 available=false`.
+b. _PASSED 2026-12-31 on `1.12.5-alpha.6` (Mi 9T, Android 10): a fresh voice note shows play, speed and download only, no
+   "Transcrire" while the native engine is not built. Dropped from the list; it holds again only if the native engine lands._
 c. **iPhone 12 (deferred, hardware absent from the bench)**: the speech permission sheet shows the purpose
    text once; a short and a long note transcribe in airplane mode.
 
@@ -34,7 +34,7 @@ Tauri Android build (only a standalone binary ran on the Mi 9T, 8.7 % WER, 0.10 
 from the [decision](../decisions/2026-12-31/tinyasr-or-whisper.md); its reading is the Mi 9T showing and
 transcribing a note, with the network off.
 
-**Then:** when readings a to c pass, delete the whisper engine and the rollback manifest, and delete this
+**Then:** when readings a and c pass (and the native slice, if built, passes its own reading), delete the whisper engine and the rollback manifest, and delete this
 entry; if (a) fails, roll back by the manifest swap and flip `VOICE_TRANSCRIPTION_COMPILED` back to `false`
 before the stable. The `triggerModelDownload` offer for an uninstalled system pack is a later slice,
 decided after reading (c).

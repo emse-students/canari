@@ -23,3 +23,8 @@ approval line is merged BEFORE the release that carries the drop, which must not
 3. COUNT BEFORE, read-only, on EACH estate: `SELECT checkpoint_skip_mode, call_answer_unlock_mode FROM platform_config WHERE id = 1;`
    must answer `on`, `on` (production read 2026-12-26).
 4. In the migration's pull request: the dev seed's two values and CHECK predicates, and this entry deleted.
+
+**Decided 2026-12-31 (taken by the lead during the owner's absence, reversible):** this drop and
+[the `group_calls_mode` drop](drop-group-calls-mode-column.md) stay TWO separate held migrations, not one: their
+unmapping stages ship in different stables, so one migration would wait on the later and widen the rollback floor of
+the earlier.

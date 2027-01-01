@@ -1,6 +1,6 @@
 ## P2 - UI homogeneity: desktop shell and the dark-mode placeholder strength (what is left)
 
-target: 1.12.5
+target: 1.12.6
 deferred: 2026-12-29 access-missing: no school mailbox on any bench account, so the mail screen never mounts on dev (item 1).
 
 _Consolidated by chantier (owner decision, 14 December 2026). The settings master-detail, the muted-text, contrast and tu guards, the one back arrow, the one empty state, the native "tu" strings and the forms files' muted text are shipped (2026-12-24: the allowlist of faded elements is down to two decorative ones). What follows is only what is left; the decisions are in

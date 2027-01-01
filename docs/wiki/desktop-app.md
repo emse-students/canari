@@ -135,7 +135,7 @@ signing is a mistake); all present signs.
   on SignPath's side per request, so an alpha is never sent and the step waits up to two hours; the cost is that the shared
   `release` concurrency group is held that long (the other estate jobs do not wait on `desktop`).
 - **Windows is unsigned for now (2026-12-31)**: SignPath Foundation refused the application for lack of public visibility (stars, articles, outside references); the owner sent one reply listing the school domain, the school accounts, the user count and the two store listings. Until a yes, the secrets are absent and the build goes on unsigned with its `::warning::`; a paid SignPath plan was judged not worth it for the desktop app's few users.
-- **The Developer ID `.p12` must be exported with `openssl pkcs12 -export -legacy -keypbe PBE-SHA1-3DES -certpbe PBE-SHA1-3DES -macalg sha1`** (2026-12-31): macOS `security import` refuses OpenSSL 3's default (AES-256, PBKDF2, SHA-256 MAC), which is why the `1.12.5-alpha.4` Desktop macOS build failed with "failed to import the signing certificate as a PKCS#12".
+- **The Developer ID `.p12` must be exported with `openssl pkcs12 -export -legacy -keypbe PBE-SHA1-3DES -certpbe PBE-SHA1-3DES -macalg sha1`** (2026-12-31): macOS `security import` refuses OpenSSL 3's default (AES-256, PBKDF2, SHA-256 MAC), which failed the `1.12.5-alpha.4` Desktop macOS build AND the first signed macOS build of the `1.12.5` stable, each with "failed to import the signing certificate as a PKCS#12".
 - **Linux** has no signing; the `SHA256SUMS_*.txt` files remain. They list the versioned files only: the version-less aliases of a stable (`Canari_<os>.<ext>`, [the web line](#the-web-apps-line)) are byte copies made later, in the attach job, and are not listed - compare against the versioned name.
 
 ## The web app's line
@@ -159,7 +159,7 @@ Nothing below is done by the repository; no secret is ever created or printed by
 2. Create the certificate "Developer ID Application" from it. Apple restricts Developer ID certificates to the **Account Holder**:
    if the lead's login is not the Account Holder, the owner does this step in developer.apple.com > Certificates. (The App Store
    Connect API has a certificate endpoint, but whether OUR key's role may mint this type is not measured; the portal is the sure way.)
-3. Download the `.cer`, build a `.p12` (`openssl pkcs12 -export -inkey devid.key -in devid.pem -out devid.p12`, the `.cer` first
+3. Download the `.cer`, build a `.p12` (`openssl pkcs12 -export -legacy -keypbe PBE-SHA1-3DES -certpbe PBE-SHA1-3DES -macalg sha1 -inkey devid.key -in devid.pem -out devid.p12`, the `.cer` first
    converted with `openssl x509 -inform der`), with a password you invent.
 4. Set repository secrets: `MACOS_DEVID_CERTIFICATE_BASE64` (`base64 -w0 devid.p12`), `MACOS_DEVID_CERTIFICATE_PASSWORD`,
    `MACOS_DEVID_SIGNING_IDENTITY` (the full name, "Developer ID Application: <name> (<team id>)").
