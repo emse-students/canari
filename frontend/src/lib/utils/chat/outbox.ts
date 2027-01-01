@@ -30,6 +30,7 @@ import {
   OutboxBlobMissingError,
   OutboxBlobWriteError,
 } from '$lib/db/outboxBlob';
+import { restoreSalonTakesFromBlobStore } from './salonTakeRestore';
 import type { AddMessageToChatOptions, ChatMessage, Conversation } from '$lib/types';
 import type { ChatReelHoldAnswer, MediaRef } from '$lib/media';
 import type { MediaLoudness } from '$lib/video/loudnessMeter';
@@ -6432,6 +6433,10 @@ export function onOutboxRegistered(listener: (userId: string) => void): () => vo
 /**
  * Once per session, delete the attachment blobs no queued row owns - what a kill between a blob
  * write and its row write leaves. Best-effort and logged: garbage is a cost, never a failure.
+ *
+ * THE KEPT SALON TAKES ARE RESTORED FIRST: this runs on any route, before anything reads the salon
+ * ledger, and a take the ledger lost to a kill is owned by nothing until it is back in it. Not
+ * established means nothing is swept.
  */
 function sweepOrphanBlobs(deps: OutboxDeps): void {
   const storage = deps.storage;
@@ -6439,7 +6444,12 @@ function sweepOrphanBlobs(deps: OutboxDeps): void {
   // Called INSIDE the chain: a synchronous throw (a storage handle not open yet) must land in the
   // `.catch` below, never in `registerOutbox`, which would then return no controller at all.
   Promise.resolve()
-    .then(() => storage.sweepOutboxBlobs())
+    .then(() => restoreSalonTakesFromBlobStore(deps.userId, deps.log))
+    .then((restored) => {
+      if (restored !== null) return storage.sweepOutboxBlobs();
+      deps.log('[OUTBOX] orphan blob sweep skipped: the kept salon takes could not be restored');
+      return 0;
+    })
     .then((n) => {
       if (n > 0) deps.log(`[OUTBOX] swept ${n} orphan attachment blob(s) (no row owns them)`);
     })

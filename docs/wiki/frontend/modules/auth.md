@@ -557,7 +557,7 @@ domain-separated PBKDF2-SHA256 derivations over the same server-issued salt:
 
 | Derivation | Where | Iterations | Used for |
 |---|---|---|---|
-| `computePinVerifier` | `crypto/pinVerifier.ts` | 100 000 | Sent to `POST /api/mls/security/pin-check`; detects a PIN changed on another device |
+| `computePinVerifier` | `crypto/pinVerifier.ts` | 100 000 | Sent to `POST /api/mls/security/pin-check`; detects a PIN changed on another device. The server keeps only its [peppered hash](../../services/chat-delivery-security-and-link-preview.md#the-pin-verifier-at-rest-2027-01-01) |
 | `deriveDeviceKeyB64` | `crypto/deviceKey.ts` | 310 000 | 32-byte at-rest key (`deviceKeyB64`) - the only thing that decrypts `mls.bin` and local messages. **Web and desktop only since 2026-10-22**: a phone's key is random and hardware-held ([below](#the-at-rest-key-on-a-phone-is-held-by-the-hardware-2026-10-22)) |
 
 `deviceKeyB64` is the single at-rest key: `mls.bin` is ChaCha20-Poly1305 (`[nonce 12 || ct]`),

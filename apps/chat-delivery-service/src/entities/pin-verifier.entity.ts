@@ -16,9 +16,16 @@ export class PinVerifier {
   @Column({ type: 'varchar', length: 255 })
   userId: string;
 
-  /** Opaque cryptographic verifier (e.g. a hash or OPAQUE envelope) derived from the user's PIN. */
+  /**
+   * What the account's PIN is checked against, in the form {@link verifierScheme} names: empty for
+   * the placeholder, a marker, the client's verifier, or its peppered Argon2id.
+   */
   @Column()
   verifier: string;
+
+  /** The form of {@link verifier}: `raw` or `argon2id-v1` (`utils/pin-verifier-hash.ts`). */
+  @Column({ type: 'varchar', length: 16, default: 'raw' })
+  verifierScheme: string;
 
   /** Per-user random salt for PBKDF2-based PIN verifier derivation. */
   @Column({ type: 'varchar', length: 32, nullable: true })

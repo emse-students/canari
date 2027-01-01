@@ -443,6 +443,8 @@ jobs:
           ACCESS_TOKEN_LEGACY_HS256_LOCAL_FOREVER: '1'
           INTERNAL_SECRET: boot-probe-internal-secret
           INTERNAL_SHARED_SECRET: boot-probe-internal-shared-secret
+          # chat-delivery-service refuses to start without it (32+ characters).
+          PIN_VERIFIER_PEPPER: boot-probe-pin-verifier-pepper-0123456789
         run: node --run test:boot
 
       # THE ACCOUNT ERASURE'S SQL AGAINST THE SCHEMA THE BOOT JUST BUILT. `synchronize` created every

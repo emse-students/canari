@@ -17,6 +17,7 @@ const h = vi.hoisted(() => ({
 vi.mock('./salonAttachmentBlob', () => ({
   keepSalonAttachment: h.keep,
   dropSalonAttachment: h.drop,
+  cancelKeptSalonFile: h.drop,
   endSalonAttachmentWrite: h.end,
   readSalonAttachment: vi.fn(),
 }));
@@ -100,7 +101,7 @@ describe('a salon attachment kept for a restart', () => {
     const d = deps();
     start('att-1', d);
     await vi.waitFor(() => expect(ledger()).toHaveLength(1));
-    expect(h.keep).toHaveBeenCalledWith(USER, 'att-1', file);
+    expect(h.keep).toHaveBeenCalledWith(USER, 'att-1', file, expect.any(Function));
     expect(ledger()[0]).toMatchObject({
       messageId: 'att-1',
       conversationKey: KEY,

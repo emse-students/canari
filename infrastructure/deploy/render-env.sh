@@ -270,6 +270,9 @@ min_length() {
   # Signs the viewer-bound avatar token (core-service, avatar-token.ts); shorter, core-service mints
   # none and every avatar URL goes unsigned.
   AVATAR_TOKEN_SECRET) printf '32' ;;
+  # Keys the at-rest hash of every PIN verifier (chat-delivery, pin-verifier-hash.ts); shorter, the
+  # service refuses to start.
+  PIN_VERIFIER_PEPPER) printf '32' ;;
   # Keys the digest of a member's school address (core-service, school-mail-digest.ts); shorter,
   # core-service digests nothing and no mail sender is shown with a Canari face.
   SCHOOL_MAIL_DIGEST_KEY) printf '32' ;;
@@ -284,6 +287,7 @@ min_length() {
 public_default() {
   case "$1" in
   AGENDA_SIGNING_KEY) printf 'dev-agenda-signing-key-change-me-0123456789abcdef' ;;
+  PIN_VERIFIER_PEPPER) printf 'dev-pin-verifier-pepper-change-me-0123456789' ;;
   esac
 }
 

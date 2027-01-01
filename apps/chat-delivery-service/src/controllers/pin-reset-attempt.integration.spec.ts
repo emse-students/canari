@@ -55,6 +55,7 @@ import {
 } from '@nestjs/common';
 import { Client } from 'pg';
 import { DataSource, EntityManager } from 'typeorm';
+import { PIN_PEPPER_ENV, PinVerifierHasher } from '../utils/pin-verifier-hash';
 import { SecurityController } from './security.controller';
 import { DevicesController } from './devices.controller';
 import type { DeviceSignatureKeysService } from '../services/device-signature-keys.service';
@@ -323,6 +324,7 @@ maybe('a PIN reset attempt has one fate (PostgreSQL)', () => {
     // `PinResetAttempt` is deliberately NOT in `entities`: the table comes from migration 060's own
     // DDL below, so the SQL the estates run is the SQL tested.
     await ds.synchronize();
+    process.env[PIN_PEPPER_ENV] = 'p'.repeat(64);
     await q(MIGRATION_011);
     await q(MIGRATION_060);
     // Like 060, the table every purge owes its routes in comes from the migration's own DDL.
@@ -344,7 +346,8 @@ maybe('a PIN reset attempt has one fate (PostgreSQL)', () => {
     controller = new SecurityController(
       ds.getRepository(PinVerifier),
       ds.getRepository(RevokedDevice),
-      messaging
+      messaging,
+      new PinVerifierHasher()
     );
     devices = new DevicesController(
       ds.getRepository(KeyPackage),
