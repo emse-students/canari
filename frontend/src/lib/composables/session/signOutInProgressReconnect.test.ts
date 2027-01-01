@@ -65,7 +65,7 @@ describe('a reconnect after a device revocation ended the session (DEV-3)', () =
       new SessionEndedByDeviceRevocationError({ userId: 'u1', deviceId: 'd1' })
     );
     const { ctx, timers, setIsLoggedIn } = reconnectContext();
-    const cb = { log: vi.fn(), conversations: new Map() } as never;
+    const cb = { log: vi.fn(), conversations: new Map(), invalidateRestores: vi.fn() } as never;
     const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
     vi.spyOn(console, 'warn').mockImplementation(() => {});
 
@@ -103,7 +103,7 @@ describe('a reconnect while the user is signing out', () => {
       isConnectionPaused: () => false,
       RECONNECT_DELAYS: [1000],
     } as never;
-    const cb = { log: vi.fn(), conversations: new Map() } as never;
+    const cb = { log: vi.fn(), conversations: new Map(), invalidateRestores: vi.fn() } as never;
 
     await attemptReconnectImpl(ctx, cb);
 

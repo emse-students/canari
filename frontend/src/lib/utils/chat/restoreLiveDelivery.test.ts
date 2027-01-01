@@ -121,7 +121,8 @@ describe('the restore and a live delivery', () => {
     await restore(conversations, service, store, log);
 
     expect(service.notifyConversationRowsSeeded).toHaveBeenCalledTimes(1);
-    expect(order[0]).toBe('seeded:g-1');
+    // The stored pages are read by the local half, before the network half asks for the frames.
+    expect(order).toContain('seeded:g-1');
     expect(order.indexOf('seeded:g-1')).toBeLessThan(order.indexOf('phase2'));
     expect(log).toHaveBeenCalledWith('[RESTORE] 1 conversation row(s) seeded - history follows');
   });

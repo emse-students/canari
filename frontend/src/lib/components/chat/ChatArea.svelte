@@ -147,6 +147,12 @@
      */
     localPreview?: boolean;
     /**
+     * The composer is present but inert (no focus, no typing, no send): `localReady` with MLS not ready,
+     * for every thread but the notification landing's, whose held-send composer stays live. No new
+     * marker - the band is simply dimmed until `mlsReady`.
+     */
+    composerLocked?: boolean;
+    /**
      * Shown while sends typed during a local preview wait for the session (F1), so the member sees
      * them pending rather than lost and does not type them again. Empty when nothing waits.
      */
@@ -360,6 +366,7 @@
   let {
     conversation,
     localPreview = false,
+    composerLocked = false,
     heldNotice = '',
     messageText,
     isChannel = false,
@@ -2927,7 +2934,13 @@
           </div>
         {/if}
       {/snippet}
-      <div bind:this={composerBand} class="pointer-events-none absolute inset-x-0 bottom-0 z-20">
+      <div
+        bind:this={composerBand}
+        class="pointer-events-none absolute inset-x-0 bottom-0 z-20"
+        class:opacity-60={composerLocked}
+        inert={composerLocked}
+        data-composer-locked={composerLocked || undefined}
+      >
         <!-- NOT LOCKED DURING A DRAIN. `interactionLocked={isCatchingUpMessages}` used to sit on
              <ChatComposer> below - a fourth, undocumented reader of a flag whose three real guards
              are named elsewhere. It had no protocol justification in either venue: a CHANNEL send

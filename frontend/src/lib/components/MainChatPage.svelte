@@ -252,6 +252,24 @@
   const isLocalPreview = $derived(!session.isLoggedIn && convs.landingPreviewKey !== null);
 
   /**
+   * The list and a stored thread may draw: from `localReady` on (the device key, the open store and the
+   * MLS state are in), which `isLoggedIn` (`mlsReady`) implies. Read-only until `mlsReady`
+   * ([local-ready-boot-design](../../../../docs/wiki/frontend/local-ready-boot-design.md)).
+   */
+  const isLocalReady = $derived(session.isLoggedIn || Boolean(session.isLocalReady));
+
+  /** `localReady` with no live session: the thread is inert and every handler that needs MLS is absent. */
+  const isLocalReadOnly = $derived(isLocalReady && !session.isLoggedIn);
+
+  /**
+   * The composer is locked for every thread at `localReady` but the notification landing's, which keeps
+   * its held-send composer and its drafts (F1): a send typed there waits for the session.
+   */
+  const composerLocked = $derived(
+    isLocalReadOnly && !(isLocalPreview && convs.selectedContact === convs.landingPreviewKey)
+  );
+
+  /**
    * The Communities page drawing the account's community list before the session is up (F1, the
    * saved snapshot or a listing started on the token): the rail and the salon rows are shown, and
    * what would ACT waits for the session (`previewOnly`, {@link landOnSalonOnceOpenable}).
@@ -281,7 +299,7 @@
   );
 
   const isMessagingBlocked = $derived(
-    (!session.isLoggedIn && !isLocalPreview && !isWorkspacePreview) ||
+    (!isLocalReady && !isLocalPreview && !isWorkspacePreview) ||
       (isSyncing && !hasCachedConversations && !drawsLocalCommunities)
   );
 
@@ -593,7 +611,10 @@
     return {
       conversations: convs.conversations,
       loadAndRestoreConversations: () => convs.loadAndRestoreConversations(convCtx()),
-      invalidateRestores: () => convs.invalidateRestores(),
+      invalidateRestores: (only?: number) => convs.invalidateRestores(only),
+      restoreGenerationId: () => convs.currentRestoreGenerationId(),
+      startLocalConversations: (opts: { after?: Promise<void> | null }) =>
+        convs.startLocalConversations(convCtx(), opts),
       forgetUnconfirmedSalonDraws: () => convs.forgetUnconfirmedSalonDraws(),
       beginConversationSource: () => convs.beginConversationSource(),
       endConversationSource: () => convs.endConversationSource(),
@@ -637,6 +658,8 @@
    * Extracted here to avoid duplicating 20+ prop bindings in the template.
    */
   function makeSidebarCommonProps() {
+    /** MLS is ready: the handlers that create, rename, reorder, leave or delete exist (design 3). */
+    const writesUp = session.isLoggedIn;
     return {
       viewMode: (routeMode === 'communities' ? 'communities' : 'chat') as 'chat' | 'communities',
       conversations: convs.conversations,
@@ -649,34 +672,48 @@
         convs.newChannelInput = v;
       },
       // BOTH ANSWER, because the sidebar closes its creation panel on the answer.
-      onAddContact: (contactId: string) =>
-        convs.startNewConversation(contactId, convCtx(), { from: 'tap' }),
+      // EVERY HANDLER BELOW THAT NEEDS MLS OR THE SERVER IS ABSENT BEFORE `mlsReady` (design 3): the
+      // list draws at `localReady`, and `previewOnly` gates only the rail.
+      onAddContact: writesUp
+        ? (contactId: string) => convs.startNewConversation(contactId, convCtx(), { from: 'tap' })
+        : undefined,
       // A blank name creates an UNNAMED group (owner, 2026-11-17).
-      onCreateGroup: (name: string, memberIds: string[]) =>
-        convs.createGroupWithMembers(name, memberIds, convCtx()),
-      onCreateChannel: (workspaceId: string, value?: string, visibility?: 'public' | 'private') => {
-        const ch = (value ?? convs.newChannelInput).trim();
-        if (!ch) return;
-        const ws = channels.channelWorkspaces.find((w) => w.id === workspaceId);
-        if (ws?.workspaceDbId)
-          channels.createNewChannel(ws.workspaceDbId, ch, channelsCtx(), visibility);
-        convs.newChannelInput = '';
-      },
-      onCreateWorkspace: (value?: string) => {
-        const wn = (value ?? '').trim();
-        if (wn) channels.createNewCommunity(wn, channelsCtx());
-      },
-      onInviteChannelMember: (
-        channelId: string,
-        memberId: string,
-        roleName: 'member' | 'moderator' | 'admin'
-      ) => channels.inviteMemberToChannel(channelId, memberId, roleName, channelsCtx()),
-      onUpdateWorkspaceImage: (workspaceDbId: string, mediaId: string) =>
-        void channels.updateCurrentWorkspaceImage(workspaceDbId, mediaId, channelsCtx()),
-      onRenameWorkspace: (workspaceDbId: string, name: string) =>
-        channels.renameCurrentWorkspace(workspaceDbId, name),
-      onReorderCommunities: (newOrder: typeof channels.channelWorkspaces) =>
-        void channels.reorderWorkspaces(newOrder, channelsCtx()),
+      onCreateGroup: writesUp
+        ? (name: string, memberIds: string[]) =>
+            convs.createGroupWithMembers(name, memberIds, convCtx())
+        : undefined,
+      onCreateChannel: writesUp
+        ? (workspaceId: string, value?: string, visibility?: 'public' | 'private') => {
+            const ch = (value ?? convs.newChannelInput).trim();
+            if (!ch) return;
+            const ws = channels.channelWorkspaces.find((w) => w.id === workspaceId);
+            if (ws?.workspaceDbId)
+              channels.createNewChannel(ws.workspaceDbId, ch, channelsCtx(), visibility);
+            convs.newChannelInput = '';
+          }
+        : undefined,
+      onCreateWorkspace: writesUp
+        ? (value?: string) => {
+            const wn = (value ?? '').trim();
+            if (wn) channels.createNewCommunity(wn, channelsCtx());
+          }
+        : undefined,
+      onInviteChannelMember: writesUp
+        ? (channelId: string, memberId: string, roleName: 'member' | 'moderator' | 'admin') =>
+            channels.inviteMemberToChannel(channelId, memberId, roleName, channelsCtx())
+        : undefined,
+      onUpdateWorkspaceImage: writesUp
+        ? (workspaceDbId: string, mediaId: string) =>
+            void channels.updateCurrentWorkspaceImage(workspaceDbId, mediaId, channelsCtx())
+        : undefined,
+      onRenameWorkspace: writesUp
+        ? (workspaceDbId: string, name: string) =>
+            channels.renameCurrentWorkspace(workspaceDbId, name)
+        : undefined,
+      onReorderCommunities: writesUp
+        ? (newOrder: typeof channels.channelWorkspaces) =>
+            void channels.reorderWorkspaces(newOrder, channelsCtx())
+        : undefined,
       // Absent before the session: the rail's hold menu is not offered over a preview (F1).
       onMarkCommunityRead: session.isLoggedIn
         ? (workspaceId: string) => void channels.markCommunityRead(workspaceId, channelsCtx())
@@ -687,29 +724,35 @@
       onMarkAllCommunitiesRead: session.isLoggedIn
         ? () => void channels.markAllCommunitiesRead(channelsCtx())
         : undefined,
-      onReorderChannels: (
-        workspaceSlug: string,
-        newOrder: (typeof channels.channelWorkspaces)[number]['channels']
-      ) => void channels.reorderChannels(workspaceSlug, newOrder, channelsCtx()),
-      onLeaveWorkspace: (workspaceDbId: string) => {
-        void channels.leaveCurrentWorkspace(workspaceDbId, channelsCtx());
-        if (isSelectedChannel) {
-          const ws = channels.channelWorkspaces.find((w) => w.workspaceDbId === workspaceDbId);
-          if (ws?.channels.some((c) => c.id === convs.selectedContact))
-            convs.selectedContact = null;
-        }
-      },
-      onDeleteWorkspace: (workspaceDbId: string, confirmationName: string) => {
-        // Resolve the channel list before the delete purges the workspace from the sidebar.
-        const doomedChannelIds =
-          channels.channelWorkspaces
-            .find((w) => w.workspaceDbId === workspaceDbId)
-            ?.channels.map((c) => c.id) ?? [];
-        void channels.deleteCurrentWorkspace(workspaceDbId, confirmationName, channelsCtx());
-        if (convs.selectedContact && doomedChannelIds.includes(convs.selectedContact)) {
-          convs.selectedContact = null;
-        }
-      },
+      onReorderChannels: writesUp
+        ? (
+            workspaceSlug: string,
+            newOrder: (typeof channels.channelWorkspaces)[number]['channels']
+          ) => void channels.reorderChannels(workspaceSlug, newOrder, channelsCtx())
+        : undefined,
+      onLeaveWorkspace: writesUp
+        ? (workspaceDbId: string) => {
+            void channels.leaveCurrentWorkspace(workspaceDbId, channelsCtx());
+            if (isSelectedChannel) {
+              const ws = channels.channelWorkspaces.find((w) => w.workspaceDbId === workspaceDbId);
+              if (ws?.channels.some((c) => c.id === convs.selectedContact))
+                convs.selectedContact = null;
+            }
+          }
+        : undefined,
+      onDeleteWorkspace: writesUp
+        ? (workspaceDbId: string, confirmationName: string) => {
+            // Resolve the channel list before the delete purges the workspace from the sidebar.
+            const doomedChannelIds =
+              channels.channelWorkspaces
+                .find((w) => w.workspaceDbId === workspaceDbId)
+                ?.channels.map((c) => c.id) ?? [];
+            void channels.deleteCurrentWorkspace(workspaceDbId, confirmationName, channelsCtx());
+            if (convs.selectedContact && doomedChannelIds.includes(convs.selectedContact)) {
+              convs.selectedContact = null;
+            }
+          }
+        : undefined,
       onSelectConversation: (name: string) => handleSelectConversation(name, 'tap'),
       // "Mes notes", in the recency-sorted list: opened, or created the first time. A refusal
       // (another device's copy still on its way, a follower tab the leader could not serve) is said.
@@ -1343,7 +1386,9 @@
     convs.selectConversation(name, from);
     const convo = convs.conversations.get(name);
     if (convo?.id) {
-      void convs.loadHistoryForConversation(name, convo.id, convCtx());
+      // AT `localReady` THE TAP RENDERS THE STORED PAGE ONLY (design 3): the network load and the WASM
+      // replay wait for `mlsReady`, and the restore's replay completes the thread when it is live.
+      void convs.openConversationThread(name, convo.id, convCtx(), session.isLoggedIn);
     }
   }
 
@@ -1963,7 +2008,7 @@
   (`openChannel`, 2026-09-05). Same one-attribute cost as `data-conversation-tile`, same reason.
 -->
 <div class="app-layout" data-route-mode={routeMode}>
-  {#if session.isLoggedIn || isLocalPreview || isWorkspacePreview}
+  {#if isLocalReady || isLocalPreview || isWorkspacePreview}
     <!-- NO BANNERS HERE ANY MORE, and the two that were are why this comment exists. Both said what
          another banner was already saying: "En attente de connexion" duplicated `OfflineBanner` at
          the window scale (offline raised BOTH, three seconds apart), and the synchronisation strip
@@ -1976,7 +2021,7 @@
       <!-- Not during a local preview: the list is the session's, and its rows act when tapped. The
            community list before the session is the exception (F1): it is this account's own
            snapshot, and its rows land through `notifNav` instead of acting (`previewOnly`). -->
-      {#if session.isLoggedIn || isWorkspacePreview}
+      {#if isLocalReady || isWorkspacePreview}
         <Sidebar {...makeSidebarCommonProps()} isHidden={convs.mobileView === 'chat'} />
       {/if}
 
@@ -1999,7 +2044,8 @@
           bind:this={chatArea}
           currentUserId={session.userId}
           conversation={activeConversation}
-          localPreview={isLocalPreview}
+          localPreview={isLocalPreview || isLocalReadOnly}
+          {composerLocked}
           {nicknameScope}
           heldNotice={heldCount > 0 ? m.chat_send_held({ count: heldCount }) : ''}
           {messageText}

@@ -12,6 +12,7 @@ import type { BulkIngestObserver } from '$lib/mls-client';
 import type { IStorage } from '$lib/db';
 import type { MessageHandlerDeps } from '$lib/mls-client/messagePipeline/deps';
 import type { LoginErrorCode } from './loginErrors';
+import type { BootPhase } from './bootPhase';
 import type { PinIntent } from './pinUnlock';
 import type { HardwareKeyRefusal } from '$lib/crypto/hardwareHeldKey';
 import type { AddMessageToChatOptions, Conversation, MessageBatchOrigin } from '$lib/types';
@@ -66,7 +67,19 @@ export interface ChatSessionCallbacks extends Pick<
    * restore it queued never runs as that account after the sign-out, and one still running never
    * makes the next login's restore wait. Called by the teardown, next to the clearing of the map.
    */
-  invalidateRestores: () => void;
+  invalidateRestores: (only?: number) => void;
+  /**
+   * The id of the restore generation a `localReady` login captures (design 2.4). A login's own exit
+   * retires ONLY that one (`invalidateRestores(id)`), never a newer login's. Absent: no guard.
+   */
+  restoreGenerationId?: () => number;
+  /**
+   * Starts the LOCAL half of the conversation load at `localReady` (store read, stubs, stored
+   * pages; no network, no MLS) behind the current restore generation, and returns at once. `after`
+   * is awaited before anything is read or written: the notification landing's preview, so it lands
+   * before the map is rebuilt. The later `loadAndRestoreConversations` runs the network half on it.
+   */
+  startLocalConversations?: (opts: { after?: Promise<void> | null }) => void;
   /**
    * Forgets the salon rows drawn from the store that no server page has confirmed yet
    * (`useConversations`' `salonRowsDrawnUnconfirmed`). They belong to the ending account, and a
@@ -206,7 +219,26 @@ export interface SessionContext {
 
   // ── Flags ──────────────────────────────────────────────────────────────────
   isLoggedIn(): boolean;
+  /**
+   * The ONE writer of the live flag and of the phase it implies: `true` writes `mlsReady`, `false`
+   * writes `signed-out` from EITHER phase (a teardown at `localReady` finds the flag already false).
+   */
   setIsLoggedIn(v: boolean): void;
+  /** The boot phase ({@link BootPhase}); `isLoggedIn()` is `bootPhase() === 'mlsReady'`. */
+  getBootPhase(): BootPhase;
+  /** True from `localReady` on: the list and a stored thread may draw (read-only before `mlsReady`). */
+  isLocalReady(): boolean;
+  /** The login `loginId` reached `localReady` and owns the phase from here. */
+  enterLocalReady(loginId: number): void;
+  /** True while `loginId` still owns a phase that is not `signed-out`. */
+  ownsBootPhase(loginId: number): boolean;
+  /**
+   * A login's OWN exit: drops `localReady` to `signed-out` only while `loginId` owns it. Returns whether
+   * it dropped (the caller then clears the map and retires its generation).
+   */
+  dropLocalReadyOf(loginId: number): boolean;
+  /** A global exit: `signed-out` from either phase, whoever owned it. */
+  dropBootPhase(): void;
   isWsConnected(): boolean;
   setIsWsConnected(v: boolean): void;
   /**

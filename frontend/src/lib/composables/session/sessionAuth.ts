@@ -838,6 +838,9 @@ async function endAccountSessionLocally(
   cb: ChatSessionCallbacks,
   { eraseAccountRecords }: { eraseAccountRecords: boolean }
 ): Promise<void> {
+  // THE PHASE IS DOWN BEFORE THE ERASE, THE CLOSE AND `resetMls()` (design 2.2): a list drawn at
+  // `localReady` reads the store these are about to close. A no-op after a teardown already did it.
+  dropBootPhaseGlobally(ctx, cb, 'account session ended locally');
   if (eraseAccountRecords) {
     await eraseAccountRecordsLocally(userIdToReset, cb);
   } else {
@@ -1361,6 +1364,52 @@ export async function refuseDurablyHeldBindingImpl(
 }
 
 /**
+ * A GLOBAL EXIT OF THE BOOT PHASE (design
+ * [local-ready-boot-design](../../../../../docs/wiki/frontend/local-ready-boot-design.md) 2.2): the
+ * sign-out during a login, a lost session, an expiry, a wipe. Four things, in this order and with no
+ * await between them: (1) the phase drops to `signed-out` (the list unmounts), (2) the conversation
+ * map is cleared, (3) the CURRENT restore generation is retired (a late local load writes nothing),
+ * and only then does the caller close or erase the store. A list drawn at `localReady` reads the
+ * store the exit is about to close, and a read throwing in the reactive graph is permanent until a
+ * reload.
+ */
+export function dropBootPhaseGlobally(
+  ctx: SessionContext,
+  cb: ChatSessionCallbacks,
+  exit: string
+): void {
+  cb.log(`[BOOT_PHASE] ${exit}: the phase drops, the map clears, the restore generation retires.`);
+  ctx.dropBootPhase();
+  cb.conversations.clear();
+  cb.invalidateRestores();
+}
+
+/**
+ * A LOGIN'S OWN EXIT from `localReady`: the same four steps, but ONLY WHILE `loginId` still owns the
+ * phase, and retiring ONLY the restore generation it captured. `handlePinSubmit` can run a second
+ * login beside a first; a stale one stopping after the newer one reached `localReady` must leave that
+ * one's rows and generation alone (design test 0). Returns whether it dropped.
+ */
+export function dropBootPhaseOwnedBy(
+  ctx: SessionContext,
+  cb: ChatSessionCallbacks,
+  loginId: number,
+  generation: number | undefined,
+  exit: string
+): boolean {
+  if (!ctx.dropLocalReadyOf(loginId)) {
+    cb.log(`[BOOT_PHASE] ${exit}: login ${loginId} does not own the phase - nothing dropped.`);
+    return false;
+  }
+  cb.log(
+    `[BOOT_PHASE] ${exit}: login ${loginId} owned localReady - map cleared, its generation retired.`
+  );
+  cb.conversations.clear();
+  cb.invalidateRestores(generation);
+  return true;
+}
+
+/**
  * Releases what a login stopped by a sign-out took: its gateway socket and its MLS client.
  *
  * THE SAME TWO STEPS AS `endSessionImpl`, and for the same reason - the socket goes first (a socket
@@ -1764,6 +1813,8 @@ export async function loginImpl(
   let loginHandshake: ReturnType<typeof startGatewayHandshake> = null;
   /** Set when THIS login raised `isLoggedIn`, so its failure lowers the flag only if it raised it. */
   let thisLoginWentLive = false;
+  /** The restore generation this login captured at `localReady`: the only one its own exit retires. */
+  let capturedGeneration: number | undefined;
 
   try {
     // The wait above is the first await a sign-out can run during, so nothing - not even the
@@ -2421,6 +2472,13 @@ export async function loginImpl(
     }
 
     ctx.setStorage(storageSettled.value);
+    // LOCALREADY (design 2.1): the device key is known, the store is open and the MLS state loaded.
+    // The list may now draw from the store, READ-ONLY; every send path still waits for `mlsReady`.
+    // The LOCAL half of the conversation load starts here and lands the preview first.
+    capturedGeneration = cb.restoreGenerationId?.();
+    ctx.enterLocalReady(loginId);
+    cb.log(`[BOOT_PHASE] localReady (login ${loginId}) - the list draws read-only from the store.`);
+    cb.startLocalConversations?.({ after: landingPreview });
     ctx.setMyDeviceId(mlsService.getDeviceId());
     cb.log(`MLS identity initialised (device: ${ctx.getMyDeviceId()})`);
     // A PASSING COMPUTER NAMES ITS DEVICE TO ITS SESSION BEFORE IT PUBLISHES ANYTHING: the session's
@@ -3395,6 +3453,12 @@ export async function loginImpl(
     startConnectionWatchdogImpl(ctx, cb);
   } catch (_e: unknown) {
     cancelStartupCatchupBench();
+    // A PHASE THIS LOGIN OWNS ENDS WITH IT, FIRST (design 2.2), before any return below: a stopped
+    // login, a promotion reload and a failure before going live all leave `localReady` here.
+    const ownedPhase = ctx.ownsBootPhase(loginId);
+    if (ownedPhase && ctx.getBootPhase() === 'localReady') {
+      dropBootPhaseOwnedBy(ctx, cb, loginId, capturedGeneration, 'login exit before going live');
+    }
     // A SIGN-OUT STOPPED THIS LOGIN - nothing failed. The client it was building goes (as on any
     // login that did not complete), and NOTHING ELSE: no error under the PIN, no `onSessionExpired`
     // (a second sign-out), and above all not `clearDeviceKey` below, which would forget this
@@ -3476,7 +3540,12 @@ export async function loginImpl(
         ctx.timers.reconnect = null;
         cb.log('[INIT] Failed login: the reconnect rung it armed is cleared.');
       }
+      // `mlsReady -> signed-out`, before `ctx.resetMls()` below; the map and generation follow.
       ctx.setIsLoggedIn(false);
+      if (ownedPhase) {
+        cb.conversations.clear();
+        cb.invalidateRestores(capturedGeneration);
+      }
     }
     ctx.resetMls();
     // THIS ACCOUNT'S SLOT ONLY: another account's, and the unlabelled one of an older build, are not
@@ -4862,6 +4931,11 @@ export function endSessionImpl(ctx: SessionContext, cb: ChatSessionCallbacks): v
       cb.log(
         '[LOGOUT] Signed out during a login - its MLS client is retired once that login stops.'
       );
+      // A login that reached `localReady` drew its rows already: the four steps, for the login
+      // being stopped only (design 2.2). Its own catch finds the phase dropped and leaves it alone.
+      if (ctx.ownsBootPhase(loginFlowOwner)) {
+        dropBootPhaseGlobally(ctx, cb, 'sign-out during a login');
+      }
       void ctx.retireMls(stopping);
       // The login BOUND the notification settings to the leaving account before its first frame
       // could land (`bind`): unbound here too, or a frame it still decides is taken on that set.
@@ -4944,6 +5018,11 @@ export function endLostSessionImpl(ctx: SessionContext, cb: ChatSessionCallbacks
     cb.log(
       '[SESSION] MLS session lost during a login - it is stopped; its client retires once it has.'
     );
+    // At `localReady` the flag is still down, so no teardown runs: the four steps, before the
+    // holder retires (design 2.2).
+    if (!ctx.isLoggedIn() && ctx.isLocalReady()) {
+      dropBootPhaseGlobally(ctx, cb, 'lost session during a login');
+    }
   }
   if (!ctx.isLoggedIn()) {
     if (stopping) {

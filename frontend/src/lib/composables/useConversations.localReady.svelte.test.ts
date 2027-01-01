@@ -1,0 +1,147 @@
+/**
+ * THE SESSION'S RESTORE GENERATION AND THE `localReady` OPEN (design local-ready-boot-design.md 2.2,
+ * 2.4 and test 7): the local half of the load starts once per generation and the first restore runs the
+ * network half on its result; a login's own exit retires ONLY the generation it captured; and a tile
+ * tap before `mlsReady` renders the stored page and nothing else - no MLS client, no history fetch.
+ */
+import { ReactionsByConversation } from '$lib/utils/chat/reactionsByConversation';
+
+const loadLocalConversations = vi.hoisted(() => vi.fn());
+const loadNetworkConversations = vi.hoisted(() => vi.fn());
+
+vi.mock('$lib/utils/chat/conversations', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('$lib/utils/chat/conversations')>();
+  return { ...actual, loadLocalConversations, loadNetworkConversations };
+});
+vi.mock('$lib/stores/globalChatSingleton.svelte', () => ({
+  globalSession: {},
+  globalConvs: {},
+  globalMessaging: {},
+  globalChannels: {},
+  globalNotifs: {},
+  appendLog: vi.fn(),
+}));
+
+const { useConversations } = await import('./useConversations.svelte');
+
+const RESULT = { seeded: new Set<string>(), heldBack: new Set<string>(), published: new Map() };
+
+function makeCtx(overrides: Record<string, unknown> = {}) {
+  const mls = {
+    getLocalGroups: () => [],
+    getDeviceId: () => 'dev-1',
+    notifyConversationsRestored: vi.fn(),
+    setOwedInvitationReplanner: vi.fn(),
+    notifyConversationRowsSeeded: vi.fn(),
+  };
+  const ensureMls = vi.fn(() => mls);
+  return {
+    ctx: {
+      storage: {
+        saveConversation: vi.fn(async () => undefined),
+        getMessagesPage: vi.fn(async () => []),
+      },
+      ensureMls,
+      userId: 'u1',
+      deviceKeyB64: 'k',
+      historyBaseUrl: 'https://example.invalid',
+      messageReactions: new ReactionsByConversation(),
+      log: vi.fn(),
+      addMessageToChat: vi.fn(),
+      ...overrides,
+    } as never,
+    ensureMls,
+  };
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  loadLocalConversations.mockResolvedValue(RESULT);
+  loadNetworkConversations.mockResolvedValue(undefined);
+  vi.spyOn(console, 'debug').mockImplementation(() => {});
+});
+
+describe('the local half and the first restore', () => {
+  it('starts the local half once per generation, and the first restore runs the network half on it', async () => {
+    const convs = useConversations();
+    const { ctx } = makeCtx();
+    convs.startLocalConversations(ctx, {});
+    convs.startLocalConversations(ctx, {});
+    expect(loadLocalConversations, 'a second start in one generation').toHaveBeenCalledTimes(1);
+
+    await convs.loadAndRestoreConversations(ctx);
+    // The network half ran on the result the boot started - no second local load.
+    expect(loadLocalConversations).toHaveBeenCalledTimes(1);
+    expect(loadNetworkConversations).toHaveBeenCalledTimes(1);
+    expect(loadNetworkConversations.mock.calls[0][1]).toBe(RESULT);
+    expect(loadLocalConversations.mock.invocationCallOrder[0]).toBeLessThan(
+      loadNetworkConversations.mock.invocationCallOrder[0]
+    );
+
+    // A restore mid-session (a Welcome) calls the pair again, in the same order.
+    await convs.loadAndRestoreConversations(ctx);
+    expect(loadLocalConversations).toHaveBeenCalledTimes(2);
+    expect(loadNetworkConversations).toHaveBeenCalledTimes(2);
+  });
+
+  it('the network half never runs on a local load that wrote nothing (its session ended)', async () => {
+    const convs = useConversations();
+    const { ctx } = makeCtx();
+    loadLocalConversations.mockResolvedValueOnce(null);
+    convs.startLocalConversations(ctx, {});
+    convs.invalidateRestores();
+    await convs.loadAndRestoreConversations(ctx);
+    expect(loadNetworkConversations).not.toHaveBeenCalledWith(expect.anything(), null);
+  });
+
+  it('hands the load a guard that turns false when the generation is retired', () => {
+    const convs = useConversations();
+    const { ctx } = makeCtx();
+    convs.startLocalConversations(ctx, { after: Promise.resolve() });
+    const loadCtx = loadLocalConversations.mock.calls[0][0] as { isCurrent: () => boolean };
+    expect(loadLocalConversations.mock.calls[0][1]).toEqual({ after: expect.any(Promise) });
+    expect(loadCtx.isCurrent()).toBe(true);
+    convs.invalidateRestores();
+    expect(loadCtx.isCurrent(), 'a retired generation still reads as current').toBe(false);
+  });
+});
+
+describe("a login's own exit retires only the generation it captured", () => {
+  it('leaves a newer generation alone, retires its own', () => {
+    const convs = useConversations();
+    const captured = convs.currentRestoreGenerationId();
+    // A global exit already retired it: the next login's generation is the current one.
+    convs.invalidateRestores();
+    const next = convs.currentRestoreGenerationId();
+    expect(next).toBe(captured + 1);
+    // The stale login's exit names its OWN (already retired) generation: nothing happens.
+    convs.invalidateRestores(captured);
+    expect(convs.currentRestoreGenerationId(), 'a stale exit retired the newer generation').toBe(
+      next
+    );
+    // The owner's exit retires the generation it captured.
+    convs.invalidateRestores(next);
+    expect(convs.currentRestoreGenerationId()).toBe(next + 1);
+  });
+});
+
+describe('a tile tap before mlsReady (test 7)', () => {
+  it('renders the stored page only: no MLS client, no history fetch', async () => {
+    const fetchSpy = vi.fn();
+    vi.stubGlobal('fetch', fetchSpy);
+    try {
+      const convs = useConversations();
+      convs.conversations.set('g1', { id: 'g1', name: 'g1', messages: [] } as never);
+      const { ctx, ensureMls } = makeCtx();
+      await convs.openConversationThread('g1', 'g1', ctx, false);
+      expect(ensureMls, 'the tap asked for the MLS client').not.toHaveBeenCalled();
+      expect(fetchSpy, 'the tap reached the server').not.toHaveBeenCalled();
+      expect(
+        (ctx as unknown as { storage: { getMessagesPage: ReturnType<typeof vi.fn> } }).storage
+          .getMessagesPage
+      ).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});

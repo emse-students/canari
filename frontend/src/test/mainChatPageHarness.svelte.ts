@@ -131,6 +131,10 @@ function recordingFake(
 export interface MainChatPageOptions {
   /** The session is live (default true). */
   loggedIn?: boolean;
+  /** `localReady` with no live session: the list draws read-only (`loggedIn: false` too). */
+  localReady?: boolean;
+  /** The notification landing's target drawn from the store before the session (F1). */
+  landingPreviewKey?: string | null;
   /** The signed-in user id (default `me`). */
   userId?: string;
   /** Conversations already in the map, as `[key, row]`. */
@@ -146,6 +150,7 @@ function makeChatPageFakes(options: MainChatPageOptions = {}): ChatPageFakes {
   const conversations = new SvelteMap<string, { id: string }>(options.conversations ?? []);
   const state = $state({
     loggedIn: options.loggedIn ?? true,
+    localReady: options.localReady ?? false,
     settled: options.settled ?? false,
     selected: null as string | null,
     channelSelected: null as string | null,
@@ -155,6 +160,9 @@ function makeChatPageFakes(options: MainChatPageOptions = {}): ChatPageFakes {
     {
       get isLoggedIn() {
         return state.loggedIn;
+      },
+      get isLocalReady() {
+        return state.loggedIn || state.localReady;
       },
       get userId() {
         return options.userId ?? 'me';
@@ -177,7 +185,9 @@ function makeChatPageFakes(options: MainChatPageOptions = {}): ChatPageFakes {
       get currentConvo() {
         return state.selected ? (conversations.get(state.selected) ?? null) : null;
       },
-      landingPreviewKey: null,
+      landingPreviewKey: options.landingPreviewKey ?? null,
+      // Read by the page's mention roster as soon as a thread is open.
+      groupMembers: [],
       selectConversation(key: string, from: SelectionCause) {
         calls.push({ target: 'convs', method: 'selectConversation', args: [key, from] });
         selections.push([key, from]);
@@ -185,6 +195,21 @@ function makeChatPageFakes(options: MainChatPageOptions = {}): ChatPageFakes {
       },
       async loadHistoryForConversation(...args: unknown[]) {
         calls.push({ target: 'convs', method: 'loadHistoryForConversation', args });
+      },
+      // The tile tap's open: the full load once MLS is ready, the stored page alone before it.
+      async openConversationThread(name: string, id: string, ctx: unknown, mlsReady: boolean) {
+        calls.push({
+          target: 'convs',
+          method: 'openConversationThread',
+          args: [name, id, ctx, mlsReady],
+        });
+        if (mlsReady) {
+          calls.push({
+            target: 'convs',
+            method: 'loadHistoryForConversation',
+            args: [name, id, ctx],
+          });
+        }
       },
       async startNewConversation(...args: unknown[]) {
         calls.push({ target: 'convs', method: 'startNewConversation', args });
@@ -214,6 +239,12 @@ function makeChatPageFakes(options: MainChatPageOptions = {}): ChatPageFakes {
     messaging: recordingFake(
       'messaging',
       {
+        // Read by the thread's props once a conversation is open.
+        messageReactions: { of: () => [] },
+        replyFor: () => null,
+        pendingMediaFilesFor: () => [],
+        photoHdFor: () => false,
+        videoPreparation: null,
         // The unsent ledger holds nothing from a previous page life.
         // A late writer answers the function that restores a text; here it only records the call.
         lateDraftWriter(...args: unknown[]) {

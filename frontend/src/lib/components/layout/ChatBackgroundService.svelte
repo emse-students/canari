@@ -1794,7 +1794,10 @@
       conversations: globalConvs.conversations,
       loadAndRestoreConversations: () => globalConvs.loadAndRestoreConversations(convCtx()),
       onPinResetElsewhere: () => void offerResealAfterReset(),
-      invalidateRestores: () => globalConvs.invalidateRestores(),
+      invalidateRestores: (only?: number) => globalConvs.invalidateRestores(only),
+      restoreGenerationId: () => globalConvs.currentRestoreGenerationId(),
+      startLocalConversations: (opts: { after?: Promise<void> | null }) =>
+        globalConvs.startLocalConversations(convCtx(), opts),
       forgetUnconfirmedSalonDraws: () => globalConvs.forgetUnconfirmedSalonDraws(),
       beginConversationSource: () => globalConvs.beginConversationSource(),
       endConversationSource: () => globalConvs.endConversationSource(),
