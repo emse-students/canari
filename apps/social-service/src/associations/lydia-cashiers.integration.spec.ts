@@ -117,9 +117,9 @@ maybe('Lydia cashiers: rows, numbers and one claim (PostgreSQL)', () => {
     // Migration 260 (a cashier row that outlives its person's erasure): twice, idempotent.
     await admin.query(migration('260_lydia_cashier_detached_on_erasure.sql'));
     await admin.query(migration('260_lydia_cashier_detached_on_erasure.sql'));
-    // Migration 276 (the trace of an add sent and never recorded): twice, idempotent.
-    await admin.query(migration('276_lydia_cashier_add_attempts.sql'));
-    await admin.query(migration('276_lydia_cashier_add_attempts.sql'));
+    // Migration 277 (the trace of an add sent and never recorded): twice, idempotent.
+    await admin.query(migration('277_lydia_cashier_add_attempts.sql'));
+    await admin.query(migration('277_lydia_cashier_add_attempts.sql'));
     // The bridge's table (lydia-account-bridge.ts), read by every Lydia path: twice, idempotent.
     await admin.query(migration('167_lydia_account_bridge.sql'));
     await admin.query(migration('167_lydia_account_bridge.sql'));

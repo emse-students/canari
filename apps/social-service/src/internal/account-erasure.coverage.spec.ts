@@ -82,7 +82,7 @@ const RAW_TABLES = [
   'channel_unread_mentions',
   // Migration 118's Lydia cashiers: the person, who added them, a sealed phone.
   'lydia_cashiers',
-  // Migration 276's cashier add attempts: the member, a sealed phone.
+  // Migration 277's cashier add attempts: the member, a sealed phone.
   'lydia_cashier_add_attempts',
   // Migration 125's delegation acceptances: two association ids, who accepted, when.
   'payment_delegation_acceptances',

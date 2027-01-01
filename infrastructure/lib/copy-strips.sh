@@ -116,7 +116,7 @@ apply_copy_strips() {
   # is a property of a secret). "vendorToken" is NOT NULL, so it is blanked rather than nulled.
   # Guarded on the table: a dump taken before migration 118 reached production has none.
   "$sql" "DO \$\$ BEGIN IF to_regclass('lydia_cashiers') IS NOT NULL THEN UPDATE lydia_cashiers SET \"phoneSealed\" = NULL, \"vendorToken\" = '' WHERE \"phoneSealed\" IS NOT NULL OR \"vendorToken\" <> ''; END IF; END \$\$;" "$database"
-  # Migration 276: an add attempt holds a sealed phone and a Business token; the whole row goes.
+  # Migration 277: an add attempt holds a sealed phone and a Business token; the whole row goes.
   "$sql" "DO \$\$ BEGIN IF to_regclass('lydia_cashier_add_attempts') IS NOT NULL THEN DELETE FROM lydia_cashier_add_attempts; END IF; END \$\$;" "$database"
   # Migration 119: the claim's token (the copy holds no claim, like the marker above) and a
   # Responsable's OTHER number, sealed like `phoneSealed`. Guarded on the columns: a dump taken

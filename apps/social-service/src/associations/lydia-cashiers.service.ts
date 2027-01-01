@@ -488,7 +488,7 @@ export class LydiaCashiersService implements OnModuleInit, LydiaCashierDeparture
         describeHttpError(err as Error)
       );
     }
-    // The same ceiling for the add attempts nobody retried (migration 276): forgetting one only makes
+    // The same ceiling for the add attempts nobody retried (migration 277): forgetting one only makes
     // its retry answer 409 again, the safe side.
     try {
       await this.assoRepo.query(
@@ -694,7 +694,7 @@ export class LydiaCashiersService implements OnModuleInit, LydiaCashierDeparture
   }
 
   /**
-   * The ids of the add attempts (`lydia_cashier_add_attempts`, migration 276) of this Business whose
+   * The ids of the add attempts (`lydia_cashier_add_attempts`, migration 277) of this Business whose
    * sealed number is `phone`. A seal that does not open matches nothing: the retry is then refused by
    * the read before the add, the safe side (`open` says so at ERROR).
    */
@@ -715,8 +715,8 @@ export class LydiaCashiersService implements OnModuleInit, LydiaCashierDeparture
   }
 
   /**
-   * THE DURABLE TRACE OF AN ADD ABOUT TO BE SENT: core calls it once Lydia has read the number as
-   * holding nothing, right before `business/addcashier`, under the add's claim
+   * THE DURABLE TRACE OF AN ADD ABOUT TO BE SENT: core calls it right before `business/addcashier`
+   * (after the read showed nothing held, when `LYDIA_CASHIER_PRECHECK` is on), under the add's claim
    * (`LYDIA_CASHIER_CLAIM_LOST` otherwise, `LYDIA_BUSINESS_CHANGED` if the Business moved). It is what
    * lets a retry of an add that left no row overwrite the rights Canari itself granted. Written here and
    * not at the claim: a claim is taken before the read, and a number holding console rights must never

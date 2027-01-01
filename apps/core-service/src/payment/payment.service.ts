@@ -60,8 +60,12 @@ export class PaymentService {
   private readonly logger = new Logger(PaymentService.name);
 
   constructor(private readonly platformService: PlatformService) {
-    this.lydiaProvider = new LydiaPaymentProvider({ LYDIA_ENV: process.env.LYDIA_ENV }, () =>
-      this.vault.providerPair()
+    this.lydiaProvider = new LydiaPaymentProvider(
+      {
+        LYDIA_ENV: process.env.LYDIA_ENV,
+        LYDIA_CASHIER_PRECHECK: process.env.LYDIA_CASHIER_PRECHECK,
+      },
+      () => this.vault.providerPair()
     );
   }
 

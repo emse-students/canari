@@ -607,11 +607,11 @@
           confirmé ce retrait au moment de la suppression, Canari garde le numéro chiffré d'un
           trésorier ou d'un vendeur, sans votre nom ni votre identifiant, jusqu'à ce que Lydia
           confirme qu'il a été retiré, et au plus 30 jours ; il est ensuite effacé. Avant d'ajouter
-          un caissier, Canari demande à Lydia si le numéro a déjà des droits. Juste avant d'envoyer
-          l'ajout, il garde le numéro chiffré et l'identifiant du membre, pour pouvoir le refaire
-          s'il échoue en cours de route : cette trace est effacée dès que l'ajout est enregistré ou
-          refusé, à la suppression du compte, et au plus tard après 30 jours. Lydia conserve ses
-          propres données selon sa politique.
+          un caissier, Canari peut demander à Lydia si le numéro a déjà des droits. Juste avant
+          d'envoyer l'ajout, il garde le numéro chiffré et l'identifiant du membre, pour pouvoir le
+          refaire s'il échoue en cours de route : cette trace est effacée dès que l'ajout est
+          enregistré ou refusé, à la suppression du compte, et au plus tard après 30 jours. Lydia
+          conserve ses propres données selon sa politique.
         </dd>
       </div>
       <div>

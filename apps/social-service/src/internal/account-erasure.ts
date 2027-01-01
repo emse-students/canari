@@ -369,7 +369,7 @@ export const ACCOUNT_ERASURE_COVERAGE: Record<string, ErasureDisposition> = {
   // (docs/wiki/account-erasure.md).
   'lydia_cashiers.userId': { action: 'detach' },
   'lydia_cashiers.addedByUserId': { action: 'anonymise' },
-  // Migration 276: the sealed number of an add Canari sent and never recorded, named after the member
+  // Migration 277: the sealed number of an add Canari sent and never recorded, named after the member
   // it was for. It goes with the account.
   'lydia_cashier_add_attempts.userId': { action: 'delete' },
   'poster_projects.createdBy': { action: 'anonymise' },

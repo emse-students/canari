@@ -1196,9 +1196,9 @@ describe('LydiaPaymentProvider - cashier roles and removal (lot 3)', () => {
   /** A re-add of a number Canari tracks: no read before it. */
   const TRACKED = { number: 'tracked' } as const;
 
-  function withKey() {
+  function withKey(env: { LYDIA_CASHIER_PRECHECK?: string } = {}) {
     return new LydiaPaymentProvider(
-      { LYDIA_ENV: 'homologation' },
+      { LYDIA_ENV: 'homologation', ...env },
       fixedLydiaCredentials('provider-token', PRIVATE)
     );
   }
@@ -1243,7 +1243,8 @@ describe('LydiaPaymentProvider - cashier roles and removal (lot 3)', () => {
     }
   );
 
-  describe('a NEW add reads the number first (read before add)', () => {
+  describe('a NEW add reads the number first (LYDIA_CASHIER_PRECHECK=1)', () => {
+    const reading = () => withKey({ LYDIA_CASHIER_PRECHECK: '1' });
     const paths = () => mockedAxios.post.mock.calls.map((call) => String(call[0]));
     const addReading = (names: readonly string[]) => ({
       data: { error: '0', data: rightsOf(names) },
@@ -1252,7 +1253,7 @@ describe('LydiaPaymentProvider - cashier roles and removal (lot 3)', () => {
     it('a number that already holds a right is refused with the typed 409 and addcashier is never called', async () => {
       mockedAxios.post.mockResolvedValueOnce(addReading(['access_collect']));
       await expect(
-        withKey().addCashier('asso-1', 'vendor-1', PHONE, 'vendeur')
+        reading().addCashier('asso-1', 'vendor-1', PHONE, 'vendeur')
       ).rejects.toMatchObject({ status: 409, response: { code: LYDIA_CASHIER_NUMBER_HAS_RIGHTS } });
       expect(paths()).toHaveLength(1);
       expect(paths()[0]).toContain('getpermission');
@@ -1261,7 +1262,7 @@ describe('LydiaPaymentProvider - cashier roles and removal (lot 3)', () => {
     it('an UNDOCUMENTED right alone also counts as a right held', async () => {
       mockedAxios.post.mockResolvedValueOnce(addReading(['access_tap2pay']));
       await expect(
-        withKey().addCashier('asso-1', 'vendor-1', PHONE, 'tresorier')
+        reading().addCashier('asso-1', 'vendor-1', PHONE, 'tresorier')
       ).rejects.toMatchObject({ response: { code: LYDIA_CASHIER_NUMBER_HAS_RIGHTS } });
       expect(paths().some((p) => p.includes('addcashier'))).toBe(false);
     });
@@ -1271,7 +1272,7 @@ describe('LydiaPaymentProvider - cashier roles and removal (lot 3)', () => {
         .mockResolvedValueOnce(addReading([]))
         .mockResolvedValueOnce({ data: { error: '0' } })
         .mockResolvedValueOnce(addReading(['access_collect']));
-      await expect(withKey().addCashier('asso-1', 'vendor-1', PHONE, 'vendeur')).resolves.toBe(
+      await expect(reading().addCashier('asso-1', 'vendor-1', PHONE, 'vendeur')).resolves.toBe(
         undefined
       );
       expect(paths().map((p) => p.split('/').pop()?.replace('.json', ''))).toEqual([
@@ -1295,7 +1296,7 @@ describe('LydiaPaymentProvider - cashier roles and removal (lot 3)', () => {
     ])('%s is refused fail closed (typed 502) and nothing is added', async (_why, answer) => {
       mockedAxios.post.mockResolvedValueOnce(answer);
       await expect(
-        withKey().addCashier('asso-1', 'vendor-1', PHONE, 'vendeur')
+        reading().addCashier('asso-1', 'vendor-1', PHONE, 'vendeur')
       ).rejects.toMatchObject({
         status: 502,
         response: { code: LYDIA_CASHIER_PRECHECK_UNREADABLE },
@@ -1306,7 +1307,7 @@ describe('LydiaPaymentProvider - cashier roles and removal (lot 3)', () => {
     it('no answer at all (transport failure) is refused fail closed and nothing is added', async () => {
       mockedAxios.post.mockRejectedValue(new Error('socket hang up'));
       await expect(
-        withKey().addCashier('asso-1', 'vendor-1', PHONE, 'vendeur')
+        reading().addCashier('asso-1', 'vendor-1', PHONE, 'vendeur')
       ).rejects.toMatchObject({ response: { code: LYDIA_CASHIER_PRECHECK_UNREADABLE } });
       expect(paths().some((p) => p.includes('addcashier'))).toBe(false);
     });
@@ -1318,7 +1319,7 @@ describe('LydiaPaymentProvider - cashier roles and removal (lot 3)', () => {
         throw new Error('no trace');
       });
       await expect(
-        withKey().addCashier('asso-1', 'vendor-1', PHONE, 'vendeur', { beforeAdd })
+        reading().addCashier('asso-1', 'vendor-1', PHONE, 'vendeur', { beforeAdd })
       ).rejects.toThrow('no trace');
       expect(beforeAdd).toHaveBeenCalled();
       expect(paths().some((p) => p.includes('addcashier'))).toBe(false);
@@ -1328,7 +1329,7 @@ describe('LydiaPaymentProvider - cashier roles and removal (lot 3)', () => {
       mockedAxios.post.mockResolvedValueOnce(addReading(['access_collect']));
       const beforeAdd = jest.fn();
       await expect(
-        withKey().addCashier('asso-1', 'vendor-1', PHONE, 'vendeur', { beforeAdd })
+        reading().addCashier('asso-1', 'vendor-1', PHONE, 'vendeur', { beforeAdd })
       ).rejects.toBeInstanceOf(HttpException);
       expect(beforeAdd).not.toHaveBeenCalled();
     });
@@ -1339,7 +1340,7 @@ describe('LydiaPaymentProvider - cashier roles and removal (lot 3)', () => {
         data: { status: 'error', code: '1', message: 'Parametre manquant' },
       });
       await expect(
-        withKey().addCashier('asso-1', 'vendor-1', PHONE, 'vendeur')
+        reading().addCashier('asso-1', 'vendor-1', PHONE, 'vendeur')
       ).rejects.toMatchObject({ response: { code: LYDIA_CASHIER_PRECHECK_UNREADABLE } });
       expect(error).toHaveBeenCalledTimes(1);
       expect(error.mock.calls[0][0]).toContain('[LYDIA-CASHIER-PRECHECK]');
@@ -1351,7 +1352,7 @@ describe('LydiaPaymentProvider - cashier roles and removal (lot 3)', () => {
       async (code) => {
         mockedAxios.post.mockResolvedValueOnce({ data: { error: code } });
         await expect(
-          withKey().addCashier('asso-1', 'vendor-1', PHONE, 'vendeur')
+          reading().addCashier('asso-1', 'vendor-1', PHONE, 'vendeur')
         ).rejects.toMatchObject({ response: { code: 'LYDIA_BUSINESS_TOKEN_REJECTED' } });
         expect(paths()).toHaveLength(1);
       }
@@ -1360,7 +1361,7 @@ describe('LydiaPaymentProvider - cashier roles and removal (lot 3)', () => {
     it('the read has its own short bound, well under the proxy timeout', async () => {
       mockedAxios.post.mockResolvedValueOnce(addReading(['access_collect']));
       await expect(
-        withKey().addCashier('asso-1', 'vendor-1', PHONE, 'vendeur')
+        reading().addCashier('asso-1', 'vendor-1', PHONE, 'vendeur')
       ).rejects.toBeInstanceOf(HttpException);
       expect(mockedAxios.post.mock.calls[0][2]).toMatchObject({ timeout: 8_000 });
     });
@@ -1369,7 +1370,7 @@ describe('LydiaPaymentProvider - cashier roles and removal (lot 3)', () => {
       mockedAxios.post
         .mockResolvedValueOnce({ data: { error: '0' } })
         .mockResolvedValueOnce(addReading(['access_collect']));
-      await withKey().addCashier('asso-1', 'vendor-1', PHONE, 'vendeur', TRACKED);
+      await reading().addCashier('asso-1', 'vendor-1', PHONE, 'vendeur', TRACKED);
       expect(paths()[0]).toContain('addcashier');
     });
 
@@ -1377,8 +1378,44 @@ describe('LydiaPaymentProvider - cashier roles and removal (lot 3)', () => {
       mockedAxios.post
         .mockResolvedValueOnce({ data: { error: '0' } })
         .mockResolvedValueOnce(addReading(LYDIA_CASHIER_PERMISSIONS));
-      await withKey().addBusinessHolder('asso-1', 'vendor-1', PHONE);
+      await reading().addBusinessHolder('asso-1', 'vendor-1', PHONE);
       expect(paths()[0]).toContain('addcashier');
+    });
+  });
+
+  describe('LYDIA_CASHIER_PRECHECK off: a new add is sent without a read, the trace hook still runs', () => {
+    const paths = () => mockedAxios.post.mock.calls.map((call) => String(call[0]));
+
+    it.each([undefined, '', '0', 'true'])('with the switch %j', async (value) => {
+      mockedAxios.post
+        .mockResolvedValueOnce({ data: { error: '0' } })
+        .mockResolvedValueOnce({ data: { error: '0', data: rightsOf(['access_collect']) } });
+      const beforeAdd = jest.fn(async () => {
+        expect(paths()).toHaveLength(0);
+      });
+      await withKey({ LYDIA_CASHIER_PRECHECK: value }).addCashier(
+        'asso-1',
+        'vendor-1',
+        PHONE,
+        'vendeur',
+        { beforeAdd }
+      );
+      expect(beforeAdd).toHaveBeenCalledTimes(1);
+      expect(paths()[0]).toContain('addcashier');
+      expect(paths()).toHaveLength(2);
+    });
+
+    it('says its mode once, when the provider is built', () => {
+      const log = jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+      withKey();
+      withKey({ LYDIA_CASHIER_PRECHECK: '1' });
+      const said = log.mock.calls
+        .map(([line]) => String(line))
+        .filter((l) => l.includes('CASHIER_PRECHECK'));
+      expect(said).toEqual([
+        expect.stringContaining('LYDIA_CASHIER_PRECHECK=0'),
+        expect.stringContaining('LYDIA_CASHIER_PRECHECK=1'),
+      ]);
     });
   });
 

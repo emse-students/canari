@@ -82,13 +82,15 @@ not exist.
 ### Reading owed - what Lydia answers `getpermission` for a number never added to a Business (1.12.6)
 
 The read before a new cashier add ([payments](../frontend/modules/payments.md#the-cashiers-enrolment-lot-3))
-refuses whatever it cannot read. The only dev record for a never-added number (2026-11-18, two numbers)
-is `status: error` "Parametre manquant"; nothing proves that an unknown number reads as 0 rights.
-**The lead's, on the next pre-release (target 1.12.6), before the stable:** on dev (homologation), once,
-inside the core-service container, for an association with a Lydia Business and a fictional number never
-added to it: `bun dist/payment/lydia-getpermission-probe.js <associationId> <+number>`. Read-only; record
-the printed line here. PASS = `answered: 0 right(s) held`, and this section is deleted. Anything else (in
-particular `Lydia code 1`) means every new cashier add is refused: the read must be changed first.
+refuses whatever it cannot read, so it ships OFF (`LYDIA_CASHIER_PRECHECK`). The only dev record for a
+never-added number (2026-11-18, two numbers) is `status: error` "Parametre manquant"; nothing proves that
+an unknown number reads as 0 rights.
+**The lead's, once this is deployed on dev (target 1.12.6):** once, inside dev's core-service container,
+for an association with a Lydia Business and a fictional number never added to it:
+`bun dist/payment/lydia-getpermission-probe.js <associationId> <+number>`. Read-only; record the printed
+line here. Set the variable `LYDIA_CASHIER_PRECHECK=1` (dev, then production) ONLY if it says
+`answered: 0 right(s) held`, and delete this section. Anything else (in particular `Lydia code 1`): the
+switch stays off and the read is changed first.
 
 ### Reading owed - an anonymous form's answer copy in "Mes notes" (built 2026-12-29)
 

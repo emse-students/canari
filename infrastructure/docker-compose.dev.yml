@@ -580,6 +580,8 @@ services:
       # homologation pair, and `LYDIA_ENV` is a LITERAL here rather than `${LYDIA_ENV:-...}`: nothing
       # in the environment can point dev's core-service at Lydia's production base URL.
       LYDIA_ENV: homologation
+      # Read a number's rights before a new cashier add (off unless 1, docs/wiki/frontend/modules/payments.md).
+      LYDIA_CASHIER_PRECHECK: ${LYDIA_CASHIER_PRECHECK:-0}
       FORM_URL: http://mesh:3014
       FORM_SERVICE_URL: http://mesh:3014
       # chat-delivery through the mesh: the code's default names it directly, around its rotation.

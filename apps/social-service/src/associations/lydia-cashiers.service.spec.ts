@@ -163,7 +163,7 @@ describe('LydiaCashiersService - the checks, with a mocked database', () => {
     const asso: Asso = { vendorToken: 'vendor-1', claimed: false, token: null, ...opts.asso };
     const live = () => rows.filter((r) => !r.removedAt);
     const byId = (id: unknown) => rows.find((r) => r.id === id && !r.removedAt);
-    /** `lydia_cashier_add_attempts` (migration 276). */
+    /** `lydia_cashier_add_attempts` (migration 277). */
     const attempts: Array<{ id: string; phoneSealed: string; claimToken: string }> = [];
     const query = jest.fn(async (sql: string, params: unknown[] = []): Promise<unknown> => {
       if (sql.includes('SELECT id, "phoneSealed" FROM lydia_cashier_add_attempts')) return attempts;
@@ -349,7 +349,7 @@ describe('LydiaCashiersService - the checks, with a mocked database', () => {
     expect(claim.claimToken).toMatch(/^[0-9a-f-]{36}$/);
   });
 
-  describe('the trace of an add sent and never recorded (migration 276)', () => {
+  describe('the trace of an add sent and never recorded (migration 277)', () => {
     const trace = (claimToken: string) => ({
       vendorToken: 'vendor-1',
       userId: add.userId,

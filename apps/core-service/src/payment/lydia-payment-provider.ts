@@ -105,18 +105,26 @@ export const LYDIA_REMOVAL_STEP_TIMEOUT_MS = 8_000;
  */
 export const LYDIA_PRECHECK_TIMEOUT_MS = 8_000;
 
+/**
+ * THE SWITCH OF THE READ BEFORE A NEW ADD, OFF BY DEFAULT: `LYDIA_CASHIER_PRECHECK=1` opens it,
+ * nothing else. Off until the probe (`lydia-getpermission-probe.ts`) shows what Lydia answers for a
+ * number never added: if that answer is unreadable, the read would refuse every new cashier.
+ */
+export const LYDIA_CASHIER_PRECHECK_ENV = 'LYDIA_CASHIER_PRECHECK';
+
 /** The log tag of a new add refused because the read before it was unusable; one ERROR each. */
 export const LYDIA_PRECHECK_TAG = '[LYDIA-CASHIER-PRECHECK]';
 
 /** What a cashier add is for, and what runs once Lydia read the number as holding nothing. */
 export interface LydiaCashierAddOptions {
   /**
-   * `'new'` (default): read the number first and refuse one that holds a right. `'tracked'`: no read
-   * - a role change, an add Canari already sent and never recorded, and the Responsable's step.
+   * `'new'` (default): read the number first (when {@link LYDIA_CASHIER_PRECHECK_ENV} is on) and
+   * refuse one that holds a right; `beforeAdd` runs either way. `'tracked'`: neither - a role change,
+   * an add Canari already sent and never recorded, and the Responsable's step.
    */
   number?: 'new' | 'tracked';
   /**
-   * Awaited between the read and `business/addcashier` of a `'new'` add: where the durable trace of
+   * Awaited right before `business/addcashier` of a `'new'` add, after the read when there is one: where the durable trace of
    * the attempt is written. A throw means nothing is sent.
    */
   beforeAdd?: () => Promise<void>;
@@ -610,13 +618,24 @@ export class LydiaPaymentProvider implements PaymentProvider {
    */
   private readonly credentials: LydiaCredentialsSource;
 
-  constructor(env: { LYDIA_ENV?: string }, credentials: LydiaCredentialsSource) {
+  /** Whether a new add reads the number first ({@link LYDIA_CASHIER_PRECHECK_ENV}). */
+  private readonly readBeforeAdd: boolean;
+
+  constructor(
+    env: { LYDIA_ENV?: string; LYDIA_CASHIER_PRECHECK?: string },
+    credentials: LydiaCredentialsSource
+  ) {
     this.credentials = credentials;
+    this.readBeforeAdd = env.LYDIA_CASHIER_PRECHECK === '1';
     this.baseUrl =
       (env.LYDIA_ENV || '').trim().toLowerCase() === 'production'
         ? PRODUCTION_BASE_URL
         : HOMOLOGATION_BASE_URL;
     this.logger.log(`Lydia provider built for ${this.baseUrl}; its tokens come from the vault`);
+    this.logger.log(
+      `[LYDIA-CASHIER] ${LYDIA_CASHIER_PRECHECK_ENV}=${this.readBeforeAdd ? '1' : '0'}: the read ` +
+        `before a new cashier add is ${this.readBeforeAdd ? 'ON' : 'OFF'}`
+    );
   }
 
   /**
@@ -1007,10 +1026,11 @@ export class LydiaPaymentProvider implements PaymentProvider {
    * the role's set (502 `LYDIA_CASHIER_RIGHTS_INCOMPLETE`) or none - is
    * `LydiaCashierAddedUnconfirmedException`. The phone is never logged, only its last two digits.
    *
-   * `options` ({@link LydiaCashierAddOptions}): a `'new'` add (the default) first reads the number's
-   * rights ({@link assertNumberHoldsNothing}) and refuses, before any change, a number that already
-   * holds one (409 `LYDIA_CASHIER_NUMBER_HAS_RIGHTS`) or whose read cannot be trusted (502
-   * `LYDIA_CASHIER_PRECHECK_UNREADABLE`), then awaits `beforeAdd`. A `'tracked'` add skips both.
+   * `options` ({@link LydiaCashierAddOptions}): with {@link LYDIA_CASHIER_PRECHECK_ENV} on, a `'new'`
+   * add (the default) first reads the number's rights ({@link assertNumberHoldsNothing}) and refuses,
+   * before any change, a number that already holds one (409 `LYDIA_CASHIER_NUMBER_HAS_RIGHTS`) or
+   * whose read cannot be trusted (502 `LYDIA_CASHIER_PRECHECK_UNREADABLE`). On or off, a `'new'` add
+   * then awaits `beforeAdd`. A `'tracked'` add skips both.
    */
   async addCashier(
     associationId: string,
@@ -1021,7 +1041,13 @@ export class LydiaPaymentProvider implements PaymentProvider {
   ): Promise<void> {
     const { providerToken, key } = await this.cashierKeyOrThrow(associationId, phone);
     if ((options.number ?? 'new') === 'new') {
-      await this.assertNumberHoldsNothing(associationId, vendorToken, phone);
+      if (this.readBeforeAdd) {
+        await this.assertNumberHoldsNothing(associationId, vendorToken, phone);
+      } else {
+        this.logger.debug(
+          `[LYDIA-CASHIER] association ${associationId}: no read before the add (switch off)`
+        );
+      }
       await options.beforeAdd?.();
     }
     const wanted = LYDIA_CASHIER_ROLE_PERMISSIONS[role];

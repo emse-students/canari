@@ -1,12 +1,12 @@
--- Migration 276: what Canari was about to add at Lydia, kept until the add is recorded (backlog
+-- Migration 277: what Canari was about to add at Lydia, kept until the add is recorded (backlog
 -- "a Lydia cashier add binds the person and not the number"; review of the read-before-add).
 --
 -- WHY. A new cashier add reads the number first and refuses one that already holds a right. When
 -- `business/addcashier` takes effect but no cashier row follows (no answer from Lydia, or the record
 -- failed), the retry of the same number would read the rights Canari itself granted and be refused for
 -- ever. This table is the durable fact "Canari sent an add for this number on this Business": it is
--- written AFTER the read showed nothing held and BEFORE the add is sent, so a number that a person
--- added in the Lydia console never has a row. The row goes when the add is recorded, when Lydia
+-- written BEFORE the add is sent and AFTER the read when the read is on (`LYDIA_CASHIER_PRECHECK`), so
+-- a number the read found held never has a row. The row goes when the add is recorded, when Lydia
 -- refused it (nothing changed), with the account (erasure), or after 30 days (the daily sweep).
 --
 -- THE NUMBER IS SEALED like `lydia_cashiers."phoneSealed"` (never stored in clear, never logged).
