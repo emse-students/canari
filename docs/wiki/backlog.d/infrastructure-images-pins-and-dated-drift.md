@@ -1,12 +1,12 @@
 ## Infrastructure: image pins, root images, advisories and dated shims
 
-target: 1.12.5
+target: 1.12.6
 
 ### The server images keep themselves up to date: pinned digests, Dependabot, a server-only release and a weekly scan
 
 Goal (owner, 2026-11-16 and 2026-11-19): a vulnerable base image is replaced without a human noticing it first and without shipping the stores for a server-only change. The weekly scan of the deployed images TRIGGERS the server-only release by itself for a digest bump; anything larger opens an issue ([decisions](../decisions/owner-decisions-of-2026-11-19.md)).
 
-Read 2026-12-28 (re-checked, nothing buildable remains): every repository-side half is built and asserted. `image-digest-pins.test.mjs` pins every Dockerfile `FROM`, compose image and CI workflow image by digest (the authentik server line is its only `EXEMPT` row), `dependabot.yml` covers every directory that holds one, and `image-user.test.mjs` has an EMPTY `ROOT_ALLOWED`, so no service image runs as root. Dependabot moves the pins. What is left needs an owner-held file or a host, and nothing else in this entry is a repository-only change.
+Read 2026-12-29 (re-checked again, nothing buildable remains; the dead self-hosted test-runner leftovers went in the same pass, [cicd](../cicd.md#self-hosted-runners-removed-2026-12-24)): every repository-side half is built and asserted. `image-digest-pins.test.mjs` pins every Dockerfile `FROM`, compose image and CI workflow image by digest (the authentik server line is its only `EXEMPT` row), `dependabot.yml` covers every directory that holds one, and `image-user.test.mjs` has an EMPTY `ROOT_ALLOWED`, so no service image runs as root. Dependabot moves the pins. What is left needs an owner-held file or a host, and nothing else in this entry is a repository-only change.
 
 Left:
 

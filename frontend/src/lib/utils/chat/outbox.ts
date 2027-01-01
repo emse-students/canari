@@ -2743,7 +2743,10 @@ export function createOutbox(deps: OutboxDeps): OutboxController {
                         ? notice
                         : m.outbox_upload_refused();
         await deps
-          .addMessageToChat?.('system', line, entry.conversationId, { isSystem: true })
+          .addMessageToChat?.('system', line, entry.conversationId, {
+            isSystem: true,
+            deviceLocal: true,
+          })
           .catch((e: unknown) =>
             log(`[OUTBOX] ${entry.id.slice(0, 8)}… ${cause} notice not posted: ${String(e)}`)
           );
@@ -3636,8 +3639,8 @@ export function createOutbox(deps: OutboxDeps): OutboxController {
         // THE SENDER'S OWN COPY GETS THE SERVER TIME every recipient's copy carries. A sender never
         // receives its frame back, so this answer is the only place it can come from - and an
         // undated copy cannot be placed against an exclusion window (a Remove holds against a later
-        // re-add, user 2026-10-14). A control frame is not a message: its entry id names the
-        // message it mutates, whose own time must not move.
+        // re-add, user 2026-10-14). A control frame is not a message: its entry id is a random id
+        // of its own (`queueControlEvent`), naming no row, so there is no copy to date.
         if (entry.kind !== 'control') {
           if (sent.receivedAt !== null)
             patchServerTimestamp(entry.id, sent.receivedAt, entry.conversationId);
@@ -3902,6 +3905,7 @@ export function createOutbox(deps: OutboxDeps): OutboxController {
         await deps
           .addMessageToChat?.('system', m.outbox_edge_blocked(), entry.conversationId, {
             isSystem: true,
+            deviceLocal: true,
           })
           .catch((err: unknown) => log(`[OUTBOX] edge notice not posted: ${String(err)}`));
       }

@@ -153,6 +153,7 @@ describe('createPost - a reel', () => {
         retention_live_replay_days: 3,
         retention_chat_reel_days: 30,
         retention_idle_file_days: 90,
+        retention_media_tombstone_days: 90,
       },
     });
 
@@ -168,6 +169,7 @@ describe('createPost - a reel', () => {
         retention_live_replay_days: 3,
         retention_chat_reel_days: 30,
         retention_idle_file_days: 90,
+        retention_media_tombstone_days: 90,
       },
     });
 

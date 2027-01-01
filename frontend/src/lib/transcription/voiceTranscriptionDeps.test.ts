@@ -7,8 +7,9 @@ import {
 
 describe('memoryAllows', () => {
   it('refuses a reported amount under the floor and accepts the floor and above', () => {
-    expect(memoryAllows(2)).toBe(false);
     expect(memoryAllows(0.5)).toBe(false);
+    expect(memoryAllows(0.25)).toBe(false);
+    expect(memoryAllows(1)).toBe(true);
     expect(memoryAllows(4)).toBe(true);
     expect(memoryAllows(8)).toBe(true);
   });

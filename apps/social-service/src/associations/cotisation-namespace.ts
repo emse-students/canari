@@ -106,3 +106,25 @@ export async function assertCotisationStemFree(
     message: "This name would make the cotisation's tags coincide with another association's",
   });
 }
+
+/**
+ * The partial unique indexes of migration 271: one on `("associationId", "variantKey")` for a named
+ * membership tier, one on `("associationId")` for the base tier (a NULL key, which a unique index
+ * never compares). Their names are what `ProductsService.guardTierKeyRace` reads from a driver error.
+ */
+export const TIER_KEY_UNIQUE_INDEX = 'UQ_association_products_membership_tier_key';
+export const TIER_BASE_UNIQUE_INDEX = 'UQ_association_products_membership_base_tier';
+
+/**
+ * The sentence of the `TIER_VARIANT_EXISTS` refusal, ONE for the application check
+ * (`assertVariantKeyFree`) and the race guard (`guardTierKeyRace`). Both throw
+ * `variantKey === null ? associationRefusal('TIER_BASE_EXISTS') : associationRefusal('TIER_VARIANT_EXISTS', ...)`
+ * with their own builder call (the refusal-body spec reads the throw site): null is the base tier,
+ * ANY string (an empty one included) is a named key, as the unique index treats it, and `undefined`
+ * is a key the caller does not know (derived under the lock), answered with a generic sentence.
+ */
+export function tierKeyTakenMessage(variantKey: string | undefined): string {
+  return variantKey === undefined
+    ? 'A tier with this identifier already exists for this association'
+    : `Tier "${variantKey}" already exists for this association`;
+}

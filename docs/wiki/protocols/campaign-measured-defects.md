@@ -63,6 +63,10 @@ state never arrived (`never went amber alone within 90s: rows 36, ready 36, sync
   membership, so the row proved nothing about its question. It records `VACUOUS` for exactly that case
   (the window itself being the sole unmet expectation) and never for the two failures it must not
   absorb: a device that never activates, and a message lost in a window that DID exist.
+- **The fixture exists since 2026-12-31** (`pendingfixture.mjs`, opt-in `--owed` on `healnew.mjs` rows 11, 12 and 15,
+  `--hold-pending` on `roster.mjs` row 9): the rig holds the MLS commit POSTs of the clients that could serve
+  the device, so the server's row stays `pending` and the window is made, not hoped for, and asserted from
+  the server's status read while held. It has not run yet; a row recorded with it says `fixture: "held-commits"`.
 - **The window came back once, on 2026-09-08**: all three rows passed clean on `9cf5191cc`, watch opened
   24.2 s after live. One record is one draw, and a premise that returns unexplained is not restored.
   Owed: why the device sat amber there when it self-serves in 8 s on HEAL-NEW-1, and a re-run showing the

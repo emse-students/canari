@@ -13,6 +13,7 @@ import { DeviceGroupMembership } from '../entities/device-group-membership.entit
 import { QueuedMessage } from '../entities/queued-message.entity';
 import { PinVerifier } from '../entities/pin-verifier.entity';
 import { RevokedDevice } from '../entities/revoked-device.entity';
+import { RevokedDeviceGroup } from '../entities/revoked-device-group.entity';
 import { GroupInvite } from '../entities/group-invite.entity';
 import { GroupMembershipInterval } from '../entities/group-membership-interval.entity';
 import { MessagingService } from '../services/messaging.service';
@@ -74,6 +75,7 @@ describe('InternalController - media references (group avatars)', () => {
         { provide: getRepositoryToken(QueuedMessage), useValue: {} },
         { provide: getRepositoryToken(PinVerifier), useValue: {} },
         { provide: getRepositoryToken(RevokedDevice), useValue: {} },
+        { provide: getRepositoryToken(RevokedDeviceGroup), useValue: {} },
         { provide: getRepositoryToken(GroupInvite), useValue: {} },
         { provide: getRepositoryToken(GroupMembershipInterval), useValue: {} },
         { provide: 'REDIS_CLIENT', useValue: {} },

@@ -52,7 +52,3 @@ What the first-connection pass ([texts](../infrastructure/miconnect-sign-in-path
 ### P2 - Read the `alumni_merge_done` push on the Mi 9T (the iOS reading is deferred)
 
 Built with its native keys on both platforms (compiled only by the store builds). Lead reading, on the next alpha installed on the Mi 9T, a test account that is the TARGET of a merge row closed on dev (a reversible dev write): ONE push "Comptes rattachés" (no name) rings; its tap opens `/notifications`, where the "alumni merge done" row sits; a build below `1.12.4` gets no push (the floor). **iOS**: deferred to the next alpha once the bench iPhone is back (owner's standing rule: Android suffices); the NSE and `canari_push.mm` mappings are read on a device then. Delete this entry once the Android leg is read (and open an iOS-only line if the iPhone leg is still owed).
-
-### P3 - the Alumni e-mail in the Canari directory
-
-Owner, 2026-11-24: show a person's Alumni e-mail in the Canari directory, as the CAS school address is shown today (the school address stops working at graduation, the Alumni one stays). Not built: the e-mail must first be carried to Canari (no claim sends it yet, D46), declared in the register (M1) and the privacy policy.

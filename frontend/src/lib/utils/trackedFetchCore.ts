@@ -174,11 +174,13 @@ export async function fetchResendingStuckRead(
   const handle: { abort?: (reason: unknown) => void } = {};
   const startedAt = Date.now();
   let condemned = false;
+  let waitedMs = 0;
   const unwatch = ledger.watch(origin, seq, () => {
     if (headSeen) return;
     condemned = true;
     const path = loggedRequestPath(url);
     const waited = Date.now() - startedAt;
+    waitedMs = waited;
     console.warn(
       `[STUCK_READ] condemned ${method} ${path} after ${waited} ms: a later request to the same origin answered in the resume window, re-sending once`
     );
@@ -190,9 +192,20 @@ export async function fetchResendingStuckRead(
     if (!condemned || init.signal?.aborted) throw e;
     // The second attempt is the ordinary one: full deadline, never condemned again.
     console.debug(`[STUCK_READ] ${method} ${loggedRequestPath(url)} re-sent`);
+    const resentAt = Date.now();
     try {
-      return await fetchUnderDeadline(observed, url, init, requestClass, deadlineMs);
+      const res = await fetchUnderDeadline(observed, url, init, requestClass, deadlineMs);
+      // THE EVIDENCE THE CONDEMNATION LACKS: a read that really sat on a dead socket answers its
+      // re-send in tens of ms (a fresh socket); one that answers in about the time it was condemned
+      // at was only slow, and was cut for a faster neighbour. Read the pair, never guess it.
+      console.debug(
+        `[STUCK_READ] ${method} ${loggedRequestPath(url)} answered ${res.status} ${Date.now() - resentAt} ms after its re-send (condemned after ${waitedMs} ms)`
+      );
+      return res;
     } catch (e2) {
+      console.debug(
+        `[STUCK_READ] ${method} ${loggedRequestPath(url)} failed again after its re-send, ${Date.now() - resentAt} ms`
+      );
       markResent(e2);
       throw e2;
     }

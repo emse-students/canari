@@ -27,6 +27,16 @@ export interface RetentionDays {
   channelTombstoneDays: number;
   /** An in-app notification, from its creation. */
   notificationDays: number;
+  /** An opening reminder, from its opening instant. */
+  openingReminderDays: number;
+  /** A handled content report, from its handling (never below 90). */
+  handledReportDays: number;
+  /** A live staff cut, from the cut (never below 90). */
+  liveCutDays: number;
+  /** A booking or a booking block, from the end of its slot. */
+  bookingDays: number;
+  /** The trace a purged media leaves in the index, from the purge. Held and stamped by media-service. */
+  mediaTombstoneDays: number;
 }
 
 /** The value each column is created with (core migrations 025 and 057). */
@@ -38,6 +48,11 @@ export const RETENTION_DEFAULTS: Readonly<RetentionDays> = {
   channelMessageDays: 365,
   channelTombstoneDays: 30,
   notificationDays: 90,
+  openingReminderDays: 30,
+  handledReportDays: 90,
+  liveCutDays: 90,
+  bookingDays: 365,
+  mediaTombstoneDays: 90,
 };
 
 const KEYS = Object.keys(RETENTION_DEFAULTS) as (keyof RetentionDays)[];
@@ -65,6 +80,21 @@ export const RETENTION_ADMIN_SETTINGS = [
     maxDays: 365,
   },
   { key: 'retentionNotificationDays', publicKey: 'notificationDays', minDays: 1, maxDays: 3650 },
+  {
+    key: 'retentionOpeningReminderDays',
+    publicKey: 'openingReminderDays',
+    minDays: 1,
+    maxDays: 365,
+  },
+  { key: 'retentionHandledReportDays', publicKey: 'handledReportDays', minDays: 90, maxDays: 3650 },
+  { key: 'retentionLiveCutDays', publicKey: 'liveCutDays', minDays: 90, maxDays: 3650 },
+  { key: 'retentionBookingDays', publicKey: 'bookingDays', minDays: 30, maxDays: 3650 },
+  {
+    key: 'retentionMediaTombstoneDays',
+    publicKey: 'mediaTombstoneDays',
+    minDays: 1,
+    maxDays: 3650,
+  },
 ] as const satisfies readonly {
   key: string;
   publicKey: keyof RetentionDays;

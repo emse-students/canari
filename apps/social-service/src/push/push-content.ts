@@ -83,6 +83,7 @@ export type PushContentKey =
   | 'event_deleted'
   | 'event_pending'
   | 'event_pending_coorganiser'
+  | 'event_pending_spaces'
   | 'event_coorganiser_accepted';
 
 /**
@@ -702,6 +703,20 @@ export function eventPendingContent(actorName: string, eventTitle: string): Push
 export function eventPendingCoorganiserContent(actorName: string, eventTitle: string): PushContent {
   return {
     key: 'event_pending_coorganiser',
+    actorName,
+    arg: eventTitle,
+  };
+}
+
+/**
+ * The same return to the queue for a change of the event's SPACES (an audience or a reach edited, a
+ * space changing governor, a couple attached): a validated slice no longer covers what the event
+ * now reaches. One key for the four causes, because one sentence is true of all of them ("the spaces
+ * it reaches changed"); `meta.reason` still names the cause for a client that wants it.
+ */
+export function eventPendingSpacesContent(actorName: string, eventTitle: string): PushContent {
+  return {
+    key: 'event_pending_spaces',
     actorName,
     arg: eventTitle,
   };

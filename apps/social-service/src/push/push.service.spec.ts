@@ -1,8 +1,19 @@
 import { Logger } from '@nestjs/common';
-import { describePushFailure, PushService } from './push.service';
+import { describePushFailure, PUSH_CONTENT_DEFAULT_TYPE, PushService } from './push.service';
+
+const ORIGINAL_SECRET = process.env.INTERNAL_SECRET;
+
+/** Puts INTERNAL_SECRET back as the run found it, so no spec leaks it to the next. */
+function restoreSecret(): void {
+  if (ORIGINAL_SECRET === undefined) delete process.env.INTERNAL_SECRET;
+  else process.env.INTERNAL_SECRET = ORIGINAL_SECRET;
+}
 
 describe('PushService failure line', () => {
-  afterEach(() => jest.restoreAllMocks());
+  afterEach(() => {
+    jest.restoreAllMocks();
+    restoreSecret();
+  });
 
   it('names a timeout and the budget it ran out of, inside one line', () => {
     const timeout = new DOMException('The operation timed out.', 'TimeoutError');
@@ -43,5 +54,40 @@ describe('PushService failure line', () => {
     await expect(service.notify('u', 't', 'b')).resolves.toBeNull();
     fetchSpy.mockRejectedValueOnce(new TypeError('fetch failed'));
     await expect(service.notify('u', 't', 'b')).resolves.toBeNull();
+  });
+});
+
+describe('PushService.notifyContentOutcome kind', () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+    restoreSecret();
+  });
+
+  /** The data map chat-delivery receives for one content push. */
+  async function sentData(data: Record<string, string>): Promise<Record<string, string>> {
+    process.env.INTERNAL_SECRET = 'secret';
+    const service = new PushService();
+    const fetchSpy = jest
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValue(Response.json({ sent: 1, failed: 0 }));
+    await service.notifyContentOutcome(
+      'u',
+      { key: 'social_quiet_activity', actorName: '', arg: '' },
+      data
+    );
+    return JSON.parse(String((fetchSpy.mock.calls[0][1] as RequestInit).body)).data;
+  }
+
+  it('gives a push whose caller named no type the kind the device routes by', async () => {
+    // The referent activity and the MiGallery notice named none: their envelope was refused on the
+    // phone as `push-without-type`.
+    const data = await sentData({ target: 'activity' });
+    expect(data.type).toBe(PUSH_CONTENT_DEFAULT_TYPE);
+    expect(data.type).toBe('social');
+  });
+
+  it("keeps a caller's own type", async () => {
+    const data = await sentData({ type: 'form_reminder', formId: 'f1' });
+    expect(data.type).toBe('form_reminder');
   });
 });

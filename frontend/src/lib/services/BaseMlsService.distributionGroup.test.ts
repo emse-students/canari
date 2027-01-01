@@ -186,6 +186,8 @@ function makeCtx(overrides: Record<string, unknown> = {}) {
   return {
     userId: 'u',
     deviceId: 'd',
+    appliedAwaitingAck: new Map<string, number>(),
+    ackOwedFromState: new Set<string>(),
     delivery: {
       fetchGroupInfo: vi
         .fn()

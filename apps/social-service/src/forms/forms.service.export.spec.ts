@@ -21,6 +21,9 @@ describe('FormsService.exportSubmissions', () => {
     amount: 'Montant paye',
     status: 'Statut',
     statuses: { free: 'Gratuit', paid: 'Paye', pending: 'En attente' },
+    method: 'Moyen',
+    reference: 'Reference',
+    methods: { online: 'Lydia', cash: 'Sur place' },
   };
 
   const ASSO = { id: 'q_asso', label: 'Ton association', required: false, type: 'short_text' };
@@ -99,6 +102,8 @@ describe('FormsService.exportSubmissions', () => {
       'Nom de famille',
       'Montant paye',
       'Statut',
+      'Moyen',
+      'Reference',
       'Ton association',
     ]);
   });
@@ -241,13 +246,10 @@ describe('FormsService.exportSubmissions', () => {
       ]);
     });
 
-    it('leaves both columns out for a build that sent no such words, and logs it', async () => {
+    it('refuses a paid form export when the client sent no accounting words', async () => {
       const service = makeService({ requiresPayment: true, submissions: [submission()] });
-      const debug = jest
-        .spyOn((service as any).logger, 'debug')
-        .mockImplementation(() => undefined);
-      expect(await headers(service)).not.toContain('Reference');
-      expect(debug).toHaveBeenCalledWith(expect.stringContaining('[LEGACY]'));
+      const bare: ExportLabels = { ...LABELS, method: undefined, reference: undefined };
+      await expect(headers(service, bare)).rejects.toThrow('export label "method" is required');
     });
 
     it('writes a method it has no word for as its key and says so', async () => {
@@ -364,15 +366,13 @@ describe('FormsService.exportSubmissions', () => {
       expect(second.slice(3)).toEqual(['Rouge', '']);
     });
 
-    it('exports without the comment column when an older client sent no word for it', async () => {
+    it('refuses the export of a comment column when the client sent no word for it', async () => {
       const service = makeService({
         requiresPayment: false,
         items: [COLOUR],
         submissions: [submission({ answers: { q_col: 'red', 'q_col#comment': 'Merci' } })],
       });
-      const [head, first] = await sheet(service, LABELS);
-      expect(head.slice(3)).toEqual(['Couleur']);
-      expect(first.slice(3)).toEqual(['Rouge']);
+      await expect(sheet(service, LABELS)).rejects.toThrow('export label "comment" is required');
     });
 
     it('keeps the column of a comment that was given while the switch was on', async () => {
@@ -457,6 +457,8 @@ describe('FormsService.exportSubmissions', () => {
         'Nom de famille',
         'Montant paye',
         'Statut',
+        'Moyen',
+        'Reference',
         'Places',
         'Invites',
         'Reduction',
@@ -466,7 +468,7 @@ describe('FormsService.exportSubmissions', () => {
       const workbook = new ExcelJS.Workbook();
       await workbook.xlsx.load(buffer as unknown as ArrayBuffer);
       const row = (workbook.worksheets[0].getRow(2).values as unknown[]).slice(1);
-      expect(row.slice(5, 8)).toEqual([3, 'Ana, Bo', 20]);
+      expect(row.slice(7, 10)).toEqual([3, 'Ana, Bo', 20]);
     });
 
     it('writes none of them on a one-seat form without an early bird', async () => {
@@ -479,7 +481,7 @@ describe('FormsService.exportSubmissions', () => {
       ]);
     });
 
-    it('never writes the guests of an anonymous form, and leaves every column out without the words', async () => {
+    it('never writes the guests of an anonymous form, and refuses the seat columns without their words', async () => {
       const anonymous = makeService({
         requiresPayment: false,
         submissions: [party],
@@ -487,17 +489,12 @@ describe('FormsService.exportSubmissions', () => {
       });
       expect(await headers(anonymous, SEATS)).not.toContain('Invites');
       expect(await headers(anonymous, SEATS)).toContain('Places');
-      const legacy = makeService({
+      const bare = makeService({
         requiresPayment: false,
         submissions: [party],
         form: { maxSeatsPerAnswer: 4 },
       });
-      expect(await headers(legacy, LABELS)).toEqual([
-        'Date',
-        'Prenom',
-        'Nom de famille',
-        'Ton association',
-      ]);
+      await expect(headers(bare, LABELS)).rejects.toThrow('export label "seats" is required');
     });
   });
 });

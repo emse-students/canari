@@ -40,6 +40,7 @@ import { QueuedMessage } from '../entities/queued-message.entity';
 import { RevokedDevice } from '../entities/revoked-device.entity';
 import { RevokedDeviceGroup } from '../entities/revoked-device-group.entity';
 import { activeRevocationWhere } from '../utils/revocation';
+import { readRevokedLeavesListing } from '../utils/revoked-leaves-listing';
 import { addInFlightOf, readPendingMembershipFacts } from '../utils/pending-membership-facts';
 import { HeaderAuthGuard } from '../guards/header-auth.guard';
 import { REVALIDATE_CACHE_CONTROL } from '../utils/revalidate';
@@ -84,6 +85,7 @@ import { GroupMembershipInterval } from '../entities/group-membership-interval.e
 import { RefusalCode, refusalBody } from '../utils/refusal-codes';
 import { RouteParams } from '../common/route-params';
 import { servedConversationName } from '../utils/sealed-group-name';
+import { servedGroupImageAt, servedGroupImageMediaId } from '../utils/served-group-image';
 import { IsString, Matches } from 'class-validator';
 import { acknowledgeEndedFeed, readEndedFeed, type EndedFeed } from '../utils/group-endings';
 
@@ -537,7 +539,14 @@ export class MembersController {
       // Admit, Welcome or welcome request reaches a device that has not stated the capability, and a
       // delete without `?kind=self` is refused (`utils/self-conversation.ts`).
       kind: g.kind,
-      imageMediaId: g.imageMediaId ?? null,
+      imageMediaId: servedGroupImageMediaId(g),
+      // When the picture statement the row names was made (ms), null for one never dated.
+      imageAt: servedGroupImageAt(g),
+      // The id the dated statement names, SEALED ONE INCLUDED, to the member-only list alone: a
+      // device checks a register answer's restatement against it (a relay cannot forge the server's
+      // own row). Never in the single row read, which any caller may make; an id opens nothing
+      // without the key.
+      imageStatementId: servedGroupImageAt(g) === null ? null : (g.imageMediaId ?? null),
       deletedAt: g.deletedAt ?? null,
       createdAt: g.createdAt ?? null,
       // THE NEWEST VISIBLE FRAME'S RECEIVE TIME (migration 057): what orders the conversation list
@@ -1303,53 +1312,27 @@ export class MembersController {
       safeGroupId,
       caller
     );
-    // Each read stops one row past the bound: enough to know it is crossed, never the whole table.
-    const [deviceRows, revokedHeldRows] = await Promise.all([
-      this.deviceGroupRepo.find({
-        where: { groupId: safeGroupId, status: 'active' as const },
-        select: { userId: true, deviceId: true },
-        take: REVOKED_LEAVES_LIST_MAX + 1,
-      }),
-      this.revokedDeviceGroupRepo.find({
-        where: { groupId: safeGroupId },
-        select: { userId: true, deviceId: true },
-        take: REVOKED_LEAVES_LIST_MAX + 1,
-      }),
-    ]);
-    const rowCount = deviceRows.length + revokedHeldRows.length;
-    if (rowCount > REVOKED_LEAVES_LIST_MAX) {
+    const listing = await readRevokedLeavesListing(
+      {
+        deviceGroupRepo: this.deviceGroupRepo,
+        revokedDeviceGroupRepo: this.revokedDeviceGroupRepo,
+        revokedDeviceRepo: this.revokedDeviceRepo,
+      },
+      safeGroupId,
+      REVOKED_LEAVES_LIST_MAX
+    );
+    if (!listing) {
       // A DESIGNED PATH, NOT A FAULT: the client asks the chunked POST, which answers the same.
       this.logger.log(
-        `[REVOKED_LEAVES] group=${safeGroupId} caller=${cutUserId(caller)} listed rows>=${rowCount} over the bound ${REVOKED_LEAVES_LIST_MAX} - refused 413, the client asks the POST`
+        `[REVOKED_LEAVES] group=${safeGroupId} caller=${cutUserId(caller)} listed rows over the bound ${REVOKED_LEAVES_LIST_MAX} - refused 413, the client asks the POST`
       );
       throw new PayloadTooLargeException(
         `More than ${REVOKED_LEAVES_LIST_MAX} device rows in this group`
       );
     }
-    const held = [...new Set(deviceRows.map((r) => canonicalDeviceKey(r.userId, r.deviceId)))];
-    const candidates = [...deviceRows, ...revokedHeldRows];
-    const candidateKeys = new Set(candidates.map((r) => canonicalDeviceKey(r.userId, r.deviceId)));
-
-    let rows: Pick<RevokedDevice, 'userId' | 'deviceId'>[] = [];
-    if (candidates.length > 0) {
-      const users = [...new Set(candidates.flatMap((r) => [r.userId, asciiLowercase(r.userId)]))];
-      const devices = [...new Set(candidates.map((r) => r.deviceId))];
-      rows = await this.revokedDeviceRepo.find({
-        // Users x devices over-approximates the pairs; the exact pair is checked just below.
-        where: activeRevocationWhere({ userId: In(users), deviceId: In(devices) }),
-        select: { userId: true, deviceId: true },
-      });
-    }
-    const named = new Set<string>();
-    const revoked: { userId: string; deviceId: string }[] = [];
-    for (const r of rows) {
-      const key = canonicalDeviceKey(r.userId, r.deviceId);
-      if (!candidateKeys.has(key) || named.has(key)) continue;
-      named.add(key);
-      revoked.push({ userId: asciiLowercase(r.userId), deviceId: r.deviceId });
-    }
+    const { revoked, held } = listing;
     // A CONVERGED ANSWER IS DEBUG (the noise rule), like the POST's: "none revoked" is the ordinary one.
-    const line = `[REVOKED_LEAVES] group=${safeGroupId} caller=${cutUserId(caller)} listed held=${held.length} heldWhenRevoked=${revokedHeldRows.length} revoked=${revoked.length}`;
+    const line = `[REVOKED_LEAVES] group=${safeGroupId} caller=${cutUserId(caller)} listed held=${held.length} revoked=${revoked.length}`;
     if (revoked.length === 0) this.logger.debug(line);
     else this.logger.log(line);
     return { revoked, held };

@@ -145,6 +145,7 @@ maybe('seats per answer and the early-bird price, against PostgreSQL', () => {
     const form = await repo.save(
       repo.create({
         ownerId: OWNER,
+        respondentFields: [], // these cases are about seats and money, not the account join
         title: 'Sortie',
         basePrice: 0,
         currency: 'eur',

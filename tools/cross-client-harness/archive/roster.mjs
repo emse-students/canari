@@ -44,6 +44,7 @@ import { ORIGIN, SITE } from "../site.mjs";
 import { unlockClient } from "./pingate.mjs";
 import { becomeANewDeviceAndConfirm } from "../newdevice.mjs";
 import { onlineDevicesOf } from "./presence.mjs";
+import { holdOwed, windowVerdict, withHold } from "../pendingfixture.mjs";
 import { record, unmet } from "../results.mjs";
 // `estate.mjs`, WHICH IS WHERE `psql` HAS ALWAYS LIVED. This file alone imported it from
 // `ssh.mjs` - a leftover from when the rig reached PRODUCTION over SSH, before it moved to the
@@ -534,6 +535,19 @@ note("enrolling a second device of the owner while the peer is absent");
 // calling only the first half left `now` and `enrolled` undefined - so the guard below refused MULTI-8
 // and MULTI-9 unconditionally, on a device that had enrolled perfectly. A caller with no question to
 // ask in between calls the pair, which is the whole reason the pair exists.
+// THE PENDING WINDOW, MADE ON PURPOSE (`--hold-pending`, MULTI-9 only; `pendingfixture.mjs`). On a healthy
+// estate another device of the owner commits the Add in milliseconds, so there is nothing pending to
+// send into. The owner's client's commit POSTs are held BEFORE the mint, so the server's row stays
+// `pending` until `release()`. Opt-in because it changes what the row measures (rule 33).
+const holdPending = row.id === "MULTI-9" && argv.includes("--hold-pending");
+const held = holdPending ? await holdOwed({ [OWNER]: ownerCx }, { log: (l) => note(l.trim()) }) : null;
+// EVERY EXIT BELOW LETS THE HOLD GO FIRST (`quit`), and a throw does too (`withHold`): a hold left armed
+// keeps the owner's commits stopped for as long as the connection lives.
+const quit = async (code) => {
+  await held?.release().catch((e) => note(`release failed: ${firstLine(e)}`));
+  process.exit(code);
+};
+await withHold(held, async () => {
 const minted = await becomeANewDeviceAndConfirm({ report: (s) => note(`newdevice: ${s}`) });
 const newDeviceId = minted.now?.deviceId ?? null;
 note(`the new device is ${newDeviceId ? installTag(newDeviceId) : "(none)"}`);
@@ -554,7 +568,7 @@ if (minted.refused || !newDeviceId || !minted.enrolled) {
   });
   minted.cx?.close();
   ownerCx.close();
-  process.exit(1);
+  await quit(1);
 }
 
 /**
@@ -586,11 +600,17 @@ async function awaitActive(deviceId, budgetMs) {
 
 // The new device must first be IN the group at all: nothing activates a membership that was never
 // created, and on a fresh device the group arrives through discovery.
-const settle = await watchRows(minted.cx, { timeoutMs: 300_000, log: (m) => console.log(m) });
+// HELD, THE GROUP CANNOT ARRIVE YET, so neither the settle nor the activation is awaited before the
+// peer sends: waiting here is what made MULTI-9 structurally unable to send into a pending window.
+const settle = held
+  ? { settled: false, elapsedMs: 0, skipped: "commits held: the group arrives after the release" }
+  : await watchRows(minted.cx, { timeoutMs: 300_000, log: (m) => console.log(m) });
 note(`the new device ${settle.settled ? "settled" : "did NOT settle"} in ${settle.elapsedMs}ms`);
 const who = await whoAmI(minted.cx);
 
-const activation = await awaitActive(newDeviceId, BUDGET_MINUTES * 60_000);
+const activation = held
+  ? { active: false, elapsedMs: 0, seen: [], skipped: "commits held" }
+  : await awaitActive(newDeviceId, BUDGET_MINUTES * 60_000);
 note(
   `activation ${JSON.stringify({ active: activation.active, elapsedMs: activation.elapsedMs })}`,
 );
@@ -634,7 +654,7 @@ if (row.id === "MULTI-8") {
   });
   minted.cx.close();
   ownerCx.close();
-  process.exit(missing.length === 0 ? 0 : 1);
+  await quit(missing.length === 0 ? 0 : 1);
 }
 
 // ------------------------------------------------------------------------------------------ MULTI-9
@@ -671,7 +691,7 @@ if (gate.verdict !== "unlocked") {
   peerCx.close();
   minted.cx.close();
   ownerCx.close();
-  process.exit(1);
+  await quit(1);
 }
 note(`the peer is up again and unlocked (${gate.said})`);
 await ensureChat(peerCx);
@@ -687,6 +707,14 @@ timeline.push(sentAt);
 // Whatever the new device's status was at the moment they were sent - the fact the row turns on.
 const statusWhenSent = statusOf(groupId, newDeviceId);
 note(`the new device was ${statusWhenSent ?? "(no row)"} when the peer sent`);
+// THE FIXTURE'S OWN ASSERTION: the window is a measurement. The server's status WHILE held decides
+// whether the premise was made; only then is the hold let go so the device can finish.
+const heldTotal = held ? Object.values(held.heldCounts()).reduce((a, b) => a + b, 0) : 0;
+const fixtureWindow = held ? windowVerdict({ status: statusWhenSent, heldTotal }) : null;
+if (held) {
+  note(`fixture window: ${JSON.stringify(fixtureWindow)}`);
+  await held.release();
+}
 
 // Now let it finish. The messages must be there afterwards, whichever order the two happened in.
 const activationAfter = activation.active
@@ -748,8 +776,12 @@ const reports = {
  * itself is vacuous.
  */
 const onlyTheWindowIsMissing = missing.length === 1 && missing[0].startsWith("thereWasAWindowToTest");
-const verdict = missing.length === 0 ? "PASS" : onlyTheWindowIsMissing ? "VACUOUS" : "FAIL";
+// A HOLD THAT MADE NO WINDOW IS NEVER A PASS: the fixture was asked for and its premise was not made, so
+// the row is INVALID with the fixture's own reason, whatever the five messages did.
+const holdMadeNoWindow = held !== null && fixtureWindow?.opened === false;
+const verdict = holdMadeNoWindow ? "INVALID" : missing.length === 0 ? "PASS" : onlyTheWindowIsMissing ? "VACUOUS" : "FAIL";
 record(row.id, verdict, {
+  ...(holdMadeNoWindow ? { unobservable: fixtureWindow.reason } : {}),
   ...(onlyTheWindowIsMissing
     ? {
         why:
@@ -758,6 +790,8 @@ record(row.id, verdict, {
       }
     : {}),
   what: row.what,
+  fixture: held ? "held-commits" : "none",
+  fixtureWindow,
   group: groupId.slice(0, 8),
   marker,
   sent: HOW_MANY,
@@ -774,4 +808,5 @@ record(row.id, verdict, {
 minted.cx.close();
 peerCx.close();
 ownerCx.close();
-process.exit(missing.length === 0 ? 0 : 1);
+await quit(missing.length === 0 && !holdMadeNoWindow ? 0 : 1);
+});

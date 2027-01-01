@@ -2,6 +2,7 @@ import type { GraineSignatureEngine } from '$lib/crypto/graineV2';
 import type { HistorySealEngine } from '$lib/crypto/historySeal';
 import { DeliveryRefusal } from '$lib/mls-client/mlsDeliveryHttp';
 import { reportMlsSessionLost } from '$lib/mls-client/mlsSessionLoss';
+import { detachPresencePush } from '$lib/stores/presenceSink';
 import {
   clearEnrolmentMark,
   isEnrolmentPending,
@@ -74,6 +75,7 @@ import {
   whyWelcomeUndeliverable,
   type RefusedAdmit,
   type RevocationVerdict,
+  type RevokedLeavesListingWire,
   DeviceLimitReachedError,
   type WelcomeAddressability,
   ADD_LOCK_WAIT_BOUND_MS,
@@ -101,10 +103,12 @@ import {
   sendRatchetKey,
   stagePersisted,
 } from '$lib/mls-client/sendRatchetLedger';
+import { decodeAckOwed, resetAckOwedWarning, stageAckOwed } from '$lib/mls-client/ackOwedLedger';
 import {
   closeStateLedgers,
   hydrateStateLedgers,
   restageStateLedgers,
+  readStateLedger,
   restageWholeStateLedgerView,
   stateLedgersHydrated,
   STATE_LEDGER,
@@ -213,7 +217,11 @@ import {
   type UnackedReason,
 } from '$lib/mls-client/messagePipeline/unackedFrames';
 import { getToken, SessionEndedByDeviceRevocationError } from '$lib/stores/auth';
-import { mintSocketTicketFor, type SocketTicket } from '$lib/mls-client/socketTicket';
+import {
+  mintSocketTicketFor,
+  SocketTicketMintError,
+  type SocketTicket,
+} from '$lib/mls-client/socketTicket';
 import { productionDeliveryApi } from '$lib/mls-client/productionDeliveryApi';
 import {
   GatewayOpenAbandonedError,
@@ -1713,6 +1721,7 @@ export abstract class BaseMlsService implements IMlsService {
       console.log('[WS] pause landed on a socket open still in flight - that open is abandoned');
       abandon('paused');
     }
+    detachPresencePush('the gateway socket was paused');
     this.pausePlatformSocket();
   }
 
@@ -1757,14 +1766,15 @@ export abstract class BaseMlsService implements IMlsService {
   ): Promise<void> {
     const deviceId = this.deviceId;
     // A ticket is bound to the device it was minted for: one that no longer fits (a rotation landed
-    // since) is dropped and the open uses the token, said once.
+    // since) opens NO socket (the token is never a substitute); the typed failure sends the caller's
+    // reconnect path back to a fresh mint under the new id.
     let usableTicket: string | undefined;
     if (ticket && ticket.deviceId === deviceId) {
       usableTicket = ticket.ticket;
     } else if (ticket) {
-      console.warn(
-        '[WS] socket ticket was minted for another device - opening with the query token'
-      );
+      // ONE LINE PER EVENT: this typed failure is accused by whoever receives it (the connect path's
+      // `Gateway connection failed`, the reopen's `FAILED - reported as a lost socket`).
+      return Promise.reject(new SocketTicketMintError('stale-device', 'WS'));
     }
     this.socketDeviceId = deviceId;
     const cleanups: Array<() => void> = [];
@@ -2222,7 +2232,12 @@ export abstract class BaseMlsService implements IMlsService {
   }
 
   onDisconnect(callback: () => void): void {
-    this.disconnectCallback = callback;
+    // A SOCKET THAT WENT TAKES THE PRESENCE PUSH WITH IT: presence polls again at once, rather than
+    // trusting edges of a socket that can no longer deliver them.
+    this.disconnectCallback = () => {
+      detachPresencePush('the gateway socket went');
+      callback();
+    };
   }
 
   onWelcomeRequest(
@@ -2506,6 +2521,20 @@ export abstract class BaseMlsService implements IMlsService {
   private durableApplied = 0;
 
   /**
+   * THE ACK-OWED LEDGER'S TWO HALVES ({@link encodeAckOwed}). This session's: the queue ids of frames
+   * this document APPLIED and has not seen acknowledged, with the {@link inboundApplied} count each
+   * was applied at - the next checkpoint writes them into the state it exports, so a tab closed
+   * between that write and the ack loses nothing. And the opened state's: the ids the state
+   * on disk said were owed when it loaded, kept until the first pull's flush acknowledged them.
+   */
+  // NOT CLEARED ON A TAURI RESUME RELOAD (`reload_into` installs a file): that install is guarded
+  // against rewinding this device (`reload_is_monotonic`, `has_unsaved_ratchet_advance`), so the file
+  // holds every frame these ids stand for, and the next checkpoint re-stages them from memory. A
+  // reload that cannot be proven monotonic is refused and installs nothing.
+  private readonly appliedAwaitingAck = new Map<string, number>();
+  private ackOwedFromState = new Set<string>();
+
+  /**
    * Of a drain's ids, the ones that may be acknowledged now - waiting, where one needs it, for the
    * drain's own checkpoint ({@link DrainAckHold}). The rest are withheld: left on the server, noted
    * unacknowledged, and said in ONE line.
@@ -2653,7 +2682,14 @@ export abstract class BaseMlsService implements IMlsService {
         if (ids.length === 0) return;
       }
       try {
-        await this.delivery.ackMessages(ids);
+        const stillOwed = new Set((await this.delivery.ackMessages(ids)) ?? []);
+        // THE LEDGER FORGETS AN ID ONLY ONCE THE SERVER HAS IT: an ack that gave up (persisted for
+        // a retry a tab close would forget) leaves the id in the next checkpoint's ack-owed ledger.
+        for (const id of ids) {
+          if (stillOwed.has(id)) continue;
+          this.appliedAwaitingAck.delete(id);
+          this.ackOwedFromState.delete(id);
+        }
         // One success covers every id a failed attempt had persisted, because the retry merged them
         // into this payload - so the whole set goes, not just the ids named here.
         this.unacknowledged.clear();
@@ -4502,6 +4538,7 @@ export abstract class BaseMlsService implements IMlsService {
           if (acked) {
             ackIds.push(msg.queuedMessageId!);
             ackApplied.set(msg.queuedMessageId!, this.inboundApplied);
+            this.appliedAwaitingAck.set(msg.queuedMessageId!, this.inboundApplied);
             if (msg.isCommit || msg.isWelcome) ackStructural.add(msg.queuedMessageId!);
           } else if (flags.hasQueuedId && cbResult === false) {
             // The handler already recorded WHY, against the group, in `unackedFrames`. Nothing to
@@ -4907,7 +4944,15 @@ export abstract class BaseMlsService implements IMlsService {
       // and so was the drain's ack when `refetchFramesLeftBehind` called straight back in here.
       // Awaiting it is an ORDERING, not a timeout - it resolves the moment the acks land, or once
       // their retries are exhausted, and in that second case the rows really are still owed.
-      const flush = this.announceAck([]);
+      // THE IDS THE OPENED STATE SAYS ITS LAST CHECKPOINT COVERED ride this flush: a tab closed
+      // between that checkpoint and its ack would otherwise have every one of them listed again.
+      const owedByState = [...this.ackOwedFromState];
+      if (owedByState.length > 0) {
+        console.log(
+          `[ACK] ${owedByState.length} id(s) owed by the opened state are acknowledged before this pull lists`
+        );
+      }
+      const flush = this.announceAck(owedByState);
       // WHAT THIS PULL IS ORDERED AFTER, read in the tick the flush was numbered: every ack up to
       // this serial settles before the request leaves, and none issued later is waited for. Read
       // only for a row the SOCKET took in (`PULL_CROSSED_A_LIVE_ACK`); a lower bound for a later
@@ -5852,7 +5897,7 @@ export abstract class BaseMlsService implements IMlsService {
    */
   private reportRevokedByOwner(e: DeviceRevokedByOwnerError): void {
     console.error(
-      `[MLS] device ${sanitizeForLog(e.deviceId)} was REVOKED BY ITS OWNER (${e.reasonStated ? 'stated by the server' : 'cause not stated - read as the owner'}) - NOT re-enrolling; ${this.deviceRevokedCallback ? 'handing it to the revocation handler (sign out and wipe)' : 'no revocation handler is wired yet, so the login revocation gate is what wipes it'}`
+      `[MLS] device ${sanitizeForLog(e.deviceId)} was REVOKED BY ITS OWNER - NOT re-enrolling; ${this.deviceRevokedCallback ? 'handing it to the revocation handler (sign out and wipe)' : 'no revocation handler is wired yet, so the login revocation gate is what wipes it'}`
     );
     this.deviceRevokedCallback?.();
   }
@@ -6129,7 +6174,10 @@ export abstract class BaseMlsService implements IMlsService {
     // describe frames this account has read: carried into it, as `localStorage` carried them across
     // a rotation before they moved into the state. Not the send counts - they describe the ratchets
     // of the device being abandoned (reset below). A rotation inside the load has no view yet.
-    restageWholeStateLedgerView(this.userId, [STATE_LEDGER.sendPersisted]);
+    // The ack-owed ids are the abandoned device's queue: another device id never receives them.
+    restageWholeStateLedgerView(this.userId, [STATE_LEDGER.sendPersisted, STATE_LEDGER.ackOwed]);
+    this.appliedAwaitingAck.clear();
+    this.ackOwedFromState.clear();
     try {
       // ENDS THE DOCUMENT ON REFUSAL, inside the transaction that refuses it: a flight of this
       // document already past its start check must find the latch set at its own put.
@@ -6553,13 +6601,13 @@ export abstract class BaseMlsService implements IMlsService {
       }
     }
     if (legacy === 0) return;
+    // THE KEY IS WHATEVER BOOT PASSED, INCLUDING '' IN BIOMETRIC MODE (the native layer resolves it
+    // from the keystore): an empty string is not "no key", so there is no guard on it. Precedent: the
+    // NoMatchingKeyPackage republish (setupMessageHandler.ts, `republishKeyMaterial(deps.deviceKey())`)
+    // already runs with '' on every biometric phone, and the native mint seals under its session
+    // key, never the argument. A guard here
+    // made the remint never run on Android and iOS (owner's 1.12.4 logs: 21 warnings in six days).
     const deviceKey = this.currentDeviceKeyB64;
-    if (!deviceKey) {
-      console.warn(
-        `[MLS] remint: ${legacy}/${published.length} published prekey(s) predate the conversation-kind type but no device key is held yet; retried next connection`
-      );
-      return;
-    }
     console.log(
       `[MLS] remint: ${legacy}/${published.length} published prekey(s) predate the conversation-kind type - purging and minting a fresh pool`
     );
@@ -6953,8 +7001,12 @@ export abstract class BaseMlsService implements IMlsService {
     }
   }
 
-  async setGroupImage(groupId: string, mediaId: string | null): Promise<void> {
-    return this.delivery.setGroupImage(groupId, mediaId);
+  async setGroupImage(
+    groupId: string,
+    mediaId: string | null,
+    options?: { sealed?: boolean; frame?: string }
+  ): Promise<void> {
+    return this.delivery.setGroupImage(groupId, mediaId, options);
   }
 
   async deleteGroupOnServer(
@@ -7000,10 +7052,6 @@ export abstract class BaseMlsService implements IMlsService {
     return this.delivery.getGroupExclusions(groupId, forUserId);
   }
 
-  async getAddressedAnswersSupported(groupId: string, forUserId?: string): Promise<boolean> {
-    return this.delivery.getAddressedAnswersSupported(groupId, forUserId);
-  }
-
   async primeGroupRows(groupIds: string[]): Promise<void> {
     await this.delivery.primeGroupRows(groupIds);
   }
@@ -7016,8 +7064,12 @@ export abstract class BaseMlsService implements IMlsService {
     return this.delivery.fetchGroupRosters(groupIds);
   }
 
-  async getRevokedLeaves(groupId: string, identities: string[]): Promise<string[]> {
-    return this.delivery.fetchRevokedLeaves(groupId, identities);
+  async getRevokedLeaves(
+    groupId: string,
+    identities: string[],
+    prefetched?: RevokedLeavesListingWire
+  ): Promise<string[]> {
+    return this.delivery.fetchRevokedLeaves(groupId, identities, prefetched);
   }
 
   async getUserGroups(userId: string): Promise<UserGroupRow[]> {
@@ -7241,6 +7293,17 @@ export abstract class BaseMlsService implements IMlsService {
     forgetSeenCipherCaches(this.userId);
     hydrateStateLedgers(this.userId, await this.readStateLedgers());
     await adoptLegacyLedgers(this.userId);
+    // THE ROWS THIS STATE ALREADY HOLDS, whose ack the last session may not have finished.
+    this.appliedAwaitingAck.clear();
+    resetAckOwedWarning();
+    this.ackOwedFromState = new Set(
+      decodeAckOwed(readStateLedger(this.userId, STATE_LEDGER.ackOwed), (m) => console.warn(m))
+    );
+    if (this.ackOwedFromState.size > 0) {
+      console.log(
+        `[ACK] the opened state owes ${this.ackOwedFromState.size} acknowledgement(s) its last checkpoint covered - the first pull sends them before it lists`
+      );
+    }
   }
 
   /**
@@ -7663,6 +7726,10 @@ export abstract class BaseMlsService implements IMlsService {
     for (const key of this.sendRatchetsNotDurable()) delete emitted[key];
     stagePersisted(this.userId, emitted);
     stagePendingHistoryMarks(this.userId);
+    // The ids this checkpoint COVERS and no ack has settled travel in the same write
+    // ({@link stageAckOwed}): every id in the map was applied before now, and the rows-before-ratchet
+    // holds of {@link checkpointBody} stored their rows before the export.
+    stageAckOwed(this.userId, [...this.ackOwedFromState, ...this.appliedAwaitingAck.keys()]);
     return takeStagedStateLedgers(this.userId);
   }
 
@@ -10936,7 +11003,7 @@ export abstract class BaseMlsService implements IMlsService {
       // decrypt kept the plaintext before the check refused it; it is handed to nobody, so it is
       // forgotten - through the one forget, so the frames waiting on its room are fetched again.
       if (e instanceof SenderMismatchError) {
-        noteFrameConsumed(this.userId, groupId, ciphertext);
+        noteFrameConsumed(this.userId, groupId, ciphertext, 'a key-group frame');
         noteInboundMlsFrame(false);
         if (keepFingerprint !== undefined) {
           this.forgetKeptDistributionFrame(groupId, keepFingerprint);
@@ -10953,7 +11020,7 @@ export abstract class BaseMlsService implements IMlsService {
     // rather than a known fix - and the direction it can be wrong in is the safe one: a recorded
     // consumption can only ever prevent a false claim of loss about bytes this device really did
     // read. Not recording is what cost TAB-3b its accusations. See {@link noteFrameConsumed}.
-    noteFrameConsumed(this.userId, groupId, ciphertext);
+    noteFrameConsumed(this.userId, groupId, ciphertext, 'a key-group frame');
     return plaintext;
   }
 
@@ -12440,7 +12507,7 @@ export abstract class BaseMlsService implements IMlsService {
   async sendMessage(
     groupId: string,
     messageBytes: Uint8Array,
-    _messageId?: string,
+    messageId?: string,
     frameDelivery: FrameDelivery = DELIVERY.visible
   ): Promise<SentFrame> {
     // A FOLLOWER TAB NEVER EMITS (`refusesCommitsHere`, the fact that refuses its commits and its
@@ -12483,7 +12550,7 @@ export abstract class BaseMlsService implements IMlsService {
     const emit = () =>
       runAsEpochSend(
         groupId,
-        () => this.emitFrame(groupId, messageBytes, frameDelivery),
+        () => this.emitFrame(groupId, messageBytes, frameDelivery, messageId),
         this.catchUpPassage
       );
     let sent: SentFrame;
@@ -12560,7 +12627,8 @@ export abstract class BaseMlsService implements IMlsService {
   private async emitFrame(
     groupId: string,
     messageBytes: Uint8Array,
-    frameDelivery: FrameDelivery
+    frameDelivery: FrameDelivery,
+    messageId?: string
   ): Promise<SentFrame> {
     // THE WINDOW THE CATCH-UP GATE COUNTS ends here: it began as this frame passed the gate and
     // registered (`catchUpPassage`), and it closes at the counted advance. Only the burn and the
@@ -12603,7 +12671,12 @@ export abstract class BaseMlsService implements IMlsService {
     // on the phone - to buy a guarantee that is already held, so the trade is refused.
     scheduleOutboundMlsPersist();
     const proto = toBase64(encryptedBytes);
-    const receivedAt = await this.delivery.postApplicationMessage(groupId, proto, frameDelivery);
+    const receivedAt = await this.delivery.postApplicationMessage(
+      groupId,
+      proto,
+      frameDelivery,
+      messageId
+    );
     return { sealed: encryptedBytes, authorProof, receivedAt };
   }
   abstract processIncomingMessage(

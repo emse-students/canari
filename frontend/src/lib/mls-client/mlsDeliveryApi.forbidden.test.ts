@@ -10,7 +10,7 @@ import {
   SendServerError,
   SendUnavailableError,
   parseRetryAfterMs,
-  WithheldUnsupportedError,
+  MalformedExclusionsError,
 } from './mlsDeliveryApi';
 import { classifyOutgoingSendError } from './mlsSendError';
 import { refusalStatus } from '$lib/utils/apiRefusal';
@@ -273,11 +273,10 @@ describe('the membership reads on a 409 awaiting_admission', () => {
 });
 
 /**
- * A SERVER THAT PREDATES `withheld` (2026-10-22) answers the route without it, for as long as a
- * store build runs ahead of production. That must fail the withheld read alone, typed - the union
- * every history answer and every received bundle depend on keeps working.
+ * AN ANSWER WITH NO `withheld` is malformed (every server of a supported estate sends it). It must
+ * fail the withheld read alone, typed - the exclusions read of the same request keeps working.
  */
-describe('the windows read against a server that predates `withheld`', () => {
+describe('the windows read against an answer with no `withheld`', () => {
   const old = () =>
     new MlsDeliveryApi({
       environment: testServiceEnvironment(),
@@ -298,12 +297,12 @@ describe('the windows read against a server that predates `withheld`', () => {
     );
   });
 
-  it('refuses the withheld read with its own type, never as a malformed answer', async () => {
+  it('refuses the withheld read as a malformed answer, never as an empty set', async () => {
     const failure = await old()
       .getGroupWithheld('g1', 'carol')
       .catch((e: unknown) => e);
 
-    expect(failure).toBeInstanceOf(WithheldUnsupportedError);
+    expect(failure).toBeInstanceOf(MalformedExclusionsError);
   });
 
   it('asks `for` the one person, and shares the request with the exclusions asked for them', async () => {

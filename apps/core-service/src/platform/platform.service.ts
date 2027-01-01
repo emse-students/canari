@@ -175,6 +175,7 @@ export class PlatformService implements OnModuleInit {
     const configured = {
       chatReelDays: row.retentionChatReelDays,
       idleFileDays: row.retentionIdleFileDays,
+      mediaTombstoneDays: row.retentionMediaTombstoneDays,
     };
     const media = await readMediaRetentionHeld();
     const state = retentionAppliedState(configured, media);
@@ -197,7 +198,7 @@ export class PlatformService implements OnModuleInit {
     const detail =
       media.kind === 'held'
         ? media.held
-          ? `media holds ${media.held.chatReelDays} / ${media.held.idleFileDays}`
+          ? `media holds ${media.held.chatReelDays} / ${media.held.idleFileDays} / ${media.held.mediaTombstoneDays}`
           : 'media holds nothing yet'
         : media.kind === 'refused'
           ? `media answered ${media.status} (${media.reason})`
@@ -206,7 +207,7 @@ export class PlatformService implements OnModuleInit {
     if (key === this.lastRetentionApplied) return;
     const previous = this.lastRetentionApplied;
     this.lastRetentionApplied = key;
-    const line = `[RETENTION] retention applied to files: ${state} - configured chat reels ${configured.chatReelDays} / idle files ${configured.idleFileDays} days, ${detail}`;
+    const line = `[RETENTION] retention applied to files: ${state} - configured chat reels ${configured.chatReelDays} / idle files ${configured.idleFileDays} / media tombstones ${configured.mediaTombstoneDays} days, ${detail}`;
     if (state === 'applied') {
       if (previous !== null) this.logger.log(line);
       return;
@@ -558,5 +559,10 @@ function toPublic(row: PlatformConfig): PlatformConfigPublic {
     retentionChannelMessageDays: row.retentionChannelMessageDays,
     retentionChannelTombstoneDays: row.retentionChannelTombstoneDays,
     retentionNotificationDays: row.retentionNotificationDays,
+    retentionOpeningReminderDays: row.retentionOpeningReminderDays,
+    retentionHandledReportDays: row.retentionHandledReportDays,
+    retentionLiveCutDays: row.retentionLiveCutDays,
+    retentionBookingDays: row.retentionBookingDays,
+    retentionMediaTombstoneDays: row.retentionMediaTombstoneDays,
   };
 }

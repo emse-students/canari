@@ -17,6 +17,7 @@ const COMMANDS: &[&str] = &[
     "clear_share_targets",
     "clear_conversation_shortcuts",
     "publish_group_pictures",
+    "cache_group_picture",
 ];
 
 fn main() {

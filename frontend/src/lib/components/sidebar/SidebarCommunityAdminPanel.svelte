@@ -15,6 +15,7 @@
     Link2,
     RotateCcwClock,
     QrCode,
+    Pencil,
   } from '@lucide/svelte';
   import QrCodeModal from '../shared/QrCodeModal.svelte';
   import { showConfirm } from '$lib/stores/confirm.svelte';
@@ -27,6 +28,7 @@
   import Avatar from '../shared/Avatar.svelte';
   import UserName from '../shared/UserName.svelte';
   import CommunityRoleNames from './CommunityRoleNames.svelte';
+  import CommunityRenameModal from './CommunityRenameModal.svelte';
   import PermissionGrid, {
     type PermissionGridRole,
     type PermissionGridOverride,
@@ -88,6 +90,8 @@
     onClose: () => void;
     /** Callback to update the avatar image of the selected workspace. */
     onUpdateWorkspaceImage?: (workspaceDbId: string, mediaId: string) => void;
+    /** Renames the selected workspace; rejects with the API error so the form can say why. */
+    onRenameWorkspace?: (workspaceDbId: string, name: string) => Promise<void>;
     /** Callback fired when the current user leaves the selected workspace. */
     onLeaveWorkspace?: (workspaceDbId: string) => void;
     /** Callback fired when an admin deletes the selected workspace for every member. */
@@ -105,10 +109,14 @@
     selectedWorkspaceId,
     onClose,
     onUpdateWorkspaceImage,
+    onRenameWorkspace,
     onLeaveWorkspace,
     onDeleteWorkspace,
     onInviteCommunityMember,
   }: Props = $props();
+
+  /** The rename form (administrators): a full-screen page on a phone. */
+  let renameOpen = $state(false);
 
   let activeTab = $state<'overview' | 'roles' | 'members'>('overview');
 
@@ -844,8 +852,14 @@
                 id="server-name"
                 class="w-full"
                 value={selectedWorkspace ? selectedWorkspace.name : ''}
-                readonly={!canManage}
+                readonly
               />
+              {#if canManage && onRenameWorkspace}
+                <Button variant="ghost" onclick={() => (renameOpen = true)}>
+                  <Pencil size={14} />
+                  {m.chat_community_rename_button()}
+                </Button>
+              {/if}
             </div>
           </div>
 
@@ -1166,3 +1180,13 @@
     </div>
   </div>
 </SidePanel>
+
+{#if onRenameWorkspace && selectedWorkspace?.workspaceDbId}
+  {@const renameWorkspaceDbId = selectedWorkspace.workspaceDbId}
+  <CommunityRenameModal
+    open={renameOpen && canManage}
+    currentName={selectedWorkspace.name}
+    onSave={(name) => onRenameWorkspace(renameWorkspaceDbId, name)}
+    onClose={() => (renameOpen = false)}
+  />
+{/if}

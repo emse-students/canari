@@ -177,7 +177,9 @@ const MODERATOR = 'm'.repeat(64);
 
 describe('LivesController', () => {
   const ingest = jest.fn().mockResolvedValue({ index: 0 });
-  const manifest = jest.fn().mockResolvedValue({ liveId: 'm' });
+  /** The live's two chat counters as the manifest's row reads them, handed on to the chat read. */
+  const TAIL = { chatSeq: 7, reactionSeq: 3 };
+  const manifest = jest.fn().mockResolvedValue({ liveId: 'm', tail: TAIL });
   const read = jest.fn().mockResolvedValue({ messages: [] });
   const readArrivals = jest.fn().mockResolvedValue(null);
   const blockedFor = jest.fn().mockResolvedValue(new Set<string>());
@@ -284,19 +286,19 @@ describe('LivesController', () => {
       'b'.repeat(64),
       LIVE,
       { messagesAfter: undefined, reactionsAfter: undefined, arrivalsAfter: undefined },
-      { withheld: undefined, blocked: expect.any(Set) }
+      { withheld: undefined, blocked: expect.any(Function), tail: TAIL }
     );
     await controller.manifest(LIVE, 'b'.repeat(64), '3', '1', '41', '0');
     expect(read).toHaveBeenLastCalledWith(
       'b'.repeat(64),
       LIVE,
       { messagesAfter: 41, reactionsAfter: 0, arrivalsAfter: undefined },
-      { withheld: undefined, blocked: expect.any(Set) }
+      { withheld: undefined, blocked: expect.any(Function), tail: TAIL }
     );
   });
 
   it("hands the watch statement's chatWithheld to the chat read, and never serves it as a manifest field", async () => {
-    manifest.mockResolvedValueOnce({ liveId: 'm', chatWithheld: true });
+    manifest.mockResolvedValueOnce({ liveId: 'm', chatWithheld: true, tail: TAIL });
     await expect(controller.manifest(LIVE, 'b'.repeat(64), undefined, '1')).resolves.toEqual({
       liveId: 'm',
       chat: { messages: [] },
@@ -305,10 +307,23 @@ describe('LivesController', () => {
       'b'.repeat(64),
       LIVE,
       { messagesAfter: undefined, reactionsAfter: undefined, arrivalsAfter: undefined },
-      { withheld: true, blocked: expect.any(Set) }
+      { withheld: true, blocked: expect.any(Function), tail: TAIL }
     );
-    manifest.mockResolvedValueOnce({ liveId: 'm', chatWithheld: true });
+    manifest.mockResolvedValueOnce({ liveId: 'm', chatWithheld: true, tail: TAIL });
     await expect(controller.manifest(LIVE, 'b'.repeat(64))).resolves.toEqual({ liveId: 'm' });
+  });
+
+  it('reads the block list ONCE per poll and only when a reader asks for it (the idle poll reads none)', async () => {
+    await controller.manifest(LIVE, 'b'.repeat(64), undefined, '1');
+    // The chat read of this fake never asks, and neither does the arrivals read: no block list read.
+    expect(blockedFor).not.toHaveBeenCalled();
+    read.mockImplementationOnce(async (_v, _l, _c, opts) => {
+      await opts.blocked();
+      await opts.blocked();
+      return { messages: [] };
+    });
+    await controller.manifest(LIVE, 'b'.repeat(64), undefined, '1');
+    expect(blockedFor).toHaveBeenCalledTimes(1);
   });
 
   it('adds the arrival fields to the chat block, and NEVER to a withheld reader (owner, 2026-11-07)', async () => {
@@ -317,10 +332,10 @@ describe('LivesController', () => {
     await expect(
       controller.manifest(LIVE, 'b'.repeat(64), undefined, '1', '1', '1', '6')
     ).resolves.toEqual({ liveId: 'm', chat: { messages: [], ...block } });
-    expect(readArrivals).toHaveBeenLastCalledWith('b'.repeat(64), LIVE, 6, expect.any(Set));
+    expect(readArrivals).toHaveBeenLastCalledWith('b'.repeat(64), LIVE, 6, expect.any(Function));
     // A reader the chat is withheld from: the arrivals are not even read.
     readArrivals.mockClear();
-    manifest.mockResolvedValueOnce({ liveId: 'm', chatWithheld: true });
+    manifest.mockResolvedValueOnce({ liveId: 'm', chatWithheld: true, tail: TAIL });
     await expect(controller.manifest(LIVE, 'b'.repeat(64), undefined, '1')).resolves.toEqual({
       liveId: 'm',
       chat: { messages: [] },

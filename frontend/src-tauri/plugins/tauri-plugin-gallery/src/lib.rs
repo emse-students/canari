@@ -77,7 +77,8 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
             commands::publish_share_targets,
             commands::clear_share_targets,
             commands::clear_conversation_shortcuts,
-            commands::publish_group_pictures
+            commands::publish_group_pictures,
+            commands::cache_group_picture
         ])
         .setup(|_app, _api| {
             commands::sweep_staged(_app);

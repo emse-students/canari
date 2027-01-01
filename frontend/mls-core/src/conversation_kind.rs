@@ -433,6 +433,11 @@ impl crate::MlsManager {
             self.mark_state_dirty();
         }
         self.mismatch_said.borrow_mut().remove(group_id);
+        // The explicit end of a conversation also ends what this device knew of when it joined it.
+        if self.joined_epochs.remove(group_id).is_some() {
+            self.mark_state_dirty();
+        }
+        self.predates_join_said.borrow_mut().remove(group_id);
     }
 
     /// What the signed group context of `group_id` says the conversation is. Read from the context

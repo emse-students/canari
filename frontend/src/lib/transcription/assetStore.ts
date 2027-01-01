@@ -1,4 +1,10 @@
-import { assetOfPath, assetUrl, TRANSCRIPTION_ASSETS, type TranscriptionAsset } from './assets';
+import {
+  assetOfPath,
+  assetsForLanguage,
+  assetUrl,
+  TRANSCRIPTION_ASSETS,
+  type TranscriptionAsset,
+} from './assets';
 import { sha256Hex as sha256HexOfBytes } from '$lib/vss/hash';
 
 /** The Cache Storage bucket of the kit. The version is in the file URLs, not here: one bucket, one `removeKit`. */
@@ -43,8 +49,23 @@ export interface KitEnvironment {
   /** Free bytes the origin may still store, or `null` when the engine will not say. */
   freeBytes: () => Promise<number | null>;
   origin: string;
-  /** The files the kit is made of: the manifest, unless a test brings a small one. */
+  /** Every file the kit is made of: the manifest, unless a test brings a small one. Purge and reads use ALL of it. */
   assets: readonly TranscriptionAsset[];
+  /**
+   * The language a run is for. Set, only the files that language needs are required and fetched
+   * ({@link assetsForLanguage}); unset, the whole kit is.
+   */
+  language?: string;
+}
+
+/** The files this environment requires: all of them, or those of its language. */
+function neededOf(env: KitEnvironment): readonly TranscriptionAsset[] {
+  return env.language ? assetsForLanguage(env.assets, env.language) : env.assets;
+}
+
+/** The environment of the page, scoped to the files `language` needs. */
+export function kitEnvironmentFor(language: string): KitEnvironment {
+  return { ...defaultEnvironment(), language };
 }
 
 /** SHA-256 of `bytes`, lowercase hex, or the typed `unsupported` fault where SubtleCrypto is absent. */
@@ -115,11 +136,13 @@ async function purgeStale(cache: Cache, env: KitEnvironment): Promise<void> {
 
 /** What is stored and what is not. Reads only the cache: no request, no byte counted. */
 export interface KitStatus {
-  /** Every manifest file is stored. */
+  /** Every file the language needs is stored. */
   ready: boolean;
   missing: TranscriptionAsset[];
   /** Bytes still to fetch. */
   missingBytes: number;
+  /** Bytes of the kit stored on this device, whichever language they serve: what a removal frees. */
+  storedBytes: number;
 }
 
 /**
@@ -129,14 +152,22 @@ export interface KitStatus {
 export async function kitStatus(env: KitEnvironment = defaultEnvironment()): Promise<KitStatus> {
   console.debug('[transcription] kit status asked');
   const cache = await env.openCache();
+  // An older kit version (the 266 MB whisper one) is dropped as soon as the status is asked, so a
+  // user who never transcribes again does not keep it: the status is read whenever a note is drawn.
+  await purgeStale(cache, env);
+  const needed = new Set(neededOf(env).map((file) => file.path));
   const missing: TranscriptionAsset[] = [];
+  let storedBytes = 0;
   for (const file of env.assets) {
-    if (!(await cache.match(cacheKey(env, file.path)))) missing.push(file);
+    if (await cache.match(cacheKey(env, file.path))) storedBytes += file.bytes;
+    else if (needed.has(file.path)) missing.push(file);
   }
+  console.debug('[transcription] kit status', { language: env.language, missing: missing.length });
   return {
     ready: missing.length === 0,
     missing,
     missingBytes: missing.reduce((sum, file) => sum + file.bytes, 0),
+    storedBytes,
   };
 }
 
@@ -213,7 +244,7 @@ export async function downloadKit(
   console.debug('[transcription] kit download requested');
   const cache = await env.openCache();
   const status = await kitStatus(env);
-  const totalBytes = env.assets.reduce((sum, file) => sum + file.bytes, 0);
+  const totalBytes = neededOf(env).reduce((sum, file) => sum + file.bytes, 0);
   if (status.ready) {
     console.debug('[transcription] kit already stored, nothing to fetch');
     onProgress?.({ loadedBytes: totalBytes, totalBytes: totalBytes });

@@ -31,6 +31,7 @@ import {
   eventDeletedContent,
   eventPendingContent,
   eventPendingCoorganiserContent,
+  eventPendingSpacesContent,
   eventCoorganiserAcceptedContent,
   adminAlumniDuplicateContent,
   alumniMergeDoneContent,
@@ -622,6 +623,8 @@ export class PostNotificationsService {
         return eventDeletedContent(actorName, text);
       case 'event_pending':
         return eventPendingContent(actorName, text);
+      case 'event_pending_spaces':
+        return eventPendingSpacesContent(actorName, text);
       case 'event_pending_coorganiser':
         return eventPendingCoorganiserContent(actorName, text);
       case 'event_coorganiser_accepted':

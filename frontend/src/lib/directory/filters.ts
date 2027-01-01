@@ -9,6 +9,7 @@
  * certain to refuse is never made to learn that (docs/wiki/profiles-and-access.md, D18).
  */
 import type { Campus, Post } from '$lib/profile/miconnectProfile';
+import { lastPromoYear } from '$lib/pricing/criteriaOptions';
 
 /** What the reader typed and picked. Empty strings mean "no criterion". */
 export interface DirectoryFilters {
@@ -92,4 +93,16 @@ export function activeFilterCount(filters: DirectoryFilters): number {
     filters.campus !== '',
     filters.post !== '',
   ].filter(Boolean).length;
+}
+
+/** The oldest promo the directory menu offers. */
+export const DIRECTORY_FIRST_PROMO_YEAR = 1980;
+
+/**
+ * The directory's promo menu, newest first: from `lastPromoYear` (a promo is an ENTRY year, so none
+ * lies ahead of the current one) down to 1980.
+ */
+export function directoryPromoYears(now: Date = new Date()): number[] {
+  const last = lastPromoYear(now);
+  return Array.from({ length: last - DIRECTORY_FIRST_PROMO_YEAR + 1 }, (_, i) => last - i);
 }

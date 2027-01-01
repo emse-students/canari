@@ -65,7 +65,7 @@ statement names the group. Every device draws the label from the current members
 
 - **Who**: user ids of the ratchet tree (`getGroupMemberIdentities`), never the server roster. `groupTreeMembers.ts` keeps
   them reactive and re-reads after every inbound commit, Welcome and own commit (`BaseMlsService.mergeAccepted`), only for a
-  group a label was drawn for; the newest read wins; a group this device does not hold keeps the generic word. The first read
+  group a label was drawn for; the newest read wins; a group this device does not hold keeps the generic word until it does (`askedWhileUnheld` re-queues the read; `writeRowForHeldGroup` notes the tree change). The first read
   is queued by `ensureGroupTreeMembers` (a microtask later), because Svelte refuses a `SvelteMap.delete` in a derivation.
 - **Names**: first names (`getUserFirstNameSync`); a group nickname replaces one.
 - **Order**: one fixed collation, not an engine's ICU table: NFD with combining marks removed, lower-cased

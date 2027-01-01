@@ -4,7 +4,8 @@
 > a "live is full" screen as a product feature; the technique follows the wish, not the other way
 > round. This page is the decision-grade design for that: what really bounds the audience today,
 > with the arithmetic, the five ways to remove the visible cap, and the staged path with the
-> measurement each stage owes. **Nothing here is built and no switch moves.**
+> measurement each stage owes. **Built since: F1, F2 and F3 ([section 4](#4-the-follow-ups-this-design-writes-and-does-not-build)),
+> and the swarm that measures them ([`tools/live-swarm`](../../../../tools/live-swarm/README.md)); no switch moves.**
 
 **How this page relates to the others.** [live](live.md#uncapped-audience---the-plan-2026-10-20)
 holds the 2026-10-20 plan (an edge cache in front of segments, the manifest split, the abuse limits);
@@ -376,15 +377,14 @@ iPhone 12 cannot decode it.
 | # | What | Where | Why not here |
 | --- | --- | --- | --- |
 | F1 | **BUILT 2026-12-17.** One seat sorted set PER LIVE (`{live:seats}:live:<liveId>`): the count is `ZCARD` (take) or `ZCOUNT` over the lease (reads), the end is `DEL`. The host's set `live:seats` stays beside it and keeps the cap (a second "total" key would need its own lease sweep, which the set already does); the same scripts write both, `live-seats.spec.ts` keeps them in step against a real Redis ([lives](../../services/lives-viewers.md#the-viewer-count)) | `live-seats.ts` | done; **not yet measured** - stage 0 (a viewer swarm) is still owed, so the before/after figure is too |
-| F2 | **The gate on a lease**: a poll whose seat is still held skips the watch rule's three queries; a poll without one runs it in full. **Removal stays immediate** because a removal already frees the seat at once ([lives](../../services/lives-viewers.md#the-viewer-cap)), so the removed viewer's next poll finds none and is refused; a block or a space change takes effect within one lease (30 s) instead of one poll - [O-6](#7-the-decisions-owed-by-the-owner) | `lives.service.ts` `manifest` | the manifest is #2202's territory too; the removal ordering (the row committed BEFORE the seat is released) needs its own test |
-| F3 | **`pollAfterMs` BUILT 2026-12-17** (the field; the player and the broadcaster's loop follow it; tiers 1 / 2 / 3 s at 100 / 300 viewers, [lives](../../services/lives-viewers.md#the-poll-interval-the-server-tells)). **The tail is NOT built**: the tail (segment window, chat, reactions) answered from a per-live one-second snapshot, the blocked-author filter moved to the client ([live](live.md#the-manifest-poll-grows-with-the-audience-too), a decision already listed there) | manifest, `livePlayer.ts`, `liveChat.ts` | the snapshot half waits for F2 and for a measurement |
+| F2 | **BUILT 2026-12-31.** The gate on a lease: a poll inside the lease of its last FULL watch check, still holding its seat on an open live, not barred, skips the watch rule and reads the live's own row instead (one statement: the manifest's facts, the end, the two chat counters, and whether THIS viewer was removed). The lease is a stamp on Redis's clock that polls do NOT renew, so the rule runs in full at least once per 30 s; a block or a space change is seen within one lease ([O-6](#7-the-decisions-owed-by-the-owner)); a removal and an end are read in the light row, so both stay immediate even if Redis was never told ([lives](../../services/lives-viewers.md#the-lease-gate)) | `live-seats.ts` (`GATE_SEAT_LUA`, `STAMP_VERIFIED_LUA`), `lives.service.ts` `manifest` | done; the before/after is owed by the swarm |
+| F3 | **`pollAfterMs` BUILT 2026-12-17** (tiers 1 / 2 / 3 s at 100 / 300 viewers, [lives](../../services/lives-viewers.md#the-poll-interval-the-server-tells)). **The tail BUILT 2026-12-31, without a clock and without moving the block filter**: the segment window is read once per segment written and shared by the live's viewers (`live-tail-cache.ts`, keyed by `nextIndex`, which is immutable: no time-to-live); the chat and reaction reads of a poll whose cursors are already at the live's own counters (`lives.chatSeq`, `reactionSeq`) cost no query and no block list ([lives](../../services/lives-viewers.md#the-shared-tail)). The one-second snapshot of the design is replaced by these two, because a snapshot of rows would have forced the blocked-author filter to the client ([O-7](#7-the-decisions-owed-by-the-owner)) | `live-tail-cache.ts`, `live-chat.service.ts` `read` | done; the before/after is owed by the swarm |
 | F4 | `limit_conn lives_segments_conn` per address replaced by a rate measured against the campus NAT - or deleted at stage 3 when segments leave our nginx; `live-segments-route.test.mjs` then asserts the new shape | `Dockerfile.frontend`, the test | behaviour-changing; belongs to stage 3 |
 
 **Built in the design's own pull request: nothing behavioural** (the cache-size comment of
-`Dockerfile.frontend`, arithmetic C). **Built since, 2026-12-17: F1 and the `pollAfterMs` half of F3**
-(#2202 had merged). **Still open: F2** (the gate on a lease: the manifest's `assertMayWatch` returns the
-row the poll needs, so skipping its queries needs a lighter row read first), the per-live snapshot half
-of F3, stage 0's swarm and with it every before/after figure.
+`Dockerfile.frontend`, arithmetic C). **Built since: F1 and `pollAfterMs` (2026-12-17), F2, the tail of F3 and stage 0's swarm (2026-12-31).**
+**Still open: every before/after figure** - the swarm has to run against an estate carrying the gate (dev after the next
+pre-release), then S1 and stage 3.
 
 ## 5. What could not be verified
 
@@ -420,8 +420,8 @@ the recommendations of 2026-10-21 are kept in the third column as the record.
 | O-3 | **Production before stage 2**: open at 24 with "Connexion au direct..." in place of `live complet`, or no public production live until stage 2 | (i) | **(i) is the standing state**: there is no R2 stage to wait for; the cap remains, re-derived from the measured egress (stage 2 of section 3), and a refused viewer meets (e)'s retry, never `live complet` |
 | O-4 | **Redis down with no cap**: keep playing, or stop every viewer as today | Keep playing after stage 2 | **Moot**: a cap remains, so Redis down fails closed as today |
 | O-5 | **Reverse D2** (bitrate fixed at launch) so the live's single tier steps down mid-live | Not now | **Yes**: the quality step-down (c) is the audience answer, bounded by the encoder floor stage 0 (ii) measures. Measured 2026-11-17: lower is reachable through WebCodecs only; the reconfigure gap is still unmeasured |
-| O-6 | **A block or a space change takes effect within one seat lease (30 s)** instead of one poll, for the manifest's cost (F2); a removal stays immediate | Yes | Not asked again; the recommendation stands until F2 is built |
-| O-7 | **The blocked-author filter of the chat moves to the client**, so the tail can be shared | Yes | Not asked again; the recommendation stands until F3 is built |
+| O-6 | **A block or a space change takes effect within one seat lease (30 s)** instead of one poll, for the manifest's cost (F2); a removal stays immediate | Yes | Not asked again; **built 2026-12-31** |
+| O-7 | **The blocked-author filter of the chat moves to the client**, so the tail can be shared | Yes | Not asked again, and **not needed so far**: F3's tail shares the segment window and answers an idle poll from the live's counters, so the filter stays on the server (a blocked line is never served to the blocker, and `blocked either way` stays decidable, which a client cannot do). It moves only if a busy chat's measurement asks |
 
 ## See also
 

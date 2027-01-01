@@ -373,7 +373,7 @@ export class LivesController {
               arrivalsAfter === undefined ? undefined : seqOf(arrivalsAfter, 'ARRIVALS_AFTER'),
           }
         : null;
-    const { chatWithheld, ...manifest } = await this.lives.manifest(
+    const { chatWithheld, tail, ...manifest } = await this.lives.manifest(
       caller,
       id,
       from === undefined ? undefined : indexOf(from, 'FROM')
@@ -383,9 +383,15 @@ export class LivesController {
     // the manifest let this viewer watch. Whether it is WITHHELD from them (a named reader, owner
     // 2026-11-04) was decided by that same watch statement, so it is asked again on every poll and a
     // grant given or revoked holds from the next one, without a reconnect.
-    // ONE read of the block list per poll, for the chat and the arrivals alike.
-    const blocked = await this.lives.blockedFor(caller);
-    const block = await this.chat.read(caller, id, cursors, { withheld: chatWithheld, blocked });
+    // ONE read of the block list per poll, for the chat and the arrivals alike - and only if a row
+    // has to be filtered: an idle poll (every cursor at the live's counters) reads none.
+    let blockedRead: Promise<ReadonlySet<string>> | null = null;
+    const blocked = () => (blockedRead ??= this.lives.blockedFor(caller));
+    const block = await this.chat.read(caller, id, cursors, {
+      withheld: chatWithheld,
+      blocked,
+      tail,
+    });
     // THE ARRIVAL LINES (owner, 2026-11-07) ride the same block - and are NOT served to a reader the
     // chat is withheld from: they take no part in it, so they are shown none and announced to none.
     const arrivals = chatWithheld

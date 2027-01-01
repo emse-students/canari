@@ -11,6 +11,7 @@ import {
 import { InjectDataSource } from '@nestjs/typeorm';
 import type { DataSource, EntityManager } from 'typeorm';
 import { blockedUserIdsFor } from '../common/blocked-user-ids';
+import { type BlockedSource, resolveBlocked } from './live-blocked-source';
 import { ModerationService } from '../moderation/moderation.service';
 import { PostNotificationsService } from '../posts/post-notifications.service';
 import {
@@ -717,40 +718,72 @@ export class LiveChatService {
    * {@link LIVE_CHAT_BACKLOG} without one; reaction sums after the cursor, or only the cursor
    * without one. Each cursor is the highest seq READ, filtered rows included, so a filtered row is
    * never read twice and - the numbers committing in their own order (C4) - none is ever skipped.
+   *
+   * `opts.tail` is the live's two counters as the poll's row read them (`lives.chatSeq`,
+   * `reactionSeq`, each the highest number assigned, bumped in the transaction that writes the row):
+   * a cursor already AT that number has nothing after it, so the poll answers from the counters with
+   * no row read and no block list - the idle poll of a quiet live costs no query here. The same
+   * counter is a joiner's cursor, so its `max(seq)` read goes too. Without `tail` every read is as
+   * before.
    */
   async read(
     viewerId: string,
     liveId: string,
     cursors: LiveChatCursors,
-    opts: { withheld?: boolean; blocked?: ReadonlySet<string> } = {}
+    opts: {
+      withheld?: boolean;
+      blocked?: BlockedSource;
+      tail?: { chatSeq: number; reactionSeq: number };
+    } = {}
   ): Promise<LiveChatBlock> {
-    // The poll's controller reads the block list ONCE and hands it to every reader of the poll.
-    const blocked = opts.blocked ?? new Set(await blockedUserIdsFor(this.db.manager, viewerId));
+    // The poll's controller hands ONE block source to every reader of the poll; it is read at most
+    // once, and only when a row has to be filtered.
+    let loaded: ReadonlySet<string> | null = null;
+    const blockedSet = async (): Promise<ReadonlySet<string>> =>
+      (loaded ??= await resolveBlocked(
+        opts.blocked ?? (async () => new Set(await blockedUserIdsFor(this.db.manager, viewerId)))
+      ));
+    const tail = opts.tail;
     if (opts.withheld) {
       // THE CHAT IS WITHHELD FROM THIS VIEWER (owner, 2026-11-04; decided by the caller in the watch
       // rule's statement): not one message row is read. The cursor is the live's newest seq, as a
       // late joiner's is, and the floating reactions go on as for anybody.
-      const [{ top }]: { top: number }[] = await this.db.query(
-        `SELECT COALESCE(max(seq), 0)::int AS top FROM live_chat_messages WHERE "liveId" = $1`,
-        [liveId]
-      );
+      const top = tail
+        ? tail.chatSeq
+        : (
+            (await this.db.query(
+              `SELECT COALESCE(max(seq), 0)::int AS top FROM live_chat_messages WHERE "liveId" = $1`,
+              [liveId]
+            )) as { top: number }[]
+          )[0].top;
       // NOT LOGGED HERE: this runs on every poll (once a second per viewer), and the server keeps no
       // state to log the transition only - so a line here would be per-second noise. The decision
       // is logged where it changes something: the 403 of a send (`LivesService.mayChat`).
-      const reactions = await this.readReactions(viewerId, liveId, cursors, blocked);
+      const reactions = await this.readReactions(viewerId, liveId, cursors, blockedSet, tail);
       return { messages: [], messagesCursor: top, ...reactions, withheld: true };
     }
     const first = cursors.messagesAfter === undefined;
+    if (!first && tail && cursors.messagesAfter! >= tail.chatSeq) {
+      // Nothing past the cursor: no row, no block list (the idle poll).
+      return {
+        messages: [],
+        messagesCursor: cursors.messagesAfter!,
+        ...(await this.readReactions(viewerId, liveId, cursors, blockedSet, tail)),
+      };
+    }
+    const blocked = await blockedSet();
     // A late joiner's cursor is the live's highest seq, read BEFORE its rows: the rows' snapshot is
     // then at least as new (numbers commit in order, C4), so nothing between is skipped; a row read
     // twice is deduped by the client on `author:clientId`.
     const top = first
-      ? (
-          (await this.db.query(
-            `SELECT COALESCE(max(seq), 0)::int AS top FROM live_chat_messages WHERE "liveId" = $1`,
-            [liveId]
-          )) as { top: number }[]
-        )[0].top
+      ? tail
+        ? tail.chatSeq
+        : (
+            (await this.db.query(
+              `SELECT COALESCE(max(seq), 0)::int AS top FROM live_chat_messages WHERE "liveId" = $1`,
+              [liveId]
+            )) as { top: number }[]
+          )[0].top
       : 0;
     const rows: MessageRow[] = first
       ? (
@@ -785,7 +818,7 @@ export class LiveChatService {
     return {
       messages,
       messagesCursor,
-      ...(await this.readReactions(viewerId, liveId, cursors, blocked)),
+      ...(await this.readReactions(viewerId, liveId, cursors, blockedSet, tail)),
     };
   }
 
@@ -797,14 +830,22 @@ export class LiveChatService {
     viewerId: string,
     liveId: string,
     cursors: LiveChatCursors,
-    blocked: ReadonlySet<string>
+    blockedSet: () => Promise<ReadonlySet<string>>,
+    tail?: { chatSeq: number; reactionSeq: number }
   ): Promise<Pick<LiveChatBlock, 'reactions' | 'reactionsCursor'>> {
     if (cursors.reactionsAfter === undefined) {
-      const [{ top }]: { top: number }[] = await this.db.query(
-        `SELECT COALESCE(max(seq), 0)::int AS top FROM live_reaction_bursts WHERE "liveId" = $1`,
-        [liveId]
-      );
+      const top = tail
+        ? tail.reactionSeq
+        : (
+            (await this.db.query(
+              `SELECT COALESCE(max(seq), 0)::int AS top FROM live_reaction_bursts WHERE "liveId" = $1`,
+              [liveId]
+            )) as { top: number }[]
+          )[0].top;
       return { reactions: [], reactionsCursor: top };
+    }
+    if (tail && cursors.reactionsAfter >= tail.reactionSeq) {
+      return { reactions: [], reactionsCursor: cursors.reactionsAfter };
     }
     const bursts: {
       seq: number;
@@ -817,7 +858,7 @@ export class LiveChatService {
       [liveId, cursors.reactionsAfter, LIVE_REACTION_PAGE]
     );
     return {
-      reactions: sumReactionBursts(bursts, viewerId, blocked),
+      reactions: sumReactionBursts(bursts, viewerId, await blockedSet()),
       reactionsCursor: bursts.length > 0 ? bursts[bursts.length - 1].seq : cursors.reactionsAfter,
     };
   }

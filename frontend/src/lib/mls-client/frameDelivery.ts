@@ -112,14 +112,28 @@ export const ADDRESSED_HISTORY_CAPABILITY = 'addressed-history-1';
  */
 export const JOIN_ASK_CAPABILITY = 'join-ask-1';
 
+/**
+ * The capability this build declares because it applies the gateway's presence push frames
+ * (`presencePush.ts`). A gateway that honours it answers with a `gateway.hello` naming it; one that
+ * does not stays silent and the client keeps polling. Not addressed by any other service. The same
+ * literal is `CAPABILITY` in the gateway (`presence_push.rs`).
+ */
+export const PRESENCE_PUSH_CAPABILITY = 'presence-push-1';
+
 /** Every capability this build declares on its socket, comma-separated as `caps=` carries them. */
-export const SOCKET_CAPABILITIES = [ADDRESSED_HISTORY_CAPABILITY, JOIN_ASK_CAPABILITY].join(',');
+const SOCKET_CAPABILITIES = [
+  ADDRESSED_HISTORY_CAPABILITY,
+  JOIN_ASK_CAPABILITY,
+  PRESENCE_PUSH_CAPABILITY,
+].join(',');
 
 /**
  * The gateway socket URL, built in ONE place for both openers (web and Tauri) so the two cannot
  * declare different capabilities. Every session declares: a tab is a reader of every frame routed
- * to the device, so each one says what it applies. `redacted` is the same URL with the token masked,
- * the only form that may reach a log line. A `ticket` (single-use, `socketTicket.ts`) replaces `token`.
+ * to the device, so each one says what it applies. `redacted` is the same URL with the credential masked,
+ * the only form that may reach a log line. A MEMBER socket carries a `ticket` (single-use,
+ * `socketTicket.ts`) or nothing (the cookie); `token` is for a CanaQuiz GUEST pass only (the gateway
+ * refuses an account's access token in the query since 2026-12-31).
  */
 export function gatewaySocketUrl(
   wsBase: string,

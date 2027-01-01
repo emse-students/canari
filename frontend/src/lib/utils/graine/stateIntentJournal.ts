@@ -24,9 +24,15 @@ type StateIntentPhase = 'sealed' | 'put' | 'distributed';
 
 /** What a resumed write needs, and nothing secret. */
 export interface StateWriteIntent {
-  kind: StateRecordKind;
+  /** A name's kind, or `nickname` (one member's record, named by the journal key's text). */
+  kind: StateRecordKind | 'nickname';
   /** The salon, for a salon record. */
   channelId?: string;
+  /**
+   * A nickname record only: whether its sealed body is a reset. A CLEAR column the server decides who
+   * may write it by (never the text), kept so a resumed PUT states the same thing the seal did.
+   */
+  isReset?: boolean;
   counter: number;
   sessionId: string;
   basedOnPlainRev: number;
@@ -44,8 +50,14 @@ const PHASES: ReadonlySet<string> = new Set(['sealed', 'put', 'distributed']);
 function isIntent(value: unknown): value is StateWriteIntent {
   if (!value || typeof value !== 'object') return false;
   const i = value as Partial<StateWriteIntent>;
+  if (i.kind === 'nickname' && typeof i.isReset !== 'boolean') {
+    // The PUT must say what the seal says: a nickname intent without it is malformed, never defaulted.
+    console.error('[STATE] ACCUSATION: a nickname write intent without isReset is dropped');
+    return false;
+  }
   return (
-    (i.kind === 'community' || i.kind === 'salon' || i.kind === 'roles') &&
+    (i.kind === 'community' || i.kind === 'salon' || i.kind === 'roles' || i.kind === 'nickname') &&
+    (i.kind === 'nickname' ? typeof i.isReset === 'boolean' : i.isReset === undefined) &&
     typeof i.counter === 'number' &&
     Number.isSafeInteger(i.counter) &&
     typeof i.sessionId === 'string' &&

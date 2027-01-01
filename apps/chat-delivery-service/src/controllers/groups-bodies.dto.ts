@@ -29,4 +29,17 @@ export class CreateGroupBodyDto {
 export class SetGroupImageBodyDto {
   @IsOptional()
   mediaId?: string | null;
+
+  /** True when `mediaId` is an encrypted attachment of the caller (the sealed picture, 2026-12-30). */
+  @IsOptional()
+  sealed?: boolean;
+
+  /**
+   * The `messageId` of the group frame that carries this statement, which the caller sent FIRST.
+   * Present on every statement of a client that sends the frame first (sealed sets and removals):
+   * the server dates the statement by the receive time of ITS OWN receipt of that frame (never by a
+   * number the caller names), and the row follows the devices' order (`writeDatedGroupImage`).
+   */
+  @IsOptional()
+  frame?: string;
 }

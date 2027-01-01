@@ -374,8 +374,8 @@ describe('FormsService pricing, through submit', () => {
     it('quotes it as unavailable rather than as a price', async () => {
       const { service } = makeService({ form: form({ priceMatrix: closed() }) });
       const check = await service.hasSubmission('f1', 'user1');
-      expect(check.pricing?.cells.meat).toBeNull();
-      expect(check.pricing?.cells.veg).toBe(2000);
+      expect(check.cursusSlices[0].pricing?.cells.meat).toBeNull();
+      expect(check.cursusSlices[0].pricing?.cells.veg).toBe(2000);
       expect(check.maySubmit).toBe(true);
     });
 
@@ -419,22 +419,22 @@ describe('FormsService pricing, through submit', () => {
     it('offers the same cell price /check as submit charges', async () => {
       const { service, saved } = makeService({ form: form(), facts: { cotisationTiers: [null] } });
       const check = await service.hasSubmission('f1', 'user1');
-      expect(check.pricing?.cells.meat).toBe(1200);
+      expect(check.cursusSlices[0].pricing?.cells.meat).toBe(1200);
       await submit(service, { q_menu: 'opt_meat' });
-      expect(saved[0].totalPaid).toBe(check.pricing?.cells.meat);
+      expect(saved[0].totalPaid).toBe(check.cursusSlices[0].pricing?.cells.meat);
     });
 
     it('names the buckets that applied, so the page can say why', async () => {
       const { service } = makeService({ form: form(), facts: { cotisationTiers: [null] } });
       const check = await service.hasSubmission('f1', 'user1');
-      expect(check.pricing?.appliedLabels).toEqual(['Cotisant']);
+      expect(check.cursusSlices[0].pricing?.appliedLabels).toEqual(['Cotisant']);
     });
 
     // The page must never be handed a price it is not entitled to.
     it('does not include the cotisant column in a non-cotisant quote', async () => {
       const { service } = makeService({ form: form() });
       const check = await service.hasSubmission('f1', 'user1');
-      expect(Object.values(check.pricing?.cells ?? {})).toEqual([2000, 2200, 1800]);
+      expect(Object.values(check.cursusSlices[0].pricing?.cells ?? {})).toEqual([2000, 2200, 1800]);
     });
 
     it('reports a question hidden by a profile criterion', async () => {

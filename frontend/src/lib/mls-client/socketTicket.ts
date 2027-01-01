@@ -8,15 +8,27 @@ import { coreUrl } from '$lib/utils/apiUrl';
  * and the chat socket, valid seconds, redeemed ONCE by the gateway - so the URL carries nothing that opens
  * anything else if it is read from a log or a proxy.
  *
- * THE TICKET IS SENT WHENEVER A MINT SUCCEEDS, AND THE QUERY TOKEN ONLY WHEN IT DID NOT. There is no
- * retry with the token after the gateway answers a ticket 401 or 503: that fail-closed behaviour is
- * deliberate (a fall-through would make the ticket a second door and hide a broken mint), and its two
- * consequences are written in docs/wiki/services/socket-ticket.md. A mint that FAILS (a status, a
- * transport failure, a body with no ticket) returns `undefined` after one WARN and the caller opens
- * with the token as before; the gateway counts upgrades by credential kind, which is the number the
- * dated refusal of the query token waits on (docs/wiki/legacy-compatibility.md). A ticket is a secret:
- * it is never logged.
+ * A FAILED MINT IS A TYPED FAILURE, NEVER A FALLBACK TO THE TOKEN (2026-12-31: every server refuses a
+ * `?token=` with a 401). A mint that fails (a status, a transport failure, a body with no ticket) logs
+ * one ERROR and throws {@link SocketTicketMintError}; the caller's own reconnect path retries the
+ * mint. There is likewise no retry with anything else after the gateway answers a ticket 401 or 503
+ * (docs/wiki/services/socket-ticket.md). A ticket is a secret: it is never logged.
  */
+
+/** Why a socket credential could not be prepared; read by logs and tests, never by a decision on prose. */
+export type SocketTicketMintFailure = 'status' | 'no-ticket' | 'transport' | 'stale-device';
+
+/** The typed failure of a socket ticket mint: the socket is NOT opened, the reconnect path retries. */
+export class SocketTicketMintError extends Error {
+  constructor(
+    readonly reason: SocketTicketMintFailure,
+    readonly tag: string,
+    readonly status?: number
+  ) {
+    super(`[${tag}] socket ticket mint failed (${reason}${status ? ` ${status}` : ''})`);
+    this.name = 'SocketTicketMintError';
+  }
+}
 
 /** The longest a mint may hold a socket open back. A transport ceiling, never a proof of anything. */
 const SOCKET_TICKET_REQUEST_CEILING_MS = 8000;
@@ -33,41 +45,39 @@ interface SocketTicketAnswer {
 }
 
 /**
- * Mints a ticket for `deviceId` with `accessToken`. Resolves `undefined` after a WARN when it cannot
- * (a status, a transport failure, a body with no ticket): the socket then opens with the query token.
+ * Mints a ticket for `deviceId` with `accessToken`. Throws {@link SocketTicketMintError} (after one
+ * ERROR) when it cannot: a status, a transport failure, a body with no ticket.
  */
 export async function mintSocketTicket(
   accessToken: string,
   deviceId: string,
   fetchImpl: typeof fetch = fetch
-): Promise<string | undefined> {
+): Promise<string> {
   console.debug(`[WS] asking a socket ticket for device ${deviceId}`);
   return await requestTicket(accessToken, { deviceId }, 'WS', fetchImpl);
 }
 
 /**
  * Mints the ticket for the mail relay socket (`sock: "mail"`): bound to the account and to the relay,
- * with no device (that socket has none). Resolves `undefined` after a WARN when it cannot: the relay
- * then opens with the query token, exactly as the chat socket does.
+ * with no device (that socket has none). Throws {@link SocketTicketMintError} when it cannot.
  */
 export async function mintMailRelayTicket(
   accessToken: string,
   fetchImpl: typeof fetch = fetch
-): Promise<string | undefined> {
+): Promise<string> {
   console.debug('[MAIL-RELAY] asking a relay socket ticket');
   return await requestTicket(accessToken, { sock: 'mail' }, 'MAIL-RELAY', fetchImpl);
 }
 
 /**
  * Mints the ticket for the call signalling socket (`sock: "call"`, `/api/call`): bound to the account
- * and to that socket, with no device. Resolves `undefined` after a WARN when it cannot: the call
- * socket then opens with the query token, exactly as the chat socket does.
+ * and to that socket, with no device. Throws {@link SocketTicketMintError} when it cannot.
  */
 export async function mintCallSocketTicket(
   accessToken: string,
   fetchImpl: typeof fetch = fetch,
   budgetMs?: number
-): Promise<string | undefined> {
+): Promise<string> {
   console.debug('[CALL] asking a call socket ticket');
   return await requestTicket(accessToken, { sock: 'call' }, 'CALL', fetchImpl, budgetMs);
 }
@@ -98,9 +108,10 @@ async function requestTicket(
   tag: string,
   fetchImpl: typeof fetch,
   budgetMs?: number
-): Promise<string | undefined> {
+): Promise<string> {
+  let res: Response;
   try {
-    const res = await fetchImpl(`${coreUrl()}/api/auth/socket-ticket`, {
+    res = await fetchImpl(`${coreUrl()}/api/auth/socket-ticket`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
@@ -108,28 +119,31 @@ async function requestTicket(
         Math.max(1, Math.min(SOCKET_TICKET_REQUEST_CEILING_MS, budgetMs ?? Infinity))
       ),
     });
-    if (!res.ok) {
-      console.warn(
-        `[${tag}] socket ticket refused (HTTP ${res.status}) - opening with the query token instead`
-      );
-      return undefined;
-    }
-    const body = (await res.json()) as SocketTicketAnswer;
-    if (typeof body.ticket !== 'string' || body.ticket === '') {
-      console.warn(
-        `[${tag}] socket ticket answer carries no ticket - opening with the query token`
-      );
-      return undefined;
-    }
-    return body.ticket;
   } catch (e) {
-    // A transport failure answers nothing about the account: never a sign-out, only the old path.
-    console.warn(
-      `[${tag}] socket ticket request failed - opening with the query token instead`,
+    // A transport failure answers nothing about the account: never a sign-out, only a retry.
+    console.error(
+      `[${tag}] socket ticket request failed - no socket is opened, the reconnect retries the mint`,
       e instanceof Error ? e.name : typeof e
     );
-    return undefined;
+    throw new SocketTicketMintError('transport', tag);
   }
+  if (!res.ok) {
+    console.error(
+      `[${tag}] socket ticket refused (HTTP ${res.status}) - no socket is opened, the reconnect retries the mint`
+    );
+    throw new SocketTicketMintError('status', tag, res.status);
+  }
+  let body: SocketTicketAnswer;
+  try {
+    body = (await res.json()) as SocketTicketAnswer;
+  } catch {
+    body = {};
+  }
+  if (typeof body.ticket !== 'string' || body.ticket === '') {
+    console.error(`[${tag}] socket ticket answer carries no ticket - no socket is opened`);
+    throw new SocketTicketMintError('no-ticket', tag);
+  }
+  return body.ticket;
 }
 
 /**
@@ -141,20 +155,17 @@ export async function mintSocketTicketFor(
   mls: { getDeviceId(): string },
   accessToken: string,
   fetchImpl: typeof fetch = fetch
-): Promise<SocketTicket | undefined> {
+): Promise<SocketTicket> {
   const deviceId = mls.getDeviceId();
   const ticket = await mintSocketTicket(accessToken, deviceId, fetchImpl);
-  return ticket === undefined ? undefined : { ticket, deviceId };
+  return { ticket, deviceId };
 }
 
 /**
- * The query of the call socket's URL: the single-use `ticket` when the mint succeeded, the account's
- * access token only when it did not (a cross-origin WebView cannot send the cookie), nothing when
- * there is neither (a same-origin web tab relies on the `canari_ws_token` cookie). A ticket is never
- * sent beside the token: the server reads a ticket first and alone.
+ * The query of the call socket's URL: the single-use `ticket`, or nothing for a same-origin web tab
+ * that relies on the `canari_ws_token` cookie. The access token is never put in the URL (every
+ * server refuses a `?token=` since 2026-12-31).
  */
-export function callSocketQuery(ticket: string | undefined, token: string | undefined): string {
-  if (ticket) return `?ticket=${encodeURIComponent(ticket)}`;
-  if (token) return `?token=${encodeURIComponent(token)}`;
-  return '';
+export function callSocketQuery(ticket: string | undefined): string {
+  return ticket ? `?ticket=${encodeURIComponent(ticket)}` : '';
 }

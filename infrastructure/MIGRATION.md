@@ -90,9 +90,9 @@ environment secret read by a job that does not declare that environment, fails `
 | `APNS_VOIP_KEY_ID` | production | serve-prod :: deploy-to-server |
 | `APNS_VOIP_KEY_P8` | production | serve-prod :: deploy-to-server |
 | `APNS_VOIP_TEAM_ID` | production | serve-prod :: deploy-to-server |
-| `APP_STORE_CONNECT_API_KEY_P8` | repo | ios :: build-ios, scheduled :: stores |
+| `APP_STORE_CONNECT_API_KEY_P8` | repo | desktop :: build-desktop, ios :: build-ios, scheduled :: stores |
 | `APP_STORE_CONNECT_EXPORT_COMPLIANCE_CODE` | repo | ios :: build-ios |
-| `APP_STORE_CONNECT_ISSUER_ID` | repo | ios :: build-ios, scheduled :: stores |
+| `APP_STORE_CONNECT_ISSUER_ID` | repo | desktop :: build-desktop, ios :: build-ios, scheduled :: stores |
 | `ACCESS_TOKEN_LEGACY_HS256_UNTIL` | production | serve-prod :: deploy-to-server |
 | `ACCESS_TOKEN_PUBLIC_KEY` | production | serve-prod :: deploy-to-server |
 | `ACCESS_TOKEN_SIGNING_KEY` | production | serve-prod :: deploy-to-server |
@@ -100,7 +100,7 @@ environment secret read by a job that does not declare that environment, fails `
 | `USAGE_KEY_SECRET` | production | serve-prod :: deploy-to-server |
 | `MEDIA_ERASED_OWNER_SECRET` | production | serve-prod :: deploy-to-server |
 | `CANAQUIZ_GUEST_TOKEN_SECRET` | production | serve-prod :: deploy-to-server |
-| `APP_STORE_CONNECT_KEY_ID` | repo | ios :: build-ios, scheduled :: stores |
+| `APP_STORE_CONNECT_KEY_ID` | repo | desktop :: build-desktop, ios :: build-ios, scheduled :: stores |
 | `APPLE_CERTIFICATE_BASE64` | repo | ios :: build-ios |
 | `APPLE_CERTIFICATE_PASSWORD` | repo | ios :: build-ios |
 | `APPLE_PROVISIONING_PROFILE` | repo | ios :: build-ios |
@@ -220,6 +220,11 @@ environment secret read by a job that does not declare that environment, fails `
 | `SCHOOL_MAIL_DIGEST_KEY` | production | serve-prod :: deploy-to-server |
 | `SERVICE_ACCOUNT_USER_ID` | production | serve-prod :: deploy-to-server |
 | `SKY_API_KEY` | production | serve-prod :: deploy-to-server |
+| `MACOS_DEVID_CERTIFICATE_BASE64` | repo | desktop :: build-desktop |
+| `MACOS_DEVID_CERTIFICATE_PASSWORD` | repo | desktop :: build-desktop |
+| `MACOS_DEVID_SIGNING_IDENTITY` | repo | desktop :: build-desktop |
+| `SIGNPATH_API_TOKEN` | repo | desktop :: build-desktop |
+| `SIGNPATH_ORGANIZATION_ID` | repo | desktop :: build-desktop |
 | `TAURI_SIGNING_PRIVATE_KEY` | repo | desktop :: build-desktop |
 | `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | repo | desktop :: build-desktop |
 | `TIMETABLE_KEY_ENCRYPTION_SECRET` | production | serve-prod :: deploy-to-server |
@@ -249,6 +254,7 @@ What each secret is for, by area (server deployment):
 | Media storage (Garage, formerly MinIO) | `GARAGE_RPC_SECRET`, `GARAGE_ADMIN_TOKEN`, `GARAGE_ACCESS_KEY_ID` (>= 8 chars), `GARAGE_SECRET_ACCESS_KEY` (>= 16 chars) - Garage's own minimums, which is why this is a dedicated key rather than reusing `MINIO_ROOT_USER`/`PASSWORD` |
 | Auth (Authentik) | `AUTHENTIK_URL`, `AUTHENTIK_CLIENT_ID`, `AUTHENTIK_CLIENT_SECRET`, `MICONNECT_PG_PASS`, `MICONNECT_AUTHENTIK_SECRET_KEY`. The MiConnect stack's own `.env` on its host also holds `MIGALLERY_AVATAR_SIGNING_KEY`, `MICONNECT_CAS_CONSUMER_SECRET` and `MICONNECT_EDITOR_TOKEN`, written by hand ([authentik/README](authentik/README.md#secrets)) |
 | App / frontend | `BASE_URL`, `ANDROID_APP_LINK_SHA256`, `APPLE_TEAM_ID`. `ANDROID_APP_LINK_SHA256` is ALSO read by core-service since WP-RESTORE-1: it names the APK origin a restore key is bound to, and unset every `/api/auth/restore` route answers 503 (dev: `DEV_ANDROID_APP_LINK_SHA256`, the same value - one signing key) ([account-restore](../docs/wiki/account-restore.md)) |
+| Connection pool (chat-delivery-service, optional) | `DB_POOL_MAX` (default 20: keep the sum of every service's pool under Postgres `max_connections`), `DB_ACQUIRE_TIMEOUT_MS` (default 10000: also the only refusal of the named sends' own pool, a third of `DB_POOL_MAX`; past it a request is answered 503 `db_pool_exhausted` with one `[DB_POOL]` line naming the pool size). Read straight from the environment, not rendered by `render-env.sh`: unset on both estates, the defaults are the intended values ([sealed group pictures](../docs/wiki/protocols/sealed-group-pictures.md)) |
 | GIF search (chat-delivery-service) | `KLIPY_API_KEY` (dev: `DEV_KLIPY_API_KEY`) - read by the SERVER since 2026-10-16, no longer baked into any frontend build: `GET /api/mls/gifs` asks KLIPY so a reader's query, IP and identifier never reach it. Unset, the picker says GIF search is not configured ([chat](../docs/wiki/frontend/modules/chat-gif.md)) |
 | Payments | **The Provider pair lives in the DATABASE and is managed on Admin > Plateforme** (the vault of social-service, sealed with `LYDIA_KEY_ENCRYPTION_SECRET`): no `LYDIA_PROVIDER_*` secret exists since 2026-12-25 (the GitHub secrets of those names, and their `DEV_` twins, are dead and can be deleted). Whether payments are live is `platform_config.paymentProvider`, an admin setting at `/admin/platform`, not an env var. `LYDIA_ENV` (production only, REQUIRED since 2026-10-23 and ONLY `production` is accepted there, naming the Lydia that production's Provider pair belongs to - the render refuses a deploy without it or with any other word; dev pins `homologation` in its compose and has no `DEV_LYDIA_ENV`). **`LYDIA_PROVIDER_PRIVATE_TOKEN` signs `business/addcashier` since enrolment lot 2** (core-service, the Responsable step; never sent to Lydia) and is REQUIRED in production (the render refuses a deploy without it; dev keeps `warn` on `DEV_LYDIA_PROVIDER_PRIVATE_TOKEN`). It verifies no callback - that is each Business's own key, below. `LYDIA_KEY_ENCRYPTION_SECRET` (dev: `DEV_LYDIA_KEY_ENCRYPTION_SECRET`; social-service; 32+ characters, `openssl rand -hex 32`; each estate its OWN value) encrypts each association's Lydia Business private token at rest, the key its callbacks are verified with - REQUIRED on both estates (the render refuses a deploy without it or under 32 characters; create both secrets BEFORE the deploy that carries migration 100); rotated, every stored key must be re-entered ([payments](../docs/wiki/frontend/modules/payments.md#what-confirms-a-payment-2026-10-16)). |
 | Calendrier | `TIMETABLE_KEY_ENCRYPTION_SECRET` (dev: `DEV_TIMETABLE_KEY_ENCRYPTION_SECRET`; social-service; 32+ characters, `openssl rand -hex 32`; each estate its OWN value; owner, 2026-12-18) encrypts each user's Calendrier ICS links at rest, independently of the Lydia key - REQUIRED on both estates (the render refuses a deploy without it or under 32 characters; create both secrets BEFORE the deploy that carries migration 232); rotated, every stored link must be re-entered ([timetable](../docs/wiki/timetable.md#the-secret)). |
@@ -338,6 +344,13 @@ rather than only as far as TestFlight:
 | `APP_STORE_CONNECT_KEY_ID` | the key's 10-character id | `altool` cannot find the `.p8` it auto-discovers by this name, and no JWT can be minted |
 | `APP_STORE_CONNECT_ISSUER_ID` | the team's issuer UUID | every API call answers 401 |
 | `APP_STORE_CONNECT_API_KEY_P8` | the `.p8` private key, base64-encoded | the only genuinely secret one of the three |
+
+**DESKTOP SIGNING SECRETS (2026-12-30, all optional: a missing one is a warning in `desktop.yml`, never a silent fallback;
+[desktop-app](../docs/wiki/desktop-app.md#signing), step by step in
+[what the lead and the owner do by hand](../docs/wiki/desktop-app.md#what-the-lead-and-the-owner-do-by-hand)).**
+`MACOS_DEVID_CERTIFICATE_BASE64` (a Developer ID Application `.p12`, base64), `MACOS_DEVID_CERTIFICATE_PASSWORD`,
+`MACOS_DEVID_SIGNING_IDENTITY`; the macOS notarization reuses the three `APP_STORE_CONNECT_*` secrets above.
+`SIGNPATH_API_TOKEN` and `SIGNPATH_ORGANIZATION_ID` sign a stable's Windows setup through SignPath Foundation.
 
 **THE KEY'S ROLE IS NOT MEASURED AND THE FIRST STABLE RELEASE IS WHAT MEASURES IT.** Uploading a
 build needs only Developer rights, which is all the key has ever been asked for; Apple documents

@@ -660,12 +660,7 @@ export async function checkSubmission(
   formFull: boolean;
   /** The limited options with no place left (G-QUOTA); absent from a server older than it. */
   fullOptions?: FullOption[];
-  /**
-   * [LEGACY] The FIRST cursus slice alone, read only from a server older than D32
-   * (`cursusSlicesOf`). Null when the form has one price for everybody.
-   */
-  pricing: PricingView | null;
-  /** Every distinct cursus slice (D32). Absent from a server older than it. */
+  /** Every distinct cursus slice (D32). */
   cursusSlices?: CursusSlice[];
   /** Questions hidden from this submitter by a profile criterion, answers aside. */
   hiddenItemIds: string[];
@@ -1537,12 +1532,8 @@ export type PublicForm = Pick<
   fullOptions?: FullOption[];
   /** Days an answer's file is kept, said under a FILE question; absent from an older server. */
   fileRetentionDays?: number;
-  /** [LEGACY] the one slice, read only from a server older than D32 (`cursusSlicesOf`). */
-  pricing: PricingView | null;
-  /** A guest's slices - one, a guest having no cursus. Absent from a server older than D32. */
+  /** A guest's slices - one, a guest having no cursus. */
   cursusSlices?: CursusSlice[];
-  /** Question id -> a guest's prices on that priced grid ("everyone else", or the one list). */
-  productGridPrices?: ProductGridPrices;
 };
 
 /**

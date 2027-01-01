@@ -1,13 +1,10 @@
 import { ForbiddenException, NotFoundException } from '@nestjs/common';
 import {
   agendaSubscriptionToken,
-  assertAgendaSignature,
-  canonicalAgendaSelection,
   eventIcsSignatureMatches,
-  legacyAgendaLinkShape,
   logDigest,
+  refuseAnonymousSelection,
   selectionWithinSpaces,
-  signAgendaSelection,
   signEventIcs,
   subscriptionNarrowing,
   verifiedAgendaSubscriptionId,
@@ -26,24 +23,23 @@ describe('agenda signature', () => {
     else process.env.AGENDA_SIGNING_KEY = previous;
   });
 
-  const sel = { campus: 'gardanne', formation: null, associationId: null } as const;
-
-  it('is deterministic, names no one, and verifies in constant time', () => {
-    const sig = signAgendaSelection(sel);
-    expect(signAgendaSelection({ ...sel })).toBe(sig);
-    expect(() => assertAgendaSignature(sel, sig)).not.toThrow();
-  });
-
-  it('keeps every field of the selection apart (no concatenation ambiguity)', () => {
-    const a = canonicalAgendaSelection({ campus: null, formation: 'ICM', associationId: null });
-    const b = canonicalAgendaSelection({ campus: null, formation: null, associationId: 'ICM' });
-    expect(a).not.toBe(b);
+  it('refuses an anonymous selection with the typed 403, whatever it carries (2026-12-29)', () => {
+    expect(() => refuseAnonymousSelection()).toThrow(ForbiddenException);
+    try {
+      refuseAnonymousSelection();
+    } catch (error) {
+      expect((error as ForbiddenException).getResponse()).toMatchObject({
+        code: 'AGENDA_SIGNATURE_REQUIRED',
+      });
+    }
   });
 
   it('rejects a key shorter than 32 characters instead of signing with it', () => {
     process.env.AGENDA_SIGNING_KEY = 'short';
     try {
-      expect(() => signAgendaSelection(sel)).toThrow('not configured');
+      expect(() => agendaSubscriptionToken('00000000-0000-4000-8000-00000000a001')).toThrow(
+        'not configured'
+      );
     } finally {
       process.env.AGENDA_SIGNING_KEY = KEY;
     }
@@ -90,85 +86,6 @@ describe('agenda signature', () => {
   });
 });
 
-describe('AssociationsService.signAgendaFeedSelection', () => {
-  const previous = process.env.AGENDA_SIGNING_KEY;
-  beforeAll(() => {
-    process.env.AGENDA_SIGNING_KEY = KEY;
-  });
-  afterAll(() => {
-    if (previous === undefined) delete process.env.AGENDA_SIGNING_KEY;
-    else process.env.AGENDA_SIGNING_KEY = previous;
-  });
-
-  function makeService(
-    spaces: Array<{ campus: string; formation: string }>,
-    profile: { campus: string | null; cursus: unknown; posts?: unknown } | null = null
-  ) {
-    const svc = Object.create(AssociationsService.prototype) as AssociationsService;
-    Object.assign(svc, {
-      assoRepo: {
-        manager: {
-          query: jest.fn((sql: string) =>
-            Promise.resolve(sql.includes('FROM users WHERE') ? (profile ? [profile] : []) : spaces)
-          ),
-        },
-      },
-      logger: { warn: jest.fn(), log: jest.fn() },
-      findById: jest.fn(() => Promise.resolve({})),
-    });
-    return svc;
-  }
-
-  it('signs the reader own space and refuses another with a typed 403', async () => {
-    const svc = makeService([{ campus: 'gardanne', formation: 'ICM' }]);
-    const ok = await svc.signAgendaFeedSelection(
-      'user-1',
-      { campus: 'gardanne', formation: 'ICM' },
-      null
-    );
-    expect(() =>
-      assertAgendaSignature({ campus: 'gardanne', formation: 'ICM', associationId: null }, ok.sig)
-    ).not.toThrow();
-    const refused = svc.signAgendaFeedSelection(
-      'user-1',
-      { campus: 'saint-etienne', formation: 'ICM' },
-      null
-    );
-    await expect(refused).rejects.toBeInstanceOf(ForbiddenException);
-    await expect(refused).rejects.toMatchObject({
-      response: { code: 'AGENDA_SELECTION_FORBIDDEN' },
-    });
-  });
-
-  it('signs a PAIR only: a campus, a formation or an association alone is a typed 403, looked up nowhere (2026-11-14)', async () => {
-    const id = '00000000-0000-4000-8000-000000000001';
-    for (const [selection, associationId] of [
-      // The staff link: a whole campus, allowed to subscribe, but a `sig` for it now serves nothing.
-      [{ campus: 'saint-etienne', formation: null }, null],
-      [{ campus: null, formation: 'ICM' }, null],
-      [{ campus: null, formation: null }, id],
-    ] as const) {
-      const svc = makeService([], { campus: 'saint-etienne', cursus: [], posts: ['EMSE'] });
-      await expect(
-        svc.signAgendaFeedSelection('staff-1', selection, associationId)
-      ).rejects.toMatchObject({ response: { code: 'AGENDA_SELECTION_FORBIDDEN' } });
-      const query = (svc as unknown as { assoRepo: { manager: { query: jest.Mock } } }).assoRepo
-        .manager.query;
-      expect(query).not.toHaveBeenCalled();
-    }
-  });
-
-  it('signs a pair with an association when the pair is the reader own space', async () => {
-    const id = '00000000-0000-4000-8000-000000000001';
-    const { sig } = await makeService([
-      { campus: 'gardanne', formation: 'ICM' },
-    ]).signAgendaFeedSelection('user-1', { campus: 'gardanne', formation: 'ICM' }, id);
-    expect(() =>
-      assertAgendaSignature({ campus: 'gardanne', formation: 'ICM', associationId: id }, sig)
-    ).not.toThrow();
-  });
-});
-
 describe('the subscription token (2026-11-14)', () => {
   const previous = process.env.AGENDA_SIGNING_KEY;
   beforeAll(() => {
@@ -201,17 +118,12 @@ describe('the subscription token (2026-11-14)', () => {
     expect(verifiedAgendaSubscriptionId(undefined)).toBeNull();
   });
 
-  it('is no selection signature and no event signature, and neither is one', () => {
+  it('is no event signature, and neither is one', () => {
     const token = agendaSubscriptionToken(ID);
     const hmac = token.split('.')[1];
-    // A selection's `sig` or an event's put after the id is not a token...
-    const selectionSig = signAgendaSelection({ campus: null, formation: null, associationId: ID });
-    expect(verifiedAgendaSubscriptionId(`${ID}.${selectionSig}`)).toBeNull();
+    // An event's signature put after the id is not a token...
     expect(verifiedAgendaSubscriptionId(`${ID}.${signEventIcs(ID)}`)).toBeNull();
-    // ...and a token's HMAC is no selection's nor event's signature.
-    expect(() =>
-      assertAgendaSignature({ campus: null, formation: null, associationId: ID }, hmac)
-    ).toThrow(ForbiddenException);
+    // ...and a token's HMAC is no event's signature.
     expect(eventIcsSignatureMatches(ID, hmac)).toBe(false);
   });
 
@@ -225,19 +137,12 @@ describe('the subscription token (2026-11-14)', () => {
     }
   });
 
-  it('names a legacy link by 8 hex of its hash, never by the link itself', () => {
-    const sig = signAgendaSelection({ campus: 'gardanne', formation: 'ICM', associationId: null });
+  it('names a link by 8 hex of its hash, never by the link itself', () => {
+    const sig = agendaSubscriptionToken(ID);
     const name = logDigest(sig);
     expect(name).toMatch(/^[0-9a-f]{8}$/);
     expect(logDigest(` ${sig} `)).toBe(name);
     expect(sig).not.toContain(name);
-  });
-
-  it('names the shape of a legacy selection link', () => {
-    expect(legacyAgendaLinkShape({ campus: 'gardanne', formation: 'ICM' })).toBe('pair');
-    expect(legacyAgendaLinkShape({ campus: 'gardanne', formation: null })).toBe('campus');
-    expect(legacyAgendaLinkShape({ campus: null, formation: 'ICM' })).toBe('formation');
-    expect(legacyAgendaLinkShape({ campus: null, formation: null })).toBe('association');
   });
 });
 

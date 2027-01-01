@@ -25,7 +25,7 @@ and a stable before the scheme is announced.
 ## The runbook
 
 **0. Before anything (owner, written).** The school's IT department's exemption of `/api/public/vss/` and
-`/vss` from the host proxy's access log ([backlog entry](backlog.d/vss-reporting-scheme.md)), and the
+`/vss` from the host proxy's access log ([backlog entry](backlog.md#owed-to-the-user---decisions-rotations-and-one-off-clicks)), and the
 numbers the referents owe (answer delay, form questions, emergency resources). Neither blocks steps 1 to 6;
 both block step 8, the announcement.
 

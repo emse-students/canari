@@ -30,6 +30,11 @@ const COLUMNS: Record<keyof typeof RETENTION_DEFAULTS, string> = {
   channelMessageDays: 'retention_channel_message_days',
   channelTombstoneDays: 'retention_channel_tombstone_days',
   notificationDays: 'retention_notification_days',
+  openingReminderDays: 'retention_opening_reminder_days',
+  handledReportDays: 'retention_handled_report_days',
+  liveCutDays: 'retention_live_cut_days',
+  bookingDays: 'retention_booking_days',
+  mediaTombstoneDays: 'retention_media_tombstone_days',
 };
 
 /**
@@ -37,13 +42,25 @@ const COLUMNS: Record<keyof typeof RETENTION_DEFAULTS, string> = {
  * from the column at the insert (migration 262; docs/wiki/decisions/retention-expiry-by-trigger.md).
  * They are absent from social's reader on purpose, and present in the trigger migration instead.
  */
-const TRIGGER_STAMPED = ['channelMessageDays', 'channelTombstoneDays', 'notificationDays'];
+const TRIGGER_STAMPED = [
+  'channelMessageDays',
+  'channelTombstoneDays',
+  'notificationDays',
+  'openingReminderDays',
+  'handledReportDays',
+  'liveCutDays',
+  'bookingDays',
+];
 
 describe('the copies of the retention durations', () => {
   const sql =
     read('apps/core-service/src/migrations/025_platform_config_retention.sql') +
-    read('apps/core-service/src/migrations/057_platform_config_retention_trigger_settings.sql');
-  const triggers = read('apps/social-service/src/migrations/262_retention_expires_at_triggers.sql');
+    read('apps/core-service/src/migrations/057_platform_config_retention_trigger_settings.sql') +
+    read('apps/core-service/src/migrations/058_platform_config_retention_trigger_settings_2.sql') +
+    read('apps/core-service/src/migrations/059_platform_config_retention_media_tombstone.sql');
+  const triggers =
+    read('apps/social-service/src/migrations/262_retention_expires_at_triggers.sql') +
+    read('apps/social-service/src/migrations/268_retention_expires_at_triggers_2.sql');
   const core = read('apps/core-service/src/platform/retention.ts');
   const social = read('apps/social-service/src/common/retention-settings.ts');
 
@@ -87,7 +104,22 @@ describe('the copies of the retention durations', () => {
     expect(floor).toContain(`GRAINE_RETENTION_FLOOR_DAYS = ${min};`);
   });
 
+  it('the live cut and handled report windows can only be raised: 90 days is the journal and strike window', () => {
+    const live = read('apps/social-service/src/lives/live.constants.ts');
+    for (const key of ['liveCutDays', 'handledReportDays']) {
+      const min = RETENTION_ADMIN_SETTINGS.find((x) => x.publicKey === key)!.minDays;
+      expect(min).toBe(90);
+    }
+    expect(live).toContain('LIVE_STRIKE_WINDOW_MS = LIVE_CUT_RETENTION_MS');
+  });
+
   it('the sweeps delete by expiresAt only, and read no duration', () => {
+    const live = read('apps/social-service/src/lives/lives.service.ts');
+    const bookings = read('apps/social-service/src/bookings/booking-retention.scheduler.ts');
+    const openings = read('apps/social-service/src/openings/opening-reminders.ts');
+    expect(live).toContain('DELETE FROM live_cuts WHERE "expiresAt" <= now()');
+    expect(bookings).toContain('WHERE "expiresAt" <= $1::timestamptz');
+    expect(openings).toContain('WHERE "expiresAt" < now()');
     const channels = read('apps/social-service/src/channels/channel-retention.scheduler.ts');
     const forms = read('apps/social-service/src/forms/forms-reminder.scheduler.ts');
     expect(channels).toContain('WHERE "expiresAt" < NOW()');

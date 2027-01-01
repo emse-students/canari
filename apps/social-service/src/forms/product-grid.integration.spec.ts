@@ -176,6 +176,7 @@ maybe('the priced grid against PostgreSQL (migration 137)', () => {
     const form = await repo.save(
       repo.create({
         ownerId: 'owner',
+        respondentFields: [], // these cases are about seats and money, not the account join
         title: 'Merch',
         basePrice: 0,
         currency: 'eur',

@@ -329,6 +329,7 @@ describe('deliverDeviceEvents - the owner alert', () => {
     expect(sender).toBe('system');
     expect(options).toMatchObject({
       isSystem: true,
+      deviceLocal: true,
       messageId: 'device-added:dm-1:alice:laptop-9|cc',
     });
   });

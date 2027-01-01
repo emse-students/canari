@@ -691,7 +691,7 @@ export class MediaController {
     assertInternalSecret(internalSecret);
     const held = mediaRetention.snapshot();
     this.logger.debug(
-      `[RETENTION] asked which durations are held: ${held ? `${held.values.chatReelDays} / ${held.values.idleFileDays} days` : 'none yet'}`
+      `[RETENTION] asked which durations are held: ${held ? `${held.values.chatReelDays} / ${held.values.idleFileDays} / ${held.values.mediaTombstoneDays} days` : 'none yet'}`
     );
     return {
       held: held?.values ?? null,

@@ -421,6 +421,8 @@ export async function handleChannelEvent(event: any, ctx: ChannelEventContext): 
       // old rule a moment after the save and the panel card reset to it.
       historyVisibility:
         typeof data.historyVisibility === 'string' ? data.historyVisibility : undefined,
+      // The new name of a renamed community.
+      name: typeof data.name === 'string' && data.name ? data.name : undefined,
     });
     return;
   }

@@ -1,0 +1,18 @@
+{
+  "account": "root",
+  "dispositif": "07070707070707070707070707070707",
+  "entries": [
+    "AAAAE2NhbmFyaS12c3MtY2hhaW4tdjEHBwcHBwcHBwcHBwcHBwcHAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAARXO+EiovbVM1ndON+8owdvFC6q2URfx03+33ypXr9KgBAAAAmwAAAARUZXN0AQAAAAVhZG1pbgAAAARyb290RXO+EiovbVM1ndON+8owdvFC6q2URfx03+33ypXr9KihyS2bbSIgCswRooj8FztZt2Nu2UZaZxTiDeDEaSVyKAG31CIDuFKhcqA4vZLxav3ZKAGMliQxkBo9dzpAn2/sgW+U3vL5i/HkdczU/sNh5Qwr/iFOlLjbReEzL/DOzvEDmDBgCMzLgijVHASk/8AFbAZ4ANmSbCMJbeHuhhK5zgvQ3/DFc0LJ4/9KstrcT4c7BYTDK0GJ+dvx+pH0ZkUjCA==",
+    "AAAAE2NhbmFyaS12c3MtY2hhaW4tdjEHBwcHBwcHBwcHBwcHBwcHAAAAAWm/WRs4xfYYL+i6TNUOg0E6uKq03dbCRGp8DdWrFAX7RXO+EiovbVM1ndON+8owdvFC6q2URfx03+33ypXr9KgMAAAAga+7VwfDwEVq/1/VbFzvz6AByrjmsmJ5EWc1FNDr+OQA1DknYGAu7BFlTGaJI32IwtmFEBMEUOeeG02HYJWzCEUDeeKT8Hy4nEJlZfra/FfWm77E0XgWMbDZNGA59dzknzGT2d+eInWXxqvPBucHpu6S/YmyidbdMc2Lwi+BIK3CAwJAFeU7aFZa2PZrplcpxR/3Tz6BiN5oWgBR8/Eu2ywIXoSoiUsgx2GkksGUNeWMQXII846Y5U1pKFjIooeQWQY="
+  ],
+  "head": {
+    "hash": "65e357fc2375d7ab1ea23ff2573488d552b71eedba34f7fb281adb9024fe5765",
+    "length": 2
+  },
+  "messages": [
+    "AwMDAwMDAwMDAwMDf2DS8oVbX5KLxpwgIbeYqI7wDfWqMU6gcsXBDcS/15UunzogqZHZohCEiDoLlPSvXHW9+g=="
+  ],
+  "note": "A team with one PC admitted and the anchor a phone seals for it, under s = [5; 16]. Read by vss::pairing_tests and src/lib/vss/referent/pairing.wasm.test.ts. Frozen: regenerate with `cargo test --lib write_the_pairing_fixture -- --ignored` only with a label change.",
+  "pc": "afbb5707c3c0456aff5fd56c5cefcfa001cab8e6b2627911673514d0ebf8e400",
+  "secret": "05050505050505050505050505050505"
+}

@@ -1,6 +1,6 @@
 ## P2 - PC reading, before the PC opening ships: Windows Hello + Chrome and Touch ID + Safari offer PRF (and whether the passkey is synced)
 
-target: 1.12.5
+target: 1.12.6
 
 The key store of slice 2 ([slices](../protocols/vss-referent-pc-slices.md#slice-2-built-2026-12-24-the-pc-key-store)) is
 unreachable code with a typed no-PRF refusal and no fallback, so it merged without this reading (lead, 2026-12-24,

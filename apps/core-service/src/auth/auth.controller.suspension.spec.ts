@@ -169,7 +169,7 @@ describe('AuthController: a suspended account is refused at every door', () => {
       const out = makeRes();
 
       await controller.verify(
-        makeReq({ originalUri: `/api/call/ws?token=${access()}&x=1` }),
+        makeReq({ originalUri: `/api/call/ws?ticket=${access()}&x=1` }),
         out.res
       );
 
@@ -216,11 +216,11 @@ describe('AuthController: a suspended account is refused at every door', () => {
     // nginx matches its locations on the NORMALISED URI while X-Original-URI is the raw one, so the
     // path proves nothing: every one of these reaches `location /api/call` or `/api/ws`.
     it.each([
-      '/api//call?token=',
-      '/api/%63all?token=',
-      '/api/./call?token=',
-      '/api/x/../ws?token=',
-      '/api/mail//relay?token=',
+      '/api//call?ticket=',
+      '/api/%63all?ticket=',
+      '/api/./call?ticket=',
+      '/api/x/../ws?ticket=',
+      '/api/mail//relay?ticket=',
     ])('refuses a suspended token on a non-canonical path: %s', async (prefix) => {
       const out = makeRes();
 
@@ -250,7 +250,7 @@ describe('AuthController: a suspended account is refused at every door', () => {
       await controller.verify(
         makeReq({
           cookies: { canari_ws_token: access('user-1') },
-          originalUri: `/api/ws?token=${access('user-2')}`,
+          originalUri: `/api/ws?ticket=${access('user-2')}`,
         }),
         out.res
       );
@@ -266,7 +266,7 @@ describe('AuthController: a suspended account is refused at every door', () => {
         const out = makeRes();
 
         await controller.verify(
-          makeReq({ bearer, originalUri: `/api/ws?token=${access('user-1')}` }),
+          makeReq({ bearer, originalUri: `/api/ws?ticket=${access('user-1')}` }),
           out.res
         );
 
@@ -281,7 +281,7 @@ describe('AuthController: a suspended account is refused at every door', () => {
       );
       const out = makeRes();
 
-      await controller.verify(makeReq({ originalUri: `/api/ws?token=${expired}` }), out.res);
+      await controller.verify(makeReq({ originalUri: `/api/ws?ticket=${expired}` }), out.res);
 
       expect(out.status()).toBe(403);
     });

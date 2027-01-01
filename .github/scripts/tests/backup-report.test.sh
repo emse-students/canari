@@ -382,6 +382,104 @@ state_is skipped "an empty directory is skipped even with a host"
 G="$(gathered 'rc=0\n' 0 rel/dir u@h)"
 state_is bad-dir "a relative directory is refused before any ssh"
 
+
+printf '\nLe Cercle offsite copy, plain or encrypted (!59), and the Le Cercle and Sky restore tests\n'
+# -----------------------------------------------------------------------------
+# before !59: the plain name at the plain size is whole (the healthy facts above); after: a .gpg name.
+if [ "$(verdict "$(facts_for 'cercle_offsite_size=absent' 'cercle_offsite_gpg_size=16690900')")" = "0" ]; then
+  pass "an encrypted Le Cercle copy (non-zero, other size) is whole though the plain name is absent"
+else
+  fail "an encrypted Le Cercle copy was reported as a finding"
+fi
+expect "an encrypted Le Cercle copy of the plain size was never encrypted" "empty or not encrypted" \
+  'cercle_offsite_size=absent' 'cercle_offsite_gpg_size=16690144'
+expect "an empty encrypted Le Cercle copy is no copy" "empty or not encrypted" \
+  'cercle_offsite_size=absent' 'cercle_offsite_gpg_size=0'
+expect "neither Le Cercle name offsite" "Le Cercle's only whole copy" \
+  'cercle_offsite_size=absent' 'cercle_offsite_gpg_size=absent'
+expect "a Le Cercle plain copy of another size and no .gpg lookup" "not looked up" 'cercle_offsite_size=1234'
+expect "Le Cercle restore test failed" "does not restore" 'cercle_rt_state=failed' \
+  'cercle_rt_archive=cercle-backup-20261203-041501.tar.gz' 'cercle_rt_detail=db empty after restore'
+expect "Le Cercle restore test stale" "over 36 h ago" 'cercle_rt_state=ok' "cercle_rt_epoch=$((NOW - 40 * 3600))"
+expect "Le Cercle restore test unreadable" "unreadable" 'cercle_rt_state=unreadable'
+expect "Sky restore test failed" "does not restore" 'sky_configured=yes' 'sky_rt_state=failed' 'sky_rt_detail=people count differs'
+expect "Sky restore test stale" "over 36 h ago" 'sky_configured=yes' 'sky_rt_state=ok' "sky_rt_epoch=$((NOW - 40 * 3600))"
+expect "Sky restore test unreadable" "unreadable" 'sky_configured=yes' 'sky_rt_state=unreadable'
+if [ "$(verdict "$(facts_for 'sky_configured=yes' 'sky_rt_state=ok' "sky_rt_epoch=$AFTER" 'cercle_rt_state=ok' "cercle_rt_epoch=$AFTER")")" = "0" ]; then
+  pass "fresh Le Cercle and Sky restore tests pass"
+else
+  fail "fresh Le Cercle and Sky restore tests were a finding"
+fi
+out="$(text_of "$(facts_for 'sky_configured=yes' 'sky_rt_state=absent')")"
+case "$out" in
+  *"Sky's nightly restore test has never run"*"Le Cercle's nightly restore test has never run"* | *"Le Cercle's nightly restore test has never run"*"Sky's nightly restore test has never run"*) pass "a never-run Le Cercle or Sky restore test is a NOTICE" ;;
+  *) fail "never-run notices missing: $out" ;;
+esac
+if [ "$(verdict "$(facts_for 'sky_configured=yes' 'sky_rt_state=absent')")" = "0" ]; then
+  pass "a never-run Sky restore test is not red"
+else
+  fail "a never-run Sky restore test was a finding"
+fi
+
+expect "a restore test dated in the future proves nothing" "in the future" 'cercle_rt_state=ok' "cercle_rt_epoch=$((NOW + 3600))"
+expect "a relative SKY_BACKUP_DIR is a finding" "not an absolute path" 'sky_configured=relative'
+case "$(text_of "$(facts_for 'sky_configured=no')")" in
+  *"set SKY_BACKUP_DIR=<Sky's backup directory> on this report's cron line"*) pass "the unset SKY_BACKUP_DIR notice says what to do" ;;
+  *) fail "the unset notice is not an action" ;;
+esac
+
+# verdict_facts, on real files
+VF="$TMP/vf"
+mkdir -p "$VF"
+printf 'epoch=1765000000\narchive=sky-backup-1.tar.gz\nstatus=ok\ndetail=fine\n' >"$VF/ok"
+printf 'epoch=17x\nstatus=failed\ndetail=boom\n' >"$VF/bad"
+printf 'epoch=1\nstatus=weird\n' >"$VF/odd"
+vf() {
+  # shellcheck disable=SC1090,SC2154  # p_* are assigned by the sourced facts
+  ( . <(verdict_facts p "$1"); printf '%s|%s|%s|%s' "$p_state" "$p_epoch" "$p_archive" "$p_detail" )
+}
+vf_is() { # NAME FILE EXPECTED
+  if [ "$(vf "$2")" = "$3" ]; then pass "$1"; else fail "$1: $(vf "$2")"; fi
+}
+vf_is "verdict_facts reads an ok verdict" "$VF/ok" "ok|1765000000|sky-backup-1.tar.gz|fine"
+vf_is "verdict_facts zeroes a non-numeric epoch" "$VF/bad" "failed|0||boom"
+vf_is "verdict_facts calls an unknown status unreadable" "$VF/odd" "unreadable|1||"
+vf_is "verdict_facts calls a missing file absent" "$VF/none" "absent|0||"
+printf 'status=ok\nstatus=failed\nepoch=5\nepoch=6\ndetail=a\n::error::injected\ndetail=b\n' >"$VF/dup"
+vf_is "verdict_facts takes the first line of a key only, and no other line" "$VF/dup" "ok|5||a"
+
+# the Le Cercle offsite lookup of gather, against a fake ssh that logs its command lines
+cat >"$TMP/bin/ssh" <<'FAKE'
+#!/bin/sh
+printf '%s\n' "$*" >>"$FAKE_SSH_LOG"
+case "$*" in
+  *.gpg*) printf '%s\n' "${FAKE_GPG_ANSWER:-absent}" ;;
+  *) cat "$FAKE_SSH_OUT" ;;
+esac
+exit "${FAKE_SSH_RC:-0}"
+FAKE
+chmod +x "$TMP/bin/ssh"
+cor() { # PLAIN_ANSWER RC GPG_ANSWER -> "PLAIN GPG"
+  : >"$TMP/ssh.log"
+  printf '%s\n' "$1" >"$TMP/ssh.out"
+  ( PATH="$TMP/bin:$PATH" FAKE_SSH_OUT="$TMP/ssh.out" FAKE_SSH_RC="$2" FAKE_GPG_ANSWER="$3" FAKE_SSH_LOG="$TMP/ssh.log" \
+    cercle_offsite_read u@h /off cercle-backup-1.tar.gz 100 )
+}
+cor_out="$(cor 100 0 999)"
+if [ "$cor_out" = "100 " ] && ! grep -q '\.gpg' "$TMP/ssh.log"; then
+  pass "a whole plain copy asks nothing about the .gpg name"
+else fail "plain whole: $cor_out $(cat "$TMP/ssh.log")"; fi
+cor_out="$(cor absent 0 321)"
+if [ "$cor_out" = "absent 321" ] && grep -q 'stat -c %s /off/cercle-backup-1.tar.gz.gpg' "$TMP/ssh.log"; then
+  pass "an absent plain copy stats the .gpg name"
+else fail "gpg lookup: $cor_out $(cat "$TMP/ssh.log")"; fi
+cor_out="$(cor 7 0 321)"
+if [ "$cor_out" = "7 321" ]; then pass "a plain copy of another size also stats the .gpg name"; else fail "other size: $cor_out"; fi
+cor_out="$(cor unreachable 255 321)"
+if [ "$cor_out" = "unreachable " ] && [ "$(grep -c . "$TMP/ssh.log")" = 1 ]; then
+  pass "an unreachable host skips the .gpg lookup (one ssh call only)"
+else fail "unreachable: '$cor_out' $(cat "$TMP/ssh.log")"; fi
+
 printf '\n'
 if [ "$FAIL" -ne 0 ]; then
   printf '%s of %s assertions FAILED\n' "$FAIL" "$((PASS + FAIL))"

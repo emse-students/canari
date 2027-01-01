@@ -1,6 +1,7 @@
 import { drainStoreWork, markStoreClosing, markStoreOpen } from './backgroundStoreWork';
 import { heldSalonAttachmentIds } from '$lib/utils/chat/salonUnsent';
 import { nameRankFields, nameSyncField, parseNameSync } from '$lib/utils/chat/groupName';
+import { groupImageFields, parseImageRef } from '$lib/utils/chat/groupImage';
 import { encryptData, decryptData, PayloadUnreadableError } from '../encryption';
 import { ConversationRefusedError, RowRefusedError, sqliteRefusalOf } from './rowWriteFailure';
 import { readStoredTimestampMs, storedTimeInWindow } from '$lib/utils/dates';
@@ -107,6 +108,7 @@ import {
   conversationHasRealMessageStatement,
   conversationAdmittedAtStatement,
   conversationNeutralPlaceholderStatement,
+  conversationGroupImageStatements,
   conversationNameSyncStatement,
   conversationLocalReadSeedStatement,
   CONVERSATION_LOCAL_READ_SEED_VALUE,
@@ -405,7 +407,9 @@ export class SqliteStorage implements IStorage {
                 server_last_message_at INTEGER,
                 has_real_message INTEGER,
                 admitted_at      INTEGER,
-                neutral_placeholder INTEGER
+                neutral_placeholder INTEGER,
+                image_ref        TEXT,
+                image_at         INTEGER
             )
         `);
 
@@ -862,6 +866,13 @@ export class SqliteStorage implements IStorage {
       console.info('[SQLite] conversations neutral_placeholder column added');
       await this.db.execute(addNeutral);
     }
+    // EVERY OPEN too: the encrypted group picture's key material and date (`ConversationMeta.imageRef`).
+    for (const addImage of conversationGroupImageStatements(
+      rankColumns.map((c) => String(c.name))
+    )) {
+      console.info('[SQLite] conversations group-picture column added');
+      await this.db.execute(addImage);
+    }
 
     // EVERY OPEN, not a migration: a build older than v16 that opened this file meanwhile wrote its
     // rows with no order key (`MESSAGE_ORDER_MISSING_INDEX_STATEMENT`), and no page would reach
@@ -959,9 +970,9 @@ export class SqliteStorage implements IStorage {
   /** The one statement that writes a conversation row ({@link saveConversation}). */
   private async writeConversationRow(conv: ConversationMeta): Promise<void> {
     await this.db.execute(
-      'INSERT OR REPLACE INTO conversations (id, name, lifecycle, updated_at, read_watermarks, history_floor, image_media_id, awaiting_admission, server_read_watermarks, started_at, local_read_seed, name_at, name_sync, name_from_statement, name_rename_at, name_renamed_by, kind, server_last_message_at, has_real_message, admitted_at, neutral_placeholder) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, ' +
+      'INSERT OR REPLACE INTO conversations (id, name, lifecycle, updated_at, read_watermarks, history_floor, image_media_id, awaiting_admission, server_read_watermarks, started_at, local_read_seed, name_at, name_sync, name_from_statement, name_rename_at, name_renamed_by, kind, server_last_message_at, has_real_message, admitted_at, neutral_placeholder, image_ref, image_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, ' +
         CONVERSATION_LOCAL_READ_SEED_VALUE +
-        ', $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)',
+        ', $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23)',
       [
         conv.id,
         conv.name,
@@ -984,6 +995,8 @@ export class SqliteStorage implements IStorage {
         conv.hasRealMessage === undefined ? null : conv.hasRealMessage ? 1 : 0,
         conv.admittedAt ?? null,
         conv.neutralPlaceholder === true ? 1 : null,
+        conv.imageRef ? JSON.stringify(conv.imageRef) : null,
+        conv.imageAt ?? null,
       ]
     );
   }
@@ -1057,6 +1070,9 @@ export class SqliteStorage implements IStorage {
       ...(Number(r.admitted_at) > 0 ? { admittedAt: Number(r.admitted_at) } : {}),
       // INTEGER 1 or NULL: only an explicit 1 is the marker.
       ...(Number(r.neutral_placeholder) === 1 ? { neutralPlaceholder: true as const } : {}),
+      // The encrypted picture's key material (JSON text, validated on the way out) and its date, only
+      // together with a picture id: an orphaned key opens nothing.
+      ...groupImageFields(r.image_media_id, parseImageRef(r.image_ref), Number(r.image_at)),
     };
   }
 
@@ -1966,7 +1982,7 @@ export class SqliteStorage implements IStorage {
     await this.db.execute(
       // An imported row keeps the seed state it was exported with; one from before the column is
       // NULL and covers nothing: only the v20 migration writes a seed, and no load seeds a row.
-      'INSERT OR IGNORE INTO conversations (id, name, lifecycle, updated_at, read_watermarks, history_floor, image_media_id, awaiting_admission, server_read_watermarks, started_at, local_read_seed, name_at, name_sync, name_from_statement, name_rename_at, name_renamed_by, kind, server_last_message_at, has_real_message, admitted_at, neutral_placeholder) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)',
+      'INSERT OR IGNORE INTO conversations (id, name, lifecycle, updated_at, read_watermarks, history_floor, image_media_id, awaiting_admission, server_read_watermarks, started_at, local_read_seed, name_at, name_sync, name_from_statement, name_rename_at, name_renamed_by, kind, server_last_message_at, has_real_message, admitted_at, neutral_placeholder, image_ref, image_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23)',
       [
         conv.id,
         conv.name,
@@ -1989,6 +2005,8 @@ export class SqliteStorage implements IStorage {
         conv.hasRealMessage === undefined ? null : conv.hasRealMessage ? 1 : 0,
         conv.admittedAt ?? null,
         conv.neutralPlaceholder === true ? 1 : null,
+        conv.imageRef ? JSON.stringify(conv.imageRef) : null,
+        conv.imageAt ?? null,
       ]
     );
     await this.clearDeletedMark(conv);

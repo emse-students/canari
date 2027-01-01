@@ -3,8 +3,6 @@ import { countJsonLeaves, JSON_BODY_LEAF_BUDGET } from '$lib/utils/jsonLeafBudge
 
 const sent = vi.hoisted(() => ({
   calls: [] as { url: string; init: RequestInit }[],
-  oldServer: false,
-  normalise: false,
   failOnCall: 0,
 }));
 vi.mock('$lib/utils/apiFetch', () => ({
@@ -16,25 +14,13 @@ vi.mock('$lib/utils/apiFetch', () => ({
       codes?: unknown[];
       layoutText?: string;
     };
-    // An old server ignores `layoutText` and answers with the layout it already had.
-    // The real server (poster.service keepCurrentBureaus) cuts non-member picks inside the bubbles
-    // and the jsonb column reorders keys; every other top-level key is stored as sent.
-    const normalised = (text: string) => {
-      const l = JSON.parse(text) as { bubbles?: Record<string, unknown>[] };
-      const { bubbles, ...rest } = l;
-      return { bubbles: (bubbles ?? []).map((b) => ({ ...b, selectedBureau: [] })), ...rest };
-    };
-    const payload = sent.oldServer
-      ? { layout: { old: true } }
-      : sent.normalise && body.layoutText
-        ? { layout: normalised(body.layoutText) }
-        : body.layoutText
-          ? { layout: JSON.parse(body.layoutText) }
-          : body.entries
-            ? body.entries
-            : body.codes
-              ? { added: body.codes.length, totalCodes: 7000 }
-              : {};
+    const payload = body.layoutText
+      ? { layout: JSON.parse(body.layoutText) }
+      : body.entries
+        ? body.entries
+        : body.codes
+          ? { added: body.codes.length, totalCodes: 7000 }
+          : {};
     return new Response(JSON.stringify(payload), { status: 200 });
   }),
 }));
@@ -45,7 +31,6 @@ import {
 } from '$lib/associations/partnershipCodes';
 import {
   addPartnershipCodes,
-  PosterLayoutNotSavedError,
   publishPosterProject,
   setPosterEntries,
   updatePosterProject,
@@ -61,31 +46,7 @@ const leavesOf = (i: number) => countJsonLeaves(JSON.parse(String(sent.calls[i].
 describe('poster and partnership bodies stay under the leaf budget', () => {
   beforeEach(() => {
     sent.calls = [];
-    sent.oldServer = false;
-    sent.normalise = false;
     sent.failOnCall = 0;
-  });
-
-  it('a layout sent as text that the server did not store is a save error', async () => {
-    const big = { nodes: Array.from({ length: 3000 }, (_, i) => ({ id: i, x: i, y: i })) };
-    sent.oldServer = true;
-    await expect(updatePosterProject('p1', { name: 'n', layout: big } as never)).rejects.toThrow(
-      PosterLayoutNotSavedError
-    );
-  });
-
-  it('a layout the server normalised (bureau picks cut, keys reordered) is still a saved layout', async () => {
-    const bubbles = Array.from({ length: 800 }, (_, i) => ({
-      assoId: `a${i}`,
-      x: i,
-      selectedBureau: ['u1', 'u2'],
-    }));
-    sent.normalise = true;
-    const saved = await updatePosterProject('p1', {
-      name: 'n',
-      layout: { theme: 'dark', bubbles },
-    } as never);
-    expect(saved.layout?.bubbles).toHaveLength(800);
   });
 
   it('splits 500 poster entries into several PUTs and returns every saved row', async () => {
@@ -142,14 +103,20 @@ describe('poster and partnership bodies stay under the leaf budget', () => {
     expect(JSON.parse(JSON.parse(String(sent.calls[1].init.body)).layoutText)).toEqual(big);
   });
 
-  it('keeps the OLD shape a previous server reads when the body fits the budget', async () => {
+  it('sends a SMALL carte and layout as text too: the object form is gone from the client', async () => {
     const small = { nodes: [{ id: 1, x: 1, y: 2 }] };
     await publishPosterProject('p1', small as never, 'fp');
     await updatePosterProject('p1', { name: 'n', layout: small } as never);
     const publish = JSON.parse(String(sent.calls[0].init.body));
-    expect(publish.carte).toEqual(small);
+    expect(JSON.parse(publish.carte)).toEqual(small);
     const patch = JSON.parse(String(sent.calls[1].init.body));
-    expect(patch.layout).toEqual(small);
-    expect(patch.layoutText).toBeUndefined();
+    expect(patch.layout).toBeUndefined();
+    expect(JSON.parse(patch.layoutText)).toEqual(small);
+  });
+
+  it('a rename with no layout sends no layoutText', async () => {
+    await updatePosterProject('p1', { name: 'n' });
+    const patch = JSON.parse(String(sent.calls[0].init.body));
+    expect(patch).toEqual({ name: 'n' });
   });
 });

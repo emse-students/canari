@@ -134,7 +134,7 @@ it('shows the distinct people of today, this week and this month, and asks socia
   );
   expect(target.querySelector('[data-testid="usage-people-week"]')?.textContent?.trim()).toBe('5');
   expect(target.querySelector('[data-testid="usage-people-month"]')?.textContent?.trim()).toBe(
-    '42'
+    '41 - 43'
   );
   expect(apiFetch).toHaveBeenCalledWith('https://social.test/api/admin/usage');
   expect(target.querySelectorAll('[data-testid="usage-day-bar"]')).toHaveLength(2);
@@ -272,9 +272,10 @@ it('gives the order of magnitude of the day, the week and the month with the las
     target.querySelector(`[data-testid="${id}"]`)?.textContent?.replace(/s+/g, ' ').trim();
   expect(text('usage-previous-today')).toContain('3');
   expect(text('usage-previous-week')).toContain('20');
-  expect(text('usage-previous-month')).toContain('40');
+  expect(text('usage-previous-month')).toContain('39 - 41');
   // The mean of the days that HAVE a row among the last 7: only 2026-11-22 (3 people).
-  expect(text('usage-mean')).toContain('3');
+  expect(text('usage-mean')).toContain('\u2248 3');
+  expect(target.querySelector('[data-testid="usage-chart-estimate"]')).not.toBeNull();
   expect(headline(answer.body as UsageView)).toEqual({
     now: { day: 5, week: 5, month: 42 },
     previous: { day: 3, week: 20, month: 40 },
@@ -326,9 +327,11 @@ it('draws the account total, the people active in the last 30 days and the month
   );
   await vi.waitFor(() =>
     expect(target.querySelector('[data-testid="usage-accounts-active"]')?.textContent?.trim()).toBe(
-      '57'
+      '56 - 58'
     )
   );
+  expect(target.querySelector('[data-testid="usage-accounts-active-note"]')).not.toBeNull();
+  expect(target.querySelector('[data-testid="usage-people-estimate"]')).not.toBeNull();
   expect(apiFetch).toHaveBeenCalledWith('https://core.test/api/users/admin/account-totals');
   expect(target.querySelectorAll('[data-testid="bar-chart-columns"] > div')).toHaveLength(1);
 });
@@ -407,7 +410,7 @@ it('does not say "not measured" for the active people while the usage figures ar
   const active = () => target.querySelector('[data-testid="usage-accounts-active"]')!.textContent!;
   expect(active()).not.toMatch(/non mesur|not measured/);
   release();
-  await vi.waitFor(() => expect(active().trim()).toBe('57'));
+  await vi.waitFor(() => expect(active().trim()).toBe('56 - 58'));
 });
 
 it('says "not measured" for the 30-day figure when the server sent none, never a zero', async () => {
@@ -424,4 +427,48 @@ it('says "not measured" for the 30-day figure when the server sent none, never a
       /non mesur|not measured/
     )
   );
+});
+
+it('shows a range for every distinct-people figure at a large N (small N would hide a missing range)', async () => {
+  seed();
+  const body = answer.body as {
+    days: {
+      start: string;
+      people: {
+        all: number;
+        categories: Record<string, number>;
+        versions?: Record<string, number>;
+      };
+    }[];
+    months: {
+      people: {
+        all: number;
+        categories?: Record<string, number>;
+        versions: Record<string, number>;
+      };
+    }[];
+  };
+  body.days[0].people.all = 1000; // yesterday
+  body.days[1].people = { all: 670, categories: { app_android: 600 }, versions: {} }; // today
+  body.months[0].people.all = 500; // last month
+  body.months[1].people = { all: 670, categories: {}, versions: { '1.8.0': 670 } }; // this month
+  const target = await render();
+  await vi.waitFor(() =>
+    expect(target.querySelector('[data-testid="usage-day-bar"]')).not.toBeNull()
+  );
+  const text = (sel: string) => Array.from(target.querySelectorAll(sel)).map((e) => e.textContent);
+  expect(text('[data-testid="usage-people-today"]')[0]?.trim()).toBe('659 - 681');
+  expect(text('[data-testid="usage-previous-today"]')[0]).toContain('984 - 1016');
+  expect(text('[data-testid="usage-previous-month"]')[0]).toContain('492 - 508');
+  const titles = Array.from(target.querySelectorAll('[data-testid="usage-day-bar"]')).map((e) =>
+    e.getAttribute('title')
+  );
+  expect(titles.some((t) => t?.includes('659 - 681'))).toBe(true);
+  expect(titles.some((t) => t?.includes('984 - 1016'))).toBe(true);
+  const cells = text('[data-testid="usage-category"] td').join('|');
+  expect(cells).toContain('590 - 610');
+  expect(text('[data-testid="usage-version"]').join('|')).toContain('659 - 681');
+  const months = text('[data-testid="usage-month"]').join('|');
+  expect(months).toContain('659 - 681');
+  expect(months).toContain('492 - 508');
 });

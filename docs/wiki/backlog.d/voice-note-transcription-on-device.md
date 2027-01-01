@@ -1,33 +1,40 @@
 ## A "Transcrire" action on voice notes, transcribed on the device only (owner, 2026-12-16)
 
-target: 1.12.5
+target: 1.12.6
 
-**Everything is built; only phone readings and one line remain** (2026-12-28). The transcription runs
-ON THE DEVICE and nowhere else ([decision](../decisions/2026-12-16/video-encode-quality.md)), charter
-principle 1 ([principes](../../principes.md)); the model (`whisper-small` q8, 266 MB the first time) was
-chosen by the owner on 2026-12-19. What exists, and how to build it, is on
-[voice-transcription](../frontend/voice-transcription.md) (web: consent, hash-checked kit hosted by the
-image, worker, wrong-language redo) and [voice-transcription-native](../frontend/voice-transcription-native.md)
-(`tauri-plugin-speech`: the system's offline recogniser on Android 13+ and iOS). The Rust crate is tested
-and checked for the Android target, the Kotlin rules have a JVM suite, the web wiring is tested; the
-Kotlin class and the Swift file are compiled only by CI's Android and iOS builds.
-
-**Build for the readings:** an alpha built with `VOICE_TRANSCRIPTION_COMPILED = true`
-(`frontend/src/lib/features.ts`), because the action ships DARK. Dev answers 200 for each of the 8
-manifest files under `/transcription/v2/` (read 2026-12-23, HEAD).
+The transcription runs ON THE DEVICE and nowhere else ([decision](../decisions/2026-12-16/video-encode-quality.md)),
+charter principle 1 ([principes](../../principes.md)). **The web engine is Telegram's TinyASR since
+`1.12.6`** (owner, 2026-12-31, an exception to the freeze: 8.1 % WER against 12.2 %, kit `v3`, about 36 MB per language
+against 266 MB, Apache-2.0; [what shipped](../frontend/voice-transcription-tinyasr.md#what-shipped-in-1126),
+[decision](../decisions/2026-12-31/tinyasr-or-whisper.md)). whisper-small is the manifest rollback only
+(`tools/transcription-assets/rollback/`), not offered to users. The phones use the system recogniser
+([native](../frontend/voice-transcription-native.md): Android 13+ and iOS). The switch
+`VOICE_TRANSCRIPTION_COMPILED` is ON since `1.12.5-alpha.3`; if a reading fails the lead flips it back
+before the stable.
 
 **Readings owed (the lead takes them the day the alpha is installed)**
 
-1. Web on a phone browser (Chrome Android, Safari iOS): the 266 MB download, a short and a long note,
-   memory (does the tab survive), a spontaneous note's accuracy, cancel, offline after the download,
-   removing the model, a note deleted for everyone loses its text; Safari: a webm note is refused as
-   `decode`, an m4a is transcribed.
-2. Mi 9T (Android 10, below 13): a voice note shows NO "Transcrire";
-   `adb logcat -s SpeechPlugin` shows `availability: sdk=29 available=false`. (The Android 13 or later
-   reading is DROPPED, 2026-12-24: the bench lacks the hardware, so the native action stays dark there.)
-3. iPhone 12: the speech permission sheet shows the new purpose text once; a short and a long note
-   transcribe in airplane mode; a language with no offline model refuses with the same sentence instead
-   of working online. A recogniser that stops at the first pause is a slice, not a failure.
+a. **Web on a phone browser with TinyASR** (Chrome Android, Safari iOS): the 36 MB download (French pack; the English pack is fetched on its own after a fresh consent), a short and a
+   long note in French and an English one (the other pack), memory (does the tab survive), a spontaneous
+   note's accuracy (the bench was read speech), cancel, offline after the download, removing the model, a
+   note deleted for everyone loses its text; Safari: a webm note is refused as `decode`, an m4a is
+   transcribed. Dev answers 200 for each of the 6 files under `/transcription/v3/` (HEAD, after the alpha).
+b. _PASSED 2026-12-31 on `1.12.5-alpha.6` (Mi 9T, Android 10): a fresh voice note shows play, speed and download only, no
+   "Transcrire" while the native engine is not built. Dropped from the list; it holds again only if the native engine lands._
+c. **iPhone 12 (deferred, hardware absent from the bench)**: the speech permission sheet shows the purpose
+   text once; a short and a long note transcribe in airplane mode.
 
-**Then:** flip `VOICE_TRANSCRIPTION_COMPILED` to `true` (the lead's, one line) and delete this entry.
-The `triggerModelDownload` offer for an uninstalled pack is a later slice, decided after reading 3.
+**Left to build (the one slice not in the pull request)**: TinyASR as the NATIVE engine in
+`tauri-plugin-speech`'s `transcribe` (`commands.rs`), so Android below 13 gets the action and one engine
+serves web and phones. Not built because none of it can be proven by this repo's checks: the crate as a
+dependency (Rust 1.97 here, plugin `rust-version` 1.77.2 to raise), a pack download with SHA-256 check from
+Rust on two TLS stacks (recommended: downloaded after consent, hash-checked, never bundled, served from our
+origin like the web kit), the availability answer changed on both platforms, and a run inside a real
+Tauri Android build (only a standalone binary ran on the Mi 9T, 8.7 % WER, 0.10 x audio, 135 MB). Start
+from the [decision](../decisions/2026-12-31/tinyasr-or-whisper.md); its reading is the Mi 9T showing and
+transcribing a note, with the network off.
+
+**Then:** when readings a and c pass (and the native slice, if built, passes its own reading), delete the whisper engine and the rollback manifest, and delete this
+entry; if (a) fails, roll back by the manifest swap and flip `VOICE_TRANSCRIPTION_COMPILED` back to `false`
+before the stable. The `triggerModelDownload` offer for an uninstalled system pack is a later slice,
+decided after reading (c).

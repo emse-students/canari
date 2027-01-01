@@ -2,10 +2,12 @@ import type { GameQuestion } from './entities/quiz-game.entity';
 import {
   CANAQUIZ_CLOUD_WORDS_SHOWN,
   CANAQUIZ_OPEN_ANSWERS_SHOWN,
+  CANAQUIZ_PINS_SHOWN,
   CANAQUIZ_TYPED_SPELLINGS_SHOWN,
 } from './canaquiz-game.constants';
 import { correctPositions, shownOf } from './canaquiz-ordering';
 import { isScoredKind } from './canaquiz-scoring';
+import type { BrainstormReveal } from './canaquiz-brainstorm';
 
 /** A question as players see it: never the correct answers. */
 export interface PublicQuestion {
@@ -15,6 +17,8 @@ export interface PublicQuestion {
   timeLimitSec: number | null;
   multi?: boolean;
   choices?: string[];
+  /** Parallel to `choices`: the public image route of each answer, or null. Absent when no answer has one. */
+  choiceImages?: (string | null)[];
   /** Ordering: the items in the SHUFFLED order they are shown in; a player answers with positions in this list. */
   items?: string[];
   /** Slider: the bounds a player picks within (never the right value or the margin). */
@@ -25,15 +29,33 @@ export interface PublicQuestion {
   maxLabel?: string;
   nps?: boolean;
   body?: string;
+  /** The question's image (a public media route) and its text alternative, when the author set them. */
+  imageUrl?: string;
+  imageAlt?: string;
 }
 
 /** The question without its secrets (the correct flags, the accepted typed answers). */
 export function publicQuestion(q: GameQuestion): PublicQuestion {
-  const base = { kind: q.kind, prompt: q.prompt, points: q.points, timeLimitSec: q.timeLimitSec };
   const config = q.config;
+  const base = {
+    kind: q.kind,
+    prompt: q.prompt,
+    points: q.points,
+    timeLimitSec: q.timeLimitSec,
+    ...(typeof config.imageUrl === 'string' ? { imageUrl: config.imageUrl } : {}),
+    ...(typeof config.imageAlt === 'string' ? { imageAlt: config.imageAlt } : {}),
+  };
   if (q.kind === 'multiple_choice' || q.kind === 'poll') {
-    const answers = config.answers as { text: string }[];
-    return { ...base, multi: config.multi === true, choices: answers.map((a) => a.text) };
+    const answers = config.answers as { text: string; imageUrl?: string }[];
+    // `choiceImages` runs parallel to `choices` (null: no picture) and is sent only when one has a
+    // picture. Never the `correct` flag: that stays secret until the reveal.
+    const choiceImages = answers.map((a) => (typeof a.imageUrl === 'string' ? a.imageUrl : null));
+    return {
+      ...base,
+      multi: config.multi === true,
+      choices: answers.map((a) => a.text),
+      ...(choiceImages.some((u) => u !== null) ? { choiceImages } : {}),
+    };
   }
   if (q.kind === 'ordering') {
     const items = config.items as string[];
@@ -93,6 +115,12 @@ export interface RevealView {
   nps?: { promoters: number; passives: number; detractors: number; score: number };
   /** Slider: the margin around `correct[0]` that earned points. */
   margin?: number;
+  /** Pin: the circle the author drew (shares of the image; the radius is a share of its width). */
+  area?: { cx: number; cy: number; r: number; ratio: number };
+  /** Pin and drop pin: every pin, anonymous (a pin names nobody), capped; `correct` only for a pin. */
+  pins?: { x: number; y: number; correct?: boolean }[];
+  /** Brainstorm: the top groups and the counts; never who wrote them. */
+  brainstorm?: BrainstormReveal;
 }
 
 /** How many bars a slider's distribution has at most. */
@@ -222,6 +250,9 @@ export function buildReveal(
       answers.map((a) => a.answer.value as number)
     );
     correct = [q.config.correct as number];
+  } else if (q.kind === 'pin' || q.kind === 'drop_pin') {
+    const inside = answers.filter((a) => a.correct === true).length;
+    counts = q.kind === 'pin' ? [inside, answers.length - inside] : [];
   }
   let average: number | undefined;
   let nps: RevealView['nps'];
@@ -246,6 +277,17 @@ export function buildReveal(
     ...(average !== undefined ? { average } : {}),
     ...(nps ? { nps } : {}),
     ...(q.kind === 'slider' ? { margin: q.config.margin as number } : {}),
+    ...(q.kind === 'pin'
+      ? {
+          area: {
+            cx: q.config.cx as number,
+            cy: q.config.cy as number,
+            r: q.config.r as number,
+            ratio: q.config.ratio as number,
+          },
+        }
+      : {}),
+    ...(q.kind === 'pin' || q.kind === 'drop_pin' ? { pins: pinsOf(q.kind, answers) } : {}),
     ...(forHost && freeText
       ? {
           typed: typedSpellings(answers, freeTextCap(q.kind)),
@@ -253,4 +295,16 @@ export function buildReveal(
       : {}),
     ...(forHost && hiddenCount > 0 ? { typedHidden: hiddenCount } : {}),
   };
+}
+
+/** The pins of a pin or drop-pin reveal, in answer order, capped. They carry no player id. */
+function pinsOf(kind: string, answers: readonly RevealAnswer[]): NonNullable<RevealView['pins']> {
+  const pins: NonNullable<RevealView['pins']> = [];
+  for (const a of answers) {
+    const { x, y } = a.answer;
+    if (typeof x !== 'number' || typeof y !== 'number') continue;
+    pins.push(kind === 'pin' ? { x, y, correct: a.correct === true } : { x, y });
+    if (pins.length >= CANAQUIZ_PINS_SHOWN) break;
+  }
+  return pins;
 }

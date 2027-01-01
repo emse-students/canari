@@ -59,8 +59,9 @@ tombstoned leftover. A download of an expired entry judges only its own entry (`
 answers `410`; it never starts a sweep.
 
 **Tombstones.** Every purge writes one through `tombstoneOf`: `purgedAt` and a `purgeReason`
-(`retention_expired`, `reel_expired`, `reel_deleted`, `reel_moderated`, `manual_delete`), kept 90 days then
-trimmed. A purge BY TIME of a pending reel upload keeps `ownerId` and `retentionClass` for those 90 days,
+(`retention_expired`, `reel_expired`, `reel_deleted`, `reel_moderated`, `manual_delete`), kept for the window in
+force at the purge (admin setting `retentionMediaTombstoneDays`, default 90 days, stamped as `tombstoneExpiresAt`; an
+older tombstone keeps 90 days from `purgedAt`), then trimmed. A purge BY TIME of a pending reel upload keeps `ownerId` and `retentionClass` for that time,
 so a late claim can answer the uploader `expired`; a purge BY TIME also keeps the ciphertext `size` and `sha256` (no personal data); no other tombstone keeps personal data. `retention_expired`,
 `reel_expired`, `reel_deleted` and `reel_moderated` answer `410`; `manual_delete` answers `404`.
 `remove()` keeps an existing tombstone's date and reason.
@@ -164,7 +165,7 @@ message shows it again.
   Every outcome is one `[MEDIA_RESTORE]` line; a refusal or a failure is logged and changes nothing on screen.
 - **Server** (`MediaService.restoreExpired`), the allowlist (`restoreRefusal`) judged TWICE, before the bytes are stored
   and again in the registering section (a moderation landing between the two must not come back: the stored object is
-  deleted and the answer is `403`): a tombstone exists (90 days after the purge, else `404`); its reason is BY TIME (a
+  deleted and the answer is `403`): a tombstone exists (kept for its window after the purge, 90 days by default, else `404`); its reason is BY TIME (a
   `manual_delete`, `reel_deleted` or `reel_moderated` is `403`); no delete is owed (`deletePending`); the tombstone
   carries the SHA-256 of the ciphertext and the bytes hash to it (`422`). A live entry answers `restored: false` and
   writes nothing (idempotent).

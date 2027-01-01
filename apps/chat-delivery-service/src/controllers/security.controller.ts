@@ -226,8 +226,8 @@ export class SecurityController {
    * (a device id minted by an abandoned setup, the placeholder row `pin-salt` writes) stored the first
    * PIN typed into it, never confirmed. `intent: 'create'` is sent by a client whose gate asked the
    * PIN twice; `intent: 'unlock'` is answered `not-set` and the client draws its first-setup gate. A
-   * client sending NO intent (an app older than this) is answered as before - it registers - until
-   * the client floor passes the version that sends one (`legacy-compatibility.md`).
+   * body with NO intent is a typed 400 (every build the floor admits sends one): it never
+   * registers.
    *
    * AND THE REGISTRATION IS ONE CONDITIONAL WRITE, pinned to the row that was read:
    * `UPDATE ... WHERE id = <read row> AND verifier = ''` on the placeholder, an
@@ -273,14 +273,19 @@ export class SecurityController {
       return { status: 'stale-salt', resetRequired: false };
     }
 
+    // Every build the floor admits sends an intent (2026-12-29): a missing one is a typed 400, never
+    // a guessed unlock.
     const intent = body.intent;
-    if (intent !== undefined && intent !== 'create' && intent !== 'unlock') {
-      throw new BadRequestException('intent invalid');
+    if (intent !== 'create' && intent !== 'unlock') {
+      this.logger.warn(
+        `[PIN_VERIFIER] pin-check refused: intent ${intent === undefined ? 'missing' : 'invalid'}`
+      );
+      throw new BadRequestException(intent === undefined ? 'intent required' : 'intent invalid');
     }
 
     if (doc?.verifier === LEGACY_UNSALTED_VERIFIER) {
       this.logger.log(
-        `[PIN_VERIFIER] legacy unsalted PIN of ${safeUserId} re-registered under its salt (intent ${intent ?? 'none'})`
+        `[PIN_VERIFIER] legacy unsalted PIN of ${safeUserId} re-registered under its salt (intent ${intent})`
       );
       return this.registerOrCompare(safeUserId, safeVerifier, doc);
     }
@@ -290,22 +295,11 @@ export class SecurityController {
         this.logger.log(`[PIN_VERIFIER] unlock asked for ${safeUserId} with no PIN set - not-set`);
         return { status: 'not-set', resetRequired: false };
       }
-      if (intent === undefined) {
-        this.logger.log(
-          `[PIN_VERIFIER] legacy client (no intent) registering for ${safeUserId} - unconfirmed`
-        );
-      }
       return this.registerOrCompare(safeUserId, safeVerifier, doc);
     }
 
     if (typeof doc.verifier !== 'string') {
       throw new BadRequestException('stored verifier format invalid');
-    }
-
-    if (intent === undefined) {
-      // MEASURES THE LEGACY SHIM (legacy-compatibility.md): an app that sends no intent also unlocks
-      // with none, and its removal waits for these lines to fall silent too.
-      this.logger.log(`[PIN_VERIFIER] legacy client (no intent) unlocking for ${safeUserId}`);
     }
 
     const match = this.verifierMatches(doc.verifier, safeVerifier);
@@ -554,7 +548,7 @@ export class SecurityController {
    * Scope (intentional):
    *   - Deletes the PinVerifier so the next login registers a brand-new PIN - ONLY when the salt is
    *     still the one the client's `attempt` was asked against, once per attempt
-   *     ({@link applyResetAttempt}); a client older than the attempt resets unconditionally.
+   *     ({@link applyResetAttempt}); a body with no attempt is a 400.
    *   - In THAT SAME TRANSACTION ({@link purgeAtCommitPoint}): clears the revocation markers, so the
    *     same physical device can re-register, and deletes every database row of the MLS footprint
    *     (KeyPackages, one-time prekeys, push tokens, queued messages, per-device group memberships)
@@ -592,8 +586,8 @@ export class SecurityController {
   ): Promise<{ ok: boolean; devicesPurged: number; outcome: PinResetOutcome }> {
     const safeUserId = sanitizeQueryValue(body.userId, 'userId');
     this.assertSelf(safeUserId, headerUserId);
-    const attempt = sanitizeOptionalQueryValue(body.attempt, 'attempt');
-    if (attempt !== undefined && !PIN_RESET_ATTEMPT.test(attempt)) {
+    const attempt = sanitizeQueryValue(body.attempt, 'attempt');
+    if (!PIN_RESET_ATTEMPT.test(attempt)) {
       throw new BadRequestException('attempt format invalid');
     }
     // The device ASKING for the reset: every other purged device is told (`pin_reset_elsewhere`),
@@ -617,30 +611,16 @@ export class SecurityController {
     // attempt's fence then reads `fenced` with the same salt. Only the Redis routes follow the
     // commit, OWED by a row the transaction wrote: a failure keeps the row and answers 5xx, which
     // the client reads by the attempt's fate - its fence reading `applied` drains the row.
-    let purged: ResetPurge;
-    if (attempt === undefined) {
-      // MEASURES THE LEGACY SHIM (legacy-compatibility.md): an app older than the attempt fence.
-      this.logger.log(
-        `[PIN_RESET] legacy client (no attempt) for ${safeUserId} - reset unconditionally`
-      );
-      purged = await this.accuseRollback(safeUserId, () =>
-        this.pinVerifierRepo.manager.transaction(async (manager) => {
-          await manager.getRepository(PinVerifier).delete({ userId: safeUserId });
-          return this.purgeAtCommitPoint(manager, safeUserId);
-        })
-      );
-    } else {
-      const applied = await this.accuseRollback(safeUserId, () =>
-        this.applyResetAttempt(safeUserId, attempt)
-      );
-      // A REPLAY IS ANSWERED BEFORE ANYTHING ELSE: the revocations and the purge ran with the first
-      // application, and running them again would clear the revocations and purge the devices
-      // registered SINCE - a new device enrolled under the PIN chosen after the reset. Routes the
-      // first left are owed by their rows, dropped by the fence and retired by the GC.
-      if (applied.fate === 'replayed') return { ok: true, devicesPurged: 0, outcome: 'applied' };
-      if (applied.fate !== 'applied') return { ok: true, devicesPurged: 0, outcome: applied.fate };
-      purged = applied.purged;
-    }
+    const applied = await this.accuseRollback(safeUserId, () =>
+      this.applyResetAttempt(safeUserId, attempt)
+    );
+    // A REPLAY IS ANSWERED BEFORE ANYTHING ELSE: the revocations and the purge ran with the first
+    // application, and running them again would clear the revocations and purge the devices
+    // registered SINCE - a new device enrolled under the PIN chosen after the reset. Routes the
+    // first left are owed by their rows, dropped by the fence and retired by the GC.
+    if (applied.fate === 'replayed') return { ok: true, devicesPurged: 0, outcome: 'applied' };
+    if (applied.fate !== 'applied') return { ok: true, devicesPurged: 0, outcome: applied.fate };
+    const purged: ResetPurge = applied.purged;
 
     // The devices are told whatever the routes did: the reset is committed either way. A failed
     // drop was accused in `dropOwedRoutes`; the rows stay for the GC walk either way.

@@ -75,6 +75,7 @@ import {
 } from '../internal/account-erasure';
 import { createModerationJournal } from '../common/testing/moderation-journal.it-fixture';
 import { applyReportCarryMigration } from '../common/testing/report-carry.it-fixture';
+import { applyRetentionExpiresAtSlice2 } from '../migrations/retention-expires-at-2.it-schema';
 
 const URL = process.env.SOCIAL_IT_DATABASE_URL;
 /** The usage dashboard's daily count (`usage/usage-activity.ts`): the metrics it was told of. */
@@ -93,6 +94,20 @@ const CORE_RETENTION = readFileSync(
     'src',
     'migrations',
     '025_platform_config_retention.sql'
+  ),
+  'utf8'
+);
+/** Core migration 059: the media tombstone column that `readRetentionDays` selects with the others. */
+const CORE_RETENTION_MEDIA_TOMBSTONE = readFileSync(
+  join(
+    __dirname,
+    '..',
+    '..',
+    '..',
+    'core-service',
+    'src',
+    'migrations',
+    '059_platform_config_retention_media_tombstone.sql'
   ),
   'utf8'
 );
@@ -278,8 +293,23 @@ class MemorySeats {
   readonly closedLives = new Set<string>();
   readonly barred = new Set<string>();
 
+  /**
+   * The viewers a FULL watch check let in (the real lease stamp, `STAMP_VERIFIED_LUA`), with whether
+   * the chat was withheld from them. `lapseLeases()` is the 30 s passing: the gate then answers null
+   * until the next full check.
+   */
+  readonly verified = new Map<string, boolean>();
+  /** How many manifest polls the gate admitted without the watch rule (the proof it ran). */
+  gated = 0;
+
+  /** The seat lease running out on every viewer's last full check, as the real clock does it. */
+  lapseLeases(): void {
+    this.verified.clear();
+  }
+
   /** What a Redis that lost its data holds: nothing. */
   wipe(): void {
+    this.verified.clear();
     this.held.clear();
     this.openLives.clear();
     this.closedLives.clear();
@@ -327,6 +357,28 @@ class MemorySeats {
     }
     this.held.add(member);
     return this.count(liveId);
+  }
+
+  async gate(
+    liveId: string,
+    viewerId: string
+  ): Promise<{ watching: number; chatWithheld: boolean } | null> {
+    const member = seatMember(liveId, viewerId);
+    if (
+      !this.openLives.has(liveId.toLowerCase()) ||
+      this.barred.has(member) ||
+      !this.held.has(member) ||
+      !this.verified.has(member)
+    ) {
+      return null;
+    }
+    this.gated++;
+    return { watching: this.count(liveId), chatWithheld: this.verified.get(member) === true };
+  }
+
+  async stampVerified(liveId: string, viewerId: string, chatWithheld: boolean): Promise<void> {
+    const member = seatMember(liveId, viewerId);
+    if (this.held.has(member)) this.verified.set(member, chatWithheld);
   }
 
   /** How many times the broadcaster's read-only count was asked. */
@@ -544,7 +596,12 @@ maybe('lives against PostgreSQL (migrations 091, 094, 097, 098, 099, 110, 139)',
     await q(`CREATE TABLE platform_config (id int PRIMARY KEY)`);
     await q(CORE_RETENTION);
     await q(CORE_RETENTION);
+    await q(CORE_RETENTION_MEDIA_TOMBSTONE);
     await q(`INSERT INTO platform_config (id) VALUES (1)`);
+    // The cuts are stamped with their expiry by migration 268, as in production.
+    await applyRetentionExpiresAtSlice2(q);
+    // `ContentReport` maps no "expiresAt" (its sweep is raw SQL), so the schema builder would drop this index.
+    await q(`DROP INDEX IF EXISTS "IDX_content_reports_expires_at"`);
     // The posts columns a replay is written with and read through (`publishReplay`, the post rule
     // `readPostOpenVerdict` asks), and the three tables that rule reads beside the live's.
     await q(`CREATE TABLE posts (id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -2072,6 +2129,158 @@ maybe('lives against PostgreSQL (migrations 091, 094, 097, 098, 099, 110, 139)',
       expect((await lives.manifest(ALICE, live.id)).viewers).toBe(0);
     });
 
+    describe('the lease gate and the shared tail (live-scaling F2 and F3)', () => {
+      /** The statements the service sent whose text contains `needle`, over `run`. */
+      const sent = async (needle: string, run: () => Promise<unknown>): Promise<number> => {
+        // `EntityManager.query` delegates to `DataSource.query`: one spy there sees every statement once.
+        const dsQuery = ds.query.bind(ds);
+        let n = 0;
+        const dsSpy = jest.spyOn(ds, 'query').mockImplementation(((sql: string, p?: unknown[]) => {
+          if (sql.includes(needle)) n++;
+          return dsQuery(sql, p);
+        }) as typeof ds.query);
+        try {
+          await run();
+        } finally {
+          dsSpy.mockRestore();
+        }
+        return n;
+      };
+      /** The watch rule's own statement carries the visibility SQL; the light read does not. */
+      const WATCH_RULE = 'AS "chatWithheld"';
+
+      it('runs the watch rule once per lease: the key read stamps, the polls inside it skip it', async () => {
+        const live = await start();
+        const first = await sent(WATCH_RULE, () => lives.get(BOB, live.id));
+        expect(first).toBe(1);
+        const polls = await sent(WATCH_RULE, async () => {
+          for (let i = 0; i < 5; i++) {
+            await expect(lives.manifest(BOB, live.id)).resolves.toMatchObject({ viewers: 1 });
+          }
+        });
+        expect(polls).toBe(0);
+        expect(seats.gated).toBe(5);
+        // The lease runs out: the next poll is a full check again, and stamps the next lease.
+        seats.lapseLeases();
+        expect(await sent(WATCH_RULE, () => lives.manifest(BOB, live.id))).toBe(1);
+        expect(await sent(WATCH_RULE, () => lives.manifest(BOB, live.id))).toBe(0);
+      });
+
+      it('a block or a space change is seen within one lease, not at once (decision O-6)', async () => {
+        const live = await start();
+        await lives.get(BOB, live.id);
+        await q(`INSERT INTO user_blocks VALUES ($1, $2)`, [ALICE, BOB]);
+        // Inside the lease the viewer is still let in ...
+        await expect(lives.manifest(BOB, live.id)).resolves.toMatchObject({ liveId: live.id });
+        // ... and refused as soon as the lease has run out.
+        seats.lapseLeases();
+        expect((await refusal(lives.manifest(BOB, live.id))).code).toBe('LIVE_NOT_FOUND');
+      });
+
+      it('a REMOVAL stays immediate inside the lease, even when Redis was never told', async () => {
+        const live = await start();
+        await lives.get(BOB, live.id);
+        await lives.manifest(BOB, live.id);
+        expect(seats.gated).toBe(1);
+        // The row is written; the bar and the seat's release are Redis's and may have failed.
+        await q(`INSERT INTO live_removed_viewers ("liveId", "viewerId") VALUES ($1, $2)`, [
+          live.id,
+          BOB,
+        ]);
+        expect(await refusal(lives.manifest(BOB, live.id))).toEqual({
+          status: HttpStatus.FORBIDDEN,
+          code: 'LIVE_VIEWER_REMOVED',
+        });
+      });
+
+      it('an END is a 410 inside the lease: the gate never serves a manifest past endedAt', async () => {
+        const live = await start();
+        await lives.get(BOB, live.id);
+        store.failPurge = true;
+        await lives.end(ALICE, live.id);
+        const answer = await refusal(lives.manifest(BOB, live.id));
+        expect(answer).toMatchObject({ status: HttpStatus.GONE, code: 'LIVE_ENDED' });
+        // And the same when Redis still believed the live open (the close not yet written).
+        seats.openLives.add(live.id.toLowerCase());
+        expect((await refusal(lives.manifest(BOB, live.id))).code).toBe('LIVE_ENDED');
+      });
+
+      it('carries the chat-withheld decision of the full check through the lease', async () => {
+        const live = await start();
+        await lives.get(BOB, live.id);
+        seats.verified.set(`${live.id}:${BOB}`, true);
+        await expect(lives.manifest(BOB, live.id)).resolves.toMatchObject({ chatWithheld: true });
+        seats.lapseLeases();
+        await expect(lives.manifest(BOB, live.id)).resolves.toMatchObject({ chatWithheld: false });
+      });
+
+      it('costs a steady poll ONE statement, the live row, against the full check several', async () => {
+        const live = await start();
+        await lives.ingest(ALICE, live.id, 0, segment(0));
+        await lives.get(BOB, live.id);
+        const chat = new LiveChatService(
+          ds,
+          { isUserMuted: async () => false } as unknown as ModerationService,
+          lives,
+          notifications
+        );
+        const controller = new LivesController(lives, {} as AssociationsService, chat);
+        // Every cursor is at the live's top: BOB's own arrival is the log's seq 1.
+        const idle = { messagesAfter: '0', reactionsAfter: '0', arrivalsAfter: '1' };
+        const poll = () =>
+          controller.manifest(
+            live.id,
+            BOB,
+            undefined,
+            '1',
+            idle.messagesAfter,
+            idle.reactionsAfter,
+            idle.arrivalsAfter
+          );
+        await poll(); // fills the shared window
+        const steady = await sent('', async () => {
+          for (let i = 0; i < 10; i++) await poll();
+        });
+        expect(steady).toBe(10);
+        const full = await sent('', async () => {
+          for (let i = 0; i < 10; i++) {
+            seats.lapseLeases();
+            await poll();
+          }
+        });
+        // The full check is several statements a poll (the watch rule's two reads, the removal, the
+        // block); the figure is printed so the entry quotes it as measured.
+        console.info(
+          `statements per poll, 10 idle polls: steady ${steady / 10}, full check ${full / 10}`
+        );
+        expect(full / 10).toBeGreaterThanOrEqual(3);
+      });
+
+      it('reads the newest window ONCE per segment written, for every viewer, and slices a `from`', async () => {
+        const live = await start();
+        await lives.ingest(ALICE, live.id, 0, segment(0));
+        await lives.ingest(ALICE, live.id, 1, segment(1));
+        await lives.get(BOB, live.id);
+        await lives.get(CAROL, live.id);
+        const reads = await sent('FROM live_segments s', async () => {
+          for (const who of [BOB, CAROL, BOB, CAROL, BOB]) await lives.manifest(who, live.id);
+        });
+        expect(reads).toBe(1);
+        const both = await lives.manifest(BOB, live.id);
+        expect(both.segments.map((x) => x.index)).toEqual([0, 1]);
+        expect((await lives.manifest(BOB, live.id, 1)).segments.map((x) => x.index)).toEqual([1]);
+        // A new segment moves nextIndex: the window is read again, and is the new one.
+        await lives.ingest(ALICE, live.id, 2, segment(2));
+        const after = await sent('FROM live_segments s', async () => {
+          expect((await lives.manifest(CAROL, live.id)).segments.map((x) => x.index)).toEqual([
+            0, 1, 2,
+          ]);
+          await lives.manifest(BOB, live.id);
+        });
+        expect(after).toBe(1);
+      });
+    });
+
     it('answers removed, blocked and ended BEFORE full, and frees the seat of a removed viewer', async () => {
       seats.cap = 1;
       const live = await start();
@@ -2144,6 +2353,9 @@ maybe('lives against PostgreSQL (migrations 091, 094, 097, 098, 099, 110, 139)',
         const live = await start();
         await lives.ingest(ALICE, live.id, 0, segment(0));
         await lives.get(BOB, live.id);
+        // The renewal under test is a FULL check (a poll inside the lease is the gate's, which takes
+        // no seat and is served before the end, as any poll a moment earlier is).
+        seats.lapseLeases();
         const [joined, renewed] = await whileTakesStall(
           () => [refusal(lives.get(CAROL, live.id)), refusal(lives.manifest(BOB, live.id))],
           () => lives.end(ALICE, live.id)
@@ -2526,16 +2738,20 @@ maybe('lives against PostgreSQL (migrations 091, 094, 097, 098, 099, 110, 139)',
         const error = jest.spyOn(logger, 'error').mockImplementation(() => {});
         const log = jest.spyOn(logger, 'log').mockImplementation(() => {});
         try {
+          // The arrival is noted by the FULL watch check, so each call below is one: the lease runs out.
           seats.arrivalsDown = true;
           await lives.get(BOB, live.id);
+          seats.lapseLeases();
           await lives.manifest(BOB, live.id);
           await lives.get(CAROL, live.id);
           expect(error).toHaveBeenCalledTimes(1);
           seats.arrivalsDown = false;
+          seats.lapseLeases();
           await lives.manifest(BOB, live.id);
           expect(log).toHaveBeenCalledWith(expect.stringContaining('after 3 failed call(s)'));
           // A second outage opens a new first line.
           seats.arrivalsDown = true;
+          seats.lapseLeases();
           await lives.manifest(BOB, live.id);
           expect(error).toHaveBeenCalledTimes(2);
         } finally {
@@ -2558,6 +2774,7 @@ maybe('lives against PostgreSQL (migrations 091, 094, 097, 098, 099, 110, 139)',
         try {
           seats.arrivalsReadDown = true;
           for (let poll = 0; poll < 4; poll++) {
+            seats.lapseLeases(); // each poll is a full check, which is what notes an arrival
             await lives.manifest(BOB, live.id); // the note answers
             await arrivalsFor(CAROL, live.id, 0); // the read fails
           }
@@ -4230,13 +4447,13 @@ maybe('lives against PostgreSQL (migrations 091, 094, 097, 098, 099, 110, 139)',
       expect(await body(lives.ingest(ALICE, live.id, 2, segment(2)))).toMatchObject(CUT);
     });
 
-    it('keeps a cut 90 days (owner, 2026-10-20), then the sweep deletes it', async () => {
+    it('keeps a cut until its expiresAt (90 days from the cut by default, owner 2026-10-20), then the sweep deletes it', async () => {
       const live = await start();
       await lives.cut(MOD, live.id, { reason: 'spam' });
-      await q(`UPDATE live_cuts SET "cutAt" = now() - interval '89 days 23 hours'`);
+      await q(`UPDATE live_cuts SET "expiresAt" = now() + interval '1 hour'`);
       await sweeper.sweepOnce();
       expect(await q(`SELECT 1 FROM live_cuts`)).toHaveLength(1);
-      await q(`UPDATE live_cuts SET "cutAt" = now() - interval '90 days'`);
+      await q(`UPDATE live_cuts SET "expiresAt" = now()`);
       await expect(sweeper.sweepOnce()).resolves.toMatchObject({ cutsPruned: 1 });
       expect(await q(`SELECT 1 FROM live_cuts`)).toEqual([]);
     });
@@ -4244,7 +4461,7 @@ maybe('lives against PostgreSQL (migrations 091, 094, 097, 098, 099, 110, 139)',
     it('a throw in the start prune does not skip the cut prune', async () => {
       const live = await start();
       await lives.cut(MOD, live.id, { reason: 'spam' });
-      await q(`UPDATE live_cuts SET "cutAt" = now() - interval '90 days'`);
+      await q(`UPDATE live_cuts SET "expiresAt" = now()`);
       const spy = jest.spyOn(lives, 'pruneStarts').mockRejectedValueOnce(new Error('boom'));
       try {
         await expect(sweeper.sweepOnce()).resolves.toMatchObject({ cutsPruned: 1 });
@@ -4917,6 +5134,108 @@ maybe('lives against PostgreSQL (migrations 091, 094, 097, 098, 099, 110, 139)',
       );
     });
 
+    describe("the poll's tail from the live's own counters (live-scaling F3)", () => {
+      /** The two counters the manifest's row carries, as `LivesService.manifest` hands them over. */
+      const tailOf = async (liveId: string) => {
+        const [row] = (await q(`SELECT "chatSeq", "reactionSeq" FROM lives WHERE id = $1`, [
+          liveId,
+        ])) as { chatSeq: number; reactionSeq: number }[];
+        return { chatSeq: row.chatSeq, reactionSeq: row.reactionSeq };
+      };
+      /** The statements that read chat or reaction rows while `run` goes. */
+      const rowReads = async (run: () => Promise<unknown>): Promise<number> => {
+        const original = ds.query.bind(ds);
+        let n = 0;
+        const spy = jest.spyOn(ds, 'query').mockImplementation(((sql: string, p?: unknown[]) => {
+          if (/live_chat_messages|live_reaction_bursts/.test(sql)) n++;
+          return original(sql, p);
+        }) as typeof ds.query);
+        try {
+          await run();
+        } finally {
+          spy.mockRestore();
+        }
+        return n;
+      };
+
+      it('answers an idle poll with no row read and no block list, the very answer the read gives', async () => {
+        const live = await start();
+        await say(BOB, live.id, 'hello');
+        await tap(BOB, live.id, { like: 1 });
+        const tail = await tailOf(live.id);
+        expect(tail).toEqual({ chatSeq: 1, reactionSeq: 1 });
+        const cursors = { messagesAfter: 1, reactionsAfter: 1 };
+        let loads = 0;
+        const blocked = async () => {
+          loads++;
+          return new Set<string>();
+        };
+        const full = await chat.read(CAROL, live.id, cursors);
+        let idle = full;
+        const reads = await rowReads(async () => {
+          idle = await chat.read(CAROL, live.id, cursors, { blocked, tail });
+        });
+        expect(idle).toEqual(full);
+        expect(reads).toBe(0);
+        expect(loads).toBe(0);
+      });
+
+      it('reads rows - and the block list - the moment the counters are past a cursor', async () => {
+        const live = await start();
+        await say(BOB, live.id, 'one');
+        const cursors = { messagesAfter: 1, reactionsAfter: 0 };
+        await say(DAVE, live.id, 'two');
+        await tap(DAVE, live.id, { like: 2 });
+        await q(`INSERT INTO user_blocks ("blockerId", "blockedId") VALUES ($1, $2)`, [CAROL, BOB]);
+        await say(BOB, live.id, 'three');
+        let loads = 0;
+        const block = await chat.read(CAROL, live.id, cursors, {
+          blocked: async () => {
+            loads++;
+            return new Set([BOB]);
+          },
+          tail: await tailOf(live.id),
+        });
+        expect(block.messages.map((m) => (m as { authorId: string }).authorId)).toEqual([DAVE]);
+        expect(block.messagesCursor).toBe(3);
+        expect(block.reactions).toEqual([{ window: expect.any(Number), counts: { like: 2 } }]);
+        // Once, however many readers of the poll asked for it.
+        expect(loads).toBe(1);
+      });
+
+      it("takes a joiner's cursors from the counters, as the max(seq) reads gave them", async () => {
+        const live = await start();
+        await say(BOB, live.id, 'a');
+        await say(DAVE, live.id, 'b');
+        await tap(BOB, live.id, { like: 1 });
+        const without = await chat.read(CAROL, live.id, {});
+        let withTail = without;
+        const reads = await rowReads(async () => {
+          withTail = await chat.read(CAROL, live.id, {}, { tail: await tailOf(live.id) });
+        });
+        expect(withTail).toEqual(without);
+        // Only the backlog's own row read is left: no `max(seq)` before it, none for reactions.
+        expect(reads).toBe(1);
+      });
+
+      it('takes a withheld reader its cursor from the counters, no message row read', async () => {
+        const live = await start();
+        await say(BOB, live.id, 'a');
+        const without = await chat.read(CAROL, live.id, {}, { withheld: true });
+        let withTail = without;
+        const reads = await rowReads(async () => {
+          withTail = await chat.read(
+            CAROL,
+            live.id,
+            {},
+            { withheld: true, tail: await tailOf(live.id) }
+          );
+        });
+        expect(withTail).toEqual(without);
+        expect(reads).toBe(0);
+      });
+    });
+
     it('filters a BLOCKED account, either way, out of my messages and my reaction sums', async () => {
       const live = await start();
       await say(BOB, live.id, 'from bob');
@@ -5114,10 +5433,11 @@ maybe('lives against PostgreSQL (migrations 091, 094, 097, 098, 099, 110, 139)',
     };
     /** Moves every cut of `who` back by SQL, relative to the database clock. */
     const ageCuts = (who: string, interval: string) =>
-      q(`UPDATE live_cuts SET "cutAt" = "cutAt" - $2::interval WHERE "broadcasterId" = $1`, [
-        who,
-        interval,
-      ]);
+      q(
+        `UPDATE live_cuts SET "cutAt" = "cutAt" - $2::interval, "expiresAt" = "expiresAt" - $2::interval
+          WHERE "broadcasterId" = $1`,
+        [who, interval]
+      );
     /** Three cuts on record: two, then the 30-day suspension run (rows moved back), then a third. */
     const threeAbuses = async (who: string) => {
       await abuse(who);
@@ -6373,6 +6693,8 @@ maybe('lives against PostgreSQL (migrations 091, 094, 097, 098, 099, 110, 139)',
         // IN: the client, having held no cursor while withheld, polls as a joiner and gets the
         // backlog - the line written while BOB was withheld included.
         await native(BOB, true);
+        // A space change is seen within one seat lease (owner decision O-6): the lease runs out.
+        seats.lapseLeases();
         const opened = (await poll(BOB)).chat;
         expect(opened?.withheld).toBeUndefined();
         expect(opened?.messages.map((m) => m.id)).toEqual([before.id]);
@@ -6383,6 +6705,7 @@ maybe('lives against PostgreSQL (migrations 091, 094, 097, 098, 099, 110, 139)',
         // OUT again: the very next poll serves no line, even from the cursor BOB holds, and a send
         // is refused again.
         await native(BOB, false);
+        seats.lapseLeases();
         const after = await say(FRANK, liveId, 'apres');
         const closed = (await poll(BOB, String(opened?.messagesCursor ?? 0))).chat;
         expect(closed).toMatchObject({ messages: [], withheld: true });

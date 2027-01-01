@@ -86,6 +86,7 @@ import {
   mergeReadWatermarks,
   parseReadWatermarks,
   boundedServerMarks,
+  ownReadMarksOf,
   receivedReadWatermarkMark,
   withOwnReadAdvanced,
   withReadMark,
@@ -109,6 +110,7 @@ import type {
 } from '$lib/db/types';
 import { keepPendingMutation, settlePendingFor } from '$lib/utils/chat/pendingMutationStore';
 import { mergeStoredMessage } from '$lib/db/messagePayload';
+import { adoptSharedDeviceLocalRows } from '$lib/utils/chat/deviceLocalAdopt';
 import { isPushPreview } from '$lib/utils/chat/messageMerge';
 import { publishConversationRead, publishReadState } from '$lib/mls-client/tabMessageSync';
 import {
@@ -119,6 +121,7 @@ import {
 import { CALENDAR_PERSONAL_EVENT } from '$lib/timetable/personalLayerFrame';
 import { resolveConversationKey } from '$lib/utils/chat/openConversationFromId';
 import { recordNativeReadElsewhere } from '$lib/utils/nativeNotification';
+import { absorbDuringDrain } from './drainTally';
 import {
   applyNameStatement,
   applyRenameFrame,
@@ -129,6 +132,17 @@ import {
   reportRenameRefusal,
   withRestatedGroupName,
 } from '$lib/utils/chat/groupName';
+import {
+  applyGroupImageFrame,
+  boundedRestatedGroupImage,
+  GROUP_IMAGE_REFUSAL_TEXT,
+  GROUP_IMAGE_SKIP_TEXT,
+  restatementNeedsServerWord,
+  serverPictureStatementOf,
+  withRestatedGroupImage,
+  type ServerPictureStatement,
+} from '$lib/utils/chat/groupImage';
+import { rememberGroupImageRef } from '$lib/utils/chat/groupImageRefs.svelte';
 import {
   answerOutrankedStatement,
   backfillRenameAuthor,
@@ -1642,13 +1656,34 @@ export async function handleSystemEvent(
   }
 
   if (event === 'groupImageChanged') {
-    const imageMediaId =
-      typeof data.imageMediaId === 'string' && data.imageMediaId ? data.imageMediaId : null;
-    conversations.set(convoKey, { ...convo, imageMediaId });
-    if (storage) await saveConversation(convoKey);
+    // THE PICTURE'S RULE IS THE NAME'S (`groupImage.ts`): dated by the server's acceptance of this
+    // frame, bounded by its signed `sentAt`, and applied only when newer than the picture held - a
+    // replay page read after a live frame no longer walks a picture back. A frame that carries an
+    // `image` names an ENCRYPTED picture, its key material inside this MLS content.
+    const outcome = applyGroupImageFrame(convo, data, deliveryMeta?.queuedCreatedAt, sentAt);
+    const where = `photo statement by ${senderNorm.slice(0, 8)}`;
+    if ('row' in outcome) {
+      conversations.set(convoKey, outcome.row);
+      if (outcome.row.imageMediaId && outcome.row.imageRef) {
+        rememberGroupImageRef(convoKey, outcome.row.imageMediaId, outcome.row.imageRef);
+      }
+      if (storage) await saveConversation(convoKey);
+      log(
+        `🖼️ Group photo changed by ${senderNorm} (media=${outcome.row.imageMediaId ?? 'null'}, ${outcome.row.imageRef ? 'sealed' : 'public'}, dated ${outcome.row.imageAt})`
+      );
+    } else if ('refused' in outcome) {
+      // Never applied: a picture nobody can date or open is not one to draw. The notice below is the
+      // fact that a member sent the frame, and stays.
+      console.error(
+        `[GROUP_IMAGE] REFUSED the ${where} in ${convoKey.slice(0, 8)}…: ${GROUP_IMAGE_REFUSAL_TEXT[outcome.refused]}`
+      );
+    } else {
+      log(
+        `[GROUP_IMAGE] ${where} in ${convoKey.slice(0, 8)}… not applied: ${GROUP_IMAGE_SKIP_TEXT[outcome.skipped]}`
+      );
+    }
     const text = await visibleNoticeContent('groupImageChanged', data, senderNorm);
     if (text) await writeNotice(text, messageId);
-    log(`🖼️ Group photo changed by ${senderNorm} (media=${imageMediaId ?? 'null'})`);
     return true;
   }
 
@@ -1834,7 +1869,11 @@ export async function handleSystemEvent(
           // INSIDE A CATCH-UP WINDOW the row is saved once, at the window's close (`catchupWrites.ts`),
           // as memory holds it then - the row the last of these per-frame saves would have written.
           ctx.catchupWrites.deferConversationSave(convoKey, deliveryMeta?.queuedMessageId);
-          log(`[READ] save of ${convoKey.slice(0, 8)}… held for the window's close`);
+          // ONE LINE PER CONVERSATION, said when the window closes (`drainTally.ts`): a catch-up held
+          // one save per frame and printed this line for each.
+          if (!absorbDuringDrain('read-save-held', convoKey, 'saves')) {
+            log(`[READ] save of ${convoKey.slice(0, 8)}… held for the window's close`);
+          }
         } else {
           await saveConversation?.(convoKey).catch((e: unknown) => {
             console.error(
@@ -1914,6 +1953,9 @@ export async function handleSystemEvent(
     };
     let incoming: BundleMsg[] = Array.isArray(data?.messages) ? data.messages : [];
     let addOnly = false;
+    // An addressed answer RELAYED BY A SIBLING DEVICE OF OUR OWN USER: its sender is MLS-verified, so
+    // our own read marks may be taken from it although nothing else may (see the merge below).
+    let ownMarksOnly = false;
     // The inviter's join push to THIS device, accepted below: one of the two bundles a nickname
     // register is taken from (see the nickname merge).
     let joinPush = false;
@@ -2083,6 +2125,12 @@ export async function handleSystemEvent(
       // from one would let that member hide history from this device for good; the nickname merge
       // bounds what it can do (history-answer-addressing.md, "The newcomer asks for its register").
       addOnly = !joinPush;
+      ownMarksOnly = addOnly && canonicalUserId(senderNorm) === canonicalUserId(userId);
+      if (ownMarksOnly) {
+        log(
+          `[HISTORY_BUNDLE] ${convoKey.slice(0, 8)}… answer relayed by a sibling device of ours - our own read marks may be taken from it`
+        );
+      }
       // It carries the STATE and nothing else: a message riding it would be one an answer to an ask
       // could then change rather than only add, so none is taken from it (the responder sends none).
       if (registerAnswer && incoming.length > 0) {
@@ -2174,6 +2222,69 @@ export async function handleSystemEvent(
       //    ordinary answer. Both merges are `max`, so a value restated by every chunk is free.
       //    Not from an addressed answer to an ask (`addOnly`): it may only add messages.
       const beforeMerge = addOnly ? undefined : conversations.get(convoKey);
+      // THE ASKER'S OWN READ MARKS, FROM ITS OWN SIBLING (an addressed answer is `addOnly`, so none of
+      // its state is merged above). When the asker's own marks were among the lost frames, the repaired
+      // conversation turned unread because the answer that restored its rows never restated them.
+      // ONLY this user's entries, bounded by the bundle's server time like every restated server
+      // mark; other members' marks and the history floor stay refused.
+      if (ownMarksOnly) {
+        const own = conversations.get(convoKey);
+        const ownNorm = canonicalUserId(userId);
+        if (own) {
+          const stamped = ownReadMarksOf(
+            parseReadWatermarks(bundleState.readWatermarks),
+            ownNorm,
+            deliveryMeta?.queuedCreatedAt
+          );
+          const server = ownReadMarksOf(
+            parseReadWatermarks(bundleState.serverReadWatermarks),
+            ownNorm,
+            deliveryMeta?.queuedCreatedAt
+          );
+          if (stamped.dropped + server.dropped > 0) {
+            // EXPECTED INPUT, NOT A DEFECT: a sibling whose clock runs ahead of the server's stamps
+            // read marks the server has not reached yet, and the next read_watermark carries them
+            // again. `queuedCreatedAt` is missing only when the server row's own time did not parse
+            // (never from a healthy queue row, every pull and live frame carries it): then the bound
+            // is 0 and every own mark is refused, which the line says by its `none`.
+            log(
+              `[HISTORY_BUNDLE] ${stamped.dropped + server.dropped} own read mark(s) relayed by our sibling device in ${convoKey.slice(0, 8)}… lie after the bundle's own server time (${deliveryMeta?.queuedCreatedAt ?? 'none'}) - not taken (stamped dropped ${stamped.dropped}, server dropped ${server.dropped})`
+            );
+          }
+          const mergedStamped = mergeReadWatermarks(own.readWatermarks, stamped.kept ?? undefined);
+          const mergedServer = mergeReadWatermarks(
+            own.serverReadWatermarks,
+            server.kept ?? undefined
+          );
+          if (mergedStamped || mergedServer) {
+            conversations.set(convoKey, {
+              ...own,
+              ...(mergedStamped ? { readWatermarks: mergedStamped } : {}),
+              ...(mergedServer ? { serverReadWatermarks: mergedServer } : {}),
+            });
+            for (const [map, before, clock] of [
+              [mergedStamped, own.readWatermarks, 'stamped'],
+              [mergedServer, own.serverReadWatermarks, 'server'],
+            ] as const) {
+              for (const [reader, at] of Object.entries(map ?? {})) {
+                if ((before?.[reader] ?? 0) < at) publishReadState(convoKey, reader, at, clock);
+              }
+            }
+            log(
+              `[HISTORY_BUNDLE] own read mark(s) of ${convoKey.slice(0, 8)}… taken from our sibling device's answer`
+            );
+            await saveConversation?.(convoKey).catch((e: unknown) => {
+              log(
+                `[HISTORY_BUNDLE] own read marks of ${convoKey.slice(0, 8)}… not persisted: ${String(e)}`
+              );
+            });
+          }
+        } else {
+          log(
+            `[HISTORY_BUNDLE] ${convoKey.slice(0, 8)}… no conversation row held - the sibling's own read marks are not taken`
+          );
+        }
+      }
       // Whether every merge of the state this bundle restates HAD its input - what ends the
       // register this device is owed (below). A merge that could not run took nothing.
       let stateTaken = !joinPush || beforeMerge !== undefined;
@@ -2276,6 +2387,53 @@ export async function handleSystemEvent(
           }
         }
       }
+      // THE GROUP'S DATED PICTURE rides the same two bundles as its name, bounded and taken by the same
+      // rule: a member admitted after the last picture frame was never sent it, and the server names
+      // no encrypted picture (`groupImage.ts`).
+      if ((joinPush || registerAnswer) && bundleState?.groupImage !== undefined) {
+        const how = joinPush ? 'join push' : 'register answer';
+        const restated = boundedRestatedGroupImage(
+          bundleState.groupImage,
+          deliveryMeta?.queuedCreatedAt
+        );
+        if ('refused' in restated) {
+          console.error(
+            `[GROUP_IMAGE] REFUSED the picture ${senderNorm.slice(0, 8)}'s ${how} restates for ${convoKey.slice(0, 8)}…: ${GROUP_IMAGE_REFUSAL_TEXT[restated.refused]}`
+          );
+        } else {
+          const held = conversations.get(convoKey);
+          let server: ServerPictureStatement | null = null;
+          let readable = true;
+          if (held && restatementNeedsServerWord(held, restated.kept)) {
+            const asked = await serverPictureStatementOf(mlsService, userId, convoKey);
+            if (asked === 'failed') {
+              // Nothing is taken on an unchecked word, and the register stays owed to be asked again.
+              stateTaken = false;
+              readable = false;
+            } else server = asked;
+          }
+          const taken =
+            held && readable ? withRestatedGroupImage(held, restated.kept, server) : null;
+          if (taken && 'row' in taken) {
+            conversations.set(convoKey, taken.row);
+            if (taken.row.imageMediaId && taken.row.imageRef) {
+              rememberGroupImageRef(convoKey, taken.row.imageMediaId, taken.row.imageRef);
+            }
+            await saveConversation?.(convoKey).catch((e: unknown) => {
+              log(
+                `[GROUP_IMAGE] picture of ${convoKey.slice(0, 8)}… taken from the ${how} but not persisted: ${String(e)}`
+              );
+            });
+            log(
+              `[GROUP_IMAGE] picture of ${convoKey.slice(0, 8)}… dated ${restated.kept.at} taken from ${senderNorm.slice(0, 8)}'s ${how}`
+            );
+          } else if (taken) {
+            log(
+              `[GROUP_IMAGE] picture ${senderNorm.slice(0, 8)}'s ${how} restates for ${convoKey.slice(0, 8)}… not taken: ${GROUP_IMAGE_SKIP_TEXT[taken.skipped]}`
+            );
+          }
+        }
+      }
       if (
         (joinPush || registerAnswer) &&
         Array.isArray(bundleState?.nicknames) &&
@@ -2353,6 +2511,7 @@ export async function handleSystemEvent(
         for (const row of storedRows.rows.values()) {
           if (!heldRows.has(row.id)) heldRows.set(row.id, row);
         }
+        const forgedIds = new Set<string>();
         const vettedBundle = await vetBundle(
           mlsService,
           convoKey,
@@ -2367,7 +2526,22 @@ export async function handleSystemEvent(
             tombstoneHeld: true,
           },
           log,
-          refuseForged
+          (what, id, why) => {
+            forgedIds.add(id);
+            refuseForged(what, id, why);
+          }
+        );
+        // A held row flagged DEVICE-LOCAL that a peer relays by its id is shared: clear the flag so
+        // the next digest describes it and the two stores agree (`deviceLocalAdopt.ts`). Only after
+        // vetting, and only for entries it did not refuse: a refused entry changes nothing. A row
+        // only memory shows has no flag to clear (the in-memory message carries none, and every
+        // later write of a stored row is a compare-and-set merge, never a whole-row save from memory).
+        await adoptSharedDeviceLocalRows(
+          ctx.storage,
+          convoKey,
+          msgs.map((entry) => entry.id).filter((id) => existingIds.has(id) && !forgedIds.has(id)),
+          ctx.deviceKey(),
+          log
         );
         if (vettedBundle.unverified > 0) {
           log(

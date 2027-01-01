@@ -80,6 +80,11 @@ contract to build is one exported, idempotent entry point with an ASSERTED postc
 Rule 33 (changing what a check READS invalidates its green rows) does not bite as usual: the contract
 makes the state BEFORE the assertion known without changing what any assertion measures.
 
+**Built 2026-12-31 (entry point only):** `startpoint.mjs` exports `startAt` (the contract above, A1 and I1 never
+reloaded) and a CLI, pinned by `archive/startpoint-selftest.mjs`; see the harness README. Still open: every
+runner calling it and `run.mjs`'s preflight becoming that contract per device. That changes what each
+row's start reads, so by rule 33 it is taken as one campaign session with the re-runs (WP-T7).
+
 ## Shared helpers live in one runner, and eight runners open IndexedDB by hand
 
 - `archive/mut.mjs` carries `clickBubbleIcon` / `deleteBubble` (a message's controls by lucide icon

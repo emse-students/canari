@@ -109,10 +109,11 @@ pub(crate) enum MailSocketEnd {
     PeerClosed,
     /// The page asked for the close.
     ClosedByPage,
-    /// Reading failed.
-    ReadFailed { detail: String },
-    /// Writing failed.
-    WriteFailed { detail: String },
+    /// Reading failed. `kind` is the OS error's class (`io::ErrorKind`, e.g. `ConnectionReset`,
+    /// `TimedOut`): a closed vocabulary the page logs in clear, where `detail` is prose its log redacts.
+    ReadFailed { detail: String, kind: String },
+    /// Writing failed (`kind` as above).
+    WriteFailed { detail: String, kind: String },
 }
 
 /// What the page asks of an open socket.
@@ -363,12 +364,20 @@ where
                         break MailSocketEnd::ClosedByPage;
                     }
                 }
-                Err(e) => break MailSocketEnd::ReadFailed { detail: e.to_string() },
+                Err(e) => {
+                    break MailSocketEnd::ReadFailed {
+                        detail: e.to_string(),
+                        kind: format!("{:?}", e.kind()),
+                    };
+                }
             },
             order = orders.recv() => match order {
                 Some(Order::Write(bytes)) => {
                     if let Err(e) = tx.write_all(&bytes).await {
-                        break MailSocketEnd::WriteFailed { detail: e.to_string() };
+                        break MailSocketEnd::WriteFailed {
+                            detail: e.to_string(),
+                            kind: format!("{:?}", e.kind()),
+                        };
                     }
                 }
                 // Every sender gone is the registry forgetting the socket: a close.
@@ -655,8 +664,12 @@ mod tests {
             serde_json::json!({ "reason": "peer_closed" })
         );
         assert_eq!(
-            serde_json::to_value(MailSocketEnd::ReadFailed { detail: "x".into() }).unwrap(),
-            serde_json::json!({ "reason": "read_failed", "detail": "x" })
+            serde_json::to_value(MailSocketEnd::ReadFailed {
+                detail: "x".into(),
+                kind: "TimedOut".into()
+            })
+            .unwrap(),
+            serde_json::json!({ "reason": "read_failed", "detail": "x", "kind": "TimedOut" })
         );
         assert_eq!(
             serde_json::to_value(MailSocketError::UnknownSocket).unwrap(),

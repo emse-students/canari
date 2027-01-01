@@ -98,6 +98,34 @@ describe('sendRegisterAnswer', () => {
     expect(Object.keys(content).sort()).toEqual(['messages', 'nicknames', 'register']);
   });
 
+  it('restates the group picture it holds, key included, and only to an asker it answers', async () => {
+    const REF = { key: '1'.repeat(64), iv: '2'.repeat(24), mimeType: 'image/jpeg', size: 9 };
+    const withPicture = {
+      getConversation: vi.fn().mockResolvedValue({
+        id: GROUP,
+        conversationType: 'group',
+        imageMediaId: 'pic-1',
+        imageRef: REF,
+        imageAt: 900_000,
+      }),
+    } as unknown as IStorage;
+    const mlsService = createMlsServiceStub();
+    const key = await mintHistoryAnswerKey(mlsService.historySealEngine());
+    await sendRegisterAnswer(
+      GROUP,
+      { storage: withPicture, deviceKeyB64: 'k', mlsService, log: vi.fn() },
+      { to: ASKER, requestId: REQUEST, seal: { answerKey: key.answerKey, answerer: ANSWERER } }
+    );
+    const [frame] = frames(mlsService);
+    const content = await openHistoryContent(
+      mlsService.historySealEngine(),
+      key.secret,
+      historySealAad(GROUP, REQUEST, ASKER, ANSWERER),
+      frame.body.sealed as string
+    );
+    expect(content.groupImage).toEqual({ mediaId: 'pic-1', at: 900_000, image: REF });
+  });
+
   /** Opens the one frame sent, as the asker does. */
   async function opened(
     mlsService: ReturnType<typeof createMlsServiceStub>,
@@ -133,17 +161,6 @@ describe('sendRegisterAnswer', () => {
     const { key } = await answer(mlsService);
 
     expect((await opened(mlsService, key.secret)).register).toBe('none');
-  });
-
-  it('is never broadcast - a server that does not address gets no register at all', async () => {
-    const mlsService = createMlsServiceStub();
-    vi.mocked(mlsService.getAddressedAnswersSupported).mockResolvedValue(false);
-    vi.spyOn(console, 'error').mockImplementation(() => {});
-    const { sent, log } = await answer(mlsService);
-
-    expect(sent).toBe(false);
-    expect(mlsService.sendMessage).not.toHaveBeenCalled();
-    expect(log).toHaveBeenCalledWith(expect.stringContaining('a register is never broadcast'));
   });
 
   it('is withheld from an unvouched device, and SAID to be: a typed decline, no register', async () => {

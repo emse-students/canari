@@ -167,6 +167,14 @@ function resolvePurchase(
     );
 }
 
+/** A driver error as pg raises it for a duplicate on the unique index `constraint`. */
+function uniqueViolation(constraint: string): Error {
+  return Object.assign(new Error('duplicate key value violates unique constraint'), {
+    code: '23505',
+    constraint,
+  });
+}
+
 describe('ProductsService cotisation gating/pricing and Cercle re-gating', () => {
   function makeService() {
     const manager: any = {
@@ -1079,6 +1087,73 @@ describe('ProductsService cotisation gating/pricing and Cercle re-gating', () =>
         service.create('asso1', { name: 'Sport', type: 'membership', variantKey: 'sport' }, false)
       ).rejects.toMatchObject({ response: { code: COTISATION_TAG_COLLISION } });
       expect(productRepo.save).not.toHaveBeenCalled();
+    });
+
+    // Two typed-key creates hold no tier lock and can both pass the sibling check: migration 271's
+    // partial unique indexes refuse the second, and the refusal is the typed one, read from the
+    // SQLSTATE and the constraint name (never the message).
+    it('answers the unique index refusing a typed-key create as TIER_VARIANT_EXISTS / TIER_BASE_EXISTS', async () => {
+      const cases: Array<[string, string | undefined, string]> = [
+        ['UQ_association_products_membership_tier_key', 'gold', 'TIER_VARIANT_EXISTS'],
+        ['UQ_association_products_membership_base_tier', undefined, 'TIER_BASE_EXISTS'],
+      ];
+      for (const [constraint, variantKey, code] of cases) {
+        const { service, assoRepo, productRepo } = makeService();
+        assoRepo.findOne.mockResolvedValue(asso({ cotisationMode: 'lifetime' }));
+        productRepo.save.mockRejectedValueOnce(uniqueViolation(constraint));
+        await expect(
+          service.create('asso1', { name: 'Gold', type: 'membership', variantKey }, false)
+        ).rejects.toMatchObject({ response: { code } });
+      }
+    });
+
+    // ONE meaning for a typed '' key: a NAMED key (as the unique index treats it), so the application
+    // check and the race guard answer the same code; a derived key the guard does not know gets a
+    // generic sentence, never `Tier ""`.
+    it("answers a typed '' key with the same code in the check and in the race guard", async () => {
+      const check = makeService();
+      check.assoRepo.findOne.mockResolvedValue(asso({ cotisationMode: 'lifetime' }));
+      check.productRepo.find.mockResolvedValue([{ id: 'p1', variantKey: '' }]);
+      await expect(
+        check.service.create('asso1', { name: 'Blank', type: 'membership', variantKey: '' }, false)
+      ).rejects.toMatchObject({ response: { code: 'TIER_VARIANT_EXISTS' } });
+
+      const race = makeService();
+      race.assoRepo.findOne.mockResolvedValue(asso({ cotisationMode: 'lifetime' }));
+      race.productRepo.save.mockRejectedValueOnce(
+        uniqueViolation('UQ_association_products_membership_tier_key')
+      );
+      await expect(
+        race.service.create('asso1', { name: 'Blank', type: 'membership', variantKey: '' }, false)
+      ).rejects.toMatchObject({ response: { code: 'TIER_VARIANT_EXISTS' } });
+    });
+
+    it('names no key in the refusal of a derived-key create that loses the race', async () => {
+      const { service, assoRepo, productRepo } = makeService();
+      assoRepo.findOne.mockResolvedValue(asso({ cotisationMode: 'lifetime' }));
+      productRepo.save.mockRejectedValueOnce(
+        uniqueViolation('UQ_association_products_membership_tier_key')
+      );
+      const err = await service
+        .create('asso1', { name: 'Gold', type: 'membership', deriveVariantKey: true }, false)
+        .then(
+          () => null,
+          (e: unknown) => e
+        );
+      const body = (err as BadRequestException).getResponse() as { code: string; message: string };
+      expect(body.code).toBe('TIER_VARIANT_EXISTS');
+      expect(body.message).not.toContain('""');
+      expect(body.message).not.toContain('?');
+    });
+
+    it('lets any other database error through untouched (a different unique index is not a tier key)', async () => {
+      const { service, assoRepo, productRepo } = makeService();
+      assoRepo.findOne.mockResolvedValue(asso({ cotisationMode: 'lifetime' }));
+      const other = uniqueViolation('UQ_something_else');
+      productRepo.save.mockRejectedValueOnce(other);
+      await expect(
+        service.create('asso1', { name: 'Gold', type: 'membership', variantKey: 'gold' }, false)
+      ).rejects.toBe(other);
     });
 
     // `cotisant:bde-2024-2025` is the base tier's dated tag: a tier keyed like a year could not be
@@ -3829,6 +3904,18 @@ describe('ProductsService cotisation gating/pricing and Cercle re-gating', () =>
         });
         return made;
       }
+
+      // The unique indexes of migration 271 answer the race between a retag and an unlocked typed
+      // create: the driver error (SQLSTATE 23505 + constraint name) becomes the typed refusal.
+      it('answers the unique index refusing a retag as the typed TIER_VARIANT_EXISTS', async () => {
+        const { service, manager } = retagging(sansAlcool());
+        manager.save = jest.fn(() =>
+          Promise.reject(uniqueViolation('UQ_association_products_membership_tier_key'))
+        );
+        await expect(
+          service.update('asso1', 'prod-sans', { variantKey: 'soft' }, false)
+        ).rejects.toMatchObject({ response: { code: 'TIER_VARIANT_EXISTS' } });
+      });
 
       // `cotisant:cercle-2026-2027` is the base tier's dated tag: the retag is refused, typed, and
       // nothing is written.

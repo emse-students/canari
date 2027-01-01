@@ -82,7 +82,7 @@ Round 7 ids are the owner's own labels; they are distinct from the G1-G7 of the 
 ### 1.1 Spaces
 
 - A **space** is one `formation x campus` pair (D16): `spaces/space.entity.ts:18-34`, five
-  formations x two campuses = **10 rows**, all present since D17 was relaxed. `openedAt` (unmapped, stage one of its drop) and the
+  formations x two campuses = **10 rows**, all present since D17 was relaxed. `openedAt` (unmapped in 1.12.5, dropped by held migration 273; read 2027-01-01: one seed instant on every row of production and of dev, so it carries no information) and the
   "OPEN spaces" wording are vestiges.
 - A **reader's spaces**: campus is theirs, formation one of their cursus formations
   (`isReaderSpaceSql`, `spaces/reader-spaces.ts:88-90`; twin `readerSpaces`, 52-63). Staff get their
@@ -685,9 +685,9 @@ merge on their own.
 | **WP-D1b** | An admin interface to manage the existing campuses and each campus's formations (G5): list, create, rename and retire a campus or a formation, including a formation attached to two campuses. A space is a formation x campus, so what a cross-campus formation means for its spaces (one space per campus, a BDE per space as today) MUST be designed before it is built; reversible choices are taken and written down here, an irreversible one goes to the owner. Built inside WP-D1 as its own step, AFTER the parents list is applied | WP-D1's parents list comes first; the interface edits `spaces` and the formation and campus lists only | needs the spaces model: owner's yes if a schema change |
 | **WP-D2** - **built (2.4, 2026-11-07)** | `holdsBdeFlagOverSql` on the parent (2.4); no parent = admin; parent-bounded audience writes (G8: a BDE reads every audience on its campus and writes only inside its governed spaces; a wider rule is the admin's); deletion of an association or list by its parent BDE (E3) | ships when the owner says the parents are set; closes P1, P5, P9 | none |
 | **WP-R4** - **built with WP-D2 (2.4, 2026-11-07)**; the moderator's edit was already removed (G3) | `MODERATE` scoped (2.4); no BDE moderates an institution's content, only the platform admin (G9) | needs WP-D2; closes P6 | none |
-| **WP-I** | Institution item audience (section 3) | additive; closes P12 | **two tables: owner's yes** |
+| **WP-I** - **built as two columns per item, not two tables** (posts: migration 162; events: migration 165, [institution-reach](institution-reach.md#an-institutions-reach-per-calendar-event)) | Institution item audience (section 3) | additive; closes P12 | none: the columns are additive and not held |
 | **WP-E** - **built (4.4, 2026-12-28); migration 261 held for the owner** | Events per slice (section 4) and partnerships under it (section 5): the decisions table, the space-governor predicate, both agendas and the `.ics`, per-slice notifications (the validators concerned, and the organiser and partners with the reason, F7), D4's re-opening (replacing WP-Q2's whole-event demotion), `EXPLAIN` | needs WP-D1 (space governors) and, for institutions, WP-I; closes P11, P13 | **one table + the event migration of 4.3: owner's yes** |
-| **WP-R5** | Parent presets; `openedAt` and "OPEN spaces" removed; the stale WP6e line on lists; **the `MANAGE_ASSO` comment (`association-member.entity.ts:20-24`) corrected to say it includes deleting an association or list the BDE governs (E3)** | cosmetics | dropping `openedAt`: owner's yes; stage one (unmap) built 2026-12-28, stage two (the held DROP COLUMN) waits one release |
+| **WP-R5** | Parent presets; `openedAt` and "OPEN spaces" removed; the stale WP6e line on lists; **the `MANAGE_ASSO` comment (`association-member.entity.ts:20-24`) corrected to say it includes deleting an association or list the BDE governs (E3)** | cosmetics | dropping `openedAt`: owner's yes; stage one (unmap) shipped in 1.12.5, stage two is the held migration 273 (DROP COLUMN, awaiting the owner approval line) |
 
 Each WP changes its tests (`bde.integration.spec.ts`, `spaces.service.spec.ts`,
 `associations.service.create-default-audience.spec.ts`,

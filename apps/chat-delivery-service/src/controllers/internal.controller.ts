@@ -10,6 +10,7 @@ import {
   Headers,
   BadRequestException,
   ForbiddenException,
+  HttpException,
   Inject,
   HttpCode,
   Logger,
@@ -35,7 +36,7 @@ import { DeviceSignatureKey } from '../entities/device-signature-key.entity';
 import { NotificationPreference } from '../entities/notification-preference.entity';
 import { UserDismissedGroup } from '../entities/user-dismissed-group.entity';
 import { DELETED_ACCOUNT } from '../utils/account-erasure-coverage';
-import { ADMITTED_SEAT } from '../utils/group-membership';
+import { ADMITTED_SEAT, assertCallerActsOnGroup } from '../utils/group-membership';
 import {
   sanitizeAccountUserId,
   sanitizeIdentityValue,
@@ -57,6 +58,8 @@ import { MessagingService, type ActivationOutcome } from '../services/messaging.
 import { isEntitledToDistributionGroup } from '../internal/distribution-entitlement';
 import { RETENTION_WINDOW_MS } from '../retention.constants';
 import { parsePresenceAudienceBody } from '../utils/presence-audience';
+import { readRevokedLeavesListing } from '../utils/revoked-leaves-listing';
+import { REVOKED_LEAVES_LIST_MAX } from './members.controller';
 import { describeSeat, readDeviceSeat, type DeviceSeat } from '../utils/device-seat';
 import { RouteParams } from '../common/route-params';
 import { banAndPurgeDevice } from '../utils/device-ban';
@@ -67,6 +70,7 @@ import {
   NotifyUserBodyDto,
   PresenceAudienceBodyDto,
   PublishDistributionGroupInfoBodyDto,
+  RevokedLeavesListsBodyDto,
 } from './internal-bodies.dto';
 
 /**
@@ -127,7 +131,9 @@ export class InternalController {
     private readonly membershipIntervalRepo: Repository<GroupMembershipInterval>,
     @Inject('REDIS_CLIENT')
     private readonly redis: Redis,
-    private readonly messagingService: MessagingService
+    private readonly messagingService: MessagingService,
+    @InjectRepository(RevokedDeviceGroup)
+    private readonly revokedDeviceGroupRepo: Repository<RevokedDeviceGroup>
   ) {}
 
   /**
@@ -533,6 +539,95 @@ export class InternalController {
       );
       return { groupId: raced.id, created: false };
     }
+  }
+
+  /**
+   * The revocation listing (`GET mls/groups/:groupId/revoked-leaves`'s answer) of SEVERAL key groups
+   * in one call, for social-service's bulk key-group read (`GET channels/workspaces/key-group-reads`).
+   *
+   * Authorized by the internal secret alone: the caller has already asserted that the user belongs
+   * to the community whose group this is, the same split as `mls/distribution-groups/...`. The
+   * answer is {@link readRevokedLeavesListing}, the member route's own reader, so the two never
+   * differ. A group past the row bound is carried as `tooLarge: true` (the member route's `413`);
+   * neither fails the others.
+   *
+   * THE GATE IS THE MEMBER ROUTE'S, PER GROUP: `body.userId` must be admitted to the group
+   * (`assertCallerActsOnGroup`, an active device row for a key group). A group it is not admitted to
+   * carries `notAdmitted: true` and NO `held` - the device roster of a group is not a community
+   * member's to read - and the client then asks the member route, which refuses it as it always did.
+   * A body without a `userId` admits nobody: it fails closed.
+   */
+  @Post('mls/revoked-leaves-lists')
+  @HttpCode(200)
+  async revokedLeavesLists(
+    @Headers('x-internal-secret') headerSecret: string,
+    @Body() body: RevokedLeavesListsBodyDto
+  ): Promise<{
+    items: Array<
+      | { groupId: string; revoked: { userId: string; deviceId: string }[]; held: string[] }
+      | { groupId: string; tooLarge: true }
+      | { groupId: string; notAdmitted: true }
+    >;
+  }> {
+    this.assertInternalSecret(headerSecret);
+    const caller =
+      typeof body?.userId === 'string' && body.userId.length > 0
+        ? sanitizeQueryValue(body.userId, 'userId')
+        : null;
+    const ids = Array.isArray(body?.groupIds)
+      ? [...new Set(body.groupIds.filter((g): g is string => typeof g === 'string'))]
+      : [];
+    this.logger.debug(`[REVOKED_LEAVES_LISTS] groups=${ids.length}`);
+    const items: Array<
+      | { groupId: string; revoked: { userId: string; deviceId: string }[]; held: string[] }
+      | { groupId: string; tooLarge: true }
+      | { groupId: string; notAdmitted: true }
+    > = [];
+    for (const raw of ids) {
+      const groupId = sanitizeQueryValue(raw, 'groupId');
+      if (!caller) {
+        this.logger.warn(
+          `[REVOKED_LEAVES_LISTS] group=${groupId} asked with no userId - not admitted, the client asks the member route`
+        );
+        items.push({ groupId, notAdmitted: true });
+        continue;
+      }
+      try {
+        await assertCallerActsOnGroup(
+          { groups: this.groupRepo, seats: this.groupMemberRepo, devices: this.deviceGroupRepo },
+          this.logger,
+          'REVOKED_LEAVES_LISTS',
+          groupId,
+          caller
+        );
+      } catch (e) {
+        // The member route's refusal, carried on the item: one group the user is not admitted to
+        // never fails the others. The refusal logged its own line (`refuseNotAMember`).
+        if (e instanceof HttpException) {
+          items.push({ groupId, notAdmitted: true });
+          continue;
+        }
+        throw e;
+      }
+      const listing = await readRevokedLeavesListing(
+        {
+          deviceGroupRepo: this.deviceGroupRepo,
+          revokedDeviceGroupRepo: this.revokedDeviceGroupRepo,
+          revokedDeviceRepo: this.revokedDeviceRepo,
+        },
+        groupId,
+        REVOKED_LEAVES_LIST_MAX
+      );
+      if (!listing) {
+        this.logger.log(
+          `[REVOKED_LEAVES_LISTS] group=${groupId} rows over the bound ${REVOKED_LEAVES_LIST_MAX} - carried as tooLarge, the client asks the member route`
+        );
+        items.push({ groupId, tooLarge: true });
+        continue;
+      }
+      items.push({ groupId, ...listing });
+    }
+    return { items };
   }
 
   /**

@@ -109,7 +109,7 @@ D27 was re-confirmed by the user on 2026-10-15: the history is frozen only while
   far under the edge WAF's 1000 leaves. If the PUT fails the space exists with a closed column, the
   wizard opens it and a toast says the hours were not saved (`createSpace` answers `hoursSaved`).
   Builds before this change still send the hours inside the creation: `CreateSpaceDto.availability`
-  stays, bounded (200 lines, 50 closures), see [the shim](legacy-compatibility.md#the-first-hours-inside-the-space-creation-2026-12-26-removal-at-the-floor-carrying-the-two-call-creation).
+  stays, bounded (200 lines, 50 closures), see [the shim](legacy-compatibility.md#the-sweep-of-2026-12-29-nothing-written-for-an-app-older-than-1124-stays-owner-2026-12-29).
   `CreateSpaceDto` carries no `items` (the questions go on the `PATCH`, where `SpaceFieldsDto` keeps them);
   nothing in the app sent any on a creation.
 - **THE HIDDEN COLUMN IS ONE PREDICATE, SHARED BY BOTH SIDES** (review of #2590): exactly one

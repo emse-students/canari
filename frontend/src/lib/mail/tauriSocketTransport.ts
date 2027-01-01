@@ -15,8 +15,20 @@ import {
 export type NativeSocketEnd =
   | { reason: 'peer_closed' }
   | { reason: 'closed_by_page' }
-  | { reason: 'read_failed'; detail: string }
-  | { reason: 'write_failed'; detail: string };
+  | { reason: 'read_failed'; detail: string; kind?: string }
+  | { reason: 'write_failed'; detail: string; kind?: string };
+
+/**
+ * The words a failed end is logged with, in clear: the reason and the OS error's class (`kind`, a
+ * closed vocabulary such as `ConnectionReset`, `TimedOut`). The `detail` is prose, which the stored
+ * log redacts to `[N chars]`, so it alone told nobody which failure ended the socket.
+ */
+export function describeNativeEnd(end: NativeSocketEnd): string {
+  if (end.reason === 'read_failed' || end.reason === 'write_failed') {
+    return `${end.reason} (${end.kind ?? 'no class: an older native build'})`;
+  }
+  return end.reason;
+}
 
 /** A native end as a {@link TransportEnd}. */
 export function nativeEnd(end: NativeSocketEnd): TransportEnd {
@@ -118,8 +130,9 @@ export function tauriSocketTransport(bridge: NativeSocketBridge = tauriBridge): 
       if (ended) return;
       ended = true;
       const mapped = nativeEnd(message);
-      if (mapped.kind === 'failed') Log.w('MAIL-SOCKET', 'ended', mapped);
-      else Log.d('MAIL-SOCKET', 'ended', mapped);
+      if (mapped.kind === 'failed') {
+        Log.w('MAIL-SOCKET', `ended: ${describeNativeEnd(message)}`, mapped);
+      } else Log.d('MAIL-SOCKET', 'ended', mapped);
       handlers.onEnd(mapped);
     };
     let id: number;

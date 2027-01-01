@@ -33,6 +33,9 @@ class PageBridgeCall(val bridge: String, val method: String, val args: JSONArray
     /** The integer argument at [i], or null when absent or not a number. */
     fun int(i: Int): Int? = (args.opt(i) as? Number)?.toInt()
 
+    /** The numeric argument at [i] as a double, or null when absent or not a number. */
+    fun num(i: Int): Double? = (args.opt(i) as? Number)?.toDouble()
+
     /** The boolean argument at [i], or null when absent or not a boolean. */
     fun bool(i: Int): Boolean? = args.opt(i) as? Boolean
 }

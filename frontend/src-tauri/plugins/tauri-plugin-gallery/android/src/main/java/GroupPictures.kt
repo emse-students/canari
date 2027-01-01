@@ -22,15 +22,46 @@ object GroupPictures {
     private const val PREFS = "canari_group_pictures"
     private const val KEY = "map"
 
-    /** Replaces the whole set with [pictures]. Returns whether it was written (said when not). */
+    /** The file-name prefix of a decrypted group picture (`sealedgroup_<id>.jpg`), removed at sign-out. */
+    private const val SEALED_PREFIX = "sealedgroup_"
+
+    /**
+     * Replaces the whole set with [pictures]. Returns whether it was written (said when not). The
+     * decrypted copy of every picture the new set no longer names (replaced, removed, a group left)
+     * is deleted with it: bytes in clear stay only while they are shown.
+     */
     @Synchronized
     fun replace(context: Context, pictures: Map<String, String>): Boolean {
+        val before = heldMediaIds(context)
         val json = JSONObject()
         for ((group, media) in pictures) if (group.isNotEmpty() && media.isNotEmpty()) json.put(group, media)
         val ok = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY, json.toString()).commit()
         if (!ok) Log.e(TAG, "replace: the group pictures (${json.length()}) were not written")
-        else Log.d(TAG, "replace: ${json.length()} group picture(s) held")
+        else {
+            Log.d(TAG, "replace: ${json.length()} group picture(s) held")
+            val kept = pictures.values.toSet()
+            for (gone in before - kept) discardDecrypted(context, gone)
+        }
         return ok
+    }
+
+    /** Every media id the stored set names; empty (said) when the store is unreadable. */
+    private fun heldMediaIds(context: Context): Set<String> {
+        val raw = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY, null) ?: return emptySet()
+        return try {
+            val json = JSONObject(raw)
+            json.keys().asSequence().map { json.optString(it, "") }.filter { it.isNotEmpty() }.toSet()
+        } catch (e: Exception) {
+            Log.w(TAG, "heldMediaIds: the stored set was unreadable (${e.javaClass.simpleName})")
+            emptySet()
+        }
+    }
+
+    /** Deletes the decrypted copy of [mediaId], through the app's icon source. */
+    private fun discardDecrypted(context: Context, mediaId: String) {
+        val icons = ShortcutIcons.requireSource("groupPicturesDiscard") ?: return
+        Log.d(TAG, "discardDecrypted: a group picture left the set, its decrypted copy is deleted")
+        icons.discardSealed(context, ShortcutIcons.Avatar(ShortcutIcons.AVATAR_MEDIA, mediaId))
     }
 
     /**
@@ -105,10 +136,34 @@ object GroupPictures {
         }
     }
 
-    /** Forgets every group picture - at sign-out. */
+    /**
+     * Keeps the DECRYPTED picture of an encrypted group in the icon cache, under [mediaId], where
+     * [ShortcutIcons.Source.cached] finds it exactly as a fetched public picture (owner, 2026-12-30:
+     * the page holds the key, the push path never does). Returns whether it was kept (said when not).
+     */
+    fun store(context: Context, mediaId: String, bytes: ByteArray): Boolean {
+        if (mediaId.isEmpty() || bytes.isEmpty()) {
+            Log.w(TAG, "store: refused an empty picture or id (${bytes.size} bytes)")
+            return false
+        }
+        val icons = ShortcutIcons.requireSource("groupPicturesStore") ?: return false
+        val kept = icons.store(context, ShortcutIcons.Avatar(ShortcutIcons.AVATAR_MEDIA, mediaId), bytes)
+        Log.d(TAG, "store: ${bytes.size} bytes, kept=$kept")
+        return kept
+    }
+
+    /**
+     * Forgets every group picture - at sign-out - and deletes every decrypted copy on disk: the
+     * account's pictures in clear never outlive its session. (Rust's sign-out removes the same files
+     * by their prefix too, from `<data dir>/files` = [Context.getFilesDir], for a sign-out this
+     * process never ran: `push_registration.rs`.)
+     */
     @Synchronized
     fun clear(context: Context) {
+        for (media in heldMediaIds(context)) discardDecrypted(context, media)
         val ok = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().clear().commit()
         if (!ok) Log.e(TAG, "clear: the group pictures were not erased")
+        val orphans = context.filesDir.listFiles { f -> f.name.startsWith(SEALED_PREFIX) }
+        orphans?.forEach { if (!it.delete()) Log.w(TAG, "clear: a decrypted group picture was not deleted") }
     }
 }

@@ -76,10 +76,9 @@ type PinResetAnswer = 'applied' | 'superseded' | 'fenced';
 
 /**
  * The fate of an attempt `pin-reset-fence` answers: `applied` - it reset the PIN; `fenced` - it did
- * not and never will. `unfenced`: the server predates the fence (a `404`, the store build ahead of
- * its server - legacy-compatibility.md), so an attempt still in flight may yet land.
+ * not and never will.
  */
-type PinResetAttemptFate = 'applied' | 'fenced' | 'unfenced';
+type PinResetAttemptFate = 'applied' | 'fenced';
 
 /** Lowercase hex of `bytes`. */
 function hexOf(bytes: Uint8Array): string {
@@ -214,7 +213,6 @@ interface StagedResetFacts {
  * 3. `fenced`: the salt is read. The SAME salt is the PIN the attempt was asked against, intact -
  *    roll back. Another or none: ANOTHER device's reset (the old PIN opens nothing and this device's
  *    footprint was purged by it) - commit, said as such.
- * 4. `unfenced` (an older server): the salt alone decides, as before the fence, accused.
  *
  * A basis staged with no PIN on the server ({@link noServerPinBasis}) was never asked of the server:
  * commit, nothing fenced. Throws when the server does not answer - "unknown" is never either answer.
@@ -235,14 +233,6 @@ async function decideStagedReset(
     facts.log('[PIN_RESET] the server says this attempt reset the PIN - committed');
     return { action: 'commit', serverHoldsPin };
   }
-  if (fate === 'unfenced') {
-    // ACCUSED: the primary path (the fence) is missing, so the decision below can be undone by a
-    // request still in flight. Its rate tells when every estate runs the fence.
-    const line =
-      '[PIN_RESET] ERROR: the server does not fence reset attempts (an older server) - decided by the salt alone, and a request still in flight may yet land';
-    console.error(line);
-    facts.log(line);
-  }
   if (now !== null && namesSameSalt(now, basis)) {
     facts.log('[PIN_RESET] the salt is unchanged - the server did not reset the PIN, rolled back');
     return { action: 'rollback', serverHoldsPin };
@@ -251,9 +241,7 @@ async function decideStagedReset(
   // build before the fence (the bare salt fingerprint, never sent as an attempt), possibly this very
   // reset sent without one. Either way the PIN this state was asked against is gone.
   facts.log(
-    fate === 'fenced'
-      ? '[PIN_RESET] this attempt is not recorded as having reset the PIN, yet the salt changed - another reset (another device, or a request from before the fence) - the old PIN opens nothing, committed'
-      : '[PIN_RESET] the salt is gone or changed - the PIN was reset, committed'
+    '[PIN_RESET] this attempt is not recorded as having reset the PIN, yet the salt changed - another reset (another device, or a request from before the fence) - the old PIN opens nothing, committed'
   );
   return { action: 'commit', serverHoldsPin };
 }
@@ -308,10 +296,7 @@ export async function serverPinSaltFingerprint(
 
 /**
  * Fences reset `attempt` of `userId` on the server (`POST pin-reset-fence`) and returns its fate.
- * A `404` FROM THE SERVICE is an older server with no fence (`unfenced`): NestJS answers an unknown
- * route as JSON carrying `statusCode: 404`. A 404 without that body (a proxy's page, a route the
- * edge does not pass) is not the service's answer and THROWS, like any other failure - "unknown" is
- * never read as a fate.
+ * Any failure THROWS - "unknown" is never read as a fate.
  */
 export async function fencePinResetAttempt(
   userId: string,
@@ -330,7 +315,6 @@ export async function fencePinResetAttempt(
     },
     fetchFn
   );
-  if (res.status === 404 && (await isServiceNotFound(res))) return 'unfenced';
   if (!res.ok) throw new Error(`pin-reset-fence answered ${res.status}`);
   const { state } = (await res.json()) as { state: unknown };
   if (state !== 'applied' && state !== 'fenced')
@@ -338,27 +322,14 @@ export async function fencePinResetAttempt(
   return state;
 }
 
-/** Whether a 404 is the NestJS service's own "no such route" (JSON, `statusCode: 404`). */
-async function isServiceNotFound(res: Response): Promise<boolean> {
-  try {
-    const body = (await res.json()) as { statusCode?: unknown };
-    return body?.statusCode === 404;
-  } catch {
-    // Not JSON: a proxy's page, not the service - the caller throws on it.
-    return false;
-  }
-}
-
 /**
  * Reads what `pin-reset` answered: a 4xx is a {@link PinResetRefusedError}, a 5xx no answer (thrown),
- * and a 2xx its `outcome`. A 2xx with none is a server older than the attempt, which resets
- * unconditionally - `applied`.
+ * and a 2xx its `outcome` (one with none is an unknown answer, thrown).
  */
 export async function pinResetAnswerOf(res: Response): Promise<PinResetAnswer> {
   if (res.status >= 400 && res.status < 500) throw new PinResetRefusedError(res.status);
   if (!res.ok) throw new Error(`Server-side PIN reset answered ${res.status}.`);
   const { outcome } = (await res.json()) as { outcome?: unknown };
-  if (outcome === undefined) return 'applied';
   if (outcome !== 'applied' && outcome !== 'superseded' && outcome !== 'fenced') {
     throw new Error(`Server-side PIN reset answered an unknown outcome.`);
   }

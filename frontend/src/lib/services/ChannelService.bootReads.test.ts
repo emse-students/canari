@@ -360,3 +360,160 @@ describe('ChannelService - the key-group versions of a load', () => {
     expect(await reads.salonKeyGroupVersion('s1')).toBeNull();
   });
 });
+
+describe('ChannelService - the bulk key-group read of a load (audit C5)', () => {
+  function serviceOnNetwork(answer: (url: string) => Response) {
+    const svc = new ChannelService();
+    const urls: string[] = [];
+    vi.spyOn(
+      svc as unknown as { fetchWithAuth: (url: string) => Promise<Response> },
+      'fetchWithAuth'
+    ).mockImplementation(async (url: string) => {
+      urls.push(url);
+      return answer(url);
+    });
+    return { svc, urls, log: vi.fn() };
+  }
+  const ids = ['w0', 'w1', 'w2'];
+  const reads = (url: string) => {
+    const asked = new URL(url, 'http://x').searchParams.get('ids')!.split(',');
+    return Response.json({
+      items: asked.map((workspaceId) =>
+        workspaceId === 'w2'
+          ? {
+              workspaceId,
+              groupRef: null,
+              members: null,
+              revokedLeaves: null,
+              refusal: { status: 404, code: 'WORKSPACE_HAS_NO_DISTRIBUTION_GROUP', message: 'x' },
+            }
+          : {
+              workspaceId,
+              groupRef: { groupId: `g-${workspaceId}`, activeEpoch: 3, baseEpoch: 3 },
+              members: [{ id: 'm1', userId: 'alice' }],
+              revokedLeaves: { revoked: [], held: ['alice:web-1'] },
+              revokedLeavesTooLarge: workspaceId === 'w1',
+              refusal: null,
+            }
+      ),
+    });
+  };
+  const isBulk = (u: string) => u.includes('/key-group-reads');
+  const answerAll = (url: string) => (isBulk(url) ? reads(url) : Response.json({ items: [] }));
+
+  it('sends nothing until a pass asks, then ONE request covers every community of the load', async () => {
+    const { svc, urls, log } = serviceOnNetwork(answerAll);
+    const handle = svc.startCommunityBootReads(ids, log);
+    expect(urls.filter(isBulk)).toHaveLength(0);
+
+    const [a, b] = await Promise.all([
+      handle.takeKeyGroupRead('w0', 'g-w0'),
+      handle.takeKeyGroupRead('w1', 'g-w1'),
+    ]);
+
+    expect(urls.filter(isBulk)).toHaveLength(1);
+    expect(urls.find(isBulk)).toContain('ids=w0,w1,w2');
+    expect(a).toEqual({
+      members: [{ id: 'm1', userId: 'alice' }],
+      revokedLeaves: { revoked: [], held: ['alice:web-1'] },
+    });
+    // A group past the server's row bound carries no listing: that pass asks the member route.
+    expect(b?.revokedLeaves).toBeNull();
+    handle.release();
+  });
+
+  it('hands an entry out once, and answers null for a refused item, a foreign group id and a stranger', async () => {
+    const { svc, log } = serviceOnNetwork(answerAll);
+    const handle = svc.startCommunityBootReads(ids, log);
+
+    expect(await handle.takeKeyGroupRead('w0', 'g-other')).toBeNull();
+    expect(log.mock.calls.join(' ')).toContain('read live');
+    // The foreign-group entry was consumed too: a second pass reads live.
+    expect(await handle.takeKeyGroupRead('w0', 'g-w0')).toBeNull();
+    expect(await handle.takeKeyGroupRead('w2', 'g-w2')).toBeNull();
+    expect(await handle.takeKeyGroupRead('elsewhere', 'g')).toBeNull();
+    handle.release();
+  });
+
+  it('a pass of a released load takes nothing and sends nothing', async () => {
+    const { svc, urls, log } = serviceOnNetwork(answerAll);
+    const handle = svc.startCommunityBootReads(ids, log);
+    handle.release();
+
+    expect(await handle.takeKeyGroupRead('w0', 'g-w0')).toBeNull();
+    expect(urls.filter(isBulk)).toHaveLength(0);
+  });
+
+  it('an older server (404) leaves every pass on its own routes and says so, once', async () => {
+    const { svc, urls, log } = serviceOnNetwork((url) =>
+      isBulk(url) ? new Response('', { status: 404 }) : Response.json({ items: [] })
+    );
+    const handle = svc.startCommunityBootReads(ids, log);
+
+    expect(await handle.takeKeyGroupRead('w0', 'g-w0')).toBeNull();
+    expect(await handle.takeKeyGroupRead('w1', 'g-w1')).toBeNull();
+
+    expect(urls.filter(isBulk)).toHaveLength(1);
+    expect(
+      log.mock.calls.filter((c) => String(c[0]).includes('[KEY_GROUP_READS] warn'))
+    ).toHaveLength(1);
+    handle.release();
+  });
+
+  it("each load's handle owns its own plan: a newer load never takes the older one's answer", async () => {
+    const { svc, urls, log } = serviceOnNetwork(answerAll);
+    const older = svc.startCommunityBootReads(ids, log);
+    const newer = svc.startCommunityBootReads(ids, log);
+    older.release();
+
+    expect(await older.takeKeyGroupRead('w0', 'g-w0')).toBeNull();
+    expect(await newer.takeKeyGroupRead('w0', 'g-w0')).not.toBeNull();
+    expect(urls.filter(isBulk)).toHaveLength(1);
+    newer.release();
+  });
+
+  it('keeps NO service-wide slot: a removal or departure caller holding only the service cannot take an entry', async () => {
+    const { svc, urls, log } = serviceOnNetwork(answerAll);
+    const handle = svc.startCommunityBootReads(ids, log);
+    await handle.takeKeyGroupRead('w1', 'g-w1');
+    expect(urls.filter(isBulk)).toHaveLength(1);
+
+    // The entry for w0 is fetched and waiting, yet nothing on the service can hand it out.
+    expect((svc as unknown as Record<string, unknown>).takePrefetchedKeyGroupRead).toBeUndefined();
+    expect(Object.values(svc as unknown as Record<string, unknown>)).not.toContain(
+      expect.objectContaining({ entries: expect.anything() })
+    );
+    handle.release();
+  });
+
+  it('remembers an older server for the session: a later load never asks the bulk route again', async () => {
+    const { svc, urls, log } = serviceOnNetwork((url) =>
+      isBulk(url) ? new Response('', { status: 404 }) : Response.json({ items: [] })
+    );
+    const first = svc.startCommunityBootReads(ids, log);
+    expect(await first.takeKeyGroupRead('w0', 'g-w0')).toBeNull();
+    first.release();
+    const second = svc.startCommunityBootReads(ids, log);
+    expect(await second.takeKeyGroupRead('w0', 'g-w0')).toBeNull();
+    second.release();
+
+    expect(urls.filter(isBulk)).toHaveLength(1);
+  });
+
+  it('a dropped link is NOT remembered: the next load asks again', async () => {
+    let calls = 0;
+    const { svc, urls, log } = serviceOnNetwork((url) => {
+      if (!isBulk(url)) return Response.json({ items: [] });
+      calls += 1;
+      return calls === 1 ? new Response('', { status: 503 }) : reads(url);
+    });
+    const first = svc.startCommunityBootReads(ids, log);
+    expect(await first.takeKeyGroupRead('w0', 'g-w0')).toBeNull();
+    first.release();
+    const second = svc.startCommunityBootReads(ids, log);
+    expect(await second.takeKeyGroupRead('w0', 'g-w0')).not.toBeNull();
+    second.release();
+
+    expect(urls.filter(isBulk)).toHaveLength(2);
+  });
+});

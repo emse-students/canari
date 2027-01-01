@@ -45,11 +45,32 @@ into the next real pull request, never a standalone one.
 | 2027-01-31 | **The backlog is empty: 0 open entries, 0 sub-items** (owner, 2026-12-24: "Fin janvier, tout doit être fini. 0 entrées, 0 sujets."). Five weekly stables: `1.12.3` 2026-12-30, `1.12.4` 2027-01-06, `1.12.5` 01-13, `1.12.6` 01-20, `1.12.7` 01-27, then a sweep 01-28 to 01-31 that only deletes. An entry targets the stable in which its LAST row lands; whatever cannot land by `1.12.7` is built, or reworded to what can, or deleted with its reason on the wiki page - never left. | this page |
 | 2027-02-12 | Remove the pin-register move: a one-shot removal of every `canari_pins_*` key left, then delete `takeLegacyRegister`. | legacy-compatibility |
 | 2027-02-19 | Drop server-composed legacyTitle/legacyBody on social and form pushes: owner decision first (an iOS alert would be empty). | legacy-compatibility |
-| 2027-04-25 | Make baseAccessRevision required on salon access rewrites. | legacy-compatibility |
 | 2027-05-03 | Remove two shims: list profile save resending its unchanged parent; admin preset without EDIT_PROFILE. | legacy-compatibility |
 | 2027-10-13 | Revisit the Graine v1 reader and the 400 on an unsigned salon row (373 unsigned rows on 2026-10-14). | legacy-compatibility |
 
 Relative windows with no calendar date (a quiet week, deploy + 1 hour, 7 days under 1 %) are in the annexes under their own rows; the daily push cap, the 6-hour live announcement bound, the 3-day replay retention and the 90-day device GC are policy values, not deadlines.
+
+## The committed calendar (owner, 2026-12-29: "Et on s'y tient")
+
+| Day | What |
+| --- | --- |
+| Wed 2026-12-30 | Merge the ready PRs, cut `1.12.5-alpha.3` and read it the same day, open the legacy sweep. |
+| Thu 2026-12-31 | Fixes from the readings, the MLS state CAS and the group-image pin merged, production counts of legacy data, legacy sweep merged. |
+| Fri 2027-01-01 | `alpha.4` if needed; ES256 production prepared. |
+| Sat 2027-01-02 | ES256 production secrets, MiConnect gate, STABLE `1.12.5` (iOS readings deferred with their reason). |
+| Sun 2027-01-03 | **FREEZE** ("gel"); the floor goes to `1.12.5` as soon as both stores serve it; the HS256 window ends. |
+| Mon 01-04 to Fri 01-08 | Everything targeted `1.12.6`; alpha on Fri 01-08. |
+| Sat 2027-01-09 | Stable `1.12.6`, floor `1.12.6`. |
+| Mon 01-11 to Fri 01-15 | Everything targeted `1.12.7`; alpha on Fri 01-15. |
+| Sat 2027-01-16 | Stable `1.12.7`, floor `1.12.7`. |
+| Mon 01-18 to Fri 01-22 | `1.12.8`: the spill-over, the `1.12.7` shims, the measurements that came due. |
+| Sat 2027-01-23 | Stable `1.12.8`. |
+| Mon 01-25 to Fri 01-29 | The last removals, measurements and drops; the backlog is emptied. |
+| Sat 2027-01-30 | Final stable `1.12.9`, with 0 entries. |
+
+Rules: after the freeze only bugs, security and the listed items enter; one stable a week, on Saturday; **the floor follows each
+stable as soon as both stores serve it, without waiting** (owner, 2026-12-29); anything serving only unsupported apps is removed.
+Known risks: GitHub's Mac runners, the absent bench iPhone, the store reviews.
 
 ## Scanners and repository state
 
@@ -113,3 +134,6 @@ Older lines: [09-12 Nov](roadmap-log-2026-11-a.md), [13-19 Nov](roadmap-log-2026
 | 2026-12-25 | **`1.12.3` SHIPPED 2026-12-25 from `1.12.3-alpha.7`** (tag on ef23c0cc). The shipped tier leaves `TIERS` (`1.12.4` is the head). `admission-fix-forward` (its production reading is due on or after 2026-12-29) and `p1-sealed-community-state-slice-e1b-the-writers` (one production reading) move to `1.12.4`; `p2-vss-referents-on-a-pc` is deleted (slices 0 to 3 and 5 built), its built-ahead route evidence now read from [the opening entry](backlog.d/p2-vss-referents-on-a-pc-opening.md). The plan was re-read whole. |
 | 2026-12-27 | **Before the `1.12.4` stable**: the three iOS readings move to `1.12.5` (owner: "Reporter encore à la 1.12.5", the bench iPhone is not detected); the kept-admission reading moves to `1.12.6`, where the stale-base slice it waits on is planned; the device-composed salon title reading moves to `1.12.5` (its dev switch lives in a host file the lead cannot write). The dev reset after `1.9.0` is dropped (owner: "Abandonner"). None is a regression. Owner, same day: reactions join the conversation's notification. |
 | 2026-12-28 | **`1.12.4` SHIPPED 2026-12-27 from `1.12.4-alpha.6`.** The shipped tier leaves `TIERS` (`1.12.5` is the head); every entry still on `1.12.4` moves to `1.12.5`, except the three being edited by other workers (the two push-payloads entries and the mail relay DNS one). The HS256 removal date now follows production's step 2, stored before the `1.12.5` stable. |
+| 2026-12-29 | **The legacy sweep, and the freeze.** Owner: "Tu peux supprimer tout ce qui est vieux, quitte a laisser sur le cote tous ceux qui ont des version anciennes de l'app"; every shim whose only reader is an app older than `1.12.4` is removed whatever its written gate ([decision](decisions/2026-12-29/owner-drops-unsupported-app-paths.md), [legacy-compatibility](legacy-compatibility.md#the-sweep-of-2026-12-29-nothing-written-for-an-app-older-than-1124-stays-owner-2026-12-29)); what a `1.12.4` client still reads goes at floor `1.12.5`. **Freeze ("gel") at the `1.12.5` stable, early January** (owner), and the floor is raised to each stable as soon as both stores serve it, without waiting. The dated commitment rows of the removed shims are gone. |
+| 2026-12-31 | **The `1.12.5` stable moves to 2027-01-01** (owner: "Oui, avance le stable au 1/01 si tout passe"), shipped from `1.12.5-alpha.6` once it is read on the Mi 9T. `1.12.5-alpha.5` was cut on 15585cdb (remint on native, push wake typing, client log noise); `alpha.6` adds the profile-edit campus fix (#5581, a 1.12.4 strict-body regression), slow links (#5528) and retention (#5571). The four iOS readings move to `1.12.6` with a dated `hardware-absent` line (the bench iPhone is still not detected). The rest of the calendar is unchanged. |
+| 2026-12-31 | **`1.12.5` SHIPPED 2026-12-31 from `1.12.5-alpha.6`** (tag `v1.12.5`). `1.12.6` is the head (`TIERS` is now 1.12.6, 1.12.7, 1.12.8: the shipped tiers left and 1.12.8, dated 2027-01-23 in the calendar, opened); the 21 entries still naming `1.12.5` move to `1.12.6` with their text cut to what is left, and the push full-path entry (WP-W7) is deleted, its approval line being merged. Production's access-token step 2 was stored just before the cut (deadline `2027-01-03T23:27Z`, the HS256 removal one week after the PRODUCTION deploy). Owner's answers of the evening ([decisions](decisions/2026-12-31/the-owner-answers-of-2026-12-31-evening.md)): TinyASR replaces whisper-small in `1.12.6` (an exception to the freeze), a Mac runner failure holds no stable, a blocking bug gets an off-calendar fix. `READING_CEILING` (6) is unchanged and [parked as a question](open-questions.md) for the owner. |

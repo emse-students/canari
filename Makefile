@@ -421,7 +421,10 @@ test-ci-scripts: lint-ci-scripts
 	@bash .github/scripts/tests/native-frontend-env.test.sh
 	@bash .github/scripts/tests/desktop-collect.test.sh
 	@bash .github/scripts/tests/desktop-update-manifest.test.sh
+	@bash .github/scripts/tests/desktop-stable-aliases.test.sh
+	@bash .github/scripts/tests/desktop-signing.test.sh
 	@bun .github/scripts/tests/desktop-arm.test.mjs
+	@bun .github/scripts/tests/desktop-origin.test.mjs
 	@bash .github/scripts/tests/release-chain.test.sh
 	@bash .github/scripts/tests/release-notes-body.test.sh
 	@bash .github/scripts/tests/scheduled.test.sh
@@ -548,6 +551,8 @@ test-harness:
 	@echo "${BLUE}🧪 Harness self-tests…${RESET}"
 	@bunx oxlint -c tools/cross-client-harness/.oxlintrc.json --deny-warnings tools/cross-client-harness
 	@bunx oxlint -c .oxlintrc.json --deny-warnings --ignore-pattern 'tools/cross-client-harness/**' tools
+	@bun test tools/canaquiz-load
+	@bun test tools/live-swarm
 	@bun tools/cross-client-harness/inventory.mjs --check
 	@bun tools/cross-client-harness/archive/rawcheck.mjs
 	@bun tools/cross-client-harness/archive/classify-selftest.mjs
@@ -593,6 +598,8 @@ test-harness:
 	@bun tools/cross-client-harness/archive/ownedpaths-selftest.mjs
 	@bun tools/cross-client-harness/archive/expectations-selftest.mjs
 	@bun tools/cross-client-harness/archive/serverwindow-selftest.mjs
+	@bun tools/cross-client-harness/archive/startpoint-selftest.mjs
+	@bun tools/cross-client-harness/archive/pendingfixture-selftest.mjs
 	@bun tools/cross-client-harness/archive/commitreport-selftest.mjs
 	@bun tools/cross-client-harness/archive/epochfork-selftest.mjs
 	@bun tools/cross-client-harness/archive/consoleorigin-selftest.mjs

@@ -61,7 +61,10 @@ const mustSkip = {
   'a trigger function whose body deletes': 'CREATE OR REPLACE FUNCTION f() RETURNS trigger LANGUAGE plpgsql AS $f$ BEGIN DELETE FROM users; RETURN NEW; END $f$;',
   'a trigger function whose body updates': 'CREATE OR REPLACE FUNCTION f() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN UPDATE users SET a = 1; RETURN NEW; END $$;',
   'a trigger function whose body runs dynamic SQL': 'CREATE OR REPLACE FUNCTION f() RETURNS trigger LANGUAGE plpgsql AS $f$ BEGIN EXECUTE format(\'x\'); RETURN NEW; END $f$;',
-  'a trigger with an UPDATE event': 'CREATE TRIGGER t BEFORE UPDATE ON users FOR EACH ROW EXECUTE FUNCTION f();',
+  'a trigger with an UPDATE event and no column list': 'CREATE TRIGGER t BEFORE UPDATE ON users FOR EACH ROW EXECUTE FUNCTION f();',
+  'a trigger with a WHEN that calls a function': 'CREATE TRIGGER t BEFORE UPDATE OF a ON users FOR EACH ROW WHEN (f(a)) EXECUTE FUNCTION g();',
+  'an AFTER trigger': 'CREATE TRIGGER t AFTER UPDATE OF a ON users FOR EACH ROW EXECUTE FUNCTION g();',
+  'a trigger on several columns': 'CREATE TRIGGER t BEFORE UPDATE OF a, b ON users FOR EACH ROW EXECUTE FUNCTION g();',
   'a DROP TRIGGER without IF EXISTS': 'DROP TRIGGER t ON users;',
   'a column type change': 'ALTER TABLE t ADD COLUMN IF NOT EXISTS a int, ALTER COLUMN b TYPE text;',
   'a RENAME': 'ALTER TABLE t RENAME TO u;',
@@ -94,6 +97,7 @@ const mustSkip = {
 };
 for (const [name, sql] of Object.entries(mustSkip)) check(classify(sql).kind === 'other', `${name} is skipped`);
 const mustReplay = {
+  'a BEFORE UPDATE OF trigger with a plain WHEN (migration 268)': 'CREATE TRIGGER t BEFORE UPDATE OF "a" ON users FOR EACH ROW WHEN (OLD."a" IS DISTINCT FROM NEW."a") EXECUTE FUNCTION g();',
   'a trigger function, its drop-and-create trigger (migration 262)': "CREATE OR REPLACE FUNCTION stamp() RETURNS trigger LANGUAGE plpgsql AS $f$ BEGIN RETURN NEW; END $f$; DROP TRIGGER IF EXISTS trg ON t; CREATE TRIGGER trg BEFORE INSERT ON t FOR EACH ROW EXECUTE FUNCTION stamp();",
   'a table, an index and a column': 'CREATE TABLE IF NOT EXISTS t (a int); CREATE UNIQUE INDEX IF NOT EXISTS i ON t (a); ALTER TABLE t ADD COLUMN IF NOT EXISTS b int NOT NULL DEFAULT 0;',
   'a wrapped table': 'BEGIN; CREATE TABLE IF NOT EXISTS t (a int); COMMIT;',
