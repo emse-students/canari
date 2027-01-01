@@ -1336,7 +1336,7 @@ jobs:
   # own log goes through the same script by hand). A red run means a log could not be read.
   #
   # ON THE SELF-HOSTED RUNNER because the containers are the local daemon's, as for `resolver`.
-  # docs/wiki/protocols/mls-availability-no-holder.md, "Seals are counted".
+  # docs/wiki/protocols/mls-availability-no-holder.md, "8. Measurement: what the hourly report says, and what it cannot see".
   # ═══════════════════════════════════════════════════════════════════════════════════════════════
   seal-count:
     name: History seals by cause, last week

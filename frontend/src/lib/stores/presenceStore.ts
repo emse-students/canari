@@ -527,7 +527,7 @@ function fireOwnDeviceWaiters(deviceId: string | null): void {
 }
 
 /** A `presence.own.snapshot`: the other devices of the account online now (the gateway excludes ours). */
-export function applyOwnDeviceSnapshot(snapshot: { ok: boolean; devices: string[] }): void {
+function applyOwnDeviceSnapshot(snapshot: { ok: boolean; devices: string[] }): void {
   if (!snapshot.ok) {
     Log.d('presence', 'the gateway could not answer the own-device watch - waiting for an edge');
     return;
@@ -540,7 +540,7 @@ export function applyOwnDeviceSnapshot(snapshot: { ok: boolean; devices: string[
 }
 
 /** A `presence.own.edge`: one device of the account went up or down. Only an UP edge wakes a waiter. */
-export function applyOwnDeviceEdge(deviceId: string, online: boolean): void {
+function applyOwnDeviceEdge(deviceId: string, online: boolean): void {
   if (!online) return;
   console.info('[presence] one of our other devices came online - waking the waiters');
   fireOwnDeviceWaiters(deviceId);
