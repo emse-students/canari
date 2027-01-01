@@ -485,10 +485,7 @@ export function buildCutReference({ tag, log }) {
  * difference against the baselines; DELETE the entry in the pull request that adds the drop migration (empty
  * between two unmap-then-drop pairs).
  */
-export const RETIRED_COLUMNS = [
-  // spaces.openedAt: unmapped by WP-R5 stage one, its DROP COLUMN is a held migration a release later.
-  { table: 'spaces', column: 'openedAt', type: 'timestamp with time zone DEFAULT now() NOT NULL' },
-];
+export const RETIRED_COLUMNS = [];
 
 /**
  * THE WHOLE CHAIN AS IT STANDS TODAY, over HEAD's entities: the files the baselines replace (read from
