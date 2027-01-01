@@ -562,7 +562,8 @@ describe('an unended write is never overwritten', () => {
       { ...request, content: { kind: 'community', name: 'B', slug: 'b' }, basedOnPlainRev: 5 },
       deps()
     );
-    expect(outcome).toBe('retry-later');
+    // The writer says WHICH retry: an earlier write is unended (this one was not started).
+    expect(outcome).toBe('earlier-unended');
     expect(pendingStateIntents('carol')).toHaveLength(1);
     expect(pendingStateIntents('carol')[0].intent.sessionId).toBe(first);
     expect(sessions.size).toBe(sessionsBefore);
