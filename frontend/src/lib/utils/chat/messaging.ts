@@ -934,7 +934,8 @@ function salonTextPayload(entry: QueuedSalonText): Uint8Array {
  */
 async function queueSalonSend(
   entry: QueuedSalonText,
-  deps: SendMessageDeps
+  deps: SendMessageDeps,
+  onEnqueued?: () => void
 ): Promise<{ echoed: false } | { echoed: true; refusal: string | null }> {
   const { messageId, conversationKey, text, sentAt, replyTo } = entry;
   const send: SalonSend = {
@@ -982,6 +983,7 @@ async function queueSalonSend(
       `[SEND] salon message ${messageId.slice(0, 8)}... is NOT in the ledger (the device refused the write): a kill before the server answers loses it`
     );
   }
+  onEnqueued?.();
   // From here the message is in the ledger: a throw is about a message that EXISTS, typed so no
   // caller sends it again.
   try {
@@ -1240,7 +1242,12 @@ export async function sendChatMessage(
   contactName: string,
   replyingTo: ChatMessage | null,
   deps: SendMessageDeps,
-  opts?: { messageId?: string; forwarded?: boolean }
+  opts?: {
+    messageId?: string;
+    forwarded?: boolean;
+    /** Called once the text is durable, which for a salon is long before it is delivered. */
+    onEnqueued?: () => void;
+  }
 ): Promise<{ success: boolean; error?: string; echoed?: boolean; messageId?: string }> {
   const { userId, conversation, addMessageToChat } = deps;
 
@@ -1286,7 +1293,8 @@ export async function sendChatMessage(
             }
           : {}),
       },
-      deps
+      deps,
+      opts?.onEnqueued
     );
     if (!queued.echoed) return { success: false, error: m.chat_send_error_generic() };
     // `echoed`: the text lives in a row now (failed, with its retry), so the composer keeps nothing.
@@ -1371,6 +1379,7 @@ export async function sendChatMessage(
   // is on disk, `OutboxEnqueueError` before.
   await enqueueOutboxMessage(entry, pairWritten ? { alreadyDurable: true } : undefined);
   deps.log(`[SEND] ${messageId.slice(0, 8)}… queued (pending)`);
+  opts?.onEnqueued?.();
   return { success: true, messageId };
 }
 

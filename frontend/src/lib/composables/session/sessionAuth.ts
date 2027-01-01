@@ -1803,7 +1803,9 @@ export async function loginImpl(
   const withdrawLandingPreview = (reason: string): void => {
     // Whoever waits for the device's confirmation is released with "no": nothing is taken.
     settleConfirmation(false);
-    if (!landingPreview || previewWithdrawn) return;
+    // NOT ONLY WHAT THIS LOGIN DREW: a row the landing drew from the rail has no login preview
+    // behind it, and holds sends too. The discard is a no-op when nothing is previewed.
+    if (previewWithdrawn) return;
     previewWithdrawn = true;
     cb.discardLandingPreview?.(reason, loginId);
   };

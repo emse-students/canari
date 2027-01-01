@@ -106,6 +106,7 @@
   import { MediaService } from '$lib/media';
   import { vetPickedFiles } from '$lib/video/videoDurationLimit';
   import { signOutGeneration } from '$lib/stores/auth';
+  import { MessageWrittenError } from '$lib/utils/chat/messageWrittenError';
   import { resolveConversationKey } from '$lib/utils/chat/openConversationFromId';
   import { followPendingChatOpening } from '$lib/utils/chat/followPendingChatOpening.svelte';
   import type { SelectionCause } from '$lib/utils/chat/selectionCause';
@@ -1459,7 +1460,8 @@
    * selected by then: one mechanism, `heldSends.release`, and `msgCtxFor(target)` for the sends.
    */
   const heldSends = createHeldSendQueue();
-  let heldCount = $state(0);
+  let heldTargets = $state<Array<string | null>>([]);
+  const heldCount = $derived(heldTargets.length);
 
   function whenSessionUp(
     what: string,
@@ -1470,8 +1472,17 @@
       void run(convs.selectedContact);
       return;
     }
-    heldSends.hold({ what, target: convs.selectedContact, run, discard });
-    heldCount = heldSends.size;
+    // THE SESSION IT WAS HELD IN, read now: a release never runs it under another one.
+    const generation = signOutGeneration();
+    const account = session.userId;
+    heldSends.hold({
+      what,
+      target: convs.selectedContact,
+      run,
+      discard,
+      stillCurrent: () => signOutGeneration() === generation && session.userId === account,
+    });
+    heldTargets = heldSends.targets();
     log(`[LANDING_PREVIEW] ${what} held until the session is up`);
   }
 
@@ -1487,7 +1498,7 @@
 
   // The landing preview is kept while a send is held on it (`landingPreviewDiscard.ts`).
   $effect(() => {
-    convs.noteLandingHolds(heldCount);
+    convs.noteLandingHolds(heldTargets);
   });
 
   $effect(() => {
@@ -1499,16 +1510,25 @@
         log(
           `[LANDING_PREVIEW] session up - sending ${heldSends.size} held send(s), each into its own conversation`
         );
-        // Sequential and settled one by one (`heldSends.release`); the count is cleared at once.
-        void heldSends.release((h, e) =>
-          log(`[LANDING_PREVIEW] held send (${h.what}) threw on release: ${String(e)}`)
-        );
-        heldCount = 0;
+        // Sequential, each settled at enqueue or staging (`heldSends.release`); the count is
+        // cleared at once.
+        void heldSends
+          .release((h, e) =>
+            log(`[LANDING_PREVIEW] held send (${h.what}) threw on release: ${String(e)}`)
+          )
+          .then(({ expired }) =>
+            reportUnsent(
+              expired,
+              'the session that held them ended during the release',
+              m.chat_send_held_not_sent({ count: expired.length })
+            )
+          );
+        heldTargets = [];
         return;
       }
       if (previewing) return;
       const dropped = heldSends.drop();
-      heldCount = 0;
+      heldTargets = [];
       // A second notification replaced the landing: the sign-in did not fail, the conversation
       // changed - which is what the member must be told, not "the sign-in did not complete".
       const pending = notifNav.pending;
@@ -1533,7 +1553,7 @@
   // unmounting while the landing routes to `/chat`, has not drawn it and must not end it.
   onDestroy(() => {
     const dropped = heldSends.drop();
-    convs.noteLandingHolds(0);
+    convs.noteLandingHolds([]);
     reportUnsent(
       dropped,
       'the chat page was left before the session came up',
@@ -1550,21 +1570,35 @@
     if (notifNav.pending === key) notifNav.clear();
   });
 
+  /**
+   * Sends `text` into `target`, and resolves once it is DURABLE (outbox or salon ledger) or refused -
+   * not when it is delivered: a held release waits on this, and a salon's delivery may not settle.
+   */
   function sendTextNow(text: string, target: string | null, onRefused?: () => void): Promise<void> {
     const sentFrom = target;
-    return messaging
-      .handleSendChat(msgCtxFor(target), text)
+    let markEnqueued: () => void = () => {};
+    const enqueued = new Promise<void>((resolve) => (markEnqueued = resolve));
+    void messaging
+      .handleSendChat(msgCtxFor(target), text, { onEnqueued: markEnqueued })
       .then((delivered) => {
         if (delivered === false) onRefused?.();
       })
       .catch((e: unknown) => {
+        // A MESSAGE THAT EXISTS (its row and queue entry are written) is not given back: a second
+        // Send would post it twice.
+        if (e instanceof MessageWrittenError) {
+          log(`[SEND] handleSendChat threw after the write - the queue owns it: ${String(e)}`);
+          return;
+        }
         log(`[SEND] handleSendChat threw - the message was NOT queued: ${String(e)}`);
         // NOTHING WAS QUEUED, so a throw is a refusal too: the text cleared at the tap goes back.
         onRefused?.();
         // The banner belongs to the conversation the send was made in, if it is still on screen.
         if (convs.selectedContact === sentFrom) convs.sendError = m.chat_send_error_generic();
         else log('[SEND] error banner not shown: the conversation changed since the send');
-      });
+      })
+      .finally(() => markEnqueued());
+    return enqueued;
   }
 
   /**

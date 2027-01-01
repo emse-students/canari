@@ -137,6 +137,8 @@ function recordingFake(
 export interface MainChatPageOptions {
   /** The session is live (default true). */
   loggedIn?: boolean;
+  /** `handleSendChat` queues the text and never settles its delivery. */
+  deliveryNeverSettles?: boolean;
   /** `localReady` with no live session: the list draws read-only (`loggedIn: false` too). */
   localReady?: boolean;
   /** The notification landing's target drawn from the store before the session (F1). */
@@ -163,7 +165,7 @@ function makeChatPageFakes(options: MainChatPageOptions = {}): ChatPageFakes {
     settled: options.settled ?? false,
     selected: null as string | null,
     landingKey: (options.landingPreviewKey ?? null) as string | null,
-    holds: 0,
+    holds: [] as ReadonlyArray<string | null>,
     channelSelected: null as string | null,
   });
   const session = recordingFake(
@@ -203,11 +205,11 @@ function makeChatPageFakes(options: MainChatPageOptions = {}): ChatPageFakes {
       // conversation ends the landing (`endLandingUnlessTarget`), and `discardLandingPreview` takes
       // the preview row off the map. The background service's discard effect is reproduced in
       // `mountMainChatPage` from the same decision function the real service uses.
-      get landingHoldsPending() {
+      get landingHoldTargets() {
         return state.holds;
       },
-      noteLandingHolds(count: number) {
-        state.holds = count;
+      noteLandingHolds(targets: ReadonlyArray<string | null>) {
+        state.holds = targets;
       },
       discardLandingPreview(reason: string) {
         calls.push({ target: 'convs', method: 'discardLandingPreview', args: [reason] });
@@ -292,6 +294,11 @@ function makeChatPageFakes(options: MainChatPageOptions = {}): ChatPageFakes {
         },
         async handleSendChat(...args: unknown[]) {
           calls.push({ target: 'messaging', method: 'handleSendChat', args });
+          if (options.deliveryNeverSettles) {
+            // A salon text offline: durable at once, its delivery never answered.
+            (args[2] as { onEnqueued?: () => void } | undefined)?.onEnqueued?.();
+            return new Promise<boolean>(() => {});
+          }
           return true;
         },
         // Read by the thread's props once a conversation is open.
@@ -378,7 +385,7 @@ export async function mountMainChatPage(
         previewed: fakes.convs.landingPreviewKey as string | null,
         loggedIn: fakes.session.isLoggedIn as boolean,
         pending: notifNav.pending,
-        holdsPending: fakes.convs.landingHoldsPending as number,
+        heldTargets: fakes.convs.landingHoldTargets as ReadonlyArray<string | null>,
       });
       if (reason !== null) (fakes.convs.discardLandingPreview as (r: string) => void)(reason);
     });

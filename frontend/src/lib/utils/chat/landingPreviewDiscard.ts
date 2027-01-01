@@ -18,8 +18,8 @@ export interface LandingPreviewState {
   loggedIn: boolean;
   /** The landing target still pending in `notifNav`, or null. */
   pending: string | null;
-  /** How many sends are held for the session (`heldSends`). */
-  holdsPending: number;
+  /** The target of each send held for the session (`heldSends`). */
+  heldTargets: ReadonlyArray<string | null>;
 }
 
 /** The reason to discard the preview now (said on screen and in the log), or null to keep it. */
@@ -27,7 +27,7 @@ export function landingPreviewDiscardReason(s: LandingPreviewState): string | nu
   if (s.previewed === null || s.loggedIn) return null;
   if (s.pending === s.previewed) return null;
   if (s.pending === null) {
-    if (s.holdsPending > 0) return null;
+    if (s.heldTargets.includes(s.previewed)) return null;
     return 'the landing was left before the session came up';
   }
   return `another landing (${s.pending.slice(0, 8)}) replaced it before the session came up`;

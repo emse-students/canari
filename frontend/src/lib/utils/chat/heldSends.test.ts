@@ -88,4 +88,32 @@ describe('the held-send queue', () => {
     q.drop();
     expect(discarded).toEqual(['dropped']);
   });
+
+  it('drops, unrun, a hold whose session ended during the release, and reports it', async () => {
+    const q = createHeldSendQueue();
+    let signedIn = true;
+    const ran: string[] = [];
+    const discarded: string[] = [];
+    const held = (what: string, run: () => void) => ({
+      what,
+      target: 'g1',
+      run,
+      stillCurrent: () => signedIn,
+      discard: () => discarded.push(what),
+    });
+    q.hold(held('first', () => void (ran.push('first'), (signedIn = false))));
+    q.hold(held('second', () => void ran.push('second')));
+    const { sent, expired } = await q.release();
+    expect(ran).toEqual(['first']);
+    expect(sent.map((h) => h.what)).toEqual(['first']);
+    expect(expired.map((h) => h.what)).toEqual(['second']);
+    expect(discarded).toEqual(['second']);
+  });
+
+  it('names the target of each waiting send', () => {
+    const q = createHeldSendQueue();
+    q.hold({ what: 'a', target: 'g1', run: () => {} });
+    q.hold({ what: 'b', target: null, run: () => {} });
+    expect(q.targets()).toEqual(['g1', null]);
+  });
 });

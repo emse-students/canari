@@ -142,7 +142,7 @@ describe('the landing effect before the session', () => {
     const effect = landing.slice(at(landing, 'const reason = landingPreviewDiscardReason({'));
     const body = effect.slice(0, at(effect, 'discardLandingPreview('));
     expect(body).toContain('pending: notifNav.pending,');
-    expect(body).toContain('holdsPending: globalConvs.landingHoldsPending,');
+    expect(body).toContain('heldTargets: globalConvs.landingHoldTargets,');
     expect(body).toContain('if (reason === null) return;');
     expect(body).not.toContain('if (notifNav.pending !== null) return;');
   });

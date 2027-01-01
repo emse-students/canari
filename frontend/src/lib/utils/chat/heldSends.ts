@@ -14,6 +14,13 @@
  * conversation - and discarding it instead loses what the member wrote (principle 2: the essential
  * is never lost). `release` therefore runs EVERY hold, in order, handing each its own `target`: a tile
  * tap at `localReady` moves the selection and can never orphan a hold.
+ *
+ * THE RELEASE WAITS FOR ORDER, NEVER FOR DELIVERY. A hold's `run` settles once its send is durable
+ * (a text: in the outbox or the salon ledger) or staged (files). Delivery may wait on a salon gate
+ * that never settles offline, and the holds behind it would then live only in a detached promise.
+ *
+ * A HOLD BELONGS TO THE SESSION IT WAS TAKEN IN (`stillCurrent`), asked before each one runs: a
+ * sign-out during a release drops the rest, and nothing runs under the next account.
  */
 
 /** One send waiting for the session. */
@@ -25,7 +32,8 @@ export interface HeldSend {
   /**
    * The ordinary send, run when the session is up, into `target` (not into the current selection).
    * It may return a promise: the release waits for it before the next hold, so a held text never
-   * overtakes the held files staged before it.
+   * overtakes the held files staged before it. It settles at durable enqueue or staging, never at
+   * delivery.
    */
   run: (target: string | null) => void | Promise<void>;
   /**
@@ -33,16 +41,25 @@ export interface HeldSend {
    * owns something to release (a share's copies on disk, which nothing else would delete).
    */
   discard?: () => void;
+  /**
+   * Whether the session the send was held in is still the current one; asked right before `run`.
+   * False drops the hold (`discard`) and reports it in {@link HeldSendRelease.expired}.
+   */
+  stillCurrent?: () => boolean;
 }
 
 /** What {@link HeldSendQueue.release} did. */
 export interface HeldSendRelease {
   sent: HeldSend[];
+  /** Holds NOT run because their session had ended. */
+  expired: HeldSend[];
 }
 
 /** The queue behind the chat page's held sends; pure, so its rules are tested without a page. */
 export interface HeldSendQueue {
   readonly size: number;
+  /** The conversation each waiting send goes to. */
+  targets(): Array<string | null>;
   hold(send: HeldSend): void;
   /**
    * Runs, in order, every send INTO ITS OWN target, each one settled before the next starts;
@@ -60,21 +77,32 @@ export function createHeldSendQueue(): HeldSendQueue {
     get size() {
       return queue.length;
     },
+    targets() {
+      return queue.map((h) => h.target);
+    },
     hold(send) {
       queue.push(send);
     },
     async release(onError) {
       const taken = queue;
       queue = [];
+      const sent: HeldSend[] = [];
+      const expired: HeldSend[] = [];
       for (const h of taken) {
         try {
+          if (h.stillCurrent && !h.stillCurrent()) {
+            expired.push(h);
+            h.discard?.();
+            continue;
+          }
+          sent.push(h);
           await h.run(h.target);
         } catch (e) {
           // One hold failing never strands the others; the caller says what was lost.
           onError?.(h, e);
         }
       }
-      return { sent: taken };
+      return { sent, expired };
     },
     drop() {
       const taken = queue;

@@ -4354,7 +4354,12 @@ export function useMessaging() {
   async function handleSendChat(
     ctx: MessagingContext,
     messageText: string,
-    opts?: { files?: import('$lib/media').PendingMediaFile[]; elsewhere?: boolean }
+    opts?: {
+      files?: import('$lib/media').PendingMediaFile[];
+      elsewhere?: boolean;
+      /** The text is durable (outbox or salon ledger); its delivery may still be pending. */
+      onEnqueued?: () => void;
+    }
   ): Promise<boolean | undefined> {
     const elsewhere = opts?.elsewhere === true;
     const text = elsewhere ? '' : messageText.trim();
@@ -4843,7 +4848,8 @@ export function useMessaging() {
       text,
       sentFrom,
       currentReplyingTo,
-      makeSendDeps(ctx, convo)
+      makeSendDeps(ctx, convo),
+      opts?.onEnqueued ? { onEnqueued: opts.onEnqueued } : undefined
     );
 
     // Text/reply now always succeed (captured into the outbox); only a hard block

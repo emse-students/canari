@@ -5,7 +5,12 @@
 import { describe, expect, it } from 'vitest';
 import { landingPreviewDiscardReason } from './landingPreviewDiscard';
 
-const base = { previewed: 'landing', loggedIn: false, pending: 'landing', holdsPending: 0 };
+const base = {
+  previewed: 'landing',
+  loggedIn: false,
+  pending: 'landing',
+  heldTargets: [] as Array<string | null>,
+};
 
 describe('landingPreviewDiscardReason', () => {
   it('keeps the preview while its landing is pending', () => {
@@ -15,11 +20,18 @@ describe('landingPreviewDiscardReason', () => {
     expect(landingPreviewDiscardReason({ ...base, pending: null })).toMatch(/left/);
   });
   it('KEEPS it when the reader left the landing but a send is held on it', () => {
-    expect(landingPreviewDiscardReason({ ...base, pending: null, holdsPending: 2 })).toBeNull();
+    expect(
+      landingPreviewDiscardReason({ ...base, pending: null, heldTargets: ['landing'] })
+    ).toBeNull();
+  });
+  it('discards it when the holds target another conversation', () => {
+    expect(
+      landingPreviewDiscardReason({ ...base, pending: null, heldTargets: ['other', null] })
+    ).toMatch(/left/);
   });
   it('still discards it when another landing replaced it, holds or not', () => {
     expect(
-      landingPreviewDiscardReason({ ...base, pending: 'other-target', holdsPending: 1 })
+      landingPreviewDiscardReason({ ...base, pending: 'other-target', heldTargets: ['landing'] })
     ).toMatch(/another landing/);
   });
   it('never discards with the session up, or with no preview', () => {

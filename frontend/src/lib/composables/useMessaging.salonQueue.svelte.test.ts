@@ -115,6 +115,26 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+describe('the enqueued signal of a salon send', () => {
+  it('fires once the text is in the ledger, while its delivery still waits for the salon', async () => {
+    resetSalonSendGate();
+    beginSalonListing();
+    const { useMessaging } = await import('./useMessaging.svelte');
+    const ctx = makeContext();
+    const ledgerAtEnqueue: number[] = [];
+    let delivered = false;
+    const send = useMessaging()
+      .handleSendChat(ctx, 'waiting for its salon', {
+        onEnqueued: () => ledgerAtEnqueue.push(ledger().length),
+      })
+      .then(() => (delivered = true));
+    await vi.waitFor(() => expect(ledgerAtEnqueue).toEqual([1]));
+    expect(delivered, 'the signal waited for delivery').toBe(false);
+    resetSalonSendGate();
+    await send;
+  });
+});
+
 describe('a salon send while offline', () => {
   it('is HELD as pending, seals nothing, and goes on the reconnect under its client id', async () => {
     connectivity.notifyServerUnreachable('test');

@@ -569,7 +569,7 @@
       loggedIn: globalSession.isLoggedIn,
       pending: notifNav.pending,
       // A send held on the landing thread keeps its row until `mlsReady` releases it there.
-      holdsPending: globalConvs.landingHoldsPending,
+      heldTargets: globalConvs.landingHoldTargets,
     });
     if (reason === null) return;
     untrack(() =>

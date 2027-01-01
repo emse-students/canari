@@ -45,4 +45,10 @@ controller before `mlsReady`), `queueSalonSend`, "Mes notes", `startNewConversat
 - A text held on the landing thread that a tile tap orphans comes back to ITS conversation's draft, never dropped.
 - A thread opened at `localReady` zeroes no badge and publishes no read; the session coming up acknowledges the open one.
 - The empty state waits for the local half's answer; the network half re-reads a seeded page when the replay is skipped.
+- A release waits for ORDER only: each held send settles at its durable enqueue (a text) or its staging (files), never at delivery, which may not settle on a salon gate.
+- A held send belongs to the session it was held in: after a sign-out, the rest of a release is dropped and said (draft restore for a text, toast).
+- The landing preview is kept only for a hold that targets its own row, whose drawn page then survives the rebuild.
+
+**Known limit:** a second notification tapped before `mlsReady` replaces the preview and drops what is
+held on the first one. It is said (toast) and the texts return to their draft; files are not re-staged.
 

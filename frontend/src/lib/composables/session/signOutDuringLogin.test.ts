@@ -950,6 +950,16 @@ describe('the boot phase: every exit of localReady', () => {
     expectDropped(s);
   });
 
+  it('a failed login withdraws the landing preview even when it drew none itself (a rail row)', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { s, held, login } = await parkedAtLocalReady();
+    const discard = vi.fn();
+    s.cb.discardLandingPreview = discard;
+    held.reject(new Error('distribution groups failed'));
+    await login;
+    expect(discard).toHaveBeenCalledTimes(1);
+  });
+
   it('a login that fails AFTER going live lowers the phase, the map and its generation', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     const a = fakeClient();

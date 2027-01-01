@@ -14,6 +14,8 @@ import {
 import { sidebarProbe, chatAreaProbe } from '../../test/sidebarProbe';
 import { useLoadBounds } from '../../test/loadBound';
 import { incomingShare } from '$lib/stores/incomingShare.svelte';
+import { toastStore } from '$lib/stores/toast.svelte';
+import { m } from '$lib/paraglide/messages';
 
 // The sidebar and the thread record their props instead of drawing (registered before the page's graph loads).
 vi.doMock(
@@ -48,6 +50,13 @@ vi.doMock(
 );
 
 useLoadBounds();
+
+// The sign-out counter, movable by a test: a sign-out during a release.
+const signOut = vi.hoisted(() => ({ generation: 0 }));
+vi.doMock('$lib/stores/auth', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$lib/stores/auth')>()),
+  signOutGeneration: () => signOut.generation,
+}));
 
 /** The handlers of the sidebar that create, rename, reorder, leave or delete: MLS or the server. */
 const WRITES = [
@@ -155,8 +164,9 @@ describe('MainChatPage at localReady', () => {
   });
 
   /** A landing preview with a second conversation to tap; the landing thread is selected. */
-  async function landingThenTap() {
+  async function landingThenTap(options: { deliveryNeverSettles?: boolean } = {}) {
     page = await mountMainChatPage({
+      ...options,
       loggedIn: false,
       localReady: true,
       landingPreviewKey: 'landing',
@@ -275,6 +285,41 @@ describe('MainChatPage at localReady', () => {
     expect(callsOf('handleSendChat'), 'a dropped hold was released into the next session').toEqual(
       []
     );
+  });
+
+  it('a text whose delivery never settles does not hold back the voice note behind it', async () => {
+    await landingThenTap({ deliveryNeverSettles: true });
+    page.fakes.drafts.set('landing', 'stuck salon text');
+    (chatAreaProbe.props.onSend as () => void)();
+    const note = new File(['x'], 'v.m4a', { type: 'audio/mp4' });
+    (chatAreaProbe.props.onSendVoiceNote as (f: File, l: null) => void)(note, null);
+    await page.settle();
+    page.fakes.goLive();
+    await page.settle();
+    expect(callsOf('handleSendChat')).toHaveLength(1);
+    expect(callsOf('sendVoiceNote'), 'the note waited for the delivery of the text').toHaveLength(
+      1
+    );
+  });
+
+  it('a sign-out in the middle of a release does not run the later holds', async () => {
+    await landingThenTap();
+    // The first hold's send signs out: what is behind it belongs to the session that ended.
+    const realSend = page.fakes.messaging.handleSendChat as (...a: unknown[]) => Promise<boolean>;
+    page.fakes.messaging.handleSendChat = (...args: unknown[]) => {
+      signOut.generation += 1;
+      return realSend(...args);
+    };
+    page.fakes.drafts.set('landing', 'first');
+    (chatAreaProbe.props.onSend as () => void)();
+    const note = new File(['x'], 'v.m4a', { type: 'audio/mp4' });
+    (chatAreaProbe.props.onSendVoiceNote as (f: File, l: null) => void)(note, null);
+    await page.settle();
+    page.fakes.goLive();
+    await page.settle();
+    expect(callsOf('handleSendChat')).toHaveLength(1);
+    expect(callsOf('sendVoiceNote'), 'a hold ran under another session').toEqual([]);
+    expect(toastStore.current?.message).toBe(m.chat_send_held_not_sent({ count: 1 }));
   });
 
   it('a held text whose conversation is still selected is sent once MLS is ready', async () => {

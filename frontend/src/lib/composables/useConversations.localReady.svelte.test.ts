@@ -233,3 +233,23 @@ describe('a tile tap before mlsReady (test 7)', () => {
     }
   });
 });
+
+describe('the landing row a held send targets keeps its page (review of #5616)', () => {
+  it('is preserved by the load though the tap cleared the landing, and not once discarded', () => {
+    const convs = useConversations();
+    convs.conversations.set('landing', { id: 'landing', name: 'landing', messages: [] } as never);
+    convs.adoptRailPreview('landing', () => {});
+    const { ctx } = makeCtx();
+    convs.startLocalConversations(ctx, {});
+    // Read at build time: the hold is pressed AFTER the load started, and `notifNav` is cleared.
+    const loadCtx = loadLocalConversations.mock.calls[0][0] as {
+      preserveMessagesOf?: string | null;
+    };
+    expect(loadCtx.preserveMessagesOf).toBeNull();
+    convs.noteLandingHolds(['landing']);
+    convs.noteLandingHolds([]);
+    expect(loadCtx.preserveMessagesOf, 'released holds blanked the landing row').toBe('landing');
+    convs.discardLandingPreview('signed out', new ReactionsByConversation(), () => {});
+    expect(loadCtx.preserveMessagesOf).toBeNull();
+  });
+});

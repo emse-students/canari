@@ -322,11 +322,17 @@ export function useConversations() {
    */
   let localListAnswered = $state(false);
   /**
-   * How many sends the chat page holds for the session (`heldSends`): a landing preview with a send
-   * held on it is kept when the reader taps another conversation, so the hold can be released into
-   * it at `mlsReady` (`landingPreviewDiscard.ts`). Set by the page.
+   * The target of each send the chat page holds for the session (`heldSends`): a landing preview with
+   * a send held on it is kept when the reader taps another conversation, so the hold can be released
+   * into it at `mlsReady` (`landingPreviewDiscard.ts`). Set by the page.
    */
-  let landingHoldsPending = $state(0);
+  let landingHoldTargets = $state<ReadonlyArray<string | null>>([]);
+  /**
+   * The landing row a held send targeted, remembered past the release: its drawn page is kept through
+   * the rebuild even though the tap cleared the landing (`preserveMessagesOf`). Cleared by a finished
+   * restore, a discard and the sign-out.
+   */
+  let heldLandingRow: string | null = null;
   // True once THIS session's restore SUCCEEDED, replay included: every row's `unreadCount` is then
   // the derived one (`publishBootCount`), not the 0 a restored row starts at. Set false when a pass
   // begins (its rows restart at 0) and at sign-out. The seen-dot baseline reads it: a total
@@ -1933,7 +1939,10 @@ export function useConversations() {
     live: { superseded: boolean } = { superseded: false }
   ): LocalLoadContext {
     return {
-      preserveMessagesOf: notifNav.pending,
+      // Read when the rows are built, not here: the holds are pressed after the load starts.
+      get preserveMessagesOf() {
+        return notifNav.pending ?? heldLandingRow;
+      },
       userId: ctx.userId,
       deviceKeyB64: ctx.deviceKeyB64,
       storage: ctx.storage!,
@@ -1955,7 +1964,9 @@ export function useConversations() {
     return {
       // The landing target stays pending while it is displayed, so this keeps the thread on
       // screen through the rebuild - see `preserveMessagesOf`.
-      preserveMessagesOf: notifNav.pending,
+      get preserveMessagesOf() {
+        return notifNav.pending ?? heldLandingRow;
+      },
       userId: ctx.userId,
       deviceKeyB64: ctx.deviceKeyB64,
       storage: ctx.storage!,
@@ -2084,6 +2095,7 @@ export function useConversations() {
       if (!local && !gen.retired) local = await loadLocalConversations(localContextFor(gen, ctx));
       if (local) await loadNetworkConversations(loadCtx, local);
       restored = local !== null;
+      if (restored) heldLandingRow = null;
       // A row typed "Mes notes" is kept only if its MLS tree says so (never from a stored or listed label).
       await confirmSelfRows(conversations, ctx.ensureMls(), ctx.userId, {
         persist: (key) => saveConversation(key, ctx),
@@ -2374,6 +2386,7 @@ export function useConversations() {
     }
     landingPreviewKey = null;
     landingPreviewOwner = null;
+    heldLandingRow = null;
     const row = conversations.get(key);
     for (const m of row?.messages ?? []) messageReactions.delete(key, m.id);
     conversations.delete(key);
@@ -4369,11 +4382,14 @@ export function useConversations() {
     /** Reactive SvelteMap of all conversations keyed by conversation name. */
     conversations,
     /** True once the initial IndexedDB restore finished; the map is then authoritative. */
-    get landingHoldsPending() {
-      return landingHoldsPending;
+    get landingHoldTargets() {
+      return landingHoldTargets;
     },
-    noteLandingHolds(count: number) {
-      landingHoldsPending = count;
+    noteLandingHolds(targets: ReadonlyArray<string | null>) {
+      landingHoldTargets = targets;
+      if (landingPreviewKey !== null && targets.includes(landingPreviewKey)) {
+        heldLandingRow = landingPreviewKey;
+      }
     },
     get localListAnswered() {
       return localListAnswered;
