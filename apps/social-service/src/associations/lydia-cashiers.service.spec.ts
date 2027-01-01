@@ -175,6 +175,12 @@ describe('LydiaCashiersService - the checks, with a mocked database', () => {
       if (sql.includes('FROM lydia_cashier_add_attempts') && sql.startsWith('SELECT')) {
         return attempts;
       }
+      if (sql.includes('SET "readDone" = false')) {
+        for (const a of attempts.filter((t) => (params[0] as string[]).includes(t.id))) {
+          a.readDone = false;
+        }
+        return [];
+      }
       if (sql.includes('UPDATE lydia_cashier_add_attempts')) {
         for (const a of attempts.filter((t) => (params[0] as string[]).includes(t.id))) {
           a.readDone = true;
@@ -402,20 +408,27 @@ describe('LydiaCashiersService - the checks, with a mocked database', () => {
       const other = await service.claimAdd(ASSO, { ...add, userId: 'u9' });
       expect(other.attempted).toBe(false);
       await service.recordAddAttempt(ASSO, { ...trace(other.claimToken), userId: 'u9' });
-      // Their clean read also ended the first member's trace (below).
-      expect(attempts.map((a) => a.userId)).toEqual(['u9']);
+      expect(attempts.map((a) => a.userId)).toEqual([add.userId, 'u9']);
     });
 
-    it("another member's clean read ends mine: my retry reads again", async () => {
-      const { service, asso } = make([responsable()]);
-      const first = await service.claimAdd(ASSO, add);
-      await service.recordAddAttempt(ASSO, trace(first.claimToken));
-      clear(asso);
-      const other = await service.claimAdd(ASSO, { ...add, userId: 'u9' });
-      await service.recordAddAttempt(ASSO, { ...trace(other.claimToken), userId: 'u9' });
-      clear(asso);
-      await expect(service.claimAdd(ASSO, add)).resolves.toMatchObject({ attempted: false });
-    });
+    it.each([true, false])(
+      "another member's add (read %s) ends the skip of mine: my retry reads again",
+      async (readDone) => {
+        const { service, asso, attempts } = make([responsable()]);
+        const first = await service.claimAdd(ASSO, add);
+        await service.recordAddAttempt(ASSO, trace(first.claimToken));
+        clear(asso);
+        const other = await service.claimAdd(ASSO, { ...add, userId: 'u9' });
+        await service.recordAddAttempt(ASSO, {
+          ...trace(other.claimToken),
+          userId: 'u9',
+          readDone,
+        });
+        expect(attempts[0]).toMatchObject({ userId: add.userId, readDone: false });
+        clear(asso);
+        await expect(service.claimAdd(ASSO, add)).resolves.toMatchObject({ attempted: false });
+      }
+    );
 
     it("a re-record of an existing row ends every member's trace of its number", async () => {
       const { service, attempts } = make([responsable(), vendeur()]);
