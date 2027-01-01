@@ -80,6 +80,27 @@ describe('authorizeOpenedNicknames', () => {
     expect(console.error).not.toHaveBeenCalled();
   });
 
+  it('against a HELD roster an unknown roster and an unlisted writer are not judged either, merged as nothing', async () => {
+    // MUTATION: judging them here erases (or lets stand) a record a fresh roster would decide.
+    const stale: string[] = [];
+    const options = { held: true, onStale: (m: string) => stale.push(m) };
+    expect(
+      (await authorizeOpenedNicknames(WS, record('mod', false), ids, rosterOf(null), options)).size
+    ).toBe(0);
+    expect(
+      (await authorizeOpenedNicknames(WS, record('gone', false), ids, rosterOf(ROSTER), options))
+        .size
+    ).toBe(0);
+    expect(stale).toEqual([M_BOB, M_BOB]);
+    expect(console.warn).not.toHaveBeenCalled();
+    expect(console.error).not.toHaveBeenCalled();
+    // A moderator the held roster knows is applied without a fresh read.
+    expect(
+      (await authorizeOpenedNicknames(WS, record('mod', false), ids, rosterOf(ROSTER), options))
+        .size
+    ).toBe(1);
+  });
+
   it('lets a record STAND when its writer is no longer a member (a departed moderator), at info', async () => {
     // MUTATION: refusing a non-member sender drops an honest record of a moderator who has left.
     const kept = await authorizeOpenedNicknames(WS, record('gone', false), ids, rosterOf(ROSTER));
@@ -157,7 +178,8 @@ describe('readCommunityRoster', () => {
     const got = await readCommunityRoster(WS);
     expect([...(got?.moderators ?? [])].sort()).toEqual(['adm', 'mod']);
     expect([...(got?.members ?? [])].sort()).toEqual(['adm', 'bob', 'mod', 'none']);
-    expect(heldCommunityRoster(WS)).toBe(got);
+    // Reading does not hold: the list read that asked holds it once it is still current.
+    expect(heldCommunityRoster(WS)).toBeUndefined();
   });
 
   it('answers null, holds nothing and warns when the read fails', async () => {

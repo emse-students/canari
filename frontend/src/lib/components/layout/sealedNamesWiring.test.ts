@@ -162,3 +162,20 @@ describe('ChatBackgroundService - the nickname record signal (N4 preparation)', 
     );
   });
 });
+
+describe('a community leaving the device ends its nickname machinery (N4 preparation)', () => {
+  it('forgetWorkspaceRepairState forgets the roster, the wanted re-seals and the list read state', () => {
+    const repair = read('src/lib/utils/graine/repair.ts');
+    const at = repair.indexOf('export function forgetWorkspaceRepairState(');
+    const body = repair.slice(at, at + 2500);
+    // MUTATION: dropping a call leaves a left community's roster or in-flight list read alive.
+    for (const call of [
+      'forgetOpenedNicknames(workspaceId)',
+      'forgetCommunityRoster(workspaceId)',
+      'forgetWantedNicknamesOf(workspaceId)',
+      'forgetNicknameListState(workspaceId)',
+    ]) {
+      expect(body).toContain(call);
+    }
+  });
+});

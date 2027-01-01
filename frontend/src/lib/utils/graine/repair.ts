@@ -35,6 +35,7 @@ import { isInEpochGap } from '$lib/utils/chat/epochGapRegistry';
 import { canonicalUserId, deviceIdOfLeaf, userIdOfLeaf } from '$lib/mls-client/leafIdentity';
 import { isStateChannelId, stateScopeOf } from './stateScope';
 import { forgetCommunityRoster } from './communityRoster';
+import { forgetNicknameListState } from './nicknameListState';
 import { forgetOpenedNicknames, resetOpenedNicknames } from './openedNicknames';
 import { forgetWantedNicknamesOf } from './wantedNicknames';
 import { forgetStateAsks, resetStateAsks } from './stateReadLedger';
@@ -2026,6 +2027,9 @@ export function forgetWorkspaceRepairState(
   // The roster and the wanted re-seals of a community that left this device go with it.
   forgetCommunityRoster(workspaceId);
   forgetWantedNicknamesOf(workspaceId);
+  // And the list reads' ordering state: a read still in flight is no longer current, so it holds
+  // nothing of a community that left.
+  forgetNicknameListState(workspaceId);
   historyUnanswerableAt.delete(workspaceId);
   closeHistoryRequest(workspaceId, 'the community left this device');
   if (isGraineReady()) {

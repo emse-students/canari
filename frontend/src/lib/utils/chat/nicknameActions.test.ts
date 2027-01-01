@@ -39,9 +39,20 @@ import {
   saveNickname,
   type NicknamePlace,
 } from './nicknameActions';
-import { holdCommunityRoster, resetCommunityRoster } from '$lib/utils/graine/communityRoster';
 import {
+  forgetCommunityRoster,
+  heldCommunityRoster,
+  holdCommunityRoster,
+  resetCommunityRoster,
+} from '$lib/utils/graine/communityRoster';
+import {
+  forgetNicknameListState,
+  resetNicknameListState,
+} from '$lib/utils/graine/nicknameListState';
+import {
+  forgetOpenedNicknames,
   heldOpenedNicknames,
+  mergeOpenedNickname,
   holdOpenedNicknames,
   resetOpenedNicknames,
   type OpenedNicknames,
@@ -78,6 +89,7 @@ beforeEach(() => {
   });
   readOpenedNicknames.mockResolvedValue(null);
   resetOpenedNicknames();
+  resetNicknameListState();
   vi.spyOn(console, 'warn').mockImplementation(() => {});
   vi.spyOn(console, 'info').mockImplementation(() => {});
 });
@@ -521,12 +533,59 @@ describe('refreshMemberNickname - the targeted re-read on the record-written sig
     expect(heldOpenedNicknames('w1')?.get(M1)?.nickname).toBe('Sealed');
   });
 
-  it('with no roster held applies nothing and never fetches one (an unknown roster, warned)', async () => {
+  it('a roster NEVER fetched is not judged on the signal path: one list read fetches it, and nothing is erased meanwhile', async () => {
+    await learnBob(); // every earlier record was none: the roster was never fetched
+    // An older record of the member is held; the signal path must not merge "absent" over it.
+    mergeOpenedNickname('w1', M1, {
+      nickname: 'Old',
+      basedOnPlainRev: 3,
+      minterUserId: 'bob',
+      isReset: false,
+    });
+    let release: (v: unknown[]) => void = () => {};
+    listCommunityNicknames.mockReturnValue(new Promise((r) => (release = r)));
+    readOpenedNicknames.mockResolvedValue(new Map([[M1, rec('Sealed')]]));
+    const signal = refreshMemberNickname('w1', M1, 'test');
+    for (let i = 0; i < 10; i++) await Promise.resolve();
+    // MUTATION: merging the dropped record as null erases 'Old' here.
+    expect(heldOpenedNicknames('w1')?.get(M1)?.nickname).toBe('Old');
+    release([listed()]);
+    await signal;
+    expect(getWorkspaceDetailById).toHaveBeenCalledTimes(1);
+    expect(heldOpenedNicknames('w1')?.get(M1)?.nickname).toBe('Sealed');
+    expect(nicknameEntry(scope, 'bob')?.nickname).toBe('Sealed');
+  });
+
+  it('an unknown roster on the signal path does not erase a record a CONCURRENT first list read approves', async () => {
     await learnBob();
+    let releaseRecords: (v: unknown) => void = () => {};
+    readOpenedNicknames.mockReturnValueOnce(new Promise((r) => (releaseRecords = r)));
+    listCommunityNicknames.mockResolvedValue([listed()]);
+    const listRead = loadCommunityNicknames('w1');
     readOpenedNicknames.mockResolvedValue(new Map([[M1, rec('Sealed')]]));
     await refreshMemberNickname('w1', M1, 'test');
-    expect(getWorkspaceDetailById).not.toHaveBeenCalled();
-    expect(nicknameEntry(scope, 'bob')?.nickname).toBe('Plain');
+    releaseRecords(new Map([[M1, rec('Sealed')]]));
+    await listRead;
+    // MUTATION: the null merge of the unknown-roster drop bumps the mark and the hold deletes M1.
+    expect(heldOpenedNicknames('w1')?.get(M1)?.nickname).toBe('Sealed');
+    expect(nicknameEntry(scope, 'bob')?.nickname).toBe('Sealed');
+  });
+
+  it('a community that leaves while a list read is in flight gets nothing held back (records, roster)', async () => {
+    let release: (v: unknown) => void = () => {};
+    listCommunityNicknames.mockResolvedValue([listed()]);
+    readOpenedNicknames.mockReturnValueOnce(new Promise((r) => (release = r)));
+    const listRead = loadCommunityNicknames('w1');
+    for (let i = 0; i < 5; i++) await Promise.resolve();
+    // What forgetWorkspaceRepairState does for the nicknames when the community leaves.
+    forgetOpenedNicknames('w1');
+    forgetCommunityRoster('w1');
+    forgetNicknameListState('w1');
+    release(new Map([[M1, rec('Sealed')]]));
+    await listRead;
+    // MUTATION: without the sequence bump the read holds its roster and records again.
+    expect(heldOpenedNicknames('w1')).toBeUndefined();
+    expect(heldCommunityRoster('w1')).toBeUndefined();
   });
 
   it('a record whose writer is a member with no grant is refused on this path too', async () => {
