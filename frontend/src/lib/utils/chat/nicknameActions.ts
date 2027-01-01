@@ -460,10 +460,11 @@ async function refreshMemberOnce(
     }
   );
   if (stale) {
-    // A verdict against a HELD roster is not final (a promotion since it was read): ONE coalesced
-    // list-level read fetches a fresh roster and judges every record again, accusing only there.
+    // NO VERDICT against a HELD roster is final: no roster held yet, a writer it does not list, or one
+    // it lists without a grant, each may be stale. ONE coalesced list-level read fetches a fresh
+    // roster and judges every record again, and nothing is merged meanwhile.
     console.info(
-      `[NICKNAME] ${why}: the writer of member ${memberId.slice(0, 8)} is no moderator in the held roster, the list is read for a fresh one`
+      `[NICKNAME] ${why}: the record of member ${memberId.slice(0, 8)} cannot be approved by the roster held (none, or its writer not a moderator in it), the list is read for a fresh one`
     );
     await refreshCommunityNicknames(workspaceId, why);
     return;

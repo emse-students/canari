@@ -662,6 +662,31 @@ describe('refreshMemberNickname - the targeted re-read on the record-written sig
   });
 });
 
+describe('sign-out ends the list reads of the account that left (N4 preparation)', () => {
+  it("A's list read in flight at sign-out, B's read started: nothing of A is held when A's answers", async () => {
+    let releaseA: (v: unknown) => void = () => {};
+    listCommunityNicknames.mockResolvedValue([listed()]);
+    readOpenedNicknames.mockReturnValueOnce(new Promise((r) => (releaseA = r)));
+    const readA = loadCommunityNicknames('w1');
+    for (let i = 0; i < 5; i++) await Promise.resolve();
+    // Sign-out of A (clearUserLocally), then B signs in and starts its own read of the same community.
+    resetOpenedNicknames();
+    resetCommunityRoster();
+    resetNicknameListState();
+    readOpenedNicknames.mockReturnValueOnce(new Promise(() => {}));
+    void loadCommunityNicknames('w1');
+    releaseA(
+      new Map([
+        [M1, { nickname: 'FromA', basedOnPlainRev: 3, minterUserId: 'mod', isReset: false }],
+      ])
+    );
+    await readA;
+    // MUTATION: clearing the sequences instead of bumping them makes A's read current again.
+    expect(heldOpenedNicknames('w1')).toBeUndefined();
+    expect(heldCommunityRoster('w1')).toBeUndefined();
+  });
+});
+
 describe('list-level reads apply the authority check with a fresh roster', () => {
   it('a record of a writer who left the community stands', async () => {
     listCommunityNicknames.mockResolvedValue([listed()]);

@@ -65,9 +65,14 @@ export function forgetNicknameListState(workspaceId: string): void {
   listReads.set(ws(workspaceId), (listReads.get(ws(workspaceId)) ?? 0) + 1);
 }
 
-/** Forgets everything (tests, sign-out). */
+/**
+ * Forgets everything (sign-out, tests) and ENDS every read in flight: the marks and said divergences
+ * are cleared but every read sequence is BUMPED, never cleared. Clearing them would let the next
+ * account's first read take sequence 1 and make the previous account's read, also at 1, current
+ * again, holding that account's records and roster into the new session.
+ */
 export function resetNicknameListState(): void {
   eventMarks.clear();
-  listReads.clear();
   saidDiverges.clear();
+  for (const [key, seq] of listReads) listReads.set(key, seq + 1);
 }

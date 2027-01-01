@@ -16,6 +16,7 @@ import { forgetConversationNicknames } from '$lib/utils/users/conversationNickna
 import { forgetGroupNameMirror } from '$lib/utils/chat/groupNameMirror';
 import { forgetChannelNameMirror } from '$lib/utils/chat/channelNameMirror';
 import { resetCommunityRoster } from '$lib/utils/graine/communityRoster';
+import { resetNicknameListState } from '$lib/utils/graine/nicknameListState';
 import { resetOpenedNicknames } from '$lib/utils/graine/openedNicknames';
 import { resetWantedNicknames } from '$lib/utils/graine/wantedNicknames';
 import { forgetMailFacesMirror } from '$lib/mail/mailFacesMirror';
@@ -212,6 +213,7 @@ export function clearUserLocally(options: { keepOwedMail?: boolean } = {}): Prom
   resetWantedNicknames();
   resetOpenedNicknames();
   resetCommunityRoster();
+  resetNicknameListState();
   // The native name copies: group names, salon names (a salon push title), mail faces.
   const mirrorsForgotten = forgetNativeNameMirrors(leaving);
   // And the words it last searched (`search/recentSearches.ts`): a search is the member's own. By
