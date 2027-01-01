@@ -8,6 +8,7 @@
 import { SvelteMap } from 'svelte/reactivity';
 import type { ConversationMeta, IStorage, StoredMessage } from '$lib/db/types';
 import type { Conversation } from '$lib/types';
+import { connectivity } from '$lib/stores/connectivity.svelte';
 import { ReactionsByConversation } from '$lib/utils/chat/reactionsByConversation';
 import { decideAbsentGroupFate } from './groupLifecycle';
 
@@ -262,6 +263,11 @@ describe('the fold hold-back and the merge (tests 4 and 5)', () => {
     const ctx = ctxOf(storage, mls, conversations);
     const local = await loadLocalConversations(ctx);
     expect(conversations.get(SOLO)?.messages.map((m) => m.id)).toEqual(['m1']);
+    // The link is KNOWN down (the replay is skipped, nothing else reloads the page).
+    connectivity.reset();
+    connectivity.notifyServerUnreachable('test');
+    connectivity.notifyServerUnreachable('test');
+    expect(connectivity.isOffline).toBe(true);
     // Another tab or a native drain stores m2 before the network half runs; the link is down.
     spy.getMessagesPage.mockImplementation(async () => [
       { id: 'm1', conversationId: SOLO, senderId: PEER, content: 'm1', timestamp: 1 },
@@ -272,6 +278,7 @@ describe('the fold hold-back and the merge (tests 4 and 5)', () => {
       conversations.get(SOLO)?.messages.map((m) => m.id),
       'a message stored since localReady stayed off the list'
     ).toEqual(['m1', 'm2']);
+    connectivity.reset();
   });
 
   it('a stored page that fails to read publishes no count for a retired generation', async () => {
@@ -282,16 +289,10 @@ describe('the fold hold-back and the merge (tests 4 and 5)', () => {
       throw new Error('store closed');
     });
     const conversations = new SvelteMap<string, Conversation>();
-    const debug = vi.spyOn(console, 'debug');
-    await loadLocalConversations(
+    const result = await loadLocalConversations(
       ctxOf(storage, makeMls([], []), conversations, { isCurrent: () => current })
     );
-    expect(
-      debug.mock.calls.filter(
-        (c) => String(c[0]).includes('before its count') || String(c[0]).includes('failed load')
-      ),
-      'a retired load published a count'
-    ).toEqual([]);
+    expect(result?.published.has(SOLO), 'a retired load published a count').toBe(false);
   });
 
   it('a held-back row on the map that the fold merges AWAY leaves the map (the fold only deletes store rows)', async () => {

@@ -37,3 +37,12 @@ thread), `MessagingSyncOverlay` (draws nothing at `localReady`: blocked is false
 **What `localReady` keeps out of reach on purpose:** `sendChatMessage`, `enqueueOutboxMessage` (no
 controller before `mlsReady`), `queueSalonSend`, "Mes notes", `startNewConversation`,
 `createGroupWithMembers`, the community writes and every history fetch.
+
+## Built behaviour added by the review of the build (2027-01-01)
+
+- A sign-out is a GLOBAL exit of `localReady` whoever owns the phase: the newest login in flight may not be the one that reached it.
+- The generation's local load is keyed by the login's store, so a second login never reuses another account's result.
+- A text held on the landing thread that a tile tap orphans comes back to ITS conversation's draft, never dropped.
+- A thread opened at `localReady` zeroes no badge and publishes no read; the session coming up acknowledges the open one.
+- The empty state waits for the local half's answer; the network half re-reads a seeded page when the replay is skipped.
+

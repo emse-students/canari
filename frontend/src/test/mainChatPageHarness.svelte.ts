@@ -70,7 +70,7 @@ export interface ChatPageFakes {
   convs: Record<string, unknown>;
   messaging: Record<string, unknown>;
   /** The drafts by conversation key, as the composer keeps them. */
-  drafts: Map<string, string>;
+  drafts: SvelteMap<string, string>;
   /** MLS comes up: `isLoggedIn` turns true. */
   goLive(): void;
   channels: Record<string, unknown>;
@@ -154,7 +154,7 @@ function makeChatPageFakes(options: MainChatPageOptions = {}): ChatPageFakes {
   const calls: RecordedCall[] = [];
   const selections: Array<[string, SelectionCause]> = [];
   const conversations = new SvelteMap<string, { id: string }>(options.conversations ?? []);
-  const drafts = new Map<string, string>();
+  const drafts = new SvelteMap<string, string>();
   const state = $state({
     loggedIn: options.loggedIn ?? true,
     localReady: options.localReady ?? false,
