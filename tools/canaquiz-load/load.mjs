@@ -91,7 +91,12 @@ function openSocket(base, gameId, guest, index) {
     };
     ws.onerror = () => {
       clearTimeout(timer);
+      log(`guest ${index}: socket error`);
       done(false);
+    };
+    // Only an abnormal close is news: the run's own teardown closes every socket with 1000.
+    ws.onclose = (event) => {
+      if (event.code !== 1000) log(`guest ${index}: socket closed (code ${event.code})`);
     };
     ws.onmessage = (event) => {
       try {
@@ -178,6 +183,9 @@ export async function runStep(opts, players) {
     log(`step ${players}: first question is a ${started.body.question?.kind}, answers skipped`);
   }
 
+  // The census BEFORE `next`: a guest that never opened or already closed is not a lost frame.
+  const live = open.filter((s) => s.ws.readyState === WebSocket.OPEN);
+  log(`step ${players}: ${guests.length} joined, ${open.length} sockets opened, ${live.length} still open`);
   for (const s of open) s.frames.length = 0;
   const sent = performance.now();
   const next = await call(base, `/api/canaquiz/games/${gameId}/next`, {
@@ -201,6 +209,8 @@ export async function runStep(opts, players) {
     answerFailures,
     fanout: summarize(fanoutMs),
     sockets: fanoutMs.length,
+    socketsOpened: open.length,
+    socketsLive: live.length,
   };
 }
 
