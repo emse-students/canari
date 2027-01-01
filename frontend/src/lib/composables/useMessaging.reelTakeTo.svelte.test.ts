@@ -32,14 +32,28 @@ vi.mock('$lib/utils/chat/outbox', async (importOriginal) => {
     applyOutboxPendingStatuses: async () => {},
   };
 });
-vi.mock('$lib/reels/capturePoster', () => ({ capturePosterOf: () => null }));
+const posterMock = vi.hoisted(() => ({ poster: null as Blob | null }));
+vi.mock('$lib/reels/capturePoster', () => ({ capturePosterOf: () => posterMock.poster }));
+vi.mock('$lib/utils/mediaPlaceholder', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$lib/utils/mediaPlaceholder')>()),
+  placeholderForImageFile: async () => 'thumb-hash',
+}));
 
 // A salon takes the take as an ATTACHMENT (RC-8): the machinery under it is its own tests', so the
 // start and the post are captured here, and so are the upload's class and the preparer it is given.
 const startSalonMock = vi.fn();
+// The take's durable keep (blob + ledger entry) is its own tests'; here it records WHEN it ran.
+const keepTakeMock = vi.fn();
+const recordEntryMock = vi.fn();
+const abandonMock = vi.fn();
+const keptAtTapMock = vi.fn();
 vi.mock('$lib/utils/chat/salonAttachmentSend', async (importOriginal) => ({
   ...(await importOriginal<typeof import('$lib/utils/chat/salonAttachmentSend')>()),
   startSalonAttachment: (...args: unknown[]) => startSalonMock(...args),
+  keepSalonTakeAtTap: (...args: unknown[]) => keepTakeMock(...args),
+  recordSalonTakeEntry: (...args: unknown[]) => recordEntryMock(...args),
+  isSalonTakeKeptAtTap: (...args: unknown[]) => keptAtTapMock(...args),
+  abandonSalonTake: (...args: unknown[]) => abandonMock(...args),
 }));
 const deliverSalonMock = vi.fn();
 vi.mock('$lib/utils/chat/messaging', async (importOriginal) => ({
@@ -63,6 +77,7 @@ import type { Conversation } from '$lib/types';
 import type { OutboxEntry } from '$lib/db';
 import { OutboxEnqueueError } from '$lib/utils/chat/outbox';
 import { m } from '$lib/paraglide/messages';
+import { SalonEchoNotDrawnError } from '$lib/utils/chat/salonAttachmentSend';
 
 type MessagingContext = import('./useMessaging.svelte').MessagingContext;
 
@@ -107,7 +122,12 @@ async function freshMessaging() {
 
 beforeEach(() => {
   signOut.count = 0;
+  posterMock.poster = null;
   startSalonMock.mockReset();
+  keepTakeMock.mockReset().mockResolvedValue('key-b64');
+  recordEntryMock.mockReset().mockReturnValue(true);
+  abandonMock.mockReset().mockResolvedValue(undefined);
+  keptAtTapMock.mockReset().mockReturnValue(true);
   deliverSalonMock.mockReset().mockResolvedValue(null);
   uploadQueuedMock.mockReset().mockResolvedValue({ mediaId: 'm1' });
   enqueueTakeMock.mockReset();
@@ -265,6 +285,93 @@ describe('sendChatReelTakeTo into salons (RC-8)', () => {
     // The echo is drawn as a reel tile from the tap (its declaration is in the placeholder), as a DM's.
     expect(ctx.conversations.get('channel_s1')!.messages[0].content).toContain('reel-message');
     expect(ctx.playSendTone).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the take (file and ledger entry) BEFORE any bubble is drawn or attachment started (RC-8 step 4)', async () => {
+    const messaging = await freshMessaging();
+    const ctx = salonContext();
+    const order: string[] = [];
+    keepTakeMock.mockImplementation(async (input: { conversationKey: string }) => {
+      order.push(`keep:${input.conversationKey}`);
+      // A kill at this await: nothing is drawn, nothing started, and the tone is not played.
+      expect(ctx.conversations.get(input.conversationKey)!.messages).toHaveLength(0);
+      // Nothing of THIS salon has started, and the tone waits for the first bubble.
+      expect(
+        startSalonMock.mock.calls.some(([i]) => i.conversationKey === input.conversationKey)
+      ).toBe(false);
+      if (order.length === 1) expect(ctx.playSendTone).not.toHaveBeenCalled();
+      return 'key-b64';
+    });
+    startSalonMock.mockImplementation(() => order.push('start'));
+    await messaging.sendChatReelTakeTo(take(), ['channel_s1', 'channel_s2'], ctx);
+    // Each bubble follows ITS OWN keep: the first tap is answered after one write, not two.
+    expect(order).toEqual(['keep:channel_s1', 'start', 'keep:channel_s2', 'start']);
+    // The attachment is handed over as already kept: the keep is not done a second time.
+    expect(started().every((i) => (i as unknown as { alreadyKept: boolean }).alreadyKept)).toBe(
+      true
+    );
+  });
+
+  it('a take whose echo cannot be drawn is ABANDONED (entry and file dropped), never left to the next salon opening', async () => {
+    const messaging = await freshMessaging();
+    const ctx = salonContext();
+    // The salon leaves the map right after the check, so its echo is never found.
+    const real = ctx.conversations.get.bind(ctx.conversations);
+    let reads = 0;
+    ctx.conversations.get = ((key: string) => {
+      if (key === 'channel_s1') reads += 1;
+      return reads > 1 && key === 'channel_s1' ? undefined : real(key);
+    }) as typeof ctx.conversations.get;
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    await messaging.sendChatReelTakeTo(take(), ['channel_s1'], ctx);
+    expect(error).toHaveBeenCalledWith(
+      expect.stringContaining('reel take NOT queued in salon'),
+      expect.any(SalonEchoNotDrawnError)
+    );
+    expect(startSalonMock).not.toHaveBeenCalled();
+    expect(abandonMock).toHaveBeenCalledTimes(1);
+    expect(abandonMock.mock.calls[0][1]).toEqual(expect.any(String));
+  });
+
+  it('a sign-out after the keep abandons the kept take and starts nothing', async () => {
+    const messaging = await freshMessaging();
+    keepTakeMock.mockImplementationOnce(async () => {
+      signOut.count += 1;
+      return 'key-b64';
+    });
+    const out = await messaging.sendChatReelTakeTo(
+      take(),
+      ['channel_s1', 'channel_s2'],
+      salonContext()
+    );
+    expect(out).toBeNull();
+    expect(startSalonMock).not.toHaveBeenCalled();
+    expect(abandonMock).toHaveBeenCalledTimes(1);
+    // The second salon is never kept: the loop stops at the sign-out.
+    expect(keepTakeMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('rewrites the ledger entry with the poster only while the tap still owns it', async () => {
+    const messaging = await freshMessaging();
+    posterMock.poster = new Blob([new Uint8Array(2)], { type: 'image/jpeg' });
+    await messaging.sendChatReelTakeTo(take(), ['channel_s1'], salonContext());
+    // Owned: the poster's ThumbHash is written into the entry.
+    expect(recordEntryMock).toHaveBeenCalledTimes(1);
+    recordEntryMock.mockClear();
+    startSalonMock.mockClear();
+    keptAtTapMock.mockReturnValue(false);
+    await messaging.sendChatReelTakeTo(take(), ['channel_s1'], salonContext());
+    expect(recordEntryMock).not.toHaveBeenCalled();
+    // The take still goes: the guard only protects the ledger from a rewrite of an entry no longer owned.
+    expect(startSalonMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('a take the device could not keep goes on in memory: the attachment is NOT marked kept, so it says so', async () => {
+    const messaging = await freshMessaging();
+    keepTakeMock.mockResolvedValue(null);
+    await messaging.sendChatReelTakeTo(take(), ['channel_s1'], salonContext());
+    expect(startSalonMock).toHaveBeenCalledTimes(1);
+    expect((started()[0] as unknown as { alreadyKept: boolean }).alreadyKept).toBe(false);
   });
 
   it('gives each salon a preparer, uploads as chat-reel, and declares the uploaded file on the post', async () => {
