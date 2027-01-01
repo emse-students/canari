@@ -1,6 +1,7 @@
 -- READ-ONLY. How many of the KeyPackages the delivery service would SERVE right now list the
 -- conversation-kind type 0xF1CA in their leaf capabilities (NEW format) and how many do not (OLD
 -- format), per table: the reading taken BEFORE and AFTER any change to the conversation-kind filter
+-- (KEY_PACKAGE_KIND_FILTER)
 -- (docs/wiki/backlog.d/dm-marker-signed-in-the-group-context.md, "The flip sequence"). Counts only:
 -- no user, no device, no package leaves the database.
 --
@@ -8,6 +9,7 @@
 --   fallback : `key_package`, the static last-resort row
 --   verdict  : `new` lists the type, `old` lacks it, `unreadable` could not be walked or decoded
 --              (the server serves it as is; the census's zero counts it as NOT zero)
+--   device   : registered devices, `kept` or `old_only` under the filter (no id leaves the database)
 --
 -- "Served" APPROXIMATES the claim: the package's own date has not elapsed (`notAfter`, or the
 -- 84-day lifetime when it is null), its device is not actively revoked (a revoked device is filtered
@@ -28,7 +30,7 @@
 --   BEGIN TRANSACTION READ ONLY; \i key-package-kind-served.sql; ROLLBACK;
 
 WITH RECURSIVE served AS (
-  SELECT 'one_time' AS kind, o.id::text AS rid,
+  SELECT 'one_time' AS kind, o.id::text AS rid, o."userId" AS uid, o."deviceId" AS did,
          CASE WHEN o."keyPackage" ~ '^[A-Za-z0-9+/]*={0,2}$' AND length(o."keyPackage") % 4 = 0
               THEN decode(o."keyPackage", 'base64') END AS b
     FROM one_time_key_package o
@@ -37,7 +39,7 @@ WITH RECURSIVE served AS (
                       WHERE r."userId" = o."userId" AND r."deviceId" = o."deviceId"
                         AND r."revokedAt" > now() - interval '10 years')
   UNION ALL
-  SELECT 'fallback', k.id::text,
+  SELECT 'fallback', k.id::text, k."userId", k."deviceId",
          CASE WHEN k."keyPackage" ~ '^[A-Za-z0-9+/]*={0,2}$' AND length(k."keyPackage") % 4 = 0
               THEN decode(k."keyPackage", 'base64') END
     FROM key_package k
@@ -77,7 +79,7 @@ walk(kind, rid, b, k, s, e) AS (
    WHERE w.k < 6 AND w.e IS NOT NULL
 ),
 verdicts AS (
-  SELECT x.kind, x.rid,
+  SELECT x.kind, x.rid, x.uid, x.did,
          CASE
            WHEN x.b IS NULL OR ext.e IS NULL OR sig.e IS NULL
              OR sig.e + 1 >= length(x.b)
@@ -92,8 +94,27 @@ verdicts AS (
     FROM served x
     LEFT JOIN walk sig ON sig.kind = x.kind AND sig.rid = x.rid AND sig.k = 2
     LEFT JOIN walk ext ON ext.kind = x.kind AND ext.rid = x.rid AND ext.k = 6
+),
+-- One row per registered device the bulk claim lists (a fallback row of the last 90 days, not
+-- revoked): `old_only` has served packages and none the filter would serve, so KEY_PACKAGE_KIND_FILTER=1
+-- drops it from every DM and group creation until it reconnects.
+devices AS (
+  SELECT k."userId" AS uid, k."deviceId" AS did,
+         bool_or(v.verdict <> 'old') AS keeps, COUNT(v.verdict) AS rows
+    FROM key_package k
+    LEFT JOIN verdicts v ON v.uid = k."userId" AND v.did = k."deviceId"
+   WHERE k."createdAt" >= now() - interval '90 days'
+     AND NOT EXISTS (SELECT 1 FROM revoked_device r
+                      WHERE r."userId" = k."userId" AND r."deviceId" = k."deviceId"
+                        AND r."revokedAt" > now() - interval '10 years')
+   GROUP BY k."userId", k."deviceId"
 )
 SELECT kind, verdict, COUNT(*) AS served
   FROM verdicts
  GROUP BY kind, verdict
+UNION ALL
+SELECT 'device', CASE WHEN keeps THEN 'kept' ELSE 'old_only' END, COUNT(*)
+  FROM devices
+ WHERE rows > 0
+ GROUP BY 1, 2
  ORDER BY kind, verdict;

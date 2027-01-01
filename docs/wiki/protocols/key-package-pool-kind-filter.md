@@ -3,7 +3,7 @@
 Split from [key-package-pool](key-package-pool.md) (page budget). Design and the gate's three
 conditions: [the DM marker entry](../backlog.d/dm-marker-signed-in-the-group-context.md) and the
 [legacy-compatibility row](../legacy-compatibility.md#2026-12-26---groups-marked-with-the-conversation-kind-are-held-back-until-every-client-advertises-the-capability).
-Both halves below are BUILT and INERT: the server gate is a shut constant, the client refusal only
+Both halves below are BUILT and INERT: the server switch is off by default, the client refusal only
 fires on a marked group, and no group is marked while `CONVERSATION_KIND_MARKER_OPEN` is `false`.
 
 ## Why the filter is NOT opened ahead of the marker (deep review of #5608, 2027-01-01)
@@ -21,10 +21,10 @@ showed that flip is harmful and buys nothing, so the lead did not flip it
 - **It republishes nothing.** The republish comes from the client: `remintLegacyOneTimePool` on connect and
   the fallback rotation, with or without the filter. Opening it does not speed the census down, which
   falls by itself as devices reconnect and packages expire (84 days).
-- **So the filter flips only together with the marker, or after the bulk claim serves a legacy package
-  while the marker is shut.** The gate is the `it.failing` test in
-  `devices.controller.kind-filter.spec.ts`: it starts passing when that behaviour exists, and the change
-  that removes `.failing` is the one that may flip the constant.
+- **So the switch is safe to open only together with the marker, or after the bulk claim serves a legacy
+  package while the marker is shut.** The `it.failing` test in `devices.controller.kind-filter.spec.ts`
+  names that cost: it starts passing when that behaviour exists. The switch does not depend on it
+  (nothing stops a flip), so whoever flips reads this section first.
 - **Measuring** (before, after, and the census's natural fall): `tools/read-only-sql/key-package-kind-served.sql`
   (one read-only query, served rows per table as `new` / `old` / `unreadable`, revoked devices left out,
   verified against a real PostgreSQL) and the exact per-row census `tools/key-package-kind-census/`; the
@@ -32,9 +32,14 @@ showed that flip is harmful and buys nothing, so the lead did not flip it
 
 ## The server never hands out a package a marked group would refuse (decision 2)
 
-`KEY_PACKAGE_KIND_FILTER_OPEN = false` in `apps/chat-delivery-service/src/utils/key-package-kind.ts`,
-the twin of the client's `CONVERSATION_KIND_MARKER_OPEN` and flipped WITH it by a pull request, never by
-an environment variable. `readLeafExtensionTypes` walks the clear prefix of a published KeyPackage
+**The switch is `KEY_PACKAGE_KIND_FILTER` (2027-01-01), a server environment variable, off by default:**
+only `1` opens it (`keyPackageKindFilterEnabled`), the compose default is `0`, and chat-delivery logs
+`[KP] conversation-kind filter mode=on|off` at boot. It is a GitHub variable of the `development` /
+`production` environment (`var:` row of `env-manifest.tsv`: `gh variable set KEY_PACKAGE_KIND_FILTER
+--env <environment> --body 1`, then a deploy), so unsetting it and deploying turns it back. Nothing is
+deleted either way. It replaces the compile-time constant, which only a pull request could flip; the
+client's `CONVERSATION_KIND_MARKER_OPEN` stays a constant.
+`readLeafExtensionTypes` walks the clear prefix of a published KeyPackage
 (`version || suite || init_key || leaf_node` to the capabilities' extension list; nothing is verified,
 as in `readKeyPackageLeaf`), the TS twin of `tools/key-package-kind-census/census.mjs`. Open:
 
@@ -52,8 +57,8 @@ as in `readKeyPackageLeaf`), the TS twin of `tools/key-package-kind-census/censu
   the type", and the adder's own validation types a malformed one. Never counted as "has the type".
 - **A peek stays a presence answer**, filter or not: the device panel must still list, and let the
   owner revoke, a device that cannot be added to a marked group yet.
-- Shut, every branch above is the old behaviour (pinned in `devices.controller.kind-filter.spec.ts`, and the
-  constant's value in `key-package-kind.spec.ts`).
+- Off, every branch above is the old behaviour (pinned in `devices.controller.kind-filter.spec.ts`, and the
+  switch's default in `key-package-kind.spec.ts`).
 
 ## The typed refusal of an Add (client)
 
