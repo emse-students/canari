@@ -123,7 +123,7 @@ export class DevicesController {
   /** Legacy one-time packages a claim passed over, per device, said at each power of ten. */
   private readonly legacyPackageSkips = new RepeatCounter();
   /**
-   * The conversation-kind filter (`KEY_PACKAGE_KIND_FILTER_OPEN`, open since 1.12.6). An instance field only
+   * The conversation-kind filter (`KEY_PACKAGE_KIND_FILTER_OPEN`, shut: see its warning). An instance field only
    * so a test can open it; production reads the constant and nothing else sets it.
    */
   protected readonly kindFilterOpen: boolean = KEY_PACKAGE_KIND_FILTER_OPEN;
@@ -330,7 +330,7 @@ export class DevicesController {
         }
         const found = await query.getOne();
         if (!found) return null;
-        // THE CONVERSATION-KIND FILTER (open since 1.12.6, `KEY_PACKAGE_KIND_FILTER_OPEN`): a marked group
+        // THE CONVERSATION-KIND FILTER (shut today, `KEY_PACKAGE_KIND_FILTER_OPEN`): a marked group
         // cannot admit a package whose leaf lacks the marker type, so one is PASSED OVER - never
         // deleted (the server's copy is the device's pool, expiring on its own) and never served.
         // Bounded: a pool of nothing but legacy packages falls through to the static row's own judge.

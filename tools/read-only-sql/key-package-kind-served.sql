@@ -1,58 +1,81 @@
 -- READ-ONLY. How many of the KeyPackages the delivery service would SERVE right now list the
 -- conversation-kind type 0xF1CA in their leaf capabilities (NEW format) and how many do not (OLD
--- format), per table: the reading taken BEFORE and AFTER `KEY_PACKAGE_KIND_FILTER_OPEN` flips
+-- format), per table: the reading taken BEFORE and AFTER any change to the conversation-kind filter
 -- (docs/wiki/backlog.d/dm-marker-signed-in-the-group-context.md, "The flip sequence"). Counts only:
 -- no user, no device, no package leaves the database.
 --
---   one_time : `one_time_key_package`, the claimable pool (the filter passes over an `old` row)
---   fallback : `key_package`, the static last-resort row (an `old` one with nothing else is a typed 404)
---   verdict  : `new` lists the type, `old` lacks it, `unreadable` could not be walked (the server
---              serves it as is, and the zero of the census counts it as NOT zero)
+--   one_time : `one_time_key_package`, the claimable pool
+--   fallback : `key_package`, the static last-resort row
+--   verdict  : `new` lists the type, `old` lacks it, `unreadable` could not be walked or decoded
+--              (the server serves it as is; the census's zero counts it as NOT zero)
 --
--- "Served" is the claim's own predicate (`notAfter`, or the 84-day lifetime when it is null).
+-- "Served" is the claim's own predicate: the package's own date has not elapsed (`notAfter`, or the
+-- 84-day lifetime when it is null) AND its device is not actively revoked (a revoked device is
+-- filtered out of the device list, so its rows are never served).
 -- The walk is RFC 9420 sections 10 and 7.2, the twin of `readLeafExtensionTypes`
 -- (apps/chat-delivery-service/src/utils/key-package-kind.ts):
 --   version u16 || cipher_suite u16 || init_key<V> || encryption_key<V> || signature_key<V> ||
 --   credential (type u16 = basic, identity<V>) || versions<V> || cipher_suites<V> || extensions<V>
--- and `<V>` is a 1- or 2-byte size prefix (a longer one reads as unreadable). The exact, per-row
--- census (`tools/key-package-kind-census`) reads the same fact in bun; the two must agree.
+-- and `<V>` is a 1-, 2- or 4-byte size prefix like `readMlsVarint` (prefix 11 reads as unreadable).
+-- A row that is not valid base64 is counted `unreadable` instead of aborting the query.
+-- The exact, per-row census (`tools/key-package-kind-census`) reads the same fact in bun; the two
+-- must agree.
 --
 -- Run on production (the lead, read-only), in a read-only transaction so a slip cannot write:
 --   BEGIN TRANSACTION READ ONLY; \i key-package-kind-served.sql; ROLLBACK;
 
 WITH RECURSIVE served AS (
-  SELECT 'one_time' AS kind, id::text AS rid, decode("keyPackage", 'base64') AS b
-    FROM one_time_key_package
-   WHERE COALESCE("notAfter", ("createdAt" AT TIME ZONE 'UTC') + interval '84 days') > now()
+  SELECT 'one_time' AS kind, o.id::text AS rid,
+         CASE WHEN o."keyPackage" ~ '^[A-Za-z0-9+/]*={0,2}$' AND length(o."keyPackage") % 4 = 0
+              THEN decode(o."keyPackage", 'base64') END AS b
+    FROM one_time_key_package o
+   WHERE COALESCE(o."notAfter", (o."createdAt" AT TIME ZONE 'UTC') + interval '84 days') > now()
+     AND NOT EXISTS (SELECT 1 FROM revoked_device r
+                      WHERE r."userId" = o."userId" AND r."deviceId" = o."deviceId"
+                        AND r."revokedAt" > now() - interval '10 years')
   UNION ALL
-  SELECT 'fallback', id::text, decode("keyPackage", 'base64')
-    FROM key_package
-   WHERE COALESCE("notAfter", ("createdAt" AT TIME ZONE 'UTC') + interval '84 days') > now()
+  SELECT 'fallback', k.id::text,
+         CASE WHEN k."keyPackage" ~ '^[A-Za-z0-9+/]*={0,2}$' AND length(k."keyPackage") % 4 = 0
+              THEN decode(k."keyPackage", 'base64') END
+    FROM key_package k
+   WHERE COALESCE(k."notAfter", (k."createdAt" AT TIME ZONE 'UTC') + interval '84 days') > now()
+     AND NOT EXISTS (SELECT 1 FROM revoked_device r
+                      WHERE r."userId" = k."userId" AND r."deviceId" = k."deviceId"
+                        AND r."revokedAt" > now() - interval '10 years')
 ),
 -- One row per opaque<V> field: k = 0 init_key, 1 encryption_key, 2 signature_key, 3 identity,
 -- 4 versions, 5 cipher_suites, 6 extensions. s = first content byte, e = end (NULL = cannot walk).
 walk(kind, rid, b, k, s, e) AS (
   SELECT kind, rid, b, 0, h.s, CASE WHEN h.l IS NOT NULL AND h.s + h.l <= length(b) THEN h.s + h.l END
     FROM served
-   CROSS JOIN LATERAL (SELECT CASE WHEN 4 < length(b) THEN get_byte(b, 4) END AS fb,
-                              CASE WHEN 5 < length(b) THEN get_byte(b, 5) END AS sb) bb
-   CROSS JOIN LATERAL (SELECT CASE bb.fb >> 6 WHEN 0 THEN 5 WHEN 1 THEN 6 END AS s,
-                              CASE bb.fb >> 6 WHEN 0 THEN bb.fb & 63 WHEN 1 THEN ((bb.fb & 63) << 8) | bb.sb END AS l) h
+   CROSS JOIN LATERAL (SELECT 4 AS p) np
+   CROSS JOIN LATERAL (SELECT CASE WHEN np.p < length(b) THEN get_byte(b, np.p) END AS fb,
+                              CASE WHEN np.p + 1 < length(b) THEN get_byte(b, np.p + 1) END AS b1,
+                              CASE WHEN np.p + 2 < length(b) THEN get_byte(b, np.p + 2) END AS b2,
+                              CASE WHEN np.p + 3 < length(b) THEN get_byte(b, np.p + 3) END AS b3) bb
+   CROSS JOIN LATERAL (SELECT CASE bb.fb >> 6 WHEN 0 THEN np.p + 1 WHEN 1 THEN np.p + 2 WHEN 2 THEN np.p + 4 END AS s,
+                              CASE bb.fb >> 6 WHEN 0 THEN bb.fb & 63
+                                              WHEN 1 THEN ((bb.fb & 63) << 8) | bb.b1
+                                              WHEN 2 THEN ((bb.fb & 63) << 24) | (bb.b1 << 16) | (bb.b2 << 8) | bb.b3 END AS l) h
   UNION ALL
   SELECT w.kind, w.rid, w.b, w.k + 1, h.s,
          CASE WHEN h.l IS NOT NULL AND h.s + h.l <= length(w.b) THEN h.s + h.l END
     FROM walk w
    CROSS JOIN LATERAL (SELECT w.e + CASE WHEN w.k = 2 THEN 2 ELSE 0 END AS p) np   -- skip the credential type
    CROSS JOIN LATERAL (SELECT CASE WHEN np.p < length(w.b) THEN get_byte(w.b, np.p) END AS fb,
-                              CASE WHEN np.p + 1 < length(w.b) THEN get_byte(w.b, np.p + 1) END AS sb) bb
-   CROSS JOIN LATERAL (SELECT CASE bb.fb >> 6 WHEN 0 THEN np.p + 1 WHEN 1 THEN np.p + 2 END AS s,
-                              CASE bb.fb >> 6 WHEN 0 THEN bb.fb & 63 WHEN 1 THEN ((bb.fb & 63) << 8) | bb.sb END AS l) h
+                              CASE WHEN np.p + 1 < length(w.b) THEN get_byte(w.b, np.p + 1) END AS b1,
+                              CASE WHEN np.p + 2 < length(w.b) THEN get_byte(w.b, np.p + 2) END AS b2,
+                              CASE WHEN np.p + 3 < length(w.b) THEN get_byte(w.b, np.p + 3) END AS b3) bb
+   CROSS JOIN LATERAL (SELECT CASE bb.fb >> 6 WHEN 0 THEN np.p + 1 WHEN 1 THEN np.p + 2 WHEN 2 THEN np.p + 4 END AS s,
+                              CASE bb.fb >> 6 WHEN 0 THEN bb.fb & 63
+                                              WHEN 1 THEN ((bb.fb & 63) << 8) | bb.b1
+                                              WHEN 2 THEN ((bb.fb & 63) << 24) | (bb.b1 << 16) | (bb.b2 << 8) | bb.b3 END AS l) h
    WHERE w.k < 6 AND w.e IS NOT NULL
 ),
 verdicts AS (
   SELECT x.kind, x.rid,
          CASE
-           WHEN ext.e IS NULL OR sig.e IS NULL
+           WHEN x.b IS NULL OR ext.e IS NULL OR sig.e IS NULL
              OR sig.e + 1 >= length(x.b)
              OR get_byte(x.b, sig.e) <> 0 OR get_byte(x.b, sig.e + 1) <> 1      -- not a basic credential
              OR (ext.e - ext.s) % 2 <> 0 THEN 'unreadable'
