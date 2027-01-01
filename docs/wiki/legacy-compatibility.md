@@ -449,7 +449,7 @@ SELECT count(*) FROM lives WHERE "liveKey" IS NOT NULL;
 ### The link-safety check by full URL, and the reader-fetched preview (2026-12-30)
 
 Two shims keep a build below `1.12.6` working while the privacy change of 2026-12-30 ships
-([wiki](services/chat-delivery-security-and-link-preview.md#link-safety-by-partial-hash-owner-2026-12-30)):
+([wiki](services/chat-delivery-link-privacy.md#link-safety-by-partial-hash-owner-2026-12-30)):
 
 1. `GET /api/mls/link-safety?url=` (`getLinkSafety`, `checkSafeBrowsing`) takes the full address and sends it to
    Google's Lookup API. A `1.12.6` client calls `POST /api/mls/link-safety/hashes` and never this route.
