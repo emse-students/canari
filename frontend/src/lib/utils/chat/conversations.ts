@@ -2158,7 +2158,8 @@ export async function loadLocalConversations(
       seeded.add(meta.id);
     } catch (e) {
       ctx.log(`[WARN] Local stored page failed ${meta.id}: ${String(e)}`);
-      publishBootCountOf(ctx, published, meta.id, 'failed load');
+      // A load whose session ended speaks for nobody: no count for a map that is the next one's.
+      if (isCurrent()) publishBootCountOf(ctx, published, meta.id, 'failed load');
     }
   }
   ctx.log(`[RESTORE] local load done: ${seeded.size} stored page(s) read`);
@@ -2547,15 +2548,20 @@ export async function loadNetworkConversations(
 
           // THE STORED PAGE WAS READ AND MERGED BY THE LOCAL HALF for every row it wrote; a row this
           // half wrote itself (held back by the fold, or saved since) is read here, as it always was.
-          const msgs = local.seeded.has(meta.id) ? [] : await readStoredPage(meta.id);
+          // A SEEDED ROW IS READ AGAIN WHEN THE REPLAY IS SKIPPED (the link is down): nothing below
+          // reloads it, and a message stored since `localReady` (another tab, a native drain) would
+          // stay off the list. With a replay, its own reload below covers it.
+          const seededRow = local.seeded.has(meta.id);
+          const msgs = seededRow && unreachable === null ? [] : await readStoredPage(meta.id);
           const existing = ctx.conversations.get(meta.id);
           if (existing && msgs.length > 0) {
             // MERGED, NEVER ASSIGNED (`mergeMessagePage`): the rows are seeded before this read, so a
             // message delivered live since then is already on the row and is not in this page.
-            ctx.conversations.set(meta.id, {
-              ...existing,
-              messages: mergeMessagePage(existing.messages, msgs),
-            });
+            const merged = mergeMessagePage(existing.messages, msgs);
+            // A seeded row is written only when the page brought something (design 2.4).
+            if (!seededRow || !messagesUnchanged(existing.messages, merged)) {
+              ctx.conversations.set(meta.id, { ...existing, messages: merged });
+            }
 
             // Restore reactions into the shared map, under this conversation
             for (const m of msgs) {

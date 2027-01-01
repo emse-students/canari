@@ -39,7 +39,7 @@ afterEach(() => {
   document.body.innerHTML = '';
 });
 
-function mountWith(withWrites: boolean) {
+function mountWith(withWrites: boolean, listPending = false) {
   const target = document.createElement('div');
   document.body.appendChild(target);
   const app = mount(Sidebar, {
@@ -47,6 +47,7 @@ function mountWith(withWrites: boolean) {
     props: {
       conversations: new SvelteMap<string, Conversation>(),
       selectedContact: null,
+      listPending,
       ...(withWrites
         ? {
             onAddContact: async () => ({ ok: true }) as never,
@@ -72,5 +73,15 @@ describe('the sidebar before the writes exist', () => {
   it('draws it once the handlers exist', () => {
     const target = mountWith(true);
     expect(target.querySelector(`[aria-label="${m.chat_new_discussion_label()}"]`)).not.toBeNull();
+  });
+});
+
+describe('the empty state at localReady', () => {
+  it('waits for the local load: an account with conversations never flashes "no conversations"', () => {
+    const pending = mountWith(true, true);
+    expect(pending.textContent).not.toContain(m.sidebar_no_conversations_title());
+    document.body.innerHTML = '';
+    const answered = mountWith(true, false);
+    expect(answered.textContent).toContain(m.sidebar_no_conversations_title());
   });
 });

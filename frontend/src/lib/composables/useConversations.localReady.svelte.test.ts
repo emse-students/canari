@@ -106,6 +106,79 @@ describe('the local half and the first restore', () => {
   });
 });
 
+describe('the local load belongs to ONE login store, never to the generation (blocker 1)', () => {
+  it('a second login store in the same generation starts its own local load and restores on it', async () => {
+    const convs = useConversations();
+    const a = makeCtx();
+    const c = makeCtx();
+    const RESULT_A = { ...RESULT, seeded: new Set(['a-row']) };
+    const RESULT_C = { ...RESULT, seeded: new Set(['c-row']) };
+    loadLocalConversations.mockResolvedValueOnce(RESULT_A).mockResolvedValueOnce(RESULT_C);
+    convs.startLocalConversations(a.ctx, {});
+    // Another account's login reaches localReady in the same generation (A's rows were never dropped).
+    convs.startLocalConversations(c.ctx, {});
+    expect(loadLocalConversations, "C's local load was skipped for A's").toHaveBeenCalledTimes(2);
+    await convs.loadAndRestoreConversations(c.ctx);
+    expect(loadNetworkConversations.mock.calls[0][1], "C restored on A's rows").toBe(RESULT_C);
+  });
+
+  it('a restore of a store that started no local load runs its own, never the other one', async () => {
+    const convs = useConversations();
+    const a = makeCtx();
+    const c = makeCtx();
+    convs.startLocalConversations(a.ctx, {});
+    await convs.loadAndRestoreConversations(c.ctx);
+    expect(loadLocalConversations).toHaveBeenCalledTimes(2);
+  });
+
+  it('the local half names no MLS client: none is asked for, none created', () => {
+    const convs = useConversations();
+    const a = makeCtx();
+    convs.startLocalConversations(a.ctx, {});
+    expect(a.ensureMls).not.toHaveBeenCalled();
+    const loadCtx = loadLocalConversations.mock.calls[0][0] as Record<string, unknown>;
+    expect(loadCtx.mlsService).toBeUndefined();
+  });
+});
+
+describe('the list answer and the read gate (review of #5616)', () => {
+  it('localListAnswered turns true when the local half answers, and false with the generation', async () => {
+    const convs = useConversations();
+    const { ctx } = makeCtx();
+    expect(convs.localListAnswered).toBe(false);
+    let release: (v: unknown) => void = () => {};
+    loadLocalConversations.mockReturnValueOnce(new Promise((r) => (release = r)));
+    convs.startLocalConversations(ctx, {});
+    expect(convs.localListAnswered, 'answered before the local half did').toBe(false);
+    release(RESULT);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(convs.localListAnswered).toBe(true);
+    convs.invalidateRestores();
+    expect(convs.localListAnswered).toBe(false);
+  });
+
+  it('a read is recorded only once the gate allows it', () => {
+    const convs = useConversations();
+    convs.conversations.set('g1', {
+      id: 'g1',
+      name: 'g1',
+      messages: [],
+      unreadCount: 3,
+      lastMessageAt: 10,
+    } as never);
+    let up = false;
+    convs.setReadMarkGate(() => up);
+    convs.acknowledgeRead('g1');
+    expect(convs.conversations.get('g1')?.unreadCount, 'the badge was zeroed at localReady').toBe(
+      3
+    );
+    up = true;
+    convs.acknowledgeRead('g1');
+    expect(convs.conversations.get('g1')?.unreadCount).toBe(0);
+  });
+});
+
 describe("a login's own exit retires only the generation it captured", () => {
   it('leaves a newer generation alone, retires its own', () => {
     const convs = useConversations();

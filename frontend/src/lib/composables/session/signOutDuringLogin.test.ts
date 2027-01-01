@@ -1053,6 +1053,46 @@ describe('the boot phase: every exit of localReady', () => {
   // TEST 0 - TWO OVERLAPPING LOGINS: `handlePinSubmit` clears the flag and starts a second login
   // beside a running one. The first stopping AFTER the second reached `localReady` must leave the
   // second's rows, phase and generation alone.
+  it('a sign-out drops the phase of an OLDER login than the newest one in flight (blocker 1)', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const heldA = deferred();
+    const reachedA = deferred();
+    const heldInitB = deferred();
+    const a = fakeClient();
+    a.known.hydrateDistributionGroups.mockImplementationOnce(async () => {
+      reachedA.resolve();
+      await heldA.promise;
+    });
+    // The holder hands B the client A built: B's own init is the second call, held before localReady.
+    const reachedB = deferred();
+    let inits = 0;
+    a.known.init.mockImplementation(async () => {
+      if (++inits === 2) {
+        reachedB.resolve();
+        await heldInitB.promise;
+      }
+    });
+    const s = session([a.client]);
+    const loginA = loginImpl(s.ctx, s.cb);
+    await reachedA.promise;
+    expect(s.phase.phase()).toBe('localReady');
+    // The PIN gate starts login B beside A, which has not reached localReady (its client init waits).
+    s.ctx.setIsLoginInProgress(false);
+    const loginB = loginImpl(s.ctx, s.cb);
+    await reachedB.promise;
+    expect(s.phase.owner(), 'the phase belongs to A, not to the newest login').not.toBeNull();
+
+    await clearAuth('chosen');
+    // The sign-out is a GLOBAL exit: A's rows must not outlive it, whoever owns the phase.
+    expect(s.phase.phase()).toBe('signed-out');
+    expect([...s.conversations.keys()], "A's rows survived the sign-out").toEqual([]);
+    expect(s.retiredGenerations, "A's generation was not retired").toEqual([0]);
+
+    heldA.resolve();
+    heldInitB.resolve();
+    await Promise.allSettled([loginA, loginB]);
+  });
+
   it('a stale login stopping after a newer one reached localReady leaves its rows alone', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     const heldA = deferred();

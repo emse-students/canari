@@ -251,6 +251,15 @@
    */
   const isLocalPreview = $derived(!session.isLoggedIn && convs.landingPreviewKey !== null);
 
+  // A READ IS RECORDED ONLY ONCE THE SESSION IS UP: a thread opened at `localReady` keeps its badge and
+  // tells no other tab. When the session comes up, the thread on screen is acknowledged then.
+  convs.setReadMarkGate(() => session.isLoggedIn);
+  $effect(() => {
+    if (!session.isLoggedIn) return;
+    const open = convs.selectedContact;
+    if (open) untrack(() => convs.acknowledgeRead(open));
+  });
+
   /**
    * The list and a stored thread may draw: from `localReady` on (the device key, the open store and the
    * MLS state are in), which `isLoggedIn` (`mlsReady`) implies. Read-only until `mlsReady`
@@ -661,6 +670,7 @@
     /** MLS is ready: the handlers that create, rename, reorder, leave or delete exist (design 3). */
     const writesUp = session.isLoggedIn;
     return {
+      listPending: isLocalReadOnly && !convs.localListAnswered,
       viewMode: (routeMode === 'communities' ? 'communities' : 'chat') as 'chat' | 'communities',
       conversations: convs.conversations,
       selectedContact: convs.selectedContact,
@@ -1416,7 +1426,19 @@
    * goes to the log, where English is correct and where the cause is still recoverable.
    */
   function sendText(text: string, onRefused?: () => void) {
-    whenSessionUp(`text (${text.length} chars)`, () => sendTextNow(text, onRefused));
+    // A HELD TEXT THAT DOES NOT GO COMES BACK to the draft of the conversation it was written in
+    // (principle 2): at `localReady` a tile tap moves the selection, and the release at `mlsReady`
+    // then finds the text misdirected - it is handed back like a refused send, never dropped.
+    whenSessionUp(
+      `text (${text.length} chars)`,
+      () => sendTextNow(text, onRefused),
+      onRefused
+        ? () => {
+            log(`[LANDING_PREVIEW] held text not sent - restored to its conversation's draft`);
+            onRefused();
+          }
+        : undefined
+    );
   }
 
   /**

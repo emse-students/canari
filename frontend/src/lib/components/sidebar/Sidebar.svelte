@@ -154,6 +154,11 @@
      */
     onAddContact?: (contactId: string) => Promise<ConversationOutcome>;
     /**
+     * The list is drawn at `localReady` before the local load has answered: the "no conversations"
+     * state waits, so an account that has conversations never flashes it.
+     */
+    listPending?: boolean;
+    /**
      * Callback to create a group of `memberIds`, named `groupName` - or UNNAMED when it is `''`
      * (owner, 2026-11-17). Answers, like `onAddContact`.
      */
@@ -248,6 +253,7 @@
     newChannelInput = '',
     onChannelInputChange,
     onAddContact,
+    listPending = false,
     onCreateGroup,
     onCreateChannel,
     onCreateWorkspace,
@@ -933,7 +939,7 @@
           </div>
         {/if}
 
-        {#if filteredConversationEntries.length === 0}
+        {#if filteredConversationEntries.length === 0 && !listPending}
           <div class="text-text-muted px-6 py-12 text-center">
             <div class="mb-4 flex justify-center">
               <div class="rounded-2xl bg-black/5 p-4 dark:bg-white/5">

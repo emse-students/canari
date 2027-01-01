@@ -69,6 +69,10 @@ export interface ChatPageFakes {
   session: Record<string, unknown>;
   convs: Record<string, unknown>;
   messaging: Record<string, unknown>;
+  /** The drafts by conversation key, as the composer keeps them. */
+  drafts: Map<string, string>;
+  /** MLS comes up: `isLoggedIn` turns true. */
+  goLive(): void;
   channels: Record<string, unknown>;
   notifs: Record<string, unknown>;
   /** Every method call the page made on a fake, in order. */
@@ -107,7 +111,7 @@ const NOOP_METHODS: Record<RecordedCall['target'], string[]> = {
     'toggleSidePanel',
   ],
   channels: ['markAllCommunitiesRead', 'markCommunityRead'],
-  messaging: ['bulkIngestObserver', 'draftFor'],
+  messaging: ['bulkIngestObserver'],
   session: ['attemptReconnect', 'ensureMls'],
   notifs: ['dismissConversationReactions', 'playReadTone'],
 };
@@ -135,6 +139,8 @@ export interface MainChatPageOptions {
   localReady?: boolean;
   /** The notification landing's target drawn from the store before the session (F1). */
   landingPreviewKey?: string | null;
+  /** The local load has answered (default true); false holds the sidebar's empty state. */
+  localListAnswered?: boolean;
   /** The signed-in user id (default `me`). */
   userId?: string;
   /** Conversations already in the map, as `[key, row]`. */
@@ -148,6 +154,7 @@ function makeChatPageFakes(options: MainChatPageOptions = {}): ChatPageFakes {
   const calls: RecordedCall[] = [];
   const selections: Array<[string, SelectionCause]> = [];
   const conversations = new SvelteMap<string, { id: string }>(options.conversations ?? []);
+  const drafts = new Map<string, string>();
   const state = $state({
     loggedIn: options.loggedIn ?? true,
     localReady: options.localReady ?? false,
@@ -186,6 +193,11 @@ function makeChatPageFakes(options: MainChatPageOptions = {}): ChatPageFakes {
         return state.selected ? (conversations.get(state.selected) ?? null) : null;
       },
       landingPreviewKey: options.landingPreviewKey ?? null,
+      localListAnswered: options.localListAnswered ?? true,
+      setReadMarkGate(_gate: () => boolean) {},
+      acknowledgeRead(key: string) {
+        calls.push({ target: 'convs', method: 'acknowledgeRead', args: [key] });
+      },
       // Read by the page's mention roster as soon as a thread is open.
       groupMembers: [],
       selectConversation(key: string, from: SelectionCause) {
@@ -239,6 +251,16 @@ function makeChatPageFakes(options: MainChatPageOptions = {}): ChatPageFakes {
     messaging: recordingFake(
       'messaging',
       {
+        // The composer's drafts, and the send the held text finally reaches.
+        draftFor: (key: string | null | undefined) => (key ? (drafts.get(key) ?? '') : ''),
+        setDraft(key: string | null | undefined, text: string) {
+          calls.push({ target: 'messaging', method: 'setDraft', args: [key, text] });
+          if (key) drafts.set(key, text);
+        },
+        async handleSendChat(...args: unknown[]) {
+          calls.push({ target: 'messaging', method: 'handleSendChat', args });
+          return true;
+        },
         // Read by the thread's props once a conversation is open.
         messageReactions: { of: () => [] },
         replyFor: () => null,
@@ -249,7 +271,10 @@ function makeChatPageFakes(options: MainChatPageOptions = {}): ChatPageFakes {
         // A late writer answers the function that restores a text; here it only records the call.
         lateDraftWriter(...args: unknown[]) {
           calls.push({ target: 'messaging', method: 'lateDraftWriter', args });
-          return (..._text: unknown[]) => {};
+          const key = args[0] as string | null | undefined;
+          return (text: string) => {
+            if (key) drafts.set(key, text);
+          };
         },
         async resumeUnsentSends(...args: unknown[]) {
           calls.push({ target: 'messaging', method: 'resumeUnsentSends', args });
@@ -263,6 +288,10 @@ function makeChatPageFakes(options: MainChatPageOptions = {}): ChatPageFakes {
     calls,
     conversations,
     selections,
+    drafts,
+    goLive() {
+      state.loggedIn = true;
+    },
   } as ChatPageFakes;
 }
 

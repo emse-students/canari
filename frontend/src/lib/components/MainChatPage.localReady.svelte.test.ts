@@ -128,4 +128,77 @@ describe('MainChatPage at localReady', () => {
       1
     );
   });
+
+  it('a text held on the landing thread comes back to ITS draft when a tile tap moved the selection before mlsReady (blocker 2)', async () => {
+    page = await mountMainChatPage({
+      loggedIn: false,
+      localReady: true,
+      landingPreviewKey: 'landing',
+      conversations: [
+        ['landing', { id: 'landing' }],
+        ['other', { id: 'other' }],
+      ],
+    });
+    await page.settle();
+    const select = sidebarProbe.props.onSelectConversation as (name: string) => void;
+    select('landing');
+    await page.settle();
+    page.fakes.drafts.set('landing', 'hello from the landing');
+    (chatAreaProbe.props.onSend as () => void)();
+    await page.settle();
+    expect(page.fakes.drafts.get('landing'), 'the text was cleared at the tap').toBe('');
+    // A tile tap at localReady moves the selection; then MLS comes up.
+    select('other');
+    await page.settle();
+    page.fakes.goLive();
+    await page.settle();
+    const sent = page.fakes.calls.filter((c) => c.method === 'handleSendChat');
+    expect(sent, 'the text was sent into another conversation').toEqual([]);
+    expect(page.fakes.drafts.get('landing'), 'the held text was lost').toContain(
+      'hello from the landing'
+    );
+  });
+
+  it('a held text whose conversation is still selected is sent once MLS is ready', async () => {
+    page = await mountMainChatPage({
+      loggedIn: false,
+      localReady: true,
+      landingPreviewKey: 'landing',
+      conversations: [['landing', { id: 'landing' }]],
+    });
+    await page.settle();
+    (sidebarProbe.props.onSelectConversation as (name: string) => void)('landing');
+    await page.settle();
+    page.fakes.drafts.set('landing', 'still here');
+    (chatAreaProbe.props.onSend as () => void)();
+    await page.settle();
+    page.fakes.goLive();
+    await page.settle();
+    expect(page.fakes.calls.filter((c) => c.method === 'handleSendChat')).toHaveLength(1);
+  });
+
+  it('opening a thread at localReady records no read; the session coming up acknowledges the open one', async () => {
+    page = await mountMainChatPage({
+      loggedIn: false,
+      localReady: true,
+      conversations: [['g1', { id: 'g1' }]],
+    });
+    await page.settle();
+    (sidebarProbe.props.onSelectConversation as (name: string) => void)('g1');
+    await page.settle();
+    expect(page.fakes.calls.filter((c) => c.method === 'acknowledgeRead')).toEqual([]);
+    page.fakes.goLive();
+    await page.settle();
+    expect(page.fakes.calls.filter((c) => c.method === 'acknowledgeRead')).toHaveLength(1);
+  });
+
+  it('holds the sidebar empty state until the local load has answered', async () => {
+    page = await mountMainChatPage({ loggedIn: false, localReady: true, localListAnswered: false });
+    await page.settle();
+    expect(sidebarProbe.props.listPending).toBe(true);
+    page.unmount();
+    page = await mountMainChatPage({ loggedIn: false, localReady: true, localListAnswered: true });
+    await page.settle();
+    expect(sidebarProbe.props.listPending).toBe(false);
+  });
 });

@@ -126,6 +126,7 @@ import {
   loadLocalConversations,
   loadNetworkConversations,
   type LoadConversationsContext,
+  type LocalLoadContext,
   type LocalLoadResult,
   purgeConversation,
   retireConversation,
@@ -313,6 +314,13 @@ export function useConversations() {
   // instead of resurrecting stale rows from their own snapshot. Reset at sign-out
   // (`invalidateRestores`), when the map is cleared.
   let conversationsRestored = $state(false);
+  /**
+   * The LOCAL half of this session's load has answered (its rows are on the map, or it found none):
+   * the sidebar holds its "no conversations" state until then, so an account that HAS conversations
+   * never flashes it at `localReady`. Set by the local half or by a finished restore; reset with the
+   * generation.
+   */
+  let localListAnswered = $state(false);
   // True once THIS session's restore SUCCEEDED, replay included: every row's `unreadCount` is then
   // the derived one (`publishBootCount`), not the 0 a restored row starts at. Set false when a pass
   // begins (its rows restart at 0) and at sign-out. The seen-dot baseline reads it: a total
@@ -1701,6 +1709,12 @@ export function useConversations() {
      * a race. Null when none was started or it was taken. `null` inside means it wrote nothing.
      */
     localLoad: Promise<LocalLoadResult | null> | null;
+    /**
+     * The store `localLoad` read: a load belongs to ONE login's store, never to the generation. Two
+     * logins reaching `localReady` in one generation (an overlap) each start their own, and a restore
+     * consumes only the load of the store it restores.
+     */
+    localLoadStorage: unknown;
   }
 
   function newRestoreGeneration(id: number): RestoreGeneration {
@@ -1716,6 +1730,7 @@ export function useConversations() {
       owedReconnectOff: null,
       owedForegroundOff: null,
       localLoad: null,
+      localLoadStorage: null,
     };
   }
 
@@ -1848,6 +1863,7 @@ export function useConversations() {
     const retired = restoreGeneration;
     retired.retired = true;
     retired.localLoad = null;
+    retired.localLoadStorage = null;
     retired.owedReconnectOff?.();
     retired.owedReconnectOff = null;
     retired.owedForegroundOff?.();
@@ -1866,6 +1882,7 @@ export function useConversations() {
     // session's to set, and a reader asking before then (the share-sheet suggestions, a deep-link
     // landing) must wait for that session's restore rather than trust the one that left.
     conversationsRestored = false;
+    localListAnswered = false;
     unreadCountsPublished = false;
     Log.i(
       'RESTORE',
@@ -1894,6 +1911,23 @@ export function useConversations() {
   /** The id of the current restore generation, captured by a login at `localReady`. */
   function currentRestoreGenerationId(): number {
     return restoreGeneration.id;
+  }
+
+  /**
+   * The context of the LOCAL half: the store and the key, guarded by the generation. No MLS client
+   * is named (and none created): the local half makes no `mlsService` call, by type.
+   */
+  function localContextFor(gen: RestoreGeneration, ctx: ConversationContext): LocalLoadContext {
+    return {
+      preserveMessagesOf: notifNav.pending,
+      userId: ctx.userId,
+      deviceKeyB64: ctx.deviceKeyB64,
+      storage: ctx.storage!,
+      conversations,
+      messageReactions: ctx.messageReactions,
+      log: ctx.log,
+      isCurrent: () => !gen.retired,
+    };
   }
 
   /** The load context of one pass: the session's store and key, guarded by its generation. */
@@ -1937,18 +1971,28 @@ export function useConversations() {
       ctx.log('[RESTORE] local load not started - no store');
       return;
     }
-    if (gen.localLoad) {
+    if (gen.localLoad && gen.localLoadStorage === ctx.storage) {
       ctx.log(`[RESTORE] local load already started for generation ${gen.id}`);
       return;
     }
-    const load = loadLocalConversations(loadContextFor(gen, ctx, ctx.ensureMls()), opts).catch(
-      (e: unknown) => {
+    if (gen.localLoad) {
+      ctx.log(
+        `[RESTORE] generation ${gen.id} holds another login's local load - this store starts its own`
+      );
+    }
+    const load = loadLocalConversations(localContextFor(gen, ctx), opts)
+      .catch((e: unknown) => {
         // The network half falls back to a local load of its own: said, never swallowed.
         console.error(`[RESTORE] the local load failed (generation ${gen.id}):`, e);
         return null;
-      }
-    );
+      })
+      .then((result) => {
+        // Answered, even with nothing: the empty state is true from here on (never for a retired one).
+        if (!gen.retired) localListAnswered = true;
+        return result;
+      });
     gen.localLoad = load;
+    gen.localLoadStorage = ctx.storage;
   }
 
   function loadAndRestoreConversations(ctx: ConversationContext): Promise<void> {
@@ -2003,8 +2047,9 @@ export function useConversations() {
     landingPreviewKey = null;
     landingPreviewOwner = null;
     // The local half this session started at `localReady`, taken once; a later restore starts its own.
-    const startedLocal = gen.localLoad;
+    const startedLocal = gen.localLoadStorage === ctx.storage ? gen.localLoad : null;
     gen.localLoad = null;
+    gen.localLoadStorage = null;
     // The rows are rebuilt at 0 below: their counts are not the real ones until the pass says so.
     unreadCountsPublished = false;
     // THE CLIENT THIS PASS RESTORED INTO, named once: asking `ensureMls()` again at the end would
@@ -2017,7 +2062,7 @@ export function useConversations() {
       // THE NETWORK HALF DEPENDS ON THE LOCAL ONE AS DATA: the one started at `localReady`, or - on a
       // restore mid-session, or when that one failed - a local load of this pass's own.
       let local = startedLocal ? await startedLocal : null;
-      if (!local && !gen.retired) local = await loadLocalConversations(loadCtx);
+      if (!local && !gen.retired) local = await loadLocalConversations(localContextFor(gen, ctx));
       if (local) await loadNetworkConversations(loadCtx, local);
       restored = local !== null;
       // A row typed "Mes notes" is kept only if its MLS tree says so (never from a stored or listed label).
@@ -2029,6 +2074,7 @@ export function useConversations() {
       // the client it would wake belongs to the account that left.
       if (!gen.retired) {
         conversationsRestored = true;
+        localListAnswered = true;
         // Only a pass that ran to its end published every count; a failed one left rows at 0.
         unreadCountsPublished = restored;
         // A frame that reached the handler while this map was still empty was left in the server
@@ -2579,6 +2625,34 @@ export function useConversations() {
     if (groupId) void loadHistoryForConversation(name, groupId, ctx);
   }
 
+  /**
+   * Whether a read may be recorded now. False before `mlsReady`: at `localReady` the read mark cannot
+   * move (no server time, no session), so opening a thread there must neither zero its badge nor tell
+   * the other tabs it was read. Set by the page from the session.
+   */
+  let readMarksUp: () => boolean = () => true;
+
+  /** Installs the gate of {@link readMarksUp}. */
+  function setReadMarkGate(gate: () => boolean): void {
+    readMarksUp = gate;
+  }
+
+  /**
+   * The member is looking at `name`: its badge goes to 0 and the other tabs are told - but only once
+   * the read can be recorded (`readMarksUp`). The page calls it again when the session comes up, for
+   * the thread that was opened before.
+   */
+  function acknowledgeRead(name: string): void {
+    const convo = conversations.get(name);
+    if (!convo) return;
+    if (!readMarksUp()) {
+      Log.d('READ', `${name.slice(0, 8)}... opened before mlsReady - no read recorded yet`);
+      return;
+    }
+    conversations.set(name, { ...convo, unreadCount: 0 });
+    publishConversationRead(name, convo.lastMessageAt ?? 0);
+  }
+
   /** Selects a conversation, naming why (`selectionCause.ts`). */
   function selectConversation(name: string, from: SelectionCause) {
     beginSelection(name, from, from === 'tap');
@@ -2588,10 +2662,7 @@ export function useConversations() {
     noteSalonOpened(name);
     sendError = '';
     const convo = conversations.get(name);
-    if (convo) {
-      conversations.set(name, { ...convo, unreadCount: 0 });
-      publishConversationRead(name, convo.lastMessageAt ?? 0);
-    }
+    if (convo) acknowledgeRead(name);
     if (convo?.id) {
       void loadGroupMembers(convo.id, null);
     }
@@ -2617,10 +2688,7 @@ export function useConversations() {
     noteSalonOpened(name);
     sendError = '';
     const convo = conversations.get(name);
-    if (convo) {
-      conversations.set(name, { ...convo, unreadCount: 0 });
-      publishConversationRead(name, convo.lastMessageAt ?? 0);
-    }
+    if (convo) acknowledgeRead(name);
     if (convo?.conversationType === 'self') {
       void confirmSelfRow(conversations, name, ctx.ensureMls(), ctx.userId, {
         persist: (key) => saveConversation(key, ctx),
@@ -4282,6 +4350,9 @@ export function useConversations() {
     /** Reactive SvelteMap of all conversations keyed by conversation name. */
     conversations,
     /** True once the initial IndexedDB restore finished; the map is then authoritative. */
+    get localListAnswered() {
+      return localListAnswered;
+    },
     get conversationsRestored() {
       return conversationsRestored;
     },
@@ -4415,6 +4486,8 @@ export function useConversations() {
     startLocalConversations,
     currentRestoreGenerationId,
     invalidateRestores,
+    setReadMarkGate,
+    acknowledgeRead,
     forgetUnconfirmedSalonDraws,
     /** Prepends an older page of messages from IndexedDB to the conversation. */
     loadOlderMessages,

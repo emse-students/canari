@@ -2475,7 +2475,7 @@ export async function loginImpl(
     // LOCALREADY (design 2.1): the device key is known, the store is open and the MLS state loaded.
     // The list may now draw from the store, READ-ONLY; every send path still waits for `mlsReady`.
     // The LOCAL half of the conversation load starts here and lands the preview first.
-    capturedGeneration = cb.restoreGenerationId?.();
+    capturedGeneration = cb.restoreGenerationId();
     ctx.enterLocalReady(loginId);
     cb.log(`[BOOT_PHASE] localReady (login ${loginId}) - the list draws read-only from the store.`);
     cb.startLocalConversations?.({ after: landingPreview });
@@ -4920,6 +4920,13 @@ export function endSessionImpl(ctx: SessionContext, cb: ChatSessionCallbacks): v
   // account's (`BaseMlsService.destroy`).
   resetUnackedFrames();
   if (!ctx.isLoggedIn()) {
+    // A SIGN-OUT IS A GLOBAL EXIT OF `localReady` (design 2.2), WHOEVER OWNS THE PHASE: the newest
+    // login in flight may not be the one that reached `localReady` (a biometric login A parked at
+    // its token, a PIN login B started beside it), and the rows on screen are the leaving
+    // account's either way. Dropped here, with or without a login to stop.
+    if (ctx.isLocalReady()) {
+      dropBootPhaseGlobally(ctx, cb, 'sign-out at localReady');
+    }
     // A LOGIN IN FLIGHT HOLDS A CLIENT THAT IS NOW THE SIGNED-OUT ACCOUNT'S. The holder lets go of it
     // now, so the next sign-in cannot be handed it (it waits for this retirement, then builds its
     // own); the client is destroyed once that login has stopped and released its socket.
@@ -4931,11 +4938,6 @@ export function endSessionImpl(ctx: SessionContext, cb: ChatSessionCallbacks): v
       cb.log(
         '[LOGOUT] Signed out during a login - its MLS client is retired once that login stops.'
       );
-      // A login that reached `localReady` drew its rows already: the four steps, for the login
-      // being stopped only (design 2.2). Its own catch finds the phase dropped and leaves it alone.
-      if (ctx.ownsBootPhase(loginFlowOwner)) {
-        dropBootPhaseGlobally(ctx, cb, 'sign-out during a login');
-      }
       void ctx.retireMls(stopping);
       // The login BOUND the notification settings to the leaving account before its first frame
       // could land (`bind`): unbound here too, or a frame it still decides is taken on that set.

@@ -70,9 +70,10 @@ export interface ChatSessionCallbacks extends Pick<
   invalidateRestores: (only?: number) => void;
   /**
    * The id of the restore generation a `localReady` login captures (design 2.4). A login's own exit
-   * retires ONLY that one (`invalidateRestores(id)`), never a newer login's. Absent: no guard.
+   * retires ONLY that one (`invalidateRestores(id)`), never a newer login's. Required: an
+   * undefined id would retire the CURRENT generation.
    */
-  restoreGenerationId?: () => number;
+  restoreGenerationId: () => number;
   /**
    * Starts the LOCAL half of the conversation load at `localReady` (store read, stubs, stored
    * pages; no network, no MLS) behind the current restore generation, and returns at once. `after`
