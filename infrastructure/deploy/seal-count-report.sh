@@ -28,16 +28,18 @@ ids="$($DOCKER_CLI ps -a -q --filter "label=com.docker.compose.project=$PROJECT"
   exit 1
 }
 
+count=0
 status=0
 tmp="$(mktemp)"
 trap 'rm -f "$tmp"' EXIT
 for id in $ids; do
+  count=$((count + 1))
   # shellcheck disable=SC2086
   if ! $DOCKER_CLI logs --since "${HOURS}h" "$id" >>"$tmp" 2>&1; then
     printf '::error::seal-count: could not read the log of %s, so its seals are unknown\n' "$id" >&2
     status=1
   fi
 done
-printf 'seal-count: %s, the last %sh, %s container(s)\n' "$PROJECT" "$HOURS" "$(printf '%s\n' $ids | grep -c .)"
+printf 'seal-count: %s, the last %sh, %s container(s)\n' "$PROJECT" "$HOURS" "$count"
 bun "$ROOT/tools/seal-count/count.mjs" "$tmp" || status=1
 exit "$status"
