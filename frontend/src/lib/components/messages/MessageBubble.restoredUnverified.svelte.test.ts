@@ -36,7 +36,7 @@ function render(props: Record<string, unknown>) {
       timestamp: new Date(),
       isOwn: false,
       ...props,
-    },
+    } as never,
   });
   mounted.push(() => unmount(app));
   flushSync();
