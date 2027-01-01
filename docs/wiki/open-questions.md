@@ -884,8 +884,8 @@ Found by `bun tools/migration-baseline/churn.mjs`: filled by `DEFAULT now()` in 
 ## DECISION OWED - `READING_CEILING` = 6 blocks four finished pull requests (parked 2026-12-31, the owner's gate, the lead does not change it)
 
 `tools/backlog-plan/plan.mjs` refuses a seventh reading, and the backlog holds six. Four finished pull requests wait
-behind that ceiling, each carrying a reading: the iOS share sheet and theme, the iOS push hand-off, TinyASR as the
-NATIVE engine, and group calls through CallKit. Three of the four are iPhone readings, and the bench iPhone has not been
+behind that ceiling, each carrying a reading: the iOS share sheet and theme (#5595), the iOS push hand-off (#5597), TinyASR as the
+NATIVE engine (#5599), and group calls through CallKit (a branch, no pull request yet). Three of the four are iPhone readings, and the bench iPhone has not been
 detected over USB since 2026-12-24 (the existing readings carry a `deferred: ... hardware-absent` line for that reason);
 the fourth is a Mi 9T reading that can only be taken once its code ships, and the code cannot ship because its reading
 would be the seventh. So the ceiling, built to stop a count growing in silence, now stops finished work on readings that
