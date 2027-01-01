@@ -180,6 +180,8 @@ export interface StoredMessage {
   deleteProof?: RecordedAuthorship;
   /** Restored from a bundle with no author proof: see `AddMessageToChatOptions.restoredUnverified`. */
   restoredUnverified?: boolean;
+  /** A row only this device holds, never described or relayed (`AddMessageToChatOptions.deviceLocal`). */
+  deviceLocal?: boolean;
   /**
    * A salon row whose `@tous` the SERVER vouched for (`ChatMessage.everyoneVouched`). Sealed with the
    * row, never a clear column, so a page drawn from this copy already knows it and the chip does not

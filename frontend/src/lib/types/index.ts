@@ -139,6 +139,15 @@ export interface AddMessageToChatOptions {
    */
   restoredUnverified?: boolean;
   /**
+   * A row ONLY THIS device may hold: the outbox's send-failure and edge-blocked lines, the eviction
+   * notice, the device-notice contact line. Stored (sealed) with the row, and read by the history
+   * reconciliation, which never describes it in a digest or state key, never pulls it and never
+   * relays it in a bundle (`readHistoryMessages`). A property carried at the write, never guessed
+   * from the `system` sender: shared notices (member added, rename) are `system` rows too, and a new
+   * device legitimately restores them.
+   */
+  deviceLocal?: boolean;
+  /**
    * This call is the ONLY writer the row will ever get on this device - the acting device's own
    * visible notice (`sendVisibleNotice`), which MLS never echoes back. Such a row takes the live
    * path even during a bulk drain, exactly as a message this device composed does

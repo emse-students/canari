@@ -71,6 +71,23 @@ export async function emulateFocusedWindow(cdp) {
 }
 
 /**
+ * The demo's frozen instant (`frontend/src/lib/demo/clock.ts`, `DEMO_NOW_MS`: Monday 14 December 2026,
+ * 09:00 UTC), stated here so the shooter can freeze the page BEFORE any script runs. A test pins the
+ * two numbers together.
+ */
+export const DEMO_NOW_MS = Date.UTC(2026, 11, 14, 9, 0, 0);
+
+/**
+ * The page script that freezes `Date` at {@link DEMO_NOW_MS}, run before the page's own scripts. The
+ * demo freezes the clock itself, but only once it has booted: a library that captured `Date` earlier
+ * (`svelte/reactivity`'s `SvelteDate` extends the Date of its load time) kept the REAL clock, so a
+ * build not written for that (the BASE build of a visual diff) opened the agenda on the real month
+ * and its shot timed out from the day the real date left December 2026 (2026-12-31, Paris already
+ * in 2027). Frozen first, every build reads the same instant whatever the runner's date is.
+ */
+export const FREEZE_DATE_SCRIPT = `(()=>{const R=Date,N=${DEMO_NOW_MS};class F extends R{constructor(...a){if(a.length===0)super(N);else super(...a)}static now(){return N}}globalThis.Date=F})()`;
+
+/**
  * Pins everything that would make two runs differ on the launched page: zone, locale, focus, viewport,
  * media, the demo's console gaps, the front tab and the stylesheet that stills motion. Split from
  * {@link openDemo} so a test can drive it with a fake session.
@@ -108,6 +125,7 @@ export async function configurePage(side, { theme, vp }) {
   // Brings the tab to the front, so a headless target is never left to be assumed visible (the stall
   // evidence reports `visibilityState` if it ever is not).
   await cdp.send('Page.bringToFront');
+  await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: FREEZE_DATE_SCRIPT });
   await cdp.send('Page.addScriptToEvaluateOnNewDocument', {
     source: `try{localStorage.setItem('canari-theme',${JSON.stringify(theme)});localStorage.setItem('PARAGLIDE_LOCALE','fr')}catch(e){};document.addEventListener('DOMContentLoaded',()=>{const s=document.createElement('style');s.textContent=${JSON.stringify(STILL_CSS)};document.head.appendChild(s)})`,
   });

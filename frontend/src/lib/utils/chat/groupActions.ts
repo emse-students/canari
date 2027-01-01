@@ -1942,6 +1942,21 @@ export async function readHistoryEntries(
 export const HISTORY_TOMBSTONES_PER_ANSWER = 1000;
 
 /**
+ * The rows a history exchange may describe, pull or relay: every row except the DEVICE-LOCAL ones
+ * (`StoredMessage.deviceLocal`). Applied at the one funnel digests, state keys, diffs and bundles
+ * read through, so a device-local row is absent from all four and no later reader can forget it.
+ */
+export function withoutDeviceLocal(rows: StoredMessage[]): StoredMessage[] {
+  const kept = rows.filter((m) => m.deviceLocal !== true);
+  if (kept.length !== rows.length) {
+    console.debug(
+      `[HISTORY_DIGEST] ${rows.length - kept.length} device-local row(s) left out of the exchange`
+    );
+  }
+  return kept;
+}
+
+/**
  * Reads the local store for `groupId` from `since` on - the whole store when `since` is 0 - or
  * `null` when it cannot be read.
  *
@@ -1962,9 +1977,11 @@ export async function readHistoryMessages(
 ): Promise<StoredMessage[] | null> {
   if (!storage) return null;
   try {
-    return since > 0
-      ? await storage.getMessagesSince(groupId, since, deviceKeyB64)
-      : await storage.getMessages(groupId, deviceKeyB64);
+    const rows =
+      since > 0
+        ? await storage.getMessagesSince(groupId, since, deviceKeyB64)
+        : await storage.getMessages(groupId, deviceKeyB64);
+    return withoutDeviceLocal(rows);
   } catch (e) {
     log(
       `[HISTORY_DIGEST] Store read failed for ${groupId.slice(0, 8)}…: ${String(e).slice(0, 120)}`

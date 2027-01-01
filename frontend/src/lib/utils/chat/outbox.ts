@@ -2737,7 +2737,10 @@ export function createOutbox(deps: OutboxDeps): OutboxController {
                         ? notice
                         : m.outbox_upload_refused();
         await deps
-          .addMessageToChat?.('system', line, entry.conversationId, { isSystem: true })
+          .addMessageToChat?.('system', line, entry.conversationId, {
+            isSystem: true,
+            deviceLocal: true,
+          })
           .catch((e: unknown) =>
             log(`[OUTBOX] ${entry.id.slice(0, 8)}… ${cause} notice not posted: ${String(e)}`)
           );
@@ -3896,6 +3899,7 @@ export function createOutbox(deps: OutboxDeps): OutboxController {
         await deps
           .addMessageToChat?.('system', m.outbox_edge_blocked(), entry.conversationId, {
             isSystem: true,
+            deviceLocal: true,
           })
           .catch((err: unknown) => log(`[OUTBOX] edge notice not posted: ${String(err)}`));
       }

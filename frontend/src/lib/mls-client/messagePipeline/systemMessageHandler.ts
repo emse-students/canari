@@ -110,6 +110,7 @@ import type {
 } from '$lib/db/types';
 import { keepPendingMutation, settlePendingFor } from '$lib/utils/chat/pendingMutationStore';
 import { mergeStoredMessage } from '$lib/db/messagePayload';
+import { adoptSharedDeviceLocalRows } from '$lib/utils/chat/deviceLocalAdopt';
 import { isPushPreview } from '$lib/utils/chat/messageMerge';
 import { publishConversationRead, publishReadState } from '$lib/mls-client/tabMessageSync';
 import {
@@ -2510,6 +2511,7 @@ export async function handleSystemEvent(
         for (const row of storedRows.rows.values()) {
           if (!heldRows.has(row.id)) heldRows.set(row.id, row);
         }
+        const forgedIds = new Set<string>();
         const vettedBundle = await vetBundle(
           mlsService,
           convoKey,
@@ -2524,7 +2526,22 @@ export async function handleSystemEvent(
             tombstoneHeld: true,
           },
           log,
-          refuseForged
+          (what, id, why) => {
+            forgedIds.add(id);
+            refuseForged(what, id, why);
+          }
+        );
+        // A held row flagged DEVICE-LOCAL that a peer relays by its id is shared: clear the flag so
+        // the next digest describes it and the two stores agree (`deviceLocalAdopt.ts`). Only after
+        // vetting, and only for entries it did not refuse: a refused entry changes nothing. A row
+        // only memory shows has no flag to clear (the in-memory message carries none, and every
+        // later write of a stored row is a compare-and-set merge, never a whole-row save from memory).
+        await adoptSharedDeviceLocalRows(
+          ctx.storage,
+          convoKey,
+          msgs.map((entry) => entry.id).filter((id) => existingIds.has(id) && !forgedIds.has(id)),
+          ctx.deviceKey(),
+          log
         );
         if (vettedBundle.unverified > 0) {
           log(

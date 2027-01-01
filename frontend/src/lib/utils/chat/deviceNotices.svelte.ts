@@ -1045,7 +1045,8 @@ async function writeUninvitedLine(
       getName
     ),
     event.groupId,
-    { isSystem: true, messageId, ...at }
+    // Device-local: every member's device derives this line from the commit IT observed.
+    { isSystem: true, deviceLocal: true, messageId, ...at }
   );
   console.warn(
     `[DEVICE_NOTICE] uninvited-entry line (${kind}) written in ${event.groupId.slice(0, 8)}...`
@@ -1128,7 +1129,7 @@ async function writeContactLines(
       'system',
       m.chat_system_device_added({ user: getName(userId) }),
       groupId,
-      { isSystem: true, messageId, ...at }
+      { isSystem: true, deviceLocal: true, messageId, ...at }
     );
     written++;
     console.log(`[DEVICE_NOTICE] contact line written in ${groupId.slice(0, 8)}...`);

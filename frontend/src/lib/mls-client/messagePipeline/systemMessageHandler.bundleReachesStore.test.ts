@@ -130,6 +130,34 @@ describe('history_bundle - the repair landing', () => {
   });
 });
 
+describe('history_bundle - a held DEVICE-LOCAL row a peer relays is shared', () => {
+  // The peer holds the same id unflagged (an old build, or a copy from before the property): this
+  // device never describes the id, so every exchange asks for it again until the flag is cleared.
+  it('clears the flag on the stored row, once the bundle is vetted', async () => {
+    const { ctx, store } = makeCtx(AUTHOR, { m1: { ...STORED, deviceLocal: true } });
+
+    await handleSystemEvent(
+      'history_bundle',
+      { messages: [{ id: 'm1', senderId: AUTHOR, content: 'hello', timestamp: 1000 }] },
+      ctx as any
+    );
+
+    expect(store.get('m1').deviceLocal).not.toBe(true);
+  });
+
+  it('leaves a flagged row alone when the bundle does not name it', async () => {
+    const { ctx, store } = makeCtx(AUTHOR, { m1: { ...STORED, deviceLocal: true } });
+
+    await handleSystemEvent(
+      'history_bundle',
+      { messages: [{ id: 'm2', senderId: AUTHOR, content: 'new', timestamp: 2000 }] },
+      ctx as any
+    );
+
+    expect(store.get('m1').deviceLocal).toBe(true);
+  });
+});
+
 describe('history_bundle - rows memory does not show', () => {
   it('tombstones a STORED row the bundle names, and never adds it again', async () => {
     const { ctx, store } = makeCtx(AUTHOR, { m1: STORED });
