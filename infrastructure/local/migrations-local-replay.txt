@@ -395,3 +395,4 @@ replay apps/social-service/src/migrations/268_retention_expires_at_triggers_2.sq
 skip apps/social-service/src/migrations/269_retention_expires_at_backfill_2.sql UPDATE opening_reminders SET is not schema-only
 replay apps/social-service/src/migrations/270_canaquiz_brainstorm.sql SET timeout, transaction wrapper, ADD COLUMN IF NOT EXISTS, CREATE TABLE, CREATE INDEX
 replay apps/social-service/src/migrations/271_membership_tier_key_unique.sql transaction wrapper, SET timeout, CREATE INDEX
+skip apps/social-service/src/migrations/272_drop_spaces_opened_at.sql ALTER TABLE spaces is not schema-only

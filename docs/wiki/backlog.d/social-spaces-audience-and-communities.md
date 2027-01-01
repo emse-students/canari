@@ -2,7 +2,7 @@
 
 target: 1.12.6
 
-_Trimmed 2026-12-31: every code item of this area is built, and the sections below keep only a blocked item,
+_Trimmed 2026-12-31: every code item of this area is built, and the sections below keep only a held item,
 readings. The built work lives on the wiki pages below._
 
 Built and removed: the institution staff-by-campus door ([institution-reach](../institution-reach.md)), the
@@ -16,12 +16,13 @@ the CanaReels send to community salons (RC-8, [section 23](../frontend/modules/r
 with the re-preparation of a take the app leaving the view stopped, built 2026-12-31), and the one CanaReels viewer for every
 post ([posts](../frontend/modules/posts.md#one-viewer-for-every-post-canareels-owner-2026-11-26-built-in-190)).
 
-### Blocked: stage two of the `openedAt` drop (held migration)
+### Stage two of the `openedAt` drop: built, held
 
-A held `ALTER TABLE spaces DROP COLUMN "openedAt"`, migration 268+ with its `canari:hold-for-owner` header (model: 264).
-Waits until the `prod-released` tag is a release that no longer maps `openedAt` (the first is the stable cut from 1.12.5 or later; read `git tag --points-at prod-released`):
-`migration-drop-column.test.mjs` reads the entity at that tag and fails any drop of a column the tagged image still maps.
-Build it the day the tag names such a release.
+Migration 272 (`apps/social-service/src/migrations/272_drop_spaces_opened_at.sql`, model 264, `canari:hold-for-owner`) drops
+`spaces."openedAt"`; stage one (unmapped) shipped in 1.12.5 and `prod-released` maps it nowhere
+([spaces-and-audiences-reform](../spaces-and-audiences-reform.md)). **Left:** its approval line in
+`infrastructure/migration-approvals.txt` (the lead adds it after review), then the production read that the column is gone
+and the spaces list still answers.
 
 ### CanaReels sent to community salons (RC-8): the salon send path and the salon rows of "Envoyer à..."
 
