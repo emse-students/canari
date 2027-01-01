@@ -45,7 +45,7 @@ pub fn device_keys(secret: &[u8; 32]) -> Result<VssKeys, VssError> {
             out.as_slice().try_into().expect("HKDF gave 32 bytes"),
         ))
     };
-    VssKeys::from_secrets(expand(b"sign-seed")?, &*expand(b"hpke-ikm")?)
+    VssKeys::from_secrets(expand(b"sign-seed")?, expand(b"xwing-seed")?)
 }
 
 // -------------------------------------------------------------------------------------------------

@@ -7,7 +7,7 @@ notes"; this page holds how it is built and every choice the specification left 
 ## What it is
 
 A dossier's referents keep notes the depositor never reads: a SECOND log per dossier, in the main log's
-format under the label `canari-vss-notes-v1`, with its own key. The core's `Dossier` carries a
+format under the label `canari-vss-notes-v2`, with its own key. The core's `Dossier` carries a
 `LogKind` (`Main`, `Notes`) instead of being copied (`mls-core/src/vss/dossier.rs`); `notes.rs` wraps it
 and hands it the main log at each call, since the notes are judged on it.
 

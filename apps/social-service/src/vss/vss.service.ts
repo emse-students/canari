@@ -15,7 +15,7 @@ import { DataSource, type EntityManager } from 'typeorm';
 import { isUniqueViolation } from '../common/pg-errors';
 import { RedisService } from '../common/redis';
 import { VssActivityService, activityRecipients } from './vss-activity';
-import { VssChain, webDeviceNotice } from './vss-chain';
+import { VssChain, webDeviceNotice, RETIRED_PREFIX, isRetiredChain } from './vss-chain';
 import { type Hex, VssRefusal, sha256 } from './vss-codec';
 import { type DossierAction, type LifeKind, VssDossier, dossierIdOf, isLife } from './vss-dossier';
 import { FORGET_PAGE, type ForgottenRef } from './vss-forget';
@@ -103,8 +103,11 @@ export class VssService {
     return this.guarded('listOpen', () =>
       this.db.query(
         `SELECT d."id", d."name", d."demonstration" FROM vss_dispositifs d
-          WHERE EXISTS (SELECT 1 FROM vss_chain_entries e WHERE e."dispositifId" = d."id")
-          ORDER BY d."name", d."id"`
+          WHERE EXISTS (SELECT 1 FROM vss_chain_entries e
+                         WHERE e."dispositifId" = d."id" AND e."seq" = 0
+                           AND substring(e."entry" from 1 for $2) <> $1)
+          ORDER BY d."name", d."id"`,
+        [RETIRED_PREFIX, RETIRED_PREFIX.length]
       )
     );
   }
@@ -143,6 +146,11 @@ export class VssService {
       const mine = [];
       for (const { id, name, rootUserId, createdBy, demonstration } of rows) {
         const entries = await this.chainEntries(m, id);
+        if (isRetiredChain(entries)) {
+          // A scheme of the classical format serves nobody: listed, it would fail the whole list.
+          this.logger.warn(`[VSS] dispositif ${id} is of the classical format - not listed`);
+          continue;
+        }
         const opened = entries.length > 0;
         const serves = opened
           ? VssChain.stored(hexOf(id), entries).devicesOf(account).length > 0

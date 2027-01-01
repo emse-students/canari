@@ -22,6 +22,7 @@ pub mod pairing;
 pub mod pcstore;
 pub mod referent;
 pub mod work;
+pub mod xwing;
 
 #[cfg(test)]
 mod life_tests;
@@ -35,6 +36,8 @@ mod notes_vectors;
 mod pairing_tests;
 #[cfg(test)]
 mod referent_tests;
+#[cfg(test)]
+mod suite_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -81,6 +84,13 @@ pub enum VssError {
     /// The server's log differs from the one this device holds at an entry both have.
     #[error("VSS log differs from the one held")]
     Diverged,
+    /// A seal or a sealing key whose algorithm id this build does not know.
+    #[error("unknown VSS sealing suite")]
+    UnknownSuite,
+    /// A log of the classical format (`-v1`), sealed without a post-quantum key: no referent of it has
+    /// an X-Wing key, so nothing may be sealed to it. The scheme is created again.
+    #[error("VSS log of the classical format: its referents hold no post-quantum key")]
+    RetiredFormat,
 }
 
 impl VssError {
@@ -99,6 +109,8 @@ impl VssError {
             Self::WouldBeVoid(reason) => reason.wire_code(),
             Self::Randomness => "randomness",
             Self::Diverged => "diverged",
+            Self::UnknownSuite => "unknown-suite",
+            Self::RetiredFormat => "retired-format",
         }
     }
 }

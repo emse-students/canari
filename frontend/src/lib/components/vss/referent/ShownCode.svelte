@@ -2,6 +2,7 @@
   import { m } from '$lib/paraglide/messages';
   import { Log } from '$lib/utils/Log';
   import { renderQrCanvas } from '$lib/utils/qrCode';
+  import { codeParts } from '$lib/vss/referent/qrParts';
 
   /**
    * A code another referent's phone scans, face to face. Drawn on this device from `text`: nothing of it
@@ -16,17 +17,28 @@
 
   let { text, title }: Props = $props();
 
-  let src = $state<string | null>(null);
+  /** How long each part of a long code stays on screen: display only, the reader waits for them all. */
+  const PART_MS = 400;
+
+  let images = $state<string[]>([]);
+  let shown = $state(0);
   let failed = $state(false);
 
   $effect(() => {
-    const wanted = text;
+    const wanted = codeParts(text);
     let current = true;
-    src = null;
+    let turning: ReturnType<typeof setInterval> | undefined;
+    images = [];
+    shown = 0;
     failed = false;
-    renderQrCanvas(wanted, { title }, 640)
-      .then((canvas) => {
-        if (current) src = canvas.toDataURL('image/png');
+    Promise.all(wanted.map((part) => renderQrCanvas(part, { title }, 640)))
+      .then((canvases) => {
+        if (!current) return;
+        images = canvases.map((canvas) => canvas.toDataURL('image/png'));
+        if (images.length > 1) {
+          Log.d('VSS', `the code is shown in ${images.length} parts`);
+          turning = setInterval(() => (shown = (shown + 1) % images.length), PART_MS);
+        }
       })
       .catch((e: unknown) => {
         Log.d('VSS', 'the code could not be drawn', e);
@@ -34,14 +46,20 @@
       });
     return () => {
       current = false;
+      clearInterval(turning);
     };
   });
 </script>
 
 {#if failed}
   <p class="text-red-err text-sm" role="alert">{m.vss_ref_code_failed()}</p>
-{:else if src}
-  <img {src} alt={title} class="mx-auto w-full max-w-xs rounded-2xl" />
+{:else if images.length > 0}
+  <img src={images[shown]} alt={title} class="mx-auto w-full max-w-xs rounded-2xl" />
+  {#if images.length > 1}
+    <p class="text-text-muted mt-2 text-center text-sm">
+      {m.vss_ref_code_in_parts({ total: images.length })}
+    </p>
+  {/if}
 {:else}
   <p class="text-text-muted py-8 text-center text-sm" role="status">{m.common_loading()}</p>
 {/if}

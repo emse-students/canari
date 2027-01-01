@@ -19,6 +19,17 @@ the card the approver scanned and is refused unless it names that very device an
 (`referent::chain_action`). The genesis signs what an administrator typed and the server serves, so its
 confirmation shows the name, the demonstration flag and the creator before it is signed.
 
+## A card is shown in parts
+
+The card holds an [X-Wing key](vss-sealing.md#sizes-and-ceilings), so its text (about 1850 characters) fits
+no symbol a phone reads off a phone. `ShownCode` draws it as several codes in turn, each
+`canari-vss-part:<i>:<n>:<hash>:<piece>` with 300 characters of the text, the density the codes already had;
+`CodeScanner` keeps the pieces and takes the text once it has all of them, in any order
+(`frontend/src/lib/vss/referent/qrParts.ts`). The 400 ms a piece stays up is display only: no decision
+waits on it. Nothing leaves the two screens, which is why the key is not fetched from the server by its
+hash (chosen 2027-01-01, reversible). The invitation is short and stays one code. A PC's card, when its
+screen is built, goes through the same component.
+
 ## The journal
 
 **It names a referent only for an entry their device signed**: an unparsed or unsigned entry

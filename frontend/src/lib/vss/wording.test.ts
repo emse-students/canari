@@ -19,6 +19,15 @@ describe('a refusal of the server, in words', () => {
     expect(told).not.toBe(m.vss_error_untrusted());
   });
 
+  it('tells a scheme of the old encryption as one to create again, from the core or the server', () => {
+    expect(failureMessage(new VssError('retired-format'))).toBe(m.vss_error_retired_format());
+    expect(failureMessage(new ApiRefusalError(400, 'retired-format', 'refused'))).toBe(
+      m.vss_error_retired_format()
+    );
+    expect(failureMessage(new VssError('unknown-suite'))).toBe(m.vss_error_update());
+    expect(spaceFailure(new VssError('retired-format'))).toBe(m.vss_error_retired_format());
+  });
+
   it('gives each refusal of a life cycle write its own words, never the generic retry', () => {
     const generic = m.vss_error_generic();
     const told = [

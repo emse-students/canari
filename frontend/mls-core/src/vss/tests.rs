@@ -29,7 +29,7 @@ pub(super) fn keys() -> VssKeys {
 
 /// Keys whose signing seed the test knows.
 pub(super) fn keys_from(seed: [u8; 32]) -> VssKeys {
-    VssKeys::from_secrets(seed.into(), &random().unwrap()).unwrap()
+    VssKeys::from_secrets(seed.into(), random().unwrap().into()).unwrap()
 }
 
 /// A signature whose R is the neutral point: it satisfies the plain equation, so a lax verifier takes
@@ -55,7 +55,7 @@ pub(super) fn nobodys_card() -> DeviceCard {
     consent[32..].copy_from_slice(Scalar::ONE.as_bytes());
     DeviceCard {
         id: EdwardsPoint::default().compress().to_bytes(),
-        hpke: keys().hpke_public(),
+        seal_key: Box::new(keys().sealing_public()),
         platform: PHONE,
         consent,
     }
@@ -102,7 +102,7 @@ pub(super) fn phone_for(account: &str, keys: &VssKeys) -> StrongAction {
 pub(super) fn reader(keys: &VssKeys) -> ReaderKey {
     ReaderKey {
         id: keys.id(),
-        hpke: keys.hpke_public(),
+        seal_key: keys.sealing_public(),
     }
 }
 
@@ -300,12 +300,13 @@ fn a_code_reads_back_however_it_is_typed() {
         assert_eq!(a.locator, b.locator);
         assert_eq!(*a.access_token, *b.access_token);
         assert_eq!(a.keys.id(), b.keys.id());
-        assert_eq!(a.keys.hpke_public(), b.keys.hpke_public());
+        assert_eq!(a.keys.sealing_public(), b.keys.sealing_public());
     }
 }
 
 /// A code printed by one release must open its dossier in every later one. The values come from an
-/// independent implementation (RFC 5869 and RFC 9180 over Node's crypto), not from this one.
+/// independent implementation (HKDF over Node's crypto, X-Wing from `@noble/post-quantum`), not from
+/// this one. The sealing key is 1216 bytes: its SHA-256 stands for it.
 #[test]
 fn the_derivation_of_a_code_is_frozen() {
     let code = FollowUpCode::parse("0123-4567-89AB-CDEF-GHJK-MNPQ-RS9");
@@ -316,7 +317,7 @@ fn the_derivation_of_a_code_is_frozen() {
             hex(&s.locator),
             hex(&s.token_hash()),
             hex(&s.keys.id()),
-            hex(&s.keys.hpke_public()),
+            hex(&sha256(&s.keys.sealing_public())),
         ]
     });
     assert_eq!(
@@ -325,7 +326,7 @@ fn the_derivation_of_a_code_is_frozen() {
             "4946b3c20af8fc48e06786c1c8710008",
             "df04e1cf13fe6aa82161c561cce2eaf64f59fa1d43ced123117f060c546969d3",
             "1e84b0db8008f09e3c4e8a1eaf86688ee63b9f716e9448c15971ac41bfc022fc",
-            "fd5cc44671ce91d3164d5195646e1ad7c7f285ed6a61b3050053744dba470a38"
+            "0804e02e19ed7b79615fd9f3d3de47c6499cdfc5d59e92511e4fb18e62409fb3"
         ]
         .map(String::from))
     );
@@ -946,14 +947,14 @@ fn nobody_rotates_in_a_key_that_did_not_accept_this_dossier() {
     let victim = code();
     let target = reader(&victim.keys);
     let rotate = |dossier: &Bytes32| {
-        let consent = rotation_bytes(&DISPOSITIF, dossier, &target.id, &target.hpke);
+        let consent = rotation_bytes(&DISPOSITIF, dossier, &target.id, &target.seal_key);
         let (_, key) = c
             .dossier
             .new_key(&w.chain, Some(&target), &Exclusions::default())
             .unwrap();
         DossierAction::RotateDepositor {
             id: target.id,
-            hpke: target.hpke,
+            seal_key: Box::new(target.seal_key),
             access: Access {
                 locator: victim.locator,
                 token_hash: victim.token_hash(),
@@ -1042,7 +1043,7 @@ fn a_false_seal_is_seen_reported_and_repaired() {
     let wrong = zeroize::Zeroizing::new(random().unwrap());
     for (id, sealed) in &mut key.seals {
         if *id == root.id() {
-            *sealed = place.seal(id, &root.hpke_public(), &wrong).unwrap();
+            *sealed = place.seal(id, &root.sealing_public(), &wrong).unwrap();
         }
     }
     let entry = c

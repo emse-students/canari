@@ -2,6 +2,7 @@ import { Logger } from '@nestjs/common';
 import {
   type Hex,
   Reader,
+  SEAL_SUITE,
   VssRefusal,
   ZERO_HASH,
   isDeadKey,
@@ -19,8 +20,10 @@ import { type Need, Shares, type Volume } from './vss-room';
  * reasons: this one keeps its names and its order). An entry numbered `s` counts from length `s + 1`.
  */
 
-const CHAIN_LABEL = Buffer.from('canari-vss-chain-v1');
-const DEVICE_LABEL = Buffer.from('canari-vss-device-v1');
+const CHAIN_LABEL = Buffer.from('canari-vss-chain-v2');
+/** The classical format, whose cards carry no post-quantum key. */
+const RETIRED_CHAIN_LABEL = Buffer.from('canari-vss-chain-v1');
+const DEVICE_LABEL = Buffer.from('canari-vss-device-v2');
 const MAX_NAME_BYTES = 200;
 
 /** The `platform` byte of a PC (`PLATFORM_WEB` in Rust): a rule, not a name. Admitted by type 12 alone. */
@@ -30,7 +33,7 @@ const logger = new Logger('VssChain');
 
 export interface DeviceCard {
   id: Hex;
-  hpke: Hex;
+  sealingKey: Hex;
   platform: number;
   consent: Buffer;
 }
@@ -62,7 +65,7 @@ export type ChainAction =
   | { kind: 'add-own-web-device'; device: DeviceCard };
 
 function readCard(r: Reader): DeviceCard {
-  return { id: r.hex(32), hpke: r.hex(32), platform: r.u8(), consent: r.take(64) };
+  return { id: r.hex(32), sealingKey: r.sealingKey(), platform: r.u8(), consent: r.take(64) };
 }
 
 function readStrong(r: Reader): StrongAction {
@@ -197,6 +200,19 @@ export interface Exclusions {
 const ended = (span: Span, length: number) =>
   span.from >= length || (span.until !== null && span.until < length);
 
+/**
+ * Whether a stored chain is of the classical format: its scheme is dead (no referent holds a post-quantum
+ * key), so what reads it for another purpose than serving it must not replay it. Only a demonstration can
+ * be one: no app release ever pinned a real scheme before the format changed.
+ */
+export function isRetiredChain(entries: Buffer[]): boolean {
+  const first = entries[0];
+  return !!first && first.subarray(0, RETIRED_PREFIX.length).equals(RETIRED_PREFIX);
+}
+
+/** `lp(label)` of the classical format, as its first entry starts. */
+export const RETIRED_PREFIX = lp(RETIRED_CHAIN_LABEL);
+
 /** A replayed referent chain. */
 export class VssChain {
   private readonly hashes: Hex[] = [];
@@ -233,7 +249,9 @@ export class VssChain {
   push(entry: Buffer, signatureChecked = false): ChainPush {
     const { body, signature } = splitEntry(entry);
     const r = new Reader(body);
-    if (!r.lp().equals(CHAIN_LABEL)) throw new VssRefusal('update-required');
+    const label = r.lp();
+    if (label.equals(RETIRED_CHAIN_LABEL)) throw new VssRefusal('retired-format');
+    if (!label.equals(CHAIN_LABEL)) throw new VssRefusal('update-required');
     const follows = [
       r.hex(16) === this.dispositif,
       r.u32() === this.length,
@@ -401,13 +419,15 @@ export class VssChain {
       lp(DEVICE_LABEL),
       Buffer.from(this.dispositif, 'hex'),
       lp(account),
-      Buffer.from(card.id + card.hpke, 'hex'),
+      Buffer.from(card.id, 'hex'),
+      Buffer.from([SEAL_SUITE]),
+      Buffer.from(card.sealingKey, 'hex'),
       Buffer.from([card.platform]),
     ]);
     if (
       (card.platform === PLATFORM_WEB) !== web ||
       this.byId.has(card.id) ||
-      isDeadKey(card.hpke) ||
+      isDeadKey(card.sealingKey) ||
       !verifies(card.id, message, card.consent)
     ) {
       throw voided('Device');

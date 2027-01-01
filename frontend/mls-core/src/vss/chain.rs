@@ -10,12 +10,16 @@
 use std::collections::{BTreeSet, HashMap};
 
 use super::codec::{Bytes32, Reader, is_canonical_account, labelled, put_lp, put_u32, sha256};
-use super::keys::{VssKeys, is_dead, verifies};
+use super::keys::{
+    SEALING_KEY_BYTES, SealingKey, VssKeys, is_dead, put_sealing_key, read_sealing_key, verifies,
+};
 use super::{Verdict, VoidReason, VssError};
 
 /// The version of the format AND of the rules.
-pub const CHAIN_LABEL: &[u8] = b"canari-vss-chain-v1";
-const DEVICE_LABEL: &[u8] = b"canari-vss-device-v1";
+pub const CHAIN_LABEL: &[u8] = b"canari-vss-chain-v2";
+/// The classical format, whose cards carry no post-quantum key: read as [`VssError::RetiredFormat`].
+const RETIRED_CHAIN_LABEL: &[u8] = b"canari-vss-chain-v1";
+const DEVICE_LABEL: &[u8] = b"canari-vss-device-v2";
 const SIGNATURE_BYTES: usize = 64;
 
 /// The `platform` byte of a device card: where its keys were made. A key claimed outside a phone app is
@@ -51,8 +55,8 @@ pub struct Pin {
 pub struct DeviceCard {
     /// Its Ed25519 public key.
     pub id: Bytes32,
-    /// Its X25519 public key.
-    pub hpke: Bytes32,
+    /// Its X-Wing public key.
+    pub seal_key: Box<SealingKey>,
     /// Where it runs, so a key claimed outside a phone app is visible to all.
     pub platform: u8,
     pub(super) consent: [u8; SIGNATURE_BYTES],
@@ -63,25 +67,25 @@ impl DeviceCard {
         dispositif: &DispositifId,
         account: &str,
         id: &Bytes32,
-        hpke: &Bytes32,
+        seal_key: &SealingKey,
         platform: u8,
     ) -> Vec<u8> {
         let mut out = labelled(DEVICE_LABEL);
         out.extend_from_slice(dispositif);
         put_lp(&mut out, account.as_bytes());
         out.extend_from_slice(id);
-        out.extend_from_slice(hpke);
+        put_sealing_key(&mut out, seal_key);
         out.push(platform);
         out
     }
 
     /// The card a new device shows: its keys, and its consent to join `account` in `dispositif`.
     pub fn new(dispositif: &DispositifId, account: &str, keys: &VssKeys, platform: u8) -> Self {
-        let (id, hpke) = (keys.id(), keys.hpke_public());
-        let message = Self::consent_bytes(dispositif, account, &id, &hpke, platform);
+        let (id, seal_key) = (keys.id(), Box::new(keys.sealing_public()));
+        let message = Self::consent_bytes(dispositif, account, &id, &seal_key, platform);
         Self {
             id,
-            hpke,
+            seal_key,
             platform,
             consent: keys.sign(&message),
         }
@@ -89,15 +93,16 @@ impl DeviceCard {
 
     /// Whether the device itself accepted to act for `account` in this dispositif.
     pub fn consents(&self, dispositif: &DispositifId, account: &str) -> bool {
-        let message = Self::consent_bytes(dispositif, account, &self.id, &self.hpke, self.platform);
+        let message =
+            Self::consent_bytes(dispositif, account, &self.id, &self.seal_key, self.platform);
         verifies(&self.id, &message, &self.consent)
     }
 
     /// Serialises the card, as entries and the face-to-face exchange carry it.
     pub fn to_bytes(&self) -> Vec<u8> {
-        let mut out = Vec::with_capacity(129);
+        let mut out = Vec::with_capacity(32 + SEALING_KEY_BYTES + 1 + SIGNATURE_BYTES);
         out.extend_from_slice(&self.id);
-        out.extend_from_slice(&self.hpke);
+        put_sealing_key(&mut out, &self.seal_key);
         out.push(self.platform);
         out.extend_from_slice(&self.consent);
         out
@@ -106,7 +111,7 @@ impl DeviceCard {
     fn read(r: &mut Reader) -> Result<Self, VssError> {
         Ok(Self {
             id: r.array()?,
-            hpke: r.array()?,
+            seal_key: Box::new(read_sealing_key(r)?),
             platform: r.u8()?,
             consent: r.array()?,
         })
@@ -375,7 +380,7 @@ struct Proposal {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct ReaderKey {
     pub id: Bytes32,
-    pub hpke: Bytes32,
+    pub seal_key: SealingKey,
 }
 
 /// A referent in post.
@@ -493,8 +498,15 @@ impl Chain {
         }
         let (body, signature) = entry.split_at(entry.len() - SIGNATURE_BYTES);
         let mut r = Reader::new(body);
-        if r.lp()? != CHAIN_LABEL {
-            return Err(VssError::UpdateRequired);
+        match r.lp()? {
+            label if label == CHAIN_LABEL => {}
+            label if label == RETIRED_CHAIN_LABEL => {
+                log::warn!(
+                    "[VSS] a chain of the classical format: no referent has a post-quantum key"
+                );
+                return Err(VssError::RetiredFormat);
+            }
+            _ => return Err(VssError::UpdateRequired),
         }
         let follows = r.array::<16>()? == self.dispositif
             && r.u32()? == self.length()
@@ -524,7 +536,7 @@ impl Chain {
         let mut account = None;
         let mut recorded = None;
         let verdict = match parsed {
-            Err(VssError::UpdateRequired) => return Err(VssError::UpdateRequired),
+            Err(e @ (VssError::UpdateRequired | VssError::UnknownSuite)) => return Err(e),
             Err(_) => Verdict::Void(VoidReason::Payload),
             Ok(_) if !verifies(&frame.author, frame.body, frame.signature) => {
                 Verdict::Void(VoidReason::Signature)
@@ -760,7 +772,7 @@ impl Chain {
     ) -> Result<(), VoidReason> {
         if (device.platform == PLATFORM_WEB) != web
             || self.by_id.contains_key(&device.id)
-            || is_dead(&device.hpke)
+            || is_dead(&device.seal_key)
             || !device.consents(&self.dispositif, account)
         {
             return Err(VoidReason::Device);
@@ -879,7 +891,7 @@ impl Chain {
             .filter(|i| !self.blocked(*i, length, excluded, &mut known))
             .map(|i| ReaderKey {
                 id: self.devices[i].card.id,
-                hpke: self.devices[i].card.hpke,
+                seal_key: *self.devices[i].card.seal_key,
             })
             .collect();
         out.sort_unstable();

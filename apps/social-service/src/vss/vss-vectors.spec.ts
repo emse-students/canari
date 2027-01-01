@@ -68,7 +68,7 @@ describe('the vectors shared with mls-core', () => {
       );
     }
     expect(judged).toEqual(told);
-    expect(judged.filter((v) => v === 'void:Device')).toHaveLength(16);
+    expect(judged.filter((v) => v === 'void:Device')).toHaveLength(17);
   });
 
   it('owes a dossier to the same devices, at every point and for every exclusion', () => {

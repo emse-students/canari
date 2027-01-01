@@ -6,13 +6,12 @@ use ed25519_dalek::{Signer, SigningKey};
 use openmls_rust_crypto::RustCrypto;
 use openmls_traits::crypto::OpenMlsCrypto;
 use openmls_traits::random::OpenMlsRand;
-use openmls_traits::types::{
-    HashType, HpkeAeadType, HpkeCiphertext, HpkeConfig, HpkeKdfType, HpkeKemType,
-};
+use openmls_traits::types::HashType;
 use zeroize::Zeroizing;
 
 use super::VssError;
 use super::codec::{Bytes32, Reader, labelled, put_lp, put_u32, sha256};
+use super::xwing;
 use crate::graine_signature::verify_graine_signature;
 
 /// A secret of 32 bytes, wiped on drop.
@@ -22,18 +21,20 @@ pub type Signature = [u8; 64];
 /// XChaCha20-Poly1305's nonce: long enough to be drawn at random without a counter.
 pub const NONCE_BYTES: usize = 24;
 
-const HPKE: HpkeConfig = HpkeConfig(
-    HpkeKemType::DhKem25519,
-    HpkeKdfType::HkdfSha256,
-    HpkeAeadType::AesGcm128,
-);
-const HPKE_INFO: &[u8] = b"canari vss seal v1";
-const KEM_OUTPUT_BYTES: usize = 32;
-/// A key sealed to one reader: the KEM output, the 32-byte key and its tag. No other size parses, so no
-/// entry but a text can be made large.
-pub const SEAL_BYTES: usize = KEM_OUTPUT_BYTES + 32 + 16;
+/// The ONE suite this build seals with and opens: X-Wing ([`xwing::DRAFT`]), HKDF-SHA-256 and
+/// XChaCha20-Poly1305. It leads every seal and every carried sealing key; any other id is refused with
+/// [`VssError::UnknownSuite`], never opened another way. The classical suite (HPKE over X25519) had no
+/// id, only existed under the `-v1` labels, and was removed: nothing real was ever sealed with it.
+pub const SEAL_SUITE: u8 = 1;
+/// A sealing public key: the X-Wing encapsulation key.
+pub type SealingKey = xwing::EncapsulationKey;
+/// A carried sealing key: the suite id, then the key.
+pub const SEALING_KEY_BYTES: usize = 1 + xwing::PUBLIC_BYTES;
+/// A key sealed to one reader: the suite id, the KEM ciphertext, the 32-byte key and its tag. No other
+/// size parses, so no entry but a text can be made large.
+pub const SEAL_BYTES: usize = 1 + xwing::CIPHERTEXT_BYTES + 32 + 16;
 pub type Seal = [u8; SEAL_BYTES];
-const SEAL_LABEL: &[u8] = b"canari-vss-seal-v1";
+const SEAL_LABEL: &[u8] = b"canari-vss-seal-v2";
 const KEY_LABEL: &[u8] = b"canari-vss-key-v1";
 
 /// Random bytes from the platform.
@@ -57,12 +58,44 @@ pub(super) const DEAD_POINTS: [&str; 7] = [
     "eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
 ];
 
-/// Whether nothing can be sealed to this public key.
-pub fn is_dead(hpke: &Bytes32) -> bool {
-    let mut point = *hpke;
+/// Whether nothing may be sealed to this public key: its ML-KEM half fails FIPS 203's check (every
+/// encapsulation would refuse it, and stop every report), or its X25519 half is a point of small order
+/// (the seal would rest on ML-KEM alone: a downgrade of the hybrid). The server mirrors both
+/// (`vss-codec.ts`, `isDeadKey`).
+pub fn is_dead(key: &SealingKey) -> bool {
+    let mut point = xwing::x25519_half(key);
     point[31] &= 0x7f;
     let text: String = point.iter().map(|b| format!("{b:02x}")).collect();
-    DEAD_POINTS.contains(&text.as_str())
+    DEAD_POINTS.contains(&text.as_str()) || !xwing::is_valid_mlkem_half(key)
+}
+
+/// Appends a sealing key with its suite id.
+pub fn put_sealing_key(out: &mut Vec<u8>, key: &SealingKey) {
+    out.push(SEAL_SUITE);
+    out.extend_from_slice(key);
+}
+
+/// Reads [`put_sealing_key`]; an id this build does not know stops the reading.
+pub fn read_sealing_key(r: &mut Reader) -> Result<SealingKey, VssError> {
+    let suite = r.u8()?;
+    if suite != SEAL_SUITE {
+        log::warn!("[VSS] a sealing key of suite {suite} is not one this build knows");
+        return Err(VssError::UnknownSuite);
+    }
+    r.array()
+}
+
+/// Reads a seal, refusing a suite id this build does not know.
+pub fn read_seal(r: &mut Reader) -> Result<Seal, VssError> {
+    let seal: Seal = r.array()?;
+    if seal[0] != SEAL_SUITE {
+        log::warn!(
+            "[VSS] a seal of suite {} is not one this build knows",
+            seal[0]
+        );
+        return Err(VssError::UnknownSuite);
+    }
+    Ok(seal)
 }
 
 /// A signing pair and a sealing pair: a referent's device, or a depositor for one dossier. The
@@ -70,35 +103,31 @@ pub fn is_dead(hpke: &Bytes32) -> bool {
 pub struct VssKeys {
     sign_seed: Secret32,
     sign_public: Bytes32,
-    hpke_secret: Zeroizing<Vec<u8>>,
-    hpke_public: Bytes32,
+    /// The X-Wing decapsulation key, a 32-byte seed.
+    seal_seed: Secret32,
+    seal_public: Box<SealingKey>,
 }
 
 impl VssKeys {
     /// Mints the keys of a referent's device.
     pub fn generate() -> Result<Self, VssError> {
         let seed = Zeroizing::new(random()?);
-        let ikm = Zeroizing::new(random::<32>()?);
-        Self::from_secrets(seed, &ikm)
+        let seal_seed = Zeroizing::new(random::<32>()?);
+        Self::from_secrets(seed, seal_seed)
     }
 
     /// Rebuilds the pairs from their two secrets: the stored form of a device's keys, and the output
     /// of a follow-up code.
-    pub fn from_secrets(sign_seed: Secret32, hpke_ikm: &[u8; 32]) -> Result<Self, VssError> {
+    pub fn from_secrets(sign_seed: Secret32, seal_seed: Secret32) -> Result<Self, VssError> {
         let sign_public = SigningKey::from_bytes(&sign_seed)
             .verifying_key()
             .to_bytes();
-        let pair = RustCrypto::default()
-            .derive_hpke_keypair(HPKE, hpke_ikm)
-            .map_err(|e| {
-                log::error!("[VSS] sealing key derivation failed: {e:?}");
-                VssError::Malformed
-            })?;
+        let seal_public = Box::new(xwing::public_key(&seal_seed));
         Ok(Self {
             sign_seed,
             sign_public,
-            hpke_secret: Zeroizing::new(pair.private.to_vec()),
-            hpke_public: pair.public.try_into().map_err(|_| VssError::Malformed)?,
+            seal_seed,
+            seal_public,
         })
     }
 
@@ -108,8 +137,8 @@ impl VssKeys {
     }
 
     /// The key others seal to.
-    pub fn hpke_public(&self) -> Bytes32 {
-        self.hpke_public
+    pub fn sealing_public(&self) -> SealingKey {
+        *self.seal_public
     }
 
     /// Signs bytes the caller has labelled.
@@ -263,7 +292,7 @@ impl FollowUpCode {
         Ok(DepositorSecrets {
             locator: locator.as_slice().try_into().expect("HKDF gave 16 bytes"),
             access_token: secret(b"access-token")?,
-            keys: VssKeys::from_secrets(secret(b"sign-seed")?, &*secret(b"hpke-ikm")?)?,
+            keys: VssKeys::from_secrets(secret(b"sign-seed")?, secret(b"xwing-seed")?)?,
         })
     }
 }
@@ -302,53 +331,87 @@ impl KeyPlace<'_> {
         out
     }
 
-    /// Seals the key to one reader.
+    /// The one-time key of a seal: HKDF of the X-Wing shared secret, bound to the place and reader.
+    fn seal_key(shared: &[u8; 32], aad: &[u8]) -> Result<Secret32, VssError> {
+        let crypto = RustCrypto::default();
+        let fail = |e| {
+            log::error!("[VSS] seal key derivation failed: {e:?}");
+            VssError::Malformed
+        };
+        let prk = crypto
+            .hkdf_extract(HashType::Sha2_256, SEAL_LABEL, shared)
+            .map_err(fail)?;
+        let out = crypto
+            .hkdf_expand(HashType::Sha2_256, prk.as_slice(), aad, 32)
+            .map_err(fail)?;
+        Ok(Zeroizing::new(
+            out.as_slice().try_into().expect("HKDF gave 32 bytes"),
+        ))
+    }
+
+    /// Seals the key to one reader: `SEAL_SUITE || X-Wing ciphertext || AEAD(key)`. The AEAD key is
+    /// fresh with every encapsulation, so its nonce is zero.
     pub fn seal(
         &self,
         reader: &Bytes32,
-        reader_hpke: &Bytes32,
+        reader_key: &SealingKey,
         key: &Secret32,
     ) -> Result<Seal, VssError> {
-        let sealed = RustCrypto::default()
-            .hpke_seal(
-                HPKE,
-                reader_hpke,
-                HPKE_INFO,
-                &self.seal_aad(reader),
-                key.as_slice(),
+        let eseed = Zeroizing::new(random::<{ xwing::ESEED_BYTES }>()?);
+        let (kem, shared) = xwing::encapsulate_derand(reader_key, &eseed).ok_or_else(|| {
+            log::warn!("[VSS] X-Wing refused a reader's key");
+            VssError::Malformed
+        })?;
+        let aad = self.seal_aad(reader);
+        let wrap = Self::seal_key(&shared, &aad)?;
+        let sealed = XChaCha20Poly1305::new(&Key::from(*wrap))
+            .encrypt(
+                &XNonce::from([0; NONCE_BYTES]),
+                Payload {
+                    msg: key.as_slice(),
+                    aad: &aad,
+                },
             )
-            .map_err(|e| {
-                log::warn!("[VSS] HPKE refused a reader's key: {e:?}");
-                VssError::Malformed
-            })?;
-        let mut out = sealed.kem_output.as_slice().to_vec();
-        out.extend_from_slice(sealed.ciphertext.as_slice());
+            .map_err(|_| VssError::Malformed)?;
+        let mut out = Vec::with_capacity(SEAL_BYTES);
+        out.push(SEAL_SUITE);
+        out.extend_from_slice(&kem);
+        out.extend_from_slice(&sealed);
         out.try_into().map_err(|_| VssError::Malformed)
     }
 
-    /// Opens a seal with the reader's keys, and refuses a key its commitment does not name.
+    /// Opens a seal with the reader's keys, and refuses a suite it does not know or a key its
+    /// commitment does not name.
     pub fn open(
         &self,
         reader: &VssKeys,
         commitment: &Bytes32,
         sealed: &Seal,
     ) -> Result<Secret32, VssError> {
-        let (kem, ciphertext) = sealed.split_at(KEM_OUTPUT_BYTES);
-        let input = HpkeCiphertext {
-            kem_output: kem.to_vec().into(),
-            ciphertext: ciphertext.to_vec().into(),
-        };
+        if sealed[0] != SEAL_SUITE {
+            log::warn!(
+                "[VSS] a seal of suite {} is not one this build opens",
+                sealed[0]
+            );
+            return Err(VssError::UnknownSuite);
+        }
+        let (kem, ciphertext) = sealed[1..].split_at(xwing::CIPHERTEXT_BYTES);
+        let mut ct = [0; xwing::CIPHERTEXT_BYTES];
+        ct.copy_from_slice(kem);
+        let shared = xwing::decapsulate(&ct, &reader.seal_seed);
+        let aad = self.seal_aad(&reader.id());
+        let wrap = Self::seal_key(&shared, &aad)?;
         let plain = Zeroizing::new(
-            RustCrypto::default()
-                .hpke_open(
-                    HPKE,
-                    &input,
-                    &reader.hpke_secret,
-                    HPKE_INFO,
-                    &self.seal_aad(&reader.id()),
+            XChaCha20Poly1305::new(&Key::from(*wrap))
+                .decrypt(
+                    &XNonce::from([0; NONCE_BYTES]),
+                    Payload {
+                        msg: ciphertext,
+                        aad: &aad,
+                    },
                 )
-                .map_err(|e| {
-                    log::warn!("[VSS] a seal did not open: {e:?}");
+                .map_err(|_| {
+                    log::warn!("[VSS] a seal did not open");
                     VssError::SealFault
                 })?,
         );
