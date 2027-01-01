@@ -1,0 +1,236 @@
+/**
+ * THE ARCHIVE REPLAY'S BARRIER, SCOPED TO ONE GROUP (`waitForGroupReplayBarrier`).
+ *
+ * The whole-mailbox barrier made every walk that had a row wait for the drain of every OTHER
+ * conversation's frames. This one waits only for what can change the group it is taken for - and
+ * each case below removes one of the guarantees the whole-mailbox barrier gave, which the group
+ * scope must still give (deep review of the scoping, 2026-12-31): the group's own open sessions
+ * (`decryptPage` bypasses the scheduler), a listing of the mailbox on THIS link, and the two
+ * refusals that keep it from hanging. The list of what can change a group is
+ * docs/wiki/frontend/restore-replay-group-barrier.md.
+ */
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { BaseMlsService } from '$lib/services/BaseMlsService';
+import type { MlsServiceEnvironment } from '$lib/mls-client/mlsServiceEnvironment';
+import { pageServiceEnvironment } from '$lib/mls-client/pageServiceEnvironment';
+import { flushMacrotask } from '../../test/flush';
+
+const tab = vi.hoisted(() => ({ leadership: 'undecided' as 'undecided' | 'leader' | 'follower' }));
+vi.mock('$lib/mls-client/tabLeader', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$lib/mls-client/tabLeader')>()),
+  getTabLeadership: () => tab.leadership,
+}));
+
+abstract class Harness extends BaseMlsService {}
+
+const makeService = (): BaseMlsService =>
+  new (Harness as unknown as new (
+    platform: 'web' | 'tauri',
+    environment: MlsServiceEnvironment
+  ) => BaseMlsService)('web', pageServiceEnvironment);
+
+const poke = (svc: BaseMlsService, patch: Record<string, unknown>): void => {
+  Object.assign(svc, patch);
+};
+
+/** Macrotask turns, so a barrier that would resolve on its own (a pull is many awaits) has done so. */
+const turns = async (): Promise<void> => {
+  for (let i = 0; i < 5; i++) await flushMacrotask();
+};
+
+const GROUP = 'g-x';
+
+describe('waitForGroupReplayBarrier', () => {
+  let svc: BaseMlsService;
+  let pullPendingMessagesJson: ReturnType<typeof vi.fn>;
+  /** Frames the server holds for the group: a pull moves them into the scheduler's bucket. */
+  let queued: number;
+  /** Whether the server holds a frame for the group that the NEXT pull will list. */
+  let serverHoldsFrame: boolean;
+  let drainedWaiters: Array<() => void>;
+  const waitUntilIdle = vi.fn();
+  const waitUntilGroupIdle = vi.fn();
+
+  const catchUp = () =>
+    svc as unknown as {
+      beginCatchUp(groupId: string): void;
+      endCatchUp(groupId: string): void;
+      noteSocketOpened(): void;
+    };
+
+  /** The test applies the queued frame, as the drain would. */
+  const drain = (): void => {
+    queued = 0;
+    for (const wake of drainedWaiters.splice(0)) wake();
+  };
+
+  beforeEach(() => {
+    tab.leadership = 'undecided';
+    vi.spyOn(console, 'debug').mockImplementation(() => undefined);
+    vi.spyOn(console, 'info').mockImplementation(() => undefined);
+    queued = 0;
+    serverHoldsFrame = false;
+    drainedWaiters = [];
+    svc = makeService();
+    pullPendingMessagesJson = vi.fn().mockImplementation(async () => {
+      if (serverHoldsFrame) queued += 1;
+      serverHoldsFrame = false;
+    });
+    // THE WHOLE MAILBOX IS NEVER IDLE in these cases (another conversation's frames are queued for
+    // ever): a barrier that waited for it would hang, which is the point of the scope.
+    waitUntilIdle.mockReset().mockReturnValue(new Promise<void>(() => undefined));
+    waitUntilGroupIdle.mockReset().mockImplementation(
+      () =>
+        new Promise<void>((resolve) => {
+          if (queued === 0) resolve();
+          else drainedWaiters.push(resolve);
+        })
+    );
+    poke(svc, {
+      userId: 'user-a',
+      messageCallback: vi.fn().mockResolvedValue(true),
+      isWsOpen: () => true,
+      messageScheduler: {
+        waitUntilIdle,
+        waitUntilGroupIdle,
+        hasQueuedFrom: () => false,
+        draining: false,
+      },
+      delivery: { ackMessages: vi.fn().mockResolvedValue(undefined), pullPendingMessagesJson },
+    });
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('does not wait for the drain of the OTHER conversations, which the whole-mailbox barrier does', async () => {
+    let settled = false;
+    void svc.waitForGroupReplayBarrier('archive replay', GROUP, null).then(() => (settled = true));
+    await turns();
+
+    expect(settled).toBe(true);
+    // It settled although the whole mailbox never goes idle here (the pull's own tail waits on it in
+    // the background), and the wait asked for is the group's, with the Welcomes arm (a Welcome's
+    // effective group is known only once it is applied).
+    expect(waitUntilGroupIdle).toHaveBeenCalledWith(GROUP, true);
+  });
+
+  it('waits for an open catch-up session on THAT group, and only for that one', async () => {
+    catchUp().beginCatchUp(GROUP);
+    let settled = false;
+    const barrier = svc
+      .waitForGroupReplayBarrier('archive replay', GROUP, null)
+      .then(() => (settled = true));
+    await turns();
+    // The scheduler is idle and the pull is done: only the session is in the way, and `decryptPage`
+    // is invisible to the scheduler (2026-09-08, SecretReuseError generations 43 and 44).
+    expect(settled).toBe(false);
+    expect(waitUntilGroupIdle).not.toHaveBeenCalled();
+
+    catchUp().endCatchUp(GROUP);
+    await barrier;
+    expect(settled).toBe(true);
+  });
+
+  it('is not held by a session on ANOTHER group, which spends another ratchet', async () => {
+    catchUp().beginCatchUp('g-other');
+    await expect(svc.waitForGroupReplayBarrier('archive replay', GROUP, null)).resolves.toBe(
+      undefined
+    );
+    catchUp().endCatchUp('g-other');
+  });
+
+  it('needs EVERY session on the group to close - sessions on one group nest', async () => {
+    catchUp().beginCatchUp(GROUP);
+    catchUp().beginCatchUp(GROUP);
+    let settled = false;
+    const barrier = svc
+      .waitForGroupReplayBarrier('archive replay', GROUP, null)
+      .then(() => (settled = true));
+    catchUp().endCatchUp(GROUP);
+    await turns();
+    expect(settled).toBe(false);
+    catchUp().endCatchUp(GROUP);
+    await barrier;
+    expect(settled).toBe(true);
+  });
+
+  it('lists the mailbox again on a reopened socket with nothing in flight, and waits for the frame it lists', async () => {
+    // First barrier: lists, as any barrier on a fresh link does.
+    await svc.waitForGroupReplayBarrier('archive replay', GROUP, null);
+    expect(pullPendingMessagesJson).toHaveBeenCalledTimes(1);
+    // A barrier on a link already listed pulls nothing more.
+    await svc.waitForGroupReplayBarrier('archive replay', GROUP, null);
+    expect(pullPendingMessagesJson).toHaveBeenCalledTimes(1);
+
+    // THE SOCKET REOPENS: frames queued while it was down are listed only by the pull of this link,
+    // and the scheduler is empty, idle and pullless - a bucket wait alone resolves here.
+    catchUp().noteSocketOpened();
+    serverHoldsFrame = true;
+    let settled = false;
+    const barrier = svc
+      .waitForGroupReplayBarrier('archive replay', GROUP, null)
+      .then(() => (settled = true));
+    await turns();
+
+    expect(pullPendingMessagesJson).toHaveBeenCalledTimes(2);
+    // The frame the server held for the group is in the bucket now, and the replay waits for it.
+    expect(settled).toBe(false);
+    drain();
+    await barrier;
+    expect(settled).toBe(true);
+  });
+
+  it('pulls nothing on a follower tab, which has no mailbox of its own', async () => {
+    tab.leadership = 'follower';
+    poke(svc, { isWsOpen: () => false });
+
+    await svc.waitForGroupReplayBarrier('archive replay', GROUP, null);
+
+    expect(pullPendingMessagesJson).not.toHaveBeenCalled();
+    expect(waitUntilGroupIdle).toHaveBeenCalledWith(GROUP, true);
+  });
+
+  it('refuses, loudly, with no inbound pipeline registered - nothing could drain what it pulls', async () => {
+    poke(svc, { messageCallback: undefined });
+    const complaint = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+
+    await expect(svc.waitForGroupReplayBarrier('archive replay', GROUP, null)).resolves.toBe(
+      undefined
+    );
+
+    // The refusal comes BEFORE the pull: it is the pull that fills a queue nothing can empty.
+    expect(pullPendingMessagesJson).not.toHaveBeenCalled();
+    expect(waitUntilGroupIdle).not.toHaveBeenCalled();
+    expect(complaint).toHaveBeenCalledOnce();
+    expect(String(complaint.mock.calls[0]?.[0])).toContain('archive replay');
+  });
+
+  it('refuses, loudly, from inside a session on the same group instead of never resolving', async () => {
+    catchUp().beginCatchUp(GROUP);
+    const complaint = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+
+    await expect(svc.waitForGroupReplayBarrier('a nested caller', GROUP, GROUP)).resolves.toBe(
+      undefined
+    );
+
+    expect(pullPendingMessagesJson).not.toHaveBeenCalled();
+    expect(complaint).toHaveBeenCalledOnce();
+    expect(String(complaint.mock.calls[0]?.[0])).toContain('a nested caller');
+    catchUp().endCatchUp(GROUP);
+  });
+
+  it('takes the WHOLE-mailbox barrier for a key group, whose frames change other conversations', async () => {
+    poke(svc, { isDistributionGroup: (id: string) => id === 'k-1' });
+    const whole = vi.fn().mockResolvedValue(undefined);
+    poke(svc, { waitForMessageQueueIdle: whole });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+
+    await svc.waitForGroupReplayBarrier('archive replay', 'k-1', null);
+
+    expect(whole).toHaveBeenCalledWith('archive replay', null);
+    expect(waitUntilGroupIdle).not.toHaveBeenCalled();
+    expect(warn).toHaveBeenCalledOnce();
+  });
+});

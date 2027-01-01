@@ -25,6 +25,7 @@ const QUIET = [
   'generateKeyPackage',
   'reconcilePublishedKeyPackages',
   'waitForMessageQueueIdle',
+  'waitForGroupReplayBarrier',
   'acknowledgeEndedGroups',
   'sendHistoryRequest',
   'persistCheckpoint',

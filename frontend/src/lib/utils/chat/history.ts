@@ -1419,6 +1419,13 @@ export async function replayConversationHistory(params: {
      * WHOLE mailbox first made every one of 189 conversations pay it (and, at boot, the drain of every
      * other conversation's frames) to learn there was nothing new. Taken lazily, on the first page
      * that carries a row, still BEFORE the session opens and after the head is pinned.
+     *
+     * SCOPED TO THIS GROUP since 2026-12-31 (`waitForGroupReplayBarrier`): the walk decrypts under
+     * this group's ratchet alone, so the frames of the other conversations are not its business.
+     * What it still waits for is everything that CAN change this group - its own sessions, its own
+     * and the untagged bucket, every Welcome, a listing of the mailbox on this link - and it keeps
+     * the whole-mailbox barrier's refusals (no inbound pipeline). The list is
+     * docs/wiki/frontend/restore-replay-group-barrier.md.
      */
     let queueBarrierTaken = false;
     const takeQueueBarrier = async (): Promise<void> => {
@@ -1426,7 +1433,7 @@ export async function replayConversationHistory(params: {
       queueBarrierTaken = true;
       await timedWalk('queue', () =>
         mlsService
-          .waitForMessageQueueIdle('archive replay', null)
+          .waitForGroupReplayBarrier('archive replay', id, null)
           .catch(swallowed('HISTORY', 'waiting for the delivery queue before the archive replay'))
       );
     };

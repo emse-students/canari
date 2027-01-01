@@ -157,6 +157,7 @@ export const MLS_HOST_MEMBERS: MlsHostMemberKinds = {
   fetchPendingMessages: 'async',
   waitForMessageQueueIdle: 'async',
   waitForGroupQueueIdle: 'async',
+  waitForGroupReplayBarrier: 'async',
   isGroupDrained: 'sync',
   groupDrainedNow: 'sync',
   mailboxListing: 'sync',

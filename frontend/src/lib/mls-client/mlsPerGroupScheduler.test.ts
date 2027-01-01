@@ -624,6 +624,47 @@ describe('MlsPerGroupScheduler', () => {
       await expect(scheduler.waitUntilGroupIdle('group-a')).resolves.toBeUndefined();
     });
 
+    /**
+     * THE REPLAY'S BARRIER (`welcomesToo`): a Welcome is tagged with its envelope's group, but the
+     * group it installs is read out of it, so a barrier scoped to group X cannot tell whether a
+     * Welcome waiting under group Y replaces X. It waits for every Welcome, and only for Welcomes.
+     */
+    it('with welcomesToo, waits for a Welcome queued under ANOTHER group, and for no other frame', async () => {
+      const scheduler = new MlsPerGroupScheduler('web');
+      scheduler.enqueue(msg('group-y', 'w', { isWelcome: true }));
+      scheduler.enqueue(msg('group-y', 'y1'));
+
+      expect(scheduler.isGroupIdle('group-x')).toBe(true);
+      expect(scheduler.isGroupIdle('group-x', true)).toBe(false);
+
+      let scoped = false;
+      let replay = false;
+      void scheduler.waitUntilGroupIdle('group-x').then(() => (scoped = true));
+      const waiting = scheduler.waitUntilGroupIdle('group-x', true).then(() => (replay = true));
+      await flushMacrotask();
+      // The plain wait (no Welcome arm) is not held; the replay's is.
+      expect(scoped).toBe(true);
+      expect(replay).toBe(false);
+
+      await scheduler.drain(async () => {});
+      await waiting;
+      expect(replay).toBe(true);
+    });
+
+    it('with welcomesToo, does not resolve while the Welcome being applied is in flight', async () => {
+      const scheduler = new MlsPerGroupScheduler('web');
+      scheduler.enqueue(msg('group-y', 'w', { isWelcome: true }));
+
+      let sawIdleInside: boolean | null = null;
+      await scheduler.drain(async () => {
+        // Out of its bucket and not yet applied: the window a bucket-only check would miss.
+        sawIdleInside = scheduler.isGroupIdle('group-x', true);
+      });
+
+      expect(sawIdleInside).toBe(false);
+      expect(scheduler.isGroupIdle('group-x', true)).toBe(true);
+    });
+
     it('does not strand a group whose frame THREW - the key is cleared either way', async () => {
       const scheduler = new MlsPerGroupScheduler('web');
       scheduler.enqueue(msg('group-a', 'a1'));

@@ -1,0 +1,53 @@
+# The restore replay's barrier is scoped to its group (2026-12-31)
+
+The archive replay of a conversation (`replayConversationHistory`, `utils/chat/history.ts`) decrypts the
+rows of ONE MLS group under that group's receive ratchet. It used to wait, before the first page that
+carries a row, for the whole mailbox (`waitForMessageQueueIdle`): every other conversation's frames
+applied first. On a 189-conversation account that is the `queue` column of `[RESTORE] replay breakdown`
+([cold-start](cold-start.md#one-owner-asks-for-every-person-the-list-names-and-the-replay-says-where-its-time-goes-2026-12-16)).
+It takes `waitForGroupReplayBarrier(caller, groupId, catchUpGroupId)` now (`BaseMlsService.ts`), which is
+the whole-mailbox barrier minus the other groups' frames and NOTHING else taken away.
+
+## What it waits for, in order
+
+1. **The group's own open catch-up sessions, and only those.** `decryptPage` dispatches straight at the
+   engine, past the scheduler, so an empty bucket says nothing about a session on the same group (the
+   2026-09-08 `SecretReuseError`, generations 43 and 44). A session on another group spends another ratchet.
+2. **A listing of the mailbox on THIS link**, when none stands: a reopened socket has listed nothing
+   (`noteSocketOpened`), so frames the server queued while the link was down sit in no bucket, and a bucket
+   wait alone resolves on an empty scheduler and lets the replay decrypt rows live delivery is about to hand
+   over. It waits for the LISTING (`askPull(...).listed`), never for the drain that ends a pull. A follower
+   tab pulls nothing; a link known down leaves the pull to the reconnect, as `settleBarrier` does.
+3. **The group's bucket, the untagged bucket, and every Welcome anywhere** (`isGroupIdle(id, true)`).
+
+It keeps the two refusals of the whole-mailbox barrier: called from inside a session on the same group it
+says so at `error` and returns (the drain needs the mutex that session holds), and with no inbound pipeline
+registered it says so at `error` and returns before pulling (the 2026-08-15 hang). A key group or a salon id
+takes the whole-mailbox barrier, at `warn` (nothing replays either: the restore filters channel ids).
+
+## Every path by which a frame of group Y can change group X
+
+Written before the scope was cut, and the reason the three waits above are the ones they are.
+
+| Path | Changes X? | Handling |
+| --- | --- | --- |
+| A frame tagged X | yes | X's bucket |
+| A frame with no group (`MLS_QUEUE_ORPHAN_KEY`) | unknowable | counted against every group by `isGroupIdle` |
+| A Welcome routed under envelope group W whose installed group (`processWelcome`'s result) is X, or a re-admission that drops the envelope group's state first | yes | every Welcome, in any bucket, in flight or holding a buffering window, is waited for (`welcomesToo`) |
+| Frames parked behind a Welcome of X (`pendingWelcomeGroups`) | yes | same, and X's own `isGroupIdle` term |
+| A key-group (Graine) frame K: seeds kept, commits stepped, a seed answer sent INTO K, K's external rejoin, salon rows written | only K and salon rows, never another MLS conversation's ratchet | salons and key groups are not replayed; asked for one, the barrier is the whole-mailbox one |
+| The pulls K's frames owe (`fetchPendingMessages([K])`, `collectFramesLeftForKeyGroup`, `holdLiveKeyGroupFrame`) | they LIST X's frames too | an owed or running pull makes `mailboxListedOnThisLink()` false, so the barrier waits for it |
+| A Welcome processed, the restore seeded, a conversation now exists (`refetchFramesLeftBehind`) | new pulls for groups left unacked | same: the pull in flight or owed is awaited before the bucket wait |
+| A system event in Y (`channel_invitation`, `groupDeleted`, `memberRemoved`, `history_bundle`...) | writes Y's rows and state (`convoKey`) only | none needed |
+| A `group_reset` control frame | acknowledged and ignored | none needed |
+| Another session's swap on web (snapshot of the whole client) | can discard X's advance | sessions on X are waited for; the swap itself is `installUnlessOvertaken`'s, unchanged |
+
+## What stays as it was
+
+A pull asked AFTER the listing check (a later Welcome, a later restore event) can list X's frames while the
+replay walks, exactly as it can under the whole-mailbox barrier: the barrier is sequential on purpose, and
+the rest is the pinned `walkHead` plus the shared-fingerprint ledger. `queue` in the replay breakdown is
+what the scope should lower; what it saves on a real large account is read on the next web log of one.
+
+Tests: `BaseMlsService.groupReplayBarrier.test.ts` (each guarantee fails without its line),
+`mlsPerGroupScheduler.test.ts` (`welcomesToo`), `history.queueBarrier.test.ts`.

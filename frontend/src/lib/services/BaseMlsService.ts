@@ -228,6 +228,7 @@ import {
   type GatewaySocketOpen,
 } from '$lib/mls-client/gatewaySocketOpen';
 import { getTabLeadership, leaderLockReleasedForUnload } from '$lib/mls-client/tabLeader';
+import { isChannelConversationId } from '$lib/utils/chat/rawId';
 import {
   lostLeadSinceLoad,
   promotedSinceLoad,
@@ -2739,6 +2740,9 @@ export abstract class BaseMlsService implements IMlsService {
    */
   private openCatchUps: Array<{ groupId: string; openedAt: number; holdsMutex: boolean }> = [];
 
+  /** Resolvers of the {@link waitForGroupCatchUpIdle} calls, by group, woken when its last session ends. */
+  private readonly groupCatchUpWaiters = new Map<string, Array<() => void>>();
+
   /** Open catch-up sessions. A depth rather than a flag: nothing guarantees only one at a time. */
   private catchUpDepth = 0;
 
@@ -2829,6 +2833,13 @@ export abstract class BaseMlsService implements IMlsService {
       }
     }
     this.catchUpDepth = Math.max(0, this.catchUpDepth - 1);
+    // THE GROUP'S OWN WAITERS, woken when the LAST session on that group is gone (sessions on one
+    // group nest, so one closing is not the group being quiet).
+    const waiting = this.groupCatchUpWaiters.get(groupId);
+    if (waiting && !this.openCatchUps.some((s) => s.groupId === groupId)) {
+      this.groupCatchUpWaiters.delete(groupId);
+      for (const wake of waiting) wake();
+    }
     if (this.catchUpDepth === 0) {
       this.releaseCatchUpGate?.();
       this.releaseCatchUpGate = null;
@@ -2854,6 +2865,26 @@ export abstract class BaseMlsService implements IMlsService {
    */
   async waitForCatchUpIdle(): Promise<void> {
     await this.catchUpGate;
+  }
+
+  /**
+   * Resolves when no catch-up session is open ON THIS GROUP - sessions on other groups are not
+   * waited for, which is the whole difference from {@link waitForCatchUpIdle}.
+   *
+   * What a session on group X spends is X's receive ratchet, and it dispatches `decryptPage`
+   * straight at the engine, past the scheduler: while its batch is in flight the pull is done and
+   * every bucket is empty, so the scheduler's own idleness says nothing about it (the 2026-09-08
+   * `SecretReuseError` incident, see {@link waitForMessageQueueIdle}). A session on another group
+   * spends another ratchet and cannot be raced by a reader of X. Bounded by construction, exactly
+   * as the whole-client gate is: the session closes from a `catch` and from `finish()`'s `finally`.
+   */
+  protected waitForGroupCatchUpIdle(groupId: string): Promise<void> {
+    if (!this.openCatchUps.some((s) => s.groupId === groupId)) return Promise.resolve();
+    return new Promise<void>((resolve) => {
+      const waiting = this.groupCatchUpWaiters.get(groupId) ?? [];
+      waiting.push(resolve);
+      this.groupCatchUpWaiters.set(groupId, waiting);
+    });
   }
 
   /**
@@ -3537,6 +3568,99 @@ export abstract class BaseMlsService implements IMlsService {
     // printed once per conversation per answer. What a reader needs is the OUTCOME, and
     // `[HISTORY_REQ] ... diff with <them>` is it.
     await this.messageScheduler.waitUntilGroupIdle(groupId);
+  }
+
+  /** @inheritdoc */
+  async waitForGroupReplayBarrier(
+    caller: string,
+    groupId: string,
+    catchUpGroupId: string | null
+  ): Promise<void> {
+    console.debug(
+      `[QUEUE] group replay barrier for "${caller}" on ${groupId.slice(0, 8)} (inside a session on ${catchUpGroupId ? catchUpGroupId.slice(0, 8) : 'none'})`
+    );
+    /**
+     * A KEY GROUP OR A SALON IS NEVER SCOPED. A key group's frames write seeds and salon rows of
+     * other conversations, and a salon is decoded with the seeds of its key group - the group tag of
+     * a frame says nothing about which of those it changes. Nothing replays either today (the
+     * restore walks no channel conversation), so this is the whole-mailbox barrier kept for the
+     * shape, said at `warn` because reaching it means a caller the list in
+     * docs/wiki/frontend/restore-replay-group-barrier.md did not expect.
+     */
+    if (this.isDistributionGroup(groupId) || isChannelConversationId(groupId)) {
+      console.warn(
+        `[QUEUE] group replay barrier asked for ${groupId.slice(0, 8)}, a key group or a salon - its frames change other conversations, so the WHOLE-mailbox barrier is taken instead`
+      );
+      return this.waitForMessageQueueIdle(caller, catchUpGroupId);
+    }
+    /**
+     * THE TWO REFUSALS OF THE WHOLE-MAILBOX BARRIER, KEPT AS THEY ARE. A nested session on this very
+     * group can never be waited out (the drain needs the mutex it holds), and with no inbound
+     * pipeline registered nothing can drain what this barrier pulls (the 2026-08-15 hang). Refusing
+     * beats hanging: the caller reads an archive whose queue may not be settled, which the
+     * shared-fingerprint ledger catches.
+     */
+    if (catchUpGroupId !== null && this.openCatchUps.some((s) => s.groupId === catchUpGroupId)) {
+      console.error(
+        `[QUEUE] group replay barrier awaited by "${caller}" for ${groupId.slice(0, 8)} from inside a catch-up session on ${catchUpGroupId.slice(0, 8)} - it can never resolve (the drain needs the MLS mutex that session holds). It was SKIPPED and the caller proceeds against a queue that may not be settled.`
+      );
+      return;
+    }
+    if (!this.messageCallback) {
+      console.error(
+        `[QUEUE] group replay barrier awaited by "${caller}" before the inbound pipeline was registered - nothing can drain the queue it pulls into, so it can never resolve and it was SKIPPED. Register the message handler before any caller can take this barrier.`
+      );
+      return;
+    }
+    // A FOLLOWER TAB HAS NO MAILBOX OF ITS OWN TO PULL (see `settleBarrier`): it waits for its own
+    // scheduler only.
+    const follower = getTabLeadership() === 'follower';
+    // 1. THE GROUP'S OWN OPEN SESSIONS FIRST, and only its own. Another replay of this group spends
+    //    the same ratchet through `decryptPage`, which the scheduler cannot see.
+    const sessionsBehind = this.openCatchUps.filter((s) => s.groupId === groupId).length;
+    if (sessionsBehind > 0) {
+      console.debug(
+        `[QUEUE] group replay barrier for "${caller}" waits behind ${sessionsBehind} catch-up session(s) on ${groupId.slice(0, 8)} itself`
+      );
+      await this.waitForGroupCatchUpIdle(groupId);
+    }
+    // 2. THE LISTING. A reopened socket has listed nothing (`noteSocketOpened`), so frames queued on
+    //    the server for this group while the link was down are not in any bucket yet: a bucket wait
+    //    alone resolves on an empty scheduler and the replay decrypts rows that live delivery is
+    //    about to hand over. Waited for the LISTING only - never the drain of the other groups, which
+    //    is what `fetchPendingMessages` ends on and what this barrier exists to skip.
+    if (!follower) await this.listMailboxForReplay(caller, groupId);
+    // 3. THIS GROUP'S FRAMES (and the untagged bucket's), every Welcome anywhere, applied.
+    await this.messageScheduler.waitUntilGroupIdle(groupId, true);
+  }
+
+  /**
+   * Gets the mailbox LISTED on this link for a group-scoped barrier, waiting for the listing and
+   * not for the drain that follows it. Same cases as {@link settleBarrier}: nothing to do when the
+   * link is listed already; the boot pull while the restore holds the inbound; the reconnect's pull
+   * while the link is known down; otherwise the pull in flight, the owed one, or a new one.
+   */
+  private async listMailboxForReplay(caller: string, groupId: string): Promise<void> {
+    if (this.awaitingRowSeeding) {
+      await this.joinBootPull().listed;
+      return;
+    }
+    await this.pendingPullInFlight?.catch(() => {});
+    if (this.owedPull) await this.owedPull.fetched.promise;
+    if (this.mailboxListedOnThisLink() || this.userId === UNRESOLVED_USER_ID) return;
+    if (!this.isWsOpen() && this.environment.connectivity.isOffline) {
+      if (!this.barrierPullHeldSaid) {
+        this.barrierPullHeldSaid = true;
+        console.info(
+          "[PENDING] mailbox barrier: no pull while the link is down (socket closed, server unreachable) - the reconnect's pull covers the mailbox"
+        );
+      }
+      return;
+    }
+    console.debug(
+      `[QUEUE] group replay barrier for "${caller}" on ${groupId.slice(0, 8)}: the mailbox is not listed on this link - pulling`
+    );
+    await this.askPull([groupId]).listed;
   }
 
   /** @inheritdoc */
