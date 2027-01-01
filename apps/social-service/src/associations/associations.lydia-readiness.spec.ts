@@ -926,7 +926,10 @@ function makeResponsableService(
       }));
     }
     if (sql.startsWith('DELETE FROM lydia_cashier_add_attempts')) {
-      traces.splice(0, traces.length);
+      // By id, as the statement asks: `trace-<index>` of the list as it was read.
+      const gone = params[0] as string[];
+      const kept = traces.filter((_, i) => !gone.includes(`trace-${i}`));
+      traces.splice(0, traces.length, ...kept);
       return [];
     }
     throw new Error(`unexpected SQL: ${sql}`);
@@ -990,11 +993,12 @@ describe('AssociationsService.recordLydiaResponsable - the phone sealed, its end
   it('ends the trace of the number it records, whoever the add was for', async () => {
     captureLogs();
     const asso = free();
+    const other = sealSecret(LYDIA_CASHIER_PHONE_PURPOSE, HOLDER, '+33600000042');
     const { service, traces } = makeResponsableService(asso, [], {
-      traces: [sealSecret(LYDIA_CASHIER_PHONE_PURPOSE, HOLDER, PHONE)],
+      traces: [sealSecret(LYDIA_CASHIER_PHONE_PURPOSE, HOLDER, PHONE), other],
     });
     await record(service, asso);
-    expect(traces).toHaveLength(0);
+    expect(traces).toEqual([other]);
   });
 
   it('stores the phone SEALED, answers and logs its last two digits only, and clears the claim', async () => {

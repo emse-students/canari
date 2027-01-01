@@ -759,9 +759,19 @@ export class LydiaCashiersService implements OnModuleInit, LydiaCashierDeparture
     }
     await this.assoRepo.manager.transaction(async (manager: EntityManager) => {
       await this.lockForRecord(manager, id, vendorToken, claimToken, 'add attempt');
-      const mine = (await this.addAttemptsFor(manager, id, vendorToken, phone)).filter(
-        (trace) => trace.userId === userId
-      );
+      const traces = await this.addAttemptsFor(manager, id, vendorToken, phone);
+      const mine = traces.filter((trace) => trace.userId === userId);
+      // This clean read shows nothing of another member's add is on the number, and the add about to
+      // be sent may put THIS member's rights there: their traces must not skip the read any more.
+      const others = readDone ? traces.filter((trace) => trace.userId !== userId) : [];
+      if (others.length > 0) {
+        await manager.query(`DELETE FROM lydia_cashier_add_attempts WHERE id = ANY($1::uuid[])`, [
+          others.map((trace) => trace.id),
+        ]);
+        this.logger.log(
+          `[LYDIA-CASHIER] ${others.length} add attempt(s) of another member forgotten on ${sanitizeLog(id)}`
+        );
+      }
       if (mine.length > 0) {
         if (!readDone || mine.some((trace) => trace.readDone)) return;
         await manager.query(

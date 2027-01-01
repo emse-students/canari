@@ -402,7 +402,42 @@ describe('LydiaCashiersService - the checks, with a mocked database', () => {
       const other = await service.claimAdd(ASSO, { ...add, userId: 'u9' });
       expect(other.attempted).toBe(false);
       await service.recordAddAttempt(ASSO, { ...trace(other.claimToken), userId: 'u9' });
-      expect(attempts.map((a) => a.userId)).toEqual([add.userId, 'u9']);
+      // Their clean read also ended the first member's trace (below).
+      expect(attempts.map((a) => a.userId)).toEqual(['u9']);
+    });
+
+    it("another member's clean read ends mine: my retry reads again", async () => {
+      const { service, asso } = make([responsable()]);
+      const first = await service.claimAdd(ASSO, add);
+      await service.recordAddAttempt(ASSO, trace(first.claimToken));
+      clear(asso);
+      const other = await service.claimAdd(ASSO, { ...add, userId: 'u9' });
+      await service.recordAddAttempt(ASSO, { ...trace(other.claimToken), userId: 'u9' });
+      clear(asso);
+      await expect(service.claimAdd(ASSO, add)).resolves.toMatchObject({ attempted: false });
+    });
+
+    it("a re-record of an existing row ends every member's trace of its number", async () => {
+      const { service, attempts } = make([responsable(), vendeur()]);
+      attempts.push({
+        id: 't-old',
+        userId: 'u9',
+        phoneSealed: seal(PHONE),
+        claimToken: TOKEN,
+        readDone: true,
+      });
+      const pre = await service.claimRoleChange(ASSO, { cashierId: 'v1', role: 'tresorier' });
+      await service.record(ASSO, {
+        vendorToken: pre.vendorToken,
+        userId: pre.userId,
+        phone: pre.phone,
+        role: 'tresorier',
+        addedByUserId: 'u1',
+        confirmed: true,
+        cashierId: 'v1',
+        claimToken: pre.claimToken,
+      });
+      expect(attempts).toHaveLength(0);
     });
 
     it("the record of a number ends every member's trace of it", async () => {
