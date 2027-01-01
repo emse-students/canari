@@ -1106,9 +1106,7 @@ The routes (`GET me/push-mutes`, `GET|PUT|DELETE :id/push-mute`) and the four le
 `follows/account-bells.service.ts` are gone: the floor is `1.12.0`, past the first stable carrying the
 bell control, and the route-callers gate ([route-callers](route-callers.md)) showed no client calling them.
 **Stage one built (2026-12-29):** no code names `association_push_mutes` any more (`setLevel`, a new follow, the account
-erasure). **Still owed, stage two, a HELD migration in the release AFTER the one carrying stage one** (an image still naming the
-table would fail on every bell write once it is gone): drop the table together with `canari_push_mute_to_bell()`
-([backlog](backlog.d/held-migrations-and-dead-schema.md)).
+erasure). **Stage two BUILT (2026-12-31):** social migration 272, HELD, drops the table and `canari_push_mute_to_bell()` (rollback floor `1.12.5`, the release carrying stage one).
 
 ### No date yet - a form reminder written by a server image older than the openings (2026-11-09)
 

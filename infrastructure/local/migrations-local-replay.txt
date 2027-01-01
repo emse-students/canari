@@ -78,6 +78,7 @@ skip apps/chat-delivery-service/src/migrations/244_drop_queued_message_content.s
 skip apps/chat-delivery-service/src/migrations/245_drop_push_token_wake_capable.sql ALTER TABLE push_token is not schema-only
 skip apps/chat-delivery-service/src/migrations/247_drop_queued_message_recipient_device_index.sql DO $$ is not schema-only
 replay apps/chat-delivery-service/src/migrations/249_dm_groups_image_sealed.sql SET timeout, ADD COLUMN IF NOT EXISTS
+skip apps/chat-delivery-service/src/migrations/250_drop_dm_group_members_role.sql ALTER TABLE dm_group_members is not schema-only
 replay apps/core-service/src/migrations/001_user_notes.sql ADD COLUMN IF NOT EXISTS
 replay apps/core-service/src/migrations/002_user_notes_encrypted.sql ADD COLUMN IF NOT EXISTS
 skip apps/core-service/src/migrations/003_auth_sessions.sql a function body names DELETE, not schema-only
@@ -395,3 +396,4 @@ replay apps/social-service/src/migrations/268_retention_expires_at_triggers_2.sq
 skip apps/social-service/src/migrations/269_retention_expires_at_backfill_2.sql UPDATE opening_reminders SET is not schema-only
 replay apps/social-service/src/migrations/270_canaquiz_brainstorm.sql SET timeout, transaction wrapper, ADD COLUMN IF NOT EXISTS, CREATE TABLE, CREATE INDEX
 replay apps/social-service/src/migrations/271_membership_tier_key_unique.sql transaction wrapper, SET timeout, CREATE INDEX
+skip apps/social-service/src/migrations/272_drop_association_push_mutes.sql a function body names DROP, not schema-only
