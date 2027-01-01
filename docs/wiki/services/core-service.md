@@ -95,7 +95,7 @@ One row, `platform_config` (`id = 1`, defaults written on first read), read and 
 | `min_client_version` | `major.minor.patch` (`0.0.0`) | clients, via `/api/version` |
 | `payment_provider` | `lydia` or `disabled` (`disabled`) | core payments, social-service via `GET /api/payments/provider` |
 | `calls_mode` | `off`, `audio`, `audio_video` (`off`) | chat-delivery on every call request; `calls.mode` |
-| `group_calls_mode` | `off`, `mesh` | **INERT since 2026-12-27** (always `mesh`): nothing reads or writes it, and the entity no longer maps it (`platform-config-group-calls-unmapped.spec.ts`); `calls.groupMode` is the constant `mesh`; held migration `060_drop_platform_config_group_calls_mode.sql` drops the column, with its CHECK ([backlog](../backlog.d/drop-group-calls-mode-column.md)) |
+| `group_calls_mode` | `off`, `mesh` | **INERT since 2026-12-27** (always `mesh`): nothing reads or writes it, and the entity no longer maps it (`platform-config-group-calls-unmapped.spec.ts`); `/api/version` no longer publishes `calls.groupMode`; held migration `060_drop_platform_config_group_calls_mode.sql` drops the column, with its CHECK ([backlog](../backlog.d/drop-group-calls-mode-column.md)) |
 | `call_relay` | `none`, `call-service`, `cloudflare` (`none`) | chat-delivery at a group call's `initiate`; `calls.relay` |
 | `call_answer_unlock_mode` | `off`, `on` | **INERT since 2026-12-26** (always on): nothing reads or writes it; `callAnswerUnlock.mode` is the constant `on`; a held migration drops the column ([backlog](../backlog.d/drop-answer-unlock-checkpoint-skip-columns.md)) |
 | `lives_mode` | `off`, `on` | social-service on every live route ([lives](lives.md)); `lives.mode` |
