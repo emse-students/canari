@@ -275,7 +275,8 @@ export class NotifyReactionBodyDto {
   targetSenderId!: string;
   /** Ignored by the server (it never reads a reaction's emoji), still sent by builds up to `1.12.4`. */
   @IsOptional()
-  @BoundedString(20)
+  // 64 UTF-16 units: the cap counts code points (validator isLength); a long tag or ZWJ sequence must not be refused.
+  @BoundedString(64)
   emoji?: string;
   @IsOptional()
   messageId?: string;

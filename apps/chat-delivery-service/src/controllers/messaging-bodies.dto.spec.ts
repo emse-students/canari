@@ -187,6 +187,20 @@ describe('messaging request bodies', () => {
     };
     await expect(parseBody(NotifyReactionBodyDto, body)).resolves.toMatchObject(body);
     await refused(parseBody(NotifyReactionBodyDto, { ...body, messagePreview: 'secret' }));
+    // Long legitimate emoji must not lose the reaction notice of a 1.12.4 client: a ZWJ family with skin
+    // tones and selectors, a subdivision flag (Scotland), and a sequence past the old cap of 20. The
+    // validator counts CODE POINTS (`isLength`), so the last one is the case that fails at a cap of 20.
+    const family =
+      '\u{1F469}\u{1F3FD}\u200D\u{1F469}\u{1F3FD}\u200D\u{1F467}\u{1F3FD}\u200D\u{1F466}\u{1F3FD}\uFE0F\uFE0F\uFE0F';
+    const scotland = '\u{1F3F4}\u{E0067}\u{E0062}\u{E0073}\u{E0063}\u{E0074}\u{E007F}';
+    const long = '\u{1F3F4}' + '\u{E0061}'.repeat(24) + '\u{E007F}';
+    expect(Array.from(long).length).toBeGreaterThan(20);
+    for (const emoji of [family, scotland, long]) {
+      await expect(parseBody(NotifyReactionBodyDto, { ...body, emoji })).resolves.toMatchObject({
+        emoji,
+      });
+    }
+    await refused(parseBody(NotifyReactionBodyDto, { ...body, emoji: 'x'.repeat(65) }));
   });
 
   it('the four measurement reports', async () => {
