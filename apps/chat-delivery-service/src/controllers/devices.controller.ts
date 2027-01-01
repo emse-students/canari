@@ -123,7 +123,7 @@ export class DevicesController {
   /** Legacy one-time packages a claim passed over, per device, said at each power of ten. */
   private readonly legacyPackageSkips = new RepeatCounter();
   /**
-   * The conversation-kind filter (`KEY_PACKAGE_KIND_FILTER_OPEN`, shut today). An instance field only
+   * The conversation-kind filter (`KEY_PACKAGE_KIND_FILTER_OPEN`, shut: see its warning). An instance field only
    * so a test can open it; production reads the constant and nothing else sets it.
    */
   protected readonly kindFilterOpen: boolean = KEY_PACKAGE_KIND_FILTER_OPEN;
