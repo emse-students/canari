@@ -486,8 +486,6 @@ export function buildCutReference({ tag, log }) {
  * between two unmap-then-drop pairs).
  */
 export const RETIRED_COLUMNS = [
-  // spaces.openedAt: unmapped by WP-R5 stage one, its DROP COLUMN is a held migration a release later.
-  { table: 'spaces', column: 'openedAt', type: 'timestamp with time zone DEFAULT now() NOT NULL' },
   // dm_group_members.role: unmapped from the group-member entity, its DROP COLUMN (and the enum type) is a held migration a release later.
   {
     table: 'dm_group_members',

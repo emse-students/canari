@@ -1,14 +1,14 @@
 /// <reference types="jest" />
 
 /**
- * MIGRATION 272 AGAINST A REAL POSTGRESQL: `spaces."openedAt"` is dropped, every other column and row
+ * MIGRATION 273 AGAINST A REAL POSTGRESQL: `spaces."openedAt"` is dropped, every other column and row
  * survives, a second run is a no-op (the deploy ledger replays a file whose successor failed), and an
  * insert that omits the column keeps working, as an image that no longer maps it does.
  *
  * GATED ON `SOCIAL_IT_DATABASE_URL`, like every social-service integration spec: skipped without it,
  * run by the `test-social-integration` job in `ci.yml`. Works in a throwaway schema.
  *
- *   SOCIAL_IT_DATABASE_URL=postgres://user:pass@localhost:5432/db bun run test -- 272_drop_spaces
+ *   SOCIAL_IT_DATABASE_URL=postgres://user:pass@localhost:5432/db bun run test -- 273_drop_spaces
  */
 import { readFileSync } from 'fs';
 import { join } from 'path';
@@ -17,11 +17,11 @@ import { Client } from 'pg';
 const URL = process.env.SOCIAL_IT_DATABASE_URL;
 const maybe = URL ? describe : describe.skip;
 
-const MIGRATION = readFileSync(join(__dirname, '272_drop_spaces_opened_at.sql'), 'utf8');
+const MIGRATION = readFileSync(join(__dirname, '273_drop_spaces_opened_at.sql'), 'utf8');
 
-maybe('migration 272 drops spaces."openedAt", against PostgreSQL', () => {
+maybe('migration 273 drops spaces."openedAt", against PostgreSQL', () => {
   jest.setTimeout(60_000);
-  const schema = `it_272_${Date.now()}`;
+  const schema = `it_273_${Date.now()}`;
   let client: Client;
 
   const columns = async (): Promise<string[]> =>

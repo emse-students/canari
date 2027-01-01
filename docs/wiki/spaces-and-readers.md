@@ -14,7 +14,7 @@ social-service `src/spaces/`: `reader-spaces.ts` (every visibility fragment), `b
 
 ## How it works today
 
-- **Data.** `spaces(formation, campus, bdeAssociationId)` (the `openedAt` column was unmapped in 1.12.5 and is dropped by held migration 272), all ten pairs seeded (CHECKs on the D4/D6
+- **Data.** `spaces(formation, campus, bdeAssociationId)` (the `openedAt` column was unmapped in 1.12.5 and is dropped by held migration 273), all ten pairs seeded (CHECKs on the D4/D6
   values, one space per BDE). **A BDE governs several spaces at will**: the same association may be the BDE
   of several, so the BDE column has NO unique index. `association_audiences(association, formation NULL,
   campus NULL)`: one row per rule, NULL means "any": (ICM, saint-etienne) one space, (NULL, saint-etienne)

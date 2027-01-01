@@ -18,7 +18,7 @@ post ([posts](../frontend/modules/posts.md#one-viewer-for-every-post-canareels-o
 
 ### Stage two of the `openedAt` drop: built, held
 
-Migration 272 (`apps/social-service/src/migrations/272_drop_spaces_opened_at.sql`, model 264, `canari:hold-for-owner`) drops
+Migration 273 (`apps/social-service/src/migrations/273_drop_spaces_opened_at.sql`, model 264, `canari:hold-for-owner`) drops
 `spaces."openedAt"`; stage one (unmapped) shipped in 1.12.5 and `prod-released` maps it nowhere
 ([spaces-and-audiences-reform](../spaces-and-audiences-reform.md)). **Left:** its approval line in
 `infrastructure/migration-approvals.txt` (the lead adds it after review), then the production read that the column is gone
