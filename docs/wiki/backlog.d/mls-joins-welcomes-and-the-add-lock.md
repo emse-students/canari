@@ -1,4 +1,4 @@
-## P2 - MLS joins, Welcomes and the add lock
+## P2 - Encrypted groups: joining several devices at once and the lock that stalls a waiter
 
 target: 1.12.6
 

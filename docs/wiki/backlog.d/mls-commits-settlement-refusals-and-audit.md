@@ -1,4 +1,4 @@
-## P2 - MLS commits: hand-off gate, settlement, typed refusals and the audit items
+## P2 - Encrypted groups: leftover dead ends and audit items to close
 
 target: 1.12.6
 

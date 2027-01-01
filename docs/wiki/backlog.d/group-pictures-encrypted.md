@@ -1,4 +1,4 @@
-## P2 - a group's picture is encrypted like an attachment
+## P2 - Encrypt the picture of a group chat so the server holds only ciphertext
 
 target: 1.12.6
 

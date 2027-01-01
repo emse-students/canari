@@ -1,4 +1,4 @@
-## P2 - the same answer read again and again: only measurements are left
+## P2 - Repeated server reads of the same answer: four measurements on dev and production
 
 target: 1.12.6
 
@@ -26,5 +26,7 @@ stored answer, which is still a time after every name the unchanged body returns
 2. **`revoked-leaves` after the `?by=body` fix.** On dev, reload the web client three times with one account in 30 or more groups, read wire status from CDP `Network.responseReceivedExtraInfo`: every `GET .../revoked-leaves` should be a 304 with `If-None-Match` sent (before: 7 of 33 were full 200s).
 3. **`exclusions` and `groups/:id`.** Neither fires on a plain boot. `exclusions` needs two history exchanges in one group (a new device joining while a member is online); `groups/:id` is the recovery seam (`[READD] ... getGroupMeta`, every 5 minutes per group not ready). Reproduce with the group a new device never joins, and count 200/304 for `exclusions`; `groups/:id` carries no decorator by design (its `Date` is the server clock now), so only its repeat count is read.
 4. **Production, once, the same families.** From the delivery service's request log of one day, count per client and route `GET groups/:id`, `users/:id/groups`, `.../user-members`, `.../revoked-leaves` and the `key-package` 200s against distinct URLs (the 2026-12-16 baseline: 2 056/730, 1 722/271, 929/220, 629/344, key-package 344 repeats), and the share of each answered 304 once `1.12.3` is the stable. Aggregate counts only, no account or address in what is written back.
+
+**State 2027-01-01:** measurements 1 to 3 need a debug build on the Mi 9T (or CDP on dev) and are taken in the lead's ONE Mi 9T performance pass on `1.12.6-alpha.1` or later ([decision](../decisions/2027-01-01/the-leads-decisions-of-2027-01-01.md)); measurement 4 is a read-only production log count, taken a few days after the `1.12.5` deploy (production since 2027-01-01).
 
 **Readings owed (`/api/version`, built):** on the bench phones, a return from the identity provider's browser (Custom Tab on Android, ASWebAuthenticationSession on iOS) fires exactly one `/api/version`; and on the Mi 9T, leaving the app and coming back fires exactly one. **Owed (unread-counts):** open a salon on a second device of the same account while the first is idle and confirm one `GET /api/channels/:channelId/unread-count`, no batch.

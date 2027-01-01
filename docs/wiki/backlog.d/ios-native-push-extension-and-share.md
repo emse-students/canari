@@ -1,4 +1,4 @@
-## P2 - iOS native: push registration, the notification extension, share and theme
+## P2 - iPhone notifications and sharing: mark-as-read from a banner, and other iPhone-only fixes to build and read
 
 target: 1.12.6
 

@@ -1,4 +1,4 @@
-## P2 - Group calls: roster, resume, SFU and the iOS ring
+## P2 - Group calls: iPhone decline, big-group (relay) calls, and a double ring banner on iPhone
 
 target: 1.12.7
 

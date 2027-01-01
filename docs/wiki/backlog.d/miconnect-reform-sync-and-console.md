@@ -1,4 +1,4 @@
-## P2 - MiConnect: profile reform, sync in every service and the console
+## P2 - School accounts: finish the profile reform, sync every site from the login provider, and the admin console
 
 target: 1.12.7
 

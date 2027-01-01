@@ -1,4 +1,4 @@
-## P2 - Social spaces: audience, governance and community locks
+## P2 - Associations and communities: production reading of the space clean-up and last readings
 
 target: 1.12.6
 
@@ -20,9 +20,7 @@ post ([posts](../frontend/modules/posts.md#one-viewer-for-every-post-canareels-o
 
 Migration 273 (`apps/social-service/src/migrations/273_drop_spaces_opened_at.sql`, model 264, `canari:hold-for-owner`) drops
 `spaces."openedAt"`; stage one (unmapped) shipped in 1.12.5 and `prod-released` maps it nowhere
-([spaces-and-audiences-reform](../spaces-and-audiences-reform.md)). **Left:** its approval line in
-`infrastructure/migration-approvals.txt` (the lead adds it after review), then the production read that the column is gone
-and the spaces list still answers.
+([spaces-and-audiences-reform](../spaces-and-audiences-reform.md)). **Left, the production read only:** its approval line is merged (`infrastructure/migration-approvals.txt`, line 247), so the drop runs on dev with the 1.12.6 pre-release and on production with the 1.12.6 stable; read there that the column is gone and the spaces list still answers.
 
 ### CanaReels sent to community salons (RC-8): the salon send path and the salon rows of "Envoyer à..."
 
@@ -30,15 +28,15 @@ Built ([section 23](../frontend/modules/reels-in-chat.md#23-what-the-salon-packa
 
 - **Reading owed**, on the first pre-release carrying it (Mi 9T and dev web; prose, not a stable gate): with a rig community
   of two members and a writable salon each, run the five steps of the last paragraph of section 23 and write the result in it,
-  plus one step: background the app during a salon take's preparation, return, the bubble resumes without a Retry. RC-8 step 4 failed on 1.12.6-alpha.2 (2027-01-01, kill 0.3 s and 0.9 s after the tap): the durable point was moved before the echo, re-read it on the next pre-release.
+  plus one step: background the app during a salon take's preparation, return, the bubble resumes without a Retry. Read on the Mi 9T, 2027-01-01: steps 1 and 2 PASSED on 1.12.6-alpha.2 (a salon take; salon, DM and group; a peer plays it). Step 4 FAILED on 1.12.6-alpha.3 even with fix #5615 in the build: kills at 0.3, 0.9 and 3 s after the tap lose the take (it never appears), a kill at 12 s delivers once, the control delivers once, no duplicate ever; the re-investigation is sent back to the worker. Steps 3 and 5 are BLOCKED (they need a second enrolled member and a console).
 - One file for a salon, a DM and the feed: closed 2026-12-31, the salon's file stays its own ([decision](../frontend/modules/reels-in-chat.md#23-what-the-salon-package-rc-8-built-2026-12-24)).
 
 ### P2 - A post's pictures and videos: the layout from one to many, designed (owner, 2026-11-15)
 
 The one viewer, the counter, the dots and the save are built ([posts](../frontend/modules/posts.md#one-viewer-for-every-post-canareels-owner-2026-11-26-built-in-190)).
 
-- **Reading owed on both phones:** tap a lone picture, a lone video, a grid cell and the "+N" of a 6-picture post and of a
-  picture-plus-PDF-plus-poll post; swipe to both ends (no wrap), read the "3/9" counter and dots; close returns to the feed at the
+- **Reading owed on both phones.** PASSED on the Mi 9T, 2027-01-01 (1.12.6-alpha.2, dev): a lone picture and a lone video, the rail's save and information button, and the card zone. **Still owed:** a grid cell and the "+N" of a 6-picture post and of a
+  picture-plus-PDF-plus-poll post (BLOCKED: no multi-picture fixture on dev yet); swipe to both ends (no wrap), read the "3/9" counter and dots; close returns to the feed at the
   same place; the rail's save (a picture lands in the gallery or Downloads, a video in the gallery) and the information button
   (publisher, date, name, size, pixels), closed by its X and by Back; plus the card zone (a lone link, a lone PDF, the combined
   post), feed and post page.
@@ -47,4 +45,4 @@ The one viewer, the counter, the dots and the save are built ([posts](../fronten
 ### P2 - governance follows reach: an association reaching two BDEs' spaces is governed by either (proposal written 2026-11-02)
 
 Built, every WP ([spaces-and-audiences-reform](../spaces-and-audiences-reform.md)). **Reading owed:** edit the audience of a
-validated event reaching two governors' spaces and read the organiser's new "audience changed" row (`event_pending_spaces`).
+validated event reaching two governors' spaces and read the organiser's new "audience changed" row (`event_pending_spaces`). BLOCKED 2027-01-01: no fixture event on dev reaches two governors' spaces; the lead seeds one (a reversible dev write).

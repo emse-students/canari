@@ -1,4 +1,4 @@
-## P2 - Documentation overhaul: condense the remaining wiki areas to the standard
+## P3 - Documentation: shorten the remaining wiki areas to the standard
 
 target: 1.12.7
 

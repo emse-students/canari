@@ -1,4 +1,4 @@
-## P2 - turn on the client's inline Welcome, one stable after the server accepts it
+## P2 - Turn on sending the group invitation with the group change, one stable after the server accepts it
 
 target: 1.12.7
 

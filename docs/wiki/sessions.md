@@ -1160,7 +1160,7 @@ signer is deployed, then until `ACCESS_TOKEN_LEGACY_HS256_UNTIL`) every verifier
 way, so nobody is signed out.
 The enumeration of every verifier, the three-step rollout, the one-off key generation for the lead and the proof are in
 [access token keys](access-token-keys.md); the dated shim in
-[legacy-compatibility](legacy-compatibility.md#access-tokens-signed-hs256-2026-12-24-code-removed-from-2027-01-07).
+[legacy-compatibility](legacy-compatibility.md#access-tokens-signed-hs256-2026-12-24-code-removed-from-2027-01-08).
 
 ## The avatar token
 

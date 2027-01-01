@@ -1,4 +1,4 @@
-## P2 - History reconciliation, Graine repair and restored history
+## P2 - Message history repair: withheld history, repeated history requests, slow restores and a few unexplained log lines
 
 target: 1.12.6
 

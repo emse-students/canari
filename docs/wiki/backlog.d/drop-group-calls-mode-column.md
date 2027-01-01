@@ -1,4 +1,4 @@
-## P3 - drop `platform_config.group_calls_mode` and its CHECK
+## P3 - Delete the unused group-call switch column (held migration 060, needs its approval line)
 
 target: 1.12.6
 

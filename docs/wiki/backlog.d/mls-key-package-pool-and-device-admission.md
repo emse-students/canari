@@ -1,4 +1,4 @@
-## P2 - MLS key-package pool and device admission
+## P2 - Encrypted groups: the pile of spare keys that only grows, and community key refresh
 
 target: 1.12.6
 

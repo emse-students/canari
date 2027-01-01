@@ -1,4 +1,4 @@
-## P2 - Reading owed - Android: the kept admission ends admitted, and a clean 3-push herd
+## P2 - Reading owed - Android: a request kept in the background ends admitted, and a clean burst of pushes
 
 target: 1.12.6
 deferred: 2026-12-27 waits-on-entry:mls-background-admission-of-a-stranded-new-device.md: the admission end cannot be shown before the stale-base slice lands.

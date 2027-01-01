@@ -1,4 +1,4 @@
-## P2 - Authentik and identity provider operations: admin screens, pins, drift and gates
+## P2 - Login provider: check the remaining sign-in screens, and bring the test and dev stacks up to the production setup
 
 target: 1.12.6
 

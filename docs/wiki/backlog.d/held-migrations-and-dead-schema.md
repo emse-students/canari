@@ -1,4 +1,4 @@
-## P3 - Held migrations: baselines, notepad columns, tier keys and the last dead column
+## P3 - Database clean-up: delete the old migration files once proven, and the last dead columns
 
 target: 1.12.6
 

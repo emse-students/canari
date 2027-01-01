@@ -1,4 +1,4 @@
-## P2 - Server hardening: WAF body leaves, id validators and standing readers
+## P2 - Server hardening: close the last request-size and id-check items, and read the CORS lines
 
 target: 1.12.6
 
@@ -14,6 +14,8 @@ four apps now has a typed body except the one below. **Done 2026-12-27:** the fo
 `PATCH bookings/spaces/:id` is on the packed allowlist (it was an `over` debt hidden as unbounded).
 **Done 2026-12-30:** the client always sends the poster layout and carte as text, and the server's
 object `layout` is an `exemptProperties` entry removed with the floor ([legacy-compatibility](../legacy-compatibility.md#poster-layout-and-carte-the-object-forms-the-server-still-reads-removal-condition)).
+**Lead decision 2027-01-01 (reversible): the poster `layout` object-form removal gets its own entry, tied to [legacy-compatibility](../legacy-compatibility.md#poster-layout-and-carte-the-object-forms-the-server-still-reads-removal-condition) (due 2027-01-09, once the floor passes `1.12.5`); this entry closes once CORS line 3 below is read.**
+
 **Closed 2026-12-31 (lead decision, reversible):** `SpaceSettingsDto` and `CreateFormDto` stay `over` entries by construction
 (50 questions at `FormItemDto`'s ceilings), bounded by the packed envelope `SPACE_UPDATE_MAX_LEAVES`; a read-only production
 count found 6 booking spaces with at most 0 questions, so there is no measured number to tighten `MAX_SPACE_ITEMS` to

@@ -1,4 +1,4 @@
-## P2 - Boot, render and load performance
+## P2 - App speed: notification tap, slow history restore, search index, long freeze after load and a big shared code chunk
 
 target: 1.12.6
 

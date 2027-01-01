@@ -1,4 +1,4 @@
-## P1 - Sealed community state: E3 and E4, the server stops and the held migration
+## P1 - Hide community names from the server: stop serving the plain names (held migration, after the readers)
 
 target: 1.12.7
 

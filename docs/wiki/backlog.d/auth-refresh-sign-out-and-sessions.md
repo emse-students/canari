@@ -1,4 +1,4 @@
-## P2 - Auth: credential-less refresh, sign-out, rotation and the sign-in return path
+## P2 - Sign-in and sessions: two unexplained refresh failures, the mobile sign-in return link, and a socket ticket timing
 
 target: 1.12.6
 

@@ -1,4 +1,4 @@
-## P1 - sealed community state, slice E1b: the writers, behind the floor carrying E1a
+## P1 - Hide community names from the server: one production reading of the writers
 
 target: 1.12.6
 

@@ -1,4 +1,4 @@
-## P2 - iOS native: share sheet and suggestions, system theme, glass pill, factory wipe and traces
+## P2 - iPhone share sheet, theme and look: fixes built, waiting to be read on the iPhone
 
 target: 1.12.6
 

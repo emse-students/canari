@@ -1,4 +1,4 @@
-## P2 - MLS state ownership: shared worker, native checkpoint, resume, pin recovery and sealing
+## P2 - Encrypted state on the device: one shared worker for all tabs, native save points and resuming
 
 target: 1.12.7
 

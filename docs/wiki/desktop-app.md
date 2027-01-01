@@ -5,7 +5,7 @@ code-signing certificate, no Microsoft Store). **2026-12-30: signing where it co
 the existing Apple account, Windows signed through SignPath Foundation, a discreet download line on the web
 ([decisions](decisions/2026-12-30/desktop-install-and-signing.md)); everything below on signing is opt-in by secret.
 macOS "ne presse pas du tout" (2026-11-27): Windows and Linux are the first scope. Entries:
-[backlog](backlog.d/a-desktop-app-for-windows-macos-and-linux.md), [the web line](backlog.d/the-web-apps-desktop-line.md).
+[backlog](backlog.d/a-desktop-app-for-windows-macos-and-linux.md), the web line is an item of the same backlog entry.
 
 ## What exists
 

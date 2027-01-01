@@ -1,4 +1,4 @@
-## P2 - A real two-person group flagged `isGroup: false` cannot be told from a DM by its tree (left from the review of #5363)
+## P2 - Tell a two-person group from a private conversation by a signed marker (rollout in stages, last flip in 1.12.8)
 
 target: 1.12.8
 

@@ -1,4 +1,4 @@
-## P2 - Android native and the Tauri shell: bridges, quick replies, notices, custom tabs and vendored plugins
+## P3 - Android shell: measure the new page bridge against the old one on the Mi 9T, and one push-wake reading
 
 target: 1.12.6
 

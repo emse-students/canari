@@ -7,7 +7,7 @@ warning is said BEFORE the download), principle 7 (simplicity), [principes](../.
    one entry "Appli pour Windows, Mac et Linux" in the Menu and a block in Settings > About. It reads the OS and links the
    newest STABLE release's installer. Nothing pops up by itself. **"Après le stable du 9/01"**: it is OFF until the updater
    reading passes at 1.12.6 (flag `DESKTOP_APP_PROMO_COMPILED`, a build-time constant like every other switch in
-   `features.ts`; the lead flips it, [entry](../../backlog.d/the-web-apps-desktop-line.md)).
+   `features.ts`; the lead flips it, [entry](../../backlog.d/a-desktop-app-for-windows-macos-and-linux.md)).
 2. **macOS notarization, "Oui"**, with the existing Apple developer account: a Developer ID Application certificate plus
    the App Store Connect API key the iOS build already holds.
 3. **Windows signing at 0 euro**: SignPath Foundation, for public open-source projects. Nobody has applied or written to them;

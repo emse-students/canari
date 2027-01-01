@@ -1,4 +1,4 @@
-## P2 - Forms, Lydia payments and the shop
+## P2 - Forms, Lydia payments and the shop: cashier checks, phone readings and the form-copy reading
 
 target: 1.12.6
 

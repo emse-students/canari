@@ -1,4 +1,4 @@
-## Mail client: lots, eligibility readings, reactions, design benchmark and notification face
+## Mail client: readings on a phone and in production once the school reopens on 2027-01-04
 
 target: 1.12.6
 
@@ -73,3 +73,7 @@ Not built on purpose: collapsing a signature in the reader (no trustworthy marke
 _Built and merged 2026-12-20 (#5078); the mechanism is [mail-client](../mail-client.md#the-new-mail-notice-draws-the-senders-face-on-android-2026-12-20). What remains is what a build cannot show:_
 
 - **Mi 9T (Android), the reading:** with the Mail switch on and the password remembered, draw a Canari member's face in the Mail tab (inbox or a conversation) so the photo is mirrored, leave the app (home, screen off), have that member send a mail to the mailbox: the notification's large icon is their circle-cropped face. PASS also needs: a mail from a sender never drawn in the Mail tab shows NO icon (and no request leaves the phone for it), and after blocking that member in Canari the next notice from them shows no icon. Logcat tag `MailWatchBridge` says `no face: ...` once per reason.
+
+### The quiet mail-watch notification, read on the Mi 9T (the former `mail-watch-quiet-notification-reading`, merged here 2027-01-01)
+
+Not a `Reading owed` entry, on purpose: the lead takes it the day the alpha is installed, it gates no stable. Built: the watch notification is on its own `IMPORTANCE_MIN` channel with a settings button ([mail-client-transport](../mail-client-transport.md#the-watch-notification-is-minimum-importance-2026-12-24), which carries the procedure). Delete this section once read.
