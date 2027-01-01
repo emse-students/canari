@@ -2,8 +2,6 @@
 
 target: 1.12.6
 
-_Consolidated by chantier (owner decision, 14 December 2026): each section below is a former entry of this area, its substance unchanged. Readings that carry the `Reading owed - ` title stay separate entries._
-
 ### P2 - Audit every authentik (MiConnect) screen: clear, readable and consistent at every screen size (2026-12-13)
 
 Owner request, 2026-12-13. The public stages (identification, password, fallback refusal, enrolment refusal, 404)

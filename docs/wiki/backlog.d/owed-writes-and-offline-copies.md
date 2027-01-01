@@ -2,8 +2,6 @@
 
 target: 1.12.6
 
-_Consolidated by chantier (owner decision, 14 December 2026): each section below is a former entry of this area, its substance unchanged. Readings that carry the `Reading owed - ` title stay separate entries._
-
 ### P3 - A leave made while the link is down loses its `memberLeft` notice for good (RM-8, 2026-10-25)
 
 When a member leaves while every request fails, `leaveGroupAndBroadcast`'s notice send throws:

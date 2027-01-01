@@ -2,8 +2,6 @@
 
 target: 1.12.6
 
-_Consolidated by chantier (owner decision, 14 December 2026): each section below is a former entry of this area. Readings that carry the `Reading owed - ` title stay separate entries._
-
 ### P3 - A foreground Add stores its Welcome in the same transaction as its commit: what is left
 
 **Built (2026-12-27):** the server accepts a foreground Add or replace's Welcome and tree inside `POST mls/commit`, and the client has the inline send built but OFF until the next stable ([switch-on entry](mls-inline-welcome-client-switch-on.md)) ([the foreground Add](../services/chat-delivery-mls-background-welcome.md#the-foreground-add-rides-the-same-door-1126); the tree is read from the staged base, pinned equal to the merged tree in `mls-core/tests/staged_base_carries_the_welcome_tree.rs`; no engine change, no migration).

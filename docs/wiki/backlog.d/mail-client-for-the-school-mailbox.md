@@ -2,17 +2,11 @@
 
 target: 1.12.6
 
-_2026-12-30: retargeted from `1.12.5` (lead). The phone readings stay in this entry (no `Reading owed - ` file): the lead reads them on the Mi 9T once the alpha is installed. The production readings wait for the school's reopening on 2027-01-04, so none can be taken in `1.12.5`._
-
-_Consolidated by chantier (owner decision, 14 December 2026): each section below is a former entry of this area, its substance unchanged. Readings that carry the `Reading owed - ` title stay separate entries._
-
 ### The mail client for the school mailbox (Partage), in four lots (owner, 2026-11-27)
-
 
 The design, the decisions and every measurement are on [mail-client](../mail-client.md), the only copy. The four lots (transport, the Zimbra client, the screens, Android notifications) are built and shipped, and the production relay and `mail_mode` are on (`/api/version` reports `mail: on`). Nothing is left to BUILD here (2026-12-28): every section below is a reading (production, the owner or a phone), its decisive log line already in the build, and the school's own services are closed until 2027-01-04, so none can be taken before.
 
 ### The mail eligibility readings, owed once lot 1 and its claim ship: real MiConnect sign-ins and the "Activer le mail" button (lead, 2026-11-28)
-
 
 **Not a `Reading owed` entry, on purpose**: the readings below need real MiConnect sign-ins with the claim applied ([mail-client-transport](../mail-client-transport.md#eligibility); the relay and the Mail switch are on, `/api/version` says `mail: on`), so they are read on production by the lead and are not a gate on a stable.
 
@@ -42,7 +36,6 @@ The production reading closes the entry (production access: the lead).
 
 ### P3 - Mail reactions: sending one, and the dev readings of receiving them
 
-
 Owner asked 2026-12-14. The design is [mail-reactions](../mail-reactions.md) (formats, what the client
 receives, both sides). **Receiving, sending, "already sent is shown as sent and never sent twice" (1.11.1) and
 no new-mail notification for a reaction (page and Android native watch, [decision](../decisions/2026-12-17/mail-list-density-and-day-groups.md)) are built.** What is left (the reaction still counting in the server's unread number is kept on purpose, owner 2026-12-28, [mail-reactions](../mail-reactions.md#principles-and-refusals)):
@@ -56,11 +49,6 @@ no new-mail notification for a reaction (page and Android native watch, [decisio
 Delete this section when the reads above are done.
 
 ### P3 - Mail design: the benchmark improvements that need more than styling
-
-
-_2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and the P1 entries only (owner, 2026-12-10)._
-
-_2026-12-10: retargeted from `1.10.0` (shipped 2026-12-10)._
 
 Owner feedback 2026-12-08 (flat fields, scrollable suggestions, one header) shipped; the benchmark against Gmail, Apple Mail, Outlook mobile, Spark and Material 3 ([mail-client](../mail-client.md#the-design-pass-2026-12-08)). **Built:** the profile and launcher in the common phone header (2026-12-09), configurable swipes (2026-12-10), the reader's quote behind "..." and a tap-to-expand recipient list, and (2026-12-17, [decision](../decisions/2026-12-17/mail-list-density-and-day-groups.md)) sticky day headings, a per-device preview length and thumbnails on the composer's picture chips. Search in the header (Gmail) is built (2026-12-20, [mail-client](../mail-client.md#the-design-pass-2026-12-08)); its phone reading is owed (magnifier, keyboard, close, the "+"). What is left: the phone reading of the unsubscribe link.
 

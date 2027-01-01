@@ -1,33 +1,12 @@
-## P2 - Server hardening: close the last request-size and id-check items, and read the CORS lines
+## P3 - Server log: explain the one unexplained CORS "null" origin line (WebKit and Firefox reading)
 
 target: 1.12.6
 
-_Consolidated by chantier (owner decision, 14 December 2026): each section below is a former entry of this area, its substance unchanged. Readings that carry the `Reading owed - ` title stay separate entries._
+### The request-body guard is closed
 
-### P2 - burn down the request bodies the WAF guard records as debts
-
-`request-body-leaves.spec.ts` (every NestJS app) fails above 1000 JSON leaves per body DTO and records,
-in `request-body-leaves.baseline.json`, what already existed the day it landed. Every handler of the
-four apps now has a typed body except the one below. **Done 2026-12-27:** the form definition arrays
-(`CreateFormDto.items`, `paymentMethods`, `FormItemDto.options`, `rows`) carry ceilings, the draft
-`document` is an exempt free document on a packed route, `PosterController.publish` has a class, and
-`PATCH bookings/spaces/:id` is on the packed allowlist (it was an `over` debt hidden as unbounded).
-**Done 2026-12-30:** the client always sends the poster layout and carte as text, and the server's
-object `layout` is an `exemptProperties` entry removed with the floor ([legacy-compatibility](../legacy-compatibility.md#poster-layout-and-carte-the-object-forms-the-server-still-reads-removal-condition)).
-**Lead decision 2027-01-01 (reversible): the poster `layout` object-form removal gets its own entry, tied to [legacy-compatibility](../legacy-compatibility.md#poster-layout-and-carte-the-object-forms-the-server-still-reads-removal-condition) (due 2027-01-09, once the floor passes `1.12.5`); this entry closes once CORS line 3 below is read.**
-
-**Closed 2026-12-31 (lead decision, reversible):** `SpaceSettingsDto` and `CreateFormDto` stay `over` entries by construction
-(50 questions at `FormItemDto`'s ceilings), bounded by the packed envelope `SPACE_UPDATE_MAX_LEAVES`; a read-only production
-count found 6 booking spaces with at most 0 questions, so there is no measured number to tighten `MAX_SPACE_ITEMS` to
-([request-body-ceiling](../infrastructure/request-body-ceiling.md)). `CreateFormDto` was tightened on 2026-12-29 (items 110, rows 55,
-options 55). Each fix deletes its baseline line, and the guard fails if a line is left
-behind. Mechanism and rule: [request-body-ceiling](../infrastructure/request-body-ceiling.md).
+Every handler of the four apps has a typed body and a leaf ceiling; the last items (the form definition arrays, the poster and space routes, `CreateFormDto` tightened 2026-12-29, `SpaceSettingsDto` and `CreateFormDto` left as `over` entries by construction under the packed envelope, lead decision 2026-12-31) are done. Mechanism and rule: [request-body-ceiling](../infrastructure/request-body-ceiling.md). The poster `layout` object-form removal is its own entry ([poster-layout-object-form-removal](poster-layout-object-form-removal.md), lead decision 2027-01-01).
 
 ### P3 - what the production log read of the `1.7.0` stable day left unexplained: one line remains (2026-11-18)
-
-_2026-11-23: lines 1 and 4 are fixed (PushService puts the error and the budget it ran out of in ONE
-message; an association with no logo no longer warns, only `present but refused` does). Lines 2 and 3
-stay: each needs a measurement this checkout cannot take._
 
 WARN lines from the first 50 minutes of production on `1.7.0` still have no owner. The reading that
 found them is in

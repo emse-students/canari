@@ -2,8 +2,6 @@
 
 target: 1.12.6
 
-_Consolidated by chantier (owner decision, 14 December 2026). No code is left in this repository (2027-01-01): what remains is the lead's readings (below) and production operations (the webhook secret, the one-off repair of two old merges). The design and as-built are in [profiles-and-access](../alumni-merge.md). Swept 2026-12-24: the "vous" register of `auth_*` and `guide_*` was already converted and is held by `frenchVoice.test.ts`; the pre-tick of the student box is built (`20-enrollment.yaml`, asserted by `test-enrollment-flow.py`)._
-
 ### The Alumni duplicate admin notice, owed on both phones (a reading for 1.8.3; owner, 2026-11-26)
 
 Built (the fourth admin queue, [admin](../frontend/modules/admin.md#pending-counts-and-the-admin-notices-owner-2026-11-18)); the native side (`social_admin_alumni_duplicate`, the `admin-alumni-duplicates` deep link) is read on a pre-release. Lead reading, on dev, the Mi 9T signed in as a test admin account (the iPhone leg is dropped, 2026-12-24: the bench iPhone is not detected; the page reconciler completes the backfill at any admin visit, so that one-off gesture is dropped too), ONE `alumni_duplicate_flags` row seeded on dev (a reversible dev write; the Mi 9T reading of 2026-11-30 was NOT taken: its account was not an admin):

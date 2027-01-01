@@ -2,14 +2,7 @@
 
 target: 1.12.6
 
-_Consolidated by chantier (owner decision, 14 December 2026): each section below is a former entry of this area, its substance unchanged. Readings that carry the `Reading owed - ` title stay separate entries._
-
 ### The MLS audit items that are still real, with their verified counts (swept 2026-09-12)
-
-
-_2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and the P1 entries only (owner, 2026-12-10)._
-
-_2026-12-09: moved to 1.10.1 (was 1.9.1; 1.10.0 holds in-flight work only)._
 
 **Work to the swept numbers, never the audit's** (eight came back LARGER than claimed). The duplicate
 half is gone ([triage](../protocols/mls-graine-state-machine.md#8-several-paths-to-one-thing---the-duplicates),
@@ -41,31 +34,6 @@ Built 2026-12-16 ([the gate](../frontend/offline-and-weak-network.md)): one clas
 
 ### P2 - a frame read before a browser kill is called "never read here" on the next cold start
 
-
-_2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and the P1 entries only (owner, 2026-12-10)._
-
-_2026-12-09: moved to 1.10.1 (was 1.9.1; 1.10.0 holds in-flight work only)._
-
-_2026-12-05: moved to 1.9.1 when 1.9.0 was cut to a weekly size (owner, 2026-12-05)._
-
-_2026-12-03: moved to 1.8.6 when 1.8.5 shipped._
-
-_2026-12-01: moved to 1.8.5 when 1.8.4 shipped._
-
-_2026-11-28: moved to 1.8.4 when 1.8.3 shipped._
-
-_2026-11-27: moved to 1.8.3 when 1.8.2 shipped._
-
-_2026-11-25: moved to 1.8.2 when 1.8.1 shipped._
-
-_2026-11-22: moved to 1.8.0 when 1.7.3 shipped._
-
-_2026-11-20: moved to 1.7.2 when 1.7.1 shipped._
-
-_2026-11-20: moved to 1.7.3 when 1.7.2 shipped._
-
-_2026-11-17: moved to 1.7.1 by the owner's 2026-11-17 scope cut ([decisions](../decisions/owner-decisions-of-2026-11-17.md))._
-
 **What is built:** the live seen-cipher mark written at the checkpoint (#1998, `v1.3.0`).
 
 **Measured on 2026-11-14** (TAB-3b, two runs, local estate at `ad2053fc0`, a fresh W1+W2 group): both outage messages arrived exactly once, but the SECOND cold start logged `[History] frame never read here and unreadable for good (secret-reuse); will reconcile` for the frame W1 had read in the first run (`SecretReuseError`: the ratchet had consumed it, so it WAS read here). The mark of a frame read shortly before a hard kill (the process is stopped, no lifecycle event) does not survive to the next load. The reading that closed the entry - no new such line on a cold start after a drain - therefore FAILS; what is owed is the cause (is the mark written only by the checkpoint the kill pre-empted?) and a rerun of TAB-3b reading zero lines.
@@ -75,13 +43,6 @@ _2026-11-17: moved to 1.7.1 by the owner's 2026-11-17 scope cut ([decisions](../
 **2026-11-22, web rig (dev `1.7.3-alpha.5`, W3 owner and W7 peer, not W1/W2): partial, no verdict.** Three cold starts after a process kill: the outage message arrived once each time, catch-up 64-70 s. The fourth start came back signed out, so the runner stopped before recording and the console was not scanned for the `never read here` line. Still owed: five runs on W1 and W2 with the console read. A seat that loses its session after a few crash cycles is its own question (a refresh rotated and not flushed is the guess, unmeasured).
 
 ### P3 - An epoch-1 frame meets a device already at epoch 2 and is lost to `AeadError` (DEV-6, `1.4.1-alpha.6`, 2026-10-26)
-
-
-_2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and the P1 entries only (owner, 2026-12-10)._
-
-_2026-12-09: moved to 1.10.1 (was 1.10.0; 1.10.0 holds in-flight work only)._
-
-_2026-12-05: moved to 1.10.0 when 1.9.0 was cut to a weekly size (owner, 2026-12-05)._
 
 This is a finding, not design. It is open until it is known why the frame arrives late.
 
@@ -123,56 +84,11 @@ the joiner's own Welcome is logged at WARN*). This item is the `AeadError` alone
 
 **Plan (batch 14, 2026-11-12) - a finding to read, not code to write.** One rig row answers the three questions: DEV-6 re-run with the minted device's console and the server's `[COMMIT]` lines for its group captured, to read (1) why `[READD]` served a device whose Welcome had just landed - the roster seat check before the Welcome's merge was recorded is the first suspect - and (2) whether the epoch-1 frame was sealed after the external commit (an `AeadError` then means the sender used a secret of a branch this device never held). A fix follows the reading; MLS, so an agent of its own.
 
-### P3 - the foreground send does not name its messageId, so an adopted orphan can still be queued twice
+### P3 - a re-send of an ADDRESSED frame under one id: confirm the receipt key before the next history-answer change
 
-
-_2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and the P1 entries only (owner, 2026-12-10)._
-
-_2026-12-09: moved to 1.10.1 (was 1.9.2; 1.10.0 holds in-flight work only)._
-
-Since migration 048 the server stores one message per `(group, sender, device, messageId)` and
-answers a repeat with the first copy's receive time
-([chat-delivery](../services/chat-delivery-queue.md#a-message-sent-twice-under-one-id-is-stored-once)).
-The native senders have always named the id; the foreground `POST mls/send` does not
-(`postApplicationMessage` in `mlsDeliveryApi.ts` posts no `messageId`, though `sendMessage` in
-`BaseMlsService.ts` already receives it as `_messageId`). So a native send whose answer was lost,
-then ADOPTED by the app at login (`adoptOrphanedMirrorEntries`) and sent by the foreground flusher,
-is still queued a second time, and so is a foreground retry after a transport failure
-(`DeliveryUnreachableError`).
-
-**Why it was not done with the server half.** A server older than 048 refuses an unknown field on
-that route (`send_field_refused`, `CLIENT_SEND_FIELDS`), and a store build reaches phones before the
-stable deploys production. So the client half ships in a release AFTER the stable carrying 048 is
-in production (or behind a capability the client reads first), never in the same one.
-
-**An addressed frame must not be keyed like a broadcast one.** The foreground re-sends an ADDRESSED
-frame (`recipientDevices`, a history answer) under one id to different addressees; the receipt is
-keyed on `(group, sender, device, messageId)` alone, so the second addressee's copy would be answered
-as a repeat and dropped. Before the foreground names ids, either the key includes the addressee set,
-or an addressed frame does not name its id (the server then claims no receipt for it).
-
-**A named send holds one database connection for its whole delivery, and that is not measured.**
-`sendMessage` takes the message's advisory lock on a query runner of its own (`takeSentFrameLock`,
-`utils/sent-frame-receipt.ts`) before the claim and releases it after the settlement, so the
-connection is out of the pool for the enqueue, the live delivery and the push of that send - beside
-the connection the enqueue transaction itself uses. Today only the native background senders name
-an id, a trickle. The foreground is every message: a burst of N sends at once then asks the pool for
-up to 2N connections, and a send that waits for one is a send that is late. Before the foreground
-names ids, read on dev, under a burst sized from production's busiest minute: the pool's size
-against the connections held at the peak, how long a send waits for one, and the p95 send time with
-and without ids. If the pool is the bound, the lock moves off a held connection (or the pool grows,
-measured) BEFORE the client change ships.
-
-**The change, when that holds.** Thread the id from `sendMessage` through `emitFrame` to
-`postApplicationMessage` and put it in the body when present; update the at-least-once comment in
-`postApplicationMessage`, and its test (`mlsDeliveryApi.addressed.test.ts`).
+The foreground send NOW names its messageId (`postApplicationMessage` in `mlsDeliveryApi.ts` passes it, `emitFrame` threads it; built with #5558, sent only in the shape the server accepts), and a named send holds ONE connection from a pool of its own ([sealed group pictures](../protocols/sealed-group-pictures.md)). What nobody has pinned: the foreground re-sends an ADDRESSED frame (`recipientDevices`, a history answer) under one id to different addressees, while the receipt is keyed on `(group, sender, device, messageId)` alone (`takeSentFrameLock`, `messaging.service.ts`), so the second addressee's copy could be answered as a repeat and dropped. **Left:** a server spec proving an addressed frame's receipt is keyed by its addressee set (or that an addressed frame does not name its id), and the burst measurement on dev (pool size against connections held at the peak, p95 send time with and without ids).
 
 ### P3 - The outbox sends into a group whose commit outcome it already knows is unknown (DUP-5, 2026-10-25)
-
-
-_2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and the P1 entries only (owner, 2026-12-10)._
-
-_2026-12-09: moved to 1.10.1 (was 1.9.2; 1.10.0 holds in-flight work only)._
 
 When an Add's commit is answered `503`, the client knows the outcome is unknown: it logs `the Add got
 no answer - kept with its invitation, settled at the next connection` (`CommitOutcomeUnknownError`).

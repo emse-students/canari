@@ -2,8 +2,6 @@
 
 target: 1.12.6
 
-_Consolidated by chantier (owner decision, 14 December 2026): each section below is a former entry of this area. Readings that carry the `Reading owed - ` title stay separate entries._
-
 ### P2 - A notification tap takes 2.7 s to a usable conversation when killed, 5 s behind the PIN (measured 2026-10-11)
 
 Goal: tap a message notification, be in the conversation, reply, killed or backgrounded. Measured on the Mi 9T (2026-10-11): warm <= 0.35 s, killed 2.7 s, behind the PIN 5.0 s. F1-F3, F9-F12 and F14 shipped, and the killed-start selection from the device copy (1.10.0); F5 and F13 measured to nothing ([notification-to-conversation-latency](../frontend/notification-to-conversation-latency.md)).

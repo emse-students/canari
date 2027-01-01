@@ -84,7 +84,7 @@ SECOND reset elsewhere while a re-seal is interrupted (stores under `K_old` and 
 
 ### P2 - An old-PIN recovery installs bytes it read before the PIN check, with no compare under the lock (review of #2782)
 
-**Wrong.** The recovery reads `mls.bin` early (`sessionAuth.ts`, `loadMlsState`, ~1887 and ~4389),
+**Wrong.** The LOGIN path no longer ships the bytes (the native side reads the file itself, `stateOnDisk`, #701); the old-PIN recovery still reads `mls.bin` early (`sessionAuth.ts`, `loadMlsState`, ~4514),
 checks the PIN, then hands those bytes to `openLocalStateWithKey` (`performPinChange`) ->
 `loadStateWithKey` -> `initialiser_mls`, which installs them via `mark_foreground_manager_loading`
 (`commands/mls.rs`, the `(supplied, _)` arm) without re-reading under `mls_bin_write_lock`. A
@@ -128,6 +128,8 @@ stops with the blob untouched); only if one recurs, decide what the product offe
 reset; an export first).
 
 ### P2 - WP-CHECKPOINT-CAS: one owner of the MLS state per process, handed over by the platform (nothing built)
+
+_2027-01-01: the foreground checkpoint compare-and-swap of the file is built (#5543, [token](../protocols/mls-state-write-token.md)); the register and the four pull requests below are not._
 
 **Wrong.** On a phone the visible app and the background engines share one process and one state
 file; a heartbeat deadline decides who may write it, and on Android visibility never changes, so the

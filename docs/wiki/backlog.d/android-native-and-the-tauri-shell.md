@@ -2,8 +2,6 @@
 
 target: 1.12.6
 
-_Consolidated by chantier (owner decision, 14 December 2026): each section below is a former entry of this area, its substance unchanged. Readings that carry the `Reading owed - ` title stay separate entries._
-
 ### P3 - `canariTurn` over the port: built, waiting for its measurement
 
 _2026-12-29: `canariTurn` is on the port in this tree (`size` and `newDocument` posted by the shell's own scripts; [mobile](../frontend/mobile.md#the-android-bridges-six-objects-became-one-origin-checked-message-port-2026-12-25)). The old interface exists only in a `CANARI_TURN_LEGACY=1` build, so the two are measured on one device. `canariDeepLink.claim`, `canariProcessExit.take` and `canariWakes` moved earlier._

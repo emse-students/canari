@@ -13,8 +13,7 @@ EXISTS` then `DROP COLUMN IF EXISTS`, in one transaction under `lock_timeout 5s`
 CHECK predicate of `tools/dev-seed/seed.test.ts` removed. A drop run while an image older than `1.12.5` is live answers 500 on every
 `platform_config` statement (it still maps the column): `migration-drop-column.test.mjs` guards that the mapping is gone.
 
-**Left (delete this entry once it is done):** the approval line in `infrastructure/migration-approvals.txt` for `060`, merged by hand (the owner or the lead under the
-2026-11-03 delegation) BEFORE the release that carries it.
+**Approval line MERGED (2027-01-01, `infrastructure/migration-approvals.txt`, line 244):** `060` runs on dev with the `1.12.6` pre-release and on production with its stable. **Left (delete this entry once it is done):** read the column gone on both estates after each deploy.
 
 **COUNT BEFORE, done:** the lead read `mesh` on both estates on 2027-01-01.
 

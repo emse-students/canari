@@ -2,7 +2,7 @@
 
 target: 1.12.6
 
-_Consolidated by chantier (owner decision, 14 December 2026): each section below is a former entry of this area, its substance unchanged. Readings that carry the `Reading owed - ` title stay separate entries._
+_In flight (2027-01-01): #5597 builds the mark-as-read hand-off, the launch-race and `[PUSH_REFRESH]` dedupe, the typed 403 stop in the iOS callers and the extension's expiry rule; each of those sections leaves this entry when it merges, and the EXC_GUARD item stays._
 
 ### P2 - iOS: "mark as read" from a banner over an open app is refused, and its watermark erased
 
