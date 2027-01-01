@@ -30,7 +30,7 @@ Built ([section 23](../frontend/modules/reels-in-chat.md#23-what-the-salon-packa
 
 - **Reading owed**, on the first pre-release carrying it (Mi 9T and dev web; prose, not a stable gate): with a rig community
   of two members and a writable salon each, run the five steps of the last paragraph of section 23 and write the result in it,
-  plus one step: background the app during a salon take's preparation, return, the bubble resumes without a Retry. RC-8 step 4 failed on 1.12.6-alpha.2 (2027-01-01, kill 0.3 s and 0.9 s after the tap): the durable point was moved before the echo, re-read it on the next pre-release.
+  plus one step: background the app during a salon take's preparation, return, the bubble resumes without a Retry. RC-8 step 4 failed on 1.12.6-alpha.2 (2027-01-01, kill 0.3 s and 0.9 s after the tap): the durable point was moved before the echo (still lost on alpha.3: the localStorage ledger was the weak link, now restored from the blob store), re-read it on the next pre-release.
 - One file for a salon, a DM and the feed: closed 2026-12-31, the salon's file stays its own ([decision](../frontend/modules/reels-in-chat.md#23-what-the-salon-package-rc-8-built-2026-12-24)).
 
 ### P2 - A post's pictures and videos: the layout from one to many, designed (owner, 2026-11-15)

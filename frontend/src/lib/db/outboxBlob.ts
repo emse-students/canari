@@ -46,6 +46,13 @@ import type { OutboxBlobRef, OutboxEntry } from './types';
 
 const DB_PREFIX = 'CanariDBOutbox_';
 const STORE = 'blobs';
+/**
+ * A tiny companion store (database version 2): the ledger ENTRY of a salon attachment, written in the
+ * SAME strict transaction as its blob, so the take is recoverable from IndexedDB alone when the
+ * `localStorage` ledger lost it (its writes wait up to seconds for the asynchronous commit to disk,
+ * which a force-stop inside that window discards - RC-8 step 4, 2027-01-01).
+ */
+const META_STORE = 'meta';
 const BY_CREATED = 'byCreated';
 const SLOT_SEPARATOR = '#';
 
@@ -195,10 +202,15 @@ export class OutboxBlobStore {
     this.writing = shared;
     this.connection = new IdbConnection({
       name: DB_PREFIX + userId,
-      version: 1,
+      version: 2,
       upgrade: (db) => {
-        const store = db.createObjectStore(STORE, { keyPath: 'id' });
-        store.createIndex(BY_CREATED, 'createdAt', { unique: false });
+        if (!db.objectStoreNames.contains(STORE)) {
+          const store = db.createObjectStore(STORE, { keyPath: 'id' });
+          store.createIndex(BY_CREATED, 'createdAt', { unique: false });
+        }
+        if (!db.objectStoreNames.contains(META_STORE)) {
+          db.createObjectStore(META_STORE, { keyPath: 'id' });
+        }
       },
       // Registered while it holds a connection, so the wipe can close it before its delete.
       onOpen: () => openStores.add(this),
@@ -234,7 +246,15 @@ export class OutboxBlobStore {
    * (base64) the row must keep. Rejects with {@link OutboxBlobWriteError}, `quota` set when the
    * browser refused for lack of space - never a partial write: the put is one transaction.
    */
-  async put(id: string, bytes: Uint8Array): Promise<string> {
+  async put(
+    id: string,
+    bytes: Uint8Array,
+    /**
+     * `metaFor` builds a small record (a ledger entry) from the key, committed with the blob in ONE
+     * transaction of STRICT durability (flushed before it completes): the salon take's durable point.
+     */
+    opts: { metaFor?: (keyB64: string) => string } = {}
+  ): Promise<string> {
     Log.d('outboxBlob.put', { id, bytes: bytes.length });
     try {
       const rawKey = crypto.getRandomValues(new Uint8Array(32));
@@ -247,12 +267,20 @@ export class OutboxBlobStore {
         key,
         bytes as BufferSource
       );
-      const tx = await this.transaction('readwrite');
+      const keyB64 = toBase64(rawKey);
+      const metaFor = opts.metaFor;
+      const tx = metaFor
+        ? await this.connection.transaction([STORE, META_STORE], 'readwrite', {
+            durability: 'strict',
+          })
+        : await this.transaction('readwrite');
       const done = idbCommitted(tx);
       const record: BlobRecord = { id, iv, cipher, createdAt: Date.now() };
       tx.objectStore(STORE).put(record);
+      if (metaFor)
+        tx.objectStore(META_STORE).put({ id, meta: metaFor(keyB64), createdAt: record.createdAt });
       await done;
-      return toBase64(rawKey);
+      return keyB64;
     } catch (e) {
       const err = new OutboxBlobWriteError(id, e);
       appendLog(`[DB] outbox blob of ${id} NOT written (quota=${err.quota}): ${String(e)}`);
@@ -293,20 +321,32 @@ export class OutboxBlobStore {
     }
   }
 
-  /** Remove `id`'s blob. Absent is success. */
+  /** Remove `id`'s blob and its companion record. Absent is success. */
   async delete(id: string): Promise<void> {
-    const tx = await this.transaction('readwrite');
+    const tx = await this.connection.transaction([STORE, META_STORE], 'readwrite');
     const done = idbCommitted(tx);
     tx.objectStore(STORE).delete(id);
+    tx.objectStore(META_STORE).delete(id);
     await done;
+  }
+
+  /** The companion records (salon ledger entries written with their blob): `{ id, meta }`. */
+  async listMeta(): Promise<Array<{ id: string; meta: string }>> {
+    const tx = await this.connection.transaction(META_STORE, 'readonly');
+    const all = (await idbRequest(tx.objectStore(META_STORE).getAll())) as Array<{
+      id: string;
+      meta: string;
+    }>;
+    return all.map((r) => ({ id: r.id, meta: r.meta }));
   }
 
   /** Remove every blob (account reset). Storage layers call it through {@link clearOutboxBlobsLast}. */
   async clear(): Promise<void> {
     Log.d('outboxBlob.clear');
-    const tx = await this.transaction('readwrite');
+    const tx = await this.connection.transaction([STORE, META_STORE], 'readwrite');
     const done = idbCommitted(tx);
     tx.objectStore(STORE).clear();
+    tx.objectStore(META_STORE).clear();
     await done;
   }
 

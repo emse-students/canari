@@ -48,6 +48,7 @@ import {
   isSalonAttachmentPending,
   isSalonTakeKeptAtTap,
   keepSalonTakeAtTap,
+  restoreSalonTakesFromBlobStore,
   recordSalonTakeEntry,
   startSalonAttachment,
   type SalonAttachmentDeps,
@@ -2473,10 +2474,13 @@ export function useMessaging() {
    * drawn in its own conversation, looked up when its salon is sendable. Returns the texts written
    * before the ledger kept enough to rebuild them, for the caller to hand back to the composer.
    */
-  function resumeUnsentSends(
+  async function resumeUnsentSends(
     ctx: MessagingContext,
     conversationKey: string | null
   ): Promise<UnsentSalonText[]> {
+    // BEFORE the orphans are read: a take the `localStorage` ledger lost to a kill is put back from
+    // the blob store that committed it strictly (RC-8 step 4), or the resume would never see it.
+    await restoreSalonTakesFromBlobStore(ctx.userId, ctx.log);
     return resumeUnsentSalonSends(
       ctx.userId,
       (key) => {

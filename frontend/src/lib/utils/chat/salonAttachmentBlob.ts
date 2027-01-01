@@ -26,7 +26,9 @@ import { OutboxBlobStore, deleteOutboxBlobQuietly } from '$lib/db/outboxBlob';
 export async function keepSalonAttachment(
   userId: string,
   messageId: string,
-  file: File
+  file: File,
+  /** Builds the ledger entry JSON from the key: committed WITH the blob, durably (see `OutboxBlobStore.put`). */
+  entryFor?: (blobKeyB64: string) => string
 ): Promise<string> {
   const bytes = new Uint8Array(await file.arrayBuffer());
   if (bytes.length === 0) throw new Error(`salon attachment ${messageId} read empty`);
@@ -36,7 +38,7 @@ export async function keepSalonAttachment(
   // grace is only its second line. A failed write closes it here.
   store.beginWrite(messageId);
   try {
-    return await store.put(messageId, bytes);
+    return await store.put(messageId, bytes, entryFor ? { metaFor: entryFor } : {});
   } catch (e) {
     store.endWrite(messageId);
     throw e;
@@ -48,6 +50,21 @@ export async function keepSalonAttachment(
 /** Closes the write window {@link keepSalonAttachment} opened: its ledger entry is written (or gave up). */
 export function endSalonAttachmentWrite(userId: string, messageId: string): void {
   new OutboxBlobStore(userId).endWrite(messageId);
+}
+
+/**
+ * The ledger entries written WITH their blobs (strict durability), as JSON, by blob id. What the
+ * `localStorage` ledger lost to a kill inside its commit delay is read back from here.
+ */
+export async function readSalonTakeEntries(
+  userId: string
+): Promise<Array<{ id: string; meta: string }>> {
+  const store = new OutboxBlobStore(userId);
+  try {
+    return await store.listMeta();
+  } finally {
+    await store.close();
+  }
 }
 
 /** The kept file of `messageId`, rebuilt as the `File` the upload takes. */

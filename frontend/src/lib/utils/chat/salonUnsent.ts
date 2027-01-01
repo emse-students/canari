@@ -261,6 +261,11 @@ export function clearUnsentSalonTexts(userId: string, messageIds: Iterable<strin
   }
 }
 
+/** Every message id the ledger holds (texts and files): what a restore must not write again. */
+export function unsentSalonMessageIds(userId: string): string[] {
+  return readAll(userId).map((e) => e.messageId);
+}
+
 /** The message ids whose FILE the ledger keeps in the blob store - what the blob sweep must not delete. */
 export function heldSalonAttachmentIds(userId: string): string[] {
   return readAll(userId)
