@@ -54,14 +54,14 @@ export interface HeldSend {
 }
 
 /** What {@link HeldSendQueue.release} did. */
-export interface HeldSendRelease {
+interface HeldSendRelease {
   sent: HeldSend[];
   /** Holds NOT run because their session had ended. */
   expired: HeldSend[];
 }
 
 /** One {@link HeldSendQueue.release} call. */
-export interface HeldSendReleaseCall {
+interface HeldSendReleaseCall {
   /** True when this call started the release; false when it joined the one running. */
   started: boolean;
   /** The result of that release, the same for every call on it. */
@@ -69,7 +69,7 @@ export interface HeldSendReleaseCall {
 }
 
 /** What a release tells its caller while it runs. */
-export interface HeldSendHooks {
+interface HeldSendHooks {
   /** A hold's run threw; the rest still go. */
   onError?: (send: HeldSend, error: unknown) => void;
   /** A hold left the queue: `size` and `targets` changed. */

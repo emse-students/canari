@@ -1864,10 +1864,7 @@ function directRowsByPeer(
  * until the network phase has ruled. A hold-back hides nothing for good: {@link loadNetworkConversations}
  * writes every row the fold returns, and a held-back id already on the map is kept by the prune.
  */
-export function foldCandidateIds(
-  convMetas: readonly ConversationMeta[],
-  userId: string
-): Set<string> {
+function foldCandidateIds(convMetas: readonly ConversationMeta[], userId: string): Set<string> {
   const held = new Set<string>();
   for (const metas of directRowsByPeer(convMetas, userId).values()) {
     if (metas.length > 1) for (const meta of metas) held.add(meta.id);
@@ -1901,10 +1898,7 @@ function sameMessage(a: ChatMessage, b: ChatMessage): boolean {
 }
 
 /** True when two message lists hold the same messages in the same order, field for field. */
-export function messagesUnchanged(
-  before: readonly ChatMessage[],
-  after: readonly ChatMessage[]
-): boolean {
+function messagesUnchanged(before: readonly ChatMessage[], after: readonly ChatMessage[]): boolean {
   return before.length === after.length && before.every((m, i) => sameMessage(m, after[i]));
 }
 
