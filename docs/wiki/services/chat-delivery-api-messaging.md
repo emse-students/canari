@@ -25,7 +25,7 @@ All routes are under `/api` and behind `HeaderAuthGuard` ([chat-delivery-api](ch
 
 | Method | Path | Purpose |
 | --- | --- | --- |
-| POST | `/api/mls/send` | send an MLS frame: publish to Redis, queue for offline devices; answers `receivedAt`, the `Date` written into every queued copy's `createdAt` |
+| POST | `/api/mls/send` | send an MLS frame: publish to Redis, queue for offline devices; answers `receivedAt`, the `Date` written into every queued copy's `createdAt`. A silent frame may carry `notifyUserId` (a reaction placement's author): that account's devices are woken visibly, the others stay silent ([reaction emoji](../protocols/content-free-push-2026-12.md#the-server-no-longer-reads-a-reactions-emoji-2026-12-30)) |
 | POST | `/api/mls/commit` | validate the commit epoch, store it in the commit log, fan out - one atomic call; throttled per user (`MLS_COMMIT_LIMIT_PER_MINUTE`, 600) |
 | GET | `/api/mls/commits/:groupId?sinceEpoch=N` | ordered commits to catch a lagging device up |
 | GET | `/api/mls/commits/:groupId/accepted-at?baseEpoch=N` | `{ acceptedAt }`, the log row's `createdAt` of the commit built on epoch N, or `null`; members only, `X-Canari-Device` required |
@@ -33,7 +33,7 @@ All routes are under `/api` and behind `HeaderAuthGuard` ([chat-delivery-api](ch
 | GET, POST | `/api/mls/group-info/:groupId` | read the latest GroupInfo for external join; refresh it (membership-gated, monotonic) |
 | POST | `/api/mls/welcome` | deliver a Welcome to one device |
 | POST | `/api/mls/welcome-request`, `history-request`, `base-refresh-request` | relay routes, below |
-| POST | `/api/mls/notify-reaction` | fire-and-forget reaction push to the message's author; conversation members only |
+| POST | `/api/mls/notify-reaction` | fire-and-forget reaction push to the message's author, a salon's or an older reactor's; conversation members only; the emoji it may still receive is ignored |
 | POST | `/api/mls/history/batch` | history for at most `HISTORY_BATCH_MAX_GROUPS` (50) groups; the answer carries `heads` |
 | GET | `/api/mls/history/:groupId?after=&until=&limit=` | incremental Redis Stream history; head in `X-History-Head` |
 | GET | `/api/mls/messages/:userId/:deviceId` | queued messages for a device, paged by a keyset cursor (`?cursor=start`, then `X-Pull-Cursor`; `X-Pull-End: 1` ends the pull; a request with no cursor is a 400 `pull_cursor_required`), see [the cursor](../frontend/modules/chat-pull-keyset-cursor.md) |

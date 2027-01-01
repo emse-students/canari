@@ -135,6 +135,7 @@ impl MlsManager {
         let group_config = MlsGroupJoinConfig::builder()
             .use_ratchet_tree_extension(true)
             .max_past_epochs(2)
+            .padding_size(crate::group::MESSAGE_PADDING_BYTES)
             .sender_ratchet_configuration(sender_ratchet_config())
             .build();
 
@@ -258,6 +259,7 @@ impl MlsManager {
         let group_config = MlsGroupJoinConfig::builder()
             .use_ratchet_tree_extension(true)
             .max_past_epochs(2)
+            .padding_size(crate::group::MESSAGE_PADDING_BYTES)
             .sender_ratchet_configuration(sender_ratchet_config())
             .build();
 

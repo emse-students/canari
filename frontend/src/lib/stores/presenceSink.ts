@@ -13,6 +13,10 @@ export interface PresenceSink {
   detach(reason: string): void;
   applySnapshot(snapshot: { ok: boolean; asked: string[]; users: Record<string, boolean> }): void;
   applyEdge(userId: string, online: boolean, at?: number): void;
+  /** The gateway's answer to `presence.own.watch`: the account's OTHER devices online now. */
+  applyOwnSnapshot(snapshot: { ok: boolean; devices: string[] }): void;
+  /** One of the account's own devices went up or down. */
+  applyOwnEdge(deviceId: string, online: boolean): void;
 }
 
 let sink: PresenceSink | null = null;

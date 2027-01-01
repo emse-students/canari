@@ -59,6 +59,14 @@ export class NextDto {
   /** The state the host's screen showed when it clicked: required, the guard against a late click. */
   @IsDefined()
   from: string;
+
+  /**
+   * A brainstorm question only: the step (`collect`, `group`, `vote`) the screen showed. Optional so an
+   * older client keeps working (it then guards on `from` alone); when sent, a step that moved on is a
+   * refused tap, never a skipped step.
+   */
+  @IsOptional()
+  phase?: string;
 }
 
 /** Body of `POST /canaquiz/games/:id/players/:playerId/name-hidden`. */

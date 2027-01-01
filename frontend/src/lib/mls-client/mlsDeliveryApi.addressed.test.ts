@@ -1,6 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
 import { AddressedUnsupportedError, MlsDeliveryApi } from './mlsDeliveryApi';
-import { DELIVERY, addressedHistoryAnswer, addressedKeyMaterial } from './frameDelivery';
+import {
+  DELIVERY,
+  addressedHistoryAnswer,
+  addressedKeyMaterial,
+  isConversationDelivery,
+  reactionNotice,
+} from './frameDelivery';
 import { testServiceEnvironment } from '$lib/mls-client/mlsServiceEnvironment.testkit';
 
 /**
@@ -56,6 +62,15 @@ describe('postApplicationMessage and the frame it addresses', () => {
     expect('recipientDevices' in body).toBe(false);
   });
 
+  it('names the author a reaction notice rings, and a plain mutation names nobody', async () => {
+    const notice = await bodyOf(reactionNotice('alice'));
+    expect(notice.notifyUserId).toBe('alice');
+    expect(notice.silent).toBe(true);
+    expect(notice.durable).toBe(true);
+    // Absent, never empty: a server predating the field refuses the key.
+    expect('notifyUserId' in (await bodyOf(DELIVERY.mutation))).toBe(false);
+  });
+
   it('sends a history answer to the asking device, transport', async () => {
     const body = await bodyOf(addressedHistoryAnswer('bob:bob-phone'));
 
@@ -102,5 +117,66 @@ describe('an addressed history answer the server cannot route', () => {
       .catch((e: unknown) => e);
 
     expect(failure).not.toBeInstanceOf(AddressedUnsupportedError);
+  });
+});
+
+/**
+ * ROLLBACK: a delivery service older than the reaction hint refuses the key it does not know with a
+ * typed 400. The reaction must not stay in the outbox: it is sent again without the hint.
+ */
+describe('a server that refuses the reaction hint', () => {
+  const refusal = () =>
+    new Response(JSON.stringify({ error: 'send_field_refused' }), {
+      status: 400,
+      headers: { 'content-type': 'application/json' },
+    });
+  const accepted = () =>
+    new Response('{}', { status: 200, headers: { 'content-type': 'application/json' } });
+  const setup = (answers: Response[]) => {
+    const fetchImpl = vi.fn();
+    for (const a of answers) fetchImpl.mockResolvedValueOnce(a);
+    const api = new MlsDeliveryApi({
+      environment: testServiceEnvironment(),
+      historyUrl: 'https://example.test',
+      getToken: async () => 'token',
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+    });
+    return { api, fetchImpl };
+  };
+  const sentBody = (fetchImpl: ReturnType<typeof vi.fn>, i: number) =>
+    JSON.parse(String(fetchImpl.mock.calls[i][1].body)) as Record<string, unknown>;
+
+  it('sends the frame again without the hint instead of failing it', async () => {
+    const { api, fetchImpl } = setup([refusal(), accepted()]);
+    await api.postApplicationMessage('g1', 'AAAA', reactionNotice('alice'));
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    expect(sentBody(fetchImpl, 0).notifyUserId).toBe('alice');
+    expect('notifyUserId' in sentBody(fetchImpl, 1)).toBe(false);
+  });
+
+  it('does not loop when the refusal comes back without the hint', async () => {
+    const { api, fetchImpl } = setup([refusal(), refusal()]);
+    await expect(
+      api.postApplicationMessage('g1', 'AAAA', reactionNotice('alice'))
+    ).rejects.toBeDefined();
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+  });
+});
+
+/**
+ * The leaf-refresh clock (`scheduleLeafRefresh`) waits for conversation activity and never for key
+ * material: a reaction notice is a fresh object, so only its hint tells it from a seed.
+ */
+describe('isConversationDelivery', () => {
+  it('holds for a message, a mutation and a reaction notice', () => {
+    expect(isConversationDelivery(DELIVERY.visible)).toBe(true);
+    expect(isConversationDelivery(DELIVERY.mutation)).toBe(true);
+    expect(isConversationDelivery(reactionNotice('alice'))).toBe(true);
+  });
+
+  it('never holds for key material, transport or an addressed answer', () => {
+    expect(isConversationDelivery(DELIVERY.keyMaterial)).toBe(false);
+    expect(isConversationDelivery(DELIVERY.transport)).toBe(false);
+    expect(isConversationDelivery(addressedKeyMaterial('bob:bob-phone'))).toBe(false);
   });
 });

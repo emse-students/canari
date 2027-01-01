@@ -168,6 +168,17 @@ describe('PushController - sendMessagePush', () => {
     expect(res).toEqual({ status: 'sent', queued: 2, sent: 1, receivedAt: 1_700_000_000_123 });
   });
 
+  it('hands the reaction hint of a background-sent frame to the one send path, and nothing when absent', async () => {
+    const controller = await pushController();
+    const base = { userId: 'u1', deviceId: 'd1', groupId: 'g1', proto: 'AAA=' };
+
+    await controller.sendMessagePush('PushSecret sekret', { ...base, notifyUserId: 'author-1' });
+    expect(sendMessage.mock.calls[0][0]).toMatchObject({ notifyUserId: 'author-1' });
+
+    await controller.sendMessagePush('PushSecret sekret', base);
+    expect(sendMessage.mock.calls[1][0]).not.toHaveProperty('notifyUserId');
+  });
+
   it('relays only private (application) frames: a public handshake frame is refused, typed and logged', async () => {
     const controller = await pushController();
     const error = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => {});

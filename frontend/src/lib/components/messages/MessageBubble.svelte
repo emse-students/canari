@@ -1262,6 +1262,24 @@
      envelope with `isSystem` false is a system row too): the last-visible measure, the scroll
      anchors and the growth observer look rows up by it. A system row without one hid every row after
      it from the measure (Mi 9T, 2026-11-25). -->
+<!-- The "unverified" marker of a restored row, for the rows that are not an ordinary bubble (a system
+     sentence, an invitation card): the same marker and string as a bubble's (`MessageMetadata`). -->
+{#snippet unverifiedMark()}
+  {#if restoredUnverified}
+    <div class="w-full [&>div]:justify-center">
+      <MessageMetadata
+        {nicknameScope}
+        isEdited={false}
+        {restoredUnverified}
+        isOwn={false}
+        isLastOwn={false}
+        isReadReceiptAnchor={false}
+        readBy={[]}
+      />
+    </div>
+  {/if}
+{/snippet}
+
 {#if effectiveSystem}
   {#if channelInvite}
     <!-- Channel invite card with Join button -->
@@ -1294,12 +1312,15 @@
       <p class="text-text-muted text-xs leading-relaxed">
         {#if channelInvite.invitedName}
           {m.msg_channel_invite_sent_description({ member: channelInvite.invitedName })}
-        {:else if channelInvite.inviterName}
+        {:else if channelInvite.inviterName && !restoredUnverified}
           {m.msg_channel_invite_description_by({ inviter: channelInvite.inviterName })}
         {:else}
           {m.msg_channel_invite_description()}
         {/if}
       </p>
+      <!-- A RESTORED CARD NOTHING PROVES is visibly unverified and never names an inviter: the group
+           did not vouch for it. The Join action stays (the server authorizes the join). -->
+      {@render unverifiedMark()}
       {#if !channelInvite.invitedName}
         <Button size="compact" onclick={() => onJoinChannel?.(channelInvite.channelId)}>
           <Building2 size={12} strokeWidth={3} />
@@ -1313,6 +1334,7 @@
       class="text-text-muted max-w-md text-center text-xs {shouldAnimate ? 'animate-rise-in' : ''}"
     >
       <span><EmojiText text={textContent} /></span>
+      {@render unverifiedMark()}
       {#if callNotConnected && onCallBack}
         <Button variant="soft" class="ml-1" onclick={() => onCallBack?.()}>
           <Phone size={12} strokeWidth={2.5} />

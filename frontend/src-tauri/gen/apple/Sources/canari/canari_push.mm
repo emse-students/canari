@@ -1126,8 +1126,12 @@ static void CanariComposeServerNotification(NSDictionary *data, NSString **title
 
 /** The sentence shown for a reaction. See `CanariLocalized` for where the language comes from. */
 static NSString *CanariReactionBody(NSString *emoji) {
-  NSString *safeEmoji = (emoji.length > 0) ? emoji : @"";
-  return [NSString stringWithFormat:CanariLocalized(@"notif.reaction.body"), safeEmoji];
+  // No emoji = a push from a reactor that predates the sealed emoji, or a salon: the server never reads
+  // it (2026-12-30), so the sentence names the reaction without it.
+  if (emoji.length == 0) {
+    return CanariLocalized(@"notif.reaction.body.plain");
+  }
+  return [NSString stringWithFormat:CanariLocalized(@"notif.reaction.body"), emoji];
 }
 
 /** The fixed notification ids: the table `CanariStableNotifId` never allocates from. */
@@ -2363,6 +2367,13 @@ static NSArray<CanariOutboxEntry *> *CanariReadOutboxMirror(void) {
   return entries;
 }
 
+/// The reaction author an entry names (`notifyUserId`), read from the line as it was written: nil
+/// for every other frame. Kept in `fields`, so a rewrite carries it unchanged.
+static NSString *CanariOutboxNotifyUserId(CanariOutboxEntry *e) {
+  id hint = e.fields[@"notifyUserId"];
+  return [hint isKindOfClass:[NSString class]] ? (NSString *)hint : nil;
+}
+
 /// One outbox line, as the mirror and the journal hold it - the ONE serialiser of an entry, from
 /// the dictionary it was read from, so a field this code does not know survives. nil if unencodable.
 static NSString *CanariOutboxEntryLine(CanariOutboxEntry *e) {
@@ -2631,9 +2642,10 @@ static CanariQueuedSendVerdict CanariClassifyQueuedSendStatus(int status, NSStri
 static long long CanariSendQueuedMessagePush(CanariPushContext *ctx, NSString *secret,
                                              NSString *groupId, NSString *ciphertextB64,
                                              NSString *messageId, BOOL silent, BOOL durable,
+                                             NSString *notifyUserId,
                                              CanariQueuedSendVerdict *verdictOut) {
   NSURL *url = [NSURL URLWithString:[NSString stringWithFormat:@"%@/api/mls/push/send", ctx.baseUrl]];
-  NSDictionary *payload = @{
+  NSMutableDictionary *payload = [@{
     @"userId" : ctx.userId,
     @"deviceId" : ctx.deviceId,
     @"groupId" : groupId,
@@ -2641,7 +2653,9 @@ static long long CanariSendQueuedMessagePush(CanariPushContext *ctx, NSString *s
     @"messageId" : messageId,
     @"silent" : @(silent),
     @"durable" : @(durable),
-  };
+  } mutableCopy];
+  // Only a reaction placement: the author whose devices the frame rings (the emoji stays sealed).
+  if (notifyUserId.length > 0) payload[@"notifyUserId"] = notifyUserId;
   NSData *body = [NSJSONSerialization dataWithJSONObject:payload options:0 error:nil];
   int status = 0;
   NSData *answer = CanariHttpRequest(@"POST", url, secret, body, &status);
@@ -2803,7 +2817,8 @@ static int CanariDrainOutboxBackgroundLocked(
     CanariQueuedSendVerdict verdict = CanariQueuedSendNotYet;
     long long receivedAt =
         CanariSendQueuedMessagePush(ctx, secret, entry.groupId, ciphertext, entry.entryId,
-                                    entry.silent, entry.durable, &verdict);
+                                    entry.silent, entry.durable,
+                                    CanariOutboxNotifyUserId(entry), &verdict);
     if (receivedAt >= 0) {
       // EVERY entry this drain delivered, with the server's receive time (0 when it answered none):
       // a caller that queued one decides on ITS id, never on the whole queue (the quick reply).
@@ -3051,7 +3066,7 @@ static void CanariSendCallDecline(NSString *groupId, NSString *callId) {
           callId);
     return;
   }
-  BOOL sent = CanariSendQueuedMessagePush(ctx, secret, groupId, ciphertext, messageId, YES, NO, NULL) >= 0;
+  BOOL sent = CanariSendQueuedMessagePush(ctx, secret, groupId, ciphertext, messageId, YES, NO, nil, NULL) >= 0;
   NSLog(@"[CanariCallKit] decline call=%@ sent=%d", callId, sent);
 }
 

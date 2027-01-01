@@ -360,6 +360,7 @@
             timestamp={messageDate(msg)}
             isOwn={msg.isOwn}
             isSystem={msg.isSystem}
+            restoredUnverified={msg.restoredUnverified}
             replyTo={msg.replyTo}
             {reactions}
             onReply={onReply ? () => onReply?.(msg) : undefined}

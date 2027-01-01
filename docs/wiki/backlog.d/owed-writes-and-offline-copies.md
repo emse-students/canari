@@ -22,14 +22,8 @@ Re-read 2026-11-11: still real - `pendingGroupExits.ts` carries no notice. Re-re
 
 Item (c) of
 [offline-and-weak-network section 15](../frontend/offline-and-weak-network.md#15-an-offline-cold-start-sends-nothing-it-knows-will-fail-2026-10-15)
-is still true on `main` ((b) and (d) shipped in 1.12.6, WP-HOLD-NOTHING in #2027; its bench reading is a row of
-[the readings owed](../plan.md#readings-owed)). It needs a per-device presence feed the server exposes only through the member listing (`?presence=1`), which only the repair's own passes request: a waiter driven by those refreshes would fire on no event of its own, so it is not built. Question for the owner: a per-device presence signal needs either a poll of the roster (a timer, against the rule that idempotence never comes from a clock) or a server push of `onlineDevices` changes on the socket. Recommended: the socket push, one frame per device up or down for the account's own devices only.
-
-- **(c) Nothing re-asks our OWN other devices when one comes online.** `repair.ts` files the history
-  as unanswerable for the epoch when only our own devices hold the group and none is online.
-  `whenAnyComesOnline` watches USERS, and our own user is always online, so it would fire at once.
-  The fix is a per-device presence waiter; the roster already carries `onlineDevices`. Until then the
-  next start re-reads presence.
+had (b) and (d) shipped in 1.12.6 and WP-HOLD-NOTHING in #2027 (its bench reading is a row of
+[the readings owed](../plan.md#readings-owed)). Item (c) is built (2027-01-01, a socket push of the account's own devices' edges: [presence](../services/chat-gateway-presence.md#our-own-other-devices-decision-2027-01-01-taken-by-the-lead-during-the-owners-absence)); **owed**, on a pre-release: with the Mi 9T's other device (a web tab) closed, a missing seed minted there logs `waiting for it to come online`, and opening the tab logs `our other device came online - asking again`.
 
 Reading owed (prose, on the first alpha holding it): on the Mi 9T in airplane mode, (1) follow an association and kill the app, (2) open the bell and read its rows, (3) switch two notification categories off in the settings; reconnect each time and see the server hold the follow, the read rows (badge gone on the web too) and the latest set of categories, with "Tes choix seront enregistrés dès que la connexion revient" shown while owed.
 

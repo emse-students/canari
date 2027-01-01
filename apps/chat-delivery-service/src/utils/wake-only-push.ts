@@ -14,3 +14,20 @@ export const WAKE_ONLY_DATA_KEY = 'wakeOnly';
 export function isWakeOnlyPush(data: Record<string, string> | undefined): boolean {
   return data?.[WAKE_ONLY_DATA_KEY] === 'true';
 }
+
+/**
+ * The data key a push carries when it is for devices that do NOT compose a reaction notice themselves:
+ * its value is the first wake version that does, and only a token declaring a LOWER one is sent it.
+ * `notify-reaction` sets it, so a capable device (`wakeVersion >= REACTION_NOTICE_WAKE_VERSION`) is
+ * rung once by the reaction frame itself and never twice.
+ *
+ * Read and REMOVED by `MessagingService.sendPushToUser` like the floor and the wake-only flag.
+ */
+export const WAKE_BELOW_DATA_KEY = 'wakeBelow';
+
+/** The version asked by {@link WAKE_BELOW_DATA_KEY}, or null when the push does not carry one. */
+export function wakeBelowOf(raw: string | undefined): number | null {
+  if (raw === undefined) return null;
+  const n = Number(raw);
+  return Number.isInteger(n) && n > 0 ? n : null;
+}

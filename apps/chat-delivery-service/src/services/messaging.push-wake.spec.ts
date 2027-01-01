@@ -14,6 +14,8 @@ import { PushToken } from '../entities/push-token.entity';
 import { MlsCommitLog } from '../entities/mls-commit-log.entity';
 import { MlsGroupInfo } from '../entities/mls-group-info.entity';
 import { RevokedDevice } from '../entities/revoked-device.entity';
+import { NotificationPreference } from '../entities/notification-preference.entity';
+import { buildPushDataFields } from './push-payload';
 import { PUSH_DELIVERY_RECORDER } from '../utils/push-delivery-records';
 
 const fcmSend = jest.fn();
@@ -230,5 +232,65 @@ describe('MessagingService - the wake-up push', () => {
     mentionsLevel();
     await service.describeQueuedFrame(queued as never, G1, 'sender-u2', false, 'send-trace');
     expect(logLine).toHaveBeenCalledWith(expect.stringContaining('level=mentions'));
+  });
+
+  describe('a reaction notice (the sender named this account, the device composes the sentence)', () => {
+    const notice = { ...queued, reactionNotice: true };
+    const sendNotice = () =>
+      (
+        service as unknown as { sendFcmForQueued: (...a: unknown[]) => Promise<void> }
+      ).sendFcmForQueued(notice, 'trace', G1, 'sender-u2', false);
+    const at = (wakeVersion: number, deviceId: string) => ({
+      ...token('android', true),
+      id: wakeVersion + 10,
+      deviceId,
+      wakeVersion,
+    });
+
+    it('wakes a device that composes it visibly, and a device below that version silent', async () => {
+      pushTokenRepo.find.mockResolvedValue([at(3, 'new-phone'), at(2, 'old-phone')]);
+      await sendNotice();
+      expect(sent(0).data?.silent).toBe('false');
+      expect(sent(1).data?.silent).toBe('true');
+    });
+
+    it('never puts a reaction marker in the wake Google and Apple see', async () => {
+      pushTokenRepo.find.mockResolvedValue([at(3, 'new-phone')]);
+      await sendNotice();
+      expect(JSON.stringify(sent(0))).not.toMatch(/reaction/i);
+    });
+
+    it('says it is a reaction in the private fetch answer, and ignores the Messages switch', async () => {
+      manager.findOne.mockImplementation(async (entity: unknown) =>
+        entity === NotificationPreference ? { disabledCategories: ['messages'] } : null
+      );
+      const input = await service.describeQueuedFrame(
+        notice as never,
+        G1,
+        'sender-u2',
+        false,
+        'wake-trace',
+        'fetch'
+      );
+      expect(input.silent).toBe(false);
+      expect(input.reactionNotice).toBe(true);
+      expect(buildPushDataFields(input).reactionNotice).toBe('true');
+    });
+
+    it('leaves an ordinary frame without the marker, and a Messages-off recipient silent', async () => {
+      manager.findOne.mockImplementation(async (entity: unknown) =>
+        entity === NotificationPreference ? { disabledCategories: ['messages'] } : null
+      );
+      const input = await service.describeQueuedFrame(
+        queued as never,
+        G1,
+        'sender-u2',
+        false,
+        'wake-trace',
+        'fetch'
+      );
+      expect(input.silent).toBe(true);
+      expect(buildPushDataFields({ ...input, silent: false }).reactionNotice).toBeUndefined();
+    });
   });
 });

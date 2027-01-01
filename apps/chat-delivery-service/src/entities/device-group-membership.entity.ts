@@ -153,6 +153,22 @@ export class DeviceGroupMembership {
   skippedReason: string | null;
 
   /**
+   * When this seat's device last ASKED for its admission as a FURTHER DEVICE of a member (its served
+   * tree holds a leaf of its account and none of its own; the ask carries `selfJoinIfNobody`), or
+   * `null` when it never did.
+   *
+   * `reportStrandedDeviceMemberships` could not tell a further device waiting for a member's device to
+   * come online from a stranded one: both are a `pending` seat with no Welcome, no add in flight and no
+   * admission. The device knows which it is, so it says so on its ask and the report counts the waiting
+   * apart (`furtherDevicesAwaiting`), leaving the remainder readable as defects. WRITTEN ONLY by that
+   * ask, on a `pending` row; cleared by every writer that moves the seat past the wait (the promotion,
+   * the commit's admit and its Welcome seat, the activation, the demotion). A KICKED seat is never
+   * counted apart (`kickedAt` keeps it a defect whatever it asked).
+   */
+  @Column({ type: 'timestamptz', nullable: true, default: null })
+  furtherDeviceAskedAt: Date | null;
+
+  /**
    * The MLS epoch a queued Welcome admits this device at, while it is still `pending`.
    *
    * **WHY A PENDING DEVICE IS A RECIPIENT AT ALL (user, 2026-09-28).** A device added while its

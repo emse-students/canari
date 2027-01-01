@@ -4,7 +4,15 @@ import { ApiRefusalError, refusalFromResponse } from '$lib/utils/apiRefusalError
 import { Log } from '$lib/utils/Log';
 import type { CanaquizCharacter } from './character';
 import { parseGameState } from './gameWire';
-import type { AnswerBody, GameMode, GameResults, GameState, GameStatus } from './gameTypes';
+import { CANAQUIZ_BAD_STATE } from './limits';
+import type {
+  AnswerBody,
+  BrainstormState,
+  GameMode,
+  GameResults,
+  GameState,
+  GameStatus,
+} from './gameTypes';
 
 /** How a screen talks to a game: a signed-in member, or a guest holding the token `join` gave. */
 export interface GameClient {
@@ -172,13 +180,42 @@ export async function startGame(gameId: string): Promise<void> {
   );
 }
 
-export async function nextGame(gameId: string, from: GameStatus): Promise<void> {
-  Log.d('CANAQUIZ', `host moves on from ${from}`);
-  await memberJson(
-    `games/${encodeURIComponent(gameId)}/next`,
-    { method: 'POST', body: JSON.stringify({ from }) },
-    'Moving on failed'
-  );
+/**
+ * The server refused a "move on" because the game is no longer in the state the host's screen showed
+ * (a timer closed the question, or a second device moved it on, between the last refresh and the tap).
+ * Not a failure of the command: the screen only needs to be refreshed. Classified here, at the throw,
+ * from the refusal's typed code, never from its message.
+ */
+export class HostViewStaleError extends Error {
+  constructor(
+    /** The state the host's screen said the game was in. */
+    readonly from: GameStatus
+  ) {
+    super(`The game moved on before the host's tap (screen showed ${from})`);
+    this.name = 'HostViewStaleError';
+  }
+}
+
+/** Host: moves the game on from `from` (the state the screen shows); a stale `from` throws {@link HostViewStaleError}. */
+export async function nextGame(
+  gameId: string,
+  from: GameStatus,
+  phase?: BrainstormState['phase']
+): Promise<void> {
+  Log.d('CANAQUIZ', `host moves on from ${from}${phase ? ` (${phase})` : ''}`);
+  try {
+    await memberJson(
+      `games/${encodeURIComponent(gameId)}/next`,
+      { method: 'POST', body: JSON.stringify(phase ? { from, phase } : { from }) },
+      'Moving on failed'
+    );
+  } catch (err) {
+    if (err instanceof ApiRefusalError && err.status === 409 && err.code === CANAQUIZ_BAD_STATE) {
+      Log.i('CANAQUIZ', `host tap was stale (screen showed ${from}), the screen refreshes`);
+      throw new HostViewStaleError(from);
+    }
+    throw err;
+  }
 }
 
 export async function endGame(gameId: string): Promise<void> {
