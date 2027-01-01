@@ -260,3 +260,27 @@ describe('receivedNoticeTime', () => {
     expect(receivedNoticeTime(0, Number.NaN)).toBeNull();
   });
 });
+
+describe("a notice keeps its frame's author proof, so a restoring device can verify it", () => {
+  it('passes the proof to the row it writes, and writes none when the frame was unsigned', async () => {
+    const proof = { body: 'Ym9keQ==', proof: 'cHJvb2Y=', group: 'g1' };
+    const added = mkVisibleSystem('memberAdded', JSON.stringify({ newUsers: ['a'] }));
+    const { decoded, deliveryMeta } = overTheWire(added, T0 + ACCEPT_LAG_MS);
+
+    const signed = phoneConversation('owner');
+    await handleSystemEvent('memberAdded', { newUsers: ['a'] }, {
+      ...signed.ctx,
+      convo: signed.conversations.get('g1'),
+      senderNorm: 'owner',
+      messageId: normalizeMessageId(decoded.messageId),
+      sentAt: appMessageSentAtMs(decoded.sentAt),
+      deliveryMeta,
+      authorship: proof,
+    } as never);
+    expect(signed.addMessageToChat.mock.calls[0][3]).toMatchObject({ authorship: proof });
+
+    const unsigned = phoneConversation('owner');
+    await receiveSystem(unsigned, 'owner', added, T0 + ACCEPT_LAG_MS);
+    expect(unsigned.addMessageToChat.mock.calls[0][3]).not.toHaveProperty('authorship');
+  });
+});

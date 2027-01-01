@@ -190,6 +190,21 @@ deciding what a member sees after leaving.
 take the slot of their place counted from the OLDEST shown version (`buildSeries`), so a new release repaints
 no older line.
 
+### Our own other devices (decision 2027-01-01, taken by the lead during the owner's absence)
+
+A user-level watch cannot tell when another device of OUR account comes up (our user is always online
+through this one). A socket that declared `presence-push-1` may send `presence.own.watch` (no body): the
+gateway marks the connection (`Watch.own_devices`), answers `presence.own.snapshot` `{ok, devices}` (the
+account's OTHER devices with a presence key, read with `SCAN` after the mark is set so no edge falls in the
+gap) and from then on sends `presence.own.edge` `{deviceId, online, at}` for each device of the same account.
+The edge travels on its own Redis channel `presence:device-edges`: published after a device's presence write
+(every connect) and, after a session left, only when the device holds no presence key any more (a sibling
+tab keeps it). It reaches sockets of THAT account only (`deliver_own_device_edge`), never another viewer, and
+needs no audience check. Charter principle 1. Clients: `whenOwnDeviceComesOnline` in `presenceStore.ts`
+(carried through the worker bridge as `own-snapshot` / `own-edge`); no push socket means nothing is sent and
+the wait ends at the next start, said in the log. Tests: `presence_push.rs`, `presencePush.test.ts`,
+`mlsHostWorkerSocket.test.ts`.
+
 ## Rules in force
 
 - "Not visible" and "offline" are different answers, told apart by absence, because answering `false`

@@ -8,6 +8,7 @@ import {
   resetPresenceForTests,
   unwatchUsers,
   watchUsers,
+  whenOwnDeviceComesOnline,
 } from './presenceStore';
 import { handlePresencePushFrame, isPresencePushFrame } from './presencePush';
 
@@ -45,8 +46,14 @@ beforeEach(() => {
 });
 
 describe('presence push frames', () => {
-  it('names the three frames and nothing else', () => {
-    for (const t of ['gateway.hello', 'presence.snapshot', 'presence.edge']) {
+  it('names the five frames and nothing else', () => {
+    for (const t of [
+      'gateway.hello',
+      'presence.snapshot',
+      'presence.edge',
+      'presence.own.snapshot',
+      'presence.own.edge',
+    ]) {
       expect(isPresencePushFrame(t)).toBe(true);
     }
     expect(isPresencePushFrame('typing')).toBe(false);
@@ -268,5 +275,79 @@ describe('a server-supplied id is data, never a property write', () => {
       () => true
     );
     expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+  });
+});
+
+describe('a wait for our own other device (push, never a poll)', () => {
+  it('sends the own watch on attach and wakes on an UP edge of ANOTHER device, once', async () => {
+    const woke = vi.fn();
+    whenOwnDeviceComesOnline('phone', woke);
+    const s = socket();
+    handlePresencePushFrame(HELLO, s.send);
+    await flush();
+    expect(s.sent).toContainEqual({ type: 'presence.own.watch' });
+
+    // Our own device's edge, and an offline edge, wake nobody.
+    handlePresencePushFrame({ type: 'presence.own.edge', deviceId: 'phone', online: true }, s.send);
+    handlePresencePushFrame(
+      { type: 'presence.own.edge', deviceId: 'tablet', online: false },
+      s.send
+    );
+    expect(woke).not.toHaveBeenCalled();
+
+    handlePresencePushFrame(
+      { type: 'presence.own.edge', deviceId: 'tablet', online: true },
+      s.send
+    );
+    handlePresencePushFrame(
+      { type: 'presence.own.edge', deviceId: 'tablet', online: true },
+      s.send
+    );
+    expect(woke).toHaveBeenCalledTimes(1);
+  });
+
+  it('wakes at once when the snapshot says another device is already online', async () => {
+    const woke = vi.fn();
+    const s = socket();
+    handlePresencePushFrame(HELLO, s.send);
+    whenOwnDeviceComesOnline('phone', woke);
+    await flush();
+    expect(s.sent).toContainEqual({ type: 'presence.own.watch' });
+    handlePresencePushFrame({ type: 'presence.own.snapshot', ok: false, devices: [] }, s.send);
+    handlePresencePushFrame({ type: 'presence.own.snapshot', ok: true, devices: [] }, s.send);
+    expect(woke).not.toHaveBeenCalled();
+    handlePresencePushFrame(
+      { type: 'presence.own.snapshot', ok: true, devices: ['tablet'] },
+      s.send
+    );
+    expect(woke).toHaveBeenCalledTimes(1);
+  });
+
+  it('sends nothing without a push socket, keeps the wait, and sends the watch when one attaches', async () => {
+    const woke = vi.fn();
+    const cancel = whenOwnDeviceComesOnline('phone', woke);
+    const s = socket();
+    expect(s.sent).toEqual([]);
+    handlePresencePushFrame(HELLO, s.send);
+    await flush();
+    expect(s.sent).toContainEqual({ type: 'presence.own.watch' });
+    cancel();
+    handlePresencePushFrame(
+      { type: 'presence.own.edge', deviceId: 'tablet', online: true },
+      s.send
+    );
+    expect(woke).not.toHaveBeenCalled();
+  });
+
+  it('ignores a malformed own-device frame', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    handlePresencePushFrame(HELLO, socket().send);
+    handlePresencePushFrame(
+      { type: 'presence.own.edge', deviceId: 3, online: true },
+      socket().send
+    );
+    handlePresencePushFrame({ type: 'presence.own.snapshot', ok: 'yes' }, socket().send);
+    expect(warn).toHaveBeenCalledTimes(2);
+    warn.mockRestore();
   });
 });

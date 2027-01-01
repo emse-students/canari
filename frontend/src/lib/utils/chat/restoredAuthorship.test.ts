@@ -8,6 +8,7 @@ import {
   vetRestoredMessage,
   vetRestoredReactions,
 } from './restoredAuthorship';
+import { visibleNoticeContentKnown } from './visibleNotices';
 
 /**
  * A HISTORY BUNDLE IS WRITTEN BY WHICHEVER MEMBER ANSWERED, so nothing in it is believed on that
@@ -479,5 +480,84 @@ describe('one canonical identity (leafIdentity.ts), as Rust keys the pins', () =
       silent
     );
     expect(outcome.kept).toEqual([]);
+  });
+});
+
+describe('a restored NOTICE (a system row: no one owns it, the frame signature is its proof)', () => {
+  const NOTICE = {
+    messageId: 'n-1',
+    sentAt: SENT_AT,
+    system: { event: 'memberAdded', data: JSON.stringify({ newUser: 'bob' }) },
+  };
+  const relayed = { id: 'n-1', senderId: 'system', content: 'a forged sentence', timestamp: 1 };
+
+  it('is redrawn locally from the SIGNED event, whatever text its relayer wrote', async () => {
+    const { alice, keys } = await cast();
+    const authorship = await signedBy(alice, GROUP, NOTICE);
+
+    const verdict = await vetRestoredMessage(
+      keys,
+      GROUP,
+      { ...relayed, authorship },
+      'mallory',
+      silent
+    );
+
+    expect(verdict).toMatchObject({
+      kind: 'verified',
+      content: visibleNoticeContentKnown('memberAdded', { newUser: 'bob' }, 'alice'),
+      timestamp: SENT_AT,
+    });
+    expect((verdict as { content: string }).content).not.toContain('forged');
+  });
+
+  it('is kept as relayed and NOT marked when it carries no proof', async () => {
+    const { keys } = await cast();
+    const verdict = await vetRestoredMessage(keys, GROUP, relayed, 'mallory', silent);
+    expect(verdict.kind).toBe('notice-as-relayed');
+  });
+
+  it('is refused when the signed frame carries another id, or is no event that draws a notice', async () => {
+    const { alice, keys } = await cast();
+    const otherId = await signedBy(alice, GROUP, { ...NOTICE, messageId: 'n-2' });
+    expect(
+      (
+        await vetRestoredMessage(
+          keys,
+          GROUP,
+          { ...relayed, authorship: otherId },
+          'mallory',
+          silent
+        )
+      ).kind
+    ).toBe('forged');
+    const notANotice = await signedBy(alice, GROUP, {
+      ...NOTICE,
+      system: { event: 'decrypt_failed', data: '{}' },
+    });
+    expect(
+      (
+        await vetRestoredMessage(
+          keys,
+          GROUP,
+          { ...relayed, authorship: notANotice },
+          'mallory',
+          silent
+        )
+      ).kind
+    ).toBe('forged');
+  });
+
+  it('is kept as relayed when its proof was signed in another conversation', async () => {
+    const { alice, keys } = await cast();
+    const elsewhere = await signedBy(alice, 'g-other', NOTICE);
+    const verdict = await vetRestoredMessage(
+      keys,
+      GROUP,
+      { ...relayed, authorship: elsewhere },
+      'mallory',
+      silent
+    );
+    expect(verdict.kind).toBe('notice-as-relayed');
   });
 });

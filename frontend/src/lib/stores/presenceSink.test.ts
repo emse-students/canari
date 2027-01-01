@@ -17,6 +17,8 @@ describe('presenceSink', () => {
       detach,
       applySnapshot: vi.fn(),
       applyEdge: vi.fn(),
+      applyOwnSnapshot: vi.fn(),
+      applyOwnEdge: vi.fn(),
     });
     sink.detachPresencePush('socket went');
     expect(detach).toHaveBeenCalledWith('socket went');

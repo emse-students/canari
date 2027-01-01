@@ -42,6 +42,17 @@ pub const SNAPSHOT_FRAME: &str = "presence.snapshot";
 pub const EDGE_FRAME: &str = "presence.edge";
 /// The Redis channel every gateway process publishes its edges on and subscribes to.
 pub const EDGE_CHANNEL: &str = "presence:edges";
+/// Client frame: this socket wants to hear when another DEVICE OF ITS OWN ACCOUNT goes up or down
+/// (lead decision 2027-01-01). Answered with an [`OWN_SNAPSHOT_FRAME`]; needs no audience, since a
+/// socket is only ever told about its own account's devices.
+pub const OWN_WATCH_FRAME: &str = "presence.own.watch";
+/// Server frame: the answer to an own watch - `{ ok, devices: [deviceId] }`, the account's OTHER
+/// devices online right now.
+pub const OWN_SNAPSHOT_FRAME: &str = "presence.own.snapshot";
+/// Server frame: one own device's edge - `{ deviceId, online, at }`.
+pub const OWN_EDGE_FRAME: &str = "presence.own.edge";
+/// The Redis channel of per-device edges, published by every gateway process.
+pub const DEVICE_EDGE_CHANNEL: &str = "presence:device-edges";
 
 /// How often the gateway re-asks the audience of every stored watch, whatever the client does. The
 /// cadence of the client's own resync, so a watch outlives an audience change by one minute at most.
@@ -53,6 +64,8 @@ pub struct Watch {
     /// The viewer the audience is asked for at every re-check.
     viewer: String,
     users: HashSet<String>,
+    /// The socket also asked to hear the edges of its own account's devices ([`enable_own_watch`]).
+    own_devices: bool,
     /// Bumped whenever the audience re-check drops ids from this watch ([`restore_watch`] reads it).
     generation: u64,
 }
@@ -169,6 +182,7 @@ pub fn set_watch(
         tx: tx.clone(),
         viewer: viewer.to_string(),
         users: HashSet::new(),
+        own_devices: false,
         generation: 0,
     });
     if !add {
@@ -391,6 +405,273 @@ pub fn user_of_conn_key(conn_key: &str) -> Option<&str> {
         .split_once(':')
         .map(|(user, _)| user)
         .filter(|u| !u.is_empty())
+}
+
+/// The device half of a `"{userId}:{deviceId}"` connection key.
+pub fn device_of_conn_key(conn_key: &str) -> Option<&str> {
+    conn_key
+        .split_once(':')
+        .map(|(_, device)| device)
+        .filter(|d| !d.is_empty())
+}
+
+/// The own-device edge frame a socket receives.
+pub fn own_edge_frame(device_id: &str, online: bool, at: i64) -> String {
+    serde_json::json!({ "type": OWN_EDGE_FRAME, "deviceId": device_id, "online": online, "at": at })
+        .to_string()
+}
+
+/// The own-device snapshot frame; `ok: false` says the gateway could not read Redis, so the client
+/// keeps the waiting it had and asks again at its next watch.
+pub fn own_snapshot_frame(ok: bool, devices: &[String]) -> String {
+    serde_json::json!({ "type": OWN_SNAPSHOT_FRAME, "ok": ok, "devices": devices }).to_string()
+}
+
+/// One per-device edge as read off [`DEVICE_EDGE_CHANNEL`].
+#[derive(Debug, PartialEq)]
+pub struct DeviceEdge {
+    pub user: String,
+    pub device: String,
+    pub online: bool,
+    pub at: i64,
+}
+
+/// Reads a device edge payload; `None` (logged by the caller) for anything malformed.
+pub fn parse_device_edge(payload: &str) -> Option<DeviceEdge> {
+    let json: serde_json::Value = serde_json::from_str(payload).ok()?;
+    let user = json.get("userId")?.as_str()?.to_lowercase();
+    let device = json.get("deviceId")?.as_str()?.to_string();
+    let online = json.get("online")?.as_bool()?;
+    let at = json.get("at")?.as_i64()?;
+    if user.is_empty() || device.is_empty() {
+        return None;
+    }
+    Some(DeviceEdge {
+        user,
+        device,
+        online,
+        at,
+    })
+}
+
+/// Marks `conn_id` as wanting its own account's device edges, creating an empty watch when the
+/// socket watches nobody else. `viewer` is the authenticated account of the socket.
+pub fn enable_own_watch(watches: &WatchMap, conn_id: u64, viewer: &str, tx: mpsc::Sender<String>) {
+    let mut map = lock(watches);
+    let entry = map.entry(conn_id).or_insert_with(|| Watch {
+        tx,
+        viewer: viewer.to_string(),
+        users: HashSet::new(),
+        own_devices: false,
+        generation: 0,
+    });
+    entry.own_devices = true;
+    tracing::debug!(
+        "[presence-push] conn {} of {} now hears its own devices' edges",
+        conn_id,
+        viewer
+    );
+}
+
+/// Hands one device edge to every local socket of the SAME account that asked for them
+/// ([`enable_own_watch`]) - never to anyone else - and returns how many frames were queued. The
+/// device the edge is about is not told about itself.
+pub fn deliver_own_device_edge(watches: &WatchMap, edge: &DeviceEdge) -> usize {
+    let frame = own_edge_frame(&edge.device, edge.online, edge.at);
+    let targets: Vec<(u64, mpsc::Sender<String>)> = lock(watches)
+        .iter()
+        .filter(|(_, w)| w.own_devices && w.viewer.eq_ignore_ascii_case(&edge.user))
+        .map(|(id, w)| (*id, w.tx.clone()))
+        .collect();
+    let mut queued = 0;
+    for (conn_id, tx) in targets {
+        if tx.try_send(frame.clone()).is_ok() {
+            queued += 1;
+        } else {
+            tracing::warn!(
+                "[presence-push] own-device edge not queued for conn {} (full or closed) - its next own watch resyncs",
+                conn_id
+            );
+        }
+    }
+    tracing::debug!(
+        "[presence-push] own-device edge online={} delivered to {} socket(s)",
+        edge.online,
+        queued
+    );
+    queued
+}
+
+/// The devices of `user_id` holding a presence key, read with `SCAN` (never `KEYS`).
+pub async fn online_devices_of(
+    con: &mut redis::aio::MultiplexedConnection,
+    user_id: &str,
+) -> redis::RedisResult<Vec<String>> {
+    let prefix = format!("user:online:{}:", user_id);
+    let pattern = format!("{}*", prefix);
+    let mut cursor: u64 = 0;
+    let mut devices = HashSet::new();
+    loop {
+        let (next, keys): (u64, Vec<String>) = redis::cmd("SCAN")
+            .arg(cursor)
+            .arg("MATCH")
+            .arg(&pattern)
+            .arg("COUNT")
+            .arg(100u64)
+            .query_async(con)
+            .await?;
+        for key in keys {
+            if let Some(device) = key.strip_prefix(&prefix).filter(|d| !d.is_empty()) {
+                devices.insert(device.to_string());
+            }
+        }
+        cursor = next;
+        if cursor == 0 {
+            let mut list: Vec<String> = devices.into_iter().collect();
+            list.sort();
+            return Ok(list);
+        }
+    }
+}
+
+/// Publishes one device edge stamped `at`. A failure is logged and costs staleness only: the
+/// waiting client resyncs at its next own watch.
+pub async fn publish_device_edge(
+    con: &mut redis::aio::MultiplexedConnection,
+    user_id: &str,
+    device_id: &str,
+    online: bool,
+    at: i64,
+) {
+    let payload = serde_json::json!({
+        "userId": user_id, "deviceId": device_id, "online": online, "at": at
+    })
+    .to_string();
+    match redis::cmd("PUBLISH")
+        .arg(DEVICE_EDGE_CHANNEL)
+        .arg(payload)
+        .query_async::<i64>(con)
+        .await
+    {
+        Ok(_) => tracing::debug!(
+            "[presence-push] device edge published: {}:{} online={}",
+            user_id,
+            device_id,
+            online
+        ),
+        Err(e) => tracing::warn!(
+            "[presence-push] device edge of {}:{} (online={}) not published: {} - the account's sockets resync on their next own watch",
+            user_id,
+            device_id,
+            online,
+            e
+        ),
+    }
+}
+
+/// After a device's presence write: its ONLINE device edge (repeats are harmless - a client treats
+/// an edge as "this device is up" and is idempotent).
+pub async fn publish_device_online(con: &mut redis::aio::MultiplexedConnection, conn_key: &str) {
+    let (Some(user), Some(device)) = (user_of_conn_key(conn_key), device_of_conn_key(conn_key))
+    else {
+        tracing::warn!(
+            "[presence-push] conn key without both halves - no device edge: {}",
+            conn_key
+        );
+        return;
+    };
+    if let Some(at) = edge_clock(con).await {
+        publish_device_edge(con, user, device, true, at).await;
+    }
+}
+
+/// After a session left: the OFFLINE device edge when the device holds no presence key any more (a
+/// sibling tab keeps it). The stamp is taken BEFORE the read, as for the user edge.
+pub async fn publish_device_offline_if_gone(
+    con: &mut redis::aio::MultiplexedConnection,
+    conn_key: &str,
+) {
+    let (Some(user), Some(device)) = (user_of_conn_key(conn_key), device_of_conn_key(conn_key))
+    else {
+        tracing::warn!(
+            "[presence-push] conn key without both halves - no device edge: {}",
+            conn_key
+        );
+        return;
+    };
+    let Some(at) = edge_clock(con).await else {
+        return;
+    };
+    match redis::cmd("EXISTS")
+        .arg(format!("user:online:{}", conn_key))
+        .query_async::<i64>(con)
+        .await
+    {
+        Ok(0) => publish_device_edge(con, user, device, false, at).await,
+        Ok(_) => tracing::debug!(
+            "[presence-push] {}:{} still holds a session - no device edge",
+            user,
+            device
+        ),
+        Err(e) => tracing::warn!(
+            "[presence-push] could not tell whether {}:{} is still online: {} - no device edge",
+            user,
+            device,
+            e
+        ),
+    }
+}
+
+/// Answers one `presence.own.watch` frame of `viewer`'s device `device_id` on `conn_id`: registers
+/// the socket for the account's device edges, then answers the OTHER devices online now.
+///
+/// THE WATCH IS SET BEFORE THE SNAPSHOT IS READ, as for [`handle_watch`]: an edge landing between
+/// the two reaches the socket instead of falling in the gap. No audience is asked: only the
+/// authenticated account's own devices are ever named.
+pub async fn handle_own_watch(
+    state: &AppState,
+    tx: &mpsc::Sender<String>,
+    conn_id: u64,
+    viewer: &str,
+    device_id: &str,
+) {
+    tracing::debug!(
+        "[presence-push] {}:{} watches its own devices",
+        viewer,
+        device_id
+    );
+    enable_own_watch(&state.presence_watches, conn_id, viewer, tx.clone());
+    let mut con = match state.redis_client.get_multiplexed_async_connection().await {
+        Ok(c) => c,
+        Err(e) => {
+            tracing::warn!(
+                "[presence-push] Redis unavailable for {} own watch: {}",
+                viewer,
+                e
+            );
+            let _ = tx.try_send(own_snapshot_frame(false, &[]));
+            return;
+        }
+    };
+    match online_devices_of(&mut con, viewer).await {
+        Ok(devices) => {
+            let others: Vec<String> = devices.into_iter().filter(|d| d != device_id).collect();
+            if tx.try_send(own_snapshot_frame(true, &others)).is_err() {
+                tracing::warn!(
+                    "[presence-push] own snapshot not queued for conn {} (full or closed)",
+                    conn_id
+                );
+            }
+        }
+        Err(e) => {
+            tracing::warn!(
+                "[presence-push] SCAN failed for {} own devices: {} - answering ok:false",
+                viewer,
+                e
+            );
+            let _ = tx.try_send(own_snapshot_frame(false, &[]));
+        }
+    }
 }
 
 /// Whether any device of `user_id` holds a presence key (`SCAN`, never `KEYS`).
@@ -756,6 +1037,81 @@ mod tests {
     }
 
     #[test]
+    fn a_device_edge_round_trips_and_a_malformed_one_is_refused() {
+        let payload = r#"{"userId":"Alice","deviceId":"phone","online":true,"at":7}"#;
+        assert_eq!(
+            parse_device_edge(payload),
+            Some(DeviceEdge {
+                user: "alice".into(),
+                device: "phone".into(),
+                online: true,
+                at: 7
+            })
+        );
+        assert_eq!(
+            parse_device_edge(r#"{"userId":"a","online":true,"at":1}"#),
+            None
+        );
+        assert_eq!(
+            parse_device_edge(r#"{"userId":"a","deviceId":"","online":true,"at":1}"#),
+            None
+        );
+        assert_eq!(parse_device_edge("nope"), None);
+        assert_eq!(device_of_conn_key("alice:phone"), Some("phone"));
+        assert_eq!(device_of_conn_key("alice:"), None);
+    }
+
+    #[test]
+    fn an_own_device_edge_reaches_only_the_sockets_of_that_account_that_asked() {
+        let watches: WatchMap = Arc::new(Mutex::new(HashMap::new()));
+        let (tx_a, mut rx_a) = mpsc::channel(4);
+        let (tx_b, mut rx_b) = mpsc::channel(4);
+        let (tx_c, mut rx_c) = mpsc::channel(4);
+        enable_own_watch(&watches, 1, "alice", tx_a);
+        // Another account asking for the same frames must not hear alice's devices.
+        enable_own_watch(&watches, 2, "bob", tx_b);
+        // A socket of alice that never asked (an older client) hears nothing.
+        set_watch(&watches, 3, "alice", tx_c, HashSet::new(), false).unwrap();
+        let edge = DeviceEdge {
+            user: "alice".into(),
+            device: "tablet".into(),
+            online: true,
+            at: 9,
+        };
+
+        assert_eq!(deliver_own_device_edge(&watches, &edge), 1);
+
+        let frame: serde_json::Value = serde_json::from_str(&rx_a.try_recv().unwrap()).unwrap();
+        assert_eq!(frame["type"], OWN_EDGE_FRAME);
+        assert_eq!(frame["deviceId"], "tablet");
+        assert_eq!(frame["online"], true);
+        assert!(rx_b.try_recv().is_err());
+        assert!(rx_c.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn an_own_watch_the_gateway_cannot_serve_answers_ok_false_and_still_listens() {
+        let state = state_seeing(&[]).await;
+        let (tx, mut rx) = mpsc::channel(4);
+
+        handle_own_watch(&state, &tx, 5, "alice", "phone").await;
+
+        let snap: serde_json::Value = serde_json::from_str(&rx.try_recv().unwrap()).unwrap();
+        assert_eq!(snap["type"], OWN_SNAPSHOT_FRAME);
+        assert_eq!(snap["ok"], false);
+        // Registered before the read, so an edge arriving meanwhile is not lost.
+        assert!(
+            state
+                .presence_watches
+                .lock()
+                .unwrap()
+                .get(&5)
+                .unwrap()
+                .own_devices
+        );
+    }
+
+    #[test]
     fn the_hello_names_the_capability() {
         let hello: serde_json::Value = serde_json::from_str(&hello_frame()).unwrap();
         assert_eq!(hello["type"], HELLO_FRAME);
@@ -928,6 +1284,7 @@ mod tests {
                         users: (conn * 750..conn * 750 + 750)
                             .map(|i| format!("u{i}"))
                             .collect(),
+                        own_devices: false,
                         generation: 0,
                     },
                 );

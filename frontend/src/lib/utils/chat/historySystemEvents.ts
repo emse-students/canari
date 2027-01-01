@@ -752,6 +752,11 @@ export async function applyReplaySystemEvent(ctx: ReplaySystemEventCtx): Promise
             `[AUTHORSHIP] ${vetted.unverified} replayed message(s) in ${conversationId.slice(0, 8)}… relayed by ${senderNorm.slice(0, 8)} carry no author proof - kept, marked unverified`
           );
         }
+        if (vetted.noticesAsRelayed > 0) {
+          console.debug(
+            `[AUTHORSHIP] ${vetted.noticesAsRelayed} replayed notice(s) in ${conversationId.slice(0, 8)}… relayed by ${senderNorm.slice(0, 8)} carry no author proof - kept as relayed, not marked`
+          );
+        }
 
         // Held MARKED rows a copy proves are replaced ENTIRELY by it (`upgradedRow`): a queued one
         // in place, a stored one in memory and, at the end of the page, at rest (`upgradePatch`).

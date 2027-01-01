@@ -914,6 +914,8 @@ describe('presence push over the ports (the worker has the socket, the tabs have
       detach: (reason) => told.push(`detach:${reason}`),
       applySnapshot: (s) => told.push(s),
       applyEdge: (userId, online, at) => told.push({ userId, online, at }),
+      applyOwnSnapshot: (s) => told.push({ own: s }),
+      applyOwnEdge: (deviceId, online) => told.push({ ownEdge: deviceId, online }),
     };
     return { told, sink };
   }
@@ -966,6 +968,26 @@ describe('presence push over the ports (the worker has the socket, the tabs have
     ];
     expect(a.told).toEqual(expected);
     expect(b.told).toEqual(expected);
+  });
+
+  it('the own-device frames of the worker socket reach every tab, and a tab own watch is forwarded', async () => {
+    const { connection, hello, workerSink, socketSent } = await rig();
+    const a = pageSink();
+    bindHostPresence(connection, () => a.sink);
+    hello();
+    workerSink.applyOwnSnapshot({ ok: true, devices: ['tablet'] });
+    workerSink.applyOwnEdge('tablet', true);
+    for (let i = 0; i < 3; i++) await settle();
+    expect(a.told).toEqual([
+      'attach',
+      { own: { ok: true, devices: ['tablet'] } },
+      { ownEdge: 'tablet', online: true },
+    ]);
+    expect(socketSent).toEqual([]);
+    // A tab's own-device watch is not a user watch: it is forwarded to the socket as it is.
+    actAs(TAB, () => connection.sendPresence(JSON.stringify({ type: 'presence.own.watch' })));
+    for (let i = 0; i < 4; i++) await settle();
+    expect(socketSent).toEqual([JSON.stringify({ type: 'presence.own.watch' })]);
   });
 
   it('a tab bound after the hello is told push is available, with no new hello', async () => {

@@ -10,8 +10,10 @@ Owner, 2026-11-19: a seal is lifted ONLY once seals are counted and honest users
 ([decisions](../decisions/owner-decisions-of-2026-11-19.md)); the user guide does not mention seals.
 
 - A seal is for good and an honest user can reach one (native device-event queue of 512 overflowing while the
-  app stays closed; an ordinary sign-out or account switch can seal too). Owed: a weekly count of the seal
-  ERROR lines by cause. Design option NOT built: lift once every leaf added at or after the overflow epoch
+  app stays closed; an ordinary sign-out or account switch can seal too). The weekly count by cause is built
+  (`tools/seal-count`, the `seal-count` job of `scheduled.yml`, [no-holder](../protocols/mls-availability-no-holder.md)):
+  **owed** is its first Monday run (`gh workflow run scheduled.yml -f job=seal-count`, the self-hosted runner needs
+  `bun`) and, because seal lines are client-side, a device log through the same script. Design option NOT built: lift once every leaf added at or after the overflow epoch
   has left the tree or been vouched for.
 - An honest device flagged during the rollout withholds the devices of people it later adds, until another
   member's Add lifts it (no tap lifts one since 2026-10-31).
@@ -86,14 +88,6 @@ is not covered by a plain ask's window), [history-reconciliation](../protocols/h
 election missed the holder the asker logs `holds nothing ... electing another` then `a repair landed`. A run
 ending on `every reachable member (n) holds nothing` while the holder is online is a FAIL.
 
-### P2 - a missing seed minted by our own other device: the presence waiter is still owed
-
-Built 2026-12-27: ourselves are elected only when presence names a device of ours (`ownDeviceReachable`,
-[channel-encryption 4.5](../protocols/channel-encryption.md#45-a-missing-seed-is-requested-and-said-out-loud)),
-with the test in `repair.test.ts`. **Still owed:** a presence waiter that wakes on OUR OTHER device coming
-back (`whenAnyComesOnline` keys on user ids and our own user is always online through this device, so it
-needs per-device presence); until then the row waits for the next start.
-
 ### P2 - Graine rotates on every key-group epoch, so a growing community mints a seed per message (measured 2026-10-21)
 
 Production measure 2026-10-21: 845 sessions for 1 698 messages, 458 seeds in the largest community's first
@@ -112,13 +106,10 @@ Owed:
 
 ### P3 - what the 1.4.1 dev campaign left unexplained or noisy
 
-- **Restored notices carry no proof and no mark** (`[AUTHORSHIP] ... carry no author proof`): every one is a
-  `sender 'system'` row. Device-local rows are built (`deviceLocal`, [history-reconciliation](../protocols/history-reconciliation.md#a-device-local-row-is-never-described-pulled-or-relayed-2026-12-31)); shared notices a new device legitimately
-  restores (member added/removed, rename, picture, Join cards, `channel_invitation`) need the event frame's
-  verified authorship stored on the row and a notice verdict in `restoredAuthorship.ts` that verifies the
-  signed system frame and redraws the text locally (`visibleNoticeContent`). Decide whether the unverified
-  mark shows on system rows (`ChatMessageGroups.svelte`). Do not lower the log level; split the count into
-  notices and messages.
+- **Restored notices** are built (2027-01-01, [history-reconciliation](../protocols/history-reconciliation.md)): the
+  frame's proof is kept on the row, verified and the sentence redrawn locally, no unverified mark on system rows.
+  Left: the ACTING device's own notice row carries no proof (`sendFrameFromThisTab` returns none), so only a
+  member's copy proves it.
 - **The rig's own probe lines** (JOIN_*, WELCOME_REQ, DISCOVERY, 409/400/403 probes, DEVICE_KEY, refresh
   lines of a minted device) are not declared as expected by the ADM and DEV rows: one harness allowlist PR.
   **Blocked on:** the exact lines. The allowlist is `ROW_RULES` in `tools/cross-client-harness/srvlog.mjs`,

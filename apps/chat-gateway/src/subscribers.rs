@@ -278,6 +278,25 @@ pub fn spawn_redis_subscriber(
                 }
             }
 
+            match pubsub
+                .subscribe(crate::presence_push::DEVICE_EDGE_CHANNEL)
+                .await
+            {
+                Ok(_) => tracing::info!(
+                    "Subscribed to Redis channel '{}'",
+                    crate::presence_push::DEVICE_EDGE_CHANNEL
+                ),
+                Err(e) => {
+                    tracing::warn!(
+                        "Redis subscribe to {} failed: {}. Retry in 5s...",
+                        crate::presence_push::DEVICE_EDGE_CHANNEL,
+                        e
+                    );
+                    tokio::time::sleep(tokio::time::Duration::from_secs(5)).await;
+                    continue;
+                }
+            }
+
             match pubsub.subscribe(ACCOUNT_SUSPENDED_CHANNEL).await {
                 Ok(_) => tracing::info!(
                     "Subscribed to Redis channel '{}'",
@@ -564,6 +583,19 @@ pub fn spawn_redis_subscriber(
                                 None => tracing::warn!(
                                     "[PubSub] {} payload malformed, dropping",
                                     crate::presence_push::EDGE_CHANNEL
+                                ),
+                            }
+                        } else if channel_name == crate::presence_push::DEVICE_EDGE_CHANNEL {
+                            match crate::presence_push::parse_device_edge(&payload_str) {
+                                Some(edge) => {
+                                    crate::presence_push::deliver_own_device_edge(
+                                        &presence_watches,
+                                        &edge,
+                                    );
+                                }
+                                None => tracing::warn!(
+                                    "[PubSub] {} payload malformed, dropping",
+                                    crate::presence_push::DEVICE_EDGE_CHANNEL
                                 ),
                             }
                         } else if channel_name == "chat:channel_events" {

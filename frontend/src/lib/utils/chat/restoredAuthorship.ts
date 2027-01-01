@@ -30,7 +30,13 @@ import {
 import { applyEditToBody, editFitsBody } from '$lib/envelope';
 import { canonicalUserId } from '$lib/mls-client/leafIdentity';
 import type { MessageReaction } from '$lib/types';
-import { appMsgToEnvelope } from './messageUtils';
+import { appMsgToEnvelope, resolveAppMessageTimestampMs } from './messageUtils';
+import { isSystemSender } from './messageOrder';
+import {
+  memberLeftContentKnown,
+  visibleNoticeContentKnown,
+  type VisibleNoticeEvent,
+} from './visibleNotices';
 
 /** What a bundle entry for a message carries that matters here. */
 export interface RestoredMessageEntry {
@@ -70,6 +76,13 @@ export type RestoredMessageVerdict =
   | { kind: 'verified'; content: string; timestamp: number; authorship: RecordedAuthorship }
   /** The relaying member is its author: ingest it as relayed. */
   | { kind: 'relayer-is-author' }
+  /**
+   * A NOTICE (a `system` row: member added, renamed, ...) the relayer drew: ingest it as relayed and
+   * DO NOT MARK it - a notice is no one's message, so no mark on it can say anything a reader may act
+   * on. It is either without proof (an older sender, the acting device's own row) or its proof cannot
+   * be checked here. Counted apart from the messages (`noticesAsRelayed`).
+   */
+  | { kind: 'notice-as-relayed'; why: string }
   /** Nothing proves its author: ingest it as relayed, MARKED (`restoredUnverified`). */
   | { kind: 'unverified'; why: string }
   /** A proof that does not hold: refuse it. */
@@ -96,6 +109,7 @@ export async function vetRestoredMessage(
   relayerUserId: string,
   log: Log
 ): Promise<RestoredMessageVerdict> {
+  if (isSystemSender(entry.senderId)) return vetRestoredNotice(mls, groupId, entry, log);
   const relayer = canonicalUserId(relayerUserId);
   const claimed = canonicalUserId(entry.senderId);
   const vouched = relayerVouches(entry, claimed, relayer);
@@ -209,6 +223,79 @@ async function signedEventAbout(
     return { kind: 'refused', why: 'the signed event names another message', forged: true };
   }
   return { kind: 'ok', data };
+}
+
+/** The events whose notice a device can redraw from the signed frame, beside `memberLeft`. */
+const REDRAWABLE_NOTICE_EVENTS: ReadonlySet<string> = new Set<VisibleNoticeEvent | 'memberLeft'>([
+  'memberAdded',
+  'memberRemoved',
+  'groupRenamed',
+  'groupImageChanged',
+  'historyGranted',
+  'memberLeft',
+]);
+
+/**
+ * Decides a restored NOTICE (a row whose sender is `system`), which has no author of its own: the
+ * frame that drew it did, and its signature is what a bundle relays beside it.
+ *
+ * - With the event frame's proof, checked here: the signed bytes name the event and its payload, the
+ *   SIGNER is the actor, and the sentence is REDRAWN LOCALLY from them
+ *   (`visibleNoticeContentKnown`, ids kept in the row so the renderer names them live) - the
+ *   relayer's text is never read. A proof that does not hold, a signed id other than the row's, or a
+ *   signed frame that draws no notice is refused.
+ * - With no proof, or one this device cannot check (no trusted key, another conversation): kept as
+ *   relayed and NOT marked, and counted apart from unverified messages. Lead decision 2027-01-01: no
+ *   unverified mark on system rows.
+ */
+async function vetRestoredNotice(
+  mls: AuthorKeySource,
+  groupId: string,
+  entry: RestoredMessageEntry,
+  log: Log
+): Promise<RestoredMessageVerdict> {
+  if (!entry.authorship) {
+    return { kind: 'notice-as-relayed', why: 'no event proof' };
+  }
+  const check = await checkRecordedAuthorship(mls, groupId, entry.authorship);
+  if (check.kind === 'unproven') {
+    log(`[AUTHORSHIP] restored notice ${entry.id.slice(0, 8)} not provable here: ${check.why}`);
+    return { kind: 'notice-as-relayed', why: check.why };
+  }
+  if (check.kind === 'forged') return { kind: 'forged', why: check.why };
+  if (check.group !== groupId) {
+    log(
+      `[AUTHORSHIP] restored notice ${entry.id.slice(0, 8)} carries a proof signed in another group`
+    );
+    return { kind: 'notice-as-relayed', why: 'the proof was signed in another conversation' };
+  }
+  if ((check.message.messageId ?? '') !== entry.id) {
+    return { kind: 'forged', why: 'the signed notice carries another id' };
+  }
+  const event = check.message.system?.event ?? '';
+  if (!REDRAWABLE_NOTICE_EVENTS.has(event)) {
+    return { kind: 'forged', why: 'the signed frame is not an event that draws a notice' };
+  }
+  let data: Record<string, unknown> = {};
+  try {
+    const parsed: unknown = check.message.system?.data ? JSON.parse(check.message.system.data) : {};
+    if (typeof parsed === 'object' && parsed !== null) data = parsed as Record<string, unknown>;
+  } catch {
+    return { kind: 'forged', why: 'the signed notice payload is not JSON' };
+  }
+  const content =
+    event === 'memberLeft'
+      ? memberLeftContentKnown(check.authorUserId)
+      : visibleNoticeContentKnown(event as VisibleNoticeEvent, data, check.authorUserId);
+  if (!content) return { kind: 'forged', why: 'the signed frame names nothing to draw' };
+  const timestamp = resolveAppMessageTimestampMs(check.message);
+  if (timestamp === undefined) {
+    log(
+      `[AUTHORSHIP] restored notice ${entry.id.slice(0, 8)} signed with no sentAt - kept as relayed`
+    );
+    return { kind: 'notice-as-relayed', why: 'the signed frame carries no sentAt' };
+  }
+  return { kind: 'verified', content, timestamp, authorship: entry.authorship };
 }
 
 /** What may be done with a restored edit of a message this device holds. */

@@ -1565,6 +1565,22 @@ Two of these are corrections, not restatements of today's behaviour - see
 which is exactly what the floor is for: pruning below it is invisible to the merge, and pruning above
 it is forbidden.
 
+### A restored notice is verified from its signed frame and redrawn locally (2027-01-01, taken by the lead during the owner's absence)
+
+A notice row (sender `system`: member added/removed/left, rename, picture, history grant) has no author of
+its own, so every one used to be restored MARKED `restoredUnverified`. Now the live handler keeps the
+frame's own author proof on the row it writes (`writeNotice` passes `authorship`), a bundle relays it, and
+`vetRestoredNotice` (`restoredAuthorship.ts`) checks it: the SIGNER is the actor, the signed id must be the
+row's, the event must be one that draws a notice, and the sentence is REDRAWN from the signed event
+(`visibleNoticeContentKnown`, ids kept in the row so the renderer names them live) - the relayer's text is
+never read. A proof that does not hold is refused. A notice with no proof (an older sender, the acting
+device's own row, which MLS never hands back) or one this device cannot check is kept as relayed and
+**never marked** (a notice is no one's message; charter principle 1 is about messages): verdict
+`notice-as-relayed`, counted apart (`[AUTHORSHIP] N restored notice(s) ... kept as relayed, not marked`),
+the message count unchanged. The log level is not lowered. Not built: the acting device's own row carries
+no proof (`sendFrameFromThisTab` returns none), so only a member's copy proves. Tests:
+`restoredAuthorship.test.ts`, `systemMessageHandler.noticeTime.test.ts`.
+
 ### Restored history carries its author's signature (2026-10-22)
 
 A `history_bundle` is written by whichever member answered, and until this change every field in it
