@@ -259,6 +259,11 @@ fn keep_unreadable(memory: &Memory, name: &str, why: &str) -> Result<(), String>
 /// expected head and, last, the chain, so that an interrupted wipe is found again by [`held_schemes`].
 /// Returns the number of dossier and notes logs deleted.
 fn forget_scheme_files(memory: &Memory, dispositif: &DispositifId) -> Result<usize, String> {
+    #[cfg(test)]
+    tests::UNDER_UNLOCKING.set(matches!(
+        UNLOCKING.try_lock(),
+        Err(std::sync::TryLockError::WouldBlock)
+    ));
     let chain = held(&memory.chain(dispositif))?;
     let Some(genesis) = chain.first() else {
         log::info!("[VSS] no chain is held for a retired scheme: nothing is wiped");
@@ -295,6 +300,16 @@ fn forget_scheme_files(memory: &Memory, dispositif: &DispositifId) -> Result<usi
     remove_if_there(&memory.expected(dispositif))?;
     remove_if_there(&memory.chain(dispositif))?;
     Ok(dropped)
+}
+
+/// [`forget_scheme_files`] never beside the account's wipe ([`vss_referent_forget`]) or an unlock: it runs
+/// in the background, and a file it wrote after the wipe removed the directory would bring the directory
+/// back and outlive "forget this phone".
+fn forget_scheme(memory: &Memory, dispositif: &DispositifId) -> Result<usize, String> {
+    let _one = UNLOCKING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    forget_scheme_files(memory, dispositif)
 }
 
 /// The forget ledger of a scheme: one hex id per line. A line that is no id is ignored (logged), never
@@ -1068,7 +1083,7 @@ pub(crate) async fn vss_referent_forget_scheme(
     blocking(move || {
         log::debug!("[VSS] vss_referent_forget_scheme");
         let dispositif = referent::unhex::<16>(&dispositif).map_err(code)?;
-        let dropped = forget_scheme_files(&memory_of(&app, &account)?, &dispositif)?;
+        let dropped = forget_scheme(&memory_of(&app, &account)?, &dispositif)?;
         log::info!("[VSS] a retired scheme was forgotten with {dropped} logs");
         Ok(())
     })
@@ -1169,6 +1184,12 @@ pub(crate) async fn vss_referent_forget(
 mod tests {
     use super::*;
     use mls_core::vss::chain::{ChainAction, DeviceCard, PLATFORM_ANDROID, PLATFORM_WEB};
+    use std::cell::Cell;
+
+    thread_local! {
+        /// Whether [`UNLOCKING`] was held when this thread last entered [`forget_scheme_files`].
+        pub(super) static UNDER_UNLOCKING: Cell<bool> = const { Cell::new(false) };
+    }
 
     const SCHEME: DispositifId = [7; 16];
 
@@ -1263,6 +1284,31 @@ mod tests {
         after.sort();
         assert_eq!(after, before);
         assert_eq!(after.len(), 5);
+        std::fs::remove_dir_all(&memory.dir).unwrap();
+    }
+
+    #[test]
+    fn a_scheme_is_forgotten_only_under_the_unlock_guard() {
+        let memory = memory_in("guard");
+        UNDER_UNLOCKING.set(false);
+        assert_eq!(forget_scheme(&memory, &SCHEME), Ok(0));
+        assert!(UNDER_UNLOCKING.get());
+        // Nothing is held (the account was wiped): nothing is written that would bring it back.
+        assert!(!memory.dir.exists());
+    }
+
+    #[test]
+    fn a_chain_that_does_not_parse_keeps_every_file() {
+        let memory = memory_in("unparseable");
+        let id: Bytes32 = [4; 32];
+        let log = classical(b"canari-vss-dossier-v1", SCHEME);
+        write_file(&memory.chain(&SCHEME), &[0xff]).unwrap();
+        write_file(&memory.dossier(&id), &log).unwrap();
+        write_file(&memory.notes(&id), &log).unwrap();
+        write_file(&memory.expected(&SCHEME), b"head").unwrap();
+        write_file(&memory.forgetting(&SCHEME), b"ledger").unwrap();
+        assert!(forget_scheme(&memory, &SCHEME).is_err());
+        assert_eq!(file_names(&memory).unwrap().len(), 5);
         std::fs::remove_dir_all(&memory.dir).unwrap();
     }
 
@@ -1498,7 +1544,7 @@ mod tests {
     #[test]
     fn the_shared_path_is_only_ever_deleted_from() {
         let source = include_str!("vss.rs");
-        let code = &source[..source.find("#[cfg(test)]").unwrap()];
+        let code = &source[..source.find("\nmod tests {").unwrap()];
         let named = code.matches("PluginDeviceKeyStore").count();
         let deletes = code
             .matches("PluginDeviceKeyStore::new(app.clone()).delete_guarded(")
