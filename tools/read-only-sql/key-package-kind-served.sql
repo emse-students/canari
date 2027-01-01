@@ -1,15 +1,15 @@
 -- READ-ONLY. How many of the KeyPackages the delivery service would SERVE right now list the
 -- conversation-kind type 0xF1CA in their leaf capabilities (NEW format) and how many do not (OLD
 -- format), per table: the reading taken BEFORE and AFTER any change to the conversation-kind filter
--- (KEY_PACKAGE_KIND_FILTER)
--- (docs/wiki/backlog.d/dm-marker-signed-in-the-group-context.md, "The flip sequence"). Counts only:
--- no user, no device, no package leaves the database.
+-- (KEY_PACKAGE_KIND_FILTER; docs/wiki/backlog.d/dm-marker-signed-in-the-group-context.md, "The flip
+-- sequence"). Counts only: no user, no device, no package leaves the database.
 --
 --   one_time : `one_time_key_package`, the claimable pool
 --   fallback : `key_package`, the static last-resort row
 --   verdict  : `new` lists the type, `old` lacks it, `unreadable` could not be walked or decoded
 --              (the server serves it as is; the census's zero counts it as NOT zero)
---   device   : registered devices, `kept` or `old_only` under the filter (no id leaves the database)
+--   device   : registered devices under the filter, `kept`, `kept_by_one_time_only` or `old_only`
+--              (no id leaves the database)
 --
 -- "Served" APPROXIMATES the claim: the package's own date has not elapsed (`notAfter`, or the
 -- 84-day lifetime when it is null), its device is not actively revoked (a revoked device is filtered
@@ -96,11 +96,20 @@ verdicts AS (
     LEFT JOIN walk ext ON ext.kind = x.kind AND ext.rid = x.rid AND ext.k = 6
 ),
 -- One row per registered device the bulk claim lists (a fallback row of the last 90 days, not
--- revoked): `old_only` has served packages and none the filter would serve, so KEY_PACKAGE_KIND_FILTER=1
--- drops it from every DM and group creation until it reconnects.
+-- revoked), by what KEY_PACKAGE_KIND_FILTER=1 leaves it:
+--   kept                  : its static row is served and not `old`, so it stays listed
+--   kept_by_one_time_only : only a one-time row is not `old`; it drops once that pool is claimed out
+--   old_only              : served packages, all `old`; dropped from every DM and group creation
+-- `old_only` IS A LOWER BOUND of what the switch drops, until the device reconnects: add the
+-- `kept_by_one_time_only` devices as their pools drain. The claim also gives up after 50 `old`
+-- one-time rows (MAX_LEGACY_PACKAGES_PASSED_OVER, devices.controller.ts), so a device whose first
+-- usable new package sits behind 50 old ones is counted here as kept by one-time rows and is dropped
+-- already.
 devices AS (
   SELECT k."userId" AS uid, k."deviceId" AS did,
-         bool_or(v.verdict <> 'old') AS keeps, COUNT(v.verdict) AS rows
+         bool_or(v.kind = 'fallback' AND v.verdict <> 'old') AS static_keeps,
+         bool_or(v.kind = 'one_time' AND v.verdict <> 'old') AS one_time_keeps,
+         COUNT(v.verdict) AS rows
     FROM key_package k
     LEFT JOIN verdicts v ON v.uid = k."userId" AND v.did = k."deviceId"
    WHERE k."createdAt" >= now() - interval '90 days'
@@ -113,7 +122,11 @@ SELECT kind, verdict, COUNT(*) AS served
   FROM verdicts
  GROUP BY kind, verdict
 UNION ALL
-SELECT 'device', CASE WHEN keeps THEN 'kept' ELSE 'old_only' END, COUNT(*)
+SELECT 'device',
+       CASE WHEN static_keeps THEN 'kept'
+            WHEN one_time_keeps THEN 'kept_by_one_time_only'
+            ELSE 'old_only' END,
+       COUNT(*)
   FROM devices
  WHERE rows > 0
  GROUP BY 1, 2

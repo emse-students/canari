@@ -10,9 +10,9 @@ target: 1.12.6
 
 ### P2 - Old-format key packages: the server can stop serving them (switch built 2027-01-01, off)
 
-**Blocked: the owner's confirmation** ([open question](../open-questions.md#decision-owed---retire-the-old-key-packages-server-side-parked-2027-01-01-the-lead-did-not-flip)): on 2026-12-31 the owner chose server-side retirement; the review of #5608 showed that until a device reconnects, the switch makes it unreachable. `KEY_PACKAGE_KIND_FILTER=1` stops serving packages lacking the conversation-kind type; no row is deleted ([kind filter](../protocols/key-package-pool-kind-filter.md)).
+**Left (the lead), owner decision 2027-01-02** ("count, then dev, then production"): take the read-only count, set the switch on dev and read it on the Mi 9T, then set it on production, with the figures before and after. Known cost: until a device reconnects, the switch makes it unreachable ([open question, answered](../open-questions.md#decision-owed---retire-the-old-key-packages-server-side-parked-2027-01-01-the-lead-did-not-flip)). `KEY_PACKAGE_KIND_FILTER=1` stops serving packages lacking the conversation-kind type; no row is deleted ([kind filter](../protocols/key-package-pool-kind-filter.md)).
 
-**Before and after (the lead, read-only on production):** `BEGIN TRANSACTION READ ONLY; \i tools/read-only-sql/key-package-kind-served.sql; ROLLBACK;`. Read the `old` / `new` counts per table and the `device old_only` line, which is the number of devices the switch would drop from DM and group creation. Last count (2026-12-30): one-time 52993 of 54319 old, fallback 969 of 1071.
+**Before and after (the lead, read-only on production):** `BEGIN TRANSACTION READ ONLY; \i tools/read-only-sql/key-package-kind-served.sql; ROLLBACK;`. Read the `old` / `new` counts per table and the `device` lines: `old_only` is a LOWER BOUND of the devices the switch drops from DM and group creation, and `kept_by_one_time_only` ones drop as their pools drain. Last count (2026-12-30): one-time 52993 of 54319 old, fallback 969 of 1071.
 
 ### P2 - Community key groups: no periodic leaf refresh and no revoked-device removal yet (2026-10-22, re-decided 2026-10-23)
 
