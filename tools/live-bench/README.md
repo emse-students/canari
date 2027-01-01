@@ -14,6 +14,8 @@ manifest and play a growing source through MSE). The readings it produced are on
 | `chatload.js` | **The G8 chat-load instrument (2026-11-17)**, evaluated in app pages with `inject.mjs ... eval`: `probe` times the broadcaster app's own segment `PUT`s; `chat` seals v1 chat lines and posts them and reaction bursts at a set pace from a viewer page. Its reading and how it was taken: [lives](../../docs/wiki/services/lives-chat.md#the-row-lock). |
 | `server.mjs` | Optional bench server: a clock, a STATIC MIRROR of a live (sealed files, no auth - the WP-L4 shape) and a log sink, for a page that cannot reach dev. |
 
+The viewer swarm (N headless viewers of one live, the client-side figures) is [`tools/live-swarm`](../live-swarm/README.md); this bench injects the broadcaster it needs.
+
 ## How a run is taken
 
 1. **Pages.** Broadcaster and viewers must be pages of the web app or the Tauri app **signed in to

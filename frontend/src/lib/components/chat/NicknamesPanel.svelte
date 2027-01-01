@@ -20,9 +20,11 @@
   } from '$lib/utils/users/conversationNicknames.svelte';
   import { userDisplayNames } from '$lib/utils/users/displayNames.svelte';
   import { membersByFamilyName } from '$lib/utils/users/memberOrder.svelte';
+  import type { CarriedTextCheck } from '$lib/utils/graine/openedNicknames';
   import { NICKNAME_MAX_LENGTH } from '$lib/utils/users/nicknameRules';
   import { mayNameMember } from '$lib/utils/chat/nicknamePermission';
   import {
+    checkReportedNickname,
     loadCommunityNicknames,
     saveNickname,
     type NicknameOutcome,
@@ -106,6 +108,8 @@
   // connected, and this read is what makes the screen right for one that was not. Once per opening,
   // so a failure is said once and never retried in a loop.
   let readFor = '';
+  // The register read the reports wait for: a carried text is compared with the records that read opens.
+  let listRead: Promise<boolean> = Promise.resolve(true);
   $effect(() => {
     if (!open) {
       readFor = '';
@@ -117,21 +121,40 @@
     if (place.kind !== 'community' || readFor === place.workspaceId) return;
     const workspaceId = place.workspaceId;
     readFor = workspaceId;
-    void loadCommunityNicknames(workspaceId).then((ok) => {
+    listRead = loadCommunityNicknames(workspaceId);
+    void listRead.then((ok) => {
       if (readFor === workspaceId) listUnreadable = !ok;
     });
   });
 
   // ── The reported nicknames of this community, for its moderators (decision 6) ─────────────────
   let reported = $state<ReportedNicknameDto[]>([]);
+  /** What this device concludes of each carried text, by report id (the others need no check). */
+  let carriedChecks = $state<Record<string, CarriedTextCheck>>({});
   let reportedFor = '';
   async function loadReported(workspaceId: string) {
     try {
-      reported = await channelService.listReportedNicknames(workspaceId);
+      const items = await channelService.listReportedNicknames(workspaceId);
+      // The comparison needs the opened records, which the register read holds.
+      await listRead.catch(() => false);
+      const checks: Record<string, CarriedTextCheck> = {};
+      for (const item of items) {
+        const check = checkReportedNickname(workspaceId, item);
+        if (check) checks[item.reportId] = check;
+      }
+      carriedChecks = checks;
+      reported = items;
     } catch (err) {
       console.warn(`[NICKNAME] reported nicknames unreadable: ${String(err)}`);
       reported = [];
+      carriedChecks = {};
     }
+  }
+
+  /** The text a report is shown with: the opened record's where it contradicts the carried text. */
+  function reportedText(item: ReportedNicknameDto): string | null {
+    const check = carriedChecks[item.reportId];
+    return check?.verdict === 'differs' ? check.recordNickname : item.nickname;
   }
   $effect(() => {
     if (!open || place.kind !== 'community' || !place.canModerate) {
@@ -288,10 +311,24 @@
                 : ''}"
             >
               <div class="min-w-0 flex-1">
-                {#if item.nickname !== null}
+                {#if reportedText(item) !== null}
                   <div class="text-text-main text-fade text-sm font-semibold">
-                    <EmojiText text={item.nickname} />
+                    <EmojiText text={reportedText(item) ?? ''} />
                   </div>
+                  {#if carriedChecks[item.reportId]}
+                    <div
+                      data-nickname-carried={carriedChecks[item.reportId].verdict}
+                      class="text-text-muted text-xs"
+                    >
+                      {#if carriedChecks[item.reportId].verdict === 'confirmed'}
+                        {m.chat_nicknames_reported_carried_confirmed()}
+                      {:else if carriedChecks[item.reportId].verdict === 'differs'}
+                        {m.chat_nicknames_reported_carried_differs()}
+                      {:else}
+                        {m.chat_nicknames_reported_carried_unchecked()}
+                      {/if}
+                    </div>
+                  {/if}
                 {:else}
                   <div class="text-text-muted text-fade text-xs">
                     {m.chat_nicknames_reported_gone()}
@@ -301,7 +338,7 @@
                   <UserName userId={item.userId} link={false} />
                 </div>
               </div>
-              {#if item.nickname !== null}
+              {#if reportedText(item) !== null}
                 <Button
                   variant="ghost"
                   size="compact"

@@ -25,6 +25,10 @@ visible AND, on web and desktop, touched by a person in the last two minutes (si
 app in the foreground - or a notification banner that shows the message's text. Clearing
 a badge is not reading and moves only the private mark.
 
+**In a 1:1** the "Lu" marker sits on the one own message under the newest message the peer has read,
+and it disappears once the peer replies, because the reply itself proves the reading
+(`dmReadAnchorId`, computed over every row like `seenBy`, never the render window).
+
 `advanceChannelReadMark` has exactly two doors, both found by searching every caller of it and of
 `POST /channels/:id/read-mark`:
 

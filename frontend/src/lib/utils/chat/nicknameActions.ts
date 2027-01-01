@@ -14,6 +14,17 @@ import {
 } from '$lib/utils/users/conversationNicknames.svelte';
 import { NICKNAME_TOO_LONG, normalizeNickname } from '$lib/utils/users/nicknameRules';
 import { sealNicknameState } from '$lib/utils/graine/stateGestures';
+import {
+  checkCarriedText,
+  holdOpenedNicknames,
+  heldNicknameIdentity,
+  heldOpenedNicknames,
+  noteNicknameIdentity,
+  resolveNickname,
+  type CarriedTextCheck,
+  type OpenedNicknames,
+} from '$lib/utils/graine/openedNicknames';
+import { readOpenedNicknames } from '$lib/utils/graine/nicknameReader';
 import { mayNameMember } from './nicknamePermission';
 
 /**
@@ -171,6 +182,10 @@ export async function loadCommunityNicknames(workspaceId: string): Promise<boole
   const seq = (listReads.get(workspaceId) ?? 0) + 1;
   listReads.set(workspaceId, seq);
   let entries: Awaited<ReturnType<typeof channelService.listCommunityNicknames>>;
+  // The sealed records are read beside the list but NEVER gate it: the list is applied the moment it
+  // answers (with the records a previous read held), and the records re-resolve it on completion. A
+  // failure or a stall of theirs leaves the plaintext (said by the reader).
+  const recordsRead = readOpenedNicknames(workspaceId);
   try {
     entries = await channelService.listCommunityNicknames(workspaceId);
   } catch (e) {
@@ -189,7 +204,7 @@ export async function loadCommunityNicknames(workspaceId: string): Promise<boole
   const named = new Set<string>();
   for (const entry of entries) {
     named.add(entry.userId.trim().toLowerCase());
-    applyNickname(scope, entry.userId, entry);
+    applyResolved(scope, workspaceId, entry, heldOpenedNicknames(workspaceId));
   }
   let dropped = 0;
   for (const held of nicknameEntries(scope)) {
@@ -205,6 +220,13 @@ export async function loadCommunityNicknames(workspaceId: string): Promise<boole
   // The notifications' copy outlives this in-memory register across launches: it is restated whole,
   // so what the list no longer names leaves it too (`restateMirroredScope`).
   restateMirroredScope(scope);
+  const opened = await recordsRead;
+  // THE SAME SEQUENCE GUARDS THE HOLD: an older overlapping read must never overwrite the snapshot a
+  // newer one holds (it would hand the event path records older than the register).
+  if (!opened || listReads.get(workspaceId) !== seq) return true;
+  holdOpenedNicknames(workspaceId, opened);
+  for (const entry of entries) applyResolved(scope, workspaceId, entry, opened);
+  restateMirroredScope(scope);
   return true;
 }
 
@@ -218,9 +240,82 @@ export function applyCommunityNicknameEvent(workspaceId: string, raw: unknown): 
     return;
   }
   eventMarks.set(markKey(workspaceId, entry.userId), ++eventCounter);
-  applyNickname(
+  applyResolved(
     communityNicknameScope(workspaceId),
-    entry.userId,
-    entry as Parameters<typeof applyNickname>[2]
+    workspaceId,
+    entry as Parameters<typeof applyResolved>[2],
+    heldOpenedNicknames(workspaceId)
   );
+}
+
+/** The verdicts already said as a divergence, by member and revision: a line per fact, not per read. */
+const saidDiverges = new Set<string>();
+
+/**
+ * Applies one server statement (a list entry or the entry of a `workspace.updated` event) through the
+ * sealed-nickname rule ({@link resolveNickname}): the opened record names the member where its
+ * `basedOnPlainRev` is at or above the entry's revision, the plaintext otherwise. The plaintext is
+ * still written and still the fallback; only WHICH text a reader shows moves to the device (N3).
+ */
+function applyResolved(
+  scope: string,
+  workspaceId: string,
+  entry: Parameters<typeof applyNickname>[2] & {
+    userId: string;
+    rev?: number;
+    memberId?: string;
+  },
+  opened: OpenedNicknames | undefined
+): void {
+  if (entry.memberId && typeof entry.rev === 'number') {
+    noteNicknameIdentity(workspaceId, entry.userId, { memberId: entry.memberId, rev: entry.rev });
+  }
+  const verdict = resolveNickname(
+    { nickname: entry.nickname, rev: entry.rev, memberId: entry.memberId },
+    opened
+  );
+  if (verdict.source === 'plaintext') {
+    applyNickname(scope, entry.userId, entry);
+    return;
+  }
+  if (verdict.diverges) {
+    const key = `${entry.memberId}|${entry.rev}`;
+    if (!saidDiverges.has(key)) {
+      saidDiverges.add(key);
+      console.warn(
+        `[NICKNAME] member ${String(entry.memberId).slice(0, 8)}: the sealed record at revision ${entry.rev} says something other than the plaintext of that revision - the record is shown`
+      );
+    }
+    // The register keeps ONE text per version and ranks a tie by the text itself, so a record that
+    // differs from a plaintext this device already held at the same date would lose to it on one
+    // device and win on another. The held text of that same version is released first.
+    const held = nicknameEntry(scope, entry.userId);
+    if (held && held.at === entry.at && held.setBy === entry.setBy) {
+      dropNickname(scope, entry.userId);
+    }
+  }
+  applyNickname(scope, entry.userId, { ...entry, nickname: verdict.nickname });
+}
+
+/**
+ * What a moderator's device concludes of a reported nickname's text, or null when there is nothing
+ * to check: only a text the REPORTER carried (`textSource` `reporter`, the server could not check it)
+ * is compared with the record this device opened for the member (N3). A text the server held itself
+ * needs no comparison.
+ */
+export function checkReportedNickname(
+  workspaceId: string,
+  item: { userId: string; nickname: string | null; textSource?: 'server' | 'reporter' | null }
+): CarriedTextCheck | null {
+  if (item.textSource !== 'reporter' || item.nickname === null) return null;
+  const identity = heldNicknameIdentity(workspaceId, item.userId);
+  const check = checkCarriedText(
+    item.nickname,
+    { nickname: item.nickname, rev: identity?.rev, memberId: identity?.memberId },
+    heldOpenedNicknames(workspaceId)
+  );
+  console.info(
+    `[NICKNAME] report of ${item.userId.slice(0, 8)}: the carried text is ${check.verdict}${check.verdict === 'unchecked' ? ` (${check.why})` : ''}`
+  );
+  return check;
 }

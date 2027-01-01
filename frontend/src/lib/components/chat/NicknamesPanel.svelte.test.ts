@@ -292,6 +292,22 @@ describe('the reported nicknames of a community (decision 6)', () => {
     expect(rowEl.querySelector('[data-nickname-reported-dismiss]')).not.toBeNull();
   });
 
+  it('says a text the reporter carried is unchecked when this device holds no record to compare it with', async () => {
+    listReportedNicknames.mockResolvedValueOnce([reported({ textSource: 'reporter' })]);
+    await render({ place: { kind: 'community', workspaceId: 'w1', canModerate: true } });
+    await settle();
+    const rowEl = document.querySelector('[data-nickname-reported-row="r1"]') as HTMLElement;
+    expect(rowEl.querySelector('[data-nickname-carried="unchecked"]')).not.toBeNull();
+    expect(rowEl.textContent).toContain('Insulte');
+  });
+
+  it('a text the server holds carries no comparison line', async () => {
+    listReportedNicknames.mockResolvedValueOnce([reported({ textSource: 'server' })]);
+    await render({ place: { kind: 'community', workspaceId: 'w1', canModerate: true } });
+    await settle();
+    expect(document.querySelector('[data-nickname-carried]')).toBeNull();
+  });
+
   it('is never asked of a member who does not moderate', async () => {
     listReportedNicknames.mockClear();
     await render({ place: { kind: 'community', workspaceId: 'w1', canModerate: false } });

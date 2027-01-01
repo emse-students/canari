@@ -18,7 +18,7 @@ make a gesture as unfindable as leaving it out entirely.
 
 One GESTURE each, or the vocabulary a gesture is built from. An atom ends on a fact rather than a clock, reads before it acts so a second call is a read, and addresses the product structurally rather than by pixel or wording. See [`atoms.mjs`](atoms.mjs) for the contract and the grouped inventory.
 
-121 scripts.
+123 scripts.
 
 | script | what it is |
 |---|---|
@@ -100,6 +100,7 @@ One GESTURE each, or the vocabulary a gesture is built from. An atom ends on a f
 | `open-aim.mjs` | The click-and-prove loop of `openConversation`, with the page behind it injected so a self-test |
 | `overlay-probe.mjs` | THE ONE EXPRESSION THAT ANSWERS "what is covering the screen right now" - page source, kept PURE. |
 | `ownedpaths.mjs` | THE SET OF PATHS THE APPLICATION OWNS, READ FROM THE TREE, AND THE 404 RULE THAT FOLLOWS FROM IT. |
+| `pendingfixture.mjs` | THE "OWED A WELCOME" FIXTURE - a device the rig HOLDS in `pending`, so the rows whose subject is a |
 | `phone-any.mjs` | THE PHONE A ROW DRIVES, CHOSEN BY `CANARI_PHONE` - `phone.mjs` (Android, the default) or |
 | `phone-ios.mjs` | The iPhone, as seen from a check - `phone.mjs`'s interface, name for name and sync for sync, over |
 | `phone-platform.mjs` | WHICH PHONE PLATFORM A RUN DRIVES - `CANARI_PHONE=android` (the default) or `CANARI_PHONE=ios`. |
@@ -130,6 +131,7 @@ One GESTURE each, or the vocabulary a gesture is built from. An atom ends on a f
 | `srvlog.mjs` | THE THIRD OBSERVER: the estate's own server logs (local or dev), classified the way the browser's are. |
 | `ssh.mjs` | THE ONE WAY THIS HARNESS REACHES A REMOTE HOST - and its one caller is `estate.mjs`, for DEV. |
 | `stale-devices.mjs` | PURGES THE BROWSER DEVICES THE RIG MINTED AND ABANDONED - part of the campaign preflight. |
+| `startpoint.mjs` | ONE NAMED STARTING POINT, REACHABLE AT EVERY GRANULARITY - the entry point every phase, row or |
 | `state.mjs` | One-line health read of every web client - the thing to run when a check behaves oddly. |
 | `stranded.mjs` | WHAT THE VENUE CHANNEL'S HISTORY PERMANENTLY CONTAINS, AND THE ONLY 404s IT MAY PRODUCE. |
 | `subject.mjs` | THE PURE HALF OF "WHO IS THIS CLIENT" - a token's subject, and what a disagreement means. |
@@ -265,7 +267,7 @@ One QUESTION each, composed of gestures, ending in a verdict in `results.ndjson`
 
 These test the HARNESS, not the product, and record nothing: they are the gated suite `make test-harness` runs. A failure here means an instrument is lying, which is worse than a failing row.
 
-77 scripts.
+79 scripts.
 
 | script | what it is |
 |---|---|
@@ -320,6 +322,7 @@ These test the HARNESS, not the product, and record nothing: they are the gated 
 | `archive/open-aim-selftest.mjs` | `openConversation`'S AIM LOOP MUST NEVER HIDE A PRODUCT DEFECT OR PASS ON THE WRONG CONVERSATION. |
 | `archive/origin-selftest.mjs` | NO CHECK MAY SPELL THE APPLICATION'S ORIGIN. `SITE` IS WHERE THE ESTATE IS NAMED. |
 | `archive/ownedpaths-selftest.mjs` | Pins `ownedpaths.mjs`: a 404 outside the application's route/static set is a scanner's guess, a 404 |
+| `archive/pendingfixture-selftest.mjs` | Pins `pendingfixture.mjs`: what the "owed a Welcome" fixture arms, what it reports, and when a |
 | `archive/phone-ios-selftest.mjs` | THE iPHONE ADAPTER KEEPS THE ANDROID PHONE'S CONTRACT - pinned with no phone, no WDA and no names.mjs. |
 | `archive/phonefocus-selftest.mjs` | Pins `focusOf` (phonefocus.mjs): the app in front, the app behind, and the dump that says neither - |
 | `archive/picker-selftest.mjs` | THE RIG CHOOSES AN OPTION OF THE IN-APP PICKER BY ITS DRAWN LABEL, AND REFUSES WITH A REASON. |
@@ -340,6 +343,7 @@ These test the HARNESS, not the product, and record nothing: they are the gated 
 | `archive/srvclassify-selftest.mjs` | THE SERVER CLASSIFIER AND ITS NORMALISER, RUN OVER LINES WHOSE RIGHT BUCKET IS KNOWN. |
 | `archive/ssh-selftest.mjs` | WHICH `ssh` FAILURES ARE RETRIED, PINNED (`ssh.mjs` `transportFailure`): the transport's own (255, |
 | `archive/staleness-selftest.mjs` | A ROW MEASURED ON A BUNDLE THE ESTATE NO LONGER SERVES IS ABSENT, NOT FAILING. |
+| `archive/startpoint-selftest.mjs` | Pins `startpoint.mjs`: the decisions of the one named starting point, and its loop, over injected |
 | `archive/tabguard-selftest.mjs` | DOES THE REFUSAL FIRE? A guard that has never been seen to trigger is a guard nobody has tested. |
 | `archive/testerbuild-selftest.mjs` | THE PLAY TESTER BUILD'S PROVENANCE, PINNED (`testerbuild.mjs`). |
 | `archive/transport-selftest.mjs` | A RUNNER THAT WAITS ON A NOTIFICATION MUST HAVE RENEWED THE PUSH TRANSPORT FIRST. |
@@ -404,4 +408,4 @@ They live under `archive/` but they are NOT questions - they take no verdict. Ru
 
 ---
 
-343 scripts in total.
+347 scripts in total.

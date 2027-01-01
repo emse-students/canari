@@ -128,6 +128,15 @@ maybe('the pairing mailbox against PostgreSQL (migration 245)', () => {
     await routes.acknowledge(PHONE, address); // idempotent
   });
 
+  it('a phone-side join (a read) of a stale address inserts nothing, however often it is repeated', async () => {
+    const address = freshAddress();
+    // The phone only READS: nothing is claimed, so a second scan or a double tap finds nobody both times and
+    // takes no pairing slot. A claim by the phone would make the second look live (same account).
+    expect(await routes.read(PHONE, address)).toEqual({ state: 'none', messages: [] });
+    expect(await routes.read(PHONE, address)).toEqual({ state: 'none', messages: [] });
+    expect(await owners(address)).toEqual([]);
+  });
+
   it('refuses an onlooker who posts or claims first: only the claiming account owns the address', async () => {
     const address = freshAddress();
     // Nothing is claimed yet: no account can post, the squatter included.

@@ -328,7 +328,9 @@ reached on a phone only by a long press (hard to hold without voting) and as tal
   literally it said a post image was permanent, which is the one thing it was not.
 - Optional poll (question + options).
 - Optional embedded form (link to an association form).
-- Optional scheduling (publish at a future time).
+- Optional scheduling (publish at a future time). A scheduled post is listed at the top of EVERY
+  feed tab, to the members who may edit it only (`getScheduledPostsIMayEdit`), because nobody else
+  may know it exists before it publishes.
 - Publish on behalf of an association (if admin with `MANAGE_ASSO`).
 
 ### The composer's layout: full screen, the text taking the height, the actions under the thumb (2026-09-29)

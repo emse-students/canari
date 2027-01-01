@@ -8,9 +8,9 @@ Open findings about the instrument ([cross-client-harness-findings](../cross-cli
 
 The web seat's startup decisions (`[BatchGate]` rounds, `[STATE] reading the opened state`, `[GROUP_LABEL] first sight`, `[MLS-HOST] capability=`) are named in `STARTUP_DECISION_NARRATION`, the new person's `externalJoin ... not built` line in the fresh-device list, and ADM-11/12's W9 window now reads that list (`classify-selftest.mjs` pins each line and its controls). Owed: one run of `bun archive/admitcard.mjs` against dev; if a line is still unexplained, name it the same way. Delete this entry when the verdict reads PASS.
 
-### P3 - RM-5 still ends PASS-DIRTY on lines that are not its own (read 2026-12-23, `1.12.2-alpha.7`)
+### P3 - RM-5: one run to confirm the classifier and the server partition (built 2026-12-31)
 
-Its assertions PASS in all three orders (`together`, `kick-first`, `between`) since the closing step counts only the devices the run loaded and one leaf per recorded seat, and the key-group `admit_refused` lines are named. The verdict is still PASS-DIRTY: the seats' own startup debug lines, and the server debug lines of whatever else runs on the shared dev in the same window (mail rounds, key-package peeks, profile batches), are read as unexplained. The classifier has to name them, or the row has to read a window narrowed to its own communities; same shape as the ADM-11 and ADM-12 entry above, and code work too. GRP-8 ended PASS-DIRTY the same way on 2026-12-23 (`[overlayStack]` debug lines on W1, startup lines on W2). **Next step for the closing check:** it compares a leaf COUNT with the server's seats; once an alpha carries `window.__canariMlsLeaves`, compare the leaf identities with those seats one by one (the group's 23 rows were 12 of the subject, 11 stale pending among them, and 11 of the other accounts).
+The salon rows' seats now name their own overlay-stack and startup decision lines (`SEAT_BOOT_NARRATION`, pinned in `classify-selftest.mjs` with controls), and the row's server window is partitioned by the row's own users (`serverWindowSubjects`: a line naming only other users is reported under `foreign`, never gating). Owed: one run of `bun archive/salon.mjs --row RM-5` against dev; a line still unexplained is named the same way (a server line naming NO user, for example a mail round, is infrastructure and still has to be classified by shape). GRP-8's own lines were not touched. **Blocked on an alpha:** the closing check compares a leaf COUNT with the server's seats; once an alpha carries `window.__canariMlsLeaves`, compare the leaf identities one by one (the group's 23 rows were 12 of the subject, 11 stale pending among them, and 11 of the other accounts). Delete this entry when RM-5 reads PASS and the identity comparison is built.
 
 ### P3 - The GRP rows moved onto the standing bystanders: one run to confirm (built 2026-12-27)
 
@@ -20,21 +20,14 @@ Its assertions PASS in all three orders (`together`, `kick-first`, `between`) si
 
 Each board row needs its mechanical port to the iPhone. O3 and O6-O11 change phone state (airplane mode, force quit, reboot, reinstall) and wait for a dedicated session; the Return key was never pressed; `pymobiledevice3` is on no PATH (the env var `PYMOBILEDEVICE3` points to it). Order: [cross-client-ios](../cross-client-ios.md#the-observables).
 
-### P2 - FIVE rows watch a responder heal a device that no longer needs one (HEAL-NEW-11/-12/-15, MULTI-9; 2026-09-06/07)
+### P2 - The "owed a Welcome" fixture and the starting point are built: runs and the runner adoption are left (built 2026-12-31)
 
-The rung needs a fixture that puts the subject in "owed a Welcome" rather than "holds a seat"; the window that returned once on 2026-09-08 is unexplained ([measurements](../protocols/campaign-measured-defects.md#five-rows-watch-a-responder-heal-a-device-that-no-longer-needs-one-2026-09-06-2026-09-07)).
-
-### P2 - ONE NAMED STARTING POINT, reachable at every granularity (asked 2026-08-25)
-
-Not built: one exported, idempotent entry point with an asserted postcondition (on `/chat`, unlocked, no overlay, mounted, deployed bundle), PIN typed only if the gate is up, a logged reload repair on web, A1 excluded. Of 23 sampled runners 15 assert nothing at their start. Contract: [the harness findings](../cross-client-harness-findings.md#one-named-starting-point-at-every-granularity).
+- **Fixture** (`pendingfixture.mjs`, [README](../../../tools/cross-client-harness/README.md)): `bun archive/healnew.mjs --row 11|12|15 --owed` holds the fresh device's own commits through the amber-alone window; `bun archive/roster.mjs --row 9 --hold-pending` holds the owner client's commits so MULTI-9 has a pending device to send into (in that mode it no longer waits for the group or the activation before the peer sends). Pure parts pinned by `pendingfixture-selftest.mjs`. **Owed: one run of each of the four rows with its flag, against dev.** Readings to take: whether holding the device's own commits stalls a heal that needs one (the HEAL-NEW rows release the hold when the late responder is in place, to bound that), and whether `confirmEnrolment` under a hold still reports `enrolled` (MULTI-9).
+- **Starting point** (`startpoint.mjs`, `bun startpoint.mjs --device W1`): the entry point with an asserted postcondition. **Left, by rule 33:** every runner calling it (15 of 23 sampled assert nothing at their start) and `run.mjs`'s preflight becoming that contract per device change what each row's start reads, so they are taken as one campaign session with the re-runs (WP-T7 below). Contract: [the harness findings](../cross-client-harness-findings.md#one-named-starting-point-at-every-granularity).
 
 ### P2 - Run the epoch-fork row MULTI-11 on the phone half (A1), the web half is read
 
 The row is built (`tools/cross-client-harness/archive/multi.mjs`, verdict `epochForkVerdict` in `epochfork.mjs`). **Web half PASSED 2026-12-23** on `1.12.3-alpha.2`, which carries `window.__canariMlsEpochs()` (W1, W2, W3: 48, 50 and 48 groups, none behind, ahead or unknown; [campaign page](../cross-client-campaign-1-4-1.md#multi-11-2026-12-23-web-half-pass-the-phone-half-still-owed)). The row pairs W1 with A1 (the Mi 9T) and A1 was not available: run `bun archive/multi.mjs --only 11` from the harness directory once the phone is free and an alpha is installed on it. PASS = both devices `observable` and `clean`; `VACUOUS` means the build has no hook; a `FAIL` names the forked device and its group. Delete this entry then.
-
-### P3 - MULTI-9 cannot pass on a healthy estate: its precondition is a pending device, and none stays pending (2026-10-22)
-
-A new device reached `active` in 107 ms, so there was no window to send into and the row recorded `VACUOUS`. The row needs a way to hold a device `pending` (a held Welcome or a stopped responder) before it can say anything.
 
 ### P3 - The checks-at-commit shape is carried to the four other repos, and the CI-only list shrinks (2026-11-15)
 
