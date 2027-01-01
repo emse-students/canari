@@ -29,7 +29,7 @@ use std::sync::Mutex;
 
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
-use mls_core::vss::chain::{Chain, DispositifId};
+use mls_core::vss::chain::{is_retired_genesis, Chain, DispositifId};
 use mls_core::vss::codec::{is_canonical_account, Bytes32};
 use mls_core::vss::dossier::Dossier;
 use mls_core::vss::keys::{random, Secret32, VssKeys};
@@ -233,11 +233,45 @@ fn remove_if_there(path: &Path) -> Result<(), String> {
     }
 }
 
-/// Deletes everything held of ONE scheme: its dossier and notes logs (found by the scheme their first
-/// entry names), its ledger, its expected head and, last, its chain, so that an interrupted wipe is
-/// found again by [`held_schemes`]. A log that does not read is kept and logged. Returns the number of
-/// dossier and notes logs deleted.
+/// The held logs a wipe found unreadable and kept, one file name per line: each is told ONCE.
+const UNREADABLE_KEPT: &str = "unreadable-kept.txt";
+
+fn keep_unreadable(memory: &Memory, name: &str, why: &str) -> Result<(), String> {
+    let path = memory.dir.join(UNREADABLE_KEPT);
+    let mut kept = read_file(&path)?
+        .map(|b| String::from_utf8_lossy(&b).into_owned())
+        .unwrap_or_default();
+    if kept.lines().any(|line| line == name) {
+        return Ok(());
+    }
+    log::warn!("[VSS] {name} is kept: it does not read ({why}), so no scheme can be named for it");
+    kept.push_str(name);
+    kept.push('\n');
+    write_file(&path, kept.as_bytes())
+}
+
+/// Deletes everything held of ONE scheme, and ONLY of a scheme the phone itself can see is dead: the
+/// chain it holds must open on a classical genesis. The server's `retired-scheme` answer asks, it never
+/// decides: for a live chain it is refused and everything is kept, so that a wrong or hostile server
+/// cannot destroy a scheme on a phone. With no chain held there is no proof and nothing is deleted.
+///
+/// Goes: the dossier and notes logs (found by the scheme their first entry names), the ledger, the
+/// expected head and, last, the chain, so that an interrupted wipe is found again by [`held_schemes`].
+/// Returns the number of dossier and notes logs deleted.
 fn forget_scheme_files(memory: &Memory, dispositif: &DispositifId) -> Result<usize, String> {
+    let chain = held(&memory.chain(dispositif))?;
+    let Some(genesis) = chain.first() else {
+        log::info!("[VSS] no chain is held for a retired scheme: nothing is wiped");
+        return Ok(0);
+    };
+    if !is_retired_genesis(genesis) {
+        log::error!(
+            "[VSS] the server calls scheme {} retired, but the chain held is not of the classical \
+             format: refused, everything is kept",
+            hex(dispositif)
+        );
+        return Err("refused".to_string());
+    }
     let mut dropped = 0;
     for name in file_names(memory)? {
         if !(name.starts_with("dossier-") || name.starts_with("notes-")) || !name.ends_with(".bin")
@@ -248,7 +282,7 @@ fn forget_scheme_files(memory: &Memory, dispositif: &DispositifId) -> Result<usi
         let first = match held(&path) {
             Ok(entries) => entries.into_iter().next(),
             Err(e) => {
-                log::warn!("[VSS] a held log did not read and is kept: {e}");
+                keep_unreadable(memory, &name, &e)?;
                 continue;
             }
         };
@@ -1023,8 +1057,8 @@ pub(crate) async fn vss_referent_held_schemes(
     .await
 }
 
-/// Wipes what this phone holds of a scheme the server answered `retired-scheme` (410) for. Only that
-/// answer calls it: an absence never does.
+/// Wipes what this phone holds of a scheme the server answered `retired-scheme` (410) for, once the held
+/// chain agrees ([`forget_scheme_files`]). Only that answer calls it: an absence never does.
 #[tauri::command]
 pub(crate) async fn vss_referent_forget_scheme(
     app: tauri::AppHandle,
@@ -1159,31 +1193,77 @@ mod tests {
         (offer, chain)
     }
 
+    /// A held log of one classical entry: an old label, the scheme, then what no wipe reads.
+    fn classical(label: &[u8], scheme: DispositifId) -> Vec<u8> {
+        let mut body = Vec::new();
+        mls_core::vss::codec::put_lp(&mut body, label);
+        body.extend_from_slice(&scheme);
+        body.extend_from_slice(&[0; 64]);
+        referent::pack(&[body])
+    }
+
+    fn memory_in(name: &str) -> Memory {
+        Memory {
+            dir: std::env::temp_dir().join(format!("vss-{name}-{}", std::process::id())),
+        }
+    }
+
     #[test]
     fn a_retired_scheme_is_forgotten_and_another_scheme_is_kept() {
-        let dir = std::env::temp_dir().join(format!("vss-forget-{}", std::process::id()));
-        let memory = Memory { dir: dir.clone() };
+        let memory = memory_in("forget");
         let other: DispositifId = [8; 16];
-        // A classical body: an old label, then the scheme. Nothing but these two is read of it.
-        let entry = |scheme: DispositifId| {
-            let mut body = Vec::new();
-            mls_core::vss::codec::put_lp(&mut body, b"canari-vss-dossier-v1");
-            body.extend_from_slice(&scheme);
-            body.extend_from_slice(&[0; 64]);
-            referent::pack(&[body])
-        };
         for (scheme, id) in [(SCHEME, [1; 32]), (other, [2; 32])] {
-            write_file(&memory.chain(&scheme), &entry(scheme)).unwrap();
-            write_file(&memory.dossier(&id), &entry(scheme)).unwrap();
-            write_file(&memory.notes(&id), &entry(scheme)).unwrap();
+            write_file(
+                &memory.chain(&scheme),
+                &classical(b"canari-vss-chain-v1", scheme),
+            )
+            .unwrap();
+            let log = classical(b"canari-vss-dossier-v1", scheme);
+            write_file(&memory.dossier(&id), &log).unwrap();
+            write_file(&memory.notes(&id), &log).unwrap();
         }
+        let broken = memory.dossier(&[3; 32]);
+        write_file(&broken, &[0xff]).unwrap();
         assert_eq!(held_schemes(&memory).unwrap().len(), 2);
         assert_eq!(forget_scheme_files(&memory, &SCHEME), Ok(2));
         assert_eq!(held_schemes(&memory).unwrap(), vec![hex(&other)]);
         assert!(!memory.dossier(&[1; 32]).exists());
         assert!(memory.dossier(&[2; 32]).exists());
         assert!(memory.notes(&[2; 32]).exists());
-        std::fs::remove_dir_all(&dir).unwrap();
+        // What does not read is kept, and recorded once however many wipes pass over it.
+        assert_eq!(forget_scheme_files(&memory, &other), Ok(2));
+        assert!(broken.exists());
+        let kept = std::fs::read_to_string(memory.dir.join(UNREADABLE_KEPT)).unwrap();
+        assert_eq!(kept.lines().count(), 1);
+        std::fs::remove_dir_all(&memory.dir).unwrap();
+    }
+
+    #[test]
+    fn a_live_scheme_the_server_calls_retired_keeps_every_file() {
+        let memory = memory_in("live");
+        let root = referent::device_keys(&[1; 32]).unwrap();
+        let genesis =
+            Chain::write_genesis(SCHEME, "T", true, "admin", "root", &root, PLATFORM_ANDROID)
+                .unwrap();
+        let id: Bytes32 = [4; 32];
+        // A dossier entry of this scheme, as a wipe would find it.
+        let log = classical(b"canari-vss-dossier-v2", SCHEME);
+        write_file(&memory.chain(&SCHEME), &referent::pack(&[genesis])).unwrap();
+        write_file(&memory.dossier(&id), &log).unwrap();
+        write_file(&memory.notes(&id), &log).unwrap();
+        write_file(&memory.expected(&SCHEME), b"head").unwrap();
+        write_file(&memory.forgetting(&SCHEME), b"ledger").unwrap();
+        let mut before = file_names(&memory).unwrap();
+        before.sort();
+        assert_eq!(
+            forget_scheme_files(&memory, &SCHEME),
+            Err("refused".to_string())
+        );
+        let mut after = file_names(&memory).unwrap();
+        after.sort();
+        assert_eq!(after, before);
+        assert_eq!(after.len(), 5);
+        std::fs::remove_dir_all(&memory.dir).unwrap();
     }
 
     fn act(card: &str) -> Value {

@@ -22,6 +22,15 @@ const RETIRED_CHAIN_LABEL: &[u8] = b"canari-vss-chain-v1";
 const DEVICE_LABEL: &[u8] = b"canari-vss-device-v2";
 const SIGNATURE_BYTES: usize = 64;
 
+/// Whether a held chain's first entry is of the classical format: the one proof a phone has of its own
+/// that a scheme is dead, which it asks for before wiping anything on the server's word.
+pub fn is_retired_genesis(entry: &[u8]) -> bool {
+    let Some(body) = entry.len().checked_sub(SIGNATURE_BYTES) else {
+        return false;
+    };
+    Reader::new(&entry[..body]).lp() == Ok(RETIRED_CHAIN_LABEL)
+}
+
 /// The `platform` byte of a device card: where its keys were made. A key claimed outside a phone app is
 /// visible to every referent, so a card says which app minted it. A name, not a rule: any byte parses.
 pub const PLATFORM_ANDROID: u8 = 1;

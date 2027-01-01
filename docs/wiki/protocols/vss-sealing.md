@@ -32,8 +32,10 @@ not an RFC 9180 HPKE context, which the provider in the tree cannot build over X
   tested on the three vectors of the pinned revision (`tests/fixtures/xwing-draft-11.txt`).
 - **Never the X-Wing of openmls 0.9.2**: its key derivation changed in 0.10. The RustCrypto `x-wing`
   crate it pulls in is not used either: unaudited, and reached only through that provider.
-- The ML-KEM key expanded from the seed is generated in place in one heap slot (the unpacked API) and
-  overwritten when the call ends, as the seed and the derivation buffers are.
+- The ML-KEM key pair expanded from the seed is generated into one heap slot (the unpacked API) and
+  overwritten when the call ends, as the seed and this crate's own derivation buffers are. **`libcrux`'s
+  internals are not**: `d || z` is passed to it by value and its key generation and decapsulation leave
+  temporaries on the stack.
 
 A later draft revision that changes a byte is a NEW suite id, never an edit.
 
@@ -54,8 +56,10 @@ dossiers are still erased on time, and an administrator creates a new scheme.
 
 **A phone forgets a retired scheme on that 410 alone**, never on an absence: when a scheme or one of its
 dossiers answers it, and, since retired schemes are not listed, when the referents' page asks about each
-scheme the phone holds a chain of and the list lacks. Its chain, dossier and notes logs, expected head
-and forget ledger are deleted (`vss_referent_forget_scheme`); the device key stays, other schemes use it.
+scheme the phone holds a chain of and the list lacks. The 410 only asks: the phone deletes the chain,
+dossier and notes logs, expected head and forget ledger (`vss_referent_forget_scheme`) only if the chain it
+holds is itself classical ([why](vss-referent-devices.md#a-wipe-is-gated-on-the-held-chain)); the device key
+stays, other schemes use it.
 
 ## A key nothing may be sealed to
 
@@ -72,8 +76,10 @@ server applies both (`isDeadKey`); `vss-dead-keys.txt` holds both copies to it.
   bytes each) in ONE entry: 300 generations and 40 devices are about 400 KB, under the 512 KiB ceiling.
   A generation is made when somebody is removed or excluded.
 - A dossier and its notes take 48 MiB ([anonymous path](vss-dossiers-anonymous-path.md#how-much-a-log-takes)),
-  sized for 300 generations, 40 newcomers each handed the whole past and 20 new codes (about 30 MiB). A
-  new key over a reader who left meets NO wall: a stolen phone is always shut out.
+  sized for 300 generations, 40 newcomers each handed the whole past and 20 new codes (about 30 MiB). No
+  wall applies to the ENTRY that is a new key over a reader who left, so a stolen phone is always shut out.
+  Each departure therefore adds about readers x 1201 bytes to every dossier, bounded by the room the chain
+  has for removals and re-adds.
 - A device card is 1314 bytes, about 1850 characters in a QR text: it is shown
   [in parts](vss-referent-devices.md#a-card-is-shown-in-parts).
 - The server stores the same columns as before; only the bytes of its entries grew. No migration.

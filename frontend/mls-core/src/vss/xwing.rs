@@ -9,8 +9,9 @@
 //! alone (sections 5.2 to 5.5). X-Wing is NOT taken from openmls 0.9.2, whose key derivation differs.
 //!
 //! A decapsulation key is a 32-byte seed, so it is stored and protected exactly as the X25519 secret
-//! was. The ML-KEM key expanded from it is generated in place in one heap slot ([`Expanded`]) and wiped
-//! when the call ends.
+//! was. The key pair expanded from it is generated into one heap slot ([`Expanded`]) and wiped when the
+//! call ends, as this crate's own buffers are. `libcrux`'s internals are NOT: `d || z` is passed to it by
+//! value, and its key generation and decapsulation leave temporaries on the stack.
 
 use libcrux_ml_kem::mlkem768::portable::unpacked;
 use libcrux_ml_kem::mlkem768::{self, MlKem768Ciphertext, MlKem768PublicKey};
@@ -37,8 +38,8 @@ pub type SharedSecret = Zeroizing<[u8; 32]>;
 
 const LABEL: &[u8; 6] = br"\.//^\";
 
-/// The expanded ML-KEM key of one call. It is generated straight into its heap slot, so the secret is
-/// never moved by value, and overwritten when dropped (`libcrux` wipes nothing itself).
+/// The expanded ML-KEM key pair of one call. It is generated into its heap slot, so the struct is never
+/// moved by value, and overwritten when dropped (`libcrux` wipes nothing itself).
 struct Expanded(Box<unpacked::MlKem768KeyPairUnpacked>);
 
 impl Expanded {
@@ -53,6 +54,8 @@ impl Expanded {
 impl Drop for Expanded {
     fn drop(&mut self) {
         self.wipe();
+        #[cfg(test)]
+        tests::DROPPED_EMPTY.set(Some(tests::is_empty(self)));
     }
 }
 
@@ -153,6 +156,24 @@ pub fn decapsulate(ciphertext: &Ciphertext, seed: &[u8; SEED_BYTES]) -> SharedSe
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::Cell;
+
+    thread_local! {
+        /// What the last [`Expanded`] dropped on this thread left in its slot, read as it was dropped.
+        pub(super) static DROPPED_EMPTY: Cell<Option<bool>> = const { Cell::new(None) };
+    }
+
+    fn serialized(key: &Expanded) -> Vec<u8> {
+        unpacked::key_pair_serialized_private_key(&key.0)
+            .as_slice()
+            .to_vec()
+    }
+
+    pub(super) fn is_empty(key: &Expanded) -> bool {
+        // Built without `Expanded`, whose drop would call back here.
+        let empty = unpacked::init_key_pair();
+        serialized(key) == unpacked::key_pair_serialized_private_key(&empty).as_slice()
+    }
 
     const VECTORS: &str = include_str!("../../tests/fixtures/xwing-draft-11.txt");
 
@@ -207,17 +228,12 @@ mod tests {
     }
 
     #[test]
-    fn the_expanded_key_is_wiped() {
-        let serialized = |key: &Expanded| {
-            unpacked::key_pair_serialized_private_key(&key.0)
-                .as_slice()
-                .to_vec()
-        };
-        let empty = Expanded(Box::new(unpacked::init_key_pair()));
-        let (mut key, _) = expand(&[5; SEED_BYTES]);
-        assert_ne!(serialized(&key), serialized(&empty));
-        key.wipe();
-        assert_eq!(serialized(&key), serialized(&empty));
+    fn dropping_the_expanded_key_wipes_it() {
+        let (key, _) = expand(&[5; SEED_BYTES]);
+        assert!(!is_empty(&key));
+        DROPPED_EMPTY.set(None);
+        drop(key);
+        assert_eq!(DROPPED_EMPTY.get(), Some(true));
     }
 
     #[test]

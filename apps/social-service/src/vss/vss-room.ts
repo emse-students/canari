@@ -34,7 +34,8 @@ const PCS = 5;
 /**
  * The byte walls of a dossier are sized for post-quantum seals, 1201 bytes per reader of a new key and
  * 1173 bytes per past generation handed to a newcomer (docs/wiki/protocols/vss-sealing.md). A new key
- * over a reader who left is `forced` and meets no wall at all.
+ * over a reader who left is `forced`: no wall applies to that entry. Each departure therefore adds about
+ * readers x 1201 bytes per dossier, bounded by the room of the chain for removals and re-adds.
  */
 const DOSSIER: Volume = { entries: 2000, bytes: 48 * MIB };
 /** Past this only the depositor writes: an exclusion must always go through. */

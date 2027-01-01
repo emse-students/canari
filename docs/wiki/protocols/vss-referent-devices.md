@@ -32,6 +32,14 @@ waits on it. Nothing leaves the two screens, which is why the key is not fetched
 hash (chosen 2027-01-01, reversible). The invitation is short and stays one code. A PC's card, when its
 screen is built, goes through the same component.
 
+## A wipe is gated on the held chain
+
+A phone keeps no chain on the server's word alone, and destroys none on it either. The 410 `retired-scheme`
+answer only asks; `forget_scheme_files` (`src-tauri/src/commands/vss.rs`) reads the first entry of the chain
+it holds and wipes only if it carries the classical label. A server that is wrong or hostile cannot make a
+phone destroy a live scheme: the wipe is refused, logged as an error, and everything is kept. With no chain
+held nothing is deleted. A log that does not read is kept and listed once in `unreadable-kept.txt`.
+
 ## The journal
 
 **It names a referent only for an entry their device signed**: an unparsed or unsigned entry
