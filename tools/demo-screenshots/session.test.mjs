@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSy
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { launchChrome } from '../headless-chrome/chrome.mjs';
-import { RASTER_FLAGS, VIEWPORTS, captureScreenshot, configurePage, emulateFocusedWindow, stallProbes, tailOf, unlockIfGated } from './session.mjs';
+import { DEMO_NOW_MS, FREEZE_DATE_SCRIPT, RASTER_FLAGS, VIEWPORTS, captureScreenshot, configurePage, emulateFocusedWindow, stallProbes, tailOf, unlockIfGated } from './session.mjs';
 
 test('the shooter forces the page to answer as a focused window', async () => {
   const sent = [];
@@ -209,3 +209,30 @@ test('a Chrome launched with stderrFile writes its stderr there; without it noth
     rmSync(dir, { recursive: true, force: true });
   }
 }, 20_000);
+
+test('the shooter freezes Date at the demo instant BEFORE any page script, so a class extending Date later reads it', () => {
+  // The instant is the demo's own: the two numbers may not drift apart.
+  const clock = readFileSync(join(import.meta.dir, '../../frontend/src/lib/demo/clock.ts'), 'utf8');
+  const [, y, mo, d, h] = /DEMO_NOW_MS = Date\.UTC\((\d+), (\d+), (\d+), (\d+)/.exec(clock);
+  expect(DEMO_NOW_MS).toBe(Date.UTC(+y, +mo, +d, +h));
+  const RealDate = Date;
+  try {
+    (0, eval)(FREEZE_DATE_SCRIPT);
+    // What `SvelteDate` is: a subclass made AFTER the freeze, as it is when the page loads it.
+    class Later extends Date {}
+    expect(new Later().getTime()).toBe(DEMO_NOW_MS);
+    expect(Date.now()).toBe(DEMO_NOW_MS);
+    expect(new Date(5).getTime()).toBe(5);
+  } finally {
+    globalThis.Date = RealDate;
+  }
+});
+
+test('configurePage installs the Date freeze before the page scripts', async () => {
+  const sources = [];
+  await configurePage(
+    { cdp: { send: async (m, p) => void (m === 'Page.addScriptToEvaluateOnNewDocument' && sources.push(p.source)), on() {} } },
+    { theme: 'light', vp: VIEWPORTS.desktop }
+  );
+  expect(sources[0]).toBe(FREEZE_DATE_SCRIPT);
+});
