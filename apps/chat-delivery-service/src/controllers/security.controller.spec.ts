@@ -16,10 +16,17 @@ import { PinVerifier } from '../entities/pin-verifier.entity';
 import { RevokedDevice } from '../entities/revoked-device.entity';
 import { HeaderAuthGuard } from '../guards/header-auth.guard';
 import { MessagingService } from '../services/messaging.service';
-import { PIN_PEPPER_ENV, PIN_SCHEME_ARGON2, PinVerifierHasher } from '../utils/pin-verifier-hash';
+import {
+  PIN_PEPPER_ENV,
+  PIN_SCHEME_ARGON2,
+  PIN_WRITE_HASHED_ENV,
+  PinVerifierHasher,
+} from '../utils/pin-verifier-hash';
 
 // `PinVerifierHasher` refuses to start without a pepper (`pin-verifier-hash.spec.ts`).
 process.env[PIN_PEPPER_ENV] = 'p'.repeat(64);
+// Hashed writes; the switched-off mode is `security.controller.pin-at-rest.spec.ts`.
+process.env[PIN_WRITE_HASHED_ENV] = '1';
 
 /** What a write stores: the form, never the verifier itself. */
 const HASHED = {

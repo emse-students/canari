@@ -317,6 +317,8 @@ services:
       INTERNAL_SHARED_SECRET: ${INTERNAL_SHARED_SECRET:-}
       # Keys the at-rest Argon2id of every PIN verifier; 32+ chars, the service refuses to start without.
       PIN_VERIFIER_PEPPER: ${PIN_VERIFIER_PEPPER:-}
+      # `1` writes hashed PIN rows; off until no rollback below the read path is possible (MIGRATION.md).
+      PIN_VERIFIER_WRITE_HASHED: ${PIN_VERIFIER_WRITE_HASHED:-0}
       # Server-to-server media fetch for rich media notifications (WP-XP-3): the push proxy relays
       # the encrypted blob from media-service using INTERNAL_SECRET.
       MEDIA_SERVICE_URL: ${MEDIA_SERVICE_URL:-http://mesh:3011}

@@ -67,14 +67,18 @@ The GIF mechanism seen from the client is in [chat](../frontend/modules/chat.md)
 
 ### The PIN verifier at rest (2027-01-01)
 
-The row never needs the value the client sent, so it does not keep it: `verifier` holds
-`<salt hex>$<tag hex>`, Argon2id (19 MiB, 2 passes, 1 lane) of the verifier under a fresh 16-byte salt,
+Two forms are always read; which one is written is the switch `PIN_VERIFIER_WRITE_HASHED`, **off by
+default**. Off, the row keeps the client's verifier as received and nothing is upgraded. On (`1`),
+`verifier` holds `<salt hex>$<tag hex>`, Argon2id (19 MiB, 2 passes, 1 lane) of the verifier under a fresh 16-byte salt,
 with `PIN_VERIFIER_PEPPER` as Argon2's secret input (`utils/pin-verifier-hash.ts`). The pepper lives in
 the environment and never in the database. The column `verifierScheme` (migration 276) names the form:
-`argon2id-v1`, or `raw` for a row written before (and for the empty placeholder and the legacy marker).
+`argon2id-v1`, or `raw` (and for the empty placeholder and the legacy marker). The service logs its
+mode once at boot (`[PIN_VERIFIER] mode:`).
 
-- **Every write is hashed**: registration and `pin-change`.
-- **A `raw` row is upgraded by its next successful check**, in a write pinned to the row and value
+- **Flip the switch only once a release carrying the read path is live on all replicas and will not
+  be rolled back** (the lead, per estate: dev, then prod).
+- **Switch on, every write is hashed**: registration and `pin-change`.
+- **Switch on, a `raw` row is upgraded by its next successful check**, in a write pinned to the row and value
   read. Never by a clock, never by a wrong PIN. A `pin-change` that meets a row upgraded meanwhile
   compares it again and swaps its new form.
 - **Comparison is constant time** in both forms. A row the build cannot read is a 500, never
@@ -83,10 +87,9 @@ the environment and never in the database. The column `verifierScheme` (migratio
   deploy render refuses first ([MIGRATION.md](../../../infrastructure/MIGRATION.md#3-github-secrets)).
 - **The pepper is never rotated**: there is no second version to fall back on, and every hashed PIN
   would answer `mismatch`.
-- **A rollback to a build from before this reads a hashed row as a wrong PIN** (it compares the text
-  as hex). Nothing is written or destroyed by it, but the member must not reset their PIN: roll forward.
-  The same holds for the seconds of a rolling deploy when the old replica serves a row the new one
-  just upgraded.
+- **A build from before this reads a hashed row as a wrong PIN** (it compares the text as hex), and
+  the member must not reset their PIN: that is why the switch is flipped last. Switching it off again
+  leaves hashed rows readable by this build and writes raw from then on.
 
 ### The outbound-fetch guard
 

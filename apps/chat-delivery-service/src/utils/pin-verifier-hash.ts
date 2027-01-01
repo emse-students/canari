@@ -5,9 +5,12 @@
  * The client sends PBKDF2(PIN). A row stores Argon2id(that value, per-row salt) with a server-side
  * PEPPER as Argon2's secret input, so testing a guess needs the environment as well as the database.
  *
- * `verifierScheme` says which form a row holds: {@link PIN_SCHEME_RAW} (written before this, the
- * client's verifier as received) or {@link PIN_SCHEME_ARGON2}. A raw row is upgraded by its next
- * successful check, never by a clock.
+ * `verifierScheme` says which form a row holds: {@link PIN_SCHEME_RAW} (the client's verifier as
+ * received) or {@link PIN_SCHEME_ARGON2}. BOTH ARE ALWAYS READ. Which one is WRITTEN is the switch
+ * {@link PIN_WRITE_HASHED_ENV}, off by default: a build from before reads a hashed row as a wrong
+ * PIN, so hashed writes start only once every replica carries this read path and no rollback below
+ * it is planned. With the switch on, a raw row is upgraded by its next successful check, never by a
+ * clock.
  *
  * ROTATING OR LOSING THE PEPPER MAKES EVERY UPGRADED PIN ANSWER `mismatch`: a member's only way back
  * is then a PIN reset, which loses their history. There is no rotation path.
@@ -18,6 +21,9 @@ import { Injectable, InternalServerErrorException, Logger } from '@nestjs/common
 
 /** The environment variable holding the pepper. */
 export const PIN_PEPPER_ENV = 'PIN_VERIFIER_PEPPER';
+
+/** `1` writes hashed rows and upgrades raw ones; anything else writes raw. */
+export const PIN_WRITE_HASHED_ENV = 'PIN_VERIFIER_WRITE_HASHED';
 
 /** The shortest pepper accepted (`openssl rand -hex 32` gives 64 characters). */
 export const PIN_PEPPER_MIN_LENGTH = 32;
@@ -53,8 +59,15 @@ export class PinVerifierHasher {
   private readonly logger = new Logger(PinVerifierHasher.name);
   private readonly pepper: Buffer;
 
+  /** Whether writes are hashed ({@link PIN_WRITE_HASHED_ENV}); reading never depends on it. */
+  readonly writesHashed: boolean;
+
   /** Throws when the pepper is absent or short: the application does not start without it. */
   constructor() {
+    // The trim and the deploy's length check (`min_length` in infrastructure/deploy/render-env.sh,
+    // which measures the value UNTRIMMED) must stay consistent: a value padded with whitespace
+    // passes there and can be refused here. The trimmed bytes are the key, so changing the trim
+    // changes the pepper of every hashed row.
     const value = process.env[PIN_PEPPER_ENV]?.trim() ?? '';
     if (value.length < PIN_PEPPER_MIN_LENGTH) {
       const what = value ? `only ${value.length} characters` : 'not set';
@@ -64,6 +77,19 @@ export class PinVerifierHasher {
       throw new Error(`${PIN_PEPPER_ENV} is ${what}`);
     }
     this.pepper = Buffer.from(value, 'utf8');
+    this.writesHashed = process.env[PIN_WRITE_HASHED_ENV]?.trim() === '1';
+    this.logger.log(
+      this.writesHashed
+        ? `[PIN_VERIFIER] mode: hashed writes (${PIN_SCHEME_ARGON2}), raw rows upgraded on a successful check`
+        : `[PIN_VERIFIER] mode: raw writes, both forms read (${PIN_WRITE_HASHED_ENV} is not 1)`
+    );
+  }
+
+  /** What a write stores for a 64-hex verifier, in the form the switch asks for. */
+  async toStored(verifierHex: string): Promise<StoredPinVerifier> {
+    return this.writesHashed
+      ? { verifier: await this.hash(verifierHex), verifierScheme: PIN_SCHEME_ARGON2 }
+      : { verifier: verifierHex, verifierScheme: PIN_SCHEME_RAW };
   }
 
   /** The {@link PIN_SCHEME_ARGON2} form of a 64-hex verifier, under a fresh salt. */

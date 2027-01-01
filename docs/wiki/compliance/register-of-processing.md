@@ -63,7 +63,8 @@ controller sending Canari counts). **Transfers**: Google, Apple, Cloudflare, KLI
 **Security measures**: end-to-end encryption of message, media and reaction CONTENT (MLS RFC 9420,
 Graine); client-side media encryption (AES-256-GCM CEK); local state encrypted under a PIN-derived key
 (PBKDF2-SHA256, 310 000 iterations); the server's PIN check values held as salted Argon2id under a server
-secret kept outside the database (a row written earlier is converted at its next successful check); access token in memory, 1 h; refresh rotation with replay
+secret kept outside the database once `PIN_VERIFIER_WRITE_HASHED` is on (a row written earlier is
+converted at its next successful check); access token in memory, 1 h; refresh rotation with replay
 detection; TLS 1.2+ (measured on the host and on Cloudflare); a web application firewall on the host
 (the DSI's); no secret in the repository; the server logs group names as a byte count.
 

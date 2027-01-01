@@ -302,6 +302,7 @@ jobs:
           ANDROID_APP_LINK_SHA256: ${{ secrets.ANDROID_APP_LINK_SHA256 }}
           # A feature switch, a GitHub VARIABLE of this environment (var: row; unset = off), bare name in both estates.
           PUSH_DEVICE_COMPOSED_TITLES: ${{ vars.PUSH_DEVICE_COMPOSED_TITLES }}
+          PIN_VERIFIER_WRITE_HASHED: ${{ vars.PIN_VERIFIER_WRITE_HASHED }}
           CHANNELS_ENCRYPTION_SECRET: ${{ secrets.CHANNELS_ENCRYPTION_SECRET }}
           INTERNAL_SHARED_SECRET: ${{ secrets.INTERNAL_SHARED_SECRET }}
           CALL_ROOM_SECRET: ${{ secrets.CALL_ROOM_SECRET }}

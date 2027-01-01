@@ -237,8 +237,8 @@ over 30 days (an indexed link is not retired by a floor). Until both hold, keep 
 
 ### A `raw` PIN verifier row is compared as received, then hashed (2027-01-01)
 
-- **What.** A `pin_verifier` row with `verifierScheme = 'raw'` and a verifier is compared as it is and
-  rewritten hashed by that successful check
+- **What.** A `pin_verifier` row with `verifierScheme = 'raw'` and a verifier is compared as it is and,
+  with `PIN_VERIFIER_WRITE_HASHED=1`, rewritten hashed by that successful check
   ([the PIN verifier at rest](services/chat-delivery-security-and-link-preview.md#the-pin-verifier-at-rest-2027-01-01)).
 - **Measured by.** `SELECT count(*) FROM pin_verifier WHERE "verifierScheme" = 'raw' AND length(verifier) = 64`.
 - **Removed when** that count is zero: the `raw` comparison in `PinVerifierHasher.matches` and the

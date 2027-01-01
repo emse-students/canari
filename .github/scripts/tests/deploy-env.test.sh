@@ -1163,6 +1163,24 @@ for env_name in prod dev; do
   fi
 done
 
+# The PIN write switch: off unless its variable says exactly 1, on both estates.
+for env_name in prod dev; do
+  if [ "$env_name" = prod ]; then mapfile -t base_env < <(prod_env); else mapfile -t base_env < <(dev_env); fi
+  v_out="$TMP/pinmode-$env_name.env"
+  render "$env_name" "$v_out" "${base_env[@]}" >"$TMP/pinmode-$env_name-1.log"
+  if grep -q '^PIN_VERIFIER_WRITE_HASHED=$' "$v_out"; then
+    pass "$env_name: hashed PIN writes are off when the variable is unset"
+  else
+    fail "$env_name: PIN_VERIFIER_WRITE_HASHED is not empty with no variable"
+  fi
+  render "$env_name" "$v_out" "${base_env[@]}" PIN_VERIFIER_WRITE_HASHED=1 >"$TMP/pinmode-$env_name-2.log"
+  if grep -q '^PIN_VERIFIER_WRITE_HASHED=1$' "$v_out"; then
+    pass "$env_name: PIN_VERIFIER_WRITE_HASHED=1 as a GitHub variable is rendered as 1"
+  else
+    fail "$env_name: PIN_VERIFIER_WRITE_HASHED did not reach the rendered file"
+  fi
+done
+
 # A value the host file holds is NOT carried for a var: row: the variable is the one source.
 sed -i 's/^PUSH_DEVICE_COMPOSED_TITLES=.*/PUSH_DEVICE_COMPOSED_TITLES=1/' "$TMP/var-prod.env"
 # shellcheck disable=SC2046

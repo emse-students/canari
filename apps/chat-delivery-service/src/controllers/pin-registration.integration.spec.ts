@@ -38,7 +38,11 @@ import { PinVerifier } from '../entities/pin-verifier.entity';
 import { RevokedDevice } from '../entities/revoked-device.entity';
 import { KeyPackage } from '../entities/key-package.entity';
 import type { MessagingService } from '../services/messaging.service';
-import { PIN_PEPPER_ENV, PinVerifierHasher } from '../utils/pin-verifier-hash';
+import {
+  PIN_PEPPER_ENV,
+  PIN_WRITE_HASHED_ENV,
+  PinVerifierHasher,
+} from '../utils/pin-verifier-hash';
 
 const URL = process.env.CHAT_DELIVERY_IT_DATABASE_URL;
 const maybe = URL ? describe : describe.skip;
@@ -131,6 +135,7 @@ maybe('the first PIN of an account (PostgreSQL)', () => {
     await q(MIGRATION_276);
     pinRepo = ds.getRepository(PinVerifier);
     process.env[PIN_PEPPER_ENV] = 'p'.repeat(64);
+    process.env[PIN_WRITE_HASHED_ENV] = '1';
     hasher = new PinVerifierHasher();
     controller = new SecurityController(
       pinRepo,

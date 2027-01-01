@@ -13,6 +13,7 @@ import {
   PIN_PEPPER_ENV,
   PIN_SCHEME_ARGON2,
   PIN_SCHEME_RAW,
+  PIN_WRITE_HASHED_ENV,
   PinVerifierHasher,
 } from '../utils/pin-verifier-hash';
 
@@ -20,8 +21,15 @@ const A = 'a'.repeat(64);
 const B = 'b'.repeat(64);
 const SALT = 's'.repeat(32);
 
-describe('the PIN verifier at rest, through the routes', () => {
+describe.each([
+  ['on', '1'],
+  ['off', ''],
+])('the PIN verifier at rest, through the routes, hashed writes %s', (mode, flag) => {
+  const on = mode === 'on';
+  /** The form a write is expected to take in this mode. */
+  const written = on ? PIN_SCHEME_ARGON2 : PIN_SCHEME_RAW;
   let saved: string | undefined;
+  let savedFlag: string | undefined;
   let row: PinVerifier;
   let hasher: PinVerifierHasher;
   let controller: SecurityController;
@@ -38,6 +46,8 @@ describe('the PIN verifier at rest, through the routes', () => {
   beforeEach(() => {
     saved = process.env[PIN_PEPPER_ENV];
     process.env[PIN_PEPPER_ENV] = 'p'.repeat(64);
+    savedFlag = process.env[PIN_WRITE_HASHED_ENV];
+    process.env[PIN_WRITE_HASHED_ENV] = flag;
     jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
     jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
     update = jest.fn(async (where: Partial<PinVerifier>, values: Partial<PinVerifier>) => {
@@ -58,19 +68,32 @@ describe('the PIN verifier at rest, through the routes', () => {
   afterEach(() => {
     if (saved === undefined) delete process.env[PIN_PEPPER_ENV];
     else process.env[PIN_PEPPER_ENV] = saved;
+    if (savedFlag === undefined) delete process.env[PIN_WRITE_HASHED_ENV];
+    else process.env[PIN_WRITE_HASHED_ENV] = savedFlag;
     jest.restoreAllMocks();
   });
 
-  it('upgrades a raw row on a successful check, and the same PIN still opens it', async () => {
+  it(`a successful check of a raw row ${on ? 'upgrades it' : 'writes nothing'}`, async () => {
     held(A);
 
     await expect(check(A)).resolves.toEqual({ status: 'ok', resetRequired: false });
 
-    expect(row.verifierScheme).toBe(PIN_SCHEME_ARGON2);
-    expect(row.verifier).not.toBe(A);
+    expect(row.verifierScheme).toBe(written);
+    expect(row.verifier === A).toBe(!on);
     await expect(check(A)).resolves.toEqual({ status: 'ok', resetRequired: false });
     await expect(check(B)).resolves.toEqual({ status: 'mismatch', resetRequired: false });
-    expect(update).toHaveBeenCalledTimes(1);
+    expect(update).toHaveBeenCalledTimes(on ? 1 : 0);
+  });
+
+  it('reads a hashed row whatever the mode, and leaves it hashed', async () => {
+    const stored = await hasher.hash(A);
+    held(stored, PIN_SCHEME_ARGON2);
+
+    await expect(check(A)).resolves.toEqual({ status: 'ok', resetRequired: false });
+    await expect(check(B)).resolves.toEqual({ status: 'mismatch', resetRequired: false });
+
+    expect(row.verifier).toBe(stored);
+    expect(update).not.toHaveBeenCalled();
   });
 
   it('leaves a raw row as it is on a wrong PIN', async () => {
@@ -85,7 +108,7 @@ describe('the PIN verifier at rest, through the routes', () => {
   it.each([
     ['the placeholder', ''],
     ['the legacy marker', 'legacy-unsalted'],
-  ])('registers over %s hashed', async (_, verifier) => {
+  ])('registers over %s in the form of the mode', async (_, verifier) => {
     held(verifier);
     const intent = { userId: 'u', verifier: A, salt: SALT, intent: 'create' as const };
 
@@ -93,23 +116,26 @@ describe('the PIN verifier at rest, through the routes', () => {
       status: 'registered',
     });
 
-    expect(row.verifierScheme).toBe(PIN_SCHEME_ARGON2);
+    expect(row.verifierScheme).toBe(written);
     await expect(hasher.matches(row, A)).resolves.toBe(true);
   });
 
   it.each([
     ['raw', false],
     ['hashed', true],
-  ])('changes the PIN of a %s row and stores the new one hashed', async (_, isHashed) => {
-    if (isHashed) held(await hasher.hash(A), PIN_SCHEME_ARGON2);
-    else held(A);
+  ])(
+    'changes the PIN of a %s row and stores the new one in the form of the mode',
+    async (_, isHashed) => {
+      if (isHashed) held(await hasher.hash(A), PIN_SCHEME_ARGON2);
+      else held(A);
 
-    await expect(change(A, B)).resolves.toEqual({ ok: true });
+      await expect(change(A, B)).resolves.toEqual({ ok: true });
 
-    expect(row.verifierScheme).toBe(PIN_SCHEME_ARGON2);
-    await expect(hasher.matches(row, B)).resolves.toBe(true);
-    await expect(hasher.matches(row, A)).resolves.toBe(false);
-  });
+      expect(row.verifierScheme).toBe(written);
+      await expect(hasher.matches(row, B)).resolves.toBe(true);
+      await expect(hasher.matches(row, A)).resolves.toBe(false);
+    }
+  );
 
   it('refuses a change with a wrong current PIN and writes nothing', async () => {
     held(await hasher.hash(A), PIN_SCHEME_ARGON2);
@@ -143,5 +169,26 @@ describe('the PIN verifier at rest, through the routes', () => {
     await expect(change(A, A)).rejects.toThrow('current PIN is incorrect');
 
     expect(row.verifier).toBe(other);
+  });
+
+  // The mirror race: the check read A, the PIN became B before its upgrade was written.
+  it.each([
+    ['raw (an old or switched-off replica)', false],
+    ['hashed', true],
+  ])('a check that read A leaves the B a change wrote %s', async (_, isHashed) => {
+    held(A);
+    const next = isHashed ? await hasher.hash(B) : B;
+    const apply = update.getMockImplementation()!;
+    update.mockImplementationOnce(async (where, values) => {
+      held(next, isHashed ? PIN_SCHEME_ARGON2 : PIN_SCHEME_RAW);
+      return apply(where, values);
+    });
+
+    await expect(check(A)).resolves.toMatchObject({ status: 'ok' });
+    // With the switch off there is no upgrade: the change is played on the row directly.
+    if (!on) held(next, isHashed ? PIN_SCHEME_ARGON2 : PIN_SCHEME_RAW);
+
+    expect(row.verifier).toBe(next);
+    await expect(hasher.matches(row, B)).resolves.toBe(true);
   });
 });

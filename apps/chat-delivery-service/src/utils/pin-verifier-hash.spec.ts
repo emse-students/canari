@@ -10,6 +10,7 @@ import {
   PIN_PEPPER_ENV,
   PIN_SCHEME_ARGON2,
   PIN_SCHEME_RAW,
+  PIN_WRITE_HASHED_ENV,
   PinVerifierHasher,
 } from './pin-verifier-hash';
 
@@ -65,6 +66,28 @@ describe('PinVerifierHasher', () => {
     expect(accused).toHaveBeenCalledWith(expect.stringContaining('refusing to start'));
   });
 
+  it.each([
+    ['unset', undefined, false],
+    ['0', '0', false],
+    ['true', 'true', false],
+    ['1', '1', true],
+  ])('with the switch %s, the write follows it and the mode is logged', async (_, value, on) => {
+    const saidBy = jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+    const before = process.env[PIN_WRITE_HASHED_ENV];
+    if (value === undefined) delete process.env[PIN_WRITE_HASHED_ENV];
+    else process.env[PIN_WRITE_HASHED_ENV] = value;
+
+    const stored = await new PinVerifierHasher().toStored(A);
+
+    if (before === undefined) delete process.env[PIN_WRITE_HASHED_ENV];
+    else process.env[PIN_WRITE_HASHED_ENV] = before;
+    expect(stored.verifierScheme).toBe(on ? PIN_SCHEME_ARGON2 : PIN_SCHEME_RAW);
+    expect(stored.verifier === A).toBe(!on);
+    expect(saidBy).toHaveBeenCalledWith(
+      expect.stringContaining(on ? 'mode: hashed writes' : 'mode: raw writes')
+    );
+  });
+
   it('stores Argon2id of the verifier with the pepper as secret, under its own salt', async () => {
     const hasher = new PinVerifierHasher();
     const first = await hasher.hash(A);
@@ -116,7 +139,10 @@ describe('PinVerifierHasher', () => {
 
   it.each([
     ['an unknown scheme', { verifier: A, verifierScheme: 'argon2id-v9' }],
-    ['a hashed row of another shape', { verifier: A, verifierScheme: PIN_SCHEME_ARGON2 }],
+    [
+      'a raw verifier under the hashed label (an old build wrote it)',
+      { verifier: A, verifierScheme: PIN_SCHEME_ARGON2 },
+    ],
   ])('answers %s with a 500, never a mismatch', async (_, row) => {
     await expect(new PinVerifierHasher().matches(row, A)).rejects.toThrow(
       InternalServerErrorException
