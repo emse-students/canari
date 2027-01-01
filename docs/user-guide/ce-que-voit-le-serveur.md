@@ -16,6 +16,12 @@ chiffrement.
   chiffrés de bout en bout.
 - **Les photos, vidéos, fichiers et messages vocaux envoyés dans une conversation.** Ton appareil
   les ferme à clé avant l'envoi, et la clé voyage dans le message, qui lui-même est chiffré.
+- **La photo d'un groupe**, mise avec une appli à jour (à partir de la version 1.12.6) : elle est
+  fermée à clé de la même façon, et seuls les membres du groupe peuvent l'ouvrir. Elle part avec le
+  compte de la personne qui l'a mise (le groupe reprend alors ses initiales, et n'importe quel membre
+  peut en mettre une autre). Une photo mise avec une appli plus ancienne reste lisible par le serveur :
+  la remettre avec une appli à jour la ferme à clé. Une appli plus ancienne affiche les initiales à la
+  place d'une photo fermée à clé.
 - **Tes appels audio et vidéo** : le son et l'image sont chiffrés de bout en bout entre les appareils.
 - **« Mes notes »**, ta conversation avec toi-même, et ce qui s'y range pour te suivre d'un appareil à
   l'autre (par exemple tes notes d'emploi du temps).
@@ -36,6 +42,7 @@ chiffrement.
 - **Le lien de ton emploi du temps**, sous une clé que garde le serveur : il ne le lit que quand tu
   ouvres l'emploi du temps. La clé privée de paiement qu'une association confie à Canari pour
   Lydia est dans le même cas.
+- **La photo d'une communauté**, pour l'instant.
 - **Les noms des communautés et des salons**, pour l'instant. Ils sont en cours de passage vers une
   forme que le serveur ne peut plus lire ; en attendant, il en garde une copie lisible.
 

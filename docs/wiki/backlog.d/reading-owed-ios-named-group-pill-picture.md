@@ -1,4 +1,4 @@
-## P2 - Reading owed - iPhone: the header pill of a named group shows its picture
+## P2 - Reading owed - group pictures: the encrypted picture on both phones, and the iPhone header pill
 
 target: 1.12.6
 
@@ -6,7 +6,9 @@ _2027-01-01 (owner): the bench iPhone is plugged back in on 2027-01-02; this rea
 
 reading-bucket: E
 reading-when: next-alpha
-reading-procedure: On the bench iPhone, signed in, open a named group that has a picture: the glass pill shows the picture (light and dark) beside the name, and so does the list row; a named group with no picture and an unnamed group are unchanged. On the Mi 9T, the same named group shows its picture in the chat header. PASS on both deletes this entry. A list row falling back to initials while the picture exists means the media server refused CORS for the WebView origin (the image failed in CORS mode): read the response headers of one public media URL.
+reading-procedure: On the bench iPhone, signed in, open a named group that has a picture: the glass pill shows the picture (light and dark) beside the name, and so does the list row; a named group with no picture and an unnamed group are unchanged. On the Mi 9T, the same named group shows its picture in the chat header. THE SAME SITTING READS THE ENCRYPTED PICTURE: set a new picture on that group from a second account on the web. The Mi 9T shows it in the list and the header, and a message received with the app closed shows it in the notification circle; add a third account to the group, which sees the picture; `GET /api/media/public/<id>` of the stored id is refused; sign out on the Mi 9T and no `sealedgroup_` file is left under the app `files` directory. PASS on all deletes this entry. A list row falling back to initials while the picture exists means the media server refused CORS for the WebView origin (the image failed in CORS mode): read the response headers of one public media URL.
+
+Group pictures are encrypted since `1.12.6-alpha.1` ([sealed group pictures](../protocols/sealed-group-pictures.md)); the privacy policy and [what the server sees](../../user-guide/ce-que-voit-le-serveur.md) say it. The native half (the decrypted picture handed to Android) was only compiled in CI.
 
 Read on `1.11.2-alpha.1` (twice, readings): the glass pill of a NAMED group with a picture drew only the name. **Cause found:** `GroupAvatar` hands its `<img>` the public media URL, which on the native apps is another origin; `avatarBitmap.ts` refuses a photo the canvas may not read (it would taint it) and so rasterised nothing. An unnamed group draws member faces (blob URLs), which is why only the named case failed.
 
