@@ -250,3 +250,28 @@ describe('a salon heard of live', () => {
     expect(onChannelMemberJoined.mock.calls[1][0].viewerCanWrite).toBeUndefined();
   });
 });
+
+describe('workspace.state.written of a nickname record (N4 preparation)', () => {
+  it('hands on the community and the member row, and accuses one that names no member', async () => {
+    const onStateRecordWritten = vi.fn();
+    await handleChannelEvent(
+      {
+        type: 'workspace.state.written',
+        data: { workspaceId: 'w1', kind: 'nickname', memberId: 'm1' },
+      },
+      ctx({ onStateRecordWritten })
+    );
+    expect(onStateRecordWritten).toHaveBeenCalledWith({
+      workspaceId: 'w1',
+      kind: 'nickname',
+      memberId: 'm1',
+    });
+    onStateRecordWritten.mockClear();
+    await handleChannelEvent(
+      { type: 'workspace.state.written', data: { workspaceId: 'w1', kind: 'nickname' } },
+      ctx({ onStateRecordWritten })
+    );
+    expect(onStateRecordWritten).not.toHaveBeenCalled();
+    expect(said()).toContain('memberId');
+  });
+});

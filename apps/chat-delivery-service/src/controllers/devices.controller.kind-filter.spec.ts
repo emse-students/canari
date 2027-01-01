@@ -32,6 +32,8 @@ describe('DevicesController - the conversation-kind filter on a claim', () => {
   let rows: Array<{ id: string; keyPackage: string }>;
   let deleted: string[];
   let staticRow: string;
+  /** The rows `getUserDevices` reads as the user's registered devices. */
+  let registered: Array<{ userId: string; deviceId: string; createdAt: Date }>;
   let controller: DevicesController;
   let warn: jest.SpyInstance;
   /** Every builder method the claim called, in order, per SELECT it issued. */
@@ -92,7 +94,7 @@ describe('DevicesController - the conversation-kind filter on a claim', () => {
               keyPackage: staticRow,
               createdAt: new Date(),
             })),
-            find: jest.fn().mockResolvedValue([]),
+            find: jest.fn(async () => registered),
           },
         },
         {
@@ -129,6 +131,7 @@ describe('DevicesController - the conversation-kind filter on a claim', () => {
     deleted = [];
     selects = [];
     staticRow = CURRENT;
+    registered = [];
   });
   afterEach(() => warn?.mockRestore());
 
@@ -251,5 +254,32 @@ describe('DevicesController - the conversation-kind filter on a claim', () => {
     const lines = warn.mock.calls.map((c) => String(c[0])).filter((l) => l.includes('static row'));
     expect(lines).toHaveLength(2);
     expect(lines[1]).toContain('refusal #10');
+  });
+
+  // THE GATE THAT MUST PASS BEFORE KEY_PACKAGE_KIND_FILTER_OPEN IS EVER FLIPPED (deep review of #5608,
+  // 2027-01-01). The bulk claim behind every DM and group creation (GET mls/devices/:userId, claim
+  // mode) drops a device with nothing servable, so with the filter open and the marker still shut a
+  // dormant user whose only row is a legacy static package is unreachable ("peer-has-no-device") or
+  // left out with no pending row - while no group is marked yet, so the package would have joined
+  // fine. It is `it.failing` because the behaviour it asks for does not exist: when the bulk claim
+  // serves legacy while the marker is shut, this starts passing, jest then reports it, and the
+  // `.failing` is removed in the same change that may flip the constant.
+  it.failing(
+    'OPEN, marker shut: the bulk claim still lists a device whose only row is a legacy static package',
+    async () => {
+      staticRow = LEGACY;
+      registered = [{ userId: 'u1', deviceId: 'd1', createdAt: new Date() }];
+      await build(true);
+      const out = await controller.getUserDevices('u1');
+      expect(out.map((d) => d.deviceId)).toEqual(['d1']);
+    }
+  );
+
+  it('SHUT: the bulk claim lists that same device (the behaviour that must survive a flip)', async () => {
+    staticRow = LEGACY;
+    registered = [{ userId: 'u1', deviceId: 'd1', createdAt: new Date() }];
+    await build(false);
+    const out = await controller.getUserDevices('u1');
+    expect(out.map((d) => d.deviceId)).toEqual(['d1']);
   });
 });

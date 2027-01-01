@@ -1094,8 +1094,8 @@ now by the first page that carries a row, still after the head is pinned and bef
 (`history.queueBarrier.test.ts`, no clock): 189 barriers before, 0 when nothing is new, 3 when 3 of 189 have a
 row. What the count does not say, and is owed: the seconds saved on a real large account - read the
 `replay breakdown` line (`queue` should be near 0 for the `nothing` walks) on the next web log of one. **Next
-lever if `queue` stays high for walks WITH a row:** the group-scoped barrier (`waitForGroupQueueIdle`), left
-alone here because the replay's dedupe against the queue is MLS-deep and wants the deep review.
+lever if `queue` stays high for walks WITH a row:** built 2026-12-31 as `waitForGroupReplayBarrier` after the
+MLS review, with the list of what can change a group: [restore-replay-group-barrier](restore-replay-group-barrier.md).
 
 ## A boot asks for ids in many turns: one round in flight per kind (2026-12-20)
 

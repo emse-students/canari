@@ -930,8 +930,9 @@ async function handleWelcome(args: WelcomeArgs): Promise<boolean> {
       // A FRESH JOIN, told to the announcement as a fact (`onWelcomeProcessed`'s `installed`): it is
       // what runs the newcomer's reconciliation, which a redelivered Welcome must not.
       // Keyed by the ENVELOPE's id, the one the drain reads it by: a Welcome delivered without one is
-      // not announced, so a mark under another id would never be read.
-      if (groupId) mlsService.noteWelcomeInstalled(groupId);
+      // not announced. It is noted under the INSTALLED group's id instead, which the drain reads for
+      // an untagged Welcome alone (it owes that group's left-behind frames their re-fetch).
+      mlsService.noteWelcomeInstalled(groupId || joinedGroupId);
       log(
         `[HISTORY_ADDRESSED] ${joinedGroupId.slice(0, 8)}… admitted - the inviter's push is solicited`
       );
