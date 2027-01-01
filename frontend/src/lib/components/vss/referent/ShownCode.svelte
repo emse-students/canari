@@ -25,13 +25,14 @@
   let failed = $state(false);
 
   $effect(() => {
-    const wanted = codeParts(text);
+    const code = text;
     let current = true;
     let turning: ReturnType<typeof setInterval> | undefined;
     images = [];
     shown = 0;
     failed = false;
-    Promise.all(wanted.map((part) => renderQrCanvas(part, { title }, 640)))
+    codeParts(code)
+      .then((wanted) => Promise.all(wanted.map((part) => renderQrCanvas(part, { title }, 640))))
       .then((canvases) => {
         if (!current) return;
         images = canvases.map((canvas) => canvas.toDataURL('image/png'));

@@ -9,9 +9,11 @@
 //! alone (sections 5.2 to 5.5). X-Wing is NOT taken from openmls 0.9.2, whose key derivation differs.
 //!
 //! A decapsulation key is a 32-byte seed, so it is stored and protected exactly as the X25519 secret
-//! was. The ML-KEM private key expanded from it lives for one call; `libcrux` does not wipe it.
+//! was. The ML-KEM key expanded from it is generated in place in one heap slot ([`Expanded`]) and wiped
+//! when the call ends.
 
-use libcrux_ml_kem::mlkem768::{self, MlKem768Ciphertext, MlKem768KeyPair, MlKem768PublicKey};
+use libcrux_ml_kem::mlkem768::portable::unpacked;
+use libcrux_ml_kem::mlkem768::{self, MlKem768Ciphertext, MlKem768PublicKey};
 use x25519_dalek::{PublicKey, StaticSecret};
 use zeroize::Zeroizing;
 
@@ -35,21 +37,46 @@ pub type SharedSecret = Zeroizing<[u8; 32]>;
 
 const LABEL: &[u8; 6] = br"\.//^\";
 
+/// The expanded ML-KEM key of one call. It is generated straight into its heap slot, so the secret is
+/// never moved by value, and overwritten when dropped (`libcrux` wipes nothing itself).
+struct Expanded(Box<unpacked::MlKem768KeyPairUnpacked>);
+
+impl Expanded {
+    fn wipe(&mut self) {
+        // SAFETY: a valid, aligned, exclusive reference to a value that owns nothing and has no `Drop`.
+        // Volatile, so that overwriting memory about to be freed is not optimised away.
+        unsafe { std::ptr::write_volatile(&mut *self.0, unpacked::init_key_pair()) };
+        std::sync::atomic::compiler_fence(std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+impl Drop for Expanded {
+    fn drop(&mut self) {
+        self.wipe();
+    }
+}
+
 /// `expandDecapsulationKey` (section 5.2).
-fn expand(seed: &[u8; SEED_BYTES]) -> (MlKem768KeyPair, StaticSecret) {
-    let expanded = Zeroizing::new(libcrux_sha3::shake256::<96>(seed));
+fn expand(seed: &[u8; SEED_BYTES]) -> (Expanded, StaticSecret) {
+    let mut expanded = Zeroizing::new([0u8; 96]);
+    libcrux_sha3::shake256_ema(expanded.as_mut_slice(), seed);
     let mut d_z = Zeroizing::new([0u8; 64]);
     d_z.copy_from_slice(&expanded[..64]);
     let mut x = Zeroizing::new([0u8; 32]);
     x.copy_from_slice(&expanded[64..]);
-    (mlkem768::generate_key_pair(*d_z), StaticSecret::from(*x))
+    let mut mlkem = Expanded(Box::new(unpacked::init_key_pair()));
+    unpacked::generate_key_pair_mut(*d_z, &mut mlkem.0);
+    (mlkem, StaticSecret::from(*x))
 }
 
-/// The public key of a seed.
+/// The public key of a seed. ML-KEM has no way to the public key but the key generation that also makes
+/// the private one, which is wiped as this returns.
 pub fn public_key(seed: &[u8; SEED_BYTES]) -> EncapsulationKey {
     let (mlkem, x) = expand(seed);
+    let mut pk = MlKem768PublicKey::default();
+    unpacked::serialized_public_key(&mlkem.0.public_key, &mut pk);
     let mut out = [0; PUBLIC_BYTES];
-    out[..MLKEM_PUBLIC_BYTES].copy_from_slice(mlkem.pk());
+    out[..MLKEM_PUBLIC_BYTES].copy_from_slice(pk.as_slice());
     out[MLKEM_PUBLIC_BYTES..].copy_from_slice(PublicKey::from(&x).as_bytes());
     out
 }
@@ -114,8 +141,8 @@ pub fn decapsulate(ciphertext: &Ciphertext, seed: &[u8; SEED_BYTES]) -> SharedSe
     ct_m.copy_from_slice(&ciphertext[..MLKEM_CIPHERTEXT_BYTES]);
     let mut ct_x = [0; 32];
     ct_x.copy_from_slice(&ciphertext[MLKEM_CIPHERTEXT_BYTES..]);
-    let ss_m = Zeroizing::new(mlkem768::decapsulate(
-        mlkem.private_key(),
+    let ss_m = Zeroizing::new(unpacked::decapsulate(
+        &mlkem.0,
         &MlKem768Ciphertext::from(ct_m),
     ));
     let ss_x = x.diffie_hellman(&PublicKey::from(ct_x));
@@ -177,6 +204,20 @@ mod tests {
             bad[at] ^= 1;
             assert_ne!(*decapsulate(&bad, &seed), *shared);
         }
+    }
+
+    #[test]
+    fn the_expanded_key_is_wiped() {
+        let serialized = |key: &Expanded| {
+            unpacked::key_pair_serialized_private_key(&key.0)
+                .as_slice()
+                .to_vec()
+        };
+        let empty = Expanded(Box::new(unpacked::init_key_pair()));
+        let (mut key, _) = expand(&[5; SEED_BYTES]);
+        assert_ne!(serialized(&key), serialized(&empty));
+        key.wipe();
+        assert_eq!(serialized(&key), serialized(&empty));
     }
 
     #[test]

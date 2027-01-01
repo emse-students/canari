@@ -35,6 +35,11 @@ pub const SEALING_KEY_BYTES: usize = 1 + xwing::PUBLIC_BYTES;
 pub const SEAL_BYTES: usize = 1 + xwing::CIPHERTEXT_BYTES + 32 + 16;
 pub type Seal = [u8; SEAL_BYTES];
 const SEAL_LABEL: &[u8] = b"canari-vss-seal-v2";
+
+/// The HKDF salt of a seal: the label, then the suite id, so that no other suite can derive this key.
+fn seal_salt() -> Vec<u8> {
+    [SEAL_LABEL, &[SEAL_SUITE]].concat()
+}
 const KEY_LABEL: &[u8] = b"canari-vss-key-v1";
 
 /// Random bytes from the platform.
@@ -339,7 +344,7 @@ impl KeyPlace<'_> {
             VssError::Malformed
         };
         let prk = crypto
-            .hkdf_extract(HashType::Sha2_256, SEAL_LABEL, shared)
+            .hkdf_extract(HashType::Sha2_256, &seal_salt(), shared)
             .map_err(fail)?;
         let out = crypto
             .hkdf_expand(HashType::Sha2_256, prk.as_slice(), aad, 32)
@@ -479,4 +484,23 @@ pub fn open_content(
             .map_err(|_| VssError::Refused)?,
     );
     Ok(Zeroizing::new(Reader::new(&padded).lp()?.to_vec()))
+}
+
+#[cfg(test)]
+mod seal_key_tests {
+    use super::*;
+
+    /// Computed outside this code (HMAC-SHA-256, salt the label then the suite byte): the suite id is
+    /// part of the derivation, so another suite never derives this key from the same shared secret.
+    #[test]
+    fn the_seal_key_is_bound_to_the_suite_id() {
+        let key = KeyPlace::seal_key(&[0x11; 32], b"aad").unwrap();
+        assert_eq!(
+            *key,
+            crate::vss::referent::unhex::<32>(
+                "e322e5666d789f9c2c3c2f49d7ac6441c569792de07c69df2c2d82b57b20999d"
+            )
+            .unwrap()
+        );
+    }
 }

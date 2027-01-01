@@ -25,6 +25,9 @@ describe('a refusal of the server, in words', () => {
       m.vss_error_retired_format()
     );
     expect(failureMessage(new VssError('unknown-suite'))).toBe(m.vss_error_update());
+    expect(failureMessage(new ApiRefusalError(410, 'retired-scheme', 'gone'))).toBe(
+      m.vss_error_retired_format()
+    );
     expect(spaceFailure(new VssError('retired-format'))).toBe(m.vss_error_retired_format());
   });
 

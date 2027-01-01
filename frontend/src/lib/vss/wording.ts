@@ -36,7 +36,9 @@ export function failureMessage(e: unknown): string {
   }
   if (e instanceof ApiRefusalError) {
     if (e.code === 'unknown-suite') return m.vss_error_update();
-    if (e.code === 'retired-format') return m.vss_error_retired_format();
+    if (e.code === 'retired-format' || e.code === 'retired-scheme') {
+      return m.vss_error_retired_format();
+    }
     if (e.code === 'full') return m.vss_error_full();
     if (e.code === 'taken') return m.vss_error_taken();
     if (e.code === 'retention') return m.vss_error_retention();

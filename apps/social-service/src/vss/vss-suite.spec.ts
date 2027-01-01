@@ -1,7 +1,14 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { VssChain, isRetiredChain } from './vss-chain';
-import { SEALING_KEY_BYTES, SEAL_BYTES, VssRefusal, isDeadKey } from './vss-codec';
+import {
+  Reader,
+  SEALING_KEY_BYTES,
+  SEAL_BYTES,
+  VssRefusal,
+  isDeadKey,
+  splitEntry,
+} from './vss-codec';
 import { VssDossier, dossierIdOf } from './vss-dossier';
 
 /** The sealing suite as the server reads it (`mls-core/src/vss/suite_tests.rs` is the apps' side). */
@@ -43,6 +50,23 @@ describe('the sealing suite', () => {
     expect(codeOf(() => dossierIdOf(open))).toBe('retired-format');
     const chain = new VssChain(DISPOSITIF);
     expect(codeOf(() => new VssDossier(DISPOSITIF, '').push(chain, open))).toBe('retired-format');
+  });
+
+  it('refuses a dossier entry holding a seal of a suite it does not know', () => {
+    const lines = fixture('vss-vectors.txt').split(/\r?\n/);
+    const at = lines.findIndex((l) => l.startsWith('dossier '));
+    const id = lines[at].split(' ')[1];
+    const entry = Buffer.from(lines[at + 1].split(' ')[2], 'hex');
+    const r = new Reader(splitEntry(entry).body);
+    r.lp();
+    r.take(16 + 32 + 4 + 32 + 4 + 32 + 32 + 4);
+    r.u8();
+    // The clear payload of an `open` ends on its last seal; the view shares the entry's bytes.
+    const clear = r.lp();
+    expect(clear[clear.length - SEAL_BYTES]).toBe(1);
+    clear[clear.length - SEAL_BYTES] = 2;
+    const dossier = new VssDossier(DISPOSITIF, id);
+    expect(codeOf(() => dossier.push(new VssChain(DISPOSITIF), entry))).toBe('unknown-suite');
   });
 
   it('refuses a card whose key names a suite it does not know, and does not call it void', () => {

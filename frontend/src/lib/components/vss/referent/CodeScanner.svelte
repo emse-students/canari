@@ -34,7 +34,7 @@
     stream = null;
   }
 
-  function scan(): void {
+  async function scan(): Promise<void> {
     if (stopped || !video) return;
     if (video.readyState >= video.HAVE_ENOUGH_DATA && video.videoWidth > 0) {
       canvas.width = video.videoWidth;
@@ -47,7 +47,9 @@
           inversionAttempts: 'dontInvert',
         });
         if (found?.data) {
-          const read = parts.read(found.data);
+          // Awaited before the next frame is asked for, so frames are read one at a time.
+          const read = await parts.read(found.data);
+          if (stopped) return;
           if (!('text' in read)) {
             progress = read;
             wrong = false;

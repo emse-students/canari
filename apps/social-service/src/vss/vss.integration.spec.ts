@@ -186,7 +186,12 @@ maybe('the reporting scheme against PostgreSQL (migration 222)', () => {
     expect(await vss.listOpen()).toMatchObject([{ id: ID }]);
     expect(await vss.listMine('root')).toMatchObject([{ id: ID }]);
     takeLogged('warn', /of the classical format - not listed$/);
-    expect(await refusal(vss.open(old))).toEqual([400, 'retired-format']);
+    expect(await refusal(vss.open(old))).toEqual([410, 'retired-scheme']);
+    expect(await refusal(vss.appendChain('root', old, { entry: 'AAAA' }))).toEqual([
+      410,
+      'retired-scheme',
+    ]);
+    expect(await refusal(vss.listDossiers('root', old))).toEqual([410, 'retired-scheme']);
     await db.query('DELETE FROM vss_dispositifs WHERE "id" = $1', [old]);
   });
 

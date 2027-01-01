@@ -10,24 +10,28 @@
  * any order and however many times.
  */
 
+import { Log } from '$lib/utils/Log';
+import { sha256Hex } from '../hash';
+
 const PART = 'canari-vss-part';
+/** Hex digits of the SHA-256 that names the text its parts make. */
+const TAG_CHARS = 16;
 /** How much of the text one part carries. */
 export const PART_CHARS = 300;
 
-/** Tells the parts of one text from another's (FNV-1a, 32 bits): a grouping key, not a protection. */
-function tag(text: string): string {
-  let hash = 0x811c9dc5;
-  for (let i = 0; i < text.length; i++) {
-    hash = Math.imul(hash ^ text.charCodeAt(i), 0x01000193) >>> 0;
-  }
-  return hash.toString(16).padStart(8, '0');
+/**
+ * Names a text by a truncated SHA-256 of all of it: parts of two texts are told apart, and a part that
+ * was altered or substituted leaves a reassembled text that does not match its name.
+ */
+async function tag(text: string): Promise<string> {
+  return (await sha256Hex(new TextEncoder().encode(text))).slice(0, TAG_CHARS);
 }
 
 /** The codes to show for `text`: itself when it fits one, else its parts. */
-export function codeParts(text: string): string[] {
+export async function codeParts(text: string): Promise<string[]> {
   if (text.length <= PART_CHARS) return [text];
   const total = Math.ceil(text.length / PART_CHARS);
-  const group = tag(text);
+  const group = await tag(text);
   return Array.from(
     { length: total },
     (_, i) =>
@@ -43,8 +47,8 @@ export class PartReader {
   private group = '';
   private parts = new Map<number, string>();
 
-  read(data: string): Read {
-    const match = /^canari-vss-part:([1-9]\d?):([1-9]\d?):([0-9a-f]{8}):([\s\S]*)$/.exec(data);
+  async read(data: string): Promise<Read> {
+    const match = /^canari-vss-part:([1-9]\d?):([1-9]\d?):([0-9a-f]{16}):([\s\S]*)$/.exec(data);
     if (!match) return { text: data };
     const [, index, total, group, chunk] = match;
     const [i, n] = [Number(index), Number(total)];
@@ -60,6 +64,8 @@ export class PartReader {
     this.group = '';
     this.parts.clear();
     // Parts that do not make the text they were cut from are nobody's code.
-    return tag(text) === group ? { text } : { done: 0, total: n };
+    if ((await tag(text)) === group) return { text };
+    Log.w('VSS', 'a code in parts did not match its tag: read again from the start');
+    return { done: 0, total: n };
   }
 }

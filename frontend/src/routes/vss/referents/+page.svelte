@@ -17,6 +17,7 @@
   import { appendTeamEntry, listMySchemes, type MyScheme } from '$lib/vss/referent/api';
   import { writeGenesis } from '$lib/vss/referent/native';
   import { serverName, spaceFailure } from '$lib/vss/referent/wording';
+  import { forgetRetiredSchemes } from '$lib/vss/referent/space.svelte';
 
   /**
    * THE SCHEMES THIS ACCOUNT SERVES, and those an administrator created naming it root: the root opens
@@ -30,6 +31,7 @@
     failure = '';
     try {
       schemes = await listMySchemes();
+      void forgetRetiredSchemes(schemes.map((scheme) => scheme.id));
     } catch (e) {
       Log.d('VSS', 'the schemes served were not read', e);
       failure = spaceFailure(e);

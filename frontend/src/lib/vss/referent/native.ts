@@ -287,6 +287,14 @@ export const syncNotes = (dispositif: string, dossier: string, entries: string[]
 export const writeNotesAct = (dispositif: string, dossier: string, action: DossierAct) =>
   call<string>('vss_referent_notes_write', { dispositif, dossier, action });
 
+/** The schemes (as hex) this phone holds something of. */
+export const heldSchemes = (account: string) =>
+  call<string[]>('vss_referent_held_schemes', { account });
+
+/** Wipes what this phone holds of one scheme the server answered `retired-scheme` for. */
+export const forgetScheme = (account: string, dispositif: string) =>
+  call<void>('vss_referent_forget_scheme', { account, dispositif });
+
 /** Wipes this phone's VSS data for `account`: the key, then what it remembers. */
 export const forget = (account: string) => call<void>('vss_referent_forget', { account });
 

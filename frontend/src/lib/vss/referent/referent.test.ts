@@ -18,6 +18,8 @@ const native = vi.hoisted(() => ({
   forget: vi.fn(),
   dropDossiers: vi.fn(),
   forgetLedger: vi.fn(),
+  forgetScheme: vi.fn(),
+  heldSchemes: vi.fn(),
   lock: vi.fn(),
   unlock: vi.fn(),
 }));
@@ -49,8 +51,16 @@ vi.mock('$lib/stores/globalChatSingleton.svelte', () => ({
 // The signed-in account: the decoy lookups ask about it.
 vi.mock('$lib/stores/userState.svelte', () => ({ currentUserId: () => 'root' }));
 
-const { Desk, DossierNotes, handBackPages, InDoubt, OpenDossier, referentSession, Team } =
-  await import('./space.svelte');
+const {
+  Desk,
+  DossierNotes,
+  forgetRetiredSchemes,
+  handBackPages,
+  InDoubt,
+  OpenDossier,
+  referentSession,
+  Team,
+} = await import('./space.svelte');
 const { judgeIdentity, recordFirstSight, signerNameOf } = await import('./identity');
 const { cardText, invitationText, readCardText, readInvitation } = await import('./qr');
 const { dispositifHex, dispositifUuid, VssError } = await import('../engine');
@@ -1031,5 +1041,35 @@ describe('a destroyed dossier does not stay on this phone', () => {
     api.listDossiers.mockRejectedValueOnce(new TypeError('Failed to fetch'));
     await expect(desk.list()).rejects.toBeInstanceOf(TypeError);
     expect(api.listDestroyed).not.toHaveBeenCalled();
+  });
+});
+
+describe('a retired scheme does not stay on this phone', () => {
+  const OLD = '08080808-0808-0808-0808-080808080808';
+  const gone = () => new ApiRefusalError(410, 'retired-scheme', 'gone');
+
+  beforeEach(() => {
+    native.unlock.mockResolvedValue({ device: 'cd'.repeat(32), created: false });
+    native.forgetScheme.mockReset();
+    anonymous.readScheme.mockReset();
+  });
+
+  it('wipes what is held when a scheme read answers 410 retired-scheme', async () => {
+    await referentSession.open('root', {} as never);
+    anonymous.readScheme.mockRejectedValueOnce(gone());
+    await expect(new Team(OLD).sync()).rejects.toThrow('gone');
+    expect(native.forgetScheme).toHaveBeenCalledWith('root', dispositifHex(OLD));
+  });
+
+  it('asks about the held schemes no longer listed, and wipes on that answer alone', async () => {
+    await referentSession.open('root', {} as never);
+    const [old, absent] = [dispositifHex(OLD), '09'.repeat(16)];
+    native.heldSchemes.mockResolvedValueOnce([dispositifHex(SCHEME), old, absent]);
+    anonymous.readScheme
+      .mockRejectedValueOnce(gone())
+      .mockRejectedValueOnce(new ApiRefusalError(404, null, 'absent'));
+    await forgetRetiredSchemes([SCHEME]);
+    expect(anonymous.readScheme.mock.calls).toEqual([[OLD], [dispositifUuid(absent)]]);
+    expect(native.forgetScheme.mock.calls).toEqual([['root', old]]);
   });
 });

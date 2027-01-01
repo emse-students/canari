@@ -25,7 +25,7 @@ and a stable before the scheme is announced.
 ## The runbook
 
 **The scheme must be created by a release that seals with X-Wing** (1.12.7,
-[vss-sealing](protocols/vss-sealing.md)): one made before is refused as `retired-format`.
+[vss-sealing](protocols/vss-sealing.md)): one made before is gone (410 `retired-scheme`).
 
 **0. Before anything (owner, written).** The school's IT department's exemption of `/api/public/vss/` and
 `/vss` from the host proxy's access log ([backlog entry](backlog.md#owed-to-the-user---decisions-rotations-and-one-off-clicks)), and the

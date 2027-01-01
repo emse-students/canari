@@ -48,6 +48,17 @@ pub fn device_keys(secret: &[u8; 32]) -> Result<VssKeys, VssError> {
     VssKeys::from_secrets(expand(b"sign-seed")?, expand(b"xwing-seed")?)
 }
 
+/// The scheme a signed entry (of a chain, a dossier or its notes, of any format) is written for: every
+/// body starts with its label and then the scheme's 16 bytes. Read to find what a phone holds of a
+/// retired scheme; nothing is judged.
+pub fn entry_scheme(entry: &[u8]) -> Option<DispositifId> {
+    // The signature ends the entry.
+    let body = &entry[..entry.len().checked_sub(64)?];
+    let mut reader = Reader::new(body);
+    reader.lp().ok()?;
+    reader.take(16).ok()?.try_into().ok()
+}
+
 // -------------------------------------------------------------------------------------------------
 // Memory: a log the device holds is never replaced by a shorter or a different one.
 // -------------------------------------------------------------------------------------------------

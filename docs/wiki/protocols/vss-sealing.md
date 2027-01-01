@@ -12,7 +12,7 @@ computer later.
 | Part | Choice |
 | --- | --- |
 | KEM | **X-Wing, `draft-connolly-cfrg-xwing-kem-11`** (ML-KEM-768 + X25519) |
-| Key derivation | HKDF-SHA-256, salt `canari-vss-seal-v2`, `info` = the seal's associated data |
+| Key derivation | HKDF-SHA-256, salt `canari-vss-seal-v2` then the suite byte, `info` = the seal's associated data |
 | AEAD | XChaCha20-Poly1305, zero nonce (the key is new with every encapsulation) |
 | Seal | `0x01 || X-Wing ciphertext (1120) || encrypted dossier key (32) || tag (16)`: 1169 bytes |
 | Sealing key, as carried | `0x01 || X-Wing public key (1216)`: 1217 bytes |
@@ -32,7 +32,8 @@ not an RFC 9180 HPKE context, which the provider in the tree cannot build over X
   tested on the three vectors of the pinned revision (`tests/fixtures/xwing-draft-11.txt`).
 - **Never the X-Wing of openmls 0.9.2**: its key derivation changed in 0.10. The RustCrypto `x-wing`
   crate it pulls in is not used either: unaudited, and reached only through that provider.
-- `libcrux` does not wipe the ML-KEM private key it expands from the seed; the seed itself is wiped.
+- The ML-KEM key expanded from the seed is generated in place in one heap slot (the unpacked API) and
+  overwritten when the call ends, as the seed and the derivation buffers are.
 
 A later draft revision that changes a byte is a NEW suite id, never an edit.
 
@@ -48,8 +49,13 @@ A later draft revision that changes a byte is a NEW suite id, never an edit.
 rotate labels are gone, replaced by `-v2`. No real classical envelope can exist: no app release ever
 pinned a real scheme (`frontend/src/lib/vss/pins.ts` is empty), and a scheme without a pin takes deposits
 only if its genesis says demonstration. A **demonstration** scheme made before this change is dead: the
-server neither lists it nor serves it, its dossiers are still erased on time, and an administrator creates
-a new scheme.
+server does not list it and answers **410 `retired-scheme`** on every route that would replay it, its
+dossiers are still erased on time, and an administrator creates a new scheme.
+
+**A phone forgets a retired scheme on that 410 alone**, never on an absence: when a scheme or one of its
+dossiers answers it, and, since retired schemes are not listed, when the referents' page asks about each
+scheme the phone holds a chain of and the list lacks. Its chain, dossier and notes logs, expected head
+and forget ledger are deleted (`vss_referent_forget_scheme`); the device key stays, other schemes use it.
 
 ## A key nothing may be sealed to
 
@@ -62,10 +68,12 @@ server applies both (`isDeadKey`); `vss-dead-keys.txt` holds both copies to it.
 
 - A report sealed to 20 referent devices is about 25 KB (it was about 2 KB); the server takes an entry of
   512 KiB and nginx a public deposit of 1 MiB.
-- A new follow-up code hands over every key generation at 1173 bytes each: a few hundred generations fit
-  one entry. A generation is made when somebody is removed or excluded.
-- A dossier's log room (16 MiB, [anonymous path](vss-dossiers-anonymous-path.md#how-much-a-log-takes)) is
-  spent faster by rekeys: 20 devices make about 24 KB each.
+- A new follow-up code hands over every key generation (1173 bytes each) and seals to every reader (1201
+  bytes each) in ONE entry: 300 generations and 40 devices are about 400 KB, under the 512 KiB ceiling.
+  A generation is made when somebody is removed or excluded.
+- A dossier and its notes take 48 MiB ([anonymous path](vss-dossiers-anonymous-path.md#how-much-a-log-takes)),
+  sized for 300 generations, 40 newcomers each handed the whole past and 20 new codes (about 30 MiB). A
+  new key over a reader who left meets NO wall: a stolen phone is always shut out.
 - A device card is 1314 bytes, about 1850 characters in a QR text: it is shown
   [in parts](vss-referent-devices.md#a-card-is-shown-in-parts).
 - The server stores the same columns as before; only the bytes of its entries grew. No migration.

@@ -454,7 +454,7 @@ export class VssDossier {
         const owed =
           (this.log === 'notes' || this.depositor) &&
           this.owedAt(chain, at, this.depositor, excluded);
-        if (owed && this.readers.some((reader) => !owed.includes(reader))) return 'owed';
+        if (owed && this.readers.some((reader) => !owed.includes(reader))) return 'forced';
         const faulty = [...this.faults].some((fault) => fault.startsWith(`${current}:`));
         return faulty ? 'repair' : 'idle';
       }

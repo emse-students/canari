@@ -113,7 +113,7 @@ describe('the vectors shared with mls-core', () => {
       });
     }
     expect(needs).toEqual(expect.arrayContaining(NEEDS));
-    expect(needs.filter((n) => n.includes(' rekey '))).toEqual(['referent rekey owed']);
+    expect(needs.filter((n) => n.includes(' rekey '))).toEqual(['referent rekey forced']);
   });
 
   it('counts every phone an account ever had, whoever added it', () => {

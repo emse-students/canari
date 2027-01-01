@@ -4,6 +4,7 @@ use super::VssError;
 use super::chain::{Chain, DeviceCard};
 use super::dossier::Dossier;
 use super::keys::{KeyPlace, SEAL_BYTES, SEAL_SUITE, SEALING_KEY_BYTES, Secret32, random};
+use super::referent::entry_scheme;
 use super::tests::{Case, DISPOSITIF, World, card, keys};
 use super::xwing;
 
@@ -140,4 +141,11 @@ fn the_sizes_fit_the_server_s_entry_ceiling() {
         .write_rotation(&world.chain, &rotated.me.keys, &new)
         .unwrap();
     assert!(entry.len() < SERVER_ENTRY_MAX_BYTES, "{}", entry.len());
+}
+
+/// What a phone's wipe of a retired scheme reads: the scheme of a held entry, classical or not.
+#[test]
+fn an_entry_names_its_scheme_whatever_its_format() {
+    assert_eq!(entry_scheme(&bytes(CLASSICAL_OPEN)), Some(DISPOSITIF));
+    assert_eq!(entry_scheme(&[0; 10]), None);
 }

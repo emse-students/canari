@@ -201,6 +201,68 @@ impl Memory {
     }
 }
 
+/// The schemes this account's memory holds a chain of, as lowercase hex.
+fn held_schemes(memory: &Memory) -> Result<Vec<String>, String> {
+    Ok(file_names(memory)?
+        .iter()
+        .filter_map(|name| name.strip_prefix("chain-")?.strip_suffix(".bin"))
+        .filter(|id| referent::unhex::<16>(id).is_ok())
+        .map(str::to_string)
+        .collect())
+}
+
+fn file_names(memory: &Memory) -> Result<Vec<String>, String> {
+    let entries = match std::fs::read_dir(&memory.dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(format!("vss dir: {e}")),
+    };
+    let mut names = Vec::new();
+    for entry in entries {
+        let entry = entry.map_err(|e| format!("vss dir: {e}"))?;
+        names.extend(entry.file_name().into_string().ok());
+    }
+    Ok(names)
+}
+
+fn remove_if_there(path: &Path) -> Result<(), String> {
+    match std::fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(format!("vss forget: {e}")),
+    }
+}
+
+/// Deletes everything held of ONE scheme: its dossier and notes logs (found by the scheme their first
+/// entry names), its ledger, its expected head and, last, its chain, so that an interrupted wipe is
+/// found again by [`held_schemes`]. A log that does not read is kept and logged. Returns the number of
+/// dossier and notes logs deleted.
+fn forget_scheme_files(memory: &Memory, dispositif: &DispositifId) -> Result<usize, String> {
+    let mut dropped = 0;
+    for name in file_names(memory)? {
+        if !(name.starts_with("dossier-") || name.starts_with("notes-")) || !name.ends_with(".bin")
+        {
+            continue;
+        }
+        let path = memory.dir.join(&name);
+        let first = match held(&path) {
+            Ok(entries) => entries.into_iter().next(),
+            Err(e) => {
+                log::warn!("[VSS] a held log did not read and is kept: {e}");
+                continue;
+            }
+        };
+        if first.and_then(|entry| referent::entry_scheme(&entry)) == Some(*dispositif) {
+            remove_if_there(&path)?;
+            dropped += 1;
+        }
+    }
+    remove_if_there(&memory.forgetting(dispositif))?;
+    remove_if_there(&memory.expected(dispositif))?;
+    remove_if_there(&memory.chain(dispositif))?;
+    Ok(dropped)
+}
+
 /// The forget ledger of a scheme: one hex id per line. A line that is no id is ignored (logged), never
 /// a reason to refuse the whole ledger: it only ever names files to look at.
 fn read_ledger(memory: &Memory, dispositif: &DispositifId) -> Result<BTreeSet<Bytes32>, String> {
@@ -948,6 +1010,37 @@ pub(crate) async fn vss_referent_forget_ledger(
     .await
 }
 
+/// The schemes this phone holds something of, to be asked about when the account no longer lists them.
+#[tauri::command]
+pub(crate) async fn vss_referent_held_schemes(
+    app: tauri::AppHandle,
+    account: String,
+) -> Result<Vec<String>, String> {
+    blocking(move || {
+        log::debug!("[VSS] vss_referent_held_schemes");
+        held_schemes(&memory_of(&app, &account)?)
+    })
+    .await
+}
+
+/// Wipes what this phone holds of a scheme the server answered `retired-scheme` (410) for. Only that
+/// answer calls it: an absence never does.
+#[tauri::command]
+pub(crate) async fn vss_referent_forget_scheme(
+    app: tauri::AppHandle,
+    account: String,
+    dispositif: String,
+) -> Result<(), String> {
+    blocking(move || {
+        log::debug!("[VSS] vss_referent_forget_scheme");
+        let dispositif = referent::unhex::<16>(&dispositif).map_err(code)?;
+        let dropped = forget_scheme_files(&memory_of(&app, &account)?, &dispositif)?;
+        log::info!("[VSS] a retired scheme was forgotten with {dropped} logs");
+        Ok(())
+    })
+    .await
+}
+
 /// Forgets the dossiers the server CONFIRMED it let go of: each id's log and notes, by id and nothing
 /// else - never a scan, never an absence. `dropping` are deleted; `releasing` are only taken off the
 /// ledger (kept: the server did not settle them, so the phone still reads them). Both leave the ledger,
@@ -1064,6 +1157,33 @@ mod tests {
             chain.push(&entry).unwrap();
         }
         (offer, chain)
+    }
+
+    #[test]
+    fn a_retired_scheme_is_forgotten_and_another_scheme_is_kept() {
+        let dir = std::env::temp_dir().join(format!("vss-forget-{}", std::process::id()));
+        let memory = Memory { dir: dir.clone() };
+        let other: DispositifId = [8; 16];
+        // A classical body: an old label, then the scheme. Nothing but these two is read of it.
+        let entry = |scheme: DispositifId| {
+            let mut body = Vec::new();
+            mls_core::vss::codec::put_lp(&mut body, b"canari-vss-dossier-v1");
+            body.extend_from_slice(&scheme);
+            body.extend_from_slice(&[0; 64]);
+            referent::pack(&[body])
+        };
+        for (scheme, id) in [(SCHEME, [1; 32]), (other, [2; 32])] {
+            write_file(&memory.chain(&scheme), &entry(scheme)).unwrap();
+            write_file(&memory.dossier(&id), &entry(scheme)).unwrap();
+            write_file(&memory.notes(&id), &entry(scheme)).unwrap();
+        }
+        assert_eq!(held_schemes(&memory).unwrap().len(), 2);
+        assert_eq!(forget_scheme_files(&memory, &SCHEME), Ok(2));
+        assert_eq!(held_schemes(&memory).unwrap(), vec![hex(&other)]);
+        assert!(!memory.dossier(&[1; 32]).exists());
+        assert!(memory.dossier(&[2; 32]).exists());
+        assert!(memory.notes(&[2; 32]).exists());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     fn act(card: &str) -> Value {
