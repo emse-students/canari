@@ -39,6 +39,7 @@
  * sweep on 2026-09-13 left two components unclassified for precisely that reason, and the note
  * beside them had to say the root was never read.
  */
+import { classValues } from '$lib/styles/classValues';
 import { describe, it, expect } from 'vitest';
 import { allMarkup } from '$lib/styles/markupTree';
 import { PAGE_WIDTHS } from './pageWidth';
@@ -71,19 +72,6 @@ const MAX_W_STEPS: Record<string, number> = {
  * with the page column rather than sitting inside it.
  */
 const PAGE_COLUMN_PX = 640;
-
-/** Every `class="..."` value in `body`, with whitespace collapsed so a wrapped attribute is one. */
-function classAttributes(body: string): string[] {
-  const flat = body.replace(/\s+/g, ' ');
-  const out: string[] = [];
-  const attr = /class="([^"]*)"/g;
-  let m = attr.exec(flat);
-  while (m !== null) {
-    out.push(m[1]);
-    m = attr.exec(flat);
-  }
-  return out;
-}
 
 /**
  * The width this class attribute centres itself at, or `null` if it centres nothing.
@@ -128,7 +116,7 @@ describe('the page column', () => {
   it('is never written by hand: no markup centres itself at a page width', () => {
     const offenders = markup
       .flatMap(({ file, body }) =>
-        classAttributes(body).map((classes) => ({ file, classes, px: centredWidthOf(classes) }))
+        classValues(body).map((classes) => ({ file, classes, px: centredWidthOf(classes) }))
       )
       .filter(({ px }) => px !== null && px >= PAGE_COLUMN_PX)
       .map(({ file, classes, px }) => `${file}: ${px}px in "${classes.slice(0, 90)}"`);
@@ -157,8 +145,11 @@ describe('the page column', () => {
     // left two components unread.
     const planted = ['<div', '  class="mx-auto max-w-4xl', '    space-y-8 px-4"', '>'].join('\n');
 
-    expect(classAttributes(planted)).toHaveLength(1);
-    expect(centredWidthOf(classAttributes(planted)[0])).toBe(896);
+    expect(classValues(planted)).toHaveLength(1);
+    expect(centredWidthOf(classValues(planted)[0])).toBe(896);
+
+    const array = "<div class={['mx-auto', { 'max-w-4xl': wide }]}>";
+    expect(centredWidthOf(classValues(array)[0])).toBe(896);
   });
 
   it('leaves a narrow centred card alone, which is why there is no exemption list', () => {

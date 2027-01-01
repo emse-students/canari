@@ -23,6 +23,7 @@
  * viewport-positioned panel left in the tree and names this precise cause. A `fixed inset-0`
  * overlay is the same fact in a different spelling, and this one was not in that family.
  */
+import { classValues } from '$lib/styles/classValues';
 import { describe, it, expect } from 'vitest';
 import { withoutAnyComments } from '$lib/styles/markupSources';
 import { svelteSources } from '$lib/styles/markupTree';
@@ -32,8 +33,8 @@ const dir = 'src';
 
 /**
  * **A SOURCE CHECK THAT READS ITS OWN PROSE IS A TEST THAT LIES, AND THIS ONE DID.** The first
- * version asked `body.includes('{@attach fromAction(portal)}')` and stayed GREEN after the portal was deleted,
- * because the docblock above the portal contains the words `{@attach fromAction(portal)}`. Every assertion below
+ * version asked `body.includes('use:portal')` and stayed GREEN after the portal was deleted,
+ * because the docblock above the portal contains the words `use:portal`. Every assertion below
  * reads `code()`, never the raw file.
  *
  * The stripper is `markupSources`' and not a local one - its own gate refuses a private copy, and
@@ -42,7 +43,8 @@ const dir = 'src';
 const code = (body: string) => withoutAnyComments(body);
 
 /** Declares a full-viewport overlay: `fixed inset-0` in a class attribute. */
-const declaresOverlay = (body: string) => /class="[^"]*\bfixed inset-0\b/.test(body);
+const declaresOverlay = (body: string) =>
+  classValues(body).some((value) => /\bfixed inset-0\b/.test(value));
 
 /**
  * The ACTION, as an attribute in markup - never the word in a comment - OR `<ModalOverlay>`, which
@@ -51,7 +53,7 @@ const declaresOverlay = (body: string) => /class="[^"]*\bfixed inset-0\b/.test(b
  * **FOLLOWING THE PROPERTY ACROSS A COMPONENT BOUNDARY IS ONLY HONEST BECAUSE THE TEST BELOW PINS
  * THE OTHER SIDE.** When the seven hand-written modal containers were fused, this check went red
  * while the property it exists for was MORE true than before: the picker no longer spells
- * `portal` attachment because its overlay does, for every modal in the app at once. A guard anchored to
+ * `use:portal` because its overlay does, for every modal in the app at once. A guard anchored to
  * the implementation rather than to the property fails exactly then - on the change that fixes the
  * whole class of defect - which is the moment it is likeliest to be deleted instead of followed.
  */

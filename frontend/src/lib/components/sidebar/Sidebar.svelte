@@ -10,7 +10,7 @@
   import { flipShown } from '$lib/utils/flipShown';
   import { SvelteMap } from 'svelte/reactivity';
   import { TRIGGERS, type DndEvent } from 'svelte-dnd-action';
-  import { dndzoneRendered } from '$lib/actions/dndzoneRendered';
+  import { dndzoneRendered, dndZoneEvents } from '$lib/actions/dndzoneRendered';
   import { keepRowActivationKeys } from '$lib/utils/dndActivationKeys';
   import { longPress } from '$lib/actions/longPress';
   import CommunityRailMenu from './CommunityRailMenu.svelte';
@@ -661,13 +661,16 @@
       <div
         class="flex flex-col items-center gap-3"
         {@attach fromAction(dndzoneRendered, () => ({
+          // REASSIGN `items`, never mutate it: `fromAction` does not deep-read its argument.
           items: orderedWorkspaces,
           flipDurationMs: 150,
           type: 'community',
           dragDisabled: previewOnly,
         }))}
-        onconsider={handleCommunityDndConsider}
-        onfinalize={handleCommunityDndFinalize}
+        {...dndZoneEvents<ChannelWorkspace>({
+          onconsider: handleCommunityDndConsider,
+          onfinalize: handleCommunityDndFinalize,
+        })}
       >
         {#each orderedWorkspaces as workspace (workspace.id)}
           {const hasUnread = $derived(communityHasUnread(workspace.channels, conversations))}
@@ -948,6 +951,7 @@
             <div
               {@attach fromAction(keepRowActivationKeys)}
               {@attach fromAction(dndzoneRendered, () => ({
+                // REASSIGN `items`, never mutate it: `fromAction` does not deep-read its argument.
                 items: draggedChannels ?? currentWorkspace.channels,
                 flipDurationMs: 150,
                 type: `channels-${currentWorkspace.id}`,
@@ -959,8 +963,10 @@
                 autoAriaDisabled: true,
                 dropTargetStyle: {},
               }))}
-              onconsider={handleChannelDndConsider}
-              onfinalize={(e) => handleChannelDndFinalize(currentWorkspace, e)}
+              {...dndZoneEvents<ChannelItem>({
+                onconsider: handleChannelDndConsider,
+                onfinalize: (e) => handleChannelDndFinalize(currentWorkspace, e),
+              })}
             >
               {#each draggedChannels ?? currentWorkspace.channels as channel (channel.id)}
                 {const unjoined = $derived(channel.hasAccess === false)}

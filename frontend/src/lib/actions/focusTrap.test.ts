@@ -6,7 +6,7 @@ import { focusTrap } from './focusTrap.svelte';
  *
  * `focusTrap` moves focus into a panel the instant it mounts, and a portalled overlay is still
  * inside `.page-scroll-wrap` for one effect at that moment - the child's action runs before the
- * parent's `{@attach fromAction(portal)}`. That wrapper carries `will-change: transform`, so the `fixed` backdrop is
+ * parent's `use:portal`. That wrapper carries `will-change: transform`, so the `fixed` backdrop is
  * laid out at the SCROLLER's origin rather than the viewport's, and a plain `focus()` asks the
  * browser to reveal something sitting at scroll offset zero. The page jumped to the top, on every
  * modal in the app, from any scrolled position (user, 2026-09-17, about the planning list:

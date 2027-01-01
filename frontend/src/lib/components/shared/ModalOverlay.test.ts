@@ -23,6 +23,7 @@
  * render. A unit test that mounted `ModalOverlay` would have passed on every day the seven
  * disagreed, which is the same reason `associations/accent.test.ts` walks the tree.
  */
+import { classValues } from '$lib/styles/classValues';
 import { describe, it, expect } from 'vitest';
 import { withoutAnyComments } from '$lib/styles/markupSources';
 import { svelteSources } from '$lib/styles/markupTree';
@@ -53,7 +54,7 @@ const NOT_MODALS = [
 
 /** A panel CENTRED on a full-viewport plate - which is what "a modal" means in markup. */
 const centresAPanel = (body: string) =>
-  /class="[^"]*\bfixed inset-0\b[^"]*\bjustify-center\b/.test(body);
+  classValues(body).some((value) => /\bfixed inset-0\b.*\bjustify-center\b/.test(value));
 
 describe('one overlay for every modal', () => {
   it('reads the tree it thinks it does: the overlay and both non-modals are in the scan', () => {
@@ -84,6 +85,10 @@ describe('one overlay for every modal', () => {
         '<div class="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">'
       )
     ).toBe(true);
+    // The same root written as an array, which the `class="..."` reader could not see.
+    expect(
+      centresAPanel("<div class={['fixed inset-0 z-50 flex', { 'justify-center': open }]}>")
+    ).toBe(true);
     // And a scrim behind a drawer is NOT a modal container - it centres nothing. Five of those stay
     // hand-written on purpose; merging them would be the call-sites error in CSS.
     expect(centresAPanel('<div class="fixed inset-0 z-(--z-nav-scrim) bg-black/10">')).toBe(false);
@@ -97,7 +102,7 @@ describe('one overlay for every modal', () => {
     expect(overlay).toContain('style:z-index={layer.z}');
     expect(overlay).not.toMatch(/z-\(--z-/);
     // AND NO RAW NUMBER. `z-50` is how the agenda's dialog ended up under a toast.
-    expect(overlay).not.toMatch(/class="[^"]*\bz-\d+\b/);
+    expect(classValues(overlay).filter((value) => /\bz-\d+\b/.test(value))).toEqual([]);
   });
 
   it('keeps the click-to-close plate even when the scrim is not tinted', () => {
