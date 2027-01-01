@@ -15,7 +15,7 @@ import { DataSource, type EntityManager } from 'typeorm';
 import { isUniqueViolation } from '../common/pg-errors';
 import { RedisService } from '../common/redis';
 import { VssActivityService, activityRecipients } from './vss-activity';
-import { VssChain, webDeviceNotice } from './vss-chain';
+import { VssChain, webDeviceNotice, RETIRED_PREFIX, isRetiredChain } from './vss-chain';
 import { type Hex, VssRefusal, sha256 } from './vss-codec';
 import { type DossierAction, type LifeKind, VssDossier, dossierIdOf, isLife } from './vss-dossier';
 import { FORGET_PAGE, type ForgottenRef } from './vss-forget';
@@ -103,8 +103,11 @@ export class VssService {
     return this.guarded('listOpen', () =>
       this.db.query(
         `SELECT d."id", d."name", d."demonstration" FROM vss_dispositifs d
-          WHERE EXISTS (SELECT 1 FROM vss_chain_entries e WHERE e."dispositifId" = d."id")
-          ORDER BY d."name", d."id"`
+          WHERE EXISTS (SELECT 1 FROM vss_chain_entries e
+                         WHERE e."dispositifId" = d."id" AND e."seq" = 0
+                           AND substring(e."entry" from 1 for $2) <> $1)
+          ORDER BY d."name", d."id"`,
+        [RETIRED_PREFIX, RETIRED_PREFIX.length]
       )
     );
   }
@@ -116,7 +119,7 @@ export class VssService {
       const dispositif = await this.dispositif(m, id);
       const entries = await this.chainEntries(m, id);
       if (entries.length === 0) throw new NotFoundException();
-      const { form } = VssChain.stored(hexOf(id), entries);
+      const { form } = this.replay(hexOf(id), entries);
       return {
         id,
         name: dispositif.name,
@@ -143,9 +146,14 @@ export class VssService {
       const mine = [];
       for (const { id, name, rootUserId, createdBy, demonstration } of rows) {
         const entries = await this.chainEntries(m, id);
+        if (isRetiredChain(entries)) {
+          // A scheme of the classical format serves nobody: listed, it would fail the whole list.
+          this.logger.warn(`[VSS] dispositif ${id} is of the classical format - not listed`);
+          continue;
+        }
         const opened = entries.length > 0;
         const serves = opened
-          ? VssChain.stored(hexOf(id), entries).devicesOf(account).length > 0
+          ? this.replay(hexOf(id), entries).devicesOf(account).length > 0
           : rootUserId === account;
         if (serves) mine.push({ id, name, creator: createdBy, demonstration, opened });
       }
@@ -177,7 +185,7 @@ export class VssService {
         const entries = await this.chainEntries(m, id);
         const entry = Buffer.from(dto.entry, 'base64');
         if (entries.some((e) => e.equals(entry))) return { length: entries.length };
-        const chain = VssChain.stored(hexOf(id), entries);
+        const chain = this.replay(hexOf(id), entries);
         const { action, writer } = this.admitChain(dispositif, chain, entry);
         if (writer !== account) {
           // A genesis is the named root's to sign: from anybody else it is not the scheme as created.
@@ -263,7 +271,7 @@ export class VssService {
       this.db.transaction(async (m) => {
         const dispositif = await this.dispositif(m, id, 'FOR UPDATE');
         const held = await this.chainEntries(m, id);
-        const chain = VssChain.stored(hexOf(id), held);
+        const chain = this.replay(hexOf(id), held);
         const seen = new Set(held.map((e) => e.toString('base64')));
         let added = 0;
         for (const entry64 of entries64) {
@@ -313,7 +321,7 @@ export class VssService {
       try {
         await this.db.transaction(async (m) => {
           await this.dispositif(m, id, 'FOR SHARE');
-          const chain = VssChain.stored(hexOf(id), await this.chainEntries(m, id));
+          const chain = this.replay(hexOf(id), await this.chainEntries(m, id));
           const dossier = new VssDossier(hexOf(id), dossierId);
           dossier.push(chain, entry);
           this.checkHead(chain, dossier);
@@ -402,7 +410,7 @@ export class VssService {
     return this.guarded('listDossiers', async () => {
       const m = this.db.manager;
       await this.dispositif(m, id);
-      const chain = VssChain.stored(hexOf(id), await this.chainEntries(m, id));
+      const chain = this.replay(hexOf(id), await this.chainEntries(m, id));
       const rows: { id: Buffer; length: string; week: string; state: string }[] = await m.query(
         `SELECT d."id", d."state", count(*) AS "length", max(e."week")::text AS "week"
            FROM vss_dossiers d JOIN vss_dossier_entries e ON e."dossierId" = d."id"
@@ -495,7 +503,7 @@ export class VssService {
         const row = await this.forReferent(m, account, dossierId, true);
         const dispositif = hexOf(row.dispositifId);
         const held = await this.dossierEntries(m, row.id);
-        const chain = VssChain.stored(dispositif, await this.chainEntries(m, row.dispositifId));
+        const chain = this.replay(dispositif, await this.chainEntries(m, row.dispositifId));
         const dossier = VssDossier.stored(dispositif, row.id.toString('hex'), chain, held);
         const week = weekOf(new Date());
         const seen = new Set(held.map((e) => e.toString('base64')));
@@ -713,7 +721,7 @@ export class VssService {
   private async notesOf(m: EntityManager, row: DossierRow) {
     const dispositif = hexOf(row.dispositifId);
     const id = row.id.toString('hex');
-    const chain = VssChain.stored(dispositif, await this.chainEntries(m, row.dispositifId));
+    const chain = this.replay(dispositif, await this.chainEntries(m, row.dispositifId));
     const mainEntries = await this.dossierEntries(m, row.id);
     const main = VssDossier.stored(dispositif, id, chain, mainEntries);
     const held = await this.dossierEntries(m, row.id, 'vss_dossier_notes');
@@ -743,7 +751,7 @@ export class VssService {
     const entry = Buffer.from(entry64, 'base64');
     const entries = await this.dossierEntries(m, row.id);
     if (entries.some((e) => e.equals(entry))) return { length: entries.length };
-    const chain = VssChain.stored(dispositif, await this.chainEntries(m, row.dispositifId));
+    const chain = this.replay(dispositif, await this.chainEntries(m, row.dispositifId));
     const dossier = VssDossier.stored(dispositif, row.id.toString('hex'), chain, entries);
     const { depositor } = dossier;
     const { author, action, room } = dossier.push(chain, entry);
@@ -945,6 +953,19 @@ export class VssService {
     );
   }
 
+  /**
+   * THE ONE REPLAY of a stored chain on a route. A scheme of the classical format is GONE, not merely
+   * unreadable: the answer is what tells a phone to forget what it holds of it, which a refusal never
+   * does and an absence must never do.
+   */
+  private replay(dispositif: Hex, entries: Buffer[]): VssChain {
+    if (isRetiredChain(entries)) {
+      this.logger.warn(`[VSS] a retired scheme was asked for: ${dispositif.slice(0, 8)}`);
+      throw new GoneException({ code: 'retired-scheme' });
+    }
+    return VssChain.stored(dispositif, entries);
+  }
+
   private async dispositif(
     m: EntityManager,
     id: string,
@@ -1017,6 +1038,15 @@ export class VssService {
     if (!row || !timingSafeEqual(bytes(sha256(bytes(dto.token))), row.tokenHash)) {
       throw new NotFoundException();
     }
+    // After the token, so a guess learns nothing. The genesis alone names the format.
+    const [genesis]: { entry: Buffer }[] = await m.query(
+      'SELECT "entry" FROM vss_chain_entries WHERE "dispositifId" = $1 AND "seq" = 0',
+      [row.dispositifId]
+    );
+    if (genesis && isRetiredChain([genesis.entry])) {
+      this.logger.debug('[VSS] a dossier of a retired scheme was asked for');
+      throw new GoneException({ code: 'retired-scheme' });
+    }
     return row;
   }
 
@@ -1031,7 +1061,7 @@ export class VssService {
       [found] = await m.query(`${select} FOR UPDATE`, [found.id]);
       if (!found) throw await this.absent(m, account, dossierId);
     }
-    const chain = VssChain.stored(
+    const chain = this.replay(
       hexOf(found.dispositifId),
       await this.chainEntries(m, found.dispositifId)
     );
@@ -1054,7 +1084,7 @@ export class VssService {
       [bytes(dossierId)]
     );
     if (!tomb) return new NotFoundException();
-    const chain = VssChain.stored(
+    const chain = this.replay(
       hexOf(tomb.dispositifId),
       await this.chainEntries(m, tomb.dispositifId)
     );
@@ -1076,7 +1106,7 @@ export class VssService {
     lock: '' | 'FOR SHARE' = ''
   ): Promise<Buffer> {
     await this.dispositif(m, id, lock);
-    const chain = VssChain.stored(hexOf(id), await this.chainEntries(m, id));
+    const chain = this.replay(hexOf(id), await this.chainEntries(m, id));
     if (!chain.devicesOf(account).includes(device)) throw this.refused('not-your-device');
     return bytes(device);
   }

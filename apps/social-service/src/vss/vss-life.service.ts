@@ -2,7 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { DataSource } from 'typeorm';
 import { VssActivityService } from './vss-activity';
-import { VssChain } from './vss-chain';
+import { VssChain, isRetiredChain } from './vss-chain';
 import { type LifeRow, deletableIn, reminderDue, retentionRanOut } from './vss-life';
 import { weekOf } from './vss.service';
 
@@ -111,12 +111,16 @@ export class VssLifeService {
         'SELECT "entry" FROM vss_chain_entries WHERE "dispositifId" = $1 ORDER BY "seq"',
         [row.dispositifId]
       );
-      const inPost = VssChain.stored(
-        row.dispositifId.replaceAll('-', '').toLowerCase(),
-        entries.map((e) => e.entry)
-      )
-        .inPost()
-        .map((device) => Buffer.from(device, 'hex'));
+      const chain = entries.map((e) => e.entry);
+      let inPost: Buffer[] = [];
+      if (isRetiredChain(chain)) {
+        // The promise of destruction stands; no device of a classical scheme can be told anything.
+        this.logger.warn('[VSS] a dossier of a classical scheme is erased with nobody to tell');
+      } else {
+        inPost = VssChain.stored(row.dispositifId.replaceAll('-', '').toLowerCase(), chain)
+          .inPost()
+          .map((device) => Buffer.from(device, 'hex'));
+      }
       const [{ n }]: { n: number }[] = await m.query(
         `WITH gone AS (
            DELETE FROM vss_dossiers
@@ -196,7 +200,7 @@ export class VssLifeService {
       );
       cache.set(
         dispositif,
-        rows.length === 0
+        rows.length === 0 || isRetiredChain(rows.map((r) => r.entry))
           ? null
           : VssChain.stored(
               dispositif.replaceAll('-', '').toLowerCase(),

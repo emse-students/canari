@@ -68,7 +68,7 @@ describe('the vectors shared with mls-core', () => {
       );
     }
     expect(judged).toEqual(told);
-    expect(judged.filter((v) => v === 'void:Device')).toHaveLength(16);
+    expect(judged.filter((v) => v === 'void:Device')).toHaveLength(17);
   });
 
   it('owes a dossier to the same devices, at every point and for every exclusion', () => {
@@ -113,7 +113,7 @@ describe('the vectors shared with mls-core', () => {
       });
     }
     expect(needs).toEqual(expect.arrayContaining(NEEDS));
-    expect(needs.filter((n) => n.includes(' rekey '))).toEqual(['referent rekey owed']);
+    expect(needs.filter((n) => n.includes(' rekey '))).toEqual(['referent rekey forced']);
   });
 
   it('counts every phone an account ever had, whoever added it', () => {

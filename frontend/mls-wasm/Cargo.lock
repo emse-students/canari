@@ -1234,6 +1234,8 @@ dependencies = [
  "chacha20poly1305 0.11.0",
  "ciborium",
  "ed25519-dalek",
+ "libcrux-ml-kem",
+ "libcrux-sha3",
  "log",
  "openmls",
  "openmls_basic_credential",
@@ -1243,6 +1245,7 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror",
+ "x25519-dalek 2.0.1",
  "zeroize",
 ]
 

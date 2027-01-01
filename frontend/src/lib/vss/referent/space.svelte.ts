@@ -28,7 +28,7 @@ import {
   type Report,
 } from '../content';
 import { readSignedDocument, type SchemeDocument } from '../document';
-import { dispositifHex, VssError } from '../engine';
+import { dispositifHex, dispositifUuid, VssError } from '../engine';
 import { lifeLines, onlyMessages, type LifeWeeks } from '../lifecycle';
 import { talkOf, type TalkLine } from '../ownDossier.svelte';
 import { recordFirstSight } from './identity';
@@ -53,6 +53,8 @@ import {
   cardOf,
   dropDossiers,
   forget,
+  forgetScheme,
+  heldSchemes,
   forgetLedger,
   lock,
   syncDossier,
@@ -279,6 +281,50 @@ async function keepUp(
   }
 }
 
+/** The server's word that a scheme is of the classical format: dead, and to be forgotten here. */
+function isRetiredScheme(e: unknown): boolean {
+  return e instanceof ApiRefusalError && e.status === 410 && e.code === 'retired-scheme';
+}
+
+/** Wipes what this phone holds of a retired scheme. A failure is logged: the next visit asks again. */
+async function forgetRetired(dispositif: string): Promise<void> {
+  const account = referentSession.account;
+  if (account === null || currentUserId() !== account) {
+    Log.w('VSS', 'not forgetting a retired scheme: the open space is not the signed-in account');
+    return;
+  }
+  try {
+    await forgetScheme(account, dispositif);
+    Log.d('VSS', 'a retired scheme was forgotten');
+  } catch (e) {
+    Log.w('VSS', `could not forget a retired scheme: ${String(e)}`);
+  }
+}
+
+/**
+ * Asks about every scheme this phone holds something of and the account no longer lists (the server
+ * lists no retired one). ONLY the 410 `retired-scheme` answer wipes: a scheme absent for any other
+ * reason (a referent removed, a restored server) is left as it is.
+ */
+export async function forgetRetiredSchemes(listed: string[]): Promise<void> {
+  const account = referentSession.account;
+  if (account === null) return;
+  try {
+    const known = listed.map(dispositifHex);
+    for (const held of await heldSchemes(account)) {
+      if (known.includes(held)) continue;
+      try {
+        await readScheme(dispositifUuid(held));
+      } catch (e) {
+        if (isRetiredScheme(e)) await forgetRetired(held);
+        else Log.d('VSS', `an unlisted scheme is kept: ${String(e)}`);
+      }
+    }
+  } catch (e) {
+    Log.w('VSS', `could not look for retired schemes: ${String(e)}`);
+  }
+}
+
 /** Where a doubt is kept: per account, since its bytes are signed by that account's device. */
 function doubtKey(id: string): string {
   return `${referentSession.account ?? ''}:${id}`;
@@ -376,7 +422,10 @@ export class Team {
    * handed back first, once (`handingBack`).
    */
   async sync(handingBack = true): Promise<void> {
-    const served = await readScheme(this.id);
+    const served = await readScheme(this.id).catch(async (e) => {
+      if (isRetiredScheme(e)) await forgetRetired(this.hex);
+      throw e;
+    });
     const synced = await syncTeam(this.hex, served.chain);
     if (synced.giveBack.length > 0) {
       Log.d('VSS', `the server lost ${synced.giveBack.length} chain entries`);
@@ -470,6 +519,7 @@ export class OpenDossier {
         Log.d('VSS', 'a dossier was destroyed on the server');
         await forgetNamedDestroyed(this.team);
       }
+      if (isRetiredScheme(e)) await forgetRetired(this.team.hex);
       throw e;
     });
     let synced;

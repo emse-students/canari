@@ -174,6 +174,27 @@ maybe('the reporting scheme against PostgreSQL (migration 222)', () => {
     expect(open.document).toBe('{"questions":[]}');
   });
 
+  it('neither lists nor serves a scheme of the classical format', async () => {
+    const old = '08080808-0808-0808-0808-080808080808';
+    const genesis = readFileSync(join(FIXTURES, 'vss-classical-genesis.hex'), 'utf8').trim();
+    const { id } = await vss.create('admin', { name: 'Old', root: 'root', demonstration: true });
+    await db.query('UPDATE vss_dispositifs SET "id" = $1 WHERE "id" = $2', [old, id]);
+    await db.query(
+      'INSERT INTO vss_chain_entries ("dispositifId", "seq", "entry") VALUES ($1, 0, $2)',
+      [old, Buffer.from(genesis, 'hex')]
+    );
+    expect(await vss.listOpen()).toMatchObject([{ id: ID }]);
+    expect(await vss.listMine('root')).toMatchObject([{ id: ID }]);
+    takeLogged('warn', /of the classical format - not listed$/);
+    expect(await refusal(vss.open(old))).toEqual([410, 'retired-scheme']);
+    expect(await refusal(vss.appendChain('root', old, { entry: 'AAAA' }))).toEqual([
+      410,
+      'retired-scheme',
+    ]);
+    expect(await refusal(vss.listDossiers('root', old))).toEqual([410, 'retired-scheme']);
+    await db.query('DELETE FROM vss_dispositifs WHERE "id" = $1', [old]);
+  });
+
   it('shows each referent the dossiers they read, and no trace of another', async () => {
     expect(await sees('ana')).toEqual([0, 1]);
     expect(await sees('root')).toEqual([0, 1]);

@@ -11,7 +11,7 @@ use std::fmt::Write as _;
 use super::chain::{Chain, ChainAction, DeviceCard};
 use super::codec::Bytes32;
 use super::dossier::{Access, Dossier, DossierAction, History, dossier_id, rotation_bytes};
-use super::keys::{DEAD_POINTS, KeyPlace, VssKeys, is_dead};
+use super::keys::{DEAD_POINTS, KeyPlace, SealingKey, VssKeys, is_dead};
 use super::tests::{
     Case, DISPOSITIF, FORM, World, card, code, keeping, keys, keys_from, lax_signature, names,
     nobodys_card, phone_for, reader, remove, succeed,
@@ -133,7 +133,7 @@ fn replays(file: &str) -> (usize, usize) {
 fn the_shared_vectors_still_get_their_verdicts() {
     let (chain, dossiers) = replays(FILE);
     assert!(chain > 30 && dossiers == 5);
-    assert_eq!(replays(DEAD_KEYS), (2 + 2 * DEAD_POINTS.len(), 2));
+    assert_eq!(replays(DEAD_KEYS), (3 + 2 * DEAD_POINTS.len(), 2));
 }
 
 /// Every key nothing can be sealed to, brought by a referent, by a new report and by a new code: a file of
@@ -144,21 +144,13 @@ fn write_dead_keys() {
     let root = keys();
     let mut w = World::new(&root);
     let ana = w.add(&root, "ana");
-    let dead: Vec<[u8; 32]> = DEAD_POINTS
-        .iter()
-        .map(|point| unhex(point).try_into().unwrap())
-        .flat_map(|point: [u8; 32]| {
-            let mut other = point;
-            other[31] |= 0x80;
-            [point, other]
-        })
-        .collect();
-    for hpke in &dead {
+    let dead = dead_keys();
+    for key in &dead {
         let new = keys();
-        let message = DeviceCard::consent_bytes(&DISPOSITIF, "bob", &new.id(), hpke, 1);
+        let message = DeviceCard::consent_bytes(&DISPOSITIF, "bob", &new.id(), key, 1);
         let device = DeviceCard {
             id: new.id(),
-            hpke: *hpke,
+            seal_key: Box::new(*key),
             platform: 1,
             consent: new.sign(&message),
         };
@@ -173,7 +165,7 @@ fn write_dead_keys() {
         .new_key(&w.chain, Some(&reader(&me.keys)), &names(&[]))
         .unwrap();
     let action = DossierAction::Open {
-        hpke: dead[0],
+        seal_key: Box::new(dead[0]),
         access: Access {
             locator: me.locator,
             token_hash: me.token_hash(),
@@ -194,7 +186,7 @@ fn write_dead_keys() {
     let consent = rotation_bytes(&DISPOSITIF, case.dossier.id(), &id_new, &dead[1]);
     let rotate = DossierAction::RotateDepositor {
         id: id_new,
-        hpke: dead[1],
+        seal_key: Box::new(dead[1]),
         access: Access {
             locator: newer.locator,
             token_hash: newer.token_hash(),
@@ -214,23 +206,43 @@ fn write_dead_keys() {
     std::fs::write(DEAD_KEYS, describe(&w.entries, &dossiers)).unwrap();
 }
 
+/// Sealing keys nothing may be sealed to: every small-order X25519 point in the X25519 half of a real
+/// key, with and without the top bit, and one ML-KEM half out of range.
+fn dead_keys() -> Vec<SealingKey> {
+    let with_point = |point: [u8; 32]| {
+        let mut key = keys().sealing_public();
+        key[1184..].copy_from_slice(&point);
+        key
+    };
+    let mut dead: Vec<SealingKey> = DEAD_POINTS
+        .iter()
+        .map(|point| unhex(point).try_into().unwrap())
+        .flat_map(|point: [u8; 32]| {
+            let mut other = point;
+            other[31] |= 0x80;
+            [with_point(point), with_point(other)]
+        })
+        .collect();
+    let mut out_of_range = keys().sealing_public();
+    out_of_range[..3].copy_from_slice(&[0xff; 3]);
+    dead.push(out_of_range);
+    dead
+}
+
 #[test]
-fn a_dead_key_is_one_nothing_can_be_sealed_to() {
+fn a_dead_key_is_one_nothing_may_be_sealed_to() {
+    let dead = dead_keys();
+    assert_eq!(dead.len(), 2 * DEAD_POINTS.len() + 1);
+    assert!(dead.iter().all(is_dead));
+    assert!(!is_dead(&keys().sealing_public()));
     let place = KeyPlace {
         log_label: b"test",
         dossier: &[0; 32],
         generation: 0,
     };
     let key = super::keys::random().unwrap().into();
-    for point in DEAD_POINTS {
-        let mut point: [u8; 32] = unhex(point).try_into().unwrap();
-        for _ in 0..2 {
-            assert!(is_dead(&point));
-            assert!(place.seal(&[1; 32], &point, &key).is_err());
-            point[31] ^= 0x80;
-        }
-    }
-    assert!(!is_dead(&keys().hpke_public()));
+    // The ML-KEM half is refused by the encapsulation itself; a dead X25519 half only by `is_dead`.
+    assert!(place.seal(&[1; 32], dead.last().unwrap(), &key).is_err());
 }
 
 #[test]
@@ -444,7 +456,7 @@ fn write() {
     let newer = code();
     let wrong = DossierAction::RotateDepositor {
         id: newer.keys.id(),
-        hpke: newer.keys.hpke_public(),
+        seal_key: Box::new(newer.keys.sealing_public()),
         access: Access {
             locator: newer.locator,
             token_hash: newer.token_hash(),
@@ -541,7 +553,7 @@ fn unread(w: &World) -> (Vec<u8>, Vec<Vec<u8>>) {
     let (secret, key) = made.unwrap();
     assert_eq!(key.seals.len(), 1);
     let action = DossierAction::Open {
-        hpke: me.keys.hpke_public(),
+        seal_key: Box::new(me.keys.sealing_public()),
         access: Access {
             locator: me.locator,
             token_hash: me.token_hash(),

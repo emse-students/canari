@@ -4,6 +4,9 @@ import { loadMlsWasmModule, type MlsWasmBindings } from '$lib/mls-client/mlsWasm
 
 /**
  * The refusals of the rules' core (`mls-core/src/vss/mod.rs`, `VssError::code`), and those of this side:
+ * - `unknown-suite`: a seal or a key of an algorithm this app does not know: it must be updated;
+ * - `retired-format`: a scheme of the classical format, whose referents hold no post-quantum key: it
+ *   takes no report and shows none, and is created again;
  * - `untrusted`: a chain that is not the one this release pins, or that holds a fault;
  * - `not-pinned`: a scheme that is no demonstration and that this release does not pin yet (its root's
  *   fingerprint ships in a later release): nothing is wrong, it only is not open to this app;
@@ -40,6 +43,8 @@ import { loadMlsWasmModule, type MlsWasmBindings } from '$lib/mls-client/mlsWasm
 export type VssRefusalCode =
   | 'malformed'
   | 'update-required'
+  | 'unknown-suite'
+  | 'retired-format'
   | 'broken-chain'
   | 'pin-mismatch'
   | 'chain-behind'

@@ -33,6 +33,10 @@ export type VssCode =
   | 'update-required'
   | 'broken-chain'
   | 'chain-behind'
+  /** A seal or a sealing key of an algorithm id this server does not know. */
+  | 'unknown-suite'
+  /** A log of the classical format: its referents hold no post-quantum key. */
+  | 'retired-format'
   | `void:${VoidReason}`;
 
 /** An entry that breaks a rule of its log. */
@@ -81,6 +85,12 @@ export class Reader {
 
   hex(n: number): Hex {
     return this.take(n).toString('hex');
+  }
+
+  /** A carried sealing key: the suite id, then the X-Wing key, answered without its id. */
+  sealingKey(): Hex {
+    checkSuite(this.u8());
+    return this.hex(SEALING_KEY_BYTES);
   }
 
   u8(): number {
@@ -138,6 +148,32 @@ function isSmallOrder(point: Buffer): boolean {
   return SMALL_ORDER.has(unsigned.toString('hex'));
 }
 
+/**
+ * The ONE sealing suite, as `SEAL_SUITE` in `mls-core/src/vss/keys.rs`: X-Wing
+ * (draft-connolly-cfrg-xwing-kem-11), HKDF-SHA-256, XChaCha20-Poly1305.
+ */
+export const SEAL_SUITE = 1;
+/** An X-Wing public key: ML-KEM-768 (1184 bytes), then X25519 (32). */
+export const SEALING_KEY_BYTES = 1184 + 32;
+/** A key sealed to one reader: the suite id, the X-Wing ciphertext, the key and its tag. */
+export const SEAL_BYTES = 1 + 1088 + 32 + 32 + 16;
+/** ML-KEM's modulus. */
+const Q = 3329;
+
+/** Refuses a suite id this server does not know, whatever it is: never read as another. */
+export function checkSuite(id: number): void {
+  if (id !== SEAL_SUITE) throw new VssRefusal('unknown-suite');
+}
+
+/** FIPS 203 section 7.2 on the ML-KEM half: every 12-bit coefficient of the packed vector below q. */
+function validMlKemHalf(key: Buffer): boolean {
+  for (let i = 0; i < 1152; i += 3) {
+    if ((key[i] | ((key[i + 1] & 0x0f) << 8)) >= Q) return false;
+    if (((key[i + 1] >> 4) | (key[i + 2] << 4)) >= Q) return false;
+  }
+  return true;
+}
+
 /** The X25519 points nothing can be sealed to (`mls-core/src/vss/keys.rs`, `DEAD_POINTS`). */
 const DEAD_POINTS: ReadonlySet<Hex> = new Set([
   '0000000000000000000000000000000000000000000000000000000000000000',
@@ -149,11 +185,15 @@ const DEAD_POINTS: ReadonlySet<Hex> = new Set([
   'eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f',
 ]);
 
-/** Whether nothing can be sealed to this public key: one in the list of readers would stop every report. */
-export function isDeadKey(hpke: Hex): boolean {
-  const point = Buffer.from(hpke, 'hex');
+/**
+ * Whether nothing may be sealed to this public key (`is_dead` in Rust): an ML-KEM half out of range would
+ * stop every report, an X25519 half of small order would rest the seal on ML-KEM alone.
+ */
+export function isDeadKey(sealingKey: Hex): boolean {
+  const key = Buffer.from(sealingKey, 'hex');
+  const point = Buffer.from(key.subarray(1184));
   point[31] &= 0x7f;
-  return DEAD_POINTS.has(point.toString('hex'));
+  return DEAD_POINTS.has(point.toString('hex')) || !validMlKemHalf(key);
 }
 
 /**

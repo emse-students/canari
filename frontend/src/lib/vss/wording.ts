@@ -20,7 +20,8 @@ export function failureMessage(e: unknown): string {
   if (isTransportFailure(e)) return m.vss_error_offline();
   if (e instanceof VssError) {
     if (e.code === 'would-be-void') return m.vss_error_would_be_void();
-    if (e.code === 'update-required') return m.vss_error_update();
+    if (e.code === 'update-required' || e.code === 'unknown-suite') return m.vss_error_update();
+    if (e.code === 'retired-format') return m.vss_error_retired_format();
     if (e.code === 'not-pinned') return m.vss_error_not_pinned();
     if (e.code === 'bad-code') return m.vss_error_bad_code();
     if (e.code === 'dropped') return m.vss_error_dropped();
@@ -34,6 +35,10 @@ export function failureMessage(e: unknown): string {
     return UNTRUSTED.has(e.code) ? m.vss_error_untrusted() : m.vss_error_generic();
   }
   if (e instanceof ApiRefusalError) {
+    if (e.code === 'unknown-suite') return m.vss_error_update();
+    if (e.code === 'retired-format' || e.code === 'retired-scheme') {
+      return m.vss_error_retired_format();
+    }
     if (e.code === 'full') return m.vss_error_full();
     if (e.code === 'taken') return m.vss_error_taken();
     if (e.code === 'retention') return m.vss_error_retention();

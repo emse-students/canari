@@ -7,7 +7,7 @@ notes"; this page holds how it is built and every choice the specification left 
 ## What it is
 
 A dossier's referents keep notes the depositor never reads: a SECOND log per dossier, in the main log's
-format under the label `canari-vss-notes-v1`, with its own key. The core's `Dossier` carries a
+format under the label `canari-vss-notes-v2`, with its own key. The core's `Dossier` carries a
 `LogKind` (`Main`, `Notes`) instead of being copied (`mls-core/src/vss/dossier.rs`); `notes.rs` wraps it
 and hands it the main log at each call, since the notes are judged on it.
 
@@ -47,9 +47,10 @@ Each takes the conservative, reversible option.
   gate): an excluded referent reads neither log. The routes are the referents' (signed in):
   `GET dossiers/:id/notes?from=` (paged), `POST dossiers/:id/notes`, `POST dossiers/:id/notes/restore`.
   Nothing on the depositor's anonymous routes names them.
-- **Room of their own** (`vss-room.ts`, `notesTakes`): 2000 entries or 16 MiB in all; ordinary notes stop
-  at 1800 entries or 14 MiB, and each referent's share is 700 entries or 4 MiB, so what is owed (a new key
-  above all) always has room. A full talk never blocks the notes, nor the reverse.
+- **Room of their own** (`vss-room.ts`, `notesTakes`): 2000 entries or 48 MiB in all; ordinary notes stop
+  at 1800 entries or 44 MiB, and each referent's share is 700 entries or 4 MiB; a new key over a reader who
+  left meets no wall at all, and the rest of what is owed
+  keeps its room. A full talk never blocks the notes, nor the reverse.
 - **No week column** (`vss_dossier_notes`, migration 234): the dossier row already carries its week,
   and a note's own date would tell when a referent was at work.
 - **A note's text** is sealed as a talk message (`{ v, text }`, `encodeMessage`), so one decoder reads

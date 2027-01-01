@@ -123,9 +123,10 @@ use crate::commands::storage::{
 use crate::commands::vss::{
     vss_referent_card, vss_referent_chain, vss_referent_chain_write, vss_referent_dossier,
     vss_referent_dossier_write, vss_referent_drop_dossiers, vss_referent_expect,
-    vss_referent_forget, vss_referent_forget_ledger, vss_referent_genesis, vss_referent_identity,
-    vss_referent_lock, vss_referent_notes, vss_referent_notes_write, vss_referent_pc_anchor,
-    vss_referent_pc_offer, vss_referent_read_card, vss_referent_unlock,
+    vss_referent_forget, vss_referent_forget_ledger, vss_referent_forget_scheme,
+    vss_referent_genesis, vss_referent_held_schemes, vss_referent_identity, vss_referent_lock,
+    vss_referent_notes, vss_referent_notes_write, vss_referent_pc_anchor, vss_referent_pc_offer,
+    vss_referent_read_card, vss_referent_unlock,
 };
 
 // ─── JNI functions (Android background push) ──────────────────────────────
@@ -2371,6 +2372,8 @@ pub fn run() {
             vss_referent_forget,
             vss_referent_drop_dossiers,
             vss_referent_forget_ledger,
+            vss_referent_held_schemes,
+            vss_referent_forget_scheme,
             // A BENCH build only - see `commands::bench`. Absent, not refusing, everywhere else.
             #[cfg(feature = "bench-observables")]
             bench_native_store

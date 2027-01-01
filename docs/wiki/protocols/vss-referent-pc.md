@@ -150,7 +150,7 @@ A web device can never govern (above), so it cannot hide itself by removing the 
   closes when the app goes to the background, and this is its twin). The core drops and zeroes the secret
   on that event. Cost: switching tabs asks for the passkey again.
 - **Honest limit**: while the space is open the secret exists in the page's WASM memory, because the chain
-  needs Ed25519 and X25519 pairs a browser cannot hold as non-extractable keys everywhere. "Non-extractable"
+  needs Ed25519 and X-Wing pairs a browser cannot hold as non-extractable keys everywhere. "Non-extractable"
   is true at rest; in use it is the page's code that holds it. Accepted risk below.
 - **Synced passkeys (owner accepts)**: on a Mac, and often with Chrome on Windows, the passkey is synced
   through the user's iCloud or Google account. Opening the space on another machine then needs that cloud

@@ -1,4 +1,6 @@
-import { Shares, chainTakes, dossierTakes, takesPc, takesPhone } from './vss-room';
+import { ENTRY_MAX_BYTES } from './dto/vss.dto';
+import { SEAL_BYTES } from './vss-codec';
+import { Shares, chainTakes, dossierTakes, notesTakes, takesPc, takesPhone } from './vss-room';
 
 const MIB = 1024 * 1024;
 
@@ -57,7 +59,7 @@ describe('the room of a dossier', () => {
   });
 
   it('keeps its end for the depositor', () => {
-    for (const log of [used(1801), used(5, 14 * MIB + 1)]) {
+    for (const log of [used(1801), used(5, 44 * MIB + 1)]) {
       expect(dossierTakes({ ...said, need: 'owed', log })).toBe(false);
       expect(dossierTakes({ ...said, need: 'owed', log, byDepositor: true })).toBe(true);
     }
@@ -65,6 +67,31 @@ describe('the room of a dossier', () => {
     // Their own words do not spend it either.
     expect(dossierTakes({ ...said, log: used(1950), byDepositor: true })).toBe(true);
     expect(dossierTakes({ ...said, log: used(1951), byDepositor: true })).toBe(false);
+  });
+});
+
+describe('the room post-quantum seals need', () => {
+  const none = { entries: 0, bytes: 0 };
+  const full = { entries: 5000, bytes: 500 * MIB };
+  const room = { mine: full, team: full, byDepositor: false };
+
+  it('never refuses a new key over a reader who left, however full the log is', () => {
+    expect(dossierTakes({ ...room, need: 'forced', log: full })).toBe(true);
+    expect(notesTakes({ ...room, need: 'forced', log: full })).toBe(true);
+    expect(dossierTakes({ ...room, need: 'owed', log: full })).toBe(false);
+  });
+
+  it('holds the reference life of a dossier: 40 reading devices and 300 generations', () => {
+    const readers = 40 * (32 + SEAL_BYTES);
+    const history = 300 * (4 + SEAL_BYTES);
+    const rekeys = 300 * readers;
+    const admissions = 40 * history;
+    const rotations = 20 * (history + readers);
+    const log = { entries: 360, bytes: rekeys + admissions + rotations };
+    const handover = { need: 'owed' as const, mine: none, team: none, log };
+    expect(dossierTakes({ ...handover, byDepositor: false })).toBe(true);
+    // The largest single entry still fits what the server takes in one request.
+    expect(history + readers).toBeLessThan(ENTRY_MAX_BYTES);
   });
 });
 

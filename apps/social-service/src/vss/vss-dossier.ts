@@ -2,6 +2,9 @@ import type { Exclusions, VssChain } from './vss-chain';
 import {
   type Hex,
   Reader,
+  SEAL_BYTES,
+  SEAL_SUITE,
+  checkSuite,
   VssRefusal,
   ZERO_HASH,
   isDeadKey,
@@ -20,16 +23,16 @@ import { type DossierRoom, type Need, Shares } from './vss-room';
  * which key, never a key.
  */
 
-const DOSSIER_LABEL = Buffer.from('canari-vss-dossier-v1');
+const DOSSIER_LABEL = Buffer.from('canari-vss-dossier-v2');
 /** The referents' notes on a dossier: the same format plus the main log's head (`notes.rs`). */
-const NOTES_LABEL = Buffer.from('canari-vss-notes-v1');
+const NOTES_LABEL = Buffer.from('canari-vss-notes-v2');
+/** The classical labels, sealed over X25519 alone. */
+const RETIRED_LABELS = ['canari-vss-dossier-v1', 'canari-vss-notes-v1'];
 
 /** Which of a dossier's two logs is judged: the report and the talk, or the referents' notes. */
 export type LogKind = 'main' | 'notes';
 const DOSSIER_ID_LABEL = 'canari-vss-dossier-id-v1';
-const ROTATE_LABEL = 'canari-vss-rotate-v1';
-/** A key sealed to one reader: the KEM output, the key and its tag. */
-const SEAL_BYTES = 32 + 32 + 16;
+const ROTATE_LABEL = 'canari-vss-rotate-v2';
 const ZERO_NONCE = Buffer.alloc(24);
 
 /** What brings a depositor back: the locator, and the hash of the token. */
@@ -46,7 +49,7 @@ interface History {
 export type DossierAction =
   | {
       kind: 'open';
-      hpke: Hex;
+      sealingKey: Hex;
       access: VssAccess;
       /** The hash of the form version the report was filed under. */
       form: Hex;
@@ -61,7 +64,7 @@ export type DossierAction =
   | {
       kind: 'rotate-depositor';
       id: Hex;
-      hpke: Hex;
+      sealingKey: Hex;
       access: VssAccess;
       accepted: Buffer;
       seals: Hex[];
@@ -110,12 +113,17 @@ function readYears(r: Reader): number {
   return years;
 }
 
+/** One seal: only its suite id is read, the rest is the apps' business. */
+function readSeal(r: Reader): void {
+  checkSuite(r.take(SEAL_BYTES)[0]);
+}
+
 /** The readers a new key is sealed to; the seals themselves are the apps' business. */
 function readNewKey(r: Reader): Hex[] {
   r.take(32);
   return r.list(32 + SEAL_BYTES, () => {
     const reader = r.hex(32);
-    r.take(SEAL_BYTES);
+    readSeal(r);
     return reader;
   });
 }
@@ -123,7 +131,7 @@ function readNewKey(r: Reader): Hex[] {
 function readHistory(r: Reader): History {
   const generations = r.list(4 + SEAL_BYTES, () => {
     const generation = r.u32();
-    r.take(SEAL_BYTES);
+    readSeal(r);
     return generation;
   });
   return { generations, missing: r.list(4, () => r.u32()) };
@@ -147,14 +155,14 @@ function readAction(log: LogKind, type: number, r: Reader): DossierAction {
   }
   switch (type) {
     case 1: {
-      const hpke = r.hex(32);
+      const sealingKey = r.sealingKey();
       const access = readAccess(r);
       const form = r.hex(32);
       const excluded = r.list(5, () => r.account());
       if (!ascending(excluded)) throw new VssRefusal('malformed');
       return {
         kind: 'open',
-        hpke,
+        sealingKey,
         access,
         form,
         excluded,
@@ -174,7 +182,7 @@ function readAction(log: LogKind, type: number, r: Reader): DossierAction {
       return {
         kind: 'rotate-depositor',
         id: r.hex(32),
-        hpke: r.hex(32),
+        sealingKey: r.sealingKey(),
         access: readAccess(r),
         accepted: r.take(64),
         seals: readNewKey(r),
@@ -226,10 +234,17 @@ function covers({ generations, missing }: History, current: number): boolean {
   );
 }
 
+/** Refuses a log entry of another label: a classical one as `retired-format`, else as a newer app's. */
+function checkLabel(label: Buffer, expected: Buffer): void {
+  if (label.equals(expected)) return;
+  const retired = RETIRED_LABELS.includes(label.toString('latin1'));
+  throw new VssRefusal(retired ? 'retired-format' : 'update-required');
+}
+
 /** The dossier an `open` entry creates, read before anything is judged. */
 export function dossierIdOf(entry: Buffer): Hex {
   const r = new Reader(splitEntry(entry).body);
-  if (!r.lp().equals(DOSSIER_LABEL)) throw new VssRefusal('update-required');
+  checkLabel(r.lp(), DOSSIER_LABEL);
   r.take(16);
   return r.hex(32);
 }
@@ -303,13 +318,13 @@ export class VssDossier {
   }
 
   /** Whether a head is a point of this log; null when it is longer than what is held. */
-  private contains(length: number, hash: Hex): boolean | null {
+  contains(length: number, hash: Hex): boolean | null {
     if (length > this.length) return null;
     return length > 0 && this.hashes[length - 1] === hash;
   }
 
   /** Who this main log excluded once its first `length` entries were in. */
-  private excludedAt(length: number): Exclusions {
+  excludedAt(length: number): Exclusions {
     const found = this.exclusions.filter(([at]) => at <= length).pop();
     return found?.[1] ?? { accounts: new Set(), kept: new Set() };
   }
@@ -333,9 +348,7 @@ export class VssDossier {
     const { body, signature } = splitEntry(entry);
     const r = new Reader(body);
     const notes = this.log === 'notes';
-    if (!r.lp().equals(notes ? NOTES_LABEL : DOSSIER_LABEL)) {
-      throw new VssRefusal('update-required');
-    }
+    checkLabel(r.lp(), notes ? NOTES_LABEL : DOSSIER_LABEL);
     const follows = [
       r.hex(16) === this.dispositif,
       r.hex(32) === this.id,
@@ -441,7 +454,7 @@ export class VssDossier {
         const owed =
           (this.log === 'notes' || this.depositor) &&
           this.owedAt(chain, at, this.depositor, excluded);
-        if (owed && this.readers.some((reader) => !owed.includes(reader))) return 'owed';
+        if (owed && this.readers.some((reader) => !owed.includes(reader))) return 'forced';
         const faulty = [...this.faults].some((fault) => fault.startsWith(`${current}:`));
         return faulty ? 'repair' : 'idle';
       }
@@ -474,7 +487,7 @@ export class VssDossier {
   ): void {
     if (action.kind === 'open') {
       if (this.length !== 0) throw voided('Subject');
-      if (isDeadKey(action.hpke)) throw voided('Device');
+      if (isDeadKey(action.sealingKey)) throw voided('Device');
       const root = chain.rootAt(at);
       const excluded = { accounts: new Set(action.excluded), kept: new Set(action.kept) };
       if (root === null || excluded.accounts.has(root)) throw voided('Subject');
@@ -544,11 +557,13 @@ export class VssDossier {
         if (!isDepositor || depositor === null) throw voided('Authority');
         const message = Buffer.concat([
           lp(ROTATE_LABEL),
-          Buffer.from(this.dispositif + this.id + action.id + action.hpke, 'hex'),
+          Buffer.from(this.dispositif + this.id + action.id, 'hex'),
+          Buffer.from([SEAL_SUITE]),
+          Buffer.from(action.sealingKey, 'hex'),
         ]);
         if (
           action.id === depositor ||
-          isDeadKey(action.hpke) ||
+          isDeadKey(action.sealingKey) ||
           !verifies(action.id, message, action.accepted)
         ) {
           throw voided('Device');

@@ -18,7 +18,7 @@ reopen ([decision](../decisions/2026-12-20/vss-an-extension-does-not-survive-a-r
 | `consent` | depositor | opens (or, with `granted` false, closes) ONE export; its text says what it covers |
 | `export-record` | a referent | records that an export was made; needs an open consent, and closes it |
 
-- **The life cycle entries** are types 8 to 16 under the SAME label `canari-vss-dossier-v1`: an older build
+- **The life cycle entries** are types 8 to 16 under the SAME label `canari-vss-dossier-v2`: an older build
   reads them as an unknown type and answers `update-required`, never as garbage. Like every other
   rule here they are judged by the core AND by the server in the same transaction, kept equal by the
   shared fixtures (`vss-life-vectors.txt` and `vss-life-story.txt`, written by the Rust tests and read

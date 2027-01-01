@@ -22,7 +22,7 @@ const vector = JSON.parse(
   account: string;
   platform: number;
   id: string;
-  hpke: string;
+  sealingKey: string;
   card: string;
 };
 
@@ -42,7 +42,7 @@ describe('VssDevice, the built WASM, on the vector the native core is held to', 
     const device = wasm.VssDevice.from_secret(secret);
     secret.fill(0);
     expect(device.id()).toBe(vector.id);
-    expect(device.hpke_public()).toBe(vector.hpke);
+    expect(device.sealing_public()).toBe(vector.sealingKey);
     expect(toHex(device.card(vector.dispositif, vector.account))).toBe(vector.card);
     device.free();
   });

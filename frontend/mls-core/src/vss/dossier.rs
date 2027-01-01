@@ -11,18 +11,21 @@ use zeroize::Zeroizing;
 use super::chain::{Chain, DispositifId, Exclusions, Head, ReaderKey};
 use super::codec::{Bytes32, Reader, is_canonical_account, labelled, put_lp, put_u32, sha256};
 use super::keys::{
-    DepositorSecrets, KeyPlace, NONCE_BYTES, SEAL_BYTES, Seal, Secret32, VssKeys, is_dead,
-    open_content, random, seal_content, verifies,
+    DepositorSecrets, KeyPlace, NONCE_BYTES, SEAL_BYTES, Seal, SealingKey, Secret32, VssKeys,
+    is_dead, open_content, put_sealing_key, random, read_seal, read_sealing_key, seal_content,
+    verifies,
 };
 use super::{Verdict, VoidReason, VssError};
 
 /// The version of the format AND of the rules.
-pub const DOSSIER_LABEL: &[u8] = b"canari-vss-dossier-v1";
+pub const DOSSIER_LABEL: &[u8] = b"canari-vss-dossier-v2";
 /// The referents' notes on a dossier: the same format, plus the main log's head, under rules of its own
 /// (`docs/wiki/protocols/vss-notes.md`).
-pub const NOTES_LABEL: &[u8] = b"canari-vss-notes-v1";
+pub const NOTES_LABEL: &[u8] = b"canari-vss-notes-v2";
+/// The classical labels, sealed over X25519 alone: read as [`VssError::RetiredFormat`].
+const RETIRED_LABELS: [&[u8]; 2] = [b"canari-vss-dossier-v1", b"canari-vss-notes-v1"];
 const DOSSIER_ID_LABEL: &[u8] = b"canari-vss-dossier-id-v1";
-const ROTATE_LABEL: &[u8] = b"canari-vss-rotate-v1";
+const ROTATE_LABEL: &[u8] = b"canari-vss-rotate-v2";
 const IDENTITY_LABEL: &[u8] = b"canari-vss-identity-v1";
 const SIGNATURE_BYTES: usize = 64;
 /// The longest retention a closure or an extension may name, in years: a bound on how long a referents'
@@ -65,7 +68,7 @@ impl NewGeneration {
         let commitment = r.array()?;
         let n = r.count(32 + SEAL_BYTES)?;
         let seals = (0..n)
-            .map(|_| Ok((r.array()?, r.array()?)))
+            .map(|_| Ok((r.array()?, read_seal(r)?)))
             .collect::<Result<_, VssError>>()?;
         Ok(Self { commitment, seals })
     }
@@ -96,7 +99,7 @@ impl History {
     fn read(r: &mut Reader) -> Result<Self, VssError> {
         let n = r.count(4 + SEAL_BYTES)?;
         let seals = (0..n)
-            .map(|_| Ok((r.u32()?, r.array()?)))
+            .map(|_| Ok((r.u32()?, read_seal(r)?)))
             .collect::<Result<_, VssError>>()?;
         let n = r.count(4)?;
         let missing = (0..n).map(|_| r.u32()).collect::<Result<_, _>>()?;
@@ -204,7 +207,7 @@ impl MainLog {
 #[derive(Debug, Clone)]
 pub(super) enum DossierAction {
     Open {
-        hpke: Bytes32,
+        seal_key: Box<SealingKey>,
         access: Access,
         form: Bytes32,
         excluded: Exclusions,
@@ -225,7 +228,7 @@ pub(super) enum DossierAction {
     },
     RotateDepositor {
         id: Bytes32,
-        hpke: Bytes32,
+        seal_key: Box<SealingKey>,
         access: Access,
         /// By the NEW key, over this dossier: what ties a new code to it.
         accepted: [u8; SIGNATURE_BYTES],
@@ -317,13 +320,13 @@ impl DossierAction {
         };
         match self {
             Self::Open {
-                hpke,
+                seal_key,
                 access,
                 form,
                 excluded,
                 key,
             } => {
-                out.extend_from_slice(hpke);
+                put_sealing_key(&mut out, seal_key);
                 put_access(&mut out, access);
                 out.extend_from_slice(form);
                 put_u32(&mut out, excluded.accounts.len() as u32);
@@ -346,14 +349,14 @@ impl DossierAction {
             Self::Rekey { key } => key.write(&mut out),
             Self::RotateDepositor {
                 id,
-                hpke,
+                seal_key,
                 access,
                 accepted,
                 key,
                 history,
             } => {
                 out.extend_from_slice(id);
-                out.extend_from_slice(hpke);
+                put_sealing_key(&mut out, seal_key);
                 put_access(&mut out, access);
                 out.extend_from_slice(accepted);
                 key.write(&mut out);
@@ -389,7 +392,7 @@ impl DossierAction {
             },
             (LogKind::Notes, 4 | 6 | 8..=16) => return Err(VssError::Malformed),
             (_, 1) => {
-                let hpke = r.array()?;
+                let seal_key = Box::new(read_sealing_key(&mut r)?);
                 let access = read_access(&mut r)?;
                 let form = r.array()?;
                 let n = r.count(5)?;
@@ -404,7 +407,7 @@ impl DossierAction {
                 }
                 let kept = read_kept(&mut r)?;
                 Self::Open {
-                    hpke,
+                    seal_key,
                     access,
                     form,
                     excluded: Exclusions { accounts, kept },
@@ -426,7 +429,7 @@ impl DossierAction {
             },
             (_, 6) => Self::RotateDepositor {
                 id: r.array()?,
-                hpke: r.array()?,
+                seal_key: Box::new(read_sealing_key(&mut r)?),
                 access: read_access(&mut r)?,
                 accepted: r.array()?,
                 key: NewGeneration::read(&mut r)?,
@@ -660,7 +663,12 @@ impl Dossier {
         }
         let (body, signature) = entry.split_at(entry.len() - SIGNATURE_BYTES);
         let mut r = Reader::new(body);
-        if r.lp()? != self.kind.label() {
+        let label = r.lp()?;
+        if label != self.kind.label() {
+            if RETIRED_LABELS.contains(&label) {
+                log::warn!("[VSS] a log of the classical format - refused");
+                return Err(VssError::RetiredFormat);
+            }
             return Err(VssError::UpdateRequired);
         }
         let follows = r.array::<16>()? == self.dispositif
@@ -707,7 +715,7 @@ impl Dossier {
     pub fn push(&mut self, chain: &Chain, entry: &[u8]) -> Result<Verdict, VssError> {
         let frame = self.frame(entry)?;
         let action = match DossierAction::read(self.kind, frame.wire_type, frame.clear) {
-            Err(VssError::UpdateRequired) => return Err(VssError::UpdateRequired),
+            Err(e @ (VssError::UpdateRequired | VssError::UnknownSuite)) => return Err(e),
             other => other,
         };
         let verdict = match action {
@@ -822,7 +830,7 @@ impl Dossier {
             return Err(VoidReason::Payload);
         }
         if let DossierAction::Open {
-            hpke,
+            seal_key,
             access,
             form,
             excluded,
@@ -832,7 +840,7 @@ impl Dossier {
             if seq != 0 {
                 return Err(VoidReason::Subject);
             }
-            if is_dead(&hpke) {
+            if is_dead(&seal_key) {
                 return Err(VoidReason::Device);
             }
             let root = chain.root_at(at);
@@ -843,7 +851,7 @@ impl Dossier {
             }
             let depositor = ReaderKey {
                 id: frame.author,
-                hpke,
+                seal_key: *seal_key,
             };
             self.check_new_key(chain, at, frame, &key, Some(&depositor), &excluded)?;
             // A report nobody but its author can open is refused, so they learn it before they leave.
@@ -951,7 +959,7 @@ impl Dossier {
             }
             DossierAction::RotateDepositor {
                 id,
-                hpke,
+                seal_key,
                 access,
                 accepted,
                 key,
@@ -960,14 +968,17 @@ impl Dossier {
                 let Some(depositor) = depositor.filter(|_| author == Author::Depositor) else {
                     return Err(VoidReason::Authority);
                 };
-                let message = rotation_bytes(&self.dispositif, &self.id, &id, &hpke);
-                if id == depositor.id || is_dead(&hpke) || !verifies(&id, &message, &accepted) {
+                let message = rotation_bytes(&self.dispositif, &self.id, &id, &seal_key);
+                if id == depositor.id || is_dead(&seal_key) || !verifies(&id, &message, &accepted) {
                     return Err(VoidReason::Device);
                 }
                 if !history.covers(current) {
                     return Err(VoidReason::Generation);
                 }
-                let new = ReaderKey { id, hpke };
+                let new = ReaderKey {
+                    id,
+                    seal_key: *seal_key,
+                };
                 self.check_new_key(chain, at, frame, &key, Some(&new), &excluded)?;
                 self.hand_over(id, history);
                 self.depositor = Some(new);
@@ -1449,7 +1460,7 @@ impl Dossier {
         let seals = self
             .owed_at(chain, chain.length(), depositor, excluded)
             .iter()
-            .map(|r| Ok((r.id, place.seal(&r.id, &r.hpke, &key)?)))
+            .map(|r| Ok((r.id, place.seal(&r.id, &r.seal_key, &key)?)))
             .collect::<Result<_, VssError>>()?;
         let commitment = place.commitment(&key);
         Ok((key, NewGeneration { commitment, seals }))
@@ -1480,12 +1491,12 @@ impl Dossier {
         }
         let me = ReaderKey {
             id: depositor.keys.id(),
-            hpke: depositor.keys.hpke_public(),
+            seal_key: depositor.keys.sealing_public(),
         };
         let dossier = Self::empty(chain, dossier_id(&me.id));
         let (secret, key) = dossier.new_key(chain, Some(&me), excluded)?;
         let action = DossierAction::Open {
-            hpke: me.hpke,
+            seal_key: Box::new(me.seal_key),
             access: Access {
                 locator: depositor.locator,
                 token_hash: depositor.token_hash(),
@@ -1532,7 +1543,7 @@ impl Dossier {
                     };
                     history
                         .seals
-                        .push((generation, place.seal(&target.id, &target.hpke, &key)?));
+                        .push((generation, place.seal(&target.id, &target.seal_key, &key)?));
                 }
                 Err(e) => {
                     log::warn!(
@@ -1607,13 +1618,13 @@ impl Dossier {
     ) -> Result<Vec<u8>, VssError> {
         let me = ReaderKey {
             id: new.keys.id(),
-            hpke: new.keys.hpke_public(),
+            seal_key: new.keys.sealing_public(),
         };
         let (_, key) = self.new_key(chain, Some(&me), &self.excluded)?;
-        let message = rotation_bytes(&self.dispositif, &self.id, &me.id, &me.hpke);
+        let message = rotation_bytes(&self.dispositif, &self.id, &me.id, &me.seal_key);
         let action = DossierAction::RotateDepositor {
             id: me.id,
-            hpke: me.hpke,
+            seal_key: Box::new(me.seal_key),
             access: Access {
                 locator: new.locator,
                 token_hash: new.token_hash(),
@@ -1781,11 +1792,12 @@ pub(super) fn rotation_bytes(
     dispositif: &DispositifId,
     dossier: &Bytes32,
     id: &Bytes32,
-    hpke: &Bytes32,
+    seal_key: &SealingKey,
 ) -> Vec<u8> {
     let mut out = labelled(ROTATE_LABEL);
-    for part in [&dispositif[..], dossier, id, hpke] {
+    for part in [&dispositif[..], dossier, id] {
         out.extend_from_slice(part);
     }
+    put_sealing_key(&mut out, seal_key);
     out
 }

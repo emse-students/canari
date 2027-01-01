@@ -28,10 +28,10 @@ point (the quoted chain head) and on WHICH key was handed out (the commitment).
 
 ## Primitives
 
-Ed25519 with strict verification, HPKE (X25519, HKDF-SHA-256, AES-128-GCM) with its own `info`,
-XChaCha20-Poly1305 for content with a fresh random 24-byte nonce per sealing, HKDF-SHA-256, SHA-256.
-All are already in `mls-core`'s dependency tree. Everything is Rust, one implementation for the web
-and the phones.
+Ed25519 with strict verification, X-Wing (hybrid post-quantum) for every seal
+([vss-sealing](vss-sealing.md): suite id, library, what is refused), XChaCha20-Poly1305 for content with
+a fresh random 24-byte nonce, HKDF-SHA-256, SHA-256. Everything is Rust, one implementation for the
+web and the phones.
 
 ## Encoding
 
@@ -51,8 +51,8 @@ can be replayed as another, nor into MLS
 - **A signature is valid only if the STRICT verifier says so**: a public key or an R of small order is
   refused. OpenSSL accepts both, so the server checks them by hand; otherwise it would keep an entry
   every app ignores, and the two would disagree for ever on who is a reader.
-- A **seal** is exactly 80 bytes (KEM output 32, key 32, tag 16), with no length before it. Any other size
-  does not parse, so only a text can be large.
+- A **seal** is exactly 1169 bytes, its suite id first, with no length before it. Any other size does
+  not parse, so only a text can be large.
 - A **head** is `(length, hash)`: the number of entries, and the hash of the last one.
 - A plaintext is `lp(text)` then zeros up to its size class.
 - **A writer that loses the race for a number starts again from the replayed state**: it decides again
@@ -60,10 +60,10 @@ can be replayed as another, nor into MLS
 
 ## Keys
 
-- **Referent device**: an Ed25519 pair (its public key IS the device's id) and an X25519 pair, minted
+- **Referent device**: an Ed25519 pair (its public key IS the device's id) and an X-Wing pair, minted
   for VSS alone. The phone stores ONE random 32-byte secret in its keystore (`vss_referent_<account>`)
   and derives both: HKDF-SHA-256 with the salt `canari-vss-referent-v1`, `info` `sign-seed` then
-  `hpke-ikm` (`referent::device_keys`). Frozen like the rest: another derivation is another device. The secret is sealed under a random key held by the phone's secure hardware, which
+  `xwing-seed` (`referent::device_keys`). Frozen like the rest: another derivation is another device. The secret is sealed under a random key held by the phone's secure hardware, which
   releases it only behind the user (no unattended copy, [vss-referents-space](../vss-referents-space.md#the-screens)), never
   one derived from a short code. **Referent keys exist only in the phone apps, and the referents'
   space refuses to open in a browser**: the web app's JavaScript is served by the very server this
@@ -72,7 +72,7 @@ can be replayed as another, nor into MLS
   symbol (the value mod 37). Input is uppercased, `O` read as 0, `I` and `L` as 1, separators dropped. The
   17 bytes (value left-aligned, six zero bits) are the HKDF input, with the salt `canari-vss-code-v1`
   and one `info` per output: `locator` (16 bytes), `access-token` (32, the server stores its SHA-256),
-  `sign-seed` (32), `hpke-ikm` (32). Both modes have a code. It cannot be recovered, and the screen says
+  `sign-seed` (32), `xwing-seed` (32). Both modes have a code. It cannot be recovered, and the screen says
   so before sending. **It never enters a sealed or sent byte, a log or a URL.**
 - **Dossier key**: 32 random bytes per GENERATION. Each is published with its commitment
   `SHA-256(lp("canari-vss-key-v1") || dossier || generation || key)`, and a reader refuses a key that does
@@ -80,7 +80,7 @@ can be replayed as another, nor into MLS
 
 ## The referent chain
 
-`body = lp("canari-vss-chain-v1") || dispositif(16) || seq(4) || prev(32) || device(32) || type(1) || lp(payload)`.
+`body = lp("canari-vss-chain-v2") || dispositif(16) || seq(4) || prev(32) || device(32) || type(1) || lp(payload)`.
 
 Two levels of authority. **Strong** means the root alone, or TWO distinct CONFIRMED referents: one
 appends `propose(action)`, the other `approve(hash of that proposal)`, and the action is judged and
@@ -92,12 +92,11 @@ that period in post only: somebody who leaves and returns starts again.
 effect since it was made - its own included. Without that, an old approval would be a permanent single-person key.
 
 **A new device consents, and its id is never reused.** Every entry adding a device carries that device's own
-signature over `lp("canari-vss-device-v1") || dispositif || lp(account) || sign key || HPKE key || platform`.
+signature over `lp("canari-vss-device-v2") || dispositif || lp(account) || sign key || 0x01 || X-Wing key || platform`.
 An id seen before in the chain is void, and so is adding an account already in post.
 
-**A sealing key must take a seal.** The seven low-order X25519 points (top bit ignored) make every HPKE seal
-fail, so one such device in the list would stop every report. A device, an `open` or a `rotate-depositor`
-bringing one is void. `vss-dead-keys.txt` holds both copies to it.
+**A sealing key must take a seal**: a device, an `open` or a `rotate-depositor` bringing a
+[dead key](vss-sealing.md#a-key-nothing-may-be-sealed-to) is void.
 
 | Action | Authority |
 | --- | --- |
@@ -137,7 +136,7 @@ keeps nothing still holds the chain while the page is open, and refuses one that
 
 ## A dossier is one signed log
 
-`body = lp("canari-vss-dossier-v1") || dispositif(16) || dossier(32) || seq(4) || prev(32) || chain length(4) || chain
+`body = lp("canari-vss-dossier-v2") || dispositif(16) || dossier(32) || seq(4) || prev(32) || chain length(4) || chain
 hash(32) || author(32) || generation(4) || type(1) || lp(clear) || nonce(24) || lp(ciphertext)`.
 
 Everything before `lp(ciphertext)` is the associated data. `dossier` is
@@ -200,13 +199,13 @@ which never counts as its owner's own.
   a removal is followed up even in dossiers the remover cannot read. An owed reader not yet admitted
   blocks nothing.
 - **`rotate-depositor` carries a signature by the NEW key** over
-  `lp("canari-vss-rotate-v1") || dispositif || dossier || new sign key || new HPKE key`. The new key no longer hashes to the
+  `lp("canari-vss-rotate-v2") || dispositif || dossier || new sign key || 0x01 || new X-Wing key`. The new key no longer hashes to the
   dossier's id, so this is what stops a server from presenting a dossier of its own making to whoever
   comes back with the new code. The server swaps the locator in the same transaction. If its answer is
   lost, the resend under the old code gets a 404: the app tries the NEW code before it believes that. Whoever rotates
   first locks the other out, which the screen says.
-- Each seal is HPKE to one reader, its associated data being
-  `lp("canari-vss-seal-v1") || log label || dossier || generation || reader key`; the key commitment carries the log label too. Seals are trusted because the signed entry contains them.
+- Each seal is to one reader, its associated data being
+  `lp("canari-vss-seal-v2") || log label || dossier || generation || reader key`; the key commitment carries the log label too. Seals are trusted because the signed entry contains them.
 **Identified mode**: inside `open`'s ciphertext, the account's MLS device key signs
 `lp("canari-vss-identity-v1") || dispositif || dossier || lp(account) || lp(device) || depositor's public key`. It holds against
 every other user, not against a server that publishes a false device key, which is what BasicCredential
@@ -218,7 +217,7 @@ believed over a phone's own check, and serves, named, once the device is gone (`
 ([vss-referents-space](../vss-referents-space.md#the-screens)).
 
 **Referents' notes** (their private tags) are a SECOND log per dossier, same format under the label
-`canari-vss-notes-v1`, opened by the first referent who writes one, with its own key sealed to the owed
+`canari-vss-notes-v2`, opened by the first referent who writes one, with its own key sealed to the owed
 referents and never the depositor, and never served on the depositor's routes. Exclusions live in the
 main log, so every notes entry also quotes the MAIN log's head, never going backwards, and owed is
 judged from it. A referent's app that meets an `exclude` rekeys the notes at once: the first thing an

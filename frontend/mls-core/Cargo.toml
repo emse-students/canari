@@ -23,6 +23,14 @@ zeroize = { version = "1", features = ["zeroize_derive"] }
 # The VSS keys: a signing pair rebuilt from a derived seed, which the MLS provider cannot do (it only
 # draws new ones). Already in the tree through `openmls_rust_crypto`, at this version.
 ed25519-dalek = { version = "2.2", features = ["zeroize"] }
+# X-Wing (`src/vss/xwing.rs`, draft-connolly-cfrg-xwing-kem-11): ML-KEM-768 and SHA-3 from libcrux
+# (formally verified), X25519 from dalek. All three were already in the lock files through `hpke-rs`.
+libcrux-ml-kem = { version = "0.0.10", default-features = false, features = ["mlkem768"] }
+libcrux-sha3 = "0.0.10"
+x25519-dalek = { version = "2.0.1", default-features = false, features = [
+  "static_secrets",
+  "zeroize",
+] }
 
 [features]
 test-keystore = []

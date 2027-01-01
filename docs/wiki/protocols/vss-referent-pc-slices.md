@@ -58,7 +58,7 @@
 
 ## Slice 1 built (2026-12-23)
 
-**Built: `VssDevice` in the browser WASM build** (`frontend/mls-wasm/src/vss.rs`): `from_secret` (32 bytes, any other length is `Malformed`; the derived keys are zeroed on free), `id`, `hpke_public`, `card(dispositif, account)` with the platform fixed to `PLATFORM_WEB` (3) inside the WASM. It calls `referent::device_keys` and `referent::card_bytes` of `mls-core`, the phone apps' own functions: one derivation, no second copy.
+**Built: `VssDevice` in the browser WASM build** (`frontend/mls-wasm/src/vss.rs`): `from_secret` (32 bytes, any other length is `Malformed`; the derived keys are zeroed on free), `id`, `sealing_public`, `card(dispositif, account)` with the platform fixed to `PLATFORM_WEB` (3) inside the WASM. It calls `referent::device_keys` and `referent::card_bytes` of `mls-core`, the phone apps' own functions: one derivation, no second copy.
 
 **Test 1, as far as slice 1 can hold it**: ONE frozen file, `frontend/mls-core/tests/fixtures/vss-referent-device.json`
 (secret, dispositif, account, platform, id, sealing key, card bytes), read by the native test

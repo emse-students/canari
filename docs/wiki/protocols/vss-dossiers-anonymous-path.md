@@ -44,8 +44,11 @@ over a clock:
 | | Ordinary entries stop at | One writer's share | Beyond that |
 | --- | --- | --- | --- |
 | Chain (2000) | 1200 | 150 and 256 KiB, unless root | two-person acts to 1600; the root, `leave` and removing one's own phone to the end |
-| Dossier (2000, 16 MiB) | the referents together: 1400, 4 MiB | 700, 2 MiB | handovers and owed rekeys to 1800, 14 MiB; the depositor alone to the end, their messages to 1950, 15 MiB |
+| Dossier (2000, 48 MiB) | the referents together: 1400, 4 MiB | 700, 2 MiB | handovers to 1800, 44 MiB; the depositor alone to the end, their messages to 1950, 46 MiB |
 
+- **No wall applies to a new key over a reader who left** (`forced`), per entry: it cannot be repeated
+  without another departure, which the chain or an exclusion records first, so each departure adds about
+  readers x 1201 bytes per dossier, bounded by the chain's room. Why the sizes: [vss-sealing](vss-sealing.md#sizes-and-ceilings).
 - The referents' total never counts against the depositor, whose share starts again with a new code.
 - An admission is a handover when it gives a key the reader LACKS, the first time that writer admits them. A
   rekey often names a newcomer first: they hold the last key and not the past, so "holds the current key"

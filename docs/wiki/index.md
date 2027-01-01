@@ -34,7 +34,7 @@ reason, no history (the changelog and git keep that).
 - [message size padding](protocols/message-size-padding.md)
 - [the server no longer reads a reaction emoji](protocols/reaction-notice-2026-12.md)
 - [history reconciliation](protocols/history-reconciliation.md), [history answers](protocols/history-answer-addressing.md)
-- [VSS dossiers](protocols/vss-dossiers.md), [the life cycle entries](protocols/vss-life-cycle.md), [the anonymous path and costs](protocols/vss-dossiers-anonymous-path.md), [referent devices](protocols/vss-referent-devices.md), [attachments](protocols/vss-attachments.md), [the referents' notes](protocols/vss-notes.md) - how a dossier is sealed end to end to named referents only
+- [VSS dossiers](protocols/vss-dossiers.md), [sealing](protocols/vss-sealing.md), [the life cycle entries](protocols/vss-life-cycle.md), [the anonymous path and costs](protocols/vss-dossiers-anonymous-path.md), [referent devices](protocols/vss-referent-devices.md), [attachments](protocols/vss-attachments.md), [the referents' notes](protocols/vss-notes.md) - how a dossier is sealed end to end to named referents only
 - [content-free push](protocols/content-free-push.md) ([December 2026 decisions](protocols/content-free-push-2026-12.md)), [WP-W4 envelope wakes](protocols/content-free-push-wp-w4.md), [WebSocket protocol](protocols/websocket-protocol.md), [API surface](protocols/api-surface.md), [own-device fingerprints](protocols/own-device-fingerprints.md), [a self group is joined on its tree](protocols/self-group-joined-on-its-tree.md)
 
 ## Frontend

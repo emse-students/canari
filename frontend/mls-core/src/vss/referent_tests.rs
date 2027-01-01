@@ -23,7 +23,7 @@ fn a_stored_secret_gives_the_same_device_every_time() {
     let a = device_keys(&secret).unwrap();
     let b = device_keys(&secret).unwrap();
     assert_eq!(a.id(), b.id());
-    assert_eq!(a.hpke_public(), b.hpke_public());
+    assert_eq!(a.sealing_public(), b.sealing_public());
     assert_ne!(device_keys(&[6u8; 32]).unwrap().id(), a.id());
 }
 
@@ -339,7 +339,7 @@ fn one_device_secret_gives_the_frozen_ids_and_card_on_every_build() {
     let dispositif: [u8; 16] = super::referent::unhex(&text("dispositif")).unwrap();
     let keys = device_keys(&secret).unwrap();
     assert_eq!(hex(&keys.id()), text("id"));
-    assert_eq!(hex(&keys.hpke_public()), text("hpke"));
+    assert_eq!(hex(&keys.sealing_public()), text("sealingKey"));
     let platform = u8::try_from(vector["platform"].as_u64().unwrap()).unwrap();
     assert_eq!(platform, super::chain::PLATFORM_WEB);
     let card = card_bytes(&dispositif, &text("account"), &keys, platform);

@@ -31,11 +31,17 @@ const PHONES = 20;
  */
 const PCS = 5;
 
-const DOSSIER: Volume = { entries: 2000, bytes: 16 * MIB };
+/**
+ * The byte walls of a dossier are sized for post-quantum seals, 1201 bytes per reader of a new key and
+ * 1173 bytes per past generation handed to a newcomer (docs/wiki/protocols/vss-sealing.md). A new key
+ * over a reader who left is `forced`: no wall applies to that entry. Each departure therefore adds about
+ * readers x 1201 bytes per dossier, bounded by the room of the chain for removals and re-adds.
+ */
+const DOSSIER: Volume = { entries: 2000, bytes: 48 * MIB };
 /** Past this only the depositor writes: an exclusion must always go through. */
-const DOSSIER_TEAM: Volume = { entries: 1800, bytes: 14 * MIB };
+const DOSSIER_TEAM: Volume = { entries: 1800, bytes: 44 * MIB };
 /** The depositor's own messages stop here, so they never spend the room of an exclusion. */
-const DOSSIER_TALK: Volume = { entries: 1950, bytes: 15 * MIB };
+const DOSSIER_TALK: Volume = { entries: 1950, bytes: 46 * MIB };
 /** What the referents may say, all together. It never counts against the depositor. */
 const TALK_TEAM: Volume = { entries: 1400, bytes: 4 * MIB };
 /** One writer, however many phones they have. A new follow-up code starts again. */
@@ -44,17 +50,19 @@ const TALK_SHARE: Volume = { entries: 700, bytes: 2 * MIB };
  * A dossier's notes: a log of their own, which never spends the main log's room. Past `NOTES_TALK` only
  * what is owed goes through (a new key after an exclusion above all), and each referent has a share.
  */
-const NOTES: Volume = { entries: 2000, bytes: 16 * MIB };
-const NOTES_TALK: Volume = { entries: 1800, bytes: 14 * MIB };
+const NOTES: Volume = { entries: 2000, bytes: 48 * MIB };
+const NOTES_TALK: Volume = { entries: 1800, bytes: 44 * MIB };
 const NOTES_SHARE: Volume = { entries: 700, bytes: 4 * MIB };
 /** Faults told and repaired, apart: a full talk must not stop a repair, nor repairs go round for ever. */
 const REPAIR_SHARE = 50;
 
 /**
- * What an entry is for. `ordinary` waits its turn; `paired` is one of a two-person act; `repair` follows a
+ * What an entry is for. `forced` is a new key over a reader who left (a stolen phone): it is never refused,
+ * and cannot be repeated without another departure, which the chain or an exclusion must record first.
+ * `ordinary` waits its turn; `paired` is one of a two-person act; `repair` follows a
  * false seal; `owed` hands over or shrinks who is in; `idle` changes nothing and is refused outright.
  */
-export type Need = 'ordinary' | 'paired' | 'repair' | 'owed' | 'idle';
+export type Need = 'ordinary' | 'paired' | 'repair' | 'owed' | 'forced' | 'idle';
 
 /** Counts what each writer has used of a log. */
 export class Shares {
@@ -104,6 +112,7 @@ export interface DossierRoom {
 
 /** Whether a dossier may keep its last entry. */
 export function dossierTakes({ need, byDepositor, log, mine, team }: DossierRoom): boolean {
+  if (need === 'forced') return true;
   if (!fits(log, byDepositor ? DOSSIER : DOSSIER_TEAM)) return false;
   if (need === 'repair') return mine.entries <= REPAIR_SHARE;
   if (need === 'ordinary') {
@@ -116,6 +125,7 @@ export function dossierTakes({ need, byDepositor, log, mine, team }: DossierRoom
 
 /** Whether a dossier's notes may keep their last entry. */
 export function notesTakes({ need, log, mine }: DossierRoom): boolean {
+  if (need === 'forced') return true;
   if (!fits(log, NOTES)) return false;
   if (need === 'repair') return mine.entries <= REPAIR_SHARE;
   if (need === 'ordinary') return fits(mine, NOTES_SHARE) && fits(log, NOTES_TALK);

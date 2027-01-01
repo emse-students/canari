@@ -492,8 +492,8 @@ impl VssDevice {
     }
 
     /// The key others seal to, hex.
-    pub fn hpke_public(&self) -> String {
-        hex(&self.0.hpke_public())
+    pub fn sealing_public(&self) -> String {
+        hex(&self.0.sealing_public())
     }
 
     /// The card this device shows, consenting to `account` in `dispositif` (hex):

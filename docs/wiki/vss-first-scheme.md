@@ -24,6 +24,9 @@ and a stable before the scheme is announced.
 
 ## The runbook
 
+**The scheme must be created by a release that seals with X-Wing** (1.12.7,
+[vss-sealing](protocols/vss-sealing.md)): one made before is gone (410 `retired-scheme`).
+
 **0. Before anything (owner, written).** The school's IT department's exemption of `/api/public/vss/` and
 `/vss` from the host proxy's access log ([backlog entry](backlog.md#owed-to-the-user---decisions-rotations-and-one-off-clicks)), and the
 numbers the referents owe (answer delay, form questions, emergency resources). Neither blocks steps 1 to 6;
@@ -47,7 +50,7 @@ Verify: the panel says the scheme was created. Nothing is listed publicly yet (n
 second referent before real dossiers: alone she has nobody to re-anchor her phone with after a reinstall.
 On the root's phone: Team page > "Ajouter un référent": it shows the INVITATION code. The newcomer (app
 installed, signed in) opens `/vss/referents/join`, scans it, then shows their CARD; the root scans it and
-signs ("Signer"). Both screens are side by side: this is the verification, the server relays nothing. Then
+signs ("Signer"). Both screens are side by side: this is the verification, the server relays nothing. A card is long and is shown as [several codes in turn](protocols/vss-referent-devices.md#a-card-is-shown-in-parts): keep the camera on the screen until it takes them all. Then
 the root confirms the newcomer ("confirmed" referents count for the two-person acts). Repeat per student
 referent; each new one can also be coopted by any referent in post. Verify: the Team page of both phones
 lists both people and the history shows the act. **Every referent coopted must run the release that carries
