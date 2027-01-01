@@ -208,10 +208,13 @@ export async function openWantedNickname(
 ): Promise<WantedNickname | null> {
   const [workspace, member] = [norm(workspaceId), norm(memberId)];
   const short = member.slice(0, 8);
-  const held = readAll(userId)[workspace]?.[member];
-  if (!held) return null;
+  if (!readAll(userId)[workspace]?.[member]) return null;
   try {
     return await withDeviceKeyHeld(userId, async () => {
+      // READ INSIDE THE GATE: a key change waited for here re-seals the entry, and bytes read before
+      // it would fail under the new key and take the re-sealed entry with them.
+      const held = readAll(userId)[workspace]?.[member];
+      if (!held) return null;
       const key = liveDeviceKey(deviceKey());
       let nickname: string | null;
       try {
@@ -225,7 +228,7 @@ export async function openWantedNickname(
         console.error(
           `[STATE] ACCUSATION: the wanted nickname of member ${short} is dropped: ${String(error)}`
         );
-        await dropWantedNickname(userId, workspace, member, held.plainRev);
+        await dropUnreadable(userId, workspace, member, held.cipherText);
         return null;
       }
       return { workspaceId: workspace, memberId: member, nickname, plainRev: held.plainRev };
@@ -236,6 +239,22 @@ export async function openWantedNickname(
     );
     return null;
   }
+}
+
+/** Drops the entry that failed to read, and no other: a newer save of the same revision stays. */
+function dropUnreadable(
+  userId: string,
+  workspaceId: string,
+  memberId: string,
+  cipherText: string
+): Promise<void> {
+  return locked(userId, () => {
+    const all = readAll(userId);
+    if (all[workspaceId]?.[memberId]?.cipherText !== cipherText) return;
+    delete all[workspaceId][memberId];
+    if (Object.keys(all[workspaceId]).length === 0) delete all[workspaceId];
+    writeAll(userId, all);
+  });
 }
 
 /** Drops a member's wanted entry unless it is newer than `upToRev` (read again under the lock). */

@@ -6,7 +6,8 @@ import {
   type NicknameRecordPutBody,
   type NicknameRecordsAnswer,
 } from '$lib/services/ChannelService';
-import { fromBase64 } from '$lib/utils/hex';
+import { sealBytes } from '$lib/encryption';
+import { fromBase64, toBase64 } from '$lib/utils/hex';
 import { openStateRecord } from './stateRecord';
 import { stateChannelIdOf, type StateScope } from './stateScope';
 import { notedStateCounter } from './stateSeedNotes';
@@ -35,6 +36,18 @@ import {
  */
 
 const calls: string[] = [];
+/** Makes the device-key gate refuse, as it does in a tab whose key another tab retired. */
+const gate = vi.hoisted(() => ({ stale: false }));
+vi.mock('$lib/db/deviceKeyGate', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('$lib/db/deviceKeyGate')>();
+  return {
+    ...actual,
+    withDeviceKeyHeld: async <T>(userId: string, fn: () => Promise<T>) => {
+      if (gate.stale) throw new actual.StaleDeviceKeyError();
+      return actual.withDeviceKeyHeld(userId, fn);
+    },
+  };
+});
 vi.mock('$lib/mls-client/frameFromAnyTab', () => ({
   sealForHandover: async (b: Uint8Array) => ({ iv: 'iv', cipherText: new TextDecoder().decode(b) }),
   openHandedOver: async (s: { cipherText: string }) => new TextEncoder().encode(s.cipherText),
@@ -152,6 +165,7 @@ beforeEach(async () => {
   putBodies = [];
   confirmFails = null;
   namesRouteCalls = [];
+  gate.stale = false;
   answer = { writerEnabled: true, records: [], myPending: [] };
   const mod = await import('./seedDistribution');
   vi.mocked(mod.distributeGraineSeed).mockImplementation(async () => {
@@ -456,6 +470,108 @@ describe('a wanted nickname is kept until a record or an intent carries it (N4 p
     expect(putBodies).toHaveLength(1);
   });
 
+  it('an open waiting at the gate through a PIN change reads the re-sealed entry', async () => {
+    const [before, after] = [btoa('c'.repeat(32)), btoa('d'.repeat(32))];
+    const store = gateStorage({} as never, 'carol');
+    await saveWantedNickname('carol', () => before, wanted);
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => (release = resolve));
+    const change = holdStorageForKeyChange(store, before, after, async () => {
+      await released;
+      await resealWantedNicknames('carol', before, after, () => {});
+    });
+    const resume = resumeStateWrites({ ...deps(), deviceKey: () => before });
+    // The resume reaches the gate while the change still holds it.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    release();
+    await Promise.all([change, resume]);
+    // MUTATION: reading the entry before the gate opens the old bytes under the new key and drops
+    // the re-sealed one.
+    expect(putBodies).toHaveLength(1);
+    expect(wantedNicknamesOf('carol')).toEqual([]);
+  });
+
+  it('a member whose write section throws never stops the next one', async () => {
+    await saveWantedNickname('carol', () => DEVICE_KEY, wanted);
+    await saveWantedNickname('carol', () => DEVICE_KEY, { ...wanted, memberId: OTHER_MEMBER });
+    // The first member is refused by the server, and the drop that follows meets a failing Web Lock:
+    // that rejection leaves its serialized section.
+    const d = deps();
+    const view = d.api.nicknames!.getNicknameRecords;
+    let views = 0;
+    d.api.nicknames!.getNicknameRecords = async (ws) => {
+      if (views++ === 0) throw new ChannelApiError(403, 'FORBIDDEN', 'no');
+      return view(ws);
+    };
+    let failures = 1;
+    Object.defineProperty(navigator, 'locks', {
+      configurable: true,
+      value: {
+        request: async (name: string, run: () => unknown) => {
+          if (name === ACCOUNT_KEY.stateWantedNicknames('carol') && failures-- > 0) {
+            throw new Error('lock refused');
+          }
+          return run();
+        },
+      },
+    });
+    try {
+      // MUTATION: without the per-member catch the first rejection ends the whole pass.
+      await resumeStateWrites(d);
+    } finally {
+      Reflect.deleteProperty(navigator, 'locks');
+    }
+    expect(putBodies.map((b) => b.memberId)).toEqual([OTHER_MEMBER]);
+    expect(wantedNicknamesOf('carol').map((w) => w.memberId)).toEqual([MEMBER]);
+  });
+
+  it('a device key that cannot be read once keeps that entry and seals the next', async () => {
+    await saveWantedNickname('carol', () => DEVICE_KEY, wanted);
+    await saveWantedNickname('carol', () => DEVICE_KEY, { ...wanted, memberId: OTHER_MEMBER });
+    let reads = 0;
+    await resumeStateWrites({
+      ...deps(),
+      deviceKey: () => {
+        if (reads++ === 0) throw new Error('no session');
+        return DEVICE_KEY;
+      },
+    });
+    expect(putBodies.map((b) => b.memberId)).toEqual([OTHER_MEMBER]);
+    expect(wantedNicknamesOf('carol').map((w) => w.memberId)).toEqual([MEMBER]);
+  });
+
+  it.each([
+    ['is not JSON', 'nonsense'],
+    ['holds no nickname', '{"n":5}'],
+  ])('an entry that opens but %s is dropped, never sealed', async (_why, text) => {
+    const sealed = await sealBytes(new TextEncoder().encode(text), DEVICE_KEY);
+    localStorage.setItem(
+      ACCOUNT_KEY.stateWantedNicknames('carol'),
+      JSON.stringify({
+        [WS]: {
+          [MEMBER]: {
+            plainRev: 3,
+            iv: toBase64(sealed.iv),
+            cipherText: toBase64(sealed.cipherText),
+          },
+        },
+      })
+    );
+    await saveWantedNickname('carol', () => DEVICE_KEY, { ...wanted, memberId: OTHER_MEMBER });
+    await resumeStateWrites(deps());
+    expect(putBodies.map((b) => b.memberId)).toEqual([OTHER_MEMBER]);
+    expect(wantedNicknamesOf('carol')).toEqual([]);
+  });
+
+  it('is kept when the gate refuses a retired key: the tab is ending, not the entry', async () => {
+    await saveWantedNickname('carol', () => DEVICE_KEY, wanted);
+    gate.stale = true;
+    // MUTATION: treating the refusal as an unreadable entry drops it.
+    await resumeStateWrites(deps());
+    expect(putBodies).toHaveLength(0);
+    expect(wantedNicknamesOf('carol')).toHaveLength(1);
+  });
+
   it('one entry that cannot be read is dropped and never stops the others', async () => {
     const otherWanted = { ...wanted, memberId: OTHER_MEMBER };
     await saveWantedNickname('carol', () => btoa('z'.repeat(32)), wanted);
@@ -463,17 +579,6 @@ describe('a wanted nickname is kept until a record or an intent carries it (N4 p
     await resumeStateWrites(deps());
     expect(putBodies.map((b) => b.memberId)).toEqual([OTHER_MEMBER]);
     expect(wantedNicknamesOf('carol')).toEqual([]);
-  });
-
-  it('is kept when the device key cannot be read: that is not the entry being bad', async () => {
-    await saveWantedNickname('carol', () => DEVICE_KEY, wanted);
-    await resumeStateWrites({
-      ...deps(),
-      deviceKey: () => {
-        throw new Error('no session');
-      },
-    });
-    expect(wantedNicknamesOf('carol')).toHaveLength(1);
   });
 
   it('a community leaving forgets its entries however its id is cased', async () => {

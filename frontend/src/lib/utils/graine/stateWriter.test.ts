@@ -508,6 +508,19 @@ describe('a crash and a lost response', () => {
     expect(notedStateCounter('carol', WS, REC)).toBe(0);
   });
 
+  it.each(['put', 'confirm'])(
+    'keeps the intent on a 401 at the %s: the session is to renew',
+    async (step) => {
+      const expired = new StateRecordRefusal(401, null, '{}', null);
+      if (step === 'put') putRefusal = expired;
+      else confirmFails = () => expired;
+      // MUTATION: counting 401 as a refusal ends the intent and drops its session.
+      expect(await writeStateRecord(request, deps())).toBe('retry-later');
+      expect(pendingStateIntents('carol')).toHaveLength(1);
+      expect(sessions.size).toBe(1);
+    }
+  );
+
   it('keeps the intent on a transport failure of the confirm', async () => {
     confirmFails = () => new Error('offline');
     expect(await writeStateRecord(request, deps())).toBe('retry-later');
