@@ -66,6 +66,9 @@ async function bytesOf(entry) {
     console.log('fetch', url);
     return fetchPinned(url, entry);
   }
+  if (source.kind === 'repo') {
+    return new Uint8Array(await readFile(join(root, source.file)));
+  }
   if (source.kind === 'npm-package') {
     return new Uint8Array(
       await readFile(join(root, 'frontend/node_modules', source.pkg, source.file))
@@ -95,8 +98,12 @@ async function walk(dir, visit) {
   }
 }
 
+// The attribution notice is served in the kit but is NOT a downloaded asset: it lives beside
+// `files` so the client never fetches it. Same pin (size and SHA-256), built into the same tree.
+// Decided 2027-01-01 by the lead during the owner's absence (Apache-2.0 attribution as a NOTICE).
+const built = manifest.notice ? [...manifest.files, manifest.notice] : manifest.files;
 let total = 0;
-for (const entry of manifest.files) {
+for (const entry of built) {
   const kept = await keptBytes(entry);
   const bytes = kept ?? (await bytesOf(entry));
   if (!kept) verifyAgainstManifest(entry, bytes);
@@ -116,4 +123,4 @@ await walk(kitDir, async (path, isDirectory) => {
 });
 await chmod(kitDir, KIT_DIR_MODE);
 await utimes(kitDir, KIT_EPOCH_SECONDS, KIT_EPOCH_SECONDS);
-console.log(`kit ${manifest.version}: ${manifest.files.length} files, ${total} bytes -> ${kitDir}`);
+console.log(`kit ${manifest.version}: ${built.length} files, ${total} bytes -> ${kitDir}`);

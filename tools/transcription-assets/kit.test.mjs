@@ -144,3 +144,42 @@ describe('the kit tree is deterministic, so its Docker layer keeps one digest', 
     }
   });
 });
+
+describe('the attribution NOTICE is pinned and shipped in the kit', () => {
+  const here = dirname(fileURLToPath(import.meta.url));
+  const shipped = JSON.parse(
+    readFileSync(join(here, '../../frontend/src/lib/transcription/assets.manifest.json'), 'utf8')
+  );
+
+  it('the shipped manifest pins the tracked NOTICE by size and SHA-256 and names every third party', () => {
+    const bytes = readFileSync(join(here, 'NOTICE'));
+    expect(shipped.notice.bytes).toBe(bytes.length);
+    expect(shipped.notice.sha256).toBe(sha256(bytes));
+    const text = bytes.toString('utf8');
+    for (const name of ['TinyASR', 'Apache License', 'Silero VAD', 'MIT License']) {
+      expect(text).toContain(name);
+    }
+    // The client downloads `files` only: the notice must never be one of them.
+    expect(shipped.files.some((f) => f.path === shipped.notice.path)).toBe(false);
+  });
+
+  it('a build writes the NOTICE at the kit root, and refuses a NOTICE that differs from its pin', () => {
+    const scratch = mkdtempSync(join(tmpdir(), 'kit-notice-'));
+    try {
+      const run = (notice, out) => {
+        const manifestPath = join(scratch, `m-${out}.json`);
+        writeFileSync(manifestPath, JSON.stringify({ version: 'v9', files: [], notice }));
+        return Bun.spawnSync(
+          [process.execPath, BUILD, '--out', join(scratch, out), '--manifest', manifestPath],
+          { stdout: 'pipe', stderr: 'pipe' }
+        );
+      };
+      expect(run(shipped.notice, 'good').exitCode).toBe(0);
+      expect(readFileSync(join(scratch, 'good/v9/NOTICE'), 'utf8')).toContain('TinyASR');
+      const bad = run({ ...shipped.notice, sha256: '0'.repeat(64) }, 'bad');
+      expect(bad.exitCode).not.toBe(0);
+    } finally {
+      rmSync(scratch, { recursive: true, force: true });
+    }
+  });
+});

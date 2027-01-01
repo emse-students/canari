@@ -12,6 +12,12 @@
   },
   "vad": "tinyasr/silero_vad.onnx.gz",
   "punctuation": "tinyasr/tinypar.tpar.gz",
+  "notice": {
+    "path": "NOTICE",
+    "bytes": 1724,
+    "sha256": "e0341fc01d454ebde82978dee9494a6c4821db5db5e8f72d54568ca8efaae11c",
+    "source": { "kind": "repo", "file": "tools/transcription-assets/NOTICE" }
+  },
   "files": [
     {
       "path": "tinyasr/fr-de.tzf.gz",
