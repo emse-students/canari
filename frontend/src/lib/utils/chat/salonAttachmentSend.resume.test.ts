@@ -11,6 +11,7 @@ const h = vi.hoisted(() => ({ generation: { now: 1 } }));
 vi.mock('./salonAttachmentBlob', () => ({
   keepSalonAttachment: vi.fn().mockResolvedValue('key-b64'),
   dropSalonAttachment: vi.fn().mockResolvedValue(undefined),
+  cancelKeptSalonFile: vi.fn().mockResolvedValue(undefined),
   endSalonAttachmentWrite: vi.fn(),
   readSalonAttachment: vi.fn(),
 }));
