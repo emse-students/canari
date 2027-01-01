@@ -255,6 +255,25 @@ describe('the fold hold-back and the merge (tests 4 and 5)', () => {
     expect([...conversations.keys()]).toEqual([LOW]);
   });
 
+  it('a held-back row on the map that the fold merges AWAY leaves the map (the fold only deletes store rows)', async () => {
+    const { storage } = makeStorage([direct(LOW, 200), direct(HIGH, 100)]);
+    const mls = makeMls(
+      [
+        { groupId: LOW, isGroup: false },
+        { groupId: HIGH, isGroup: false },
+      ],
+      [LOW, HIGH]
+    );
+    const conversations = new SvelteMap<string, Conversation>();
+    // The landing preview drew the row the fold is about to merge into its twin.
+    conversations.set(HIGH, { id: HIGH, name: HIGH, messages: [] } as never);
+    const ctx = ctxOf(storage, mls, conversations, { preserveMessagesOf: HIGH });
+    const local = await loadLocalConversations(ctx);
+    expect(conversations.has(HIGH)).toBe(true);
+    await loadNetworkConversations(ctx, local!);
+    expect([...conversations.keys()], 'the folded-away row stayed on the map').toEqual([LOW]);
+  });
+
   it('on a HOLD both rows are on the live map after the network half', async () => {
     // Recency keeps the HIGHER id: the fold decides nothing, and both rows must show.
     const { storage } = makeStorage([direct(LOW, 100), direct(HIGH, 200)]);
