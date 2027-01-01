@@ -116,7 +116,7 @@ describe('the page column', () => {
   it('is never written by hand: no markup centres itself at a page width', () => {
     const offenders = markup
       .flatMap(({ file, body }) =>
-        classValues(body).map((classes) => ({ file, classes, px: centredWidthOf(classes) }))
+        classValues(body, file).map((classes) => ({ file, classes, px: centredWidthOf(classes) }))
       )
       .filter(({ px }) => px !== null && px >= PAGE_COLUMN_PX)
       .map(({ file, classes, px }) => `${file}: ${px}px in "${classes.slice(0, 90)}"`);
@@ -145,11 +145,11 @@ describe('the page column', () => {
     // left two components unread.
     const planted = ['<div', '  class="mx-auto max-w-4xl', '    space-y-8 px-4"', '>'].join('\n');
 
-    expect(classValues(planted)).toHaveLength(1);
-    expect(centredWidthOf(classValues(planted)[0])).toBe(896);
+    expect(classValues(planted, 'planted')).toHaveLength(1);
+    expect(centredWidthOf(classValues(planted, 'planted')[0])).toBe(896);
 
     const array = "<div class={['mx-auto', { 'max-w-4xl': wide }]}>";
-    expect(centredWidthOf(classValues(array)[0])).toBe(896);
+    expect(centredWidthOf(classValues(array, 'planted')[0])).toBe(896);
   });
 
   it('leaves a narrow centred card alone, which is why there is no exemption list', () => {

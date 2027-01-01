@@ -248,7 +248,7 @@ const ICON_BUTTONS: Site[] = ALL_FILES.flatMap(({ path: full, text: source }) =>
       .filter((b) => !/\brole="switch"/.test(b.attrs))
       .filter((b) => isIconOnly(b.body))
       .map((b) => {
-        const classes = classValues(b.attrs).join(' ');
+        const classes = classValues(b.attrs, file).join(' ');
         return { file, line: b.line, classes, tokens: classes.split(/\s+/).filter(Boolean) };
       })
   );

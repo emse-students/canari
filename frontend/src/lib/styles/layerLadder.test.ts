@@ -130,7 +130,9 @@ describe('the layer ladder', () => {
    * line-oriented sweep on 2026-09-13 for exactly that reason.
    */
   function classAttributes(): { file: string; value: string }[] {
-    return markup.flatMap(({ file, body }) => classValues(body).map((value) => ({ file, value })));
+    return markup.flatMap(({ file, body }) =>
+      classValues(body, file).map((value) => ({ file, value }))
+    );
   }
 
   it('is reading the class attributes it thinks it is', () => {

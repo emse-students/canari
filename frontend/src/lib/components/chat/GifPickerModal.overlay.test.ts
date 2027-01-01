@@ -43,8 +43,8 @@ const dir = 'src';
 const code = (body: string) => withoutAnyComments(body);
 
 /** Declares a full-viewport overlay: `fixed inset-0` in a class attribute. */
-const declaresOverlay = (body: string) =>
-  classValues(body).some((value) => /\bfixed inset-0\b/.test(value));
+const declaresOverlay = (body: string, file: string) =>
+  classValues(body, file).some((value) => /\bfixed inset-0\b/.test(value));
 
 /**
  * The ACTION, as an attribute in markup - never the word in a comment - OR `<ModalOverlay>`, which
@@ -114,7 +114,7 @@ describe('an overlay opened from a POST is portalled, because that tree provably
     }
 
     const offenders = [...[...imported].map((path) => ({ path, text: readSource(path) })), ...posts]
-      .filter(({ text }) => declaresOverlay(code(text)) && !isPortalled(text))
+      .filter(({ path, text }) => declaresOverlay(code(text), path) && !isPortalled(text))
       .map(({ path }) => relativeTo(path, dir));
 
     expect(

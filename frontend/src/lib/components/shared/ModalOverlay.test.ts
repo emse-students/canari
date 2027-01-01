@@ -53,8 +53,8 @@ const NOT_MODALS = [
 ];
 
 /** A panel CENTRED on a full-viewport plate - which is what "a modal" means in markup. */
-const centresAPanel = (body: string) =>
-  classValues(body).some((value) => /\bfixed inset-0\b.*\bjustify-center\b/.test(value));
+const centresAPanel = (body: string, file = 'planted') =>
+  classValues(body, file).some((value) => /\bfixed inset-0\b.*\bjustify-center\b/.test(value));
 
 describe('one overlay for every modal', () => {
   it('reads the tree it thinks it does: the overlay and both non-modals are in the scan', () => {
@@ -66,7 +66,7 @@ describe('one overlay for every modal', () => {
   it('is the only thing that centres a panel on a full-viewport plate', () => {
     const offenders = markup
       .filter(({ file }) => file !== OVERLAY && !NOT_MODALS.includes(file))
-      .filter(({ body }) => centresAPanel(body))
+      .filter(({ file, body }) => centresAPanel(body, file))
       .map(({ file }) => relativeTo(file, dir));
 
     expect(
@@ -102,7 +102,7 @@ describe('one overlay for every modal', () => {
     expect(overlay).toContain('style:z-index={layer.z}');
     expect(overlay).not.toMatch(/z-\(--z-/);
     // AND NO RAW NUMBER. `z-50` is how the agenda's dialog ended up under a toast.
-    expect(classValues(overlay).filter((value) => /\bz-\d+\b/.test(value))).toEqual([]);
+    expect(classValues(overlay, OVERLAY).filter((value) => /\bz-\d+\b/.test(value))).toEqual([]);
   });
 
   it('keeps the click-to-close plate even when the scrim is not tinted', () => {

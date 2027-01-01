@@ -24,7 +24,7 @@ const AGENDA_DIRS = ['lib/components/calendar', 'routes/calendar'];
 
 /** Every class attribute of a file, comments removed. */
 function classesOf(file: string): string[] {
-  return classValues(withoutComments(readSource(file)));
+  return classValues(withoutComments(readSource(file)), file);
 }
 
 const FIXED_SQUARE = /(?:^|\s)(?:size-\d+(?:\.\d+)?|h-(\d+(?:\.\d+)?)\s(?:[^"]*\s)?w-\1)(?:\s|$)/;
