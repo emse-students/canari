@@ -20,6 +20,9 @@
 //   and ALTER TABLE <t> ADD CONSTRAINT <n> CHECK (...) ONLY inside a BEGIN/COMMIT and only after the
 //   file's own `ALTER TABLE <t> DROP CONSTRAINT IF EXISTS <n>` (a drop-and-add of one check, atomic and
 //   idempotent: a replay leaves the same constraint, and no row is rewritten).
+//   and a DEFINE-ONLY file of plain functions (`CREATE OR REPLACE FUNCTION ... RETURNS <not trigger>
+//   LANGUAGE plpgsql|sql AS $$`, with only SET timeouts, BEGIN/COMMIT and COMMENT ON around): there alone a
+//   body may name INSERT (migration 275), since nothing in the file calls it and no trigger can attach it.
 // Anything else - INSERT, UPDATE, DELETE, any other DROP, TRUNCATE, DO, BEGIN/COMMIT, ADD CONSTRAINT, TYPE changes,
 // RENAME, a backslash meta-command - makes the whole file OTHER.
 //
@@ -116,7 +119,15 @@ function matchAddCheck(s) {
   return null;
 }
 
+/** A function that is NOT a trigger one: parameters are bare names and types (no parenthesis, no default call). */
+const FUNCTION_RE =
+  /^CREATE OR REPLACE FUNCTION [A-Za-z_][A-Za-z0-9_]*\([A-Za-z0-9_, ]*\) RETURNS (?!(?:event_)?trigger\b)[A-Za-z_][A-Za-z0-9_]* LANGUAGE (?:plpgsql|sql) AS \$\$$/i;
+
+/** What may stand next to such a function in a file that only defines: nothing that could call or attach it. */
+const DEFINE_ONLY_COMPANIONS = /^(SET (LOCAL )?(lock_timeout|statement_timeout)\b|COMMENT ON |(BEGIN|COMMIT|START TRANSACTION)( TRANSACTION)?$)/i;
+
 const ALLOWED = [
+  [FUNCTION_RE, 'CREATE OR REPLACE FUNCTION'],
   [/^CREATE TABLE IF NOT EXISTS /i, 'CREATE TABLE', (s) => !/\bAS SELECT\b/i.test(s)],
   [/^CREATE (UNIQUE )?INDEX (CONCURRENTLY )?IF NOT EXISTS /i, 'CREATE INDEX'],
   // A new sequence holds no row of anyone's; IF NOT EXISTS leaves an existing one (and its value) as it is.
@@ -165,12 +176,20 @@ const ALLOWED = [
 export function classify(sql) {
   // A trigger function is only DEFINED by its CREATE, but it RUNS on every later write, so it is replay-safe
   // only when its body cannot change data other than the row it stamps. A dollar-quoted body naming a data-
-  // changing or dynamic statement is never replayed, whatever the statement around it looks like.
+  // changing or dynamic statement is never replayed, whatever the statement around it looks like. The one
+  // exception is INSERT in a define-only file of plain functions (see the header): nothing there runs it.
+  const list = statements(sql);
+  const defineOnly =
+    list !== null &&
+    list.some((s) => FUNCTION_RE.test(s)) &&
+    list.every((s) => FUNCTION_RE.test(s) || DEFINE_ONLY_COMPANIONS.test(s));
+  const forbidden = defineOnly
+    ? /\b(DELETE|UPDATE|TRUNCATE|EXECUTE|DROP)\b/i
+    : /\b(DELETE|UPDATE|INSERT|TRUNCATE|EXECUTE|DROP)\b/i;
   for (const m of sql.matchAll(/\$([A-Za-z_0-9]*)\$([\s\S]*?)\$\1\$/g)) {
-    const hit = m[2].match(/\b(DELETE|UPDATE|INSERT|TRUNCATE|EXECUTE|DROP)\b/i);
+    const hit = m[2].match(forbidden);
     if (hit) return { kind: 'other', reason: `a function body names ${hit[1].toUpperCase()}, not schema-only` };
   }
-  const list = statements(sql);
   if (list === null) return { kind: 'other', reason: 'unreadable (an E-string, a backslash, or an unterminated quote or dollar quote)' };
   if (list.length === 0) return { kind: 'other', reason: 'no statement' };
   const opens = list.filter((s) => /^(BEGIN|START TRANSACTION)/i.test(s)).length;

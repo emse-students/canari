@@ -114,6 +114,7 @@ maybe('CanaQuiz live game against PostgreSQL (migration 211)', () => {
       '216_canaquiz_moderation.sql',
       '270_canaquiz_brainstorm.sql',
       '274_canaquiz_answers_drop_game_fk.sql',
+      '275_canaquiz_record_answer.sql',
     ]) {
       const sql = readFileSync(join(__dirname, '..', 'migrations', file), 'utf8');
       await ds.query(sql);
@@ -504,6 +505,52 @@ maybe('CanaQuiz live game against PostgreSQL (migration 211)', () => {
     expect(closed).toBe(true);
     const state = await ds.query(`SELECT status FROM quiz_games WHERE id = $1`, [game.gameId]);
     expect(state[0].status).toBe('reveal');
+  });
+
+  it('an answer still in flight (fence held, row not committed) makes no other answer wait', async () => {
+    const { game, alice } = await newGame();
+    await begin(game.gameId);
+    // Alice's answer, frozen half-way: the shared fence taken and her row inserted, NOT committed.
+    const inflight = ds.createQueryRunner();
+    await inflight.connect();
+    await inflight.startTransaction();
+    await inflight.query('SELECT pg_advisory_xact_lock_shared(hashtextextended($1, 0))', [
+      `canaquiz-answers:${game.gameId}`,
+    ]);
+    await inflight.query(
+      `INSERT INTO quiz_answers ("gameId", "questionIndex", "playerId", "answer", "correct", "points", "elapsedMs", "answeredAt")
+       VALUES ($1, 0, $2, '{"value":true}', true, 950, 0, now())`,
+      [game.gameId, alice.playerId]
+    );
+    // Bob's answer must complete while hers is open: it shares no lock with it (a lock it queued on
+    // would leave this await hanging until the test's own timeout).
+    await expect(games.answer(game.gameId, 'bob', 0, { value: true })).resolves.toEqual({
+      accepted: true,
+      duplicate: false,
+    });
+    await inflight.commitTransaction();
+    await inflight.release();
+    expect(await rows(game.gameId, 0)).toHaveLength(2);
+  });
+
+  it('the remembered window never outlives its question: an old index is refused, the next one read again', async () => {
+    const { game } = await newGame();
+    await begin(game.gameId);
+    await games.answer(game.gameId, 'alice', 0, { value: true }); // remembers question 0
+    clock.advance(60_000);
+    await games.stateFor(game.gameId, 'host'); // the timer closes question 0
+    await step(game.gameId); // reveal -> ranking
+    const second = await step(game.gameId); // ranking -> the next question (the poll)
+    expect(second.status).toBe('question');
+    await expect(games.answer(game.gameId, 'bob', 0, { value: true })).rejects.toMatchObject({
+      status: 409,
+    });
+    await expect(games.answer(game.gameId, 'bob', 1, { choices: [0] })).resolves.toEqual({
+      accepted: true,
+      duplicate: false,
+    });
+    expect(await rows(game.gameId, 0)).toHaveLength(1);
+    expect(await rows(game.gameId, 1)).toHaveLength(1);
   });
 
   it('tells the host once per STORED answer (a duplicate or a refusal says nothing)', async () => {
