@@ -615,6 +615,14 @@
     };
   }
 
+  /**
+   * {@link msgCtx} for a send INTO `target`: only the send target moves. `selectedNow` stays the real
+   * selection - it answers "what is the member looking at", which a held send does not change.
+   */
+  function msgCtxFor(target: string | null) {
+    return { ...msgCtx(), selectedContact: target };
+  }
+
   /** Builds the callbacks object passed to session composable operations (WebSocket event handlers). */
   function sessionCb() {
     return {
@@ -1426,12 +1434,12 @@
    * goes to the log, where English is correct and where the cause is still recoverable.
    */
   function sendText(text: string, onRefused?: () => void) {
-    // A HELD TEXT THAT DOES NOT GO COMES BACK to the draft of the conversation it was written in
-    // (principle 2): at `localReady` a tile tap moves the selection, and the release at `mlsReady`
-    // then finds the text misdirected - it is handed back like a refused send, never dropped.
+    // A HELD TEXT IS RELEASED INTO THE CONVERSATION IT WAS WRITTEN IN (principle 2): at `localReady`
+    // a tile tap moves the selection, and the release at `mlsReady` still sends it to its own target.
+    // A dropped queue (the preview withdrawn) hands the text back like a refused send.
     whenSessionUp(
       `text (${text.length} chars)`,
-      () => sendTextNow(text, onRefused),
+      (target) => sendTextNow(text, target, onRefused),
       onRefused
         ? () => {
             log(`[LANDING_PREVIEW] held text not sent - restored to its conversation's draft`);
@@ -1445,16 +1453,17 @@
    * Sends made while the page shows a LOCAL PREVIEW (F1), held until the session is up - the queue
    * and why it exists are `heldSends.ts`. The page adds what a queue cannot know: the count is
    * SHOWN while anything waits (so nobody retypes it), and a held send that does not go - the login
-   * ended without a session, the selection moved, the page was left - is said out loud on a toast
-   * (which outlives this page and the redirect to /login) and in the log. Its text is not put back:
-   * the conversation it was written in is no longer on screen.
+   * ended without a session, the page was left - is said out loud on a toast (which outlives this
+   * page and the redirect to /login) and in the log. EVERY KIND (text, picked files, voice note,
+   * share) is released into its OWN target conversation when the session is up, whatever is
+   * selected by then: one mechanism, `heldSends.release`, and `msgCtxFor(target)` for the sends.
    */
   const heldSends = createHeldSendQueue();
   let heldCount = $state(0);
 
-  function whenSessionUp(what: string, run: () => void, discard?: () => void) {
+  function whenSessionUp(what: string, run: (target: string | null) => void, discard?: () => void) {
     if (session.isLoggedIn) {
-      run();
+      run(convs.selectedContact);
       return;
     }
     heldSends.hold({ what, target: convs.selectedContact, run, discard });
@@ -1478,13 +1487,10 @@
     if (heldCount === 0) return;
     untrack(() => {
       if (up) {
-        const { sent, misdirected } = heldSends.release(convs.selectedContact);
+        const { sent } = heldSends.release();
         heldCount = 0;
-        log(`[LANDING_PREVIEW] session up - sending ${sent.length} held send(s)`);
-        reportUnsent(
-          misdirected,
-          'the conversation changed before the session came up',
-          m.chat_send_held_misdirected({ count: misdirected.length })
+        log(
+          `[LANDING_PREVIEW] session up - sending ${sent.length} held send(s), each into its own conversation`
         );
         return;
       }
@@ -1531,10 +1537,10 @@
     if (notifNav.pending === key) notifNav.clear();
   });
 
-  function sendTextNow(text: string, onRefused?: () => void) {
-    const sentFrom = convs.selectedContact;
+  function sendTextNow(text: string, target: string | null, onRefused?: () => void) {
+    const sentFrom = target;
     void messaging
-      .handleSendChat(msgCtx(), text)
+      .handleSendChat(msgCtxFor(target), text)
       .then((delivered) => {
         if (delivered === false) onRefused?.();
       })
@@ -1594,8 +1600,9 @@
    * to the next account's composer (the same guard as {@link stageShare}).
    */
   function handleFilesSelected(files: File[]) {
-    whenSessionUp(`${files.length} file(s)`, () => {
-      const ctx = msgCtx();
+    whenSessionUp(`${files.length} file(s)`, (target) => {
+      // Staged in the conversation they were picked in, not in whatever is selected at release.
+      const ctx = msgCtxFor(target);
       const generation = signOutGeneration();
       const stillWanted = () => signOutGeneration() === generation;
       // The same pick-time vetting as the post composers: a video too long is refused here, and a
@@ -1630,8 +1637,8 @@
    * nothing ever received.
    */
   function handleSendVoiceNote(file: File, loudness: MediaLoudness | null) {
-    whenSessionUp('a voice note', () => {
-      void messaging.sendVoiceNote(file, msgCtx(), loudness).catch((e: unknown) => {
+    whenSessionUp('a voice note', (target) => {
+      void messaging.sendVoiceNote(file, msgCtxFor(target), loudness).catch((e: unknown) => {
         convs.sendError = m.chat_send_error_generic();
         log(`[SEND] sendVoiceNote threw - the recording was NOT queued: ${String(e)}`);
       });

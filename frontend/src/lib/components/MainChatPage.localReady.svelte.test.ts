@@ -13,12 +13,35 @@ import {
 } from '../../test/mainChatPageHarness.svelte';
 import { sidebarProbe, chatAreaProbe } from '../../test/sidebarProbe';
 import { useLoadBounds } from '../../test/loadBound';
+import { incomingShare } from '$lib/stores/incomingShare.svelte';
 
 // The sidebar and the thread record their props instead of drawing (registered before the page's graph loads).
 vi.doMock(
   '$lib/components/chat/ChatArea.svelte',
   () => import('../../test/stubs/ChatAreaProbe.svelte')
 );
+// The pick vetting and the share staging read real files and the network: stood in for, the release
+// is what these cases observe.
+const stageSharedFiles = vi.hoisted(() =>
+  vi.fn(async (..._args: unknown[]) => ({ staged: 0, lost: 0, tooLarge: [] }))
+);
+vi.doMock('$lib/video/videoDurationLimit', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$lib/video/videoDurationLimit')>()),
+  vetPickedFiles: async (files: File[]) => files,
+}));
+vi.doMock('$lib/media', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('$lib/media')>();
+  class MediaServiceStub extends actual.MediaService {
+    override async uploadLimits() {
+      return null;
+    }
+  }
+  return { ...actual, MediaService: MediaServiceStub };
+});
+vi.doMock('$lib/mobile/incomingShareDrain', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$lib/mobile/incomingShareDrain')>()),
+  stageSharedFiles,
+}));
 vi.doMock(
   '$lib/components/sidebar/Sidebar.svelte',
   () => import('../../test/stubs/SidebarProbe.svelte')
@@ -129,7 +152,8 @@ describe('MainChatPage at localReady', () => {
     );
   });
 
-  it('a text held on the landing thread comes back to ITS draft when a tile tap moved the selection before mlsReady (blocker 2)', async () => {
+  /** A landing preview with a second conversation to tap; the landing thread is selected. */
+  async function landingThenTap() {
     page = await mountMainChatPage({
       loggedIn: false,
       localReady: true,
@@ -143,19 +167,76 @@ describe('MainChatPage at localReady', () => {
     const select = sidebarProbe.props.onSelectConversation as (name: string) => void;
     select('landing');
     await page.settle();
+    return {
+      select,
+      /** A tile tap moves the selection, then MLS comes up. */
+      async tapOtherThenGoLive() {
+        select('other');
+        await page.settle();
+        page.fakes.goLive();
+        await page.settle();
+      },
+    };
+  }
+  const callsOf = (method: string) => page.fakes.calls.filter((c) => c.method === method);
+  const targetOf = (call: { args: unknown[] }, at: number) =>
+    (call.args[at] as { selectedContact: string | null }).selectedContact;
+
+  // THE SAME FOUR CASES FOR EVERY KIND OF HELD SEND (blocker 2 and its gap): held on the landing
+  // thread, a tile tap moves the selection, MLS comes up - it goes into ITS OWN conversation.
+  it('a TEXT held on the landing thread is sent into the landing conversation, never the selected one', async () => {
+    const t = await landingThenTap();
     page.fakes.drafts.set('landing', 'hello from the landing');
     (chatAreaProbe.props.onSend as () => void)();
     await page.settle();
     expect(page.fakes.drafts.get('landing'), 'the text was cleared at the tap').toBe('');
-    // A tile tap at localReady moves the selection; then MLS comes up.
-    select('other');
+    await t.tapOtherThenGoLive();
+    const sent = callsOf('handleSendChat');
+    expect(sent).toHaveLength(1);
+    expect(targetOf(sent[0], 0), 'the text went to the selected conversation').toBe('landing');
+    expect(sent[0].args[1]).toBe('hello from the landing');
+    expect(page.fakes.drafts.get('landing'), 'a sent text came back as a draft').toBe('');
+  });
+
+  it('PICKED FILES held on the landing thread are staged in the landing conversation', async () => {
+    const t = await landingThenTap();
+    const file = new File(['x'], 'p.jpg', { type: 'image/jpeg' });
+    (chatAreaProbe.props.onFilesSelected as (files: File[]) => void)([file]);
     await page.settle();
-    page.fakes.goLive();
+    expect(callsOf('handleFilesSelected'), 'staged before MLS was ready').toHaveLength(0);
+    await t.tapOtherThenGoLive();
     await page.settle();
-    const sent = page.fakes.calls.filter((c) => c.method === 'handleSendChat');
-    expect(sent, 'the text was sent into another conversation').toEqual([]);
-    expect(page.fakes.drafts.get('landing'), 'the held text was lost').toContain(
-      'hello from the landing'
+    const staged = callsOf('handleFilesSelected');
+    expect(staged).toHaveLength(1);
+    expect(targetOf(staged[0], 1), 'the files went to the selected conversation').toBe('landing');
+  });
+
+  it('a VOICE NOTE held on the landing thread is sent into the landing conversation', async () => {
+    const t = await landingThenTap();
+    const note = new File(['x'], 'v.m4a', { type: 'audio/mp4' });
+    (chatAreaProbe.props.onSendVoiceNote as (f: File, l: null) => void)(note, null);
+    await page.settle();
+    expect(callsOf('sendVoiceNote')).toHaveLength(0);
+    await t.tapOtherThenGoLive();
+    const sent = callsOf('sendVoiceNote');
+    expect(sent).toHaveLength(1);
+    expect(targetOf(sent[0], 1), 'the note went to the selected conversation').toBe('landing');
+  });
+
+  it('a SHARE held on the landing thread is staged in the landing conversation', async () => {
+    const t = await landingThenTap();
+    incomingShare.offer({
+      text: '',
+      files: [{ path: 'shared/a.jpg', name: 'a.jpg', mime: 'image/jpeg', size: 1 }],
+    });
+    incomingShare.chooseTarget('landing');
+    await page.settle();
+    expect(stageSharedFiles, 'staged before MLS was ready').not.toHaveBeenCalled();
+    await t.tapOtherThenGoLive();
+    await page.settle();
+    expect(stageSharedFiles).toHaveBeenCalledTimes(1);
+    expect(stageSharedFiles.mock.calls[0][1], 'the share went to the selected conversation').toBe(
+      'landing'
     );
   });
 

@@ -257,6 +257,12 @@ function makeChatPageFakes(options: MainChatPageOptions = {}): ChatPageFakes {
           calls.push({ target: 'messaging', method: 'setDraft', args: [key, text] });
           if (key) drafts.set(key, text);
         },
+        async handleFilesSelected(...args: unknown[]) {
+          calls.push({ target: 'messaging', method: 'handleFilesSelected', args });
+        },
+        async sendVoiceNote(...args: unknown[]) {
+          calls.push({ target: 'messaging', method: 'sendVoiceNote', args });
+        },
         async handleSendChat(...args: unknown[]) {
           calls.push({ target: 'messaging', method: 'handleSendChat', args });
           return true;

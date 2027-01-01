@@ -46,7 +46,7 @@ describe('MainChatPage draft wiring', () => {
     const body = source.slice(start, source.indexOf('\n  }\n', start));
     const catchBlock = body.slice(body.indexOf('.catch('));
     expect(catchBlock).toContain('onRefused?.()');
-    expect(body).toContain('const sentFrom = convs.selectedContact;');
+    expect(body).toContain('const sentFrom = target;');
     expect(catchBlock).toMatch(
       /if \(convs\.selectedContact === sentFrom\) convs\.sendError = m\.chat_send_error_generic\(\);/
     );

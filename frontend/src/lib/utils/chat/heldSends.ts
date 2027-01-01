@@ -9,10 +9,11 @@
  * would be a send with no queue. It is held here, in order, and replayed through the ordinary path
  * when the session comes up (an event, not a timer).
  *
- * EACH SEND REMEMBERS ITS CONVERSATION. The ordinary path sends to whatever is selected when it
- * runs, so a send replayed after the selection moved would go to the WRONG conversation. `release`
- * runs only the sends whose target is still selected and hands the others back, unsent, for the
- * caller to report.
+ * EACH SEND REMEMBERS ITS CONVERSATION AND IS RELEASED INTO IT. The ordinary path sends to whatever
+ * is selected when it runs, so a send replayed after the selection moved would go to the WRONG
+ * conversation - and discarding it instead loses what the member wrote (principle 2: the essential
+ * is never lost). `release` therefore runs EVERY hold, in order, handing each its own `target`: a tile
+ * tap at `localReady` moves the selection and can never orphan a hold.
  */
 
 /** One send waiting for the session. */
@@ -21,10 +22,10 @@ export interface HeldSend {
   what: string;
   /** The conversation selected when it was pressed. */
   target: string | null;
-  /** The ordinary send, run when the session is up and `target` is still selected. */
-  run: () => void;
+  /** The ordinary send, run when the session is up, into `target` (not into the current selection). */
+  run: (target: string | null) => void;
   /**
-   * Called instead of `run` when the send is NOT run - dropped, or misdirected - for a send that
+   * Called instead of `run` when the send is NOT run - the queue was dropped - for a send that
    * owns something to release (a share's copies on disk, which nothing else would delete).
    */
   discard?: () => void;
@@ -33,16 +34,14 @@ export interface HeldSend {
 /** What {@link HeldSendQueue.release} did. */
 export interface HeldSendRelease {
   sent: HeldSend[];
-  /** Held for a conversation that is no longer selected: NOT sent. */
-  misdirected: HeldSend[];
 }
 
 /** The queue behind the chat page's held sends; pure, so its rules are tested without a page. */
 export interface HeldSendQueue {
   readonly size: number;
   hold(send: HeldSend): void;
-  /** Runs, in order, every send whose target is `selected`; empties the queue. */
-  release(selected: string | null): HeldSendRelease;
+  /** Runs, in order, every send INTO ITS OWN target; empties the queue. */
+  release(): HeldSendRelease;
   /** Empties the queue without running anything, and returns what it held. */
   drop(): HeldSend[];
 }
@@ -57,15 +56,11 @@ export function createHeldSendQueue(): HeldSendQueue {
     hold(send) {
       queue.push(send);
     },
-    release(selected) {
+    release() {
       const taken = queue;
       queue = [];
-      const sent: HeldSend[] = [];
-      const misdirected: HeldSend[] = [];
-      for (const h of taken) (h.target === selected ? sent : misdirected).push(h);
-      for (const h of sent) h.run();
-      for (const h of misdirected) h.discard?.();
-      return { sent, misdirected };
+      for (const h of taken) h.run(h.target);
+      return { sent: taken };
     },
     drop() {
       const taken = queue;
